@@ -100,9 +100,11 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 			}
 			prio, _ := strconv.Atoi(fields[0])
 			zone.Records = append(zone.Records, migrate.DNSRecord{
-				Name:    expandOwner(owner, zone.Origin),
-				Type:    "MX",
-				Content: strings.TrimSuffix(fields[1], "."),
+				Name: expandOwner(owner, zone.Origin),
+				Type: "MX",
+				// A relative target ("10 mail") is in the zone; the panel
+				// stores MX targets as full names.
+				Content: expandOwner(fields[1], zone.Origin),
 				TTL:     ttl,
 				Prio:    prio,
 			})
@@ -381,6 +383,17 @@ func ImportDNS(
 		}
 		res.Skipped = append(res.Skipped, skipped...)
 
+		// The import decided where this domain's DNS and mail live
+		// (ImportDomainsWith). DNS hosted elsewhere: no zone here. Mail
+		// provider "custom": its mail is elsewhere and the source's mail
+		// records are the domain's own, so they are kept.
+		dom, _ := domainsRepo.FindByName(ctx, zone.Origin)
+		if dom != nil && dom.DNSDisabled {
+			res.Skipped = append(res.Skipped, "dns_skip:hosted_elsewhere:"+zone.Origin)
+			continue
+		}
+		keepMail := dom != nil && dom.MailProvider == models.MailProviderCustom
+
 		// Filter apex SOA + apex NS — pdns owns those. A normal zone
 		// carries two apex NS records (ns1 + ns2); emit the skip note
 		// ONCE per zone, not once per filtered record, so the manifest
@@ -433,7 +446,7 @@ func ImportDNS(
 			// it 404s HTTP-01 and fails the whole cert. A source `mail` CNAME
 			// alongside jabali's generated `mail` A is also a CNAME-plus-other-
 			// data conflict.
-			if isMailInfraRecord(toPanelRecordName(r.Name, zone.Origin), r.Type, r.Content) {
+			if !keepMail && isMailInfraRecord(toPanelRecordName(r.Name, zone.Origin), r.Type, r.Content) {
 				mailFiltered = true
 				continue
 			}
@@ -483,8 +496,7 @@ func ImportDNS(
 			// zone does not exist yet (manifest showed zone_not_provisioned, 0
 			// records). Create it here from the domain ImportDomains just made so
 			// the records land + the reconciler compiles them into PowerDNS.
-			dom, derr := domainsRepo.FindByName(ctx, zone.Origin)
-			if derr != nil || dom == nil {
+			if dom == nil {
 				res.Skipped = append(res.Skipped, "domain_not_found:"+zone.Origin)
 				continue
 			}
