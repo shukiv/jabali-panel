@@ -110,9 +110,9 @@ Behaviour worth knowing before you build on it:
 - **Writes are rate-limited** to 30 a minute per token, with bursts of up to 10.
 - **Every write is audited** under the token's id, and creating, suspending or
   deleting an account raises a panel notification.
-- **Account creation is safe to retry.** When the email and username already
-  belong to the same account, the call answers `200` with `status: exists` and
-  that account's id.
+- **Account creation only creates.** A username, or a domain, that already
+  exists is `409 conflict`, even when the email matches: the call never returns
+  an existing account.
 - **Deleting an account** needs `confirm: true`. Send `dry_run: true` first to
   see what would be deleted.
 - **Admin accounts are out of reach.** The API never creates one, and refuses

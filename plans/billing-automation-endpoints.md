@@ -24,7 +24,9 @@ userops/repo/agent path the GUI uses → `auditWrite` (success AND failure)
 - **Admin targets are refused outright** on delete/password/package (and
   create can never produce one: `is_admin` is not exposed and forced
   false). Blanket refusal beats last-admin counting for a headless key.
-- **Create idempotency = by target state, keyed on username.** Post-M54
+- **Create idempotency = by target state, keyed on username.** (Superseded
+  2026-11-28: create never returns an existing account; a taken username is
+  `409` whatever the email. See ADR-0164.) Post-M54
   the username is the panel's only unique identity; email is deliberately
   NOT unique (one client, many accounts — live-verified on mx). A retry
   whose (supplied or email-derived) username hits an existing user with

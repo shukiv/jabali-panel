@@ -296,18 +296,20 @@ func TestAutomationUserCreate_IsAdminFieldIgnored(t *testing.T) {
 	}
 }
 
-func TestAutomationUserCreate_IdempotentExactRetry(t *testing.T) {
+func TestAutomationUserCreate_MatchingUsernameAndEmail409(t *testing.T) {
+	// Create never hands back an existing account, even when the request's
+	// username and email both match it: the caller's email proves nothing.
 	un := "existing"
 	users := newAbUsers(&models.User{ID: "u9", Email: "a@example.com", Username: &un})
 	body := `{"email":"a@example.com","password":"longenough1","username":"existing"}`
 	r := abRouterWithBody(billingCfg(users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
-	if w.Code != http.StatusOK {
-		t.Fatalf("exact retry: want 200 exists, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusConflict {
+		t.Fatalf("matching username+email: want 409, got %d: %s", w.Code, w.Body.String())
 	}
 	resp := decodeBody(t, w)
-	if resp["status"] != "exists" || resp["user_id"] != "u9" {
-		t.Fatalf("bad exists envelope: %v", resp)
+	if resp["status"] == "exists" || resp["user_id"] != nil {
+		t.Fatalf("must not return the existing account: %v", resp)
 	}
 }
 
@@ -357,20 +359,19 @@ func TestAutomationUserCreate_EmptyEmailUsernameCollision409(t *testing.T) {
 	}
 }
 
-func TestAutomationUserCreate_ExistsRetryWithDerivedUsername(t *testing.T) {
-	// Retry that supplies only the email must still resolve "exists" via
-	// the SAME username derivation userops.Create uses.
+func TestAutomationUserCreate_EmailOnlyMatchingDerivedUsername409(t *testing.T) {
+	// An email-only create whose derived username is taken by an account with
+	// that email is a conflict too, not that account.
 	derived := "derivedbob"
 	users := newAbUsers(&models.User{ID: "u7", Email: "derivedbob@example.com", Username: &derived})
 	body := `{"email":"derivedbob@example.com","password":"longenough1"}`
 	r := abRouterWithBody(billingCfg(users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
-	if w.Code != http.StatusOK {
-		t.Fatalf("email-only exact retry: want 200 exists, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusConflict {
+		t.Fatalf("email-only create on a taken derived username: want 409, got %d: %s", w.Code, w.Body.String())
 	}
-	resp := decodeBody(t, w)
-	if resp["status"] != "exists" || resp["user_id"] != "u7" {
-		t.Fatalf("bad exists envelope: %v", resp)
+	if decodeBody(t, w)["user_id"] != nil {
+		t.Fatalf("must not return the existing account: %s", w.Body.String())
 	}
 }
 

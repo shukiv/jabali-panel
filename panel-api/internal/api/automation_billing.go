@@ -208,16 +208,11 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 				return
 			}
 			domName = htmlTagRe.ReplaceAllString(domName, "")
-			// Fail-fast conflict: taken by anyone other than the user this
-			// (possibly retried) create resolves to. The same-owner retry case
-			// falls through and is handled idempotently after the account
-			// resolves (createAutomationDomain).
+			// Fail-fast conflict: create only ever makes a new account, so a
+			// domain that already exists belongs to someone else.
 			if existing, ferr := cfg.DomainCreate.Domains.FindByName(ctx, domName); ferr == nil && existing != nil {
-				owner := findExactUserMatch(ctx, cfg.Users, req.Email, req.Username)
-				if owner == nil || existing.UserID != owner.ID {
-					autoErr(c, http.StatusConflict, "conflict", "domain already exists")
-					return
-				}
+				autoErr(c, http.StatusConflict, "conflict", "domain already exists")
+				return
 			}
 		}
 
@@ -229,25 +224,11 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 			PackageID: req.PackageID,
 		})
 		if err != nil {
-			// Idempotent-by-target-state retry (ADR-0164): if BOTH identifiers
-			// resolve to the same existing user, hand back its id instead of
-			// failing the retry. Partial matches stay conflicts.
+			// Create never hands back an existing account, whatever the
+			// request's username and email: a billing system can't prove the
+			// caller owns it. A retry after a half-finished create is a
+			// conflict the operator resolves (ADR-0164, amended).
 			if userIsErrTaken(err) {
-				if existing := findExactUserMatch(ctx, cfg.Users, req.Email, req.Username); existing != nil {
-					auditWrite(c, cfg.Audits, tok, action, "user", existing.ID, models.AuditResultOK)
-					resp := gin.H{"ok": true, "status": "exists", "user_id": existing.ID, "message": "user already exists"}
-					// JAB-233: idempotent domain on retry — create if the user
-					// doesn't own it yet, no-op (return its id) if they do.
-					if domName != "" {
-						if did, warn := createAutomationDomain(c, cfg, tok, existing.ID, domName); did != "" {
-							resp["domain_id"] = did
-						} else if warn != "" {
-							resp["domain_warning"] = warn
-						}
-					}
-					c.JSON(http.StatusOK, resp)
-					return
-				}
 				auditWrite(c, cfg.Audits, tok, action, "user", req.Email, models.AuditResultError)
 				autoErr(c, http.StatusConflict, "conflict", "email or username already taken")
 				return
@@ -325,46 +306,6 @@ func createAutomationDomain(c *gin.Context, cfg AutomationConfig, tok *models.Au
 
 func userIsErrTaken(err error) bool {
 	return errorsIsAny(err, userops.ErrEmailTaken, userops.ErrUsernameTaken)
-}
-
-// findExactUserMatch returns the existing user an identical create retry
-// refers to — or nil, which the caller turns into a 409 conflict.
-//
-// "Identical" must be proven POSITIVELY on BOTH identifiers, so a retry can
-// never bind the caller to someone else's account (a create that collides
-// on username must not hand back an unrelated user's id — that would let a
-// billing panel manage the wrong tenant). Rules:
-//   - No email supplied → we cannot confirm identity beyond a unique
-//     username, and the original create may have carried an email, so we
-//     refuse to call it a match (→ 409). Username is the only unique key
-//     (email is NOT unique post-M54), but username-alone is insufficient
-//     for an "exists" claim.
-//   - Email supplied → resolve by username (given, else derived the same
-//     way userops.Create derives it) AND require the stored email to agree.
-func findExactUserMatch(ctx context.Context, users repository.UserRepository, email string, username *string) *models.User {
-	if email == "" {
-		return nil
-	}
-	effective := ""
-	if username != nil && *username != "" {
-		effective = *username
-	} else {
-		effective = userops.UserFromEmail(email)
-	}
-	if effective == "" {
-		return nil
-	}
-	u, err := users.FindByUsername(ctx, effective)
-	if err != nil || u == nil {
-		return nil
-	}
-	// EqualFold is case-insensitive but not accent-folding; the DB collation
-	// (utf8mb4_unicode_ci) is stricter, so a mismatch here is fail-closed
-	// (spurious 409, never adoption).
-	if !strings.EqualFold(u.Email, email) {
-		return nil
-	}
-	return u
 }
 
 func mapUserOpsErr(c *gin.Context, err error) {
