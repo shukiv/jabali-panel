@@ -127,6 +127,33 @@ func TestAutomationUserCreate_Domain_TakenByOther409(t *testing.T) {
 	}
 }
 
+// A create matching an existing account's username and email is a conflict,
+// and adds no domain to that account — a new domain or one it already owns.
+func TestAutomationUserCreate_Domain_ExistingAccountGetsNothing(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		un := "existing"
+		users := newAbUsers(&models.User{ID: "u9", Email: "a@example.com", Username: &un})
+		dom := newDCDomains()
+		if owned {
+			dom.byName["shop.example.com"] = &models.Domain{ID: "d-u9", UserID: "u9", Name: "shop.example.com"}
+		}
+		cfg := billingCfgDom(users, dom)
+		body := `{"email":"a@example.com","password":"longenough1","username":"existing","domain":"shop.example.com"}`
+		tok := billingTok("write:users", "write:domains")
+		r := abRouterWithBody(cfg, tok, body)
+		w := abReq(r, http.MethodPost, "/users", body, tok)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("owned=%v: want 409, got %d: %s", owned, w.Code, w.Body.String())
+		}
+		if resp := decodeBody(t, w); resp["user_id"] != nil || resp["domain_id"] != nil {
+			t.Fatalf("owned=%v: must not return the account or a domain: %v", owned, resp)
+		}
+		if len(dom.created) != 0 || len(users.created) != 0 {
+			t.Fatalf("owned=%v: nothing may be created, got domains %+v users %+v", owned, dom.created, users.created)
+		}
+	}
+}
+
 // happy path: account + primary domain created; envelope carries domain_id.
 func TestAutomationUserCreate_Domain_HappyPath(t *testing.T) {
 	users := newAbUsers()

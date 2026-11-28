@@ -7985,9 +7985,8 @@ paths:
         too. A domain that fails to create does not roll back the account: the
         response carries `domain_warning` instead of `domain_id`.
 
-        Idempotent by target state: when both `email` and `username` already
-        belong to the same user, the call answers 200 with `status: exists` and
-        that user's id (and creates the domain if the user does not own it yet).
+        It only ever creates: a username or domain that already exists is a 409
+        conflict, even when the email matches, and no existing account is returned.
       security: [ { AutomationHMAC: [] } ]
       requestBody:
         required: true
@@ -8004,11 +8003,10 @@ paths:
                 domain: { type: string, description: Primary domain to create for the account. Needs write:domains. }
       responses:
         "201": { description: "{ ok, status: created, user_id, message, domain_id?, domain_warning? }" }
-        "200": { description: "The user already exists: { ok, status: exists, user_id, message, domain_id?, domain_warning? }" }
         "400": { description: Invalid domain name }
         "403": { description: "scope_denied: domain given without write:domains" }
         "404": { description: Hosting package not found }
-        "409": { description: "conflict: email or username taken by a different user, or the domain belongs to someone else" }
+        "409": { description: "conflict: the username (or email-derived username) is taken, or the domain already exists" }
         "422": { description: "unsupported: password under 10 characters, invalid email, or neither email nor username" }
 
   /automation/users/{id}:

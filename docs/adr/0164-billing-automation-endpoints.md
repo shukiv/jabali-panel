@@ -36,12 +36,14 @@ handlers and automation handlers both call the extracted functions. The
 delete cascade's docker-teardown-failure block (Gitea #532) is preserved
 as a typed error both callers map to 409.
 
-**Create is idempotent by target state** — keyed on the **username**
-(supplied, or derived from the email the same way `userops.Create`
-derives it), which is the panel's only unique identity post-M54. A retry
-whose username resolves to an existing user **with the same email**
-returns `200 {ok:true,status:"exists",user_id}`; a username collision
-with a different email stays `409 conflict`. Email is deliberately NOT
+**Create only ever makes a new account** (amended 2026-11-28; it used to
+answer `200 status:"exists"` when the username and email both matched an
+existing user). The **username** (supplied, or derived from the email the
+same way `userops.Create` derives it) is the panel's only unique identity
+post-M54, and a taken username is `409 conflict` whatever the email: the
+email comes from the billing customer, so a match proves nothing about who
+owns the account. A retry after a half-finished create gets the conflict;
+the module or operator links the existing account by hand. Email is deliberately NOT
 unique (one billing client legitimately owns several accounts) — live-
 verified on mx 2026-08-08: same email + new username creates a second
 account. Billing modules therefore resolve accounts by stored ULID
@@ -103,8 +105,8 @@ Semantics:
   `jabali domain create`).
 - **Failure after the account exists** (agent down, insert race) does NOT roll
   back: `201` + `domain_warning`, audited; the operator retries the domain.
-- **Idempotent retry** (`status:"exists"`): create the domain if the user
-  doesn't own it, no-op (return its id) if they do, `409` if owned by another.
+- **A domain that already exists** is `409 conflict` before any account is
+  created, whoever owns it (create never returns an existing account).
 - **Delete:** unchanged — `userops.DeleteCascade` already purges owned domains.
 
 No schema changes; no migration.
