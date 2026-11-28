@@ -1659,7 +1659,14 @@ func cpanelRestoreCallback(
 				}
 			}
 
-			domainsRes, err := cpanel.ImportDomains(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername)
+			// Shuki 11-28: a domain whose public DNS or MX is not the source
+			// server's keeps it there — DNS hosted elsewhere / mail "custom".
+			hosting := &cpanel.SourceHosting{ImportsDNS: plan.DNS}
+			if s, serr := repository.NewServerSettingsRepository(sharedDB).Get(ctx); serr == nil && s != nil {
+				hosting.ServerNS = []string{s.NS1Name, s.NS2Name}
+				hosting.ServerIPs = []string{s.PublicIPv4, s.PublicIPv6}
+			}
+			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting)
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("domains: %w", err)
 			}

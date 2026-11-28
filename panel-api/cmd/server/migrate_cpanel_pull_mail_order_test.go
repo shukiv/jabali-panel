@@ -24,7 +24,7 @@ func TestCpanelMailCopyRunsBeforeImportDomains(t *testing.T) {
 	body := string(src)
 	pullMail := strings.Index(body, "cpanelPullMail(ctx, restoreAgent.Call")
 	setRoot := strings.Index(body, "p.parsed.MailRoot = root")
-	domains := strings.Index(body, "cpanel.ImportDomains(ctx, domainsRepo, restoreAgent, p.parsed")
+	domains := strings.Index(body, "cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed")
 	pullShadow := strings.Index(body, "cpanelPullMailShadow(ctx, restoreAgent.Call")
 	imp := strings.Index(body, "mailRes, err := cpanel.ImportMailboxes(")
 	if pullMail < 0 || setRoot < 0 || domains < 0 || pullShadow < 0 || imp < 0 {
