@@ -25,6 +25,7 @@ func newDomainCmd() *cobra.Command {
 		newDomainBrowseCmd(),
 		newDomainSetCmd(),
 		newDomainSkipAutoSANCmd(),
+		newDomainXmlrpcCmd(),
 		newDomainMTAStsCmd(),
 		newDomainHtaccessPreviewCmd(),
 		newDomainBandwidthCmd(),
