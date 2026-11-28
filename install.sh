@@ -1689,6 +1689,28 @@ preflight() {
   if [[ ! -d /run/systemd/system ]]; then
     _die "this host is not systemd-managed (/run/systemd/system missing). jabali requires systemd as PID 1 — provision a systemd-based VPS image."
   fi
+
+  local mem_kb
+  mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  if [[ "${mem_kb:-0}" -gt 0 && "${mem_kb:-0}" -lt 1572864 ]]; then
+    _warn "$((mem_kb / 1024)) MB RAM is below the 2 GB minimum — the build may run out of memory"
+  fi
+  # Only a first install: a re-run on an installed box needs far less room.
+  [[ -d "$REPO_DIR" ]] || check_install_disk
+}
+
+# check_install_disk stops a fresh install before it changes anything when /
+# or /var has less than 10 GB free (GH #2612): packages, the build and its
+# caches take most of that, and the documented minimum is a 20 GB disk.
+check_install_disk() {
+  local mnt free_mb
+  for mnt in / /var; do
+    free_mb=$(df -Pm "$mnt" 2>/dev/null | awk 'NR==2 {print $4}' || true)
+    [[ "$free_mb" =~ ^[0-9]+$ ]] || continue
+    if [[ $free_mb -lt 10240 ]]; then
+      _die "only ${free_mb} MB free on $mnt — a fresh install needs at least 10 GB free (20 GB disk minimum). Free some space or grow the disk, then run install.sh again."
+    fi
+  done
 }
 
 # ---------- step 0.5: server identity prompts -------------------------------
@@ -6518,12 +6540,24 @@ protect_panel_docs() {
 
 # ---------- step 5a: build React SPA -----------------------------------
 
+# _swap_fit_mb WANT FREE MARGIN MIN prints a swap size in MB that leaves MARGIN
+# MB of FREE: WANT, halved until it fits, or 0 when MIN does not fit either.
+_swap_fit_mb() {
+  local want=$1 free=$2 margin=$3 min=$4
+  while [[ $want -ge $min && $((free - want)) -lt $margin ]]; do
+    want=$((want / 2))
+  done
+  [[ $want -ge $min ]] || want=0
+  echo "$want"
+}
+
 ensure_swap() {
   # Frontend build (vite + node) peaks at ~1.5 GB resident. On a low-RAM
   # host without swap the OOM killer fires mid-build, leaving the install
   # half-complete + the operator with a cryptic 'Killed' from npm. Add a
-  # 2 GB swap file ONLY when the host has ≤2 GB RAM and <2 GB swap is
-  # active. Idempotent: re-runs skip when swap is sufficient.
+  # swap file of up to 2 GB (sized to the free disk) ONLY when the host has
+  # ≤4 GB RAM and <2 GB swap is active. Idempotent: re-runs skip when swap
+  # is sufficient or the file is already on.
   local mem_kb want_swap_kb cur_swap_kb mem_mb
   mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
   cur_swap_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
@@ -6543,17 +6577,31 @@ ensure_swap() {
     _log "build-swap: ${cur_swap_kb}kB swap already active, sufficient"
     return 0
   fi
-  local swap_file=/var/swap.jabali
-  _log "build-swap: provisioning 2 GB swap at $swap_file (this can take 30-60s on slow disks)"
+  local swap_file=/var/swap.jabali free_mb want_mb
+  # mkswap keeps a 4 KiB header page, so our own 2 GB file reads 2097148 kB and
+  # never passes the check above: without this, every call re-made it.
+  if awk -v f="$swap_file" '$1 == f {found=1} END {exit !found}' /proc/swaps 2>/dev/null; then
+    _log "build-swap: $swap_file already active"
+    return 0
+  fi
   # Clean up any half-baked prior attempt before re-creating.
   if [[ -e "$swap_file" ]]; then
     swapoff "$swap_file" 2>/dev/null || true
     rm -f "$swap_file"
   fi
-  if ! fallocate -l 2G "$swap_file" 2>/dev/null; then
+  # GH #2612: a 2 GB file on a small disk filled it, and the next write (sed -i
+  # /etc/hosts) failed. Size it so 8 GB stays free for the install, or skip it.
+  free_mb=$(df -Pm /var 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+  want_mb=$(_swap_fit_mb 2048 "${free_mb:-0}" 8192 512)
+  if [[ $want_mb -eq 0 ]]; then
+    _warn "build-swap: only ${free_mb:-0}MB free on /var — no room for swap; the build may OOM on this host"
+    return 0
+  fi
+  _log "build-swap: provisioning ${want_mb} MB swap at $swap_file (this can take 30-60s on slow disks)"
+  if ! fallocate -l "${want_mb}M" "$swap_file" 2>/dev/null; then
     # fallocate fails on tmpfs / unsupported FS — fall back to dd.
-    dd if=/dev/zero of="$swap_file" bs=1M count=2048 status=none \
-      || { _warn "swap provision failed — vite build may OOM on this host"; return 0; }
+    dd if=/dev/zero of="$swap_file" bs=1M count="$want_mb" status=none \
+      || { _warn "swap provision failed — vite build may OOM on this host"; rm -f "$swap_file"; return 0; }
   fi
   chmod 0600 "$swap_file"
   mkswap "$swap_file" >/dev/null 2>&1 \
@@ -6571,7 +6619,7 @@ ensure_swap() {
   # without trading interactive latency for it.
   echo 'vm.swappiness=10' > /etc/sysctl.d/99-jabali-swappiness.conf
   sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
-  _ok "build-swap: 2 GB active at $swap_file (persists via /etc/fstab); vm.swappiness=10"
+  _ok "build-swap: ${want_mb} MB active at $swap_file (persists via /etc/fstab); vm.swappiness=10"
 }
 
 # ensure_fleet_swap — JAB-273. Distinct from the build-time ensure_swap above,
@@ -19386,13 +19434,14 @@ main() {
     print_module_plan
     exit 0
   fi
+  # Requirement checks before anything on the system changes (GH #2612).
+  preflight
   # From here on the panel's module repair waits for this run (see
   # INSTALLER_MARKER).
   mark_installer_running
   # Set the system hostname up front so every downstream step (certs, mail,
   # DNS, panel identity) uses it.
   apply_system_hostname
-  preflight
   # Before ANY download lands in /tmp (Go toolchain, wp-cli, phpMyAdmin,
   # Kratos, Stalwart): make sure the kernel refuses to follow a symlink an
   # unprivileged user planted at one of those predictable root-owned paths.
