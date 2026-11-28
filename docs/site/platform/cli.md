@@ -130,7 +130,7 @@ The installer prints the admin username and password at the end. If you lost the
 ```bash
 jabali user password <email|username|user-id>          # sets and prints a new password
 jabali user password <email|username|user-id> --link   # prints a recovery URL (valid 24 h)
-jabali user 2fa-reset <email|username|user-id>         # removes TOTP and recovery codes
+jabali user 2fa-reset <email|username|user-id>         # removes TOTP, security keys and recovery codes
 ```
 
 ### Users and domains

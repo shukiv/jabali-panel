@@ -29,7 +29,7 @@ If the only admin lost their password or 2FA:
 
 ```bash
 jabali user password <admin-email>          # generate a new password
-jabali user 2fa-reset <admin-email>         # strip TOTP + recovery codes
+jabali user 2fa-reset <admin-email>         # strip TOTP, security keys + recovery codes
 ```
 
 Both bypass HTTP auth (direct DB + Kratos) so they work even when the panel UI is unreachable.

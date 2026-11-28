@@ -479,9 +479,10 @@ func strOr(s *string, fallback string) string {
 // ---- 2fa reset ----
 
 // newUser2FAResetCmd is the operator break-glass for a user whose
-// authenticator is lost AND recovery codes are exhausted. Strips
-// totp + lookup_secret credentials from their Kratos identity. The
-// password stays intact; on next sign-in the user is back at aal1
+// authenticator or security key is lost AND recovery codes are exhausted.
+// Strips totp, lookup_secret and webauthn (security key) credentials from
+// their Kratos identity (kratosclient.RemoveSecondFactor). The password
+// and passkeys stay intact; on next sign-in the user is back at aal1
 // and can re-enrol from the profile page.
 //
 // Mirrors the panel-side admin REST endpoint
@@ -491,7 +492,7 @@ func strOr(s *string, fallback string) string {
 func newUser2FAResetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "2fa-reset <email|username|user-id>",
-		Short:   "Strip TOTP + recovery codes from a user (CLI escape hatch when locked out)",
+		Short:   "Strip TOTP, security keys and recovery codes from a user (CLI escape hatch when locked out)",
 		Args:    cobra.ExactArgs(1),
 		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, args []string) error {

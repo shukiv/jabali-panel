@@ -347,18 +347,6 @@ func (c *Client) UpdateUsernameTrait(ctx context.Context, identityID, username s
 	return nil
 }
 
-// RemoveSecondFactor strips the totp + lookup_secret credentials from
-// an identity. Used by the admin "Reset 2FA" path when a user has
-// lost their authenticator and burned through their recovery codes.
-// The user keeps their password; on next login they're back to aal1
-// and can opt back into 2FA from /profile.
-//
-// JSON-Patch `remove` against a missing path returns 422; we issue the
-// two removes as separate requests and treat 422/404 as success — the
-// desired end state is "no second factor", and we don't care which
-// (or neither) was previously enrolled. 404 on the identity itself is
-// returned as ErrIdentityNotFound so the caller can render a clean
-// 404 to the operator.
 // SetIdentityState flips Kratos identity.state between "active" and
 // "inactive" via PATCH /admin/identities/{id}. Inactive identities are
 // rejected at /sessions/whoami (no new session) and existing sessions
@@ -400,11 +388,27 @@ func (c *Client) SetIdentityState(ctx context.Context, identityID, state string)
 	return nil
 }
 
+// RemoveSecondFactor strips every second factor from an identity: the
+// totp, lookup_secret (recovery codes) and webauthn (security keys)
+// credentials. Used by the admin "Reset 2FA" path and `jabali user
+// 2fa-reset` when a user has lost their authenticator or key and has no
+// recovery codes left. Leaving webauthn in place kept such a user locked
+// out: with required_aal highest_available, an enrolled security key
+// still forces aal2. The user keeps their password and their passkeys
+// (passkey is a first factor, aal1); on next login they're at aal1 and can
+// re-enrol from /profile.
+//
+// JSON-Patch `remove` against a missing path fails (422 or 400); we issue
+// one remove per credential type and treat 422/400 as success — the
+// desired end state is "no second factor", and we don't care which (or
+// none) was previously enrolled. 404 on the identity itself is returned
+// as ErrIdentityNotFound so the caller can render a clean 404 to the
+// operator.
 func (c *Client) RemoveSecondFactor(ctx context.Context, identityID string) error {
 	if identityID == "" {
 		return fmt.Errorf("removesecondfactor: identityID is empty")
 	}
-	for _, path := range []string{"/credentials/totp", "/credentials/lookup_secret"} {
+	for _, path := range []string{"/credentials/totp", "/credentials/lookup_secret", "/credentials/webauthn"} {
 		patch := []map[string]any{{"op": "remove", "path": path}}
 		body, err := json.Marshal(patch)
 		if err != nil {
