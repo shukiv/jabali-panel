@@ -27,6 +27,7 @@ import { PANEL_SSL_TAB } from "../../../components/ssl/panelCertStatus";
 import { DomainOwnershipPanel } from "../../../components/domains/DomainOwnershipPanel";
 import { DomainAliasesPanel } from "../../../components/domains/DomainAliasesPanel";
 import { DomainSkipAutoSANToggle } from "./DomainSkipAutoSANToggle";
+import { DomainXmlrpcSection } from "./DomainXmlrpcSection";
 import { DomainCacheSection } from "../../../components/DomainCacheSection";
 import { DomainMTASTSSection } from "./DomainMTASTSSection";
 import { DomainMailTLSSection } from "./DomainMailTLSSection";
@@ -343,6 +344,9 @@ export const DomainEdit = () => {
             domainId={domain.id}
             domainName={domain.name}
           />
+        </Card>
+        <Card size="small" title="Block xmlrpc.php">
+          <DomainXmlrpcSection domainId={domain.id} />
         </Card>
         <Card size="small" title="Directory Privacy">
           <DomainDirectoryPrivacySection

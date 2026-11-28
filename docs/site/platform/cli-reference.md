@@ -2542,6 +2542,14 @@ WHOIS lookup for a domain
 jabali domain whois <domain-name|domain-id>
 ```
 
+#### `jabali domain xmlrpc`
+
+Show, block (on) or allow (off) xmlrpc.php for a domain
+
+```
+jabali domain xmlrpc <domain-name|domain-id> [on|off]
+```
+
 ### `jabali dr`
 
 Disaster-recovery standby: pair, status, promote

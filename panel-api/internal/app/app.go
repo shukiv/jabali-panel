@@ -913,6 +913,11 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Exclusions: deps.BotChallengeExclusions,
 			})
 		}
+		// Admin-only per-domain xmlrpc.php block (an admin's choice, never a
+		// default).
+		if deps.Domains != nil && deps.Agent != nil {
+			api.RegisterDomainXmlrpcRoutes(v1, api.DomainXmlrpcConfig{Domains: deps.Domains, Agent: deps.Agent})
+		}
 		// GH #1625 — web domain aliases (extra server_name + cert SANs).
 		if deps.Domains != nil && deps.WebDomainAliases != nil {
 			var schedule func(string)

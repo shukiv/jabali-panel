@@ -7014,6 +7014,46 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
 
+  /domains/{id}/xmlrpc:
+    get:
+      tags: [Domains]
+      summary: Whether the domain blocks xmlrpc.php (admin only)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: The domain's xmlrpc.php block.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  blocked: { type: boolean }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+    put:
+      tags: [Domains]
+      summary: Block or allow xmlrpc.php on the domain (admin only)
+      description: Off unless an admin turns it on; a WordPress install through the panel starts blocked.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              properties:
+                blocked: { type: boolean }
+      responses:
+        "200": { description: "The new state, as GET returns it." }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+        "422": { description: blocked is missing or not a boolean }
+
 
   # --- Speedtest (auto) ---
 
