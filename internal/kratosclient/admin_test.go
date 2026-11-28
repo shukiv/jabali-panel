@@ -613,7 +613,7 @@ func TestCreateRecoveryCode_ServerErrorPropagates(t *testing.T) {
 	}
 }
 
-func TestRemoveSecondFactor_PatchesBothCredentials(t *testing.T) {
+func TestRemoveSecondFactor_PatchesEverySecondFactor(t *testing.T) {
 	t.Parallel()
 	var seenPaths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -638,10 +638,12 @@ func TestRemoveSecondFactor_PatchesBothCredentials(t *testing.T) {
 	if err := c.RemoveSecondFactor(context.Background(), "id-uuid"); err != nil {
 		t.Fatalf("RemoveSecondFactor: %v", err)
 	}
-	if len(seenPaths) != 2 {
-		t.Fatalf("paths = %d, want 2", len(seenPaths))
+	// webauthn too: a security key left behind still forces aal2 and keeps
+	// the user locked out. passkey (a first factor) must not be touched.
+	want := map[string]bool{"/credentials/totp": true, "/credentials/lookup_secret": true, "/credentials/webauthn": true}
+	if len(seenPaths) != len(want) {
+		t.Fatalf("paths = %v, want %d", seenPaths, len(want))
 	}
-	want := map[string]bool{"/credentials/totp": true, "/credentials/lookup_secret": true}
 	for _, p := range seenPaths {
 		if !want[p] {
 			t.Errorf("unexpected path %s", p)

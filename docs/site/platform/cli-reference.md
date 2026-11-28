@@ -5891,7 +5891,7 @@ jabali user
 
 #### `jabali user 2fa-reset`
 
-Strip TOTP + recovery codes from a user (CLI escape hatch when locked out)
+Strip TOTP, security keys and recovery codes from a user (CLI escape hatch when locked out)
 
 ```
 jabali user 2fa-reset <email|username|user-id>

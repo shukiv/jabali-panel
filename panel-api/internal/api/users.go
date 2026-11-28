@@ -142,7 +142,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, cfg UserHandlerConfig) {
 	g.DELETE("/admin/sessions/:id", middleware.RequireAdmin(), h.revokeSession)
 
 	// Admin-only 2FA reset for locked-out users (Kratos JSON-Patch
-	// removes totp + lookup_secret credentials).
+	// removes totp, lookup_secret and webauthn credentials).
 	g.POST("/admin/users/:id/2fa/reset", middleware.RequireAdmin(), h.reset2FA)
 	g.POST("/admin/users/:id/password/reset", middleware.RequireAdmin(), h.resetPassword)
 

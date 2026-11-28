@@ -27,7 +27,7 @@ jabali user unsuspend <id>
 
 ```bash
 jabali user password <email>            # generates new password, prints once
-jabali user 2fa-reset <email>           # strip TOTP + recovery codes (CLI escape hatch)
+jabali user 2fa-reset <email>           # strip TOTP, security keys + recovery codes (CLI escape hatch)
 ```
 
 ### Get an admin back in

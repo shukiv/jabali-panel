@@ -11,9 +11,10 @@ import (
 
 // reset2FA handles POST /admin/users/:id/2fa/reset.
 //
-// Strips totp + lookup_secret credentials from the user's Kratos
-// identity. Used when a user has lost their authenticator AND burned
-// through their recovery codes. The user keeps their password; on
+// Strips totp, lookup_secret and webauthn (security key) credentials from
+// the user's Kratos identity. Used when a user has lost their authenticator
+// or key AND burned through their recovery codes. The user keeps their
+// password and passkeys; on
 // next login they're at aal1 and can re-enrol from /profile.
 //
 // Admin-only (enforced by route registration). Returns:

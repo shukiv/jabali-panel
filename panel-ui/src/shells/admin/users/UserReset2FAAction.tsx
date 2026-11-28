@@ -1,5 +1,5 @@
-// UserReset2FAAction — controlled modal that strips TOTP + recovery
-// codes from a user's Kratos identity. Used when a user has lost their
+// UserReset2FAAction — controlled modal that strips TOTP, security keys
+// and recovery codes from a user's Kratos identity. Used when a user has lost their
 // authenticator AND burned through their recovery codes. The user
 // keeps their password; on next login they're at aal1 and can re-enrol
 // from /profile. The parent (UserList RowActions) drives `open` via
@@ -55,9 +55,9 @@ export const UserReset2FAAction = ({
       okButtonProps={{ danger: true }}
     >
       <p>
-        Removes the TOTP authenticator and recovery codes from{" "}
-        <strong>{userLabel}</strong>. The user keeps their password and can
-        re-enrol from their profile page after their next sign-in.
+        Removes the TOTP authenticator, security keys and recovery codes from{" "}
+        <strong>{userLabel}</strong>. The user keeps their password and passkeys,
+        and can re-enrol from their profile page after their next sign-in.
       </p>
       <p>Use only when the user has confirmed they cannot recover access.</p>
     </Modal>
