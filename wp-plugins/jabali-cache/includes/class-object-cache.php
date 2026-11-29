@@ -95,6 +95,14 @@ class Jabali_Cache_Object_Cache {
 	 */
 	const GEN_REFRESH_SECONDS = 5;
 
+	/**
+	 * A batched write goes to Redis in pieces of about this many serialized
+	 * bytes. Saving a post with many large revisions primes them all in one
+	 * batch, and one pipeline held a second full copy plus the send buffer on
+	 * top of the objects, which ran past a 1 GB memory limit.
+	 */
+	const BATCH_BYTES = 8388608;
+
 	public function __construct() {
 		$this->cfg    = Jabali_Cache_Config::load();
 		$this->prefix = $this->cfg['prefix'];
@@ -291,27 +299,46 @@ class Jabali_Cache_Object_Cache {
 			}
 			return $out;
 		}
-		// GH #607: one pipelined batch instead of a Redis round-trip per key.
+		// GH #607: pipelined batches instead of a Redis round-trip per key.
 		$ttl   = $this->ttl( $expire );
 		$items = array();
 		$keys  = array();
+		$bytes = 0;
 		foreach ( $data as $key => $value ) {
 			$id                           = $this->key( $key, $group );
 			$this->cache[ $group ][ $id ] = is_object( $value ) ? clone $value : $value;
-			$items[]                      = array( $id, $this->serialize( $value ), $ttl );
+			$raw                          = $this->serialize( $value );
+			$bytes                       += strlen( $raw );
+			$items[]                      = array( $id, $raw, $ttl );
 			$keys[]                       = $key;
 			$out[ $key ]                  = true; // runtime-only default when Redis is unavailable.
-		}
-		if ( $this->ensure() ) {
-			$this->redis_calls++;
-			$res = $this->client->set_many( $items );
-			foreach ( $keys as $i => $key ) {
-				if ( array_key_exists( $i, $res ) ) {
-					$out[ $key ] = (bool) $res[ $i ];
-				}
+			if ( $bytes >= self::BATCH_BYTES ) {
+				$this->send_set_batch( $items, $keys, $out );
+				$items = array();
+				$keys  = array();
+				$bytes = 0;
 			}
 		}
+		$this->send_set_batch( $items, $keys, $out );
 		return $out;
+	}
+
+	/**
+	 * @param array<int,array{0:string,1:string,2:int}> $items
+	 * @param array<int,int|string>                     $keys parallel to $items.
+	 * @param array<int|string,bool>                    $out
+	 */
+	private function send_set_batch( array $items, array $keys, array &$out ) {
+		if ( empty( $items ) || ! $this->ensure() ) {
+			return;
+		}
+		$this->redis_calls++;
+		$res = $this->client->set_many( $items );
+		foreach ( $keys as $i => $key ) {
+			if ( array_key_exists( $i, $res ) ) {
+				$out[ $key ] = (bool) $res[ $i ];
+			}
+		}
 	}
 
 	/**
@@ -347,17 +374,37 @@ class Jabali_Cache_Object_Cache {
 		$ttl   = $this->ttl( $expire );
 		$items = array();
 		$meta  = array(); // parallel to $items: [origKey, id, value].
+		$bytes = 0;
 		foreach ( $data as $key => $value ) {
 			$id = $this->key( $key, $group );
 			if ( isset( $this->cache[ $group ][ $id ] ) ) {
 				$out[ $key ] = false;
 				continue;
 			}
+			$raw     = $this->serialize( $value );
+			$bytes  += strlen( $raw );
 			$meta[]  = array( $key, $id, $value );
-			$items[] = array( $id, $this->serialize( $value ), $ttl );
+			$items[] = array( $id, $raw, $ttl );
+			if ( $bytes >= self::BATCH_BYTES ) {
+				$this->send_add_batch( $items, $meta, $group, $out );
+				$items = array();
+				$meta  = array();
+				$bytes = 0;
+			}
 		}
+		$this->send_add_batch( $items, $meta, $group, $out );
+		return $out;
+	}
+
+	/**
+	 * @param array<int,array{0:string,1:string,2:int}>       $items
+	 * @param array<int,array{0:int|string,1:string,2:mixed}> $meta parallel to $items.
+	 * @param string                                          $group
+	 * @param array<int|string,bool>                          $out
+	 */
+	private function send_add_batch( array $items, array $meta, $group, array &$out ) {
 		if ( empty( $items ) ) {
-			return $out;
+			return;
 		}
 		$res = null;
 		if ( $this->ensure() ) {
@@ -374,7 +421,6 @@ class Jabali_Cache_Object_Cache {
 				$out[ $m[0] ] = false;
 			}
 		}
-		return $out;
 	}
 
 	/**

@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [1.3.2] — 2026-11-29
+
+### Fixed
+- Saving a post with many large revisions no longer runs out of PHP memory. `wp_save_post_revision()` loads every revision and WordPress primes them through one `wp_cache_add_multiple()` call; `add_multiple()` and `set_multiple()` serialized the whole batch before sending one pipeline, so the serialized copy and the pipeline buffer sat on top of the objects (a page with 1,135 revisions of ~200 KB hit a 1 GB limit). The batch is now sent in pieces of about 8 MB (`BATCH_BYTES`); results and NX semantics are unchanged.
+
 ## [1.3.1] — 2026-11-25
 
 ### Fixed
