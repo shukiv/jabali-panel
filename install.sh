@@ -207,6 +207,9 @@ UNINSTALL FLAGS
   --dry-run            Print the module install plan (which optional modules
                        would install vs skip for JABALI_MODULES) and exit
                        without changing anything.
+  --preflight-only     Check the server meets the requirements (root, OS,
+                       CPU, systemd, RAM, free disk) and exit without
+                       changing anything.
   --uninstall          Remove Jabali (see above). Confirms unless --yes.
   --install-module KEY Install one optional module (quota|dns|mail|security|ftp)
                        onto an already-installed host, then exit.
@@ -233,6 +236,7 @@ _cli_token=""
 _cli_debug=""
 _cli_uninstall=""
 _cli_dry_run=""
+_cli_preflight_only=""
 _cli_yes=""
 _cli_purge_packages=""
 _cli_install_module=""
@@ -250,6 +254,7 @@ while [[ $# -gt 0 ]]; do
     --install-module)   _cli_install_module="${2:-}"; shift 2 ;;
     --yes|-y)     _cli_yes=1; shift ;;
     --dry-run)    _cli_dry_run=1; shift ;;
+    --preflight-only) _cli_preflight_only=1; shift ;;
     -h|--help)    usage; exit 0 ;;
     --)           shift; while [[ $# -gt 0 ]]; do _positional+=("$1"); shift; done ;;
     --*)          printf 'install.sh: unknown flag: %s\n' "$1" >&2; exit 64 ;;
@@ -20427,7 +20432,12 @@ SQL
 #   - piped: defaults to $0==$0    → run main (the user clearly invoked
 #                                    it, just via stdin)
 if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
-  if [[ -n "${_cli_uninstall:-}" ]]; then
+  if [[ -n "${_cli_preflight_only:-}" ]]; then
+    # The interactive installer runs this before its first screen, so a
+    # server that is too small stops before any questions (GH #2612).
+    preflight
+    exit 0
+  elif [[ -n "${_cli_uninstall:-}" ]]; then
     uninstall
   elif [[ -n "${_cli_install_module:-}" ]]; then
     install_module "$_cli_install_module"

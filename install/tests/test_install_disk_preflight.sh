@@ -11,6 +11,8 @@
 #      and skips a file that is already on (its 2 GB reads 4 KiB short).
 #   4. preflight runs first in main(), and checks the disk only on a fresh
 #      install (no checkout yet).
+#   5. --preflight-only (run by the interactive installer before its first
+#      screen) runs the checks and nothing else.
 #
 # Run from repo root:
 #     bash install/tests/test_install_disk_preflight.sh
@@ -87,8 +89,22 @@ done
 fn preflight | grep -qE '\[\[ -d "\$REPO_DIR" \]\] \|\| check_install_disk' \
   || { echo "FAIL: preflight doesn't check the disk on a fresh install only"; fail=1; }
 
+# --- 5. --preflight-only runs only the checks ---
+out=$(bash install.sh --preflight-only 2>&1) && rc=0 || rc=$?
+grep -q 'preflight checks' <<<"$out" || { echo "FAIL: --preflight-only did not run preflight (exit $rc)"; fail=1; }
+if grep -q 'J A B A L I' <<<"$out"; then
+  echo "FAIL: --preflight-only went on into the install (banner printed)"
+  fail=1
+fi
+if [[ $EUID -ne 0 && $rc -ne 1 ]]; then
+  echo "FAIL: --preflight-only as non-root exited $rc, want 1 (must run as root)"
+  fail=1
+fi
+grep -q -- '--preflight-only' <<<"$(bash install.sh --help)" \
+  || { echo "FAIL: install.sh --help does not list --preflight-only"; fail=1; }
+
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL"
   exit 1
 fi
-echo "PASS: a fresh install stops on a small disk before changing anything, and the build swap fits the free space (GH #2612)"
+echo "PASS: a fresh install stops on a small disk before changing anything (and before the installer asks anything), and the build swap fits the free space (GH #2612)"

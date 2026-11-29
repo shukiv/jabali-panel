@@ -47,6 +47,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "install.sh not found (pass --install-sh <path> or run from the repo root)")
 		os.Exit(1)
 	}
+	// Requirement checks first (GH #2612): a server that is too small stops
+	// before the first question, not after the last one.
+	if !dryRun {
+		if code := runPreflight(installSh); code != 0 {
+			os.Exit(code)
+		}
+	}
 	final, err := tea.NewProgram(tui.New(installSh, dryRun),
 		tea.WithInput(tty), tea.WithOutput(tty), tea.WithAltScreen()).Run()
 	if err != nil {
@@ -69,6 +76,26 @@ func main() {
 		}
 	}
 	os.Exit(fm.ExitCode)
+}
+
+// runPreflight runs `install.sh --preflight-only` with inherited stdio and
+// returns its exit code. 64 (unknown flag) means an install.sh older than the
+// flag; its own run still checks before installing, so that is not a failure.
+func runPreflight(installSh string) int {
+	cmd := exec.Command("bash", installSh, "--preflight-only")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = os.Environ()
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			if ee.ExitCode() == 64 {
+				return 0
+			}
+			return ee.ExitCode()
+		}
+		fmt.Fprintf(os.Stderr, "install.sh preflight failed: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // runDirect execs install.sh with inherited stdio (non-interactive path).
