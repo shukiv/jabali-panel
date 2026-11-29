@@ -4,7 +4,7 @@ Tags: redis, object cache, cache, performance, page cache
 Requires at least: 5.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -127,6 +127,9 @@ Only if your host does not already have one. On Jabali, nginx serves a FastCGI m
 Deactivating removes the `object-cache.php` drop-in cleanly, so WordPress reverts to its built-in non-persistent cache. Uninstalling removes the plugin's options. Your Redis data is just a cache and is safe to discard.
 
 == Changelog ==
+
+= 1.3.2 =
+* Saving a post that has many large revisions no longer runs out of PHP memory. WordPress loads every revision when a post is saved and caches them in one batch; the batch is now sent to Redis in pieces of about 8 MB instead of being copied whole first.
 
 = 1.3.1 =
 * When Redis refuses to let the site count its keys (on Jabali the site's Redis user may not run `SCAN`), `wp jabali-cache status`, `diagnose` and `stats` and the settings page say the count is not available instead of showing 0. `wp jabali-cache stats` prints `null` for values Redis refused.
