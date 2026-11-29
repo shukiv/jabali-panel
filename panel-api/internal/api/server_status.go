@@ -45,6 +45,15 @@ type AdminServerStatusHandlerConfig struct {
 	// in complain mode (GH #2078); the AppArmor alert leaves them out. Nil ⇒
 	// every non-enforcing profile is named.
 	AppArmorAcks repository.AppArmorModeAckRepository
+	// BackupSchedules and BackupDestinations feed the "no backups" alert: a
+	// server with no enabled schedule or no enabled destination takes no
+	// backups at all. Nil ⇒ no such alert.
+	BackupSchedules interface {
+		List(ctx context.Context) ([]models.BackupSchedule, error)
+	}
+	BackupDestinations interface {
+		ListEnabled(ctx context.Context) ([]models.BackupDestination, error)
+	}
 }
 
 // RegisterAdminServerStatusRoutes mounts GET /admin/server-status.
@@ -356,6 +365,9 @@ func (h *adminServerStatusHandler) get(c *gin.Context) {
 			})
 		}
 	}
+	if a := h.backupAlert(ctx); a != nil {
+		env.Alerts = append(env.Alerts, *a)
+	}
 	// JAB-179: the public demo must not expose the host fingerprint — hostname,
 	// internal IP, kernel, CPU model, disk sizes, exact software versions (a
 	// ready-made CVE list), or the process/user-slice lists. Rebuild an
@@ -371,6 +383,38 @@ func (h *adminServerStatusHandler) get(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, env)
+}
+
+// backupAlert warns when the server takes no backups: no enabled schedule, or
+// no enabled destination to send them to. A list that can't be read raises
+// nothing, so a database hiccup is never reported as missing backups.
+func (h *adminServerStatusHandler) backupAlert(ctx context.Context) *ServerStatusAlert {
+	if h.cfg.BackupSchedules == nil || h.cfg.BackupDestinations == nil {
+		return nil
+	}
+	dests, err := h.cfg.BackupDestinations.ListEnabled(ctx)
+	if err != nil {
+		return nil
+	}
+	schedules, err := h.cfg.BackupSchedules.List(ctx)
+	if err != nil {
+		return nil
+	}
+	scheduled := false
+	for _, s := range schedules {
+		if s.Enabled {
+			scheduled = true
+			break
+		}
+	}
+	if scheduled && len(dests) > 0 {
+		return nil
+	}
+	return &ServerStatusAlert{
+		Level:  "warning",
+		Kind:   "backup",
+		Detail: "no backups are scheduled — add a destination and a schedule under Backups",
+	}
 }
 
 // cacheMetrics serves GET /admin/server-status/cache-metrics (JAB-373 AC #7):
