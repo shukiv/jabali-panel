@@ -80,3 +80,26 @@ func TestRegrantRestoredPostgresCLI_GrantsTheLoadedDatabasesForTheAccount(t *tes
 		t.Errorf("a reply naming no PostgreSQL database regranted %v", gotNames)
 	}
 }
+
+// The printed reply leaves out the account metadata: it holds the database
+// users' password hashes and the domains' TLS private keys.
+func TestRestoreReplyForPrint_LeavesOutTheMetadata(t *testing.T) {
+	raw := json.RawMessage(`{"job_id":"01JJOB","staging_cleanup":"kept (recon mode)",` +
+		`"metadata":{"databases":[{"users":[{"password_hash":"*SECRETHASH","native_password_hash":"*NATIVEHASH"}]}],` +
+		`"ssl_certs":[{"key_pem":"-----BEGIN PRIVATE KEY-----"}]}}`)
+	out := string(restoreReplyForPrint(raw))
+	for _, leak := range []string{"SECRETHASH", "NATIVEHASH", "PRIVATE KEY", "password_hash", "key_pem"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("printed reply shows %q:\n%s", leak, out)
+		}
+	}
+	for _, want := range []string{`"job_id": "01JJOB"`, "kept (recon mode)", "bytes, not shown"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("printed reply lacks %q:\n%s", want, out)
+		}
+	}
+	// A reply with no metadata prints as it is.
+	if got := string(restoreReplyForPrint(json.RawMessage(`{"job_id":"01JJOB"}`))); !strings.Contains(got, `"job_id": "01JJOB"`) || strings.Contains(got, "not shown") {
+		t.Fatalf("reply without metadata: %s", got)
+	}
+}

@@ -451,14 +451,16 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 				out.StagingCleanup = "removed"
 			}
 		} else {
-			out.StagingCleanup = "kept (no stages applied)"
+			markRestoreStagingKept(stagingRoot)
+			out.StagingCleanup = "kept (no stages applied; " + keptRestoreNote + ")"
 		}
 	} else {
+		markRestoreStagingKept(filepath.Join(restoreStagingRoot(), req.JobID))
 		out.Warnings = append(out.Warnings,
 			"apply_staged=false — files materialized to "+
 				filepath.Join(restoreStagingRoot(), req.JobID)+
-				"; nothing applied to live system")
-		out.StagingCleanup = "kept (recon mode)"
+				"; nothing applied to live system; "+keptRestoreNote)
+		out.StagingCleanup = "kept (recon mode; " + keptRestoreNote + ")"
 	}
 	return out, nil
 }

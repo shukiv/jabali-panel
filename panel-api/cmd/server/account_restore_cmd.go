@@ -285,6 +285,23 @@ func regrantRestoredPostgresCLI(ctx context.Context, w io.Writer, ag dbops.Agent
 	}
 }
 
+// restoreReplyForPrint is the agent's reply as the operator sees it. The
+// account metadata is left out, whatever it holds: it carries the database
+// users' password hashes and the domains' TLS private keys, and the CLI
+// applies it without showing it.
+func restoreReplyForPrint(raw json.RawMessage) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		pretty, _ := json.MarshalIndent(raw, "  ", "  ")
+		return pretty
+	}
+	if md, ok := m["metadata"]; ok && len(md) > 0 && string(md) != "null" {
+		m["metadata"] = json.RawMessage(strconv.Quote(fmt.Sprintf("%d bytes, not shown", len(md))))
+	}
+	pretty, _ := json.MarshalIndent(m, "  ", "  ")
+	return pretty
+}
+
 func handleRestoreReply(w io.Writer, raw json.RawMessage, apply bool,
 	applyMeta func(json.RawMessage), ensureUser func(accountRestoreUserBlock) error) {
 	var resp struct {
@@ -477,8 +494,7 @@ Examples:
 				return fmt.Errorf("agent backup.restore: %w", err)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "✓ agent returned:")
-			pretty, _ := json.MarshalIndent(json.RawMessage(raw), "  ", "  ")
-			fmt.Fprintln(cmd.OutOrStdout(), "  "+string(pretty))
+			fmt.Fprintln(cmd.OutOrStdout(), "  "+string(restoreReplyForPrint(raw)))
 
 			handleRestoreReply(cmd.OutOrStdout(), raw, applyFlag,
 				func(meta json.RawMessage) { applyPanelMetadata(ctx, cmd, meta) },
