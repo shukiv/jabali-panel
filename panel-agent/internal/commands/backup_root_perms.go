@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -99,6 +100,7 @@ func ensureRestoreStaging() error {
 	if err := secureRestoreStaging(root); err != nil {
 		return fmt.Errorf("%s: %w", restoreStagingRoot(), err)
 	}
+	evictKeptRestoreStages(time.Now())
 	return nil
 }
 

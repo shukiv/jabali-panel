@@ -170,7 +170,7 @@ jabali backup schedule list
 jabali backup schedule create --kind account_full --user <id> --destination daily-offsite --cron "0 3 * * *" --keep-daily 7 --keep-weekly 4
 jabali backup schedule run-now <id>
 
-# Restore one account from a snapshot (--apply=false only stages it)
+# Restore one account from a snapshot (--apply=false only stages it; the staged copy is removed after 24 hours)
 jabali backup account-restore --user <name> --destination daily-offsite --snapshot <id> --force
 
 # System restore from a restic repository

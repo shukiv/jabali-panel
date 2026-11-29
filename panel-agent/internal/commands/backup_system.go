@@ -523,6 +523,9 @@ func systemRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 		} else {
 			out.Applied = append(out.Applied, "staging cleaned: "+stagingRoot)
 		}
+	} else {
+		markRestoreStagingKept(stagingRoot)
+		out.ApplyWarnings = append(out.ApplyWarnings, "staging kept at "+stagingRoot+"; "+keptRestoreNote)
 	}
 	return out, nil
 }

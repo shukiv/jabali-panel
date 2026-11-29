@@ -68,7 +68,8 @@ DB carries the real admin), then runs `jabali system restore … --include-accou
 
 To inspect before applying, run the same restore with `--apply=false` — it stages
 files under `/var/lib/jabali-backups/restore-staging/<job-id>/<stage>/` for
-review, then re-run with `--apply`.
+review, then re-run with `--apply`. The staged copy is removed automatically
+24 hours after that restore, so review it within a day.
 
 ## Step 3 — Repoint DNS and re-issue certificates
 

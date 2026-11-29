@@ -281,8 +281,9 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	out.Stages = stageResults
 
 	if !apply {
-		out.Warnings = append(out.Warnings, "apply_staged=false — extracted to "+staging+"; nothing applied")
-		out.StagingCleanup = "kept (recon mode)"
+		markRestoreStagingKept(staging)
+		out.Warnings = append(out.Warnings, "apply_staged=false — extracted to "+staging+"; nothing applied; "+keptRestoreNote)
+		out.StagingCleanup = "kept (recon mode; " + keptRestoreNote + ")"
 		return &out, nil
 	}
 
@@ -306,7 +307,8 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 			out.StagingCleanup = "removed"
 		}
 	} else {
-		out.StagingCleanup = "kept (no stages applied)"
+		markRestoreStagingKept(staging)
+		out.StagingCleanup = "kept (no stages applied; " + keptRestoreNote + ")"
 	}
 	return &out, nil
 }

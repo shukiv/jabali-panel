@@ -148,6 +148,10 @@ func backupCreateHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 	if !backupUsernameRE.MatchString(req.Username) {
 		return nil, bkInvalidArg("username must match ^[a-z][a-z0-9_-]{0,31}$")
 	}
+	// Nightly on a server with backups, so a kept restore stage goes on time
+	// even when no other restore runs. ensureRestoreStaging secures the folder
+	// first and then sweeps it; a failure there is the next restore's to report.
+	_ = ensureRestoreStaging()
 
 	if existing, ok := defaultJobSlots.acquire("backup", req.UserID, req.RepoURL, req.JobID); !ok {
 		return nil, fmt.Errorf("backup already running for user_id=%s repo=%s job=%s", req.UserID, req.RepoURL, existing)
