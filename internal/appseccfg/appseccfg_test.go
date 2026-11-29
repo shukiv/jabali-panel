@@ -1,6 +1,8 @@
 package appseccfg
 
 import (
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -38,7 +40,9 @@ func TestRender_HeaderAndInband(t *testing.T) {
 	mustContain(t, out, "default_remediation: ban", "default remediation")
 	// GH #1044: oversize request bodies inspect-partial-then-pass instead of
 	// being dropped (the 10 MB body-size drop blocked large DB-restore chunks).
-	mustContain(t, out, "on_load:\n - apply:\n    - SetBodySizeExceededAction(\"partial\")\n", "GH#1044 body-size partial hook")
+	// The 128 KB body limit keeps a large body's check within the bouncer's
+	// timeout.
+	mustContain(t, out, "on_load:\n - apply:\n    - SetMaxBodySize(131072)\n    - SetBodySizeExceededAction(\"partial\")\n", "128 KB cap + GH#1044 partial hook")
 	// on_load must run before inband_rules (it's a startup hook).
 	if strings.Index(out, "on_load:") > strings.Index(out, "inband_rules:") {
 		t.Fatal("on_load must precede inband_rules")
@@ -174,6 +178,18 @@ func TestRenderAcquis_OffSingular(t *testing.T) {
 	mustNotContain(t, out, "appsec_configs:", "no plural list when off")
 	mustContain(t, out, "listen_addr: 127.0.0.1:7422\n", "listener addr")
 	mustContain(t, out, "source: appsec\n", "appsec source")
+}
+
+// CrowdSec runs one AppSec routine unless the acquis says otherwise, and then
+// one slow body holds up every request on the box. Both acquis forms carry it.
+func TestRenderAcquis_Routines(t *testing.T) {
+	n := AppsecRoutines()
+	if n < 1 || n > MaxAppsecRoutines || n > max(1, runtime.NumCPU()) {
+		t.Fatalf("AppsecRoutines() = %d, want 1..min(NumCPU=%d, %d)", n, runtime.NumCPU(), MaxAppsecRoutines)
+	}
+	want := "routines: " + strconv.Itoa(n) + "\n"
+	mustContain(t, RenderAcquis(Opts{}), want, "singular acquis sets routines")
+	mustContain(t, RenderAcquis(Opts{BotDetection: "balanced", BotConfigs: []string{"crowdsecurity/x"}}), want, "plural acquis sets routines")
 }
 
 func TestRenderAcquis_OnComposesSortedLeafConfigs(t *testing.T) {

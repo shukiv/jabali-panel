@@ -11393,6 +11393,16 @@ install_crowdsec_appsec() {
   local acquis_dir="/etc/crowdsec/acquis.d"
   install -d -m 0755 "$acquis_dir"
   local acquis_file="$acquis_dir/jabali-appsec.yaml"
+  # routines: requests the AppSec engine inspects at once — one per CPU, at
+  # most 4 (same as appseccfg.AppsecRoutines). CrowdSec's default is 1, and
+  # then one slow request holds up every other request on the box.
+  local _appsec_routines
+  _appsec_routines="$(nproc 2>/dev/null || echo 1)"
+  if ! [[ "$_appsec_routines" =~ ^[0-9]+$ ]] || [[ "$_appsec_routines" -lt 1 ]]; then
+    _appsec_routines=1
+  elif [[ "$_appsec_routines" -gt 4 ]]; then
+    _appsec_routines=4
+  fi
   # AppSec bot detection (CrowdSec 1.8) composes extra appsec-configs into
   # this acquis via the plural `appsec_configs:` key — written by the agent
   # (security.crowdsec.appsec.botdetection.set) and owned by it while on.
@@ -11401,10 +11411,15 @@ install_crowdsec_appsec() {
   # composition back to OFF on every `jabali update`; the `rm -f` (reachable
   # via `jabali repair` / a half-failed update / a hand-deleted config) would
   # delete the acquis entirely, leaving a bot-on box with NO AppSec listener
-  # after the next crowdsec restart. So on a plural acquis: touch nothing. The
-  # agent rewrites it to the singular form when the operator turns it off.
+  # after the next crowdsec restart. So on a plural acquis: touch nothing but
+  # the routines line, which the agent writes in the same place. The agent
+  # rewrites it to the singular form when the operator turns it off.
   if [[ -f "$acquis_file" ]] && grep -qE '^appsec_configs:' "$acquis_file"; then
-    _log "AppSec acquis is in bot-detection composition mode (agent-managed) — leaving it intact"
+    _log "AppSec acquis is in bot-detection composition mode (agent-managed) — keeping its composition"
+    if ! grep -qxF "routines: ${_appsec_routines}" "$acquis_file"; then
+      _log "AppSec acquis: routines: ${_appsec_routines}"
+      sed -i -e '/^routines:/d' -e "s/^source: appsec\$/routines: ${_appsec_routines}\\nsource: appsec/" "$acquis_file"
+    fi
   elif [[ ! -f "$_appsec_cfg" ]]; then
     if [[ "$_appsec_deferred" -eq 1 ]]; then
       _log "AppSec acquis: waits for the config (written after the panel binary is built)"
@@ -11413,7 +11428,7 @@ install_crowdsec_appsec() {
     fi
     rm -f "$acquis_file"   # drop any stale singular acquis from a prior partial run
   else
-  local desired_acquis=$'# Managed by jabali install.sh — M27 AppSec geoblock.\n# TCP loopback listener. crowdsec-nginx-bouncer dials this via\n# APPSEC_URL=http://127.0.0.1:7422. Not exposed outside the host.\nappsec_config: crowdsecurity/jabali-appsec\nlabels:\n  type: appsec\nlisten_addr: 127.0.0.1:7422\nsource: appsec\n'
+  local desired_acquis=$'# Managed by jabali install.sh — M27 AppSec geoblock.\n# TCP loopback listener. crowdsec-nginx-bouncer dials this via\n# APPSEC_URL=http://127.0.0.1:7422. Not exposed outside the host.\nappsec_config: crowdsecurity/jabali-appsec\nlabels:\n  type: appsec\nlisten_addr: 127.0.0.1:7422\n'"routines: ${_appsec_routines}"$'\nsource: appsec\n'
   if [[ ! -f "$acquis_file" ]] || ! cmp -s <(printf '%s' "$desired_acquis") "$acquis_file"; then
     _log "writing $acquis_file"
     local tmp

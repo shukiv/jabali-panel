@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 )
 
@@ -893,15 +894,19 @@ fi
 				return nil
 			}
 			cfg := "/etc/crowdsec/appsec-configs/jabali-appsec.yaml"
+			// The acquisition (listener, routines) counts too: a reload
+			// rebuilds the listener, so it needs the same check after.
 			before, _ := os.ReadFile(cfg)
+			beforeAcquis, _ := os.ReadFile(crowdsecctl.AppsecAcquisPath)
 			if err := run("", "bash", "-c",
 				"source "+installSh+" && install_crowdsec_appsec"); err != nil {
 				fmt.Printf("  (install_crowdsec_appsec failed: %v — continuing)\n", err)
 				return nil
 			}
 			after, _ := os.ReadFile(cfg)
-			if string(before) != string(after) {
-				fmt.Println("  (jabali-appsec.yaml changed — reloading crowdsec)")
+			afterAcquis, _ := os.ReadFile(crowdsecctl.AppsecAcquisPath)
+			if string(before) != string(after) || string(beforeAcquis) != string(afterAcquis) {
+				fmt.Println("  (AppSec config or acquisition changed — reloading crowdsec)")
 				if err := run("", "bash", "-c", "systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec || true"); err != nil {
 					fmt.Printf("  (crowdsec reload failed: %v — continuing)\n", err)
 				}
