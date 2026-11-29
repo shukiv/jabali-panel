@@ -36,6 +36,7 @@ Multiple destinations per backup are supported — restic writes to each.
 
 - Pick the backup kind, the user(s) (for `account_full`), the destination, the cron schedule, and the retention policy.
 - Schedules become `systemd` system timers managed by the agent.
+- A server with no enabled schedule, or no enabled destination, takes no backups at all. The Server Status page, the dashboard's Alerts tab and the admin header badge then show the warning "no backups are scheduled" until both are set up.
 
 Retention policies use restic's `--keep-daily`, `--keep-weekly` and `--keep-monthly` rules, applied once a day to whole backups: a backup's snapshots are kept or forgotten together, so a restore point is never partial. See [Backup Schedules](./admin/backup-schedules.md#retention-application).
 
