@@ -414,3 +414,23 @@ func TestAddExclusion_SameScopePastRowCountIsStored(t *testing.T) {
 		t.Fatalf("same scope past %d rows: err = %v, want stored", appseccfg.MaxOperatorExclusions, err)
 	}
 }
+
+// The CLI and the panel share one check: a duplicate is refused, and so is an
+// entry that would open a scope past the render limit.
+func TestCheckNewExclusion(t *testing.T) {
+	rows := []models.CRSRuleExclusion{{ID: "1", Host: blogWP.Host, URIPrefix: blogWP.URIPrefix, RuleID: blogWP.RuleID}}
+	if err := CheckNewExclusion(rows, blogWP); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("duplicate: err = %v, want ErrDuplicate", err)
+	}
+	var full []models.CRSRuleExclusion
+	for i := 0; i < appseccfg.MaxOperatorExclusions; i++ {
+		full = append(full, models.CRSRuleExclusion{ID: fmt.Sprint(i), Host: "h.example.com", URIPrefix: fmt.Sprintf("/p%d/", i), RuleID: "942100"})
+	}
+	if err := CheckNewExclusion(full, blogWP); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("new scope past the limit: err = %v, want ErrTooMany", err)
+	}
+	more := appseccfg.Exclusion{Host: "h.example.com", URIPrefix: "/p0/", RuleID: "933100"}
+	if err := CheckNewExclusion(full, more); err != nil {
+		t.Fatalf("new id on an existing scope: err = %v, want nil", err)
+	}
+}

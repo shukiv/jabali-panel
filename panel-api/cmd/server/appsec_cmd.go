@@ -307,6 +307,14 @@ func writeCRSPluginBefore(cmd *cobra.Command) (changed bool, list []appseccfg.Ex
 				modes = append(modes, appseccfg.HostMode{Host: m.Host, Mode: m.Mode, Note: m.Note})
 			}
 			operatorKnown = true
+			// Never a silent cut: the file only carries a comment, and a stored
+			// exclusion that doesn't render leaves the site blocked.
+			if n := appseccfg.RenderOverflow(list); n > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"WARNING: %d operator exclusion rule(s) past the limit of %d are NOT rendered, so those exclusions do not apply. "+
+						"Exclusions with the same host and path share one rule; remove scopes with `jabali appsec exclusion rm`.\n",
+					n, appseccfg.MaxOperatorExclusions)
+			}
 		}
 	}
 

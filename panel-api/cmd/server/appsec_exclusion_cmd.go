@@ -69,6 +69,15 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 				return err
 			}
 			host, uriPrefix, ruleID = e.Host, e.URIPrefix, e.RuleID
+			// The same checks as the panel: a CLI add past the render limit was
+			// stored and then silently left out of the WAF.
+			rows, err := crsExclRepo().List(ctx)
+			if err != nil {
+				return fmt.Errorf("list exclusions: %w", err)
+			}
+			if err := appsecops.CheckNewExclusion(rows, e); err != nil {
+				return err
+			}
 			row := &models.CRSRuleExclusion{
 				ID: ids.NewULID(), Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note,
 				WPLoginOnly: e.WPLoginOnly,
