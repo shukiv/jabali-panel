@@ -39,7 +39,9 @@ never silently challenges traffic on a domain the operator didn't choose:
 
 Oversized request bodies are inspected up to the AppSec limit and then passed
 (the `partial` body-size action) rather than dropped, so large uploads on
-`/api/v1/*` are not blocked before the panel's own allowlist runs.
+`/api/v1/*` are not blocked before the panel's own allowlist runs. The engine
+checks up to four requests at once (one per CPU), so one slow request does not
+hold up the others.
 
 ### Paths that skip the challenge
 

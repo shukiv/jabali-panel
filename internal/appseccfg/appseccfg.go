@@ -14,9 +14,31 @@
 package appseccfg
 
 import (
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 )
+
+// MaxBodyBytes is the AppSec engine's body limit (SetMaxBodySize); see the
+// on_load comment in Render for what happens past it. CrowdSec's default is
+// 10 MB, and the check costs a few ms per KB, so a 1.9 MB page-builder save
+// took 8 s on the test box; at 128 KB the slowest body measured took 0.9 s,
+// well within the bouncer's APPSEC_PROCESS_TIMEOUT (2026-11-29).
+// SetMaxBodySize ships with SetBodySizeExceededAction (crowdsec #4355, 1.7.8).
+const MaxBodyBytes = 128 * 1024
+
+// MaxAppsecRoutines caps the AppSec engine's parallel routines.
+const MaxAppsecRoutines = 4
+
+// AppsecRoutines is the number of requests the AppSec engine inspects at once:
+// one per CPU, at most MaxAppsecRoutines. CrowdSec's default is 1, so one slow
+// request made every other request on the box wait behind it. Each routine
+// adds ~4 MB RSS.
+// install.sh computes the same value (min(nproc, 4)) for its copy of the acquis.
+func AppsecRoutines() int {
+	return max(1, min(runtime.NumCPU(), MaxAppsecRoutines))
+}
 
 // Opts is everything a caller must supply. Inband is the presence-gated
 // rule list (caller decides which files exist). Mode is
@@ -469,16 +491,17 @@ func Render(o Opts) string {
 	// an opaque "403 CrowdSec Access Forbidden". The 10 MB default surfaced
 	// once the DB-restore chunk size was bumped to 80 MB (#1394); it also bit
 	// every other big-body panel route. Switch the oversize behaviour from
-	// "drop" to "partial": the first 10 MB is still inspected (WAF attacks
-	// live in the first bytes, and the inspection cost stays bounded — we do
-	// NOT raise max_body_size), but an oversized body is then PASSED instead
+	// "drop" to "partial": the first MaxBodyBytes are still inspected (WAF
+	// attacks live in the first bytes, and the inspection cost stays bounded —
+	// see MaxBodyBytes), but an oversized body is then PASSED instead
 	// of blocked. This is engine-wide (the AppSec listener is shared by every
 	// vhost), which is the deliberate tradeoff: no vhost blocks purely on
-	// body size, all vhosts keep full inspection of the first 10 MB. Set via
+	// body size, all vhosts keep full inspection of the first MaxBodyBytes. Set via
 	// the on_load hook (the supported mechanism — max_body_size /
 	// body_size_exceeded_action are not plain AppsecConfig fields).
 	b.WriteString("on_load:\n")
 	b.WriteString(" - apply:\n")
+	b.WriteString("    - SetMaxBodySize(" + strconv.Itoa(MaxBodyBytes) + ")\n")
 	b.WriteString("    - SetBodySizeExceededAction(\"partial\")\n")
 
 	b.WriteString("inband_rules:\n")
@@ -722,6 +745,7 @@ func RenderAcquis(o Opts) string {
 	b.WriteString("labels:\n")
 	b.WriteString("  type: appsec\n")
 	b.WriteString("listen_addr: " + AppsecListenAddr + "\n")
+	b.WriteString("routines: " + strconv.Itoa(AppsecRoutines()) + "\n")
 	b.WriteString("source: appsec\n")
 	return b.String()
 }
