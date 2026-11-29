@@ -1,0 +1,79 @@
+package appseccfg
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// Entries that share host, prefix and login setting render as one rule that
+// drops all their ids; each id is still dropped only in its own scope.
+func TestRenderExclusions_OneRulePerScope(t *testing.T) {
+	list := []Exclusion{
+		{Host: "Blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "932100", Note: "snippets"},
+		{Host: "blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "941100", Note: "snippets"},
+		{Host: "blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "942100"},
+		{Host: "blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "933100", WPLoginOnly: true},
+		{Host: "blog.example.com", URIPrefix: "/wp-admin/", RuleID: "932100"},
+	}
+	out := RenderExclusions(list)
+	if n := strings.Count(out, "SecRule REQUEST_HEADERS:Host"); n != 3 {
+		t.Fatalf("want 3 rules (3 scopes), got %d:\n%s", n, out)
+	}
+	if n := strings.Count(out, "# snippets\n"); n != 1 {
+		t.Errorf("a shared note should print once, got %d", n)
+	}
+	rules := strings.Split(out, "SecRule REQUEST_HEADERS:Host")[1:]
+	find := func(uri string, login bool) string {
+		for _, r := range rules {
+			if strings.Contains(r, "@beginsWith "+uri+"\"") && strings.Contains(r, "wordpress_logged_in_") == login {
+				return r
+			}
+		}
+		t.Fatalf("no rule for %s login=%v:\n%s", uri, login, out)
+		return ""
+	}
+	open := find("/wp-json/code-snippets/", false)
+	if !strings.Contains(open, `,ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"`) ||
+		strings.Contains(open, "933100") {
+		t.Errorf("open snippets rule must drop exactly 932100, 941100, 942100:\n%s", open)
+	}
+	gated := find("/wp-json/code-snippets/", true)
+	if !strings.Contains(gated, `"t:none,ctl:ruleRemoveById=933100"`) || !strings.Contains(gated, "@streq POST") {
+		t.Errorf("login-only id must stay behind the POST + cookie links:\n%s", gated)
+	}
+	admin := find("/wp-admin/", false)
+	if !strings.Contains(admin, `,ctl:ruleRemoveById=932100"`) || strings.Contains(admin, "941100") {
+		t.Errorf("/wp-admin/ rule must drop only its own id:\n%s", admin)
+	}
+	for _, r := range rules {
+		if !strings.Contains(r, TraversalGuard) {
+			t.Errorf("every rule keeps the traversal guard:\n%s", r)
+		}
+	}
+}
+
+// The render cap counts scopes, not ids: a thousand ids on one endpoint is
+// one rule; one scope past the cap is reported, never silently dropped.
+func TestRenderExclusions_CapCountsScopes(t *testing.T) {
+	var one []Exclusion
+	for i := 0; i < 2*maxOperatorExclusions; i++ {
+		one = append(one, Exclusion{Host: "h.example.com", URIPrefix: "/editor/", RuleID: fmt.Sprint(900000 + i)})
+	}
+	if out := RenderExclusions(one); strings.Contains(out, "NOT rendered") || strings.Count(out, "SecRule REQUEST_HEADERS:Host") != 1 {
+		t.Fatalf("one scope must render as one rule")
+	}
+	if !FitsRenderCap(one) {
+		t.Fatal("FitsRenderCap refused one scope")
+	}
+	var many []Exclusion
+	for i := 0; i <= maxOperatorExclusions; i++ {
+		many = append(many, Exclusion{Host: "h.example.com", URIPrefix: fmt.Sprintf("/p%d/", i), RuleID: "942100"})
+	}
+	if FitsRenderCap(many) {
+		t.Fatal("FitsRenderCap accepted one scope past the cap")
+	}
+	if !strings.Contains(RenderExclusions(many), "# !! 1 further exclusion scope(s) NOT rendered") {
+		t.Fatal("a scope past the cap must be reported")
+	}
+}

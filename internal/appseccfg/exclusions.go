@@ -2,6 +2,7 @@ package appseccfg
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -221,16 +222,17 @@ func RenderExclusions(list []Exclusion) string {
 	b.WriteString("# would apply the exclusion to every tenant that happens to use that path.\n")
 	b.WriteString("# The last link refuses a URI with a \"..\" segment, which nginx would serve\n")
 	b.WriteString("# outside the prefix (see TraversalGuard). A WordPress-login entry adds two\n")
-	b.WriteString("# more links: only a POST carrying a wordpress_logged_in_ cookie.\n")
+	b.WriteString("# more links: only a POST carrying a wordpress_logged_in_ cookie. Entries with\n")
+	b.WriteString("# the same host, prefix and login setting share one rule that drops all their ids.\n")
 
-	id := OperatorExclusionIDBase
-	rendered := 0
+	// Entries with the same scope (host, URI prefix, WordPress-login only)
+	// render as ONE chained rule whose last link drops every rule id of that
+	// scope: the same requests lose the same rules, but a site that needs a
+	// hundred ids on one editor endpoint costs one rule per request, not a
+	// hundred.
+	var groups []*exclusionGroup
+	byScope := map[exclusionScope]*exclusionGroup{}
 	for _, e := range sorted {
-		if rendered >= maxOperatorExclusions {
-			fmt.Fprintf(&b, "# !! %d further exclusion(s) NOT rendered — limit of %d reached.\n",
-				len(sorted)-rendered, maxOperatorExclusions)
-			break
-		}
 		if err := ValidateExclusion(e); err != nil {
 			// %q, never %s: an invalid entry is by definition untrusted, and a
 			// raw newline in any field would end this comment and load the rest
@@ -239,22 +241,73 @@ func RenderExclusions(list []Exclusion) string {
 			fmt.Fprintf(&b, "# SKIPPED (%q %q rule %q): %v\n", e.Host, e.URIPrefix, e.RuleID, err)
 			continue
 		}
-		host := strings.ToLower(strings.TrimSpace(e.Host))
-		uri := strings.TrimSpace(e.URIPrefix)
-		if e.Note != "" {
-			fmt.Fprintf(&b, "# %s\n", strings.TrimSpace(e.Note))
+		s := scopeOf(e)
+		g := byScope[s]
+		if g == nil {
+			g = &exclusionGroup{scope: s}
+			byScope[s] = g
+			groups = append(groups, g)
 		}
-		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:1,pass,nolog,chain\"\n", host, id)
-		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", uri)
-		if e.WPLoginOnly {
+		g.rules = append(g.rules, strings.TrimSpace(e.RuleID))
+		if n := strings.TrimSpace(e.Note); n != "" && !slices.Contains(g.notes, n) {
+			g.notes = append(g.notes, n)
+		}
+	}
+
+	id := OperatorExclusionIDBase
+	for i, g := range groups {
+		if i >= maxOperatorExclusions {
+			fmt.Fprintf(&b, "# !! %d further exclusion scope(s) NOT rendered — limit of %d reached.\n",
+				len(groups)-i, maxOperatorExclusions)
+			break
+		}
+		for _, n := range g.notes {
+			fmt.Fprintf(&b, "# %s\n", n)
+		}
+		drops := "ctl:ruleRemoveById=" + strings.Join(g.rules, ",ctl:ruleRemoveById=")
+		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:1,pass,nolog,chain\"\n", g.scope.host, id)
+		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", g.scope.uri)
+		if g.scope.wpLoginOnly {
 			fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
 			b.WriteString("    SecRule REQUEST_METHOD \"@streq POST\" \"t:none,chain\"\n")
-			fmt.Fprintf(&b, "    SecRule REQUEST_COOKIES_NAMES \"@rx ^wordpress_logged_in_\" \"t:none,ctl:ruleRemoveById=%s\"\n", strings.TrimSpace(e.RuleID))
+			fmt.Fprintf(&b, "    SecRule REQUEST_COOKIES_NAMES \"@rx ^wordpress_logged_in_\" \"t:none,%s\"\n", drops)
 		} else {
-			fmt.Fprintf(&b, "    %s,ctl:ruleRemoveById=%s\"\n", TraversalGuard, strings.TrimSpace(e.RuleID))
+			fmt.Fprintf(&b, "    %s,%s\"\n", TraversalGuard, drops)
 		}
 		id++
-		rendered++
 	}
 	return b.String()
+}
+
+// exclusionScope is what one rendered rule matches: host, URI prefix and
+// whether only a logged-in WordPress POST.
+type exclusionScope struct {
+	host, uri   string
+	wpLoginOnly bool
+}
+
+type exclusionGroup struct {
+	scope exclusionScope
+	rules []string
+	notes []string
+}
+
+func scopeOf(e Exclusion) exclusionScope {
+	return exclusionScope{
+		host:        strings.ToLower(strings.TrimSpace(e.Host)),
+		uri:         strings.TrimSpace(e.URIPrefix),
+		wpLoginOnly: e.WPLoginOnly,
+	}
+}
+
+// FitsRenderCap reports whether every entry of list renders: at most
+// MaxOperatorExclusions scopes of CRS rule-id exclusions (each scope is one
+// rule, however many ids it drops), and at most as many exclusions that name
+// an AppSec rule (one rule each).
+func FitsRenderCap(list []Exclusion) bool {
+	scopes := map[exclusionScope]bool{}
+	for _, e := range crsExclusions(list) {
+		scopes[scopeOf(e)] = true
+	}
+	return len(scopes) <= maxOperatorExclusions && len(RuleNameExclusions(list)) <= maxOperatorExclusions
 }
