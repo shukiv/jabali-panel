@@ -22,6 +22,7 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 - **Policy mode** — `block` (default) or `log-only`. Log-only is useful when adopting a new rule pack to gauge false-positive rate before enforcing.
 - **Per-rule exception** — exclude a specific rule for a specific URL path or for a specific user (drop the rule from the inspector configuration).
+  Exceptions on the same host and path (and the same WordPress-login setting) share one WAF rule that drops all their rule ids, so a code-editor endpoint that needs many ids costs one check per request. Up to 900 such host + path scopes render.
 - **Per-domain exception** — exclude all AppSec checks for a domain (rarely useful; documented for completeness).
 
 ## Bot detection (CrowdSec 1.8)

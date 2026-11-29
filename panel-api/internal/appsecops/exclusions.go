@@ -26,8 +26,10 @@ import (
 // ErrDuplicate means an exclusion with the same host, path and rule is stored.
 var ErrDuplicate = errors.New("an exclusion for this host, path and rule already exists")
 
-// ErrTooMany means the store holds as many exclusions as the renderer writes.
-var ErrTooMany = fmt.Errorf("the limit of %d operator exclusions is reached", appseccfg.MaxOperatorExclusions)
+// ErrTooMany means the entry would not render: its host and path would be one
+// scope past the renderer's limit (each scope is one rule, however many rule
+// ids it drops), or it names an AppSec rule past that limit.
+var ErrTooMany = fmt.Errorf("the limit of %d exclusion scopes (host + path) is reached", appseccfg.MaxOperatorExclusions)
 
 // InvalidError is a ValidateExclusion refusal. Nothing was stored.
 type InvalidError struct{ Err error }
@@ -137,7 +139,11 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 	if hasExclusion(rows, e) {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrDuplicate
 	}
-	if len(rows) >= appseccfg.MaxOperatorExclusions {
+	list := make([]appseccfg.Exclusion, 0, len(rows)+1)
+	for _, r := range rows {
+		list = append(list, ExclusionOf(r))
+	}
+	if !appseccfg.FitsRenderCap(append(list, e)) {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrTooMany
 	}
 

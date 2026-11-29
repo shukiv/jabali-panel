@@ -400,3 +400,17 @@ func TestListExclusions_NamesTheManagedApp(t *testing.T) {
 		}
 	}
 }
+
+// The cap counts scopes: another rule id on a host and path that already has
+// exclusions is one more drop in the same rule, so it is stored.
+func TestAddExclusion_SameScopePastRowCountIsStored(t *testing.T) {
+	e, _ := exclEnv()
+	for i := 0; i < appseccfg.MaxOperatorExclusions; i++ {
+		e.excl.rows = append(e.excl.rows, models.CRSRuleExclusion{
+			ID: fmt.Sprint(i), Host: blogWP.Host, URIPrefix: blogWP.URIPrefix, RuleID: fmt.Sprint(900000 + i),
+		})
+	}
+	if _, _, err := AddExclusion(context.Background(), e.deps, blogWP); err != nil {
+		t.Fatalf("same scope past %d rows: err = %v, want stored", appseccfg.MaxOperatorExclusions, err)
+	}
+}
