@@ -248,7 +248,9 @@ func RenderExclusions(list []Exclusion) string {
 			byScope[s] = g
 			groups = append(groups, g)
 		}
-		g.rules = append(g.rules, strings.TrimSpace(e.RuleID))
+		if id := strings.TrimSpace(e.RuleID); !slices.Contains(g.rules, id) {
+			g.rules = append(g.rules, id)
+		}
 		if n := strings.TrimSpace(e.Note); n != "" && !slices.Contains(g.notes, n) {
 			g.notes = append(g.notes, n)
 		}
@@ -305,9 +307,16 @@ func scopeOf(e Exclusion) exclusionScope {
 // rule, however many ids it drops), and at most as many exclusions that name
 // an AppSec rule (one rule each).
 func FitsRenderCap(list []Exclusion) bool {
+	return RenderOverflow(list) == 0
+}
+
+// RenderOverflow is how many rules of list would not render: CRS scopes past
+// MaxOperatorExclusions plus AppSec rule-name exclusions past it. Callers that
+// write the file report it, so a cut is never silent.
+func RenderOverflow(list []Exclusion) int {
 	scopes := map[exclusionScope]bool{}
 	for _, e := range crsExclusions(list) {
 		scopes[scopeOf(e)] = true
 	}
-	return len(scopes) <= maxOperatorExclusions && len(RuleNameExclusions(list)) <= maxOperatorExclusions
+	return max(0, len(scopes)-maxOperatorExclusions) + max(0, len(RuleNameExclusions(list))-maxOperatorExclusions)
 }

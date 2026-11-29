@@ -73,6 +73,24 @@ type ExclusionView struct {
 	ManagedApp       string `json:"managed_app,omitempty"`
 }
 
+// CheckNewExclusion is what every writer checks before storing e next to rows:
+// ErrDuplicate when the same host, path and rule is stored, ErrTooMany when e
+// would not render. The panel and `jabali appsec exclusion add` share it, so
+// neither can store an entry the WAF silently leaves out.
+func CheckNewExclusion(rows []models.CRSRuleExclusion, e appseccfg.Exclusion) error {
+	if hasExclusion(rows, e) {
+		return ErrDuplicate
+	}
+	list := make([]appseccfg.Exclusion, 0, len(rows)+1)
+	for _, r := range rows {
+		list = append(list, ExclusionOf(r))
+	}
+	if !appseccfg.FitsRenderCap(append(list, e)) {
+		return ErrTooMany
+	}
+	return nil
+}
+
 // ExclusionOf is the rendered form of a stored row. Every writer of the
 // operator file converts through it, so none can drop the login gate.
 func ExclusionOf(r models.CRSRuleExclusion) appseccfg.Exclusion {
@@ -136,15 +154,8 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 	if err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, fmt.Errorf("list CRS exclusions: %w", err)
 	}
-	if hasExclusion(rows, e) {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrDuplicate
-	}
-	list := make([]appseccfg.Exclusion, 0, len(rows)+1)
-	for _, r := range rows {
-		list = append(list, ExclusionOf(r))
-	}
-	if !appseccfg.FitsRenderCap(append(list, e)) {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrTooMany
+	if err := CheckNewExclusion(rows, e); err != nil {
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, err
 	}
 
 	row := models.CRSRuleExclusion{

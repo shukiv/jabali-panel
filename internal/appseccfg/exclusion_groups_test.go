@@ -77,3 +77,25 @@ func TestRenderExclusions_CapCountsScopes(t *testing.T) {
 		t.Fatal("a scope past the cap must be reported")
 	}
 }
+
+// Overflow is counted for callers that must report it, and a stored duplicate
+// drops its id once.
+func TestRenderOverflow_AndDuplicateIDs(t *testing.T) {
+	var list []Exclusion
+	for i := 0; i < maxOperatorExclusions+120; i++ {
+		list = append(list, Exclusion{Host: "h.example.com", URIPrefix: fmt.Sprintf("/p%d/", i), RuleID: "942100"})
+	}
+	if n := RenderOverflow(list); n != 120 {
+		t.Fatalf("RenderOverflow = %d, want 120", n)
+	}
+	if n := RenderOverflow(list[:maxOperatorExclusions]); n != 0 {
+		t.Fatalf("at the limit: RenderOverflow = %d, want 0", n)
+	}
+	dup := []Exclusion{
+		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100"},
+		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100", Note: "again"},
+	}
+	if out := RenderExclusions(dup); strings.Count(out, "ruleRemoveById=933100") != 1 {
+		t.Fatalf("duplicate id rendered twice:\n%s", out)
+	}
+}
