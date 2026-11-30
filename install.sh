@@ -606,8 +606,9 @@ run_if_mail() {
 # reconstruct_server_env_from_db below to repopulate the identity env from the
 # server_settings DB row (main() gets it from prompts). mail additionally
 # requires the dns module (pdns self-zone), asserted at the top of
-# install_module_mail. security needs no identity env (server-wide) and no
-# cross-module dependency.
+# install_module_mail. security needs no identity env (server-wide; its
+# CrowdSec self-whitelist reads server_settings itself) and no cross-module
+# dependency.
 install_module() {
   local key="${1:-}"
   # Refuse to run if the panel isn't installed — this mode adds a module to an
@@ -11513,9 +11514,15 @@ install_crowdsec_appsec() {
   # still covered.
   local wl_parser_dir="/etc/crowdsec/parsers/s02-enrich"
   local wl_file="$wl_parser_dir/jabali-self-whitelist.yaml"
-  local -a wl_ips=()
+  local -a wl_ips=() _db_ips=()
   local _ip
-  for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" \
+  # `--install-module security` (Server Settings → Modules) gets no identity
+  # env from the prompts, so read server_settings here; in a subshell, so the
+  # rest of this run's env is unchanged. Without it a module run wrote only the
+  # first interface address: a NAT'd box lost its public IP, a box mid IP move
+  # lost the new one.
+  read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}")" || true
+  for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
     _ip="${_ip%%/*}"                       # strip any /prefix
