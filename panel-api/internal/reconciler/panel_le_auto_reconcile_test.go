@@ -341,3 +341,58 @@ func TestPanelLEAuto_PanelHostnameServesMail(t *testing.T) {
 		assert.Contains(t, mail.LastError, "mail DNS not pointed at this server")
 	})
 }
+
+// After a panel rename the mail row still carries the name it was seeded with
+// (JAB-389). A mail certificate Let's Encrypt never issued has nothing to keep,
+// so once the panel serves mail the request is for the mail hostname in effect,
+// not the old panel hostname's mail. name whose DNS is gone — that one only
+// parked in pending_acme_retry while mail ran under the new name, and
+// `settings mail-hostname --set` refused the new name as already in effect.
+func TestPanelLEAuto_UnissuedMailCertFollowsTheRename(t *testing.T) {
+	for _, start := range []string{models.PanelCertStatusSelfSigned, models.PanelCertStatusPendingACMERetry} {
+		t.Run(start, func(t *testing.T) {
+			g := newLEAutoRig(t, leAutoCase{host: "new.example.com", adminEmail: "admin@example.com",
+				public: []string{leAutoIP}, mail: true, mailPublic: []string{leAutoIP}})
+			mail := g.repo.rows[models.PanelCertKindMail]
+			mail.Hostname = "mail.old.example.com"
+			mail.Status = start
+			if start == models.PanelCertStatusPendingACMERetry {
+				later := time.Now().Add(3 * time.Hour)
+				mail.NextRetryAt = &later
+				mail.LastError = "mail DNS not pointed at this server (mail.old.example.com -> no public A)"
+			}
+			// The old name no longer resolves anywhere.
+			g.r.panelCertRoutability.PublicLookup = func(_ context.Context, name string) ([]string, bool) {
+				if name == "new.example.com" || name == "mail.new.example.com" {
+					return []string{leAutoIP}, true
+				}
+				return nil, true
+			}
+			g.pass()
+			g.pass()
+			g.pass()
+			mail = g.repo.rows[models.PanelCertKindMail]
+			assert.Equal(t, "mail.new.example.com", mail.Hostname)
+			assert.Equal(t, models.PanelCertStatusIssued, mail.Status)
+			for _, c := range g.agent.calls {
+				if p, ok := c.params.(map[string]any); ok && c.method == "ssl.panel.issue" && p["kind"] == models.PanelCertKindMail {
+					assert.Equal(t, "mail.new.example.com", p["hostname"], "the request names the mail hostname in effect")
+				}
+			}
+		})
+	}
+}
+
+// An issued Let's Encrypt mail certificate stays on its name across a rename:
+// JAB-389 pins it, and moving it is a switchover request.
+func TestPanelLEAuto_IssuedMailCertKeepsItsName(t *testing.T) {
+	g := newLEAutoRig(t, leAutoCase{host: "new.example.com", adminEmail: "admin@example.com",
+		public: []string{leAutoIP}, mail: true, mailPublic: []string{leAutoIP}})
+	mail := g.repo.rows[models.PanelCertKindMail]
+	mail.Hostname = "mail.old.example.com"
+	mail.Status = models.PanelCertStatusIssued
+	mail.UseLE = true
+	g.pass()
+	assert.Equal(t, "mail.old.example.com", g.repo.rows[models.PanelCertKindMail].Hostname)
+	assert.Zero(t, g.issuesOf(models.PanelCertKindMail))
+}
