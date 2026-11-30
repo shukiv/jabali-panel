@@ -150,13 +150,16 @@ func dumpOnePostgresDatabase(ctx context.Context, c *backup.Client, jobID, userI
 		StdinName: db + ".pgdump",
 		Tags:      tags,
 	})
+	if err != nil {
+		stopDump(cmd, stdoutPipe, pr, err)
+	}
 	wg.Wait()
 	waitErr := cmd.Wait()
-	if waitErr != nil {
-		return nil, fmt.Errorf("pg_dump %s: %w (stderr: %s)", db, waitErr, stderrBuf.String())
-	}
 	if err != nil {
 		return nil, fmt.Errorf("restic backup --stdin: %w", err)
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("pg_dump %s: %w (stderr: %s)", db, waitErr, stderrBuf.String())
 	}
 	return &backupDBStageSnapshot{
 		DB:         db,
@@ -164,6 +167,19 @@ func dumpOnePostgresDatabase(ctx context.Context, c *backup.Client, jobID, userI
 		BytesAdded: summary.DataAdded,
 		BytesTotal: summary.TotalBytesProcessed,
 	}, nil
+}
+
+// stopDump ends a dump whose restic reader is gone. restic exiting early
+// (destination dropped, auth refused, killed) leaves the pump goroutine
+// blocked writing into pr and the dump blocked writing into the pump, so
+// neither wg.Wait nor cmd.Wait returns and the job keeps its slot until the
+// agent restarts. Closing pr frees the pump. Closing the dump's stdout makes a
+// dump that outlives the kill (pg_dump under a killed sudo) die of SIGPIPE;
+// otherwise cmd.Wait waits forever on the stderr it still holds.
+func stopDump(cmd *exec.Cmd, stdout io.Closer, pr *io.PipeReader, err error) {
+	pr.CloseWithError(err)
+	_ = stdout.Close()
+	_ = cmd.Process.Kill()
 }
 
 // dumpOneDatabase pipes mariadb-dump → restic backup --stdin. We avoid
@@ -207,13 +223,16 @@ func dumpOneDatabase(ctx context.Context, c *backup.Client, jobID, userID, sched
 		StdinName: db + ".sql",
 		Tags:      tags,
 	})
+	if err != nil {
+		stopDump(cmd, stdoutPipe, pr, err)
+	}
 	wg.Wait()
 	waitErr := cmd.Wait()
-	if waitErr != nil {
-		return nil, fmt.Errorf("mariadb-dump %s: %w (stderr: %s)", db, waitErr, stderrBuf.String())
-	}
 	if err != nil {
 		return nil, fmt.Errorf("restic backup --stdin: %w", err)
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("mariadb-dump %s: %w (stderr: %s)", db, waitErr, stderrBuf.String())
 	}
 	return &backupDBStageSnapshot{
 		DB:         db,
