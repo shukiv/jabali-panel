@@ -12625,6 +12625,14 @@ install_malware_stack() {
     fi
     rm -rf "$tmp_lmd"
   fi
+  # LMD's installer adds and enables its own maldet.service (`maldet
+  # --monitor`), so after a reboot every box ran real-time scanning whatever
+  # the panel's toggle said, and the toggle's jabali-maldet-monitor.service
+  # then exited "existing monitor process detected" (GH #2636). Real-time
+  # scanning is that unit alone: mask LMD's on every run (its installer's
+  # `systemctl enable` fails quietly on a masked unit).
+  systemctl disable --now maldet.service >/dev/null 2>&1 || true
+  systemctl mask maldet.service >/dev/null 2>&1 || true
 
   # YARA-X (the `yr` binary) — Rust rewrite of YARA, full module support
   # including the `hash` module that libclamav YARA can't load. maldet
