@@ -4837,7 +4837,7 @@ jabali python-app create [flags]
 
 **Flags:**
 
-- `--app-root` — app root under the owner's home (required)
+- `--app-root` — app root under the owner's home, e.g. domains/example.com/app (required; the home itself is not writable)
 - `--app-type` — wsgi|asgi; for --runtime node: node (default) or npm (default `wsgi`)
 - `--base-uri` — mount path on the domain (default `/`)
 - `--domain` — domain name to mount on (resolved to its id)

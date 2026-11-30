@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"text/tabwriter"
 	"time"
@@ -70,23 +71,67 @@ func newPythonAppListCmd() *cobra.Command {
 		Short:   "List Python and Node.js apps",
 		PreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			apps, err := pythonAppRepoFromDB().ListAll(context.Background())
+			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
+			defer cancel()
+			apps, err := pythonAppRepoFromDB().ListAll(ctx)
 			if err != nil {
 				return err
 			}
-			w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tRUNTIME\tMOUNT\tPORT\tSTATUS")
-			for _, a := range apps {
-				port := "-"
-				if a.LoopbackPort != nil {
-					port = fmt.Sprintf("%d", *a.LoopbackPort)
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-					a.ID, a.Name, pythonAppRuntimeLabel(a), a.BaseURI, port, a.Status)
+			if jsonOutput {
+				return printJSON(apps)
 			}
-			return w.Flush()
+			var userIDs, domainIDs []string
+			for _, a := range apps {
+				userIDs = append(userIDs, a.UserID)
+				domainIDs = append(domainIDs, a.DomainID)
+			}
+			users, err := repository.NewUserRepository(sharedDB).FindByIDs(ctx, userIDs)
+			if err != nil {
+				return fmt.Errorf("load app owners: %w", err)
+			}
+			domains, err := repository.NewDomainRepository(sharedDB).FindByIDs(ctx, domainIDs)
+			if err != nil {
+				return fmt.Errorf("load app domains: %w", err)
+			}
+			return writePythonAppList(cmd.OutOrStdout(), apps, users, domains)
 		},
 	}
+}
+
+// writePythonAppList prints the `python-app list` table. USER and DOMAIN say
+// whose app a row is (GH #2626); an owner or domain that can't be found shows
+// its id.
+func writePythonAppList(out io.Writer, apps []*models.PythonApp, users []models.User, domains []models.Domain) error {
+	userName := make(map[string]string, len(users))
+	for _, u := range users {
+		if u.Username != nil && *u.Username != "" {
+			userName[u.ID] = *u.Username
+		} else {
+			userName[u.ID] = u.Email
+		}
+	}
+	domainName := make(map[string]string, len(domains))
+	for _, d := range domains {
+		domainName[d.ID] = d.Name
+	}
+	orID := func(m map[string]string, id string) string {
+		if v := m[id]; v != "" {
+			return v
+		}
+		return id
+	}
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tUSER\tDOMAIN\tNAME\tRUNTIME\tMOUNT\tPORT\tSTATUS")
+	for _, a := range apps {
+		port := "-"
+		if a.LoopbackPort != nil {
+			port = fmt.Sprintf("%d", *a.LoopbackPort)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			a.ID, orID(userName, a.UserID), orID(domainName, a.DomainID), a.Name,
+			pythonAppRuntimeLabel(a), a.BaseURI, port, a.Status)
+	}
+	return w.Flush()
 }
 
 // pythonAppRuntimeLabel is an app's RUNTIME column in `python-app list`.

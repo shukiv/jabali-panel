@@ -293,7 +293,7 @@ func newPythonAppCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&appType, "app-type", "wsgi", "wsgi|asgi; for --runtime node: node (default) or npm")
 	cmd.Flags().StringVar(&entry, "entrypoint", "", "module:callable, e.g. myapp.wsgi:application (required unless --framework); for --runtime node: a script like server.js, or with --app-type npm a package.json script (default start)")
 	cmd.Flags().StringVar(&framework, "framework", "", "marketplace slug (e.g. django, flask, fastapi); derives app-type/entrypoint and scaffolds the starter")
-	cmd.Flags().StringVar(&appRoot, "app-root", "", "app root under the owner's home (required)")
+	cmd.Flags().StringVar(&appRoot, "app-root", "", "app root under the owner's home, e.g. domains/example.com/app (required; the home itself is not writable)")
 	cmd.Flags().StringVar(&baseURI, "base-uri", "/", "mount path on the domain")
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "KEY=VALUE (repeatable)")
 	return cmd
