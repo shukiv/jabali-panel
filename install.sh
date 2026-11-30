@@ -11520,13 +11520,16 @@ install_crowdsec_appsec() {
   # env from the prompts, so read server_settings here; in a subshell, so the
   # rest of this run's env is unchanged. Without it a module run wrote only the
   # first interface address: a NAT'd box lost its public IP, a box mid IP move
-  # lost the new one.
-  read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}")" || true
+  # lost the new one. The IP pool's default addresses too: promoting one
+  # (system.default_ipv4_rehost) adds it here without touching public_ipv4.
+  read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s ' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}"
+    command -v mariadb >/dev/null 2>&1 && mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null | tr '\n' ' ')" || true
   for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
     _ip="${_ip%%/*}"                       # strip any /prefix
     [[ -z "$_ip" || "$_ip" == "null" ]] && continue
+    [[ "$_ip" =~ ^[0-9A-Fa-f.:]+$ ]] || continue   # an address, nothing that could break the YAML
     # dedupe
     local _seen=0 _e
     for _e in "${wl_ips[@]}"; do [[ "$_e" == "$_ip" ]] && _seen=1 && break; done
