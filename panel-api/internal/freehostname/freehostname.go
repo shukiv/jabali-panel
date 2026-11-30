@@ -57,9 +57,14 @@ func ReadCredential(path string) (*Credential, error) {
 		return nil, fmt.Errorf("freehostname: read %s: %w", path, err)
 	}
 	defer f.Close()
+	return parseCredential(f, path)
+}
 
+// parseCredential is ReadCredential's parser; path only names the source in
+// errors.
+func parseCredential(r io.Reader, path string) (*Credential, error) {
 	vals := map[string]string{}
-	sc := bufio.NewScanner(io.LimitReader(f, 64<<10))
+	sc := bufio.NewScanner(io.LimitReader(r, 64<<10))
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), "=")
 		if !ok {
@@ -146,5 +151,129 @@ func (c *Credential) post(ctx context.Context, hc *http.Client, path string, in 
 	if reason == "" {
 		reason = http.StatusText(resp.StatusCode)
 	}
-	return fmt.Errorf("hostname service %s: HTTP %d: %s", path, resp.StatusCode, reason)
+	return &ServiceError{Path: path, Status: resp.StatusCode, Reason: reason}
+}
+
+// ServiceError is a non-200 answer from the service. It never holds the token.
+type ServiceError struct {
+	Path   string
+	Status int
+	Reason string
+}
+
+func (e *ServiceError) Error() string {
+	return fmt.Sprintf("hostname service %s: HTTP %d: %s", e.Path, e.Status, e.Reason)
+}
+
+// ErrGone: the service no longer knows this credential's name (unknown token,
+// or the name was revoked), so there is nothing left to release.
+var ErrGone = errors.New("freehostname: the service no longer holds this name")
+
+// Release gives the name back: the service deletes its DNS records and
+// revokes the token. ErrGone when it was already gone.
+func (c *Credential) Release(ctx context.Context, hc *http.Client) error {
+	err := c.post(ctx, hc, "/v1/release", map[string]string{"token": c.Token})
+	var se *ServiceError
+	if errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+		return ErrGone
+	}
+	return err
+}
+
+// Caller is the agent client's Call, so this package needs no agent import.
+type Caller interface {
+	Call(ctx context.Context, command string, params any) (json.RawMessage, error)
+}
+
+// Stored reads this server's credential through the agent: the file is
+// root-only and panel-api is not root. ErrNoCredential when there is none.
+func Stored(ctx context.Context, ag Caller) (*Credential, error) {
+	raw, err := ag.Call(ctx, "hostname.free.read", nil)
+	if err != nil {
+		return nil, fmt.Errorf("freehostname: read the credential: %w", err)
+	}
+	var out struct {
+		Present bool   `json:"present"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("freehostname: read the credential: %w", err)
+	}
+	if !out.Present {
+		return nil, ErrNoCredential
+	}
+	return parseCredential(strings.NewReader(out.Content), EnvPath)
+}
+
+// Forget removes this server's credential and stops its heartbeat, but only
+// while the stored name is still label, so it never removes a newer claim.
+func Forget(ctx context.Context, ag Caller, label string) error {
+	_, err := ag.Call(ctx, "hostname.free.clear", map[string]string{"label": label})
+	return err
+}
+
+// ErrInUse: the panel still answers on the name, so releasing it would take
+// the panel's own address away.
+var ErrInUse = errors.New("freehostname: the panel still uses this hostname")
+
+// ReleaseStored releases this server's free hostname and forgets its
+// credential. panelHostname is the panel's current hostname: while it is the
+// free name, nothing is released (ErrInUse). A name the service no longer
+// holds is forgotten without an error. It returns the released name.
+func ReleaseStored(ctx context.Context, ag Caller, hc *http.Client, panelHostname string) (string, error) {
+	cred, err := Stored(ctx, ag)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(strings.TrimSuffix(panelHostname, "."), cred.FQDN) {
+		return cred.FQDN, ErrInUse
+	}
+	if err := cred.Release(ctx, hc); err != nil && !errors.Is(err, ErrGone) {
+		return cred.FQDN, err
+	}
+	if err := Forget(ctx, ag, cred.Label); err != nil {
+		return cred.FQDN, fmt.Errorf("%w: %v", ErrForgetFailed, err)
+	}
+	return cred.FQDN, nil
+}
+
+// ErrForgetFailed: the service released the name, but the local credential
+// could not be removed. Releasing again finishes it (the service then answers
+// "gone").
+var ErrForgetFailed = errors.New("freehostname: the name is released, but removing the local credential failed")
+
+// Status is what Server Settings shows about the free hostname.
+type Status struct {
+	Registered bool   `json:"registered"`
+	FQDN       string `json:"fqdn,omitempty"`
+	Hostname   string `json:"hostname"`
+	PublicIPv4 string `json:"public_ipv4,omitempty"`
+	// LabelIPv4 is the address the name was claimed from.
+	LabelIPv4 string `json:"label_ipv4,omitempty"`
+	// InUse: the panel's hostname is the free name.
+	InUse bool `json:"in_use"`
+	// IPMoved: the name was claimed from another address than the server's
+	// public IPv4. The service then removes it 7 days after the move.
+	IPMoved bool `json:"ip_moved"`
+}
+
+var labelIPRe = regexp.MustCompile(`^(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})(-[a-z])?$`)
+
+// StatusOf describes cred (nil = none) against the server's settings.
+func StatusOf(cred *Credential, s *models.ServerSettings) Status {
+	st := Status{}
+	if s != nil {
+		st.Hostname, st.PublicIPv4 = s.Hostname, s.PublicIPv4
+	}
+	if cred == nil {
+		return st
+	}
+	st.Registered, st.FQDN = true, cred.FQDN
+	st.InUse = strings.EqualFold(strings.TrimSuffix(st.Hostname, "."), cred.FQDN)
+	if m := labelIPRe.FindStringSubmatch(cred.Label); m != nil {
+		st.LabelIPv4 = strings.ReplaceAll(m[1], "-", ".")
+		pub := net.ParseIP(st.PublicIPv4)
+		st.IPMoved = pub != nil && pub.To4() != nil && pub.String() != st.LabelIPv4
+	}
+	return st
 }

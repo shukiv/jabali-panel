@@ -1237,9 +1237,53 @@ paths:
                 email: { type: string }
                 code:  { type: string }
       responses:
-        "200": { description: "Claimed; body carries fqdn" }
+        "200": { description: "Claimed; body carries fqdn. When the server held another free name before (a claim after an IP move), released names it, or release_failed when the service could not release it (it is then removed 7 days after the move)." }
         "422": { description: "code_invalid / code_attempts / bad_source" }
         "502": { description: Hostname service unreachable }
+  /admin/settings/free-hostname:
+    get:
+      tags: [Server Settings]
+      summary: The server's free jabalihosted.com hostname, if any (admin)
+      description: |
+        registered: the server holds a free name (fqdn). in_use: the panel's
+        hostname is that name. ip_moved: the name was claimed from another
+        address (label_ipv4) than the server's public IPv4 (public_ipv4); the
+        hostname service removes such a name 7 days after the move. The
+        credential token is never returned.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registered:  { type: boolean }
+                  fqdn:        { type: string }
+                  hostname:    { type: string }
+                  public_ipv4: { type: string }
+                  label_ipv4:  { type: string }
+                  in_use:      { type: boolean }
+                  ip_moved:    { type: boolean }
+        "500": { description: "credential_unreadable / settings_unavailable" }
+        "503": { description: Agent unavailable }
+  /admin/settings/free-hostname/release:
+    post:
+      tags: [Server Settings]
+      summary: Release the server's free jabalihosted.com hostname (admin)
+      description: |
+        Gives the name back to the hostname service, which deletes its DNS
+        records, then removes the local credential and stops the heartbeat.
+        Refused while the panel hostname is still that name. A name the
+        service no longer holds is just forgotten locally.
+      responses:
+        "200": { description: "Released; body carries released (the name)" }
+        "404": { description: "no_free_hostname: the server holds none" }
+        "409": { description: "hostname_in_use: set another panel hostname first" }
+        "422": { description: "release_failed: the hostname service refused (message says why); nothing changed locally" }
+        "500": { description: "credential_remove_failed: released, but the local credential remains; release again" }
+        "502": { description: "service_unreachable: nothing changed" }
+        "503": { description: Agent unavailable }
   /admin/settings/cloudflare-token:
     get:
       tags: [Server Settings]

@@ -150,6 +150,7 @@ func newRootCmd() *cobra.Command {
 		newAutomationTokenCmd(),
 		newPythonAppCmd(),
 		newSettingsCmd(),
+		newFreeHostnameCmd(),
 		newCrowdsecCmd(),
 		newMalwareCmd(),
 		newPhpDefenseCmd(),

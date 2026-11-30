@@ -425,6 +425,7 @@ jabali domain            bandwidth|bot-exclusion|browse|catchall|chown|create|
 jabali dr                feed|pair|promote|status|unfeed|unpair
 jabali files             archive|chmod|copy|delete|download|extract|list|mkdir|
                          move|read|rename|stat|upload|write
+jabali free-hostname     release|status
 jabali impersonation     create|end|list
 jabali ip                add|delete|list|update
 jabali limits            apply|check|override|package|status|usage

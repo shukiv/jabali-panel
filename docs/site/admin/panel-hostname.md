@@ -39,6 +39,8 @@ The installer, and Server Settings → General on an installed server, can give 
 - The server sends its first heartbeat at the end of the install, or right after activation from Server Settings, then once a day.
 - Until that first heartbeat, a new claim from the same server and email gets the same name back. Re-running a failed install does not use up a new name.
 - In the installer, going Back after a claim offers to keep the claimed name. Picking your own domain instead removes the saved credential.
+- **After an IP move** the name still points at the old address, and the hostname service removes it 7 days after the move. The card in Server Settings → General says so, and offers a claim for the new address: the panel switches to the new name and releases the old one. If the release fails, the service still removes the old name after the 7 days.
+- **Release.** To stop using the free name, set your own hostname first (General tab, or `jabali settings set hostname=<fqdn>`), then **Release** it on the card, or run `jabali free-hostname release`. The hostname service deletes its DNS records, and the server removes its credential and stops the daily heartbeat. Release is refused while the panel still uses the name. `jabali free-hostname status` shows the name, whether the panel uses it, and whether the server's IP moved.
 
 ## RFC 6761 reserved TLD guard
 
