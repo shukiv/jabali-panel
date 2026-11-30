@@ -20,8 +20,14 @@ import (
 func TestDumpToRestic_ResticExitsEarly_FailsInsteadOfWedging(t *testing.T) {
 	prevExec, prevExists := execCommandContext, systemDBExists
 	t.Cleanup(func() { execCommandContext, systemDBExists = prevExec, prevExists })
-	// An endless dump: only a stop from our side can end it.
+	// An endless dump: only a stop from our side can end it. pg_dump runs
+	// under sudo, so killing the direct child leaves the dump itself alive
+	// and holding stdout and stderr; the postgres case mirrors that with a
+	// shell whose child does the writing.
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "sudo" {
+			return exec.CommandContext(ctx, "sh", "-c", "yes 'INSERT INTO t VALUES (1);'; true")
+		}
 		return exec.CommandContext(ctx, "yes", "INSERT INTO t VALUES (1);")
 	}
 	systemDBExists = func(context.Context, string) bool { return true }
