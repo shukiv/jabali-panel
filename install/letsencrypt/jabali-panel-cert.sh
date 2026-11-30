@@ -110,6 +110,14 @@ kind="${JABALI_PANEL_CERT_KIND:-}"
 if [[ -z "$kind" ]]; then
   kind="$(panel_cert_kind "$src" "$cn")"
   if [[ -z "$kind" ]]; then
+    # A tenant lineage: nothing is copied (see panel_cert_kind), but its
+    # vhost points at this live/ path, and nginx keeps serving the old cert
+    # from memory until a reload. certbot's timer renews it unattended.
+    if nginx -t >/dev/null 2>&1; then
+      systemctl reload nginx || echo "jabali-panel-cert.sh: nginx reload failed (continuing)" >&2
+    else
+      echo "jabali-panel-cert.sh: nginx -t failed; ${src##*/} is renewed but not served until the next reload" >&2
+    fi
     exit 0
   fi
 fi

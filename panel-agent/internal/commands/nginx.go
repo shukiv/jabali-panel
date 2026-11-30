@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -74,6 +75,19 @@ func nginxReloadHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 
 	return nginxReloadResponse{Reloaded: true}, nil
+}
+
+// reloadNginxForNewCert makes nginx serve a certificate certbot just wrote.
+// A vhost that already points at that live/ path is not rewritten, so nothing
+// else reloads nginx: a restored cert re-issued in place, a renewal, a SAN
+// expand. Best-effort: on failure the previous cert stays served (logged).
+// Its own timeout: the issue's context may be nearly spent by certbot.
+func reloadNginxForNewCert(ctx context.Context, domain string) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if _, err := nginxReloadHandler(rctx, nil); err != nil {
+		slog.Warn("nginx reload after a new certificate failed; the previous one is still served", "domain", domain, "err", err)
+	}
 }
 
 func init() {
