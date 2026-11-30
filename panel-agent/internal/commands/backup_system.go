@@ -1325,16 +1325,19 @@ func dumpOneSystemDB(ctx context.Context, c *backup.Client, jobID, hostname, sch
 		StdinName: db + ".sql",
 		Tags:      tags,
 	})
+	if backupErr != nil {
+		stopDump(cmd, stdoutPipe, pr, backupErr)
+	}
 	wg.Wait()
 	waitErr := cmd.Wait()
-	if waitErr != nil {
-		st.Status = backup.StageStatusFailed
-		st.Warnings = []string{fmt.Sprintf("mariadb-dump %s: %v: %s", db, waitErr, strings.TrimSpace(stderrBuf.String()))}
-		return st
-	}
 	if backupErr != nil {
 		st.Status = backup.StageStatusFailed
 		st.Warnings = []string{fmt.Sprintf("restic backup --stdin: %v", backupErr)}
+		return st
+	}
+	if waitErr != nil {
+		st.Status = backup.StageStatusFailed
+		st.Warnings = []string{fmt.Sprintf("mariadb-dump %s: %v: %s", db, waitErr, strings.TrimSpace(stderrBuf.String()))}
 		return st
 	}
 	st.Status = backup.StageStatusOK
