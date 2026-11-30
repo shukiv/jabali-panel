@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/freehostname"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/settingsops"
 )
@@ -114,6 +116,20 @@ func (h *serverSettingsHandler) freeHostnameClaim(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
+	// The name the server holds now (names only, never its token). A claim
+	// from a new address gets a new name; the agent keeps the replaced
+	// credential as hostname.env.prev, released below once the panel switched.
+	held, herr := freehostname.ReadHeld(ctx, h.cfg.Agent)
+	if herr != nil {
+		h.cfg.Log.Warn("free-hostname: could not read the stored name; a previous one is not released", "err", herr)
+	}
+	// One replaced name at a time: another new name would overwrite the
+	// unreleased one's credential. Checked before the code is spent.
+	if held.Current != nil && held.Previous != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "previous_pending",
+			"message": "release " + held.Previous.FQDN + " (the name a claim replaced) first"})
+		return
+	}
 	status, body, err := h.freeHostnamePost(ctx, "/v1/claim", freeHostnameClaimReq{Email: email, Code: code})
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "service_unreachable"})
@@ -152,6 +168,23 @@ func (h *serverSettingsHandler) freeHostnameClaim(c *gin.Context) {
 	// Persist the credential + turn on the lifecycle via the agent (root).
 	applyCtx, applyCancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer applyCancel()
+	prev := held.Current
+	// Another name on the same address: the service still sees this server's
+	// traffic leave from the address its name was claimed from (mid-move, or
+	// NAT), so the new name is a duplicate on the old address. Give it back at
+	// once (panel-api holds its fresh token only now) and change nothing.
+	if prev != nil && prev.Label != claim.Label {
+		if addr := freehostname.LabelIPv4(claim.Label); addr != "" && addr == freehostname.LabelIPv4(prev.Label) {
+			dup := &freehostname.Credential{Label: claim.Label, FQDN: claim.FQDN, Token: claim.Token, API: freeHostnameAPI}
+			if err := dup.Release(applyCtx, freeHostnameHTTP); err != nil && !errors.Is(err, freehostname.ErrGone) {
+				h.cfg.Log.Warn("free-hostname: releasing a same-address duplicate failed", "fqdn", claim.FQDN, "err", err)
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "same_address",
+				"message": "this server still reaches the hostname service from " + addr + ", which " + prev.FQDN +
+					" already covers; claim again once its traffic leaves from the new address"})
+			return
+		}
+	}
 	if _, aerr := h.cfg.Agent.Call(applyCtx, "hostname.free.apply", map[string]any{
 		"fqdn":  claim.FQDN,
 		"label": claim.Label,
@@ -188,7 +221,110 @@ func (h *serverSettingsHandler) freeHostnameClaim(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"ok": true, "fqdn": claim.FQDN})
+	resp := gin.H{"ok": true, "fqdn": claim.FQDN}
+	if prev != nil && prev.Label != claim.Label {
+		// The old name points at an address this server may no longer have;
+		// releasing it keeps it from resolving to whoever gets that address
+		// next. Anything still under it (a mail switchover) keeps it for now,
+		// and the card offers the release later.
+		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 45*time.Second)
+		defer relCancel()
+		out, err := freehostname.ReleaseVia(relCtx, h.cfg.Agent, true, prev.Label)
+		switch {
+		case err == nil && out.Error == "":
+			resp["released"] = out.Released
+		case err == nil && out.Error == freehostname.OutcomeInUse:
+			resp["previous_in_use"] = prev.FQDN
+		default:
+			h.cfg.Log.Warn("free-hostname: releasing the previous name failed", "fqdn", prev.FQDN, "err", err, "outcome", out.Error)
+			resp["release_failed"] = prev.FQDN
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// status: GET /admin/settings/free-hostname — the free name this server holds
+// (and a replaced one not released yet), what uses it, and whether it was
+// claimed from another address than the server's public IPv4 (an IP move).
+// The token stays root-side: the agent returns names only.
+func (h *serverSettingsHandler) freeHostnameStatus(c *gin.Context) {
+	if h.cfg.Agent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	held, err := freehostname.ReadHeld(ctx, h.cfg.Agent)
+	if err != nil {
+		h.cfg.Log.Error("free-hostname status: read the stored name", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "credential_unreadable"})
+		return
+	}
+	s, err := h.cfg.Repo.Get(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, freehostname.StatusOf(held, s))
+}
+
+// release: POST /admin/settings/free-hostname/release {"previous": bool} —
+// give a free name back and remove its credential, so the server can use its
+// own hostname or claim a new one. The agent runs the root CLI, which reads
+// the token itself. Refused while anything still uses the name.
+func (h *serverSettingsHandler) freeHostnameRelease(c *gin.Context) {
+	if h.cfg.Agent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unavailable"})
+		return
+	}
+	var req struct {
+		Previous bool `json:"previous"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_json"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	held, err := freehostname.ReadHeld(ctx, h.cfg.Agent)
+	if err != nil {
+		h.cfg.Log.Error("free-hostname release: read the stored name", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "credential_unreadable"})
+		return
+	}
+	target := held.Current
+	if req.Previous {
+		target = held.Previous
+	}
+	if target == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": freehostname.OutcomeNone, "message": "this server has no such free hostname"})
+		return
+	}
+	out, err := freehostname.ReleaseVia(ctx, h.cfg.Agent, req.Previous, target.Label)
+	if err != nil {
+		h.cfg.Log.Error("free-hostname release", "fqdn", target.FQDN, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "release_unavailable", "message": "the release could not be run on this server"})
+		return
+	}
+	switch out.Error {
+	case "":
+		// The CLI's audit row names root; this one names the admin.
+		if claims := ginctx.Claims(c); claims != nil {
+			h.cfg.Log.Info("event=audit kind=free_hostname_released actor_id="+claims.UserID, "fqdn", out.Released)
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "released": out.Released})
+	case freehostname.OutcomeNone:
+		c.JSON(http.StatusNotFound, gin.H{"error": out.Error, "message": out.Message})
+	case freehostname.OutcomeInUse, freehostname.OutcomeChanged:
+		c.JSON(http.StatusConflict, gin.H{"error": out.Error, "message": out.Message, "used_by": out.UsedBy})
+	case freehostname.OutcomeRefused:
+		// 422, not 502: Cloudflare replaces a 502's body (GH #2077).
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": out.Error, "message": out.Message})
+	case freehostname.OutcomeUnreachable:
+		c.JSON(http.StatusBadGateway, gin.H{"error": "service_unreachable"})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": out.Error, "message": out.Message})
+	}
 }
 
 // jsonField pulls a top-level string field from a JSON body, "" on any miss.

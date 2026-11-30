@@ -74,6 +74,8 @@ func RegisterServerSettingsRoutes(g *gin.RouterGroup, cfg ServerSettingsHandlerC
 	// JAB-213: activate a free jabalihosted.com hostname from Server Settings.
 	admin.POST("/free-hostname/register", h.freeHostnameRegister)
 	admin.POST("/free-hostname/claim", h.freeHostnameClaim)
+	admin.GET("/free-hostname", h.freeHostnameStatus)
+	admin.POST("/free-hostname/release", h.freeHostnameRelease)
 	// JAB-235: the Cloudflare API token behind the ACME DNS-01 fallback.
 	admin.GET("/cloudflare-token", h.cfTokenStatus)
 	admin.PUT("/cloudflare-token", h.cfTokenSet)

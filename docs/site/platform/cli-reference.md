@@ -2812,6 +2812,35 @@ jabali files write <path> [flags]
 - `--from` — read content from this local file
 - `--user` — target tenant (email|username|id, required)
 
+### `jabali free-hostname`
+
+Show or release this server's free jabalihosted.com hostname
+
+```
+jabali free-hostname
+```
+
+#### `jabali free-hostname release`
+
+Give the free hostname back and remove its credential (nothing may still use it)
+
+```
+jabali free-hostname release [flags]
+```
+
+**Flags:**
+
+- `--label` — release only if the stored name is still this label
+- `--previous` — release the name a claim replaced, not the current one
+
+#### `jabali free-hostname status`
+
+Show the free hostname, what uses it, and whether the server's IP moved
+
+```
+jabali free-hostname status
+```
+
 ### `jabali impersonation`
 
 Manage admin act-as impersonation grants (list / create / end)

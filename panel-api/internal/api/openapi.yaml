@@ -1237,9 +1237,72 @@ paths:
                 email: { type: string }
                 code:  { type: string }
       responses:
-        "200": { description: "Claimed; body carries fqdn" }
-        "422": { description: "code_invalid / code_attempts / bad_source" }
+        "200": { description: "Claimed; body carries fqdn. When the server held another free name before (a claim after an IP move), the old one is released: released names it; previous_in_use names it when something (the mail hostname, the preview URLs) is still under it, and release_failed when the release did not go through. Either way it is kept as the previous name for a later release (POST release with previous)." }
+        "422": { description: "code_invalid / code_attempts / bad_source; same_address: the service still sees the address the current name covers, so the new name is given back at once and nothing changes" }
+        "409": { description: "previous_pending: a name a claim replaced is not released yet; release it first (checked before the code is used)" }
         "502": { description: Hostname service unreachable }
+  /admin/settings/free-hostname:
+    get:
+      tags: [Server Settings]
+      summary: The server's free jabalihosted.com hostname, if any (admin)
+      description: |
+        registered: the server holds a free name (fqdn). in_use: the panel's
+        hostname is that name; used_by names everything under it (panel
+        hostname, mail hostname, preview URLs). ip_moved: the name was claimed
+        from another address (label_ipv4) than the server's public IPv4
+        (public_ipv4); the hostname service removes such a name 7 days after
+        the server first checks in from the new address. previous: a name a
+        claim replaced that is not released yet. The credential token is never
+        returned.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registered:  { type: boolean }
+                  fqdn:        { type: string }
+                  hostname:    { type: string }
+                  public_ipv4: { type: string }
+                  label_ipv4:  { type: string }
+                  in_use:      { type: boolean }
+                  used_by:     { type: array, items: { type: string } }
+                  ip_moved:    { type: boolean }
+                  previous:
+                    type: object
+                    properties:
+                      fqdn:    { type: string }
+                      used_by: { type: array, items: { type: string } }
+        "500": { description: "credential_unreadable / settings_unavailable" }
+        "503": { description: Agent unavailable }
+  /admin/settings/free-hostname/release:
+    post:
+      tags: [Server Settings]
+      summary: Release the server's free jabalihosted.com hostname (admin)
+      description: |
+        Gives the name back to the hostname service, which deletes its DNS
+        records, then removes the local credential (and, for the current name,
+        stops the heartbeat). previous: true releases the name a claim
+        replaced instead. Refused while anything is still under the name. A
+        name the service no longer holds is just forgotten locally.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                previous: { type: boolean }
+      responses:
+        "200": { description: "Released; body carries released (the name)" }
+        "404": { description: "no_free_hostname: the server holds no such name" }
+        "409": { description: "hostname_in_use (used_by names what is still under it; move it first) / changed (the stored name changed meanwhile)" }
+        "422": { description: "release_failed: the hostname service refused (message says why); nothing changed locally" }
+        "500": { description: "credential_remove_failed: released, but the local credential remains; release again / release_unavailable" }
+        "502": { description: "service_unreachable: nothing changed" }
+        "503": { description: Agent unavailable }
   /admin/settings/cloudflare-token:
     get:
       tags: [Server Settings]

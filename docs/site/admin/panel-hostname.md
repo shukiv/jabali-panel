@@ -39,6 +39,11 @@ The installer, and Server Settings → General on an installed server, can give 
 - The server sends its first heartbeat at the end of the install, or right after activation from Server Settings, then once a day.
 - Until that first heartbeat, a new claim from the same server and email gets the same name back. Re-running a failed install does not use up a new name.
 - In the installer, going Back after a claim offers to keep the claimed name. Picking your own domain instead removes the saved credential.
+- **After an IP move** the name still points at the old address. Once the server checks in from the new address, the hostname service removes the old name 7 days later. The card in Server Settings → General says so, and offers a claim for the new address: the panel switches to the new name and releases the old one.
+- If the old name can't be released at that point (the mail hostname or the preview URLs are still under it, or the release fails), the server keeps it as the *previous* name. The card shows it with a **Release** button once nothing uses it, or run `jabali free-hostname release --previous`. A new claim waits until it is released.
+- If the service still sees the server's traffic come from the old address, the new claim would only be a second name for that address. The panel gives that name back at once and changes nothing; claim again once the move is complete.
+- **Release.** To stop using the free name, move everything off it first: the panel hostname (General tab, or `jabali settings set hostname=<fqdn>`), and the mail hostname and preview URLs if they are under it. Then **Release** it on the card, or run `jabali free-hostname release`. The hostname service deletes its DNS records, and the server removes its credential and stops the daily heartbeat. Release is refused, naming what still uses the name, until nothing does.
+- `jabali free-hostname status` shows the name, what uses it, whether the server's IP moved, and any previous name not released yet.
 
 ## RFC 6761 reserved TLD guard
 
