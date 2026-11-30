@@ -75,6 +75,7 @@ When a Python app is created, or its `requirements.txt` changes, the panel build
 
 - A failed `pip install` shows the packages pip was working on and the last lines of its output. The panel retries it after 15 minutes, or straight away when `requirements.txt` changes.
 - **Rebuild** in the app's menu runs `pip install -r requirements.txt` again within a minute and restarts the app when it is done, and retries a failed build without waiting out the 15 minutes (`jabali python-app rebuild <app-id>` for an administrator). It is refused while a build is running.
+- **Start, stop, restart or rebuild without the panel.** An administrator runs `jabali python-app list` on the server to find the app's id (the USER and DOMAIN columns say whose app it is; `--json` prints every field), then `jabali python-app restart <app-id>` (or `start`, `stop`, `rebuild`). From another machine, use `ssh root@<server> jabali python-app restart <app-id>`, or the API: `POST /api/v1/python-apps/<app-id>/control` with `{"action":"restart"}` and an API token. The account's own token reaches only its own apps, and an administrator's reaches every account's. A token limited to scopes needs `write:apps` for the control and `read:apps` to list the apps with `GET /api/v1/python-apps`.
 - Each pip step stops after 8 minutes. A build that never finishes in that time shows **failed** with `timed out`.
 - Restarting the agent stops a build that is running; the next pass starts it again, and pip keeps what it already installed.
 - The build runs in the account's slice, under its package's CPU, memory and task limits, like the app itself (see [Resource limits](./resource-limits.md)). Each step (`python -m venv`, each `pip install`, and each step of a framework's first setup) runs in a scope of its own, `jabali-app-build-<app id>-<n>.scope`, which is stopped when the step ends: nothing a build starts keeps running after it.
@@ -188,9 +189,9 @@ refuses `PORT` and `HOST`.
 
 ```bash
 jabali python-app create --runtime node --domain example.com --name api \
-  --app-root apps/api --entrypoint server.js
+  --app-root domains/example.com/api --entrypoint server.js
 jabali python-app create --runtime node --app-type npm --domain example.com \
-  --name web --app-root apps/web           # runs npm run start
+  --name web --app-root domains/example.com/web   # runs npm run start
 jabali python-app rebuild <app-id>          # build again after a code change
 ```
 
