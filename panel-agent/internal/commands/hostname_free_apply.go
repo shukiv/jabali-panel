@@ -92,6 +92,14 @@ func hostnameFreeApplyHandler(ctx context.Context, params json.RawMessage) (any,
 	// /etc/jabali 0755 SSH-lockout scar generalizes — only the file is tight).
 	content := fmt.Sprintf("LABEL=%s\nFQDN=%s\nEMAIL=%s\nTOKEN=%s\nAPI=%s\n",
 		p.Label, p.FQDN, p.Email, p.Token, p.API)
+	// A claim for another name (after an IP move) keeps the replaced
+	// credential as hostname.env.prev, still 0600 root, so its name can be
+	// released with its own token afterwards instead of being orphaned.
+	if prev, err := readHeldName(hostnameEnvPathVar); err == nil && prev.Label != p.Label {
+		if err := os.Rename(hostnameEnvPathVar, hostnameEnvPrevPath()); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("keep the previous credential: %v", err)}
+		}
+	}
 	if err := writeAtomic(hostnameEnvPathVar, []byte(content), 0o600); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write %s: %v", hostnameEnvPathVar, err)}
 	}

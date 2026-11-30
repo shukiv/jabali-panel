@@ -11,9 +11,8 @@ import { apiClient } from "../../../apiClient";
 // equivalent. The manual-hostname path is unaffected; this is purely additive.
 //
 // The card reads what the server actually holds (GET free-hostname), so it can
-// also say when the server's IP moved (the name then points at the old
-// address, and the service removes it 7 days after the move) and release a
-// name the panel no longer uses.
+// also say when the server's IP moved, release a name nothing uses any more,
+// and release a name a claim replaced (kept until it is released).
 
 type Step = "idle" | "code_sent";
 
@@ -24,7 +23,16 @@ interface FreeHostnameStatus {
   public_ipv4?: string;
   label_ipv4?: string;
   in_use: boolean;
+  used_by?: string[];
   ip_moved: boolean;
+  previous?: { fqdn: string; used_by?: string[] };
+}
+
+interface ClaimResponse {
+  fqdn: string;
+  released?: string;
+  previous_in_use?: string;
+  release_failed?: string;
 }
 
 export const FreeHostnameCard = () => {
@@ -34,14 +42,30 @@ export const FreeHostnameCard = () => {
   const [code, setCode] = useState<string>("");
   const [sending, setSending] = useState(false);
   const [claiming, setClaiming] = useState(false);
-  const [releasing, setReleasing] = useState(false);
+  const [releasing, setReleasing] = useState<"" | "current" | "previous">("");
 
   const load = useCallback(async () => {
     try {
       const resp = await apiClient.get<FreeHostnameStatus>("/admin/settings/free-hostname");
       setStatus(resp.data);
     } catch {
-      /* non-fatal for this card: it then offers the claim form */
+      // Without the status, fall back to the panel hostname: a free name in
+      // use shows as active (no claim form, no release).
+      try {
+        const resp = await apiClient.get<{ hostname?: string }>("/admin/settings");
+        const hostname = resp.data.hostname ?? "";
+        const active = hostname.endsWith(".jabalihosted.com");
+        setStatus({
+          registered: active,
+          fqdn: active ? hostname : undefined,
+          hostname,
+          in_use: active,
+          used_by: active ? ["panel hostname"] : undefined,
+          ip_moved: false,
+        });
+      } catch {
+        /* non-fatal for this card: it then offers the claim form */
+      }
     }
   }, []);
 
@@ -52,7 +76,9 @@ export const FreeHostnameCard = () => {
   const registered = status?.registered ?? false;
   const fqdn = status?.fqdn ?? "";
   const inUse = status?.in_use ?? false;
+  const usedBy = status?.used_by ?? [];
   const moved = status?.ip_moved ?? false;
+  const previous = status?.previous;
   // The claim form shows when there is no name, or when the name no longer
   // matches the server's address.
   const showClaim = !registered || moved;
@@ -73,19 +99,24 @@ export const FreeHostnameCard = () => {
   const claim = async () => {
     setClaiming(true);
     try {
-      const resp = await apiClient.post<{ fqdn: string; released?: string; release_failed?: string }>(
-        "/admin/settings/free-hostname/claim",
-        { email: email.trim(), code: code.trim() },
-      );
+      const resp = await apiClient.post<ClaimResponse>("/admin/settings/free-hostname/claim", {
+        email: email.trim(),
+        code: code.trim(),
+      });
       setStep("idle");
       setCode("");
       feedback.message.success(
         `Hostname activated: ${resp.data.fqdn}. DNS and TLS are provisioning; the panel URL changes to the new hostname shortly.` +
           (resp.data.released ? ` ${resp.data.released} was released.` : ""),
       );
+      if (resp.data.previous_in_use) {
+        feedback.message.warning(
+          `${resp.data.previous_in_use} is still in use, so it was kept. Release it on this card once nothing uses it.`,
+        );
+      }
       if (resp.data.release_failed) {
         feedback.message.warning(
-          `${resp.data.release_failed} could not be released now; the hostname service removes it 7 days after the IP move.`,
+          `${resp.data.release_failed} could not be released now. Release it on this card later.`,
         );
       }
       await load();
@@ -96,30 +127,38 @@ export const FreeHostnameCard = () => {
     }
   };
 
-  const release = async () => {
-    setReleasing(true);
+  const release = async (which: "current" | "previous") => {
+    setReleasing(which);
     try {
-      const resp = await apiClient.post<{ released: string }>("/admin/settings/free-hostname/release", {});
+      const resp = await apiClient.post<{ released: string }>("/admin/settings/free-hostname/release", {
+        previous: which === "previous",
+      });
       feedback.message.success(`${resp.data.released} was released`);
       await load();
     } catch (e: unknown) {
       feedback.message.error(errText(e, "Could not release the hostname"));
     } finally {
-      setReleasing(false);
+      setReleasing("");
     }
   };
 
-  const releaseButton = (
+  const releaseButton = (which: "current" | "previous", name: string) => (
     <Popconfirm
-      title={`Release ${fqdn}?`}
-      description="The hostname service deletes its DNS records right away, and this server stops checking in for it."
-      onConfirm={() => void release()}
+      title={`Release ${name}?`}
+      description={
+        which === "current"
+          ? "The hostname service deletes its DNS records right away, and this server stops checking in for it."
+          : "The hostname service deletes its DNS records right away."
+      }
+      onConfirm={() => void release(which)}
     >
-      <Button danger loading={releasing}>
-        Release {fqdn}
+      <Button danger loading={releasing === which}>
+        Release {name}
       </Button>
     </Popconfirm>
   );
+
+  const stillUsed = (names: string[]) => `Still used by: ${names.join(", ")}. Move them to another name first.`;
 
   return (
     <Card
@@ -137,6 +176,21 @@ export const FreeHostnameCard = () => {
         the address (stored only for contact about the hostname).
       </Typography.Paragraph>
 
+      {previous && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`${previous.fqdn} was replaced and is not released yet`}
+          description={
+            previous.used_by?.length
+              ? stillUsed(previous.used_by)
+              : "Nothing uses it any more. Release it so it stops resolving to an address this server may no longer have."
+          }
+          action={previous.used_by?.length ? undefined : releaseButton("previous", previous.fqdn)}
+        />
+      )}
+
       {registered && moved && (
         <Alert
           type="warning"
@@ -145,9 +199,9 @@ export const FreeHostnameCard = () => {
           message={`${fqdn} points at ${status?.label_ipv4}, but this server's public IPv4 is now ${status?.public_ipv4}`}
           description={
             <>
-              The hostname service removes {fqdn} 7 days after the move. Claim a hostname for the new
-              address below: the panel switches to it and releases {fqdn}.
-              {!inUse && <> The panel doesn't use {fqdn}, so you can also release it now.</>}
+              The hostname service removes {fqdn} 7 days after this server first checks in from the new
+              address. Claim a hostname for the new address below: the panel switches to it and releases {fqdn}.
+              {usedBy.length === 0 && <> Nothing uses {fqdn}, so you can also release it now.</>}
             </>
           }
         />
@@ -165,11 +219,17 @@ export const FreeHostnameCard = () => {
           type="info"
           showIcon
           message={`${fqdn} is still registered to this server`}
-          description={`The panel uses ${status?.hostname}. Release ${fqdn} if you no longer need it.`}
-          action={releaseButton}
+          description={
+            usedBy.length
+              ? `The panel uses ${status?.hostname}. ${stillUsed(usedBy)}`
+              : `The panel uses ${status?.hostname}. Release ${fqdn} if you no longer need it.`
+          }
+          action={usedBy.length ? undefined : releaseButton("current", fqdn)}
         />
       )}
-      {registered && moved && !inUse && <div style={{ marginBottom: 16 }}>{releaseButton}</div>}
+      {registered && moved && usedBy.length === 0 && (
+        <div style={{ marginBottom: 16 }}>{releaseButton("current", fqdn)}</div>
+      )}
 
       {showClaim && (
         <Form layout="vertical" style={{ maxWidth: 420 }}>

@@ -2822,15 +2822,20 @@ jabali free-hostname
 
 #### `jabali free-hostname release`
 
-Give the free hostname back and remove its credential (the panel must use another hostname first)
+Give the free hostname back and remove its credential (nothing may still use it)
 
 ```
-jabali free-hostname release
+jabali free-hostname release [flags]
 ```
+
+**Flags:**
+
+- `--label` — release only if the stored name is still this label
+- `--previous` — release the name a claim replaced, not the current one
 
 #### `jabali free-hostname status`
 
-Show the free hostname, whether the panel uses it, and whether the server's IP moved
+Show the free hostname, what uses it, and whether the server's IP moved
 
 ```
 jabali free-hostname status

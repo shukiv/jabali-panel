@@ -26,6 +26,7 @@ function status(over: Record<string, unknown>) {
       public_ipv4: "182.54.236.125",
       label_ipv4: "182.54.236.125",
       in_use: true,
+      used_by: ["panel hostname"],
       ip_moved: false,
       ...over,
     },
@@ -66,13 +67,49 @@ describe("FreeHostnameCard", () => {
 
   it("not used by the panel: releases after a confirm, then reloads", async () => {
     mocked.get
-      .mockResolvedValueOnce(status({ hostname: "panel.example.com", in_use: false }))
+      .mockResolvedValueOnce(status({ hostname: "panel.example.com", in_use: false, used_by: undefined }))
       .mockResolvedValueOnce({ data: { registered: false, hostname: "panel.example.com", in_use: false, ip_moved: false } });
     mocked.post.mockResolvedValue({ data: { ok: true, released: "182-54-236-125.jabalihosted.com" } });
     render(<FreeHostnameCard />);
     fireEvent.click(await screen.findByRole("button", { name: /Release 182-54-236-125\.jabalihosted\.com/ }));
     fireEvent.click(await screen.findByRole("button", { name: "OK" }));
-    await waitFor(() => expect(mocked.post).toHaveBeenCalledWith("/admin/settings/free-hostname/release", {}));
+    await waitFor(() => expect(mocked.post).toHaveBeenCalledWith("/admin/settings/free-hostname/release", { previous: false }));
     await waitFor(() => expect(screen.getByText("Send verification code")).toBeTruthy());
+  });
+
+  it("mail still under the name: no release, says what uses it", async () => {
+    mocked.get.mockResolvedValue(status({ hostname: "panel.example.com", in_use: false, used_by: ["mail hostname"] }));
+    render(<FreeHostnameCard />);
+    expect(await screen.findByText(/Still used by: mail hostname/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Release/ })).toBeNull();
+  });
+
+  it("a replaced name not released yet: releases it with previous", async () => {
+    mocked.get.mockResolvedValue(
+      status({
+        fqdn: "182-54-236-148.jabalihosted.com",
+        hostname: "182-54-236-148.jabalihosted.com",
+        previous: { fqdn: "182-54-236-125.jabalihosted.com" },
+      }),
+    );
+    mocked.post.mockResolvedValue({ data: { ok: true, released: "182-54-236-125.jabalihosted.com" } });
+    render(<FreeHostnameCard />);
+    expect(await screen.findByText("182-54-236-125.jabalihosted.com was replaced and is not released yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Release 182-54-236-125\.jabalihosted\.com/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "OK" }));
+    await waitFor(() =>
+      expect(mocked.post).toHaveBeenCalledWith("/admin/settings/free-hostname/release", { previous: true }),
+    );
+  });
+
+  it("status unavailable: falls back to the panel hostname", async () => {
+    mocked.get
+      .mockRejectedValueOnce(new Error("agent down"))
+      .mockResolvedValueOnce({ data: { hostname: "182-54-236-125.jabalihosted.com" } });
+    render(<FreeHostnameCard />);
+    expect(await screen.findByText("active")).toBeTruthy();
+    expect(mocked.get).toHaveBeenLastCalledWith("/admin/settings");
+    expect(screen.queryByText("Send verification code")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Release/ })).toBeNull();
   });
 });
