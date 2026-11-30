@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -161,6 +162,9 @@ func runSettingsSet(cmd *cobra.Command, args []string) error {
 	}
 
 	cliAuditOK(ctx, "server_settings.update", "server_settings", "1", nil)
+	for _, note := range addressChangeNotes(ctx, before, *s) {
+		fmt.Fprintln(cmd.ErrOrStderr(), note)
+	}
 	if jsonOutput {
 		return printJSON(s)
 	}
@@ -191,6 +195,15 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 	}
 	if hostnameErr != nil {
 		return hostnameErr
+	}
+
+	// New nameserver addresses: PowerDNS binds them (a restart, only if one is
+	// on this server and not listened on yet). Same call as the REST PATCH.
+	if call := settingsops.NameserverAddrCall(&before, s); call != nil {
+		fmt.Fprintln(out, "Binding PowerDNS to the nameserver addresses (dns.pdns_rebind)…")
+		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
+			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
+		}
 	}
 
 	// Optional-module lifecycle. settingsops.ModuleEffects owns every verb, its
@@ -278,6 +291,60 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 		}
 	}
 	return nil
+}
+
+// lookupDefaultIP is the IP pool's default address for a family ("ipv4",
+// "ipv6"), "" when there is none (a var so tests can stand in for the DB).
+var lookupDefaultIP = func(ctx context.Context, family string) string {
+	ip, err := repository.NewManagedIPRepository(sharedDB).FindDefaultByFamily(ctx, family)
+	if err != nil {
+		return ""
+	}
+	return ip.Address
+}
+
+// addressChangeNotes tells the operator what follows a change of the server's
+// addresses or nameservers, and what of an IP move is still undone: the IP
+// pool's default (step 1 of the move, docs/site/admin/ip-addresses.md) still
+// on another address, or a nameserver address left on the old public IPv4.
+func addressChangeNotes(ctx context.Context, before, after models.ServerSettings) []string {
+	if before.PublicIPv4 == after.PublicIPv4 && before.PublicIPv6 == after.PublicIPv6 &&
+		before.NS1Name == after.NS1Name && before.NS1IPv4 == after.NS1IPv4 &&
+		before.NS2Name == after.NS2Name && before.NS2IPv4 == after.NS2IPv4 {
+		return nil
+	}
+	notes := []string{"DNS zones pick up the new addresses and nameserver names on the panel's next reconcile pass (about a minute)."}
+	for _, f := range []struct{ family, old, cur string }{
+		{"ipv4", before.PublicIPv4, after.PublicIPv4},
+		{"ipv6", before.PublicIPv6, after.PublicIPv6},
+	} {
+		if f.cur == "" || sameIP(f.old, f.cur) {
+			continue
+		}
+		if def := lookupDefaultIP(ctx, f.family); def != "" && !sameIP(def, f.cur) {
+			notes = append(notes, fmt.Sprintf("Warning: the IP pool's default %s is still %s, so domains on Default still serve there. "+
+				"Promote %s too: jabali ip list, then jabali ip update <id> --default (jabali ip add %s first if it isn't listed).",
+				f.family, def, f.cur, f.cur))
+		}
+	}
+	if before.PublicIPv4 != "" && after.PublicIPv4 != "" && !sameIP(before.PublicIPv4, after.PublicIPv4) {
+		for _, ns := range []struct{ key, addr string }{{"ns1_ipv4", after.NS1IPv4}, {"ns2_ipv4", after.NS2IPv4}} {
+			if sameIP(ns.addr, before.PublicIPv4) {
+				notes = append(notes, fmt.Sprintf("Warning: %s is still the old address %s. If the nameserver moved too: jabali settings set %s=%s",
+					ns.key, ns.addr, ns.key, after.PublicIPv4))
+			}
+		}
+	}
+	return notes
+}
+
+// sameIP compares two addresses as addresses (2001:db8::1 == 2001:DB8:0::1).
+func sameIP(a, b string) bool {
+	if a == b {
+		return true
+	}
+	pa, pb := net.ParseIP(a), net.ParseIP(b)
+	return pa != nil && pb != nil && pa.Equal(pb)
 }
 
 // dispatchSettingsAgentCall executes one settingsops.AgentCall synchronously via
@@ -441,6 +508,17 @@ var settableKeys = map[string]settingDef{
 	"dns_secondary_ips": strKey("secondary DNS server IPs for AXFR + NOTIFY, comma-separated (empty clears)", func(s *models.ServerSettings, v string) {
 		s.DNSSecondaryIPs = settingsops.NormalizeIPList(v)
 	}),
+	// Server addresses and nameservers: what the REST PATCH sets on Settings →
+	// DNS / General. settingsops.Validate checks them; the reconciler moves the
+	// records that name the server (mail A/AAAA, SPF, in-zone ns1/ns2 A) and
+	// re-pushes every zone with the new NS names on its next pass, as after the
+	// PATCH. A new nameserver address rebinds PowerDNS (applySettingsSideEffects).
+	"public_ipv4": strKey("the server's public IPv4 (mail A, SPF; change the IP pool's default first)", func(s *models.ServerSettings, v string) { s.PublicIPv4 = v }),
+	"public_ipv6": strKey("the server's public IPv6 (mail AAAA, SPF; empty clears)", func(s *models.ServerSettings, v string) { s.PublicIPv6 = v }),
+	"ns1_name":    strKey("primary nameserver name, e.g. ns1.example.com", func(s *models.ServerSettings, v string) { s.NS1Name = v }),
+	"ns1_ipv4":    strKey("primary nameserver IPv4", func(s *models.ServerSettings, v string) { s.NS1IPv4 = v }),
+	"ns2_name":    strKey("secondary nameserver name, e.g. ns2.example.com", func(s *models.ServerSettings, v string) { s.NS2Name = v }),
+	"ns2_ipv4":    strKey("secondary nameserver IPv4", func(s *models.ServerSettings, v string) { s.NS2IPv4 = v }),
 	"dns_user_record_policy_preset": settingDef{
 		help: "set the DNS user-record policy from a named preset (e.g. hosting-safe, locked-down)",
 		apply: func(s *models.ServerSettings, raw string) error {

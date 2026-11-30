@@ -46,7 +46,7 @@ Within one reconcile pass (about a minute) every domain on **Default** moves its
 
 If the address is not on an interface yet, the panel's default server, `/etc/hosts` and the whitelist stay where they are, and the CLI says so (the panel log records it for a promotion made in the UI). The promotion itself is saved, though, and tenant vhosts still move to the address on the next pass, where nginx cannot bind them. So put the address on the interface first. If you promoted too early, add it to the interface and promote it again.
 
-**2. Change the addresses in Settings** (`public_ipv4`, `public_ipv6`, `ns1_ipv4`, `ns2_ipv4`). The reconciler then moves the DNS records that name the server itself, in every zone:
+**2. Change the addresses in Settings** (`public_ipv4`, `public_ipv6`, `ns1_ipv4`, `ns2_ipv4`), or from the CLI: `jabali settings set public_ipv4=<ip> ns1_ipv4=<ip> ns2_ipv4=<ip>` (`ns1_name`/`ns2_name` set the nameserver names). The CLI warns when step 1 isn't done yet (the pool's default is still another address) and when a nameserver address is left on the old one. The reconciler then moves the DNS records that name the server itself, in every zone:
 
 - the `mail` A/AAAA record (the MX target);
 - the default SPF record (`v=spf1 mx ip4:… ip6:… ~all`);
