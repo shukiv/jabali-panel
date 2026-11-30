@@ -119,8 +119,11 @@ func TestFreeHostnameClaim_BadCodeSurfacesReasonNoAgentCall(t *testing.T) {
 	if out["error"] != "code_invalid" {
 		t.Errorf("error = %v, want code_invalid", out["error"])
 	}
-	if len(mockAgent.Calls()) != 0 {
-		t.Error("no agent call should happen on a failed claim")
+	// Only the read-only look at what the server holds; nothing applied.
+	for _, call := range mockAgent.Calls() {
+		if call.Command != "hostname.free.read" {
+			t.Errorf("agent call %s on a failed claim", call.Command)
+		}
 	}
 }
 

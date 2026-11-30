@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/freehostname"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/settingsops"
 )
@@ -115,6 +116,20 @@ func (h *serverSettingsHandler) freeHostnameClaim(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
+	// The name the server holds now (names only, never its token). A claim
+	// from a new address gets a new name; the agent keeps the replaced
+	// credential as hostname.env.prev, released below once the panel switched.
+	held, herr := freehostname.ReadHeld(ctx, h.cfg.Agent)
+	if herr != nil {
+		h.cfg.Log.Warn("free-hostname: could not read the stored name; a previous one is not released", "err", herr)
+	}
+	// One replaced name at a time: another new name would overwrite the
+	// unreleased one's credential. Checked before the code is spent.
+	if held.Current != nil && held.Previous != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "previous_pending",
+			"message": "release " + held.Previous.FQDN + " (the name a claim replaced) first"})
+		return
+	}
 	status, body, err := h.freeHostnamePost(ctx, "/v1/claim", freeHostnameClaimReq{Email: email, Code: code})
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "service_unreachable"})
@@ -153,13 +168,6 @@ func (h *serverSettingsHandler) freeHostnameClaim(c *gin.Context) {
 	// Persist the credential + turn on the lifecycle via the agent (root).
 	applyCtx, applyCancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer applyCancel()
-	// The name the server held before (names only, never its token). A claim
-	// from a new address gets a new name; the agent keeps the replaced
-	// credential as hostname.env.prev, released below once the panel switched.
-	held, herr := freehostname.ReadHeld(applyCtx, h.cfg.Agent)
-	if herr != nil {
-		h.cfg.Log.Warn("free-hostname: could not read the stored name; a previous one is not released", "err", herr)
-	}
 	prev := held.Current
 	// Another name on the same address: the service still sees this server's
 	// traffic leave from the address its name was claimed from (mid-move, or
@@ -300,6 +308,10 @@ func (h *serverSettingsHandler) freeHostnameRelease(c *gin.Context) {
 	}
 	switch out.Error {
 	case "":
+		// The CLI's audit row names root; this one names the admin.
+		if claims := ginctx.Claims(c); claims != nil {
+			h.cfg.Log.Info("event=audit kind=free_hostname_released actor_id="+claims.UserID, "fqdn", out.Released)
+		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "released": out.Released})
 	case freehostname.OutcomeNone:
 		c.JSON(http.StatusNotFound, gin.H{"error": out.Error, "message": out.Message})

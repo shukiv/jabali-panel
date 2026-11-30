@@ -127,6 +127,22 @@ func TestFreeHostnameClaim_SameAddressGivesTheDuplicateBack(t *testing.T) {
 	}
 }
 
+// A replaced name still pending: another claim would overwrite its
+// credential, so it is refused before the code is spent.
+func TestFreeHostnameClaim_RefusedWhileAPreviousNameIsPending(t *testing.T) {
+	calls := withRecordingService(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"label":"182-54-236-160","fqdn":"182-54-236-160.jabalihosted.com","token":"newtok"}`))
+	})
+	mockAgent := agent.NewMockClient().On("hostname.free.read", held("182-54-236-148", "182-54-236-125"))
+	w := postFH(t, settingsRouter(true, &mockServerSettingsRepo{getResult: &models.ServerSettings{ID: 1}}, mockAgent), "/api/v1/admin/settings/free-hostname/claim", `{"email":"op@example.com","code":"123456"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "previous_pending") {
+		t.Fatalf("claim HTTP %d: %s", w.Code, w.Body.String())
+	}
+	if got := calls(); len(got) != 0 {
+		t.Fatalf("service called: %q", got)
+	}
+}
+
 // A re-claim of the same name releases nothing.
 func TestFreeHostnameClaim_SameNameReleasesNothing(t *testing.T) {
 	withRecordingService(t, func(w http.ResponseWriter, r *http.Request) {

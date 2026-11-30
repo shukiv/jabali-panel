@@ -151,13 +151,14 @@ func (c *Credential) post(ctx context.Context, hc *http.Client, path string, in 
 	if reason == "" {
 		reason = http.StatusText(resp.StatusCode)
 	}
-	return &ServiceError{Path: path, Status: resp.StatusCode, Reason: reason}
+	return &ServiceError{Path: path, Status: resp.StatusCode, Code: e.Error, Reason: reason}
 }
 
 // ServiceError is a non-200 answer from the service. It never holds the token.
 type ServiceError struct {
 	Path   string
 	Status int
+	Code   string // the service's error code ("" when the body had none)
 	Reason string
 }
 
@@ -170,11 +171,14 @@ func (e *ServiceError) Error() string {
 var ErrGone = errors.New("freehostname: the service no longer holds this name")
 
 // Release gives the name back: the service deletes its DNS records and
-// revokes the token. ErrGone when it was already gone.
+// revokes the token. ErrGone when it was already gone: only the service's own
+// bad_token / revoked answers count, never a bare 401/403 from something in
+// front of it (a WAF block), or the last copy of a live token would go.
 func (c *Credential) Release(ctx context.Context, hc *http.Client) error {
 	err := c.post(ctx, hc, "/v1/release", map[string]string{"token": c.Token})
 	var se *ServiceError
-	if errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+	if errors.As(err, &se) && ((se.Status == http.StatusUnauthorized && se.Code == "bad_token") ||
+		(se.Status == http.StatusForbidden && se.Code == "revoked")) {
 		return ErrGone
 	}
 	return err
@@ -295,8 +299,8 @@ func ReleaseLocal(ctx context.Context, hc *http.Client, s *models.ServerSettings
 }
 
 // InUse names what still answers under fqdn: the panel hostname, the mail
-// hostname in effect (during a mail switchover the old one stays in use), and
-// the preview URL base. Releasing fqdn deletes the DNS of everything under it.
+// hostname in effect (during a mail switchover the old one stays in use), the
+// preview URL base, and the nameserver names. Releasing fqdn deletes the DNS of everything under it.
 func InUse(s *models.ServerSettings, fqdn string) []string {
 	if s == nil || fqdn == "" {
 		return nil
@@ -314,6 +318,10 @@ func InUse(s *models.ServerSettings, fqdn string) []string {
 	}
 	if under(models.EffectivePreviewBase(s)) {
 		used = append(used, "preview URLs")
+	}
+	// The service's wildcard A makes ns1.<name> resolve too.
+	if under(s.NS1Name) || under(s.NS2Name) {
+		used = append(used, "nameservers")
 	}
 	return used
 }

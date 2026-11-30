@@ -15,15 +15,16 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
-// releaseService answers /v1/release with status and records each body.
-func releaseService(t *testing.T, status int) (*httptest.Server, *[]string) {
+// releaseService answers /v1/release with status and the error code (the
+// service's bad_token / revoked, or "x") and records each body.
+func releaseService(t *testing.T, status int, code string) (*httptest.Server, *[]string) {
 	t.Helper()
 	var bodies []string
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		bodies = append(bodies, r.URL.Path+" "+string(b))
 		w.WriteHeader(status)
-		w.Write([]byte(`{"error":"x","message":"m"}`))
+		w.Write([]byte(`{"error":"` + code + `","message":"m"}`))
 	}))
 	t.Cleanup(svc.Close)
 	return svc, &bodies
@@ -55,22 +56,24 @@ func TestReleaseLocal(t *testing.T) {
 		previous  bool
 		label     string
 		status    int
+		code      string
 		want      ReleaseOutcome
 		wantCalls int
 		wantGone  bool
 		timerOff  bool
 	}{
-		{"released", own, false, "", 200, ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
-		{"previous released, timer kept", own, true, "", 200, ReleaseOutcome{Released: "203-0-113-9.jabalihosted.com"}, 1, true, false},
-		{"already gone at the service", own, false, "", 401, ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
-		{"revoked at the service", own, false, "", 403, ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
-		{"service error keeps the credential", own, false, "", 500, ReleaseOutcome{Error: OutcomeRefused, Message: "m"}, 1, false, false},
-		{"label changed since it was read", own, false, "203-0-113-8", 200, ReleaseOutcome{Error: OutcomeChanged}, 0, false, false},
-		{"panel still uses it", &models.ServerSettings{Hostname: "203-0-113-7.jabalihosted.com."}, false, "", 200,
+		{"released", own, false, "", 200, "", ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
+		{"previous released, timer kept", own, true, "", 200, "", ReleaseOutcome{Released: "203-0-113-9.jabalihosted.com"}, 1, true, false},
+		{"already gone at the service", own, false, "", 401, "bad_token", ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
+		{"revoked at the service", own, false, "", 403, "revoked", ReleaseOutcome{Released: "203-0-113-7.jabalihosted.com"}, 1, true, true},
+		{"service error keeps the credential", own, false, "", 500, "x", ReleaseOutcome{Error: OutcomeRefused, Message: "m"}, 1, false, false},
+		{"a bare 403 (a WAF in front) keeps the credential", own, false, "", 403, "x", ReleaseOutcome{Error: OutcomeRefused, Message: "m"}, 1, false, false},
+		{"label changed since it was read", own, false, "203-0-113-8", 200, "", ReleaseOutcome{Error: OutcomeChanged}, 0, false, false},
+		{"panel still uses it", &models.ServerSettings{Hostname: "203-0-113-7.jabalihosted.com."}, false, "", 200, "",
 			ReleaseOutcome{Error: OutcomeInUse, UsedBy: []string{"panel hostname", "mail hostname", "preview URLs"}}, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, bodies := releaseService(t, tc.status)
+			svc, bodies := releaseService(t, tc.status, tc.code)
 			withCredFiles(t, svc.URL, "203-0-113-7", "203-0-113-9")
 			timerOff := false
 			got := ReleaseLocal(context.Background(), svc.Client(), tc.s, tc.previous, tc.label, func() { timerOff = true })
@@ -121,6 +124,7 @@ func TestInUse(t *testing.T) {
 		{"nothing", &models.ServerSettings{Hostname: "panel.example.com"}, nil},
 		{"applied mail hostname", &models.ServerSettings{Hostname: "panel.example.com", MailHostname: &mail}, []string{"mail hostname"}},
 		{"preview base", &models.ServerSettings{Hostname: "panel.example.com", PreviewBase: "p.203-0-113-7.jabalihosted.com"}, []string{"preview URLs"}},
+		{"nameserver under it", &models.ServerSettings{Hostname: "panel.example.com", NS2Name: "ns2.203-0-113-7.jabalihosted.com"}, []string{"nameservers"}},
 		{"another free name is not under it", &models.ServerSettings{Hostname: "x203-0-113-7.jabalihosted.com"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

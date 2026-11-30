@@ -1239,6 +1239,7 @@ paths:
       responses:
         "200": { description: "Claimed; body carries fqdn. When the server held another free name before (a claim after an IP move), the old one is released: released names it; previous_in_use names it when something (the mail hostname, the preview URLs) is still under it, and release_failed when the release did not go through. Either way it is kept as the previous name for a later release (POST release with previous)." }
         "422": { description: "code_invalid / code_attempts / bad_source; same_address: the service still sees the address the current name covers, so the new name is given back at once and nothing changes" }
+        "409": { description: "previous_pending: a name a claim replaced is not released yet; release it first (checked before the code is used)" }
         "502": { description: Hostname service unreachable }
   /admin/settings/free-hostname:
     get:

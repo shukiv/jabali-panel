@@ -122,6 +122,13 @@ export const FreeHostnameCard = () => {
       await load();
     } catch (e: unknown) {
       feedback.message.error(errText(e, "Could not claim the hostname"));
+      const code = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      if (code === "same_address" || code === "previous_pending") {
+        // The code is spent (or no use now): start again from the email.
+        setStep("idle");
+        setCode("");
+        await load();
+      }
     } finally {
       setClaiming(false);
     }
