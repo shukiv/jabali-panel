@@ -125,6 +125,9 @@ func sslIssueDNS01Handler(ctx context.Context, params json.RawMessage) (any, err
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: msg}
 	}
 
+	if !result.Skipped {
+		reloadNginxForNewCert(ctx, p.CertName)
+	}
 	return sslIssueDNS01Response{
 		CertPath:  result.CertPath,
 		KeyPath:   result.KeyPath,

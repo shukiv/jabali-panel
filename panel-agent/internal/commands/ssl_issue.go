@@ -107,9 +107,7 @@ func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
-	// Run certbot
-	runner := certbot.NewRunner()
-	result, err := runner.Issue(p.Domain, p.Webroot, p.Email, p.Staging, p.Hostnames)
+	result, err := issueHTTP01(p.Domain, p.Webroot, p.Email, p.Staging, p.Hostnames)
 
 	if err != nil {
 		details, _ := json.Marshal(map[string]any{
@@ -136,6 +134,9 @@ func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
+	if !result.Skipped {
+		reloadNginxForNewCert(ctx, p.Domain)
+	}
 	return sslIssueResponse{
 		CertPath:  result.CertPath,
 		KeyPath:   result.KeyPath,
@@ -143,6 +144,11 @@ func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		ExpiresAt: result.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
 		Staging:   p.Staging,
 	}, nil
+}
+
+// issueHTTP01 runs certbot. A var so a test can stand in for it.
+var issueHTTP01 = func(domain, webroot, email string, staging bool, hostnames []string) (*certbot.Result, error) {
+	return certbot.NewRunner().Issue(domain, webroot, email, staging, hostnames)
 }
 
 // isAllowedWebroot validates webroot is absolute and under safe prefixes.

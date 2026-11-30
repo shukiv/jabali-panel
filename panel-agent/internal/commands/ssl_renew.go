@@ -41,9 +41,7 @@ func sslRenewHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
-	// Run certbot renew
-	runner := certbot.NewRunner()
-	result, err := runner.Renew(p.Domain, p.Force)
+	result, err := renewCertbot(p.Domain, p.Force)
 
 	if err != nil {
 		details, _ := json.Marshal(map[string]any{
@@ -58,6 +56,9 @@ func sslRenewHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
+	if !result.Skipped {
+		reloadNginxForNewCert(ctx, p.Domain)
+	}
 	return sslRenewResponse{
 		CertPath:  result.CertPath,
 		KeyPath:   result.KeyPath,
@@ -65,6 +66,11 @@ func sslRenewHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		ExpiresAt: result.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
 		Skipped:   result.Skipped,
 	}, nil
+}
+
+// renewCertbot runs certbot renew. A var so a test can stand in for it.
+var renewCertbot = func(domain string, force bool) (*certbot.Result, error) {
+	return certbot.NewRunner().Renew(domain, force)
 }
 
 func init() {
