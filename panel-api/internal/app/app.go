@@ -517,6 +517,24 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			}
 		}
 
+		// Both SSL surfaces use the same dependencies and certificate operations.
+		var sslConfig *api.SSLHandlerConfig
+		if deps.Domains != nil && deps.SSLCerts != nil {
+			sslConfig = &api.SSLHandlerConfig{
+				Domains:          deps.Domains,
+				SSLCerts:         deps.SSLCerts,
+				SharedCerts:      deps.SharedCerts,
+				DNSZones:         deps.DNSZones,
+				Agent:            deps.Agent,
+				PanelCerts:       deps.PanelCerts,
+				MailCerts:        deps.MailCerts,
+				ServerSettings:   deps.ServerSettings,
+				WebDomainAliases: deps.WebDomainAliases,
+				Reconciler:       deps.Reconciler,
+				Config:           cfg,
+			}
+		}
+
 		// M44 Automation API public routes mount OUTSIDE the Kratos
 		// session middleware — HMAC is the only auth on
 		// /api/v1/automation/*. Mount BEFORE the auth-protected v1
@@ -535,6 +553,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			api.RegisterAutomation(autoGroup, api.AutomationConfig{
 				AutomationTokens: deps.AutomationTokens,
 				DNS:              dnsConfig,
+				SSL:              sslConfig,
 				Key:              deps.SSOKey,
 				// M44 replay defense — Redis SETNX gate against
 				// captured-request replay. Required in production.
@@ -1239,20 +1258,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		if dnsConfig != nil {
 			api.RegisterDNSRoutes(dnsGroup, *dnsConfig)
 		}
-		if deps.Domains != nil && deps.SSLCerts != nil {
-			api.RegisterSSLRoutes(v1, api.SSLHandlerConfig{
-				Domains:          deps.Domains,
-				SSLCerts:         deps.SSLCerts,
-				SharedCerts:      deps.SharedCerts,
-				DNSZones:         deps.DNSZones,
-				Agent:            deps.Agent,
-				PanelCerts:       deps.PanelCerts,
-				MailCerts:        deps.MailCerts,
-				ServerSettings:   deps.ServerSettings,
-				WebDomainAliases: deps.WebDomainAliases,
-				Reconciler:       deps.Reconciler,
-				Config:           cfg,
-			})
+		if sslConfig != nil {
+			api.RegisterSSLRoutes(v1, *sslConfig)
 		}
 		if deps.ServerSettings != nil {
 			api.RegisterServerSettingsRoutes(v1, api.ServerSettingsHandlerConfig{

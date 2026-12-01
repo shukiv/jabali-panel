@@ -63,3 +63,22 @@ func TestAutomationDNSScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomationSSLScopes(t *testing.T) {
+	for _, scope := range []string{"read:ssl", "write:ssl"} {
+		if !IsAllowedAutomationScope(scope) {
+			t.Errorf("AllowedAutomationScopes missing %q", scope)
+		}
+	}
+	for _, tc := range []struct {
+		granted, want string
+		allowed       bool
+	}{
+		{"write:*", "write:ssl", true}, {"read:*", "read:ssl", true},
+		{"write:ssl", "read:ssl", false}, {"read:ssl", "write:ssl", false},
+	} {
+		if got := (AutomationScopes{tc.granted}).Has(tc.want); got != tc.allowed {
+			t.Errorf("%s grants %s: got %v, want %v", tc.granted, tc.want, got, tc.allowed)
+		}
+	}
+}

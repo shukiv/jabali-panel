@@ -130,6 +130,7 @@ var AllowedAutomationScopes = []string{
 	"read:*",
 	"read:domains",
 	"read:dns", // List DNS records across the server.
+	"read:ssl", // Read certificate status across the server.
 	"read:users",
 	"read:applications",
 	"read:status",
@@ -146,6 +147,7 @@ var AllowedAutomationScopes = []string{
 	"write:users",
 	"write:domains",
 	"write:dns", // Create and edit DNS records through the panel write path.
+	"write:ssl", // Issue and renew certificates through the panel write path.
 	"write:cache",
 	"write:backups",
 	// JAB-140 delete scopes — RESERVED (no destructive endpoint ships in M2).

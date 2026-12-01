@@ -36,6 +36,7 @@ type MintResp = Token & { secret: string };
 const SCOPE_OPTIONS = [
   { value: "read:*", label: "read:* (everything below)" },
   { value: "read:domains", label: "read:domains" },
+  { value: "read:ssl", label: "read:ssl (certificate status)" },
   { value: "read:dns", label: "read:dns (list records)" },
   { value: "read:users", label: "read:users" },
   { value: "read:applications", label: "read:applications" },
@@ -45,6 +46,7 @@ const SCOPE_OPTIONS = [
   { value: "write:services", label: "write:services (restart)" },
   { value: "write:users", label: "write:users (disable/enable)" },
   { value: "write:domains", label: "write:domains (suspend/unsuspend)" },
+  { value: "write:ssl", label: "write:ssl (issue/renew certificates)" },
   { value: "write:dns", label: "write:dns (add/edit records)" },
   { value: "delete:dns", label: "delete:dns (delete records; needs confirm:true)" },
   { value: "write:cache", label: "write:cache (purge)" },

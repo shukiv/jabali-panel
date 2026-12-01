@@ -37,6 +37,7 @@ a write scope never implies a delete scope.
 | Scope | Allows |
 |---|---|
 | `read:domains` | list domains |
+| `read:ssl` | certificate status, including pending SANs |
 | `read:users` | list and look up accounts; disk and bandwidth usage |
 | `read:applications` | list installed applications |
 | `read:packages` | list hosting packages |
@@ -45,6 +46,7 @@ a write scope never implies a delete scope.
 | `read:metrics` | normalised host metrics for a fleet monitor (`/automation/server-status`) |
 | `read:*` | every read scope (cannot be combined with individual read scopes) |
 | `write:users` | create accounts, set passwords, assign packages, suspend and unsuspend, mint one-time login links |
+| `write:ssl` | issue and renew certificates |
 | `write:domains` | suspend and unsuspend domains; add domains to existing accounts or create a primary domain with a new account |
 | `write:cache` | purge the web cache |
 | `write:backups` | start a server backup |
@@ -199,6 +201,55 @@ when DNS is hosted elsewhere or the zone is disabled. Invalid records return
 `{ok:false,error,message}` envelope, with the panel error code and detail in
 `message` for record-operation failures. Successful record objects have the same
 JSON fields as the panel's DNS page; GET returns an empty array when there are no rows.
+
+## SSL certificates
+
+SSL automation uses the same certificate operations and reconciler as the panel's
+SSL buttons. These HMAC routes use server-wide admin tokens and are available on
+public `:443` when automation ingress is enabled. `write:*` now also grants
+`write:ssl`, and `read:*` grants `read:ssl`; `write:ssl` does not grant reads.
+
+All paths below are relative to `/api/v1/automation`:
+
+| Method | Route | Scope | Result |
+|---|---|---|---|
+| GET | `/domains/:id/ssl` | `read:ssl` | `200 {ok:true,ssl:…}` with certificate status and `pending_sans` when present |
+| POST | `/domains/:id/ssl/issue` | `write:ssl` | `202 {ok:true,status:"pending",ssl:…}` when queued |
+| POST | `/domains/:id/ssl/renew` | `write:ssl` | `202 {ok:true,status:"renewing",ssl:…}` when queued |
+
+POST bodies are optional; an empty body or `{}` is sufficient. Both POST routes
+require writes enabled, share the write rate limit, and audit each admitted
+request, including failures. The issue route sets SSL mode to `le`; a failed or
+ACME-retry certificate receives a fresh retry budget. The server's admin email
+must be configured for ACME issuance (`400 validation`, `missing_admin_email`).
+
+Issuing an already issued certificate with more than 30 days left returns
+`200 {ok:true,status:"issued",ssl:…}` without writing or scheduling. Issuing for
+`custom` or `shared` mode returns
+`200 {ok:true,status:"operator_certificate",ssl_mode:"custom"}` (or `"shared"`),
+leaving the operator certificate in place.
+
+Renewing an issued certificate with more than 30 days remaining and no missing
+SANs that resolve in public DNS returns `200 {ok:true,status:"not_due",ssl:…}`
+without writing or scheduling. This guard protects Let's Encrypt rate limits
+from a looping automation client. Early renewal for a missing SAN, including a
+domain alias, requires a public A/AAAA record: the reconciler requests only SANs
+that resolve publicly. Unresolvable names still appear in `pending_sans`, but do
+not bypass this guard.
+
+Poll **GET `/domains/:id/ssl`** for progress after either `202`. There is no
+operation ID: the reconciler owns issuance and renewal. GET returns `404 not_found`
+with `no certificate yet` before a row exists; unknown domain IDs return
+`404 not_found` with `domain not found` on all three routes. Renew without a
+certificate returns `404 not_found` with `no_certificate`.
+
+Both writes refuse ownership-pending domains, using the reconciler's
+`CertificateAwaitsOwnership` policy, with `409 conflict` and
+`domain ownership not proven yet: no CA certificate until it is verified`.
+The panel hostname's certificate is managed separately and also returns
+`409 conflict`. Operation failures preserve the panel's error code and detail
+in `message`, mapped to `validation` (400/422), `not_found` (404), `conflict`
+(409), or `internal` (5xx). Malformed signed JSON returns `422 unsupported`.
 
 ## Fleet monitor metrics
 

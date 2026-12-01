@@ -528,6 +528,48 @@ components:
         error: { type: string, enum: [validation, scope_denied, not_found, conflict, unsupported, rate_limited, internal] }
         message: { type: string, description: Record operation failures include the panel error code and detail. }
     # End automation DNS record schemas.
+    SSLResponse:
+      type: object
+      required: [status, renewal_count, staging]
+      properties:
+        status: { type: string }
+        issued_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        renewal_count: { type: integer }
+        last_renewed_at: { type: string, format: date-time }
+        last_error: { type: string }
+        staging: { type: boolean }
+        cert_path: { type: string }
+        key_path: { type: string }
+        pending_sans: { type: array, items: { type: string }, description: Configured hostnames missing from the issued certificate. }
+    AutomationSSLStatus:
+      type: object
+      required: [ok, ssl]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        ssl: { $ref: "#/components/schemas/SSLResponse" }
+    AutomationSSLResult:
+      oneOf:
+        - type: object
+          required: [ok, status, ssl]
+          properties:
+            ok: { type: boolean, enum: [true] }
+            status: { type: string, enum: [pending, issued, renewing, not_due] }
+            ssl: { $ref: "#/components/schemas/SSLResponse" }
+        - type: object
+          required: [ok, status, ssl_mode]
+          properties:
+            ok: { type: boolean, enum: [true] }
+            status: { type: string, enum: [operator_certificate] }
+            ssl_mode: { type: string, enum: [custom, shared] }
+    AutomationSSLError:
+      type: object
+      required: [ok, error, message]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error: { type: string, enum: [validation, scope_denied, not_found, conflict, unsupported, rate_limited, internal] }
+        message: { type: string, description: Certificate operation failures include the panel error code and detail. }
+
     Domain:
       type: object
       required: [id, user_id, name, is_enabled]
@@ -8248,6 +8290,132 @@ paths:
           description: Repository failure.
           content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
   # End automation DNS record routes.
+
+  /automation/domains/{id}/ssl:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    get:
+      tags: [Automation]
+      summary: Certificate status (scope read:ssl)
+      description: Server-wide HMAC token; read:* includes read:ssl. Poll here after issue or renew; the reconciler owns progress, with no operation ID. Includes pending_sans.
+      security: [ { AutomationHMAC: [] } ]
+      responses:
+        "200":
+          description: Current certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLStatus" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing read:ssl scope.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no certificate yet.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
+  /automation/domains/{id}/ssl/issue:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    post:
+      tags: [Automation]
+      summary: Issue certificate (scope write:ssl)
+      description: |
+        Requires writes_enabled and write:ssl (included in write:*), with the shared
+        per-token write limiter. HMAC server-wide admin token, public :443 when enabled.
+        Uses the panel enable operation. Queued issuance returns 202 pending. An issued certificate with more than 30 days left returns 200 issued without writes. Custom/shared modes return 200 operator_certificate with ssl_mode. Failed or pending_acme_retry rows receive a fresh retry budget.
+        Refuses the panel hostname and ownership-pending domains (409 conflict).
+        Poll GET /automation/domains/{id}/ssl for progress; no operation ID.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: {} }
+      responses:
+        "200":
+          description: Idempotent no-op; no writes or scheduling.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "202":
+          description: Certificate issuance queued; poll certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "400":
+          description: Validation failure, including missing_admin_email for issuance.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing write:ssl scope or writes disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no_certificate on renew.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "409":
+          description: Panel hostname certificate, or domain ownership not proven yet; no CA certificate until verified.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "422":
+          description: Malformed signed JSON; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
+  /automation/domains/{id}/ssl/renew:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    post:
+      tags: [Automation]
+      summary: Renew certificate (scope write:ssl)
+      description: |
+        Requires writes_enabled and write:ssl (included in write:*), with the shared
+        per-token write limiter. HMAC server-wide admin token, public :443 when enabled.
+        Uses the panel renew operation. An issued certificate with more than 30 days left and no pending SANs returns 200 not_due without writes or scheduling, protecting CA rate limits from looping clients. Pending SANs allow early renewal; otherwise returns 202 renewing.
+        Refuses the panel hostname and ownership-pending domains (409 conflict).
+        Poll GET /automation/domains/{id}/ssl for progress; no operation ID.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: {} }
+      responses:
+        "200":
+          description: Idempotent no-op; no writes or scheduling.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "202":
+          description: Certificate renewal queued; poll certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "400":
+          description: Validation failure, including missing_admin_email for issuance.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing write:ssl scope or writes disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no_certificate on renew.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "409":
+          description: Panel hostname certificate, or domain ownership not proven yet; no CA certificate until verified.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "422":
+          description: Malformed signed JSON; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
 
   /automation/users:
     get:

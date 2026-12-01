@@ -16,7 +16,6 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
@@ -157,114 +156,20 @@ func (h *sslHandler) enableSSL(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-
-	if refusePanelHostnameCert(c, domain) {
-		return
-	}
-
-	// JAB-356: this legacy endpoint is "enable ACME" (GH #246). A domain already
-	// serving an operator-provided certificate — a `custom` uploaded pair or a
-	// `shared` cert — must NOT be switched to `le`: that clobbers the custom cert
-	// with a fresh ACME issuance (the LE-clobber class), and for `shared` the
-	// reconciler routes through the `le` issuance path, so marking a pending row
-	// would drive certbot into a separate, unused per-domain cert (needless LE
-	// issuance + rate-limit exposure). Treat enable as an idempotent no-op,
-	// mirroring the CLI door (cmd/server/ssl_cmd.go sslEnableIsOperatorLineage).
-	// Placed before the admin_email gate so a custom-cert domain with no
-	// admin_email configured is not wrongly rejected. Follow-up: hoist the
-	// custom||shared predicate into models next to SSLEnabledForMode so both
-	// doors share one definition.
-	if domain.SSLMode == models.SSLModeCustom || domain.SSLMode == models.SSLModeShared {
-		c.JSON(http.StatusOK, gin.H{
-			"ssl_mode": domain.SSLMode,
-			"detail":   "already serving an operator-provided certificate; ssl enable (ACME) is a no-op",
-		})
-		return
-	}
-
-	// Check server_settings.admin_email is configured
-	settings, err := h.cfg.ServerSettings.Get(ctx)
+	result, err := issueSSLOp(c.Request.Context(), h.cfg, domain, false)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		err.respondGUI(c)
 		return
 	}
-
-	if settings.AdminEmail == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":  "missing_admin_email",
-			"detail": "server_settings.admin_email must be configured to enable SSL",
-		})
+	if result.Outcome == sslOperatorCertificate {
+		c.JSON(http.StatusOK, gin.H{"ssl_mode": domain.SSLMode, "detail": "already serving an operator-provided certificate; ssl enable (ACME) is a no-op"})
 		return
 	}
-
-	// Check if an issued cert already exists with >30d to expiry
-	cert, err := h.cfg.SSLCerts.FindByDomainID(ctx, domainID)
-	if err == nil && cert != nil && cert.Status == models.SSLStatusIssued && cert.ExpiresAt != nil {
-		daysToExpiry := time.Until(*cert.ExpiresAt).Hours() / 24
-		if daysToExpiry > 30 {
-			// Idempotent: return 200 with the existing cert
-			resp := SSLResponse{
-				Status:        cert.Status,
-				IssuedAt:      cert.IssuedAt,
-				ExpiresAt:     cert.ExpiresAt,
-				RenewalCount:  cert.RenewalCount,
-				LastRenewedAt: cert.LastRenewedAt,
-				LastError:     cert.LastError,
-				Staging:       cert.Staging,
-				CertPath:      cert.CertPath,
-				KeyPath:       cert.KeyPath,
-			}
-			c.JSON(http.StatusOK, gin.H{"ssl": resp})
-			return
-		}
+	status := http.StatusAccepted
+	if result.Outcome == sslIssuedAlready {
+		status = http.StatusOK
 	}
-
-	// Set TLS mode = le (GH #246; this legacy endpoint is "enable ACME").
-	if err := h.cfg.Domains.UpdateSSLMode(ctx, domain.ID, models.SSLModeLE); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-	domain.SSLMode = models.SSLModeLE
-	domain.SSLEnabled = true
-
-	// Create or update certificate row with status=pending
-	if cert == nil {
-		// Create new certificate row
-		cert = &models.SSLCertificate{
-			ID:       ids.NewULID(),
-			DomainID: domainID,
-			Status:   models.SSLStatusPending,
-			Staging:  h.cfg.Config.ACME.StagingOnly,
-		}
-		if err := h.cfg.SSLCerts.Create(ctx, cert); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-			return
-		}
-	} else {
-		// Update existing to pending
-		if err := h.cfg.SSLCerts.UpdateStatus(ctx, cert.ID, models.SSLStatusPending, nil); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-			return
-		}
-	}
-
-	// Schedule reconciliation
-	h.cfg.Reconciler.Schedule(domainID)
-
-	resp := SSLResponse{
-		Status:        cert.Status,
-		IssuedAt:      cert.IssuedAt,
-		ExpiresAt:     cert.ExpiresAt,
-		RenewalCount:  cert.RenewalCount,
-		LastRenewedAt: cert.LastRenewedAt,
-		LastError:     cert.LastError,
-		Staging:       cert.Staging,
-		CertPath:      cert.CertPath,
-		KeyPath:       cert.KeyPath,
-	}
-
-	c.JSON(http.StatusAccepted, gin.H{"ssl": resp})
+	c.JSON(status, gin.H{"ssl": sslResponse(result.Cert)})
 }
 
 // disableSSL disables SSL for a domain and revokes the certificate.
@@ -385,38 +290,14 @@ func (h *sslHandler) renewSSL(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-
 	domain := h.loadDomainOwned(c, domainID)
 	if domain == nil {
 		return
 	}
-	if refusePanelHostnameCert(c, domain) {
+	if _, err := renewSSLOp(c.Request.Context(), h.cfg, domain, false); err != nil {
+		err.respondGUI(c)
 		return
 	}
-	if refuseOwnershipPendingCert(c, domain) {
-		return
-	}
-
-	// Load certificate row
-	cert, err := h.cfg.SSLCerts.FindByDomainID(ctx, domainID)
-	if err != nil {
-		if isNotFound(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "no_certificate"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-
-	// Mark as renewing
-	if err := h.cfg.SSLCerts.UpdateStatus(ctx, cert.ID, models.SSLStatusRenewing, nil); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-
-	// Schedule reconciliation
-	h.cfg.Reconciler.Schedule(domainID)
 
 	c.Status(http.StatusAccepted)
 }
@@ -660,14 +541,11 @@ func (h *sslHandler) loadDomainOwned(c *gin.Context, domainID string) *models.Do
 // fail ("invalid webroot \"\"") until it hit the retry cap. The CLI doors
 // refuse the same way (cmd/server/ssl_cmd.go sslPanelHostnameRefusal).
 func refusePanelHostnameCert(c *gin.Context, domain *models.Domain) bool {
-	if !domain.IsPanelPrimary {
-		return false
+	if err := panelHostnameCertError(domain); err != nil {
+		err.respondGUI(c)
+		return true
 	}
-	c.JSON(http.StatusConflict, gin.H{
-		"error":  "panel_hostname_certificate",
-		"detail": "This is the panel's hostname; its certificate is managed in SSL Manager → Panel SSL.",
-	})
-	return true
+	return false
 }
 
 // refuseOwnershipPendingCert answers 409 on the renew and retry doors for a
@@ -677,15 +555,11 @@ func refusePanelHostnameCert(c *gin.Context, domain *models.Domain) bool {
 // it again on the next pass, so a renew or retry changes nothing. The CLI
 // doors refuse the same way (cmd/server/ssl_cmd.go sslOwnershipPendingRefusal).
 func refuseOwnershipPendingCert(c *gin.Context, domain *models.Domain) bool {
-	if !domainops.CertificateAwaitsOwnership(domain) {
-		return false
+	if err := ownershipPendingCertError(domain); err != nil {
+		err.respondGUI(c)
+		return true
 	}
-	c.JSON(http.StatusConflict, gin.H{
-		"error": "domain_ownership_pending",
-		"detail": "This domain is waiting for proof of ownership. It gets a Let's Encrypt certificate once it is verified; " +
-			"until then it uses a self-signed placeholder. The domain's page shows the DNS record that proves it.",
-	})
-	return true
+	return false
 }
 
 // sslListRow is a cert row plus the two fields GH #195 adds to the SSL
