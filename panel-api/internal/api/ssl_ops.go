@@ -107,7 +107,7 @@ func issueSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain
 		// Automation retries receive the same fresh retry budget as the GUI retry button.
 		var updateErr error
 		if resetRetry && (cert.Status == models.SSLStatusFailed || cert.Status == models.SSLStatusPendingACMERetry) {
-			updateErr = cfg.SSLCerts.ResetForRetry(ctx, cert.ID, time.Now())
+			updateErr = cfg.SSLCerts.ResetForRetry(ctx, cert.ID, time.Now().UTC())
 		} else {
 			updateErr = cfg.SSLCerts.UpdateStatus(ctx, cert.ID, models.SSLStatusPending, nil)
 		}

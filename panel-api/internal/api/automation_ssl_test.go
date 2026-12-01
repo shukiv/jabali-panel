@@ -43,6 +43,7 @@ type automationSSLCerts struct {
 	repository.SSLCertificateRepository
 	cert                     *models.SSLCertificate
 	creates, updates, resets int
+	retryAt                  time.Time
 	readErr, writeErr        error
 }
 
@@ -74,8 +75,9 @@ func (r *automationSSLCerts) UpdateStatus(_ context.Context, _ string, status st
 	r.cert.Status, r.cert.LastError = status, lastError
 	return nil
 }
-func (r *automationSSLCerts) ResetForRetry(_ context.Context, _ string, _ time.Time) error {
+func (r *automationSSLCerts) ResetForRetry(_ context.Context, _ string, now time.Time) error {
 	r.resets++
+	r.retryAt = now
 	if r.writeErr != nil {
 		return r.writeErr
 	}
@@ -287,6 +289,9 @@ func TestAutomationSSLIssueRetry(t *testing.T) {
 					body := sslAutomationResponse(t, f.request("POST", "/issue", `{}`, billingTok()), 202, "pending")
 					if f.certs.resets != 1 || f.certs.updates != 0 || f.certs.cert.RetryCount != 0 || body["ssl"].(map[string]any)["status"] != "pending" {
 						t.Fatalf("retry did not reset: %+v response=%v", f.certs, body)
+					}
+					if f.certs.retryAt.Location() != time.UTC {
+						t.Fatalf("retry timestamp must use UTC, got %s", f.certs.retryAt.Location())
 					}
 					f.auditResult(t, "/issue", models.AuditResultOK)
 				}
