@@ -66,6 +66,7 @@ func registerAutomationWrites(g *gin.RouterGroup, cfg AutomationConfig) {
 	}
 
 	caps = append(caps, registerAutomationDNS(g, cfg, wl)...)
+	caps = append(caps, registerAutomationSSL(g, cfg, wl)...)
 
 	// ADR-0164 billing endpoints (account lifecycle + usage + packages).
 	caps = append(caps, registerAutomationBilling(g, cfg, wl)...)
