@@ -106,8 +106,8 @@ func createDNSRecordOp(ctx context.Context, cfg DNSHandlerConfig, domain *models
 // normalization and before validation. Automation passes nil: its token is a
 // server-wide admin credential. Work on a copy until the repository accepts it.
 func updateDNSRecordOp(ctx context.Context, cfg DNSHandlerConfig, domain *models.Domain, zone *models.DNSZone, record *models.DNSRecord, req updateRecordRequest, policy func(*models.DNSRecord) *dnsRecordOpError) (*models.DNSRecord, *dnsRecordOpError) {
-	copy := *record
-	record = &copy
+	updated := *record
+	record = &updated
 	// GH #1622: refuse edits the reconciler will never push (DNS hosted
 	// elsewhere, or a disabled zone), same as createRecord — an accepted edit
 	// that never reaches PowerDNS reads as "changed but not resolvable."

@@ -8194,7 +8194,8 @@ paths:
         Requires writes_enabled and delete:dns (or delete:*); write:* never
         grants deletion. Managed SOA/NS are refused. dry_run:true previews the
         record and takes precedence over confirm. Otherwise confirm:true is
-        required; missing confirmation is 422 unsupported. Every outcome is audited.
+        required; missing confirmation is 422 unsupported. Requests passing the scope
+        and rate-limit checks are audited, including previews and refusals.
       security: [ { AutomationHMAC: [] } ]
       requestBody:
         required: true

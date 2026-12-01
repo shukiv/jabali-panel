@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,10 +16,10 @@ func registerAutomationDNS(g *gin.RouterGroup, cfg AutomationConfig, wl *writeRa
 	}
 	const records = "/domains/:id/dns/records"
 	g.GET(records, middleware.RequireScope("read:dns"), automationDNSList(cfg))
-	// Audit wraps the limiter and scope gate too: denied requests are outcomes.
-	g.POST(records, automationDNSAudit(cfg), wl.middleware(), requireWriteScope("write:dns"), automationDNSCreate(cfg))
-	g.PATCH(records+"/:recordId", automationDNSAudit(cfg), wl.middleware(), requireWriteScope("write:dns"), automationDNSUpdate(cfg))
-	g.DELETE(records+"/:recordId", automationDNSAudit(cfg), wl.middleware(), requireWriteScope("delete:dns"), automationDNSDelete(cfg))
+	// Only admitted requests are audited, keeping audit writes within the write limit.
+	g.POST(records, wl.middleware(), requireWriteScope("write:dns"), automationDNSAudit(cfg), automationDNSCreate(cfg))
+	g.PATCH(records+"/:recordId", wl.middleware(), requireWriteScope("write:dns"), automationDNSAudit(cfg), automationDNSUpdate(cfg))
+	g.DELETE(records+"/:recordId", wl.middleware(), requireWriteScope("delete:dns"), automationDNSAudit(cfg), automationDNSDelete(cfg))
 	return []capability{
 		{"dns.records.list", "GET", "/automation" + records, "read:dns", false},
 		{"dns.records.create", "POST", "/automation" + records, "write:dns", false},
@@ -34,10 +35,11 @@ func automationDNSAudit(cfg AutomationConfig) gin.HandlerFunc {
 		c.Next()
 		id := c.GetString(automationDNSRecordIDKey)
 		if id == "" {
-			id = c.Param("recordId")
-		}
-		if id == "" {
 			id = c.Param("id")
+		}
+		// The fallback domain ID also comes from the URL: bound it for the audit column.
+		if len(id) > 255 {
+			id = strings.ToValidUTF8(id[:255], "")
 		}
 		action := c.Request.Method + " /automation/domains/:id/dns/records"
 		if c.Param("recordId") != "" {
@@ -63,7 +65,11 @@ func automationDNSOpError(c *gin.Context, err *dnsRecordOpError) {
 	case http.StatusConflict:
 		code = "conflict"
 	}
-	autoErr(c, err.Status, code, err.Code+": "+err.Detail)
+	message := err.Code
+	if err.Detail != "" {
+		message += ": " + err.Detail
+	}
+	autoErr(c, err.Status, code, message)
 }
 
 // automationDNSZone loads only the requested domain. Record lookups below must

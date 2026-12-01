@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -142,12 +143,8 @@ func TestAutomationDNSScopes(t *testing.T) {
 			if !reflect.DeepEqual(*f.records.records["r1"], before) {
 				t.Fatal("denied request changed record")
 			}
-			if tc.method != "GET" {
-				target := "d1"
-				if tc.suffix != "" {
-					target = "r1"
-				}
-				f.assertAudit(t, tc.method, target, models.AuditResultDenied)
+			if len(f.audit.rows) != 0 {
+				t.Fatalf("scope-denied request must have zero audit rows, got %d", len(f.audit.rows))
 			}
 		})
 	}
@@ -170,11 +167,9 @@ func TestAutomationDNSWritesDisabled(t *testing.T) {
 				t.Fatalf("wrong error: %v", resp)
 			}
 			f.assertNoWrites(t)
-			target := "d1"
-			if method != "POST" {
-				target = "r1"
+			if len(f.audit.rows) != 0 {
+				t.Fatalf("writes-disabled request must have zero audit rows, got %d", len(f.audit.rows))
 			}
-			f.assertAudit(t, method, target, models.AuditResultDenied)
 		})
 	}
 }
@@ -193,7 +188,7 @@ func TestAutomationDNSOtherZone(t *testing.T) {
 				t.Fatal("other domain's record changed")
 			}
 			f.assertNoWrites(t)
-			f.assertAudit(t, method, "r2", models.AuditResultError)
+			f.assertAudit(t, method, "d1", models.AuditResultError)
 		})
 	}
 }
@@ -227,6 +222,9 @@ func TestAutomationDNSLookups(t *testing.T) {
 					t.Fatalf("wrong lookup error: %v", resp)
 				}
 				f.assertNoWrites(t)
+				if method != "GET" {
+					f.assertAudit(t, method, "d1", models.AuditResultError)
+				}
 			})
 		}
 	}
@@ -433,7 +431,7 @@ func TestAutomationDNSFailuresAudited(t *testing.T) {
 				target = "r1"
 			}
 			resp := dnsResponse(t, f.request(method, path, body, billingTok()), 500, "")
-			if resp["error"] != "internal" || resp["message"] != "internal: " || len(f.scheduler.scheduled) != 0 {
+			if resp["error"] != "internal" || resp["message"] != "internal" || len(f.scheduler.scheduled) != 0 {
 				t.Fatalf("wrong internal failure: %v", resp)
 			}
 			f.assertAudit(t, method, target, models.AuditResultError)
@@ -487,19 +485,73 @@ func TestAutomationDNSMountAndCapabilities(t *testing.T) {
 }
 
 func TestAutomationDNSWriteLimiterAudits(t *testing.T) {
-	f := newAutomationDNSFixture()
-	r := abRouterWithBody(f.cfg, billingTok(), automationDNSTXT)
-	for i := 0; i < 11; i++ {
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest("POST", automationDNSPath, nil))
-		if i == 10 {
-			resp := dnsResponse(t, w, 429, "")
+	for _, method := range []string{"POST", "PATCH", "DELETE"} {
+		t.Run(method, func(t *testing.T) {
+			f := newAutomationDNSFixture()
+			r := abRouterWithBody(f.cfg, billingTok(), automationDNSTXT)
+			// Ten admitted creates/exists each emit one audit row. The shared
+			// bucket must then refuse any write method without another audit.
+			for i := 0; i < 10; i++ {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest("POST", automationDNSPath, nil))
+				code, status := http.StatusOK, "exists"
+				if i == 0 {
+					code, status = http.StatusCreated, "created"
+				}
+				dnsResponse(t, w, code, status)
+				if len(f.audit.rows) != i+1 {
+					t.Fatalf("admitted request must add one audit row, got %d after %d requests", len(f.audit.rows), i+1)
+				}
+			}
+			path := automationDNSPath
+			if method != "POST" {
+				path += "/r1"
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+			resp := dnsResponse(t, w, http.StatusTooManyRequests, "")
 			if resp["error"] != "rate_limited" {
 				t.Fatalf("wrong limiter error: %v", resp)
 			}
+			if len(f.audit.rows) != 10 || f.records.creates != 1 || f.records.updates != 0 || f.records.deletes != 0 {
+				t.Fatalf("rate-limited request must add zero audit rows or writes: audits=%d creates=%d updates=%d deletes=%d", len(f.audit.rows), f.records.creates, f.records.updates, f.records.deletes)
+			}
+		})
+	}
+}
+
+func TestAutomationDNSAuditLongIDs(t *testing.T) {
+	longID := strings.Repeat("r", 300)
+	t.Run("missing_record_uses_domain", func(t *testing.T) {
+		f := newAutomationDNSFixture()
+		resp := dnsResponse(t, f.request("PATCH", automationDNSPath+"/"+longID, `{"content":"new"}`, billingTok()), http.StatusNotFound, "")
+		if resp["message"] != "record not found" {
+			t.Fatalf("wrong lookup error: %v", resp)
 		}
-	}
-	if len(f.audit.rows) != 11 || f.audit.rows[10].Result != models.AuditResultError || f.records.creates != 1 {
-		t.Fatalf("limiter outcomes not audited or duplicate persisted: audits=%d creates=%d", len(f.audit.rows), f.records.creates)
-	}
+		f.assertNoWrites(t)
+		f.assertAudit(t, "PATCH", "d1", models.AuditResultError)
+	})
+	// A long record ID that isn't found exercises the domain fallback, not
+	// truncation. A long fallback domain ID must exercise the 255-byte cap.
+	t.Run("missing_domain_capped", func(t *testing.T) {
+		f := newAutomationDNSFixture()
+		dnsResponse(t, f.request("PATCH", "/domains/"+longID+"/dns/records/missing", `{"content":"new"}`, billingTok()), http.StatusNotFound, "")
+		f.assertNoWrites(t)
+		f.assertAudit(t, "PATCH", strings.Repeat("r", 255), models.AuditResultError)
+	})
+	t.Run("known_record_capped_utf8", func(t *testing.T) {
+		f := newAutomationDNSFixture()
+		// Byte 255 splits a multibyte character; the audit target must stay
+		// valid UTF-8 after truncation to the database column's byte limit.
+		id := strings.Repeat("r", 254) + strings.Repeat("é", 30)
+		record := *f.records.records["r1"]
+		record.ID = id
+		delete(f.records.records, "r1")
+		f.records.records[id] = &record
+		dnsResponse(t, f.request("PATCH", automationDNSPath+"/"+id, `{"content":"new"}`, billingTok()), http.StatusOK, "updated")
+		f.assertAudit(t, "PATCH", strings.Repeat("r", 254), models.AuditResultOK)
+		if !utf8.ValidString(f.audit.rows[0].TargetID) {
+			t.Fatal("audit target is invalid UTF-8")
+		}
+	})
 }

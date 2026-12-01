@@ -189,7 +189,8 @@ Preview deletion first with `{"dry_run":true}`: the row is returned without
 being deleted, and this preview takes precedence over `confirm`. Then send
 `{"confirm":true}` to delete it. Omitting confirmation returns
 `422 {"ok":false,"error":"unsupported","message":"confirm:true required for delete"}`.
-Every write outcome, including previews, idempotent creates and refusals, is audited.
+Requests that pass the scope and rate-limit checks are audited, including previews,
+idempotent creates and refusals.
 
 An unknown domain or a record outside the requested domain returns `404 not_found`.
 An unprovisioned zone returns `409 conflict`. Creates and edits are also refused
