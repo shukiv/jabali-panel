@@ -221,6 +221,14 @@ To allow a legitimate external DB, add the port (and optionally the destination
 CIDR) to that user's egress allowlist under **Users → Edit → Egress**. Prefer a
 CIDR-scoped rule (the specific DB host) over opening the port to `0.0.0.0/0`.
 
+**FTP needs no egress entry.** An FTP session runs as its user, so the directory
+listings and files it sends back over a passive data connection leave from that
+user's socket. Replies sent from vsftpd's passive ports (40000-40100) to a client
+that connected in are allowed; a connection the user opens is still checked
+against the allowlist. Earlier releases dropped those replies, so FTP logged in
+and then timed out on the first listing. An `0.0.0.0/0` entry added to work
+around that lets the user's processes connect to any IPv4 address on any port, and can be removed.
+
 Admin overrides per-user under Users → Edit → Egress.
 
 **Every hosting user is enrolled.** The reconciler gives each user without a

@@ -142,6 +142,7 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 			defs.PortsUDP = p.Defaults.PortsUDP
 		}
 	}
+	defs.FTPPassive = vsftpdPassiveRange(egressVsftpdConf)
 	users := make([]EgressUser, 0, len(p.Users))
 	for _, u := range p.Users {
 		extras := make([]EgressExtra, 0, len(u.AllowedExtra))
@@ -427,4 +428,25 @@ func portStrings(ports []int) string {
 func init() {
 	Default.Register("user.egress.apply", userEgressApplyHandler)
 	Default.Register("user.egress.read_counters", userEgressReadCountersHandler)
+}
+
+// egressVsftpdConf is vsftpd's config, read for its passive port range
+// (stubbed in tests).
+var egressVsftpdConf = vsftpdConfDefault
+
+// vsftpdPassiveRange returns pasv_min_port and pasv_max_port from vsftpd's
+// config (install.sh writes 40000 and 40100), or {0, 0} when FTP isn't set up
+// or the range isn't a sane unprivileged one.
+func vsftpdPassiveRange(path string) [2]int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return [2]int{}
+	}
+	kv := parseVsftpdConf(string(data))
+	lo, err1 := strconv.Atoi(kv["pasv_min_port"])
+	hi, err2 := strconv.Atoi(kv["pasv_max_port"])
+	if err1 != nil || err2 != nil || lo < 1024 || hi > 65535 || lo > hi {
+		return [2]int{}
+	}
+	return [2]int{lo, hi}
 }
