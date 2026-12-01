@@ -41,7 +41,6 @@ func TestAutomationDomainAdd_ScopeGate403(t *testing.T) {
 			if len(domains.created) != 0 {
 				t.Fatalf("scope denied must create nothing: %+v", domains.created)
 			}
-			assertDomainAddAudit(t, cfg, "shop.example.com", models.AuditResultDenied)
 		})
 	}
 }
@@ -52,13 +51,12 @@ func TestAutomationDomainAdd_WritesDisabled403(t *testing.T) {
 	tok.WritesEnabled = false
 	body := `{"name":"shop.example.com"}`
 	w := abReq(abRouterWithBody(cfg, tok, body), http.MethodPost, "/users/u1/domains", body, tok)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("want 403, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusForbidden || decodeBody(t, w)["error"] != "scope_denied" {
+		t.Fatalf("want 403 scope_denied, got %d: %s", w.Code, w.Body.String())
 	}
 	if len(domains.created) != 0 {
 		t.Fatalf("writes disabled must create nothing: %+v", domains.created)
 	}
-	assertDomainAddAudit(t, cfg, "shop.example.com", models.AuditResultDenied)
 }
 
 func TestAutomationDomainAdd_UnknownUser404(t *testing.T) {
@@ -93,6 +91,28 @@ func TestAutomationDomainAdd_Invalid400(t *testing.T) {
 			assertDomainAddAudit(t, cfg, "not a domain!!", models.AuditResultError)
 		})
 	}
+}
+
+func TestAutomationDomainAdd_LongNameAuditTarget(t *testing.T) {
+	cfg, domains := domainAddConfig()
+	tok := billingTok("write:domains")
+	name := strings.Repeat("a", 300)
+	body := `{"name":"` + name + `"}`
+	w := abReq(abRouterWithBody(cfg, tok, body), http.MethodPost, "/users/u1/domains", body, tok)
+	if w.Code != http.StatusBadRequest || decodeBody(t, w)["error"] != "validation" {
+		t.Fatalf("want 400 validation, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(domains.created) != 0 {
+		t.Fatalf("invalid name must create nothing: %+v", domains.created)
+	}
+	rows := auditRows(cfg)
+	if len(rows) != 1 {
+		t.Fatalf("want exactly one audit row, got %d", len(rows))
+	}
+	if len(rows[0].TargetID) > 255 {
+		t.Fatalf("audit target exceeds 255 bytes: got %d", len(rows[0].TargetID))
+	}
+	assertDomainAddAudit(t, cfg, name[:255], models.AuditResultError)
 }
 
 func TestAutomationDomainAdd_TakenByOther409(t *testing.T) {

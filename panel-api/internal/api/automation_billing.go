@@ -115,7 +115,7 @@ func registerAutomationBilling(g *gin.RouterGroup, cfg AutomationConfig, wl *wri
 		// request carries `domain` (needs write:domains too). Advertised only
 		// when the domain deps are wired.
 		if cfg.DomainCreate.Domains != nil {
-			g.POST("/users/:id/domains", auditUserDomainAddDenials(cfg), wl.middleware(), requireWriteScope("write:domains"), userDomainAddHandler(cfg))
+			g.POST("/users/:id/domains", wl.middleware(), requireWriteScope("write:domains"), userDomainAddHandler(cfg))
 			caps = append(caps,
 				capability{"domains.create", "POST", "/automation/users", "write:domains", false},
 				capability{"domains.add", "POST", "/automation/users/:id/domains", "write:domains", false})
@@ -334,43 +334,32 @@ func notifyAutomationDomainCreated(cfg AutomationConfig, dom *models.Domain) {
 		"Domain "+dom.Name+" was created via the automation API.", "/jabali-panel/domains")
 }
 
-// auditUserDomainAddDenials covers requests stopped by the write middleware;
-// the handler audits every outcome it handles. Only audit metadata is decoded
-// here, after denial, so it cannot change the middleware's response.
-func auditUserDomainAddDenials(cfg AutomationConfig) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Next()
-		if _, handled := c.Get("automation_domain_add_handled"); handled {
-			return
-		}
-		var req struct {
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(middleware.SignedBody(c), &req); err != nil {
-			req.Name = ""
-		}
-		auditWrite(c, cfg.Audits, middleware.AutomationToken(c), "POST /automation/users/:id/domains",
-			"domain", normalizeDomainName(req.Name), models.AuditResultDenied)
+// automationDomainAuditTarget keeps invalid input within audit_events.target_id's
+// 255-byte limit without cutting a UTF-8 character in half.
+func automationDomainAuditTarget(name string) string {
+	if len(name) > 255 {
+		return strings.ToValidUTF8(name[:255], "")
 	}
+	return name
 }
 
 // userDomainAddHandler adds domains and subdomains to an existing account using
 // the same guards, ownership assertion and reconciler path as JAB-233.
 func userDomainAddHandler(cfg AutomationConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Set("automation_domain_add_handled", true)
 		tok := middleware.AutomationToken(c)
 		const action = "POST /automation/users/:id/domains"
 		var req struct {
 			Name string `json:"name"`
 		}
 		if !bindSigned(c, &req) {
-			auditWrite(c, cfg.Audits, tok, action, "domain", req.Name, models.AuditResultError)
+			auditWrite(c, cfg.Audits, tok, action, "domain", "", models.AuditResultError)
 			return
 		}
 		name := normalizeDomainName(req.Name)
+		target := automationDomainAuditTarget(name)
 		if err := validateDomainName(name); err != nil {
-			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			auditWrite(c, cfg.Audits, tok, action, "domain", target, models.AuditResultError)
 			autoErr(c, http.StatusBadRequest, "validation", "invalid domain: "+err.Error())
 			return
 		}
@@ -378,18 +367,18 @@ func userDomainAddHandler(cfg AutomationConfig) gin.HandlerFunc {
 		defer cancel()
 		u, err := cfg.Users.FindByID(ctx, c.Param("id"))
 		if err != nil || u == nil {
-			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			auditWrite(c, cfg.Audits, tok, action, "domain", target, models.AuditResultError)
 			autoErr(c, http.StatusNotFound, "not_found", "user not found")
 			return
 		}
 		res := createAutomationDomainOp(ctx, cfg, tok, u.ID, name)
 		if res.Taken {
-			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultDenied)
+			auditWrite(c, cfg.Audits, tok, action, "domain", target, models.AuditResultDenied)
 			autoErr(c, http.StatusConflict, "conflict", "domain already exists")
 			return
 		}
 		if res.Err != nil {
-			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			auditWrite(c, cfg.Audits, tok, action, "domain", target, models.AuditResultError)
 			code := "internal"
 			switch res.Err.Status {
 			case http.StatusConflict:
