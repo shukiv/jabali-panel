@@ -61,8 +61,9 @@ type Exclusion struct {
 	URIPrefix string `json:"uri_prefix"`
 	RuleID    string `json:"rule_id"`
 	Note      string `json:"note"`
-	// WPLoginOnly narrows the drop to POSTs that carry a WordPress login
-	// cookie (wordpress_logged_in_*), for editor saves that post HTML. Not a
+	// WPLoginOnly narrows the drop to POSTs that carry a cookie named
+	// wordpress_logged_in_*, for editor saves that post HTML. Only the name is
+	// checked, so anyone can send one (LoginGateWarning). Not a
 	// JSON field: on the agent wire a gated row travels only in
 	// OperatorApplyParams.LoginGatedExclusions, which an older agent ignores,
 	// so it drops the row instead of rendering it without the gate.
@@ -316,7 +317,7 @@ func RenderExclusions(list []Exclusion) string {
 }
 
 // exclusionScope is what one rendered rule matches: host, URI prefix and
-// whether only a logged-in WordPress POST.
+// whether only a POST with a wordpress_logged_in_* cookie.
 type exclusionScope struct {
 	host, uri   string
 	wpLoginOnly bool

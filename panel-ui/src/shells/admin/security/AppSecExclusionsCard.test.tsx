@@ -210,6 +210,15 @@ describe("GH #1649 — AppSec exclusions panel", () => {
 
     fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
     expect(await screen.findByText(/Rule 942100 guards against SQL/)).toBeInTheDocument();
+
+    // The server stores it anyway and says so; the card passes that on.
+    mocked.post.mockResolvedValue({
+      data: { exclusion: { id: "01HXD" }, apply: { changed: true, reloaded: true }, warning: "rule 942100 is a SQL injection rule" },
+    });
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "www.example.co.il" } });
+    fireEvent.change(screen.getByLabelText("Path prefix"), { target: { value: "/wp-admin/admin-ajax.php" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    expect(await screen.findByText(/does not protect this rule/)).toBeInTheDocument();
   });
 
   it("keeps a server refusal visible in the drawer", async () => {

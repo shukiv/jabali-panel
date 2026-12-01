@@ -334,8 +334,10 @@ SecAction "id:9599001,phase:1,nolog,pass,setvar:'tx.allowed_request_content_type
 # WordPress admin false positives that depend on a site's content or plugins
 # (933120 on an admin list search, 942100 on content posted to admin-ajax.php)
 # are per-site exclusions, not built-ins: a built-in turns the rule off on every
-# WordPress site of every server. Add one with 'jabali appsec exclusion add',
-# limited to logged-in WordPress saves with --wp-login-only where it fits.
+# WordPress site of every server. Add one with 'jabali appsec exclusion add'.
+# --wp-login-only checks only the name of a wordpress_logged_in_* cookie, which
+# anyone can send: fine for XSS rules (941...), not for these injection rules,
+# where an IP allowlist for the editors is the safe choice.
 #
 # 911100 / 942550 / 932370 vs WordPress page builders (GH #404). Saving an
 # Elementor page POSTs arbitrary HTML/CSS/JSON markup that trips method-
