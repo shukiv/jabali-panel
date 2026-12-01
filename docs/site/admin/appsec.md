@@ -22,15 +22,14 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 - **Per-rule exception** — Security → CrowdSec → **WAF exclusions** lists recent blocks by rule and path. From there, drop one rule for a host and path prefix, optionally only for POSTs that carry a `wordpress_logged_in_*` cookie. The WAF checks only the cookie's name, which anyone can send, so this suits XSS rules (941…) but not SQL, command, PHP or generic injection rules (942…, 932…, 933…, 934…); those warn, and an IP allowlist for the editors is the safe choice ([Security](../security.md)). Command line: `jabali appsec explain`, then `jabali appsec exclusion add --host example.com --uri-prefix /path/ --rule <id>`.
   Exceptions on the same host and path (and the same WordPress-login setting) share one WAF rule that drops all their rule ids, so a code-editor endpoint that needs many ids costs one check per request. Up to 900 such host + path scopes render.
-- **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. Command line only:
+- **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. An admin turns it on under **Edit Domain → Security → WAF detection-only**; it covers the domain and `www.<domain>` together. It can also be set per host from the command line, where the match is exact and `www.` needs its own entry:
 
   ```bash
   jabali appsec host-mode set --host example.com
-  jabali appsec host-mode set --host www.example.com   # the match is exact: www. needs its own entry
-  jabali appsec render-config --reconcile --reload     # nothing changes until this runs
+  jabali appsec host-mode set --host www.example.com
   ```
 
-  `jabali appsec host-mode list` shows these hosts. `jabali appsec host-mode clear --host example.com`, followed by the same `render-config` line, undoes one.
+  `jabali appsec host-mode list` shows the stored hosts and, in a second section, the hosts an admin put in detection-only through a domain's switch. `jabali appsec host-mode clear --host example.com` undoes a stored host; a host that is only in detection-only through its domain's switch is turned off under Edit Domain → Security instead. Host-mode changes (from the CLI or the domain switch) go live within one reconcile tick (about a minute) on a panel host; `jabali appsec render-config --reconcile --reload` still applies them at once. Deleting the domain removes it, a rename moves it to the new name, and a domain added again starts without it.
 - **Blocked visitors** — an IP that CrowdSec banned is under Security → CrowdSec → **Active decisions** (Remove ban, or Whitelist). Addresses that must never be blocked go under **Allowlist**.
 
 **CrowdSec off for the whole server.** Server Settings → Modules → **Security** off stops CrowdSec and its firewall bouncer and masks them, so neither a reboot, a `jabali update` nor a WAF setting change starts them again. The WAF then inspects no request and banned IPs are no longer dropped; sites keep loading. The firewall (ufw), AppArmor and AIDE stay on. WAF settings changed while it is off take effect when it is back on. Turning the switch back on unmasks, starts and enables both again. To install a server without CrowdSec, leave `security` out of `JABALI_MODULES` ([Installation](../installation.md)). The per-host options above keep everything else protected.

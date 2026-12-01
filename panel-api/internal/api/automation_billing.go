@@ -67,6 +67,7 @@ func automationUserLookupResponse(c *gin.Context, u *models.User, err error) {
 // automation config (mirror of userHandler.userOpsDeps — one write path).
 func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 	return userops.Deps{
+		AppSecSync:      cfg.AppSecSync,
 		Users:           cfg.Users,
 		Packages:        cfg.Packages,
 		Domains:         cfg.Domains,

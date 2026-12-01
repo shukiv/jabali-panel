@@ -1,6 +1,7 @@
 package main
 
 import (
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -45,6 +46,9 @@ func newOwnershipService(deps app.Deps, sharedAgent *agent.Client, log *slog.Log
 	d.Audit = deps.AuditRecorder // an interface already: nil stays nil
 	if sharedAgent != nil {
 		d.Agent = sharedAgent
+		d.AppSecSync = appsecops.HostSync(appsecops.Deps{Agent: sharedAgent,
+			Exclusions: repository.NewCRSRuleExclusionRepository(deps.DB),
+			HostModes:  repository.NewCRSHostModeRepository(deps.DB)})
 	}
 	return ownershipops.New(d)
 }

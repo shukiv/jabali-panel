@@ -3,6 +3,7 @@
 package app
 
 import (
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"os"
 	"time"
@@ -329,6 +330,11 @@ func New() *gin.Engine {
 // only when their dep is non-nil, so early-phase deployments can still boot
 // with a partial Deps.
 func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
+	var wafDeps appsecops.Deps
+	if deps.DB != nil && deps.Agent != nil {
+		wafDeps = appsecops.Deps{Agent: deps.Agent, Exclusions: repository.NewCRSRuleExclusionRepository(deps.DB), HostModes: repository.NewCRSHostModeRepository(deps.DB)}
+	}
+
 	if cfg.Server.Env == config.EnvProduction {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
@@ -561,6 +567,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				autoGroup.Use(middleware.StandbyReadOnly(deps.ServerSettings, deps.Log))
 			}
 			api.RegisterAutomation(autoGroup, api.AutomationConfig{
+				AppSecSync:       appsecops.HostSync(wafDeps),
 				AutomationTokens: deps.AutomationTokens,
 				DNS:              dnsConfig,
 				SSL:              sslConfig,
@@ -604,6 +611,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
+					AppSec:  wafDeps,
 					Domains: deps.Domains,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
@@ -828,6 +836,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 
 		if deps.Users != nil {
 			api.RegisterUserRoutes(v1, api.UserHandlerConfig{
+				AppSecSync:      appsecops.HostSync(wafDeps),
 				Repo:            deps.Users,
 				Agent:           deps.Agent,
 				StrictRateLimit: rl.Strict(),
@@ -882,6 +891,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Domains != nil {
 			api.RegisterDomainRoutes(v1, api.DomainHandlerConfig{
+				AppSec:  wafDeps,
 				Domains: deps.Domains,
 				// GH #1816 / ADR-0170: the proof-required switch and the
 				// ownership state writes.
@@ -965,6 +975,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// default).
 		if deps.Domains != nil && deps.Agent != nil {
 			api.RegisterDomainXmlrpcRoutes(v1, api.DomainXmlrpcConfig{Domains: deps.Domains, Agent: deps.Agent})
+			api.RegisterDomainWafModeRoutes(v1, api.DomainWafModeConfig{Domains: deps.Domains, AppSec: wafDeps})
 		}
 		// GH #1625 — web domain aliases (extra server_name + cert SANs).
 		if deps.Domains != nil && deps.WebDomainAliases != nil {

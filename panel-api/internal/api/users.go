@@ -40,6 +40,7 @@ type userReconciler interface {
 }
 
 type UserHandlerConfig struct {
+	AppSecSync      func(ctx context.Context, name string) error
 	Repo            repository.UserRepository
 	BcryptCost      int
 	Agent           agent.AgentInterface
@@ -649,6 +650,7 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		log = slog.Default()
 	}
 	return userops.Deps{
+		AppSecSync:      h.cfg.AppSecSync,
 		Users:           h.cfg.Repo,
 		Packages:        h.cfg.Packages,
 		Domains:         h.cfg.Domains,

@@ -637,11 +637,12 @@ func PreviewDeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, userID str
 // Deps a domain delete needs.
 func domainDeleteDeps(d Deps) domainops.DeleteDeps {
 	return domainops.DeleteDeps{
-		Domains:   d.Domains,
-		Teardowns: d.DomainTeardowns,
-		Ports:     d.PortAllocations,
-		Agent:     d.Agent,
-		Log:       d.Log,
+		AppSecSync: d.AppSecSync,
+		Domains:    d.Domains,
+		Teardowns:  d.DomainTeardowns,
+		Ports:      d.PortAllocations,
+		Agent:      d.Agent,
+		Log:        d.Log,
 	}
 }
 

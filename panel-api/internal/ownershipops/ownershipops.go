@@ -72,6 +72,7 @@ type Notifier interface {
 
 // Deps wires a Service.
 type Deps struct {
+	AppSecSync func(ctx context.Context, name string) error
 	// Store and Domains are required.
 	Store   repository.DomainOwnershipRepository
 	Domains DomainReader

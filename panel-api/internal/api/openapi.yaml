@@ -7304,6 +7304,69 @@ paths:
         "404": { description: No such domain }
         "422": { description: blocked is missing or not a boolean }
 
+  /domains/{id}/waf-mode:
+    get:
+      tags: [Domains]
+      summary: Whether the domain's WAF is detection-only (admin only)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: The domain's WAF detection-only state and the hosts it covers.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  detect: { type: boolean }
+                  hosts:
+                    type: array
+                    items: { type: string }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+    put:
+      tags: [Domains]
+      summary: Put the domain's WAF into detection-only, or restore blocking (admin only)
+      description: "Detection-only covers the domain and www.<domain>: requests that match the WAF's general rules (OWASP CRS) are not blocked. Virtual patches still block, and IP bans still apply."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [detect]
+              properties:
+                detect: { type: boolean }
+      responses:
+        "200":
+          description: The new state as GET returns it, plus the apply result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  detect: { type: boolean }
+                  hosts:
+                    type: array
+                    items: { type: string }
+                  applied:
+                    type: object
+                    properties:
+                      changed: { type: boolean }
+                      reloaded: { type: boolean }
+                      skipped: { type: string }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+        "409": { description: "host_mode_limit: the effective host-mode set would pass the render limit" }
+        "422": { description: detect is missing or not a boolean }
+        "502": { description: "appsec_apply_failed: the agent could not apply the change; the row was reverted" }
+
 
   # --- Speedtest (auto) ---
 

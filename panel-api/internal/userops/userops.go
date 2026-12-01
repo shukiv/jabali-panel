@@ -43,6 +43,7 @@ type MailCredentialSweeper interface {
 // + BcryptCost are required; Agent / Kratos / Packages are
 // optional (callbacks gracefully skip when nil).
 type Deps struct {
+	AppSecSync func(ctx context.Context, name string) error
 	Users      repository.UserRepository
 	Packages   repository.PackageRepository
 	Domains    repository.DomainRepository

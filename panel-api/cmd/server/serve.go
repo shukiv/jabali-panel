@@ -655,6 +655,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// ping works in the SSH sandbox (agent user.ping_access.apply).
 		rec.WithPingAccess(repository.NewPingAccessRepository(sharedDB))
 		rec.WithDBGrantEscape()
+		rec.WithAppSecOperator(appsecops.Deps{Agent: sharedAgent, Exclusions: repository.NewCRSRuleExclusionRepository(sharedDB), HostModes: repository.NewCRSHostModeRepository(sharedDB)})
 		rec.WithPGPublicAccess(repository.NewPGDatabaseGrantRepository(sharedDB))
 		// GH #2004: objects a restore left owned by postgres go to the
 		// database's user.

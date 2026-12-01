@@ -36,6 +36,8 @@ type DomainRepository interface {
 	// handler fill ssl_state, which FindByID leaves empty (GH #1543).
 	ComputeSSLState(domain *models.Domain, cert *models.SSLCertificate) string
 	Update(ctx context.Context, d *models.Domain) error
+	SetWafDetect(ctx context.Context, id string, on bool) error
+	ListWafDetectNames(ctx context.Context) ([]string, error)
 	// Transaction runs fn inside a single database transaction, passing a
 	// DomainRepository bound to that transaction. Every write fn issues through
 	// the passed repo commits together, or — on any error fn returns — rolls

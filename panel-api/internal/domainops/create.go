@@ -240,6 +240,7 @@ type CreateDeps struct {
 // CreateHooks are the post-create fast paths an adapter can run. A nil hook
 // is skipped; the reconciler converges what it would have done.
 type CreateHooks struct {
+	AppSecSync func(ctx context.Context, name string) error
 	// Schedule queues a reconcile of the new domain. Nil when the caller holds
 	// no in-process reconciler (the CLI): the next tick picks the row up.
 	Schedule func(domainID string)
@@ -491,6 +492,7 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 		return nil, err
 	}
 
+	SyncAppSec(ctx, hooks.AppSecSync, log, "create", dom.Name)
 	return runCreateHooks(ctx, d, hooks, dom, webEnabled), nil
 }
 

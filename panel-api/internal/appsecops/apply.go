@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
@@ -61,6 +62,9 @@ var ErrNotConfigured = errors.New("appsecops: not configured")
 // newer one and drop a row from the live file.
 var mu sync.Mutex
 
+// lastRenderedHosts is guarded by mu. Nil means no successful apply yet.
+var lastRenderedHosts map[string]struct{}
+
 // Apply writes the operator before-plugin file from the current rows and
 // reloads crowdsec if it changed. If either table cannot be read, nothing is
 // sent and the live file stays as it is: a partial read must never remove the
@@ -102,6 +106,10 @@ func applyLocked(ctx context.Context, d Deps) (appseccfg.OperatorApplyResult, er
 		if err := json.Unmarshal(raw, &res); err != nil {
 			return appseccfg.OperatorApplyResult{}, fmt.Errorf("parse %s result: %w", appseccfg.OperatorApplyVerb, err)
 		}
+	}
+	lastRenderedHosts = make(map[string]struct{}, len(hm))
+	for _, m := range hm {
+		lastRenderedHosts[strings.ToLower(m.Host)] = struct{}{}
 	}
 	return res, nil
 }
