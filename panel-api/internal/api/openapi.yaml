@@ -8072,6 +8072,81 @@ paths:
         "409": { description: "conflict: the username (or email-derived username) is taken, or the domain already exists" }
         "422": { description: "unsupported: password under 10 characters, invalid email, or neither email nor username" }
 
+  /automation/users/{id}/domains:
+    post:
+      tags: [Automation]
+      summary: Add a domain or subdomain to an existing account (scope write:domains)
+      description: |
+        Requires writes_enabled and write:domains. Subdomains are domains:
+        sub.example.com is added the same way, with the usual ownership and
+        collision rules. The account's package domain limit applies. Existing
+        domains on this account are returned without creating another domain.
+        The reconciler bootstraps TLS; assert:domain_ownership verifies the name
+        immediately, exactly as for a primary domain on account creation.
+      security: [ { AutomationHMAC: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, example: sub.example.com, description: Domain or subdomain name; normalized before validation. }
+      responses:
+        "201":
+          description: Domain created for the account.
+          content:
+            application/json:
+              schema: &automationDomainAddSuccess
+                type: object
+                required: [ok, domain_id, status, message]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  domain_id: { type: string, format: ulid }
+                  status: { type: string, enum: [created, exists] }
+                  message: { type: string }
+              example: { ok: true, domain_id: "01K00000000000000000000000", status: created, message: "domain sub.example.com added" }
+        "200":
+          description: This account already owns the domain; the domain ID is unchanged.
+          content:
+            application/json:
+              schema: *automationDomainAddSuccess
+              example: { ok: true, domain_id: "01K00000000000000000000000", status: exists, message: "domain sub.example.com already on this account" }
+        "400":
+          description: Invalid name or domain input (validation).
+          content:
+            application/json:
+              schema: &automationDomainAddError
+                type: object
+                required: [ok, error, message]
+                properties:
+                  ok: { type: boolean, enum: [false] }
+                  error: { type: string, enum: [scope_denied, not_found, conflict, validation, unsupported, rate_limited, internal] }
+                  message: { type: string }
+        "403":
+          description: Missing write:domains scope or writes disabled (scope_denied).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "404":
+          description: User not found (not_found).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "409":
+          description: Name exists on another account, a collision, or package domain limit reached (conflict).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "422":
+          description: Invalid signed JSON (unsupported), or domain validation rejected (validation).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "429":
+          description: Per-token write rate limit exceeded (rate_limited).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "500":
+          description: Domain creation failed (internal).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "503":
+          description: Domain creation dependencies unavailable (internal).
+          content: { application/json: { schema: *automationDomainAddError } }
+
   /automation/users/{id}:
     delete:
       tags: [Automation]

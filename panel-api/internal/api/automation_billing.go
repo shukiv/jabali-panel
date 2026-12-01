@@ -115,7 +115,10 @@ func registerAutomationBilling(g *gin.RouterGroup, cfg AutomationConfig, wl *wri
 		// request carries `domain` (needs write:domains too). Advertised only
 		// when the domain deps are wired.
 		if cfg.DomainCreate.Domains != nil {
-			caps = append(caps, capability{"domains.create", "POST", "/automation/users", "write:domains", false})
+			g.POST("/users/:id/domains", auditUserDomainAddDenials(cfg), wl.middleware(), requireWriteScope("write:domains"), userDomainAddHandler(cfg))
+			caps = append(caps,
+				capability{"domains.create", "POST", "/automation/users", "write:domains", false},
+				capability{"domains.add", "POST", "/automation/users/:id/domains", "write:domains", false})
 		}
 
 		if cfg.Packages != nil {
@@ -273,13 +276,39 @@ func createAutomationDomain(c *gin.Context, cfg AutomationConfig, tok *models.Au
 	if cfg.DomainCreate.Domains == nil {
 		return "", "domain not created: domain support not wired on this panel"
 	}
-	// Idempotent no-op: owner already owns it.
-	if existing, err := cfg.DomainCreate.Domains.FindByName(ctx, name); err == nil && existing != nil {
-		if existing.UserID == ownerID {
-			return existing.ID, ""
-		}
+	res := createAutomationDomainOp(ctx, cfg, tok, ownerID, name)
+	if res.Exists {
+		return res.Domain.ID, ""
+	}
+	if res.Taken {
 		auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultDenied)
 		return "", "domain already exists"
+	}
+	if res.Err != nil {
+		auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+		return "", "domain not created: " + automationDomainErrorMessage(res.Err)
+	}
+	auditWrite(c, cfg.Audits, tok, action, "domain", res.Domain.ID, models.AuditResultOK)
+	notifyAutomationDomainCreated(cfg, res.Domain)
+	return res.Domain.ID, ""
+}
+
+// automationDomainResult preserves the distinctions the two automation create
+// callers expose: an existing domain on this account, a name taken elsewhere,
+// or a rejection from the shared GUI path.
+type automationDomainResult struct {
+	Domain *models.Domain
+	Exists bool
+	Taken  bool
+	Err    *createDomainError
+}
+
+func createAutomationDomainOp(ctx context.Context, cfg AutomationConfig, tok *models.AutomationToken, ownerID, name string) automationDomainResult {
+	if existing, err := cfg.DomainCreate.Domains.FindByName(ctx, name); err == nil && existing != nil {
+		if existing.UserID == ownerID {
+			return automationDomainResult{Domain: existing, Exists: true}
+		}
+		return automationDomainResult{Taken: true}
 	}
 	h := &domainHandler{cfg: cfg.DomainCreate}
 	// GH #1816 / ADR-0170: a billing system vouches for the name only with
@@ -290,18 +319,98 @@ func createAutomationDomain(c *gin.Context, cfg AutomationConfig, tok *models.Au
 		ownership = &domainops.OwnershipAssertion{Method: models.OwnershipMethodAutomation}
 	}
 	dom, oerr := createDomainOp(ctx, h, createDomainInput{OwnerID: ownerID, Name: name, SkipInlineSSL: true, Ownership: ownership})
-	if oerr != nil {
-		auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
-		w := oerr.Code
-		if oerr.Detail != "" {
-			w = oerr.Code + ": " + oerr.Detail
-		}
-		return "", "domain not created: " + w
+	return automationDomainResult{Domain: dom, Err: oerr}
+}
+
+func automationDomainErrorMessage(err *createDomainError) string {
+	if err.Detail != "" {
+		return err.Code + ": " + err.Detail
 	}
-	auditWrite(c, cfg.Audits, tok, action, "domain", dom.ID, models.AuditResultOK)
+	return err.Code
+}
+
+func notifyAutomationDomainCreated(cfg AutomationConfig, dom *models.Domain) {
 	notifyWrite(cfg, "automation.domain.created", "info", "Automation created a domain",
 		"Domain "+dom.Name+" was created via the automation API.", "/jabali-panel/domains")
-	return dom.ID, ""
+}
+
+// auditUserDomainAddDenials covers requests stopped by the write middleware;
+// the handler audits every outcome it handles. Only audit metadata is decoded
+// here, after denial, so it cannot change the middleware's response.
+func auditUserDomainAddDenials(cfg AutomationConfig) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if _, handled := c.Get("automation_domain_add_handled"); handled {
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(middleware.SignedBody(c), &req); err != nil {
+			req.Name = ""
+		}
+		auditWrite(c, cfg.Audits, middleware.AutomationToken(c), "POST /automation/users/:id/domains",
+			"domain", normalizeDomainName(req.Name), models.AuditResultDenied)
+	}
+}
+
+// userDomainAddHandler adds domains and subdomains to an existing account using
+// the same guards, ownership assertion and reconciler path as JAB-233.
+func userDomainAddHandler(cfg AutomationConfig) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("automation_domain_add_handled", true)
+		tok := middleware.AutomationToken(c)
+		const action = "POST /automation/users/:id/domains"
+		var req struct {
+			Name string `json:"name"`
+		}
+		if !bindSigned(c, &req) {
+			auditWrite(c, cfg.Audits, tok, action, "domain", req.Name, models.AuditResultError)
+			return
+		}
+		name := normalizeDomainName(req.Name)
+		if err := validateDomainName(name); err != nil {
+			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			autoErr(c, http.StatusBadRequest, "validation", "invalid domain: "+err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		u, err := cfg.Users.FindByID(ctx, c.Param("id"))
+		if err != nil || u == nil {
+			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			autoErr(c, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		res := createAutomationDomainOp(ctx, cfg, tok, u.ID, name)
+		if res.Taken {
+			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultDenied)
+			autoErr(c, http.StatusConflict, "conflict", "domain already exists")
+			return
+		}
+		if res.Err != nil {
+			auditWrite(c, cfg.Audits, tok, action, "domain", name, models.AuditResultError)
+			code := "internal"
+			switch res.Err.Status {
+			case http.StatusConflict:
+				code = "conflict"
+			case http.StatusNotFound:
+				code = "not_found"
+			case http.StatusBadRequest, http.StatusUnprocessableEntity:
+				code = "validation"
+			}
+			autoErr(c, res.Err.Status, code, automationDomainErrorMessage(res.Err))
+			return
+		}
+		auditWrite(c, cfg.Audits, tok, action, "domain", res.Domain.ID, models.AuditResultOK)
+		status, httpStatus, msg := "created", http.StatusCreated, "domain "+name+" added"
+		if res.Exists {
+			status, httpStatus, msg = "exists", http.StatusOK, "domain "+name+" already on this account"
+		} else {
+			notifyAutomationDomainCreated(cfg, res.Domain)
+		}
+		c.JSON(httpStatus, gin.H{"ok": true, "domain_id": res.Domain.ID, "status": status, "message": msg})
+	}
 }
 
 func userIsErrTaken(err error) bool {

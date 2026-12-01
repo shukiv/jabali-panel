@@ -45,7 +45,7 @@ a write scope never implies a delete scope.
 | `read:metrics` | normalised host metrics for a fleet monitor (`/automation/server-status`) |
 | `read:*` | every read scope (cannot be combined with individual read scopes) |
 | `write:users` | create accounts, set passwords, assign packages, suspend and unsuspend, mint one-time login links |
-| `write:domains` | suspend and unsuspend domains; create a primary domain with a new account |
+| `write:domains` | suspend and unsuspend domains; add domains to existing accounts or create a primary domain with a new account |
 | `write:cache` | purge the web cache |
 | `write:backups` | start a server backup |
 | `write:services` | restart a panel service on the allow-list |
@@ -121,6 +121,32 @@ Behaviour worth knowing before you build on it:
   operation id; poll `GET /automation/operations/{id}`. Send an
   `Idempotency-Key` header so a retry does not start a second backup.
 - **Some lists are capped** at 200 rows: domains, users and applications.
+
+## Add a domain to an existing account
+
+`POST /api/v1/automation/users/{id}/domains` needs `write:domains` and
+**Writes enabled**. Sign a body containing only the name:
+
+```json
+{"name":"sub.example.com"}
+```
+
+- **201 created:** `{ok:true, domain_id, status:"created", message}`; the domain
+  is added to the account and the reconciler bootstraps its certificate.
+- **200 exists:** `{ok:true, domain_id, status:"exists", message}`; this account
+  already owns that name, so a retry returns the same domain ID.
+- **409 conflict:** the name exists on another account, a collision rule rejects
+  it, or the package's domain limit is reached. Another owner's details are not
+  returned.
+- **Validation or lookup failure:** `400 validation` for an invalid name,
+  `404 not_found` for an unknown account; errors use
+  `{ok:false, error, message}`. Shared domain-create failures retain their HTTP
+  status and explain the rejection in `message`.
+
+Subdomains are domains: `sub.example.com` is added the same way and the usual
+ownership/collision rules apply. The package's domain limit applies. A token
+with `assert:domain_ownership` vouches for ownership, just as on account
+creation; `write:*` alone does not grant that assertion.
 
 ## Fleet monitor metrics
 
