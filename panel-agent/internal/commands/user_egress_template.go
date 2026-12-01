@@ -51,6 +51,13 @@ type EgressDefaults struct {
 	Loopback6 []string // CIDRs
 	PortsTCP  []int
 	PortsUDP  []int
+	// FTPPassive is vsftpd's passive data port range ({0, 0}: none). A
+	// vsftpd session runs as the FTP user, so its passive data socket is the
+	// user's: the listing and file data it sends back to the client's
+	// ephemeral port passed through the user's chain and were dropped
+	// (GH #2650). Only reply-direction packets from this range are accepted,
+	// never a connection the user opens.
+	FTPPassive [2]int
 }
 
 // CanonicalDefaults returns the safe-by-default allowlist. Removing any
@@ -508,6 +515,9 @@ func writeUserChain(b *strings.Builder, u EgressUser, d EgressDefaults) {
 	}
 	if len(d.PortsUDP) > 0 {
 		b.WriteString("    udp dport @default_ports_udp accept\n")
+	}
+	if d.FTPPassive[0] > 0 {
+		fmt.Fprintf(b, "    tcp sport %d-%d ct direction reply accept\n", d.FTPPassive[0], d.FTPPassive[1])
 	}
 
 	for _, ex := range u.AllowedExtra {
