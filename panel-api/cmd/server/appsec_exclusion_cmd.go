@@ -86,17 +86,25 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 				return fmt.Errorf("save exclusion: %w", err)
 			}
 			cliAuditOK(ctx, "appsec.exclusion_add", "crs_rule_exclusion", row.ID, nil)
+			warning := appseccfg.LoginGateWarning(e)
 			if jsonOutput {
-				return printJSON(map[string]any{"id": row.ID, "host": host, "uri_prefix": uriPrefix, "rule_id": ruleID, "wp_login_only": row.WPLoginOnly})
+				out := map[string]any{"id": row.ID, "host": host, "uri_prefix": uriPrefix, "rule_id": ruleID, "wp_login_only": row.WPLoginOnly}
+				if warning != "" {
+					out["warning"] = warning
+				}
+				return printJSON(out)
 			}
 			when := ""
 			if row.WPLoginOnly {
-				when = " (only POSTs with a WordPress login cookie)"
+				when = " (only POSTs with a cookie named wordpress_logged_in_*; the login itself is not checked)"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(),
 				"added %s — rule %s excluded for %s%s%s\n"+
 					"  apply with: jabali appsec render-config --reconcile --reload\n",
 				row.ID, ruleID, host, uriPrefix, when)
+			if warning != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
+			}
 			return nil
 		},
 	}
@@ -105,7 +113,9 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ruleID, "rule", "", "CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)")
 	cmd.Flags().StringVar(&note, "note", "", "why this exclusion exists")
 	cmd.Flags().BoolVar(&wpLoginOnly, "wp-login-only", false,
-		"exclude the rule only for POSTs that carry a WordPress login cookie (wordpress_logged_in_*), e.g. an editor saving HTML; CRS rule ids only")
+		"exclude the rule only for POSTs that carry a cookie named wordpress_logged_in_*, e.g. an editor saving HTML; CRS rule ids only. "+
+			"The WAF checks the cookie's name, not that the login is real, so anyone can send one: fine for XSS rules (941…), "+
+			"unsafe for SQL injection (942…), command execution (932…), PHP (933…) or generic (934…) injection rules, which warn")
 	_ = cmd.MarkFlagRequired("host")
 	_ = cmd.MarkFlagRequired("uri-prefix")
 	_ = cmd.MarkFlagRequired("rule")

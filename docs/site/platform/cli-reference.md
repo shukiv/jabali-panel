@@ -356,7 +356,7 @@ jabali appsec exclusion add [flags]
 - `--note` — why this exclusion exists
 - `--rule` — CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)
 - `--uri-prefix` — URI prefix the exclusion applies to, e.g. /wp-json/x/ (required)
-- `--wp-login-only` — exclude the rule only for POSTs that carry a WordPress login cookie (wordpress_logged_in_*), e.g. an editor saving HTML; CRS rule ids only
+- `--wp-login-only` — exclude the rule only for POSTs that carry a cookie named wordpress_logged_in_*, e.g. an editor saving HTML; CRS rule ids only. The WAF checks the cookie's name, not that the login is real, so anyone can send one: fine for XSS rules (941…), unsafe for SQL injection (942…), command execution (932…), PHP (933…) or generic (934…) injection rules, which warn
 
 ##### `jabali appsec exclusion list`
 

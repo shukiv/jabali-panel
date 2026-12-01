@@ -86,8 +86,9 @@ func RegisterSecurityAppSecExclusionRoutes(rg *gin.RouterGroup, cfg SecurityAppS
 			URIPrefix string `json:"uri_prefix"`
 			RuleID    string `json:"rule_id"`
 			Note      string `json:"note"`
-			// WPLoginOnly: drop the rule only for POSTs with a WordPress
-			// login cookie (an editor saving HTML).
+			// WPLoginOnly: drop the rule only for POSTs with a cookie named
+			// wordpress_logged_in_* (an editor saving HTML). Only the name is
+			// checked, so a risky rule family comes back with a warning.
 			WPLoginOnly bool `json:"wp_login_only"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
@@ -103,7 +104,11 @@ func RegisterSecurityAppSecExclusionRoutes(rg *gin.RouterGroup, cfg SecurityAppS
 			writeAppSecExclusionError(c, err)
 			return
 		}
-		c.JSON(http.StatusCreated, gin.H{"exclusion": row, "apply": res})
+		resp := gin.H{"exclusion": row, "apply": res}
+		if w := appseccfg.LoginGateWarning(appseccfg.Exclusion{RuleID: row.RuleID, WPLoginOnly: row.WPLoginOnly}); w != "" {
+			resp["warning"] = w
+		}
+		c.JSON(http.StatusCreated, resp)
 	})
 
 	g.DELETE("/exclusions/:id", func(c *gin.Context) {

@@ -1200,6 +1200,7 @@
     "add": "Add",
     "add_exclusion": "Add exclusion",
     "added": "Exclusion added and applied to the WAF",
+    "added_login_gate_risky": "Exclusion added, but the WordPress login gate does not protect this rule: anyone can send the cookie. Prefer an IP allowlist for the editors.",
     "added_not_live": "Exclusion saved, but not applied: {{reason}}",
     "added_unknown_rule": "Exclusion added, but no rule named {{rules}} is installed on this server. It does nothing until one is.",
     "alerts_to_inspect": "Alerts to inspect",
@@ -1230,7 +1231,7 @@
     "field_rule": "Rule",
     "field_rule_help": "The CRS rule id that scored, or the name of a CrowdSec virtual patch as its alert gives it (crowdsecurity/vpatch-…). 901340, 949110 and 980170 are never the one to exclude. For a name, the path is matched without the query string.",
     "field_wp_login_only": "Only for logged-in WordPress saves",
-    "field_wp_login_only_help": "The rule stays on except for POST requests that carry a WordPress login cookie, such as an editor saving a page or settings that contain HTML. Visitors and other requests are still checked. CRS rule ids only.",
+    "field_wp_login_only_help": "The rule stays on except for POST requests that carry a cookie named wordpress_logged_in_*, such as an editor saving a page or settings that contain HTML. The WAF checks only the cookie's name, not that the login is real, so anyone can send one: this narrows the exclusion but is not a login check. Fine for XSS rules (941…); avoid it for SQL injection (942…), command execution (932…), PHP (933…) or generic injection (934…) rules. CRS rule ids only.",
     "host_invalid": "Use letters, digits, dots and hyphens only, with no port",
     "host_required": "Host required",
     "inline_help": "These 403s never became a ban, so CrowdSec keeps no rule id and no path for them. Match the IP and time against the site's access log to find the request.",
@@ -1261,8 +1262,9 @@
     "search_placeholder": "Search host, path, rule or note…",
     "summary": "{{events}} block(s) in the last {{alerts}} alert(s), {{patterns}} pattern(s)",
     "timeout_hint": "The server took too long. Inspect fewer alerts and try again.",
+    "wp_login_only_risky": "Rule {{rule}} guards against SQL, command, PHP or generic injection. Anyone can send a cookie named wordpress_logged_in_*, so this exclusion turns the rule off for attackers too. Allowlist the editors' IP addresses instead.",
     "wp_login_only_tag": "WordPress login POST",
-    "wp_login_only_tip": "Applies only to POST requests that carry a WordPress login cookie"
+    "wp_login_only_tip": "Applies only to POST requests that carry a cookie named wordpress_logged_in_* (the login itself is not checked)"
   },
   "crowdsectestipcard": {
     "drops_every_active_crowdsec_decision_targeti": "Drops every active CrowdSec decision targeting this IP.",

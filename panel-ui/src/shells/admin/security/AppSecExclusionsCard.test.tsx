@@ -201,6 +201,17 @@ describe("GH #1649 — AppSec exclusions panel", () => {
     expect(mocked.post.mock.calls[0][1]).toMatchObject({ rule_id: "941100", wp_login_only: true });
   });
 
+  it("warns that the login gate does not protect an SQL injection rule", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));
+    fireEvent.change(await screen.findByLabelText("Rule"), { target: { value: "941100" } });
+    fireEvent.click(screen.getByLabelText("Only for logged-in WordPress saves"));
+    expect(screen.queryByText(/turns the rule off for attackers too/)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
+    expect(await screen.findByText(/Rule 942100 guards against SQL/)).toBeInTheDocument();
+  });
+
   it("keeps a server refusal visible in the drawer", async () => {
     mocked.post.mockRejectedValue(
       new Error("rule 949110 is the anomaly-score blocker — excluding it disables the WAF for that path"),

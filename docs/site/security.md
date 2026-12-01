@@ -141,10 +141,16 @@ or the bot-detection challenge.
   it when an editor's save is blocked because the content is HTML, such as an
   Elementor page or an ACF options page (`/wp-admin/admin-ajax.php`,
   `/wp-admin/admin.php`, `/wp-admin/post.php`). Other requests to the path
-  are still checked by the rule. The WAF cannot tell a real login cookie from
-  a made-up one, so this narrows the exclusion but is not a login check: keep
-  the path as narrow as the block. On the CLI it is `--wp-login-only`. It
-  cannot be used with a rule name.
+  are still checked by the rule. The WAF checks only the cookie's name
+  (`wordpress_logged_in_*`), not that the login is real, so anyone can send
+  one: this narrows the exclusion but is not a login check. Keep the path as
+  narrow as the block. On the CLI it is `--wp-login-only`. It cannot be used
+  with a rule name.
+  - It suits XSS rules (941…), which an editor's HTML trips. For an SQL
+    injection (942…), command execution (932…), PHP (933…) or generic
+    injection (934…) rule, the exclusion is saved but the CLI, the API and
+    the card warn: anyone who adds the cookie gets past that rule. Allowlist
+    the editors' IP addresses instead (`jabali crowdsec allowlists add`).
 - A row tagged with an app name is managed for that app's install:
   - **Flarum**: rule 920450 on the forum's API path. Removing it
     works, but the next change to that forum or `jabali appsec flarum-sync`

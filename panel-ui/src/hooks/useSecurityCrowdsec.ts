@@ -659,7 +659,8 @@ export function useAddAppSecExclusion() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: AddAppSecExclusionInput) => {
-      const { data } = await apiClient.post<{ exclusion: AppSecExclusion; apply: AppSecApplyResult }>(
+      // warning: the login gate cannot protect this rule family (942/932/933/934).
+      const { data } = await apiClient.post<{ exclusion: AppSecExclusion; apply: AppSecApplyResult; warning?: string }>(
         `${BASE}/appsec/exclusions`,
         input,
         { timeout: APPSEC_EXCLUSION_WRITE_TIMEOUT },

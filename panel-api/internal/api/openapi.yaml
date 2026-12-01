@@ -2752,10 +2752,14 @@ paths:
                   type: boolean
                   default: false
                   description: |
-                    Drop the rule only for POST requests that carry a
-                    WordPress login cookie (wordpress_logged_in_*), e.g. an
-                    editor saving HTML. CRS rule ids only; refused with a rule
-                    name.
+                    Drop the rule only for POST requests that carry a cookie
+                    named wordpress_logged_in_*, e.g. an editor saving HTML.
+                    The WAF checks only the cookie's name, not that the login
+                    is real, so any client can send one. CRS rule ids only;
+                    refused with a rule name. A SQL injection (942…), command
+                    execution (932…), PHP injection (933…) or generic
+                    injection (934…) rule is stored but answered with a
+                    `warning`.
       responses:
         "201":
           description: Stored and applied
@@ -2774,6 +2778,12 @@ paths:
                       unknown_rules:
                         type: array
                         items: { type: string }
+                  warning:
+                    type: string
+                    description: |
+                      Present when wp_login_only is set on a rule family the
+                      login gate cannot protect (942…, 932…, 933…, 934…): a
+                      made-up wordpress_logged_in_ cookie skips the rule.
         "400": { description: Malformed JSON }
         "409": { description: "An exclusion for this host, path and rule exists" }
         "422": { description: "Invalid exclusion, or the exclusion limit is reached" }

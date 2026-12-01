@@ -140,6 +140,40 @@ func ValidateExclusion(e Exclusion) error {
 	return nil
 }
 
+// loginGateUnsafeFamilies are the CRS attack families, by the first three
+// digits of the rule id, that the WordPress login gate must not be trusted to
+// cover.
+var loginGateUnsafeFamilies = map[string]string{
+	"932": "remote command execution",
+	"933": "PHP injection",
+	"934": "generic injection (Node.js, Perl, Ruby, SSRF)",
+	"942": "SQL injection",
+}
+
+// LoginGateWarning says why a WordPress-login-only exclusion of e's rule is
+// risky, or returns "" when it is not. The gate matches only the NAME of a
+// cookie (wordpress_logged_in_*): the WAF cannot check that the login is real,
+// so any client that sends such a cookie skips the rule too. That is a fair
+// trade for an XSS rule on an editor save, but for command execution, PHP
+// injection, generic injection or SQL injection it hands an attacker a way
+// past the rule. A warning, not an error: the operator may still need it.
+func LoginGateWarning(e Exclusion) string {
+	if !e.WPLoginOnly {
+		return ""
+	}
+	id := NormalizeExclusion(e).RuleID
+	if len(id) != 6 {
+		return ""
+	}
+	family, ok := loginGateUnsafeFamilies[id[:3]]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("rule %s is a %s rule. The WordPress login gate checks only that a cookie named "+
+		"wordpress_logged_in_* is present, not that the login is real, so anyone can send one and skip this rule. "+
+		"For this rule family, allowlist the editors' IP addresses instead (jabali crowdsec allowlists add)", id, family)
+}
+
 // hasLineBreakOrControl reports whether s holds a control character (which
 // covers \n, \r and U+0085) or U+2028/U+2029. YAML ends a line at each of
 // \n, \r, U+0085, U+2028 and U+2029, so any of them would end a comment or a
