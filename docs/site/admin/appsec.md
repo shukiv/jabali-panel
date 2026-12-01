@@ -20,7 +20,7 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 ## Operator controls
 
-- **Per-rule exception** — Security → CrowdSec → **WAF exclusions** lists recent blocks by rule and path. From there, drop one rule for a host and path prefix, optionally only for logged-in WordPress users. Command line: `jabali appsec explain`, then `jabali appsec exclusion add --host example.com --uri-prefix /path/ --rule <id>`.
+- **Per-rule exception** — Security → CrowdSec → **WAF exclusions** lists recent blocks by rule and path. From there, drop one rule for a host and path prefix, optionally only for POSTs that carry a `wordpress_logged_in_*` cookie. The WAF checks only the cookie's name, which anyone can send, so this suits XSS rules (941…) but not SQL, command, PHP or generic injection rules (942…, 932…, 933…, 934…); those warn, and an IP allowlist for the editors is the safe choice ([Security](../security.md)). Command line: `jabali appsec explain`, then `jabali appsec exclusion add --host example.com --uri-prefix /path/ --rule <id>`.
   Exceptions on the same host and path (and the same WordPress-login setting) share one WAF rule that drops all their rule ids, so a code-editor endpoint that needs many ids costs one check per request. Up to 900 such host + path scopes render.
 - **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. Command line only:
 

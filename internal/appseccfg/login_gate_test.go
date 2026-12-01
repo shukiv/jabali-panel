@@ -109,3 +109,34 @@ func TestNormalizeExclusion_KeepsLoginGate(t *testing.T) {
 		t.Fatal("normalizing dropped the login gate: the row would be stored ungated")
 	}
 }
+
+// The gate checks only a cookie's name, so a gated row for an RCE, PHP
+// injection, generic injection or SQLi rule warns; XSS and ungated rows don't.
+func TestLoginGateWarning(t *testing.T) {
+	cases := []struct {
+		rule  string
+		gated bool
+		warn  string // substring of the warning, "" = no warning
+	}{
+		{"941100", true, ""},
+		{"920450", true, ""},
+		{"932130", true, "remote command execution"},
+		{"933210", true, "PHP injection"},
+		{"934100", true, "generic injection"},
+		{"942190", true, "SQL injection"},
+		{"0942190", true, "rule 942190 is a SQL injection rule"},
+		{"942190", false, ""},
+		{"crowdsecurity/vpatch-CVE-2025-29927", true, ""},
+	}
+	for _, c := range cases {
+		e := gatedExclusion()
+		e.RuleID, e.WPLoginOnly = c.rule, c.gated
+		got := LoginGateWarning(e)
+		if c.warn == "" && got != "" {
+			t.Errorf("%s gated=%v: unexpected warning %q", c.rule, c.gated, got)
+		}
+		if c.warn != "" && (!strings.Contains(got, c.warn) || !strings.Contains(got, "wordpress_logged_in_")) {
+			t.Errorf("%s gated=%v: warning %q, want it to name %q and the cookie", c.rule, c.gated, got, c.warn)
+		}
+	}
+}

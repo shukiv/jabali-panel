@@ -10,6 +10,7 @@ import {
   exclusionNoteForbidden,
   exclusionPathForbidden,
   hostForExclusion,
+  loginGateRisky,
   pathForExclusion,
   prefillFromPattern,
 } from "./appsecExclusion";
@@ -110,5 +111,24 @@ describe("exclusionPathForbidden / exclusionNoteForbidden", () => {
       expect(exclusionPathForbidden(ok), ok).toBe(false);
       expect(exclusionNoteForbidden(ok), ok).toBe(false);
     }
+  });
+});
+
+// The login gate checks only a cookie's name, so the card warns on the rule
+// families appseccfg.LoginGateWarning warns on: 932, 933, 934 and 942.
+describe("loginGateRisky", () => {
+  it("flags a login-only exclusion of an injection rule", () => {
+    for (const id of ["932130", "933210", "934100", "942190", " 942100 "]) {
+      expect(loginGateRisky(id, true), id).toBe(true);
+    }
+  });
+
+  it("leaves XSS, protocol and ungated rules alone", () => {
+    expect(loginGateRisky("941100", true)).toBe(false);
+    expect(loginGateRisky("920450", true)).toBe(false);
+    expect(loginGateRisky("9421900", true)).toBe(false);
+    expect(loginGateRisky("942190", false)).toBe(false);
+    expect(loginGateRisky("942190", undefined)).toBe(false);
+    expect(loginGateRisky(undefined, true)).toBe(false);
   });
 });

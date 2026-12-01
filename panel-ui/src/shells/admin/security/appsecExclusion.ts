@@ -53,6 +53,18 @@ export const EXCLUSION_RULE_RE =
 export const EXCLUSION_RULE_MAX = 128;
 
 /**
+ * CRS families the WordPress login gate must not be trusted with: command
+ * execution (932), PHP injection (933), generic injection (934) and SQL
+ * injection (942). The gate checks only a cookie's name, so a made-up
+ * wordpress_logged_in_ cookie skips the rule (appseccfg.LoginGateWarning).
+ */
+const LOGIN_GATE_UNSAFE_RULE_RE = /^(?:932|933|934|942)\d{3}$/;
+
+/** Whether a login-only exclusion of ruleId is one the server warns about. */
+export const loginGateRisky = (ruleId: string | undefined, wpLoginOnly: boolean | undefined): boolean =>
+  wpLoginOnly === true && LOGIN_GATE_UNSAFE_RULE_RE.test((ruleId ?? "").trim());
+
+/**
  * The host a block was sent to, as an exclusion stores it: lowercase, with
  * no port and no trailing dot. The Host header can carry either.
  */
