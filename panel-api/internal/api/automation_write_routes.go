@@ -23,7 +23,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
-// capability describes one mounted write action for GET /automation/capabilities.
+// capability describes one mounted action for GET /automation/capabilities.
 type capability struct {
 	Action string `json:"action"`
 	Method string `json:"method"`
@@ -64,6 +64,8 @@ func registerAutomationWrites(g *gin.RouterGroup, cfg AutomationConfig) {
 		g.GET("/operations/:id", operationStatusHandler(cfg))
 		caps = append(caps, capability{"backups.create", "POST", "/automation/backups", "write:backups", true})
 	}
+
+	caps = append(caps, registerAutomationDNS(g, cfg, wl)...)
 
 	// ADR-0164 billing endpoints (account lifecycle + usage + packages).
 	caps = append(caps, registerAutomationBilling(g, cfg, wl)...)

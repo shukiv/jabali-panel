@@ -129,6 +129,7 @@ func (s AutomationScopes) Has(want string) bool {
 var AllowedAutomationScopes = []string{
 	"read:*",
 	"read:domains",
+	"read:dns", // List DNS records across the server.
 	"read:users",
 	"read:applications",
 	"read:status",
@@ -144,6 +145,7 @@ var AllowedAutomationScopes = []string{
 	"write:services",
 	"write:users",
 	"write:domains",
+	"write:dns", // Create and edit DNS records through the panel write path.
 	"write:cache",
 	"write:backups",
 	// JAB-140 delete scopes — RESERVED (no destructive endpoint ships in M2).
@@ -152,6 +154,7 @@ var AllowedAutomationScopes = []string{
 	"delete:*",
 	"delete:users",
 	"delete:domains",
+	"delete:dns", // Delete DNS records with explicit confirmation.
 	// GH #1816 / ADR-0170: the billing system vouches that the customer owns
 	// the domain it creates, so it goes live without the DNS proof. Its own
 	// family: no wildcard (write:* included) ever implies it.
