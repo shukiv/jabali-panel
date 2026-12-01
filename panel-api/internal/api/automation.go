@@ -48,6 +48,8 @@ type AutomationConfig struct {
 	Domains      repository.DomainRepository
 	Users        repository.UserRepository
 	Applications repository.ApplicationInstallRepository
+	// DNS shares the panel DNS record operations. Nil leaves all DNS routes unmounted.
+	DNS *DNSHandlerConfig
 	// Agent powers the read:status metrics endpoint (JAB-75) — reuses the
 	// M31 system.* collectors so a fleet monitor gets the same data the admin
 	// Server Status page shows. Nil → /status stays the bare healthy stub.

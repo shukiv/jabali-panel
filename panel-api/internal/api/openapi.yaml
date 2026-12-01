@@ -491,6 +491,43 @@ components:
         content: { type: string, example: 203.0.113.5 }
         ttl:     { type: integer, example: 3600, description: "Omit to use server-wide default (Server Settings → DNS)." }
         priority: { type: integer }
+    # Automation DNS record schemas (shared panel record JSON).
+    AutomationDNSRecord:
+      allOf:
+        - { $ref: "#/components/schemas/DNSRecord" }
+        - type: object
+          properties:
+            managed: { type: boolean, description: Panel ownership; managed SOA/NS cannot be changed. }
+            managed_by: { type: string, nullable: true }
+    AutomationDNSRecordPatch:
+      type: object
+      properties:
+        name: { type: string, description: "Use '@' for apex, a short label, or an FQDN." }
+        type: { type: string, enum: [A, AAAA, CNAME, MX, TXT, NS, SRV, CAA] }
+        content: { type: string, description: "SRV accepts 'weight port target' or 'priority weight port target'." }
+        ttl: { type: integer, minimum: 60, maximum: 604800, description: Omit on create to use the server DNS default. }
+        priority: { type: integer, default: 0 }
+        is_enabled: { type: boolean, default: true }
+    AutomationDNSRecordCreate:
+      allOf:
+        - { $ref: "#/components/schemas/AutomationDNSRecordPatch" }
+        - type: object
+          required: [name, type, content]
+    AutomationDNSRecordResult:
+      type: object
+      required: [ok, status, record]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        status: { type: string, enum: [created, exists, updated, dry_run] }
+        record: { $ref: "#/components/schemas/AutomationDNSRecord" }
+    AutomationDNSError:
+      type: object
+      required: [ok, error, message]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error: { type: string, enum: [validation, scope_denied, not_found, conflict, unsupported, rate_limited, internal] }
+        message: { type: string, description: Record operation failures include the panel error code and detail. }
+    # End automation DNS record schemas.
     Domain:
       type: object
       required: [id, user_id, name, is_enabled]
@@ -8025,6 +8062,192 @@ paths:
       security: [ { AutomationHMAC: [] } ]
       responses:
         "200": { description: "{ data: [ { id, name, user_id, is_enabled } ], total }" }
+
+  # Automation DNS records: optional dependency, same write path as panel DNS.
+  /automation/domains/{id}/dns/records:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    get:
+      tags: [Automation]
+      summary: List DNS records (scope read:dns)
+      description: Server-wide token; returns the same stored record objects as the panel DNS page. read:* includes read:dns.
+      security: [ { AutomationHMAC: [] } ]
+      responses:
+        "200":
+          description: Records for the domain, or an empty array.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, records]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  records: { type: array, items: { $ref: "#/components/schemas/AutomationDNSRecord" } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+    post:
+      tags: [Automation]
+      summary: Add a DNS record (scope write:dns)
+      description: |
+        Requires writes_enabled. write:* includes write:dns. Uses the panel's
+        validation, conflict checks and reconciliation. Exact name/type/content/
+        priority duplicates return the existing row without writing, even if TTL
+        or is_enabled differs. Managed SOA/NS remain panel-owned.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationDNSRecordCreate" }
+            example: { name: _verification, type: TXT, content: verification-value, ttl: 300, is_enabled: true }
+      responses:
+        "200":
+          description: Idempotent no-op; status exists, with the existing record.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "201":
+          description: Record created and reconciliation scheduled; status created.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+
+  /automation/domains/{id}/dns/records/{recordId}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+      - { in: path, name: recordId, required: true, schema: { type: string }, description: Record ID belonging to this domain's zone. }
+    patch:
+      tags: [Automation]
+      summary: Edit a DNS record (scope write:dns)
+      description: Requires writes_enabled. Updates through the panel operation, normalizes SRV and makes managed content records operator-owned. Managed SOA/NS edits are refused.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationDNSRecordPatch" }
+      responses:
+        "200":
+          description: Record updated and reconciliation scheduled; status updated.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+    delete:
+      tags: [Automation]
+      summary: Delete a DNS record (scope delete:dns)
+      description: |
+        Requires writes_enabled and delete:dns (or delete:*); write:* never
+        grants deletion. Managed SOA/NS are refused. dry_run:true previews the
+        record and takes precedence over confirm. Otherwise confirm:true is
+        required; missing confirmation is 422 unsupported. Requests passing the scope
+        and rate-limit checks are audited, including previews and refusals.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: boolean, default: false }
+                dry_run: { type: boolean, default: false }
+            examples:
+              preview: { value: { dry_run: true } }
+              delete: { value: { confirm: true } }
+      responses:
+        "200":
+          description: Preview with the record, or deletion with reconciliation scheduled.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/AutomationDNSRecordResult" }
+                  - type: object
+                    required: [ok, status, message]
+                    properties:
+                      ok: { type: boolean, enum: [true] }
+                      status: { type: string, enum: [deleted] }
+                      message: { type: string, example: record RECORD_ID deleted }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+  # End automation DNS record routes.
 
   /automation/users:
     get:

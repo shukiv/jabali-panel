@@ -567,64 +567,11 @@ func (h *dnsHandler) createRecord(c *gin.Context) {
 		return
 	}
 
-	// GH #1622: refuse records the reconciler will never push (DNS hosted
-	// elsewhere, or a disabled zone) instead of accepting one that lands in the
-	// DB but never reaches PowerDNS — the tenant otherwise sees it "added but not
-	// resolvable."
-	if reason := dnsZoneNotServedReason(domain, zone); reason != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "dns_not_served", "detail": reason})
+	record, _, opErr := createDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, req, false)
+	if opErr != nil {
+		opErr.respondGUI(c)
 		return
 	}
-
-	// Build record from request
-	record := &models.DNSRecord{
-		ID:        ids.NewULID(),
-		ZoneID:    zone.ID,
-		Name:      req.Name,
-		Type:      req.Type,
-		Content:   req.Content,
-		TTL:       h.defaultRecordTTL(c.Request.Context()),
-		Priority:  0,
-		Managed:   false,
-		IsEnabled: true,
-	}
-
-	// Override defaults if provided
-	if req.TTL != nil {
-		record.TTL = *req.TTL
-	}
-	if req.Priority != nil {
-		record.Priority = *req.Priority
-	}
-	if req.IsEnabled != nil {
-		record.IsEnabled = *req.IsEnabled
-	}
-
-	NormaliseSRVRecord(record, req.Priority)
-
-	// Validate record
-	if err := ValidateDNSRecord(record); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":  "invalid_record",
-			"detail": err.Error(),
-		})
-		return
-	}
-
-	// Conflict check: CNAME exclusivity + exact-duplicate rejection.
-	if err := CheckDNSRecordConflict(c.Request.Context(), h.cfg.Records, zone.ID, record, ""); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "record_conflict", "detail": err.Error()})
-		return
-	}
-
-	// Persist record
-	if err := h.cfg.Records.Create(c.Request.Context(), record); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-
-	// Schedule reconciliation
-	h.cfg.Reconciler.Schedule(domainID)
 
 	c.JSON(http.StatusCreated, gin.H{"record": record})
 }
@@ -684,112 +631,26 @@ func (h *dnsHandler) updateRecord(c *gin.Context) {
 		return
 	}
 
-	// GH #1622: refuse edits the reconciler will never push (DNS hosted
-	// elsewhere, or a disabled zone), same as createRecord — an accepted edit
-	// that never reaches PowerDNS reads as "changed but not resolvable."
-	if reason := dnsZoneNotServedReason(domain, zone); reason != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "dns_not_served", "detail": reason})
-		return
-	}
-
-	// SOA / NS are zone infrastructure, NOT content records: PowerDNS
-	// regenerates the SOA serial on every change (a hand-edit is a
-	// no-op it overwrites), and the apex NS set must point at jabali's
-	// authoritative nameservers or the entire zone stops resolving.
-	// Those two stay panel-owned. EVERYTHING else (MX/SRV/A/AAAA/TXT/
-	// CNAME) is freely editable: an operator/admin edit is
-	// authoritative — see the demote-to-operator-owned step after the
-	// updates are applied, which makes the reconciler hand off so the
-	// edit persists and converges into PowerDNS (ADR-0107).
-	if record.Managed && (record.Type == "SOA" || record.Type == "NS") {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "record_managed",
-			"detail": "This " + record.Type + " record is zone" +
-				" infrastructure managed by jabali's nameserver" +
-				" (the SOA serial is auto-generated; the apex NS set" +
-				" must point at the jabali nameservers). It is not" +
-				" directly editable.",
-		})
-		return
-	}
-
-	// Apply updates
-	if req.Name != nil {
-		record.Name = *req.Name
-	}
-	if req.Type != nil {
-		record.Type = *req.Type
-	}
-	if req.Content != nil {
-		record.Content = *req.Content
-	}
-	if req.TTL != nil {
-		record.TTL = *req.TTL
-	}
-	if req.Priority != nil {
-		record.Priority = *req.Priority
-	}
-	if req.IsEnabled != nil {
-		record.IsEnabled = *req.IsEnabled
-	}
-
-	NormaliseSRVRecord(record, req.Priority)
-
-	// Per-type permission gate for non-admin tenants (GH #466): editing the
-	// record needs the edit right on its current type, and changing its type
-	// additionally needs the create right on the new type. Admins bypass.
-	if !claims.IsAdmin {
-		pol := h.userRecordPolicy(c.Request.Context())
-		if !pol.Allows(oldRecordType, "edit") {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":  "record_type_forbidden",
-				"detail": "Your administrator does not allow editing " + strings.ToUpper(oldRecordType) + " records.",
-			})
-			return
+	record, opErr := updateDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, record, req, func(record *models.DNSRecord) *dnsRecordOpError {
+		// Per-type permission gate for non-admin tenants (GH #466): editing the
+		// record needs the edit right on its current type, and changing its type
+		// additionally needs the create right on the new type. Admins bypass.
+		if !claims.IsAdmin {
+			pol := h.userRecordPolicy(c.Request.Context())
+			if !pol.Allows(oldRecordType, "edit") {
+				return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow editing " + strings.ToUpper(oldRecordType) + " records."}
+			}
+			if !strings.EqualFold(record.Type, oldRecordType) && !pol.Allows(record.Type, "create") {
+				return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow creating " + strings.ToUpper(record.Type) + " records."}
+			}
 		}
-		if !strings.EqualFold(record.Type, oldRecordType) && !pol.Allows(record.Type, "create") {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":  "record_type_forbidden",
-				"detail": "Your administrator does not allow creating " + strings.ToUpper(record.Type) + " records.",
-			})
-			return
-		}
-	}
 
-	// Validate updated record
-	if err := ValidateDNSRecord(record); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":  "invalid_record",
-			"detail": err.Error(),
-		})
+		return nil
+	})
+	if opErr != nil {
+		opErr.respondGUI(c)
 		return
 	}
-
-	// Conflict check (skip self via excludeID).
-	if err := CheckDNSRecordConflict(c.Request.Context(), h.cfg.Records, record.ZoneID, record, record.ID); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "record_conflict", "detail": err.Error()})
-		return
-	}
-
-	// An operator/admin edit is authoritative (ADR-0107). Demote the
-	// row to operator-owned (Managed=false, ManagedBy=NULL) so every
-	// reconciler path — bootstrap apex converge, migrateBootstrapShape,
-	// M6 email ensure — hands off (they all gate on Managed=true and a
-	// matching ManagedBy). The edited value becomes the desired state
-	// the DNS reconciler pushes into PowerDNS, and nothing reverts it.
-	// The model already anticipates exactly this ("…by flipping
-	// Managed to false from the API", models/dns.go).
-	record.Managed = false
-	record.ManagedBy = nil
-
-	// Persist update
-	if err := h.cfg.Records.Update(c.Request.Context(), record); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-
-	// Schedule reconciliation
-	h.cfg.Reconciler.Schedule(zone.DomainID)
 
 	c.JSON(http.StatusOK, gin.H{"record": record})
 }
@@ -838,39 +699,18 @@ func (h *dnsHandler) deleteRecord(c *gin.Context) {
 		return
 	}
 
-	// Only SOA/NS are undeletable (zone infrastructure — see update
-	// handler / ADR-0107). MX/SRV/etc may be deleted by the operator;
-	// a feature that genuinely requires a record (e.g. M6 mail
-	// autoconfig SRV while email is enabled) will legitimately
-	// re-create it on the next reconcile — that is correct
-	// convergence, not a reverted edit.
-	if record.Managed && (record.Type == "SOA" || record.Type == "NS") {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "record_managed",
-			"detail": "This " + record.Type + " record is zone" +
-				" infrastructure managed by jabali's nameserver and" +
-				" cannot be deleted directly.",
-		})
+	_, opErr := deleteDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, record, func(record *models.DNSRecord) *dnsRecordOpError {
+		// Per-type permission gate for non-admin tenants (GH #466). Admins bypass.
+		if !claims.IsAdmin && !h.userRecordPolicy(c.Request.Context()).Allows(record.Type, "delete") {
+			return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow deleting " + strings.ToUpper(record.Type) + " records."}
+		}
+
+		return nil
+	})
+	if opErr != nil {
+		opErr.respondGUI(c)
 		return
 	}
-
-	// Per-type permission gate for non-admin tenants (GH #466). Admins bypass.
-	if !claims.IsAdmin && !h.userRecordPolicy(c.Request.Context()).Allows(record.Type, "delete") {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":  "record_type_forbidden",
-			"detail": "Your administrator does not allow deleting " + strings.ToUpper(record.Type) + " records.",
-		})
-		return
-	}
-
-	// Delete record
-	if err := h.cfg.Records.Delete(c.Request.Context(), recordID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
-	}
-
-	// Schedule reconciliation
-	h.cfg.Reconciler.Schedule(zone.DomainID)
 
 	c.Status(http.StatusNoContent)
 }

@@ -36,6 +36,7 @@ type MintResp = Token & { secret: string };
 const SCOPE_OPTIONS = [
   { value: "read:*", label: "read:* (everything below)" },
   { value: "read:domains", label: "read:domains" },
+  { value: "read:dns", label: "read:dns (list records)" },
   { value: "read:users", label: "read:users" },
   { value: "read:applications", label: "read:applications" },
   { value: "read:status", label: "read:status" },
@@ -44,6 +45,8 @@ const SCOPE_OPTIONS = [
   { value: "write:services", label: "write:services (restart)" },
   { value: "write:users", label: "write:users (disable/enable)" },
   { value: "write:domains", label: "write:domains (suspend/unsuspend)" },
+  { value: "write:dns", label: "write:dns (add/edit records)" },
+  { value: "delete:dns", label: "delete:dns (delete records; needs confirm:true)" },
   { value: "write:cache", label: "write:cache (purge)" },
   { value: "write:backups", label: "write:backups (trigger backup)" },
   // GH #1816 / ADR-0170: its own family, never implied by write:*. A billing
@@ -77,7 +80,7 @@ export const AdminAutomationTokensPage = () => {
   const [revealId, setRevealId] = useState<string | null>(null);
   const [form] = Form.useForm<{ name: string; scopes: string[]; writes_enabled: boolean }>();
   const scopeVals = (Form.useWatch("scopes", form) as string[] | undefined) ?? [];
-  const hasWriteScope = scopeVals.some((s) => s.startsWith("write:"));
+  const hasWriteScope = scopeVals.some((s) => s.startsWith("write:") || s.startsWith("delete:"));
   // JAB-84 + JAB-140: within each family (read:*, write:*) the wildcard is
   // mutually exclusive with its explicit children. Picking a wildcard collapses
   // to just it; picking a child in that family clears the wildcard.

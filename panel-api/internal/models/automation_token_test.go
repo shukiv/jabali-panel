@@ -41,3 +41,25 @@ func TestAutomationScopes_Has(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationDNSScopes(t *testing.T) {
+	for _, scope := range []string{"read:dns", "write:dns", "delete:dns"} {
+		if !IsAllowedAutomationScope(scope) {
+			t.Errorf("AllowedAutomationScopes missing %q", scope)
+		}
+	}
+	for _, tc := range []struct {
+		granted, want string
+		allowed       bool
+	}{
+		{"read:*", "read:dns", true},
+		{"write:*", "write:dns", true},
+		{"write:*", "delete:dns", false},
+		{"write:dns", "delete:dns", false},
+		{"delete:*", "delete:dns", true},
+	} {
+		if got := (AutomationScopes{tc.granted}).Has(tc.want); got != tc.allowed {
+			t.Errorf("%s grants %s = %v, want %v", tc.granted, tc.want, got, tc.allowed)
+		}
+	}
+}

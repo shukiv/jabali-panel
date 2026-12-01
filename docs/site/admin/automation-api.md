@@ -148,6 +148,58 @@ ownership/collision rules apply. The package's domain limit applies. A token
 with `assert:domain_ownership` vouches for ownership, just as on account
 creation; `write:*` alone does not grant that assertion.
 
+## DNS records
+
+DNS automation uses the same record validation, repository writes and reconciler
+as the panel's DNS page. These are server-wide admin tokens: the token's scopes
+apply across every domain. The routes use the same HMAC signing on `:8443` and,
+when enabled, public `:443`. They appear in capabilities only when DNS is wired.
+
+A token holding `write:*` now also gets `write:dns`, and `read:*` gets `read:dns`.
+**`delete:dns` is never covered by `write:*`**: grant it explicitly or through
+`delete:*`. The token's **Writes enabled** switch must be on for add, edit and
+delete, and those requests share the per-token write rate limit.
+
+All paths below start with `/api/v1/automation`:
+
+| Method and path | Scope | Body | Success |
+|---|---|---|---|
+| `GET /domains/{id}/dns/records` | `read:dns` | none | `200 {"ok":true,"records":[...]}` |
+| `POST /domains/{id}/dns/records` | `write:dns` | `name`, `type`, `content`; optional `ttl`, `priority`, `is_enabled` | `201` with `status:"created"`, or `200` with `status:"exists"`; both include `ok:true` and `record` |
+| `PATCH /domains/{id}/dns/records/{recordId}` | `write:dns` | any of `name`, `type`, `content`, `ttl`, `priority`, `is_enabled` | `200 {"ok":true,"status":"updated","record":...}` |
+| `DELETE /domains/{id}/dns/records/{recordId}` | `delete:dns` | `dry_run:true` to preview, or `confirm:true` to delete | `200` with `status:"dry_run"` and `record`, or `status:"deleted"` and `message` |
+
+For example, add a TXT record with a signed body:
+
+```json
+{"name":"_verification","type":"TXT","content":"verification-value","ttl":300,"is_enabled":true}
+```
+
+Omitting TTL uses the server's default DNS TTL; priority defaults to `0` and
+`is_enabled` to `true`. A POST matching an existing record's name, type, content
+and priority returns that row with `status:"exists"` and changes nothing, even
+if the requested TTL or enabled state differs. Use PATCH to change those fields.
+SRV content may be `"weight port target"` plus a separate `priority`, or the
+full `"priority weight port target"` form; the shared panel operation normalizes it.
+SOA and NS records stay panel-owned; managed infrastructure records cannot be
+edited or deleted. Editing another managed content record makes it operator-owned,
+so the reconciler preserves the edit.
+
+Preview deletion first with `{"dry_run":true}`: the row is returned without
+being deleted, and this preview takes precedence over `confirm`. Then send
+`{"confirm":true}` to delete it. Omitting confirmation returns
+`422 {"ok":false,"error":"unsupported","message":"confirm:true required for delete"}`.
+Requests that pass the scope and rate-limit checks are audited, including previews,
+idempotent creates and refusals.
+
+An unknown domain or a record outside the requested domain returns `404 not_found`.
+An unprovisioned zone returns `409 conflict`. Creates and edits are also refused
+when DNS is hosted elsewhere or the zone is disabled. Invalid records return
+`400 validation`; record conflicts return `409 conflict`. Errors use the automation
+`{ok:false,error,message}` envelope, with the panel error code and detail in
+`message` for record-operation failures. Successful record objects have the same
+JSON fields as the panel's DNS page; GET returns an empty array when there are no rows.
+
 ## Fleet monitor metrics
 
 `GET /api/v1/automation/server-status` (scope `read:metrics`) returns a thinned,
