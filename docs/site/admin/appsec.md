@@ -33,7 +33,7 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
   `jabali appsec host-mode list` shows these hosts. `jabali appsec host-mode clear --host example.com`, followed by the same `render-config` line, undoes one.
 - **Blocked visitors** — an IP that CrowdSec banned is under Security → CrowdSec → **Active decisions** (Remove ban, or Whitelist). Addresses that must never be blocked go under **Allowlist**.
 
-There is no switch that turns AppSec, or CrowdSec, off for the whole server.
+**CrowdSec off for the whole server.** Server Settings → Modules → **Security** off stops CrowdSec and its firewall bouncer, and keeps them from starting at boot. The WAF then inspects no request and banned IPs are no longer dropped; sites keep loading. The firewall (ufw), AppArmor and AIDE stay on. Turning the switch back on starts and enables both again. A `jabali update` currently starts CrowdSec again while the switch is off. It still won't start at boot; until then, `systemctl stop crowdsec` stops it. To install a server without CrowdSec, leave `security` out of `JABALI_MODULES` ([Installation](../installation.md)). The per-host options above keep everything else protected.
 
 ## Bot detection (CrowdSec 1.8)
 
