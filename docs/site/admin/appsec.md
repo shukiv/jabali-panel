@@ -22,7 +22,15 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 - **Per-rule exception** — Security → CrowdSec → **WAF exclusions** lists recent blocks by rule and path. From there, drop one rule for a host and path prefix, optionally only for logged-in WordPress users. Command line: `jabali appsec explain`, then `jabali appsec exclusion add --host example.com --uri-prefix /path/ --rule <id>`.
   Exceptions on the same host and path (and the same WordPress-login setting) share one WAF rule that drops all their rule ids, so a code-editor endpoint that needs many ids costs one check per request. Up to 900 such host + path scopes render.
-- **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules: `jabali appsec host-mode set --host example.com`. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. `jabali appsec host-mode list` shows these hosts, and `jabali appsec host-mode clear --host example.com` undoes one. Command line only.
+- **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. Command line only:
+
+  ```bash
+  jabali appsec host-mode set --host example.com
+  jabali appsec host-mode set --host www.example.com   # the match is exact: www. needs its own entry
+  jabali appsec render-config --reconcile --reload     # nothing changes until this runs
+  ```
+
+  `jabali appsec host-mode list` shows these hosts. `jabali appsec host-mode clear --host example.com`, followed by the same `render-config` line, undoes one.
 - **Blocked visitors** — an IP that CrowdSec banned is under Security → CrowdSec → **Active decisions** (Remove ban, or Whitelist). Addresses that must never be blocked go under **Allowlist**.
 
 There is no switch that turns AppSec, or CrowdSec, off for the whole server.
