@@ -11135,13 +11135,15 @@ crowdsec_masked() {
 }
 
 # converge_crowdsec_masking — run by `jabali update` before anything there
-# reloads crowdsec. The panel's flag is truth: with server_settings.
-# security_enabled = 0, crowdsec and its firewall bouncer are stopped and
-# disabled and crowdsec is masked, so the update's reloads, restarts and heals
-# can't start them again (GH #2640; this also catches a server whose Security
-# module was turned off before the panel masked crowdsec). With 1, the mask is
-# lifted and the module reconciler starts them. An unreadable flag changes
-# nothing.
+# reloads crowdsec, for a server whose Security module was turned off before
+# the agent masked crowdsec (GH #2640). With server_settings.security_enabled =
+# 0 it masks a crowdsec that is disabled and stopped, which is what the switch
+# leaves, so the update's reloads, restarts and heals can't start it again. It
+# never stops a crowdsec that is enabled or running: before #2447, `install.sh
+# --install-module security` left the flag at 0 with CrowdSec meant to be on.
+# The firewall bouncer needs crowdsec, so it is stopped and disabled alongside
+# a masked crowdsec. With 1, the mask is lifted and the module reconciler
+# starts them. An unreadable flag changes nothing.
 converge_crowdsec_masking() {
   command -v cscli >/dev/null 2>&1 || return 0
   local flag=""
@@ -11151,13 +11153,19 @@ converge_crowdsec_masking() {
   fi
   case "$flag" in
     0)
-      if crowdsec_masked && ! systemctl is-active --quiet crowdsec-firewall-bouncer.service; then
-        return 0
+      if ! crowdsec_masked; then
+        if systemctl is-enabled --quiet crowdsec.service 2>/dev/null \
+          || systemctl is-active --quiet crowdsec.service; then
+          _log "Security is off in Server Settings → Modules, but crowdsec is enabled or running, so it is left on; turn Security on and off again there to switch it off"
+          return 0
+        fi
+        systemctl mask crowdsec.service >/dev/null 2>&1 || true
+        _log "Security module off: crowdsec masked (GH #2640)"
       fi
-      systemctl disable --now crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
-      systemctl disable --now crowdsec.service >/dev/null 2>&1 || true
-      systemctl mask crowdsec.service >/dev/null 2>&1 || true
-      _log "Security module off: crowdsec and its firewall bouncer stopped, crowdsec masked (GH #2640)"
+      if systemctl is-active --quiet crowdsec-firewall-bouncer.service \
+        || systemctl is-enabled --quiet crowdsec-firewall-bouncer.service 2>/dev/null; then
+        systemctl disable --now crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
+      fi
       ;;
     1)
       if crowdsec_masked; then

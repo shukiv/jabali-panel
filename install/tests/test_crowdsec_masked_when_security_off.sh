@@ -32,10 +32,11 @@ for f in crowdsec_masked converge_crowdsec_masking heal_crowdsec_firewall_bounce
 done
 
 # run_case <fn> <security_enabled flag ("" = unreadable)> <masked units> [active units]
-# (unit lists comma separated); prints the systemctl calls that change unit state.
+# [enabled units] (comma separated; any other unit is disabled and stopped);
+# prints the systemctl calls that change unit state.
 run_case() {
   (
-    FN=$1 FLAG=$2 MASKED=",$3," ACTIVE=",${4:-},"
+    FN=$1 FLAG=$2 MASKED=",$3," ACTIVE=",${4:-}," ENABLED=",${5:-},"
     PATH=/nonexistent
     _log() { :; }
     _ok() { :; }
@@ -49,6 +50,7 @@ run_case() {
         is-enabled)
           local u="${*: -1}"; u="${u%.service}"
           if [[ "$MASKED" == *",$u,"* ]]; then echo masked; return 1; fi
+          if [[ "$ENABLED" == *",$u,"* ]]; then echo enabled; return 0; fi
           echo disabled; return 1 ;;
         is-active)
           local a="${*: -1}"; a="${a%.service}"
@@ -71,19 +73,28 @@ expect() { # <description> <calls> <wanted calls, newline separated>
   fi
 }
 
-# The bouncer's unit file is in /etc/systemd/system, which systemctl can't
-# mask: it is stopped and disabled, and its starts check crowdsec's mask.
-off_calls="systemctl disable --now crowdsec-firewall-bouncer.service
-systemctl disable --now crowdsec.service
-systemctl mask crowdsec.service"
+# What the Security switch leaves: crowdsec disabled and stopped. Masked.
+expect "flag 0, crowdsec disabled and stopped: mask it" \
+  "$(run_case converge_crowdsec_masking 0 '')" "systemctl mask crowdsec.service"
 
-expect "flag 0, crowdsec running (an old update started it): stop both, mask crowdsec" \
-  "$(run_case converge_crowdsec_masking 0 '' crowdsec)" "$off_calls"
+# The bouncer needs crowdsec; its unit file can't be masked, so it is stopped.
+expect "flag 0, crowdsec disabled and stopped, bouncer crash-looping: mask, stop the bouncer" \
+  "$(run_case converge_crowdsec_masking 0 '' crowdsec-firewall-bouncer crowdsec-firewall-bouncer)" \
+  "systemctl mask crowdsec.service
+systemctl disable --now crowdsec-firewall-bouncer.service"
 
-expect "flag 0, masked but the bouncer running: stop it again" \
-  "$(run_case converge_crowdsec_masking 0 crowdsec crowdsec-firewall-bouncer)" "$off_calls"
+# Never stop a WAF on an unattended update: before #2447 `--install-module
+# security` left the flag at 0 with CrowdSec meant to be on.
+expect "flag 0, crowdsec running: left as it is" \
+  "$(run_case converge_crowdsec_masking 0 '' crowdsec,crowdsec-firewall-bouncer)" ""
+expect "flag 0, crowdsec enabled but stopped: left as it is" \
+  "$(run_case converge_crowdsec_masking 0 '' '' crowdsec,crowdsec-firewall-bouncer)" ""
 
-expect "flag 0, masked and the bouncer stopped: nothing to do" \
+expect "flag 0, masked, bouncer running: stop the bouncer" \
+  "$(run_case converge_crowdsec_masking 0 crowdsec crowdsec-firewall-bouncer)" \
+  "systemctl disable --now crowdsec-firewall-bouncer.service"
+
+expect "flag 0, masked, bouncer stopped and disabled: nothing to do" \
   "$(run_case converge_crowdsec_masking 0 crowdsec)" ""
 
 expect "flag 1, masked: unmask, start nothing" \
