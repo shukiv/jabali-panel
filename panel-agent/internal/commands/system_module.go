@@ -111,7 +111,7 @@ type moduleProbe struct {
 //     from a UI switch is a posture regression with no availability benefit).
 //
 // Disable never purges packages or data (mailbox rows, zones, DBs are kept);
-// re-enabling the module re-starts these units via the idempotent install path.
+// a successful install enables again the ones it left running (enableModuleUnits).
 var moduleDisableUnits = map[string][]string{
 	"mail":     {"jabali-stalwart", "jabali-webmail", "jabali-mailhook"},
 	"security": {"crowdsec", "crowdsec-firewall-bouncer"},
@@ -252,7 +252,26 @@ func systemModuleInstallHandler(ctx context.Context, raw json.RawMessage) (any, 
 		}
 	}
 	writeModuleInstallRecord(req.Key, moduleInstallRecord{OK: true, FinishedAt: time.Now().UTC().Format(time.RFC3339)})
+	enableModuleUnits(ctx, req.Key)
 	return probeModule(ctx, req.Key), nil
+}
+
+// enableModuleUnits enables for boot the module units the install left
+// running. install.sh restarts some of these units but never re-enables one
+// that is already installed, so Security off then on left crowdsec running but
+// disabled, and off again after a reboot (GH #2640). It starts nothing: a unit
+// the install left stopped stays stopped (jabali-webmail while webmail is off
+// server-wide). Best-effort per unit, as disable is.
+func enableModuleUnits(ctx context.Context, key string) {
+	for _, unit := range moduleDisableUnits[key] {
+		if execCommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() != nil {
+			continue
+		}
+		if out, err := execCommandContext(ctx, "systemctl", "enable", unit).CombinedOutput(); err != nil {
+			slog.Warn("system.module.install: unit enable failed",
+				"module", key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+		}
+	}
 }
 
 // systemModuleDisableHandler stops + disables a module's services when the
