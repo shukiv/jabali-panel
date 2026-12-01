@@ -110,8 +110,8 @@ func fakeInstall(t *testing.T, out string, rc int) string {
 		if name == "systemd-run" {
 			return exec.CommandContext(ctx, "sh", "-c", `cat "$1"; exit "$2"`, "sh", outFile, strconv.Itoa(rc))
 		}
-		if name == "systemctl" && len(args) > 0 && args[0] == "show" {
-			// No unit is loaded, so a test install never enables a real unit.
+		if name == "systemctl" && len(args) > 0 && args[0] == "enable" {
+			// A test install never enables a real unit.
 			return exec.CommandContext(ctx, "true")
 		}
 		return prevExec(ctx, name, args...)

@@ -10,9 +10,9 @@ import (
 )
 
 // stubModuleUnits records every command the module handlers run. systemd-run
-// (the install) exits installRC; `systemctl show -p LoadState` reports the
-// units in loaded as "loaded" and every other unit as "not-found".
-func stubModuleUnits(t *testing.T, loaded []string, installRC int) *[]string {
+// (the install) exits installRC; `systemctl is-active --quiet` succeeds for the
+// units in active only.
+func stubModuleUnits(t *testing.T, active []string, installRC int) *[]string {
 	t.Helper()
 	fakeInstall(t, "", 0)
 	fakeServerInstaller(t, "")
@@ -24,11 +24,11 @@ func stubModuleUnits(t *testing.T, loaded []string, installRC int) *[]string {
 		switch {
 		case name == "systemd-run" && installRC != 0:
 			return exec.CommandContext(ctx, "false")
-		case name == "systemctl" && len(args) > 0 && args[0] == "show":
-			if slices.Contains(loaded, args[len(args)-1]) {
-				return exec.CommandContext(ctx, "echo", "loaded")
+		case name == "systemctl" && len(args) == 3 && args[0] == "is-active" && args[1] == "--quiet":
+			if slices.Contains(active, args[2]) {
+				return exec.CommandContext(ctx, "true")
 			}
-			return exec.CommandContext(ctx, "echo", "not-found")
+			return exec.CommandContext(ctx, "false")
 		}
 		return exec.CommandContext(ctx, "true")
 	}
@@ -38,25 +38,31 @@ func stubModuleUnits(t *testing.T, loaded []string, installRC int) *[]string {
 func enableCalls(calls []string) []string {
 	var out []string
 	for _, c := range calls {
-		if strings.HasPrefix(c, "systemctl enable ") {
+		if strings.HasPrefix(c, "systemctl enable") || strings.HasPrefix(c, "systemctl start") {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
+func installModule(t *testing.T, key string) error {
+	t.Helper()
+	raw, _ := json.Marshal(moduleStatusRequest{Key: key})
+	_, err := systemModuleInstallHandler(context.Background(), raw)
+	return err
+}
+
 // GH #2640: Security off ran `systemctl disable --now crowdsec
 // crowdsec-firewall-bouncer`; Security on ran the install, which restarted
-// crowdsec but left it disabled, so it was off again after a reboot.
-func TestSystemModuleInstall_EnablesTheUnitsDisableTurnedOff(t *testing.T) {
+// both but left them disabled, so they were off again after a reboot.
+func TestSystemModuleInstall_EnablesTheUnitsItLeftRunning(t *testing.T) {
 	calls := stubModuleUnits(t, []string{"crowdsec", "crowdsec-firewall-bouncer"}, 0)
-	raw, _ := json.Marshal(moduleStatusRequest{Key: "security"})
-	if _, err := systemModuleInstallHandler(context.Background(), raw); err != nil {
+	if err := installModule(t, "security"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	want := []string{
-		"systemctl enable --now crowdsec",
-		"systemctl enable --now crowdsec-firewall-bouncer",
+		"systemctl enable crowdsec",
+		"systemctl enable crowdsec-firewall-bouncer",
 	}
 	if got := enableCalls(*calls); !slices.Equal(got, want) {
 		t.Errorf("enable calls = %q, want %q", got, want)
@@ -69,22 +75,23 @@ func TestSystemModuleInstall_EnablesTheUnitsDisableTurnedOff(t *testing.T) {
 	}
 }
 
-func TestSystemModuleInstall_SkipsUnitsThatAreNotLoaded(t *testing.T) {
-	// The bouncer is missing (partial install).
-	calls := stubModuleUnits(t, []string{"crowdsec"}, 0)
-	raw, _ := json.Marshal(moduleStatusRequest{Key: "security"})
-	if _, err := systemModuleInstallHandler(context.Background(), raw); err != nil {
+// A unit the install left stopped stays stopped and disabled: with webmail
+// off server-wide the reconciler stops and disables jabali-webmail, and a mail
+// install must not bring it back.
+func TestSystemModuleInstall_LeavesStoppedUnitsAlone(t *testing.T) {
+	calls := stubModuleUnits(t, []string{"jabali-stalwart", "jabali-mailhook"}, 0)
+	if err := installModule(t, "mail"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if got, want := enableCalls(*calls), []string{"systemctl enable --now crowdsec"}; !slices.Equal(got, want) {
-		t.Errorf("enable calls = %q, want %q", got, want)
+	want := []string{"systemctl enable jabali-stalwart", "systemctl enable jabali-mailhook"}
+	if got := enableCalls(*calls); !slices.Equal(got, want) {
+		t.Errorf("enable/start calls = %q, want %q", got, want)
 	}
 }
 
 func TestSystemModuleInstall_FailedInstallEnablesNothing(t *testing.T) {
 	calls := stubModuleUnits(t, []string{"crowdsec", "crowdsec-firewall-bouncer"}, 1)
-	raw, _ := json.Marshal(moduleStatusRequest{Key: "security"})
-	if _, err := systemModuleInstallHandler(context.Background(), raw); err == nil {
+	if err := installModule(t, "security"); err == nil {
 		t.Fatal("install: want an error when install.sh fails")
 	}
 	if got := enableCalls(*calls); len(got) != 0 {
