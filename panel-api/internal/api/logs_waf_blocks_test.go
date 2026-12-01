@@ -168,6 +168,18 @@ func TestWAFBlocksTenantIsolation(t *testing.T) {
 	}
 }
 
+func TestWAFBlocksHostParamNormalised(t *testing.T) {
+	cfg, ag := wafConfig()
+	ag.raw = json.RawMessage(`{"blocks":[{"time":"2026-12-01T17:00:00Z","host":"tenant-a.example","path":"/a","rules":[],"action":"blocked"}]}`)
+	body := wafBody(t, wafGet(cfg, "A", false, "?host=%20Tenant-A.Example%20"))
+	if len(ag.calls) != 1 || !reflect.DeepEqual(ag.calls[0], []string{"tenant-a.example"}) {
+		t.Fatalf("agent hosts=%v", ag.calls)
+	}
+	if len(body.Data) != 1 || body.Data[0].Host != "tenant-a.example" {
+		t.Fatalf("body=%+v", body)
+	}
+}
+
 func TestWAFBlocksStrip(t *testing.T) {
 	cfg, ag := wafConfig()
 	ag.raw = json.RawMessage(`{"blocks":[{"time":"2026-12-01T17:00:00Z","host":"tenant-a.example","path":"/safe?id=1 UNION#secret","rules":[{"id":"942100","message":"SQL injection","data":"nested-secret"}],"action":"blocked","source_ip":"203.0.113.7","query":"private-query","data":"Matched Data","headers":{"user-agent":"private-agent"}}]}`)

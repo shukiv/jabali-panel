@@ -1729,18 +1729,20 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 
 		}
 
-		logCfg := api.LogHandlerConfig{
-			LogAccessStreams: deps.LogAccessStreams,
-			Domains:          deps.Domains,
-			Users:            deps.Users,
-			Agent:            deps.Agent,
-			StrictRateLimit:  rl.StrictPerActor(),
-		}
-		if deps.DB != nil {
-			logCfg.CRSHostModes = repository.NewCRSHostModeRepository(deps.DB)
-		}
-		api.RegisterLogRoutes(v1, logCfg)
+		// Log routes stay outside the WordPress gate, but keep their own guard:
+		// the access/tail handlers are not nil-safe and need all three deps.
 		if deps.LogAccessStreams != nil && deps.Domains != nil && deps.Users != nil {
+			logCfg := api.LogHandlerConfig{
+				LogAccessStreams: deps.LogAccessStreams,
+				Domains:          deps.Domains,
+				Users:            deps.Users,
+				Agent:            deps.Agent,
+				StrictRateLimit:  rl.StrictPerActor(),
+			}
+			if deps.DB != nil {
+				logCfg.CRSHostModes = repository.NewCRSHostModeRepository(deps.DB)
+			}
+			api.RegisterLogRoutes(v1, logCfg)
 			api.RegisterLogStreamRoutes(v1, api.LogStreamHandlerConfig{
 				LogAccessStreams: deps.LogAccessStreams,
 				Domains:          deps.Domains,

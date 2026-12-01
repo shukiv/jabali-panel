@@ -71,7 +71,7 @@ func (h *logHandler) wafBlocks(c *gin.Context) {
 		}
 	}
 	if values, provided := c.Request.URL.Query()["host"]; provided {
-		host := values[0]
+		host := strings.ToLower(strings.TrimSpace(values[0]))
 		created, ok := owned[host]
 		if !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})

@@ -60,12 +60,12 @@ func TestAppsecBlocksFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, scanned, err := parseAppsecBlocks(bytes.NewReader(raw), tc.native)
+			rows, scanned, skipped, err := parseAppsecBlocks(bytes.NewReader(raw), tc.native)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(rows) != tc.count || scanned != map[bool]int{false: 2, true: 1}[tc.native] {
-				t.Fatalf("rows=%d scanned=%d", len(rows), scanned)
+			if len(rows) != tc.count || scanned != map[bool]int{false: 2, true: 1}[tc.native] || skipped != 0 {
+				t.Fatalf("rows=%d scanned=%d skipped=%d", len(rows), scanned, skipped)
 			}
 			if rows[0].Host != tc.host {
 				t.Fatal(rows[0])
@@ -77,11 +77,12 @@ func TestAppsecBlocksFixtures(t *testing.T) {
 			if !reflect.DeepEqual(ids, tc.ids) {
 				t.Fatalf("ids=%v", ids)
 			}
-			if tc.native && rows[0].Rules[0].Message != "" {
-				t.Fatal("native message must be empty")
+			wantMessage := "Local file inclusion"
+			if !tc.native {
+				wantMessage = "SQL injection"
 			}
-			if !tc.native && rows[0].Rules[0].Message != "SQL Injection Attack Detected via libinjection" {
-				t.Fatal(rows[0].Rules)
+			if rows[0].Rules[0].Message != wantMessage {
+				t.Fatalf("message=%q want=%q", rows[0].Rules[0].Message, wantMessage)
 			}
 			out, err := json.Marshal(rows)
 			if err != nil {
@@ -177,6 +178,92 @@ func TestAppsecBlocksConcurrentCache(t *testing.T) {
 	}
 }
 
+func TestAppsecBlocksCallerCancellationDoesNotPoisonCache(t *testing.T) {
+	raw := []byte(`[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/ok"},{"key":"rule_name","value":"native_rule:942100"}]}]}]`)
+	path := t.TempDir() + "/alerts.json"
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	stubAppsecBlocks(t, func(ctx context.Context, _ []string) *exec.Cmd {
+		calls.Add(1)
+		return exec.CommandContext(ctx, "sh", "-c", "sleep 0.1; cat "+path)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, _ = appsecBlocksHandler(ctx, json.RawMessage(`{"hosts":["tenant.example"]}`))
+	<-ctx.Done()
+	got := appsecBlocksCall(t, []string{"tenant.example"}, 200)
+	if len(got.Blocks) != 1 || got.Blocks[0].Path != "/ok" || calls.Load() != 1 {
+		t.Fatalf("blocks=%+v calls=%d", got, calls.Load())
+	}
+}
+
+func TestAppsecBlocksSkipsOddAlerts(t *testing.T) {
+	good := `{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/good"},{"key":"rule_name","value":"native_rule:942100"}]}]}`
+	for _, tc := range []struct{ name, bad string }{
+		{"mixed host", `{"created_at":"2026-12-01T17:00:00Z","events":[
+			{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/a"},{"key":"rule_name","value":"native_rule:942100"}]},
+			{"meta":[{"key":"target_fqdn","value":"other.example"},{"key":"uri","value":"/a"},{"key":"rule_name","value":"native_rule:942100"}]}]}`},
+		{"bad timestamp", `{"created_at":"not-a-time","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/bad"},{"key":"rule_name","value":"native_rule:942100"}]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, scanned, skipped, err := parseAppsecBlocks(strings.NewReader("["+tc.bad+","+good+"]"), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scanned != 2 || skipped != 1 {
+				t.Fatalf("scanned=%d skipped=%d", scanned, skipped)
+			}
+			if len(rows) != 1 || rows[0].Path != "/good" {
+				t.Fatalf("rows=%+v", rows)
+			}
+		})
+	}
+}
+
+func TestAppsecBlocksVirtualPatchRule(t *testing.T) {
+	raw := `[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
+		{"key":"target_fqdn","value":"tenant.example"},
+		{"key":"uri","value":"/vpatch"},
+		{"key":"rule_name","value":"crowdsecurity/vpatch-CVE-2023-1234"}
+	]}]}]`
+	rows, _, skipped, err := parseAppsecBlocks(strings.NewReader(raw), false)
+	if err != nil || skipped != 0 {
+		t.Fatalf("rows=%+v skipped=%d err=%v", rows, skipped, err)
+	}
+	if len(rows) != 1 || len(rows[0].Rules) != 1 {
+		t.Fatalf("rows=%+v", rows)
+	}
+	rule := rows[0].Rules[0]
+	if rule.ID != "crowdsecurity/vpatch-CVE-2023-1234" || rule.Message != "Virtual patch" {
+		t.Fatalf("rule=%+v", rule)
+	}
+}
+
+func TestAppsecBlocksNeverReadsMessageMeta(t *testing.T) {
+	raw := `[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
+		{"key":"target_fqdn","value":"tenant.example"},
+		{"key":"uri","value":"/secret"},
+		{"key":"rule_name","value":"native_rule:921180"},
+		{"key":"message","value":"HTTP Parameter Pollution (SECRETPARAM)"}
+	]}]}]`
+	rows, _, _, err := parseAppsecBlocks(strings.NewReader(raw), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("SECRETPARAM")) {
+		t.Fatalf("message meta leaked: %s", out)
+	}
+	if len(rows) != 1 || len(rows[0].Rules) != 1 || rows[0].Rules[0].Message != "Protocol attack" {
+		t.Fatalf("rows=%+v", rows)
+	}
+}
+
 func TestAppsecBlocksFallback(t *testing.T) {
 	calls := 0
 	stubAppsecBlocks(t, func(ctx context.Context, args []string) *exec.Cmd {
@@ -189,9 +276,9 @@ func TestAppsecBlocksFallback(t *testing.T) {
 		}
 		return exec.CommandContext(ctx, "cat", "testdata/appsec_blocks_native.json")
 	})
-	rows, scanned, err := loadAppsecBlocks(context.Background())
-	if err != nil || len(rows) != 4 || scanned != 1 || calls != 2 {
-		t.Fatalf("rows=%d scanned=%d calls=%d err=%v", len(rows), scanned, calls, err)
+	rows, scanned, skipped, err := loadAppsecBlocks(context.Background())
+	if err != nil || len(rows) != 4 || scanned != 1 || skipped != 0 || calls != 2 {
+		t.Fatalf("rows=%d scanned=%d skipped=%d calls=%d err=%v", len(rows), scanned, skipped, calls, err)
 	}
 }
 

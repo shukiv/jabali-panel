@@ -54,7 +54,7 @@ If you expect to see lines but the log is empty:
 
 The **WAF blocks** tab lists requests to your domains that the web application
 firewall (WAF) blocked after matching a security rule. Each row shows the time,
-domain, path, matched rule IDs (hover for their messages), and action. Source IPs,
+domain, path, matched rule IDs (hover for the type of attack), and action. Source IPs,
 query strings, request bodies and headers are never shown.
 
 The log shows the server's recent WAF events, up to 7 days. The server keeps
