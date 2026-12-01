@@ -202,6 +202,121 @@ func TestOperatorApply_NoCrowdsecIsSkipped(t *testing.T) {
 	}
 }
 
+// seedOperatorFile writes body to the operator before-plugin path, creating its
+// directory, the way a previous apply would have left it.
+func seedOperatorFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A reload and its restart fallback both failing leaves the running crowdsec on
+// the old rules, so the files on disk must go back too: otherwise the next
+// apply sees no diff, reports success and never retries the reload.
+func TestOperatorApply_ReloadAndRestartFailRestoresFiles(t *testing.T) {
+	const oldBody = "SecRule REQUEST_URI \"@beginsWith /old\" \"id:1,phase:1,pass\"\n"
+
+	t.Run("existing operator file is put back", func(t *testing.T) {
+		path, _ := operatorApplyEnv(t, true, true)
+		seedOperatorFile(t, path, oldBody)
+
+		_, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{flarumRow()}, nil))
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInternal {
+			t.Fatalf("want Internal, got %v", err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != oldBody {
+			t.Fatalf("file not restored:\n got %q\nwant %q", got, oldBody)
+		}
+	})
+
+	t.Run("absent operator file is removed", func(t *testing.T) {
+		path, _ := operatorApplyEnv(t, true, true)
+
+		_, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{flarumRow()}, nil))
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInternal {
+			t.Fatalf("want Internal, got %v", err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("operator file left on disk (err=%v)", err)
+		}
+	})
+
+	t.Run("AppSec config is restored byte-for-byte", func(t *testing.T) {
+		path, _ := operatorApplyEnv(t, true, true)
+		liveAppsec(t, appseccfg.Opts{Mode: "off", PanelHost: "panel.example.com"})
+		live := readString(t, appsecRulePath)
+		seedOperatorFile(t, path, oldBody)
+
+		rows := []appseccfg.Exclusion{flarumRow(), vpatchRow()}
+		_, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams(rows, nil))
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInternal {
+			t.Fatalf("want Internal, got %v", err)
+		}
+		if got := readString(t, appsecRulePath); got != live {
+			t.Fatalf("AppSec config not restored byte-for-byte:\n got %q\nwant %q", got, live)
+		}
+		if got, _ := os.ReadFile(path); string(got) != oldBody {
+			t.Fatalf("operator file not restored: %q", got)
+		}
+	})
+}
+
+// After the restore, the same rows still differ from the file, so the next
+// apply rewrites them and retries the reload.
+func TestOperatorApply_RetriesReloadAfterRestore(t *testing.T) {
+	fail := map[string]bool{
+		"systemctl reload crowdsec":  true,
+		"systemctl restart crowdsec": true,
+	}
+	path, _ := operatorApplyEnvExec(t, fail, nil)
+	seedOperatorFile(t, path, "old\n")
+
+	p := appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{flarumRow()}, nil)
+	if _, err := callOperatorApply(t, p); err == nil {
+		t.Fatal("first apply: want an error")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "old\n" {
+		t.Fatalf("first apply did not restore: %q", got)
+	}
+
+	fail["systemctl reload crowdsec"] = false
+	res, err := callOperatorApply(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || !res.Reloaded {
+		t.Fatalf("second apply: want changed+reloaded, got %+v", res)
+	}
+	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes); readString(t, path) != want {
+		t.Fatalf("second apply did not write the rows back:\n%s", readString(t, path))
+	}
+}
+
+// A failed reload that the restart rescues applies the new file: no restore.
+func TestOperatorApply_RestartRescueKeepsNewFile(t *testing.T) {
+	path, _ := operatorApplyEnv(t, true, false)
+	seedOperatorFile(t, path, "old\n")
+
+	p := appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{flarumRow()}, nil)
+	res, err := callOperatorApply(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Reloaded {
+		t.Fatalf("want reloaded via restart, got %+v", res)
+	}
+	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes); readString(t, path) != want {
+		t.Fatalf("new file not kept after a rescued reload:\n%s", readString(t, path))
+	}
+}
+
 // A failed reload falls back to restart. Only when both fail is it an error,
 // so the panel logs it instead of assuming the exclusion is live.
 func TestOperatorApply_ReloadFallbackAndFailure(t *testing.T) {

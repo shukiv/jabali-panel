@@ -86,23 +86,46 @@ func appsecOperatorApplyHandler(ctx context.Context, params json.RawMessage) (an
 		if verr := validateCrowdsecConfig(rctx); verr != nil {
 			// Put both files back, so the next reload (of anything) cannot
 			// load this one. The running crowdsec still has the old config.
-			_ = writeAppsecFile(appsecRulePath, string(prevAppsec))
-			_, _ = writeOperatorBeforeFile(appsecOperatorBeforePath, string(prevBefore))
+			if rerr := restoreOperatorFiles(prevBefore, appsecChanged, prevAppsec); rerr != nil {
+				verr = errors.Join(verr, rerr)
+			}
 			return nil, csInternal("crowdsec -t refused the AppSec config, nothing applied", verr)
 		}
 	}
 
 	if out, err := crowdsecReload(rctx); err != nil {
 		if out2, err2 := execCommandContext(rctx, "systemctl", "restart", "crowdsec").CombinedOutput(); err2 != nil {
-			// The file is written, so the next reload loads it. Report the
-			// failure so the panel can log it rather than assume it is live.
-			return nil, csInternal("crowdsec reload and restart failed",
-				fmt.Errorf("reload: %v (%s); restart: %v (%s)",
-					err, strings.TrimSpace(string(out)), err2, strings.TrimSpace(string(out2))))
+			// Put both files back as they were: otherwise the next apply with
+			// the same rows sees no diff and reports success without a reload,
+			// while the running crowdsec still has the old rules.
+			reloadErr := fmt.Errorf("reload: %v (%s); restart: %v (%s)",
+				err, strings.TrimSpace(string(out)), err2, strings.TrimSpace(string(out2)))
+			if rerr := restoreOperatorFiles(prevBefore, appsecChanged, prevAppsec); rerr != nil {
+				reloadErr = errors.Join(reloadErr, rerr)
+			}
+			return nil, csInternal("crowdsec reload and restart failed, nothing applied", reloadErr)
 		}
 	}
 	res.Reloaded = true
 	return res, nil
+}
+
+// restoreOperatorFiles puts the files this verb wrote back as they were before
+// the call. prevBefore is the operator before-plugin's prior bytes; "" means it
+// did not exist, and writeOperatorBeforeFile removes it then. The AppSec config
+// is restored only when this call changed it, from the bytes
+// writeAppsecRuleExclusions returned. Errors are returned, never swallowed.
+func restoreOperatorFiles(prevBefore []byte, appsecChanged bool, prevAppsec []byte) error {
+	var errs []error
+	if _, err := writeOperatorBeforeFile(appsecOperatorBeforePath, string(prevBefore)); err != nil {
+		errs = append(errs, fmt.Errorf("restore operator before-plugin: %w", err))
+	}
+	if appsecChanged {
+		if err := writeAppsecFile(appsecRulePath, string(prevAppsec)); err != nil {
+			errs = append(errs, fmt.Errorf("restore AppSec config: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // writeAppsecRuleExclusions re-renders jabali-appsec.yaml with list, the
