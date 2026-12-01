@@ -120,6 +120,14 @@ var moduleDisableUnits = map[string][]string{
 	"ftp":      {"vsftpd"},
 }
 
+// maskOnDisable units are masked as well as disabled when their module is
+// turned off. install.sh and the agent reload or restart crowdsec in many
+// places (every update, every WAF config change), so only a mask keeps
+// Security off (GH #2640); install_module_security unmasks it. The firewall
+// bouncer can't be masked (its unit file is in /etc/systemd/system) and needs
+// crowdsec's API, so its restarts check crowdsec's mask.
+var maskOnDisable = map[string]bool{"crowdsec": true}
+
 var moduleProbes = map[string]moduleProbe{
 	"dns":      {bins: []string{"pdns_server"}, binGlob: []string{"/usr/sbin/pdns_server"}, service: "pdns"},
 	"mail":     {bins: []string{"stalwart"}, binGlob: []string{"/usr/local/bin/stalwart"}, service: "jabali-stalwart"}, // symlink + LookPath; filepath.Glob has no **
@@ -303,6 +311,12 @@ func systemModuleDisableHandler(ctx context.Context, raw json.RawMessage) (any, 
 			// single stubborn unit shouldn't strand the others already stopped.
 			slog.Warn("system.module.disable: unit stop failed",
 				"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+		}
+		if maskOnDisable[unit] {
+			if out, err := execCommandContext(ctx, "systemctl", "mask", unit).CombinedOutput(); err != nil {
+				slog.Warn("system.module.disable: unit mask failed",
+					"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+			}
 		}
 	}
 	return probeModule(ctx, req.Key), nil

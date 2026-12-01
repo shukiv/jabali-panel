@@ -62,10 +62,28 @@ func Default() Recovery {
 	}
 }
 
-// AppsecExpected reports whether this host runs the AppSec listener.
+// AppsecExpected reports whether this host runs the AppSec listener. A masked
+// crowdsec (the Security module is off) runs none.
 func AppsecExpected() bool {
-	_, err := os.Stat(AppsecAcquisPath)
-	return err == nil
+	if _, err := os.Stat(AppsecAcquisPath); err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return !Masked(ctx)
+}
+
+// unitFileState returns `systemctl is-enabled crowdsec` (stubbed in tests).
+var unitFileState = func(ctx context.Context) string {
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-enabled", "crowdsec").Output()
+	return strings.TrimSpace(string(out))
+}
+
+// Masked reports whether crowdsec is masked. Turning the Security module off
+// masks it, so that nothing (an update, a config reload) starts it again until
+// the module is turned back on (GH #2640). Callers skip reloads and restarts.
+func Masked(ctx context.Context) bool {
+	return unitFileState(ctx) == "masked"
 }
 
 // AppsecAnswers reports whether the AppSec listener answers HTTP. Any status

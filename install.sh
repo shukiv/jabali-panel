@@ -917,6 +917,10 @@ install_module_mail() {
 # the whole stack; a hard mid-sequence failure surfaces in the agent log + is
 # retryable from the operator toggle.
 install_module_security() {
+  # Turning the module off masked and disabled these (GH #2640); install_crowdsec
+  # starts them. A unit not installed yet fails here and its package enables it.
+  systemctl unmask crowdsec.service >/dev/null 2>&1 || true
+  systemctl enable crowdsec.service crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
   install_crowdsec
   configure_crowdsec_mariadb
   install_crowdsec_appsec
@@ -11095,7 +11099,9 @@ if [[ -f "$ngx" ]] && grep -qE '^API_URL=[[:space:]]*$' "$ngx"; then
   changed_ngx=1
 fi
 if [[ "$changed_fw" == 1 ]]; then
-  systemctl restart crowdsec-firewall-bouncer.service 2>/dev/null || true
+  # A masked crowdsec means the Security module is off (GH #2640).
+  [[ "$(systemctl is-enabled crowdsec.service 2>/dev/null)" == masked ]] \
+    || systemctl restart crowdsec-firewall-bouncer.service 2>/dev/null || true
 fi
 if [[ "$changed_ngx" == 1 ]]; then
   if nginx -t >/dev/null 2>&1; then
@@ -11117,6 +11123,49 @@ DPkg::Post-Invoke { "[ -x $script ] && $script || true"; };
 JABALI_APT_HOOK_EOF
   chmod 0644 "$apt_conf"
   _ok "crowdsec bouncer apt-heal hook installed ($script + $apt_conf)"
+}
+
+# crowdsec_masked — true when crowdsec is masked: the Security module is off
+# (GH #2640). Callers skip starting, restarting or reloading crowdsec and its
+# firewall bouncer (whose unit file sits in /etc/systemd/system, which systemctl
+# can't mask, and which needs crowdsec's API anyway); the config they write
+# loads once the module is turned back on.
+crowdsec_masked() {
+  [[ "$(systemctl is-enabled crowdsec.service 2>/dev/null || true)" == masked ]]
+}
+
+# converge_crowdsec_masking — run by `jabali update` before anything there
+# reloads crowdsec. The panel's flag is truth: with server_settings.
+# security_enabled = 0, crowdsec and its firewall bouncer are stopped and
+# disabled and crowdsec is masked, so the update's reloads, restarts and heals
+# can't start them again (GH #2640; this also catches a server whose Security
+# module was turned off before the panel masked crowdsec). With 1, the mask is
+# lifted and the module reconciler starts them. An unreadable flag changes
+# nothing.
+converge_crowdsec_masking() {
+  command -v cscli >/dev/null 2>&1 || return 0
+  local flag=""
+  if command -v mariadb >/dev/null 2>&1; then
+    flag="$(mariadb jabali_panel -N -B -e \
+      "SELECT security_enabled FROM server_settings WHERE id=1;" 2>/dev/null || true)"
+  fi
+  case "$flag" in
+    0)
+      if crowdsec_masked && ! systemctl is-active --quiet crowdsec-firewall-bouncer.service; then
+        return 0
+      fi
+      systemctl disable --now crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
+      systemctl disable --now crowdsec.service >/dev/null 2>&1 || true
+      systemctl mask crowdsec.service >/dev/null 2>&1 || true
+      _log "Security module off: crowdsec and its firewall bouncer stopped, crowdsec masked (GH #2640)"
+      ;;
+    1)
+      if crowdsec_masked; then
+        systemctl unmask crowdsec.service >/dev/null 2>&1 || true
+        _log "Security module on: crowdsec unmasked (GH #2640)"
+      fi
+      ;;
+  esac
 }
 
 # heal_crowdsec_firewall_bouncer — run by `jabali update` on every box.
@@ -11147,6 +11196,7 @@ heal_crowdsec_firewall_bouncer() {
   done
 
   local unit=crowdsec-firewall-bouncer.service
+  crowdsec_masked && return 0   # Security module off (GH #2640)
   systemctl cat "$unit" >/dev/null 2>&1 || return 0
   if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
     systemctl enable "$unit" >/dev/null 2>&1 || true
@@ -11598,7 +11648,9 @@ install_crowdsec_appsec() {
   fi
 
   # Reload or restart to pick up acquis + config changes.
-  if ! { systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec; }; then
+  if crowdsec_masked; then
+    _log "crowdsec is masked (Security module off): config written, not reloaded"
+  elif ! { systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec; }; then
     _err "CrowdSec failed to reload/restart — last 30 journal lines:"
     journalctl -u crowdsec -n 30 --no-pager >&2 || true
     return 1
@@ -11607,11 +11659,13 @@ install_crowdsec_appsec() {
   # Wait for AppSec TCP listener to come up — `ss -lnt sport = :7422`
   # is the signal the goroutine bound. Cap at 10s.
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  crowdsec_masked || for i in 1 2 3 4 5 6 7 8 9 10; do
     if ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then break; fi
     sleep 1
   done
-  if ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then
+  if crowdsec_masked; then
+    :   # Security module off (GH #2640): no listener to wait for
+  elif ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then
     _ok "CrowdSec AppSec live at 127.0.0.1:7422"
   elif [[ "$_appsec_deferred" -eq 1 ]]; then
     _log "CrowdSec AppSec listener starts once the config is written (after the panel binary is built)"
@@ -11991,6 +12045,9 @@ configure_crowdsec_mariadb() {
   [[ -f "$cs_cfg" ]] || { _warn "crowdsec config.yaml missing — skip MariaDB db_config"; return 0; }
   command -v mariadb >/dev/null 2>&1 || { _warn "mariadb client missing — skip crowdsec MariaDB migration"; return 0; }
   command -v yq >/dev/null 2>&1 || { _warn "yq missing — skip crowdsec MariaDB migration"; return 0; }
+  # The migration starts crowdsec. With the Security module off it waits for
+  # the module's install, which runs this again (GH #2640).
+  crowdsec_masked && return 0
 
   # Password store (hex, no YAML-special chars). Kept in db.env for stable
   # idempotent re-runs; the actual value is written INTO config.yaml (below)
@@ -18127,7 +18184,7 @@ ensure_crowdsec_firewall_bouncer_lapi_url() {
   if grep -qE '^api_url:[[:space:]]+http://127\.0\.0\.1:8080/?$' "$cfg"; then
     _log "patching firewall-bouncer api_url 8080 -> 8081"
     sed -i 's|^api_url:[[:space:]]\+http://127\.0\.0\.1:8080/\?|api_url: http://127.0.0.1:8081/|' "$cfg"
-    systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
+    crowdsec_masked || systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
       _warn "restart crowdsec-firewall-bouncer failed; check journalctl"
   fi
 }
@@ -18173,6 +18230,7 @@ ensure_crowdsec_agent_lapi_url() {
     return 0
   fi
   [[ "${1:-}" == norestart ]] && return 0
+  crowdsec_masked && return 0   # Security module off (GH #2640)
   systemctl restart crowdsec 2>/dev/null \
     || _warn "restart crowdsec failed after the LAPI url fix; check journalctl -u crowdsec"
 }
@@ -18218,7 +18276,7 @@ ensure_crowdsec_bouncer_poll_frequency() {
   if [[ -f "$fw" ]] && grep -qE '^update_frequency:[[:space:]]+10s?$' "$fw"; then
     _log "patching firewall-bouncer update_frequency 10s -> 60s"
     sed -i 's|^update_frequency:[[:space:]]\+10s\?$|update_frequency: 60s|' "$fw"
-    systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
+    crowdsec_masked || systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
       _warn "restart crowdsec-firewall-bouncer failed; check journalctl"
     dirty=1
   fi
@@ -18708,6 +18766,8 @@ provision_new_software() {
   # every update, so a host that has the DNS module off stops reporting the
   # unconfigured pdns unit as "failed" on the dashboard + Server Status.
   converge_pdns_masking
+  # GH #2640: before anything below reloads crowdsec, so Security off stays off.
+  converge_crowdsec_masking
   # GH #1053: enforce the ftp opt-in on every update — vsftpd masked and
   # ports closed while server_settings.ftp_enabled=0; unmasked + rules
   # healed when on.
