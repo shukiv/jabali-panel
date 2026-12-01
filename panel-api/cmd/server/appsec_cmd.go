@@ -430,6 +430,11 @@ func reloadCrowdsec(cmd *cobra.Command) {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
+	if crowdsecctl.Masked(ctx) {
+		// The Security module is off; the config loads when it is turned back on (GH #2640).
+		fmt.Fprintln(cmd.OutOrStdout(), "crowdsec is masked (Security module off): not reloaded")
+		return
+	}
 	if out, err := exec.CommandContext(ctx, "systemctl", "reload", "crowdsec").CombinedOutput(); err != nil {
 		if out2, err2 := exec.CommandContext(ctx, "systemctl", "restart", "crowdsec").CombinedOutput(); err2 != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(),

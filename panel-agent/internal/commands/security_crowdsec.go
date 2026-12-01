@@ -976,7 +976,14 @@ func reloadCrowdsec(ctx context.Context) error {
 // AppSec watchdog. Every agent reload goes through here: a SIGHUP can leave
 // crowdsec hung with AppSec down until it is restarted (see
 // internal/crowdsecctl).
+//
+// With the Security module off crowdsec is masked: the config is written and
+// loads when the module is turned back on, and nothing is reloaded, or
+// restarted by a caller's fallback (GH #2640).
 func crowdsecReload(ctx context.Context) ([]byte, error) {
+	if crowdsecMasked(ctx) {
+		return []byte("crowdsec is masked (Security module off): not reloaded"), nil
+	}
 	out, err := execCommandContext(ctx, "systemctl", "reload", "crowdsec").CombinedOutput()
 	watchAppsecAfterReload()
 	return out, err
@@ -988,6 +995,7 @@ var (
 	appsecWatchKick     = make(chan struct{}, 1)
 	appsecWatchOnce     sync.Once
 	appsecWatchExpected = crowdsecctl.AppsecExpected // stubbed in tests
+	crowdsecMasked      = crowdsecctl.Masked         // stubbed in tests
 )
 
 func watchAppsecAfterReload() {
