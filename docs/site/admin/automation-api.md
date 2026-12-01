@@ -229,11 +229,13 @@ Issuing an already issued certificate with more than 30 days left returns
 `200 {ok:true,status:"operator_certificate",ssl_mode:"custom"}` (or `"shared"`),
 leaving the operator certificate in place.
 
-Renewing an issued certificate with more than 30 days remaining and no pending
-SANs returns `200 {ok:true,status:"not_due",ssl:…}` without writing or scheduling.
-This guard protects Let's Encrypt rate limits from a looping automation client.
-A certificate missing a configured SAN, including a domain alias, can be renewed
-earlier so that hostname can be covered.
+Renewing an issued certificate with more than 30 days remaining and no missing
+SANs that resolve in public DNS returns `200 {ok:true,status:"not_due",ssl:…}`
+without writing or scheduling. This guard protects Let's Encrypt rate limits
+from a looping automation client. Early renewal for a missing SAN, including a
+domain alias, requires a public A/AAAA record: the reconciler requests only SANs
+that resolve publicly. Unresolvable names still appear in `pending_sans`, but do
+not bypass this guard.
 
 Poll **GET `/domains/:id/ssl`** for progress after either `202`. There is no
 operation ID: the reconciler owns issuance and renewal. GET returns `404 not_found`

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -123,7 +124,8 @@ func issueSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain
 }
 
 // renewSSLOp is shared by the panel renew button and automation. The latter
-// avoids premature renewal unless the issued certificate is missing a SAN.
+// avoids premature renewal unless a missing SAN would pass the reconciler's
+// public DNS filter and could actually be added to the certificate.
 func renewSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain, guardNotDue bool) (sslOpResult, *sslOpError) {
 	if err := panelHostnameCertError(domain); err != nil {
 		return sslOpResult{}, err
@@ -140,7 +142,8 @@ func renewSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain
 	}
 	if guardNotDue && cert.Status == models.SSLStatusIssued && cert.ExpiresAt != nil && time.Until(*cert.ExpiresAt) > 30*24*time.Hour {
 		h := newSSLHandler(cfg)
-		if len(pendingWebSANs(cert.Status, cert.CertPath, domain.Name, webCertSANsForDomain(domain, h.aliasHostnames(ctx, domain.ID)))) == 0 {
+		pending := pendingWebSANs(cert.Status, cert.CertPath, domain.Name, webCertSANsForDomain(domain, h.aliasHostnames(ctx, domain.ID)))
+		if !hasPubliclyResolvableSAN(ctx, pending) {
 			return sslOpResult{Cert: cert, Outcome: sslNotDue}, nil
 		}
 	}
@@ -149,6 +152,32 @@ func renewSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain
 	}
 	cfg.Reconciler.Schedule(domain.ID)
 	return sslOpResult{Cert: cert, Outcome: sslRenewing}, nil
+}
+
+// sslLookupHostExternal uses the same public A/AAAA lookup as the reconciler's
+// resolvableSANs. Injectable so guard tests never depend on live DNS.
+var sslLookupHostExternal = dnsverify.LookupHostExternal
+
+// hasPubliclyResolvableSAN checks pending SANs in parallel, with the same
+// per-host timeout as reconciler.resolvableSANs. Unresolvable policy names must
+// not let a looping client reissue an otherwise healthy certificate.
+func hasPubliclyResolvableSAN(ctx context.Context, names []string) bool {
+	lookup := sslLookupHostExternal
+	results := make(chan bool, len(names))
+	for _, name := range names {
+		go func(host string) {
+			lookupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
+			results <- len(lookup(lookupCtx, host)) > 0
+		}(name)
+	}
+	resolvable := false
+	for range names {
+		if <-results {
+			resolvable = true
+		}
+	}
+	return resolvable
 }
 
 func sslResponse(cert *models.SSLCertificate) SSLResponse {

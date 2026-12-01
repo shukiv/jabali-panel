@@ -331,21 +331,48 @@ func TestAutomationSSLNoCertificate(t *testing.T) {
 		})
 	}
 }
+func withSSLPublicLookup(t *testing.T, lookup func(context.Context, string) []string) {
+	t.Helper()
+	previous := sslLookupHostExternal
+	sslLookupHostExternal = lookup
+	t.Cleanup(func() { sslLookupHostExternal = previous })
+}
+
 func TestAutomationSSLRenew(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		days    int
-		pending bool
-		code    int
-		status  string
+		name              string
+		days              int
+		pending, resolves bool
+		code              int
+		status            string
 	}{
-		{"not_due", 60, false, 200, "not_due"}, {"due", 10, false, 202, "renewing"}, {"pending_SAN", 60, true, 202, "renewing"},
+		{"not_due", 60, false, false, 200, "not_due"},
+		{"due", 10, false, false, 202, "renewing"},
+		{"pending_SAN", 60, true, true, 202, "renewing"},
+		{"pending_SAN_unresolved", 60, true, false, 200, "not_due"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAutomationSSLFixture()
 			f.issued(tc.days)
+			calls := make(chan string, 4)
+			withSSLPublicLookup(t, func(ctx context.Context, host string) []string {
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) <= 0 || time.Until(deadline) > 6*time.Second {
+					t.Errorf("public lookup must have a six-second deadline: %v, present=%v", deadline, ok)
+				}
+				calls <- host
+				// Only the alias resolves; the derived mail helpers remain absent
+				// from public DNS, as with externally hosted DNS.
+				if tc.resolves && host == "alias.example.com" {
+					return []string{"203.0.113.10"}
+				}
+				return nil
+			})
+			desired := []string{"alias.example.com", "mail.example.com", "autoconfig.example.com", "autodiscover.example.com"}
 			if tc.pending {
 				f.pendingAlias(t)
+				f.domains.domains["d1"].SkipAutoSAN = false
+				f.domains.domains["d1"].EmailEnabled = true
 			}
 			body := sslAutomationResponse(t, f.request("POST", "/renew", `{}`, billingTok("write:ssl")), tc.code, tc.status)
 			if tc.code == 200 {
@@ -353,10 +380,43 @@ func TestAutomationSSLRenew(t *testing.T) {
 			} else if f.domains.writes != 0 || f.certs.updates != 1 || f.certs.resets != 0 || f.certs.cert.Status != models.SSLStatusRenewing || !reflect.DeepEqual(f.scheduler.scheduled, []string{"d1"}) || body["ssl"].(map[string]any)["status"] != "renewing" {
 				t.Fatalf("wrong renewal writes: %+v response=%v", f.certs, body)
 			}
+			wantCalls := 0
+			if tc.pending {
+				wantCalls = len(desired)
+			}
+			if len(calls) != wantCalls {
+				t.Fatalf("want %d public lookups, got %d", wantCalls, len(calls))
+			}
+			seen := make(map[string]bool)
+			for len(calls) > 0 {
+				seen[<-calls] = true
+			}
+			for _, host := range desired {
+				if tc.pending && !seen[host] {
+					t.Errorf("missing public lookup for %s", host)
+				}
+			}
+			if tc.pending && !tc.resolves {
+				// Status reporting remains policy-based, even when DNS filtering
+				// prevents these names from bypassing the renewal rate-limit guard.
+				ssl := body["ssl"].(map[string]any)
+				wantPending := []any{"alias.example.com", "mail.example.com", "autoconfig.example.com", "autodiscover.example.com"}
+				if !reflect.DeepEqual(ssl["pending_sans"], wantPending) {
+					t.Fatalf("pending_sans changed: %v", ssl)
+				}
+				getBody := sslAutomationResponse(t, f.request("GET", "", "", billingTok("read:ssl")), 200, "")
+				if !reflect.DeepEqual(getBody["ssl"].(map[string]any)["pending_sans"], wantPending) {
+					t.Fatalf("GET pending_sans changed: %v", getBody)
+				}
+				if len(calls) != 0 {
+					t.Fatal("GET status performed public lookups")
+				}
+			}
 			f.auditResult(t, "/renew", models.AuditResultOK)
 		})
 	}
 }
+
 func (f *automationSSLFixture) pendingAlias(t *testing.T) {
 	t.Helper()
 	f.cfg.SSL.WebDomainAliases = automationSSLAliases{names: []string{"alias.example.com"}}
@@ -504,12 +564,18 @@ func TestAutomationSSLRateLimit(t *testing.T) {
 func TestAutomationSSLGUIRenewWithoutAutomationGuard(t *testing.T) {
 	f := newAutomationSSLFixture()
 	f.issued(60)
+	f.pendingAlias(t)
+	calls := make(chan string, 1)
+	withSSLPublicLookup(t, func(_ context.Context, host string) []string { calls <- host; return nil })
 	c, w := callParity(newSSLHandler(*f.cfg.SSL), "POST", "d1", (*sslHandler).renewSSL)
 	if c.Writer.Status() != http.StatusAccepted || w.Body.Len() != 0 {
 		t.Fatalf("GUI renew response changed: %d %s", c.Writer.Status(), w.Body.String())
 	}
 	if f.domains.writes != 0 || f.certs.updates != 1 || !reflect.DeepEqual(f.scheduler.scheduled, []string{"d1"}) {
 		t.Fatalf("GUI renew must still schedule even when not due: writes=%d updates=%d schedules=%v", f.domains.writes, f.certs.updates, f.scheduler.scheduled)
+	}
+	if len(calls) != 0 {
+		t.Fatal("GUI renew must not perform public DNS lookups")
 	}
 }
 
@@ -525,5 +591,38 @@ func TestAutomationSSLRenewUnissued(t *testing.T) {
 			}
 			f.auditResult(t, "/renew", models.AuditResultOK)
 		})
+	}
+}
+
+func TestAutomationSSLRenewPublicLookupsParallel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	withSSLPublicLookup(t, func(ctx context.Context, host string) []string {
+		started <- host
+		select {
+		case <-release:
+			if host == "alias.example.com" {
+				return []string{"203.0.113.10"}
+			}
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	done := make(chan bool, 1)
+	go func() { done <- hasPubliclyResolvableSAN(ctx, []string{"mail.example.com", "alias.example.com"}) }()
+	for range 2 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			cancel()
+			<-done
+			t.Fatal("SAN lookups did not start concurrently")
+		}
+	}
+	close(release)
+	if !<-done {
+		t.Fatal("one public SAN must allow early renewal")
 	}
 }
