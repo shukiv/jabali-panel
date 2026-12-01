@@ -28,7 +28,8 @@ func scopeTestRouter(tok *models.UserAPIToken) *gin.Engine {
 	v1.GET("/domains/:id/dns/records", ok)
 	v1.POST("/domains/:id/dns/records", ok)
 	v1.PATCH("/dns/records/:recordId", ok)
-	v1.DELETE("/domains/:id/dns/zone", ok)    // GH #1611 destructive DNS-zone delete
+	v1.DELETE("/domains/:id/dns/zone", ok) // GH #1611 destructive DNS-zone delete
+	v1.GET("/logs/waf-blocks", ok)
 	v1.GET("/domains/:id/mail/mailboxes", ok) // unmapped
 	return r
 }
@@ -53,6 +54,8 @@ func TestEnforceUserTokenScopes(t *testing.T) {
 		path   string
 		want   int
 	}{
+		{"read:logs reads WAF log", &models.UserAPIToken{Scopes: models.UserAPIScopes{"read:logs"}}, "GET", "/api/v1/logs/waf-blocks", http.StatusOK},
+		{"read:dns cannot read WAF log", readDNS, "GET", "/api/v1/logs/waf-blocks", http.StatusForbidden},
 		{"cookie auth (no token) allowed", nil, "GET", "/api/v1/domains/d1/dns/records", http.StatusOK},
 		{"full token any route", full, "GET", "/api/v1/domains/d1/mail/mailboxes", http.StatusOK},
 		{"read:dns reads dns", readDNS, "GET", "/api/v1/domains/d1/dns/records", http.StatusOK},
@@ -95,6 +98,7 @@ func TestResolveUserScope(t *testing.T) {
 		method, path, want string
 		ok                 bool
 	}{
+		{"GET", "/api/v1/logs/waf-blocks", "read:logs", true},
 		{"GET", "/api/v1/domains", "read:domains", true},
 		{"POST", "/api/v1/domains", "write:domains", true},
 		{"GET", "/api/v1/domains/:id", "read:domains", true},

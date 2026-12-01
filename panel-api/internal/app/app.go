@@ -1727,23 +1727,27 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			redisCfg.RedisKeysRateLimit = rl.ScanPerActor()
 			api.RegisterRedisAccessRoutes(v1, redisCfg)
 
-			// Log access routes (M13)
-			if deps.LogAccessStreams != nil && deps.Domains != nil && deps.Users != nil {
-				api.RegisterLogRoutes(v1, api.LogHandlerConfig{
-					LogAccessStreams: deps.LogAccessStreams,
-					Domains:          deps.Domains,
-					Users:            deps.Users,
-					Agent:            deps.Agent,
-				})
-				// WebSocket log streaming routes
-				api.RegisterLogStreamRoutes(v1, api.LogStreamHandlerConfig{
-					LogAccessStreams: deps.LogAccessStreams,
-					Domains:          deps.Domains,
-					Log:              deps.Log,
-					Agent:            deps.Agent,
-					Users:            deps.Users,
-				})
-			}
+		}
+
+		logCfg := api.LogHandlerConfig{
+			LogAccessStreams: deps.LogAccessStreams,
+			Domains:          deps.Domains,
+			Users:            deps.Users,
+			Agent:            deps.Agent,
+			StrictRateLimit:  rl.StrictPerActor(),
+		}
+		if deps.DB != nil {
+			logCfg.CRSHostModes = repository.NewCRSHostModeRepository(deps.DB)
+		}
+		api.RegisterLogRoutes(v1, logCfg)
+		if deps.LogAccessStreams != nil && deps.Domains != nil && deps.Users != nil {
+			api.RegisterLogStreamRoutes(v1, api.LogStreamHandlerConfig{
+				LogAccessStreams: deps.LogAccessStreams,
+				Domains:          deps.Domains,
+				Log:              deps.Log,
+				Agent:            deps.Agent,
+				Users:            deps.Users,
+			})
 		}
 
 		// Magic-link admin login (ADR-0040): mint-only. The agent-written
