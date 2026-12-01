@@ -1,16 +1,18 @@
 // UserLogsPage — the tenant's Logs & Statistics: per-domain web log streams
-// plus account activity. The stream lifecycle, request shaping, and columns
+// plus account activity and WAF blocks. The stream lifecycle and columns
 // are the neutral Domain Log Streams module (JAB-296); this shell adds the
-// tenant deltas: the outer Domain-logs / Account-activity tabs, the ?domain=
+// tenant deltas: the domain, activity and WAF tabs, the ?domain=
 // focus filter (GH #1332), and — by using the domain-only column context — the
 // structural guarantee that no request here ever omits domain identity (AC2).
 // Laid out like Security and Backups (GH #2251): the heading with the
-// sidebar's icon, then one card whose tab bar holds the two tabs.
+// sidebar's icon, then one card whose tab bar holds the tabs.
 import { Card, Typography, Button, Space } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
-import { FileTextOutlined, GlobalOutlined, UserOutlined } from "@icons";
+import {
+  FileTextOutlined, GlobalOutlined, UserOutlined, ReloadOutlined, SafetyOutlined,
+} from "@icons";
 import { useQuery } from "@tanstack/react-query";
 import { fetchAllPages } from "../../../lib/fetchAllPages";
+import { WAFBlocks } from "./WAFBlocks";
 import { LogStreamModal } from "../../../components/LogStreamModal";
 import { SearchableTableStringQ } from "../../../components/SearchableTable";
 import { AccountActivity } from "../activity/AccountActivity";
@@ -28,7 +30,8 @@ const { Title } = Typography;
 
 export const UserLogsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get("tab") === "activity" ? "activity" : "domains";
+  const tab = searchParams.get("tab");
+  const activeTab = tab === "activity" || tab === "waf" ? tab : "domains";
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const streams = useDomainLogStreams();
 
@@ -116,11 +119,20 @@ export const UserLogsPage = () => {
               </Space>
             ),
           },
+          {
+            key: "waf",
+            tab: (
+              <Space size={6} style={{ whiteSpace: "nowrap" }}>
+                <SafetyOutlined />
+                WAF blocks
+              </Space>
+            ),
+          },
         ]}
         activeTabKey={activeTab}
-        onTabChange={(k) => setSearchParams(k === "activity" ? { tab: "activity" } : {}, { replace: true })}
+        onTabChange={(k) => setSearchParams(k === "domains" ? {} : { tab: k }, { replace: true })}
       >
-        {activeTab === "activity" ? <AccountActivity /> : domainLogsTab}
+        {activeTab === "activity" ? <AccountActivity /> : activeTab === "waf" ? <WAFBlocks domains={domains} /> : domainLogsTab}
       </Card>
 
       <LogStreamModal {...streams.modalProps} />

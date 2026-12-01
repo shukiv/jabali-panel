@@ -1,0 +1,311 @@
+[
+ {
+  "capacity": 3,
+  "created_at": "2026-11-29T18:48:42Z",
+  "decisions": [
+   {
+    "duration": "-43h19m38s",
+    "id": 1106899,
+    "origin": "crowdsec",
+    "scenario": "crowdsecurity/appsec-native",
+    "scope": "Ip",
+    "simulated": false,
+    "type": "ban",
+    "value": "203.0.113.8"
+   }
+  ],
+  "events": [
+   {
+    "meta": [
+     {
+      "key": "ASNNumber",
+      "value": "0"
+     },
+     {
+      "key": "IsInEU",
+      "value": "false"
+     },
+     {
+      "key": "appsec_action",
+      "value": "deny"
+     },
+     {
+      "key": "appsec_interrupted",
+      "value": "true"
+     },
+     {
+      "key": "datasource_path",
+      "value": "appsec"
+     },
+     {
+      "key": "datasource_type",
+      "value": "appsec"
+     },
+     {
+      "key": "log_type",
+      "value": "appsec-block"
+     },
+     {
+      "key": "remediation_cmpt_ip",
+      "value": "203.0.113.7"
+     },
+     {
+      "key": "request_uuid",
+      "value": "00000000-0000-4000-8000-000000000002"
+     },
+     {
+      "key": "rule_ids",
+      "value": "[930120 932160 933100 933130 933150 933160 949110 980170]"
+     },
+     {
+      "key": "rule_name",
+      "value": "native_rule:930120"
+     },
+     {
+      "key": "service",
+      "value": "appsec"
+     },
+     {
+      "key": "source_ip",
+      "value": "203.0.113.8"
+     },
+     {
+      "key": "target_host",
+      "value": "tenant-b.example"
+     },
+     {
+      "key": "target_uri",
+      "value": "/wp-json/code-snippets/v1/snippets"
+     }
+    ],
+    "timestamp": "2026-11-29 18:48:42 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "ASNNumber",
+      "value": "0"
+     },
+     {
+      "key": "IsInEU",
+      "value": "false"
+     },
+     {
+      "key": "appsec_action",
+      "value": "deny"
+     },
+     {
+      "key": "appsec_interrupted",
+      "value": "true"
+     },
+     {
+      "key": "datasource_path",
+      "value": "appsec"
+     },
+     {
+      "key": "datasource_type",
+      "value": "appsec"
+     },
+     {
+      "key": "log_type",
+      "value": "appsec-block"
+     },
+     {
+      "key": "remediation_cmpt_ip",
+      "value": "203.0.113.7"
+     },
+     {
+      "key": "request_uuid",
+      "value": "00000000-0000-4000-8000-000000000002"
+     },
+     {
+      "key": "rule_ids",
+      "value": "[930120 932160 933100 933130 933150 933160 949110 980170]"
+     },
+     {
+      "key": "rule_name",
+      "value": "native_rule:930120"
+     },
+     {
+      "key": "service",
+      "value": "appsec"
+     },
+     {
+      "key": "source_ip",
+      "value": "203.0.113.8"
+     },
+     {
+      "key": "target_host",
+      "value": "tenant-b.example"
+     },
+     {
+      "key": "target_uri",
+      "value": "/wp-json/code-snippets/v1/snippets"
+     }
+    ],
+    "timestamp": "2026-11-29 18:48:42 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "ASNNumber",
+      "value": "0"
+     },
+     {
+      "key": "IsInEU",
+      "value": "false"
+     },
+     {
+      "key": "appsec_action",
+      "value": "deny"
+     },
+     {
+      "key": "appsec_interrupted",
+      "value": "true"
+     },
+     {
+      "key": "datasource_path",
+      "value": "appsec"
+     },
+     {
+      "key": "datasource_type",
+      "value": "appsec"
+     },
+     {
+      "key": "log_type",
+      "value": "appsec-block"
+     },
+     {
+      "key": "remediation_cmpt_ip",
+      "value": "203.0.113.7"
+     },
+     {
+      "key": "request_uuid",
+      "value": "00000000-0000-4000-8000-000000000002"
+     },
+     {
+      "key": "rule_ids",
+      "value": "[930120 932160 933100 933130 933150 933160 949110 980170]"
+     },
+     {
+      "key": "rule_name",
+      "value": "native_rule:930120"
+     },
+     {
+      "key": "service",
+      "value": "appsec"
+     },
+     {
+      "key": "source_ip",
+      "value": "203.0.113.8"
+     },
+     {
+      "key": "target_host",
+      "value": "tenant-b.example"
+     },
+     {
+      "key": "target_uri",
+      "value": "/wp-json/other/v1/x"
+     }
+    ],
+    "timestamp": "2026-11-29 18:48:42 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "ASNNumber",
+      "value": "0"
+     },
+     {
+      "key": "IsInEU",
+      "value": "false"
+     },
+     {
+      "key": "appsec_action",
+      "value": "deny"
+     },
+     {
+      "key": "appsec_interrupted",
+      "value": "true"
+     },
+     {
+      "key": "datasource_path",
+      "value": "appsec"
+     },
+     {
+      "key": "datasource_type",
+      "value": "appsec"
+     },
+     {
+      "key": "log_type",
+      "value": "appsec-block"
+     },
+     {
+      "key": "remediation_cmpt_ip",
+      "value": "203.0.113.7"
+     },
+     {
+      "key": "request_uuid",
+      "value": "00000000-0000-4000-8000-000000000002"
+     },
+     {
+      "key": "rule_ids",
+      "value": "[930120 932160 933100 933130 933150 933160 949110 980170]"
+     },
+     {
+      "key": "rule_name",
+      "value": "native_rule:930120"
+     },
+     {
+      "key": "service",
+      "value": "appsec"
+     },
+     {
+      "key": "source_ip",
+      "value": "203.0.113.8"
+     },
+     {
+      "key": "target_host",
+      "value": "other.test"
+     },
+     {
+      "key": "target_uri",
+      "value": "/wp-json/code-snippets/v1/snippets"
+     }
+    ],
+    "timestamp": "2026-11-29 18:48:42 +0000 UTC"
+   }
+  ],
+  "events_count": 4,
+  "id": 914,
+  "kind": "crowdsec",
+  "labels": null,
+  "leakspeed": "30s",
+  "machine_id": "test-machine-0001",
+  "message": "Ip 203.0.113.8 performed 'crowdsecurity/appsec-native' (4 events over 214.739565ms) at 2026-11-29 18:48:42.343859463 +0000 UTC",
+  "meta": [
+   {
+    "key": "target_uri",
+    "value": "[\"/wp-json/code-snippets/v1/snippets\",\"/wp-json/other/v1/x\"]"
+   },
+   {
+    "key": "rules",
+    "value": "[\"native_rule:930120\"]"
+   }
+  ],
+  "remediation": true,
+  "scenario": "crowdsecurity/appsec-native",
+  "scenario_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "scenario_version": "0.3",
+  "simulated": false,
+  "source": {
+   "as_number": "0",
+   "ip": "203.0.113.8",
+   "scope": "Ip",
+   "value": "203.0.113.8"
+  },
+  "start_at": "2026-11-29T18:48:42Z",
+  "stop_at": "2026-11-29T18:48:42Z",
+  "uuid": "00000000-0000-4000-8000-000000000001"
+ }
+]

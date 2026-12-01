@@ -1,0 +1,458 @@
+[
+ {
+  "capacity": 1,
+  "created_at": "2026-12-01T17:15:27Z",
+  "decisions": null,
+  "events": [
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:901340"
+     },
+     {
+      "key": "message",
+      "value": "Enabling body inspection"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "REQBODY_PROCESSOR"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942100"
+     },
+     {
+      "key": "message",
+      "value": "SQL Injection Attack Detected via libinjection"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: sUE1c found within ARGS:id: 1' UNION SELECT 1,2,3-- -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942190"
+     },
+     {
+      "key": "message",
+      "value": "Detects MSSQL code execution and information gathering attempts"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: ' UNION SELECT 1 found within ARGS:id: 1' UNION SELECT 1,2,3 -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942360"
+     },
+     {
+      "key": "message",
+      "value": "Detects concatenated basic SQL injection and SQLLFI attempts"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: 1' UNION SELECT found within ARGS:id: 1' UNION SELECT 1,2,3-- -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:949110"
+     },
+     {
+      "key": "message",
+      "value": "Inbound Anomaly Score Exceeded (Total Score: 30)"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "TX.blocking_inbound_anomaly_score"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:980170"
+     },
+     {
+      "key": "message",
+      "value": "Anomaly Scores: (Inbound Scores: blocking=30, detection=30, per_pl=30-0-0-0, threshold=5) - (Outbound Scores: blocking=0, detection=0, per_pl=0-0-0-0, threshold=4) - (SQLI=30, XSS=0, RFI=0, LFI=0, RCE=0, PHPI=0, HTTP=0, SESS=0, COMBINED_SCORE=30)"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "UNKNOWN"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:15:27 +0000 UTC"
+   }
+  ],
+  "events_count": 6,
+  "id": 945,
+  "kind": "waf",
+  "labels": null,
+  "leakspeed": "",
+  "machine_id": "test-machine-0001",
+  "message": "WAF block: anomaly score block: sql_injection: 30, anomaly: 30,  from 203.0.113.7 (203.0.113.7)",
+  "meta": [
+   {
+    "key": "ja4h",
+    "value": "[\"ge11nn020000_000000000000_000000000000_000000000000\"]"
+   },
+   {
+    "key": "method",
+    "value": "[\"GET\"]"
+   },
+   {
+    "key": "target_uri",
+    "value": "[\"/?id=1%27%20UNION%20SELECT%201,2,3--%20-\"]"
+   },
+   {
+    "key": "name",
+    "value": "[\"native_rule:942100\",\"native_rule:942190\",\"native_rule:942360\"]"
+   },
+   {
+    "key": "matched_zones",
+    "value": "[\"ARGS.id\"]"
+   },
+   {
+    "key": "user_agent",
+    "value": "[\"test-agent/1.0\"]"
+   },
+   {
+    "key": "msg",
+    "value": "[\"SQL Injection Attack Detected via libinjection\",\"Detects MSSQL code execution and information gathering attempts\",\"Detects concatenated basic SQL injection and SQLLFI attempts\"]"
+   }
+  ],
+  "scenario": "anomaly score block: sql_injection: 30, anomaly: 30, ",
+  "scenario_hash": "",
+  "scenario_version": "",
+  "simulated": false,
+  "source": {
+   "as_number": "0",
+   "ip": "203.0.113.7",
+   "scope": "Ip",
+   "value": "203.0.113.7"
+  },
+  "start_at": "2026-12-01T17:15:27Z",
+  "stop_at": "2026-12-01T17:15:27Z",
+  "uuid": "00000000-0000-4000-8000-000000000001"
+ },
+ {
+  "capacity": 1,
+  "created_at": "2026-12-01T17:14:13Z",
+  "decisions": null,
+  "events": [
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:901340"
+     },
+     {
+      "key": "message",
+      "value": "Enabling body inspection"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "REQBODY_PROCESSOR"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942100"
+     },
+     {
+      "key": "message",
+      "value": "SQL Injection Attack Detected via libinjection"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: sUE1c found within ARGS:id: 1' UNION SELECT 1,2,3-- -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942190"
+     },
+     {
+      "key": "message",
+      "value": "Detects MSSQL code execution and information gathering attempts"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: ' UNION SELECT 1 found within ARGS:id: 1' UNION SELECT 1,2,3 -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:942360"
+     },
+     {
+      "key": "message",
+      "value": "Detects concatenated basic SQL injection and SQLLFI attempts"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "ARGS.id,ARGS.id"
+     },
+     {
+      "key": "data",
+      "value": "Matched Data: 1' UNION SELECT found within ARGS:id: 1' UNION SELECT 1,2,3-- -"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:949110"
+     },
+     {
+      "key": "message",
+      "value": "Inbound Anomaly Score Exceeded (Total Score: 30)"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "TX.blocking_inbound_anomaly_score"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   },
+   {
+    "meta": [
+     {
+      "key": "rule_name",
+      "value": "native_rule:980170"
+     },
+     {
+      "key": "message",
+      "value": "Anomaly Scores: (Inbound Scores: blocking=30, detection=30, per_pl=30-0-0-0, threshold=5) - (Outbound Scores: blocking=0, detection=0, per_pl=0-0-0-0, threshold=4) - (SQLI=30, XSS=0, RFI=0, LFI=0, RCE=0, PHPI=0, HTTP=0, SESS=0, COMBINED_SCORE=30)"
+     },
+     {
+      "key": "uri",
+      "value": "/?id=1%27%20UNION%20SELECT%201,2,3--%20-"
+     },
+     {
+      "key": "matched_zones",
+      "value": "UNKNOWN"
+     },
+     {
+      "key": "data"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "tenant-a.example"
+     }
+    ],
+    "timestamp": "2026-12-01 17:14:13 +0000 UTC"
+   }
+  ],
+  "events_count": 6,
+  "id": 944,
+  "kind": "waf",
+  "labels": null,
+  "leakspeed": "",
+  "machine_id": "test-machine-0001",
+  "message": "WAF block: anomaly score block: sql_injection: 30, anomaly: 30,  from 203.0.113.7 (203.0.113.7)",
+  "meta": [
+   {
+    "key": "name",
+    "value": "[\"native_rule:942100\",\"native_rule:942190\",\"native_rule:942360\"]"
+   },
+   {
+    "key": "user_agent",
+    "value": "[\"test-agent/1.0\"]"
+   },
+   {
+    "key": "msg",
+    "value": "[\"SQL Injection Attack Detected via libinjection\",\"Detects MSSQL code execution and information gathering attempts\",\"Detects concatenated basic SQL injection and SQLLFI attempts\"]"
+   },
+   {
+    "key": "matched_zones",
+    "value": "[\"ARGS.id\"]"
+   },
+   {
+    "key": "ja4h",
+    "value": "[\"ge11nn020000_000000000000_000000000000_000000000000\"]"
+   },
+   {
+    "key": "method",
+    "value": "[\"GET\"]"
+   },
+   {
+    "key": "target_uri",
+    "value": "[\"/?id=1%27%20UNION%20SELECT%201,2,3--%20-\"]"
+   }
+  ],
+  "scenario": "anomaly score block: sql_injection: 30, anomaly: 30, ",
+  "scenario_hash": "",
+  "scenario_version": "",
+  "simulated": false,
+  "source": {
+   "as_number": "0",
+   "ip": "203.0.113.7",
+   "scope": "Ip",
+   "value": "203.0.113.7"
+  },
+  "start_at": "2026-12-01T17:14:13Z",
+  "stop_at": "2026-12-01T17:14:13Z",
+  "uuid": "00000000-0000-4000-8000-000000000001"
+ }
+]

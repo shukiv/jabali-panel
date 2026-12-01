@@ -4772,6 +4772,104 @@ paths:
         - { in: query, name: lines, schema: { type: integer, minimum: 1, maximum: 2000 } }
       responses: { "200": { description: OK } }
 
+  /logs/waf-blocks:
+    get:
+      tags: [Logs]
+      summary: Recent WAF blocks for the caller's own domains
+      description: |
+        Read-only, including for administrators. Returns at most 200 blocked
+        requests from the server's recent WAF events, up to 7 days. The server
+        retains at most 5000 alerts of all kinds, so older blocks may be missing
+        even when scan_capped is false. Source IPs, query strings and request content are never
+        returned. Hosts in detection mode remain in the log, including their older
+        blocks and blocks from virtual patches, and are listed in detect_hosts.
+        Bearer tokens
+        require read:logs. Search and pagination are performed by the client.
+      security: [ { KratosSession: [] }, { BearerToken: [] } ]
+      parameters:
+        - in: query
+          name: host
+          description: Narrow to one of the caller's domain names or its www host.
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Recent blocks and retention metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, total, page, page_size, detect_hosts, scan_capped, since_hours]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [time, host, path, rules, action]
+                      properties:
+                        time: { type: string, format: date-time }
+                        host: { type: string }
+                        path:
+                          type: string
+                          description: Request URI before the first question mark or fragment marker.
+                        rules:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required: [id, message]
+                            properties:
+                              id: { type: string }
+                              message: { type: string }
+                        action: { type: string, enum: [blocked] }
+                  total: { type: integer, minimum: 0, maximum: 200 }
+                  page: { type: integer, enum: [1] }
+                  page_size: { type: integer, minimum: 0, maximum: 200 }
+                  detect_hosts:
+                    type: array
+                    description: Sorted caller-owned hosts whose general WAF rules are detection-only.
+                    items: { type: string }
+                  scan_capped: { type: boolean }
+                  since_hours: { type: integer, enum: [168] }
+        "404":
+          description: Host is not in the caller's owned host set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [not_found] }
+        "502":
+          description: The agent could not read the WAF log or returned an invalid response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
+        "503":
+          description: Required services are unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
+        "504":
+          description: Reading the WAF log timed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
+
   /logs/types:
     get:
       tags: [Logs]

@@ -28,7 +28,9 @@ type LogHandlerConfig struct {
 	Domains          repository.DomainRepository
 	Users            repository.UserRepository
 	// Agent reads the "php" log type (logs_php.go); nil serves 503 for it.
-	Agent agent.AgentInterface
+	Agent           agent.AgentInterface
+	CRSHostModes    repository.CRSHostModeRepository
+	StrictRateLimit gin.HandlerFunc
 }
 
 type logHandler struct{ cfg LogHandlerConfig }
@@ -52,6 +54,11 @@ func RegisterLogRoutes(g *gin.RouterGroup, cfg LogHandlerConfig) {
 	logs.DELETE("/access/:stream_key", h.deleteAccess)
 	logs.GET("/types", h.listTypes)
 	logs.GET("/tail", h.tail)
+	if cfg.StrictRateLimit != nil {
+		logs.GET("/waf-blocks", cfg.StrictRateLimit, h.wafBlocks)
+	} else {
+		logs.GET("/waf-blocks", h.wafBlocks)
+	}
 }
 
 // tail returns the last N lines of a domain's nginx access or error log as a
