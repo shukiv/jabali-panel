@@ -35,9 +35,11 @@ var backupUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // labels only, so no '/', '..', or leading '-' can escape ~/domains/<domain>.
 var backupDomainNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
-// dbNameRE matches MariaDB database names: alpha + digits + underscore,
-// up to 64 chars.
-var dbNameRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
+// dbNameRE is the database names a backup takes: the restore whitelist
+// itself, so every name restore accepts is also backed up. The cPanel import
+// keeps a source database's name, hyphens included, and backups refused those
+// (GH #2638). The leading letter keeps a name from reading as a dump option.
+var dbNameRE = restoreDBNameRe
 
 // emailLocalRE matches the local-part of an email address; we don't
 // allow shell-special chars in mailbox tokens that build CLI args.
