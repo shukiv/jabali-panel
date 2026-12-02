@@ -69,7 +69,7 @@ describe("MyProfileBackupCard server paging (GH #2505)", () => {
     await waitFor(() => expect(mocked.get).toHaveBeenCalledWith("/me/backups?page=1&page_size=10"));
     // 62 backups at 10 per page = 7 pages, though only 10 rows are loaded.
     expect(await screen.findByTitle("7")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("2"));
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
     await waitFor(() => expect(mocked.get).toHaveBeenCalledWith("/me/backups?page=2&page_size=10"));
   });
 });

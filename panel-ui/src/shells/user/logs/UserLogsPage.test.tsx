@@ -109,7 +109,7 @@ describe("UserLogsPage WAF blocks", () => {
     }));
     renderAt("/logs?tab=waf");
     expect(await screen.findByText("/path-0")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("2"));
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
     expect(await screen.findByText("/path-24")).toBeTruthy();
     expect(screen.queryByText("/path-0")).toBeNull();
     const search = screen.getByPlaceholderText("Search paths or rules…");

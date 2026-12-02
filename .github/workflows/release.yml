@@ -49,7 +49,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/migrations-gate.yml
     with:
-      go-version: "1.27.3"
+      go-version: "1.27.4"
 
   release:
     name: Build + publish release tarball
@@ -60,7 +60,7 @@ jobs:
     # (Ubuntu 24.04, glibc 2.39; Debian 13 is newer).
     runs-on: ubuntu-24.04
     env:
-      GO_VERSION: "1.27.3"
+      GO_VERSION: "1.27.4"
       NODE_VERSION: "20"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
