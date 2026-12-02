@@ -20,11 +20,11 @@ import (
 
 type mailQueueEntry struct {
 	ID         string   `json:"id"`
-	From       string   `json:"from"`        // QueuedMessage.returnPath (MAIL FROM)
-	Recipients []string `json:"recipients"`  // envelope rcpt addresses (map keys)
+	From       string   `json:"from"`       // QueuedMessage.returnPath (MAIL FROM)
+	Recipients []string `json:"recipients"` // envelope rcpt addresses (map keys)
 	Size       int64    `json:"size"`
 	Priority   int      `json:"priority"`
-	NextRetry  string   `json:"next_retry"`  // RFC3339, "" if null/unset
+	NextRetry  string   `json:"next_retry"` // RFC3339, "" if null/unset
 	FromIP     string   `json:"from_ip"`
 }
 
@@ -154,7 +154,9 @@ func mailQueueRetryHandler(ctx context.Context, params json.RawMessage) (any, er
 	}
 	// Reschedule = set nextRetry to now → Stalwart attempts immediately.
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := runStalwartCLI(ctx, "update", "QueuedMessage", p.ID, "nextRetry="+now); err != nil {
+	// stalwart-cli takes fields only through --field and ids only through
+	// --ids; a bare KEY=VALUE or id is refused as an unexpected argument.
+	if _, err := runStalwartCLI(ctx, "update", "QueuedMessage", p.ID, "--field", "nextRetry="+now); err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": p.ID, "rescheduled": true}, nil
@@ -166,7 +168,7 @@ func mailQueueDeleteHandler(ctx context.Context, params json.RawMessage) (any, e
 	if err := sanitizeQueueID(p.ID); err != nil {
 		return nil, err
 	}
-	if _, err := runStalwartCLI(ctx, "delete", "QueuedMessage", p.ID); err != nil {
+	if _, err := runStalwartCLI(ctx, "delete", "QueuedMessage", "--ids", p.ID); err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": p.ID, "deleted": true}, nil
