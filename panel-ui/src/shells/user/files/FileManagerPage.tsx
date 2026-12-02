@@ -237,7 +237,7 @@ function errMessage(err: unknown): string {
   return "Unexpected error";
 }
 
-type TreeNode = DataNode & { path: string };
+export type TreeNode = DataNode & { path: string };
 
 function makeTreeNode(path: string, name: string): TreeNode {
   return {
@@ -478,19 +478,59 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     if (p && p !== currentPath) setCurrentPath(p);
   }, [searchParams, currentPath]);
 
-  // --- list current dir ---
-  const reloadList = useCallback(async (path: string) => {
-    setListLoading(true);
+  // --- tree: lazy-load children on expand ---
+  const loadTreeChildren = useCallback(async (node: TreeNode): Promise<void> => {
     try {
-      const resp = await api.list(path);
-      setEntries(sortEntries(resp.entries));
+      const resp = await api.tree(node.path);
+      // Backend sets has_subdirs per entry; fold it into isLeaf so the
+      // tree hides the chevron on leaf folders — no "expand to discover
+      // it's empty" round trip.
+      const children: TreeNode[] = resp.entries.map((e) => ({
+        key: joinPath(node.path, e.name),
+        title: e.name,
+        path: joinPath(node.path, e.name),
+        isLeaf: !e.has_subdirs,
+        icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
+      }));
+      setTreeData((prev) => updateTreeNode(prev, node.path, children));
     } catch (err) {
-      feedback.message.error(`List failed: ${errMessage(err)}`);
-      setEntries([]);
-    } finally {
-      setListLoading(false);
+      feedback.message.error(`Tree load failed: ${errMessage(err)}`);
     }
   }, []);
+
+  // GH #2669: a folder created, deleted, renamed or moved must show in the
+  // folder tree (and the Move dialog, which shares it) without a page reload.
+  // Re-read a folder's children only when the tree has already loaded them;
+  // a folder nobody expanded loads on its own when it is opened.
+  const treeDataRef = useRef(treeData);
+  treeDataRef.current = treeData;
+  const refreshTreeNode = useCallback(
+    async (path: string): Promise<void> => {
+      if (findTreeNode(treeDataRef.current, path)?.children === undefined) return;
+      await loadTreeChildren({ key: path, title: path, path });
+    },
+    [loadTreeChildren],
+  );
+
+  // --- list current dir ---
+  // Every change to a folder's contents ends here, so this also refreshes
+  // that folder in the tree.
+  const reloadList = useCallback(
+    async (path: string) => {
+      setListLoading(true);
+      try {
+        const resp = await api.list(path);
+        setEntries(sortEntries(resp.entries));
+      } catch (err) {
+        feedback.message.error(`List failed: ${errMessage(err)}`);
+        setEntries([]);
+      } finally {
+        setListLoading(false);
+      }
+      void refreshTreeNode(path);
+    },
+    [refreshTreeNode],
+  );
 
   useEffect(() => {
     if (currentPath) void reloadList(currentPath);
@@ -556,26 +596,6 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // --- tree: lazy-load children on expand ---
-  const loadTreeChildren = useCallback(async (node: TreeNode): Promise<void> => {
-    try {
-      const resp = await api.tree(node.path);
-      // Backend sets has_subdirs per entry; fold it into isLeaf so the
-      // tree hides the chevron on leaf folders — no "expand to discover
-      // it's empty" round trip.
-      const children: TreeNode[] = resp.entries.map((e) => ({
-        key: joinPath(node.path, e.name),
-        title: e.name,
-        path: joinPath(node.path, e.name),
-        isLeaf: !e.has_subdirs,
-        icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
-      }));
-      setTreeData((prev) => updateTreeNode(prev, node.path, children));
-    } catch (err) {
-      feedback.message.error(`Tree load failed: ${errMessage(err)}`);
-    }
   }, []);
 
   // --- actions ---
@@ -888,6 +908,8 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       verb: string,
       paths: string[],
       op: (p: string) => Promise<void>,
+      // A move's destination folder, refreshed in the tree as well.
+      destDir?: string,
     ) => {
       // GH #1392: show a live "working…" spinner while the batch runs; the
       // terminal toast reuses the same key so the spinner is replaced, not
@@ -917,8 +939,9 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       });
       setSelectedNames([]);
       if (currentPath) void reloadList(currentPath);
+      if (destDir) void refreshTreeNode(destDir);
     },
-    [currentPath, reloadList],
+    [currentPath, reloadList, refreshTreeNode],
   );
 
   const handleBulkDelete = useCallback(() => {
@@ -948,7 +971,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       return;
     }
     setBulkMoveOpen(false);
-    await runBulk("Moved", selectedPaths, (p) => api.move(p, dest));
+    await runBulk("Moved", selectedPaths, (p) => api.move(p, dest), dest);
     setBulkMoveDest("");
   }, [bulkMoveDest, runBulk, selectedPaths]);
 
@@ -1081,11 +1104,12 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
         await api.move(srcPath, destDir);
         feedback.message.success({ content: "Moved", key });
         if (currentPath) void reloadList(currentPath);
+        void refreshTreeNode(destDir);
       } catch (err) {
         feedback.message.error({ content: `Move failed: ${errMessage(err)}`, key });
       }
     },
-    [currentPath, reloadList],
+    [currentPath, reloadList, refreshTreeNode],
   );
 
   // --- breadcrumb segments ---
@@ -1736,7 +1760,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                     if (paths.length === 1) {
                       void handleMove(paths[0], treeNode.path);
                     } else if (paths.length > 1) {
-                      void runBulk("Moved", paths, (p) => api.move(p, treeNode.path));
+                      void runBulk("Moved", paths, (p) => api.move(p, treeNode.path), treeNode.path);
                     }
                   }}
                 >
@@ -1839,7 +1863,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                   if (paths.length === 1) {
                     void handleMove(paths[0], destDir);
                   } else if (paths.length > 1) {
-                    void runBulk("Moved", paths, (p) => api.move(p, destDir));
+                    void runBulk("Moved", paths, (p) => api.move(p, destDir), destDir);
                   }
                 },
                 onDragEnd: () => setDraggedPath(null),
@@ -2275,12 +2299,34 @@ function bitsToOctal(bits: boolean[]): string {
 }
 
 // updateTreeNode replaces the children of a tree node at `path` (immutably).
-function updateTreeNode(nodes: TreeNode[], path: string, children: TreeNode[]): TreeNode[] {
+// A child that is still there keeps the subfolders already loaded under it
+// (GH #2669: a refresh must not collapse an open branch); one that now has no
+// subfolders drops them. Exported for tests.
+export function updateTreeNode(nodes: TreeNode[], path: string, children: TreeNode[]): TreeNode[] {
   return nodes.map((n) => {
-    if (n.path === path) return { ...n, children };
+    if (n.path === path) {
+      const loaded = new Map(((n.children ?? []) as TreeNode[]).map((c) => [c.path, c.children]));
+      return {
+        ...n,
+        children: children.map((c) => {
+          const kept = loaded.get(c.path);
+          return kept !== undefined && !c.isLeaf ? { ...c, children: kept } : c;
+        }),
+      };
+    }
     if (n.children) {
       return { ...n, children: updateTreeNode(n.children as TreeNode[], path, children) };
     }
     return n;
   });
+}
+
+// findTreeNode returns the tree node at `path`, or undefined.
+function findTreeNode(nodes: TreeNode[], path: string): TreeNode | undefined {
+  for (const n of nodes) {
+    if (n.path === path) return n;
+    const hit = n.children ? findTreeNode(n.children as TreeNode[], path) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
 }
