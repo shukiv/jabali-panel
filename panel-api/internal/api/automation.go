@@ -142,27 +142,7 @@ func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {
 	)
 
 	if cfg.Domains != nil {
-		g.GET("/domains", middleware.RequireScope("read:domains"), func(c *gin.Context) {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-			defer cancel()
-			rows, _, err := cfg.Domains.List(ctx, repository.ListOptions{
-				Limit: 200,
-			})
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-				return
-			}
-			out := make([]map[string]any, 0, len(rows))
-			for _, d := range rows {
-				out = append(out, map[string]any{
-					"id":         d.ID,
-					"name":       d.Name,
-					"user_id":    d.UserID,
-					"is_enabled": d.IsEnabled,
-				})
-			}
-			c.JSON(http.StatusOK, gin.H{"data": out, "total": len(out)})
-		})
+		g.GET("/domains", middleware.RequireScope("read:domains"), automationDomainsList(cfg.Domains))
 	}
 
 	if cfg.Users != nil {
@@ -823,5 +803,34 @@ func serviceHealthStatus(active string) string {
 		return "degraded"
 	default: // inactive, dead, unknown
 		return "stopped"
+	}
+}
+
+// automationDomainsList answers GET /automation/domains. Each row carries the
+// name's ownership state, so a caller can see a pending domain and the TXT
+// record that proves it (GH #1816).
+func automationDomainsList(domains repository.DomainRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		rows, _, err := domains.List(ctx, repository.ListOptions{
+			Limit: 200,
+		})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		out := make([]map[string]any, 0, len(rows))
+		for i := range rows {
+			d := &rows[i]
+			out = append(out, map[string]any{
+				"id":         d.ID,
+				"name":       d.Name,
+				"user_id":    d.UserID,
+				"is_enabled": d.IsEnabled,
+				"ownership":  domainOwnershipView(d),
+			})
+		}
+		c.JSON(http.StatusOK, gin.H{"data": out, "total": len(out)})
 	}
 }

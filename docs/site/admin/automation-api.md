@@ -133,10 +133,10 @@ Behaviour worth knowing before you build on it:
 {"name":"sub.example.com"}
 ```
 
-- **201 created:** `{ok:true, domain_id, status:"created", message}`; the domain
-  is added to the account and the reconciler bootstraps its certificate.
-- **200 exists:** `{ok:true, domain_id, status:"exists", message}`; this account
-  already owns that name, so a retry returns the same domain ID.
+- **201 created:** `{ok:true, domain_id, status:"created", message, ownership}`;
+  the domain is added to the account and the reconciler bootstraps its certificate.
+- **200 exists:** `{ok:true, domain_id, status:"exists", message, ownership}`;
+  this account already owns that name, so a retry returns the same domain ID.
 - **409 conflict:** the name exists on another account, a collision rule rejects
   it, or the package's domain limit is reached. Another owner's details are not
   returned.
@@ -149,6 +149,17 @@ Subdomains are domains: `sub.example.com` is added the same way and the usual
 ownership/collision rules apply. The package's domain limit applies. A token
 with `assert:domain_ownership` vouches for ownership, just as on account
 creation; `write:*` alone does not grant that assertion.
+
+`ownership.status` says whether the name is live. A subdomain under a domain
+the same account already has verified is `verified` at once. Otherwise it is
+`pending`: the name serves no DNS, site, mail or CA certificate until the TXT
+record `ownership.challenge_name` = `ownership.challenge_value` (for example
+`_jabali-challenge.example.com` = `jabali-verify=…`) is published at the
+domain's current DNS provider. The panel re-checks on its own, and
+`last_result` shows the latest check. A domain whose nameservers already point
+at this server can't prove itself this way (`last_result` `ns_points_here`); an
+administrator approves it instead. `GET /domains` carries the same `ownership`
+object on each row, so a caller can poll it.
 
 ## DNS records
 
