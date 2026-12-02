@@ -305,6 +305,14 @@ const (
 	rateSSOPerSec = 10.0 / 60.0
 	rateSSOBurst  = 10
 
+	// Static tier: GET/HEAD for the SPA's hashed build files under /assets/,
+	// per IP. A cold load fetches about a hundred chunks, and on release boxes
+	// nginx passes every one to the panel (the build only exists embedded in
+	// the binary). 500 at once covers several people behind one address
+	// loading a freshly updated panel together; then 100 a second.
+	rateStaticPerSec = 100.0
+	rateStaticBurst  = 500
+
 	rateLimiterIdleCleanup = 10 * time.Minute
 	rateLimiterSweepEvery  = 5 * time.Minute
 )
@@ -374,6 +382,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		ScanBurst:    rateScanBurst,
 		SSORate:      rate.Limit(rateSSOPerSec),
 		SSOBurst:     rateSSOBurst,
+		StaticRate:   rate.Limit(rateStaticPerSec),
+		StaticBurst:  rateStaticBurst,
 	})
 	startRateLimiterSweeper(rl)
 	r.Use(rl.Default())

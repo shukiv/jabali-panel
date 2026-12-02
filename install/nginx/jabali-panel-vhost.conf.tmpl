@@ -173,10 +173,13 @@ server {
   # /assets/x maps to ${PANEL_DIST_DIR}/assets/x. If a hashed file isn't on disk
   # yet (e.g. mid-update, before the rebuilt dist lands), fall back to the
   # panel-api go:embed copy so the asset still resolves — no white-screen.
+  # Cache-Control has no `always`, so only a 2xx/3xx is cached: with it, a 429
+  # or 404 for a chunk was kept as immutable for a year and the browser never
+  # asked again, even after the server recovered.
   location ^~ /assets/ {
     root ${PANEL_DIST_DIR};
     try_files $uri @panel_assets_embed;
-    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    add_header Cache-Control "public, max-age=31536000, immutable";
     include /etc/nginx/snippets/jabali-panel-hsts.conf;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
@@ -195,7 +198,7 @@ server {
     proxy_set_header X-Forwarded-Port $server_port;
     proxy_http_version 1.1;
     proxy_hide_header Cache-Control;
-    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    add_header Cache-Control "public, max-age=31536000, immutable";
     include /etc/nginx/snippets/jabali-panel-hsts.conf;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
