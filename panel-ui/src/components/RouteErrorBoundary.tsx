@@ -101,7 +101,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
         title={chunk ? "This page needs to be reloaded" : "Something went wrong"}
         subTitle={
           chunk
-            ? "The panel was updated while this tab was open, so part of it could no longer be loaded. Reloading picks up the new version."
+            ? "Part of this page still could not be loaded after reloading. The panel may have been updated, or the server or your connection may be busy. Try again in a moment; if it keeps happening, the details are in the browser console."
             : "An unexpected error stopped this page from rendering. Reloading usually clears it; if it keeps happening the details are in the browser console."
         }
         extra={

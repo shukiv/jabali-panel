@@ -83,7 +83,7 @@ describe("PHP Defense recent incidents (GH #2262)", () => {
     renderPage();
     expect(await screen.findByText("sp.disabled_function:rule1")).toBeTruthy();
 
-    fireEvent.click(screen.getByTitle("2"));
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
 
     expect(await screen.findByText("sp.disabled_function:rule51")).toBeTruthy();
     expect(screen.queryByText("sp.disabled_function:rule1")).toBeNull();

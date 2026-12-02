@@ -36,6 +36,10 @@ export function SearchableTableStringQ<T extends object>({
 }: SearchableTableStringQProps<T>) {
   const [query, setQuery] = useState(initialSearch);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The search the caller already has. Firing it again is not a new search:
+  // callers reset to page 1 on every call, so the mount-time fire undid a
+  // page click made in the first debounce window.
+  const lastSent = useRef(initialSearch.trim());
 
   // Default scroll.x = "max-content" so wide tables scroll horizontally
   // inside the Card on narrow viewports instead of clipping at the
@@ -51,8 +55,11 @@ export function SearchableTableStringQ<T extends object>({
 
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
+    const q = query.trim();
+    if (q === lastSent.current) return;
     timer.current = setTimeout(() => {
-      onSearchChange(query.trim());
+      lastSent.current = q;
+      onSearchChange(q);
     }, debounceMs);
     return () => {
       if (timer.current) clearTimeout(timer.current);
@@ -75,7 +82,8 @@ export function SearchableTableStringQ<T extends object>({
         // the debounce timer since the user just asked for "now".
         onSearch={(value) => {
           if (timer.current) clearTimeout(timer.current);
-          onSearchChange(value.trim());
+          lastSent.current = value.trim();
+          onSearchChange(lastSent.current);
         }}
         style={{ maxWidth: 360 }}
       />

@@ -44,6 +44,14 @@ type RateLimiterConfig struct {
 	// falls back to the Strict tier.
 	SSORate  rate.Limit
 	SSOBurst int
+	// StaticRate/StaticBurst gate GET and HEAD for the SPA's hashed build files
+	// under /assets/, per client IP, in a bucket of their own. A cold load of
+	// the panel fetches about a hundred chunks at once, and every user behind
+	// one address (an office or VPN egress) shares the bucket, so the Default
+	// tier's burst sent 429s for scripts and blanked the page. Unset, the
+	// static bucket takes the Default tier's settings.
+	StaticRate  rate.Limit
+	StaticBurst int
 }
 
 // RateLimiter holds per-IP, per-tier token buckets and returns middleware
@@ -82,6 +90,8 @@ const (
 	// Strict tier's.
 	tierMailboxPassword
 	tierMailboxPasswordAccount
+	// tierStatic is GET/HEAD under /assets/ (see StaticRate).
+	tierStatic
 )
 
 type entry struct {
@@ -96,7 +106,21 @@ func NewRateLimiter(cfg RateLimiterConfig) *RateLimiter {
 }
 
 // Default returns a middleware enforcing the default-tier bucket per client IP.
-func (l *RateLimiter) Default() gin.HandlerFunc { return l.handler(tierDefault) }
+// GET and HEAD under /assets/ use the static tier instead, so loading the
+// SPA's build files neither hits the Default burst nor spends the API's budget.
+func (l *RateLimiter) Default() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		t := tierDefault
+		if isStaticAsset(c.Request) {
+			t = tierStatic
+		}
+		l.enforce(c, clientIP(c), t)
+	}
+}
+
+func isStaticAsset(r *http.Request) bool {
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/assets/")
+}
 
 // Strict returns a middleware enforcing the strict-tier bucket per client IP.
 // Applied to expensive/sensitive POST endpoints (e.g. user re-provision) to
@@ -258,6 +282,12 @@ func (l *RateLimiter) limiterFor(ip string, t tier) *rate.Limiter {
 }
 
 func (l *RateLimiter) tierSettings(t tier) (rate.Limit, int) {
+	if t == tierStatic {
+		if l.cfg.StaticBurst > 0 {
+			return l.cfg.StaticRate, l.cfg.StaticBurst
+		}
+		t = tierDefault
+	}
 	if t == tierSSO {
 		if l.cfg.SSOBurst > 0 {
 			return l.cfg.SSORate, l.cfg.SSOBurst

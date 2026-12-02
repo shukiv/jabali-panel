@@ -372,3 +372,60 @@ func TestSSOPerActor_UnconfiguredFallsBackToStrict(t *testing.T) {
 	assert.Equal(t, http.StatusOK, hit())
 	assert.Equal(t, http.StatusTooManyRequests, hit())
 }
+
+// A cold load of the panel fetches about a hundred /assets/ chunks from one
+// address. On the Default tier they ran out its burst, scripts got 429 and the
+// SPA asked to be reloaded (seen on a box whose staff share a VPN egress).
+// GET/HEAD under /assets/ have a bucket of their own that the API's doesn't share.
+func TestRateLimit_StaticAssetsHaveTheirOwnBucket(t *testing.T) {
+	t.Parallel()
+
+	rl := middleware.NewRateLimiter(middleware.RateLimiterConfig{
+		DefaultRate: 0, DefaultBurst: 2,
+		StaticRate: 0, StaticBurst: 5,
+	})
+	r := gin.New()
+	r.Use(rl.Default())
+	r.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	hit := func(method, path string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = "10.0.0.9:54321"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	for i := 0; i < 5; i++ {
+		assert.Equal(t, http.StatusOK, hit(http.MethodGet, "/assets/index-abc.js"), "asset %d", i)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, hit(http.MethodHead, "/assets/x.css"), "the static tier is still capped")
+
+	// The asset loads left the API's budget alone, and a request under
+	// /assets/ that isn't GET or HEAD spends it like any other.
+	assert.Equal(t, http.StatusOK, hit(http.MethodGet, "/api/v1/me"))
+	assert.Equal(t, http.StatusOK, hit(http.MethodPost, "/assets/x"))
+	assert.Equal(t, http.StatusTooManyRequests, hit(http.MethodGet, "/api/v1/me"))
+}
+
+// Without a static tier configured, /assets/ gets the Default tier's settings
+// in its own bucket, like the Scan and SSO tiers fall back to Strict's.
+func TestRateLimit_StaticAssetsFallBackToDefaultSettings(t *testing.T) {
+	t.Parallel()
+
+	rl := middleware.NewRateLimiter(middleware.RateLimiterConfig{DefaultRate: 0, DefaultBurst: 2})
+	r := gin.New()
+	r.Use(rl.Default())
+	r.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	hit := func(path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "10.0.0.10:54321"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	assert.Equal(t, http.StatusOK, hit("/assets/a.js"))
+	assert.Equal(t, http.StatusOK, hit("/assets/b.js"))
+	assert.Equal(t, http.StatusTooManyRequests, hit("/assets/c.js"))
+	assert.Equal(t, http.StatusOK, hit("/api/v1/me"))
+}
