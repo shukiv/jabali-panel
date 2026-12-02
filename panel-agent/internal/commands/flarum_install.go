@@ -202,6 +202,11 @@ func runFlarumCLIInstaller(ctx context.Context, osUser, installPath, configPath 
 // installs use the "root" slug (subdir installs use the subdir name) so
 // the docroot snippet has a real, removable filename (removeAppRewrite's
 // snippetPath would produce "flarum-.conf" for the empty subdir).
+// rootSubdirReserved refuses the subdirectory "root" for the apps whose
+// docroot snippet uses that slug (Flarum, OpenEMR): the two installs would
+// share one snippet file.
+const rootSubdirReserved = `subdirectory "root" is reserved: an install at the domain root uses that name for its nginx rules`
+
 func flarumSnippetPath(domain, subdir string) string {
 	slug := subdir
 	if slug == "" {
@@ -340,6 +345,9 @@ func flarumInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 	if err := validateDocrootPath(req.OSUser, req.Docroot); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
+	}
+	if req.Subdirectory == "root" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: rootSubdirReserved}
 	}
 
 	installPath, err := computeFlarumInstallPath(req.Docroot, req.Subdirectory)
