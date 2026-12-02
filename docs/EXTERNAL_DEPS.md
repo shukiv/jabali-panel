@@ -85,7 +85,7 @@ the string to bump it.
 | Component | Version | Source | Notes |
 |---|---|---|---|
 | restic | distro | apt | backups (M30) |
-| wp-cli | `2.12.0` | `github.com/wp-cli/wp-cli` release | M10 WordPress install/clone |
+| wp-cli | `3.0.1` | `github.com/wp-cli/wp-cli` release | M10 WordPress install/clone |
 
 ---
 
