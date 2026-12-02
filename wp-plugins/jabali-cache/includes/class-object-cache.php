@@ -226,11 +226,36 @@ class Jabali_Cache_Object_Cache {
 			$this->cache_misses++;
 			return false;
 		}
-		$val                          = $this->unserialize( $raw );
+		$val = $this->unserialize( $raw );
+		if ( 'alloptions' === $key && 'options' === $group && $this->predates_db_upgrade( $val ) ) {
+			// Serving these sends wp-admin to upgrade.php forever; drop them so
+			// WordPress reloads the options from the database.
+			$this->client->del( $id );
+			$found = false;
+			$this->cache_misses++;
+			return false;
+		}
 		$this->cache[ $group ][ $id ] = $val;
 		$found                        = true;
 		$this->cache_hits++;
 		return is_object( $val ) ? clone $val : $val;
+	}
+
+	/**
+	 * Whether cached alloptions carry a db_version other than the code's. A core
+	 * update writes the new db_version with WP_INSTALLING on, which skips the
+	 * options cache, and relies on wp_cache_flush() to drop it. When that never
+	 * reaches Redis (a request that read the old options races the upgrade, or
+	 * Redis was unreachable at the flush), the old options stay cached with no
+	 * expiry: wp-admin reads the old db_version and redirects to upgrade.php,
+	 * which reads the database, finds nothing to do, and loops.
+	 *
+	 * @param mixed $alloptions
+	 * @return bool
+	 */
+	private function predates_db_upgrade( $alloptions ) {
+		return isset( $GLOBALS['wp_db_version'] ) && is_array( $alloptions ) && isset( $alloptions['db_version'] )
+			&& (int) $alloptions['db_version'] !== (int) $GLOBALS['wp_db_version'];
 	}
 
 	/**

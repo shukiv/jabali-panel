@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [1.3.3] — 2026-12-02
+
+### Fixed
+- wp-admin no longer loops on "No update required" after a WordPress core update. The update writes the new `db_version` with `WP_INSTALLING` on, which skips the options cache, and relies on `wp_cache_flush()` to drop the cached `alloptions`. When that invalidation never reached Redis (a request that read the old options raced the upgrade, or Redis was unreachable at the flush), the old `alloptions` stayed cached with no expiry: `wp-admin/admin.php` read the old `db_version` and redirected to `upgrade.php`, which reads the database and found nothing to do. `get()` now treats cached `alloptions` whose `db_version` differs from `$wp_db_version` as a miss and deletes the key, so WordPress reloads the options from the database.
+
 ## [1.3.2] — 2026-11-29
 
 ### Fixed
