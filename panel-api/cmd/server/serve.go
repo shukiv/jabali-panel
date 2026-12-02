@@ -611,6 +611,26 @@ func runServe(cmd *cobra.Command, args []string) error {
 					log.Info("app WAF exclusion boot-prune removed stale exclusions")
 				}
 			}()
+			// ITFlow installs made before the installer wrote their nginx deny
+			// include get it here (itflow_nginx_backfill.go). Idempotent; a few
+			// tries in case the agent is still starting.
+			go func() {
+				installs := repository.NewApplicationInstallRepository(sharedDB)
+				domains := repository.NewDomainRepository(sharedDB)
+				for try := 1; try <= 3; try++ {
+					hctx, hcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					n, err := hardenITFlowInstalls(hctx, sharedAgent, installs, domains)
+					hcancel()
+					if n > 0 {
+						log.Info("ITFlow nginx deny rules added", "installs", n)
+					}
+					if err == nil {
+						return
+					}
+					log.Warn("ITFlow nginx deny rules: some installs not done", "try", try, "err", err)
+					time.Sleep(30 * time.Second)
+				}
+			}()
 		}
 		// Bundle dir resolution: prefer the on-disk install path
 		// (set by `make install` / install.sh); fall back to the source
