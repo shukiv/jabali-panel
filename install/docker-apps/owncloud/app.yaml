@@ -2,7 +2,7 @@ slug: owncloud
 popularity: 52
 name: ownCloud
 tags: ["File sharing"]
-version: "11.0.1"
+version: "11.1.0"
 description: |
   Self-hosted file sync and share platform. Three services: ownCloud
   server (PHP), MariaDB, and Redis for transactional file locking.
@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/owncloud/core
 documentation: https://doc.owncloud.com/server/10.16/
 
-image_channel: owncloud/server:11.0.1@sha256:8dad153821bbbdf1bb1166a215bd467a16747afdb646167963412ff041ece6b8
+image_channel: owncloud/server:11.1.0@sha256:76bca23e174348caf94bd4c1e404510e686fbb33589306045161133efd8ae181
 update_mode: manual
 
 resources:

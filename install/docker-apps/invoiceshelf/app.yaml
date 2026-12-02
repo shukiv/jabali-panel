@@ -1,7 +1,7 @@
 slug: invoiceshelf
 name: InvoiceShelf
 tags: ["Accounting", "Billing"]
-version: "2.4.7"
+version: "2.4.8"
 description: |
   Open-source, self-hosted invoicing and estimates for freelancers and
   small businesses (a maintained fork of Crater). Clients, invoices,
@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/InvoiceShelf/InvoiceShelf
 documentation: https://docs.invoiceshelf.com/
 
-image_channel: invoiceshelf/invoiceshelf:2.4.7@sha256:599dc6aa9d7303c9ae0d099397817c7f6002cd6f7af099bc90511d5eae4e9cd2
+image_channel: invoiceshelf/invoiceshelf:2.4.8@sha256:12b0c62ba1e67b586c9888fcee39385c1989f13f1347afb98aa0b5215025852c
 update_mode: manual
 # Builds its public URL from the install's domain and does not start
 # without one.

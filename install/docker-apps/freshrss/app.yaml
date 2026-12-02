@@ -3,7 +3,7 @@ popularity: 55
 tenant_installable: true
 name: FreshRSS
 tags: ["Productivity"]
-version: "1.30.4"
+version: "1.31.0"
 description: |
   Self-hosted RSS / Atom feed aggregator. Lightweight, extensible
   via plugins, multi-user. Single container, SQLite by default.
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/FreshRSS/FreshRSS
 documentation: https://freshrss.github.io/FreshRSS/
 
-image_channel: freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+image_channel: freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066
 update_mode: manual
 
 resources:
