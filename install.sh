@@ -3813,32 +3813,32 @@ mailrelay_account_ok() {
 # still absent, and mail() stays broken until some later release touches
 # panel-agent again. Seen live on the .165 stable box. This runs from the
 # NEW repo's install.sh self-heal block on every update, so the gap closes
-# in the same run. SHA-marker-gated: a no-op when the installed shim was
-# built from the current checkout.
+# in the same run. It builds only when the shim is missing: this runs before
+# the update's binary step, which installs the current shim itself. root
+# builds it from the root-owned checkout with the caches outside it, as
+# build_backend does. (Built as the service user, which cannot write the
+# checkout, it failed and warned on every update.)
 ensure_jabali_sendmail_binary() {
   local dst=/usr/local/libexec/jabali/jabali-sendmail
-  local marker=/usr/local/libexec/jabali/.jabali-sendmail.sha
   local src_pkg="$REPO_DIR/panel-agent/cmd/jabali-sendmail"
   [[ -d "$src_pkg" ]] || return 0   # pre-JAB-230 checkout — nothing to build
-  local want
-  want="$(root_git rev-parse HEAD 2>/dev/null || echo unknown)"
-  if [[ -x "$dst" && -f "$marker" && "$(cat "$marker" 2>/dev/null)" == "$want" ]]; then
+  if [[ -x "$dst" ]]; then
     return 0
   fi
   local gobin="${GO_ROOT:-/usr/local/go}/bin"
   [[ -x "$gobin/go" ]] || gobin="$(dirname "$(command -v go 2>/dev/null || echo /usr/local/go/bin/go)")"
-  if sudo -u "$SERVICE_USER" -H env \
-      PATH="$gobin:/usr/bin:/bin" HOME="$REPO_DIR" \
-      GOCACHE="$REPO_DIR/.cache/go-build" GOMODCACHE="$REPO_DIR/.cache/go-mod" \
-      bash -c "cd '$REPO_DIR' && go build -trimpath -ldflags '-s -w' -o bin/jabali-sendmail.new ./panel-agent/cmd/jabali-sendmail"; then
-    install -d -m 0755 /usr/local/libexec/jabali
-    install -m 0755 -o root -g root "$REPO_DIR/bin/jabali-sendmail.new" "$dst"
-    rm -f "$REPO_DIR/bin/jabali-sendmail.new"
-    printf '%s\n' "$want" > "$marker"
+  local cache=/var/cache/jabali-build tmp=""
+  if mkdir -p "$cache" && tmp="$(mktemp "$cache/jabali-sendmail.XXXXXX")" &&
+    ( cd "$REPO_DIR" && env -i PATH="$gobin:/usr/bin:/bin" HOME="$cache" \
+        GOCACHE="$cache/go-build" GOMODCACHE="$cache/go-mod" \
+        "$gobin/go" build -trimpath -ldflags '-s -w' -o "$tmp" ./panel-agent/cmd/jabali-sendmail ) &&
+    install -d -m 0755 /usr/local/libexec/jabali &&
+    install -m 0755 -o root -g root "$tmp" "$dst"; then
     _ok "jabali-sendmail shim installed at $dst (JAB-230)"
   else
-    _warn "jabali-sendmail build failed — PHP mail() stays broken until the next update (non-fatal)"
+    _warn "jabali-sendmail build failed; $dst is still missing (non-fatal)"
   fi
+  [[ -z "$tmp" ]] || rm -f "$tmp"
 }
 
 # install_php_cli_sendmail_path — JAB-230: point CLI PHP's mail() at the
@@ -6130,7 +6130,7 @@ EOF
 }
 
 # ensure_go_toolchain_current — `jabali update` compiles with $GO_ROOT/bin/go:
-# jabali-sendmail whenever the shim is stale (ensure_jabali_sendmail_binary),
+# jabali-sendmail when the shim is missing (ensure_jabali_sendmail_binary),
 # and the panel and agent when no release tarball is available or with
 # --from-source. install_go runs only on install day, so a box keeps the Go it
 # was installed with. This brings it to the pinned GO_VERSION on update. Unlike install_go it downloads and verifies BEFORE it
