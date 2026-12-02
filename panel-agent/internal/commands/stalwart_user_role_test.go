@@ -18,25 +18,65 @@ import (
 // impersonation) creates one for the mailbox through the master user, and
 // the panel removes them itself when it changes a password.
 
-var shPrincPatchRe = regexp.MustCompile(`local princ_patch='([^']*)'`)
+// converge_stalwart_user_role_lockdown sends {base,passkeys}; a Stalwart
+// before 1.1 (no passkeys) gets {base} alone.
+var (
+	shRoleBaseRe     = regexp.MustCompile(`local base='([^']*)'`)
+	shRolePasskeysRe = regexp.MustCompile(`local passkeys='([^']*)'`)
+)
 
-func userRoleDisabledPermissions(t *testing.T) map[string]bool {
+func userRolePermSet(t *testing.T, re *regexp.Regexp) map[string]bool {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRootT(t), "install.sh"))
 	if err != nil {
 		t.Fatalf("read install.sh: %v", err)
 	}
-	m := shPrincPatchRe.FindSubmatch(raw)
+	m := re.FindSubmatch(raw)
 	if m == nil {
-		t.Fatal("install.sh: no local princ_patch='...'")
+		t.Fatalf("install.sh: no match for %s", re)
 	}
-	var patch struct {
-		DisabledPermissions map[string]bool `json:"disabledPermissions"`
+	var set map[string]bool
+	if err := json.Unmarshal([]byte("{"+string(m[1])+"}"), &set); err != nil {
+		t.Fatalf("%s is not a JSON object body: %v", re, err)
 	}
-	if err := json.Unmarshal(m[1], &patch); err != nil {
-		t.Fatalf("princ_patch is not JSON: %v", err)
+	return set
+}
+
+// userRoleDisabledPermissions is the set a Stalwart with passkeys gets.
+func userRoleDisabledPermissions(t *testing.T) map[string]bool {
+	t.Helper()
+	got := userRolePermSet(t, shRoleBaseRe)
+	for p, v := range userRolePermSet(t, shRolePasskeysRe) {
+		got[p] = v
 	}
-	return patch.DisabledPermissions
+	return got
+}
+
+// A passkey signs in without the password or the second factor, and Stalwart
+// checks it itself: like an API key, it outlives a password change, a disabled
+// mailbox and a suspended owner.
+func TestUserRole_DisablesPasskeys(t *testing.T) {
+	got := userRoleDisabledPermissions(t)
+	for _, p := range []string{"sysPasskeyCreate", "sysPasskeyUpdate", "sysPasskeyGet", "sysPasskeyQuery", "sysPasskeyDestroy"} {
+		if !got[p] {
+			t.Errorf("User role does not disable %s", p)
+		}
+	}
+}
+
+// The fallback for a Stalwart without passkeys must still carry everything
+// else: only the passkey names may be missing from it.
+func TestUserRole_FallbackSetDropsOnlyPasskeys(t *testing.T) {
+	for p := range userRolePermSet(t, shRoleBaseRe) {
+		if strings.HasPrefix(p, "sysPasskey") {
+			t.Errorf("base set names %s: a Stalwart before 1.1 refuses the whole patch", p)
+		}
+	}
+	for p := range userRolePermSet(t, shRolePasskeysRe) {
+		if !strings.HasPrefix(p, "sysPasskey") {
+			t.Errorf("passkeys set names %s: the fallback would drop it", p)
+		}
+	}
 }
 
 func TestUserRole_DisablesAPIKeys(t *testing.T) {

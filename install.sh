@@ -14650,7 +14650,7 @@ install_notify_template() {
 # STALWART_VERSION is the single pin for the Stalwart Mail server binary,
 # consumed by both install_stalwart (fresh install) and upgrade_stalwart_binary
 # (the jabali update path). Bump here + install/stalwart.sha256 together.
-STALWART_VERSION="1.0.2"
+STALWART_VERSION="1.2.2"
 
 # Stalwart 1.0 cannot open a 0.16 data store: a 0.16 host moves to 1.0 by
 # copying its data with Stalwart's migration tool (migrate_stalwart_to_v1),
@@ -14770,11 +14770,47 @@ _stalwart_installed_version() {
   echo "${v:-unknown}"
 }
 
+# _stalwart_with_role_permissions <start|restart> — starts jabali-stalwart with
+# STALWART_UPDATE_ROLE_PERMISSIONS=true for that start only. Stalwart writes
+# its default roles once, on a store's first start, so a store from an older
+# 1.x (or one the migration tool copied) lacks the permissions later releases
+# give those roles (1.1: passkeys; 1.2: mail rules, blocked/safe senders,
+# calendar settings, Exchange) until a start with this variable adds them. It
+# only adds; what the User-role lockdown disables stays disabled
+# (disabledPermissions wins over granted ones).
+_stalwart_with_role_permissions() {
+  local rc=0
+  systemctl set-environment STALWART_UPDATE_ROLE_PERMISSIONS=true || true
+  systemctl "$1" jabali-stalwart || rc=$?
+  systemctl unset-environment STALWART_UPDATE_ROLE_PERMISSIONS || true
+  return "$rc"
+}
+
+# _stalwart_relock_user_role — runs the User-role lockdown against the binary
+# that was just put live. The update's JMAP apply ran it earlier, against the
+# old binary, which refuses permissions it does not know (1.1's passkeys).
+_stalwart_relock_user_role() {
+  local token_file=/etc/jabali-panel/stalwart-admin.token probe port
+  [[ -r "$token_file" ]] || return 0
+  if ! probe="$(_stalwart_wait_jmap_port 30)"; then
+    _warn "Stalwart did not answer within 30s of the restart; the User-role lockdown runs on the next 'jabali update'"
+    return 0
+  fi
+  read -r port _ <<<"$probe"
+  converge_stalwart_user_role_lockdown "$port" "$(cat "$token_file")" || true
+}
+
 # _stalwart_restart_if_active <version> — puts a just-installed binary live.
 _stalwart_restart_if_active() {
   if systemctl is-active --quiet jabali-stalwart 2>/dev/null; then
-    systemctl restart jabali-stalwart \
-      || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+    if [[ "$1" =~ ^[1-9] ]]; then
+      _stalwart_with_role_permissions restart \
+        || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+      _stalwart_relock_user_role
+    else
+      systemctl restart jabali-stalwart \
+        || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+    fi
     _ok "jabali-stalwart restarted on Stalwart $1"
   fi
 }
@@ -15879,6 +15915,86 @@ stalwart_cache_sizes_mb() {
   printf '%s %s %s\n' "$((320 * budget / 1344))" "$((512 * budget / 1344))" "$((512 * budget / 1344))"
 }
 
+# converge_stalwart_user_role_lockdown <jmap port> <admin token> — GH #1581.
+#
+# Stalwart's built-in "User" role enables jmapPrincipalQuery plus the WebDAV
+# principal-search family, so any authenticated mailbox can enumerate every
+# account on the server across ALL domains. The Bulwark calendar/file share
+# picker and recipient autocomplete surface this, but the leak is the JMAP/DAV
+# endpoint itself — a user can query it directly with any JMAP client.
+# Per-domain isolation via Stalwart tenants is Enterprise-only; on the OSS
+# edition the lever is to disable the enumeration permissions on the User role.
+# disabledPermissions takes precedence over enabled/inherited perms, so this
+# fails closed. Get + GetAvailability stay enabled (they require a known
+# principal id and so can't enumerate) to preserve self-account reads and
+# free/busy lookups. Trade-off: in-webmail sharing-by-search stops working,
+# since Bulwark resolves share targets through the same query — accepted,
+# because cross-tenant enumeration is a data-isolation leak.
+#
+# The same patch disables API keys (sysApiKey*) and passkeys (sysPasskey*,
+# Stalwart 1.1+). Stalwart checks both itself, not against the panel's
+# database, so either kept working after the panel changed the password,
+# disabled the mailbox or suspended its owner; the panel offers no use for
+# them. A passkey signs in without the password or the second factor. The
+# reconciler removes any API keys that exist. App passwords stay enabled: the
+# panel's webmail sign-in ("Open webmail", admin impersonation) creates one for
+# the mailbox, and the panel removes them itself on those changes. The patch
+# replaces the whole set, so every disabled permission is listed here. A
+# Stalwart older than 1.1 refuses the whole patch over the passkey names it does
+# not know, so it gets the set without them.
+#
+# Resolves the built-in User role by description (its id is not guaranteed
+# stable) instead of hardcoding it. Runs on every install/update run from
+# _install_stalwart_apply_plan, and again after an update puts a newer binary
+# live (_stalwart_relock_user_role). Returns 1 when the role was not locked.
+converge_stalwart_user_role_lockdown() {
+  local jmap_port="${1:-8446}"
+  local admin_token="${2:-}"
+  local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  _log "converging Stalwart User-role principal-enumeration lockdown (GH #1581)"
+  local user_role_id
+  user_role_id="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    "$cli" query x:Role --json 2>/dev/null \
+    | python3 -c 'import json,sys
+# stalwart-cli emits NDJSON (one object per line). Pick the global built-in
+# "User" role: description=="User" and no tenant. Empty output => leave the
+# role untouched (fail safe — we never disable enumeration on the wrong role).
+roles = [json.loads(l) for l in sys.stdin if l.strip()]
+u = [r for r in roles if r.get("description") == "User" and not r.get("memberTenantId")]
+print(u[0]["id"] if u else "")' 2>/dev/null || true)"
+  if [[ -z "$user_role_id" ]]; then
+    _warn "could not resolve the built-in Stalwart User role — skipping principal-enumeration lockdown (GH #1581); cross-domain enumeration may persist"
+    return 1
+  fi
+  # Object-of-bools is how Stalwart serializes a set<Permission> (see
+  # `stalwart-cli get x:Role <id> --json`); an array is rejected.
+  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
+  local out
+  if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base},${passkeys}}}" 2>&1)"; then
+    _ok "Stalwart User role: cross-domain principal enumeration, API keys and passkeys disabled (id=${user_role_id}; GH #1581)"
+    return 0
+  fi
+  # Only the refusal of an unknown permission name (a Stalwart before 1.1,
+  # which has no passkeys) gets the set without them; any other failure keeps
+  # the set the role already has.
+  if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]] \
+    && STALWART_URL="http://127.0.0.1:${jmap_port}" \
+      STALWART_USER="admin" \
+      STALWART_PASSWORD="$admin_token" \
+      "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base}}}" >/dev/null 2>&1; then
+    _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581; this Stalwart has no passkeys)"
+    return 0
+  fi
+  _warn "Stalwart User-role principal lockdown failed for id ${user_role_id} — cross-domain enumeration may persist; inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+  return 1
+}
+
 # converge_stalwart_cache_sizes — sets Stalwart 1.0's messages, messagesLarge
 # and groupwareLarge caches (x:Cache) to stalwart_cache_sizes_mb for this
 # host's RAM. Stalwart 0.16 has no messagesLarge, so a server whose Cache lacks
@@ -16295,62 +16411,9 @@ _install_stalwart_apply_plan() {
     _warn "Stalwart SieveUserInterpreter update failed — multi-target forwards may drop all but the first redirect; inspect with 'stalwart-cli get x:SieveUserInterpreter --json'"
   fi
 
-  # GH #1581: lock down cross-domain principal enumeration on the default
-  # User role. Stalwart's built-in "User" role enables jmapPrincipalQuery
-  # plus the WebDAV principal-search family, so any authenticated mailbox
-  # can enumerate every account on the server across ALL domains. The
-  # Bulwark calendar/file share picker and recipient autocomplete surface
-  # this, but the leak is the JMAP/DAV endpoint itself — a user can query it
-  # directly with any JMAP client. Per-domain isolation via Stalwart tenants
-  # is Enterprise-only; on the OSS edition the lever is to disable the
-  # enumeration permissions on the User role. disabledPermissions takes
-  # precedence over enabled/inherited perms, so this fails closed. Get +
-  # GetAvailability stay enabled (they require a known principal id and so
-  # can't enumerate) to preserve self-account reads and free/busy lookups.
-  # Trade-off: in-webmail sharing-by-search stops working, since Bulwark
-  # resolves share targets through the same query — accepted, because
-  # cross-tenant enumeration is a data-isolation leak.
-  #
-  # The same patch disables API keys (sysApiKey*). Stalwart checks a
-  # mailbox's API keys itself, not against the panel's database, so a key
-  # kept working after the panel changed the password, disabled the mailbox
-  # or suspended its owner; the panel offers no use for them. The reconciler
-  # removes any that exist. App passwords stay enabled: the panel's webmail
-  # sign-in ("Open webmail", admin impersonation) creates one for the
-  # mailbox, and the panel removes them itself on those changes. The patch
-  # replaces the whole set, so every disabled permission is listed here.
-  #
-  # Resolve the built-in User role by description (its id is not guaranteed
-  # stable) instead of hardcoding it. Runs on every install/update run,
-  # regardless of skip_apply, like the convergers above.
-  _log "converging Stalwart User-role principal-enumeration lockdown (GH #1581)"
-  local user_role_id
-  user_role_id="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
-    STALWART_USER="admin" \
-    STALWART_PASSWORD="$admin_token" \
-    /usr/local/bin/stalwart-cli query x:Role --json 2>/dev/null \
-    | python3 -c 'import json,sys
-# stalwart-cli emits NDJSON (one object per line). Pick the global built-in
-# "User" role: description=="User" and no tenant. Empty output => leave the
-# role untouched (fail safe — we never disable enumeration on the wrong role).
-roles = [json.loads(l) for l in sys.stdin if l.strip()]
-u = [r for r in roles if r.get("description") == "User" and not r.get("memberTenantId")]
-print(u[0]["id"] if u else "")' 2>/dev/null || true)"
-  if [[ -z "$user_role_id" ]]; then
-    _warn "could not resolve the built-in Stalwart User role — skipping principal-enumeration lockdown (GH #1581); cross-domain enumeration may persist"
-  else
-    # Object-of-bools is how Stalwart serializes a set<Permission> (see
-    # `stalwart-cli get x:Role <id> --json`); an array is rejected.
-    local princ_patch='{"disabledPermissions":{"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true}}'
-    if STALWART_URL="http://127.0.0.1:${jmap_port}" \
-      STALWART_USER="admin" \
-      STALWART_PASSWORD="$admin_token" \
-      /usr/local/bin/stalwart-cli update x:Role "$user_role_id" --json "$princ_patch" >/dev/null 2>&1; then
-      _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581)"
-    else
-      _warn "Stalwart User-role principal lockdown failed for id ${user_role_id} — cross-domain enumeration may persist; inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
-    fi
-  fi
+  # GH #1581: the User role's lockdown (principal enumeration, API keys,
+  # passkeys). See converge_stalwart_user_role_lockdown.
+  converge_stalwart_user_role_lockdown "$jmap_port" "$admin_token" || true
 
   # Delete factory NetworkListeners ([::]:8080, [::]:443) before restart.
   # stalwart-cli apply is create-only; only an explicit API delete removes
@@ -16712,7 +16775,7 @@ except Exception:
   ln -sfn "$(find "$STALWART_OPT_DIR" -maxdepth 2 -type f -name stalwart | head -n1)" "$STALWART_BIN_LINK"
   _stalwart_mark_store_v1
   _STWM_PHASE=starting
-  systemctl start jabali-stalwart
+  _stalwart_with_role_permissions start
   if ! _stwm_wait_jmap 180; then
     if [[ "$(systemctl is-active jabali-stalwart 2>/dev/null)" != active ]]; then
       _err "Stalwart $STALWART_VERSION did not start on the copied data; switching back to $STALWART_SOURCE_VERSION. Mail it accepted meanwhile stays in the copy. Log: journalctl -u jabali-stalwart"
@@ -16807,7 +16870,7 @@ _installer_marker_held_by_other() {
 # speaks the v0.16 JMAP management API, used by install.sh bootstrap and
 # the reconciler. Idempotent against version reported by --version.
 _install_stalwart_cli() {
-  local cli_version="1.0.14"
+  local cli_version="2.0.1"
   local cli_binary="/usr/local/bin/stalwart-cli"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-cli-${arch}.tar.xz"
