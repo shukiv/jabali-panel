@@ -312,6 +312,12 @@ func itflowInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
 	}
 	subdir := strings.Trim(req.Subdirectory, "/")
+	// Every install gets its nginx deny include, so the domain must be known
+	// before anything is cloned.
+	domain, err := DomainFromSiteURL(req.SiteURL)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
+	}
 
 	if subdir != "" {
 		mkdirCmd := buildSystemdRunCmd(ctx, req.OSUser, "mkdir", "-p", installPath)
@@ -342,12 +348,11 @@ func itflowInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 
 	// Subdir installs need the pretty-URL rewrite (generic vhost targets
 	// /index.php at the docroot). No-op for docroot installs.
-	if subdir != "" {
-		if domain, derr := DomainFromSiteURL(req.SiteURL); derr == nil {
-			if err := writeAppRewrite(ctx, "itflow", domain, req.OSUser, subdir); err != nil {
-				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write nginx rewrite: %v", err)}
-			}
-		}
+	if err := writeAppRewrite(ctx, "itflow", domain, req.OSUser, subdir); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write nginx rewrite: %v", err)}
+	}
+	if _, err := writeITFlowNginx(ctx, domain, subdir); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write nginx deny rules: %v", err)}
 	}
 
 	return itflowInstallResp{Version: branch}, nil

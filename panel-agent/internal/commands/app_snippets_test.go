@@ -58,6 +58,8 @@ func TestAppSnippetWritersWaitForTheNginxLock(t *testing.T) {
 		"openemr remove":      func() error { return removeOpenEMRNginx(ctx, dom, "") },
 		"flarum write":        func() error { return writeFlarumNginx(ctx, dom, "alice", "") },
 		"flarum remove":       func() error { return removeFlarumNginx(ctx, dom, "") },
+		"itflow write":        func() error { _, err := writeITFlowNginx(ctx, dom, ""); return err },
+		"itflow remove":       func() error { return removeITFlowNginx(ctx, dom, "") },
 		"osticket write":      func() error { return writeOsTicketNginx(ctx, dom, "alice") },
 		"osticket remove":     func() error { return removeOsTicketNginx(ctx, dom) },
 		"xmlrpc block write":  func() error { return writeWordPressXmlrpcBlock(ctx, dom) },

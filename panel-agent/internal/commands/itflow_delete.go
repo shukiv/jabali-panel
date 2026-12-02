@@ -66,8 +66,9 @@ func itflowDeleteHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	if sub != "" && req.Domain != "" {
+	if req.Domain != "" {
 		_ = removeAppRewrite(ctx, "itflow", req.Domain, sub)
+		_ = removeITFlowNginx(ctx, req.Domain, sub)
 	}
 
 	return itflowDeleteResp{Status: "deleted"}, nil
