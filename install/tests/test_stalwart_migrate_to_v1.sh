@@ -26,7 +26,8 @@ fail=0
 # Captured into a variable, never piped: see test_nginx_server_names_hash_on_update.sh.
 fn() { awk -v name="$1" '$0 ~ "^"name"\\(\\) \\{$" {p=1} p {print} p && /^\}$/ {exit}' install.sh; }
 for f in migrate_stalwart_to_v1 _stwm_run _stwm_wait_jmap _stwm_on_exit _installer_marker_held_by_other \
-         _fetch_stalwart_migrate _stalwart_mark_store_v1 mark_installer_running clear_installer_marker; do
+         _fetch_stalwart_migrate _stalwart_mark_store_v1 mark_installer_running clear_installer_marker \
+         _stalwart_with_role_permissions; do
   src=$(fn "$f")
   if [[ -z "$src" ]]; then
     echo "FAIL: $f() not found in install.sh"
