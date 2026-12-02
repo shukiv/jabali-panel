@@ -3,7 +3,7 @@ popularity: 48
 tenant_installable: true
 name: Linkwarden
 tags: ["Productivity"]
-version: "2.16.3"
+version: "2.17.0"
 description: |
   Self-hosted bookmark and link manager with built-in archiving
   (PDF, screenshot, single-page HTML). Two services: NextJS app +
@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/linkwarden/linkwarden
 documentation: https://docs.linkwarden.app/
 
-image_channel: ghcr.io/linkwarden/linkwarden:v2.16.3@sha256:0664c28a039bda8ffa6663389e8536b2fc717219e329f85b83faca7efed3b144
+image_channel: ghcr.io/linkwarden/linkwarden:v2.17.0@sha256:7c11fde57d1a0c819b6de0079966eba3a33584d718464af7dacde22bd470ae46
 update_mode: manual
 
 resources:

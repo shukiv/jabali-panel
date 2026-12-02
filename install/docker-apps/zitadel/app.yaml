@@ -1,14 +1,14 @@
 slug: zitadel
 name: ZITADEL
 tags: ["Security", "Developer tools"]
-version: "4.20.0"
+version: "4.21.0"
 description: >-
   Self-hosted identity & access management: a complete OIDC/OAuth2/SAML provider with login UI, passkeys, MFA, and multi-tenant orgs. Two services: the ZITADEL Go server and a PostgreSQL event store. Any OIDC/SAML app can use it for login. TLS terminates at the nginx vhost (container runs plain HTTP, ExternalSecure=true); Console + OIDC work over HTTP/1.1. First login: admin@zitadel.<your-domain> with the generated ADMIN_PASSWORD (+suffix Aa1!) from the .env; change required on first sign-in.
 icon: icon.svg
 upstream: https://github.com/zitadel/zitadel
 documentation: https://zitadel.com/docs
 
-image_channel: ghcr.io/zitadel/zitadel:v4.20.0@sha256:9ea0e9ecfdc43115da871242e40a0320f2ece864c7cd8b5d41a863a7f4902499
+image_channel: ghcr.io/zitadel/zitadel:v4.21.0@sha256:07029b6b0690a089f4f518f6c0ef8a9b9ec30045a2514af139de4170e7b933c4
 update_mode: manual
 # Builds its public URL from the install's domain and does not start
 # without one.

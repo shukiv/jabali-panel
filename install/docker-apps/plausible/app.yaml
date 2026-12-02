@@ -2,7 +2,7 @@ slug: plausible
 popularity: 65
 name: Plausible Analytics
 tags: ["Analytics"]
-version: "3.2.1"
+version: "3.2.2"
 description: |
   Lightweight, open-source, privacy-focused web analytics. Three
   services in this catalog entry: the Plausible Elixir app, a
@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/plausible/community-edition
 documentation: https://plausible.io/docs
 
-image_channel: ghcr.io/plausible/community-edition:v3.2.1@sha256:33e60bfb40f2df5da00f8753b76fad04f67dba3abe6d73eb516e440e3fb62985
+image_channel: ghcr.io/plausible/community-edition:v3.2.2@sha256:f92a0d7f608187ae6163fb9a033281d0a0c1d4fcb895205676432eff82c9aec4
 update_mode: manual
 
 resources:

@@ -1,7 +1,7 @@
 slug: erpnext
 name: ERPNext
 tags: ["ERP", "CRM", "Accounting"]
-version: "16.53.0"
+version: "16.61.0"
 description: >-
   Full open-source ERP: accounting, inventory, manufacturing, HR, CRM, projects
   and a website/e-commerce builder, built on the Frappe framework. This is a
@@ -16,7 +16,7 @@ icon: icon.svg
 upstream: https://github.com/frappe/erpnext
 documentation: https://docs.frappe.io/erpnext
 
-image_channel: frappe/erpnext:v16.53.0@sha256:b192e88b4fb7ec18bd63d1aa01c466010e6a155ec92387ba214afb3c29731a64
+image_channel: frappe/erpnext:v16.61.0@sha256:5d7c63b8706465087245f4497f56095672983d0f5d0d0b33737c07d3005d4969
 update_mode: manual
 
 resources:

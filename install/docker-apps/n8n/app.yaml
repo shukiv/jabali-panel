@@ -6,7 +6,7 @@ tags: ["Automation", "Developer tools"]
 # not stable yet: upstream's stable tag is 2.x, and every 3.x image ships
 # N8N_RELEASE_TYPE=rc. The weekly catalog-bump reports 3.x as held until it is.
 track: "2"
-version: "2.46.6"
+version: "2.50.5"
 description: |
   Workflow automation tool. Build, run, and share workflows that
   connect APIs, databases, and services. Self-hosted, single
@@ -15,7 +15,7 @@ icon: icon.svg
 upstream: https://github.com/n8n-io/n8n
 documentation: https://docs.n8n.io/
 
-image_channel: n8nio/n8n:2.46.6@sha256:8602f5dfacbe2c931eeafd010de0e68182310e9f309921e780ab69182e92b3ae
+image_channel: n8nio/n8n:2.50.5@sha256:66e0e08bdfd334e28b05e6ea817a5ade4721f9e5c1b078fecb30643ac8416c42
 update_mode: manual
 
 # The image runs as node (uid 1000); without volume_owner the bind-mounted
