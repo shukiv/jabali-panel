@@ -9547,7 +9547,7 @@ install_wp_cli() {
 
   # Version pin — must match the checksum file below.
   # Update both when upgrading wp-cli.
-  local wp_version="2.12.0"
+  local wp_version="3.0.1"
   local wp_root="/opt/wp-cli"
   local wp_phar="${wp_root}/wp-cli-${wp_version}.phar"
   local wp_link="${wp_root}/current"
