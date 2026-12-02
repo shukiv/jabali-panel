@@ -46,7 +46,7 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 | Component | Version | Role |
 |---|---|---|
 | **phpMyAdmin** | 5.2.3 | MariaDB web UI with single-use SSO (`sso.php`) |
-| **Adminer** | 6.2.0 | Lighter DB web UI + `jabali-sso-plugin.php` |
+| **Adminer** | 6.3.1 | Lighter DB web UI + `jabali-sso-plugin.php` |
 | **WP-CLI** | 3.0.1 | WordPress automation |
 | **GoAccess** | Debian | nginx log analyzer |
 | **restic** | Debian | Backup engine (deduplicated, encrypted, multi-destination) |
