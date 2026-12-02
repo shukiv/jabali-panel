@@ -56,15 +56,15 @@ func cliHostnameDB(t *testing.T, dbHost, cfgHost string) {
 func TestCLIPanelHostname(t *testing.T) {
 	t.Run("the settings row wins over a stale config.toml", func(t *testing.T) {
 		cliHostnameDB(t, "new.example.com", "old.example.com")
-		if got := panelHTTPSBaseForCLI(); got != "https://new.example.com" {
-			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://new.example.com", got)
+		if got := panelHTTPSBaseForCLI(); got != "https://new.example.com:8443" {
+			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://new.example.com:8443", got)
 		}
 	})
 
 	t.Run("the row unreadable: config.toml", func(t *testing.T) {
 		cliHostnameDB(t, "", "old.example.com")
-		if got := panelHTTPSBaseForCLI(); got != "https://old.example.com" {
-			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://old.example.com", got)
+		if got := panelHTTPSBaseForCLI(); got != "https://old.example.com:8443" {
+			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://old.example.com:8443", got)
 		}
 	})
 
@@ -75,15 +75,15 @@ func TestCLIPanelHostname(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Server.Hostname = "old.example.com"
 		sharedCfg = cfg
-		if got := panelHTTPSBaseForCLI(); got != "https://old.example.com" {
-			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://old.example.com", got)
+		if got := panelHTTPSBaseForCLI(); got != "https://old.example.com:8443" {
+			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://old.example.com:8443", got)
 		}
 	})
 
 	t.Run("neither: localhost", func(t *testing.T) {
 		cliHostnameDB(t, "", "")
-		if got := panelHTTPSBaseForCLI(); got != "https://localhost" {
-			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://localhost", got)
+		if got := panelHTTPSBaseForCLI(); got != "https://localhost:8443" {
+			t.Fatalf("panelHTTPSBaseForCLI() = %q, want https://localhost:8443", got)
 		}
 	})
 

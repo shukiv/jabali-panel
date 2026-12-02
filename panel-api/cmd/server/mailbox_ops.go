@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/logger"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailaddrowner"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailboxops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -65,7 +67,8 @@ func ssoKeyForCLI() *ssokey.Key {
 	if sharedCfg == nil || sharedCfg.SSO.KeyPath == "" {
 		return nil
 	}
-	return loadSSOKey(sharedCfg.SSO.KeyPath, sharedLog)
+	// stderr: sharedLog is stdout, which carries the command's --json result.
+	return loadSSOKey(sharedCfg.SSO.KeyPath, logger.New(sharedCfg.Log, os.Stderr))
 }
 
 // resolveDomainSpec accepts either a domain name (preferred CLI UX) or
