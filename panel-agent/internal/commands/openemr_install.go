@@ -93,6 +93,9 @@ func openemrInstallHandler(ctx context.Context, params json.RawMessage) (any, er
 	if err := validateDocrootPath(req.OSUser, req.Docroot); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
 	}
+	if req.Subdirectory == "root" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: rootSubdirReserved}
+	}
 	installPath, err := appInstallPath(req.Docroot, req.Subdirectory)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}

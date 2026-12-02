@@ -132,3 +132,32 @@ func TestAppHandlers_RefuseASubdirectoryOutsideTheDocroot(t *testing.T) {
 		}
 	}
 }
+
+// Flarum and OpenEMR name a docroot install's nginx snippet <app>-root.conf,
+// the file a subdirectory called "root" would get too. A docroot install and
+// a "root" install on one domain overwrote each other's deny rules, and
+// deleting either removed both, so the subdirectory "root" is refused before
+// anything runs.
+func TestRootSlugInstallers_RefuseTheSubdirectoryRoot(t *testing.T) {
+	for name, h := range map[string]func(context.Context, json.RawMessage) (any, error){
+		"flarum":  flarumInstallHandler,
+		"openemr": openemrInstallHandler,
+	} {
+		ran := withSnippetSeams(t)
+		raw, _ := json.Marshal(map[string]any{
+			"os_user": "u", "docroot": subdirTestDocroot, "subdirectory": "root",
+			"site_url": "https://example.com/root",
+			"db_name":  "db", "db_user": "dbu", "db_password": "dbpass123",
+			"site_title": "Site", "admin_user": "Admin1", "admin_pass": "Passw0rdPassw0rd",
+			"admin_email": "a@example.com",
+		})
+		_, err := h(context.Background(), raw)
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInvalidArgument || !strings.Contains(ae.Message, `"root"`) {
+			t.Errorf("%s: subdirectory root gave %v, want an invalid-argument error naming it", name, err)
+		}
+		if cmds := ran(); len(cmds) != 0 {
+			t.Errorf("%s: commands ran before the refusal: %v", name, cmds)
+		}
+	}
+}
