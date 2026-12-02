@@ -39,7 +39,7 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 | **UFW** | Debian | Port baseline only (IP decisions live in CrowdSec) |
 | **nftables** | Debian | Per-user egress (cgroup v2 vmap) |
 | **Linux Malware Detect (LMD)** | 2.0.1 (GitHub) | On-demand malware scanner — native HEX + YARA |
-| **YARA-X** (`yr` binary) | 1.22.1 (GitHub) | Pattern matching for LMD + the async mail scanner |
+| **YARA-X** (`yr` binary) | 1.25.0 (GitHub) | Pattern matching for LMD + the async mail scanner |
 
 ## Apps / tooling
 
@@ -50,7 +50,7 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 | **WP-CLI** | 2.12.0 | WordPress automation |
 | **GoAccess** | Debian | nginx log analyzer |
 | **restic** | Debian | Backup engine (deduplicated, encrypted, multi-destination) |
-| **Go toolchain** | 1.27.3 | Build agent + panel-api |
+| **Go toolchain** | 1.27.4 | Build agent + panel-api |
 | **Node.js** | NodeSource current LTS | Bulwark runtime + UI build |
 
 ## OS plumbing
