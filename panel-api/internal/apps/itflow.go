@@ -28,7 +28,7 @@ var ITFlow = App{
 	InstallNotice:        "ITFlow's in-app updater runs git via PHP exec functions (exec / shell_exec), which PHP-FPM blocks by default. The base install and its domain-expiry lookups work fully without them — as of the 2026-09 stable, expiry uses RDAP + native DNS, no exec. Only the in-app updater is affected, and it now degrades gracefully: it shows the installed version from the local .git and reports that updates can't be fetched, instead of erroring. To enable in-app updates, an admin assigns this site's owner a hosting package with 'Allow PHP exec functions' turned on (Admin → Packages).",
 	EmailLogin:           true,
 	RootOnly:             true,
-	SupportedPHPVersions: nil,
+	SupportedPHPVersions: []string{"8.2", "8.3", "8.4", "8.5"}, // ITFlow 26.12's setup refuses PHP before 8.2
 	AgentInstallCmd:      "app.install",
 	AgentDeleteCmd:       "app.delete",
 	AgentCloneCmd:        "",

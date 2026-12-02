@@ -70,26 +70,27 @@ const itflowRepoURL = "https://github.com/itflow-org/itflow.git"
 // reproducible and never pull an unreviewed master tip. Upstream now tags
 // its monthly releases (v26.10, ...), but a tag can move, so we still pin
 // the SHA. Bump deliberately (code review) when adopting a newer ITFlow.
-// v26.10 (GH #1973): develop->master release merge (upstream PR #1303).
-// Since the 2026-09-04 pin (GH #1461): 39 commits, mostly new API v1
-// endpoints (archive/create/update for domains, networks, vendors, ...),
-// each behind validate_api_key.php. Focused-review at bump time:
-// setup_cli.php unchanged (our headless-setup contract holds); db.sql adds
-// one column (recurring_invoice_auto_send); config.php write unchanged;
-// getIP() unchanged, still REMOTE_ADDR (GH #226 — no XFF/proxy-header
-// trust under our nginx->FPM); no exec/shell_exec/proc_open/eval/
-// unserialize added outside the bundled libs. Domain expiry stays exec-free
-// (RDAP + native DNS); the in-app updater still needs exec and degrades
-// gracefully without it.
-const itflowMasterPinnedCommit = "c05ccb738a5628519dcf8124391c9944aa09b891"
+// 26.12.3 (Discussion #2655): master 23be331, the develop->master release
+// merge (upstream PR #1318), 487 commits after v26.10. Focused review at
+// bump time: setup_cli.php was rewritten to run the web wizard's own steps;
+// it reads its options with a new getopt() line now (itflowSetupGetopt),
+// runs the wizard's required checks (PHP 8.2+, mysqli/intl/curl/mbstring/
+// gd/xml/openssl/fileinfo, writable root and uploads/) and exits 1 when it
+// stops; share-telemetry stays off (we never pass it). config.php values are
+// written with var_export. getIP() still defaults to REMOTE_ADDR (GH #226).
+// The new exec/shell_exec calls are the in-app updater's (cron/app_update.php,
+// functions/app.php), which jabali's PHP keeps off unless a package allows
+// exec; it reads its state from .git without them. Its .htaccess denies
+// (uploads/mail_unprocessed and others) need nginx rules: itflow_nginx.go.
+const itflowMasterPinnedCommit = "23be331ebf0eed64d6a16b46ce6b10947bc7ca86"
 
 // itflowDevelopPinnedCommit pins the `develop` branch (GH #332). develop is
 // ITFlow's active dev branch  bleeding-edge and NOT security-reviewed; we pin
 // it (like master) so installs are reproducible and never drift to a raw tip,
 // but the UI labels it unreviewed. Bump deliberately when adopting newer dev.
-// Bumped alongside the v26.10 master release (GH #1973) to the develop
-// commit that release merged, whose tree is identical to v26.10.
-const itflowDevelopPinnedCommit = "ab2361b294be618eace4e1fa964d856af784a8b8"
+// Bumped alongside the 26.12.3 master release to the develop commit that
+// release merged, whose tree is identical to 26.12.3.
+const itflowDevelopPinnedCommit = "a7776c342e0f8c31c58c4efc3623e9c94a29a39a"
 
 // itflowResolveBranch maps the requested branch to (branch, pinnedCommit),
 // defaulting to master. Any unknown value falls back to master (fail-safe).
@@ -193,7 +194,7 @@ func runITFlowSetupCLI(ctx context.Context, req itflowInstallReq, installPath, b
 const itflowSetupCopyName = ".jabali-setup-cli.php"
 
 // itflowSetupGetopt is the one line of setup_cli.php that reads its options.
-const itflowSetupGetopt = `$options = getopt($shortopts, $longopts);`
+const itflowSetupGetopt = `$options = getopt('', $longopts);`
 
 // itflowSetupShim runs ITFlow's scripts/setup_cli.php with the options it
 // reads as JSON on stdin. setup_cli.php parses its options with getopt(),
@@ -201,8 +202,9 @@ const itflowSetupGetopt = `$options = getopt($shortopts, $longopts);`
 // it. Instead the shim, as the tenant, writes a copy of setup_cli.php beside
 // it whose getopt() line takes the options from stdin, runs that copy, and
 // deletes it when PHP exits. If the line is not there exactly once (a new
-// pinned commit changed it), it refuses to run.
-const itflowSetupShim = `<?php
+// pinned commit changed it), it refuses to run. The line goes in as a PHP
+// string literal with its quotes escaped, since 26.12's line has quotes in it.
+var itflowSetupShim = `<?php
 // Jabali headless ITFlow setup. Runs scripts/setup_cli.php with the options
 // read as JSON on stdin instead of the command line.
 if (PHP_SAPI !== "cli") { exit(2); }
@@ -212,7 +214,7 @@ if (!is_array($jabali_in) || !isset($jabali_in["install_path"], $jabali_in["opti
 }
 $jabali_src = $jabali_in["install_path"] . "/scripts/setup_cli.php";
 $jabali_code = file_get_contents($jabali_src);
-$jabali_getopt = '` + itflowSetupGetopt + `';
+$jabali_getopt = ` + phpSingleQuoted(itflowSetupGetopt) + `;
 if ($jabali_code === false || substr_count($jabali_code, $jabali_getopt) !== 1) {
   fwrite(STDERR, "SETUP_FAIL: scripts/setup_cli.php does not read its options the expected way\n"); exit(3);
 }
