@@ -15,7 +15,8 @@ name: Monthly catalog bump
 
 on:
   schedule:
-    - cron: "30 6 1 * *" # 06:30 UTC on the 1st of every month (after monthly-deps at 06:00)
+    # Off the hour for the same reason as monthly-deps.yml.
+    - cron: "47 2 1 * *" # 02:47 UTC on the 1st of every month (after monthly-deps at 02:17)
   workflow_dispatch: {}
 
 permissions:

@@ -9,7 +9,9 @@ name: Monthly dependency review
 
 on:
   schedule:
-    - cron: "0 6 1 * *" # 06:00 UTC on the 1st of every month
+    # 02:17 UTC: GitHub delays scheduled runs at busy times, worst on the hour
+    # at the start of a month (06:00 ran 2-19 hours late in 2026).
+    - cron: "17 2 1 * *" # 02:17 UTC on the 1st of every month
   workflow_dispatch: {}
 
 permissions:
