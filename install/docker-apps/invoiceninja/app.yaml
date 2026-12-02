@@ -1,7 +1,7 @@
 slug: invoiceninja
 name: Invoice Ninja
 tags: ["Accounting", "Billing"]
-version: "5.13.53"
+version: "5.14.1"
 track: "5"
 description: |
   Invoicing, quotes, recurring billing, expenses, time tracking and a
@@ -15,7 +15,7 @@ icon: icon.svg
 upstream: https://github.com/invoiceninja/invoiceninja
 documentation: https://invoiceninja.github.io/en/self-host-installation/
 
-image_channel: invoiceninja/invoiceninja-debian:5.13.53@sha256:217a0f2d45403b9562f90af51762cdd22bc6d9728c9a8751571ff6bfefc51f64
+image_channel: invoiceninja/invoiceninja-debian:5.14.1@sha256:e1b63474b7d95268eb82430b78d759ca5872e8cf626d15cbb76e5d078c577f7f
 update_mode: manual
 # Builds its links and PDFs from the install's domain.
 requires_domain: true

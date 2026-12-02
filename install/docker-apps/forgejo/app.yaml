@@ -2,7 +2,7 @@ slug: forgejo
 popularity: 70
 name: Forgejo
 tags: ["Developer tools"]
-version: "17.0.1"
+version: "17.0.2"
 # Release track (GH #1956): new installs get Forgejo 17. Update moves a 16
 # install to 17 in place (Forgejo migrates its database on start) and a 15
 # install to 16 first; a 16 install keeps the 16 image on an env or domain edit.
@@ -17,7 +17,7 @@ icon: icon.svg
 upstream: https://codeberg.org/forgejo/forgejo
 documentation: https://forgejo.org/docs/
 
-image_channel: codeberg.org/forgejo/forgejo:17.0.1@sha256:fcd19ff4ebc85fb098a67e8e1d0d5a84d07dd6e8a23edcfdfd5b71a6178953be
+image_channel: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
 held_tracks:
   - track: "16"
     version: "16.0.7"

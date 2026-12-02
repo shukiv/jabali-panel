@@ -3,7 +3,7 @@ popularity: 90
 tenant_installable: true
 name: Vaultwarden
 tags: ["Security"]
-version: "1.37.4"
+version: "1.37.5"
 description: |
   Self-hosted password manager, Bitwarden-compatible API. Rust rewrite
   of the official Bitwarden server. Small memory footprint, single
@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/dani-garcia/vaultwarden
 documentation: https://github.com/dani-garcia/vaultwarden/wiki
 
-image_channel: vaultwarden/server:1.37.4@sha256:efb3cde962015fcc036b2ea625242248611943b27212ebf4392841fb30fad055
+image_channel: vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f
 update_mode: manual
 # Builds its public URL from the install's domain and does not start
 # without one.

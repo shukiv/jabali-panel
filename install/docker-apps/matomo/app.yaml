@@ -2,7 +2,7 @@ slug: matomo
 popularity: 62
 name: Matomo
 tags: ["Analytics"]
-version: "5.14.2"
+version: "6.0.0"
 description: |
   Open-source web analytics platform. Privacy-focused, fully
   self-hosted. Two services: PHP-FPM + nginx app container,
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/matomo-org/matomo
 documentation: https://matomo.org/docs/
 
-image_channel: matomo:5-apache@sha256:480fd87e3a1f1f8987f54ee6e68547560e2743f6269bbddfbf6e26996c51f3db
+image_channel: matomo:6-apache@sha256:c910520f0006f49d7e7679dfcd22f9e593b237c0a3761a7a6dbb20ed6b710e3b
 update_mode: manual
 
 resources:
