@@ -198,7 +198,7 @@ func auditCLIIssuance(log *slog.Logger, userID, databaseID, engine, hashPrefix, 
 }
 
 // phpMyAdminBaseURLForCLI mirrors the HTTP handler's base-URL resolution for a
-// non-browser caller: the explicit config override, else https://<hostname>.
+// non-browser caller: the explicit config override, else https://<hostname>:8443.
 func phpMyAdminBaseURLForCLI() string {
 	if sharedCfg != nil && sharedCfg.SSO.PhpMyAdminBaseURL != "" {
 		return strings.TrimSuffix(sharedCfg.SSO.PhpMyAdminBaseURL, "/")
@@ -213,12 +213,14 @@ func adminerBaseURLForCLI() string {
 	return panelHTTPSBaseForCLI()
 }
 
+// The panel vhost, which serves both consoles, listens on :8443 only. :443 on
+// the panel hostname has phpMyAdmin but not Adminer (404).
 func panelHTTPSBaseForCLI() string {
 	host := cliPanelHostname(context.Background())
 	if host == "" {
 		host = "localhost"
 	}
-	return "https://" + host
+	return "https://" + host + ":8443"
 }
 
 // cliPanelHostname is the panel hostname for CLI output: the server_settings
