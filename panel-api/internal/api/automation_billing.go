@@ -398,7 +398,9 @@ func userDomainAddHandler(cfg AutomationConfig) gin.HandlerFunc {
 		} else {
 			notifyAutomationDomainCreated(cfg, res.Domain)
 		}
-		c.JSON(httpStatus, gin.H{"ok": true, "domain_id": res.Domain.ID, "status": status, "message": msg})
+		// ownership tells the caller whether the name is live yet and, while
+		// it is pending, the TXT record that proves it (GH #1816).
+		c.JSON(httpStatus, gin.H{"ok": true, "domain_id": res.Domain.ID, "status": status, "message": msg, "ownership": domainOwnershipView(res.Domain)})
 	}
 }
 

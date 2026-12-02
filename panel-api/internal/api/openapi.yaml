@@ -8211,7 +8211,7 @@ paths:
       description: Every domain on the server, at most 200 rows.
       security: [ { AutomationHMAC: [] } ]
       responses:
-        "200": { description: "{ data: [ { id, name, user_id, is_enabled } ], total }" }
+        "200": { description: "{ data: [ { id, name, user_id, is_enabled, ownership } ], total }. ownership is the same object the add-domain reply carries: status verified or pending, and the TXT record challenge_name = challenge_value that proves a pending name." }
 
   # Automation DNS records: optional dependency, same write path as panel DNS.
   /automation/domains/{id}/dns/records:
@@ -8600,13 +8600,32 @@ paths:
             application/json:
               schema: &automationDomainAddSuccess
                 type: object
-                required: [ok, domain_id, status, message]
+                required: [ok, domain_id, status, message, ownership]
                 properties:
                   ok: { type: boolean, enum: [true] }
                   domain_id: { type: string, format: ulid }
                   status: { type: string, enum: [created, exists] }
                   message: { type: string }
-              example: { ok: true, domain_id: "01K00000000000000000000000", status: created, message: "domain sub.example.com added" }
+                  ownership:
+                    type: object
+                    description: |
+                      Whether the name is live (GH #1816). A pending name serves no DNS,
+                      site, mail or CA certificate until the TXT record challenge_name =
+                      challenge_value is published at its current DNS provider; the panel
+                      re-checks on its own. A name whose nameservers already point at this
+                      server needs an administrator's approval instead.
+                    properties:
+                      status: { type: string, enum: [verified, pending] }
+                      method: { type: string, description: "How it was verified: parent, automation, admin, dns_txt…; empty while pending." }
+                      challenge_name: { type: string, example: _jabali-challenge.sub.example.com }
+                      challenge_value: { type: string, example: "jabali-verify=0123…" }
+                      last_result: { type: string, description: "Last check result, e.g. not_found, mismatch, ns_points_here." }
+                      pending_since: { type: string, format: date-time }
+                      verified_at: { type: string, format: date-time }
+                      checked_at: { type: string, format: date-time }
+                      next_check_at: { type: string, format: date-time }
+                      expires_at: { type: string, format: date-time, description: When an unproven name is released. }
+              example: { ok: true, domain_id: "01K00000000000000000000000", status: created, message: "domain sub.example.com added", ownership: { status: pending, method: "", challenge_name: _jabali-challenge.sub.example.com, challenge_value: "jabali-verify=0123…", last_result: "" } }
         "200":
           description: This account already owns the domain; the domain ID is unchanged.
           content:

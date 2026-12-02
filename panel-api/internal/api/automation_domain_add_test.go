@@ -1,12 +1,16 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 func domainAddConfig() (AutomationConfig, *dcDomains) {
@@ -152,7 +156,46 @@ func TestAutomationDomainAdd_Exists200(t *testing.T) {
 	if len(domains.created) != 0 {
 		t.Fatalf("existing domain must not be created again: %+v", domains.created)
 	}
+	if own, _ := resp["ownership"].(map[string]any); own["status"] != models.OwnershipPending || own["challenge_name"] != "_jabali-challenge.shop.example.com" {
+		t.Fatalf("a retry must report the existing domain's ownership, got %v", resp["ownership"])
+	}
 	assertDomainAddAudit(t, cfg, "d-existing", models.AuditResultOK)
+}
+
+type listDomains struct {
+	repository.DomainRepository
+	rows []models.Domain
+}
+
+func (r *listDomains) List(context.Context, repository.ListOptions) ([]models.Domain, int64, error) {
+	return r.rows, int64(len(r.rows)), nil
+}
+
+func TestAutomationDomainsList_Ownership(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &listDomains{rows: []models.Domain{
+		{ID: "d1", Name: "live.example.com", UserID: "u1", OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipVerified, OwnershipMethod: models.OwnershipMethodParent, OwnershipToken: "aa"}},
+		{ID: "d2", Name: "new.example.org", UserID: "u1", OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipPending, OwnershipToken: "bb", OwnershipLastResult: "not_found"}},
+	}}
+	r := gin.New()
+	r.GET("/domains", automationDomainsList(repo))
+	w := abReq(r, http.MethodGet, "/domains", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	data, _ := decodeBody(t, w)["data"].([]any)
+	if len(data) != 2 {
+		t.Fatalf("want 2 rows, got %s", w.Body.String())
+	}
+	for i, want := range []struct{ status, name, value, last string }{
+		{models.OwnershipVerified, "_jabali-challenge.live.example.com", "jabali-verify=aa", ""},
+		{models.OwnershipPending, "_jabali-challenge.new.example.org", "jabali-verify=bb", "not_found"},
+	} {
+		own, _ := data[i].(map[string]any)["ownership"].(map[string]any)
+		if own["status"] != want.status || own["challenge_name"] != want.name || own["challenge_value"] != want.value || own["last_result"] != want.last {
+			t.Fatalf("row %d: wrong ownership %v", i, own)
+		}
+	}
 }
 
 func TestAutomationDomainAdd_HappyPath(t *testing.T) {
@@ -228,6 +271,17 @@ func TestAutomationDomainAdd_OwnershipAssertion(t *testing.T) {
 		}
 		if asserted && d.OwnershipMethod != models.OwnershipMethodAutomation {
 			t.Fatalf("unexpected assertion method: %s", d.OwnershipMethod)
+		}
+		// The reply says whether the name is live and, while it is pending,
+		// which TXT record proves it, so a caller can finish on its own.
+		own, _ := decodeBody(t, w)["ownership"].(map[string]any)
+		wantStatus := models.OwnershipPending
+		if asserted {
+			wantStatus = models.OwnershipVerified
+		}
+		if own["status"] != wantStatus || own["challenge_name"] != "_jabali-challenge.shop.example.com" ||
+			own["challenge_value"] != "jabali-verify="+d.OwnershipToken || d.OwnershipToken == "" {
+			t.Fatalf("asserted=%v: wrong ownership in reply: %v (token %q)", asserted, own, d.OwnershipToken)
 		}
 	}
 }
