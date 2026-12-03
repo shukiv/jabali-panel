@@ -165,3 +165,25 @@ func countCall(calls [][]string, verb string) int {
 	}
 	return n
 }
+
+// Enable runs php.pool.cpu, then php.pool.apply (which writes slice.conf). Each
+// must leave the other's drop-in in place, whichever runs last.
+func TestDedicatedDropinsSurviveEachOther(t *testing.T) {
+	h := newDedHarness(t)
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	dir := filepath.Join(h.sysDir, "jabali-fpm@"+dedTestSlug+".service.d")
+	if _, err := phpPoolCPUHandler(context.Background(), cpuParams("alice", dedTestSlug, 50)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureVersionedFPMDropin(context.Background(), dedTestSlug, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phpPoolCPUHandler(context.Background(), cpuParams("alice", dedTestSlug, 30)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"cpu.conf", "slice.conf"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s did not survive: %v", f, err)
+		}
+	}
+}

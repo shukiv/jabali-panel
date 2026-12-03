@@ -135,3 +135,25 @@ func TestPoolRemoveCleanup(t *testing.T) {
 		t.Errorf("expected version pin to be removed")
 	}
 }
+
+// Decision 6 / GH #2680: php.pool.remove must refuse a slug that belongs to
+// another account, before any file is touched.
+func TestPoolRemoveRefusesForeignSlug(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("JABALI_PHP_VER_PIN_ROOT", dir)
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", dir)
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	pin := filepath.Join(dir, "bob-s01m8vp1fn0hdymv0hq2j5p7bq0")
+	if err := os.WriteFile(pin, []byte("8.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(phpPoolRemoveParams{Username: "alice", Slug: "bob-s01m8vp1fn0hdymv0hq2j5p7bq0"})
+	_, err := phpPoolRemoveHandler(context.Background(), raw)
+	ae, ok := err.(*agentwire.AgentError)
+	if !ok || ae.Code != agentwire.CodeInvalidArgument {
+		t.Fatalf("want InvalidArgument for a foreign slug, got %v", err)
+	}
+	if _, statErr := os.Stat(pin); statErr != nil {
+		t.Fatalf("foreign pin was removed: %v", statErr)
+	}
+}

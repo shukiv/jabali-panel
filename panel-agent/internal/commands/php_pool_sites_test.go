@@ -286,3 +286,54 @@ func TestRenderPoolSectionsDedicatedDropsSectionAfterFlip(t *testing.T) {
 		})
 	}
 }
+
+// GH #2680 section 7: a dedicated master and the account section render from the
+// same params, so only the [name], listen and pm lines may differ. Any other
+// hardening line (open_basedir, disable_functions, user, sendmail_path, ini,
+// ACL-relevant fields) drifting between them is a security regression.
+func TestDedicatedPoolRendersSameHardeningAsSection(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	section, _, err := renderPoolSections(tmpl, spec, []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ded := spec
+	ded.PoolName = "alice-s01m8vp1fn0hdymv0hq2j5p7bq0"
+	ded.SocketPath = "/run/php/jabali-alice-s01m8vp1fn0hdymv0hq2j5p7bq0/fpm.sock"
+	ded.PmMode = "ondemand"
+	ded.PmMaxChildren = 4
+	var dedBuf strings.Builder
+	if err := tmpl.Execute(&dedBuf, ded); err != nil {
+		t.Fatal(err)
+	}
+
+	// The site section is the account template with only name/socket/pm changed.
+	sectionBody := sectionOf(t, section, "example.com")
+	dedLines := normalizePoolLines(dedBuf.String())
+	secLines := normalizePoolLines(sectionBody)
+	if len(dedLines) == 0 || len(dedLines) != len(secLines) {
+		t.Fatalf("line counts differ: dedicated %d, section %d", len(dedLines), len(secLines))
+	}
+	for i := range dedLines {
+		if dedLines[i] != secLines[i] {
+			t.Errorf("line %d differs:\n  dedicated: %s\n  section:   %s", i, dedLines[i], secLines[i])
+		}
+	}
+}
+
+// normalizePoolLines drops the lines that may legitimately differ between a
+// dedicated master and a site section ([name], listen, pm*), keeps the rest.
+func normalizePoolLines(body string) []string {
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "[") ||
+			strings.HasPrefix(t, "listen") || strings.HasPrefix(t, "pm") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}

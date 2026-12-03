@@ -54,6 +54,13 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 			Message: "invalid slug format",
 		}
 	}
+	// Ownership (decision 6): a slug may only be removed for its own account.
+	if usernameForSlug(slug) != p.Username {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: "slug does not belong to this username",
+		}
+	}
 	isVersioned := slug != p.Username
 
 	// Glob delete pool files for this slug across all versions.
