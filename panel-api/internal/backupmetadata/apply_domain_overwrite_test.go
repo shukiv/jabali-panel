@@ -526,3 +526,6 @@ func TestApply_OverwriteDomainWithoutTheChecksIsLeftAsItIs(t *testing.T) {
 }
 
 func (r *odDomains) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
+func (x *odDomains) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }

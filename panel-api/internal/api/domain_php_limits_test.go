@@ -112,3 +112,6 @@ func TestDomainPHPMaxChildrenTenantCannotSet(t *testing.T) {
 }
 
 func u32ptr(v uint32) *uint32 { return &v }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
+func (r limitsRepo) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }
