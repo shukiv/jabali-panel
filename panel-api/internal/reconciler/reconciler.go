@@ -1666,17 +1666,25 @@ func (r *Reconciler) ReconcileAllForce(ctx context.Context) error {
 // of a bound, listed site is gone, so a site whose section never reached the
 // pool file gets one.
 func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) bool {
+	missing, drift := r.activePoolSocketProblem(ctx, user, pool, isDefault, domains)
+	return missing || drift
+}
+
+// activePoolSocketProblem tells the two triggers of activePoolSocketMissing
+// apart: missing is a socket that is gone; drift is a dedicated site whose vhost
+// moved to its master while its section socket still exists (GH #2680 G).
+func (r *Reconciler) activePoolSocketProblem(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) (missing, drift bool) {
 	if pool == nil || (pool.Status != "active" && pool.Status != "ready") || user.Username == nil || *user.Username == "" || user.IsAdmin {
-		return false
+		return false, false
 	}
 	username := *user.Username
 	if !r.socketReady(ctx, models.PoolSocketPath(username, pool.PHPVersion, isDefault), 0, 0) {
-		return true
+		return true, false
 	}
 	pkgCap, err := r.pkgSiteCap(ctx, user)
 	if err != nil {
 		// Cannot tell the split apart: no trigger; the pool's own apply reports it.
-		return false
+		return false, false
 	}
 	sites, _ := phppoolops.PoolSitesAlloc(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
 	accepted := phppoolops.AcceptedDedicated(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
@@ -1687,21 +1695,26 @@ func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.U
 			// The vhost moved to the master: the section must leave (drift trigger),
 			// and its absence is expected.
 			if r.socketReady(ctx, section, 0, 0) {
-				return true
+				drift = true
 			}
 			continue
 		}
 		if !r.socketReady(ctx, section, 0, 0) {
-			return true
+			missing = true
 		}
 	}
-	return false
+	return missing, drift
 }
 
 // poolDriftBackoff is the least time between two applies of one live pool that
 // were triggered by missing sockets, so a site socket that never appears cannot
 // turn every tick into a pool reload.
 const poolDriftBackoff = 5 * time.Minute
+
+// poolDriftKickBackoff is the same for the drift trigger alone (a dedicated
+// site's section still up after its vhost moved). The account is over its cap
+// until the section leaves, so it re-applies within about a tick (GH #2680 G).
+const poolDriftKickBackoff = time.Minute
 
 // poolNeedsApply reports whether the sweep applies pool: a pending or error pool
 // always; a live pool when its sockets are missing, unless it was applied less
@@ -1711,11 +1724,16 @@ func (r *Reconciler) poolNeedsApply(ctx context.Context, user *models.User, pool
 	if pool.Status == "pending" || pool.Status == "error" {
 		return true
 	}
-	if !r.activePoolSocketMissing(ctx, user, pool, isDefault, domains) {
+	missing, drift := r.activePoolSocketProblem(ctx, user, pool, isDefault, domains)
+	if !missing && !drift {
 		return false
 	}
+	backoff := poolDriftKickBackoff
+	if missing {
+		backoff = poolDriftBackoff
+	}
 	last, ok := r.poolAppliedAt.Load(pool.ID)
-	return !ok || time.Since(last.(time.Time)) >= poolDriftBackoff
+	return !ok || time.Since(last.(time.Time)) >= backoff
 }
 
 // poolKeepFn reports whether a domain's vhost still renders on pool (vhostPool),

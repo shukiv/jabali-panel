@@ -139,3 +139,33 @@ func TestActivePoolSocketMissingIgnoresGoneSectionOfMovedSite(t *testing.T) {
 
 	assert.False(t, r.activePoolSocketMissing(ctx, sitesTestUser(), pool, true, []models.Domain{*dom}))
 }
+
+// Finding G: a drift re-apply (a dedicated vhost moved, its section still up)
+// has its own 60 s backoff, so the section leaves within about a tick. The
+// missing-socket trigger keeps its 5 min backoff.
+func TestPoolNeedsApplyDriftBackoffIsOneMinute(t *testing.T) {
+	ctx := context.Background()
+	ag := &fakeAgent{}
+	dom := dedDomain(dedDomA, "a.example.com")
+	r, _, _ := dedReconciler(t, ag, dom)
+	r.socketReady = func(_ context.Context, path string, _, _ time.Duration) bool {
+		return path == dedSectA || path == "/run/php/jabali-alice/fpm.sock"
+	}
+	r.vhostSocket.Store(dedDomA, dedSockA)
+	pool := sitesTestPool("P1", "8.4")
+	pool.Status = "active"
+	user := sitesTestUser()
+	domains := []models.Domain{*dom}
+
+	r.poolAppliedAt.Store(pool.ID, time.Now().Add(-10*time.Second))
+	assert.False(t, r.poolNeedsApply(ctx, user, pool, true, domains), "applied 10 s ago: still in the drift backoff")
+	r.poolAppliedAt.Store(pool.ID, time.Now().Add(-61*time.Second))
+	assert.True(t, r.poolNeedsApply(ctx, user, pool, true, domains), "applied 61 s ago: the drift re-apply runs")
+
+	// The missing-socket trigger still waits the full 5 min.
+	r.socketReady = func(_ context.Context, path string, _, _ time.Duration) bool { return path == dedSectA }
+	r.poolAppliedAt.Store(pool.ID, time.Now().Add(-61*time.Second))
+	assert.False(t, r.poolNeedsApply(ctx, user, pool, true, domains), "missing account socket: 5 min backoff, not 1")
+	r.poolAppliedAt.Store(pool.ID, time.Now().Add(-6*time.Minute))
+	assert.True(t, r.poolNeedsApply(ctx, user, pool, true, domains))
+}
