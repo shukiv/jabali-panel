@@ -2095,5 +2095,18 @@
     "close": "Close",
     "hide_details": "Hide details",
     "show_details": "Show details"
+  },
+  "domainphpdedicatedsection": {
+    "saved": "Dedicated PHP master saved",
+    "save_failed": "Failed to save the dedicated PHP master: {{reason}}",
+    "read_failed": "Could not read the dedicated PHP master setting.",
+    "help": "Gives this site its own PHP-FPM master, inside the account's slice, with its own CPU cap. Its pool changes don't reload the account's other sites. Only an admin can turn it on. Its workers come out of the account's worker total, so at the default only one site per account fits.",
+    "switch": "Dedicated PHP master",
+    "cpu_label": "CPU cap (%)",
+    "cpu_extra": "Empty uses the default: half the account's CPU quota, or 100% when it has none. Maximum {{max}}.",
+    "status": "Workers left for the account's other sites: {{workers}}. The master is {{running}}.",
+    "running": "running",
+    "not_running": "not running",
+    "save": "Save dedicated PHP master"
   }
 }
