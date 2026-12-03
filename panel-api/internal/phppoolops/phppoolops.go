@@ -289,20 +289,28 @@ func AddPoolSites(params map[string]any, pool models.PHPPool, sites []map[string
 // removes). Returns the agent error (nil on success) so the CLI can surface
 // "apply failed"; HTTP callers run it in a goroutine and read status back from
 // the DB.
-func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+// poolPackageError marks a package lookup that failed for a reason other than
+// "not found"; ReconcileViaAgent records it on the pool.
+type poolPackageError struct{ err error }
 
+func (e *poolPackageError) Error() string { return e.err.Error() }
+func (e *poolPackageError) Unwrap() error { return e.err }
+
+// poolApplyBase builds the php.pool.apply payload for pool that ReconcileViaAgent
+// and a dedicated master share: identity, pm tuning, slowlog, overrides,
+// disable_functions. It also returns the username, whether pool is the user's
+// default, and the package's site cap (GH #2680 phase 2).
+func poolApplyBase(ctx context.Context, deps ReconcileDeps, pool models.PHPPool) (map[string]any, string, bool, uint32, error) {
 	user, err := deps.Users.FindByID(ctx, pool.UserID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load user", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load user", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	overridesList, err := deps.Overrides.ListByPool(ctx, pool.ID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: list overrides", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: list overrides", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	adminValues, adminFlags := SplitIniOverrides(overridesList)
@@ -359,13 +367,27 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 			AddPoolDisableFunctions(params, pkg)
 			pkgSiteCap = pkg.FpmSiteMaxChildren
 		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
-			msg := fmt.Sprintf("load package: %v", perr)
-			slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load package", "error", perr, "pool_id", pool.ID)
+			slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load package", "error", perr, "pool_id", pool.ID)
+			return nil, "", false, 0, &poolPackageError{err: perr}
+		}
+	}
+	return params, username, isDefault, pkgSiteCap, nil
+}
+
+func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params, username, isDefault, pkgSiteCap, err := poolApplyBase(ctx, deps, pool)
+	if err != nil {
+		var pkgErr *poolPackageError
+		if errors.As(err, &pkgErr) {
+			msg := fmt.Sprintf("load package: %v", pkgErr.err)
 			pool.Status = "error"
 			pool.LastError = &msg
 			_ = deps.Pools.Update(ctx, &pool)
-			return perr
 		}
+		return err
 	}
 
 	if deps.Domains != nil {
