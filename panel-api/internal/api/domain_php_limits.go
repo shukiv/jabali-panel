@@ -23,9 +23,11 @@ type DomainPHPLimitsHandlerConfig struct {
 	Domains             repository.DomainRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	Users               repository.UserRepository
-	Agent               agent.AgentInterface
-	Packages            repository.PackageRepository
+	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
+	LimitOverrides repository.UserLimitOverrideRepository
+	Users          repository.UserRepository
+	Agent          agent.AgentInterface
+	Packages       repository.PackageRepository
 }
 
 // RegisterDomainPHPLimitsRoutes adds PUT /admin/domains/:id/php-limits. The
@@ -106,12 +108,13 @@ func (h *domainPHPLimitsHandler) reapply(dom *models.Domain) {
 		return
 	}
 	deps := phppoolops.ReconcileDeps{
-		Agent:     h.cfg.Agent,
-		Users:     h.cfg.Users,
-		Overrides: h.cfg.PHPPoolIniOverrides,
-		Pools:     h.cfg.PHPPools,
-		Packages:  h.cfg.Packages,
-		Domains:   h.cfg.Domains,
+		Agent:          h.cfg.Agent,
+		Users:          h.cfg.Users,
+		Overrides:      h.cfg.PHPPoolIniOverrides,
+		LimitOverrides: h.cfg.LimitOverrides,
+		Pools:          h.cfg.PHPPools,
+		Packages:       h.cfg.Packages,
+		Domains:        h.cfg.Domains,
 	}
 	domainID, userID, boundPoolID := dom.ID, dom.UserID, dom.PHPPoolID
 	go func() {

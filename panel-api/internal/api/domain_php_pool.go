@@ -25,8 +25,10 @@ type DomainPHPPoolHandlerConfig struct {
 	Domains             repository.DomainRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	Users               repository.UserRepository
-	Agent               agent.AgentInterface
+	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
+	LimitOverrides repository.UserLimitOverrideRepository
+	Users          repository.UserRepository
+	Agent          agent.AgentInterface
 	// Packages carries the owner's GH #402 exec-functions opt-out into the
 	// pool apply (GH #1422); without it the apply keeps the lockdown.
 	Packages   repository.PackageRepository
@@ -273,12 +275,13 @@ func (h *domainPHPPoolHandler) applyNow(domainID string, pool models.PHPPool) {
 		return
 	}
 	deps := phppoolops.ReconcileDeps{
-		Agent:     h.cfg.Agent,
-		Users:     h.cfg.Users,
-		Overrides: h.cfg.PHPPoolIniOverrides,
-		Pools:     h.cfg.PHPPools,
-		Packages:  h.cfg.Packages,
-		Domains:   h.cfg.Domains,
+		Agent:          h.cfg.Agent,
+		Users:          h.cfg.Users,
+		Overrides:      h.cfg.PHPPoolIniOverrides,
+		LimitOverrides: h.cfg.LimitOverrides,
+		Pools:          h.cfg.PHPPools,
+		Packages:       h.cfg.Packages,
+		Domains:        h.cfg.Domains,
 	}
 	go func() {
 		if err := phppoolops.ReconcileViaAgent(deps, pool); err != nil {

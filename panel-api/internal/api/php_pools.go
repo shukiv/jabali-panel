@@ -45,6 +45,8 @@ func resolvePMTuning(mode string, maxChildren uint32, start, minSpare, maxSpare,
 type PHPPoolHandlerConfig struct {
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
+	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
+	LimitOverrides repository.UserLimitOverrideRepository
 	Domains             repository.DomainRepository
 	Users               repository.UserRepository
 	Packages            repository.PackageRepository
@@ -895,5 +897,5 @@ func (h *phpPoolHandler) deleteIniOverride(c *gin.Context) {
 // Implementation lives in php_pool_reconcile.go so the user-driven
 // /domains/:id/php-pool path can share it without depending on phpPoolHandler.
 func (h *phpPoolHandler) reconcilePoolAsync(pool models.PHPPool) {
-	reconcilePHPPoolViaAgent(h.cfg.Agent, h.cfg.Users, h.cfg.PHPPoolIniOverrides, h.cfg.PHPPools, h.cfg.Packages, h.cfg.Domains, pool)
+	reconcilePHPPoolViaAgent(h.cfg.Agent, h.cfg.Users, h.cfg.PHPPoolIniOverrides, h.cfg.LimitOverrides, h.cfg.PHPPools, h.cfg.Packages, h.cfg.Domains, pool)
 }

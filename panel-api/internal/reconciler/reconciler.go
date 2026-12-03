@@ -490,6 +490,17 @@ type Reconciler struct {
 	// poolAppliedAt holds, per pool ID, when it was last applied: the drift
 	// backoff of poolNeedsApply reads it.
 	poolAppliedAt sync.Map
+	// vhostSocket holds, per domain ID, the FPM socket its last successful
+	// domain.create sent (GH #2680): a dedicated master's socket once the vhost
+	// moved to it. reapDedicatedFPM keeps a master a vhost still uses.
+	vhostSocket sync.Map
+	// dedicatedApplyAt holds, per domain ID, when the sweep last tried to start
+	// its dedicated master (dedicatedApplyBackoff).
+	dedicatedApplyAt sync.Map
+	// dedicatedReleasable holds, per dedicated slug, when reapDedicatedFPM first
+	// found it unwanted. Guarded by dedicatedMu, rebuilt on every pass.
+	dedicatedMu         sync.Mutex
+	dedicatedReleasable map[string]time.Time
 
 	// releasableSince holds, per versioned pool, when the reap pass first
 	// found it releasable (no domain bound, no live vhost on it). Rebuilt on
@@ -1654,10 +1665,25 @@ func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.U
 	if !r.socketReady(ctx, models.PoolSocketPath(username, pool.PHPVersion, isDefault), 0, 0) {
 		return true
 	}
-	// Only the site IDs matter here, so the package cap is not needed (0).
-	for _, site := range phppoolops.PoolSites(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), 0) {
+	pkgCap, err := r.pkgSiteCap(ctx, user)
+	if err != nil {
+		// Cannot tell the split apart: no trigger; the pool's own apply reports it.
+		return false
+	}
+	sites, _ := phppoolops.PoolSitesAlloc(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
+	accepted := phppoolops.AcceptedDedicated(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
+	for _, site := range sites {
 		id, _ := site["id"].(string)
-		if !r.socketReady(ctx, models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, id), 0, 0) {
+		section := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, id)
+		if _, dedicated := accepted[id]; dedicated && r.vhostSocketIs(id, models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, id)) {
+			// The vhost moved to the master: the section must leave (drift trigger),
+			// and its absence is expected.
+			if r.socketReady(ctx, section, 0, 0) {
+				return true
+			}
+			continue
+		}
+		if !r.socketReady(ctx, section, 0, 0) {
 			return true
 		}
 	}
@@ -2150,6 +2176,8 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 		Pools:     r.phpPools,
 		Packages:  r.packages,
 		Domains:   r.domains,
+		// GH #2680: the dedicated masters' CPU caps come from the effective quota.
+		LimitOverrides: r.limitOverrides,
 	}
 	for i := range pools {
 		if aerr := phppoolops.ReconcileViaAgent(deps, pools[i]); aerr != nil {
@@ -2291,6 +2319,8 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	r.log.Info("PHP pool applied and marked active", "pool_id", pool.ID, "user_id", user.ID, "username", username, "php_version", pool.PHPVersion)
+	// GH #2680: the dedicated masters follow the pool, before the vhosts that move to them.
+	r.applyDedicatedForPool(ctx, pool)
 
 	// Trigger nginx regeneration for all domains bound to this pool
 	r.regenerateNginxForPool(ctx, pool)
@@ -2496,6 +2526,20 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 			// the vhost to it only then, so PHP never points at a missing socket.
 			if site := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, domain.ID); site != "" && r.socketReady(ctx, site, 0, 0) {
 				fpmSiteSocket = site
+			}
+			// GH #2680: a dedicated domain the pool split accepts moves to its own
+			// master once that socket is up. Otherwise the section logic above stands.
+			if domain.PHPDedicated {
+				accepted, aerr := r.acceptedDedicated(ctx, user, pool, isDefault)
+				if aerr != nil {
+					r.log.Error("dedicated PHP master: split unavailable, render skipped", "domain_id", domain.ID, "err", aerr)
+					return
+				}
+				if _, ok := accepted[domain.ID]; ok {
+					if ded := models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, domain.ID); ded != "" && r.socketReady(ctx, ded, 0, 0) {
+						fpmSiteSocket = ded
+					}
+				}
 			}
 		}
 	}
@@ -2882,6 +2926,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	}
 	r.phaseApplied(ctx, PhaseDomainVhost, domain.ID, hash, time.Now(), d)
 	r.vhostPool.Store(domain.ID, boundPoolID)
+	r.vhostSocket.Store(domain.ID, sentSocket(fpmSiteSocket, fpmSocket))
 }
 
 // redirectHTTPSForCert decides whether the agent should render the :80→:443

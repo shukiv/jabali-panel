@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -421,6 +422,15 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 	pool.Status = "ready"
 	pool.LastError = nil
 	_ = deps.Pools.Update(ctx, &pool)
+	// GH #2680: the pool's dedicated masters follow the pool. A failure is
+	// logged; the pool stays ready and the sweep retries the masters.
+	socketUp := func(p string) bool {
+		fi, serr := os.Stat(p)
+		return serr == nil && fi.Mode()&os.ModeSocket != 0
+	}
+	if derr := ApplyDedicatedForPool(ctx, deps, pool, socketUp); derr != nil {
+		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: dedicated PHP masters", "error", derr, "pool_id", pool.ID)
+	}
 	return nil
 }
 
