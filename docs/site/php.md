@@ -26,6 +26,20 @@ the account's worker cap) and per domain (Domains → PHP workers for this site;
 "Use package default" clears it). A domain's own value wins over the package
 value. A site never gets more workers than the account has in total.
 
+### Dedicated PHP master
+
+An administrator can give one domain its own PHP-FPM master (Domains → Dedicated PHP master).
+That site then runs in its own php-fpm process, inside the account's systemd slice, with its own
+CPU cap. Its pool changes don't reload the account's other sites, and the cap is a real limit:
+a busy site cannot take more CPU than its cap, whatever the other sites do. Only an administrator
+can turn it on; a tenant cannot. The CPU cap defaults to half the account's CPU quota (one core,
+100%, when the account has no quota), and the administrator can set another value up to the
+account's quota. The site's workers come out of the account's worker total, not on top of it: a
+dedicated site takes its per-site cap from that total, and the account keeps at least 4 workers
+for its other sites. At the default settings (20 workers, 10 per site) only one site per account
+fits; a second request is refused with "no room". The domain page shows the workers left and
+whether the master is running.
+
 ## Per-version extensions
 
 `/jabali-admin/php-pools` → Extensions tab. Server-wide enable/disable for each extension on each installed PHP version. The agent's `phpext` package handles install/remove via `phpenmod`/`phpdismod`, then issues a graceful FPM reload.
