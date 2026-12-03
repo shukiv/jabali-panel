@@ -322,6 +322,10 @@ func TestPerUserFPMConfig(t *testing.T) {
 	if !strings.Contains(contentStr, "include=/etc/php/8.5/fpm/pool.d/jabali-testuser.conf") {
 		t.Errorf("config missing include directive")
 	}
+	// GH #2680: without it a reload (USR2) left in-flight requests hanging.
+	if !strings.Contains(contentStr, "\nprocess_control_timeout = 10s\n") {
+		t.Errorf("config missing process_control_timeout = 10s:\n%s", contentStr)
+	}
 }
 
 // --- GH #329: per-domain PHP version (versioned pool slug) ---
