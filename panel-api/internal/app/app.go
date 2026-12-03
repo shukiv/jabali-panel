@@ -1694,6 +1694,17 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Agent:               deps.Agent,
 				Packages:            deps.Packages,
 			})
+			// GH #2680 phase 2: admin dedicated PHP master (GET/PUT /admin/domains/:id/php-dedicated).
+			api.RegisterDomainPHPDedicatedRoutes(v1, api.DomainPHPDedicatedHandlerConfig{
+				Domains:             deps.Domains,
+				PHPPools:            deps.PHPPools,
+				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Users:               deps.Users,
+				Packages:            deps.Packages,
+				Agent:               deps.Agent,
+				Reconciler:          domainPHPScheduler(deps.Reconciler),
+			})
 		}
 		if deps.Domains != nil {
 			api.RegisterDomainPHPSettingsRoutes(v1, api.DomainPHPSettingsHandlerConfig{
