@@ -15,6 +15,9 @@ type poolSite struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	MaxChildren uint32 `json:"max_children"`
+	// Dedicated: the domain has its own master (GH #2680). Its section stays only
+	// while its vhost still passes PHP to it. Older agents ignore the flag.
+	Dedicated bool `json:"dedicated,omitempty"`
 }
 
 // maxUnixSocketPath is the sun_path limit (108 bytes, NUL included) on Linux.
@@ -58,6 +61,9 @@ func renderPoolSections(tmpl *template.Template, account phpPoolSpecTemplate, si
 			continue
 		}
 		seen[id] = true
+		if s.Dedicated && vhostPoolSocket(s.Name) != sock {
+			continue // the vhost moved to the dedicated master; the section goes
+		}
 
 		name := "s-" + id
 		if dn := strings.ToLower(s.Name); domainRegex.MatchString(dn) && !used[dn] {

@@ -230,3 +230,59 @@ func TestPruneSiteSockets(t *testing.T) {
 		}
 	}
 }
+
+// writeTestVhost writes a vhost that passes PHP to socket and points
+// nginxSitesDir at it for the test.
+func writeTestVhost(t *testing.T, domain, socket string) {
+	t.Helper()
+	dir := t.TempDir()
+	old := nginxSitesDir
+	nginxSitesDir = dir
+	t.Cleanup(func() { nginxSitesDir = old })
+	body := "location ~ \\.php$ {\n    fastcgi_pass unix:" + socket + ";\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, domain+".conf"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// GH #2680 step 2: a dedicated site keeps its section only while its vhost still
+// passes PHP to that section. Once the vhost flips to the dedicated master the
+// section is dropped, so a socket is removed only after nginx stopped using it.
+func TestRenderPoolSectionsDedicatedDropsSectionAfterFlip(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	section := siteSocketPath(spec.SocketPath, testSiteIDA)
+	dedicated := "/run/php/jabali-alice-s01arz3ndektsv4rrffq69g5fav/fpm.sock"
+
+	cases := []struct {
+		name      string
+		vhost     string // socket the vhost passes to; "" = no vhost
+		dedicated bool
+		wantKept  bool
+	}{
+		{"dedicated, vhost still on section: keep", section, true, true},
+		{"dedicated, vhost flipped to master: drop", dedicated, true, false},
+		{"dedicated, no vhost: drop", "", true, false},
+		{"not dedicated, vhost elsewhere: unchanged", dedicated, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.vhost == "" {
+				old := nginxSitesDir
+				nginxSitesDir = t.TempDir()
+				t.Cleanup(func() { nginxSitesDir = old })
+			} else {
+				writeTestVhost(t, "example.com", tc.vhost)
+			}
+			sites := []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 4, Dedicated: tc.dedicated}}
+			_, kept, err := renderPoolSections(tmpl, spec, sites)
+			if err != nil {
+				t.Fatalf("renderPoolSections: %v", err)
+			}
+			got := len(kept) == 1 && kept[0] == section
+			if got != tc.wantKept {
+				t.Errorf("section kept = %v (kept=%v), want %v", got, kept, tc.wantKept)
+			}
+		})
+	}
+}
