@@ -1,6 +1,9 @@
 package models
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPoolSlug(t *testing.T) {
 	cases := []struct {
@@ -20,5 +23,20 @@ func TestPoolSlug(t *testing.T) {
 		if got := PoolSocketPath(c.user, c.ver, c.isDefault); got != c.wantSock {
 			t.Errorf("PoolSocketPath(%q,%q,%v) = %q, want %q", c.user, c.ver, c.isDefault, got, c.wantSock)
 		}
+	}
+}
+
+// GH #2680: a bound domain's own pool socket, the same path the agent renders.
+func TestPoolSiteSocketPath(t *testing.T) {
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	if got := PoolSiteSocketPath("alice", "8.4", true, id); got != "/run/php/jabali-alice/s-01arz3ndektsv4rrffq69g5fav.sock" {
+		t.Errorf("default pool site socket = %q", got)
+	}
+	if got := PoolSiteSocketPath("alice", "8.2", false, id); got != "/run/php/jabali-alice-php8.2/s-01arz3ndektsv4rrffq69g5fav.sock" {
+		t.Errorf("versioned pool site socket = %q", got)
+	}
+	// A socket path of 108 bytes or more cannot bind: no site socket for it.
+	if got := PoolSiteSocketPath("alice", strings.Repeat("9", 50)+".1", false, id); got != "" {
+		t.Errorf("over-long site socket must be empty, got %q", got)
 	}
 }

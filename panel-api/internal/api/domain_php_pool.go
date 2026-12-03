@@ -278,6 +278,7 @@ func (h *domainPHPPoolHandler) applyNow(domainID string, pool models.PHPPool) {
 		Overrides: h.cfg.PHPPoolIniOverrides,
 		Pools:     h.cfg.PHPPools,
 		Packages:  h.cfg.Packages,
+		Domains:   h.cfg.Domains,
 	}
 	go func() {
 		if err := phppoolops.ReconcileViaAgent(deps, pool); err != nil {

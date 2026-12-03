@@ -2085,6 +2085,7 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 		Overrides: r.phpPoolIniOverrides,
 		Pools:     r.phpPools,
 		Packages:  r.packages,
+		Domains:   r.domains,
 	}
 	for i := range pools {
 		if aerr := phppoolops.ReconcileViaAgent(deps, pools[i]); aerr != nil {
@@ -2167,6 +2168,24 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		if pkg, perr := r.packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
 			phppoolops.AddPoolDisableFunctions(params, pkg)
 		}
+	}
+
+	// GH #2680: the pool's sites. A domain whose vhost still renders on this pool
+	// (vhostPool) stays in the file after it was rebound away. A failed list
+	// fails closed: an apply without it would drop the sites' sections.
+	if r.domains != nil {
+		domains, _, derr := r.domains.ListByUserID(ctx, user.ID, repository.ListOptions{OmitHeavyColumns: true})
+		if derr != nil {
+			errMsg := fmt.Sprintf("list domains: %v", derr)
+			r.log.Error("failed to list domains for PHP pool sites", "pool_id", pool.ID, "err", derr)
+			r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+			return
+		}
+		keep := func(domainID string) bool {
+			v, ok := r.vhostPool.Load(domainID)
+			return ok && v == pool.ID
+		}
+		phppoolops.AddPoolSites(params, *pool, phppoolops.PoolSites(*pool, username, isDefault, domains, keep))
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -2373,7 +2392,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// Determine PHP configuration from domain's pool binding
 	hasPHP := false
 	var phpVersion string
-	var fpmSocket string
+	var fpmSocket, fpmSiteSocket string
 	var boundPoolID string
 	if domain.PHPPoolID != nil && r.phpPools != nil {
 		phpCtx, phpCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -2396,6 +2415,11 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 			}
 			listCancel()
 			fpmSocket = models.PoolSocketPath(username, pool.PHPVersion, isDefault)
+			// GH #2680: the domain's own socket once it is up. The agent moves
+			// the vhost to it only then, so PHP never points at a missing socket.
+			if site := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, domain.ID); site != "" && r.socketReady(ctx, site, 0, 0) {
+				fpmSiteSocket = site
+			}
 		}
 	}
 
@@ -2408,8 +2432,10 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		// GH #329: explicit FPM socket for the domain's bound pool. Empty for
 		// static domains; the agent falls back to the legacy per-user socket
 		// when unset, so older callers stay byte-identical.
-		"fpm_socket": fpmSocket,
-		"is_enabled": domain.IsEnabled,
+		"fpm_socket":      fpmSocket,
+		"fpm_site_socket": fpmSiteSocket,
+		"domain_id":       domain.ID,
+		"is_enabled":      domain.IsEnabled,
 		// ADR-0108 per-domain nginx FastCGI micro-cache opt-in. The
 		// agent renders the cache + bypass directives only when true;
 		// false ⇒ vhost byte-identical to the pre-0108 shape.

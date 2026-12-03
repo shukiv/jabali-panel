@@ -161,6 +161,10 @@ type bindDomainRepo struct {
 	bound map[string]string // domainID -> poolID
 }
 
+// ListByUserID: the pool apply lists the owner's domains for their sites (GH #2680).
+func (r *bindDomainRepo) ListByUserID(_ context.Context, _ string, _ repository.ListOptions) ([]models.Domain, int64, error) {
+	return nil, 0, nil
+}
 func (r *bindDomainRepo) FindByName(_ context.Context, name string) (*models.Domain, error) {
 	return &models.Domain{ID: "dom-" + name, Name: name, UserID: "user-123"}, nil
 }

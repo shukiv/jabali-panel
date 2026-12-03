@@ -171,6 +171,44 @@ type ReconcileDeps struct {
 	// the key off, so the agent applies its #401 command-exec lockdown default.
 	// Fail-closed — a missing wiring can only keep the lockdown, never lift it.
 	Packages repository.PackageRepository
+	// Domains lists the account's domains, so the apply sends the pool's sites
+	// (GH #2680). nil (unwired) leaves the sites out.
+	Domains DomainLister
+}
+
+// DomainLister is the one domain call a pool apply makes.
+type DomainLister interface {
+	ListByUserID(ctx context.Context, userID string, opts repository.ListOptions) ([]models.Domain, int64, error)
+}
+
+// PoolSites lists the domains that get their own socket in this pool (GH #2680):
+// those bound to it, plus those keep reports (a domain whose vhost still renders
+// on this pool). A web-off domain has no vhost and is left out. Each site's cap
+// is half the pool's, at least 2, so one site cannot take the account's workers.
+func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool) []map[string]any {
+	perSite := pool.PmMaxChildren / 2
+	if perSite < 2 {
+		perSite = 2
+	}
+	sites := []map[string]any{}
+	for _, d := range domains {
+		bound := d.PHPPoolID != nil && *d.PHPPoolID == pool.ID
+		if !bound && (keep == nil || !keep(d.ID)) {
+			continue
+		}
+		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
+			continue
+		}
+		sites = append(sites, map[string]any{"id": d.ID, "name": d.Name, "max_children": perSite})
+	}
+	return sites
+}
+
+// AddPoolSites sets the pool's sites and process.max (the account's cap, so the
+// sites share its total) on a php.pool.apply payload (GH #2680).
+func AddPoolSites(params map[string]any, pool models.PHPPool, sites []map[string]any) {
+	params["sites"] = sites
+	params["process_max"] = pool.PmMaxChildren
 }
 
 // ReconcileViaAgent fires php.pool.apply for pool, then writes the resulting
@@ -247,6 +285,20 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 		if pkg, perr := deps.Packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
 			AddPoolDisableFunctions(params, pkg)
 		}
+	}
+
+	if deps.Domains != nil {
+		domains, _, derr := deps.Domains.ListByUserID(ctx, pool.UserID, repository.ListOptions{OmitHeavyColumns: true})
+		if derr != nil {
+			// Fail closed: an apply without the list would drop the sites' sections.
+			msg := fmt.Sprintf("list domains: %v", derr)
+			slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: list domains", "error", derr, "pool_id", pool.ID)
+			pool.Status = "error"
+			pool.LastError = &msg
+			_ = deps.Pools.Update(ctx, &pool)
+			return derr
+		}
+		AddPoolSites(params, pool, PoolSites(pool, username, isDefault, domains, nil))
 	}
 
 	_, aerr := deps.Agent.Call(ctx, "php.pool.apply", params)
