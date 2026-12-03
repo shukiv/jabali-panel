@@ -1644,6 +1644,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				Domains:             deps.Domains,
 				Modes:               deps.PHPPerformanceModes,
 			})
 			// GH #1332 item 16: per-(user,version) opt-in extra extensions.
@@ -1653,6 +1654,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				Domains:             deps.Domains,
 			})
 			// GH #1332 item 9: per-(user,version) Xdebug toggle.
 			api.RegisterPHPXdebugRoutes(v1, api.PHPXdebugHandlerConfig{
@@ -1661,6 +1663,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				Domains:             deps.Domains,
 			})
 		}
 		if deps.Domains != nil && deps.PHPPools != nil {

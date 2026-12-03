@@ -123,7 +123,8 @@ type fpmPool struct {
 
 var (
 	// fpmSocketRE is a jabali pool socket: /run/php/jabali-<slug>/fpm.sock.
-	fpmSocketRE = regexp.MustCompile(`^/run/php/jabali-([a-z_][a-z0-9_-]{0,31}(?:-php[0-9]+\.[0-9]+)?)/fpm\.sock$`)
+	// A per-site socket (GH #2680) is s-<ULID>.sock in the same dir.
+	fpmSocketRE = regexp.MustCompile(`^/run/php/jabali-([a-z_][a-z0-9_-]{0,31}(?:-php[0-9]+\.[0-9]+)?)/(?:fpm|s-[0-9a-hjkmnp-tv-z]{26})\.sock$`)
 	// vhostFastCGIPassRE finds the socket in a rendered vhost.
 	vhostFastCGIPassRE = regexp.MustCompile(`(?m)^\s*fastcgi_pass\s+unix:(\S+);`)
 )

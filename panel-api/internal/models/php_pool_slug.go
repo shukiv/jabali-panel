@@ -1,6 +1,9 @@
 package models
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // PoolSlug returns the on-disk / systemd-instance identity for a PHP-FPM pool
 // (GH #329). It MUST match the agent's derivation in php_pool_apply.go exactly.
@@ -23,4 +26,16 @@ func PoolSlug(username, phpVersion string, isDefault bool) string {
 // agent: /run/php/jabali-<slug>/fpm.sock.
 func PoolSocketPath(username, phpVersion string, isDefault bool) string {
 	return fmt.Sprintf("/run/php/jabali-%s/fpm.sock", PoolSlug(username, phpVersion, isDefault))
+}
+
+// PoolSiteSocketPath is the socket of one domain bound to a pool (GH #2680):
+// /run/php/jabali-<slug>/s-<lower domain ID>.sock. "" when that path is 108
+// bytes or more, which no unix socket can bind: the domain stays on the account
+// socket. Mirrors the agent's siteSocketPath and its length rule.
+func PoolSiteSocketPath(username, phpVersion string, isDefault bool, domainID string) string {
+	p := fmt.Sprintf("/run/php/jabali-%s/s-%s.sock", PoolSlug(username, phpVersion, isDefault), strings.ToLower(domainID))
+	if len(p) >= 108 {
+		return ""
+	}
+	return p
 }

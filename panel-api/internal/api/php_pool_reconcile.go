@@ -26,6 +26,7 @@ func reconcilePHPPoolViaAgent(
 	overrides repository.PHPPoolIniOverrideRepository,
 	pools repository.PHPPoolRepository,
 	packages repository.PackageRepository,
+	domains repository.DomainRepository,
 	pool models.PHPPool,
 ) {
 	_ = phppoolops.ReconcileViaAgent(phppoolops.ReconcileDeps{
@@ -36,5 +37,7 @@ func reconcilePHPPoolViaAgent(
 		// GH #1422: carry the package exec-functions opt-out so a settings/
 		// version reconcile doesn't re-lock disable_functions.
 		Packages: packages,
+		// GH #2680: the pool's sites ride along, or the apply drops their sections.
+		Domains: domains,
 	}, pool)
 }

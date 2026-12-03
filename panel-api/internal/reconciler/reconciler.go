@@ -487,6 +487,9 @@ type Reconciler struct {
 	// vhost write used ("" without PHP). reapOrphanVersionedPools keeps a pool
 	// a rendered vhost still points at, whatever the DB binding says.
 	vhostPool sync.Map
+	// poolAppliedAt holds, per pool ID, when it was last applied: the drift
+	// backoff of poolNeedsApply reads it.
+	poolAppliedAt sync.Map
 
 	// releasableSince holds, per versioned pool, when the reap pass first
 	// found it releasable (no domain bound, no live vhost on it). Rebuilt on
@@ -1639,12 +1642,72 @@ func (r *Reconciler) ReconcileAllForce(ctx context.Context) error {
 // apply path. Admin / usernameless users return false (they own no pool). The
 // probe is a single non-blocking os.Stat (timeout 0 → one check) via the same
 // mockable socketReady the apply path uses, so tests drive it deterministically.
-func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool) bool {
-	if pool == nil || pool.Status != "active" || user.Username == nil || *user.Username == "" || user.IsAdmin {
+//
+// GH #2680: a live pool (active or ready) also counts as missing when the socket
+// of a bound, listed site is gone, so a site whose section never reached the
+// pool file gets one.
+func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) bool {
+	if pool == nil || (pool.Status != "active" && pool.Status != "ready") || user.Username == nil || *user.Username == "" || user.IsAdmin {
 		return false
 	}
-	socket := models.PoolSocketPath(*user.Username, pool.PHPVersion, isDefault)
-	return !r.socketReady(ctx, socket, 0, 0)
+	username := *user.Username
+	if !r.socketReady(ctx, models.PoolSocketPath(username, pool.PHPVersion, isDefault), 0, 0) {
+		return true
+	}
+	for _, site := range phppoolops.PoolSites(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID)) {
+		id, _ := site["id"].(string)
+		if !r.socketReady(ctx, models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, id), 0, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// poolDriftBackoff is the least time between two applies of one live pool that
+// were triggered by missing sockets, so a site socket that never appears cannot
+// turn every tick into a pool reload.
+const poolDriftBackoff = 5 * time.Minute
+
+// poolNeedsApply reports whether the sweep applies pool: a pending or error pool
+// always; a live pool when its sockets are missing, unless it was applied less
+// than poolDriftBackoff ago.
+// shortcut: poolAppliedAt is process-local, so a restart clears the backoff.
+func (r *Reconciler) poolNeedsApply(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) bool {
+	if pool.Status == "pending" || pool.Status == "error" {
+		return true
+	}
+	if !r.activePoolSocketMissing(ctx, user, pool, isDefault, domains) {
+		return false
+	}
+	last, ok := r.poolAppliedAt.Load(pool.ID)
+	return !ok || time.Since(last.(time.Time)) >= poolDriftBackoff
+}
+
+// poolKeepFn reports whether a domain's vhost still renders on pool (vhostPool),
+// so its site stays in the pool file after the domain was rebound away.
+func (r *Reconciler) poolKeepFn(poolID string) func(domainID string) bool {
+	return func(domainID string) bool {
+		v, ok := r.vhostPool.Load(domainID)
+		return ok && v == poolID
+	}
+}
+
+// domainsByUser lists every domain once per sweep, grouped by owner. A failed
+// list yields no sites here: the sweep then checks only the account sockets.
+func (r *Reconciler) domainsByUser(ctx context.Context) map[string][]models.Domain {
+	byUser := map[string][]models.Domain{}
+	if r.domains == nil {
+		return byUser
+	}
+	all, _, err := r.domains.List(ctx, repository.ListOptions{OmitHeavyColumns: true})
+	if err != nil {
+		r.log.Error("failed to list domains for PHP pool sweep", "err", err)
+		return byUser
+	}
+	for _, d := range all {
+		byUser[d.UserID] = append(byUser[d.UserID], d)
+	}
+	return byUser
 }
 
 // reconcilePHPPools ensures every panel user has a default PHP pool
@@ -1663,6 +1726,7 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 		return
 	}
 
+	byUser := r.domainsByUser(ctx)
 	usersNeedingPools := make([]*models.User, 0)
 	for i := range allUsers {
 		user := &allUsers[i]
@@ -1672,10 +1736,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			continue
 		}
 
-		// User needs a pool if no pool exists OR pool is pending/error OR the
-		// pool is active but its socket vanished (JAB-388 self-heal).
-		if pool == nil || pool.Status == "pending" || pool.Status == "error" ||
-			r.activePoolSocketMissing(ctx, user, pool, true) {
+		// User needs a pool if no pool exists OR the pool needs an apply
+		// (pending/error, or a live pool whose socket vanished: JAB-388).
+		if pool == nil || r.poolNeedsApply(ctx, user, pool, true, byUser[user.ID]) {
 			usersNeedingPools = append(usersNeedingPools, user)
 		}
 
@@ -1749,9 +1812,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			r.log.Info("created default PHP pool for user", "user_id", user.ID, "pool_id", pool.ID)
 		}
 
-		// Skip a healthy active pool; but self-heal one whose socket vanished
+		// Skip a healthy live pool; but self-heal one whose socket vanished
 		// (JAB-388) by falling through to re-apply.
-		if pool.Status == "active" && !r.activePoolSocketMissing(ctx, user, pool, true) {
+		if !r.poolNeedsApply(ctx, user, pool, true, byUser[user.ID]) {
 			continue
 		}
 
@@ -1808,6 +1871,7 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []
 		return nil
 	}
 
+	byUser := r.domainsByUser(ctx)
 	processed := 0
 	for i := range allUsers {
 		user := &allUsers[i]
@@ -1853,8 +1917,7 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []
 			// Apply pending/error versioned pools; also self-heal an active one
 			// whose socket vanished (JAB-388) — otherwise a wiped-but-active pool
 			// is skipped forever and only manual reapply-all recovers it.
-			if pool.Status == "pending" || pool.Status == "error" ||
-				r.activePoolSocketMissing(ctx, user, pool, false) {
+			if r.poolNeedsApply(ctx, user, pool, false, byUser[user.ID]) {
 				r.applyPHPPool(ctx, user, pool, false)
 				processed++
 			}
@@ -2085,6 +2148,7 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 		Overrides: r.phpPoolIniOverrides,
 		Pools:     r.phpPools,
 		Packages:  r.packages,
+		Domains:   r.domains,
 	}
 	for i := range pools {
 		if aerr := phppoolops.ReconcileViaAgent(deps, pools[i]); aerr != nil {
@@ -2100,6 +2164,7 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 // applyPHPPool calls the agent to provision a PHP pool, waits for socket ready,
 // and triggers nginx regeneration for bound domains.
 func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool) {
+	r.poolAppliedAt.Store(pool.ID, time.Now())
 	if user.Username == nil || *user.Username == "" || user.IsAdmin {
 		errMsg := "user has no username"
 		r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
@@ -2167,6 +2232,24 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		if pkg, perr := r.packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
 			phppoolops.AddPoolDisableFunctions(params, pkg)
 		}
+	}
+
+	// GH #2680: the pool's sites. A domain whose vhost still renders on this pool
+	// (vhostPool) stays in the file after it was rebound away. A failed list
+	// fails closed: an apply without it would drop the sites' sections.
+	if r.domains != nil {
+		domains, _, derr := r.domains.ListByUserID(ctx, user.ID, repository.ListOptions{OmitHeavyColumns: true})
+		if derr != nil {
+			errMsg := fmt.Sprintf("list domains: %v", derr)
+			r.log.Error("failed to list domains for PHP pool sites", "pool_id", pool.ID, "err", derr)
+			r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+			return
+		}
+		keep := func(domainID string) bool {
+			v, ok := r.vhostPool.Load(domainID)
+			return ok && v == pool.ID
+		}
+		phppoolops.AddPoolSites(params, *pool, phppoolops.PoolSites(*pool, username, isDefault, domains, keep))
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -2373,7 +2456,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// Determine PHP configuration from domain's pool binding
 	hasPHP := false
 	var phpVersion string
-	var fpmSocket string
+	var fpmSocket, fpmSiteSocket string
 	var boundPoolID string
 	if domain.PHPPoolID != nil && r.phpPools != nil {
 		phpCtx, phpCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -2396,6 +2479,11 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 			}
 			listCancel()
 			fpmSocket = models.PoolSocketPath(username, pool.PHPVersion, isDefault)
+			// GH #2680: the domain's own socket once it is up. The agent moves
+			// the vhost to it only then, so PHP never points at a missing socket.
+			if site := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, domain.ID); site != "" && r.socketReady(ctx, site, 0, 0) {
+				fpmSiteSocket = site
+			}
 		}
 	}
 
@@ -2408,8 +2496,10 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		// GH #329: explicit FPM socket for the domain's bound pool. Empty for
 		// static domains; the agent falls back to the legacy per-user socket
 		// when unset, so older callers stay byte-identical.
-		"fpm_socket": fpmSocket,
-		"is_enabled": domain.IsEnabled,
+		"fpm_socket":      fpmSocket,
+		"fpm_site_socket": fpmSiteSocket,
+		"domain_id":       domain.ID,
+		"is_enabled":      domain.IsEnabled,
 		// ADR-0108 per-domain nginx FastCGI micro-cache opt-in. The
 		// agent renders the cache + bypass directives only when true;
 		// false ⇒ vhost byte-identical to the pre-0108 shape.

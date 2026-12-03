@@ -35,6 +35,8 @@ func phpPoolReconcileDeps() phppoolops.ReconcileDeps {
 		// GH #1422: carry the package exec-functions opt-out so a CLI pool
 		// reconcile matches the HTTP path and doesn't re-lock disable_functions.
 		Packages: repository.NewPackageRepository(sharedDB),
+		// GH #2680: the pool's sites ride along, or the apply drops their sections.
+		Domains: repository.NewDomainRepository(sharedDB),
 	}
 }
 

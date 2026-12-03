@@ -298,7 +298,7 @@ func TestPerUserFPMConfig(t *testing.T) {
 	os.Setenv("JABALI_FPM_CONFIG_ROOT", filepath.Join(tmpDir, "fpm"))
 	defer os.Unsetenv("JABALI_FPM_CONFIG_ROOT")
 
-	if err := writePerUserFPMConfig("testuser", "8.5"); err != nil {
+	if err := writePerUserFPMConfig("testuser", "8.5", 20); err != nil {
 		t.Fatalf("writePerUserFPMConfig failed: %v", err)
 	}
 
@@ -325,6 +325,16 @@ func TestPerUserFPMConfig(t *testing.T) {
 	// GH #2680: without it a reload (USR2) left in-flight requests hanging.
 	if !strings.Contains(contentStr, "\nprocess_control_timeout = 10s\n") {
 		t.Errorf("config missing process_control_timeout = 10s:\n%s", contentStr)
+	}
+	// GH #2680: the account total is the master-wide cap.
+	if !strings.Contains(contentStr, "\nprocess.max = 20\n") {
+		t.Errorf("config missing process.max = 20:\n%s", contentStr)
+	}
+	if err := writePerUserFPMConfig("testuser", "8.5", 0); err != nil {
+		t.Fatalf("writePerUserFPMConfig(0) failed: %v", err)
+	}
+	if b, _ := os.ReadFile(confPath); strings.Contains(string(b), "process.max") {
+		t.Errorf("process.max must be omitted when the cap is 0:\n%s", b)
 	}
 }
 
@@ -378,7 +388,7 @@ func TestPoolHelpersSlugKeyed(t *testing.T) {
 	const slug = "alice-php8.2"
 
 	// Per-master FPM config keyed by slug.
-	if err := writePerUserFPMConfig(slug, "8.2"); err != nil {
+	if err := writePerUserFPMConfig(slug, "8.2", 0); err != nil {
 		t.Fatalf("writePerUserFPMConfig: %v", err)
 	}
 	conf, err := os.ReadFile(filepath.Join(tmp, "fpm", slug+".conf"))

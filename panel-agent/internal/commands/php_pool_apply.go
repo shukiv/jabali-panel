@@ -67,6 +67,12 @@ type phpPoolApplyParams struct {
 	// step-debug/remote-connect. Requires xdebug.so installed; the agent refuses
 	// to enable it otherwise so the master can't crash-loop on a missing .so.
 	XdebugEnabled bool `json:"xdebug_enabled,omitempty"`
+	// Sites are the domains bound to this pool (GH #2680). Each gets its own
+	// pool section and socket; the account section keeps its own socket.
+	Sites []poolSite `json:"sites"`
+	// ProcessMax is the master-wide process.max (GH #2680): the account's
+	// pm.max_children, so the sites' caps share the same total.
+	ProcessMax uint32 `json:"process_max"`
 }
 
 // phpExtNameRE bounds an extension name to a safe module identifier before it is
@@ -409,7 +415,7 @@ func writeVersionPinFile(username, version string) error {
 }
 
 // writePerUserFPMConfig writes the per-user FPM config that includes only this user's pool.
-func writePerUserFPMConfig(username, version string) error {
+func writePerUserFPMConfig(username, version string, processMax uint32) error {
 	fpmConfRoot := os.Getenv("JABALI_FPM_CONFIG_ROOT")
 	if fpmConfRoot == "" {
 		fpmConfRoot = "/etc/jabali-panel/fpm"
@@ -421,6 +427,12 @@ func writePerUserFPMConfig(username, version string) error {
 	fpmConfPath := filepath.Join(fpmConfRoot, username+".conf")
 	poolConfigPath := fmt.Sprintf("/etc/php/%s/fpm/pool.d/jabali-%s.conf", version, username)
 
+	// process.max caps the workers of all pools in this master (GH #2680).
+	processMaxLine := ""
+	if processMax > 0 {
+		processMaxLine = fmt.Sprintf("process.max = %d\n", processMax)
+	}
+
 	confContent := fmt.Sprintf(`[global]
 pid = /run/php/jabali-%s/fpm.pid
 error_log = /var/log/php-fpm-%s.log
@@ -428,10 +440,10 @@ daemonize = no
 ; A reload lets running requests finish for up to 10 s (GH #2680). At the
 ; default 0 they were left hanging; the account's sites wait at most this long.
 process_control_timeout = 10s
-
+%s
 ; Include only this user's pool file — prevents multi-master-loads-all-pools bug.
 include=%s
-`, username, username, poolConfigPath)
+`, username, username, processMaxLine, poolConfigPath)
 
 	if err := os.WriteFile(fpmConfPath, []byte(confContent), 0644); err != nil {
 		return fmt.Errorf("failed to write per-user fpm config: %w", err)
@@ -575,6 +587,21 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 	isVersioned := slug != p.Username
+
+	for _, s := range p.Sites {
+		if !ulidRE.MatchString(strings.ToUpper(s.ID)) {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInvalidArgument,
+				Message: "invalid site id",
+			}
+		}
+		if s.MaxChildren == 0 {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInvalidArgument,
+				Message: "site max_children must be > 0",
+			}
+		}
+	}
 
 	poolDir := fmt.Sprintf("/etc/php/%s/fpm/pool.d/", p.PHPVersion)
 	if info, err := os.Stat(poolDir); err != nil || !info.IsDir() {
@@ -823,8 +850,8 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		spec.AdminValues = merged
 	}
 
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, spec); err != nil {
+	conf, siteSockets, err := renderPoolSections(tmpl, spec, p.Sites)
+	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to render pool template: %v", err),
@@ -832,7 +859,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the pool config file.
-	if err := os.WriteFile(poolConfigPath, []byte(buf.String()), 0644); err != nil {
+	if err := os.WriteFile(poolConfigPath, []byte(conf), 0644); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write pool config: %v", err),
@@ -840,7 +867,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the per-user FPM config (includes only this user's pool).
-	if err := writePerUserFPMConfig(slug, p.PHPVersion); err != nil {
+	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write per-user fpm config: %v", err),
@@ -909,6 +936,8 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: err.Error(),
 		}
 	}
+	// Sockets of sites that left the pool go once the master has dropped them.
+	pruneSiteSockets(filepath.Dir(socketPath), siteSockets)
 
 	// A changed Xdebug state needs a FULL restart — a USR2 reload (which
 	// restartOrReloadUserFPM may have done for an unchanged version) never

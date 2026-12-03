@@ -1,0 +1,232 @@
+package commands
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"text/template"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+)
+
+// Two real-format ULIDs (26 chars, Crockford base32).
+const (
+	testSiteIDA = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	testSiteIDB = "01BX5ZZKBKACTAV9WEVGEMMVRY"
+)
+
+func loadRepoPoolTemplate(t *testing.T) *template.Template {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "install", "php", "jabali-php-pool.conf.tmpl"))
+	if err != nil {
+		t.Fatalf("read repo pool template: %v", err)
+	}
+	tmpl, err := template.New("pool").Parse(string(b))
+	if err != nil {
+		t.Fatalf("parse repo pool template: %v", err)
+	}
+	return tmpl
+}
+
+// testAccountSpec is a dynamic account pool, as the panel sends it.
+func testAccountSpec() phpPoolSpecTemplate {
+	return phpPoolSpecTemplate{
+		PoolName:                       "jabali-alice",
+		User:                           "alice",
+		Group:                          "alice",
+		SocketPath:                     "/run/php/jabali-alice/fpm.sock",
+		PmMode:                         "dynamic",
+		PmMaxChildren:                  20,
+		ProcessIdleTimeoutSeconds:      60,
+		PmStartServers:                 4,
+		PmMinSpareServers:              2,
+		PmMaxSpareServers:              6,
+		RequestTerminateTimeoutSeconds: 330,
+		DisableFunctions:               defaultDisableFunctions,
+	}
+}
+
+// sectionOf returns the text of the [name] section, up to the next header.
+func sectionOf(t *testing.T, conf, name string) string {
+	t.Helper()
+	head := "[" + name + "]\n"
+	i := strings.Index(conf, head)
+	if i < 0 {
+		t.Fatalf("no section [%s] in:\n%s", name, conf)
+	}
+	rest := conf[i:]
+	if j := strings.Index(rest[len(head):], "\n["); j >= 0 {
+		rest = rest[:len(head)+j+1]
+	}
+	return rest
+}
+
+func TestRenderPoolSectionsNoSitesUnchanged(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+
+	var want strings.Builder
+	if err := tmpl.Execute(&want, spec); err != nil {
+		t.Fatal(err)
+	}
+	got, kept, err := renderPoolSections(tmpl, spec, nil)
+	if err != nil {
+		t.Fatalf("renderPoolSections: %v", err)
+	}
+	if got != want.String() {
+		t.Errorf("no sites must render the account section exactly as before")
+	}
+	if len(kept) != 0 {
+		t.Errorf("kept sockets = %v, want none", kept)
+	}
+}
+
+func TestRenderPoolSectionsAddsSiteSections(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	sites := []poolSite{
+		{ID: testSiteIDA, Name: "example.com", MaxChildren: 4},
+		{ID: testSiteIDB, Name: "blog.example.net", MaxChildren: 4},
+	}
+
+	conf, kept, err := renderPoolSections(tmpl, spec, sites)
+	if err != nil {
+		t.Fatalf("renderPoolSections: %v", err)
+	}
+
+	account := sectionOf(t, conf, "jabali-alice")
+	for _, want := range []string{"pm = ondemand", "pm.max_children = 20", "pm.process_idle_timeout = 60s"} {
+		if !strings.Contains(account, want) {
+			t.Errorf("account section missing %q:\n%s", want, account)
+		}
+	}
+	if strings.Contains(account, "pm.start_servers") {
+		t.Errorf("account section must drop start_servers once it is ondemand:\n%s", account)
+	}
+
+	site := sectionOf(t, conf, "example.com")
+	for _, want := range []string{
+		"listen = /run/php/jabali-alice/s-01arz3ndektsv4rrffq69g5fav.sock",
+		"listen.owner = alice",
+		"pm = ondemand",
+		"pm.max_children = 4",
+		"user = alice",
+		"php_admin_value[open_basedir] = /home/alice:/run/mysqld/mysqld.sock:/tmp:/var/tmp:/run/jabali-wp-purge",
+		"php_admin_value[disable_functions] = " + defaultDisableFunctions,
+	} {
+		if !strings.Contains(site, want) {
+			t.Errorf("site section missing %q:\n%s", want, site)
+		}
+	}
+	if strings.Contains(site, "pm.start_servers") {
+		t.Errorf("site section must not carry start_servers:\n%s", site)
+	}
+
+	sectionOf(t, conf, "blog.example.net")
+
+	wantKept := []string{
+		"/run/php/jabali-alice/s-01arz3ndektsv4rrffq69g5fav.sock",
+		"/run/php/jabali-alice/s-01bx5zzkbkactav9wevgemmvry.sock",
+	}
+	if strings.Join(kept, "\n") != strings.Join(wantKept, "\n") {
+		t.Errorf("kept sockets = %v, want %v", kept, wantKept)
+	}
+}
+
+func TestRenderPoolSectionsNameCollisionUsesID(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	sites := []poolSite{
+		{ID: testSiteIDA, Name: "example.com", MaxChildren: 4},
+		{ID: testSiteIDB, Name: "example.com", MaxChildren: 4},
+	}
+	conf, _, err := renderPoolSections(tmpl, testAccountSpec(), sites)
+	if err != nil {
+		t.Fatalf("renderPoolSections: %v", err)
+	}
+	sectionOf(t, conf, "example.com")
+	sectionOf(t, conf, "s-01bx5zzkbkactav9wevgemmvry")
+}
+
+func TestRenderPoolSectionsSkipsLongSocketPath(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	// 9 + 70 = 79 bytes of directory: the site socket would be 113 bytes (>= 108).
+	spec.SocketPath = "/run/php/" + strings.Repeat("a", 70) + "/fpm.sock"
+	sites := []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 4}}
+
+	conf, kept, err := renderPoolSections(tmpl, spec, sites)
+	if err != nil {
+		t.Fatalf("renderPoolSections: %v", err)
+	}
+	if strings.Contains(conf, "example.com") || strings.Contains(conf, "s-01arz3ndektsv4rrffq69g5fav") {
+		t.Errorf("a site whose socket path is too long must get no section:\n%s", conf)
+	}
+	if len(kept) != 0 {
+		t.Errorf("kept sockets = %v, want none", kept)
+	}
+}
+
+func TestPoolApplyRejectsBadSiteID(t *testing.T) {
+	tests := []struct {
+		name    string
+		sites   []poolSite
+		wantMsg string
+	}{
+		{
+			name:    "site id is not a ULID",
+			sites:   []poolSite{{ID: "../../etc/passwd", Name: "example.com", MaxChildren: 4}},
+			wantMsg: "site id",
+		},
+		{
+			name:    "site max_children is zero",
+			sites:   []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 0}},
+			wantMsg: "max_children",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params, _ := json.Marshal(phpPoolApplyParams{
+				Username:                  "alice",
+				PHPVersion:                "8.4",
+				PmMode:                    "ondemand",
+				PmMaxChildren:             20,
+				ProcessIdleTimeoutSeconds: 60,
+				Sites:                     tt.sites,
+			})
+			_, err := phpPoolApplyHandler(context.Background(), params)
+			aerr, ok := err.(*agentwire.AgentError)
+			if !ok || aerr.Code != agentwire.CodeInvalidArgument {
+				t.Fatalf("want InvalidArgument, got %v", err)
+			}
+			if !strings.Contains(aerr.Message, tt.wantMsg) {
+				t.Errorf("message %q does not name the bad site field (%q)", aerr.Message, tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestPruneSiteSockets(t *testing.T) {
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "s-01arz3ndektsv4rrffq69g5fav.sock")
+	stale := filepath.Join(dir, "s-01bx5zzkbkactav9wevgemmvry.sock")
+	account := filepath.Join(dir, "fpm.sock")
+	for _, p := range []string{keep, stale, account} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pruneSiteSockets(dir, []string{keep})
+
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale site socket must be removed, stat err=%v", err)
+	}
+	for _, p := range []string{keep, account} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must survive pruning: %v", filepath.Base(p), err)
+		}
+	}
+}

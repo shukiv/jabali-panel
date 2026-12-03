@@ -107,6 +107,13 @@ func TestDomainFPMPool(t *testing.T) {
 			t.Fatalf("got %+v, %v", p, err)
 		}
 	})
+	t.Run("per-site socket takes the pool of its account", func(t *testing.T) {
+		poolFixture(t, vhostWith("/run/php/jabali-bob/s-01arz3ndektsv4rrffq69g5fav.sock"), "8.4/fpm/pool.d/jabali-bob.conf")
+		p, err := domainFPMPool("cloud.example.com", "bob")
+		if err != nil || p.Socket != "/run/php/jabali-bob/s-01arz3ndektsv4rrffq69g5fav.sock" || p.PHPVersion != "8.4" {
+			t.Fatalf("got %+v, %v", p, err)
+		}
+	})
 	for name, tc := range map[string]struct {
 		vhost string
 		confs []string

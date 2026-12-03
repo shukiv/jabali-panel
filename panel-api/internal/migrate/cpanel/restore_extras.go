@@ -34,6 +34,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/forwarderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/redirects"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -402,7 +403,7 @@ func ImportExtras(
 				isDefault = list[0].ID == pool.ID
 			}
 			slug := models.PoolSlug(targetUsername, version, isDefault)
-			if _, err := agentCli.Call(ctx, "php.pool.apply", map[string]any{
+			applyParams := map[string]any{
 				"username":                     targetUsername,
 				"slug":                         slug,
 				"php_version":                  version,
@@ -413,7 +414,16 @@ func ImportExtras(
 				"pm_min_spare_servers":         pool.PmMinSpareServers,
 				"pm_max_spare_servers":         pool.PmMaxSpareServers,
 				"additive":                     !isDefault, // GH #329: default pool non-additive; versioned pools keep siblings
-			}); err != nil {
+			}
+			// GH #2680: keep the sites of a pool that already has them, or this
+			// apply would drop their sections. A failed list skips the apply.
+			poolDomains, _, lerr := domainsRepo.ListByUserID(ctx, targetUserID, repository.ListOptions{OmitHeavyColumns: true})
+			if lerr != nil {
+				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:list_domains:%v", version, lerr))
+				continue
+			}
+			phppoolops.AddPoolSites(applyParams, *pool, phppoolops.PoolSites(*pool, targetUsername, isDefault, poolDomains, nil))
+			if _, err := agentCli.Call(ctx, "php.pool.apply", applyParams); err != nil {
 				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:%v", version, err))
 				continue
 			}
