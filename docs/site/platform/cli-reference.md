@@ -2414,6 +2414,37 @@ Check a pending domain's TXT record through the public resolvers now
 jabali domain ownership verify <domain-name|domain-id>
 ```
 
+#### `jabali domain php-dedicated`
+
+Admin: dedicated PHP-FPM master per domain (own CPU cap)
+
+```
+jabali domain php-dedicated
+```
+
+##### `jabali domain php-dedicated set`
+
+Turn a domain's dedicated PHP master on or off, or set its CPU cap
+
+```
+jabali domain php-dedicated set [<domain-name-or-id>] (--on | --off) [--cpu N|default] | set --all --off [flags]
+```
+
+**Flags:**
+
+- `--all` — every dedicated domain (with --off only)
+- `--cpu` — CPU cap in percent (1 to the account's CPU quota), or default
+- `--off` — turn the dedicated master off (the section returns)
+- `--on` — turn the dedicated master on
+
+##### `jabali domain php-dedicated show`
+
+Show a domain's dedicated PHP master: state, CPU cap, workers left
+
+```
+jabali domain php-dedicated show <domain-name-or-id>
+```
+
 #### `jabali domain php-limits`
 
 Admin: per-domain PHP limits (site worker cap)
