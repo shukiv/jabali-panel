@@ -3459,6 +3459,27 @@ d /run/jabali-webdav 0755 root root -'
   _ok "jabali slices installed"
 }
 
+# ensure_fpm_process_control_timeout — GH #2680: a php-fpm master lets running
+# requests finish for up to 10 s on a reload. At the default 0 a request in
+# flight during `systemctl reload jabali-fpm@<slug>` was left hanging. The agent
+# writes the line into every master it writes (writePerUserFPMConfig) and
+# install_phpmyadmin_fpm_pool into pma.conf; this adds it to masters written
+# before. No reload here: it takes effect once a master reloads or restarts.
+ensure_fpm_process_control_timeout() {
+  local f
+  for f in /etc/jabali-panel/fpm/*.conf; do
+    [[ -f "$f" ]] || continue
+    if grep -q '^process_control_timeout' "$f"; then
+      continue
+    fi
+    if sed -i '/^\[global\]$/a process_control_timeout = 10s' "$f"; then
+      _log "fpm: process_control_timeout = 10s added to $f"
+    else
+      _warn "fpm: could not add process_control_timeout to $f"
+    fi
+  done
+}
+
 # Install the FPM pool config template. Must run AFTER
 # clone_or_update_repo because the template file lives under $REPO_DIR.
 # The agent reads this path at runtime via php.pool.apply.
@@ -9362,6 +9383,7 @@ POOLEOF
 pid = /run/php/jabali-pma/fpm.pid
 error_log = /var/log/php-fpm-pma.log
 daemonize = no
+process_control_timeout = 10s
 include=/etc/php/${pma_phpver}/fpm/pool.d/jabali-pma.conf
 FPMEOF
   chmod 0644 /etc/jabali-panel/fpm/pma.conf
@@ -18935,6 +18957,10 @@ provision_new_software() {
   # copy; the reconciler re-renders each pool from the installed template on its
   # next tick. Without this, only fresh installs would get the new defaults.
   declare -f install_php_pool_template >/dev/null 2>&1 && install_php_pool_template
+  # GH #2680: masters written before the agent added the reload wait.
+  if declare -f ensure_fpm_process_control_timeout >/dev/null 2>&1; then
+    ensure_fpm_process_control_timeout
+  fi
 
   # GH #254: whois binary backs the admin Domain "Information" modal
   # (domain.whois agent command). Fresh installs get it from

@@ -425,6 +425,9 @@ func writePerUserFPMConfig(username, version string) error {
 pid = /run/php/jabali-%s/fpm.pid
 error_log = /var/log/php-fpm-%s.log
 daemonize = no
+; A reload lets running requests finish for up to 10 s (GH #2680). At the
+; default 0 they were left hanging; the account's sites wait at most this long.
+process_control_timeout = 10s
 
 ; Include only this user's pool file — prevents multi-master-loads-all-pools bug.
 include=%s
