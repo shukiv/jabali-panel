@@ -94,3 +94,28 @@ func TestWithVhostFPMSocketMovesToSiteSocket(t *testing.T) {
 		t.Errorf("snippet does not pass to the site socket:\n%s", got)
 	}
 }
+
+// GH #2680: a dedicated master's socket is /run/php/jabali-<slug>-s<ULID>/fpm.sock.
+// Only its owner's socket counts as the owner's pool (decision 6: exact owner).
+func TestOwnerPoolSocketDedicatedMaster(t *testing.T) {
+	const ulid = "01m8vp1fn0hdymv0hq2j5p7bq0"
+	tests := []struct {
+		name   string
+		socket string
+		owner  string
+		want   bool
+	}{
+		{"default-version dedicated", "/run/php/jabali-alice-s" + ulid + "/fpm.sock", "alice", true},
+		{"versioned dedicated", "/run/php/jabali-alice-php8.2-s" + ulid + "/fpm.sock", "alice", true},
+		{"another account's dedicated", "/run/php/jabali-bob-s" + ulid + "/fpm.sock", "alice", false},
+		{"prefix-sharing account", "/run/php/jabali-alicex-s" + ulid + "/fpm.sock", "alice", false},
+		{"dedicated socket with a bad ULID", "/run/php/jabali-alice-s" + "ilo0" + ulid[4:] + "/fpm.sock", "alice", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ownerPoolSocket(tt.socket, tt.owner); got != tt.want {
+				t.Errorf("ownerPoolSocket(%q, %q) = %v, want %v", tt.socket, tt.owner, got, tt.want)
+			}
+		})
+	}
+}

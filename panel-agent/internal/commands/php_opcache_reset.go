@@ -38,7 +38,7 @@ func phpOpcacheResetHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	// Defense in depth: the slug must belong to this user, so a tenant can never
 	// restart another user's FPM master by crafting a slug.
-	if p.Slug != p.Username && !strings.HasPrefix(p.Slug, p.Username+"-php") {
+	if usernameForSlug(p.Slug) != p.Username {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "slug does not belong to username"}
 	}
 	service := fmt.Sprintf("jabali-fpm@%s.service", p.Slug)

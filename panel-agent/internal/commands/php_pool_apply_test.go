@@ -456,3 +456,28 @@ func TestPoolApplyRejectsControlCharInAdminValue(t *testing.T) {
 		t.Fatalf("clean overrides refused: %v", err)
 	}
 }
+
+// Decision 6 / section 1: apply accepts a dedicated slug only for its owner,
+// and accepts the widened length (32-char user + -php10.10 + -s<ULID>).
+func TestPoolApplyDedicatedSlugOwnership(t *testing.T) {
+	mk := func(user, slug string) error {
+		raw, _ := json.Marshal(phpPoolApplyParams{
+			Username: user, PHPVersion: "8.4", Slug: slug, PmMode: "ondemand",
+			PmMaxChildren: 4, ProcessIdleTimeoutSeconds: 60,
+		})
+		_, err := phpPoolApplyHandler(context.Background(), raw)
+		return err
+	}
+	if err := mk("alice", "bob-s"+dedUlid); err == nil {
+		t.Fatal("apply accepted bob's dedicated slug for alice")
+	} else if ae, ok := err.(*agentwire.AgentError); !ok || ae.Code != agentwire.CodeInvalidArgument {
+		t.Fatalf("foreign slug: want InvalidArgument, got %v", err)
+	}
+	long := "abcdefghijklmnopqrstuvwxyz012345" // 32 chars
+	if len(long) != 32 {
+		t.Fatal("fixture length")
+	}
+	if !phpPoolSlugRegex.MatchString(long + "-php10.10-s" + dedUlid) {
+		t.Fatal("69-char dedicated slug rejected by phpPoolSlugRegex")
+	}
+}

@@ -22,6 +22,10 @@ func TestPHPOpcacheReset_Validation(t *testing.T) {
 		{"slug traversal", phpOpcacheResetParams{Username: "alice", Slug: "../bob"}, true},
 		{"slug of another user", phpOpcacheResetParams{Username: "alice", Slug: "bob"}, true},
 		{"versioned slug of another user", phpOpcacheResetParams{Username: "alice", Slug: "bob-php8.4"}, true},
+		{"dedicated master ok", phpOpcacheResetParams{Username: "alice", Slug: "alice-s01m8vp1fn0hdymv0hq2j5p7bq0"}, false},
+		{"versioned dedicated master ok", phpOpcacheResetParams{Username: "alice", Slug: "alice-php8.4-s01m8vp1fn0hdymv0hq2j5p7bq0"}, false},
+		{"dedicated master of another user", phpOpcacheResetParams{Username: "alice", Slug: "bob-s01m8vp1fn0hdymv0hq2j5p7bq0"}, true},
+		{"dedicated master of a prefix-sharing user", phpOpcacheResetParams{Username: "alice", Slug: "alicex-s01m8vp1fn0hdymv0hq2j5p7bq0"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

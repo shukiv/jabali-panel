@@ -21,19 +21,34 @@ var systemReservedFPMSlugs = map[string]bool{
 	"pma": true,
 }
 
-// versionedSlugRe matches a versioned pool slug ("alice-php8.2") and captures
-// the owning username. Usernames themselves cannot contain "-" or "." (see
-// phpPoolUsernameRegex), so the split is unambiguous.
-var versionedSlugRe = regexp.MustCompile(`^(.+)-php[0-9]+\.[0-9]+$`)
+// poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
+// username: usernames cannot contain "-" or "." (phpPoolUsernameRegex), so the
+// split is unambiguous. An optional "-php<X.Y>" is a versioned master; an
+// optional "-s<ULID>" is a dedicated per-site master (ULID lowercase, Crockford
+// alphabet, which the panel writes).
+var poolSlugRE = regexp.MustCompile(`^([a-z][a-z0-9_]{0,31})(?:-php[0-9]+\.[0-9]+)?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
 
-// usernameForSlug returns the owning username for a pool slug. A versioned slug
-// ("alice-php8.2") maps to its base username ("alice"); a default slug is the
-// username itself.
+// usernameForSlug returns the owning username for a pool slug. "alice",
+// "alice-php8.2" and "alice-php8.2-s<ULID>" all map to "alice". A slug outside
+// the grammar maps to itself, so it never matches a real username.
+//
+// Decision 6: a legal user named "a-s<ULID>" has no pool, but its name also
+// parses as owner "a". Every ownership check must compare
+// usernameForSlug(slug) == user exactly, never a prefix or glob match alone.
 func usernameForSlug(slug string) string {
-	if m := versionedSlugRe.FindStringSubmatch(slug); m != nil {
+	if m := poolSlugRE.FindStringSubmatch(slug); m != nil {
 		return m[1]
 	}
 	return slug
+}
+
+// dedicatedSlugSuffixRE is the "-s<ULID>" tail of a dedicated per-site master
+// slug (GH #2680). baseSlug strips it, leaving the default or versioned slug.
+var dedicatedSlugSuffixRE = regexp.MustCompile(`-s[0-9a-hjkmnp-tv-z]{26}$`)
+
+// baseSlug returns a pool slug without its dedicated "-s<ULID>" tail.
+func baseSlug(slug string) string {
+	return dedicatedSlugSuffixRE.ReplaceAllString(slug, "")
 }
 
 // removePoolRuntimeDir removes a pool's runtime dir, /run/php/jabali-<slug>
@@ -62,7 +77,8 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
 		return
 	}
-	isVersioned := versionedSlugRe.MatchString(slug)
+	// Any slug that is not the bare username owns a drop-in dir of its own.
+	isVersioned := usernameForSlug(slug) != slug
 
 	// Stop + disable the FPM master.
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
@@ -112,7 +128,9 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 }
 
 // reapUserFPMPools tears down every FPM pool owned by username — the default
-// pool (slug == username) plus any versioned masters ("<username>-phpX.Y").
+// pool (slug == username), versioned masters ("<username>-phpX.Y") and
+// dedicated per-site masters ("<username>-s<ULID>"). Each candidate must parse
+// back to username exactly (decision 6).
 // Called from user.delete so a deleted user leaves no orphaned pool behind
 // (GH #686: the stale version-pin file otherwise inflated the PHP Manager
 // "FPM workers" count).
@@ -128,7 +146,7 @@ func reapUserFPMPools(ctx context.Context, username string) {
 	if fpmConfRoot == "" {
 		fpmConfRoot = "/etc/jabali-panel/fpm"
 	}
-	if matches, err := filepath.Glob(filepath.Join(fpmConfRoot, username+"-php*.conf")); err == nil {
+	if matches, err := filepath.Glob(filepath.Join(fpmConfRoot, username+"-*.conf")); err == nil {
 		for _, path := range matches {
 			slug := strings.TrimSuffix(filepath.Base(path), ".conf")
 			if usernameForSlug(slug) == username {

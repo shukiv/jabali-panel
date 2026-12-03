@@ -81,10 +81,11 @@ func ownerPoolSocket(socket, owner string) bool {
 	if m == nil || owner == "" {
 		return false
 	}
-	if m[1] == owner {
+	slug := baseSlug(m[1]) // a dedicated master (GH #2680) belongs to its base slug's owner
+	if slug == owner {
 		return true
 	}
-	ver, ok := strings.CutPrefix(m[1], owner+"-php")
+	ver, ok := strings.CutPrefix(slug, owner+"-php")
 	if !ok {
 		return false
 	}

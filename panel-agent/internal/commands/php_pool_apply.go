@@ -140,7 +140,7 @@ var phpPoolUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // regex that also permits the "-php<X.Y>" versioned suffix (dot + hyphen).
 // Panel constructs slugs as "<user>-php<version>"; the regex is defense in
 // depth against a malformed slug ever reaching a filesystem path.
-var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
 
 // adminValueAllowlist is the set of allowed php_admin_value directives.
 var adminValueAllowlist = map[string]bool{
@@ -584,6 +584,14 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: "invalid slug format",
+		}
+	}
+	// A slug must belong to this account: a dedicated master of another user
+	// would otherwise be written under this user's name (GH #2680).
+	if usernameForSlug(slug) != p.Username {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: "slug does not belong to this username",
 		}
 	}
 	isVersioned := slug != p.Username
