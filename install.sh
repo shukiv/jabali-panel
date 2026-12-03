@@ -3507,7 +3507,7 @@ install_php_pool_template() {
   # skips already-active pools and only NEW pools would pick up the change.
   if [[ "$template_changed" == 1 ]] && command -v mariadb >/dev/null 2>&1; then
     if mariadb -N -e "SELECT 1 FROM information_schema.tables WHERE table_schema='jabali_panel' AND table_name='php_pools' LIMIT 1" 2>/dev/null | grep -q 1; then
-      mariadb jabali_panel -e "UPDATE php_pools SET status='pending' WHERE status='active';" 2>/dev/null \
+      mariadb jabali_panel -e "UPDATE php_pools SET status='pending' WHERE status IN ('active','ready');" 2>/dev/null \
         && _ok "pool template changed — flagged active pools for re-render" \
         || _warn "could not flag pools for re-render (non-fatal)"
     fi

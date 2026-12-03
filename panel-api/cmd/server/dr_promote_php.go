@@ -53,7 +53,7 @@ func missingPHPVersions(required, installed []string) []string {
 	return out
 }
 
-// markActivePoolsPending flips every active php_pools row to pending so the
+// markActivePoolsPending flips every active or ready php_pools row to pending so the
 // reconciler re-renders it from the current template. Shared by
 // `jabali php pool reapply-all` (GH #401) and promote (GH #1169). Returns the
 // count flipped.
@@ -64,7 +64,8 @@ func markActivePoolsPending(ctx context.Context, repo repository.PHPPoolReposito
 	}
 	n := 0
 	for i := range pools {
-		if pools[i].Status != "active" {
+		// GH #2680: a ready pool is re-applied too, so it gets its site sections.
+		if pools[i].Status != "active" && pools[i].Status != "ready" {
 			continue
 		}
 		if serr := repo.SetStatus(ctx, pools[i].ID, "pending", nil); serr != nil {
