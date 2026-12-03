@@ -101,6 +101,7 @@ func newDomainPHPDedicatedSetCmd() *cobra.Command {
 				v := uint32(n)
 				cpuVal = &v
 			}
+			cpuChanged := cmd.Flags().Changed("cpu")
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
 			if all {
@@ -110,28 +111,38 @@ func newDomainPHPDedicatedSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return setDedicated(ctx, dom, on, cpuVal)
+			return setDedicated(ctx, dom, on, cpuVal, dedicatedCPUWrite(cpuChanged, cpuVal, dom.PHPCPUQuotaPercent))
 		},
 	}
 	cmd.Flags().BoolVar(&on, "on", false, "turn the dedicated master on")
 	cmd.Flags().BoolVar(&off, "off", false, "turn the dedicated master off (the section returns)")
-	cmd.Flags().StringVar(&cpu, "cpu", "", "CPU cap in percent (1 to the account's CPU quota), or default")
+	cmd.Flags().StringVar(&cpu, "cpu", "", "CPU cap in percent (1 to the account's CPU quota); default clears it; omitted keeps the current cap")
 	cmd.Flags().BoolVar(&all, "all", false, "every dedicated domain (with --off only)")
 	return cmd
 }
 
-// setDedicated applies one domain's change: the shared rules, the DB write, the
-// audit, then the pool is marked pending for the sweep.
-func setDedicated(ctx context.Context, dom *models.Domain, enabled bool, cpu *uint32) error {
+// dedicatedCPUWrite is the cap the CLI stores. An omitted --cpu keeps the
+// domain's current cap; --cpu default (cpuVal nil, changed) clears it; a number sets it.
+func dedicatedCPUWrite(changed bool, cpuVal *uint32, current *uint32) *uint32 {
+	if !changed {
+		return current
+	}
+	return cpuVal
+}
+
+// setDedicated applies one domain's change: the shared rules on the value the
+// user passed (cpuVal), the DB write of write, the audit, then the pool is
+// marked pending for the sweep.
+func setDedicated(ctx context.Context, dom *models.Domain, enabled bool, cpuVal, write *uint32) error {
 	deps := dedicatedCLIDeps()
-	rej, err := phppoolops.CheckDedicated(ctx, deps, *dom, enabled, cpu)
+	rej, err := phppoolops.CheckDedicated(ctx, deps, *dom, enabled, cpuVal)
 	if err != nil {
 		return fmt.Errorf("check %s: %w", dom.Name, err)
 	}
 	if rej != nil {
 		return fmt.Errorf("%s: %s: %s", dom.Name, rej.Code, rej.Detail)
 	}
-	if err := domainRepoFromDB().SetPHPDedicated(ctx, dom.ID, enabled, cpu); err != nil {
+	if err := domainRepoFromDB().SetPHPDedicated(ctx, dom.ID, enabled, write); err != nil {
 		cliAuditErr(ctx, "domain.php_dedicated.set", "domain", dom.Name, &dom.UserID)
 		return fmt.Errorf("save domain: %w", err)
 	}
@@ -159,7 +170,8 @@ func setAllDedicatedOff(ctx context.Context) error {
 		if !dom.PHPDedicated {
 			continue
 		}
-		if err := setDedicated(ctx, dom, false, nil); err != nil {
+		// Downgrade keeps each cap: a disable validates nothing it does not change.
+		if err := setDedicated(ctx, dom, false, nil, dom.PHPCPUQuotaPercent); err != nil {
 			return err
 		}
 		n++

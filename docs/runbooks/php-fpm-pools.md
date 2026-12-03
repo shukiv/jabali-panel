@@ -208,7 +208,7 @@ You want to verify that PHP-FPM pool binding works end-to-end without automated 
 ### Verification
 The version shown in the phpinfo output changes after rebinding. If it doesn't, check that the nginx vhost config is using the new pool's socket (`systemctl reload nginx` may help).
 
-## Downgrade: turn off dedicated PHP masters before an older build
+## E. Downgrade: turn off dedicated PHP masters before an older build
 
 A dedicated PHP master (GH #2680) is a php-fpm process per domain. An older
 build does not know about it, and its orphan reaper would stop the masters
@@ -216,17 +216,21 @@ while vhosts still point at them (502s until the vhosts move back). Normal
 downgrades are refused by the schema guard, so this step is only for a
 hand-installed older build.
 
-**Symptom:** after installing an older build by hand, sites answer 502 and
+### Symptom
+
+After installing an older build by hand, sites answer 502 and
 `/run/php/jabali-<user>-s<id>/fpm.sock` is missing.
 
-**Diagnosis:**
+### Diagnosis
 
 ```bash
 jabali domain php-dedicated show <domain>
 systemctl list-units 'jabali-fpm@*' --no-legend
 ```
 
-**Fix** (before installing the older build):
+### Fix
+
+Before installing the older build, turn every dedicated domain off:
 
 ```bash
 jabali domain php-dedicated set --all --off
@@ -235,6 +239,8 @@ jabali domain php-dedicated set --all --off
 Then wait about 6 minutes: the sweep returns each section and the drain
 removes the masters. Install the older build after that.
 
-**Verification:** `jabali domain php-dedicated show <domain>` reports
-`dedicated=false` for every domain, and `systemctl list-units 'jabali-fpm@*'`
-lists only the account masters, not a per-domain `jabali-fpm@<user>-s<id>`.
+### Verification
+
+`jabali domain php-dedicated show <domain>` reports `dedicated=false` for every
+domain, and `systemctl list-units 'jabali-fpm@*'` lists only the account masters,
+not a per-domain `jabali-fpm@<user>-s<id>`.

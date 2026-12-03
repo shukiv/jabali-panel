@@ -2433,7 +2433,7 @@ jabali domain php-dedicated set [<domain-name-or-id>] (--on | --off) [--cpu N|de
 **Flags:**
 
 - `--all` — every dedicated domain (with --off only)
-- `--cpu` — CPU cap in percent (1 to the account's CPU quota), or default
+- `--cpu` — CPU cap in percent (1 to the account's CPU quota); default clears it; omitted keeps the current cap
 - `--off` — turn the dedicated master off (the section returns)
 - `--on` — turn the dedicated master on
 

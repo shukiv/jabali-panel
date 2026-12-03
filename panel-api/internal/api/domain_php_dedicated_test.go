@@ -75,6 +75,15 @@ func (dedLimits) FindByUserID(context.Context, string) (*models.UserLimitOverrid
 	return nil, repository.ErrNotFound
 }
 
+// dedLimitsDown fails every override read, as a broken database would.
+type dedLimitsDown struct {
+	repository.UserLimitOverrideRepository
+}
+
+func (dedLimitsDown) FindByUserID(context.Context, string) (*models.UserLimitOverride, error) {
+	return nil, errors.New("db down")
+}
+
 type dedFixture struct {
 	router  *gin.Engine
 	domains *dedRepo
@@ -87,6 +96,11 @@ type dedFixture struct {
 // newDedFixture: alice (u1, package pkg1) owns d1 and d2 on pool p1 (PHP 8.4,
 // pm_max_children poolCap). d1 is the site under test.
 func newDedFixture(t *testing.T, isAdmin bool, poolCap uint32) *dedFixture {
+	t.Helper()
+	return newDedFixtureWith(t, isAdmin, poolCap, dedLimits{})
+}
+
+func newDedFixtureWith(t *testing.T, isAdmin bool, poolCap uint32, limits repository.UserLimitOverrideRepository) *dedFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	f := &dedFixture{agent: &applyAgent{}, sched: &dedSched{ch: make(chan string, 8)}, isAdmin: isAdmin}
@@ -110,7 +124,7 @@ func newDedFixture(t *testing.T, isAdmin bool, poolCap uint32) *dedFixture {
 		Domains:             f.domains,
 		PHPPools:            f.pools,
 		PHPPoolIniOverrides: &mockPHPPoolIniOverrideRepo{},
-		LimitOverrides:      dedLimits{},
+		LimitOverrides:      limits,
 		Users:               users,
 		Packages:            packages,
 		Agent:               f.agent,
@@ -150,6 +164,49 @@ func TestDomainPHPDedicatedTenantForbidden(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 	assert.Empty(t, f.domains.sets)
 	assert.Empty(t, f.agent.recorded())
+}
+
+// A failed quota lookup is a 500, never "no quota": nothing is written or sent.
+func TestDomainPHPDedicatedQuotaLookupFailureIs500(t *testing.T) {
+	f := newDedFixtureWith(t, true, 20, dedLimitsDown{})
+	w := f.do(t, http.MethodGet, "d1", "")
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	w = f.do(t, http.MethodPut, "d1", `{"enabled":true}`)
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.Empty(t, f.domains.sets)
+	assert.Empty(t, f.agent.recorded())
+	assert.False(t, f.dom("d1").PHPDedicated)
+}
+
+// A tenant PATCH carrying the admin-only keys changes nothing and never reaches the setter.
+func TestDomainPHPDedicatedTenantPatchChangesNothing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base := newMockDomainRepo()
+	base.domains["d1"] = &models.Domain{ID: "d1", UserID: "u1", Name: "ex.test", IsEnabled: true}
+	repo := &dedRepo{mockDomainRepo: base, owned: map[string][]string{"u1": {"d1"}}}
+	r := gin.New()
+	v1 := r.Group("/api/v1")
+	v1.Use(func(c *gin.Context) { ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"}); c.Next() })
+	RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, ServerSettings: &mockServerSettingsRepo{getResult: &models.ServerSettings{}}})
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/domains/d1", bytes.NewBufferString(`{"php_dedicated":true,"php_cpu_quota_percent":7}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Less(t, w.Code, 500, w.Body.String())
+	assert.Empty(t, repo.sets, "the setter is never reached from a tenant PATCH")
+	assert.False(t, repo.domains["d1"].PHPDedicated)
+	assert.Nil(t, repo.domains["d1"].PHPCPUQuotaPercent)
+}
+
+// The automation and tenant structs carry neither key: their json tags are checked directly.
+func TestDomainPHPDedicatedNoFieldInAutomationStructs(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeOf(updateDomainRequest{}), reflect.TypeOf(automationDomainResult{})} {
+		for i := 0; i < typ.NumField(); i++ {
+			tag := typ.Field(i).Tag.Get("json")
+			assert.NotContains(t, []string{"php_dedicated", "php_cpu_quota_percent"}, tag, typ.Name())
+		}
+	}
 }
 
 func TestDomainPHPDedicatedGet(t *testing.T) {
@@ -267,23 +324,4 @@ func TestDomainPHPDedicatedDisableReturnsSection(t *testing.T) {
 		t.Fatal("no vhost re-render scheduled after the account re-apply")
 	}
 	assert.Contains(t, calledCommands(f.agent), "php.pool.apply", "the account pool re-applies so the section returns")
-}
-
-// Structs a tenant or automation request decodes into carry none of the
-// dedicated fields, and the domain's JSON never shows them.
-func TestDomainPHPDedicatedNotInTenantOrAutomationPayloads(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeOf(updateDomainRequest{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			tag := typ.Field(i).Tag.Get("json")
-			assert.NotContains(t, []string{"php_dedicated", "php_cpu_quota_percent"}, tag, typ.Name())
-		}
-	}
-	raw, err := json.Marshal(models.Domain{PHPDedicated: true, PHPCPUQuotaPercent: u32ptr(7)})
-	require.NoError(t, err)
-	assert.NotContains(t, string(raw), "php_dedicated")
-	assert.NotContains(t, string(raw), "php_cpu_quota_percent")
-
-	// A tenant PATCH body carrying them changes nothing: the request struct drops them.
-	var req updateDomainRequest
-	require.NoError(t, json.Unmarshal([]byte(`{"php_dedicated":true,"php_cpu_quota_percent":7}`), &req))
 }

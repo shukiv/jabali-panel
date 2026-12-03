@@ -68,6 +68,13 @@ func (h *domainPHPDedicatedHandler) deps() phppoolops.ReconcileDeps {
 	}
 }
 
+// wired reports whether every repository the handler reads is set. A partly
+// wired build answers 503 rather than panic (Agent is checked by PUT only).
+func (h *domainPHPDedicatedHandler) wired() bool {
+	c := h.cfg
+	return c.PHPPools != nil && c.Users != nil && c.PHPPoolIniOverrides != nil && c.LimitOverrides != nil && c.Packages != nil
+}
+
 func (h *domainPHPDedicatedHandler) socketUp(path string) bool {
 	if h.cfg.SocketReady != nil {
 		return h.cfg.SocketReady(path)
@@ -89,6 +96,10 @@ func (h *domainPHPDedicatedHandler) pool(ctx context.Context, dom *models.Domain
 }
 
 func (h *domainPHPDedicatedHandler) get(c *gin.Context) {
+	if !h.wired() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "php_dedicated_not_wired"})
+		return
+	}
 	ctx := c.Request.Context()
 	dom, ok := h.findDomain(c)
 	if !ok {
@@ -112,6 +123,10 @@ func (h *domainPHPDedicatedHandler) get(c *gin.Context) {
 }
 
 func (h *domainPHPDedicatedHandler) put(c *gin.Context) {
+	if !h.wired() || h.cfg.Agent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "php_dedicated_not_wired"})
+		return
+	}
 	var req domainPHPDedicatedRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})

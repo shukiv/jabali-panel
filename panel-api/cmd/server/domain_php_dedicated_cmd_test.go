@@ -33,3 +33,13 @@ func TestDomainPHPDedicatedSetFlagValidation(t *testing.T) {
 		})
 	}
 }
+
+// An omitted --cpu keeps the current cap, --cpu default clears it, a number sets it.
+func TestDedicatedCPUWrite(t *testing.T) {
+	cur := uint32(30)
+	seven := uint32(7)
+	assert.Equal(t, &cur, dedicatedCPUWrite(false, nil, &cur), "omitted keeps the cap")
+	assert.Nil(t, dedicatedCPUWrite(false, nil, nil), "omitted keeps no cap")
+	assert.Nil(t, dedicatedCPUWrite(true, nil, &cur), "--cpu default clears it")
+	assert.Equal(t, &seven, dedicatedCPUWrite(true, &seven, &cur), "--cpu N sets it")
+}
