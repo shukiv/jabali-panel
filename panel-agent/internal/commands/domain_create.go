@@ -32,7 +32,11 @@ type domainCreateParams struct {
 	// FPMSocket is the FPM Unix socket the vhost's fastcgi_pass targets
 	// (GH #329 per-domain PHP version). Empty ⇒ the legacy per-user socket
 	// /run/php/jabali-<user>/fpm.sock, so older callers stay byte-identical.
-	FPMSocket          string `json:"fpm_socket,omitempty"`
+	FPMSocket string `json:"fpm_socket,omitempty"`
+	// FPMSiteSocket is the domain's own pool socket (GH #2680), sent only when
+	// the panel saw it up. vhostFPMSocket uses it only if it is the expected
+	// path for DomainID and a live socket.
+	FPMSiteSocket      string `json:"fpm_site_socket,omitempty"`
 	CustomDirectives   string `json:"custom_directives"`
 	RedirectDirectives string `json:"redirect_directives"`
 	RuleDirectives     string `json:"rule_directives"`
@@ -1285,6 +1289,23 @@ func limitDirectives(p domainCreateParams) (string, error) {
 	return out + bots, nil
 }
 
+// vhostFPMSocket is the socket the vhost passes PHP to (GH #2680): the domain's
+// site socket when it is the expected path for this domain and a live socket,
+// else the account socket. A vhost never moves to a socket that is not there.
+func vhostFPMSocket(p domainCreateParams) string {
+	if p.FPMSiteSocket == "" || p.FPMSocket == "" || !ulidRE.MatchString(strings.ToUpper(p.DomainID)) {
+		return p.FPMSocket
+	}
+	want := siteSocketPath(p.FPMSocket, p.DomainID)
+	if p.FPMSiteSocket != want {
+		return p.FPMSocket
+	}
+	if fi, err := os.Lstat(want); err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return p.FPMSocket
+	}
+	return want
+}
+
 func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string, wpSubdirs []string) (string, error) {
 	// GH #1625: re-sanitize the panel-supplied aliases HERE (trust
 	// boundary) into the server_name suffix — never render them raw.
@@ -1810,7 +1831,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// cert file turns out to be missing on disk (#213).
 	redirectHTTPS, serveHTTPS := resolveHTTPSFlags(&p)
 	phpFlags := phpFlagPinsForParams(ctx, &p)
-	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, p.FPMSocket, p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback, p.WPSubdirs)
+	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, vhostFPMSocket(p), p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback, p.WPSubdirs)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
