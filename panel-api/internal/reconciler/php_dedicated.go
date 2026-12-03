@@ -190,6 +190,65 @@ func hasDedicatedFlag(domains []models.Domain) bool {
 	return false
 }
 
+// revertRejectedDedicated re-renders a flagged domain the pool split no longer
+// accepts (no room after the account cap was lowered) while its vhost still uses
+// its dedicated socket. The re-render moves the vhost back to the section; the
+// reaper then drains and removes the master. A domain is re-queued at most once
+// per dedicatedApplyBackoff.
+func (r *Reconciler) revertRejectedDedicated(ctx context.Context) {
+	if r.phpPools == nil || r.users == nil || r.domains == nil {
+		return
+	}
+	users, _, err := r.users.List(ctx, repository.ListOptions{Limit: 10000})
+	if err != nil {
+		r.log.Warn("revert rejected dedicated PHP masters: list users failed", "err", err)
+		return
+	}
+	byUser := r.domainsByUser(ctx)
+	for i := range users {
+		u := &users[i]
+		if u.Username == nil || *u.Username == "" || u.IsAdmin {
+			continue
+		}
+		domains := byUser[u.ID]
+		if !hasDedicatedFlag(domains) {
+			continue
+		}
+		pools, err := r.phpPools.ListByUserID(ctx, u.ID)
+		if err != nil {
+			r.log.Warn("revert rejected dedicated PHP masters: list pools failed", "user_id", u.ID, "err", err)
+			continue
+		}
+		pkgCap, err := r.pkgSiteCap(ctx, u)
+		if err != nil {
+			r.log.Warn("revert rejected dedicated PHP masters: package lookup failed", "user_id", u.ID, "err", err)
+			continue
+		}
+		for j := range pools {
+			pool := &pools[j]
+			isDefault := j == 0
+			accepted := phppoolops.AcceptedDedicated(*pool, *u.Username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
+			for _, d := range domains {
+				if !dedicatedLive(d) || *d.PHPPoolID != pool.ID {
+					continue
+				}
+				if _, ok := accepted[d.ID]; ok {
+					continue
+				}
+				if !r.vhostSocketIs(d.ID, models.DedicatedSocketPath(*u.Username, pool.PHPVersion, isDefault, d.ID)) {
+					continue
+				}
+				if last, ok := r.dedicatedRevertAt.Load(d.ID); ok && time.Since(last.(time.Time)) < dedicatedApplyBackoff {
+					continue
+				}
+				r.dedicatedRevertAt.Store(d.ID, time.Now())
+				r.log.Info("dedicated PHP master no longer accepted; vhost re-rendered to its section", "domain_id", d.ID, "username", *u.Username)
+				r.Schedule(d.ID)
+			}
+		}
+	}
+}
+
 // dedicatedSlugSocket is the socket of a master with this slug.
 func dedicatedSlugSocket(slug string) string {
 	return "/run/php/jabali-" + slug + "/fpm.sock"

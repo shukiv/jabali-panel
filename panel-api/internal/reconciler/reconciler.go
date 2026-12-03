@@ -497,6 +497,9 @@ type Reconciler struct {
 	// dedicatedApplyAt holds, per domain ID, when the sweep last tried to start
 	// its dedicated master (dedicatedApplyBackoff).
 	dedicatedApplyAt sync.Map
+	// dedicatedRevertAt holds, per domain ID, when the sweep last re-rendered a
+	// rejected dedicated domain back to its section (revertRejectedDedicated).
+	dedicatedRevertAt sync.Map
 	// dedicatedReleasable holds, per dedicated slug, when reapDedicatedFPM first
 	// found it unwanted. Guarded by dedicatedMu, rebuilt on every pass.
 	dedicatedMu         sync.Mutex
@@ -1268,6 +1271,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	versionedOrphans := r.reconcileVersionedPHPPools(ctx)
 	// GH #2680: start the accepted dedicated masters whose socket is missing.
 	r.reconcileDedicatedFPM(ctx)
+	r.revertRejectedDedicated(ctx)
 
 	// GH #686: garbage-collect FPM pools orphaned by a deleted user. user.delete
 	// tears them down inline; this backstop self-heals pools orphaned before that

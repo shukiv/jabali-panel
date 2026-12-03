@@ -350,3 +350,60 @@ func (overridesListErr) ListAll(context.Context) ([]models.UserLimitOverride, er
 func (overridesListErr) FindByUserID(context.Context, string) (*models.UserLimitOverride, error) {
 	return nil, repository.ErrNotFound
 }
+
+// Fix (GH #2680): a flagged domain the split rejects (no room under the account
+// floor) whose vhost still uses its dedicated socket is re-rendered back to its
+// section, once per backoff. The reaper then drains and removes its master.
+func TestRevertRejectedDedicatedMovesVhostBackAndReapsMaster(t *testing.T) {
+	ctx := context.Background()
+	const dedSlugB = "alice-s01bx5zzkbkactav9wevgemmvry"
+	const dedSockB = "/run/php/jabali-alice-s01bx5zzkbkactav9wevgemmvry/fpm.sock"
+	const dedSectB = "/run/php/jabali-alice/s-01bx5zzkbkactav9wevgemmvry.sock"
+	ag := &fakeAgent{resultByMethod: map[string]json.RawMessage{
+		"php.pool.dedicated.list": dedListPayload(t, [2]string{dedSlugB, "alice"}),
+	}}
+	a := dedDomain(dedDomA, "a.example.com")
+	b := dedDomain(dedDomB, "b.example.com")
+	r, _, _ := dedReconciler(t, ag, a, b)
+	r.socketReady = func(_ context.Context, path string, _, _ time.Duration) bool { return true }
+	r.WithPHPPoolIniOverrides(dedIniOverrides{})
+	pool := sitesTestPool("P1", "8.4")
+	pool.Status = "active"
+	r.phpPools = &fakePHPPoolRepo{pools: map[string]*models.PHPPool{"P1": pool}}
+	r.vhostSocket.Store(dedDomB, dedSockB) // B's vhost still points at its master
+
+	r.revertRejectedDedicated(ctx)
+	r.dirtyMu.Lock()
+	_, queued := r.dirty[ResourceKey{Kind: KindDomain, ID: dedDomB}]
+	r.dirtyMu.Unlock()
+	require.True(t, queued, "the rejected domain is re-rendered")
+
+	require.True(t, r.drainOne(ctx))
+	creates := callsOf(ag, "domain.create")
+	require.NotEmpty(t, creates)
+	last := creates[len(creates)-1].params.(map[string]any)
+	assert.Equal(t, "b.example.com", last["domain"])
+	assert.Equal(t, dedSectB, last["fpm_site_socket"], "the vhost moves back to the section socket")
+	got, _ := r.vhostSocket.Load(dedDomB)
+	assert.Equal(t, dedSectB, got)
+
+	// Backoff: a vhost that still points at the master is not re-queued again at once.
+	r.vhostSocket.Store(dedDomB, dedSockB)
+	r.revertRejectedDedicated(ctx)
+	r.dirtyMu.Lock()
+	_, again := r.dirty[ResourceKey{Kind: KindDomain, ID: dedDomB}]
+	r.dirtyMu.Unlock()
+	assert.False(t, again, "backoff: no second re-render within five minutes")
+	r.vhostSocket.Store(dedDomB, dedSectB)
+
+	// The master is now unwanted and unused: it drains, then is removed.
+	r.reapDedicatedFPM(ctx, []models.Domain{*a, *b}, 2)
+	assert.Empty(t, callsOf(ag, "php.pool.remove"), "first sighting only starts the drain timer")
+	r.dedicatedMu.Lock()
+	r.dedicatedReleasable[dedSlugB] = time.Now().Add(-2 * dedicatedDrain)
+	r.dedicatedMu.Unlock()
+	r.reapDedicatedFPM(ctx, []models.Domain{*a, *b}, 2)
+	rm := callsOf(ag, "php.pool.remove")
+	require.Len(t, rm, 1)
+	assert.Equal(t, map[string]any{"username": "alice", "slug": dedSlugB}, rm[0].params)
+}
