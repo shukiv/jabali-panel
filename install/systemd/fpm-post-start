@@ -24,4 +24,13 @@ fi
 if ! setfacl -m u:www-data:rw "$sock"; then
   echo "fpm-post-start: setfacl failed on $sock" >&2
 fi
+# GH #2680: every site has its own pool socket (s-<ULID>.sock) in the same dir,
+# bound at the same start. A reload's new socket inherits the dir's default ACL,
+# but a start does not reach these, so grant them here too.
+for site_sock in "/run/php/jabali-${user}"/s-*.sock; do
+  [[ -S "$site_sock" ]] || continue
+  if ! setfacl -m u:www-data:rw "$site_sock"; then
+    echo "fpm-post-start: setfacl failed on $site_sock" >&2
+  fi
+done
 exit 0
