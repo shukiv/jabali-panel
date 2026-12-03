@@ -2,8 +2,10 @@ package phppoolops_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,4 +123,45 @@ func TestDedicatedCPUMastersCaps(t *testing.T) {
 	masters, err = phppoolops.DedicatedCPUMasters("alice", 0, []models.PHPPool{dedPool()}, []models.Domain{a}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, uint32(90), masters[0]["cpu_quota_percent"], "explicit kept when the account has no quota")
+}
+
+// ctxAgent records, per call, whether its context was already done and whether
+// it had a deadline. It never fails.
+type ctxAgent struct {
+	seqAgent
+	errs      []error
+	deadlines []bool
+}
+
+func (a *ctxAgent) Call(ctx context.Context, command string, params any) (json.RawMessage, error) {
+	_, hasDeadline := ctx.Deadline()
+	a.errs = append(a.errs, ctx.Err())
+	a.deadlines = append(a.deadlines, hasDeadline)
+	return a.seqAgent.Call(ctx, command, params)
+}
+
+// Finding E: a caller whose budget is spent (a slow pool apply) must not starve
+// the dedicated masters' re-apply. The masters run on their own, bounded context.
+func TestApplyDedicatedForPoolSurvivesACanceledCaller(t *testing.T) {
+	dom := dedDomain(dedDomainA, "a.example.com", true)
+	deps := cpuDeps(&seqAgent{}, []models.Domain{dom}, 100, &overrideLookup{})
+	ag := &ctxAgent{}
+	deps.Agent = ag
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the pool apply used up the caller's time
+
+	require.NoError(t, phppoolops.ApplyDedicatedForPool(ctx, deps, dedPool(), nil))
+	require.Equal(t, []string{"php.pool.cpu", "php.pool.apply"}, ag.seqAgent.cmds)
+	for i := range ag.errs {
+		assert.NoError(t, ag.errs[i], "call %d ran on the canceled caller context", i)
+		assert.True(t, ag.deadlines[i], "call %d has no deadline of its own", i)
+	}
+}
+
+// The budget grows with the masters: 15 s each, at most 2 min.
+func TestDedicatedApplyBudget(t *testing.T) {
+	cases := map[int]time.Duration{1: 15 * time.Second, 3: 45 * time.Second, 8: 2 * time.Minute, 50: 2 * time.Minute}
+	for n, want := range cases {
+		assert.Equal(t, want, phppoolops.DedicatedApplyBudget(n), "masters=%d", n)
+	}
 }

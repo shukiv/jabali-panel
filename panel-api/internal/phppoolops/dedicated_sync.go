@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/limits"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -107,10 +108,22 @@ func ApplyDedicatedDomain(ctx context.Context, deps ReconcileDeps, pool models.P
 	return ApplyDedicated(ctx, deps, pool, domain, cpu, socketReady)
 }
 
+// DedicatedApplyBudget is the time the dedicated re-apply of n masters gets:
+// 15 s each, at most 2 min. It is separate from the caller's budget.
+func DedicatedApplyBudget(n int) time.Duration {
+	d := time.Duration(n) * 15 * time.Second
+	if d > 2*time.Minute {
+		return 2 * time.Minute
+	}
+	return d
+}
+
 // ApplyDedicatedForPool re-applies the dedicated masters of pool's web-on
 // domains, so ini overrides, disable_functions and version changes reach them.
 // A domain with no room is skipped; other failures are joined and returned.
-// Callers run it after a successful pool apply and log the error only.
+// Callers run it after a successful pool apply and log the error only. The
+// masters run under their own DedicatedApplyBudget, detached from ctx: a slow
+// pool apply that used up the caller's time must not starve them.
 func ApplyDedicatedForPool(ctx context.Context, deps ReconcileDeps, pool models.PHPPool, socketReady func(string) bool) error {
 	if deps.Domains == nil {
 		return nil
@@ -119,12 +132,20 @@ func ApplyDedicatedForPool(ctx context.Context, deps ReconcileDeps, pool models.
 	if err != nil {
 		return fmt.Errorf("list domains: %w", err)
 	}
-	var errs []error
+	var masters []models.Domain
 	for _, d := range domains {
-		if !d.PHPDedicated || d.WebDisabled || d.PHPPoolID == nil || *d.PHPPoolID != pool.ID {
-			continue
+		if d.PHPDedicated && !d.WebDisabled && d.PHPPoolID != nil && *d.PHPPoolID == pool.ID {
+			masters = append(masters, d)
 		}
-		if _, aerr := ApplyDedicatedDomain(ctx, deps, pool, d, socketReady); aerr != nil && !errors.Is(aerr, ErrNoDedicatedRoom) {
+	}
+	if len(masters) == 0 {
+		return nil
+	}
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DedicatedApplyBudget(len(masters)))
+	defer cancel()
+	var errs []error
+	for _, d := range masters {
+		if _, aerr := ApplyDedicatedDomain(actx, deps, pool, d, socketReady); aerr != nil && !errors.Is(aerr, ErrNoDedicatedRoom) {
 			errs = append(errs, fmt.Errorf("domain %s: %w", d.ID, aerr))
 		}
 	}
