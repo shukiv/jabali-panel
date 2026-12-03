@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/limits"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -41,6 +42,8 @@ type DedicatedSplitResult struct {
 	// WorkersLeft is the account master's budget after the dedicated sites
 	// (AllocateWorkers' AccountProcessMax).
 	WorkersLeft uint32
+	// Dedicated maps every site the split gives a master to (domain ID -> name).
+	Dedicated map[string]string
 }
 
 // DedicatedSplit runs the pool split over the owner's domains with dom's flag set
@@ -69,10 +72,14 @@ func DedicatedSplit(ctx context.Context, deps ReconcileDeps, pool models.PHPPool
 		}
 	}
 	sites, left := PoolSitesAlloc(pool, username, isDefault, domains, nil, pkgSiteCap)
-	res = DedicatedSplitResult{Username: username, IsDefault: isDefault, WorkersLeft: left}
+	res = DedicatedSplitResult{Username: username, IsDefault: isDefault, WorkersLeft: left, Dedicated: map[string]string{}}
 	for _, s := range sites {
-		if s["id"] == dom.ID {
-			ded, _ := s["dedicated"].(bool)
+		ded, _ := s["dedicated"].(bool)
+		id, _ := s["id"].(string)
+		if ded {
+			res.Dedicated[id], _ = s["name"].(string)
+		}
+		if id == dom.ID {
 			res.Accepted = ded
 		}
 	}
@@ -113,12 +120,30 @@ func CheckDedicated(ctx context.Context, deps ReconcileDeps, dom models.Domain, 
 	if err != nil {
 		return nil, fmt.Errorf("load pool: %w", err)
 	}
-	split, err := DedicatedSplit(ctx, deps, *pool, dom, true)
+	// Refuse when the new master would take the room of a site the pool already
+	// gives one: the split serves domains in ID order, so a lower ID can push a
+	// higher one back to a section. The sites accepted now are the baseline.
+	before, err := DedicatedSplit(ctx, deps, *pool, dom, dom.PHPDedicated)
 	if err != nil {
 		return nil, err
 	}
-	if !split.Accepted {
+	after, err := DedicatedSplit(ctx, deps, *pool, dom, true)
+	if err != nil {
+		return nil, err
+	}
+	if !after.Accepted {
 		return &DedicatedRejected{Code: DedicatedNoRoom, Detail: ErrNoDedicatedRoom.Error()}, nil
+	}
+	lost := make([]string, 0, len(before.Dedicated))
+	for id := range before.Dedicated {
+		if _, ok := after.Dedicated[id]; !ok && id != dom.ID {
+			lost = append(lost, id)
+		}
+	}
+	if len(lost) > 0 {
+		sort.Strings(lost)
+		name := before.Dedicated[lost[0]]
+		return &DedicatedRejected{Code: DedicatedNoRoom, Detail: name + " would lose its dedicated PHP master: " + ErrNoDedicatedRoom.Error()}, nil
 	}
 	return nil, nil
 }

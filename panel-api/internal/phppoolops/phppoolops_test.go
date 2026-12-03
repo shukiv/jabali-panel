@@ -159,6 +159,15 @@ func (f *fakePools) ListByUserID(_ context.Context, _ string) ([]models.PHPPool,
 	return f.list, nil
 }
 
+func (f *fakePools) FindByID(_ context.Context, id string) (*models.PHPPool, error) {
+	for i := range f.list {
+		if f.list[i].ID == id {
+			return &f.list[i], nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
 // Update is the terminal status write ReconcileViaAgent makes (whole row, as
 // the HTTP reconcile it replaces always did) — capture the status + last_error.
 func (f *fakePools) Update(_ context.Context, p *models.PHPPool) error {
