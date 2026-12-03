@@ -97,3 +97,44 @@ func TestReconcileViaAgentStopsOnDomainListError(t *testing.T) {
 	require.Len(t, pools.statuses, 1)
 	assert.Equal(t, "error", pools.statuses[0].status)
 }
+
+// GH #2680 phase 2: dedicated domains are served first (AllocateWorkers). An
+// accepted dedicated site is sent dedicated:true with its master's cap; the
+// sections share the remaining process_max. Rejected dedicated sites go as
+// dedicated:false sections.
+func TestPoolSitesAllocServesDedicatedFirst(t *testing.T) {
+	pool := models.PHPPool{ID: "P1", UserID: "U1", PHPVersion: "8.4", PmMaxChildren: 20}
+	domains := []models.Domain{
+		{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Name: "a.example.com", PHPPoolID: boundTo("P1"), IsEnabled: true, PHPDedicated: true},
+		{ID: "01BX5ZZKBKACTAV9WEVGEMMVRY", Name: "b.example.com", PHPPoolID: boundTo("P1"), IsEnabled: true, PHPDedicated: true},
+		{ID: "01CN00000000000000000000AA", Name: "c.example.com", PHPPoolID: boundTo("P1"), IsEnabled: true},
+	}
+	sites, processMax := phppoolops.PoolSitesAlloc(pool, "alice", true, domains, nil, 0)
+	require.Len(t, sites, 3)
+	// A is accepted (cap 10, leaves 10 >= floor 4). B would leave 0: rejected.
+	assert.Equal(t, true, sites[0]["dedicated"])
+	assert.Equal(t, uint32(10), sites[0]["max_children"])
+	assert.Equal(t, false, sites[1]["dedicated"], "B has no master: it is a section")
+	assert.Equal(t, uint32(5), sites[1]["max_children"], "sections share the remaining 10")
+	assert.Equal(t, false, sites[2]["dedicated"])
+	assert.Equal(t, uint32(5), sites[2]["max_children"])
+	assert.Equal(t, uint32(10), processMax, "account process.max is the budget left after A")
+}
+
+// Sites with no dedicated domain keep today's caps and the whole pool as
+// process.max, so an account without dedicated masters is unchanged.
+func TestPoolSitesAllocNoDedicatedIsUnchanged(t *testing.T) {
+	pool := models.PHPPool{ID: "P1", UserID: "U1", PHPVersion: "8.4", PmMaxChildren: 20}
+	domains := []models.Domain{{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Name: "a.example.com", PHPPoolID: boundTo("P1"), IsEnabled: true}}
+	sites, processMax := phppoolops.PoolSitesAlloc(pool, "alice", true, domains, nil, 0)
+	require.Len(t, sites, 1)
+	assert.Equal(t, uint32(10), sites[0]["max_children"])
+	assert.Equal(t, false, sites[0]["dedicated"])
+	assert.Equal(t, uint32(20), processMax)
+}
+
+func TestAddPoolSitesAllocSetsGivenProcessMax(t *testing.T) {
+	params := map[string]any{}
+	phppoolops.AddPoolSitesAlloc(params, 10, []map[string]any{{"id": "x"}})
+	assert.Equal(t, uint32(10), params["process_max"])
+}

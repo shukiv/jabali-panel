@@ -217,7 +217,22 @@ func SiteMaxChildren(budget, pkgSiteMax uint32, domainOverride *uint32) uint32 {
 // comes from SiteMaxChildren. Callers that only need the site IDs (socket
 // checks) pass pkgSiteCap 0; the cap does not change which sites are listed.
 func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) []map[string]any {
-	sites := []map[string]any{}
+	sites, _ := PoolSitesAlloc(pool, username, isDefault, domains, keep, pkgSiteCap)
+	return sites
+}
+
+// PoolSitesAlloc is PoolSites with the worker split (GH #2680 phase 2,
+// AllocateWorkers). A dedicated domain whose master fits the account floor is
+// sent dedicated:true with its master's cap; every other site, rejected
+// dedicated ones included, is a section with a cap from the remaining budget.
+// The second result is the account's process.max to send with them.
+func PoolSitesAlloc(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) ([]map[string]any, uint32) {
+	type cand struct {
+		d       models.Domain
+		wantDed bool
+	}
+	var cands []cand
+	var reqs []SiteReq
 	for _, d := range domains {
 		bound := d.PHPPoolID != nil && *d.PHPPoolID == pool.ID
 		if !bound && (keep == nil || !keep(d.ID)) {
@@ -226,9 +241,33 @@ func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []m
 		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
 			continue
 		}
-		sites = append(sites, map[string]any{"id": d.ID, "name": d.Name, "max_children": SiteMaxChildren(pool.PmMaxChildren, pkgSiteCap, d.PHPMaxChildren)})
+		wantDed := d.PHPDedicated && models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, d.ID) != ""
+		cands = append(cands, cand{d: d, wantDed: wantDed})
+		reqs = append(reqs, SiteReq{DomainID: d.ID, Dedicated: wantDed, PkgSiteMax: pkgSiteCap, Override: d.PHPMaxChildren})
 	}
-	return sites
+	alloc := AllocateWorkers(pool.PmMaxChildren, reqs)
+	rejected := map[string]bool{}
+	for _, id := range alloc.Rejected {
+		rejected[id] = true
+	}
+	sites := []map[string]any{}
+	for _, c := range cands {
+		dedicated := c.wantDed && !rejected[c.d.ID]
+		sites = append(sites, map[string]any{
+			"id":           c.d.ID,
+			"name":         c.d.Name,
+			"max_children": alloc.Caps[c.d.ID],
+			"dedicated":    dedicated,
+		})
+	}
+	return sites, alloc.AccountProcessMax
+}
+
+// AddPoolSitesAlloc sets the sites and the account's process.max from the
+// worker split (PoolSitesAlloc). AddPoolSites is the no-dedicated form.
+func AddPoolSitesAlloc(params map[string]any, processMax uint32, sites []map[string]any) {
+	params["sites"] = sites
+	params["process_max"] = processMax
 }
 
 // AddPoolSites sets the pool's sites and process.max (the account's cap, so the
@@ -340,7 +379,8 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 			_ = deps.Pools.Update(ctx, &pool)
 			return derr
 		}
-		AddPoolSites(params, pool, PoolSites(pool, username, isDefault, domains, nil, pkgSiteCap))
+		sites, processMax := PoolSitesAlloc(pool, username, isDefault, domains, nil, pkgSiteCap)
+		AddPoolSitesAlloc(params, processMax, sites)
 	}
 
 	_, aerr := deps.Agent.Call(ctx, "php.pool.apply", params)

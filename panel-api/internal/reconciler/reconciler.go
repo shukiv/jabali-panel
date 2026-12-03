@@ -2261,7 +2261,8 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 			v, ok := r.vhostPool.Load(domainID)
 			return ok && v == pool.ID
 		}
-		phppoolops.AddPoolSites(params, *pool, phppoolops.PoolSites(*pool, username, isDefault, domains, keep, pkgSiteCap))
+		sites, processMax := phppoolops.PoolSitesAlloc(*pool, username, isDefault, domains, keep, pkgSiteCap)
+		phppoolops.AddPoolSitesAlloc(params, processMax, sites)
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
