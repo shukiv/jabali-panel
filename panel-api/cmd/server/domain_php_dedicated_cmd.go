@@ -147,6 +147,10 @@ func setDedicated(ctx context.Context, dom *models.Domain, enabled bool, cpuVal,
 		return fmt.Errorf("save domain: %w", err)
 	}
 	cliAuditOK(ctx, "domain.php_dedicated.set", "domain", dom.Name, &dom.UserID)
+	if !dedicatedNeedsPoolApply(dom.PHPDedicated, enabled) {
+		fmt.Printf("%s: dedicated PHP master CPU cap saved; the limits sync applies it within ~60s, without a PHP reload\n", dom.Name)
+		return nil
+	}
 	if err := markBoundPoolPending(ctx, dom); err != nil {
 		return fmt.Errorf("saved, but the pool was not marked pending: %w", err)
 	}
@@ -178,6 +182,12 @@ func setAllDedicatedOff(ctx context.Context) error {
 	}
 	fmt.Printf("%d dedicated domain(s) turned off; wait about 6 minutes before installing an older build\n", n)
 	return nil
+}
+
+// dedicatedNeedsPoolApply: only turning the master on or off changes the pool
+// file. A CPU-only change is applied by the limits sync (php.pool.cpu), like the API.
+func dedicatedNeedsPoolApply(wasEnabled, enabled bool) bool {
+	return wasEnabled != enabled
 }
 
 // markBoundPoolPending marks the pool that serves dom pending, so the sweep

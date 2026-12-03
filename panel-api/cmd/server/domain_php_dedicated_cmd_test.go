@@ -43,3 +43,12 @@ func TestDedicatedCPUWrite(t *testing.T) {
 	assert.Nil(t, dedicatedCPUWrite(true, nil, &cur), "--cpu default clears it")
 	assert.Equal(t, &seven, dedicatedCPUWrite(true, &seven, &cur), "--cpu N sets it")
 }
+
+// Only an on/off change re-applies the pool. A CPU-only change is a DB write that
+// the limits sync applies with php.pool.cpu, so PHP is not reloaded.
+func TestDedicatedNeedsPoolApply(t *testing.T) {
+	assert.True(t, dedicatedNeedsPoolApply(false, true), "turning it on")
+	assert.True(t, dedicatedNeedsPoolApply(true, false), "turning it off")
+	assert.False(t, dedicatedNeedsPoolApply(true, true), "CPU change while on")
+	assert.False(t, dedicatedNeedsPoolApply(false, false), "already off")
+}
