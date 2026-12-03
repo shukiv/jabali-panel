@@ -247,7 +247,8 @@ func PoolSitesAlloc(pool models.PHPPool, username string, isDefault bool, domain
 		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
 			continue
 		}
-		wantDed := d.PHPDedicated && models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, d.ID) != ""
+		// Dedicated only on the pool it is bound to: a kept section here is not.
+		wantDed := bound && d.PHPDedicated && models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, d.ID) != ""
 		cands = append(cands, cand{d: d, wantDed: wantDed})
 		reqs = append(reqs, SiteReq{DomainID: d.ID, Dedicated: wantDed, PkgSiteMax: pkgSiteCap, Override: d.PHPMaxChildren})
 	}

@@ -138,3 +138,15 @@ func TestAddPoolSitesAllocSetsGivenProcessMax(t *testing.T) {
 	phppoolops.AddPoolSitesAlloc(params, 10, []map[string]any{{"id": "x"}})
 	assert.Equal(t, uint32(10), params["process_max"])
 }
+
+// Finding F: a dedicated domain rebound to pool P2 whose vhost still renders on
+// P1 is a kept section on P1. It takes no dedicated budget there.
+func TestPoolSitesKeptDedicatedDomainIsASectionOnItsOldPool(t *testing.T) {
+	old := models.PHPPool{ID: "P1", UserID: "U1", PHPVersion: "8.4", PmMaxChildren: 20}
+	d := models.Domain{ID: dedDomainA, Name: "a.example.com", PHPPoolID: boundTo("P2"), IsEnabled: true, PHPDedicated: true}
+	keep := func(id string) bool { return id == dedDomainA }
+	sites, processMax := phppoolops.PoolSitesAlloc(old, "alice", true, []models.Domain{d}, keep, 10)
+	require.Len(t, sites, 1)
+	assert.Equal(t, false, sites[0]["dedicated"], "kept on P1, so a section there")
+	assert.Equal(t, uint32(20), processMax, "no dedicated budget is taken on the old pool")
+}
