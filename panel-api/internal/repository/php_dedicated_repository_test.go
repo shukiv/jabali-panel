@@ -55,3 +55,17 @@ func TestDomain_Update_NeverWritesPHPDedicated(t *testing.T) {
 	require.NoError(t, NewDomainRepository(db).Update(context.Background(), &models.Domain{ID: "d1", Name: "ex.test", PHPDedicated: true, PHPCPUQuotaPercent: &cpu}))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// GH #2680 phase 2: the reconciler's domain list reads the dedicated columns
+// (OmitHeavyColumns only drops the heavy ones), so a sweep sees the flag and the
+// CPU cap. The list is empty here: only the SELECT matters.
+func TestDomain_ListByUserID_ReadsDedicatedColumns(t *testing.T) {
+	db, mock, raw := newMockPackageDB(t)
+	defer raw.Close()
+	mock.ExpectQuery("SELECT count\\(").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT .*`php_dedicated`.*`php_cpu_quota_percent`.*FROM `domains`|SELECT .*`php_cpu_quota_percent`.*`php_dedicated`.*FROM `domains`").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	_, _, err := NewDomainRepository(db).ListByUserID(context.Background(), "u1", ListOptions{OmitHeavyColumns: true})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

@@ -3,12 +3,14 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/limits"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/limitsync"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -87,6 +89,8 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 
 	// Batch-load overrides in one query to avoid N+1 lookups.
 	ovAll, err := r.limitOverrides.ListAll(ctx)
+	// An unknown override set must not be read as "none" for a dedicated master's cap (GH #2680).
+	ovFailed := err != nil
 	if err != nil {
 		r.log.Warn("reconcile user-limits: list overrides failed", "err", err)
 		ovAll = nil
@@ -126,6 +130,13 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 		cancel()
 	}
 
+	// GH #2680: the dedicated masters' CPU caps follow the effective quota, so
+	// the domains are read once per pass, and only for users that have one.
+	var domainsByUser map[string][]models.Domain
+	if r.phpPools != nil && r.domains != nil {
+		domainsByUser = r.domainsByUser(ctx)
+	}
+
 	for i := range users {
 		u := &users[i]
 		if u.Username == nil || *u.Username == "" || u.IsAdmin {
@@ -146,6 +157,7 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 		}
 
 		var pkgL *limits.PackageLimits
+		pkgFailed := false
 		if u.PackageID != nil && *u.PackageID != "" {
 			pkg, err := r.packages.FindByID(ctx, *u.PackageID)
 			if err == nil {
@@ -157,6 +169,8 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 					IOWriteMbps:     pkg.IOWriteMbps,
 					MaxTasks:        pkg.MaxTasks,
 				}
+			} else if !errors.Is(err, repository.ErrNotFound) {
+				pkgFailed = true
 			}
 		}
 		// Compute + dispatch the shared Apply/Clear plan (JAB-309). No package
@@ -181,6 +195,14 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 				"username", *u.Username, "plan", plan.Describe(*u.Username), "kernel", mismatch)
 		}
 		cancel()
+		// GH #2680: the masters' caps follow the effective quota (no pool reload).
+		if doms := domainsByUser[u.ID]; hasDedicatedFlag(doms) && !pkgFailed && !ovFailed {
+			var eff uint32
+			if plan.Kind == limits.PlanApply {
+				eff = plan.Effective.CPUQuotaPercent
+			}
+			r.syncDedicatedCPU(ctx, u, eff, doms)
+		}
 		unlock()
 	}
 }

@@ -1266,6 +1266,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// when no user has a non-default pool. Orphans are reaped after the domain
 	// loop, once no vhost points at their socket.
 	versionedOrphans := r.reconcileVersionedPHPPools(ctx)
+	// GH #2680: start the accepted dedicated masters whose socket is missing.
+	r.reconcileDedicatedFPM(ctx)
 
 	// GH #686: garbage-collect FPM pools orphaned by a deleted user. user.delete
 	// tears them down inline; this backstop self-heals pools orphaned before that
@@ -1432,6 +1434,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// Moving a domain off a versioned pool only changes its DB row; the loop
 	// above moved its vhost. Reaping before that gave the site 502s.
 	r.reapOrphanVersionedPools(ctx, versionedOrphans, allDomains)
+	// GH #2680: drain and remove the dedicated masters nothing wants any more.
+	r.reapDedicatedFPM(ctx, allDomains, totalDomains)
 
 	// JAB-236: drive pending teardown tombstones FIRST — a site being torn
 	// down through its tombstone is handled, not orphaned, and must not
