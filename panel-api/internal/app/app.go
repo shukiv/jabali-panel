@@ -1627,6 +1627,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			api.RegisterPHPPoolRoutes(v1.Group("", middleware.RequireAdmin()), api.PHPPoolHandlerConfig{
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Domains:             deps.Domains,
 				Users:               deps.Users,
 				Agent:               deps.Agent,
@@ -1644,6 +1645,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Domains:             deps.Domains,
 				Modes:               deps.PHPPerformanceModes,
 			})
@@ -1654,6 +1656,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Domains:             deps.Domains,
 			})
 			// GH #1332 item 9: per-(user,version) Xdebug toggle.
@@ -1663,6 +1666,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Domains:             deps.Domains,
 			})
 		}
@@ -1671,6 +1675,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Domains:             deps.Domains,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Users:               deps.Users,
 				Agent:               deps.Agent,
 				// GH #1701: a version switch applies now.
@@ -1684,9 +1689,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Domains:             deps.Domains,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Users:               deps.Users,
 				Agent:               deps.Agent,
 				Packages:            deps.Packages,
+			})
+			// GH #2680 phase 2: admin dedicated PHP master (GET/PUT /admin/domains/:id/php-dedicated).
+			api.RegisterDomainPHPDedicatedRoutes(v1, api.DomainPHPDedicatedHandlerConfig{
+				Domains:             deps.Domains,
+				PHPPools:            deps.PHPPools,
+				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Users:               deps.Users,
+				Packages:            deps.Packages,
+				Agent:               deps.Agent,
+				Reconciler:          domainPHPScheduler(deps.Reconciler),
 			})
 		}
 		if deps.Domains != nil {

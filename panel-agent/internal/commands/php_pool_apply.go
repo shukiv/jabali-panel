@@ -140,7 +140,7 @@ var phpPoolUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // regex that also permits the "-php<X.Y>" versioned suffix (dot + hyphen).
 // Panel constructs slugs as "<user>-php<version>"; the regex is defense in
 // depth against a malformed slug ever reaching a filesystem path.
-var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
 
 // adminValueAllowlist is the set of allowed php_admin_value directives.
 var adminValueAllowlist = map[string]bool{
@@ -343,6 +343,11 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 	}
 
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
+	// A dedicated master that systemd gave up on (start limit) refuses both
+	// reload and restart until its failure is cleared (GH #2680 C).
+	if dedicatedMasterSlugRE.MatchString(username) {
+		_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
+	}
 
 	// Try reload if versions match and oldVersion is not empty.
 	if oldVersion == newVersion && oldVersion != "" {
@@ -584,6 +589,14 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: "invalid slug format",
+		}
+	}
+	// A slug must belong to this account: a dedicated master of another user
+	// would otherwise be written under this user's name (GH #2680).
+	if usernameForSlug(slug) != p.Username {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: "slug does not belong to this username",
 		}
 	}
 	isVersioned := slug != p.Username
@@ -850,7 +863,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		spec.AdminValues = merged
 	}
 
-	conf, siteSockets, err := renderPoolSections(tmpl, spec, p.Sites)
+	conf, siteSockets, keptDedicated, err := renderPoolSectionsEx(tmpl, spec, p.Sites)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -867,7 +880,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the per-user FPM config (includes only this user's pool).
-	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax); err != nil {
+	// process.max = the sent budget + the caps of kept dedicated sections
+	// (GH #2680 decision 2): the account shrinks only after the vhost flipped.
+	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax+keptDedicated); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write per-user fpm config: %v", err),

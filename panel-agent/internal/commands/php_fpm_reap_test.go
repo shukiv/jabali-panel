@@ -112,3 +112,118 @@ func TestReapUserFPMPools_RemovesDefaultAndVersionedOnly(t *testing.T) {
 		t.Errorf("expected bob pin (other user) to survive: %v", err)
 	}
 }
+
+// dedUlid is a valid lowercase ULID (26 chars, no i/l/o/u), the form the panel
+// writes after "-s" in a dedicated master's slug (GH #2680).
+const dedUlid = "01m8vp1fn0hdymv0hq2j5p7bq0"
+
+func TestUsernameForSlug_Dedicated(t *testing.T) {
+	cases := map[string]string{
+		"alice-s" + dedUlid:         "alice",
+		"alice-php8.2-s" + dedUlid:  "alice",
+		"bob_1-php8.15-s" + dedUlid: "bob_1",
+		// A legal username that happens to look like a dedicated slug is not
+		// alice's master: its own slug parses as owner "a". Ownership checks
+		// therefore compare usernameForSlug(slug) == user exactly (decision 6).
+		"a-s" + dedUlid: "a",
+	}
+	for slug, want := range cases {
+		if got := usernameForSlug(slug); got != want {
+			t.Errorf("usernameForSlug(%q) = %q, want %q", slug, got, want)
+		}
+	}
+}
+
+// Decision 6: user "a-s<ULID>" is legal for user create but has no PHP pool.
+// Its name must never make reapUserFPMPools remove the files of user "a".
+func TestReapUserFPMPools_DashUserCollisionKeepsOwnerFiles(t *testing.T) {
+	dir := t.TempDir()
+	fpmDir := t.TempDir()
+	sysDir := t.TempDir()
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", fpmDir)
+	t.Setenv("JABALI_SYSTEMD_ROOT", sysDir)
+	oldDir := userPhpverDir
+	userPhpverDir = dir
+	defer func() { userPhpverDir = oldDir }()
+
+	ded := "a-s" + dedUlid
+	os.WriteFile(filepath.Join(dir, ded), []byte("8.4"), 0o644)
+	os.WriteFile(filepath.Join(fpmDir, ded+".conf"), []byte("x"), 0o644)
+
+	reapUserFPMPools(context.Background(), ded) // dash user: refused outright
+	if _, err := os.Stat(filepath.Join(dir, ded)); err != nil {
+		t.Fatalf("user %q reap removed user a's dedicated pin: %v", ded, err)
+	}
+	if _, err := os.Stat(filepath.Join(fpmDir, ded+".conf")); err != nil {
+		t.Fatalf("user %q reap removed user a's dedicated conf: %v", ded, err)
+	}
+}
+
+func TestReapUserFPMPools_RemovesDedicatedMaster(t *testing.T) {
+	dir := t.TempDir()
+	fpmDir := t.TempDir()
+	sysDir := t.TempDir()
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", fpmDir)
+	t.Setenv("JABALI_SYSTEMD_ROOT", sysDir)
+	oldDir := userPhpverDir
+	userPhpverDir = dir
+	defer func() { userPhpverDir = oldDir }()
+
+	ded := "alice-s" + dedUlid
+	other := "alicex-s" + dedUlid
+	for _, slug := range []string{ded, other} {
+		os.WriteFile(filepath.Join(dir, slug), []byte("8.4"), 0o644)
+		os.WriteFile(filepath.Join(fpmDir, slug+".conf"), []byte("x"), 0o644)
+		os.MkdirAll(filepath.Join(sysDir, "jabali-fpm@"+slug+".service.d"), 0o755)
+	}
+
+	reapUserFPMPools(context.Background(), "alice")
+
+	if _, err := os.Stat(filepath.Join(dir, ded)); !os.IsNotExist(err) {
+		t.Errorf("alice's dedicated pin survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fpmDir, ded+".conf")); !os.IsNotExist(err) {
+		t.Errorf("alice's dedicated conf survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sysDir, "jabali-fpm@"+ded+".service.d")); !os.IsNotExist(err) {
+		t.Errorf("alice's dedicated drop-in dir survived: %v", err)
+	}
+	// alicex is another account: its slug only shares a prefix.
+	if _, err := os.Stat(filepath.Join(dir, other)); err != nil {
+		t.Errorf("alicex's dedicated pin was removed by alice's reap: %v", err)
+	}
+}
+
+func TestPhpPoolReapOrphans_KeepsLiveUsersDedicatedMaster(t *testing.T) {
+	dir := t.TempDir()
+	fpmDir := t.TempDir()
+	sysDir := t.TempDir()
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", fpmDir)
+	t.Setenv("JABALI_SYSTEMD_ROOT", sysDir)
+	oldDir := userPhpverDir
+	userPhpverDir = dir
+	defer func() { userPhpverDir = oldDir }()
+	oldLookup := osUserExists
+	osUserExists = func(string) bool { return false }
+	defer func() { osUserExists = oldLookup }()
+
+	live := "alice-s" + dedUlid
+	gone := "bob-s" + dedUlid
+	for _, slug := range []string{live, gone} {
+		os.WriteFile(filepath.Join(dir, slug), []byte("8.4"), 0o644)
+	}
+	params, _ := json.Marshal(map[string]any{"keep_usernames": []string{"alice"}})
+	out, err := phpPoolReapOrphansHandler(context.Background(), params)
+	if err != nil {
+		t.Fatalf("handler err: %v", err)
+	}
+	if got := out.(phpPoolReapOrphansResponse).Reaped; len(got) != 1 || got[0] != gone {
+		t.Fatalf("reaped = %v, want [%s]", got, gone)
+	}
+	if _, err := os.Stat(filepath.Join(dir, live)); err != nil {
+		t.Errorf("live user's dedicated master was reaped: %v", err)
+	}
+}

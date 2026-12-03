@@ -8009,6 +8009,41 @@ paths:
         "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /admin/domains/{id}/php-dedicated:
+    get:
+      tags: [Domains]
+      summary: Dedicated PHP master of this domain (admin, GH #2680)
+      description: |
+        Whether the domain runs in its own php-fpm master, its CPU cap (null = the
+        default), the default and the maximum cap, whether the master's socket is up,
+        whether the pool split accepts the master, and the account's workers left.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Current state, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"] }, cpu_default: { type: integer }, cpu_max: { type: integer }, socket_ready: { type: boolean }, accepted: { type: boolean }, workers_left: { type: integer } } } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "500": { description: A lookup failed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    put:
+      tags: [Domains]
+      summary: Turn this domain's dedicated PHP master on or off, or set its CPU cap (admin, GH #2680)
+      description: |
+        Enabling starts the master (CPU cap first, then the pool) and moves the site
+        to it once its socket is up. Disabling gives the section back. A change of
+        the CPU cap alone only re-caps the running master. Refused with a 422 whose
+        error is one of no_php, web_off, proxy_domain, docker_app, cpu_out_of_range
+        or no_room.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"], minimum: 1 } }, required: [enabled] } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"] } } } } } }
+        "400": { description: Body malformed or enabled missing, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "Refused: no_php, web_off, proxy_domain, docker_app, cpu_out_of_range or no_room (error holds the code)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "500": { description: Lookup or apply failed; the previous values are restored, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
   /admin/domains/{id}/chown:
     post:
       tags: [Domains]

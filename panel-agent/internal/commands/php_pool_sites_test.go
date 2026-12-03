@@ -230,3 +230,167 @@ func TestPruneSiteSockets(t *testing.T) {
 		}
 	}
 }
+
+// writeTestVhost writes a vhost that passes PHP to socket and points
+// nginxSitesDir at it for the test.
+func writeTestVhost(t *testing.T, domain, socket string) {
+	t.Helper()
+	dir := t.TempDir()
+	old := nginxSitesDir
+	nginxSitesDir = dir
+	t.Cleanup(func() { nginxSitesDir = old })
+	body := "location ~ \\.php$ {\n    fastcgi_pass unix:" + socket + ";\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, domain+".conf"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// GH #2680 step 2: a dedicated site keeps its section only while its vhost still
+// passes PHP to that section. Once the vhost flips to the dedicated master the
+// section is dropped, so a socket is removed only after nginx stopped using it.
+func TestRenderPoolSectionsDedicatedDropsSectionAfterFlip(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	section := siteSocketPath(spec.SocketPath, testSiteIDA)
+	dedicated := "/run/php/jabali-alice-s01arz3ndektsv4rrffq69g5fav/fpm.sock"
+
+	cases := []struct {
+		name      string
+		vhost     string // socket the vhost passes to; "" = no vhost
+		dedicated bool
+		wantKept  bool
+	}{
+		{"dedicated, vhost still on section: keep", section, true, true},
+		{"dedicated, vhost flipped to master: drop", dedicated, true, false},
+		{"dedicated, no vhost: drop", "", true, false},
+		{"not dedicated, vhost elsewhere: unchanged", dedicated, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.vhost == "" {
+				old := nginxSitesDir
+				nginxSitesDir = t.TempDir()
+				t.Cleanup(func() { nginxSitesDir = old })
+			} else {
+				writeTestVhost(t, "example.com", tc.vhost)
+			}
+			sites := []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 4, Dedicated: tc.dedicated}}
+			_, kept, err := renderPoolSections(tmpl, spec, sites)
+			if err != nil {
+				t.Fatalf("renderPoolSections: %v", err)
+			}
+			got := len(kept) == 1 && kept[0] == section
+			if got != tc.wantKept {
+				t.Errorf("section kept = %v (kept=%v), want %v", got, kept, tc.wantKept)
+			}
+		})
+	}
+}
+
+// GH #2680 section 7: a dedicated master and the account section render from the
+// same params, so only the [name], listen and pm lines may differ. Any other
+// hardening line (open_basedir, disable_functions, user, sendmail_path, ini,
+// ACL-relevant fields) drifting between them is a security regression.
+func TestDedicatedPoolRendersSameHardeningAsSection(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	section, _, err := renderPoolSections(tmpl, spec, []poolSite{{ID: testSiteIDA, Name: "example.com", MaxChildren: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ded := spec
+	ded.PoolName = "alice-s01m8vp1fn0hdymv0hq2j5p7bq0"
+	ded.SocketPath = "/run/php/jabali-alice-s01m8vp1fn0hdymv0hq2j5p7bq0/fpm.sock"
+	ded.PmMode = "ondemand"
+	ded.PmMaxChildren = 4
+	var dedBuf strings.Builder
+	if err := tmpl.Execute(&dedBuf, ded); err != nil {
+		t.Fatal(err)
+	}
+
+	// The site section is the account template with only name/socket/pm changed.
+	sectionBody := sectionOf(t, section, "example.com")
+	dedLines := normalizePoolLines(dedBuf.String())
+	secLines := normalizePoolLines(sectionBody)
+	if len(dedLines) == 0 || len(dedLines) != len(secLines) {
+		t.Fatalf("line counts differ: dedicated %d, section %d", len(dedLines), len(secLines))
+	}
+	for i := range dedLines {
+		if dedLines[i] != secLines[i] {
+			t.Errorf("line %d differs:\n  dedicated: %s\n  section:   %s", i, dedLines[i], secLines[i])
+		}
+	}
+}
+
+// normalizePoolLines drops the lines that may legitimately differ between a
+// dedicated master and a site section ([name], listen, pm*), keeps the rest.
+func normalizePoolLines(body string) []string {
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "[") ||
+			strings.HasPrefix(t, "listen") || strings.HasPrefix(t, "pm") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// GH #2680 phase 2 (decision 2, agent owns timing): a kept dedicated section's
+// cap is added back onto the account's process.max, so the account shrinks only
+// after the vhost flipped. Table over kept/dropped combinations.
+func TestRenderPoolSectionsKeptDedicatedCapAddedBack(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	secA := siteSocketPath(spec.SocketPath, testSiteIDA)
+	dedA := "/run/php/jabali-alice-s01arz3ndektsv4rrffq69g5fav/fpm.sock"
+	secB := siteSocketPath(spec.SocketPath, testSiteIDB)
+	dedB := "/run/php/jabali-alice-s01bx5zzkbkactav9wevgemmvry/fpm.sock"
+
+	cases := []struct {
+		name    string
+		vhostA  string // "" = no vhost for A
+		vhostB  string
+		dedA    bool
+		dedB    bool
+		wantAdd uint32 // sum of kept dedicated caps (A cap 6, B cap 4)
+	}{
+		{"none dedicated", secA, secB, false, false, 0},
+		{"A kept on section", secA, secB, true, false, 6},
+		{"A flipped, dropped", dedA, secB, true, false, 0},
+		{"A and B kept", secA, secB, true, true, 10},
+		{"A flipped, B kept", dedA, secB, true, true, 4},
+		{"B flipped, A kept", secA, dedB, true, true, 6},
+		{"both flipped", dedA, dedB, true, true, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			old := nginxSitesDir
+			dir := t.TempDir()
+			nginxSitesDir = dir
+			t.Cleanup(func() { nginxSitesDir = old })
+			body := func(sock string) string {
+				return "location ~ \\.php$ {\n    fastcgi_pass unix:" + sock + ";\n}\n"
+			}
+			if tc.vhostA != "" {
+				os.WriteFile(filepath.Join(dir, "a.example.com.conf"), []byte(body(tc.vhostA)), 0o644)
+			}
+			if tc.vhostB != "" {
+				os.WriteFile(filepath.Join(dir, "b.example.net.conf"), []byte(body(tc.vhostB)), 0o644)
+			}
+			sites := []poolSite{
+				{ID: testSiteIDA, Name: "a.example.com", MaxChildren: 6, Dedicated: tc.dedA},
+				{ID: testSiteIDB, Name: "b.example.net", MaxChildren: 4, Dedicated: tc.dedB},
+			}
+			_, _, added, err := renderPoolSectionsEx(tmpl, spec, sites)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if added != tc.wantAdd {
+				t.Errorf("added = %d, want %d", added, tc.wantAdd)
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -174,6 +175,11 @@ type ReconcileDeps struct {
 	// Domains lists the account's domains, so the apply sends the pool's sites
 	// (GH #2680). nil (unwired) leaves the sites out.
 	Domains DomainLister
+	// LimitOverrides resolves the per-user CPU override with the package, the
+	// quota jabali-user-<u>.slice enforces (GH #2680 decision 1). Needed by the
+	// dedicated masters; nil (unwired) means their cap cannot be resolved, so
+	// they are not applied.
+	LimitOverrides repository.UserLimitOverrideRepository
 }
 
 // DomainLister is the one domain call a pool apply makes.
@@ -217,7 +223,22 @@ func SiteMaxChildren(budget, pkgSiteMax uint32, domainOverride *uint32) uint32 {
 // comes from SiteMaxChildren. Callers that only need the site IDs (socket
 // checks) pass pkgSiteCap 0; the cap does not change which sites are listed.
 func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) []map[string]any {
-	sites := []map[string]any{}
+	sites, _ := PoolSitesAlloc(pool, username, isDefault, domains, keep, pkgSiteCap)
+	return sites
+}
+
+// PoolSitesAlloc is PoolSites with the worker split (GH #2680 phase 2,
+// AllocateWorkers). A dedicated domain whose master fits the account floor is
+// sent dedicated:true with its master's cap; every other site, rejected
+// dedicated ones included, is a section with a cap from the remaining budget.
+// The second result is the account's process.max to send with them.
+func PoolSitesAlloc(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) ([]map[string]any, uint32) {
+	type cand struct {
+		d       models.Domain
+		wantDed bool
+	}
+	var cands []cand
+	var reqs []SiteReq
 	for _, d := range domains {
 		bound := d.PHPPoolID != nil && *d.PHPPoolID == pool.ID
 		if !bound && (keep == nil || !keep(d.ID)) {
@@ -226,9 +247,34 @@ func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []m
 		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
 			continue
 		}
-		sites = append(sites, map[string]any{"id": d.ID, "name": d.Name, "max_children": SiteMaxChildren(pool.PmMaxChildren, pkgSiteCap, d.PHPMaxChildren)})
+		// Dedicated only on the pool it is bound to: a kept section here is not.
+		wantDed := bound && d.PHPDedicated && models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, d.ID) != ""
+		cands = append(cands, cand{d: d, wantDed: wantDed})
+		reqs = append(reqs, SiteReq{DomainID: d.ID, Dedicated: wantDed, PkgSiteMax: pkgSiteCap, Override: d.PHPMaxChildren})
 	}
-	return sites
+	alloc := AllocateWorkers(pool.PmMaxChildren, reqs)
+	rejected := map[string]bool{}
+	for _, id := range alloc.Rejected {
+		rejected[id] = true
+	}
+	sites := []map[string]any{}
+	for _, c := range cands {
+		dedicated := c.wantDed && !rejected[c.d.ID]
+		sites = append(sites, map[string]any{
+			"id":           c.d.ID,
+			"name":         c.d.Name,
+			"max_children": alloc.Caps[c.d.ID],
+			"dedicated":    dedicated,
+		})
+	}
+	return sites, alloc.AccountProcessMax
+}
+
+// AddPoolSitesAlloc sets the sites and the account's process.max from the
+// worker split (PoolSitesAlloc). AddPoolSites is the no-dedicated form.
+func AddPoolSitesAlloc(params map[string]any, processMax uint32, sites []map[string]any) {
+	params["sites"] = sites
+	params["process_max"] = processMax
 }
 
 // AddPoolSites sets the pool's sites and process.max (the account's cap, so the
@@ -250,20 +296,28 @@ func AddPoolSites(params map[string]any, pool models.PHPPool, sites []map[string
 // removes). Returns the agent error (nil on success) so the CLI can surface
 // "apply failed"; HTTP callers run it in a goroutine and read status back from
 // the DB.
-func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+// poolPackageError marks a package lookup that failed for a reason other than
+// "not found"; ReconcileViaAgent records it on the pool.
+type poolPackageError struct{ err error }
 
+func (e *poolPackageError) Error() string { return e.err.Error() }
+func (e *poolPackageError) Unwrap() error { return e.err }
+
+// poolApplyBase builds the php.pool.apply payload for pool that ReconcileViaAgent
+// and a dedicated master share: identity, pm tuning, slowlog, overrides,
+// disable_functions. It also returns the username, whether pool is the user's
+// default, and the package's site cap (GH #2680 phase 2).
+func poolApplyBase(ctx context.Context, deps ReconcileDeps, pool models.PHPPool) (map[string]any, string, bool, uint32, error) {
 	user, err := deps.Users.FindByID(ctx, pool.UserID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load user", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load user", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	overridesList, err := deps.Overrides.ListByPool(ctx, pool.ID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: list overrides", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: list overrides", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	adminValues, adminFlags := SplitIniOverrides(overridesList)
@@ -320,13 +374,27 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 			AddPoolDisableFunctions(params, pkg)
 			pkgSiteCap = pkg.FpmSiteMaxChildren
 		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
-			msg := fmt.Sprintf("load package: %v", perr)
-			slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load package", "error", perr, "pool_id", pool.ID)
+			slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load package", "error", perr, "pool_id", pool.ID)
+			return nil, "", false, 0, &poolPackageError{err: perr}
+		}
+	}
+	return params, username, isDefault, pkgSiteCap, nil
+}
+
+func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params, username, isDefault, pkgSiteCap, err := poolApplyBase(ctx, deps, pool)
+	if err != nil {
+		var pkgErr *poolPackageError
+		if errors.As(err, &pkgErr) {
+			msg := fmt.Sprintf("load package: %v", pkgErr.err)
 			pool.Status = "error"
 			pool.LastError = &msg
 			_ = deps.Pools.Update(ctx, &pool)
-			return perr
 		}
+		return err
 	}
 
 	if deps.Domains != nil {
@@ -340,7 +408,8 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 			_ = deps.Pools.Update(ctx, &pool)
 			return derr
 		}
-		AddPoolSites(params, pool, PoolSites(pool, username, isDefault, domains, nil, pkgSiteCap))
+		sites, processMax := PoolSitesAlloc(pool, username, isDefault, domains, nil, pkgSiteCap)
+		AddPoolSitesAlloc(params, processMax, sites)
 	}
 
 	_, aerr := deps.Agent.Call(ctx, "php.pool.apply", params)
@@ -354,6 +423,15 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 	pool.Status = "ready"
 	pool.LastError = nil
 	_ = deps.Pools.Update(ctx, &pool)
+	// GH #2680: the pool's dedicated masters follow the pool. A failure is
+	// logged; the pool stays ready and the sweep retries the masters.
+	socketUp := func(p string) bool {
+		fi, serr := os.Stat(p)
+		return serr == nil && fi.Mode()&os.ModeSocket != 0
+	}
+	if derr := ApplyDedicatedForPool(ctx, deps, pool, socketUp); derr != nil {
+		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: dedicated PHP masters", "error", derr, "pool_id", pool.ID)
+	}
 	return nil
 }
 

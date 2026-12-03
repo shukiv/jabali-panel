@@ -20,8 +20,9 @@ import (
 // database does, and applies each write the way the repository does.
 type odDomains struct {
 	repository.DomainRepository
-	rows   map[string]models.Domain
-	writes []string
+	rows          map[string]models.Domain
+	writes        []string
+	dedicatedSets int
 }
 
 func (r *odDomains) FindByID(_ context.Context, id string) (*models.Domain, error) {
@@ -526,3 +527,29 @@ func TestApply_OverwriteDomainWithoutTheChecksIsLeftAsItIs(t *testing.T) {
 }
 
 func (r *odDomains) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method. It counts calls:
+// a restore must never reach it.
+func (x *odDomains) SetPHPDedicated(context.Context, string, bool, *uint32) error {
+	x.dedicatedSets++
+	return nil
+}
+
+// GH #2680: a restore never sets the admin-only dedicated PHP master, even over
+// a domain that already has one.
+func TestApply_OverwriteNeverSetsDedicatedPHP(t *testing.T) {
+	f := odSetup("d-own", true, "")
+	own := f.domains.rows["d-own"]
+	own.PHPDedicated = true
+	cpu := uint32(30)
+	own.PHPCPUQuotaPercent = &cpu
+	f.domains.rows["d-own"] = own
+
+	r := Apply(context.Background(), odMeta("d-own"), f.deps)
+	if len(r.Errors) != 0 {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	if f.domains.dedicatedSets != 0 {
+		t.Fatalf("restore called SetPHPDedicated %d time(s)", f.domains.dedicatedSets)
+	}
+}

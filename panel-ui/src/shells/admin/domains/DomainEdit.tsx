@@ -35,6 +35,7 @@ import { DomainDeliverabilitySection } from "./DomainDeliverabilitySection";
 import { DomainStatsPanel } from "../../../components/domains/DomainStatsPanel";
 import { DomainRateLimitSection } from "./DomainRateLimitSection";
 import { DomainPHPMaxChildrenSection } from "./DomainPHPMaxChildrenSection";
+import { DomainPHPDedicatedSection } from "./DomainPHPDedicatedSection";
 import { ReverseProxyPortControl } from "../../../components/domains/ReverseProxyPortControl";
 import { isOwnershipPending } from "../../../components/domains/ownership";
 
@@ -342,6 +343,9 @@ export const DomainEdit = () => {
         </Card>
         <Card size="small" title="PHP workers for this site">
           <DomainPHPMaxChildrenSection domainId={domain.id} phpMaxChildren={domain.php_max_children} />
+        </Card>
+        <Card size="small" title="Dedicated PHP master">
+          <DomainPHPDedicatedSection domainId={domain.id} />
         </Card>
         <Card size="small" title="Bot detection: paths that skip the challenge">
           <DomainBotExclusionSection

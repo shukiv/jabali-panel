@@ -90,11 +90,13 @@ func TestUserPoolConfs(t *testing.T) {
 	t.Cleanup(func() { poolConfDirGlob = orig })
 
 	names := []string{
-		"jabali-arizote.conf",        // default pool
-		"jabali-arizote-php8.1.conf", // per-version pool (GH #329)
-		"jabali-arizotebackup.conf",  // different user, shares a prefix
-		"jabali-brownonline.conf",    // unrelated user
-		"jabali-pma.conf",            // service pool
+		"jabali-arizote.conf",                                   // default pool
+		"jabali-arizote-php8.1.conf",                            // per-version pool (GH #329)
+		"jabali-arizotebackup.conf",                             // different user, shares a prefix
+		"jabali-brownonline.conf",                               // unrelated user
+		"jabali-pma.conf",                                       // service pool
+		"jabali-arizote-s01m8vp1fn0hdymv0hq2j5p7bq0.conf",       // dedicated master (GH #2680)
+		"jabali-arizotebackup-s01m8vp1fn0hdymv0hq2j5p7bq0.conf", // other user, shares a prefix
 	}
 	for _, n := range names {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("[pool]\n"), 0o644); err != nil {
@@ -119,6 +121,12 @@ func TestUserPoolConfs(t *testing.T) {
 	// or one user's jail state gets reported against a different user.
 	if matched["jabali-arizotebackup.conf"] {
 		t.Error("matched a different user whose name shares the prefix")
+	}
+	if !matched["jabali-arizote-s01m8vp1fn0hdymv0hq2j5p7bq0.conf"] {
+		t.Error("dedicated master not selected")
+	}
+	if matched["jabali-arizotebackup-s01m8vp1fn0hdymv0hq2j5p7bq0.conf"] {
+		t.Error("matched another user's dedicated master")
 	}
 	if matched["jabali-brownonline.conf"] || matched["jabali-pma.conf"] {
 		t.Error("matched an unrelated pool")

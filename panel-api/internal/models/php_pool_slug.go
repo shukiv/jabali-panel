@@ -39,3 +39,21 @@ func PoolSiteSocketPath(username, phpVersion string, isDefault bool, domainID st
 	}
 	return p
 }
+
+// DedicatedPoolSlug is the slug of a domain's dedicated PHP-FPM master (GH #2680
+// phase 2): the bound pool's slug plus "-s<lower domain ULID>". Mirrors the
+// agent's grammar (php_fpm_reap.go poolSlugRE).
+func DedicatedPoolSlug(username, phpVersion string, isDefault bool, domainID string) string {
+	return PoolSlug(username, phpVersion, isDefault) + "-s" + strings.ToLower(domainID)
+}
+
+// DedicatedSocketPath is the socket of a dedicated master: its own run dir,
+// /run/php/jabali-<dedicated slug>/fpm.sock. "" when the path is 108 bytes or
+// more, which no unix socket can bind (the domain then stays a section).
+func DedicatedSocketPath(username, phpVersion string, isDefault bool, domainID string) string {
+	p := fmt.Sprintf("/run/php/jabali-%s/fpm.sock", DedicatedPoolSlug(username, phpVersion, isDefault, domainID))
+	if len(p) >= 108 {
+		return ""
+	}
+	return p
+}

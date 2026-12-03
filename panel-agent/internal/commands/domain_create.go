@@ -1297,13 +1297,16 @@ func vhostFPMSocket(p domainCreateParams) string {
 		return p.FPMSocket
 	}
 	want := siteSocketPath(p.FPMSocket, p.DomainID)
-	if p.FPMSiteSocket != want {
+	// A dedicated master (GH #2680) has its own run dir, next to the bound
+	// pool's: /run/php/jabali-<slug>-s<id>/fpm.sock.
+	dedicated := filepath.Join(filepath.Dir(p.FPMSocket)+"-s"+strings.ToLower(p.DomainID), "fpm.sock")
+	if p.FPMSiteSocket != want && p.FPMSiteSocket != dedicated {
 		return p.FPMSocket
 	}
-	if fi, err := os.Lstat(want); err != nil || fi.Mode()&os.ModeSocket == 0 {
+	if fi, err := os.Lstat(p.FPMSiteSocket); err != nil || fi.Mode()&os.ModeSocket == 0 {
 		return p.FPMSocket
 	}
-	return want
+	return p.FPMSiteSocket
 }
 
 func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string, wpSubdirs []string) (string, error) {

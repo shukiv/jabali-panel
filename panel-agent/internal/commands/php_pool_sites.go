@@ -15,6 +15,9 @@ type poolSite struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	MaxChildren uint32 `json:"max_children"`
+	// Dedicated: the domain has its own master (GH #2680). Its section stays only
+	// while its vhost still passes PHP to it. Older agents ignore the flag.
+	Dedicated bool `json:"dedicated,omitempty"`
 }
 
 // maxUnixSocketPath is the sun_path limit (108 bytes, NUL included) on Linux.
@@ -36,15 +39,25 @@ func siteSocketPath(accountSocket, siteID string) string {
 // static or dynamic pool would hold process.max slots the sites need (GH #2680).
 // It returns the socket paths of the site sections it rendered.
 func renderPoolSections(tmpl *template.Template, account phpPoolSpecTemplate, sites []poolSite) (string, []string, error) {
+	conf, kept, _, err := renderPoolSectionsEx(tmpl, account, sites)
+	return conf, kept, err
+}
+
+// renderPoolSectionsEx is renderPoolSections plus added: the sum of the caps of
+// the dedicated sites whose sections it kept. The account master's process.max
+// is the sent budget plus added (GH #2680 decision 2), so the account shrinks
+// only once a dedicated vhost has flipped to its own master.
+func renderPoolSectionsEx(tmpl *template.Template, account phpPoolSpecTemplate, sites []poolSite) (string, []string, uint32, error) {
 	var sb strings.Builder
+	var added uint32
 	if len(sites) == 0 {
 		err := tmpl.Execute(&sb, account)
-		return sb.String(), nil, err
+		return sb.String(), nil, 0, err
 	}
 
 	account.PmMode = "ondemand"
 	if err := tmpl.Execute(&sb, account); err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 
 	used := map[string]bool{strings.ToLower(account.PoolName): true}
@@ -58,6 +71,9 @@ func renderPoolSections(tmpl *template.Template, account phpPoolSpecTemplate, si
 			continue
 		}
 		seen[id] = true
+		if s.Dedicated && vhostPoolSocket(s.Name) != sock {
+			continue // the vhost moved to the dedicated master; the section goes
+		}
 
 		name := "s-" + id
 		if dn := strings.ToLower(s.Name); domainRegex.MatchString(dn) && !used[dn] {
@@ -72,11 +88,14 @@ func renderPoolSections(tmpl *template.Template, account phpPoolSpecTemplate, si
 		site.PmMaxChildren = s.MaxChildren
 		sb.WriteString("\n")
 		if err := tmpl.Execute(&sb, site); err != nil {
-			return "", nil, err
+			return "", nil, 0, err
 		}
 		kept = append(kept, sock)
+		if s.Dedicated {
+			added += s.MaxChildren
+		}
 	}
-	return sb.String(), kept, nil
+	return sb.String(), kept, added, nil
 }
 
 // pruneSiteSockets removes per-site socket files in dir that are not in keep

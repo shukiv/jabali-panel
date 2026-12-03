@@ -94,3 +94,61 @@ func TestWithVhostFPMSocketMovesToSiteSocket(t *testing.T) {
 		t.Errorf("snippet does not pass to the site socket:\n%s", got)
 	}
 }
+
+// GH #2680: a dedicated master's socket is /run/php/jabali-<slug>-s<ULID>/fpm.sock.
+// Only its owner's socket counts as the owner's pool (decision 6: exact owner).
+func TestOwnerPoolSocketDedicatedMaster(t *testing.T) {
+	const ulid = "01m8vp1fn0hdymv0hq2j5p7bq0"
+	tests := []struct {
+		name   string
+		socket string
+		owner  string
+		want   bool
+	}{
+		{"default-version dedicated", "/run/php/jabali-alice-s" + ulid + "/fpm.sock", "alice", true},
+		{"versioned dedicated", "/run/php/jabali-alice-php8.2-s" + ulid + "/fpm.sock", "alice", true},
+		{"another account's dedicated", "/run/php/jabali-bob-s" + ulid + "/fpm.sock", "alice", false},
+		{"prefix-sharing account", "/run/php/jabali-alicex-s" + ulid + "/fpm.sock", "alice", false},
+		{"dedicated socket with a bad ULID", "/run/php/jabali-alice-s" + "ilo0" + ulid[4:] + "/fpm.sock", "alice", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ownerPoolSocket(tt.socket, tt.owner); got != tt.want {
+				t.Errorf("ownerPoolSocket(%q, %q) = %v, want %v", tt.socket, tt.owner, got, tt.want)
+			}
+		})
+	}
+}
+
+// GH #2680 step 2: a dedicated domain's vhost moves to the dedicated master's
+// socket (/run/php/jabali-<slug>-s<id>/fpm.sock) only while that socket is live.
+func TestVhostFPMSocketDedicatedMaster(t *testing.T) {
+	root, err := os.MkdirTemp("", "vd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+
+	const domainID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	account := filepath.Join(root, "jabali-alice", "fpm.sock")
+	dedicated := filepath.Join(root, "jabali-alice-s01arz3ndektsv4rrffq69g5fav", "fpm.sock")
+	section := filepath.Join(root, "jabali-alice", "s-01arz3ndektsv4rrffq69g5fav.sock")
+
+	// Dedicated socket not up yet: the domain stays on the section socket.
+	p := domainCreateParams{FPMSocket: account, FPMSiteSocket: dedicated, DomainID: domainID}
+	if got := vhostFPMSocket(p); got == dedicated {
+		t.Fatalf("dedicated socket used before it is live: %q", got)
+	}
+
+	listenUnix(t, dedicated)
+	if got := vhostFPMSocket(p); got != dedicated {
+		t.Errorf("live dedicated socket not used: got %q, want %q", got, dedicated)
+	}
+
+	// A dedicated socket for another domain is not this domain's master.
+	other := domainCreateParams{FPMSocket: account, FPMSiteSocket: dedicated, DomainID: "01BX5ZZKBKACTAV9WEVGEMMVRY"}
+	if got := vhostFPMSocket(other); got == dedicated {
+		t.Errorf("dedicated socket accepted for a different domain ID")
+	}
+	_ = section
+}

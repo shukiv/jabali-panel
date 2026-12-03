@@ -165,10 +165,15 @@ func userPoolConfs(osUser string) []string {
 	seen := map[string]bool{}
 	for _, pat := range []string{
 		filepath.Join(poolConfDirGlob, "jabali-"+osUser+".conf"),
-		filepath.Join(poolConfDirGlob, "jabali-"+osUser+"-php*.conf"),
+		filepath.Join(poolConfDirGlob, "jabali-"+osUser+"-*.conf"),
 	} {
 		m, _ := filepath.Glob(pat)
 		for _, p := range m {
+			// The glob also matches a prefix-sharing user's pool; keep exact owners only.
+			slug := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "jabali-"), ".conf")
+			if usernameForSlug(slug) != osUser {
+				continue
+			}
 			if !seen[p] {
 				seen[p] = true
 				out = append(out, p)

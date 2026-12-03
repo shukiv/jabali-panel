@@ -110,6 +110,9 @@ type DomainRepository interface {
 	// isolation: nil clears it. Admin-only, through the dedicated route; kept
 	// out of Update()'s allowlist for the same reason as php_pool_id.
 	SetPHPMaxChildren(ctx context.Context, id string, maxChildren *uint32) error
+	// SetPHPDedicated writes php_dedicated and php_cpu_quota_percent together
+	// (GH #2680 phase 2). Admin-only; never reached by Update.
+	SetPHPDedicated(ctx context.Context, id string, dedicated bool, cpuQuotaPercent *uint32) error
 	// UpdatePHPSettings atomically updates the per-domain PHP INI override
 	// columns (the six resource/execution limits plus the GH #1332 runtime
 	// directives display_errors/error_reporting/timezone). NULL values
@@ -820,6 +823,22 @@ func (r *domainRepo) SetPHPPoolID(ctx context.Context, id string, poolID *string
 	res := r.db.WithContext(ctx).Model(&models.Domain{}).
 		Where("id = ?", id).
 		Update("php_pool_id", poolID)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetPHPDedicated writes php_dedicated and php_cpu_quota_percent (GH #2680
+// phase 2). Both columns are outside Update's allowlist, so a generic domain
+// PATCH can't change them, and restore never sets them.
+func (r *domainRepo) SetPHPDedicated(ctx context.Context, id string, dedicated bool, cpuQuotaPercent *uint32) error {
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Updates(map[string]any{"php_dedicated": dedicated, "php_cpu_quota_percent": cpuQuotaPercent})
 	if res.Error != nil {
 		return translate(res.Error)
 	}
