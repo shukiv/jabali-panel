@@ -174,6 +174,11 @@ type ReconcileDeps struct {
 	// Domains lists the account's domains, so the apply sends the pool's sites
 	// (GH #2680). nil (unwired) leaves the sites out.
 	Domains DomainLister
+	// LimitOverrides resolves the per-user CPU override with the package, the
+	// quota jabali-user-<u>.slice enforces (GH #2680 decision 1). Needed by the
+	// dedicated masters; nil (unwired) means their cap cannot be resolved, so
+	// they are not applied.
+	LimitOverrides repository.UserLimitOverrideRepository
 }
 
 // DomainLister is the one domain call a pool apply makes.
