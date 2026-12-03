@@ -47,10 +47,10 @@ type PHPPoolHandlerConfig struct {
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
 	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
 	LimitOverrides repository.UserLimitOverrideRepository
-	Domains             repository.DomainRepository
-	Users               repository.UserRepository
-	Packages            repository.PackageRepository
-	Agent               agent.AgentInterface
+	Domains        repository.DomainRepository
+	Users          repository.UserRepository
+	Packages       repository.PackageRepository
+	Agent          agent.AgentInterface
 }
 
 const (

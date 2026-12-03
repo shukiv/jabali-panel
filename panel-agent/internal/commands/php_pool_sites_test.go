@@ -350,12 +350,12 @@ func TestRenderPoolSectionsKeptDedicatedCapAddedBack(t *testing.T) {
 	dedB := "/run/php/jabali-alice-s01bx5zzkbkactav9wevgemmvry/fpm.sock"
 
 	cases := []struct {
-		name     string
-		vhostA   string // "" = no vhost for A
-		vhostB   string
-		dedA     bool
-		dedB     bool
-		wantAdd  uint32 // sum of kept dedicated caps (A cap 6, B cap 4)
+		name    string
+		vhostA  string // "" = no vhost for A
+		vhostB  string
+		dedA    bool
+		dedB    bool
+		wantAdd uint32 // sum of kept dedicated caps (A cap 6, B cap 4)
 	}{
 		{"none dedicated", secA, secB, false, false, 0},
 		{"A kept on section", secA, secB, true, false, 6},
