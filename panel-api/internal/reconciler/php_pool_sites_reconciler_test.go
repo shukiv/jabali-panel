@@ -59,8 +59,9 @@ func TestApplyPHPPoolSendsSites(t *testing.T) {
 	sites, ok := params["sites"].([]map[string]any)
 	require.True(t, ok, "sites must be sent")
 	require.Len(t, sites, 2)
-	assert.Equal(t, "a.example.com", sites[0]["name"])
-	assert.Equal(t, "b.example.com", sites[1]["name"], "a domain still rendered on this pool stays in the pool file")
+	// The fake repo lists from a map, so the order is random; the agent doesn't care.
+	names := []any{sites[0]["name"], sites[1]["name"]}
+	assert.ElementsMatch(t, []any{"a.example.com", "b.example.com"}, names, "a domain still rendered on this pool stays in the pool file")
 	assert.Equal(t, uint32(20), params["process_max"])
 }
 

@@ -118,7 +118,8 @@ func (r *createPoolRepo) ListByUserID(context.Context, string) ([]models.PHPPool
 // from the row.
 type existingDynamicPoolRepo struct {
 	repository.PHPPoolRepository
-	pool *models.PHPPool
+	pool     *models.PHPPool
+	statuses []string
 }
 
 func (r *existingDynamicPoolRepo) FindByUserAndVersion(context.Context, string, string) (*models.PHPPool, error) {
@@ -126,6 +127,10 @@ func (r *existingDynamicPoolRepo) FindByUserAndVersion(context.Context, string, 
 }
 func (r *existingDynamicPoolRepo) ListByUserID(context.Context, string) ([]models.PHPPool, error) {
 	return []models.PHPPool{*r.pool}, nil
+}
+func (r *existingDynamicPoolRepo) SetStatus(_ context.Context, _ string, status string, _ *string) error {
+	r.statuses = append(r.statuses, status)
+	return nil
 }
 
 // nonDefaultPoolRepo models a user who ALREADY has an earlier (default) pool —
@@ -300,6 +305,11 @@ func TestImportExtras_PoolApplyDynamicRowSendsSpareServers(t *testing.T) {
 	if hasSkipPrefix(res.Skipped, "php_pool_apply_skip") {
 		t.Errorf("dynamic pool rejected by agent validation: %v", res.Skipped)
 	}
+	// GH #2680: the import's apply has no package context (site cap, exec
+	// opt-out), so an existing ready pool goes back to pending for the reconciler.
+	if len(pools.statuses) != 1 || pools.statuses[0] != "pending" {
+		t.Errorf("existing pool statuses set = %v, want [pending]", pools.statuses)
+	}
 }
 
 // TestImportExtras_PoolApplyNonDefaultUsesVersionedSlug proves the importer does
@@ -342,3 +352,5 @@ func TestImportExtras_PoolApplyNonDefaultUsesVersionedSlug(t *testing.T) {
 		t.Errorf("non-default pool rejected: %v", res.Skipped)
 	}
 }
+
+func (r *bindDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

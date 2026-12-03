@@ -106,6 +106,10 @@ type DomainRepository interface {
 	// mutations must only come from the dedicated bind/unbind handlers,
 	// not from generic domain PATCH.
 	SetPHPPoolID(ctx context.Context, id string, poolID *string) error
+	// SetPHPMaxChildren writes domains.php_max_children (GH #2680) in
+	// isolation: nil clears it. Admin-only, through the dedicated route; kept
+	// out of Update()'s allowlist for the same reason as php_pool_id.
+	SetPHPMaxChildren(ctx context.Context, id string, maxChildren *uint32) error
 	// UpdatePHPSettings atomically updates the per-domain PHP INI override
 	// columns (the six resource/execution limits plus the GH #1332 runtime
 	// directives display_errors/error_reporting/timezone). NULL values
@@ -816,6 +820,21 @@ func (r *domainRepo) SetPHPPoolID(ctx context.Context, id string, poolID *string
 	res := r.db.WithContext(ctx).Model(&models.Domain{}).
 		Where("id = ?", id).
 		Update("php_pool_id", poolID)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetPHPMaxChildren writes php_max_children (GH #2680). The column is only
+// ever written here, so a generic domain PATCH can't change it.
+func (r *domainRepo) SetPHPMaxChildren(ctx context.Context, id string, maxChildren *uint32) error {
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Update("php_max_children", maxChildren)
 	if res.Error != nil {
 		return translate(res.Error)
 	}

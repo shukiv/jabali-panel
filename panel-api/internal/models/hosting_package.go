@@ -173,6 +173,11 @@ type HostingPackage struct {
 	FpmAdvancedMode    bool   `gorm:"column:fpm_advanced_mode;type:tinyint(1);not null;default:0" json:"fpm_advanced_mode"`
 	FpmVersionDefaults string `gorm:"column:fpm_version_defaults;type:varchar(2000);not null;default:'{}'" json:"fpm_version_defaults"`
 
+	// FpmSiteMaxChildren (GH #2680) is the pm.max_children each site of an
+	// account on this package gets. 0 = the default rule (half the account's
+	// pool, at least 2). Admin-only: a tenant never sets it.
+	FpmSiteMaxChildren uint32 `gorm:"column:fpm_site_max_children;type:int unsigned;not null;default:0" json:"fpm_site_max_children"`
+
 	// PHPSettingsPolicy (GH #1701) is a JSON object of php.ini directive ->
 	// level (admin_only / tenant_allowed / tenant_privileged): who may set that
 	// directive on the per-domain PHP Settings page for domains on this

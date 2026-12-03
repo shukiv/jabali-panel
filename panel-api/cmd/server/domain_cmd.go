@@ -44,6 +44,7 @@ func newDomainCmd() *cobra.Command {
 	cmd.AddCommand(domainExtraSubcommands()...)
 	// GH #329 per-domain PHP version (domain_php_version_cmd.go).
 	cmd.AddCommand(domainPHPVersionSubcommands()...)
+	cmd.AddCommand(domainPHPLimitsSubcommands()...)
 	cmd.AddCommand(domainPHPSettingsSubcommands()...)
 	cmd.AddCommand(domainDirectoryPrivacySubcommands()...)
 	// GH #1816 / ADR-0170 ownership proof (domain_ownership_cmd.go).

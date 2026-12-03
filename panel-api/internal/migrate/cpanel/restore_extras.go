@@ -422,10 +422,19 @@ func ImportExtras(
 				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:list_domains:%v", version, lerr))
 				continue
 			}
-			phppoolops.AddPoolSites(applyParams, *pool, phppoolops.PoolSites(*pool, targetUsername, isDefault, poolDomains, nil))
+			// GH #2680: no package repo in this import, so the sites take the default cap.
+			phppoolops.AddPoolSites(applyParams, *pool, phppoolops.PoolSites(*pool, targetUsername, isDefault, poolDomains, nil, 0))
 			if _, err := agentCli.Call(ctx, "php.pool.apply", applyParams); err != nil {
 				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:%v", version, err))
 				continue
+			}
+			// This apply carries neither the package's site cap nor its exec
+			// opt-out. A new pool is still pending, so the reconciler re-applies
+			// it with both; an existing one is put back to pending so it does too.
+			if pool.Status != "pending" {
+				if sErr := poolsRepo.SetStatus(ctx, pool.ID, "pending", nil); sErr != nil {
+					res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_pending_skip:%s:%v", version, sErr))
+				}
 			}
 			res.PHPPoolsCreated++
 			seenVersions[version] = pool.ID

@@ -524,3 +524,5 @@ func TestApply_OverwriteDomainWithoutTheChecksIsLeftAsItIs(t *testing.T) {
 		t.Fatalf("errors %v, want one line", r.Errors)
 	}
 }
+
+func (r *odDomains) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

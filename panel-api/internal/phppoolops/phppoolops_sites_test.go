@@ -38,7 +38,7 @@ func TestPoolSitesFiltersBoundDomains(t *testing.T) {
 	}
 	keep := func(id string) bool { return id == "01CN00000000000000000000BB" }
 
-	got := phppoolops.PoolSites(pool, "alice", true, domains, keep)
+	got := phppoolops.PoolSites(pool, "alice", true, domains, keep, 0)
 	var names []string
 	for _, s := range got {
 		names = append(names, s["name"].(string))
@@ -46,7 +46,7 @@ func TestPoolSitesFiltersBoundDomains(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a.example.com", "d.example.com", "e.example.com"}, names)
 
-	small := phppoolops.PoolSites(models.PHPPool{ID: "P1", PHPVersion: "8.4", PmMaxChildren: 3}, "alice", true, domains[:1], nil)
+	small := phppoolops.PoolSites(models.PHPPool{ID: "P1", PHPVersion: "8.4", PmMaxChildren: 3}, "alice", true, domains[:1], nil, 0)
 	require.Len(t, small, 1)
 	assert.Equal(t, uint32(2), small[0]["max_children"], "cap floors at 2")
 }

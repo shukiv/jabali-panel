@@ -2926,3 +2926,5 @@ func (f *fakeUserRepo) UpdateShadowDBUsernames(context.Context, string, *string,
 func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
 	return nil, nil
 }
+
+func (f *fakeDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

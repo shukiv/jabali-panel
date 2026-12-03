@@ -101,6 +101,7 @@ export type Domain = {
   redirect_www?: boolean; // GH #2591: www.<name> answers 301 to <name>
   // Per visitor IP; 0 = off. Admin-only to change.
   rate_limit_rps?: number;
+  php_max_children?: number | null; // GH #2680 — admin per-domain PHP worker cap; null = package default
   connection_limit?: number;
   // GH #1812: the owner lets other accounts create subdomains under this domain.
   allow_subdomain_delegation?: boolean;

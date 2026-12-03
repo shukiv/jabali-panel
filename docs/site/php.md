@@ -16,6 +16,16 @@ Per-user pools mean:
 - Per-user `memory_limit`, `upload_max_filesize`, etc. (managed in the panel UI under PHP Settings).
 - Per-user worker counts (computed from the user's package).
 
+### Workers per site
+
+Every site on an account gets its own worker cap inside the account's pool, so
+one busy site cannot use all of the account's PHP workers. By default a site gets
+half the account's workers, at least 2. An administrator can change this per
+package (Packages → PHP workers per site; 0 keeps the default, otherwise 1 up to
+the account's worker cap) and per domain (Domains → PHP workers for this site;
+"Use package default" clears it). A domain's own value wins over the package
+value. A site never gets more workers than the account has in total.
+
 ## Per-version extensions
 
 `/jabali-admin/php-pools` → Extensions tab. Server-wide enable/disable for each extension on each installed PHP version. The agent's `phpext` package handles install/remove via `phpenmod`/`phpdismod`, then issues a graceful FPM reload.

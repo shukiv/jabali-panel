@@ -1654,7 +1654,8 @@ func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.U
 	if !r.socketReady(ctx, models.PoolSocketPath(username, pool.PHPVersion, isDefault), 0, 0) {
 		return true
 	}
-	for _, site := range phppoolops.PoolSites(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID)) {
+	// Only the site IDs matter here, so the package cap is not needed (0).
+	for _, site := range phppoolops.PoolSites(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), 0) {
 		id, _ := site["id"].(string)
 		if !r.socketReady(ctx, models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, id), 0, 0) {
 			return true
@@ -2228,9 +2229,20 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 	// lockdown default so the agent keeps its safe default.
 	// Only an admin-assigned package can change this; a tenant has no path to
 	// it. Fail-closed: no package, or one that can't be read, gets the default.
+	// GH #2680: the same single lookup carries the package's per-site cap. A
+	// DB error fails the apply (status error); a missing package uses the defaults.
+	var pkgSiteCap uint32
 	if r.packages != nil && user.PackageID != nil && *user.PackageID != "" {
-		if pkg, perr := r.packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
+		pkg, perr := r.packages.FindByID(ctx, *user.PackageID)
+		switch {
+		case perr == nil && pkg != nil:
 			phppoolops.AddPoolDisableFunctions(params, pkg)
+			pkgSiteCap = pkg.FpmSiteMaxChildren
+		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
+			errMsg := fmt.Sprintf("load package: %v", perr)
+			r.log.Error("failed to load package for PHP pool apply", "pool_id", pool.ID, "err", perr)
+			r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+			return
 		}
 	}
 
@@ -2249,7 +2261,7 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 			v, ok := r.vhostPool.Load(domainID)
 			return ok && v == pool.ID
 		}
-		phppoolops.AddPoolSites(params, *pool, phppoolops.PoolSites(*pool, username, isDefault, domains, keep))
+		phppoolops.AddPoolSites(params, *pool, phppoolops.PoolSites(*pool, username, isDefault, domains, keep, pkgSiteCap))
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

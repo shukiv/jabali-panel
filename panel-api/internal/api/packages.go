@@ -124,8 +124,10 @@ type createPackageRequest struct {
 	WebmailBrandingEnabled bool `json:"webmail_branding_enabled"`
 	// RedisKeysPerCall (GH #2165) is a pointer so an omitted field gets the
 	// default (500) while an explicit 0 is refused, not taken as "unlimited".
-	RedisKeysPerCall   *int   `json:"redis_keys_per_call"`
-	FpmMaxChildrenCap  uint32 `json:"fpm_max_children_cap"`
+	RedisKeysPerCall  *int   `json:"redis_keys_per_call"`
+	FpmMaxChildrenCap uint32 `json:"fpm_max_children_cap"`
+	// FpmSiteMaxChildren (GH #2680): 0 = the default rule, else 1..the cap.
+	FpmSiteMaxChildren uint32 `json:"fpm_site_max_children"`
 	FpmWorkerMemMb     uint32 `json:"fpm_worker_mem_mb"`
 	FpmUserCanEdit     bool   `json:"fpm_user_can_edit"`
 	FpmAdvancedMode    bool   `json:"fpm_advanced_mode"`
@@ -177,6 +179,7 @@ type updatePackageRequest struct {
 	GitDeployEnabled   *bool   `json:"git_deploy_enabled"`  // GH #2277
 	RedisKeysPerCall   *int    `json:"redis_keys_per_call"` // GH #2165
 	FpmMaxChildrenCap  *uint32 `json:"fpm_max_children_cap"`
+	FpmSiteMaxChildren *uint32 `json:"fpm_site_max_children"` // GH #2680
 	FpmWorkerMemMb     *uint32 `json:"fpm_worker_mem_mb"`
 	FpmUserCanEdit     *bool   `json:"fpm_user_can_edit"`
 	FpmAdvancedMode    *bool   `json:"fpm_advanced_mode"`
@@ -223,6 +226,10 @@ func (h *packageHandler) create(c *gin.Context) {
 	}
 	if req.FpmMaxChildrenCap > phpPoolAdminMaxChildrenCap {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_cap_too_high", "detail": fmt.Sprintf("fpm_max_children_cap must be <= %d", phpPoolAdminMaxChildrenCap)})
+		return
+	}
+	if err := packageops.ValidateFpmSiteMaxChildren(req.FpmSiteMaxChildren, req.FpmMaxChildrenCap); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_site_max_children_out_of_range", "detail": err.Error()})
 		return
 	}
 	if req.FpmVersionDefaults == "" {
@@ -310,6 +317,7 @@ func (h *packageHandler) create(c *gin.Context) {
 		GitDeployEnabled:   req.GitDeployEnabled,  // GH #2277: off unless asked
 		RedisKeysPerCall:   models.RedisKeysPerCallDefault,
 		FpmMaxChildrenCap:  req.FpmMaxChildrenCap,
+		FpmSiteMaxChildren: req.FpmSiteMaxChildren,
 		FpmWorkerMemMb:     req.FpmWorkerMemMb,
 		FpmUserCanEdit:     req.FpmUserCanEdit,
 		FpmAdvancedMode:    req.FpmAdvancedMode,
@@ -388,7 +396,8 @@ func (h *packageHandler) update(c *gin.Context) {
 	// GH #1701: compare the effective disabled list, not the flag, so a list
 	// edit re-renders the pools as promptly as the old toggle did.
 	prevDisabledFns := strings.Join(models.EffectivePHPDisabledFunctions(pkg), ",")
-	prevWebmailEnabled := pkg.WebmailEnabled // GH #1628
+	prevWebmailEnabled := pkg.WebmailEnabled      // GH #1628
+	prevSiteMaxChildren := pkg.FpmSiteMaxChildren // GH #2680
 
 	if req.Name != nil {
 		pkg.Name = *req.Name
@@ -530,6 +539,9 @@ func (h *packageHandler) update(c *gin.Context) {
 		}
 		pkg.FpmMaxChildrenCap = *req.FpmMaxChildrenCap
 	}
+	if req.FpmSiteMaxChildren != nil {
+		pkg.FpmSiteMaxChildren = *req.FpmSiteMaxChildren
+	}
 	if req.FpmWorkerMemMb != nil {
 		pkg.FpmWorkerMemMb = *req.FpmWorkerMemMb
 	}
@@ -572,6 +584,12 @@ func (h *packageHandler) update(c *gin.Context) {
 		}
 	}
 	pkg.UpdatedAt = time.Now().UTC()
+	// GH #2680: checked on the merged package, so a lowered account cap that
+	// leaves a site value above it is refused with a 400 and a code.
+	if err := packageops.ValidateFpmSiteMaxChildren(pkg.FpmSiteMaxChildren, pkg.FpmMaxChildrenCap); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_site_max_children_out_of_range", "detail": err.Error()})
+		return
+	}
 
 	if err := packageops.Validate(pkg); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "validation_failed", "detail": err.Error()})
@@ -600,7 +618,9 @@ func (h *packageHandler) update(c *gin.Context) {
 	// effective disabled-functions list changed (the php_exec_enabled toggle
 	// or a list edit), so the change applies without waiting for the periodic
 	// sweep.
-	if strings.Join(models.EffectivePHPDisabledFunctions(pkg), ",") != prevDisabledFns {
+	// GH #2680: the per-site cap is part of every user's pool, so it re-renders
+	// them too (one fan-out for both changes).
+	if strings.Join(models.EffectivePHPDisabledFunctions(pkg), ",") != prevDisabledFns || pkg.FpmSiteMaxChildren != prevSiteMaxChildren {
 		h.fanOutPHPPoolReapply(pkg.ID)
 	}
 	// GH #1628: re-run the webmail vhost sweep when webmail_enabled flipped, so

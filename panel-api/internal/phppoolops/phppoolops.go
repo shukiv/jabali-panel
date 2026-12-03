@@ -181,15 +181,42 @@ type DomainLister interface {
 	ListByUserID(ctx context.Context, userID string, opts repository.ListOptions) ([]models.Domain, int64, error)
 }
 
+// SiteMaxChildren is the pm.max_children of one site section (GH #2680). It is
+// a pure function of the worker budget: the domain override wins, then the
+// package value (>0), then the default, half the budget with a floor of 2. The
+// result is clamped to 1..budget, since a site cap above the budget means
+// nothing. A budget below 1 is treated as 1, so the result is never 0.
+func SiteMaxChildren(budget, pkgSiteMax uint32, domainOverride *uint32) uint32 {
+	if budget < 1 {
+		budget = 1
+	}
+	var v uint32
+	switch {
+	case domainOverride != nil:
+		v = *domainOverride
+	case pkgSiteMax > 0:
+		v = pkgSiteMax
+	default:
+		v = budget / 2
+		if v < 2 {
+			v = 2
+		}
+	}
+	if v > budget {
+		v = budget
+	}
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
 // PoolSites lists the domains that get their own socket in this pool (GH #2680):
 // those bound to it, plus those keep reports (a domain whose vhost still renders
 // on this pool). A web-off domain has no vhost and is left out. Each site's cap
-// is half the pool's, at least 2, so one site cannot take the account's workers.
-func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool) []map[string]any {
-	perSite := pool.PmMaxChildren / 2
-	if perSite < 2 {
-		perSite = 2
-	}
+// comes from SiteMaxChildren. Callers that only need the site IDs (socket
+// checks) pass pkgSiteCap 0; the cap does not change which sites are listed.
+func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) []map[string]any {
 	sites := []map[string]any{}
 	for _, d := range domains {
 		bound := d.PHPPoolID != nil && *d.PHPPoolID == pool.ID
@@ -199,7 +226,7 @@ func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []m
 		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
 			continue
 		}
-		sites = append(sites, map[string]any{"id": d.ID, "name": d.Name, "max_children": perSite})
+		sites = append(sites, map[string]any{"id": d.ID, "name": d.Name, "max_children": SiteMaxChildren(pool.PmMaxChildren, pkgSiteCap, d.PHPMaxChildren)})
 	}
 	return sites
 }
@@ -281,9 +308,24 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 	// shell_exec/proc_open for an exec-enabled package. Same helper as
 	// reconciler.applyPHPPool. Fail-closed: nil Packages / no package => the
 	// agent's default.
+	// GH #2680: one package lookup serves both the disable_functions list and
+	// the per-site cap. A missing package (ErrNotFound) uses the defaults, as an
+	// unassigned user does. Any other DB error fails the apply, so a site cap
+	// is never silently replaced by the default.
+	var pkgSiteCap uint32
 	if deps.Packages != nil && user != nil && user.PackageID != nil && *user.PackageID != "" {
-		if pkg, perr := deps.Packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
+		pkg, perr := deps.Packages.FindByID(ctx, *user.PackageID)
+		switch {
+		case perr == nil && pkg != nil:
 			AddPoolDisableFunctions(params, pkg)
+			pkgSiteCap = pkg.FpmSiteMaxChildren
+		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
+			msg := fmt.Sprintf("load package: %v", perr)
+			slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load package", "error", perr, "pool_id", pool.ID)
+			pool.Status = "error"
+			pool.LastError = &msg
+			_ = deps.Pools.Update(ctx, &pool)
+			return perr
 		}
 	}
 
@@ -298,7 +340,7 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 			_ = deps.Pools.Update(ctx, &pool)
 			return derr
 		}
-		AddPoolSites(params, pool, PoolSites(pool, username, isDefault, domains, nil))
+		AddPoolSites(params, pool, PoolSites(pool, username, isDefault, domains, nil, pkgSiteCap))
 	}
 
 	_, aerr := deps.Agent.Call(ctx, "php.pool.apply", params)

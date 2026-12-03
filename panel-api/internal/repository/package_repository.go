@@ -132,6 +132,8 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 		// persisted (the "allowlist silent drop" scar again).
 		"fpm_max_children_cap", "fpm_worker_mem_mb", "fpm_user_can_edit",
 		"fpm_advanced_mode", "fpm_version_defaults",
+		// GH #2680: admin per-package site cap. Same silent-drop scar otherwise.
+		"fpm_site_max_children",
 		"nspawn_image_version",
 		// GH #454: tenant backup entitlement columns. Added to the model + API
 		// update handler but missed here, so the admin's backup-limit changes

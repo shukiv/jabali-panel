@@ -2414,6 +2414,34 @@ Check a pending domain's TXT record through the public resolvers now
 jabali domain ownership verify <domain-name|domain-id>
 ```
 
+#### `jabali domain php-limits`
+
+Admin: per-domain PHP limits (site worker cap)
+
+```
+jabali domain php-limits
+```
+
+##### `jabali domain php-limits clear-max-children`
+
+Clear this domain's PHP worker override (back to the package value, then the default)
+
+```
+jabali domain php-limits clear-max-children <domain-name-or-id>
+```
+
+##### `jabali domain php-limits set-max-children`
+
+Set this domain's PHP workers (1 to the admin cap)
+
+```
+jabali domain php-limits set-max-children <domain-name-or-id> --max-children N [flags]
+```
+
+**Flags:**
+
+- `--max-children` — PHP workers for this domain's site (1 to 2000) (default `0`)
+
 #### `jabali domain php-settings`
 
 Get/set a domain's php.ini directives
@@ -4198,6 +4226,7 @@ jabali package create [flags]
 - `--emails` — max email accounts (0=unlimited) (default `0`)
 - `--fpm-advanced` — unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)
 - `--fpm-max-children` — FPM pm.max_children cap (0=default 20) (default `0`)
+- `--fpm-site-max-children` — PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap) (default `0`)
 - `--fpm-user-can-edit` — let tenants pick an FPM performance mode
 - `--fpm-version-defaults` — JSON map of per-version FPM defaults (empty={})
 - `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget in MB (0=default 64) (default `0`)
@@ -4262,6 +4291,7 @@ jabali package edit <package-id> [flags]
 - `--emails` — max emails (default `0`)
 - `--fpm-advanced` — tenant advanced FPM knobs (true/false, true implies fpm-user-can-edit)
 - `--fpm-max-children` — FPM pm.max_children cap (default `0`)
+- `--fpm-site-max-children` — PHP workers per site (0=default rule; else 1 to the cap) (default `0`)
 - `--fpm-user-can-edit` — tenant FPM performance mode (true/false)
 - `--fpm-version-defaults` — JSON map of per-version FPM defaults
 - `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget MB (default `0`)

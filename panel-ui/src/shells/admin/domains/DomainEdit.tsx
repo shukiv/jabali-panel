@@ -34,6 +34,7 @@ import { DomainMailTLSSection } from "./DomainMailTLSSection";
 import { DomainDeliverabilitySection } from "./DomainDeliverabilitySection";
 import { DomainStatsPanel } from "../../../components/domains/DomainStatsPanel";
 import { DomainRateLimitSection } from "./DomainRateLimitSection";
+import { DomainPHPMaxChildrenSection } from "./DomainPHPMaxChildrenSection";
 import { ReverseProxyPortControl } from "../../../components/domains/ReverseProxyPortControl";
 import { isOwnershipPending } from "../../../components/domains/ownership";
 
@@ -338,6 +339,9 @@ export const DomainEdit = () => {
             rateLimitRPS={domain.rate_limit_rps ?? 0}
             connectionLimit={domain.connection_limit ?? 0}
           />
+        </Card>
+        <Card size="small" title="PHP workers for this site">
+          <DomainPHPMaxChildrenSection domainId={domain.id} phpMaxChildren={domain.php_max_children} />
         </Card>
         <Card size="small" title="Bot detection: paths that skip the challenge">
           <DomainBotExclusionSection
