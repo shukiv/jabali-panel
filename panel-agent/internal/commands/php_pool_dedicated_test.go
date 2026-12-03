@@ -145,9 +145,9 @@ func TestPhpPoolDedicatedList_OnlyDedicatedMasters(t *testing.T) {
 	}
 	got := out.(phpPoolDedicatedListResponse).Masters
 	want := []phpPoolDedicatedEntry{
-		{Slug: "alice-php8.4-s01m8vp1fn0hdymv0hq2j5p7bq0", Username: "alice"},
-		{Slug: dedTestSlug, Username: "alice"},
-		{Slug: "bob-s01m8vp1fn0hdymv0hq2j5p7bq0", Username: "bob"},
+		{Slug: "alice-php8.4-s01m8vp1fn0hdymv0hq2j5p7bq0", Username: "alice", Active: true},
+		{Slug: dedTestSlug, Username: "alice", Active: true},
+		{Slug: "bob-s01m8vp1fn0hdymv0hq2j5p7bq0", Username: "bob", Active: true},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("list = %+v, want %+v", got, want)
@@ -302,5 +302,54 @@ func TestPhpPoolCPUStoppedUnitClearsRuntimeCap(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.sysDir, "jabali-fpm@"+dedTestSlug+".service.d", "cpu.conf")); err != nil {
 		t.Fatalf("cpu.conf must stay: %v", err)
+	}
+}
+
+// Finding C: a master whose unit is not running is listed inactive, even though
+// its socket file is still there.
+func TestPhpPoolDedicatedList_ReportsInactiveMaster(t *testing.T) {
+	newDedHarness(t)
+	if err := os.WriteFile(filepath.Join(userPhpverDir, dedTestSlug), []byte("8.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := runCmd
+	runCmd = func(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+		if len(args) > 0 && args[len(args)-1] == "jabali-fpm@"+dedTestSlug+".service" {
+			return nil, nil, errors.New("exit status 3")
+		}
+		return nil, nil, nil
+	}
+	t.Cleanup(func() { runCmd = prev })
+	out, err := phpPoolDedicatedListHandler(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.(phpPoolDedicatedListResponse).Masters
+	if len(got) != 1 || got[0].Slug != dedTestSlug || got[0].Active {
+		t.Fatalf("list = %+v, want the one master reported inactive", got)
+	}
+}
+
+// Finding C: a dedicated master that hit its start limit is cleared with
+// reset-failed before it is reloaded or restarted; the account master is not.
+func TestRestartOrReloadClearsFailedDedicatedMaster(t *testing.T) {
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "")
+	calls := stubExec(t)
+	if err := restartOrReloadUserFPM(context.Background(), dedTestSlug, "8.4", "8.4"); err != nil {
+		t.Fatal(err)
+	}
+	unit := "jabali-fpm@" + dedTestSlug + ".service"
+	reset := indexOfCall(*calls, "systemctl", "reset-failed", unit)
+	reload := indexOfCall(*calls, "systemctl", "reload", unit)
+	if reset < 0 || reload < 0 || reset > reload {
+		t.Fatalf("reset-failed must come before reload; calls=%v", *calls)
+	}
+
+	*calls = nil
+	if err := restartOrReloadUserFPM(context.Background(), "bob", "8.4", "8.4"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCall(*calls, "reset-failed"); n != 0 {
+		t.Fatalf("account master got reset-failed %d times", n)
 	}
 }

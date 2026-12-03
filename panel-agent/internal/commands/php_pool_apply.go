@@ -343,6 +343,11 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 	}
 
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
+	// A dedicated master that systemd gave up on (start limit) refuses both
+	// reload and restart until its failure is cleared (GH #2680 C).
+	if dedicatedMasterSlugRE.MatchString(username) {
+		_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
+	}
 
 	// Try reload if versions match and oldVersion is not empty.
 	if oldVersion == newVersion && oldVersion != "" {

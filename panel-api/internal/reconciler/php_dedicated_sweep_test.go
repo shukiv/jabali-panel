@@ -407,3 +407,48 @@ func TestRevertRejectedDedicatedMovesVhostBackAndReapsMaster(t *testing.T) {
 	require.Len(t, rm, 1)
 	assert.Equal(t, map[string]any{"username": "alice", "slug": dedSlugB}, rm[0].params)
 }
+
+// dedListActive is php.pool.dedicated.list's answer with the running flag.
+func dedListActive(t *testing.T, slug, user string, active bool) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"masters": []map[string]any{{"slug": slug, "username": user, "active": active}}})
+	require.NoError(t, err)
+	return raw
+}
+
+// Finding C: a socket file left by a master systemd gave up on does not count
+// as up. The sweep re-applies a listed, inactive master (the apply restarts it).
+func TestReconcileDedicatedFPMReappliesInactiveMaster(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		active  bool
+		listErr error
+		applied int
+	}{
+		{"listed inactive: re-applied", false, nil, 1},
+		{"listed active: left alone", true, nil, 0},
+		{"list fails: nothing this tick", false, errors.New("agent down"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			ag := &fakeAgent{resultByMethod: map[string]json.RawMessage{
+				"php.pool.dedicated.list": dedListActive(t, dedSlugA, "alice", tc.active),
+			}}
+			if tc.listErr != nil {
+				ag.errByMethod = map[string]error{"php.pool.dedicated.list": tc.listErr}
+			}
+			dom := dedDomain(dedDomA, "a.example.com")
+			r := reapFixture(t, ag, dom)
+			r.WithPHPPoolIniOverrides(dedIniOverrides{})
+			pool := sitesTestPool("P1", "8.4")
+			pool.Status = "active"
+			r.phpPools = &fakePHPPoolRepo{pools: map[string]*models.PHPPool{"P1": pool}}
+			r.socketReady = func(_ context.Context, path string, _, _ time.Duration) bool {
+				return path == dedSockA || path == "/run/php/jabali-alice/fpm.sock"
+			}
+
+			r.reconcileDedicatedFPM(ctx)
+			assert.Len(t, callsOf(ag, "php.pool.apply"), tc.applied)
+		})
+	}
+}

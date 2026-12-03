@@ -155,6 +155,9 @@ func phpPoolCPUHandler(ctx context.Context, params json.RawMessage) (any, error)
 type phpPoolDedicatedEntry struct {
 	Slug     string `json:"slug"`
 	Username string `json:"username"`
+	// Active is whether the master's unit is running. Its socket file outlives a
+	// master that systemd gave up restarting, so the socket alone proves nothing.
+	Active bool `json:"active"`
 }
 
 // phpPoolDedicatedListResponse lists every dedicated master that has a pin.
@@ -165,7 +168,7 @@ type phpPoolDedicatedListResponse struct {
 // phpPoolDedicatedListHandler enumerates dedicated masters from the pin dir,
 // where php.pool.apply writes one pin per slug. The reconciler uses it to find
 // masters that no domain wants any more.
-func phpPoolDedicatedListHandler(_ context.Context, _ json.RawMessage) (any, error) {
+func phpPoolDedicatedListHandler(ctx context.Context, _ json.RawMessage) (any, error) {
 	entries, err := os.ReadDir(userPhpverDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -179,7 +182,9 @@ func phpPoolDedicatedListHandler(_ context.Context, _ json.RawMessage) (any, err
 			continue
 		}
 		if owner := usernameForSlug(e.Name()); owner != e.Name() {
-			out = append(out, phpPoolDedicatedEntry{Slug: e.Name(), Username: owner})
+			unit := fmt.Sprintf("jabali-fpm@%s.service", e.Name())
+			_, _, serr := runCmd(ctx, "systemctl", "is-active", "--quiet", unit)
+			out = append(out, phpPoolDedicatedEntry{Slug: e.Name(), Username: owner, Active: serr == nil})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })

@@ -133,6 +133,9 @@ func (r *Reconciler) reconcileDedicatedFPM(ctx context.Context) {
 	byUser := r.domainsByUser(ctx)
 	deps := r.dedicatedDeps()
 	socketUp := func(p string) bool { return r.socketReady(ctx, p, 0, 0) }
+	// running is the agent's view of the masters, fetched once and only when a
+	// socket is up: a socket file outlives a master systemd gave up on.
+	var running map[string]bool
 	for i := range users {
 		u := &users[i]
 		if u.Username == nil || *u.Username == "" || u.IsAdmin {
@@ -163,8 +166,20 @@ func (r *Reconciler) reconcileDedicatedFPM(ctx context.Context) {
 			}
 			for id := range phppoolops.AcceptedDedicated(*pool, *u.Username, j == 0, domains, r.poolKeepFn(pool.ID), pkgCap) {
 				sock := models.DedicatedSocketPath(*u.Username, pool.PHPVersion, j == 0, id)
-				if sock == "" || socketUp(sock) {
+				if sock == "" {
 					continue
+				}
+				if socketUp(sock) {
+					if running == nil {
+						if running, err = r.dedicatedRunning(ctx); err != nil {
+							r.log.Warn("reconcile dedicated PHP masters: list failed; nothing started this tick", "err", err)
+							return
+						}
+					}
+					// A master not listed as running (or not listed at all) is re-applied.
+					if running[models.DedicatedPoolSlug(*u.Username, pool.PHPVersion, j == 0, id)] {
+						continue
+					}
 				}
 				if last, ok := r.dedicatedApplyAt.Load(id); ok && time.Since(last.(time.Time)) < dedicatedApplyBackoff {
 					continue
@@ -179,6 +194,29 @@ func (r *Reconciler) reconcileDedicatedFPM(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// dedicatedRunning maps each dedicated master the agent lists to whether its unit
+// is running (php.pool.dedicated.list).
+func (r *Reconciler) dedicatedRunning(ctx context.Context) (map[string]bool, error) {
+	raw, err := r.agent.Call(ctx, "php.pool.dedicated.list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Masters []struct {
+			Slug   string `json:"slug"`
+			Active bool   `json:"active"`
+		} `json:"masters"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(resp.Masters))
+	for _, m := range resp.Masters {
+		out[m.Slug] = m.Active
+	}
+	return out, nil
 }
 
 func hasDedicatedFlag(domains []models.Domain) bool {
