@@ -85,6 +85,7 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 		svc := fmt.Sprintf("jabali-fpm@%s.service", slug)
 		_ = execCommandContext(ctx, "systemctl", "stop", svc).Run()
 		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", svc).Run()
+		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)
 

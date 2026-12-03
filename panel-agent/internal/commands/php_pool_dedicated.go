@@ -29,6 +29,24 @@ func dedicatedSlugOwnedBy(slug, username string) bool {
 		usernameForSlug(slug) == username
 }
 
+// systemdRuntimeControlRoot holds the runtime drop-ins that set-property --runtime
+// writes. A runtime drop-in outranks the /etc cpu.conf, so it must not outlive
+// the unit it capped. Tests point it at a temp dir.
+var systemdRuntimeControlRoot = func() string { return "/run/systemd/system.control" }
+
+// revertDedicatedUnit clears a dedicated master's overrides once its unit is
+// stopped: `systemctl revert` drops its /etc drop-ins, and the runtime cap goes
+// with the runtime dir. Dedicated slugs only: the default pool's slice.conf is
+// owned by user.slice.ensure and must survive.
+func revertDedicatedUnit(ctx context.Context, slug string) {
+	if !dedicatedMasterSlugRE.MatchString(slug) {
+		return
+	}
+	unit := fmt.Sprintf("jabali-fpm@%s.service", slug)
+	_ = execCommandContext(ctx, "systemctl", "revert", unit).Run()
+	_ = os.RemoveAll(filepath.Join(systemdRuntimeControlRoot(), unit+".d"))
+}
+
 // phpPoolCPUParams is the input for php.pool.cpu.
 type phpPoolCPUParams struct {
 	Username string             `json:"username"`
@@ -75,6 +93,23 @@ func phpPoolCPUHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	resp := phpPoolCPUResponse{Updated: []string{}, Live: []string{}}
 	reload := false
+	skipSystemctl := os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") != ""
+	// A stopped unit that still has a runtime cap would start with it, over the
+	// cpu.conf written here: drop the runtime override before the start.
+	for _, m := range p.Masters {
+		unit := fmt.Sprintf("jabali-fpm@%s.service", m.Slug)
+		rt := filepath.Join(systemdRuntimeControlRoot(), unit+".d")
+		if _, err := os.Stat(rt); err != nil || skipSystemctl {
+			continue
+		}
+		if _, _, err := runCmd(ctx, "systemctl", "is-active", "--quiet", unit); err == nil {
+			continue
+		}
+		if err := os.RemoveAll(rt); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("clear runtime cap: %v", err)}
+		}
+		reload = true
+	}
 	for _, m := range p.Masters {
 		dir := filepath.Join(systemdRoot(), fmt.Sprintf("jabali-fpm@%s.service.d", m.Slug))
 		want := fmt.Sprintf("[Service]\nCPUQuota=%d%%\n", m.CPUQuotaPercent)
@@ -91,7 +126,6 @@ func phpPoolCPUHandler(ctx context.Context, params json.RawMessage) (any, error)
 		resp.Updated = append(resp.Updated, m.Slug)
 		reload = true
 	}
-	skipSystemctl := os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") != ""
 	if reload && !skipSystemctl {
 		if _, stderr, err := runCmd(ctx, "systemctl", "daemon-reload"); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("daemon-reload: %v (%s)", err, strings.TrimSpace(string(stderr)))}

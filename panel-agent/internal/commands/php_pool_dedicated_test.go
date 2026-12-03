@@ -3,8 +3,11 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -15,20 +18,23 @@ const dedTestSlug = "alice-s01m8vp1fn0hdymv0hq2j5p7bq0"
 // dedHarness points systemdRoot, the cgroup parent and the pin dir at temp
 // dirs and records every systemctl call.
 type dedHarness struct {
-	sysDir, cgroupDir string
-	calls             *[][]string
+	sysDir, cgroupDir, rtDir string
+	calls                    *[][]string
 }
 
 func newDedHarness(t *testing.T) dedHarness {
 	t.Helper()
-	h := dedHarness{sysDir: t.TempDir(), cgroupDir: t.TempDir()}
-	oldRoot, oldCG, oldPins := systemdRoot, limitsCgroupParent, userPhpverDir
+	h := dedHarness{sysDir: t.TempDir(), cgroupDir: t.TempDir(), rtDir: t.TempDir()}
+	oldRoot, oldCG, oldPins, oldRT := systemdRoot, limitsCgroupParent, userPhpverDir, systemdRuntimeControlRoot
 	systemdRoot = func() string { return h.sysDir }
+	systemdRuntimeControlRoot = func() string { return h.rtDir }
 	limitsCgroupParent = h.cgroupDir
 	userPhpverDir = t.TempDir()
 	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "")
 	h.calls = stubRunCmd(t)
-	t.Cleanup(func() { systemdRoot, limitsCgroupParent, userPhpverDir = oldRoot, oldCG, oldPins })
+	t.Cleanup(func() {
+		systemdRoot, limitsCgroupParent, userPhpverDir, systemdRuntimeControlRoot = oldRoot, oldCG, oldPins, oldRT
+	})
 	return h
 }
 
@@ -185,5 +191,116 @@ func TestDedicatedDropinsSurviveEachOther(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s did not survive: %v", f, err)
 		}
+	}
+}
+
+// stubExec records every command the teardown paths start (execCommandContext).
+func stubExec(t *testing.T) *[][]string {
+	t.Helper()
+	var calls [][]string
+	prev := execCommandContext
+	execCommandContext = func(_ context.Context, name string, args ...string) *exec.Cmd {
+		calls = append(calls, append([]string{name}, args...))
+		return exec.Command("true")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+	return &calls
+}
+
+// indexOfCall returns the position of the exact command want, or -1.
+func indexOfCall(calls [][]string, want ...string) int {
+	for i, c := range calls {
+		if strings.Join(c, " ") == strings.Join(want, " ") {
+			return i
+		}
+	}
+	return -1
+}
+
+func teardownEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", t.TempDir())
+	t.Setenv("JABALI_PHP_VER_PIN_ROOT", t.TempDir())
+	t.Setenv("JABALI_PHP_RUN_ROOT", t.TempDir())
+}
+
+// Finding B: teardown of a dedicated slug reverts its unit after the stop, so a
+// runtime CPU override (systemctl set-property --runtime) does not outlive it.
+func TestRemoveRevertsDedicatedMasterAfterStop(t *testing.T) {
+	newDedHarness(t)
+	calls := stubExec(t)
+	teardownEnv(t)
+	raw, _ := json.Marshal(phpPoolRemoveParams{Username: "alice", Slug: dedTestSlug})
+	if _, err := phpPoolRemoveHandler(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	assertRevertAfterStop(t, *calls)
+}
+
+func TestReapRevertsDedicatedMasterAfterStop(t *testing.T) {
+	newDedHarness(t)
+	calls := stubExec(t)
+	teardownEnv(t)
+	reapFPMPoolArtifacts(context.Background(), dedTestSlug)
+	assertRevertAfterStop(t, *calls)
+}
+
+func assertRevertAfterStop(t *testing.T, calls [][]string) {
+	t.Helper()
+	unit := "jabali-fpm@" + dedTestSlug + ".service"
+	stop := indexOfCall(calls, "systemctl", "stop", unit)
+	revert := indexOfCall(calls, "systemctl", "revert", unit)
+	if revert < 0 {
+		t.Fatalf("no systemctl revert for the dedicated master; calls=%v", calls)
+	}
+	if stop < 0 || stop > revert {
+		t.Fatalf("revert must come after stop; stop=%d revert=%d", stop, revert)
+	}
+}
+
+// The default pool's unit owns a /etc drop-in (slice.conf) that revert would
+// delete, so only dedicated slugs are reverted.
+func TestRemoveDoesNotRevertDefaultPool(t *testing.T) {
+	newDedHarness(t)
+	calls := stubExec(t)
+	teardownEnv(t)
+	raw, _ := json.Marshal(phpPoolRemoveParams{Username: "alice"})
+	if _, err := phpPoolRemoveHandler(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCall(*calls, "revert"); n != 0 {
+		t.Fatalf("default pool reverted %d times; its drop-ins must stay", n)
+	}
+}
+
+// A stopped unit with a runtime cap is cleared by php.pool.cpu before it
+// starts, and the unit is reloaded, so the cpu.conf cap is what it starts with.
+func TestPhpPoolCPUStoppedUnitClearsRuntimeCap(t *testing.T) {
+	h := newDedHarness(t)
+	rtUnit := filepath.Join(h.rtDir, "jabali-fpm@"+dedTestSlug+".service.d")
+	if err := os.MkdirAll(rtUnit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := runCmd
+	var calls [][]string
+	runCmd = func(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+		calls = append(calls, append([]string{name}, args...))
+		if len(args) > 0 && args[0] == "is-active" {
+			return nil, nil, errors.New("exit status 3: inactive")
+		}
+		return nil, nil, nil
+	}
+	t.Cleanup(func() { runCmd = prev })
+	if _, err := phpPoolCPUHandler(context.Background(), cpuParams("alice", dedTestSlug, 50)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rtUnit); !os.IsNotExist(err) {
+		t.Fatalf("runtime cap dir survived a stopped unit's cpu call: %v", err)
+	}
+	if n := countCall(calls, "daemon-reload"); n != 1 {
+		t.Fatalf("daemon-reload calls = %d, want 1", n)
+	}
+	if _, err := os.Stat(filepath.Join(h.sysDir, "jabali-fpm@"+dedTestSlug+".service.d", "cpu.conf")); err != nil {
+		t.Fatalf("cpu.conf must stay: %v", err)
 	}
 }

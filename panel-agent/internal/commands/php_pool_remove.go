@@ -121,6 +121,7 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 		serviceName := fmt.Sprintf("jabali-fpm@%s.service", slug)
 		_ = execCommandContext(ctx, "systemctl", "stop", serviceName).Run()
 		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", serviceName).Run()
+		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)
 
