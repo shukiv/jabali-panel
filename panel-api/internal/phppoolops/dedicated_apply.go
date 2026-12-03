@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -86,6 +87,11 @@ func ApplyDedicated(ctx context.Context, deps ReconcileDeps, pool models.PHPPool
 		return false, fmt.Errorf("cpu cap: %w", err)
 	}
 	if _, err := deps.Agent.Call(ctx, "php.pool.apply", DedicatedParams(base, slug, siteCap)); err != nil {
+		// The cap drop-in is already written and nothing lists it: remove the
+		// half-made master. Its error is logged; the apply error is what counts.
+		if _, rerr := deps.Agent.Call(ctx, "php.pool.remove", map[string]any{"username": username, "slug": slug}); rerr != nil {
+			slog.ErrorContext(ctx, "phppoolops.ApplyDedicated: remove after failed apply", "error", rerr, "slug", slug)
+		}
 		return false, fmt.Errorf("dedicated master: %w", err)
 	}
 	if socketReady == nil {

@@ -115,3 +115,30 @@ func TestDedicatedCPUPercentIsTheOnlyCapSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint32(40), v)
 }
+
+// applyFailAgent records like seqAgent, but php.pool.apply fails.
+type applyFailAgent struct{ seqAgent }
+
+func (a *applyFailAgent) Call(ctx context.Context, command string, params any) (json.RawMessage, error) {
+	raw, err := a.seqAgent.Call(ctx, command, params)
+	if command == "php.pool.apply" {
+		return nil, errors.New("apply failed")
+	}
+	return raw, err
+}
+
+// Finding D: the cpu drop-in is written before the apply, and nothing else lists
+// it when the apply fails. The failed start is removed (php.pool.remove), and
+// the original apply error is returned.
+func TestApplyDedicated_FailedApplyRemovesTheMaster(t *testing.T) {
+	ag := &applyFailAgent{}
+	dom := dedDomain(dedDomainA, "a.example.com", true)
+	deps := dedDeps(&seqAgent{}, []models.Domain{dom})
+	deps.Agent = ag
+	_, err := phppoolops.ApplyDedicated(context.Background(), deps, dedPool(), dom, 50, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "apply failed")
+	require.Equal(t, []string{"php.pool.cpu", "php.pool.apply", "php.pool.remove"}, ag.cmds)
+	assert.Equal(t, "alice", ag.params[2]["username"])
+	assert.Equal(t, "alice-s01arz3ndektsv4rrffq69g5fav", ag.params[2]["slug"])
+}
