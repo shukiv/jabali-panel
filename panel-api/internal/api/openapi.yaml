@@ -7992,6 +7992,23 @@ paths:
         "404": { description: User not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "Rename refused — invalid name, a v1 refusal (FTP subaccounts / Python apps / cross-filesystem), or the name is taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /admin/domains/{id}/php-limits:
+    put:
+      tags: [Domains]
+      summary: Set or clear this domain's PHP worker cap (admin, GH #2680)
+      description: |
+        max_children is 1 to the admin pm_max_children cap (2000), or null to clear
+        the override so the package value, then the default (half the account's
+        workers, at least 2), applies. The bound pool is re-applied after the save.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { max_children: { type: [integer, "null"], minimum: 1, maximum: 2000 } }, required: [max_children] } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { type: object, properties: { php_max_children: { type: [integer, "null"] } } } } } }
+        "400": { description: max_children missing or out of range, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
   /admin/domains/{id}/chown:
     post:
       tags: [Domains]

@@ -1679,6 +1679,17 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			})
 		}
 		if deps.Domains != nil {
+			// GH #2680: admin per-domain PHP site cap (PUT /admin/domains/:id/php-limits).
+			api.RegisterDomainPHPLimitsRoutes(v1, api.DomainPHPLimitsHandlerConfig{
+				Domains:             deps.Domains,
+				PHPPools:            deps.PHPPools,
+				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				Users:               deps.Users,
+				Agent:               deps.Agent,
+				Packages:            deps.Packages,
+			})
+		}
+		if deps.Domains != nil {
 			api.RegisterDomainPHPSettingsRoutes(v1, api.DomainPHPSettingsHandlerConfig{
 				Domains:          deps.Domains,
 				PHPPools:         deps.PHPPools,

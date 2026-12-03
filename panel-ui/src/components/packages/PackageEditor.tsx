@@ -520,6 +520,7 @@ export const PackageEditor = ({ title, initialValue, isLoading, submitting, onSu
           <Typography.Text>Users can use Advanced mode (raw pm.*, clamped to the cap)</Typography.Text>
         </div>
         <LimitField field={byName("fpm_max_children_cap")} t={t} />
+        <LimitField field={byName("fpm_site_max_children")} t={t} />
         <LimitField field={byName("fpm_worker_mem_mb")} t={t} />
 
         {/* GH #1701: per-directive policy for the per-domain PHP Settings page. */}

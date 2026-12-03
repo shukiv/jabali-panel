@@ -912,7 +912,9 @@
     "retention_cap_most_snapshots_a_tenant_on_thi": "Retention cap — most snapshots a tenant on this plan may keep. 0 = tenant backups not included.",
     "scheduled_backups": "Scheduled Backups",
     "security_re_enables_php_exec_proc_open_shell": "Security: re-enables PHP exec/proc_open/shell_exec for ALL tenants on this package (GH #401 lockdown is OFF). Only enable for plans whose apps genuinely need shell-outs.",
-    "what_happens_when_a_tenant_reaches_max_backu": "What happens when a tenant reaches Max Backups: Reject (safe — block the new backup) or Auto-prune (delete the tenant's oldest backup to make room). Both notify the tenant and admins."
+    "what_happens_when_a_tenant_reaches_max_backu": "What happens when a tenant reaches Max Backups: Reject (safe — block the new backup) or Auto-prune (delete the tenant's oldest backup to make room). Both notify the tenant and admins.",
+    "php_workers_per_site": "PHP workers per site",
+    "php_workers_per_site_help": "How many PHP workers each site of an account on this package may use. 0 means half the account's PHP workers, at least 2. Each site gets its own share, so one busy site cannot use all of them. Can't exceed the account's worker cap."
   },
   "packagelist": {
     "actions": "Actions",

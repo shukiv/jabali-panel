@@ -1408,3 +1408,5 @@ func (r *mockDomainRepo) TransferOwner(context.Context, string, string, string) 
 func (m *mockDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
 	return nil, nil
 }
+
+func (m *mockDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

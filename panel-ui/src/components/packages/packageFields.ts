@@ -69,6 +69,7 @@ export type PackageFormValues = {
   fpm_user_can_edit: boolean;
   fpm_advanced_mode: boolean;
   fpm_max_children_cap: number;
+  fpm_site_max_children: number; // GH #2680 — 0 = the default rule
   fpm_worker_mem_mb: number;
   docker_app_slugs?: string[] | string;
   nspawn_image_version?: string | null;
@@ -302,6 +303,15 @@ export const PACKAGE_LIMIT_FIELDS = [
     group: "fpm",
   },
   {
+    name: "fpm_site_max_children",
+    labelKey: "php_workers_per_site",
+    min: 0,
+    max: 2000,
+    width: 160,
+    tooltipKey: "php_workers_per_site_help",
+    group: "fpm",
+  },
+  {
     name: "fpm_worker_mem_mb",
     labelKey: "est_ram_per_worker_mb_drives_the_memory_budg",
     min: 8,
@@ -328,6 +338,7 @@ export const PACKAGE_DEFAULTS: PackageFormValues = {
   fpm_user_can_edit: false,
   fpm_advanced_mode: false,
   fpm_max_children_cap: 20,
+  fpm_site_max_children: 0,
   fpm_worker_mem_mb: 64,
   disk_quota_mb: 0,
   cpu_quota_percent: 0,

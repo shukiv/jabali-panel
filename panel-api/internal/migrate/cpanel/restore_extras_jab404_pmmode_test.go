@@ -342,3 +342,5 @@ func TestImportExtras_PoolApplyNonDefaultUsesVersionedSlug(t *testing.T) {
 		t.Errorf("non-default pool rejected: %v", res.Skipped)
 	}
 }
+
+func (r *bindDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

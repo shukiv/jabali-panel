@@ -928,3 +928,5 @@ func (*MockDomainRepository) SetReverseProxyPort(context.Context, string, int) e
 func (r *MockDomainRepository) TransferOwner(context.Context, string, string, string) error {
 	return nil
 }
+
+func (m *MockDomainRepository) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

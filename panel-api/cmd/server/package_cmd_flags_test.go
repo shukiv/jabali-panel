@@ -56,6 +56,7 @@ var packageFieldFlag = map[string]string{
 	"fpm_user_can_edit":                "fpm-user-can-edit",
 	"fpm_advanced_mode":                "fpm-advanced",
 	"fpm_version_defaults":             "fpm-version-defaults",
+	"fpm_site_max_children":            "fpm-site-max-children", // GH #2680
 	"docker_app_slugs":                 "docker-app-slugs",
 	"nspawn_image_version":             "nspawn-image",
 	"php_settings_policy":              "php-settings-policy",    // GH #1701

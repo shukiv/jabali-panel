@@ -422,7 +422,9 @@ func ImportExtras(
 				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:list_domains:%v", version, lerr))
 				continue
 			}
-			phppoolops.AddPoolSites(applyParams, *pool, phppoolops.PoolSites(*pool, targetUsername, isDefault, poolDomains, nil))
+			// GH #2680: no package repo in this import, so the sites take the default cap.
+			// The next pool apply (package change, settings save, sweep) sets the package value.
+			phppoolops.AddPoolSites(applyParams, *pool, phppoolops.PoolSites(*pool, targetUsername, isDefault, poolDomains, nil, 0))
 			if _, err := agentCli.Call(ctx, "php.pool.apply", applyParams); err != nil {
 				res.Skipped = append(res.Skipped, fmt.Sprintf("php_pool_apply_skip:%s:%v", version, err))
 				continue

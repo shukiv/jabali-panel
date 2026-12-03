@@ -111,6 +111,7 @@ type packageCreateFlags struct {
 	phpDisabledFunctions     string // GH #1701; "" = flag not given
 
 	fpmMaxChildren, fpmWorkerMemMB uint32
+	fpmSiteMaxChildren             uint32 // GH #2680; 0 = default rule
 	fpmUserCanEdit, fpmAdvanced    bool
 	fpmVersionDefaults             string
 
@@ -168,6 +169,7 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		EgressICMP:        f.egressICMP,
 
 		FpmMaxChildrenCap:  f.fpmMaxChildren,
+		FpmSiteMaxChildren: f.fpmSiteMaxChildren,
 		FpmWorkerMemMb:     f.fpmWorkerMemMB,
 		FpmUserCanEdit:     f.fpmUserCanEdit,
 		FpmAdvancedMode:    f.fpmAdvanced,
@@ -331,6 +333,7 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	// GH #2165: defaults to 500 like the REST create; 0 is not "unlimited".
 	fl.IntVar(&f.redisKeysPerCall, "redis-keys-per-call", models.RedisKeysPerCallDefault, redisKeysPerCallFlagHelp)
 	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap (0=default 20)")
+	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap)")
 	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", 0, "FPM advisory per-worker memory budget in MB (0=default 64)")
 	fl.BoolVar(&f.fpmUserCanEdit, "fpm-user-can-edit", false, "let tenants pick an FPM performance mode")
 	fl.BoolVar(&f.fpmAdvanced, "fpm-advanced", false, "unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)")
@@ -356,6 +359,7 @@ type packageEditFlags struct {
 	backupKinds, backupRetention   string
 
 	fpmMaxChildren, fpmWorkerMemMB                  uint32
+	fpmSiteMaxChildren                              uint32
 	fpmVersionDefaults, dockerAppSlugs, nspawnImage string
 
 	// tri-state toggles.
@@ -437,6 +441,7 @@ func applyPackageEditFlags(changed func(string) bool, p *models.HostingPackage, 
 	u32("max-backups", &p.MaxBackups, f.maxBackups)
 	u32("max-backup-schedules", &p.MaxBackupSchedules, f.maxBackupSchedules)
 	u32("fpm-max-children", &p.FpmMaxChildrenCap, f.fpmMaxChildren)
+	u32("fpm-site-max-children", &p.FpmSiteMaxChildren, f.fpmSiteMaxChildren)
 	u32("fpm-worker-mem-mb", &p.FpmWorkerMemMb, f.fpmWorkerMemMB)
 	str("fpm-version-defaults", &p.FpmVersionDefaults, f.fpmVersionDefaults)
 	str("docker-app-slugs", &p.DockerAppSlugs, f.dockerAppSlugs)
@@ -556,6 +561,7 @@ func newPackageEditCmd() *cobra.Command {
 			// package must not force a fleet-wide re-render. GH #1701: the list,
 			// not the php_exec flag, so a list edit fans out too.
 			prevDisabledFns := strings.Join(models.EffectivePHPDisabledFunctions(p), ",")
+			prevSiteMaxChildren := p.FpmSiteMaxChildren // GH #2680
 
 			didChange, err := applyPackageEditFlags(cmd.Flags().Changed, p, f)
 			if err != nil {
@@ -602,6 +608,16 @@ func newPackageEditCmd() *cobra.Command {
 					return fmt.Errorf("mark php pools pending after disabled-functions change: %w", ferr)
 				}
 			}
+			// GH #2680: the per-site cap is in each serving pool's file, so mark them pending too.
+			if p.FpmSiteMaxChildren != prevSiteMaxChildren {
+				fanCtx, fanCancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+				n, ferr := markPackagePHPPoolsPending(fanCtx, userRepo(), repository.NewPHPPoolRepository(sharedDB), p.ID)
+				fanCancel()
+				fmt.Fprintf(os.Stderr, "PHP workers per site set to %d: marked %d serving PHP pool(s) pending; the reconciler re-renders them on its next sweep(s)\n", p.FpmSiteMaxChildren, n)
+				if ferr != nil {
+					return fmt.Errorf("mark php pools pending after site cap change: %w", ferr)
+				}
+			}
 			if jsonOutput {
 				return printJSON(p)
 			}
@@ -642,6 +658,7 @@ func registerPackageEditFlags(cmd *cobra.Command, f *packageEditFlags) {
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds")
 	fl.StringVar(&f.backupRetention, "backup-retention", "", "retention policy at the cap: reject or prune")
 	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap")
+	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default rule; else 1 to the cap)")
 	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", 0, "FPM advisory per-worker memory budget MB")
 	fl.StringVar(&f.fpmVersionDefaults, "fpm-version-defaults", "", "JSON map of per-version FPM defaults")
 	fl.StringVar(&f.dockerAppSlugs, "docker-app-slugs", "", "CSV allowlist of catalog slugs tenants may install")

@@ -33,6 +33,9 @@ var (
 	// ErrFpmCapTooHigh is returned when fpm_max_children_cap exceeds the
 	// admin ceiling (phppoolops.AdminMaxChildrenCap).
 	ErrFpmCapTooHigh = errors.New("fpm_max_children_cap exceeds the admin cap")
+	// ErrFpmSiteMaxChildren: fpm_site_max_children is neither 0 (the default
+	// rule) nor within 1..fpm_max_children_cap (GH #2680).
+	ErrFpmSiteMaxChildren = errors.New("fpm_site_max_children out of range")
 	// ErrInvalidBackupRetentionPolicy is returned for a retention policy that
 	// is neither "reject", "prune", nor the empty string.
 	ErrInvalidBackupRetentionPolicy = errors.New("invalid backup retention policy")
@@ -74,6 +77,9 @@ func Validate(p *models.HostingPackage) error {
 	if p.FpmMaxChildrenCap > phppoolops.AdminMaxChildrenCap {
 		return fmt.Errorf("%w: must be <= %d", ErrFpmCapTooHigh, phppoolops.AdminMaxChildrenCap)
 	}
+	if err := ValidateFpmSiteMaxChildren(p.FpmSiteMaxChildren, p.FpmMaxChildrenCap); err != nil {
+		return err
+	}
 	if !models.IsValidBackupRetentionPolicy(p.BackupRetentionPolicy) {
 		return fmt.Errorf("%w: %q (must be reject or prune)", ErrInvalidBackupRetentionPolicy, p.BackupRetentionPolicy)
 	}
@@ -114,4 +120,18 @@ func isImageNamePattern(s string) bool {
 		}
 	}
 	return true
+}
+
+// ValidateFpmSiteMaxChildren checks a package's per-site PHP worker cap against
+// its account cap (GH #2680): 0 keeps the default rule, anything else must be
+// 1..cap. Validate it on the merged package so lowering the account cap below an
+// existing site value is refused too.
+func ValidateFpmSiteMaxChildren(site, accountCap uint32) error {
+	if site == 0 {
+		return nil
+	}
+	if site > accountCap {
+		return fmt.Errorf("%w: %d (must be 0, or 1 to %d, the account cap)", ErrFpmSiteMaxChildren, site, accountCap)
+	}
+	return nil
 }

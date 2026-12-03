@@ -415,6 +415,11 @@ type Domain struct {
 	PHPMaxExecutionTime  *int    `gorm:"type:int unsigned" json:"php_max_execution_time,omitempty"`
 	PHPMaxInputTime      *int    `gorm:"type:int unsigned" json:"php_max_input_time,omitempty"`
 
+	// PHPMaxChildren (GH #2680) is the admin-set site cap for this domain's
+	// own PHP-FPM section. NULL = follow the package, then the default rule.
+	// Written only by SetPHPMaxChildren (admin route), never by Update.
+	PHPMaxChildren *uint32 `gorm:"column:php_max_children;type:int unsigned" json:"php_max_children,omitempty"`
+
 	// GH #1332: per-domain runtime directives, same PHP_VALUE mechanism, all
 	// NULL = use pool default. PHPDisplayErrors is pinned on every PHP vhost
 	// by the agent (default Off) so an "On" override on one domain can't bleed
