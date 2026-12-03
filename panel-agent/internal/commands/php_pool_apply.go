@@ -858,7 +858,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		spec.AdminValues = merged
 	}
 
-	conf, siteSockets, err := renderPoolSections(tmpl, spec, p.Sites)
+	conf, siteSockets, keptDedicated, err := renderPoolSectionsEx(tmpl, spec, p.Sites)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -875,7 +875,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the per-user FPM config (includes only this user's pool).
-	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax); err != nil {
+	// process.max = the sent budget + the caps of kept dedicated sections
+	// (GH #2680 decision 2): the account shrinks only after the vhost flipped.
+	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax+keptDedicated); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write per-user fpm config: %v", err),

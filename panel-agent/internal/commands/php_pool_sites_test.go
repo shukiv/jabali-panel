@@ -337,3 +337,60 @@ func normalizePoolLines(body string) []string {
 	}
 	return out
 }
+
+// GH #2680 phase 2 (decision 2, agent owns timing): a kept dedicated section's
+// cap is added back onto the account's process.max, so the account shrinks only
+// after the vhost flipped. Table over kept/dropped combinations.
+func TestRenderPoolSectionsKeptDedicatedCapAddedBack(t *testing.T) {
+	tmpl := loadRepoPoolTemplate(t)
+	spec := testAccountSpec()
+	secA := siteSocketPath(spec.SocketPath, testSiteIDA)
+	dedA := "/run/php/jabali-alice-s01arz3ndektsv4rrffq69g5fav/fpm.sock"
+	secB := siteSocketPath(spec.SocketPath, testSiteIDB)
+	dedB := "/run/php/jabali-alice-s01bx5zzkbkactav9wevgemmvry/fpm.sock"
+
+	cases := []struct {
+		name     string
+		vhostA   string // "" = no vhost for A
+		vhostB   string
+		dedA     bool
+		dedB     bool
+		wantAdd  uint32 // sum of kept dedicated caps (A cap 6, B cap 4)
+	}{
+		{"none dedicated", secA, secB, false, false, 0},
+		{"A kept on section", secA, secB, true, false, 6},
+		{"A flipped, dropped", dedA, secB, true, false, 0},
+		{"A and B kept", secA, secB, true, true, 10},
+		{"A flipped, B kept", dedA, secB, true, true, 4},
+		{"B flipped, A kept", secA, dedB, true, true, 6},
+		{"both flipped", dedA, dedB, true, true, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			old := nginxSitesDir
+			dir := t.TempDir()
+			nginxSitesDir = dir
+			t.Cleanup(func() { nginxSitesDir = old })
+			body := func(sock string) string {
+				return "location ~ \\.php$ {\n    fastcgi_pass unix:" + sock + ";\n}\n"
+			}
+			if tc.vhostA != "" {
+				os.WriteFile(filepath.Join(dir, "a.example.com.conf"), []byte(body(tc.vhostA)), 0o644)
+			}
+			if tc.vhostB != "" {
+				os.WriteFile(filepath.Join(dir, "b.example.net.conf"), []byte(body(tc.vhostB)), 0o644)
+			}
+			sites := []poolSite{
+				{ID: testSiteIDA, Name: "a.example.com", MaxChildren: 6, Dedicated: tc.dedA},
+				{ID: testSiteIDB, Name: "b.example.net", MaxChildren: 4, Dedicated: tc.dedB},
+			}
+			_, _, added, err := renderPoolSectionsEx(tmpl, spec, sites)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if added != tc.wantAdd {
+				t.Errorf("added = %d, want %d", added, tc.wantAdd)
+			}
+		})
+	}
+}
