@@ -210,12 +210,12 @@ func ValidateCommandPolicy(raw string, ownedDocroots []string, ownedHome string,
 	case binary == "wp":
 		return validateWPCommand(argv, ownedDocroots)
 	case binary == "php" || strings.HasSuffix(binary, "/php"):
-		return validatePHPCommand(argv, ownedDocroots)
+		return validatePHPCommand(argv, ownedDocroots, scriptRoots(ownedDocroots, ownedHome))
 	case isVersionedPHP(binary):
 		// Versioned interpreter is BARE only (php8.5, not a path): selecting an
 		// installed version never needs a path, and isVersionedPHP requires the
 		// token to start with "php", so a slash-bearing path never matches.
-		return validatePHPCommand(argv, ownedDocroots)
+		return validatePHPCommand(argv, ownedDocroots, scriptRoots(ownedDocroots, ownedHome))
 	case isPythonBinary(binary):
 		// GH #1435: python / python3 / python<X.Y> (bare) or an absolute path to
 		// one (a virtualenv's bin/python, a pyenv build). Must run an absolute
@@ -246,10 +246,11 @@ func ValidateCommandPolicy(raw string, ownedDocroots []string, ownedHome string,
 	}
 }
 
-// scriptRoots is the containment set for python/node scripts: the account's
-// docroots PLUS its home directory. Unlike wp/php (docroot-only), a Python or
-// Node project's entry file (manage.py, a script) usually lives under the home
-// but outside any web docroot, so the home is the right ownership boundary.
+// scriptRoots is the containment set for php/python/node/shell scripts: the
+// account's docroots PLUS its home directory. A script (manage.py, a PHP job
+// in domains/<d>/bin) often lives under the home but outside any web docroot,
+// so the home is the right ownership boundary (GH #1435, #2685). wp-cli's
+// --path stays docroot-only.
 // ownedHome may be "" (e.g. a context with no resolved account) — then only the
 // docroots apply.
 func scriptRoots(ownedDocroots []string, ownedHome string) []string {
@@ -501,7 +502,8 @@ func validateWPCommand(argv []string, ownedDocroots []string) (*Command, error) 
 }
 
 // validatePHPCommand checks the first argument is an absolute path ending in .php
-// within an owned docroot.
+// inside scriptRoots (docroots + home, GH #2685). The `php /usr/local/bin/wp`
+// form keeps wp-cli's docroot-only --path rule.
 
 // Common PHP CLI flags that don't require file arguments
 var phpStandaloneFlags = map[string]bool{
@@ -523,7 +525,7 @@ func isInlineCodePHPFlag(a string) bool {
 	return false
 }
 
-func validatePHPCommand(argv []string, ownedDocroots []string) (*Command, error) {
+func validatePHPCommand(argv []string, ownedDocroots, roots []string) (*Command, error) {
 	if len(argv) < 2 {
 		return nil, &ValidationError{
 			Code:   ErrCodeBadPathArg,
@@ -540,7 +542,7 @@ func validatePHPCommand(argv []string, ownedDocroots []string) (*Command, error)
 		if isInlineCodePHPFlag(a) {
 			return nil, &ValidationError{
 				Code:   ErrCodeBinaryNotAllowed,
-				Detail: "php inline-code flags (-r/-R/-B/-E) are not allowed; a cron command must run an absolute .php file inside your docroot",
+				Detail: "php inline-code flags (-r/-R/-B/-E) are not allowed; a cron command must run an absolute .php file inside your account",
 			}
 		}
 	}
@@ -604,7 +606,7 @@ func validatePHPCommand(argv []string, ownedDocroots []string) (*Command, error)
 		}
 	}
 
-	if err := validatePathArg(pathArg, ownedDocroots); err != nil {
+	if err := validatePathArg(pathArg, roots); err != nil {
 		return nil, err
 	}
 

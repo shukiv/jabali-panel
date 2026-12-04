@@ -9,8 +9,8 @@ import type { ReactNode } from "react";
 //
 // The wording tracks internal/cronvalidate: ValidateCommand's first-token
 // allow-list (wp / php / php<X.Y> / python[3][.Y] / node, each running an
-// absolute owned script — .php in a docroot, .py/.js under docroots-or-home via
-// scriptRoots), shell.go's .sh scripts for an account whose package includes
+// absolute owned script — .php/.py/.js under docroots-or-home via scriptRoots,
+// GH #1435/#2685), shell.go's .sh scripts for an account whose package includes
 // SSH (GH #2290), plus the curl/wget self-domain http-trigger route
 // (ValidateAny -> ValidateHTTPTrigger, gated on the account's own domains).
 //
@@ -38,9 +38,9 @@ const HelpBody = () => (
     </Section>
     <Section title="PHP">
       <code>php</code> or a pinned version like <code>php8.5</code>, running an
-      absolute <code>.php</code> file in one of the account&apos;s docroots:{" "}
-      <code>php /home/USER/domains/example.com/public_html/cron.php</code>. Inline
-      code (<code>-r</code>) is not allowed.
+      absolute <code>.php</code> file in a docroot or the home directory:{" "}
+      <code>php /home/USER/domains/example.com/bin/cron.php</code>. Inline code
+      (<code>-r</code>) is not allowed.
     </Section>
     <Section title="Python">
       <code>python</code>, <code>python3</code>, <code>python3.X</code> or a
