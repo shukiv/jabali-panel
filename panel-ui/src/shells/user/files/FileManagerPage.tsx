@@ -13,9 +13,10 @@
 //     there. Cross-directory move goes through /files/move, which is
 //     distinct from rename (same-parent only).
 //
-// Scope: still no multi-select, no chmod, no image preview, no editor —
-// those remain Phase 2.
+// Selection: the checkbox column, or Ctrl/⌘-click and Shift-click on a row
+// (GH #2669, rowSelect.ts). Dragging a selected row drags the whole selection.
 import { useTranslation } from "react-i18next";
+import { nextSelection } from "./rowSelect";
 import type { ReactNode } from "react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -382,6 +383,8 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
   // across directories would be surprising and makes the "Delete N" button
   // lie about what it'll actually delete.
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  // Anchor row for Shift-click ranges: the last row Ctrl/⌘-clicked or ticked.
+  const selectAnchor = useRef<string | null>(null);
 
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
   const [bulkMoveDest, setBulkMoveDest] = useState("");
@@ -886,6 +889,10 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
   // draggedPath is set on dragstart from a table row; consumed on drop
   // onto a folder row (or tree node) and cleared on dragend.
   const [draggedPath, setDraggedPath] = useState<string | null>(null);
+  // Folder (row or tree node) a dragged row is over, highlighted so the
+  // drop target is visible (GH #2669).
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dropHighlight = { background: token.controlItemBgActive, outline: `1px dashed ${token.colorPrimary}`, outlineOffset: -1 };
 
   // --- bulk ops ---
   // Each "bulk X" handler fans out into parallel API calls via
@@ -1405,7 +1412,9 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
           <Space
             size={8}
             style={{ cursor: clickable ? "pointer" : "default" }}
-            onClick={() => {
+            onClick={(e) => {
+              // With Ctrl/⌘/Shift held the click selects the row (onRow).
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               if (entry.is_dir) {
                 handleRowClick(entry);
               } else if (isImagePath(entry.name)) {
@@ -1746,12 +1755,20 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
               const treeNode = node as TreeNode;
               return (
                 <span
+                  style={dropTarget === treeNode.path ? dropHighlight : undefined}
                   onDragOver={(e) => {
                     if (!e.dataTransfer.types.includes(dragPathMime)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
+                    setDropTarget(treeNode.path);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropTarget((t) => (t === treeNode.path ? null : t));
+                    }
                   }}
                   onDrop={(e) => {
+                    setDropTarget(null);
                     const raw = e.dataTransfer.getData(dragPathMime);
                     if (!raw) return;
                     e.preventDefault();
@@ -1826,10 +1843,32 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
               rowSelection={{
                 selectedRowKeys: selectedNames,
                 onChange: (keys) => setSelectedNames(keys as string[]),
+                onSelect: (entry) => {
+                  selectAnchor.current = entry.name;
+                },
                 columnWidth: 40,
               }}
               onRow={(entry) => ({
                 draggable: true,
+                // GH #2669: Ctrl/⌘-click toggles a row, Shift-click selects a
+                // range in the order shown (whatever column it is sorted by).
+                onClick: (e) => {
+                  const toggle = e.ctrlKey || e.metaKey;
+                  if (!toggle && !e.shiftKey) return;
+                  // The checkbox and the row's buttons and menus keep their own click.
+                  if ((e.target as HTMLElement).closest(".ant-table-selection-column, button, a, .ant-dropdown-trigger")) return;
+                  const shown = Array.from(
+                    (e.currentTarget as HTMLElement).closest("tbody")?.querySelectorAll<HTMLElement>("tr[data-row-key]") ?? [],
+                    (tr) => tr.dataset.rowKey ?? "",
+                  );
+                  const next = nextSelection(selectedNames, shown, selectAnchor.current, { key: entry.name, toggle, range: e.shiftKey });
+                  selectAnchor.current = next.anchor;
+                  setSelectedNames(next.selected);
+                },
+                onMouseDown: (e) => {
+                  // Shift-click would otherwise select the page text between the two clicks.
+                  if (e.shiftKey) e.preventDefault();
+                },
                 onContextMenu: (e) => {
                   e.preventDefault();
                   setCtxMenu({ x: e.clientX, y: e.clientY, entry });
@@ -1851,8 +1890,17 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                   if (!e.dataTransfer.types.includes(dragPathMime)) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
+                  setDropTarget(joinPath(currentPath || "", entry.name));
+                },
+                onDragLeave: (e) => {
+                  if (!entry.is_dir) return;
+                  if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+                    const p = joinPath(currentPath || "", entry.name);
+                    setDropTarget((t) => (t === p ? null : t));
+                  }
                 },
                 onDrop: (e) => {
+                  setDropTarget(null);
                   if (!entry.is_dir || !currentPath) return;
                   const raw = e.dataTransfer.getData(dragPathMime);
                   if (!raw) return;
@@ -1866,11 +1914,14 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                     void runBulk("Moved", paths, (p) => api.move(p, destDir), destDir);
                   }
                 },
-                onDragEnd: () => setDraggedPath(null),
-                style:
-                  draggedPath && draggedPath === joinPath(currentPath || "", entry.name)
-                    ? { opacity: 0.4 }
-                    : undefined,
+                onDragEnd: () => {
+                  setDraggedPath(null);
+                  setDropTarget(null);
+                },
+                style: {
+                  ...(draggedPath && draggedPath === joinPath(currentPath || "", entry.name) ? { opacity: 0.4 } : {}),
+                  ...(entry.is_dir && dropTarget === joinPath(currentPath || "", entry.name) ? dropHighlight : {}),
+                },
               })}
             />
           </Spin>
