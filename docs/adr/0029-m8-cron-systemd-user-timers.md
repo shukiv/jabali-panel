@@ -69,6 +69,11 @@ enables them. The reconciler regenerates on every pass to detect and correct dri
   absolute path must be inside an owned docroot (reject `..` and symlinks via
   `filepath.EvalSymlinks` + prefix check).
 
+  *Amended (GH #2685):* the `php` script may be anywhere under the account's
+  home (docroots included), the boundary python/node/shell use since GH #1435.
+  Same `..`, EvalSymlinks and `/`-boundary prefix checks. `wp --path` stays
+  docroot-only.
+
 Reject unescaped shell metacharacters: `& | ; $ \` ( ) < > \ newline NUL { } * ?`.
 Command is parsed server-side with Go `shlex` (shell-aware tokenization) and
 rendered as systemd `ExecStart=` with each token **single-quoted** (systemd
