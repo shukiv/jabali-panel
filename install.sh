@@ -8644,17 +8644,16 @@ install_nginx_server_names_hash() {
 }
 
 install_nginx_ssl_hardening() {
-  # OpenSSL 3.5 enabled post-quantum hybrid key exchange (X25519MLKEM768,
-  # group 0x11ec) by DEFAULT for TLS 1.3. Cloudflare's origin pull (and
-  # some other middleboxes/older clients) don't support it: the TLS 1.3
-  # key_share negotiation fails with illegal_parameter and the connection
-  # is reset — surfaced to visitors of a CF-proxied site as error 525,
-  # even though the origin, cert, DNS and firewall are all fine (two
-  # OpenSSL-3.5 peers negotiate PQ happily, so it's invisible from a
-  # browser/curl and only breaks the CF<->origin hop). Pin the TLS 1.3
-  # groups to classical curves so every vhost stays compatible.
-  _log "writing nginx TLS curve hardening (disable OpenSSL 3.5 PQ groups)"
+  # Seeds the nginx TLS curve policy. Post-quantum hybrid X25519MLKEM768 is
+  # the default where OpenSSL 3.5+ supports it. Server Settings -> Nginx ->
+  # post-quantum TLS owns the policy after install: the agent rewrites this
+  # file, so an update must never overwrite it. History: on 2026-06-09 OpenSSL
+  # 3.5's default group list broke Cloudflare origin pulls (error 525), so
+  # the panel gained a switch to turn PQ off. The PQ line is one
+  # equal-preference tuple (colons, no "/") so no client gets a
+  # HelloRetryRequest; that is why the agent can apply it safely.
   local dst="/etc/nginx/conf.d/jabali-ssl-curves.conf"
+  _log "nginx TLS curve policy (seeded only when $dst is absent)"
 
   # Idempotency guard: a second ssl_ecdh_curve at conf.d/http scope is ALWAYS a
   # hard nginx error ("directive is duplicate"), which fails nginx -t and makes
@@ -8664,7 +8663,7 @@ install_nginx_ssl_hardening() {
   # curve policy in $dst, so purge ssl_ecdh_curve from every OTHER conf.d file
   # before writing: drop curve-only files outright, strip just the line from
   # multi-directive ones.
-  local f
+  local f purged=0
   for f in /etc/nginx/conf.d/*.conf; do
     [[ -f "$f" ]] || continue
     [[ "$f" == "$dst" ]] && continue
@@ -8678,25 +8677,57 @@ install_nginx_ssl_hardening() {
     if [[ "${_other:-0}" -gt 0 ]]; then
       sed -i '/^[[:space:]]*ssl_ecdh_curve/d' "$f"
       _warn "stripped stray ssl_ecdh_curve from $f (jabali manages it in $dst)"
+      purged=1
     else
       rm -f "$f"
       _warn "removed stray curve-only file $f (jabali manages curves in $dst)"
+      purged=1
     fi
   done
 
-  cat > "$dst" <<'CURVEEOF'
-# Managed by jabali. Pin TLS 1.3 groups to classical curves: OpenSSL 3.5's
-# default post-quantum group (X25519MLKEM768) breaks Cloudflare-fronted
-# origins (error 525) and some legacy clients. http{} scope -> all vhosts.
-ssl_ecdh_curve X25519:prime256v1:secp384r1;
-CURVEEOF
+  if [[ -f "$dst" ]]; then
+    # The panel owns the policy once the file exists, so an update leaves the
+    # admin's choice alone. Only a stray purge above changes what nginx loads.
+    _log "nginx TLS curve policy already set by the panel; leaving $dst alone"
+    if [[ "$purged" -eq 1 ]]; then
+      nginx -t >/dev/null 2>&1 || _die "nginx configuration test failed after removing a stray ssl_ecdh_curve"
+      systemctl reload nginx || systemctl restart nginx
+    fi
+    return 0
+  fi
+
+  # Fresh install. Post-quantum is chosen only when the OpenSSL CLI is 3.5+
+  # AND nginx accepts the line. nginx -t alone is not enough: it may validate
+  # the group only once a TLS server exists, so a 3.0 host could pass now and
+  # fail later. Debian 12 and Ubuntu 24.04 (OpenSSL 3.0) stay classical.
+  local header='# Managed by jabali (Server Settings → Nginx → post-quantum TLS).'
+  local pq_line='ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;'
+  local classical_line='ssl_ecdh_curve X25519:prime256v1:secp384r1;'
+  local ossl_ver ossl_major=0 ossl_minor=0
+  ossl_ver=$(openssl version 2>/dev/null | awk '{print $2}')
+  if [[ "$ossl_ver" =~ ^([0-9]+)\.([0-9]+) ]]; then
+    ossl_major=${BASH_REMATCH[1]}
+    ossl_minor=${BASH_REMATCH[2]}
+  fi
+  local line=$classical_line
+  if (( ossl_major > 3 || (ossl_major == 3 && ossl_minor >= 5) )); then
+    printf '%s\n%s\n' "$header" "$pq_line" > "$dst"
+    if nginx -t >/dev/null 2>&1; then
+      line=$pq_line
+    fi
+  fi
+  printf '%s\n%s\n' "$header" "$line" > "$dst"
   chmod 0644 "$dst"
-  if ! nginx -t 2>&1 | grep -q "successful"; then
+  if ! nginx -t >/dev/null 2>&1; then
     nginx -t 2>&1 >&2 || true
     _die "nginx configuration test failed (ssl curves)"
   fi
   systemctl reload nginx || systemctl restart nginx
-  _ok "nginx TLS curve hardening installed: $dst"
+  if [[ "$line" == "$pq_line" ]]; then
+    _ok "nginx TLS curve policy installed (post-quantum): $dst"
+  else
+    _ok "nginx TLS curve policy installed (classical; OpenSSL lacks X25519MLKEM768): $dst"
+  fi
 }
 
 install_nginx_tunables() {
