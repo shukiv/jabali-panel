@@ -12320,6 +12320,15 @@ install_crowdsec_jabali_stalwart_scenarios() {
       _log "wrote $dst"
     fi
   done
+  # December 2026 stable servers got the Stalwart 1.2 parser fix by hand as
+  # this separate file, the same parser under another name. It sorts before
+  # jabali-stalwart-logs.yaml and would shadow later changes to it, so it goes
+  # once the real parser carries the fix.
+  if [[ -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml ]]; then
+    rm -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml
+    changed=1
+    _log "removed jabali-stalwart-logs-hotfix12.yaml (now part of jabali-stalwart-logs.yaml)"
+  fi
   # scenarios: SEED-ONLY. The panel-agent's
   # security.crowdsec.sensitivity.apply verb rewrites these at runtime
   # to apply relaxed/strict thresholds; write-on-diff here would clobber
