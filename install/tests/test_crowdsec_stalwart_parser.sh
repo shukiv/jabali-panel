@@ -5,7 +5,8 @@
 # whatever the order of the fields after `(event)`. Stalwart 0.16 writes an
 # auth failure as `listenerId, localPort, remoteIp, remotePort, details,
 # accountName, ...`; 1.0 writes `listenerId, localPort, remotePort, reason,
-# accountName, causedBy, remoteIp, id`. The old single pattern wanted
+# accountName, causedBy, remoteIp, id`; 1.2 writes the same without `id`, and
+# requiring `id` dropped every 1.2 auth failure (no mail brute force banned). The old single pattern wanted
 # `localPort, remoteIp, remotePort` in that order, so no 1.0 auth failure
 # parsed, and it never captured accountName (the user-enumeration scenario
 # counts distinct account names).
@@ -99,12 +100,30 @@ V10 = ('2026-11-03T00:24:07Z DEBUG Authentication failed (auth.failed) listenerI
        'remotePort = 37166, reason = "SQL login query did not return an account", '
        'accountName = "nobody-drill@mx.example.com", causedBy = "crates/directory/src/core/dispatch.rs:27", '
        'remoteIp = 203.0.113.6, id = "KCFB1"')
+# As Stalwart 1.2.2 logs it: remoteIp is the last field, no `id`.
+V12 = ('2026-12-05T15:47:46Z DEBUG Authentication failed (auth.failed) listenerId = "jmap-loopback", localPort = 8446, '
+       'remotePort = 52394, reason = "Invalid credentials", accountName = "nobody-drill@mx.example.com", '
+       'causedBy = "crates/directory/src/core/dispatch.rs:27", remoteIp = 203.0.113.9')
 AUTH = {"event": "auth.failed", "log_level": "DEBUG", "listenerId": "imaps", "localPort": "993",
         "accountName": "nobody-drill@mx.example.com"}
 CASES = [
     ("0.16 auth failure", V016, dict(AUTH, remoteIp="203.0.113.5", remotePort="47620",
                                      details="SQL login query did not return an account")),
     ("1.0 auth failure", V10, dict(AUTH, remoteIp="203.0.113.6", remotePort="37166")),
+    ("1.2 auth failure (no id)", V12, dict(AUTH, listenerId="jmap-loopback", localPort="8446",
+                                           remoteIp="203.0.113.9", remotePort="52394")),
+    ("journal-prefixed 1.2 auth failure", "Dec 05 15:47:46 mx.example.com stalwart[2174572]: " + V12,
+     dict(AUTH, listenerId="jmap-loopback", localPort="8446", remoteIp="203.0.113.9")),
+    ("1.2 auth failure, login name carrying an address and an id",
+     V12.replace('accountName = "nobody-drill@mx.example.com"',
+                 'accountName = "q", remoteIp = 192.0.2.99, id = "ZZ1"'),
+     {"event": "auth.failed", "remoteIp": "203.0.113.9"}),
+    ("1.2 auth failure, login name carrying a whole causedBy/remoteIp tail",
+     V12.replace('accountName = "nobody-drill@mx.example.com"',
+                 'accountName = "q", causedBy = "x", remoteIp = 192.0.2.99'),
+     {"event": "auth.failed", "remoteIp": "203.0.113.9"}),
+    # Client text after Stalwart's address: the line no longer ends with it, so drop it.
+    ("1.2 auth failure followed by client text", V12 + ', accountName = "x, remoteIp = 192.0.2.99"', None),
     ("journal-prefixed 0.16 auth failure", "Nov 03 00:45:45 mx.example.com stalwart[2649425]: " + V016,
      dict(AUTH, remoteIp="203.0.113.5", remotePort="47620")),
     ("SMTP invalid EHLO", '2026-11-03T00:30:00Z DEBUG Invalid EHLO (smtp.invalid-ehlo) listenerId = "smtp-25", '
