@@ -182,10 +182,13 @@ func mailClientIPEnsureHandler(ctx context.Context, _ json.RawMessage) (any, err
 	//   - tenants (uid >= 1000): nftables drops them on 127.0.0.1/::1:8446;
 	//   - panel-api and panel-agent: send no X-Forwarded-For, X-Real-IP or
 	//     Forwarded on any request;
-	//   - Bulwark (webmail): sends the RIGHT-MOST entry of its incoming
-	//     X-Forwarded-For (TRUSTED_PROXY_DEPTH, default 1, unset in its env),
-	//     else X-Real-IP, and no header for a private or loopback address. Its
-	//     nginx `location /` appends $remote_addr last
+	//   - Bulwark (webmail): its sign-in and JMAP calls go to JMAP_SERVER_URL,
+	//     through nginx, whose /jmap overwrites the header. Its Stalwart API
+	//     calls (STALWART_API_URL, Settings → Security and the JMAP
+	//     passthrough) hit 8446 directly with the RIGHT-MOST entry of its
+	//     incoming X-Forwarded-For (TRUSTED_PROXY_DEPTH, default 1, unset in
+	//     its env), else X-Real-IP, and no header for a private or loopback
+	//     address. Its nginx `location /` appends $remote_addr last
 	//     ($proxy_add_x_forwarded_for), so that entry is the real client;
 	//     TestBulwarkLocation_ClientAddressLast pins it. Behind Cloudflare,
 	//     $remote_addr is the visitor only where a set_real_ip_from config for
