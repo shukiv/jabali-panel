@@ -42,6 +42,7 @@ Server-wide nginx tunables. Applied at `http{}` scope so they default for every 
 - **Max upload size** (`client_max_body_size`) — largest request body nginx accepts before returning 413. Default `512m`, the same as the PHP pool's `post_max_size`. Raise it for big-upload apps (ownCloud, Nextcloud); this is also what lets reverse-proxied apps accept uploads.
 - **Show nginx version** (`server_tokens`) — off by default (hides the version from responses and error pages).
 - **Gzip compression** — on by default.
+- **Post-quantum TLS (ML-KEM)** — on by default. Every website and the panel (port 8443) offer the hybrid X25519MLKEM768 key exchange. Browsers that support it use it; other clients and proxies keep the classical exchange. Where nginx's OpenSSL lacks the group (OpenSSL 3.0, such as Debian 12 and Ubuntu 24.04) the server stays classical on its own. Turn it off if a proxy in front of your sites cannot connect (for example, a Cloudflare origin pull that fails with error 525). CLI: `jabali settings set nginx_post_quantum_tls=off`.
 - **Keepalive timeout**, **client body / header timeouts**, **send timeout** — slow-client tuning.
 - **Reverse-proxy timeouts** (`proxy_connect_timeout` / `proxy_read_timeout` / `proxy_send_timeout`) — defaults applied to every proxied app. Default `300s`.
 - **Worker processes / connections** — `worker_processes` and `worker_connections`, patched into `nginx.conf`.
@@ -50,6 +51,8 @@ Server-wide nginx tunables. Applied at `http{}` scope so they default for every 
 - **Advanced** — a free-form box for raw `http{}`-scope directives. Gated by `nginx -t` only; a syntactically valid but wrong directive can still destabilize the server, so it carries a red warning. Leave empty unless you know exactly what you are adding.
 
 Tunables persist to `server_settings` and are applied by the agent's `nginx.tunables.apply` verb: additive directives render into `/etc/nginx/conf.d/05-jabali-tunables.conf`, while the worker knobs are patched in place in `nginx.conf`. `server_tokens`, `gzip` and `keepalive_timeout` are patched in place where `nginx.conf` declares them; where nothing in the `http{}` block declares one (stock Debian and Ubuntu ship `server_tokens` commented out), it goes in the fragment instead. The panel applies the saved values again each time it starts, so these files follow this page even on a server that has never saved it; nothing is rewritten when they already match.
+
+The TLS curve policy is one line in `/etc/nginx/conf.d/jabali-ssl-curves.conf`, written by the agent under the same `nginx -t` gate and rollback. It is post-quantum or classical, following the switch above. If nginx rejects the post-quantum group, the agent retries once with the classical line and reports that post-quantum is not active. The reason goes to the panel log and to the `jabali settings` output; the Nginx page does not show it. `jabali update` never overwrites this file, so the choice survives updates.
 
 ## Mail
 
