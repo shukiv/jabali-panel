@@ -348,6 +348,29 @@ If Stalwart's blob store already points at a path outside `/var/lib/stalwart`, t
 
 A server set up either way isn't moved to Stalwart 1.0 by `jabali update`: see [Moving to Stalwart 1.0](#moving-to-stalwart-10).
 
+## Exchange (Outlook, ActiveSync)
+
+Server Settings → Email → **Exchange** lets Outlook and phones use mail, calendars and contacts over Stalwart's Exchange protocols. It is off by default and is one switch for the whole server: on, every `mail.<domain>` serves them; there is no per-domain or per-mailbox choice. From the command line: `jabali settings set mail_exchange=on` (or `off`).
+
+What works:
+- **Classic Outlook for Windows**, through MAPI over HTTP.
+- **Outlook for Mac and Apple Mail** (macOS and iOS), through EWS.
+- **Phones' built-in mail apps**, through Exchange ActiveSync.
+- **Autodiscover**: given the email address and password, these apps find `mail.<domain>` by themselves. Without the switch, autodiscover still hands out the IMAP and SMTP settings, as before.
+
+What doesn't:
+- **The new Outlook for Windows** doesn't connect as Exchange; use classic Outlook, or add the mailbox to the new Outlook as IMAP.
+- **NTLM and Kerberos (Windows) sign-in**: only the user name and password, over HTTPS.
+- **Public folders.**
+- **Remote device wipe** of a phone.
+
+Signing in:
+- The user name is the full email address and the password is the mailbox password.
+- A mailbox that signs in with two-factor authentication needs an **app password** (see [App passwords](#app-passwords)): these apps can't ask for the second factor.
+- Outlook sometimes sends the user name as `DOMAIN\user@example.com`. While the switch is on, Stalwart drops a `DOMAIN\` prefix from a user name and reads one that isn't valid UTF-8 as Windows-1252. This applies to every password sign-in over HTTP, including webmail, CalDAV and CardDAV, not only to Exchange.
+
+Turning the switch on or off takes effect on every `mail.<domain>` within about a minute. Off, the Exchange addresses answer as they did before, and apps set up for Exchange stop syncing until they are set up again as IMAP.
+
 ## Stalwart web admin
 
 Server Settings can publish Stalwart's own admin interface at `https://<panel-hostname>:8449/`, behind TLS, the optional source IP allowlist, and Stalwart's admin login (user `admin`; the card reveals or rotates the password).

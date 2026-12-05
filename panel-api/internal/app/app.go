@@ -1275,12 +1275,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.ServerSettings != nil {
 			api.RegisterServerSettingsRoutes(v1, api.ServerSettingsHandlerConfig{
-				Repo:     deps.ServerSettings,
-				Agent:    deps.Agent,
-				Log:      deps.Log,
-				SSOKey:   deps.SSOKey,
-				Webmail:  webmailBrandingSender(deps.Reconciler),
-				Packages: deps.Packages,
+				Repo:       deps.ServerSettings,
+				Agent:      deps.Agent,
+				Log:        deps.Log,
+				SSOKey:     deps.SSOKey,
+				Webmail:    webmailBrandingSender(deps.Reconciler),
+				Packages:   deps.Packages,
+				MailVhosts: mailVhostReconciler(deps.Reconciler),
 			})
 			// GH #2056: website mail through the local mail server or a smarthost.
 			api.RegisterWebsiteMailRoutes(v1, api.WebsiteMailHandlerConfig{
@@ -2128,6 +2129,14 @@ func automationLimitsReconciler(r *reconciler.Reconciler) userops.LimitsReconcil
 // webmailBrandingSender is the reconciler as the branding handlers' sender,
 // or a nil interface (not one holding a nil pointer) when there is none.
 func webmailBrandingSender(r *reconciler.Reconciler) api.WebmailBrandingSender {
+	if r == nil {
+		return nil
+	}
+	return r
+}
+
+// mailVhostReconciler keeps a nil reconciler a nil interface.
+func mailVhostReconciler(r *reconciler.Reconciler) api.MailVhostReconciler {
 	if r == nil {
 		return nil
 	}

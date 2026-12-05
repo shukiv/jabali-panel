@@ -66,6 +66,7 @@ import { FreeHostnameCard } from "./FreeHostnameCard";
 import { WebmailToggleCard, WebmailEditorCard } from "./WebmailToggleCard";
 import { FtpServerCard } from "./FtpServerCard";
 import { Dkim2ToggleCard } from "./Dkim2ToggleCard";
+import { ExchangeCard } from "./ExchangeCard";
 import { MailListsCard } from "./MailListsCard";
 import { SpamFilterCard } from "./SpamFilterCard";
 import { ModulesCard } from "./ModulesCard";
@@ -1146,6 +1147,7 @@ export const ServerSettingsPage = () => {
           <WebmailToggleCard />
           <WebmailEditorCard />
           <Dkim2ToggleCard />
+          <ExchangeCard />
           <MailListsCard />
           <StalwartWebadminCard />
         </>

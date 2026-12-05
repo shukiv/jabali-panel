@@ -265,6 +265,10 @@ type Reconciler struct {
 	// clientIPConverged latches reconcileStalwartClientIP once Stalwart reads
 	// the client address from nginx's X-Forwarded-For (or cannot).
 	clientIPConverged bool
+	// exchangeApplied is the Exchange switch value ("true"/"false") Stalwart was
+	// last set to this process; exchangeLastErr dedupes the failure warning.
+	exchangeApplied string
+	exchangeLastErr string
 	// ftpAccounts holds the FTP/SFTP subaccount repository (GH #1053).
 	ftpAccounts repository.FtpAccountRepository
 	// cronJobs holds reference to the cron jobs repository
@@ -1464,6 +1468,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// Webmail (M6 Step 8): toggle mail.<domain> vhost based on
 	// domains.email_enabled. Self-scoping — no-op when sslCerts isn't
 	// wired; per-domain errors don't abort the sweep.
+	// Stalwart's Exchange switch, before the vhost pass renders its routes.
+	r.reconcileStalwartExchange(ctx)
 	r.reconcileWebmailVhosts(ctx)
 	// After that pass, which rewrites the mail vhosts an older agent left:
 	// Stalwart takes the client address only once every vhost overwrites it.

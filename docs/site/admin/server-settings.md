@@ -62,6 +62,7 @@ The TLS curve policy is one line in `/etc/nginx/conf.d/jabali-ssl-curves.conf`, 
 - **Outbound throttles** — defaults (see [Mail Throttles](./mail-throttles.md)).
 - **MTA-STS policy mode** — `enforce` or `testing`.
 - **Stalwart expression filters** — admin-defined routing / drop / quarantine expressions.
+- **Exchange** — Outlook (MAPI over HTTP, EWS) and phones (ActiveSync) on every `mail.<domain>`, off by default; `jabali settings set mail_exchange=on`. See [Exchange](../mail.md#exchange-outlook-activesync).
 
 ### Document editor
 

@@ -1460,6 +1460,16 @@
   "webmailtogglecard": {
     "webmail": "Веб-почта"
   },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "Что включает Exchange",
+    "tip": "Включает протоколы Exchange в Stalwart на каждом mail.<domain>: MAPI over HTTP для классического Outlook для Windows, EWS для Outlook для Mac и Apple Mail, ActiveSync для телефонов и автообнаружение Exchange, чтобы эти приложения настраивались сами. Новый Outlook для Windows не подключается. Ящикам с двухфакторным входом в этих приложениях нужен пароль приложения.",
+    "description": "Позволяет Outlook и телефонам работать с почтой, календарями и контактами по протоколам Exchange на всех почтовых доменах этого сервера. По умолчанию выключено; выключение снова закрывает эти точки доступа.",
+    "turned_on": "Exchange включён. Почтовые домены начнут его обслуживать в течение минуты.",
+    "turned_off": "Exchange выключен.",
+    "save_failed": "Не удалось изменить настройку Exchange",
+    "load_failed": "Не удалось загрузить настройку Exchange"
+  },
   "sslmanagerpage": {
     "domain_certificates": "Сертификаты доменов"
   },
