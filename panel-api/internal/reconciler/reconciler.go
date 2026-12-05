@@ -262,6 +262,9 @@ type Reconciler struct {
 	// panel restart — which every jabali update performs — clears it, so the
 	// desired state is re-asserted exactly when a new build arrives.
 	outboundTLSConverged bool
+	// clientIPConverged latches reconcileStalwartClientIP once Stalwart reads
+	// the client address from nginx's X-Forwarded-For (or cannot).
+	clientIPConverged bool
 	// ftpAccounts holds the FTP/SFTP subaccount repository (GH #1053).
 	ftpAccounts repository.FtpAccountRepository
 	// cronJobs holds reference to the cron jobs repository
@@ -1462,6 +1465,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// domains.email_enabled. Self-scoping — no-op when sslCerts isn't
 	// wired; per-domain errors don't abort the sweep.
 	r.reconcileWebmailVhosts(ctx)
+	// After that pass, which rewrites the mail vhosts an older agent left:
+	// Stalwart takes the client address only once every vhost overwrites it.
+	r.reconcileStalwartClientIP(ctx)
 	// M6.6 — per-domain mail TLS. Runs after the webmail pass (GH #2082):
 	// Let's Encrypt checks mail.<domain> over HTTP on that pass's vhost, so a
 	// new domain's first order goes out once its vhost is up in the same tick.

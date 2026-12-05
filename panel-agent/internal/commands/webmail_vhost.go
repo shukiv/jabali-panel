@@ -118,9 +118,14 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     add_header Cache-Control "public, max-age=86400" always;
   }
 {{ end }}
+  # Every location that proxies to Stalwart (127.0.0.1:8446) overwrites
+  # X-Forwarded-For with the client's address ($jabali_stalwart_xff, declared
+  # in conf.d/jabali-stalwart-xff.conf), so Stalwart rate-limits and logs the
+  # real client and never an address the client wrote (mail_client_ip.go).
   location /jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -129,6 +134,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location /.well-known/jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
 
@@ -146,16 +152,19 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location = /.well-known/caldav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location = /.well-known/carddav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location /dav/cal {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -164,6 +173,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location /dav/card {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -551,6 +561,12 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 	// branch and the full write) against every other nginx op.
 	nginxOpMu.Lock()
 	defer nginxOpMu.Unlock()
+
+	// The vhost names $jabali_stalwart_xff: the map goes in first, or nginx -t
+	// fails and the vhost is dropped below.
+	if err := ensureStalwartXFFMap(); err != nil {
+		return nil, err
+	}
 
 	// Hash-gated write: if the on-disk content matches what we'd render,
 	// skip the write + reload. Matches writeVhost's idempotency contract.
