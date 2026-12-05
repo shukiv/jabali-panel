@@ -78,6 +78,12 @@ func TestMain(m *testing.M) {
 	phpErrorLogrotateDir = filepath.Join(dir, "logrotate.d")
 	// domain.create writes the default page (GH #2422); keep it out of /var/www.
 	defaultPagesDir = filepath.Join(dir, "default-pages")
+	// The mail and WebAdmin vhost writes put the X-Forwarded-For map in
+	// conf.d first; keep it out of /etc/nginx.
+	if err := os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755); err != nil {
+		panic("conf.d seam: " + err.Error())
+	}
+	stalwartXFFMapConf = filepath.Join(dir, "conf.d", "jabali-stalwart-xff.conf")
 
 	code := m.Run()
 	_ = os.RemoveAll(dir)
