@@ -39,6 +39,9 @@ func newOwnershipService(deps app.Deps, sharedAgent *agent.Client, log *slog.Log
 	if deps.NotificationQueue != nil {
 		d.Notify = deps.NotificationQueue
 	}
+	if deps.PHPPools != nil {
+		d.Pools = deps.PHPPools
+	}
 	d.Audit = deps.AuditRecorder // an interface already: nil stays nil
 	if sharedAgent != nil {
 		d.Agent = sharedAgent

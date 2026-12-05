@@ -70,6 +70,9 @@ type DomainHandlerConfig struct {
 	Reconciler *reconciler.Reconciler
 	// PortAllocations (GH #1175): shared loopback-port pool for reverse-proxy domains.
 	PortAllocations repository.PortAllocationRepository
+	// PHPPools (GH #2680): a delete re-renders the owner's pools so the site's
+	// pool section leaves. Optional — nil leaves it to the next pool apply.
+	PHPPools repository.PHPPoolRepository
 	// DNSZones + DNSRecords feed the auto-enable-email path on create.
 	// Both optional — when unset, create proceeds without flipping email
 	// on (matches the pre-auto-enable behaviour). The explicit
@@ -1648,7 +1651,9 @@ func (h *domainHandler) delete(c *gin.Context) {
 		// Log carries the failures the delete survives: a reverse-proxy port
 		// release that failed (the row was the port's last handle) and a host
 		// teardown left to the reconciler retry (JAB-279 AC4).
-		Log: slog.Default(),
+		Log:     slog.Default(),
+		Pools:   h.cfg.PHPPools,
+		OwnerID: domain.UserID,
 	}, domain.ID, domain.Name, true)
 	if err != nil {
 		// M6.4 (ADR-0048): the panel-primary row is delete-protected at

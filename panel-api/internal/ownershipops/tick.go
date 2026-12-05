@@ -199,6 +199,8 @@ func (s *Service) expireDomain(ctx context.Context, d *models.Domain, now time.T
 		Ports:     s.d.Ports,
 		Agent:     s.d.Agent,
 		Log:       s.d.Log,
+		Pools:     s.d.Pools,
+		OwnerID:   d.UserID,
 	}, d.ID, d.Name, false)
 	if errors.Is(err, repository.ErrOwnershipChanged) {
 		return // verified or changed meanwhile: it stays

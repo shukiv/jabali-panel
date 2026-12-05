@@ -89,6 +89,9 @@ type Deps struct {
 	// Notify publishes the tenant and admin notifications. Nil publishes
 	// nothing.
 	Notify Notifier
+	// Pools re-renders an expired domain's owner's PHP pools, so its pool
+	// section leaves (GH #2680). Nil leaves it to the next pool apply.
+	Pools domainops.PoolPender
 	// Audit records the changes the service makes on its own (a DNS proof,
 	// the parent rule, an expiry) as system events. An administrator's
 	// approve or revoke is recorded by its caller, which knows the admin.

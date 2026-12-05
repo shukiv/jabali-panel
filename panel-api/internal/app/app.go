@@ -889,12 +889,14 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				// JAB-236: durable delete — tombstone before the row goes.
 				DomainTeardowns: deps.DomainTeardowns,
-				Users:           deps.Users,
-				Packages:        deps.Packages,
-				Agent:           deps.Agent,
-				Reconciler:      deps.Reconciler,
-				SSLCerts:        deps.SSLCerts,
-				SharedCerts:     deps.SharedCerts,
+				// GH #2680: a delete re-renders the owner's PHP pools.
+				PHPPools:    deps.PHPPools,
+				Users:       deps.Users,
+				Packages:    deps.Packages,
+				Agent:       deps.Agent,
+				Reconciler:  deps.Reconciler,
+				SSLCerts:    deps.SSLCerts,
+				SharedCerts: deps.SharedCerts,
 				// GH #1579 rename: re-queues the per-domain mail cert for mail.<new>.
 				MailCerts: deps.MailCerts,
 				// GH #1603 facet-preserving delete: purge mailbox rows when the
