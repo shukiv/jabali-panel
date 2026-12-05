@@ -10,6 +10,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -47,6 +48,13 @@ type DomainDeleter interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// PoolPender is the slice of the PHP pool repository Delete needs to re-render
+// the owner's pools.
+type PoolPender interface {
+	ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error)
+	SetStatus(ctx context.Context, id, status string, lastErr *string) error
+}
+
 // DeleteDeps wires Delete.
 type DeleteDeps struct {
 	// Domains deletes the row. Required.
@@ -63,6 +71,13 @@ type DeleteDeps struct {
 	Agent agent.AgentInterface
 	// Log records the failures a delete survives. Nil uses slog.Default().
 	Log *slog.Logger
+	// Pools and OwnerID re-render the owner's PHP pools once the row is gone,
+	// so the deleted site's pool section and socket leave, and a worker cap
+	// its dedicated master held returns to the account (GH #2680). Either
+	// unset skips it. The user-delete cascade leaves them unset: the user's
+	// pools go with the user.
+	Pools   PoolPender
+	OwnerID string
 }
 
 // Delete removes a domain durably. A row-delete error (including the
@@ -97,6 +112,8 @@ func Delete(ctx context.Context, d DeleteDeps, domainID, domainName string, asyn
 		return false, err
 	}
 
+	MarkOwnerPoolsPending(ctx, d.Pools, d.OwnerID, log, domainName)
+
 	// GH #1175 / AC4: the row is gone, so free any reverse-proxy port it
 	// reserved. The row was the port's last handle — port_allocations has no
 	// foreign key to domains and nothing sweeps orphans — so the release runs
@@ -130,6 +147,38 @@ func Delete(ctx context.Context, d DeleteDeps, domainID, domainName string, asyn
 		return true, nil // pending until the goroutine (or the sweep) clears it
 	}
 	return !finish(ctx), nil
+}
+
+// MarkOwnerPoolsPending flips the owner's live (active/ready) PHP pools to
+// pending so the reconciler re-renders them from the domains left: call it when
+// a site leaves its pool (domain delete, web-off). Pending and error pools
+// are applied anyway. A failure is logged, not returned: the row is gone, and a
+// stale section only waits for the pool's next apply (no vhost reaches it).
+// shortcut: an apply already in flight can set the pool live again after this
+// flip and keep the section until the next apply; a sweep-side check of the
+// pool's sections would close that window.
+func MarkOwnerPoolsPending(ctx context.Context, pools PoolPender, ownerID string, log *slog.Logger, domainName string) {
+	if pools == nil || ownerID == "" {
+		return
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	list, err := pools.ListByUserID(ctx, ownerID)
+	if err != nil {
+		log.Warn("list the owner's PHP pools failed — the site's pool section stays until the next pool apply",
+			"domain", domainName, "user_id", ownerID, "err", err)
+		return
+	}
+	for _, p := range list {
+		if p.Status != "active" && p.Status != "ready" {
+			continue
+		}
+		if err := pools.SetStatus(ctx, p.ID, "pending", nil); err != nil {
+			log.Warn("mark PHP pool pending failed — the site's pool section stays until the next pool apply",
+				"domain", domainName, "pool_id", p.ID, "err", err)
+		}
+	}
 }
 
 // teardownStep names one teardown step for error reporting.

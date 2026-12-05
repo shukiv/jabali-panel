@@ -221,6 +221,9 @@ func deleteDomainDirect(ctx context.Context, domainID string) (d *models.Domain,
 		Teardowns: repository.NewDomainTeardownRepository(sharedDB),
 		Ports:     repository.NewPortAllocationRepository(sharedDB),
 		Log:       sharedLog,
+		// GH #2680: re-render the owner's PHP pools without the site's section.
+		Pools:   repository.NewPHPPoolRepository(sharedDB),
+		OwnerID: d.UserID,
 	}
 	// Agent is best-effort at init: without it the row still deletes and
 	// the tombstone carries the teardown to the reconciler. Assign only a

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -110,6 +111,10 @@ func (h *domainHandler) facetPreservingWebDelete(
 			}()
 		}
 	}
+
+	// GH #2680: web-off drops the site from its PHP pool; re-render the owner's
+	// pools so its pool section and socket leave.
+	domainops.MarkOwnerPoolsPending(ctx, h.cfg.PHPPools, dom.UserID, slog.Default(), dom.Name)
 
 	// The row survives web-off; nudge the reconciler so the now mail-only / DNS-
 	// only shape converges promptly.

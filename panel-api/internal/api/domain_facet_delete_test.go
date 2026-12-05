@@ -131,3 +131,26 @@ func TestFacetDelete_WebTeardownFailureStopsBeforeMail(t *testing.T) {
 		t.Fatalf("mail purge must not run after web_teardown fails; calls=%v", ag.calls)
 	}
 }
+
+// GH #2680: web-off drops the site from its PHP pool (PoolSitesAlloc skips a
+// web-disabled domain), so the owner's live pools must re-render (pending) for
+// the site's pool section to leave. Another user's pool is not touched.
+func TestFacetDelete_ReappliesOwnerPools(t *testing.T) {
+	dr := newMockDomainRepo()
+	dom := facetDom()
+	_ = dr.Create(context.Background(), dom)
+	pools := newMockPHPPoolRepo()
+	pools.pools["p1"] = &models.PHPPool{ID: "p1", UserID: "u1", Status: "active"}
+	pools.pools["p2"] = &models.PHPPool{ID: "p2", UserID: "other", Status: "active"}
+	h := &domainHandler{cfg: DomainHandlerConfig{Domains: dr, Agent: &mpAgent{}, PHPPools: pools}}
+
+	if _, err := h.facetPreservingWebDelete(context.Background(), dom, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := pools.pools["p1"].Status; got != "pending" {
+		t.Fatalf("owner's pool status %q, want pending so its section for %s leaves", got, dom.Name)
+	}
+	if got := pools.pools["p2"].Status; got != "active" {
+		t.Fatalf("another user's pool was touched: %q", got)
+	}
+}
