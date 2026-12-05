@@ -854,6 +854,24 @@ func (f *fakePHPPoolRepo) FindByUserAndVersion(ctx context.Context, userID, phpV
 	return nil, repository.ErrNotFound
 }
 
+// ListDefaultPools: each user's earliest pool, as the real query returns it.
+func (f *fakePHPPoolRepo) ListDefaultPools(ctx context.Context) ([]models.PHPPool, error) {
+	var all []models.PHPPool
+	for _, p := range f.pools {
+		all = append(all, *p)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.Before(all[j].CreatedAt) })
+	seen := map[string]bool{}
+	var out []models.PHPPool
+	for _, p := range all {
+		if !seen[p.UserID] {
+			seen[p.UserID] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakePHPPoolRepo) ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error) {
 	var result []models.PHPPool
 	for _, p := range f.pools {

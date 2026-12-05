@@ -27,6 +27,10 @@ type PHPPoolRepository interface {
 	// (slug == username, the legacy /run/php/jabali-<user> socket); the rest
 	// are per-version pools. Returns an empty slice when the user has none.
 	ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error)
+	// ListDefaultPools returns each user's default pool (the FindByUserID row),
+	// one per user, ordered by user_id. Used by the bulk default-version move
+	// (GH #2698).
+	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
 	ListAll(ctx context.Context, opts ListOptions) ([]models.PHPPool, int64, error)
 	Update(ctx context.Context, p *models.PHPPool) error
 	Delete(ctx context.Context, id string) error
@@ -91,6 +95,20 @@ func (r *phpPoolRepo) ListByUserID(ctx context.Context, userID string) ([]models
 		// JAB-388: created_at ASC, id ASC — deterministic even on a created_at
 		// tie, and identical to FindByUserID so both agree on pools[0]=default.
 		Order("created_at ASC, id ASC").
+		Find(&pools).Error; err != nil {
+		return nil, err
+	}
+	return pools, nil
+}
+
+func (r *phpPoolRepo) ListDefaultPools(ctx context.Context) ([]models.PHPPool, error) {
+	var pools []models.PHPPool
+	// Keep a row only when no earlier row exists for its user, with the same
+	// created_at ASC, id ASC order as FindByUserID. No caller input reaches SQL.
+	if err := r.db.WithContext(ctx).
+		Where("NOT EXISTS (SELECT 1 FROM php_pools q WHERE q.user_id = php_pools.user_id AND " +
+			"(q.created_at < php_pools.created_at OR (q.created_at = php_pools.created_at AND q.id < php_pools.id)))").
+		Order("user_id ASC").
 		Find(&pools).Error; err != nil {
 		return nil, err
 	}

@@ -211,7 +211,7 @@ func TestPHPInstall_RefusedWhileTheVersionIsInstalling(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	mock := agent.NewMockClient()
-	RegisterPHPVersionAdminRoutes(r.Group("/api/v1/admin"), mock, nil)
+	RegisterPHPVersionAdminRoutes(r.Group("/api/v1/admin"), mock, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/php/versions/8.2/install", nil))

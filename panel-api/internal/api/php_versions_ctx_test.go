@@ -39,7 +39,7 @@ func TestPHPVersionAdmin_Install_BackgroundDoesNotReadTheRequestContext(t *testi
 		c.Next()
 	})
 	ag := &installCounter{}
-	RegisterPHPVersionAdminRoutes(v1.Group("/admin", middleware.RequireAdmin()), ag, nil)
+	RegisterPHPVersionAdminRoutes(v1.Group("/admin", middleware.RequireAdmin()), ag, nil, nil, nil)
 
 	accepted := int64(0)
 	for i := 0; i < 50; i++ {

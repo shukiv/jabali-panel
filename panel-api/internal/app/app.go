@@ -2027,7 +2027,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Agent != nil {
 			admin := v1.Group("/admin", middleware.RequireAdmin())
-			api.RegisterPHPVersionAdminRoutes(admin, deps.Agent, deps.ServerSettings)
+			api.RegisterPHPVersionAdminRoutes(admin, deps.Agent, deps.ServerSettings, deps.PHPPools, deps.Users)
 			api.RegisterPHPExtensionAdminRoutes(admin, deps.Agent, ioncube.Fetcher{})
 		}
 
