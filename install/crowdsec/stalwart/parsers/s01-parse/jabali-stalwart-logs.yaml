@@ -30,12 +30,18 @@
 #     list. Stalwart writes these first, before any client text. This is
 #     where 0.16 puts it on every event, and 1.0 on every event seen so far
 #     except auth.failed;
-#   - for auth.failed only, at the very end: `, remoteIp = IP, id = "…"`.
-#     1.0 writes an auth failure as `listenerId, localPort, remotePort,
-#     reason, accountName, causedBy, remoteIp, id`. The client's text sits
-#     before causedBy, and the line ends where Stalwart ends it: it writes a
-#     newline in a value as the two characters `\n` (seen on 0.16.27 and
-#     1.0.2).
+#   - for auth.failed only, at the very end: `, remoteIp = IP` with or
+#     without a trailing `, id = "…"`. 1.0 writes an auth failure as
+#     `listenerId, localPort, remotePort, reason, accountName, causedBy,
+#     remoteIp, id`; 1.2 writes the same list without `id`, so remoteIp is
+#     the last field. The client's text sits before causedBy, and the line
+#     ends where Stalwart ends it: it writes a newline in a value as the two
+#     characters `\n` (seen on 0.16.27, 1.0.2 and 1.2.2). Requiring `id`
+#     made every 1.2 auth failure fail to parse, so no mail brute force was
+#     banned.
+#     The tail address is unquoted, as Stalwart writes it: client text is
+#     always inside a quoted value, so a line ending in client text ends in
+#     a quote and never matches here.
 # A line without the address at one of these places is dropped, as lines
 # without any address always were. The header is pinned the same way: the
 # message has no parentheses and the event name has no spaces, so the event
@@ -65,7 +71,7 @@ pattern_syntax:
   STALWART_EVENT: '[a-z0-9][a-z0-9.-]*'
   STALWART_TAIL_EVENT: 'auth\.failed'
   STALWART_FRONT_IP: '(?:listenerId = "[^"]*", )?localPort = \d+, remoteIp = "?%{IP:ip_front}"?(?:, .*)?'
-  STALWART_TAIL_IP: '.*, remoteIp = "?%{IP:ip_tail}"?, id = "[A-Za-z0-9]+"'
+  STALWART_TAIL_IP: '.*, remoteIp = %{IP:ip_tail}(?:, id = "[A-Za-z0-9]+")?'
 grok:
   pattern: '^%{STALWART_PREFIX}%{TIMESTAMP_ISO8601:timestamp} %{LOGLEVEL:log_level} %{STALWART_MESSAGE:message} \((?:%{STALWART_EVENT:event}\) %{STALWART_FRONT_IP}|%{STALWART_TAIL_EVENT:event_tail}\) %{STALWART_TAIL_IP})$'
   apply_on: Line.Raw
