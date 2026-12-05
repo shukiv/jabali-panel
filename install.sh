@@ -1660,13 +1660,13 @@ preflight() {
   if [[ -f /etc/os-release ]]; then
     # shellcheck disable=SC1091
     . /etc/os-release
-    case "${ID:-}" in
-      debian|ubuntu) _ok "OS: $PRETTY_NAME" ;;
-      *) _warn "untested OS: ${PRETTY_NAME:-unknown}. Continuing anyway." ;;
-    esac
+    _ok "OS: ${PRETTY_NAME:-unknown}"
   else
-    _warn "no /etc/os-release; continuing blind"
+    _warn "no /etc/os-release"
   fi
+  # Only a first install: a server already installed (an older Ubuntu 24.04
+  # install included) keeps re-running this script and updating.
+  [[ -d "$REPO_DIR" ]] || check_install_os "${ID:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-unknown}"
 
   # Architecture gate. jabali-panel ships amd64 only — Kratos, Stalwart,
   # Stalwart-CLI, Bulwark webmail, and YARA-X are vendored as pinned
@@ -1707,6 +1707,14 @@ preflight() {
   fi
   # Only a first install: a re-run on an installed box needs far less room.
   [[ -d "$REPO_DIR" ]] || check_install_disk
+}
+
+# check_install_os ID VERSION_ID PRETTY_NAME stops a fresh install on anything
+# but Debian 13. Ubuntu 24.04 and Debian 12 are not supported (owner,
+# 2026-12-05): their OpenSSL 3.0 is untested under the panel's defaults.
+check_install_os() {
+  [[ "$1" == debian && "$2" == 13 ]] && return 0
+  _die "unsupported OS: $3. jabali-panel installs on Debian 13 (Trixie) only."
 }
 
 # check_install_disk stops a fresh install before it changes anything when /

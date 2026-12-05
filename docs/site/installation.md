@@ -2,9 +2,8 @@
 
 ## Supported platforms
 
-- **Debian 13 (Trixie)** — primary, fully tested.
-- **Ubuntu 24.04 (Noble)** — supported. The installer detects Ubuntu and takes PHP from the ondrej/php PPA instead of packages.sury.org, and Docker from Docker's Ubuntu repository.
-- Other Debian and Ubuntu releases are not supported. The installer doesn't check the release number, so check it before you install; on any other Linux distribution it warns and continues.
+- **Debian 13 (Trixie)** is the only supported platform. A fresh install on anything else (Ubuntu, Debian 12, another distribution) stops before it changes anything.
+- **Ubuntu 24.04** was supported until December 2026. A server already installed on it keeps receiving updates, but it is no longer tested. Move its accounts to a Debian 13 server.
 
 ## Requirements
 
@@ -14,7 +13,7 @@
 | Disk | 20 GB | 40 GB+ SSD |
 | CPU | 1 vCPU | 2 vCPU+ |
 | Network | Public IPv4, ports 22/25/53/80/443/465/587/993/995 open | + outbound 53/udp+tcp |
-| OS | Debian 13 or Ubuntu 24.04, fresh install | — |
+| OS | Debian 13, fresh install | — |
 
 Before it changes anything, a fresh install checks the server: it stops when `/` or `/var` has less than 10 GB free, and warns when RAM is well under 2 GB.
 
@@ -95,7 +94,7 @@ If `docker`, `docker_apps` or `postgres` fails to install, the installer warns a
 
 ## What the installer does
 
-1. Verifies root, a Debian or Ubuntu system, no conflicting cPanel/Plesk/CyberPanel install.
+1. Verifies root, Debian 13, no conflicting cPanel/Plesk/CyberPanel install.
 2. Adds Sury PHP repository (PHP 8.1–8.6) and PackageCloud for CrowdSec.
 3. **Purges sury-nginx** if present — Jabali uses Debian-native nginx (Sury dropped nginx in 2026; this is defensive).
 4. Installs system packages: nginx, mariadb, php-fpm (all current Sury versions), redis, certbot, restic, ufw. The modules add their own: pdns-server and pdns-recursor for `dns`; Stalwart for `mail`; CrowdSec, Linux Malware Detect (LMD) and YARA-X for `security`, which also sets up the UFW firewall; Docker for `docker`; postgresql for `postgres`.
