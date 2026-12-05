@@ -31,6 +31,7 @@ interface NginxSettings {
   nginx_keepalive_timeout: string;
   nginx_server_tokens: boolean;
   nginx_gzip: boolean;
+  nginx_post_quantum_tls: boolean;
   nginx_client_body_timeout: string;
   nginx_client_header_timeout: string;
   nginx_send_timeout: string;
@@ -126,6 +127,14 @@ export function NginxSettingsCard() {
             <Switch checkedChildren="on" unCheckedChildren="off" />
           </Form.Item>
           <Form.Item name="nginx_gzip" label={t("nginxsettingscard.gzip_compression")} valuePropName="checked">
+            <Switch checkedChildren="on" unCheckedChildren="off" />
+          </Form.Item>
+          <Form.Item
+            name="nginx_post_quantum_tls"
+            label={t("nginxsettingscard.post_quantum_tls")}
+            tooltip={t("nginxsettingscard.post_quantum_tls_tip")}
+            valuePropName="checked"
+          >
             <Switch checkedChildren="on" unCheckedChildren="off" />
           </Form.Item>
         </Space>

@@ -1119,6 +1119,8 @@
     "custom_http_directives": "",
     "evict_entries_not_accessed_within_this_windo": "",
     "gzip_compression": "",
+    "post_quantum_tls": "TLS post-cuantic (ML-KEM)",
+    "post_quantum_tls_tip": "Schimbul de chei hibrid post-cuantic (X25519MLKEM768) pentru site-uri și panou. Browserele care îl acceptă îl folosesc; celelalte clienți și proxy-uri păstrează schimbul clasic. Serverele al căror OpenSSL nu îl acceptă rămân pe clasic. Dezactivați-l dacă un proxy din fața site-urilor nu se poate conecta.",
     "keepalive_timeout": "",
     "largest_request_body_nginx_accepts_before_41": "",
     "max_upload_size_client_max_body_size": "",

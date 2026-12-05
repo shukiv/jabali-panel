@@ -1388,6 +1388,8 @@
     "custom_http_directives": "Custom http{} directives",
     "evict_entries_not_accessed_within_this_windo": "Evict entries not accessed within this window",
     "gzip_compression": "Gzip compression",
+    "post_quantum_tls": "Post-quantum TLS (ML-KEM)",
+    "post_quantum_tls_tip": "Hybrid post-quantum key exchange (X25519MLKEM768) for websites and the panel. Browsers that support it use it; other clients and proxies keep the classical exchange. Servers whose OpenSSL does not support it stay classical. Turn this off if a proxy in front of your sites fails to connect.",
     "keepalive_timeout": "Keepalive timeout",
     "largest_request_body_nginx_accepts_before_41": "Largest request body nginx accepts before 413. Raise it for big-upload apps (ownCloud, Nextcloud). e.g. 50m, 2g.",
     "max_upload_size_client_max_body_size": "Max upload size (client_max_body_size)",

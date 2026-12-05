@@ -1391,6 +1391,8 @@
     "custom_http_directives": "Свои директивы http{}",
     "evict_entries_not_accessed_within_this_windo": "Удалять записи, к которым не обращались в течение этого времени",
     "gzip_compression": "Сжатие Gzip",
+    "post_quantum_tls": "Постквантовый TLS (ML-KEM)",
+    "post_quantum_tls_tip": "Гибридный постквантовый обмен ключами (X25519MLKEM768) для сайтов и панели. Браузеры, которые его поддерживают, используют его; остальные клиенты и прокси сохраняют классический обмен. Серверы, чей OpenSSL его не поддерживает, остаются на классическом. Отключите, если прокси перед сайтами не может подключиться.",
     "keepalive_timeout": "Тайм-аут keepalive",
     "largest_request_body_nginx_accepts_before_41": "Максимальный размер тела запроса, который nginx принимает до ответа 413. Увеличьте для приложений с большими загрузками (ownCloud, Nextcloud). Например, 50m, 2g.",
     "max_upload_size_client_max_body_size": "Максимальный размер загрузки (client_max_body_size)",
