@@ -1257,7 +1257,12 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		cancel()
 		if aerr != nil && current.MailExchangeEnabled {
 			current.MailExchangeEnabled = false
-			if uerr := h.cfg.Repo.Upsert(ctx, current); uerr != nil {
+			// Its own context: a client that went away must not leave the
+			// switch on for a Stalwart that refused it.
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			uerr := h.cfg.Repo.Upsert(rctx, current)
+			rcancel()
+			if uerr != nil {
 				h.cfg.Log.Error("revert the Exchange switch after a failed enable", "err", uerr)
 			}
 		}
