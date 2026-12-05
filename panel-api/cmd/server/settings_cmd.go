@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -357,7 +358,13 @@ var dispatchSettingsAgentCall = func(ctx context.Context, call settingsops.Agent
 func callAgentTimeout(ctx context.Context, d time.Duration, method string, params map[string]any) error {
 	cctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	_, err := sharedAgent.Call(cctx, method, params)
+	raw, err := sharedAgent.Call(cctx, method, params)
+	if err == nil {
+		// The CLI runs this synchronously, so a classical fallback is shown here.
+		if reason := settingsops.PostQuantumFallbackReason(params, raw); reason != "" {
+			fmt.Fprintln(os.Stderr, "warning: nginx post-quantum TLS not active: "+reason)
+		}
+	}
 	return err
 }
 
@@ -535,6 +542,7 @@ var settableKeys = map[string]settingDef{
 	"nginx_keepalive_timeout":     nginxStrKey("nginx keepalive_timeout (e.g. 65s)", func(s *models.ServerSettings, v string) { s.NginxKeepaliveTimeout = v }),
 	"nginx_server_tokens":         nginxBoolKey("nginx server_tokens on/off", func(s *models.ServerSettings, b bool) { s.NginxServerTokens = b }),
 	"nginx_gzip":                  nginxBoolKey("nginx gzip on/off", func(s *models.ServerSettings, b bool) { s.NginxGzip = b }),
+	"nginx_post_quantum_tls":      nginxBoolKey("nginx post-quantum TLS (X25519MLKEM768) on/off", func(s *models.ServerSettings, b bool) { s.NginxPostQuantumTLS = b }),
 	"nginx_client_body_timeout":   nginxStrKey("nginx client_body_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxClientBodyTimeout = v }),
 	"nginx_client_header_timeout": nginxStrKey("nginx client_header_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxClientHeaderTimeout = v }),
 	"nginx_send_timeout":          nginxStrKey("nginx send_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxSendTimeout = v }),

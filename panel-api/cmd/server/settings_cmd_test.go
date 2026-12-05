@@ -162,3 +162,20 @@ func TestSettingsNginxDirtyFlag(t *testing.T) {
 	}
 	nginxDirty = false
 }
+
+// nginx_post_quantum_tls is a bool switch in the nginx family: it sets the
+// field, including off, and marks the nginx side effect dirty.
+func TestSettableKeys_NginxPostQuantumTLS(t *testing.T) {
+	s := &models.ServerSettings{ID: 1, SSHPort: 22, NginxPostQuantumTLS: true}
+	nginxDirty = false
+	if err := settableKeys["nginx_post_quantum_tls"].apply(s, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if s.NginxPostQuantumTLS {
+		t.Fatal("off must persist as false")
+	}
+	if !nginxDirty {
+		t.Fatal("nginx key must set nginxDirty")
+	}
+	nginxDirty = false
+}

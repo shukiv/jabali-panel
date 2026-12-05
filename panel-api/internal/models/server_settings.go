@@ -577,6 +577,10 @@ type ServerSettings struct {
 	NginxWorkerProcesses     string `gorm:"column:nginx_worker_processes;type:varchar(8);not null;default:'auto'"       json:"nginx_worker_processes"`
 	NginxWorkerConnections   uint32 `gorm:"column:nginx_worker_connections;type:int unsigned;not null;default:768"      json:"nginx_worker_connections"`
 	NginxCustomHTTP          string `gorm:"column:nginx_custom_http;type:varchar(4000);not null;default:''"             json:"nginx_custom_http"`
+	// NginxPostQuantumTLS (migration 000359): hybrid X25519MLKEM768 key exchange
+	// on every vhost and the panel where nginx's OpenSSL supports it. false =
+	// classical curves only. Persisted through Upsert's Select("*") update.
+	NginxPostQuantumTLS bool `gorm:"column:nginx_post_quantum_tls;type:tinyint(1);not null;default:1" json:"nginx_post_quantum_tls"`
 	// GH #634: configurable shared FastCGI cache capacity (ADR-0108 keyzone).
 	NginxCacheMaxSizeGB   int `gorm:"column:nginx_cache_max_size_gb;type:int;not null;default:4"    json:"nginx_cache_max_size_gb"`
 	NginxCacheKeyzoneMB   int `gorm:"column:nginx_cache_keyzone_mb;type:int;not null;default:64"    json:"nginx_cache_keyzone_mb"`

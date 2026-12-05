@@ -70,9 +70,12 @@ func tunablesFixture(t *testing.T, mainConf string, confD map[string]string) (ma
 		}
 	}
 	fragPath = filepath.Join(confDir, "05-jabali-tunables.conf")
-	prevMain, prevFrag := nginxMainConfPath, nginxTunablesFragmentPath
+	prevMain, prevFrag, prevCurves := nginxMainConfPath, nginxTunablesFragmentPath, nginxSSLCurvesPath
 	nginxMainConfPath, nginxTunablesFragmentPath = mainPath, fragPath
-	t.Cleanup(func() { nginxMainConfPath, nginxTunablesFragmentPath = prevMain, prevFrag })
+	nginxSSLCurvesPath = filepath.Join(confDir, "jabali-ssl-curves.conf")
+	t.Cleanup(func() {
+		nginxMainConfPath, nginxTunablesFragmentPath, nginxSSLCurvesPath = prevMain, prevFrag, prevCurves
+	})
 	return mainPath, fragPath
 }
 

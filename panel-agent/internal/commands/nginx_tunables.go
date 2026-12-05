@@ -53,7 +53,31 @@ import (
 var (
 	nginxTunablesFragmentPath = "/etc/nginx/conf.d/05-jabali-tunables.conf"
 	nginxMainConfPath         = "/etc/nginx/nginx.conf"
+	// The TLS curve policy (Server Settings → Nginx → post-quantum TLS). The
+	// agent owns this file; install.sh only seeds it when absent.
+	nginxSSLCurvesPath = "/etc/nginx/conf.d/jabali-ssl-curves.conf"
 )
+
+// One equal-preference tuple, colons only (no "/" tuple separators). With the
+// ML-KEM and X25519 key shares a browser sends, the server picks ML-KEM; a
+// client that sends only an X25519 share gets X25519 with no HelloRetryRequest.
+// (ssl_ecdh_curve auto, OpenSSL's default list, forces an HRR for that client,
+// the likely cause of the 2026-06-09 Cloudflare origin-pull 525s. Tested
+// through Cloudflare 2026-12-05: this tuple keeps its origin leg on X25519 with
+// no retry.) Hosts whose OpenSSL lacks the group reject this line; the handler
+// then falls back.
+const (
+	sslCurvesPostQuantum = "ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
+	sslCurvesClassical   = "ssl_ecdh_curve X25519:prime256v1:secp384r1;"
+)
+
+func buildSSLCurvesConf(postQuantum bool) string {
+	line := sslCurvesClassical
+	if postQuantum {
+		line = sslCurvesPostQuantum
+	}
+	return "# Managed by jabali (Server Settings → Nginx → post-quantum TLS).\n" + line + "\n"
+}
 
 const nginxCustomHTTPMaxLen = 4000
 
@@ -75,12 +99,18 @@ type nginxTunablesApplyParams struct {
 	WorkerProcesses     string `json:"worker_processes"`
 	WorkerConnections   uint32 `json:"worker_connections"`
 	CustomHTTP          string `json:"custom_http"`
+	PostQuantumTLS      bool   `json:"post_quantum_tls"`
 }
 
 type nginxTunablesApplyResponse struct {
 	FragmentPath    string `json:"fragment_path"`
 	MainConfPatched bool   `json:"main_conf_patched"`
 	NoChange        bool   `json:"no_change,omitempty"`
+	// PostQuantumActive is false when the admin turned it off, or when this
+	// host's nginx rejected the post-quantum group and the classical curves
+	// were applied instead (PostQuantumReason says why).
+	PostQuantumActive bool   `json:"post_quantum_active"`
+	PostQuantumReason string `json:"post_quantum_reason,omitempty"`
 }
 
 func nginxTunablesApplyHandler(ctx context.Context, params json.RawMessage) (any, error) {
@@ -102,8 +132,12 @@ func nginxTunablesApplyHandler(ctx context.Context, params json.RawMessage) (any
 	liveFragment, _ := os.ReadFile(nginxTunablesFragmentPath)
 	fragmentChanged := !bytes.Equal(liveFragment, []byte(fragment))
 
-	if !fragmentChanged && !mainChanged {
-		return &nginxTunablesApplyResponse{FragmentPath: nginxTunablesFragmentPath, NoChange: true}, nil
+	curves := buildSSLCurvesConf(p.PostQuantumTLS)
+	liveCurves, _ := os.ReadFile(nginxSSLCurvesPath)
+	curvesChanged := !bytes.Equal(liveCurves, []byte(curves))
+
+	if !fragmentChanged && !mainChanged && !curvesChanged {
+		return &nginxTunablesApplyResponse{FragmentPath: nginxTunablesFragmentPath, NoChange: true, PostQuantumActive: p.PostQuantumTLS}, nil
 	}
 
 	// JAB-71: serialize swap→test→reload against every other nginx op.
@@ -130,13 +164,36 @@ func nginxTunablesApplyHandler(ctx context.Context, params json.RawMessage) (any
 		}
 	}
 
-	testCmd := execCommandContext(ctx, "nginx", "-t")
-	var testOut bytes.Buffer
-	testCmd.Stdout = &testOut
-	testCmd.Stderr = &testOut
-	if err := testCmd.Run(); err != nil {
+	// Always staged, even when unchanged: its rollback then restores the live
+	// bytes if the classical retry below rewrites the file.
+	if err := swapFile(nginxSSLCurvesPath, []byte(curves), &rollbacks); err != nil {
 		restore()
-		return nil, nginxTestFailure("nginx.tunables (rolled back)", testOut.String())
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+
+	active, reason := p.PostQuantumTLS, ""
+	testOut, err := runNginxTest(ctx)
+	if err != nil && p.PostQuantumTLS {
+		// This host's OpenSSL may not know X25519MLKEM768 (Debian 12, Ubuntu
+		// 24.04 ship OpenSSL 3.0). Retry once with the classical curves; the
+		// fragment and nginx.conf stay as staged.
+		reason = "nginx rejected the post-quantum group, classical curves in use: " + nginxFirstLine(testOut)
+		if werr := os.WriteFile(nginxSSLCurvesPath, []byte(buildSSLCurvesConf(false)), 0644); werr != nil {
+			restore()
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: werr.Error()}
+		}
+		active = false
+		testOut, err = runNginxTest(ctx)
+	}
+	if err != nil {
+		restore()
+		return nil, nginxTestFailure("nginx.tunables (rolled back)", testOut)
+	}
+
+	// The classical fallback left every file as it was: nginx already runs this
+	// config, so skip the reload (boot resync would otherwise reload each start).
+	if !fragmentChanged && !mainChanged && !active && bytes.Equal(liveCurves, []byte(buildSSLCurvesConf(false))) {
+		return &nginxTunablesApplyResponse{FragmentPath: nginxTunablesFragmentPath, NoChange: true, PostQuantumReason: reason}, nil
 	}
 
 	reloadCmd := execCommandContext(ctx, "systemctl", "reload", "nginx")
@@ -150,7 +207,27 @@ func nginxTunablesApplyHandler(ctx context.Context, params json.RawMessage) (any
 		}
 	}
 
-	return &nginxTunablesApplyResponse{FragmentPath: nginxTunablesFragmentPath, MainConfPatched: mainChanged}, nil
+	return &nginxTunablesApplyResponse{
+		FragmentPath:      nginxTunablesFragmentPath,
+		MainConfPatched:   mainChanged,
+		PostQuantumActive: active,
+		PostQuantumReason: reason,
+	}, nil
+}
+
+// runNginxTest is the single `nginx -t` gate for the apply: it returns the
+// combined output so a failure can be reported and the first line logged.
+func runNginxTest(ctx context.Context) (string, error) {
+	cmd := execCommandContext(ctx, "nginx", "-t")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+func nginxFirstLine(s string) string {
+	return strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
 }
 
 // swapFile backs up path → .jabali-bak (if present), writes content, and

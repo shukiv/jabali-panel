@@ -23,6 +23,7 @@ const settings = {
   nginx_keepalive_timeout: "65s",
   nginx_server_tokens: false,
   nginx_gzip: true,
+  nginx_post_quantum_tls: true,
   nginx_client_body_timeout: "60s",
   nginx_client_header_timeout: "60s",
   nginx_send_timeout: "60s",
@@ -42,6 +43,30 @@ afterEach(() => {
   cleanup();
   mocked.get.mockReset();
   mocked.patch.mockReset();
+});
+
+describe("NginxSettingsCard post-quantum TLS switch", () => {
+  it("loads on by default and saves an explicit off", async () => {
+    mocked.get.mockResolvedValue({ status: 200, data: settings });
+    mocked.patch.mockResolvedValue({ status: 200, data: {} });
+    render(
+      <App>
+        <NginxSettingsCard />
+      </App>,
+    );
+
+    const sw = await screen.findByRole("switch", { name: /^Post-quantum TLS \(ML-KEM\)/ });
+    expect(sw).toBeChecked();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole("button", { name: "Save nginx settings" }));
+
+    await waitFor(() =>
+      expect(mocked.patch).toHaveBeenCalledWith(
+        "/admin/settings",
+        expect.objectContaining({ nginx_post_quantum_tls: false }),
+      ),
+    );
+  });
 });
 
 describe("NginxSettingsCard proxy_pass to local / private addresses (PR #2180)", () => {

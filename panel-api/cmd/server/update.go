@@ -599,12 +599,12 @@ chmod 0750 "$WR"`)
 			}
 			return nil
 		}},
-		{"sync nginx TLS curve hardening (CF 525 / OpenSSL 3.5 PQ)", func() error {
-			// OpenSSL 3.5 made X25519MLKEM768 a default TLS 1.3 group;
-			// Cloudflare's origin pull can't negotiate it -> error 525 on
-			// every CF-fronted site. install_nginx_ssl_hardening drops a
-			// conf.d snippet pinning classical curves. PRELUDE so it lands
-			// on every update incl. the fast path. Idempotent.
+		{"seed nginx TLS curve policy if absent (CF 525 / OpenSSL 3.5 PQ)", func() error {
+			// install_nginx_ssl_hardening only writes conf.d/jabali-ssl-curves.conf
+			// when it is missing. Once it exists, Server Settings -> Nginx ->
+			// post-quantum TLS owns it through the agent, so an update never
+			// overwrites the admin's choice. PRELUDE so stray curve lines are
+			// purged on every update incl. the fast path. Idempotent.
 			installSh := repoDir + "/install.sh"
 			if _, err := os.Stat(installSh); err != nil {
 				return nil

@@ -47,4 +47,7 @@ func resyncNginxTunables(ctx context.Context, a agent.AgentInterface, row *model
 	if json.Unmarshal(raw, &res) == nil && !res.NoChange {
 		log.Info("nginx tunables re-applied from server settings", "main_conf_patched", res.MainConfPatched)
 	}
+	if reason := settingsops.PostQuantumFallbackReason(settingsops.NginxTunablesParams(row), raw); reason != "" {
+		log.Warn("nginx post-quantum TLS not active", "reason", reason)
+	}
 }
