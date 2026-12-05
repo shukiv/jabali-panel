@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
-import { Spin, Table, Tag, Tooltip } from "antd";
+import { Checkbox, Modal, Spin, Table, Tag, Tooltip } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import {
   CheckCircleOutlined,
@@ -26,6 +26,27 @@ interface PHPVersionStatus {
 interface PHPVersionStatusResponse {
   default_version: string;
   versions: PHPVersionStatus[];
+  // Accounts whose default pool is on each version (GH #2698).
+  default_accounts?: Record<string, number>;
+}
+
+interface MovedAccount {
+  user_id: string;
+  username: string;
+  pool_id: string;
+}
+
+interface SkippedAccount {
+  user_id: string;
+  username: string;
+  reason: "version_pool_exists" | "suspended" | "no_linux_account" | "user_not_found";
+  other_pool_id?: string;
+}
+
+interface SetDefaultResponse {
+  default_version: string;
+  moved?: MovedAccount[];
+  skipped?: SkippedAccount[];
 }
 
 export const VersionsTab = () => {
@@ -40,6 +61,10 @@ export const VersionsTab = () => {
   const [reloadingVersion, setReloadingVersion] = useState<string | null>(null);
   const [uninstallingVersion, setUninstallingVersion] = useState<string | null>(null);
   const [settingDefaultVersion, setSettingDefaultVersion] = useState<string | null>(null);
+  // The "set as default" confirmation: the version asked for, and whether to
+  // also move the accounts on the current default (off unless ticked).
+  const [defaultPrompt, setDefaultPrompt] = useState<string | null>(null);
+  const [moveExisting, setMoveExisting] = useState(false);
 
   useEffect(() => {
     fetchStatus();
@@ -126,14 +151,36 @@ export const VersionsTab = () => {
     }
   };
 
-  const handleSetDefault = async (version: string) => {
+  const handleSetDefault = async (version: string, move: boolean) => {
     setSettingDefaultVersion(version);
     try {
-      await apiClient.post(`/admin/php/versions/${version}/default`);
-      feedback.message.success(`PHP ${version} is now the default`, 3);
+      const res = await apiClient.post<SetDefaultResponse>(
+        `/admin/php/versions/${version}/default`,
+        { move_existing: move },
+      );
+      if (!move) {
+        feedback.message.success(`PHP ${version} is now the default`, 3);
+      } else {
+        const moved = res.data.moved ?? [];
+        const skipped = res.data.skipped ?? [];
+        feedback.message.success(
+          t("versionstab.set_default_moved", { version, accounts: moved.length }),
+          5,
+        );
+        if (skipped.length > 0) {
+          const list = skipped
+            .map((s) => `${s.username || s.user_id} (${t(`versionstab.skip_reason_${s.reason}`)})`)
+            .join(", ");
+          feedback.message.warning(
+            t("versionstab.set_default_skipped", { accounts: skipped.length, list }),
+            10,
+          );
+        }
+      }
       setStatusData((prev) =>
         prev ? { ...prev, default_version: version } : prev,
       );
+      if (move) await fetchStatus(); // refresh the per-version account counts
     } catch (error) {
       const errorMsg =
         error instanceof Error ? error.message : "Request failed";
@@ -141,6 +188,18 @@ export const VersionsTab = () => {
     } finally {
       setSettingDefaultVersion(null);
     }
+  };
+
+  const openSetDefault = (version: string) => {
+    setMoveExisting(false);
+    setDefaultPrompt(version);
+  };
+
+  const confirmSetDefault = async () => {
+    if (!defaultPrompt) return;
+    const version = defaultPrompt;
+    setDefaultPrompt(null);
+    await handleSetDefault(version, moveExisting);
   };
 
   if (loading && !statusData) {
@@ -163,8 +222,33 @@ export const VersionsTab = () => {
     return 0;
   });
 
+  const currentDefault = statusData?.default_version ?? "";
+  const accountsOnCurrent = statusData?.default_accounts?.[currentDefault] ?? 0;
+
   return (
     <>
+      <Modal
+        open={defaultPrompt !== null}
+        title={t("versionstab.set_default_title", { version: defaultPrompt ?? "" })}
+        okText={t("versionstab.set_default_ok")}
+        onOk={confirmSetDefault}
+        onCancel={() => setDefaultPrompt(null)}
+        destroyOnHidden
+      >
+        {accountsOnCurrent > 0 && (
+          <Checkbox
+            checked={moveExisting}
+            onChange={(e) => setMoveExisting(e.target.checked)}
+          >
+            {t("versionstab.set_default_move_existing", {
+              accounts: accountsOnCurrent,
+              from: currentDefault,
+              version: defaultPrompt ?? "",
+            })}
+          </Checkbox>
+        )}
+      </Modal>
+
       {/* GH #2242: closing this used to last until the next page load. */}
       <CollapsibleAlert
         storageKey="php.versions.caution"
@@ -227,7 +311,7 @@ export const VersionsTab = () => {
                 <RowActionButton
                   icon={<CheckCircleOutlined />}
                   loading={settingDefaultVersion === record.version}
-                  onClick={() => handleSetDefault(record.version)}
+                  onClick={() => openSetDefault(record.version)}
                 >
                   Set default
                 </RowActionButton>

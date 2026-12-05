@@ -268,3 +268,23 @@ func TestPHPPoolRepository_SetStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestPHPPoolRepository_ListDefaultPools verifies the query returns one row per
+// user: the same earliest row (created_at ASC, id ASC) FindByUserID picks (GH #2698).
+func TestPHPPoolRepository_ListDefaultPools(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	repo := NewPHPPoolRepository(db)
+
+	mock.ExpectQuery("SELECT .* FROM `php_pools` WHERE NOT EXISTS \\(SELECT 1 FROM php_pools q WHERE q.user_id = php_pools.user_id AND .*q.created_at < php_pools.created_at.*ORDER BY user_id ASC").
+		WillReturnRows(sqlmock.NewRows(
+			[]string{"id", "user_id", "php_version", "pm_mode", "pm_max_children", "process_idle_timeout_seconds", "status", "last_error", "created_at", "updated_at"},
+		).AddRow("pool_a", "user1", "8.4", "ondemand", 20, 60, "active", nil, time.Now(), time.Now()))
+
+	pools, err := repo.ListDefaultPools(context.Background())
+	require.NoError(t, err)
+	require.Len(t, pools, 1)
+	require.Equal(t, "user1", pools[0].UserID)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

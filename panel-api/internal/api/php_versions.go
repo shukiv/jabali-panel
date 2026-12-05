@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -56,13 +59,17 @@ func RegisterPHPVersionRoutes(rg *gin.RouterGroup, cli agent.AgentInterface) {
 // reports one it computes locally, but the authoritative default lives in
 // server_settings.default_php_version and is overridden into the response.
 // settingsRepo may be nil during tests that only mock the agent; in that
-// case the agent's value is surfaced unmodified.
-func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface, settingsRepo repository.ServerSettingsRepository) {
+// case the agent's value is surfaced unmodified. poolRepo and userRepo back
+// the "move existing accounts" option of the default-version route (GH #2698);
+// nil disables that option only.
+func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface, settingsRepo repository.ServerSettingsRepository, poolRepo repository.PHPPoolRepository, userRepo repository.UserRepository) {
 	php := rg.Group("/php")
 
 	// GET /php/versions/status — return full version matrix. Server-owned
 	// default_php_version (from server_settings) wins over whatever the
 	// agent reports so admins see the same default the reconciler uses.
+	// default_accounts counts the accounts whose default pool is on each
+	// version, for the "also move N accounts" prompt (GH #2698).
 	php.GET("/versions/status", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), phpVersionCallTimeout)
 		defer cancel()
@@ -74,12 +81,25 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 			return
 		}
 
-		if settingsRepo == nil {
+		var defaultAccounts map[string]int
+		if poolRepo != nil {
+			// Soft-fail like the settings lookup below: the page still loads.
+			if counts, cErr := phppoolops.CountDefaultPoolsByVersion(ctx, poolRepo); cErr == nil {
+				defaultAccounts = counts
+			}
+		}
+		if settingsRepo == nil && defaultAccounts == nil {
 			c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 			return
 		}
-		settings, sErr := settingsRepo.Get(ctx)
-		if sErr != nil || settings == nil || settings.DefaultPHPVersion == "" {
+		var settings *models.ServerSettings
+		if settingsRepo != nil {
+			s, sErr := settingsRepo.Get(ctx)
+			if sErr == nil && s != nil && s.DefaultPHPVersion != "" {
+				settings = s
+			}
+		}
+		if settings == nil && defaultAccounts == nil {
 			// Soft-fail: fall back to the agent's report. Surfacing a
 			// 500 here would break the PHP admin page over a non-critical
 			// discrepancy.
@@ -91,21 +111,38 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 			c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 			return
 		}
-		parsed["default_version"] = settings.DefaultPHPVersion
+		if settings != nil {
+			parsed["default_version"] = settings.DefaultPHPVersion
+		}
+		if defaultAccounts != nil {
+			parsed["default_accounts"] = defaultAccounts
+		}
 		c.JSON(http.StatusOK, parsed)
 	})
 
 	// POST /php/versions/:version/default — set the server-wide default.
 	// Only accepts versions that are currently installed AND FPM-running
 	// so we don't leave new users pointing at a broken version.
+	// Body (optional): {"move_existing": true} also switches every account whose
+	// default pool is on the old default to this version (GH #2698). Without it,
+	// existing accounts keep their version.
 	php.POST("/versions/:version/default", func(c *gin.Context) {
 		version := c.Param("version")
 		if !isVersionSupported(version) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported version: " + version})
 			return
 		}
+		var req setDefaultPHPRequest
+		if err := decodeStrictJSON(c, &req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+			return
+		}
 		if settingsRepo == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "settings repository not configured"})
+			return
+		}
+		if req.MoveExisting && (poolRepo == nil || userRepo == nil) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pool repository not configured"})
 			return
 		}
 
@@ -118,24 +155,13 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 			return
 		}
 		var statusResp struct {
-			Versions []struct {
-				Version    string `json:"version"`
-				Installed  bool   `json:"installed"`
-				FPMRunning bool   `json:"fpm_running"`
-			} `json:"versions"`
+			Versions []phppoolops.VersionState `json:"versions"`
 		}
 		if err := json.Unmarshal(statusRaw, &statusResp); err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "could not parse agent response"})
 			return
 		}
-		var ok bool
-		for _, v := range statusResp.Versions {
-			if v.Version == version && v.Installed && v.FPMRunning {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		if !phppoolops.ReadyForDefault(statusResp.Versions, version) {
 			c.JSON(http.StatusConflict, gin.H{"error": "version " + version + " is not installed and running"})
 			return
 		}
@@ -148,12 +174,18 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 		if settings == nil {
 			settings = &models.ServerSettings{ID: 1}
 		}
-		settings.DefaultPHPVersion = version
-		if uErr := settingsRepo.Upsert(c.Request.Context(), settings); uErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "save settings: " + uErr.Error()})
+		deps := phppoolops.DefaultVersionDeps{Settings: settingsRepo, Pools: poolRepo, Users: userRepo}
+		moved, skipped, setErr := phppoolops.SetServerDefault(c.Request.Context(), deps, settings, version, req.MoveExisting)
+		if setErr != nil {
+			slog.ErrorContext(c.Request.Context(), "set default php version", "version", version, "move_existing", req.MoveExisting, "error", setErr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": setErr.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"default_version": version})
+		if !req.MoveExisting {
+			c.JSON(http.StatusOK, gin.H{"default_version": version})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"default_version": version, "moved": moved, "skipped": skipped})
 	})
 
 	// POST /php/versions/:version/install — install a PHP version
@@ -271,13 +303,33 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 
 // isVersionSupported checks if a version is in the supported list.
 // Must match the list in panel-agent/internal/commands/php_version_status.go
-var supportedPHPVersions = []string{"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5", "8.6"}
 
 func isVersionSupported(version string) bool {
-	for _, v := range supportedPHPVersions {
-		if v == version {
-			return true
-		}
+	return phppoolops.IsSupportedPHPVersion(version)
+}
+
+// setDefaultPHPRequest is the optional body of POST /php/versions/:version/default.
+type setDefaultPHPRequest struct {
+	MoveExisting bool `json:"move_existing"`
+}
+
+// decodeStrictJSON reads an optional JSON body into v. An empty body leaves v
+// unchanged. Unknown fields, a wrong type, trailing data or a body over 1 KiB
+// is an error.
+func decodeStrictJSON(c *gin.Context, v any) error {
+	if c.Request.Body == nil {
+		return nil
 	}
-	return false
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data after JSON body")
+	}
+	return nil
 }

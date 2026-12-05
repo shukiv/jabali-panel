@@ -46,6 +46,22 @@ whether the master is running.
 
 `phpext` lives at `internal/phpext/` (repo root, Go internal rule).
 
+## Server default version
+
+The admin sets the server's default PHP version on `/jabali-admin/php-pools` (Versions tab, **Set default**). The new default applies to new accounts only:
+
+- **New accounts** get the default version for their pool and CLI.
+- **Existing accounts** keep their version. The confirmation prompt has an opt-in box, **Also switch the N accounts now on PHP X to PHP Y**, unchecked by default. Ticking it moves every account whose default pool is on the old default to the new version. It moves only those accounts. A suspended account, or an account that already has a separate pool on the new version, is not moved and is listed in the result.
+- **Per-domain versions** stay as set: a domain pinned to its own PHP version keeps it.
+- **A tenant's own CLI version choice** (set for the account) stays as it is. An account without one has its `php` command follow its pool version.
+
+The same from the command line:
+
+```bash
+jabali php version default <version>                    # new accounts only
+jabali php version default <version> --move-existing    # also move the accounts on the old default
+```
+
 ## Per-domain version
 
 Each Domain row has a `php_pool_id` foreign key into `php_pools`. The vhost `fastcgi_pass` line is rendered from that pool's socket path. Change the version per-domain via Domains → Edit → PHP Version. One-click apps with their own nginx rules (subdirectory installs, osTicket, OpenEMR, InvoiceShelf, Flarum, Nextcloud) pass PHP to the same pool, and follow the domain when its version changes.
@@ -284,6 +300,7 @@ PHP runtime hardening for every PHP version. It is off by default; an administra
 ```bash
 jabali php version list                         # installed PHP versions
 jabali php version install <version>            # install a PHP version, e.g. 8.4
+jabali php version default <version> [--move-existing]  # server default; see Server default version
 jabali php ext list --version <version>         # extensions and their state
 jabali php ext enable <ext> --version <version>
 jabali php ext disable <ext> --version <version>

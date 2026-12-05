@@ -4814,6 +4814,18 @@ Manage installed PHP versions
 jabali php version
 ```
 
+##### `jabali php version default`
+
+Set the server default PHP version (new accounts get it)
+
+```
+jabali php version default <version> [flags]
+```
+
+**Flags:**
+
+- `--move-existing` — also switch every account whose default pool is on the old default to this version
+
 ##### `jabali php version install`
 
 Install a PHP version (e.g. 8.4) — installs base + required extensions, starts php<v>-fpm

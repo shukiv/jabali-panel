@@ -16,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ioncube"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -41,7 +42,82 @@ func newPHPVersionCmd() *cobra.Command {
 		newPHPVersionListCmd(),
 		newPHPVersionInstallCmd(),
 		newPHPVersionReloadCmd(),
+		newPHPVersionDefaultCmd(),
 	)
+	return cmd
+}
+
+// newPHPVersionDefaultCmd sets the server default PHP version (GH #2698). The
+// API route POST /admin/php/versions/:version/default runs the same
+// phppoolops.SetServerDefault.
+func newPHPVersionDefaultCmd() *cobra.Command {
+	var moveExisting bool
+	cmd := &cobra.Command{
+		Use:   "default <version>",
+		Short: "Set the server default PHP version (new accounts get it)",
+		Long: "Set the server default PHP version. New accounts get it. Existing accounts keep " +
+			"their version unless --move-existing is given: that also switches every account " +
+			"whose default pool is on the old default to <version>. Per-domain PHP versions " +
+			"and a tenant's own CLI choice are not changed.",
+		Args:    cobra.ExactArgs(1),
+		PreRunE: requireDBAndAgent,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			version := args[0]
+			if !phppoolops.IsSupportedPHPVersion(version) {
+				return fmt.Errorf("unsupported version: %s", version)
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+			defer cancel()
+			raw, err := sharedAgent.Call(ctx, "php.version.status", map[string]any{})
+			if err != nil {
+				return fmt.Errorf("php.version.status: %w", err)
+			}
+			var status struct {
+				Versions []phppoolops.VersionState `json:"versions"`
+			}
+			if err := json.Unmarshal(raw, &status); err != nil {
+				return fmt.Errorf("parse php.version.status: %w", err)
+			}
+			if !phppoolops.ReadyForDefault(status.Versions, version) {
+				return fmt.Errorf("version %s is not installed and running", version)
+			}
+			settingsRepo := repository.NewServerSettingsRepository(sharedDB)
+			settings, err := settingsRepo.Get(ctx)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return fmt.Errorf("load settings: %w", err)
+			}
+			if settings == nil {
+				settings = &models.ServerSettings{ID: 1}
+			}
+			deps := phppoolops.DefaultVersionDeps{
+				Settings: settingsRepo,
+				Pools:    repository.NewPHPPoolRepository(sharedDB),
+				Users:    repository.NewUserRepository(sharedDB),
+			}
+			moved, skipped, err := phppoolops.SetServerDefault(ctx, deps, settings, version, moveExisting)
+			if err != nil {
+				return err
+			}
+			cliAuditOK(ctx, "php.default_set", "php_version", version, nil)
+			if jsonOutput {
+				out := map[string]any{"default_version": version}
+				if moveExisting {
+					out["moved"] = moved
+					out["skipped"] = skipped
+				}
+				return printJSON(out)
+			}
+			fmt.Printf("Default PHP is now %s for new accounts.\n", version)
+			if moveExisting {
+				fmt.Printf("Moved %d account(s) to PHP %s.\n", len(moved), version)
+				for _, sk := range skipped {
+					fmt.Printf("Skipped %s (%s): %s\n", sk.Username, sk.UserID, sk.Reason)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&moveExisting, "move-existing", false, "also switch every account whose default pool is on the old default to this version")
 	return cmd
 }
 
@@ -436,30 +512,20 @@ func newPHPPoolSetCmd() *cobra.Command {
 			} else {
 				// JAB-174: switching the default pool to a version the user
 				// ALREADY has as a separate per-version pool (per-domain
-				// binding, GH #329) would collide with uniq_user_phpver on the
-				// UPDATE below and surface as a raw duplicate-key error. Detect
-				// it and return an actionable message instead.
-				if pool.PHPVersion != version {
-					if other, ferr := repo.FindByUserAndVersion(ctx, u.ID, version); ferr == nil && other != nil && other.ID != pool.ID {
+				// binding, GH #329) would collide with uniq_user_phpver. The
+				// shared switch detects it; we return an actionable message.
+				// It also marks the pool pending so the reconciler re-applies
+				// it (a change left at active never reached disk).
+				if err := phppoolops.SwitchDefaultPoolVersion(ctx, repo, pool, version); err != nil {
+					var ve *phppoolops.VersionPoolExistsError
+					if errors.As(err, &ve) {
 						return fmt.Errorf(
 							"user %s already has a separate PHP %s pool (%s), likely bound to specific domains; "+
 								"the default pool can't switch to a version that already exists as its own pool. "+
 								"Delete that pool first (jabali php pool delete %s) or rebind its domains, then retry",
-							u.ID, version, other.ID, other.ID)
-					} else if ferr != nil && !errors.Is(ferr, repository.ErrNotFound) {
-						return fmt.Errorf("check existing pool for version %s: %w", version, ferr)
+							u.ID, version, ve.PoolID, ve.PoolID)
 					}
-				}
-				pool.PHPVersion = version
-				// Mark pending so the reconciler re-applies. Without this
-				// the pool stays `active`, and ReconcilePHPPools skips
-				// active pools — so a version change updated the DB but
-				// never reached disk (pin/pool-conf/fpm master all stayed
-				// on the old version, even after restart). The API
-				// version-change paths already do this; the CLI didn't.
-				pool.Status = "pending"
-				if err := repo.Update(ctx, pool); err != nil {
-					return fmt.Errorf("update pool: %w", err)
+					return err
 				}
 			}
 			if jsonOutput {

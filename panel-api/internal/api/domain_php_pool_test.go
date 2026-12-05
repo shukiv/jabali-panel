@@ -98,6 +98,32 @@ func (m *mockPHPPoolRepo) FindByUserAndVersion(ctx context.Context, userID, phpV
 	return nil, repository.ErrNotFound
 }
 
+// ListDefaultPools mirrors the real query: each user's earliest pool
+// (created_at, then id).
+func (m *mockPHPPoolRepo) ListDefaultPools(ctx context.Context) ([]models.PHPPool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []models.PHPPool
+	for _, p := range m.pools {
+		all = append(all, *p)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
+			return all[i].ID < all[j].ID
+		}
+		return all[i].CreatedAt.Before(all[j].CreatedAt)
+	})
+	seen := map[string]bool{}
+	var out []models.PHPPool
+	for _, p := range all {
+		if !seen[p.UserID] {
+			seen[p.UserID] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (m *mockPHPPoolRepo) ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
