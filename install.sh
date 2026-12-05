@@ -12320,10 +12320,11 @@ install_crowdsec_jabali_stalwart_scenarios() {
       _log "wrote $dst"
     fi
   done
-  # December 2026 stable servers got the Stalwart 1.2 parser fix by hand as
-  # this separate file, the same parser under another name. It sorts before
-  # jabali-stalwart-logs.yaml and would shadow later changes to it, so it goes
-  # once the real parser carries the fix.
+  # A host on a Stalwart 1.2 build older than the parser fix (GH #2693) got
+  # the fix by hand as this separate file, the same parser under another name,
+  # since any `jabali update` rewrites jabali-stalwart-logs.yaml. It sorts
+  # before that file and would shadow later changes to it, so it goes once the
+  # real parser carries the fix.
   if [[ -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml ]]; then
     rm -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml
     changed=1
