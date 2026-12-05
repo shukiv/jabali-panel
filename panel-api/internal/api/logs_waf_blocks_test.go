@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -299,5 +300,30 @@ func TestWAFBlocksRateLimit(t *testing.T) {
 	w := wafGet(cfg, "A", false, "")
 	if w.Code != 429 || len(ag.calls) != 0 {
 		t.Fatalf("status=%d calls=%v", w.Code, ag.calls)
+	}
+}
+
+// Cross-test GH #2640: a domain the caller owns with waf_detect=1 must appear
+// in detect_hosts as both its name and www.name. This drives the real
+// CRSHostModeRepository.List union (stored rows + domain switches) over a
+// sqlmock-backed GORM DB, not the wafLogModes fake.
+func TestWAFBlocksDetectFromDomainSwitch(t *testing.T) {
+	db, mock, raw := newCountsMockDB(t)
+	defer raw.Close()
+	mock.ExpectQuery("SELECT \\* FROM `crs_host_modes` ORDER BY host asc").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "host", "mode", "note", "created_at", "updated_at"}))
+	mock.ExpectQuery("SELECT .*name.* FROM `domains` WHERE waf_detect = \\? ORDER BY name asc").
+		WithArgs(true).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("tenant-a.example"))
+
+	cfg, _ := wafConfig()
+	cfg.CRSHostModes = repository.NewCRSHostModeRepository(db)
+	body := wafBody(t, wafGet(cfg, "A", false, ""))
+	want := []string{"tenant-a.example", "www.tenant-a.example"}
+	if !reflect.DeepEqual(body.DetectHosts, want) {
+		t.Fatalf("detect hosts from the domain switch=%v, want %v", body.DetectHosts, want)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
