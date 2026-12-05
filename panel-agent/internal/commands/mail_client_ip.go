@@ -177,6 +177,21 @@ func mailClientIPEnsureHandler(ctx context.Context, _ json.RawMessage) (any, err
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read nginx config: %v", err)}
 	}
+	// The gate reads only nginx files because nginx is the only loopback
+	// caller of 8446 that can carry a client-chosen X-Forwarded-For:
+	//   - tenants (uid >= 1000): nftables drops them on 127.0.0.1/::1:8446;
+	//   - panel-api and panel-agent: send no X-Forwarded-For, X-Real-IP or
+	//     Forwarded on any request;
+	//   - Bulwark (webmail): sends the RIGHT-MOST entry of its incoming
+	//     X-Forwarded-For (TRUSTED_PROXY_DEPTH, default 1, unset in its env),
+	//     else X-Real-IP, and no header for a private or loopback address. Its
+	//     nginx `location /` appends $remote_addr last
+	//     ($proxy_add_x_forwarded_for), so that entry is the real client;
+	//     TestBulwarkLocation_ClientAddressLast pins it. Behind Cloudflare,
+	//     $remote_addr is the visitor only where a set_real_ip_from config for
+	//     Cloudflare's ranges exists on the box.
+	// Stalwart's clientIpSource is one global x:Http setting (no per-listener
+	// override in 1.2.2), so a separate trusted listener isn't available.
 	want := "xForwardedFor"
 	if len(unsafe) > 0 {
 		want = "peer"

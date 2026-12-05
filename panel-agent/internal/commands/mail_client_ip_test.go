@@ -85,6 +85,67 @@ func TestMailVhostReferenceTemplate_OverwritesXFF(t *testing.T) {
 	assertStalwartXFF(t, "jabali-mail-vhost.conf.tmpl", string(b), 6)
 }
 
+// bulwarkXFFRe is the X-Forwarded-For line Bulwark's location may carry: the
+// client's header with nginx's $remote_addr appended last, or $remote_addr alone.
+var bulwarkXFFRe = regexp.MustCompile(`(?m)^\s*proxy_set_header\s+X-Forwarded-For\s+(\$proxy_add_x_forwarded_for|\$remote_addr)\s*;`)
+
+// assertBulwarkClientAddressLast checks each location proxying to Bulwark ends
+// its X-Forwarded-For with the address nginx saw.
+func assertBulwarkClientAddressLast(t *testing.T, name, conf string) {
+	t.Helper()
+	n := 0
+	for _, loc := range nginxLocationRe.Split(nginxCommentRe.ReplaceAllString(conf, ""), -1) {
+		if !strings.Contains(loc, "http://jabali_bulwark") {
+			continue
+		}
+		n++
+		if strings.Count(loc, "X-Forwarded-For") != 1 || !bulwarkXFFRe.MatchString(loc) {
+			t.Errorf("%s: Bulwark location %q must set X-Forwarded-For to $proxy_add_x_forwarded_for or $remote_addr, once",
+				name, strings.TrimSpace(strings.SplitN(loc, "\n", 2)[0]))
+		}
+	}
+	if n == 0 {
+		t.Fatalf("%s: no location proxies to Bulwark", name)
+	}
+}
+
+// Bulwark forwards the RIGHT-MOST X-Forwarded-For entry to Stalwart as the
+// client's address, and Stalwart (xForwardedFor mode) trusts it. That entry is
+// the real client only while nginx appends $remote_addr last; a location that
+// passed the client's header through, or none, would let a client choose the
+// address Stalwart rate-limits and CrowdSec bans.
+func TestBulwarkLocation_ClientAddressLast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    webmailVhostApplyParams
+	}{
+		{"webmail", webmailVhostApplyParams{}},
+		{"panel primary", webmailVhostApplyParams{IsPanelPrimary: true, PanelHostname: "panel.example.com"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			avail, _ := wireMailVhostPaths(t)
+			wireNginxReload(t)
+			tc.p.DomainName = "example.com"
+			tc.p.SSLCertPath = "/etc/letsencrypt/live/example.com/fullchain.pem"
+			tc.p.SSLKeyPath = "/etc/letsencrypt/live/example.com/privkey.pem"
+			params, _ := json.Marshal(tc.p)
+			if _, err := webmailVhostApplyHandler(context.Background(), params); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			b, err := os.ReadFile(filepath.Join(avail, "example.com-mail.conf"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertBulwarkClientAddressLast(t, tc.name, string(b))
+		})
+	}
+	b, err := os.ReadFile(filepath.Join(repoRootT(t), "install", "nginx", "jabali-mail-vhost.conf.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBulwarkClientAddressLast(t, "jabali-mail-vhost.conf.tmpl", string(b))
+}
+
 func TestWebadminVhost_OverwritesXFF(t *testing.T) {
 	var out bytes.Buffer
 	tmpl := template.Must(template.New("w").Parse(stalwartAdminVhostTemplate))
