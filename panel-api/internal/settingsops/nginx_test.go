@@ -17,6 +17,7 @@ func populatedNginx() *models.ServerSettings {
 		NginxKeepaliveTimeout:    "65s",
 		NginxServerTokens:        true,
 		NginxGzip:                true,
+		NginxPostQuantumTLS:      false,
 		NginxClientBodyTimeout:   "60s",
 		NginxClientHeaderTimeout: "60s",
 		NginxSendTimeout:         "60s",
@@ -33,7 +34,7 @@ func populatedNginx() *models.ServerSettings {
 }
 
 // TestNginxEffects_TunablesWire_Golden pins the nginx.tunables.apply wire: exact
-// method, 13-key params (native model types), and 60s timeout.
+// method, 14-key params (native model types), and 60s timeout.
 func TestNginxEffects_TunablesWire_Golden(t *testing.T) {
 	after := populatedNginx()
 	plan := NginxEffects(&models.ServerSettings{}, after, NginxTouched{Tunables: true})
@@ -47,6 +48,7 @@ func TestNginxEffects_TunablesWire_Golden(t *testing.T) {
 		"keepalive_timeout":     "65s",
 		"server_tokens":         true,
 		"gzip":                  true,
+		"post_quantum_tls":      false,
 		"client_body_timeout":   "60s",
 		"client_header_timeout": "60s",
 		"send_timeout":          "60s",
@@ -117,4 +119,37 @@ func TestNginxEffects_NoRollback(t *testing.T) {
 	plan := NginxEffects(&models.ServerSettings{}, populatedNginx(), NginxTouched{Tunables: true, Cache: true})
 	require.Nil(t, plan.Tunables.Rollback)
 	require.Nil(t, plan.Cache.Rollback)
+}
+
+// The post-quantum switch reaches the agent as a real bool in both states.
+func TestNginxTunablesParams_PostQuantumTLSBothWays(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		s := populatedNginx()
+		s.NginxPostQuantumTLS = on
+		require.Equal(t, on, NginxTunablesParams(s)["post_quantum_tls"])
+	}
+}
+
+// PostQuantumFallbackReason reports a fallback only when post-quantum TLS was
+// requested and the agent did not keep it active.
+func TestPostQuantumFallbackReason(t *testing.T) {
+	on := map[string]any{"post_quantum_tls": true}
+	off := map[string]any{"post_quantum_tls": false}
+	cases := []struct {
+		name   string
+		params map[string]any
+		raw    string
+		want   string
+	}{
+		{"active", on, `{"post_quantum_active":true}`, ""},
+		{"turned off by the admin", off, `{"post_quantum_active":false}`, ""},
+		{"fell back with the agent's reason", on, `{"post_quantum_active":false,"post_quantum_reason":"nginx rejected it"}`, "nginx rejected it"},
+		{"fell back without a reason", on, `{"post_quantum_active":false}`, "post-quantum TLS not active"},
+		{"unreadable response", on, `not json`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.want, PostQuantumFallbackReason(c.params, []byte(c.raw)))
+		})
+	}
 }

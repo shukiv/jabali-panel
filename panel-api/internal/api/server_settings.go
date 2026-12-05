@@ -321,6 +321,9 @@ type updateServerSettingsRequest struct {
 	NginxWorkerProcesses     *string `json:"nginx_worker_processes,omitempty"`
 	NginxWorkerConnections   *uint32 `json:"nginx_worker_connections,omitempty"`
 	NginxCustomHTTP          *string `json:"nginx_custom_http,omitempty"`
+	// Hybrid post-quantum TLS curves (migration 000359). Part of the tunables
+	// apply, so it counts toward nginxTouched.
+	NginxPostQuantumTLS *bool `json:"nginx_post_quantum_tls,omitempty"`
 
 	// Validation policy for proxy_pass rules; not an nginx tunable, so it
 	// does not count toward nginxTouched.
@@ -861,7 +864,7 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		req.NginxSendTimeout != nil || req.NginxProxyConnectTimeout != nil ||
 		req.NginxProxyReadTimeout != nil || req.NginxProxySendTimeout != nil ||
 		req.NginxWorkerProcesses != nil || req.NginxWorkerConnections != nil ||
-		req.NginxCustomHTTP != nil
+		req.NginxCustomHTTP != nil || req.NginxPostQuantumTLS != nil
 	// The pre-merge nginx values live in `before` (captured at the top, before any
 	// field merge — nginx fields are untouched until here). settingsops uses it to
 	// classify the effect (changed vs explicit re-apply). The dispatch decision
@@ -904,6 +907,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 	if req.NginxCustomHTTP != nil {
 		current.NginxCustomHTTP = strings.TrimSpace(*req.NginxCustomHTTP)
+	}
+	if req.NginxPostQuantumTLS != nil {
+		current.NginxPostQuantumTLS = *req.NginxPostQuantumTLS
 	}
 	if req.NginxProxyAllowInternal != nil {
 		current.NginxProxyAllowInternal = *req.NginxProxyAllowInternal
@@ -1238,10 +1244,17 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 func (h *serverSettingsHandler) dispatchSettingsCall(call settingsops.AgentCall, logMsg string) {
 	bgCtx, cancel := context.WithTimeout(context.Background(), call.Timeout)
 	defer cancel()
-	if _, err := h.cfg.Agent.Call(bgCtx, call.Method, call.Params); err != nil {
+	raw, err := h.cfg.Agent.Call(bgCtx, call.Method, call.Params)
+	if err != nil {
 		// Log method + params so the module key / postgres|docker method survives
 		// (a superset of the pre-refactor per-verb attributes).
 		h.cfg.Log.Error(logMsg, "method", call.Method, "params", call.Params, "err", err)
+		return
+	}
+	// The save answered before this ran, so the admin cannot see a fallback
+	// from the page; the log is the only place it shows.
+	if reason := settingsops.PostQuantumFallbackReason(call.Params, raw); reason != "" {
+		h.cfg.Log.Warn("nginx post-quantum TLS not active", "reason", reason)
 	}
 }
 

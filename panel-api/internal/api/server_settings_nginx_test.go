@@ -45,7 +45,7 @@ func nginxCommandDispatched(mockAgent *agent.MockClient, command string) bool {
 }
 
 // TestServerSettingsPatch_NginxTunables_Wire pins the exact nginx.tunables.apply
-// parameter map (13 keys) the REST PATCH dispatches when a tunable is touched.
+// parameter map (14 keys) the REST PATCH dispatches when a tunable is touched.
 func TestServerSettingsPatch_NginxTunables_Wire(t *testing.T) {
 	existing := &models.ServerSettings{ID: 1, SSHPort: 22}
 	mockRepo := &mockServerSettingsRepo{getResult: existing}
@@ -59,6 +59,7 @@ func TestServerSettingsPatch_NginxTunables_Wire(t *testing.T) {
 		"nginx_keepalive_timeout":     "65s",
 		"nginx_server_tokens":         true,
 		"nginx_gzip":                  true,
+		"nginx_post_quantum_tls":      false,
 		"nginx_client_body_timeout":   "60s",
 		"nginx_client_header_timeout": "60s",
 		"nginx_send_timeout":          "60s",
@@ -81,6 +82,7 @@ func TestServerSettingsPatch_NginxTunables_Wire(t *testing.T) {
 		"keepalive_timeout":     "65s",
 		"server_tokens":         true,
 		"gzip":                  true,
+		"post_quantum_tls":      false,
 		"client_body_timeout":   "60s",
 		"client_header_timeout": "60s",
 		"send_timeout":          "60s",

@@ -108,6 +108,35 @@ func TestServerSettingsRepository_Upsert_Update(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// A post-quantum TLS switch turned OFF must reach the UPDATE: the column's
+// `default:1` would swallow a zero value on INSERT, so this pins the UPDATE's
+// Select("*") path that carries an explicit false.
+func TestServerSettingsRepository_Upsert_PostQuantumTLSFalsePersists(t *testing.T) {
+	t.Parallel()
+	gdb, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	repo := repository.NewServerSettingsRepository(gdb)
+	s := &models.ServerSettings{Hostname: "newhost.com", NginxPostQuantumTLS: false}
+
+	now := time.Now().UTC()
+	rows := sqlmock.NewRows([]string{
+		"id", "hostname", "public_ipv4", "public_ipv6",
+		"ns1_name", "ns1_ipv4", "ns2_name", "ns2_ipv4",
+		"admin_email", "updated_at",
+	}).AddRow(1, "old.com", "192.0.2.5", "", "", "", "", "", "", now)
+	mock.ExpectQuery(`SELECT \* FROM .server_settings. WHERE .server_settings.\..id. = .? ORDER BY .server_settings.\..id. LIMIT .?`).
+		WithArgs(1, 1).
+		WillReturnRows(rows)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE .server_settings. SET .*nginx_post_quantum_tls.*").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, repo.Upsert(context.Background(), s))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestServerSettingsRepository_Get_Success(t *testing.T) {
 	t.Parallel()
 	gdb, mock, raw := newMockDB(t)

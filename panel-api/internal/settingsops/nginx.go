@@ -1,6 +1,7 @@
 package settingsops
 
 import (
+	"encoding/json"
 	"reflect"
 	"time"
 
@@ -123,11 +124,32 @@ func diffEffect(method string, beforeParams, afterParams map[string]any, timeout
 	}
 }
 
-// NginxTunablesParams is the exact nginx.tunables.apply wire (13 keys). This is
+// PostQuantumFallbackReason returns why the agent kept classical TLS curves
+// although post-quantum TLS was requested in params, or "" when nothing fell
+// back. raw is the agent's nginx.tunables.apply response.
+func PostQuantumFallbackReason(params map[string]any, raw []byte) string {
+	if requested, _ := params["post_quantum_tls"].(bool); !requested {
+		return ""
+	}
+	var res struct {
+		PostQuantumActive bool   `json:"post_quantum_active"`
+		PostQuantumReason string `json:"post_quantum_reason"`
+	}
+	if json.Unmarshal(raw, &res) != nil || res.PostQuantumActive {
+		return ""
+	}
+	if res.PostQuantumReason == "" {
+		return "post-quantum TLS not active"
+	}
+	return res.PostQuantumReason
+}
+
+// NginxTunablesParams is the exact nginx.tunables.apply wire (14 keys). This is
 // the single source both adapters previously copied verbatim, and what the
 // panel re-applies at start (cmd/server resyncNginxTunables).
 func NginxTunablesParams(s *models.ServerSettings) map[string]any {
 	return map[string]any{
+		"post_quantum_tls":      s.NginxPostQuantumTLS,
 		"client_max_body_size":  s.NginxClientMaxBodySize,
 		"keepalive_timeout":     s.NginxKeepaliveTimeout,
 		"server_tokens":         s.NginxServerTokens,
