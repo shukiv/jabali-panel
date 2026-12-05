@@ -62,8 +62,10 @@ var (
 // ML-KEM and X25519 key shares a browser sends, the server picks ML-KEM; a
 // client that sends only an X25519 share gets X25519 with no HelloRetryRequest.
 // (ssl_ecdh_curve auto, OpenSSL's default list, forces an HRR for that client,
-// which is the Cloudflare origin-pull failure behind error 525.) Hosts whose
-// OpenSSL lacks the group reject this line; the handler then falls back.
+// the likely cause of the 2026-06-09 Cloudflare origin-pull 525s. Tested
+// through Cloudflare 2026-12-05: this tuple keeps its origin leg on X25519 with
+// no retry.) Hosts whose OpenSSL lacks the group reject this line; the handler
+// then falls back.
 const (
 	sslCurvesPostQuantum = "ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
 	sslCurvesClassical   = "ssl_ecdh_curve X25519:prime256v1:secp384r1;"
