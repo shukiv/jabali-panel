@@ -197,6 +197,12 @@ server {
   #   Thunderbird / Mozilla: GET  /mail/config-v1.1.xml
   #                          GET  /.well-known/autoconfig/mail/config-v1.1.xml
   #   Outlook / Exchange:    POST /autodiscover/autodiscover.xml (+ capitalised)
+  #
+  # With Exchange on (Server Settings -> Mail) the agent's copy of this
+  # template instead sends /autodiscover/autodiscover.(xml|svc|json) to
+  # Stalwart, rewriting its https://<machine hostname> URLs to mail.<domain>,
+  # and adds a location for /ews, /mapi, /oab and
+  # /Microsoft-Server-ActiveSync (panel-agent webmail_vhost.go).
   location = /mail/config-v1.1.xml {
     proxy_pass http://jabali_panel_api;
     proxy_set_header Host $host;

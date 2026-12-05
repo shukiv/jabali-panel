@@ -384,6 +384,11 @@ func (r *Reconciler) applyWebmailVhost(ctx context.Context, d *models.Domain, we
 	if !webmail {
 		params["no_webmail"] = true
 	}
+	// Exchange routes (Server Settings -> Mail). In the params, so a switch
+	// changes the fingerprint and every mail vhost is re-rendered.
+	if settings != nil && settings.MailExchangeEnabled {
+		params["exchange"] = true
+	}
 	r.addMailVhostListenParams(ctx, d, params)
 	addPanelMailHostnameParams(params, settings, d)
 	// JAB-369: gated by the webmail.vhost phase. params is exactly what the

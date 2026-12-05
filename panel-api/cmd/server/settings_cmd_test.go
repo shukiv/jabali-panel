@@ -179,3 +179,22 @@ func TestSettableKeys_NginxPostQuantumTLS(t *testing.T) {
 	}
 	nginxDirty = false
 }
+
+// mail_exchange is the server-wide Exchange switch: on/off persist both ways.
+func TestSettableKeys_MailExchange(t *testing.T) {
+	s := &models.ServerSettings{ID: 1, SSHPort: 22}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{{"on", true}, {"off", false}, {"true", true}, {"0", false}} {
+		if err := settableKeys["mail_exchange"].apply(s, tc.raw); err != nil {
+			t.Fatal(err)
+		}
+		if s.MailExchangeEnabled != tc.want {
+			t.Fatalf("%s: MailExchangeEnabled = %v", tc.raw, s.MailExchangeEnabled)
+		}
+	}
+	if err := settableKeys["mail_exchange"].apply(s, "maybe"); err == nil {
+		t.Fatal("an unknown value was accepted")
+	}
+}

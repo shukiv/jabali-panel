@@ -1188,6 +1188,16 @@
   "webmailtogglecard": {
     "webmail": ""
   },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "Ce activează Exchange",
+    "tip": "Activează protocoalele Exchange ale Stalwart pe fiecare mail.<domain>: MAPI over HTTP pentru Outlook clasic pe Windows, EWS pentru Outlook pe Mac și Apple Mail, ActiveSync pentru telefoane și autodiscover Exchange, ca aceste aplicații să se configureze singure. Noul Outlook pentru Windows nu se conectează. Căsuțele cu autentificare în doi pași au nevoie de o parolă de aplicație în aceste aplicații.",
+    "description": "Permite Outlook și telefoanelor să folosească e-mailul, calendarele și contactele în modul Exchange, pe toate domeniile de e-mail ale acestui server. Dezactivat implicit; dezactivarea închide din nou aceste puncte de acces.",
+    "turned_on": "Exchange activat. Domeniile de e-mail îl servesc în cel mult un minut.",
+    "turned_off": "Exchange dezactivat.",
+    "save_failed": "Setarea Exchange nu a putut fi actualizată",
+    "load_failed": "Setarea Exchange nu a putut fi încărcată"
+  },
   "sslmanagerpage": {
     "domain_certificates": ""
   },

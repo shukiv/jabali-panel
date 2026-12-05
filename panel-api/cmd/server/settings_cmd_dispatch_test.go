@@ -248,3 +248,23 @@ func TestApplySideEffects_HostnameChange(t *testing.T) {
 	require.ErrorContains(t, err, "system.set_hostname")
 	require.Len(t, *calls, 2, "the landing vhost is re-pointed even when set_hostname fails")
 }
+
+// A changed Exchange switch sends the same call as the REST PATCH, and a
+// failure is reported.
+func TestApplySideEffects_Exchange(t *testing.T) {
+	calls := stubSettingsDispatch(t, nil)
+	s := &models.ServerSettings{ID: 1, SSHPort: 22, MailExchangeEnabled: true}
+	require.NoError(t, applySettingsSideEffects(context.Background(), applyCmd(), nil, s, models.ServerSettings{ID: 1, SSHPort: 22}))
+	require.Len(t, *calls, 1)
+	require.Equal(t, "mail.exchange.apply", (*calls)[0].Method)
+	require.Equal(t, map[string]any{"enabled": true}, (*calls)[0].Params)
+
+	// Unchanged: nothing sent.
+	*calls = nil
+	require.NoError(t, applySettingsSideEffects(context.Background(), applyCmd(), nil, s, *s))
+	require.Empty(t, *calls)
+
+	stubSettingsDispatch(t, errors.New("stalwart down"))
+	err := applySettingsSideEffects(context.Background(), applyCmd(), nil, s, models.ServerSettings{ID: 1, SSHPort: 22})
+	require.ErrorContains(t, err, "mail.exchange.apply")
+}

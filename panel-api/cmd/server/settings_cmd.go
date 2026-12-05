@@ -258,6 +258,15 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 		}
 	}
 
+	// Exchange: Stalwart's switch, the same call as the REST PATCH. The mail
+	// vhosts gain or lose their Exchange routes on the reconciler's next pass.
+	if call := settingsops.ExchangeEffect(&before, s); call != nil {
+		fmt.Fprintf(out, "Setting Exchange in Stalwart (%s enabled=%v)…\n", call.Method, s.MailExchangeEnabled)
+		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
+			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
+		}
+	}
+
 	// nginx tunables. settingsops owns the wire (method/params/timeout), shared
 	// with the REST PATCH (JAB-290). The CLI has no cache-capacity setters, so
 	// Cache stays false; nginxDirty is the touched signal. Dispatch is
@@ -492,6 +501,7 @@ var settableKeys = map[string]settingDef{
 	"docker_marketplace_enabled":    boolKey("enable/disable the Docker marketplace (installs/stops Docker)", func(s *models.ServerSettings, b bool) { s.DockerMarketplaceEnabled = b }),
 	"docker_apps_for_users_enabled": boolKey("enable/disable tenant Docker apps (runs host tenant setup)", func(s *models.ServerSettings, b bool) { s.DockerAppsForUsersEnabled = b }),
 	"python_apps_enabled":           boolKey("enable/disable Python apps (installs the runtime on enable)", func(s *models.ServerSettings, b bool) { s.PythonAppsEnabled = b }),
+	"mail_exchange":                 boolKey("Exchange protocols (MAPI over HTTP, EWS, ActiveSync) on every mail.<domain>, on/off", func(s *models.ServerSettings, b bool) { s.MailExchangeEnabled = b }),
 	"node_apps_enabled":             boolKey("enable/disable Node.js apps (DB flag; Node.js 22 is already installed)", func(s *models.ServerSettings, b bool) { s.NodeAppsEnabled = b }),
 	"tenant_domain_options_enabled": boolKey("expose per-domain options to tenants (DB flag)", func(s *models.ServerSettings, b bool) { s.TenantDomainOptionsEnabled = b }),
 	// Ask Jabali support chat (#2146): the panel CSP allows the chat's origin

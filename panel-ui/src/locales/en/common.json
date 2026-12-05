@@ -1457,6 +1457,16 @@
   "webmailtogglecard": {
     "webmail": "Webmail"
   },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "What Exchange turns on",
+    "tip": "Turns on Stalwart's Exchange protocols on every mail.<domain>: MAPI over HTTP for classic Outlook for Windows, EWS for Outlook for Mac and Apple Mail, ActiveSync for phones, and Exchange autodiscover so those apps set themselves up. The new Outlook for Windows does not connect. Mailboxes with two-factor sign-in need an app password in these apps.",
+    "description": "Lets Outlook and phones use mail, calendars and contacts the Exchange way, on every mail domain of this server. Off by default; turning it off closes these endpoints again.",
+    "turned_on": "Exchange turned on. The mail domains serve it within a minute.",
+    "turned_off": "Exchange turned off.",
+    "save_failed": "Failed to update the Exchange setting",
+    "load_failed": "Failed to load the Exchange setting"
+  },
   "sslmanagerpage": {
     "domain_certificates": "Domain Certificates"
   },

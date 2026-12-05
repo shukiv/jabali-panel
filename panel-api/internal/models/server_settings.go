@@ -521,6 +521,12 @@ type ServerSettings struct {
 	StalwartWebadminAllowCIDRs    string `gorm:"column:stalwart_webadmin_allow_cidrs;type:varchar(512);not null;default:''" json:"stalwart_webadmin_allow_cidrs"`
 	PostgresMaxConnectionsPerUser uint16 `gorm:"column:postgres_max_connections_per_user;type:smallint unsigned;not null;default:25" json:"postgres_max_connections_per_user"`
 
+	// MailExchangeEnabled (migration 000360) turns on Stalwart's Exchange
+	// protocols (MAPI over HTTP, EWS, ActiveSync, Exchange autodiscover) on every
+	// mail.<domain>: x:Exchange.enable and the mail vhosts' routes. Server-wide,
+	// off by default.
+	MailExchangeEnabled bool `gorm:"column:mail_exchange_enabled;type:tinyint(1);not null;default:0" json:"mail_exchange_enabled"`
+
 	// MailListExternalMemberCap (GH #1833) is the most addresses outside this
 	// server one distribution list may hold. 0 allows none; at most 20, the
 	// mail server's redirects per message (mailgroupops.MaxExternalMemberCap).

@@ -45,6 +45,14 @@ type ServerSettingsHandlerConfig struct {
 	// Packages checks that a default_package_id names a package. Nil refuses
 	// any change to it (503).
 	Packages SettingsPackageFinder
+	// MailVhosts (optional) re-renders every mail vhost at once when the
+	// Exchange switch changes; without it the reconciler's next pass does.
+	MailVhosts MailVhostReconciler
+}
+
+// MailVhostReconciler runs the whole mail vhost pass once.
+type MailVhostReconciler interface {
+	ReconcileWebmailVhosts(ctx context.Context)
 }
 
 // SettingsPackageFinder is the one package lookup the settings PATCH needs.
@@ -261,6 +269,8 @@ type updateServerSettingsRequest struct {
 	// GH #243 (ADR-0142): opt-in Stalwart WebAdmin exposure + IP allowlist.
 	StalwartWebadminEnabled    *bool   `json:"stalwart_webadmin_enabled,omitempty"`
 	StalwartWebadminAllowCIDRs *string `json:"stalwart_webadmin_allow_cidrs,omitempty"`
+	// Exchange protocols on every mail.<domain> (migration 000360).
+	MailExchangeEnabled *bool `json:"mail_exchange_enabled,omitempty"`
 	// Transient (not persisted): force a fresh gateway credential.
 	PostgresMaxConnectionsPerUser *uint16 `json:"postgres_max_connections_per_user,omitempty"`
 	// GH #1833: most outside addresses one distribution list may hold
@@ -825,6 +835,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	if req.StalwartWebadminAllowCIDRs != nil {
 		current.StalwartWebadminAllowCIDRs = strings.TrimSpace(*req.StalwartWebadminAllowCIDRs)
 	}
+	if req.MailExchangeEnabled != nil {
+		current.MailExchangeEnabled = *req.MailExchangeEnabled
+	}
 	if req.MigrationAllowPrivateHosts != nil {
 		current.MigrationAllowPrivateHosts = *req.MigrationAllowPrivateHosts
 	}
@@ -1229,6 +1242,35 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	if webadminChanged && h.cfg.Agent != nil {
 		if aerr := h.applyStalwartWebadmin(ctx, current); aerr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "webadmin_apply_failed", "detail": firstLineString(aerr.Error())})
+			return
+		}
+	}
+	// Exchange: Stalwart's switch at once, then every mail vhost re-rendered
+	// with or without the Exchange routes. Off closes both. A failed enable puts
+	// the switch back off; a failed disable keeps it off (the routes go) and the
+	// reconciler retries Stalwart.
+	if call := settingsops.ExchangeEffect(&before, current); call != nil && h.cfg.Agent != nil {
+		// Detached: a client that goes away must not cancel the apply and so
+		// revert a switch Stalwart accepted.
+		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), call.Timeout)
+		_, aerr := h.cfg.Agent.Call(callCtx, call.Method, call.Params)
+		cancel()
+		if aerr != nil && current.MailExchangeEnabled {
+			current.MailExchangeEnabled = false
+			if uerr := h.cfg.Repo.Upsert(ctx, current); uerr != nil {
+				h.cfg.Log.Error("revert the Exchange switch after a failed enable", "err", uerr)
+			}
+		}
+		if h.cfg.MailVhosts != nil {
+			rec := h.cfg.MailVhosts
+			go func() {
+				bg, done := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer done()
+				rec.ReconcileWebmailVhosts(bg)
+			}()
+		}
+		if aerr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "exchange_apply_failed", "detail": firstLineString(aerr.Error())})
 			return
 		}
 	}
