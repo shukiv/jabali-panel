@@ -1,0 +1,60 @@
+DELETE /api/v1/admin/files  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+DELETE /api/v1/cron/:id  A=404 not_found  B=204   admin=204 
+DELETE /api/v1/files  A=400 path_required  B=400 path_required  admin=400 path_required
+DELETE /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
+DELETE /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=500 internal  admin=500 internal
+DELETE /api/v1/ssh-keys/:id  A=404 key_not_found  B=204   admin=204 
+GET /api/v1/admin/cron  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/files  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/download  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/du  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/home  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/jobs/:id  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/preview  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/tree  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/files/upload-chunk-status  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/cron  A=200   B=200   admin=200 
+GET /api/v1/cron/:id  A=404 not_found  B=200   admin=200 
+GET /api/v1/cron/:id/log  A=404 not_found  B=200   admin=200 
+GET /api/v1/files  A=400 path_required  B=400 path_required  admin=400 path_required
+GET /api/v1/files/download  A=400 path_required  B=400 path_required  admin=400 path_required
+GET /api/v1/files/home  A=200   B=200   admin=200 
+GET /api/v1/files/jobs/:id  A=500 internal_error  B=500 internal_error  admin=500 internal_error
+GET /api/v1/files/preview  A=400 path_required  B=400 path_required  admin=400 path_required
+GET /api/v1/files/tree  A=400 path_required  B=400 path_required  admin=400 path_required
+GET /api/v1/files/upload-chunk-status  A=400 invalid_upload_id  B=400 invalid_upload_id  admin=400 invalid_upload_id
+GET /api/v1/me/ftp-accounts  A=200   B=200   admin=200 
+GET /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
+GET /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=422 not_files  admin=422 not_files
+GET /api/v1/ssh-keys  A=200   B=200   admin=200 
+PATCH /api/v1/cron/:id  A=404 not_found  B=200   admin=200 
+PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
+PATCH /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
+POST /api/v1/admin/files/archive  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/chmod  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/copy  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/extract  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/mkdir  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/move  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/rename  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/upload  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/upload-chunk  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/files/write  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/cron/:id/run-now  A=404 not_found  B=409 job_disabled  admin=409 job_disabled
+POST /api/v1/files/archive  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/chmod  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/copy  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/extract  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/mkdir  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/move  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/rename  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/files/upload  A=400 path_required  B=400 path_required  admin=400 path_required
+POST /api/v1/files/upload-chunk  A=400 missing_upload_params  B=400 missing_upload_params  admin=400 missing_upload_params
+POST /api/v1/files/write  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/me/ftp-accounts  A=403 ftp_accounts_not_in_package  B=403 ftp_accounts_not_in_package  admin=403 ftp_accounts_not_in_package
+POST /api/v1/me/ftp-accounts/:id/password  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+PUT /api/v1/shared-resources/:rid/grants  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=500 internal  admin=500 internal

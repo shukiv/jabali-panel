@@ -77,3 +77,7 @@ func TestCrossTenantCodes_Databases(t *testing.T) {
 func TestCrossTenantCodes_Mail(t *testing.T) {
 	crossTenantCodes(t, "mail", "/api/v1/mailboxes", "/api/v1/mailgroups", "/api/v1/forwarders", "/api/v1/mail", "/api/v1/me/mailboxes")
 }
+
+func TestCrossTenantCodes_Files(t *testing.T) {
+	crossTenantCodes(t, "files", "/api/v1/files", "/api/v1/admin/files", "/api/v1/cron", "/api/v1/admin/cron", "/api/v1/me/ftp-accounts", "/api/v1/ssh-keys", "/api/v1/terminal", "/api/v1/shared-resources")
+}
