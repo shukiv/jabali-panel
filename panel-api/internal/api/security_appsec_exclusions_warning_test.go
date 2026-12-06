@@ -31,8 +31,11 @@ func (m *memExclusions) DeleteByID(context.Context, string) error { return repos
 type memHostModes struct{}
 
 func (memHostModes) List(context.Context) ([]models.CRSHostMode, error) { return nil, nil }
-func (memHostModes) Upsert(context.Context, *models.CRSHostMode) error  { return nil }
-func (memHostModes) DeleteByHost(context.Context, string) error         { return nil }
+func (memHostModes) ListStored(context.Context) ([]models.CRSHostMode, error) {
+	return nil, nil
+}
+func (memHostModes) Upsert(context.Context, *models.CRSHostMode) error { return nil }
+func (memHostModes) DeleteByHost(context.Context, string) error        { return nil }
 
 // The login gate checks only a cookie's name, so adding a gated row for a SQLi
 // (or RCE / PHP / generic injection) rule must come back with a warning, and a

@@ -36,6 +36,10 @@ var badGatewayBodyAllowed = map[string]string{
 	// Internal route: the agent posts over the local socket, never through
 	// Cloudflare.
 	"notifications_internal.go:RegisterNotificationsInternalRoutes": "internal route",
+	// The per-domain WAF switch answers 502 with the rollback message so the
+	// admin card can say whether the row change was undone; the UI reads the
+	// code and message from the JSON body.
+	"domain_waf_mode.go:put": "admin card shows whether the change was rolled back",
 	// The panel's own agent failed: the body is only the code each caller
 	// passes as a literal, and the agent's error is withheld on purpose.
 	"error_response.go:respondAgentErr":       "agent failure, code only",

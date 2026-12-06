@@ -28,6 +28,7 @@ import { DomainOwnershipPanel } from "../../../components/domains/DomainOwnershi
 import { DomainAliasesPanel } from "../../../components/domains/DomainAliasesPanel";
 import { DomainSkipAutoSANToggle } from "./DomainSkipAutoSANToggle";
 import { DomainXmlrpcSection } from "./DomainXmlrpcSection";
+import { DomainWafModeSection } from "./DomainWafModeSection";
 import { DomainCacheSection } from "../../../components/DomainCacheSection";
 import { DomainMTASTSSection } from "./DomainMTASTSSection";
 import { DomainMailTLSSection } from "./DomainMailTLSSection";
@@ -355,6 +356,9 @@ export const DomainEdit = () => {
         </Card>
         <Card size="small" title="Block xmlrpc.php">
           <DomainXmlrpcSection domainId={domain.id} />
+        </Card>
+        <Card size="small" title="WAF">
+          <DomainWafModeSection domainId={domain.id} />
         </Card>
         <Card size="small" title="Directory Privacy">
           <DomainDirectoryPrivacySection

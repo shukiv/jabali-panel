@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"net"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 )
 
 type DomainHandlerConfig struct {
+	AppSec  appsecops.Deps
 	Domains repository.DomainRepository
 	// DomainTeardowns persists the JAB-236 tombstones: delete writes one
 	// BEFORE the row goes, so the host-side teardown survives a panel
@@ -1644,10 +1646,11 @@ func (h *domainHandler) delete(c *gin.Context) {
 	// reconciler sweep if the async attempt fails or the panel restarts.
 	// The user still sees the row gone immediately (async attempt).
 	_, err = domainops.Delete(ctx, domainops.DeleteDeps{
-		Domains:   h.cfg.Domains,
-		Teardowns: h.cfg.DomainTeardowns,
-		Ports:     h.cfg.PortAllocations,
-		Agent:     h.cfg.Agent,
+		AppSecSync: appsecops.HostSync(h.cfg.AppSec),
+		Domains:    h.cfg.Domains,
+		Teardowns:  h.cfg.DomainTeardowns,
+		Ports:      h.cfg.PortAllocations,
+		Agent:      h.cfg.Agent,
 		// Log carries the failures the delete survives: a reverse-proxy port
 		// release that failed (the row was the port's last handle) and a host
 		// teardown left to the reconciler retry (JAB-279 AC4).

@@ -2932,7 +2932,7 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 }
 
 func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
-func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
+func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
 // GH #1238 stub.
@@ -2949,3 +2949,8 @@ func (f *fakeDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) err
 
 // SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
 func (x *fakeDomainRepo) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }
+
+func (*fakeDomainRepo) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*fakeDomainRepo) ListWafDetectNames(context.Context) ([]string, error) {
+	return nil, nil
+}

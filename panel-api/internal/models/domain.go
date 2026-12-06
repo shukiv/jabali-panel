@@ -691,6 +691,8 @@ type Domain struct {
 	// RedirectWWW (migration 000356, GH #2591) — www.<domain> answers 301 to
 	// <domain> (same scheme, path and query). Owner or admin. Off by default.
 	RedirectWWW bool `gorm:"column:redirect_www;type:tinyint(1);not null;default:0" json:"redirect_www"`
+	// WafDetect is writable only through the dedicated admin WAF control.
+	WafDetect bool `gorm:"column:waf_detect;type:tinyint(1);not null" json:"waf_detect"`
 
 	// OwnershipState (GH #1816 / ADR-0170, migration 000311) is whether the
 	// owner has proven control of the name. A pending domain is kept off the

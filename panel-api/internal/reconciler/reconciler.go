@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
@@ -442,7 +443,8 @@ type Reconciler struct {
 	// pingAccess lists the users whose package allows ping (GH #1798).
 	pingAccess repository.PingAccessRepository
 	// dbGrantEscape enables the legacy MariaDB grant conversion pass.
-	dbGrantEscape bool
+	dbGrantEscape  bool
+	appsecOperator *appsecops.Deps
 	// pgPublicAccess lists the panel's Postgres database grants for the
 	// PUBLIC access pass. nil disables the pass.
 	pgPublicAccess repository.PGDatabaseGrantRepository
@@ -1249,6 +1251,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// MariaDB grants written before db_user.grant escaped `_` cover sibling
 	// tenants' databases. Converted once, then re-checked hourly.
 	r.reconcileDBGrantEscape(ctx)
+	r.reconcileAppSecOperator(ctx)
 	// Postgres databases created before the panel revoked PUBLIC's CONNECT
 	// let any tenant role connect. Converted once, then re-checked hourly.
 	r.reconcilePGPublicAccess(ctx)

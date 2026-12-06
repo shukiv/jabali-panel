@@ -563,7 +563,7 @@ func resolveOrCreateDestDomain(ctx context.Context, job *models.MigrationJob) {
 			SharedCerts:  sharedCertRepoFromDB(),
 			Ports:        repository.NewPortAllocationRepository(sharedDB),
 		}
-		res, err := domainops.Create(ctx, deps, domainops.CreateHooks{}, migrationDestDomainInput(uid, dom))
+		res, err := domainops.Create(ctx, deps, domainops.CreateHooks{AppSecSync: cliAppSecSync}, migrationDestDomainInput(uid, dom))
 		if err != nil {
 			fmt.Printf("  (warning: domain %s not auto-created: %v)\n", dom, err)
 			return

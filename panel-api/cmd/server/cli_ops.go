@@ -98,6 +98,7 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) error 
 		kc = kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 	}
 	deps := userops.Deps{
+		AppSecSync:      cliAppSecSync,
 		Users:           users,
 		Packages:        repository.NewPackageRepository(sharedDB),
 		Domains:         domainRepoFromDB(),
@@ -217,10 +218,11 @@ func deleteDomainDirect(ctx context.Context, domainID string) (d *models.Domain,
 		return nil, false, fmt.Errorf("lookup domain: %w", err)
 	}
 	deps := domainops.DeleteDeps{
-		Domains:   domains,
-		Teardowns: repository.NewDomainTeardownRepository(sharedDB),
-		Ports:     repository.NewPortAllocationRepository(sharedDB),
-		Log:       sharedLog,
+		AppSecSync: cliAppSecSync,
+		Domains:    domains,
+		Teardowns:  repository.NewDomainTeardownRepository(sharedDB),
+		Ports:      repository.NewPortAllocationRepository(sharedDB),
+		Log:        sharedLog,
 		// GH #2680: re-render the owner's PHP pools without the site's section.
 		Pools:   repository.NewPHPPoolRepository(sharedDB),
 		OwnerID: d.UserID,

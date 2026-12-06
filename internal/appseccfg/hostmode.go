@@ -64,10 +64,10 @@ var hostModeBlockingRuleIDs = []string{"949110", "949111", "980170"}
 // never collide and each surface stays legible in the rendered file.
 const OperatorHostModeIDBase = 9598000
 
-// maxHostModes caps how many host-mode rules render. Each is a SecRule evaluated
+// MaxHostModes caps how many host-mode rules render. Each is a SecRule evaluated
 // on every request; an unbounded list is a performance problem the operator
 // cannot see. Exceeding it is reported, never silently truncated.
-const maxHostModes = 900
+const MaxHostModes = 900
 
 // HostMode is one operator-set per-host AppSec mode.
 type HostMode struct {
@@ -126,9 +126,9 @@ func RenderHostModes(list []HostMode) string {
 	id := OperatorHostModeIDBase
 	rendered := 0
 	for _, m := range sorted {
-		if rendered >= maxHostModes {
+		if rendered >= MaxHostModes {
 			fmt.Fprintf(&b, "# !! %d further host mode(s) NOT rendered — limit of %d reached.\n",
-				len(sorted)-rendered, maxHostModes)
+				len(sorted)-rendered, MaxHostModes)
 			break
 		}
 		if err := ValidateHostMode(m); err != nil {

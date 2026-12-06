@@ -304,6 +304,7 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 		deps.Agent = sharedAgent
 	}
 	res, err := domainops.Create(ctx, deps, domainops.CreateHooks{
+		AppSecSync: cliAppSecSync,
 		// No Schedule or InlineSSL: the CLI holds no in-process reconciler (the
 		// JAB-355 cross-process limitation). The reconciler picks the new row up
 		// within 60s (default interval) and bootstraps the certificate.

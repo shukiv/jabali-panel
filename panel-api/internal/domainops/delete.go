@@ -57,6 +57,7 @@ type PoolPender interface {
 
 // DeleteDeps wires Delete.
 type DeleteDeps struct {
+	AppSecSync func(ctx context.Context, name string) error
 	// Domains deletes the row. Required.
 	Domains DomainDeleter
 	// Teardowns persists the JAB-236 tombstones. Nil keeps the pre-tombstone
@@ -113,6 +114,12 @@ func Delete(ctx context.Context, d DeleteDeps, domainID, domainName string, asyn
 	}
 
 	MarkOwnerPoolsPending(ctx, d.Pools, d.OwnerID, log, domainName)
+
+	if async {
+		go SyncAppSec(ctx, d.AppSecSync, log, "delete", domainName)
+	} else {
+		SyncAppSec(ctx, d.AppSecSync, log, "delete", domainName)
+	}
 
 	// GH #1175 / AC4: the row is gone, so free any reverse-proxy port it
 	// reserved. The row was the port's last handle — port_allocations has no

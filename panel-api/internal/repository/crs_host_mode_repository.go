@@ -2,6 +2,9 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -12,6 +15,7 @@ import (
 // CRSHostModeRepository stores operator-set per-host AppSec modes (GH #1641).
 type CRSHostModeRepository interface {
 	List(ctx context.Context) ([]models.CRSHostMode, error)
+	ListStored(ctx context.Context) ([]models.CRSHostMode, error)
 	// Upsert sets the mode for a host, replacing any existing row for that host
 	// (host is unique — a host has at most one mode).
 	Upsert(ctx context.Context, m *models.CRSHostMode) error
@@ -24,8 +28,39 @@ func NewCRSHostModeRepository(db *gorm.DB) CRSHostModeRepository {
 	return &crsHostModeRepo{db: db}
 }
 
-// List returns every host mode, ordered so the rendered plugin is stable.
+// List returns the effective modes. Stored rows win over domain switches.
+// Read errors never return a partial set that could remove live protection.
 func (r *crsHostModeRepo) List(ctx context.Context) ([]models.CRSHostMode, error) {
+	stored, err := r.ListStored(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list stored host modes: %w", err)
+	}
+	names, err := NewDomainRepository(r.db).ListWafDetectNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byHost := make(map[string]models.CRSHostMode, len(stored)+2*len(names))
+	for _, row := range stored {
+		row.Host = strings.ToLower(row.Host)
+		byHost[row.Host] = row
+	}
+	for _, name := range names {
+		for _, host := range []string{strings.ToLower(name), "www." + strings.ToLower(name)} {
+			if _, exists := byHost[host]; !exists {
+				byHost[host] = models.CRSHostMode{Host: host, Mode: "detect", Note: "Edit Domain → Security: detection-only"}
+			}
+		}
+	}
+	out := make([]models.CRSHostMode, 0, len(byHost))
+	for _, row := range byHost {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	return out, nil
+}
+
+// ListStored returns table rows only, for operations that mutate stored modes.
+func (r *crsHostModeRepo) ListStored(ctx context.Context) ([]models.CRSHostMode, error) {
 	var out []models.CRSHostMode
 	err := r.db.WithContext(ctx).Order("host asc").Find(&out).Error
 	return out, err

@@ -194,13 +194,14 @@ func (s *Service) expireDomain(ctx context.Context, d *models.Domain, now time.T
 	dctx, cancel := context.WithTimeout(ctx, expireTimeout)
 	defer cancel()
 	_, err := domainops.Delete(dctx, domainops.DeleteDeps{
-		Domains:   expiredRows{store: s.d.Store, cutoff: now.Add(-domainops.OwnershipExpiry)},
-		Teardowns: s.d.Teardowns,
-		Ports:     s.d.Ports,
-		Agent:     s.d.Agent,
-		Log:       s.d.Log,
-		Pools:     s.d.Pools,
-		OwnerID:   d.UserID,
+		AppSecSync: s.d.AppSecSync,
+		Domains:    expiredRows{store: s.d.Store, cutoff: now.Add(-domainops.OwnershipExpiry)},
+		Teardowns:  s.d.Teardowns,
+		Ports:      s.d.Ports,
+		Agent:      s.d.Agent,
+		Log:        s.d.Log,
+		Pools:      s.d.Pools,
+		OwnerID:    d.UserID,
 	}, d.ID, d.Name, false)
 	if errors.Is(err, repository.ErrOwnershipChanged) {
 		return // verified or changed meanwhile: it stays

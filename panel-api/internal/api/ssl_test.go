@@ -935,3 +935,7 @@ func (m *MockDomainRepository) SetPHPMaxChildren(context.Context, string, *uint3
 func (x *MockDomainRepository) SetPHPDedicated(context.Context, string, bool, *uint32) error {
 	return nil
 }
+func (*MockDomainRepository) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*MockDomainRepository) ListWafDetectNames(context.Context) ([]string, error) {
+	return nil, nil
+}

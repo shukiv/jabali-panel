@@ -124,7 +124,7 @@ func TestResolveOrCreateDestDomain_UsesTheCreateEntrypoint(t *testing.T) {
 	fn := src[start : start+end]
 
 	for _, re := range []string{
-		`domainops\.Create\(ctx, deps, domainops\.CreateHooks\{\}, migrationDestDomainInput\(uid, dom\)\)`,
+		`domainops\.Create\(ctx, deps, domainops\.CreateHooks\{[^}]*\}, migrationDestDomainInput\(uid, dom\)\)`,
 		`Domains:\s+domainRepoFromDB\(\),`,
 		`Users:\s+repository\.NewUserRepository\(sharedDB\),`,
 		`Aliases:\s+repository\.NewWebDomainAliasRepository\(sharedDB\),`,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -107,20 +106,48 @@ func newAppSecHostModeListCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			defer cancel()
-			rows, err := crsHostModeRepo().List(ctx)
+			repo := crsHostModeRepo()
+			stored, err := repo.ListStored(ctx)
 			if err != nil {
 				return fmt.Errorf("list host modes: %w", err)
 			}
-			if jsonOutput {
-				return printJSON(map[string]any{"host_modes": rows, "total": len(rows)})
+			effective, err := repo.List(ctx)
+			if err != nil {
+				return fmt.Errorf("list effective host modes: %w", err)
 			}
-			if len(rows) == 0 {
+			var derived []models.CRSHostMode
+			for _, r := range effective {
+				if r.ID == "" {
+					derived = append(derived, r)
+				}
+			}
+			if jsonOutput {
+				return printJSON(map[string]any{
+					"host_modes":          stored,
+					"domain_detect_hosts": derived,
+					"total":               len(stored),
+				})
+			}
+			if len(stored) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No per-host AppSec modes.")
+			} else {
+				w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+				fmt.Fprintln(w, "HOST\tMODE\tNOTE")
+				for _, r := range stored {
+					fmt.Fprintf(w, "%s\t%s\t%s\n", r.Host, r.Mode, r.Note)
+				}
+				if err := w.Flush(); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "\nSet by a domain's detection-only switch:")
+			if len(derived) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "(none)")
 				return nil
 			}
-			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "HOST\tMODE\tNOTE")
-			for _, r := range rows {
+			for _, r := range derived {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", r.Host, r.Mode, r.Note)
 			}
 			return w.Flush()
@@ -139,7 +166,31 @@ func newAppSecHostModeClearCmd() *cobra.Command {
 			defer cancel()
 			// Same normalization as `set` so the key matches the stored/rendered host.
 			host = strings.ToLower(strings.TrimSpace(host))
-			if err := crsHostModeRepo().DeleteByHost(ctx, host); err != nil {
+			repo := crsHostModeRepo()
+			stored, err := repo.ListStored(ctx)
+			if err != nil {
+				return fmt.Errorf("list host modes: %w", err)
+			}
+			hasStored := false
+			for _, r := range stored {
+				if strings.EqualFold(r.Host, host) {
+					hasStored = true
+					break
+				}
+			}
+			if !hasStored {
+				effective, lerr := repo.List(ctx)
+				if lerr != nil {
+					return fmt.Errorf("list effective host modes: %w", lerr)
+				}
+				for _, r := range effective {
+					if r.ID == "" && strings.EqualFold(r.Host, host) {
+						return fmt.Errorf("%s is in detection-only through its domain's switch: turn it off under Edit Domain → Security", host)
+					}
+				}
+				return fmt.Errorf("no AppSec mode set for host %q — nothing to clear (see `jabali appsec host-mode list`)", host)
+			}
+			if err := repo.DeleteByHost(ctx, host); err != nil {
 				if errors.Is(err, repository.ErrNotFound) {
 					return fmt.Errorf("no AppSec mode set for host %q — nothing to clear (see `jabali appsec host-mode list`)", host)
 				}

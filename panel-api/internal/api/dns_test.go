@@ -1401,7 +1401,7 @@ func (*mockDomainRepo) DetachDockerApp(context.Context, string, bool) error {
 func (r *mockDomainRepo) RewriteDocRootPrefix(context.Context, string, string, string) (int64, error) {
 	return 0, nil
 }
-func (*mockDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
+func (*mockDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
 func (r *mockDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
 // ListByZoneIDs added for the JAB-374 batch interface method.
@@ -1413,3 +1413,8 @@ func (m *mockDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) err
 
 // SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
 func (x *mockDomainRepo) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }
+
+func (*mockDomainRepo) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*mockDomainRepo) ListWafDetectNames(context.Context) ([]string, error) {
+	return nil, nil
+}

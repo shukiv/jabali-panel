@@ -38,6 +38,7 @@ import (
 // 503 instead of 404 so the caller can distinguish "feature off" from
 // "no rows".
 type AutomationConfig struct {
+	AppSecSync       func(ctx context.Context, name string) error
 	AutomationTokens repository.AutomationTokenRepository
 	Key              *ssokey.Key
 	// Redis is the M44 replay-defense store. Required in production

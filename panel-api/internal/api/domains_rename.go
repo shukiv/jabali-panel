@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"net/http"
 	"time"
@@ -152,6 +153,7 @@ func (h *domainHandler) rename(c *gin.Context) {
 		rec = h.cfg.Reconciler
 	}
 
+	oldName := domain.Name
 	warnings, err := userops.RenameDomain(ctx, userops.Deps{
 		Domains:         h.cfg.Domains,
 		DomainTeardowns: h.cfg.DomainTeardowns,
@@ -191,6 +193,8 @@ func (h *domainHandler) rename(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
+
+	domainops.SyncAppSec(ctx, appsecops.HostSync(h.cfg.AppSec), slog.Default(), "rename", oldName)
 
 	// A pending domain renamed to a name the decision proves (an admin rename,
 	// or a verified parent of the owner's) is verified now.
