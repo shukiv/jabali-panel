@@ -1,0 +1,74 @@
+DELETE /api/v1/admin/docker-apps/:id  A=403 forbidden  B=403 forbidden  admin=204 
+DELETE /api/v1/applications/:id  A=404 install_not_found  B=202   admin=202 
+DELETE /api/v1/docker-apps/:id  A=404 not_found  B=200   admin=200 
+DELETE /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=204 
+DELETE /api/v1/php-pools/:id/ini-overrides/:override_id  A=403 forbidden  B=403 forbidden  admin=404 override_not_found
+DELETE /api/v1/python-apps/:id  A=403 forbidden  B=200   admin=200 
+GET /api/v1/admin/docker-apps  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/:id  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/:id/env  A=403 forbidden  B=403 forbidden  admin=422 catalog_entry_missing
+GET /api/v1/admin/docker-apps/:id/logs  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/catalog  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/catalog/:slug/icon  A=403 forbidden  B=403 forbidden  admin=404 not_found
+GET /api/v1/admin/docker-apps/engine/status  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/docker-apps/maintenance/disk-usage  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/applications  A=200   B=200   admin=200 
+GET /api/v1/applications/:id  A=404 install_not_found  B=200   admin=200 
+GET /api/v1/applications/:id/cache-health  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+GET /api/v1/applications/:id/cache-settings  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+GET /api/v1/applications/:id/cache-stats  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+GET /api/v1/applications/:id/cache-warmup  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+GET /api/v1/applications/cache-profiles  A=200   B=200   admin=200 
+GET /api/v1/applications/registry  A=200   B=200   admin=200 
+GET /api/v1/docker-apps  A=200   B=200   admin=200 
+GET /api/v1/docker-apps/:id  A=404 not_found  B=200   admin=200 
+GET /api/v1/docker-apps/:id/env  A=404 not_found  B=422 catalog_entry_missing  admin=422 catalog_entry_missing
+GET /api/v1/docker-apps/:id/logs  A=404 not_found  B=200   admin=200 
+GET /api/v1/docker-apps/catalog  A=200   B=200   admin=200 
+GET /api/v1/docker-apps/catalog/:slug/icon  A=404 not_found  B=404 not_found  admin=404 not_found
+GET /api/v1/docker-apps/usage  A=200   B=200   admin=200 
+GET /api/v1/php-pools  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/php-pools/:id/ini-overrides  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/python-apps  A=200   B=200   admin=200 
+GET /api/v1/python-apps/:id  A=403 forbidden  B=200   admin=200 
+GET /api/v1/python-apps/:id/logs  A=403 forbidden  B=200   admin=200 
+GET /api/v1/python-apps/frameworks  A=200   B=200   admin=200 
+GET /api/v1/python-apps/node-versions  A=200   B=200   admin=200 
+GET /api/v1/python-apps/versions  A=200   B=200   admin=200 
+PATCH /api/v1/admin/docker-apps/:id  A=403 forbidden  B=403 forbidden  admin=200 
+PATCH /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/admin/docker-apps  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
+POST /api/v1/admin/docker-apps/:id/backup  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/admin/docker-apps/:id/backups/:bid/restore  A=403 forbidden  B=403 forbidden  admin=500 tenant_validation_unavailable
+POST /api/v1/admin/docker-apps/:id/env/regenerate  A=403 forbidden  B=403 forbidden  admin=422 catalog_entry_missing
+POST /api/v1/admin/docker-apps/:id/exec  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
+POST /api/v1/admin/docker-apps/:id/rebuild  A=403 forbidden  B=403 forbidden  admin=500 tenant_validation_unavailable
+POST /api/v1/admin/docker-apps/:id/restart  A=403 forbidden  B=403 forbidden  admin=500 tenant_validation_unavailable
+POST /api/v1/admin/docker-apps/:id/start  A=403 forbidden  B=403 forbidden  admin=500 tenant_validation_unavailable
+POST /api/v1/admin/docker-apps/:id/stop  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/admin/docker-apps/:id/update  A=403 forbidden  B=403 forbidden  admin=500 rerender_failed
+POST /api/v1/admin/docker-apps/maintenance/prune  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/applications/:id/cache-advise  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+POST /api/v1/applications/:id/cache-warmup  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/applications/:id/magic-link  A=404 install not found  B=409 install_not_ready  admin=409 install_not_ready
+POST /api/v1/applications/scan  A=200   B=200   admin=200 
+POST /api/v1/docker-apps  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/docker-apps/:id/restart  A=404 not_found  B=500 tenant_validation_unavailable  admin=500 tenant_validation_unavailable
+POST /api/v1/docker-apps/:id/start  A=404 not_found  B=500 tenant_validation_unavailable  admin=500 tenant_validation_unavailable
+POST /api/v1/docker-apps/:id/stop  A=404 not_found  B=200   admin=200 
+POST /api/v1/php-pools  A=403 forbidden  B=403 forbidden  admin=400 invalid_php_version
+POST /api/v1/php-pools/:id/ini-overrides  A=403 forbidden  B=403 forbidden  admin=400 invalid_directive
+POST /api/v1/python-apps  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/python-apps/:id/control  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+PUT /api/v1/admin/docker-apps/:id/env  A=403 forbidden  B=403 forbidden  admin=422 catalog_entry_missing
+PUT /api/v1/applications/:id/cache  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+PUT /api/v1/applications/:id/cache-settings  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+PUT /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=200 
+PUT /api/v1/php-pools/:id/ini-overrides/:override_id  A=403 forbidden  B=403 forbidden  admin=404 override_not_found
+PUT /api/v1/python-apps/:id/env  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/python-apps/:id/node-version  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+PUT /api/v1/python-apps/:id/static  A=403 forbidden  B=200   admin=200 
