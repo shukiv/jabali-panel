@@ -22,6 +22,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/filesops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -199,7 +200,7 @@ func (h *filesHandler) du(c *gin.Context) {
 // (→ admin_root everywhere) and best-effort audits each mutation.
 func (h *filesHandler) adminGate(c *gin.Context) {
 	claims := ginctx.Claims(c)
-	if claims == nil || !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
