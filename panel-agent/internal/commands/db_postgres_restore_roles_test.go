@@ -99,15 +99,16 @@ func TestDBPgCreateRole_CreateOnlyReportsAnExistingRole(t *testing.T) {
 }
 
 // Without create_only, a verifier sets an existing role's password, never a
-// role with server-wide rights, and reports a role that isn't there.
+// role with server-wide rights, and reports a role that isn't there. It
+// leaves LOGIN as it is: a suspended owner's role stays NOLOGIN.
 func TestDBPgCreateRole_VerifierSetsAnExistingRolesPassword(t *testing.T) {
 	stdin, _ := stubPsqlScript(t, "", 0)
 	if err := pgCreateRole(t, map[string]any{"role": "alice_u", "password_verifier": testSCRAM}); err != nil {
 		t.Fatal(err)
 	}
 	s := readScript(t, stdin)
-	if !strings.Contains(s, "\\if :role_privileged\n\\echo JABALI_ROLE_PRIVILEGED\n\\elif :role_exists\nALTER ROLE :\"role\" WITH LOGIN PASSWORD :'secret';") ||
-		strings.Contains(s, "CREATE ROLE") || !strings.Contains(s, "rolsuper") {
+	if !strings.Contains(s, "\\if :role_privileged\n\\echo JABALI_ROLE_PRIVILEGED\n\\elif :role_exists\nALTER ROLE :\"role\" WITH PASSWORD :'secret';") ||
+		strings.Contains(s, "CREATE ROLE") || strings.Contains(s, "LOGIN") || !strings.Contains(s, "rolsuper") {
 		t.Fatalf("script:\n%s", s)
 	}
 	if !strings.Contains(s, "\\set secret '"+testSCRAM+"'\n") || !strings.Contains(s, "\\set role 'alice_u'\n") {
