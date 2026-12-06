@@ -386,6 +386,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		rec.WithCronJobs(cronJobsRepo)
 		rec.WithDockerApps(dockerAppRepo)
 		rec.WithPythonApps(pythonAppRepo)
+		rec.WithDatabaseUsers(repository.NewDatabaseUserRepository(sharedDB))
 		rec.WithComposerRuns(repository.NewComposerRunRepository(sharedDB)) // GH #2276
 		// GH #2277
 		gitDeployments := repository.NewDomainGitDeploymentRepository(sharedDB)

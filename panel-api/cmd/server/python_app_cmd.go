@@ -151,6 +151,17 @@ func newPythonAppControlCmd(verb, short string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
+			// A suspended account's apps stay stopped until the suspension
+			// is lifted.
+			if verb != "stop" {
+				app, err := repository.NewPythonAppRepository(sharedDB).FindByID(ctx, args[0])
+				if err != nil {
+					return fmt.Errorf("app %s: %w", args[0], err)
+				}
+				if u, err := userRepo().FindByID(ctx, app.UserID); err == nil && u != nil && u.Suspended {
+					return fmt.Errorf("app %s belongs to a suspended account: its apps stay stopped until the suspension is lifted", args[0])
+				}
+			}
 			raw, err := sharedAgent.Call(ctx, "app.python.control",
 				map[string]any{"app_id": args[0], "action": verb})
 			if err != nil {

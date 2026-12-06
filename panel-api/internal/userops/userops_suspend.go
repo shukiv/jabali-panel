@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpsync"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 // SuspendResult / UnsuspendResult carry the domain count + best-effort,
@@ -147,6 +149,12 @@ func Suspend(ctx context.Context, d Deps, user *models.User, reason string) (Sus
 		// next reconcile tick (JAB-276). This is best-effort; reconciler
 		// converges if it fails.
 		ftpsync.SyncFtpHostAccess(ctx, d.Agent, d.FtpAccounts, d.Users, d.Packages, d.Log, *user.Username)
+		// Cron jobs, apps and database accounts don't go through the login
+		// lock above: take the timers off, stop the apps, lock the accounts.
+		// The reconciler keeps them held while the suspension lasts.
+		res.OSWarning = joinWarnings(res.OSWarning, suspensionWarnings(d, func(sd suspendops.Deps) []string {
+			return suspendops.Hold(ctx, sd, user.ID, *user.Username)
+		}))
 	}
 
 	// The mail server checks the app passwords and API keys a mailbox made
@@ -225,8 +233,40 @@ func Unsuspend(ctx context.Context, d Deps, user *models.User) (UnsuspendResult,
 		// next reconcile tick (JAB-276). This is best-effort; reconciler
 		// converges if it fails.
 		ftpsync.SyncFtpHostAccess(ctx, d.Agent, d.FtpAccounts, d.Users, d.Packages, d.Log, *user.Username)
+		// Unlock the database accounts and start the apps the suspension
+		// held; the reconciler puts the cron timers back.
+		res.OSWarning = joinWarnings(res.OSWarning, suspensionWarnings(d, func(sd suspendops.Deps) []string {
+			return suspendops.Release(ctx, sd, user.ID, *user.Username)
+		}))
 	}
 
 	res.MailWarning = flushMailLogins(ctx, d)
 	return res, nil
+}
+
+// suspensionWarnings runs a suspendops step with d's agent and returns its
+// warnings as one string, "" when there are none.
+func suspensionWarnings(d Deps, step func(suspendops.Deps) []string) string {
+	if d.Suspension == nil {
+		return "suspension_holds_not_wired: the reconciler applies them"
+	}
+	sd := *d.Suspension
+	if sd.Agent == nil {
+		sd.Agent = d.Agent
+	}
+	if sd.Log == nil {
+		sd.Log = d.Log
+	}
+	return strings.Join(step(sd), "; ")
+}
+
+// joinWarnings joins two warnings with "; ", skipping an empty one.
+func joinWarnings(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "; " + b
 }

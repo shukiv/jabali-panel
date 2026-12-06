@@ -23,6 +23,11 @@ type DatabaseUserRepository interface {
 	CreateWithinCap(ctx context.Context, du *models.DatabaseUser, maxUsers uint32) error
 	Delete(ctx context.Context, id string) error
 	UpdatePasswordHash(ctx context.Context, id string, hash string) error
+	// SetSuspendLocked records whether a suspension locked the account
+	// (migration 000362), so lifting it unlocks only those.
+	SetSuspendLocked(ctx context.Context, id string, locked bool) error
+	// ListSuspendLocked returns every account a suspension locked.
+	ListSuspendLocked(ctx context.Context) ([]models.DatabaseUser, error)
 	// UpdateUsername renames the DB-user row in place (GH #1238 DB re-prefix).
 	UpdateUsername(ctx context.Context, id, username string) error
 	// TransferOwner repoints the DB-user row to a new tenant AND renames it onto
@@ -129,6 +134,16 @@ func (r *databaseUserRepo) Delete(ctx context.Context, id string) error {
 
 func (r *databaseUserRepo) UpdatePasswordHash(ctx context.Context, id string, hash string) error {
 	return r.db.WithContext(ctx).Model(&models.DatabaseUser{}).Where("id = ?", id).Update("password_hash", hash).Error
+}
+
+func (r *databaseUserRepo) SetSuspendLocked(ctx context.Context, id string, locked bool) error {
+	return r.db.WithContext(ctx).Exec("UPDATE database_users SET suspend_locked = ? WHERE id = ?", locked, id).Error
+}
+
+func (r *databaseUserRepo) ListSuspendLocked(ctx context.Context) ([]models.DatabaseUser, error) {
+	var rows []models.DatabaseUser
+	err := r.db.WithContext(ctx).Where("suspend_locked = ?", true).Order("id").Find(&rows).Error
+	return rows, err
 }
 
 func (r *databaseUserRepo) UpdateUsername(ctx context.Context, id, username string) error {

@@ -27,3 +27,16 @@ func MysqladminUser(panelUsername string) (string, bool) {
 	}
 	return panelUsername + MysqladminSuffix, true
 }
+
+// PgadminSuffix ends every PostgreSQL shadow-admin role name, the one the
+// Adminer SSO bridge signs in as (db.postgres.shadowadmin.ensure).
+const PgadminSuffix = "_pgadmin"
+
+// PgadminUser returns the PostgreSQL shadow-admin role name for
+// panelUsername, and false when none is made for that username.
+func PgadminUser(panelUsername string) (string, bool) {
+	if !PanelUsername.MatchString(panelUsername) {
+		return "", false
+	}
+	return panelUsername + PgadminSuffix, true
+}

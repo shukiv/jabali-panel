@@ -154,6 +154,12 @@ func (m *mockDatabaseUserRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockDatabaseUserRepo) SetSuspendLocked(context.Context, string, bool) error { return nil }
+
+func (m *mockDatabaseUserRepo) ListSuspendLocked(context.Context) ([]models.DatabaseUser, error) {
+	return nil, nil
+}
+
 func (m *mockDatabaseUserRepo) UpdatePasswordHash(ctx context.Context, id string, hash string) error {
 	return nil
 }

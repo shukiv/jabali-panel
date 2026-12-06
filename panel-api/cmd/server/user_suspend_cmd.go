@@ -13,6 +13,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
@@ -41,6 +42,11 @@ func cliSuspendDeps() userops.Deps {
 	// A suspension removes the user's mail app passwords and API keys at
 	// once, like the admin API (the panel's reconciler is the backstop).
 	if sharedDB != nil {
+		d.Suspension = &suspendops.Deps{
+			CronJobs: repository.NewCronJobRepository(sharedDB),
+			DBUsers:  repository.NewDatabaseUserRepository(sharedDB),
+			Apps:     repository.NewPythonAppRepository(sharedDB),
+		}
 		d.MailCredentials = mailcreds.Sweeper{
 			Registry: stalwartadmin.NewClient(),
 			Logins:   repository.NewMailLoginRepository(sharedDB),

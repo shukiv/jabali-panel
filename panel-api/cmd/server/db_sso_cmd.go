@@ -157,6 +157,9 @@ func dbSSOIssue(ctx context.Context, d dbSSODeps, dbID, engineFlag string) (dbSS
 		case errors.Is(err, dbconsoleops.ErrInvalidEngine):
 			auditCLIIssuance(d.audit, db.UserID, db.ID, engine, "", "unknown_engine")
 			return dbSSOResult{}, fmt.Errorf("unsupported engine %q", engine)
+		case errors.Is(err, sso.ErrAccountSuspended):
+			auditCLIIssuance(d.audit, db.UserID, db.ID, engine, "", "account_suspended")
+			return dbSSOResult{}, errors.New("the account is suspended: its database consoles open again when the suspension is lifted")
 		case errors.Is(err, dbconsoleops.ErrShadowProvisioning):
 			auditCLIIssuance(d.audit, db.UserID, db.ID, engine, "", dbconsoleops.OutcomeEnsureShadowFail)
 			return dbSSOResult{}, fmt.Errorf("ensure shadow account: %w", err)

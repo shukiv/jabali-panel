@@ -119,9 +119,14 @@ func dbMysqladminEnsureHandler(ctx context.Context, params json.RawMessage) (any
 	// (tenant "alice" got ALL on "alice_x_shop" of tenant "alice_x").
 	// db.mysqladmin.sync_grants now grants the tenant's own databases by
 	// exact name, from the control-plane list, on every phpMyAdmin open.
+	//
+	// ACCOUNT UNLOCK: a suspension locks this account (suspendops) and lifting
+	// it unlocks it; opening phpMyAdmin unlocks it too, so a release that
+	// failed never leaves it locked for good. While the owner is suspended
+	// the panel's next pass locks it again.
 	sql := fmt.Sprintf(
 		"CREATE USER IF NOT EXISTS %[1]s@'localhost' IDENTIFIED BY %[2]s; "+
-			"ALTER USER %[1]s@'localhost' IDENTIFIED BY %[2]s;",
+			"ALTER USER %[1]s@'localhost' IDENTIFIED BY %[2]s ACCOUNT UNLOCK;",
 		escapedUser, escapedPassword,
 	)
 

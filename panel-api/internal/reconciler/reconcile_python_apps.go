@@ -68,6 +68,11 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 		r.failPythonApp(ctx, app.ID, "owner has no linux username")
 		return
 	}
+	// A suspended owner's app is never applied: an apply enables the unit and
+	// may start it. The suspension pass keeps it stopped.
+	if user.Suspended {
+		return
+	}
 
 	// JAB-164: one-shot framework scaffold (starter project + pinned deps +
 	// generated secrets) before the first apply. Gated on scaffolded_at so it

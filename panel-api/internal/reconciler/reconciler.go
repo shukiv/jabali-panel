@@ -279,6 +279,8 @@ type Reconciler struct {
 	cronOrphanSweptAt atomic.Int64
 	// pythonApps holds the python_apps repository (ADR-0131).
 	pythonApps repository.PythonAppRepository
+	// dbUsers: the database accounts a suspension locks (suspension_holds.go).
+	dbUsers repository.DatabaseUserRepository
 	// composerRuns holds the composer_runs repository (GH #2276, ADR-0176).
 	composerRuns repository.ComposerRunRepository
 	// gitDeployments holds the domain_git_deployments repository (GH #2277,
@@ -1489,6 +1491,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// M48 docker apps: dispatch installs + status-poll.
 	r.reconcileDockerApps(ctx)
 	r.reconcilePythonApps(ctx)
+	// After the apps pass: a suspended account's apps and database accounts
+	// stay held, and a lifted suspension's are released.
+	r.reconcileSuspensionHolds(ctx)
 	r.checkSharedCertExpiry(ctx)
 	// Drive pending/renewing ACME shared certs (DNS-01 wildcards)
 	// through the agent — see acme_shared_certs.go.
@@ -2141,6 +2146,11 @@ func (r *Reconciler) reconcileMysqlAdminShadow(ctx context.Context) {
 	for _, user := range users {
 		// Skip users with no Linux username (admins with empty username)
 		if user.Username == nil || *user.Username == "" || user.IsAdmin {
+			continue
+		}
+		// A suspended user gets no new sign-in account (sso refuses it);
+		// the backfill picks it up after unsuspend.
+		if user.Suspended {
 			continue
 		}
 

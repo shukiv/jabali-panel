@@ -24,6 +24,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
@@ -80,6 +81,11 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 		Log:             cfg.Log,
 
 		MailCredentials: cfg.MailCredentials,
+		Suspension: &suspendops.Deps{
+			CronJobs: cfg.CronJobs,
+			DBUsers:  cfg.DatabaseUsers,
+			Apps:     cfg.PythonApps,
+		},
 	}
 }
 

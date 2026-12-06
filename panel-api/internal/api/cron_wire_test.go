@@ -32,17 +32,17 @@ func TestCronAgentParamsWireShape(t *testing.T) {
 		{
 			name:    "cron.run_now",
 			payload: cronRunNowAgentParams{UserID: "u", Username: "shuki", JobID: "j", Command: "php /home/u/public_html/wp-cron.php", OwnedDocroots: []string{"/home/u/public_html"}},
-			want:    []string{"command", "job_id", "owned_docroots", "owned_domains", "user_id", "username"},
+			want:    []string{"account_suspended", "command", "job_id", "owned_docroots", "owned_domains", "user_id", "username"},
 		},
 		{
 			name:    "cron.run_now_with_wait",
 			payload: cronRunNowAgentParams{UserID: "u", Username: "shuki", JobID: "j", Command: "php /home/u/public_html/wp-cron.php", WaitSeconds: 20},
-			want:    []string{"command", "job_id", "owned_docroots", "owned_domains", "user_id", "username", "wait_seconds"},
+			want:    []string{"account_suspended", "command", "job_id", "owned_docroots", "owned_domains", "user_id", "username", "wait_seconds"},
 		},
 		{
 			name:    "cron.run_now_root_job",
 			payload: cronRunNowAgentParams{UserID: "u", Username: "root", JobID: "j", Command: "python3 /root/x.py", RunAsRoot: true},
-			want:    []string{"command", "job_id", "owned_docroots", "owned_domains", "run_as_root", "user_id", "username"},
+			want:    []string{"account_suspended", "command", "job_id", "owned_docroots", "owned_domains", "run_as_root", "user_id", "username"},
 		},
 		{
 			name:    "cron.tail_log_root_job",

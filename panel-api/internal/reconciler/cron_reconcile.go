@@ -10,6 +10,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 // reconcileCronJobs converges cron_jobs DB rows -> systemd-user timers on disk.
@@ -75,6 +76,27 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 		// does this tick: a failed apply must not cost the job its timer.
 		for _, job := range userJobs {
 			delete(onDisk, job.ID)
+		}
+
+		// A suspended account's jobs run nowhere: every timer comes off and
+		// none is installed, whatever its row says. The rows keep their
+		// enabled flag, so the jobs come back as they were once the
+		// suspension is lifted.
+		if u.Suspended {
+			for _, job := range userJobs {
+				// Not counted in removed: it runs on every pass while the
+				// suspension lasts, and is a no-op once the timer is gone.
+				if err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
+					r.log.Warn("reconcile: agent cron.remove (suspended owner) failed", "job_id", job.ID, "err", err)
+				}
+			}
+			// An old root job of the account's runs from a system unit.
+			for _, w := range suspendops.HoldRootCron(ctx, suspendops.Deps{Agent: r.agent}, userJobs) {
+				r.log.Warn("reconcile: suspended owner's root cron", "user_id", userID, "warning", w)
+			}
+			n, _ := r.removeCronOrphans(ctx, userID, username, onDisk)
+			orphans += n
+			continue
 		}
 
 		// GH #2290: the account's own shell scripts run only while its package

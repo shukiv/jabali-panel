@@ -251,6 +251,11 @@ func homeForUser(username string) string {
 }
 
 func apply(ctx context.Context, d Deps, job *models.CronJob, username string, docroots, domains []string, pol cronvalidate.Policy) error {
+	// A suspended account's job is saved but not installed: its timers stay
+	// off until the suspension is lifted, when the reconciler installs it.
+	if owner, err := d.Users.FindByID(ctx, job.UserID); err == nil && owner != nil && owner.Suspended {
+		return nil
+	}
 	actx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
 	_, err := d.Agent.Call(actx, "cron.apply", applyParams{

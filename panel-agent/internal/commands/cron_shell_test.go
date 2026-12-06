@@ -69,7 +69,7 @@ func TestCronRunNow_ShellScriptNeedsTheFlag(t *testing.T) {
 		params, _ := json.Marshal(map[string]any{
 			"user_id": "1", "username": "nonexistentuser12345", "job_id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
 			"command": "bash /home/nonexistentuser12345/bin/x.sh", "owned_docroots": []string{},
-			"allow_shell_scripts": allow,
+			"allow_shell_scripts": allow, "account_suspended": false,
 		})
 		_, err := cronRunNowHandler(context.Background(), params)
 		return err

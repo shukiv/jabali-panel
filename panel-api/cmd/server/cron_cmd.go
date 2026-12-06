@@ -355,6 +355,9 @@ and is stopped when the command's 5-minute limit ends.`,
 			if err != nil {
 				return fmt.Errorf("lookup user: %w", err)
 			}
+			if u.Suspended {
+				return fmt.Errorf("cron job %s belongs to a suspended account: its cron jobs don't run until the suspension is lifted", job.ID)
+			}
 			// cron.run_now requires the command + the user's owned
 			// docroots (the agent re-validates before exec). The CLI
 			// previously sent neither, so post-#273 the agent rejected
@@ -394,6 +397,7 @@ and is stopped when the command's 5-minute limit ends.`,
 				// is still going then carries on in the job's unit.
 				"wait_seconds":        cronRunNowCLIWaitSeconds,
 				"allow_shell_scripts": pol.ShellScripts,
+				"account_suspended":   u.Suspended,
 			})
 			if err != nil {
 				return fmt.Errorf("cron.run_now: %w", err)

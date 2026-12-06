@@ -2174,7 +2174,7 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { action: { type: string, enum: [start, stop, restart, rebuild] } } } } } }
-      responses: { "200": { description: Applied }, "400": { description: Unknown action (invalid_action) }, "409": { description: A build of the app is already running (build_running); rebuild once it has finished } }
+      responses: { "200": { description: Applied }, "400": { description: Unknown action (invalid_action) }, "409": { description: "A build of the app is already running (build_running); rebuild once it has finished. Or the app's account is suspended (account_suspended): start, restart and rebuild are refused until the suspension is lifted; stop still works." } }
 
 
 
@@ -3896,7 +3896,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CronRunNowResult" }
         "409":
-          description: "`job_disabled`, `user_has_no_linux_account`, or `already_running` (a run of this job is under way)."
+          description: "`job_disabled`, `account_suspended` (the job's account is suspended: its jobs don't run until the suspension is lifted), `user_has_no_linux_account`, or `already_running` (a run of this job is under way)."
         "422":
           description: "`root_cron_owner_not_admin`: a root job owned by a non-admin account is never run as root."
 
@@ -9292,6 +9292,7 @@ paths:
         "400": { description: Invalid request }
         "403": { description: "No session, a cross-origin request, or not your database" }
         "404": { description: Database not found }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }
 
   /sso/adminer:
     post:
@@ -9312,3 +9313,4 @@ paths:
         "400": { description: Invalid request }
         "403": { description: "No session, a cross-origin request, or not your database" }
         "404": { description: Database not found }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }

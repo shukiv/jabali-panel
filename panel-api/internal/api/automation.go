@@ -112,6 +112,11 @@ type AutomationConfig struct {
 	// API keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+
+	// CronJobs and PythonApps: a suspension takes the account's cron timers
+	// off and stops its apps at once, as the admin API does.
+	CronJobs   repository.CronJobRepository
+	PythonApps repository.PythonAppRepository
 }
 
 func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {

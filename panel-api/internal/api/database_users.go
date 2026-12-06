@@ -17,6 +17,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 // DatabaseUserHandlerConfig plugs the database user handlers into the router.
@@ -532,6 +533,10 @@ func (h *databaseUserHandler) create(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		}
 		return
+	}
+	// An account made for a suspended owner starts locked, like the rest.
+	for _, w := range suspendops.HoldDBIfSuspended(ctx, suspendops.Deps{Agent: h.cfg.Agent, DBUsers: h.cfg.DatabaseUsers}, h.cfg.Users, targetUserID) {
+		slog.Warn("database user create: suspension lock", "user_id", targetUserID, "warning", w)
 	}
 
 	c.JSON(http.StatusCreated, createDatabaseUserResponse{

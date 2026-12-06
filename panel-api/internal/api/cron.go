@@ -179,6 +179,9 @@ type cronRunNowAgentParams struct {
 	RunAsRoot     bool     `json:"run_as_root,omitempty"`
 	// AllowShellScripts: the account's package includes SSH (GH #2290).
 	AllowShellScripts bool `json:"allow_shell_scripts,omitempty"`
+	// AccountSuspended: the agent refuses a suspended account's job, and one
+	// whose caller does not say.
+	AccountSuspended bool `json:"account_suspended"`
 }
 
 type cronTailLogAgentParams struct {
@@ -489,6 +492,18 @@ func (h *cronHandler) runNow(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "job_disabled"})
 		return
 	}
+	// A suspended account's jobs don't run, not even on demand. The agent
+	// is told too, and refuses on its own. An owner that is gone is refused
+	// by jobAccount below; one that can't be read is not run.
+	owner, err := h.cfg.Users.FindByID(ctx, job.UserID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	if owner != nil && owner.Suspended {
+		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its cron jobs don't run until the suspension is lifted"})
+		return
+	}
 	username, runAsRoot, ok := h.jobAccount(ctx, c, job)
 	if !ok {
 		return
@@ -528,7 +543,7 @@ func (h *cronHandler) runNow(c *gin.Context) {
 		UserID: job.UserID, Username: username, JobID: job.ID,
 		Command: job.Command, OwnedDocroots: docroots, OwnedDomains: domains,
 		WaitSeconds: cronRunNowWaitSeconds, RunAsRoot: runAsRoot,
-		AllowShellScripts: pol.ShellScripts,
+		AllowShellScripts: pol.ShellScripts, AccountSuspended: false, // refused above
 	})
 	if err != nil {
 		respondAgentErr(c, "agent_run_now_failed", err)
