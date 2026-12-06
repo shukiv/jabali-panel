@@ -442,6 +442,7 @@ jabali malware           events|quarantine|scan|scan-status|settings|status|
 jabali malware-purge     # Hard-delete terminated malware quarantine rows past retention
 jabali migrate           force|imap|import|import-wp|pull-source|reap-secrets|
                          refresh|restore|status|up
+jabali node              version
 jabali notification      broadcast|channels|dlq|events|inbox
 jabali nspawn            build|list|prune
 jabali package           create|delete|edit|list
@@ -453,8 +454,8 @@ jabali per-user-egress   approve|deny|flip-mature|get|requests|set-policy|
                          summary
 jabali php               ext|pool|version
 jabali php-defense       incidents|incidents-clear|mode|rule-toggle|rules|status
-jabali python-app        create|delete|env|frameworks|list|logs|rebuild|restart|
-                         start|stop
+jabali python-app        create|delete|env|frameworks|list|logs|node-version|
+                         rebuild|restart|start|stop
 jabali release           promote
 jabali repair            # Detect and fix known deployment-host issues
 jabali retention-sweep   # Prune expired rows from unbounded log/report tables

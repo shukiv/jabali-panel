@@ -144,6 +144,7 @@ export const EVENT_KIND_CATEGORY: Record<string, EventCategoryId> = {
   "docker_app.entitlement_stopped": "apps",
   "docker_app.disk_quota_stopped": "apps",
   "docker_app.removed_from_package": "apps",
+  "node.runtime.update.fail": "apps",
 
   // Updates (host / panel updates)
   "system.update.available": "updates",

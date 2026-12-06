@@ -27,6 +27,7 @@ const CATALOG_KINDS = [
   "backup.fail",
   "backup.retention.fail",
   "backup.success",
+  "node.runtime.update.fail",
   "backup.limit.reached",
   "dr.sync.stalled",
   "admin.login",

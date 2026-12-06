@@ -3956,6 +3956,58 @@ Run pending database migrations
 jabali migrate up
 ```
 
+### `jabali node`
+
+Node.js versions for apps (admin-only)
+
+```
+jabali node
+```
+
+#### `jabali node version`
+
+List, install, update and remove the Node.js majors apps can run on
+
+```
+jabali node version
+```
+
+##### `jabali node version install`
+
+Install the latest release of a Node.js major (24 or 26)
+
+```
+jabali node version install <major> [flags]
+```
+
+**Flags:**
+
+- `--version` — install this release of the major (like 24.22.0) instead of the latest; never one older than the installed release
+
+##### `jabali node version list`
+
+List the Node.js majors: the system's 22 and the installable ones
+
+```
+jabali node version list
+```
+
+##### `jabali node version remove`
+
+Remove an installed Node.js major no app uses
+
+```
+jabali node version remove <major>
+```
+
+##### `jabali node version update`
+
+Install the newest patch of every installed major and restart its running apps
+
+```
+jabali node version update
+```
+
 ### `jabali notification`
 
 Inspect notification channels and toggle event notifications
@@ -4948,7 +5000,7 @@ jabali python-app create [flags]
 - `--env` — KEY=VALUE (repeatable) (default `[]`)
 - `--framework` — marketplace slug (e.g. django, flask, fastapi); derives app-type/entrypoint and scaffolds the starter
 - `--name` — app name (required)
-- `--node-version` — Node.js major for --runtime node (only 22) (default `22`)
+- `--node-version` — Node.js major for --runtime node: 22 (the system's) or an installed one (jabali node version list) (default `22`)
 - `--python-version` — Python version, e.g. 3.12 (required for --runtime python)
 - `--runtime` — python|node (default `python`)
 
@@ -5015,6 +5067,14 @@ jabali python-app logs <app-id> [flags]
 **Flags:**
 
 - `--lines` — number of log lines (default `200`)
+
+#### `jabali python-app node-version`
+
+Move a Node.js app to another Node.js major (22 or an installed one)
+
+```
+jabali python-app node-version <app-id> <major>
+```
 
 #### `jabali python-app rebuild`
 
