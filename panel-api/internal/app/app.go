@@ -103,6 +103,8 @@ type Deps struct {
 	BotChallengeExclusions repository.BotChallengeExclusionRepository
 	// GH #1625 — additional hostnames served from a web domain's vhost.
 	WebDomainAliases repository.WebDomainAliasRepository
+	// SharedResources: nil means NewWithDeps builds it from DB (fillRawRepos).
+	SharedResources repository.SharedResourceRepository
 	// M6.6 — per-domain mail TLS rows.
 	MailCerts              repository.MailCertificateRepository
 	DomainDirectoryPrivacy repository.DomainDirectoryPrivacyRepository
@@ -325,11 +327,24 @@ func New() *gin.Engine {
 	return NewWithDeps(config.Defaults(), Deps{})
 }
 
+// fillRawRepos builds, from deps.DB, the repositories a caller left nil,
+// as NewWithDeps always built them inline. The cross-tenant harness sets
+// them to fakes instead.
+func fillRawRepos(d *Deps) {
+	if d.DB == nil {
+		return
+	}
+	if d.SharedResources == nil {
+		d.SharedResources = repository.NewSharedResourceRepository(d.DB)
+	}
+}
+
 // NewWithDeps is the canonical constructor for the server. Handlers that
 // depend on external collaborators (auth service, JWT issuer) are mounted
 // only when their dep is non-nil, so early-phase deployments can still boot
 // with a partial Deps.
 func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
+	fillRawRepos(&deps)
 	var wafDeps appsecops.Deps
 	if deps.DB != nil && deps.Agent != nil {
 		wafDeps = appsecops.Deps{Agent: deps.Agent, Exclusions: repository.NewCRSRuleExclusionRepository(deps.DB), HostModes: repository.NewCRSHostModeRepository(deps.DB)}
@@ -1138,10 +1153,6 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// M6.5 Email features: forwarders, autoresponders, catch-all, disclaimer,
 		// shared folders, logs. All sub-routes live in routes_m65.go and are
 		// filled in by Wave B/C steps (ADR-0051).
-		var srRepo repository.SharedResourceRepository
-		if deps.DB != nil {
-			srRepo = repository.NewSharedResourceRepository(deps.DB)
-		}
 		var sendDelegRepo repository.MailboxSendDelegationRepository
 		var trustedSendersRepo repository.MailboxTrustedSenderRepository
 		if deps.DB != nil {
@@ -1156,7 +1167,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			Autoresponders:  deps.Autoresponders,
 			Forwarders:      deps.Forwarders,
 			MailboxShares:   deps.MailboxShares,
-			SharedResources: srRepo,
+			SharedResources: deps.SharedResources,
 			SendDelegations: sendDelegRepo,
 			SendAs:          deps.SendAs,
 			TrustedSenders:  trustedSendersRepo,

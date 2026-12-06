@@ -160,6 +160,7 @@ func fullDeps() Deps {
 // mail-hostname routes once read as documented-but-missing because of this.)
 var fullDepsNilOK = map[string]string{
 	"KratosClient":          "NewWithDeps builds it from cfg.Auth.Kratos, which the tests set",
+	"SharedResources":       "NewWithDeps builds it from the DB fullDeps sets (fillRawRepos)",
 	"StalwartAdmin":         "interface used at request time only; gates no route",
 	"MailThrottles":         "interface used at request time only; gates no route",
 	"MailAddresses":         "interface used at request time only; gates no route",

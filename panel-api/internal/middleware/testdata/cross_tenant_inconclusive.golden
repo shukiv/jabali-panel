@@ -8,8 +8,6 @@ DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule
 DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
-DELETE /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
-DELETE /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
 GET /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
 GET /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
@@ -42,12 +40,9 @@ GET /api/v1/me/redis-access/keys  A=500 internal  B=500 internal
 GET /api/v1/me/ui-prefs  A=500 internal  B=500 internal
 GET /api/v1/migrations/:id  A=404 not_found  B=404 not_found
 GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet seeded  B=503 VAPID keypair not yet seeded
-GET /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
-GET /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
 PATCH /api/v1/database-user-grants/:id  A=400 invalid_grant  B=400 invalid_grant
 PATCH /api/v1/domains/:id/php-settings  A=403 forbidden  B=403 php_setting_not_permitted
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
-PATCH /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request
@@ -107,5 +102,3 @@ PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 
 PUT /api/v1/me/cloudflare-token  A=400 invalid_token  B=400 invalid_token
 PUT /api/v1/me/php-performance-mode  A=400 invalid_body  B=400 invalid_body
 PUT /api/v1/me/ui-prefs/:key  A=500 internal  B=500 internal
-PUT /api/v1/shared-resources/:rid/grants  A=500 internal  B=500 internal
-PUT /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
