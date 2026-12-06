@@ -102,6 +102,8 @@ func fakesFor(w *World) map[reflect.Type]any {
 
 type fakeARFReportRepository struct{ w *World }
 
+var _ repository.ARFReportRepository = (*fakeARFReportRepository)(nil)
+
 func (f *fakeARFReportRepository) CountForDomainSince(a0 context.Context, a1 string, a2 time.Time) (r0 int64, r1 error) {
 	f.w.call("ARFReportRepository", "CountForDomainSince", []string{"ctx", "domain", "since"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -138,6 +140,8 @@ func (f *fakeARFReportRepository) PruneOlderThan(a0 context.Context, a1 time.Tim
 }
 
 type fakeAccountSkeletonRepository struct{ w *World }
+
+var _ repository.AccountSkeletonRepository = (*fakeAccountSkeletonRepository)(nil)
 
 func (f *fakeAccountSkeletonRepository) Count(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("AccountSkeletonRepository", "Count", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -176,6 +180,8 @@ func (f *fakeAccountSkeletonRepository) Upsert(a0 context.Context, a1 string, a2
 
 type fakeAdminerSSOTokenRepository struct{ w *World }
 
+var _ repository.AdminerSSOTokenRepository = (*fakeAdminerSSOTokenRepository)(nil)
+
 func (f *fakeAdminerSSOTokenRepository) ConsumeByHash(a0 context.Context, a1 string) (r0 *models.AdminerSSOToken, r1 error) {
 	f.w.call("AdminerSSOTokenRepository", "ConsumeByHash", []string{"ctx", "tokenHash"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -192,6 +198,8 @@ func (f *fakeAdminerSSOTokenRepository) PurgeExpired(a0 context.Context) (r0 int
 }
 
 type fakeAutomationTokenRepository struct{ w *World }
+
+var _ repository.AutomationTokenRepository = (*fakeAutomationTokenRepository)(nil)
 
 func (f *fakeAutomationTokenRepository) BumpLastUsed(a0 context.Context, a1 string, a2 string) (r0 error) {
 	f.w.call("AutomationTokenRepository", "BumpLastUsed", []string{"ctx", "id", "ip"}, []any{a0, a1, a2}, []any{&r0})
@@ -224,6 +232,8 @@ func (f *fakeAutomationTokenRepository) SetWritesEnabled(a0 context.Context, a1 
 }
 
 type fakeBWDailyRepository struct{ w *World }
+
+var _ repository.BWDailyRepository = (*fakeBWDailyRepository)(nil)
 
 func (f *fakeBWDailyRepository) ReplaceCountriesForDay(a0 context.Context, a1 string, a2 time.Time, a3 []models.BWDailyCountry) (r0 error) {
 	f.w.call("BWDailyRepository", "ReplaceCountriesForDay", []string{"ctx", "domainID", "day", "rows"}, []any{a0, a1, a2, a3}, []any{&r0})
@@ -261,6 +271,8 @@ func (f *fakeBWDailyRepository) Upsert(a0 context.Context, a1 *models.BWDaily) (
 }
 
 type fakeBackupDestinationRepository struct{ w *World }
+
+var _ repository.BackupDestinationRepository = (*fakeBackupDestinationRepository)(nil)
 
 func (f *fakeBackupDestinationRepository) Create(a0 context.Context, a1 *models.BackupDestination) (r0 error) {
 	f.w.call("BackupDestinationRepository", "Create", []string{"ctx", "d"}, []any{a0, a1}, []any{&r0})
@@ -318,6 +330,8 @@ func (f *fakeBackupDestinationRepository) Update(a0 context.Context, a1 *models.
 }
 
 type fakeBackupJobRepository struct{ w *World }
+
+var _ repository.BackupJobRepository = (*fakeBackupJobRepository)(nil)
 
 func (f *fakeBackupJobRepository) CountByStatus(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("BackupJobRepository", "CountByStatus", []string{"ctx", "status"}, []any{a0, a1}, []any{&r0, &r1})
@@ -441,6 +455,8 @@ func (f *fakeBackupJobRepository) OldestRetainedForSchedule(a0 context.Context, 
 
 type fakeBackupScheduleRepository struct{ w *World }
 
+var _ repository.BackupScheduleRepository = (*fakeBackupScheduleRepository)(nil)
+
 func (f *fakeBackupScheduleRepository) Create(a0 context.Context, a1 *models.BackupSchedule) (r0 error) {
 	f.w.call("BackupScheduleRepository", "Create", []string{"ctx", "s"}, []any{a0, a1}, []any{&r0})
 	return
@@ -523,6 +539,8 @@ func (f *fakeBackupScheduleRepository) UpdateWithMemberships(a0 context.Context,
 
 type fakeBotChallengeExclusionRepository struct{ w *World }
 
+var _ repository.BotChallengeExclusionRepository = (*fakeBotChallengeExclusionRepository)(nil)
+
 func (f *fakeBotChallengeExclusionRepository) CountByDomain(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("BotChallengeExclusionRepository", "CountByDomain", []string{"ctx", "domainID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -549,6 +567,8 @@ func (f *fakeBotChallengeExclusionRepository) ListByDomain(a0 context.Context, a
 }
 
 type fakeCronJobRepository struct{ w *World }
+
+var _ repository.CronJobRepository = (*fakeCronJobRepository)(nil)
 
 func (f *fakeCronJobRepository) Create(a0 context.Context, a1 *models.CronJob) (r0 error) {
 	f.w.call("CronJobRepository", "Create", []string{"ctx", "job"}, []any{a0, a1}, []any{&r0})
@@ -586,6 +606,8 @@ func (f *fakeCronJobRepository) UpdateStatus(a0 context.Context, a1 string, a2 t
 }
 
 type fakeDBAdminRepository struct{ w *World }
+
+var _ repository.DBAdminRepository = (*fakeDBAdminRepository)(nil)
 
 func (f *fakeDBAdminRepository) Audit(a0 context.Context, a1 models.DBAdminAudit) (r0 error) {
 	f.w.call("DBAdminRepository", "Audit", []string{"ctx", "a"}, []any{a0, a1}, []any{&r0})
@@ -634,6 +656,8 @@ func (f *fakeDBAdminRepository) UpsertTuning(a0 context.Context, a1 string, a2 s
 
 type fakeDMARCAggregateRepository struct{ w *World }
 
+var _ repository.DMARCAggregateRepository = (*fakeDMARCAggregateRepository)(nil)
+
 func (f *fakeDMARCAggregateRepository) CountFailuresSince(a0 context.Context, a1 string, a2 time.Time) (r0 int64, r1 error) {
 	f.w.call("DMARCAggregateRepository", "CountFailuresSince", []string{"ctx", "domain", "since"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -670,6 +694,8 @@ func (f *fakeDMARCAggregateRepository) ReKeyDomain(a0 context.Context, a1 string
 }
 
 type fakeDNSRecordRepository struct{ w *World }
+
+var _ repository.DNSRecordRepository = (*fakeDNSRecordRepository)(nil)
 
 func (f *fakeDNSRecordRepository) CountByZoneIDs(a0 context.Context, a1 []string) (r0 map[string]int64, r1 error) {
 	f.w.call("DNSRecordRepository", "CountByZoneIDs", []string{"ctx", "zoneIDs"}, []any{a0, a1}, []any{&r0, &r1})
@@ -718,6 +744,8 @@ func (f *fakeDNSRecordRepository) Update(a0 context.Context, a1 *models.DNSRecor
 
 type fakeDNSSECKeyRepository struct{ w *World }
 
+var _ repository.DNSSECKeyRepository = (*fakeDNSSECKeyRepository)(nil)
+
 func (f *fakeDNSSECKeyRepository) DeleteAllForDomain(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("DNSSECKeyRepository", "DeleteAllForDomain", []string{"ctx", "domainID"}, []any{a0, a1}, []any{&r0})
 	return
@@ -739,6 +767,8 @@ func (f *fakeDNSSECKeyRepository) ReplaceAll(a0 context.Context, a1 string, a2 [
 }
 
 type fakeDNSTemplateRepository struct{ w *World }
+
+var _ repository.DNSTemplateRepository = (*fakeDNSTemplateRepository)(nil)
 
 func (f *fakeDNSTemplateRepository) Create(a0 context.Context, a1 *models.DNSTemplate) (r0 error) {
 	f.w.call("DNSTemplateRepository", "Create", []string{"ctx", "tmpl"}, []any{a0, a1}, []any{&r0})
@@ -771,6 +801,8 @@ func (f *fakeDNSTemplateRepository) Update(a0 context.Context, a1 *models.DNSTem
 }
 
 type fakeDNSZoneRepository struct{ w *World }
+
+var _ repository.DNSZoneRepository = (*fakeDNSZoneRepository)(nil)
 
 func (f *fakeDNSZoneRepository) Create(a0 context.Context, a1 *models.DNSZone) (r0 error) {
 	f.w.call("DNSZoneRepository", "Create", []string{"ctx", "z"}, []any{a0, a1}, []any{&r0})
@@ -818,6 +850,8 @@ func (f *fakeDNSZoneRepository) Update(a0 context.Context, a1 *models.DNSZone) (
 }
 
 type fakeDatabaseRepository struct{ w *World }
+
+var _ repository.DatabaseRepository = (*fakeDatabaseRepository)(nil)
 
 func (f *fakeDatabaseRepository) CountByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("DatabaseRepository", "CountByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
@@ -881,6 +915,8 @@ func (f *fakeDatabaseRepository) UpdateSize(a0 context.Context, a1 string, a2 ui
 
 type fakeDatabaseUserGrantRepository struct{ w *World }
 
+var _ repository.DatabaseUserGrantRepository = (*fakeDatabaseUserGrantRepository)(nil)
+
 func (f *fakeDatabaseUserGrantRepository) Create(a0 context.Context, a1 *models.DatabaseUserGrant) (r0 error) {
 	f.w.call("DatabaseUserGrantRepository", "Create", []string{"ctx", "grant"}, []any{a0, a1}, []any{&r0})
 	return
@@ -927,6 +963,8 @@ func (f *fakeDatabaseUserGrantRepository) UpdatePrivileges(a0 context.Context, a
 }
 
 type fakeDatabaseUserRepository struct{ w *World }
+
+var _ repository.DatabaseUserRepository = (*fakeDatabaseUserRepository)(nil)
 
 func (f *fakeDatabaseUserRepository) CountByEngineAndUsername(a0 context.Context, a1 string, a2 string) (r0 int64, r1 error) {
 	f.w.call("DatabaseUserRepository", "CountByEngineAndUsername", []string{"ctx", "engine", "username"}, []any{a0, a1, a2}, []any{&r0, &r1})
@@ -1004,6 +1042,8 @@ func (f *fakeDatabaseUserRepository) UpdateUsername(a0 context.Context, a1 strin
 }
 
 type fakeDockerAppRepository struct{ w *World }
+
+var _ repository.DockerAppRepository = (*fakeDockerAppRepository)(nil)
 
 func (f *fakeDockerAppRepository) CountByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("DockerAppRepository", "CountByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
@@ -1142,6 +1182,8 @@ func (f *fakeDockerAppRepository) UpdateStatus(a0 context.Context, a1 string, a2
 
 type fakeDomainDirectoryPrivacyRepository struct{ w *World }
 
+var _ repository.DomainDirectoryPrivacyRepository = (*fakeDomainDirectoryPrivacyRepository)(nil)
+
 func (f *fakeDomainDirectoryPrivacyRepository) CreateCredential(a0 context.Context, a1 *models.DomainDirectoryPrivacyCredential) (r0 error) {
 	f.w.call("DomainDirectoryPrivacyRepository", "CreateCredential", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1189,6 +1231,8 @@ func (f *fakeDomainDirectoryPrivacyRepository) UpdateRule(a0 context.Context, a1
 
 type fakeDomainIPACLRepository struct{ w *World }
 
+var _ repository.DomainIPACLRepository = (*fakeDomainIPACLRepository)(nil)
+
 func (f *fakeDomainIPACLRepository) Create(a0 context.Context, a1 *models.DomainIPACL) (r0 error) {
 	f.w.call("DomainIPACLRepository", "Create", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1210,6 +1254,8 @@ func (f *fakeDomainIPACLRepository) ListByDomain(a0 context.Context, a1 string) 
 }
 
 type fakeDomainRepository struct{ w *World }
+
+var _ repository.DomainRepository = (*fakeDomainRepository)(nil)
 
 func (f *fakeDomainRepository) AttachDockerApp(a0 context.Context, a1 string, a2 string, a3 models.NginxRules) (r0 error) {
 	f.w.call("DomainRepository", "AttachDockerApp", []string{"ctx", "id", "dockerAppID", "rules"}, []any{a0, a1, a2, a3}, []any{&r0})
@@ -1493,6 +1539,8 @@ func (f *fakeDomainRepository) UpdateWebDisabled(a0 context.Context, a1 string, 
 
 type fakeDomainTeardownRepository struct{ w *World }
 
+var _ repository.DomainTeardownRepository = (*fakeDomainTeardownRepository)(nil)
+
 func (f *fakeDomainTeardownRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("DomainTeardownRepository", "Delete", []string{"ctx", "domainName"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1514,6 +1562,8 @@ func (f *fakeDomainTeardownRepository) MarkAttempt(a0 context.Context, a1 string
 }
 
 type fakeEmailAutoresponderRepository struct{ w *World }
+
+var _ repository.EmailAutoresponderRepository = (*fakeEmailAutoresponderRepository)(nil)
 
 func (f *fakeEmailAutoresponderRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("EmailAutoresponderRepository", "Delete", []string{"ctx", "mailboxID"}, []any{a0, a1}, []any{&r0})
@@ -1551,6 +1601,8 @@ func (f *fakeEmailAutoresponderRepository) Update(a0 context.Context, a1 *models
 }
 
 type fakeEmailForwarderRepository struct{ w *World }
+
+var _ repository.EmailForwarderRepository = (*fakeEmailForwarderRepository)(nil)
 
 func (f *fakeEmailForwarderRepository) Create(a0 context.Context, a1 *models.EmailForwarder) (r0 error) {
 	f.w.call("EmailForwarderRepository", "Create", []string{"ctx", "fwd"}, []any{a0, a1}, []any{&r0})
@@ -1608,6 +1660,8 @@ func (f *fakeEmailForwarderRepository) Update(a0 context.Context, a1 *models.Ema
 }
 
 type fakeFtpAccountRepository struct{ w *World }
+
+var _ repository.FtpAccountRepository = (*fakeFtpAccountRepository)(nil)
 
 func (f *fakeFtpAccountRepository) AllocateUID(a0 context.Context) (r0 uint32, r1 error) {
 	f.w.call("FtpAccountRepository", "AllocateUID", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -1676,6 +1730,8 @@ func (f *fakeFtpAccountRepository) Update(a0 context.Context, a1 *models.FtpAcco
 
 type fakeLogAccessStreamRepository struct{ w *World }
 
+var _ repository.LogAccessStreamRepository = (*fakeLogAccessStreamRepository)(nil)
+
 func (f *fakeLogAccessStreamRepository) CleanupExpired(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("LogAccessStreamRepository", "CleanupExpired", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -1702,6 +1758,8 @@ func (f *fakeLogAccessStreamRepository) ReserveWithinCap(a0 context.Context, a1 
 }
 
 type fakeMailCertificateRepository struct{ w *World }
+
+var _ repository.MailCertificateRepository = (*fakeMailCertificateRepository)(nil)
 
 func (f *fakeMailCertificateRepository) CountFirstIssueAttemptsLastWeek(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("MailCertificateRepository", "CountFirstIssueAttemptsLastWeek", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -1764,6 +1822,8 @@ func (f *fakeMailCertificateRepository) UpdateStatus(a0 context.Context, a1 stri
 }
 
 type fakeMailGroupRepository struct{ w *World }
+
+var _ repository.MailGroupRepository = (*fakeMailGroupRepository)(nil)
 
 func (f *fakeMailGroupRepository) AddMember(a0 context.Context, a1 string, a2 string) (r0 error) {
 	f.w.call("MailGroupRepository", "AddMember", []string{"ctx", "groupID", "mailboxID"}, []any{a0, a1, a2}, []any{&r0})
@@ -1872,6 +1932,8 @@ func (f *fakeMailGroupRepository) UpdateResources(a0 context.Context, a1 string,
 
 type fakeMailHostnameSwitchoverRepository struct{ w *World }
 
+var _ repository.MailHostnameSwitchoverRepository = (*fakeMailHostnameSwitchoverRepository)(nil)
+
 func (f *fakeMailHostnameSwitchoverRepository) Cancel(a0 context.Context, a1 time.Time) (r0 error) {
 	f.w.call("MailHostnameSwitchoverRepository", "Cancel", []string{"ctx", "now"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1908,6 +1970,8 @@ func (f *fakeMailHostnameSwitchoverRepository) Request(a0 context.Context, a1 st
 }
 
 type fakeMailOutboundPolicyRepository struct{ w *World }
+
+var _ repository.MailOutboundPolicyRepository = (*fakeMailOutboundPolicyRepository)(nil)
 
 func (f *fakeMailOutboundPolicyRepository) Create(a0 context.Context, a1 *models.MailOutboundPolicy) (r0 error) {
 	f.w.call("MailOutboundPolicyRepository", "Create", []string{"ctx", "p"}, []any{a0, a1}, []any{&r0})
@@ -1951,6 +2015,8 @@ func (f *fakeMailOutboundPolicyRepository) UpdateApplyStateDaily(a0 context.Cont
 
 type fakeMailRBLStateRepository struct{ w *World }
 
+var _ repository.MailRBLStateRepository = (*fakeMailRBLStateRepository)(nil)
+
 func (f *fakeMailRBLStateRepository) GetByIPRBL(a0 context.Context, a1 string, a2 string) (r0 *models.MailRBLState, r1 error) {
 	f.w.call("MailRBLStateRepository", "GetByIPRBL", []string{"ctx", "ip", "rbl"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -1967,6 +2033,8 @@ func (f *fakeMailRBLStateRepository) Upsert(a0 context.Context, a1 string, a2 st
 }
 
 type fakeMailScanFailureRepository struct{ w *World }
+
+var _ repository.MailScanFailureRepository = (*fakeMailScanFailureRepository)(nil)
 
 func (f *fakeMailScanFailureRepository) Create(a0 context.Context, a1 *models.MailScanFailure) (r0 error) {
 	f.w.call("MailScanFailureRepository", "Create", []string{"ctx", "f"}, []any{a0, a1}, []any{&r0})
@@ -1985,6 +2053,8 @@ func (f *fakeMailScanFailureRepository) Recent(a0 context.Context, a1 int) (r0 [
 
 type fakeMailScanStateRepository struct{ w *World }
 
+var _ repository.MailScanStateRepository = (*fakeMailScanStateRepository)(nil)
+
 func (f *fakeMailScanStateRepository) Get(a0 context.Context, a1 string, a2 string) (r0 *models.MailScanState, r1 error) {
 	f.w.call("MailScanStateRepository", "Get", []string{"ctx", "accountID", "mailboxID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -2001,6 +2071,8 @@ func (f *fakeMailScanStateRepository) Upsert(a0 context.Context, a1 *models.Mail
 }
 
 type fakeMailboxRepository struct{ w *World }
+
+var _ repository.MailboxRepository = (*fakeMailboxRepository)(nil)
 
 func (f *fakeMailboxRepository) CountAll(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("MailboxRepository", "CountAll", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -2119,6 +2191,8 @@ func (f *fakeMailboxRepository) UpdateUsage(a0 context.Context, a1 string, a2 ui
 
 type fakeMailboxSSOTokenRepository struct{ w *World }
 
+var _ repository.MailboxSSOTokenRepository = (*fakeMailboxSSOTokenRepository)(nil)
+
 func (f *fakeMailboxSSOTokenRepository) ConsumeByHash(a0 context.Context, a1 string) (r0 *models.MailboxSSOToken, r1 error) {
 	f.w.call("MailboxSSOTokenRepository", "ConsumeByHash", []string{"ctx", "tokenHash"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -2145,6 +2219,8 @@ func (f *fakeMailboxSSOTokenRepository) PurgeExpired(a0 context.Context) (r0 int
 }
 
 type fakeMailboxShareRepository struct{ w *World }
+
+var _ repository.MailboxShareRepository = (*fakeMailboxShareRepository)(nil)
 
 func (f *fakeMailboxShareRepository) Create(a0 context.Context, a1 *models.MailboxShare) (r0 error) {
 	f.w.call("MailboxShareRepository", "Create", []string{"ctx", "share"}, []any{a0, a1}, []any{&r0})
@@ -2198,6 +2274,8 @@ func (f *fakeMailboxShareRepository) Update(a0 context.Context, a1 *models.Mailb
 
 type fakeMailboxTrustedSenderRepository struct{ w *World }
 
+var _ repository.MailboxTrustedSenderRepository = (*fakeMailboxTrustedSenderRepository)(nil)
+
 func (f *fakeMailboxTrustedSenderRepository) CountByMailbox(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("MailboxTrustedSenderRepository", "CountByMailbox", []string{"ctx", "mailboxID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -2230,6 +2308,8 @@ func (f *fakeMailboxTrustedSenderRepository) ListByMailboxIDs(a0 context.Context
 
 type fakeMalwareEventRepository struct{ w *World }
 
+var _ repository.MalwareEventRepository = (*fakeMalwareEventRepository)(nil)
+
 func (f *fakeMalwareEventRepository) Counts24h(a0 context.Context) (r0 int64, r1 int64, r2 error) {
 	f.w.call("MalwareEventRepository", "Counts24h", []string{"ctx"}, []any{a0}, []any{&r0, &r1, &r2})
 	return
@@ -2256,6 +2336,8 @@ func (f *fakeMalwareEventRepository) MarkNotified(a0 context.Context, a1 string)
 }
 
 type fakeMalwareQuarantineRepository struct{ w *World }
+
+var _ repository.MalwareQuarantineRepository = (*fakeMalwareQuarantineRepository)(nil)
 
 func (f *fakeMalwareQuarantineRepository) CountRecent(a0 context.Context, a1 time.Duration) (r0 int64, r1 int64, r2 error) {
 	f.w.call("MalwareQuarantineRepository", "CountRecent", []string{"ctx", "window"}, []any{a0, a1}, []any{&r0, &r1, &r2})
@@ -2294,6 +2376,8 @@ func (f *fakeMalwareQuarantineRepository) Restore(a0 context.Context, a1 string,
 
 type fakeMalwareSettingsRepository struct{ w *World }
 
+var _ repository.MalwareSettingsRepository = (*fakeMalwareSettingsRepository)(nil)
+
 func (f *fakeMalwareSettingsRepository) EnsureDefault(a0 context.Context) (r0 error) {
 	f.w.call("MalwareSettingsRepository", "EnsureDefault", []string{"ctx"}, []any{a0}, []any{&r0})
 	return
@@ -2310,6 +2394,8 @@ func (f *fakeMalwareSettingsRepository) Upsert(a0 context.Context, a1 *models.Ma
 }
 
 type fakeMalwareUserScanRepository struct{ w *World }
+
+var _ repository.MalwareUserScanRepository = (*fakeMalwareUserScanRepository)(nil)
 
 func (f *fakeMalwareUserScanRepository) FinishScan(a0 context.Context, a1 string, a2 string, a3 uint, a4 *int) (r0 error) {
 	f.w.call("MalwareUserScanRepository", "FinishScan", []string{"ctx", "sessionID", "state", "hits", "exitCode"}, []any{a0, a1, a2, a3, a4}, []any{&r0})
@@ -2337,6 +2423,8 @@ func (f *fakeMalwareUserScanRepository) StartScan(a0 context.Context, a1 string,
 }
 
 type fakeManagedIPRepository struct{ w *World }
+
+var _ repository.ManagedIPRepository = (*fakeManagedIPRepository)(nil)
 
 func (f *fakeManagedIPRepository) CountDomainsUsingIP(a0 context.Context, a1 uint64) (r0 int64, r1 error) {
 	f.w.call("ManagedIPRepository", "CountDomainsUsingIP", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
@@ -2390,6 +2478,8 @@ func (f *fakeManagedIPRepository) Update(a0 context.Context, a1 *models.ManagedI
 
 type fakeMigrationAccountSizeCacheRepository struct{ w *World }
 
+var _ repository.MigrationAccountSizeCacheRepository = (*fakeMigrationAccountSizeCacheRepository)(nil)
+
 func (f *fakeMigrationAccountSizeCacheRepository) Get(a0 context.Context, a1 string, a2 string, a3 time.Duration) (r0 *models.MigrationAccountSizeCache, r1 error) {
 	f.w.call("MigrationAccountSizeCacheRepository", "Get", []string{"ctx", "host", "user", "ttl"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return
@@ -2401,6 +2491,8 @@ func (f *fakeMigrationAccountSizeCacheRepository) Upsert(a0 context.Context, a1 
 }
 
 type fakeMigrationJobRepository struct{ w *World }
+
+var _ repository.MigrationJobRepository = (*fakeMigrationJobRepository)(nil)
 
 func (f *fakeMigrationJobRepository) AdmitLaunch(a0 context.Context, a1 string, a2 string, a3 string, a4 []string, a5 int, a6 int) (r0 error) {
 	f.w.call("MigrationJobRepository", "AdmitLaunch", []string{"ctx", "jobID", "targetUserID", "toState", "fromStates", "perTenant", "global"}, []any{a0, a1, a2, a3, a4, a5, a6}, []any{&r0})
@@ -2514,6 +2606,8 @@ func (f *fakeMigrationJobRepository) UpdateTargetUser(a0 context.Context, a1 str
 
 type fakeNotificationChannelRepository struct{ w *World }
 
+var _ repository.NotificationChannelRepository = (*fakeNotificationChannelRepository)(nil)
+
 func (f *fakeNotificationChannelRepository) Create(a0 context.Context, a1 *models.NotificationChannel) (r0 error) {
 	f.w.call("NotificationChannelRepository", "Create", []string{"ctx", "ch"}, []any{a0, a1}, []any{&r0})
 	return
@@ -2566,6 +2660,8 @@ func (f *fakeNotificationChannelRepository) Update(a0 context.Context, a1 *model
 
 type fakeNotificationEventSettingRepository struct{ w *World }
 
+var _ repository.NotificationEventSettingRepository = (*fakeNotificationEventSettingRepository)(nil)
+
 func (f *fakeNotificationEventSettingRepository) EnsureDefaults(a0 context.Context) (r0 int, r1 error) {
 	f.w.call("NotificationEventSettingRepository", "EnsureDefaults", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -2587,6 +2683,8 @@ func (f *fakeNotificationEventSettingRepository) Set(a0 context.Context, a1 stri
 }
 
 type fakeNotificationHistoryRepository struct{ w *World }
+
+var _ repository.NotificationHistoryRepository = (*fakeNotificationHistoryRepository)(nil)
 
 func (f *fakeNotificationHistoryRepository) CountUnreadForAdminInbox(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("NotificationHistoryRepository", "CountUnreadForAdminInbox", []string{"ctx", "adminUserID"}, []any{a0, a1}, []any{&r0, &r1})
@@ -2645,6 +2743,8 @@ func (f *fakeNotificationHistoryRepository) UpdateOutcome(a0 context.Context, a1
 
 type fakePHPPerformanceModeRepository struct{ w *World }
 
+var _ repository.PHPPerformanceModeRepository = (*fakePHPPerformanceModeRepository)(nil)
+
 func (f *fakePHPPerformanceModeRepository) EnsureDefaults(a0 context.Context) (r0 int, r1 error) {
 	f.w.call("PHPPerformanceModeRepository", "EnsureDefaults", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -2666,6 +2766,8 @@ func (f *fakePHPPerformanceModeRepository) Update(a0 context.Context, a1 *models
 }
 
 type fakePHPPoolIniOverrideRepository struct{ w *World }
+
+var _ repository.PHPPoolIniOverrideRepository = (*fakePHPPoolIniOverrideRepository)(nil)
 
 func (f *fakePHPPoolIniOverrideRepository) Create(a0 context.Context, a1 *models.PHPPoolIniOverride) (r0 error) {
 	f.w.call("PHPPoolIniOverrideRepository", "Create", []string{"ctx", "o"}, []any{a0, a1}, []any{&r0})
@@ -2693,6 +2795,8 @@ func (f *fakePHPPoolIniOverrideRepository) Update(a0 context.Context, a1 *models
 }
 
 type fakePHPPoolRepository struct{ w *World }
+
+var _ repository.PHPPoolRepository = (*fakePHPPoolRepository)(nil)
 
 func (f *fakePHPPoolRepository) Create(a0 context.Context, a1 *models.PHPPool) (r0 error) {
 	f.w.call("PHPPoolRepository", "Create", []string{"ctx", "p"}, []any{a0, a1}, []any{&r0})
@@ -2746,6 +2850,8 @@ func (f *fakePHPPoolRepository) Update(a0 context.Context, a1 *models.PHPPool) (
 
 type fakePackageRepository struct{ w *World }
 
+var _ repository.PackageRepository = (*fakePackageRepository)(nil)
+
 func (f *fakePackageRepository) Create(a0 context.Context, a1 *models.HostingPackage) (r0 error) {
 	f.w.call("PackageRepository", "Create", []string{"ctx", "p"}, []any{a0, a1}, []any{&r0})
 	return
@@ -2783,6 +2889,8 @@ func (f *fakePackageRepository) Update(a0 context.Context, a1 *models.HostingPac
 
 type fakePageTemplateRepository struct{ w *World }
 
+var _ repository.PageTemplateRepository = (*fakePageTemplateRepository)(nil)
+
 func (f *fakePageTemplateRepository) EnsureDefaults(a0 context.Context) (r0 int, r1 error) {
 	f.w.call("PageTemplateRepository", "EnsureDefaults", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -2804,6 +2912,8 @@ func (f *fakePageTemplateRepository) Upsert(a0 context.Context, a1 string, a2 st
 }
 
 type fakePanelCertificateRepository struct{ w *World }
+
+var _ repository.PanelCertificateRepository = (*fakePanelCertificateRepository)(nil)
 
 func (f *fakePanelCertificateRepository) AutoEnableLE(a0 context.Context, a1 time.Time) (r0 bool, r1 error) {
 	f.w.call("PanelCertificateRepository", "AutoEnableLE", []string{"ctx", "now"}, []any{a0, a1}, []any{&r0, &r1})
@@ -2872,6 +2982,8 @@ func (f *fakePanelCertificateRepository) Upsert(a0 context.Context, a1 *models.P
 
 type fakePhpMyAdminSSOTokenRepository struct{ w *World }
 
+var _ repository.PhpMyAdminSSOTokenRepository = (*fakePhpMyAdminSSOTokenRepository)(nil)
+
 func (f *fakePhpMyAdminSSOTokenRepository) ConsumeByHash(a0 context.Context, a1 string) (r0 *models.PhpMyAdminSSOToken, r1 error) {
 	f.w.call("PhpMyAdminSSOTokenRepository", "ConsumeByHash", []string{"ctx", "tokenHash"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -2888,6 +3000,8 @@ func (f *fakePhpMyAdminSSOTokenRepository) PurgeExpired(a0 context.Context) (r0 
 }
 
 type fakePythonAppRepository struct{ w *World }
+
+var _ repository.PythonAppRepository = (*fakePythonAppRepository)(nil)
 
 func (f *fakePythonAppRepository) Create(a0 context.Context, a1 *models.PythonApp) (r0 error) {
 	f.w.call("PythonAppRepository", "Create", []string{"ctx", "app"}, []any{a0, a1}, []any{&r0})
@@ -2944,6 +3058,11 @@ func (f *fakePythonAppRepository) ReplaceEnv(a0 context.Context, a1 string, a2 [
 	return
 }
 
+func (f *fakePythonAppRepository) SetPythonVersion(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("PythonAppRepository", "SetPythonVersion", []string{"ctx", "id", "version"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
 func (f *fakePythonAppRepository) SetSuspendStopped(a0 context.Context, a1 string, a2 bool) (r0 error) {
 	f.w.call("PythonAppRepository", "SetSuspendStopped", []string{"ctx", "id", "stopped"}, []any{a0, a1, a2}, []any{&r0})
 	return
@@ -2960,6 +3079,8 @@ func (f *fakePythonAppRepository) UpdateStatus(a0 context.Context, a1 string, a2
 }
 
 type fakeSSHKeyRepository struct{ w *World }
+
+var _ repository.SSHKeyRepository = (*fakeSSHKeyRepository)(nil)
 
 func (f *fakeSSHKeyRepository) CountByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("SSHKeyRepository", "CountByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
@@ -3002,6 +3123,8 @@ func (f *fakeSSHKeyRepository) ListByUserID(a0 context.Context, a1 string) (r0 [
 }
 
 type fakeSSLCertificateRepository struct{ w *World }
+
+var _ repository.SSLCertificateRepository = (*fakeSSLCertificateRepository)(nil)
 
 func (f *fakeSSLCertificateRepository) Create(a0 context.Context, a1 *models.SSLCertificate) (r0 error) {
 	f.w.call("SSLCertificateRepository", "Create", []string{"ctx", "cert"}, []any{a0, a1}, []any{&r0})
@@ -3115,6 +3238,8 @@ func (f *fakeSSLCertificateRepository) UpdateStatus(a0 context.Context, a1 strin
 
 type fakeServerSettingsRepository struct{ w *World }
 
+var _ repository.ServerSettingsRepository = (*fakeServerSettingsRepository)(nil)
+
 func (f *fakeServerSettingsRepository) EnsureVAPID(a0 context.Context, a1 string) (r0 bool, r1 error) {
 	f.w.call("ServerSettingsRepository", "EnsureVAPID", []string{"ctx", "hostname"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -3146,6 +3271,8 @@ func (f *fakeServerSettingsRepository) Upsert(a0 context.Context, a1 *models.Ser
 }
 
 type fakeSharedCertificateRepository struct{ w *World }
+
+var _ repository.SharedCertificateRepository = (*fakeSharedCertificateRepository)(nil)
 
 func (f *fakeSharedCertificateRepository) CountAttachedDomains(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("SharedCertificateRepository", "CountAttachedDomains", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
@@ -3209,6 +3336,8 @@ func (f *fakeSharedCertificateRepository) UpdateInstalled(a0 context.Context, a1
 
 type fakeSnuffleupagusRepository struct{ w *World }
 
+var _ repository.SnuffleupagusRepository = (*fakeSnuffleupagusRepository)(nil)
+
 func (f *fakeSnuffleupagusRepository) DeleteAllIncidents(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("SnuffleupagusRepository", "DeleteAllIncidents", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -3251,6 +3380,8 @@ func (f *fakeSnuffleupagusRepository) UpsertOverride(a0 context.Context, a1 *mod
 
 type fakeTLSRPTAggregateRepository struct{ w *World }
 
+var _ repository.TLSRPTAggregateRepository = (*fakeTLSRPTAggregateRepository)(nil)
+
 func (f *fakeTLSRPTAggregateRepository) CountFailuresSince(a0 context.Context, a1 string, a2 time.Time) (r0 int64, r1 error) {
 	f.w.call("TLSRPTAggregateRepository", "CountFailuresSince", []string{"ctx", "domain", "since"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -3288,6 +3419,8 @@ func (f *fakeTLSRPTAggregateRepository) ReKeyDomain(a0 context.Context, a1 strin
 
 type fakeTerminalSessionRepository struct{ w *World }
 
+var _ repository.TerminalSessionRepository = (*fakeTerminalSessionRepository)(nil)
+
 func (f *fakeTerminalSessionRepository) CleanupExpired(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("TerminalSessionRepository", "CleanupExpired", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -3315,6 +3448,8 @@ func (f *fakeTerminalSessionRepository) MarkStarted(a0 context.Context, a1 strin
 
 type fakeUpdateAutoupdateConfigRepository struct{ w *World }
 
+var _ repository.UpdateAutoupdateConfigRepository = (*fakeUpdateAutoupdateConfigRepository)(nil)
+
 func (f *fakeUpdateAutoupdateConfigRepository) EnsureDefault(a0 context.Context) (r0 *models.UpdateAutoupdateConfig, r1 error) {
 	f.w.call("UpdateAutoupdateConfigRepository", "EnsureDefault", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -3331,6 +3466,8 @@ func (f *fakeUpdateAutoupdateConfigRepository) Upsert(a0 context.Context, a1 *mo
 }
 
 type fakeUpdateHistoryRepository struct{ w *World }
+
+var _ repository.UpdateHistoryRepository = (*fakeUpdateHistoryRepository)(nil)
 
 func (f *fakeUpdateHistoryRepository) Insert(a0 context.Context, a1 *models.UpdateHistory) (r0 error) {
 	f.w.call("UpdateHistoryRepository", "Insert", []string{"ctx", "h"}, []any{a0, a1}, []any{&r0})
@@ -3353,6 +3490,8 @@ func (f *fakeUpdateHistoryRepository) MarkFinished(a0 context.Context, a1 string
 }
 
 type fakeUpdateStateRepository struct{ w *World }
+
+var _ repository.UpdateStateRepository = (*fakeUpdateStateRepository)(nil)
 
 func (f *fakeUpdateStateRepository) EnsureDefault(a0 context.Context) (r0 *models.UpdateState, r1 error) {
 	f.w.call("UpdateStateRepository", "EnsureDefault", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -3380,6 +3519,8 @@ func (f *fakeUpdateStateRepository) UpsertJabali(a0 context.Context, a1 int, a2 
 }
 
 type fakeUploadedBackupRepository struct{ w *World }
+
+var _ repository.UploadedBackupRepository = (*fakeUploadedBackupRepository)(nil)
 
 func (f *fakeUploadedBackupRepository) ClaimRestore(a0 context.Context, a1 string, a2 string, a3 time.Time, a4 time.Time) (r0 error) {
 	f.w.call("UploadedBackupRepository", "ClaimRestore", []string{"ctx", "id", "target", "now", "staleBefore"}, []any{a0, a1, a2, a3, a4}, []any{&r0})
@@ -3423,6 +3564,8 @@ func (f *fakeUploadedBackupRepository) ListExpired(a0 context.Context, a1 time.T
 
 type fakeUserAPITokenRepository struct{ w *World }
 
+var _ repository.UserAPITokenRepository = (*fakeUserAPITokenRepository)(nil)
+
 func (f *fakeUserAPITokenRepository) BumpLastUsed(a0 context.Context, a1 string, a2 string, a3 time.Time) (r0 error) {
 	f.w.call("UserAPITokenRepository", "BumpLastUsed", []string{"ctx", "id", "ip", "at"}, []any{a0, a1, a2, a3}, []any{&r0})
 	return
@@ -3455,6 +3598,8 @@ func (f *fakeUserAPITokenRepository) Revoke(a0 context.Context, a1 string, a2 ti
 
 type fakeUserCloudflareTokenRepository struct{ w *World }
 
+var _ repository.UserCloudflareTokenRepository = (*fakeUserCloudflareTokenRepository)(nil)
+
 func (f *fakeUserCloudflareTokenRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("UserCloudflareTokenRepository", "Delete", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0})
 	return
@@ -3472,6 +3617,8 @@ func (f *fakeUserCloudflareTokenRepository) Put(a0 context.Context, a1 *models.U
 
 type fakeUserEgressDropSampleRepository struct{ w *World }
 
+var _ repository.UserEgressDropSampleRepository = (*fakeUserEgressDropSampleRepository)(nil)
+
 func (f *fakeUserEgressDropSampleRepository) Insert(a0 context.Context, a1 string, a2 time.Time, a3 uint64) (r0 error) {
 	f.w.call("UserEgressDropSampleRepository", "Insert", []string{"ctx", "userID", "at", "drops"}, []any{a0, a1, a2, a3}, []any{&r0})
 	return
@@ -3488,6 +3635,8 @@ func (f *fakeUserEgressDropSampleRepository) PruneOlderThan(a0 context.Context, 
 }
 
 type fakeUserEgressPolicyRepository struct{ w *World }
+
+var _ repository.UserEgressPolicyRepository = (*fakeUserEgressPolicyRepository)(nil)
 
 func (f *fakeUserEgressPolicyRepository) EnsureDefault(a0 context.Context, a1 string, a2 string) (r0 error) {
 	f.w.call("UserEgressPolicyRepository", "EnsureDefault", []string{"ctx", "userID", "defaultState"}, []any{a0, a1, a2}, []any{&r0})
@@ -3541,6 +3690,8 @@ func (f *fakeUserEgressPolicyRepository) Upsert(a0 context.Context, a1 *models.U
 
 type fakeUserEgressRequestRepository struct{ w *World }
 
+var _ repository.UserEgressRequestRepository = (*fakeUserEgressRequestRepository)(nil)
+
 func (f *fakeUserEgressRequestRepository) CancelPending(a0 context.Context, a1 string, a2 string) (r0 error) {
 	f.w.call("UserEgressRequestRepository", "CancelPending", []string{"ctx", "id", "userID"}, []any{a0, a1, a2}, []any{&r0})
 	return
@@ -3573,6 +3724,8 @@ func (f *fakeUserEgressRequestRepository) ListPending(a0 context.Context) (r0 []
 
 type fakeUserLimitOverrideRepository struct{ w *World }
 
+var _ repository.UserLimitOverrideRepository = (*fakeUserLimitOverrideRepository)(nil)
+
 func (f *fakeUserLimitOverrideRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("UserLimitOverrideRepository", "Delete", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0})
 	return
@@ -3594,6 +3747,8 @@ func (f *fakeUserLimitOverrideRepository) Upsert(a0 context.Context, a1 *models.
 }
 
 type fakeUserNotificationRouteRepository struct{ w *World }
+
+var _ repository.UserNotificationRouteRepository = (*fakeUserNotificationRouteRepository)(nil)
 
 func (f *fakeUserNotificationRouteRepository) Create(a0 context.Context, a1 *models.UserNotificationRoute) (r0 error) {
 	f.w.call("UserNotificationRouteRepository", "Create", []string{"ctx", "r"}, []any{a0, a1}, []any{&r0})
@@ -3621,6 +3776,8 @@ func (f *fakeUserNotificationRouteRepository) ListByUserEvent(a0 context.Context
 }
 
 type fakeUserRepository struct{ w *World }
+
+var _ repository.UserRepository = (*fakeUserRepository)(nil)
 
 func (f *fakeUserRepository) CountAdmins(a0 context.Context) (r0 int64, r1 error) {
 	f.w.call("UserRepository", "CountAdmins", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
@@ -3719,6 +3876,8 @@ func (f *fakeUserRepository) UpdateUsername(a0 context.Context, a1 string, a2 st
 
 type fakeWebDomainAliasRepository struct{ w *World }
 
+var _ repository.WebDomainAliasRepository = (*fakeWebDomainAliasRepository)(nil)
+
 func (f *fakeWebDomainAliasRepository) Create(a0 context.Context, a1 *models.WebDomainAlias) (r0 error) {
 	f.w.call("WebDomainAliasRepository", "Create", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0})
 	return
@@ -3760,6 +3919,8 @@ func (f *fakeWebDomainAliasRepository) ListHostnamesByDomainID(a0 context.Contex
 }
 
 type fakeWebPushSubscriptionRepository struct{ w *World }
+
+var _ repository.WebPushSubscriptionRepository = (*fakeWebPushSubscriptionRepository)(nil)
 
 func (f *fakeWebPushSubscriptionRepository) DeleteByEndpoint(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("WebPushSubscriptionRepository", "DeleteByEndpoint", []string{"ctx", "endpoint"}, []any{a0, a1}, []any{&r0})
@@ -3803,6 +3964,8 @@ func (f *fakeWebPushSubscriptionRepository) Upsert(a0 context.Context, a1 *model
 
 type fakeWebTemplateRepository struct{ w *World }
 
+var _ repository.WebTemplateRepository = (*fakeWebTemplateRepository)(nil)
+
 func (f *fakeWebTemplateRepository) Create(a0 context.Context, a1 *models.WebTemplate) (r0 error) {
 	f.w.call("WebTemplateRepository", "Create", []string{"ctx", "tmpl"}, []any{a0, a1}, []any{&r0})
 	return
@@ -3830,6 +3993,8 @@ func (f *fakeWebTemplateRepository) Update(a0 context.Context, a1 *models.WebTem
 
 type fakeWebhookEndpointRepository struct{ w *World }
 
+var _ repository.WebhookEndpointRepository = (*fakeWebhookEndpointRepository)(nil)
+
 func (f *fakeWebhookEndpointRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("WebhookEndpointRepository", "Delete", []string{"ctx", "channelID"}, []any{a0, a1}, []any{&r0})
 	return
@@ -3851,6 +4016,8 @@ func (f *fakeWebhookEndpointRepository) RecordSuccess(a0 context.Context, a1 str
 }
 
 type fakeWordPressInstallRepository struct{ w *World }
+
+var _ repository.WordPressInstallRepository = (*fakeWordPressInstallRepository)(nil)
 
 func (f *fakeWordPressInstallRepository) CountCacheEnabledByDomainID(a0 context.Context, a1 string, a2 string) (r0 int64, r1 error) {
 	f.w.call("WordPressInstallRepository", "CountCacheEnabledByDomainID", []string{"ctx", "domainID", "excludeID"}, []any{a0, a1, a2}, []any{&r0, &r1})
@@ -3953,6 +4120,8 @@ func (f *fakeWordPressInstallRepository) UpdateStatus(a0 context.Context, a1 str
 }
 
 type fakeYARACustomRuleRepository struct{ w *World }
+
+var _ repository.YARACustomRuleRepository = (*fakeYARACustomRuleRepository)(nil)
 
 func (f *fakeYARACustomRuleRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("YARACustomRuleRepository", "Delete", []string{"ctx", "filename"}, []any{a0, a1}, []any{&r0})

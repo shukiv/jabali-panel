@@ -58,6 +58,9 @@ func main() {
 		}
 		fake := "fake" + name
 		fmt.Fprintf(&body, "type %s struct{ w *World }\n\n", fake)
+		// A repository change that leaves this fake behind fails to compile:
+		// run go generate in authztest.
+		fmt.Fprintf(&body, "var _ repository.%s = (*%s)(nil)\n\n", name, fake)
 		for i := 0; i < it.NumMethods(); i++ {
 			m := it.Method(i)
 			if !m.Exported() {
