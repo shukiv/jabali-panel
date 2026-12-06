@@ -64,7 +64,7 @@ the tests that keep it there.
    tenant on it, through a test hook only the middleware package's tests
    can set, or when it is under `/api/v1/admin`.
 
-   At the start: 471 routes, 90 Users and 381 Server. These 75 Server
+   At the start: 475 routes, 90 Users and 385 Server. These 75 Server
    routes could be either and need Shuki's call:
    - Tenants' backups and restores, run server-wide (29):
      `/admin/backups*`, `/admin/backup-runs*`, `/admin/backup-schedules*`,
@@ -91,7 +91,7 @@ the tests that keep it there.
      alike, a 400 on the empty body, or a 5xx from the stub database. These
      are pinned in a golden file.
 
-   At the start: 174 proven, 67 scoped lists, 111 inconclusive, and 2
+   At the start: 175 proven, 68 scoped lists, 111 inconclusive, and 2
    violations. Both are allowed, each checked by hand and scoped to the
    caller (`CancelPending(id, userID)`; the agent's file job lookup by the
    caller's username).
@@ -128,5 +128,5 @@ the tests that keep it there.
 - A new route under `/admin`, or a new `RequireAdmin` route, fails CI until
   it is classed.
 - A new inline admin-or-owner check fails CI.
-- The harness and the guard add about 15 and 60 seconds to the test run.
+- The harness and the guard add about 15 and 60 to 100 seconds to the test run.
   The guard type-checks two packages from source.
