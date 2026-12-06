@@ -2212,7 +2212,7 @@ const TopSourcesCard = () => {
         />
       ) : (
         <Space direction="vertical" size={6} style={{ width: "100%" }}>
-          {rows.map((r, i) => {
+          {rows.map((r) => {
             const pct = maxCount > 0 ? Math.round((r.count / maxCount) * 100) : 0;
             return (
               <div key={`${r.scope}:${r.value}`}>
@@ -2224,9 +2224,6 @@ const TopSourcesCard = () => {
                     fontSize: 13,
                   }}
                 >
-                  <Typography.Text type="secondary" style={{ width: 24 }}>
-                    #{i + 1}
-                  </Typography.Text>
                   <Typography.Text
                     strong
                     style={{ flex: "1 1 auto", fontFamily: "monospace" }}
@@ -2257,7 +2254,6 @@ const TopSourcesCard = () => {
                     background: "var(--ant-color-fill-tertiary, rgba(0,0,0,0.06))",
                     borderRadius: 2,
                     overflow: "hidden",
-                    marginLeft: 32,
                   }}
                 >
                   <div
@@ -2336,7 +2332,7 @@ const AlertsOverTimeCard = () => {
           </Typography.Text>
         </Space>
         <div style={{ width: "100%", overflowX: "auto" }}>
-          <Sparkline data={points} width={920} height={160} filled />
+          <Sparkline data={points} width={920} height={160} filled fluid />
         </div>
       </Space>
     </Card>

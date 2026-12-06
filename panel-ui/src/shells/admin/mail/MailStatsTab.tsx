@@ -122,7 +122,7 @@ const ChartCard = ({
 }) => (
   <Card size="small" title={title}>
     {data.length > 1 ? (
-      <Sparkline data={data} width={320} height={64} formatY={formatY} />
+      <Sparkline data={data} width={320} height={64} formatY={formatY} fluid />
     ) : (
       <Typography.Text type="secondary">
         Collecting — appears after a few samples.
