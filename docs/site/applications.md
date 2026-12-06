@@ -120,7 +120,8 @@ without Docker. They are off until an administrator turns them on in
 **Server Settings → Apps** (`node_apps_enabled`, or
 `jabali settings set node_apps_enabled=true`). Turning them on installs
 nothing: they run on the server's Node.js 22 from NodeSource, which the
-system's updates keep patched. No other Node.js version is offered.
+system's updates keep patched. An administrator can also add Node.js 24
+and 26 (see **Node.js versions** below).
 
 In the panel, a user creates one on the Python Apps page with **Create app**.
 The page is named for the runtimes that are on: **Python Apps**, **Node.js
@@ -185,6 +186,14 @@ refuses `PORT` and `HOST`.
   port can be opened only by the account and system users such as nginx,
   and answers only from a process in the account's slice (see
   [Security](./security.md)).
+- **Node.js version.** A new app runs on 22 unless the dialog's
+  **Node.js** field picks a version the administrator added. **Node.js
+  version** in a Node.js app's menu moves it to another one: within a
+  minute the app installs its dependencies again, runs its build on the new
+  version and restarts. While a build is running, the change is refused
+  until that build ends. On 24 or 26, `node` and `npm` on the app's `PATH`
+  are that version, in the app and in its build; the panel's `PATH` line
+  comes after the app's own environment, so it wins.
 - The framework catalog has Python apps only.
 
 ```bash
@@ -192,7 +201,42 @@ jabali python-app create --runtime node --domain example.com --name api \
   --app-root domains/example.com/api --entrypoint server.js
 jabali python-app create --runtime node --app-type npm --domain example.com \
   --name web --app-root domains/example.com/web   # runs npm run start
+jabali python-app create --runtime node --node-version 24 --domain example.com \
+  --name next --app-root domains/example.com/next --app-type npm
 jabali python-app rebuild <app-id>          # build again after a code change
+jabali python-app node-version <app-id> 26  # move an app to Node.js 26
+```
+
+### Node.js versions
+
+Node.js 22 is the server's own and is always there. An administrator adds
+24 or 26 in **Server Settings → Apps → Node.js Versions** (**Install**), or
+with `jabali node version install 24`. The server downloads the latest
+release of that version from nodejs.org, checks its signature against the
+Node.js release keys and its checksum, and installs it under
+`/opt/jabali/node`. The install runs in the background; the card shows when
+it is done.
+
+- **Updates.** Every day the server moves each added version to its latest
+  release and restarts the apps on a version that changed (no rebuild: a
+  release within a version keeps its compatibility). **Update now** on the
+  card, `jabali node version update`, or **Run now** on the "Node.js
+  versions update" system job does the same at once. With no version added,
+  nothing is downloaded.
+- **Failures.** A failed install or update changes nothing, the card shows
+  the error on that version's row, and the administrators get the "Node.js
+  install or update failed" notification. A run that finds another install or
+  update already running is skipped without one. A release signed by a key the server does
+  not know yet is refused until a Jabali update adds the key.
+- **Remove.** **Remove** (or `jabali node version remove 24`) is refused
+  while any app runs on that version: move those apps first. 22 can't be
+  removed.
+
+```bash
+jabali node version list
+jabali node version install 26
+jabali node version update
+jabali node version remove 26
 ```
 
 ## Database admin tooling

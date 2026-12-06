@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appRuntimes, createAppBody, nodeEntrypointRe, npmScriptRe, type CreateAppForm } from "./usePythonApps";
+import { appRuntimes, createAppBody, nodeEntrypointRe, nodeVersionErrorMessage, npmScriptRe, type CreateAppForm } from "./usePythonApps";
 
 // ADR-0175: Node.js apps on the Application Manager. createAppBody builds the
 // create request from the fields each runtime has, so a Node.js app never
@@ -32,6 +32,14 @@ describe("createAppBody", () => {
       media_url: undefined,
       media_root: undefined,
     });
+  });
+
+  it("sends the Node.js major chosen in the dialog (ADR-0182)", () => {
+    expect(createAppBody("node", { ...filled, node_version: "24", app_type: "node", entrypoint: "server.js" }).node_version).toBe("24");
+  });
+
+  it("never sends a Node.js major with a Python app", () => {
+    expect(createAppBody("python", { ...filled, node_version: "24" })).not.toHaveProperty("node_version");
   });
 
   it("never sends wsgi/asgi as a Node.js app type", () => {
@@ -106,5 +114,20 @@ describe("Node.js entrypoint rules", () => {
     for (const bad of ["", "-start", "start; rm -rf ~", "start prod", "a".repeat(65)]) {
       expect(npmScriptRe.test(bad), bad).toBe(false);
     }
+  });
+});
+
+describe("nodeVersionErrorMessage", () => {
+  it("says to wait for a running build", () => {
+    expect(nodeVersionErrorMessage({ response: { status: 409, data: { error: "build_running" } } })).toBe(
+      "The app is building. Change its Node.js version once that build has finished.",
+    );
+  });
+
+  it("gives the server's reason otherwise", () => {
+    expect(nodeVersionErrorMessage({ response: { status: 400, data: { error: "node_version_not_installed", detail: "Node.js 26 is not installed on this server" } } })).toBe(
+      "Node.js version change failed: Node.js 26 is not installed on this server",
+    );
+    expect(nodeVersionErrorMessage(undefined)).toBe("Node.js version change failed");
   });
 });

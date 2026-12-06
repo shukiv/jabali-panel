@@ -1880,6 +1880,11 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Reconciler: deps.Reconciler,
 				Catalog:    deps.PyFrameworks,
 			})
+			// Discussion #2701 (ADR-0182): the Node.js majors apps can run on.
+			api.RegisterAdminNodeVersionRoutes(v1, api.AdminNodeVersionsConfig{
+				Agent: deps.Agent,
+				Apps:  deps.PythonApps,
+			})
 		}
 		// GH #2276 (ADR-0176): Composer runs of a domain. Starting one takes a
 		// per-user budget: each is a Composer process on the server.

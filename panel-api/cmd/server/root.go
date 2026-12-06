@@ -149,6 +149,7 @@ func newRootCmd() *cobra.Command {
 		newDockerAppCmd(),
 		newAutomationTokenCmd(),
 		newPythonAppCmd(),
+		newNodeCmd(),
 		newSettingsCmd(),
 		newFreeHostnameCmd(),
 		newCrowdsecCmd(),

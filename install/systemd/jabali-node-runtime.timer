@@ -1,0 +1,15 @@
+[Unit]
+Description=Daily Jabali Node.js runtimes update
+Documentation=https://github.com/shukiv/jabali-panel/blob/main/docs/adr/0182-node-version-selector.md
+
+[Timer]
+# Daily, spread over 4 hours so every server does not fetch from nodejs.org
+# at the same time. Persistent: a run missed while the server was off happens
+# at the next boot.
+OnCalendar=daily
+RandomizedDelaySec=4h
+Persistent=true
+Unit=jabali-node-runtime.service
+
+[Install]
+WantedBy=timers.target

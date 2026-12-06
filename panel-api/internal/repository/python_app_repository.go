@@ -31,6 +31,9 @@ type PythonAppRepository interface {
 	// MarkScaffolded stamps scaffolded_at=now so the reconciler's one-shot
 	// framework scaffold never re-runs over the tenant's code.
 	MarkScaffolded(ctx context.Context, id string) error
+	// SetPythonVersion sets the python_version column alone: a Node.js
+	// app's major (ADR-0182).
+	SetPythonVersion(ctx context.Context, id, version string) error
 	Delete(ctx context.Context, id string) error
 
 	// env
@@ -109,6 +112,12 @@ func (r *pythonAppRepo) MarkScaffolded(ctx context.Context, id string) error {
 	return translate(r.db.WithContext(ctx).Model(&models.PythonApp{}).
 		Where("id = ?", id).
 		Update("scaffolded_at", gorm.Expr("CURRENT_TIMESTAMP")).Error)
+}
+
+func (r *pythonAppRepo) SetPythonVersion(ctx context.Context, id, version string) error {
+	return translate(r.db.WithContext(ctx).Model(&models.PythonApp{}).
+		Where("id = ?", id).
+		Update("python_version", version).Error)
 }
 
 func (r *pythonAppRepo) Delete(ctx context.Context, id string) error {

@@ -1,7 +1,7 @@
 # ADR-0175: Node.js apps on the Application Manager (runtime `node`)
 
 **Date**: 2026-10-20
-**Status**: Accepted (2026-10-22)
+**Status**: Accepted (2026-10-22); the "Node version" decision is partially superseded by [ADR-0182](0182-node-version-selector.md) (admin-added Node.js 24 and 26)
 **Deciders**: shuki + Claude
 **Related**: ADR-0131 (Python Application Manager), ADR-0084 (per-user
 egress firewall), M18 (per-user cgroup slices), the Docker-app subsystem.

@@ -91,6 +91,11 @@ const MsgMailServerNotInstalled = "mail server not installed"
 // waits for it instead of installing the same module beside it.
 const MsgServerInstallerRunning = "the server installer is still running and installs this module itself"
 
+// MsgNodeRuntimeBusy is the CodeFailedPrecondition message the node.runtime
+// verbs return while another Node.js install, update or remove runs. The CLI
+// does not alert on it: the run that holds the lock goes on (ADR-0182).
+const MsgNodeRuntimeBusy = "another Node.js install, update or remove is running"
+
 // MsgCrowdSecNotInstalled is the CodeFailedPrecondition message a CrowdSec
 // verb returns on a box with no cscli (installed without the security
 // module). Asking again gets the same answer, so the panel's login allowlist

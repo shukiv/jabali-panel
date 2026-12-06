@@ -3392,6 +3392,43 @@ ensure_security_feed_timer() {
   fi
 }
 
+# ensure_node_runtime_timer — install jabali-node-runtime.timer, which runs
+# `jabali node version update` daily: each Node.js major an admin installed for
+# apps (24, 26 under /opt/jabali/node, ADR-0182) gets its latest release, and
+# the apps on a major that changed restart. With none installed a run does
+# nothing and makes no network call. This starts no run itself: it runs before
+# `jabali update` restarts the agent, which would cut the run short and alert
+# the admins for nothing. Also makes sure gpgv, which checks the release
+# signature, is there. Never fails the caller.
+ensure_node_runtime_timer() {
+  local src_dir="${REPO_DIR:-/opt/jabali-panel}/install/systemd"
+  local unit_dir=/etc/systemd/system
+  local u changed=0
+  if ! command -v gpgv >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gpgv >/dev/null 2>&1 \
+      || _warn "gpgv install failed — Node.js version installs fail until it is there (apt-get install gpgv)"
+  fi
+  for u in jabali-node-runtime.service jabali-node-runtime.timer; do
+    if [[ ! -f "$src_dir/$u" ]]; then
+      _warn "$u missing from $src_dir — Node.js versions update not installed"
+      return 0
+    fi
+  done
+  for u in jabali-node-runtime.service jabali-node-runtime.timer; do
+    if ! cmp -s "$src_dir/$u" "$unit_dir/$u"; then
+      install -m 0644 -o root -g root "$src_dir/$u" "$unit_dir/$u" && changed=1
+    fi
+  done
+  if ((changed)); then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  if systemctl enable --now jabali-node-runtime.timer >/dev/null 2>&1; then
+    _ok "Node.js versions: updated daily (jabali-node-runtime.timer)"
+  else
+    _warn "jabali-node-runtime.timer enable failed — check 'journalctl -u jabali-node-runtime.timer'"
+  fi
+}
+
 
 # ---------- systemd slices: jabali root + user container ----------------------
 
@@ -18892,6 +18929,7 @@ provision_new_software() {
   # CVE-2026-109619 were fixed in the October 21 PHP releases).
   ensure_security_updates 1
   ensure_security_feed_timer
+  ensure_node_runtime_timer
   # Also on UPDATE, not just fresh install: `jabali update` runs this trimmed
   # path, not main(), so wiring the call only into main() left every EXISTING
   # host — the ones that have been downloading to predictable /tmp paths for
@@ -19742,6 +19780,7 @@ main() {
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
   ensure_security_feed_timer  # hourly security advisory check
+  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
   # M48 Phase 8 (opt-in): install_docker_engine no longer runs on
   # fresh install. Operator flips server_settings.docker_marketplace_enabled
   # in Server Settings; panel-api dispatches docker.install which
@@ -20095,6 +20134,8 @@ EOF
     jabali-crowdsec-hub-refresh.service \
     jabali-security-feed.timer \
     jabali-security-feed.service \
+    jabali-node-runtime.timer \
+    jabali-node-runtime.service \
     jabali-notify@.service; do
     systemctl stop    "$svc" 2>/dev/null || true
     systemctl disable "$svc" 2>/dev/null || true
@@ -20149,6 +20190,8 @@ EOF
   rm -f  /etc/systemd/system/jabali-aide-check.timer
   rm -f  /etc/systemd/system/jabali-security-feed.service
   rm -f  /etc/systemd/system/jabali-security-feed.timer
+  rm -f  /etc/systemd/system/jabali-node-runtime.service
+  rm -f  /etc/systemd/system/jabali-node-runtime.timer
   rm -f  /etc/systemd/system/jabali-notify@.service
   rm -f  /etc/systemd/system/jabali-firehol-blocklists.service
   rm -f  /etc/systemd/system/jabali-firehol-blocklists.timer

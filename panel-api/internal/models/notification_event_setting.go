@@ -143,6 +143,13 @@ var AllNotificationEventKinds = []NotificationEventKindMeta{
 		DefaultOn:   true,
 	},
 	{
+		Kind:        "node.runtime.update.fail",
+		Label:       "Node.js install or update failed",
+		Description: "Installing a Node.js major for apps, or the daily update to its newest patch, failed (a download, signature or checksum problem, or a release signed by a key this Jabali doesn't pin yet). Nothing changed: apps keep the release they run.",
+		Severity:    "error",
+		DefaultOn:   true,
+	},
+	{
 		Kind:        "backup.limit.reached",
 		Label:       "Tenant backup limit reached",
 		Description: "A tenant hit their package's max_backups cap. Depending on the package retention policy the backup was blocked (reject) or the oldest was auto-pruned (prune). Notifies the tenant and admins. Not sent when a schedule with a keep count removes its own oldest backup to make room.",

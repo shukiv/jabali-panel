@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -46,18 +47,20 @@ var (
 	cliNpmScriptRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`)
 )
 
-// cliNodeVersion is the one Node.js major apps run on (ADR-0175).
-const cliNodeVersion = "22"
+// cliNodeVersion is the Node.js major an app gets when it names none: the
+// system's (ADR-0175). An installed major is allowed too (ADR-0182).
+const cliNodeVersion = nodeversions.System
 
 // cliNodeCreate fills and checks a --runtime node create, as the API's
-// normalizeNodeCreate does: Node.js 22, app type node (a script, the default)
+// normalizeNodeCreate does: an allowlisted Node.js major (installed: the
+// caller checks with the agent), app type node (a script, the default)
 // or npm (a package.json script, "start" by default), no framework.
 func cliNodeCreate(appType, entry *string, nodeVersion, framework string, appTypeSet bool) error {
 	if framework != "" {
 		return fmt.Errorf("--framework is for Python apps only")
 	}
-	if nodeVersion != cliNodeVersion {
-		return fmt.Errorf("invalid --node-version %q (Node.js apps run on Node.js %s)", nodeVersion, cliNodeVersion)
+	if !nodeversions.Allowed(nodeVersion) {
+		return fmt.Errorf("invalid --node-version %q (%s)", nodeVersion, nodeversions.Describe(nodeversions.ErrNotAllowed, nil))
 	}
 	if !appTypeSet {
 		*appType = "node"
@@ -125,6 +128,9 @@ func newPythonAppCreateCmd() *cobra.Command {
 			case "python":
 			case "node":
 				if err := cliNodeCreate(&appType, &entry, nodeVersion, framework, cmd.Flags().Changed("app-type")); err != nil {
+					return err
+				}
+				if err := cliCheckNodeVersion(nodeVersion); err != nil {
 					return err
 				}
 				pyVersion = nodeVersion // python_version holds a Node.js app's major
@@ -289,7 +295,7 @@ func newPythonAppCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&domain, "domain", "", "domain name to mount on (resolved to its id)")
 	cmd.Flags().StringVar(&runtime, "runtime", "python", "python|node")
 	cmd.Flags().StringVar(&pyVersion, "python-version", "", "Python version, e.g. 3.12 (required for --runtime python)")
-	cmd.Flags().StringVar(&nodeVersion, "node-version", cliNodeVersion, "Node.js major for --runtime node (only "+cliNodeVersion+")")
+	cmd.Flags().StringVar(&nodeVersion, "node-version", cliNodeVersion, "Node.js major for --runtime node: "+cliNodeVersion+" (the system's) or an installed one (jabali node version list)")
 	cmd.Flags().StringVar(&appType, "app-type", "wsgi", "wsgi|asgi; for --runtime node: node (default) or npm")
 	cmd.Flags().StringVar(&entry, "entrypoint", "", "module:callable, e.g. myapp.wsgi:application (required unless --framework); for --runtime node: a script like server.js, or with --app-type npm a package.json script (default start)")
 	cmd.Flags().StringVar(&framework, "framework", "", "marketplace slug (e.g. django, flask, fastapi); derives app-type/entrypoint and scaffolds the starter")

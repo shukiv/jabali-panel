@@ -1,7 +1,7 @@
 // NodeAppsCard — opt-in toggle for Node.js apps on the Application Manager
 // (ADR-0175). Sits next to PythonAppsCard. Flipping it persists
 // node_apps_enabled; nothing is installed, since Node.js 22 is already on the
-// server.
+// server. Other majors are added in NodeVersionsCard (ADR-0182).
 import { App, Card, Space, Switch, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 
@@ -53,9 +53,9 @@ export function NodeAppsCard() {
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
           Let users run Node.js web apps on their domains from the same page as
           Python apps. Each app runs as an isolated per-user service behind
-          nginx, on the server&apos;s Node.js 22. Turning this on installs
-          nothing. Node.js apps count against the package&apos;s Python app
-          limit.
+          nginx, on the server&apos;s Node.js 22 or a version added below.
+          Turning this on installs nothing. Node.js apps count against the
+          package&apos;s Python app limit.
         </Typography.Paragraph>
         <Space>
           <Switch

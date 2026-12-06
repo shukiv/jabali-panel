@@ -38,13 +38,16 @@ import {
   createAppBody,
   fetchPythonAppLogs,
   nodeEntrypointRe,
+  nodeVersionErrorMessage,
   npmScriptRe,
   useControlPythonApp,
   useCreatePythonApp,
   useDeletePythonApp,
   useFrameworks,
+  useNodeVersions,
   usePythonApps,
   usePythonVersions,
+  useSetNodeVersion,
   useSetPythonAppStatic,
   versionsForFramework,
 } from "./usePythonApps";
@@ -90,6 +93,37 @@ export function PythonAppsPage() {
   );
   const del = useDeletePythonApp();
   const control = useControlPythonApp();
+  // ADR-0182: 22 always, plus the majors the admin installed.
+  const nodeVersions = useNodeVersions(nodeOn);
+  const nodeVersionOptions = useMemo(
+    () =>
+      (nodeVersions.data?.length
+        ? nodeVersions.data
+        : [{ major: NODE_APP_VERSION, label: `${NODE_APP_VERSION} (system)` }]
+      ).map((m) => ({ value: m.major, label: m.label })),
+    [nodeVersions.data],
+  );
+  const setNodeVersion = useSetNodeVersion();
+  const [nodeVersionApp, setNodeVersionApp] = useState<PythonApp | null>(null);
+  const [nodeVersionChoice, setNodeVersionChoice] = useState(NODE_APP_VERSION);
+  const openNodeVersion = (app: PythonApp) => {
+    setNodeVersionChoice(app.python_version);
+    setNodeVersionApp(app);
+  };
+  const submitNodeVersion = async () => {
+    if (!nodeVersionApp) return;
+    if (nodeVersionChoice === nodeVersionApp.python_version) {
+      setNodeVersionApp(null);
+      return;
+    }
+    try {
+      await setNodeVersion.mutateAsync({ id: nodeVersionApp.id, node_version: nodeVersionChoice });
+      message.success(`${nodeVersionApp.name} moves to Node.js ${nodeVersionChoice}: it rebuilds and restarts within a minute.`);
+      setNodeVersionApp(null);
+    } catch (e) {
+      message.error(nodeVersionErrorMessage(e));
+    }
+  };
 
   const domains = useQuery({
     queryKey: ["domains", "for-pyapps"],
@@ -324,6 +358,7 @@ export function PythonAppsPage() {
                 { key: "stop", label: "Stop", icon: <PauseCircleOutlined />, onClick: () => void doControl(r.id, "stop") },
                 { key: "logs", label: "Logs", icon: <FileTextOutlined />, onClick: () => void openLogs(r) },
                 { key: "env", label: "Environment", icon: <SettingOutlined />, onClick: () => setEnvApp(r) },
+                { key: "node-version", label: "Node.js version", icon: <CodeOutlined />, onClick: () => openNodeVersion(r), hidden: r.runtime !== "node" },
                 { key: "static", label: "Static & media", icon: <FolderOpenOutlined />, onClick: () => openStatic(r) },
                 {
                   key: "delete",
@@ -410,7 +445,7 @@ export function PythonAppsPage() {
         okText={t("pythonappspage.create")}
         confirmLoading={create.isPending}
       >
-        <Form form={form} layout="vertical" initialValues={{ app_type: "wsgi", base_uri: "/" }}>
+        <Form form={form} layout="vertical" initialValues={{ app_type: "wsgi", base_uri: "/", node_version: NODE_APP_VERSION }}>
           {runtimes.length > 1 && !installFw && (
             <Form.Item label="Runtime">
               <Radio.Group
@@ -440,12 +475,15 @@ export function PythonAppsPage() {
           </Form.Item>
           <Space style={{ width: "100%" }} size="middle">
             {runtime === "node" ? (
-              <Form.Item label="Node.js" tooltip="Node.js apps run on the server's Node.js 22">
+              <Form.Item
+                name="node_version"
+                label="Node.js"
+                tooltip="22 is the server's own Node.js. Other versions are listed once the server administrator has added them."
+              >
                 <Select
-                  style={{ width: 120 }}
-                  value={NODE_APP_VERSION}
-                  disabled
-                  options={[{ value: NODE_APP_VERSION, label: NODE_APP_VERSION }]}
+                  style={{ width: 140 }}
+                  loading={nodeVersions.isLoading}
+                  options={nodeVersionOptions}
                 />
               </Form.Item>
             ) : (
@@ -621,6 +659,28 @@ export function PythonAppsPage() {
         <pre style={{ maxHeight: 480, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>
           {logsText}
         </pre>
+      </Modal>
+
+      <Modal
+        title={nodeVersionApp ? `Node.js version — ${nodeVersionApp.name}` : "Node.js version"}
+        open={nodeVersionApp !== null}
+        onCancel={() => setNodeVersionApp(null)}
+        onOk={() => void submitNodeVersion()}
+        okText="Save"
+        confirmLoading={setNodeVersion.isPending}
+      >
+        <Typography.Paragraph type="secondary">
+          The app installs its dependencies again, runs its build on the new
+          version and restarts. It can answer with errors while it builds.
+        </Typography.Paragraph>
+        <Select
+          style={{ width: 180 }}
+          aria-label="Node.js version"
+          value={nodeVersionChoice}
+          onChange={setNodeVersionChoice}
+          loading={nodeVersions.isLoading}
+          options={nodeVersionOptions}
+        />
       </Modal>
 
       <PythonAppEnvDrawer app={envApp} onClose={() => setEnvApp(null)} />

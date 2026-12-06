@@ -87,8 +87,8 @@ func validateNodeAppParams(p nodeAppApplyParams) error {
 	if hasCtrl(p.AppRoot) {
 		return bad("control characters not allowed")
 	}
-	if p.NodeVersion != nodeAppVersion {
-		return bad("node_version must be " + nodeAppVersion)
+	if p.NodeVersion != nodeAppVersion && !nodeRuntimeAllowed(p.NodeVersion) {
+		return bad(fmt.Sprintf("node_version must be %s or one of %s", nodeAppVersion, strings.Join(nodeRuntimeMajors, ", ")))
 	}
 	switch p.AppType {
 	case "node":
@@ -119,8 +119,11 @@ func nodeAppApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if err := validateNodeAppParams(p); err != nil {
 		return nil, err
 	}
-	for _, bin := range []string{nodeBin, npmBin} {
+	for _, bin := range []string{nodeAppNodeBin(p), nodeAppNpmBin(p)} {
 		if !fileExists(bin) {
+			if p.NodeVersion != nodeAppVersion {
+				return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "Node.js " + p.NodeVersion + " is not installed on this server (" + bin + " is missing); an admin installs it in Server Settings"}
+			}
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "Node.js is not installed on this server (" + bin + " is missing)"}
 		}
 	}
@@ -170,21 +173,53 @@ var nodeAppListening = func(port int) bool {
 	return true
 }
 
+// nodeAppNodeBin and nodeAppNpmBin are the app's Node.js and npm: the
+// system's for 22, the installed major's current release otherwise
+// (ADR-0182).
+func nodeAppNodeBin(p nodeAppApplyParams) string {
+	if p.NodeVersion == nodeAppVersion {
+		return nodeBin
+	}
+	return nodeRuntimeBin(p.NodeVersion)
+}
+
+func nodeAppNpmBin(p nodeAppApplyParams) string {
+	if p.NodeVersion == nodeAppVersion {
+		return npmBin
+	}
+	return filepath.Join(nodeRuntimeRoot, p.NodeVersion, "current", "bin", "npm")
+}
+
+// nodeAppPATH is the PATH an app on an installed major runs and builds
+// with: its Node.js first, so npm, npx and every "#!/usr/bin/env node"
+// script find it, not the system's 22. "" for 22, whose apps keep the
+// default PATH.
+func nodeAppPATH(p nodeAppApplyParams) string {
+	if p.NodeVersion == nodeAppVersion {
+		return ""
+	}
+	return filepath.Dir(nodeAppNodeBin(p)) + ":/usr/local/bin:/usr/bin:/bin"
+}
+
 // renderNodeEnvFile writes the tenant's variables, then the ones the unit
-// depends on. NODE_ENV comes first, so an app can set its own; PORT and HOST
-// come last, and in an EnvironmentFile the later line wins.
+// depends on. NODE_ENV comes first, so an app can set its own; PATH (on an
+// installed major), PORT and HOST come last, and in an EnvironmentFile the
+// later line wins.
 func renderNodeEnvFile(p nodeAppApplyParams) string {
 	var b strings.Builder
 	b.WriteString("NODE_ENV=production\n")
 	writeEnvLines(&b, p.Env, func(k string) bool { return validEnvKey(k) && k != "PORT" && k != "HOST" })
+	if path := nodeAppPATH(p); path != "" {
+		b.WriteString("PATH=" + path + "\n")
+	}
 	fmt.Fprintf(&b, "PORT=%d\nHOST=127.0.0.1\n", p.Port)
 	return b.String()
 }
 
 func renderNodeUnit(p nodeAppApplyParams, appRoot, envPath string) string {
-	start := nodeBin + " " + p.Entrypoint
+	start := nodeAppNodeBin(p) + " " + p.Entrypoint
 	if p.AppType == "npm" {
-		start = npmBin + " run " + p.Entrypoint
+		start = nodeAppNpmBin(p) + " run " + p.Entrypoint
 	}
 	return renderAppUnit(appUnitSpec{
 		Runtime: "Node.js", AppID: p.AppID, Username: p.Username, AppRoot: appRoot, EnvPath: envPath,
@@ -241,6 +276,7 @@ func planNodeBuild(p nodeAppApplyParams, scope *filesafe.Scope, appRoot, stateDi
 		return pl, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 	pl.lockfile = lockfile
+	sum = nodeBuildKey(p, sum)
 	if prev, _ := os.ReadFile(pl.marker); strings.TrimSpace(string(prev)) == sum {
 		return pl, nil
 	}
@@ -298,9 +334,15 @@ func runNodeBuild(ctx context.Context, p nodeAppApplyParams, pl nodeBuildPlan) e
 		writeReqFail(pl.failMarker, pl.sha, msg, time.Now())
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: msg}
 	}
-	install := []string{npmBin, "install"}
+	// On an installed major npm runs with that major first on PATH (set
+	// through env: sudo's secure_path would put the system's 22 first).
+	npm := []string{nodeAppNpmBin(p)}
+	if path := nodeAppPATH(p); path != "" {
+		npm = []string{"PATH=" + path, nodeAppNpmBin(p)}
+	}
+	install := append(append([]string(nil), npm...), "install")
 	if pl.lockfile {
-		install = []string{npmBin, "ci"}
+		install = append(append([]string(nil), npm...), "ci")
 	}
 	cache := "--cache=" + filepath.Join(pl.appRoot, ".npm")
 	install = append(install, cache, "--no-audit", "--no-fund", "--no-update-notifier")
@@ -308,10 +350,11 @@ func runNodeBuild(ctx context.Context, p nodeAppApplyParams, pl nodeBuildPlan) e
 		install = append(install, "--omit=dev")
 	}
 	if out, err := runAsUserInSlice(ctx, p.AppID, p.Username, pl.appRoot, install...); err != nil {
-		return fail("npm "+install[1], out, err)
+		return fail("npm "+install[len(npm)], out, err)
 	}
 	if pl.hasBuild {
-		if out, err := runAsUserInSlice(ctx, p.AppID, p.Username, pl.appRoot, npmBin, "run", "build", cache, "--no-update-notifier"); err != nil {
+		build := append(append([]string(nil), npm...), "run", "build", cache, "--no-update-notifier")
+		if out, err := runAsUserInSlice(ctx, p.AppID, p.Username, pl.appRoot, build...); err != nil {
 			return fail("npm run build", out, err)
 		}
 	}
@@ -320,13 +363,24 @@ func runNodeBuild(ctx context.Context, p nodeAppApplyParams, pl nodeBuildPlan) e
 	sha := pl.sha
 	if dir, err := pl.scope.OpenDirInScope(pl.appRoot); err == nil {
 		if _, sum, _, err := nodeManifests(dir); err == nil {
-			sha = sum
+			sha = nodeBuildKey(p, sum)
 		}
 		_ = dir.Close()
 	}
 	_ = os.WriteFile(pl.marker, []byte(sha), 0o640)
 	_ = os.Remove(pl.failMarker)
 	return nil
+}
+
+// nodeBuildKey is what the build marker records for these manifests: their
+// sha, and on an installed major the major too, so moving an app to another
+// major rebuilds its dependencies (native modules are built per major). A
+// 22 app's key is the sha alone, as before majors existed.
+func nodeBuildKey(p nodeAppApplyParams, sum string) string {
+	if p.NodeVersion == nodeAppVersion {
+		return sum
+	}
+	return sum + ":node" + p.NodeVersion
 }
 
 // packageHasScript reports whether package.json (its content) defines
