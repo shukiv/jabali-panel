@@ -14,6 +14,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbconsoleops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sso"
 )
 
 // SSOPhpMyAdminHandlerConfig plugs the phpMyAdmin SSO handler into the router.
@@ -142,6 +143,8 @@ func ssoIssueFailure(err error) (status int, code, outcome string) {
 		return http.StatusBadRequest, "unknown_engine", "unauthorized:unknown_engine"
 	case errors.Is(err, dbconsoleops.ErrConsoleEngine):
 		return http.StatusBadRequest, "unsupported_engine", "unauthorized:unsupported_engine"
+	case errors.Is(err, sso.ErrAccountSuspended):
+		return http.StatusConflict, "account_suspended", "unauthorized:account_suspended"
 	}
 	if outcome := dbconsoleops.Outcome(err); outcome != "" {
 		return http.StatusInternalServerError, "internal", outcome

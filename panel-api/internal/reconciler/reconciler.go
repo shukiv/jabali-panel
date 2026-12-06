@@ -2148,6 +2148,11 @@ func (r *Reconciler) reconcileMysqlAdminShadow(ctx context.Context) {
 		if user.Username == nil || *user.Username == "" || user.IsAdmin {
 			continue
 		}
+		// A suspended user gets no new sign-in account (sso refuses it);
+		// the backfill picks it up after unsuspend.
+		if user.Suspended {
+			continue
+		}
 
 		// Skip if mysqladmin shadow already provisioned
 		if user.MysqladminUsername != nil && *user.MysqladminUsername != "" {

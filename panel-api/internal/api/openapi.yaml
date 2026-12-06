@@ -9292,6 +9292,7 @@ paths:
         "400": { description: Invalid request }
         "403": { description: "No session, a cross-origin request, or not your database" }
         "404": { description: Database not found }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }
 
   /sso/adminer:
     post:
@@ -9312,3 +9313,4 @@ paths:
         "400": { description: Invalid request }
         "403": { description: "No session, a cross-origin request, or not your database" }
         "404": { description: Database not found }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }

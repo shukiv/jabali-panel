@@ -63,6 +63,11 @@ func (s *AdminerService) EnsurePgShadow(ctx context.Context, userID string) erro
 	if user.Username == nil || *user.Username == "" {
 		return errors.New("user has no username")
 	}
+	// The agent's ensure creates the role with LOGIN: never for a suspended
+	// owner.
+	if user.Suspended {
+		return ErrAccountSuspended
+	}
 
 	if err := s.base.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current models.User

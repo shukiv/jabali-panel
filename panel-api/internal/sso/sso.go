@@ -32,6 +32,11 @@ type Service struct {
 	tokenTTL time.Duration
 }
 
+// ErrAccountSuspended is returned for a suspended account's sign-in accounts:
+// a suspension keeps them locked, so none is made or unlocked until it is
+// lifted (suspendops releases them).
+var ErrAccountSuspended = errors.New("the account is suspended")
+
 // NewService creates a new SSO service.
 func NewService(
 	db *gorm.DB,
@@ -73,6 +78,11 @@ func (s *Service) EnsureShadow(ctx context.Context, userID string) error {
 
 	if user.Username == nil || *user.Username == "" {
 		return errors.New("user has no username")
+	}
+	// The agent's ensure creates or unlocks the account: never for a
+	// suspended owner.
+	if user.Suspended {
+		return ErrAccountSuspended
 	}
 
 	// Begin transaction with FOR UPDATE lock

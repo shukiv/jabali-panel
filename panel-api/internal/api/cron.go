@@ -493,13 +493,16 @@ func (h *cronHandler) runNow(c *gin.Context) {
 		return
 	}
 	// A suspended account's jobs don't run, not even on demand. The agent
-	// is told too, and refuses on its own.
-	suspended := false
-	if owner, err := h.cfg.Users.FindByID(ctx, job.UserID); err == nil && owner != nil && owner.Suspended {
+	// is told too, and refuses on its own. An owner that is gone is refused
+	// by jobAccount below; one that can't be read is not run.
+	owner, err := h.cfg.Users.FindByID(ctx, job.UserID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	if owner != nil && owner.Suspended {
 		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its cron jobs don't run until the suspension is lifted"})
 		return
-	} else if err != nil {
-		suspended = true // unknown: the agent refuses rather than run it
 	}
 	username, runAsRoot, ok := h.jobAccount(ctx, c, job)
 	if !ok {
@@ -540,7 +543,7 @@ func (h *cronHandler) runNow(c *gin.Context) {
 		UserID: job.UserID, Username: username, JobID: job.ID,
 		Command: job.Command, OwnedDocroots: docroots, OwnedDomains: domains,
 		WaitSeconds: cronRunNowWaitSeconds, RunAsRoot: runAsRoot,
-		AllowShellScripts: pol.ShellScripts, AccountSuspended: suspended,
+		AllowShellScripts: pol.ShellScripts, AccountSuspended: false, // refused above
 	})
 	if err != nil {
 		respondAgentErr(c, "agent_run_now_failed", err)
