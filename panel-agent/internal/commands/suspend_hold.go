@@ -50,9 +50,14 @@ func dbAccountsLockHandler(ctx context.Context, params json.RawMessage) (any, er
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("parse params: %v", err)}
 	}
+	// Every name is checked before anything runs: the state query and the
+	// KILLs only ever name these accounts, never the server's own.
 	for _, a := range p.Accounts {
 		if !dbUserNameRegex.MatchString(a) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid database account name"}
+		}
+		if err := reservedDBUserRefusal(a); err != nil {
+			return nil, err
 		}
 	}
 	resp := dbAccountsLockResponse{Changed: []string{}}

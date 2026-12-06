@@ -113,16 +113,19 @@ func TestDBAccountsLock_MariaDBUnlocksOnlyLocked(t *testing.T) {
 	}
 }
 
-// A name the panel could never have made is refused before any SQL runs.
-func TestDBAccountsLock_RefusesABadName(t *testing.T) {
-	calls := captureHoldExec(t)
-	_, err := dbLock(t, map[string]any{"engine": "mariadb", "accounts": []string{"x'; DROP USER root; --"}, "lock": true})
-	var ae *agentwire.AgentError
-	if !errors.As(err, &ae) || ae.Code != agentwire.CodeInvalidArgument {
-		t.Fatalf("err = %v, want invalid_argument", err)
-	}
-	if len(calls()) != 0 {
-		t.Fatal("no command may run for a refused name")
+// A name the panel could never have made, or one of the server's own
+// accounts, is refused before any SQL runs.
+func TestDBAccountsLock_RefusesABadOrReservedName(t *testing.T) {
+	for _, name := range []string{"x'; DROP USER root; --", "root", "mysql"} {
+		calls := captureHoldExec(t)
+		_, err := dbLock(t, map[string]any{"engine": "mariadb", "accounts": []string{"alice_u", name}, "lock": true})
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInvalidArgument {
+			t.Fatalf("%q: err = %v, want invalid_argument", name, err)
+		}
+		if len(calls()) != 0 {
+			t.Fatalf("%q: no command may run for a refused name", name)
+		}
 	}
 }
 
