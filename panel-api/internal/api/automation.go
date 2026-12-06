@@ -114,7 +114,9 @@ type AutomationConfig struct {
 	MailCredentials userops.MailCredentialSweeper
 
 	// CronJobs and PythonApps: a suspension takes the account's cron timers
-	// off and stops its apps at once, as the admin API does.
+	// off and stops its apps at once, as the admin API does, and a billing
+	// delete removes the account's app units at once. Optional: nil leaves
+	// them to the reconciler's sweep.
 	CronJobs   repository.CronJobRepository
 	PythonApps repository.PythonAppRepository
 }

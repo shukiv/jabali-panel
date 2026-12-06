@@ -611,6 +611,7 @@ func (h *userHandler) delete(c *gin.Context) {
 		Databases:     h.cfg.Databases,
 		DatabaseUsers: h.cfg.DatabaseUsers,
 		FtpAccounts:   h.cfg.FtpAccounts,
+		PythonApps:    h.cfg.PythonApps,
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
 		},
