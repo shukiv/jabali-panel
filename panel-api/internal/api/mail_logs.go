@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -60,8 +61,9 @@ func (h *mailLogsHandler) list(c *gin.Context) {
 	claims := ginctx.Claims(c)
 
 	// Build scope: user's domain names (admin sees all).
+	listScope := authz.ListScope(authz.FromClaims(claims))
 	var scope []string
-	if !claims.IsAdmin {
+	if !listScope.All {
 		doms, _, err := h.cfg.Domains.ListByUserID(ctx, claims.UserID, repository.ListOptions{Limit: 500})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -80,7 +82,7 @@ func (h *mailLogsHandler) list(c *gin.Context) {
 	// narrow to a domain already in their owned scope — a foreign domain yields
 	// no results (never another tenant's logs); an admin may narrow to any.
 	if reqDomain := c.Query("domain"); reqDomain != "" {
-		if claims.IsAdmin {
+		if listScope.All {
 			scope = []string{reqDomain}
 		} else {
 			matched := ""
@@ -179,7 +181,7 @@ func (h *mailLogsHandler) detail(c *gin.Context) {
 	}
 
 	var scope []string
-	if !claims.IsAdmin {
+	if !authz.ListScope(authz.FromClaims(claims)).All {
 		doms, _, err := h.cfg.Domains.ListByUserID(ctx, claims.UserID, repository.ListOptions{Limit: 500})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

@@ -73,3 +73,7 @@ func TestCrossTenantCodes_Domains(t *testing.T) {
 func TestCrossTenantCodes_Databases(t *testing.T) {
 	crossTenantCodes(t, "databases", "/api/v1/databases", "/api/v1/database-users", "/api/v1/database-user-grants", "/api/v1/sso/phpmyadmin", "/api/v1/sso/adminer")
 }
+
+func TestCrossTenantCodes_Mail(t *testing.T) {
+	crossTenantCodes(t, "mail", "/api/v1/mailboxes", "/api/v1/mailgroups", "/api/v1/forwarders", "/api/v1/mail", "/api/v1/me/mailboxes")
+}

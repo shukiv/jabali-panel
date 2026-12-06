@@ -22,6 +22,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/mailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/forwarderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -103,7 +104,7 @@ func (h *forwarderHandler) loadMailbox(ctx context.Context, id string, claims *a
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -131,7 +132,7 @@ func (h *forwarderHandler) listAll(c *gin.Context) {
 	}
 	if scope != nil {
 		fwds, total, err = h.cfg.Forwarders.ListMailboxForwardersByDomainID(ctx, scope.ID, opts)
-	} else if claims.IsAdmin {
+	} else if authz.ListScope(authz.FromClaims(claims)).All {
 		fwds, total, err = h.cfg.Forwarders.ListAll(ctx, opts)
 	} else {
 		fwds, total, err = h.cfg.Forwarders.ListByUserID(ctx, claims.UserID, opts)
@@ -167,7 +168,7 @@ func (h *forwarderHandler) listAll(c *gin.Context) {
 		if mb == nil || dom == nil {
 			continue
 		}
-		if !claims.IsAdmin && dom.UserID != claims.UserID {
+		if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 			continue // defense-in-depth; ListByUserID already enforces this
 		}
 		items = append(items, h.resolve(ctx, f, mb, dom))
@@ -291,7 +292,7 @@ func (h *forwarderHandler) create(c *gin.Context) {
 		// so only an admin gets it to diagnose; a tenant gets a fixed detail.
 		// applyForwarders logs the full error either way.
 		detail := "saved, but the mail server did not accept it, so it is not forwarding yet"
-		if claims != nil && claims.IsAdmin {
+		if authz.CanManageServer(authz.FromClaims(claims)) {
 			detail = err.Error()
 		}
 		resp.Warning = &forwarderWarning{Code: "convergence_failed", Detail: detail}
@@ -428,7 +429,7 @@ func (h *forwarderHandler) listDomainScoped(c *gin.Context) {
 			}
 			dom = d
 		}
-		if !claims.IsAdmin && dom.UserID != claims.UserID {
+		if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 			continue
 		}
 		lp := ""
