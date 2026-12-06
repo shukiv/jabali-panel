@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -174,7 +175,8 @@ func (h *databaseHandler) list(c *gin.Context) {
 	var err error
 
 	// Admins see all databases; users see only their own
-	if claims.IsAdmin {
+	scope := authz.ListScope(authz.FromClaims(claims))
+	if scope.All {
 		// Admin owner-scope via ?user_id (#483).
 		if uid := c.Query("user_id"); uid != "" {
 			if !ids.IsValidULID(uid) {
@@ -203,7 +205,7 @@ func (h *databaseHandler) list(c *gin.Context) {
 	// prefix. Belt-and-suspenders on top of the user_id FK filter — if
 	// a row ever lands with the wrong user_id (e.g. via direct DB edit
 	// or a legacy WP install that skipped prefixing), it stays hidden.
-	if !claims.IsAdmin {
+	if !scope.All {
 		if u, uErr := h.cfg.Users.FindByID(c.Request.Context(), claims.UserID); uErr == nil && u != nil && u.Username != nil && *u.Username != "" {
 			prefix := *u.Username + "_"
 			filtered := dbs[:0]
@@ -281,7 +283,7 @@ func (h *databaseHandler) get(c *gin.Context) {
 	}
 
 	// Check authorization: admins can access any database; users can only access their own
-	if !claims.IsAdmin && db.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), db.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -327,7 +329,7 @@ func (h *databaseHandler) create(c *gin.Context) {
 		UserID:  claims.UserID,
 		RawName: req.Name,
 		Engine:  req.Engine,
-		AsAdmin: claims.IsAdmin,
+		AsAdmin: authz.CanManageServer(authz.FromClaims(claims)),
 	})
 	if err != nil {
 		dbopsRESTError(c, err)
@@ -383,7 +385,7 @@ func (h *databaseHandler) delete(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if !claims.IsAdmin && d.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -443,7 +445,7 @@ func (h *databaseHandler) backup(c *gin.Context) {
 	}
 
 	// Check authorization: admins can backup any; users only their own
-	if !claims.IsAdmin && d.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -579,7 +581,7 @@ func (h *databaseHandler) restore(c *gin.Context) {
 	}
 
 	// Check authorization: admins can restore any; users only their own
-	if !claims.IsAdmin && d.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}

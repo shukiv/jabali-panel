@@ -36,6 +36,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -160,7 +161,7 @@ func (h *databaseHandler) loadRestoreDatabase(c *gin.Context) (*models.Database,
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return nil, false
 	}
-	if !claims.IsAdmin && d.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil, false
 	}
