@@ -142,6 +142,7 @@ func cliDeleteDeps() userops.DeleteDeps {
 		Databases:     databaseRepoFromDB(),
 		DatabaseUsers: databaseUserRepoFromDB(),
 		FtpAccounts:   repository.NewFtpAccountRepository(sharedDB),
+		PythonApps:    repository.NewPythonAppRepository(sharedDB),
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			if sharedRedis == nil {
 				return nil // redis not wired here; ACLs get reaped on the next cache op

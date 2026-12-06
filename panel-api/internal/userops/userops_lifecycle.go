@@ -197,6 +197,10 @@ type DeleteDeps struct {
 	// (GH #408 / ADR-0148). Passed as a callback so userops stays free of
 	// the redis client dependency.
 	RevokeCacheACLs func(ctx context.Context, osUser string) error
+	// PythonApps lists the user's Python and Node.js apps, whose rows go
+	// with their domains, so their units are removed at once rather than on
+	// the reconciler's next sweep. Optional: nil leaves them to the sweep.
+	PythonApps repository.PythonAppRepository
 	// SyncOSTeardown removes the OS account (agent user.delete: FPM pools,
 	// slice, account and home) before the user row, and fails the delete
 	// with *OSTeardownError when that does not happen. A short-lived caller
@@ -285,6 +289,15 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	}
 	id := target.ID
 
+	// The user's apps, listed before their rows go with the domains below.
+	var apps []*models.PythonApp
+	if dd.PythonApps != nil {
+		var err error
+		if apps, err = dd.PythonApps.ListByUser(ctx, id); err != nil {
+			logWarn(d, "cascade delete: list user apps failed — the reconciler removes their units", "user_id", id, "err", err)
+		}
+	}
+
 	// Cascade-delete all domains owned by this user. DB first, then
 	// out-of-band agent teardown via the reconciler. Best-effort: any
 	// per-domain failure is logged, never fails the user delete.
@@ -313,6 +326,18 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 			}
 			if len(owned) < batchSize {
 				break
+			}
+		}
+	}
+
+	// The apps' rows went with their domains, so no apply writes their units
+	// back. Remove the units now: an enabled unit left with User=<this name>
+	// fails at every boot, and would start as a later account given the same
+	// name.
+	if d.Agent != nil {
+		for _, app := range apps {
+			if _, err := d.Agent.Call(ctx, "app.python.remove", map[string]any{"app_id": app.ID}); err != nil {
+				logWarn(d, "cascade delete: removing an app's unit failed — the reconciler removes it later", "user_id", id, "app_id", app.ID, "err", err)
 			}
 		}
 	}

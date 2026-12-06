@@ -31,7 +31,9 @@ func (r *Reconciler) WithPyFrameworks(cat *pyframeworks.Catalog) *Reconciler {
 // Node.js app (ADR-0175), to the agent and writes back the resulting status.
 // nginx is handled separately by the domain reconciler via the proxy_pass nginx
 // rule the API attached to the domain. No-op without the repo/agent; an app
-// whose runtime's setting is off is left in its last state.
+// whose runtime's setting is off is left in its last state. The orphan sweep
+// runs whatever the settings say: an app of a switched-off runtime still has
+// its row, so it is not an orphan, but a deleted app's unit is.
 func (r *Reconciler) reconcilePythonApps(ctx context.Context) {
 	if r.pythonApps == nil || r.agent == nil || r.users == nil {
 		return
@@ -41,9 +43,6 @@ func (r *Reconciler) reconcilePythonApps(ctx context.Context) {
 		if s, err := r.settingsGet(ctx); err == nil && s != nil {
 			python, node = s.PythonAppsEnabled, s.NodeAppsEnabled
 		}
-	}
-	if !python && !node {
-		return
 	}
 	apps, err := r.pythonApps.ListAll(ctx)
 	if err != nil {
