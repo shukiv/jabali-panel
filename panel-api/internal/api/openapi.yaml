@@ -2089,7 +2089,7 @@ paths:
                 name: { type: string }
                 runtime: { type: string, enum: [python, node], default: python }
                 python_version: { type: string, example: "3.12", description: "Required for runtime python." }
-                node_version: { type: string, enum: ["22"], default: "22", description: "Runtime node only." }
+                node_version: { type: string, enum: ["22", "24", "26"], default: "22", description: "Runtime node only. 22 is the system's Node.js; 24 and 26 only once the admin has installed them (GET /python-apps/node-versions lists what this server has)." }
                 app_root: { type: string, example: apps/api, description: "A directory under the owner's home." }
                 app_type: { type: string, enum: [wsgi, asgi, node, npm], description: "Default wsgi for Python, node for Node.js." }
                 entrypoint: { type: string, example: server.js, description: "Python: module:callable (required unless framework). Node.js: a .js/.mjs/.cjs script under app_root (node), or a package.json script name, default start (npm)." }
@@ -2102,8 +2102,17 @@ paths:
                 media_root: { type: string, example: media }
       responses:
         "201": { description: Created, content: { application/json: { schema: { type: object, properties: { app: { $ref: "#/components/schemas/PythonApp" } } } } } }
-        "400": { description: "Validation error (`invalid_runtime`, `invalid_node_version`, `invalid_app_type`, `invalid_entrypoint`, `reserved_env`, ...)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "400": { description: "Validation error (`invalid_runtime`, `invalid_node_version`, `node_version_not_installed`, `invalid_app_type`, `invalid_entrypoint`, `reserved_env`, ...)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "403": { description: "`python_apps_disabled` / `node_apps_disabled`, or the package does not include apps or its app quota is reached", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "`node_versions_unavailable`: the server could not say which Node.js versions it has (only for a version other than 22)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /python-apps/node-versions:
+    get:
+      tags: [Python Apps]
+      summary: Node.js versions a new or existing app can run on
+      description: "22 is the system's Node.js and is always listed. 24 and 26 are listed once the admin has installed them. If the server can't say what it has, only 22 is listed."
+      security: [ { KratosSession: [] } ]
+      responses: { "200": { description: "{ data: [{ major, label, system }] }" } }
 
   /python-apps/versions:
     get:
@@ -2175,6 +2184,20 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { action: { type: string, enum: [start, stop, restart, rebuild] } } } } } }
       responses: { "200": { description: Applied }, "400": { description: Unknown action (invalid_action) }, "409": { description: "A build of the app is already running (build_running); rebuild once it has finished. Or the app's account is suspended (account_suspended): start, restart and rebuild are refused until the suspension is lifted; stop still works." } }
+
+  /python-apps/{id}/node-version:
+    put:
+      tags: [Python Apps]
+      summary: Move a Node.js app to another Node.js version
+      description: "The app is rebuilt and restarted on the new version on the next reconcile pass (about a minute)."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [node_version], properties: { node_version: { type: string, enum: ["22", "24", "26"] } } } } } }
+      responses:
+        "200": { description: "{ ok, node_version }" }
+        "400": { description: "`not_a_node_app`, `invalid_node_version`, or `node_version_not_installed`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`build_running`: a build of the app is running; try again once it has finished", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "`node_versions_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
 
 
@@ -6378,6 +6401,45 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: version, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
+
+  /admin/node-versions:
+    get:
+      tags: [Python Apps]
+      summary: Node.js versions on this server (admin)
+      description: "Each major with whether it is installed, its version, the last failed install or update, and how many apps run on it. `op_state` is the state of a running install or update (`activating` while it runs)."
+      security: [ { KratosSession: [] } ]
+      responses: { "200": { description: "{ data: [{ major, system, installed, version, versions, last_error, last_error_at, apps }], arch, op_state, op_result }" } }
+    post:
+      tags: [Python Apps]
+      summary: Install a Node.js major (admin)
+      description: "Downloads the latest release of the major from nodejs.org, checks its signature and checksum, and installs it under /opt/jabali/node. The install runs in the background; poll GET /admin/node-versions."
+      security: [ { KratosSession: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [major], properties: { major: { type: string, enum: ["24", "26"] } } } } } }
+      responses:
+        "202": { description: Started }
+        "400": { description: "`invalid_node_version`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`node_runtime_busy`: an install or update is already running", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /admin/node-versions/update:
+    post:
+      tags: [Python Apps]
+      summary: Update every installed Node.js major to its latest release (admin)
+      description: "Runs in the background, like the daily update. Apps on a major that changed are restarted."
+      security: [ { KratosSession: [] } ]
+      responses:
+        "202": { description: Started }
+        "409": { description: "`node_runtime_busy`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /admin/node-versions/{major}:
+    delete:
+      tags: [Python Apps]
+      summary: Remove a Node.js major (admin)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: major, required: true, schema: { type: string, enum: ["24", "26"] } } ]
+      responses:
+        "204": { description: Removed }
+        "400": { description: "`invalid_node_version`: 22 is the system's and can't be removed", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`node_version_in_use` (with `apps`, the apps to move first), or `node_version_conflict` when the server refuses", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /php/versions:
     get:
