@@ -17,6 +17,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/autoresponderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/forwarderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -88,7 +89,7 @@ func (h *mailboxAutoresponderHandler) loadMailboxWithAuth(ctx context.Context, i
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -109,7 +110,7 @@ func (h *mailboxAutoresponderHandler) listByDomain(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}

@@ -26,6 +26,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/mailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -79,7 +80,7 @@ func (h *trustedSenderHandler) loadMailbox(ctx context.Context, id string, claim
 	if err != nil {
 		return nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, errMailboxForbidden
 	}
 	return mb, nil

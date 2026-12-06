@@ -22,6 +22,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailshareops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -77,7 +78,7 @@ func (h *shareHandler) loadMailbox(ctx context.Context, id string, claims *auth.
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -127,7 +128,7 @@ func (h *shareHandler) listAllForUser(c *gin.Context) {
 	}
 	if scope != nil {
 		shares, total, err = h.cfg.MailboxShares.ListByUserAndDomainID(ctx, scope.UserID, scope.ID, opts)
-	} else if claims.IsAdmin {
+	} else if authz.ListScope(authz.FromClaims(claims)).All {
 		shares, total, err = h.cfg.MailboxShares.ListAll(ctx, opts)
 	} else {
 		shares, total, err = h.cfg.MailboxShares.ListByUserID(ctx, claims.UserID, opts)
@@ -148,7 +149,7 @@ func (h *shareHandler) listAllForUser(c *gin.Context) {
 		if dom == nil {
 			continue
 		}
-		if !claims.IsAdmin && dom.UserID != claims.UserID {
+		if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 			continue // defense-in-depth; ListByUserID already enforces this
 		}
 		items = append(items, resolveShareFromMaps(s, mbByID, domByID))
@@ -195,7 +196,7 @@ func (h *shareHandler) create(c *gin.Context) {
 		// admin gets the error itself, as for forwarders.
 		slog.Warn("mailbox-share: apply after create failed", "owner", owner.EmailCached, "share_id", res.Share.ID, "err", res.ApplyErr)
 		detail := "saved; the mail server did not accept it yet. The panel retries it."
-		if claims.IsAdmin {
+		if authz.CanManageServer(authz.FromClaims(claims)) {
 			detail = res.ApplyErr.Error()
 		}
 		resp.Warning = &forwarderWarning{Code: "convergence_failed", Detail: detail}
@@ -226,7 +227,7 @@ func (h *shareHandler) del(c *gin.Context) {
 		case errors.Is(err, mailshareops.ErrApply):
 			slog.Warn("mailbox-share: revoke failed; share kept", "owner", mb.EmailCached, "share_id", c.Param("shareId"), "err", err)
 			detail := "the mail server did not accept the change; the share was not removed"
-			if claims.IsAdmin {
+			if authz.CanManageServer(authz.FromClaims(claims)) {
 				detail = err.Error()
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "share_apply_failed", "detail": detail})
