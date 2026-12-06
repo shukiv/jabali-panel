@@ -10,6 +10,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 // reconcileCronJobs converges cron_jobs DB rows -> systemd-user timers on disk.
@@ -88,6 +89,10 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 				if err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
 					r.log.Warn("reconcile: agent cron.remove (suspended owner) failed", "job_id", job.ID, "err", err)
 				}
+			}
+			// An old root job of the account's runs from a system unit.
+			for _, w := range suspendops.HoldRootCron(ctx, suspendops.Deps{Agent: r.agent}, userJobs) {
+				r.log.Warn("reconcile: suspended owner's root cron", "user_id", userID, "warning", w)
 			}
 			n, _ := r.removeCronOrphans(ctx, userID, username, onDisk)
 			orphans += n

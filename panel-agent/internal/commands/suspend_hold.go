@@ -89,9 +89,12 @@ func dbAccountsLockHandler(ctx context.Context, params json.RawMessage) (any, er
 }
 
 // mariadbSetAccountsLocked locks (or unlocks) every host of each named
-// account, then, on a lock, ends the accounts' open connections: ACCOUNT LOCK
-// only refuses new ones. The names passed dbUserNameRegex; the hosts come from
-// mysql.global_priv; both reach the SQL as escaped literals.
+// account. A lock moves only the hosts that are unlocked and names the
+// accounts it moved, then ends the accounts' open connections: ACCOUNT LOCK
+// only refuses new ones. An unlock does not trust the lock state it reads:
+// the panel only asks to unlock what a suspension locked, so every host of
+// each named account is unlocked. The names passed dbUserNameRegex; the hosts
+// come from mysql.global_priv; both reach the SQL as escaped literals.
 func mariadbSetAccountsLocked(ctx context.Context, accounts []string, lock bool) ([]string, error) {
 	lits := make([]string, 0, len(accounts))
 	for _, a := range accounts {
@@ -101,7 +104,10 @@ func mariadbSetAccountsLocked(ctx context.Context, accounts []string, lock bool)
 		}
 		lits = append(lits, l)
 	}
-	query := "SELECT User, Host, IF(JSON_VALUE(Priv, '$.account_locked') = 'true', 1, 0) FROM mysql.global_priv WHERE User IN (" + strings.Join(lits, ",") + ")"
+	// MariaDB keeps the flag as a JSON true in Priv; read it both ways, so
+	// neither JSON_VALUE's rendering of a boolean nor the JSON's spacing can
+	// make a locked account look unlocked.
+	query := "SELECT User, Host, IF(Priv LIKE '%\"account_locked\":true%' OR JSON_VALUE(Priv, '$.account_locked') IN ('true', '1'), 1, 0) FROM mysql.global_priv WHERE User IN (" + strings.Join(lits, ",") + ")"
 	out, err := sqlOnStdin(ctx, query, "mysql", "-N", "-B").Output()
 	if err != nil {
 		return nil, fmt.Errorf("read account lock state: %v", err)
@@ -110,7 +116,7 @@ func mariadbSetAccountsLocked(ctx context.Context, accounts []string, lock bool)
 	if lock {
 		clause = "ACCOUNT LOCK"
 	}
-	var stmts []string
+	var alters []string
 	moved := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
@@ -118,8 +124,8 @@ func mariadbSetAccountsLocked(ctx context.Context, accounts []string, lock bool)
 			continue
 		}
 		user, host, locked := f[0], f[1], f[2] == "1"
-		if locked == lock {
-			continue
+		if lock && locked {
+			continue // already locked: not this lock's to record
 		}
 		ul, err := EscapeMariaDBLiteral(user)
 		if err != nil {
@@ -129,22 +135,24 @@ func mariadbSetAccountsLocked(ctx context.Context, accounts []string, lock bool)
 		if err != nil {
 			return nil, err
 		}
-		stmts = append(stmts, fmt.Sprintf("ALTER USER IF EXISTS %s@%s %s;", ul, hl, clause))
+		alters = append(alters, fmt.Sprintf("ALTER USER IF EXISTS %s@%s %s;", ul, hl, clause))
 		moved[user] = true
 	}
-	if lock {
-		// Every listed account, not only the ones this call moved: a
-		// connection opened before an earlier lock is still open.
-		for _, l := range lits {
-			stmts = append(stmts, "KILL CONNECTION USER "+l+";")
-		}
-	}
-	if len(stmts) > 0 {
-		// --force: one failed statement (a KILL racing a connection that is
-		// closing) does not skip the rest.
-		if out, err := sqlOnStdin(ctx, strings.Join(stmts, "\n"), "mysql", "--force").CombinedOutput(); err != nil {
+	if len(alters) > 0 {
+		if out, err := sqlOnStdin(ctx, strings.Join(alters, "\n"), "mysql").CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%s: %v: %s", strings.ToLower(clause), err, lastLines(strings.TrimSpace(string(out)), 5))
 		}
+	}
+	if lock {
+		// Every listed account, not only the ones moved now: a connection
+		// opened before an earlier lock is still open. Best effort, after
+		// the locks are in: a KILL that races a closing connection must not
+		// lose the record of what was locked.
+		kills := make([]string, 0, len(lits))
+		for _, l := range lits {
+			kills = append(kills, "KILL CONNECTION USER "+l+";")
+		}
+		_ = sqlOnStdin(ctx, strings.Join(kills, "\n"), "mysql", "--force").Run()
 	}
 	return sortedKeys(moved), nil
 }
@@ -278,7 +286,56 @@ func cronStopRunsHandler(ctx context.Context, params json.RawMessage) (any, erro
 	return map[string]any{"stopped": true}, nil
 }
 
+type cronHoldRootParams struct {
+	JobIDs []string `json:"job_ids"`
+	Hold   bool     `json:"hold"`
+}
+
+// rootCronTimerExists reports whether a job has a system timer under
+// /etc/systemd/system. A var so tests can stub it.
+var rootCronTimerExists = func(jobID string) bool {
+	return fileExists(filepath.Join("/etc/systemd/system", "jabali-cron-"+jobID+".timer"))
+}
+
+// cronHoldRootHandler stops and disables (hold) or enables and starts
+// (release) the system timers of jobs that run as root. A tenant's job made
+// before root jobs became admin-only can still have one, outside the user's
+// manager that cron.remove and cron.stop_runs reach. The unit files stay, so
+// a release puts the job back as it was. A job with no system timer is
+// skipped.
+func cronHoldRootHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	var p cronHoldRootParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("parse params: %v", err)}
+	}
+	for _, id := range p.JobIDs {
+		if !ulidRE.MatchString(id) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "job_id must be a 26-char ULID"}
+		}
+	}
+	changed := []string{}
+	for _, id := range p.JobIDs {
+		if !rootCronTimerExists(id) {
+			continue
+		}
+		timer, service := "jabali-cron-"+id+".timer", "jabali-cron-"+id+".service"
+		var err error
+		if p.Hold {
+			err = execCommandContext(ctx, "systemctl", "disable", "--now", "--quiet", timer).Run()
+			_ = execCommandContext(ctx, "systemctl", "stop", service).Run()
+		} else {
+			err = execCommandContext(ctx, "systemctl", "enable", "--now", "--quiet", timer).Run()
+		}
+		if err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("%s: %v", timer, err)}
+		}
+		changed = append(changed, id)
+	}
+	return map[string]any{"changed": changed}, nil
+}
+
 func init() {
+	Default.Register("cron.hold_root", cronHoldRootHandler)
 	Default.Register("db.accounts.lock", dbAccountsLockHandler)
 	Default.Register("app.suspend", appSuspendHandler)
 	Default.Register("app.resume", appResumeHandler)

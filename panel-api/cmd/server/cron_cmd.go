@@ -397,6 +397,7 @@ and is stopped when the command's 5-minute limit ends.`,
 				// is still going then carries on in the job's unit.
 				"wait_seconds":        cronRunNowCLIWaitSeconds,
 				"allow_shell_scripts": pol.ShellScripts,
+				"account_suspended":   u.Suspended,
 			})
 			if err != nil {
 				return fmt.Errorf("cron.run_now: %w", err)

@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"sort"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbshadow"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -78,13 +79,15 @@ func Hold(ctx context.Context, d Deps, userID, username string) []string {
 	var warns []string
 	warns = append(warns, HoldCron(ctx, d, userID, username)...)
 	warns = append(warns, HoldApps(ctx, d, userID)...)
-	warns = append(warns, HoldDB(ctx, d, userID)...)
+	warns = append(warns, HoldDB(ctx, d, userID, username)...)
 	return warns
 }
 
-// Release undoes what holds recorded on the owner's rows. Cron comes back
+// Release undoes what holds recorded on the owner's rows, unlocks the
+// owner's phpMyAdmin and Adminer sign-in accounts, and starts the system
+// timers of its enabled old root jobs. The user-manager cron timers come back
 // through the cron reconciler.
-func Release(ctx context.Context, d Deps, userID string) []string {
+func Release(ctx context.Context, d Deps, userID, username string) []string {
 	if d.Agent == nil {
 		return []string{"suspension_release_skipped: agent unavailable"}
 	}
@@ -102,6 +105,16 @@ func Release(ctx context.Context, d Deps, userID string) []string {
 		warns = append(warns, "app_start_failed: "+err.Error())
 	} else {
 		warns = append(warns, startApps(ctx, d, flaggedApps(apps))...)
+	}
+	warns = append(warns, setShadowsLocked(ctx, d.Agent, username, false)...)
+	if d.CronJobs != nil {
+		if jobs, err := d.CronJobs.ListByUserID(ctx, userID); err != nil {
+			warns = append(warns, "cron_release_failed: "+err.Error())
+		} else if ids := rootJobIDs(jobs, true); len(ids) > 0 {
+			if _, err := d.Agent.Call(ctx, "cron.hold_root", map[string]any{"job_ids": ids, "hold": false}); err != nil {
+				warns = append(warns, "cron_root_release_failed: "+err.Error())
+			}
+		}
 	}
 	return warns
 }
@@ -127,7 +140,35 @@ func HoldCron(ctx context.Context, d Deps, userID, username string) []string {
 	if _, err := d.Agent.Call(ctx, "cron.stop_runs", map[string]any{"username": username}); err != nil {
 		warns = append(warns, "cron_stop_runs_failed: "+err.Error())
 	}
+	warns = append(warns, HoldRootCron(ctx, d, jobs)...)
 	return warns
+}
+
+// HoldRootCron stops and disables the system timers of the owner's old root
+// jobs: a tenant job made before root jobs became admin-only can still run
+// as root from a system unit, which the user-manager steps don't reach. The
+// unit files stay, so Release starts them again.
+func HoldRootCron(ctx context.Context, d Deps, jobs []*models.CronJob) []string {
+	ids := rootJobIDs(jobs, false)
+	if len(ids) == 0 || d.Agent == nil {
+		return nil
+	}
+	if _, err := d.Agent.Call(ctx, "cron.hold_root", map[string]any{"job_ids": ids, "hold": true}); err != nil {
+		return []string{"cron_root_hold_failed: " + err.Error()}
+	}
+	return nil
+}
+
+// rootJobIDs lists the jobs that run as root; enabledOnly keeps only the
+// enabled ones (what a release starts again).
+func rootJobIDs(jobs []*models.CronJob, enabledOnly bool) []string {
+	var ids []string
+	for _, j := range jobs {
+		if j.RunAsRoot && (j.Enabled || !enabledOnly) {
+			ids = append(ids, j.ID)
+		}
+	}
+	return ids
 }
 
 // HoldApps stops and disables each of the owner's apps, and records the ones
@@ -167,8 +208,10 @@ func HoldApps(ctx context.Context, d Deps, userID string) []string {
 
 // HoldDB locks each of the owner's database accounts and ends their
 // connections, and records the ones it locked. An account another panel user
-// also points at is left alone: locking it would lock that user out too.
-func HoldDB(ctx context.Context, d Deps, userID string) []string {
+// also points at is left alone: locking it would lock that user out too. The
+// owner's phpMyAdmin and Adminer sign-in accounts are locked as well, so an
+// open phpMyAdmin or Adminer session ends with the suspension.
+func HoldDB(ctx context.Context, d Deps, userID, username string) []string {
 	if d.Agent == nil || d.DBUsers == nil {
 		return []string{"db_lock_skipped: not wired"}
 	}
@@ -200,6 +243,27 @@ func HoldDB(ctx context.Context, d Deps, userID string) []string {
 			}
 		}
 	}
+	return append(warns, setShadowsLocked(ctx, d.Agent, username, true)...)
+}
+
+// setShadowsLocked locks or unlocks the owner's sign-in accounts for
+// phpMyAdmin (<user>_mysqladmin) and Adminer (<user>_pgadmin). Only the panel
+// makes and uses them, so they need no record: a release unlocks them, and
+// opening phpMyAdmin or Adminer (which re-sets their password) does too.
+func setShadowsLocked(ctx context.Context, agent Agent, username string, lock bool) []string {
+	var warns []string
+	for _, s := range []struct {
+		engine string
+		name   func(string) (string, bool)
+	}{{"mariadb", dbshadow.MysqladminUser}, {"postgres", dbshadow.PgadminUser}} {
+		name, ok := s.name(username)
+		if !ok {
+			continue
+		}
+		if _, err := agent.Call(ctx, "db.accounts.lock", map[string]any{"engine": s.engine, "accounts": []string{name}, "lock": lock}); err != nil {
+			warns = append(warns, fmt.Sprintf("db_signin_account_failed(%s): %v", name, err))
+		}
+	}
 	return warns
 }
 
@@ -212,10 +276,10 @@ func HoldDBIfSuspended(ctx context.Context, d Deps, users Users, userID string) 
 		return nil
 	}
 	u, err := users.FindByID(ctx, userID)
-	if err != nil || u == nil || !u.Suspended {
+	if err != nil || u == nil || !u.Suspended || u.Username == nil {
 		return nil
 	}
-	return HoldDB(ctx, d, userID)
+	return HoldDB(ctx, d, userID, *u.Username)
 }
 
 // ReleaseStale releases what holds recorded for owners that are no longer

@@ -236,7 +236,7 @@ func Unsuspend(ctx context.Context, d Deps, user *models.User) (UnsuspendResult,
 		// Unlock the database accounts and start the apps the suspension
 		// held; the reconciler puts the cron timers back.
 		res.OSWarning = joinWarnings(res.OSWarning, suspensionWarnings(d, func(sd suspendops.Deps) []string {
-			return suspendops.Release(ctx, sd, user.ID)
+			return suspendops.Release(ctx, sd, user.ID, *user.Username)
 		}))
 	}
 

@@ -182,6 +182,7 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 	d := Deps{Agent: ag, DBUsers: dbs, Apps: apps, CronJobs: fakeCron{jobs: []*models.CronJob{
 		{ID: "job1", UserID: "u-bob", Enabled: true},
 		{ID: "job2", UserID: "u-bob", Enabled: false},
+		{ID: "job3", UserID: "u-bob", Enabled: true, RunAsRoot: true}, // an old root job
 	}}}
 	ctx := context.Background()
 
@@ -189,7 +190,7 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 	if len(warns) != 1 || warns[0] != "db_lock_skipped(bob_shared): another account shares it" {
 		t.Errorf("warnings = %v", warns)
 	}
-	for _, want := range []string{"cron.remove job1", "cron.remove job2", "cron.stop_runs", "app.suspend app-run", "app.suspend app-off", "lock mariadb bob_db", "lock mariadb bob_old", "lock postgres bob_pg"} {
+	for _, want := range []string{"cron.remove job1", "cron.remove job2", "cron.stop_runs", "cron.hold_root", "app.suspend app-run", "app.suspend app-off", "lock mariadb bob_db", "lock mariadb bob_old", "lock postgres bob_pg", "lock mariadb bob_mysqladmin", "lock postgres bob_pgadmin"} {
 		if !contains(ag.calls, want) {
 			t.Errorf("hold did not send %q; sent %v", want, ag.calls)
 		}
@@ -205,11 +206,11 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 	}
 
 	ag.calls = nil
-	if warns := Release(ctx, d, "u-bob"); len(warns) != 0 {
+	if warns := Release(ctx, d, "u-bob", "bob"); len(warns) != 0 {
 		t.Errorf("release warnings = %v", warns)
 	}
 	sort.Strings(ag.calls)
-	want := []string{"app.resume app-run", "unlock mariadb bob_db", "unlock postgres bob_pg"}
+	want := []string{"app.resume app-run", "cron.hold_root", "unlock mariadb bob_db", "unlock mariadb bob_mysqladmin", "unlock postgres bob_pg", "unlock postgres bob_pgadmin"}
 	if !reflect.DeepEqual(ag.calls, want) {
 		t.Errorf("release sent %v, want %v", ag.calls, want)
 	}
@@ -222,7 +223,7 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 func TestHoldDB_KeepsAnEarlierRecord(t *testing.T) {
 	ag := &fakeAgent{moves: map[string]bool{}}
 	dbs := &fakeDBUsers{rows: []models.DatabaseUser{{ID: "d1", UserID: "u-bob", Username: "bob_db"}}, flags: map[string]bool{"d1": true}}
-	HoldDB(context.Background(), Deps{Agent: ag, DBUsers: dbs}, "u-bob")
+	HoldDB(context.Background(), Deps{Agent: ag, DBUsers: dbs}, "u-bob", "bob")
 	if !dbs.flags["d1"] {
 		t.Error("a hold that finds the account already locked must keep the suspension's record")
 	}
@@ -261,11 +262,12 @@ func TestHoldDBIfSuspended(t *testing.T) {
 	ag := &fakeAgent{moves: map[string]bool{"bob_new": true}}
 	dbs := &fakeDBUsers{rows: []models.DatabaseUser{{ID: "d1", UserID: "u-bob", Username: "bob_new"}}, flags: map[string]bool{}}
 	d := Deps{Agent: ag, DBUsers: dbs}
-	HoldDBIfSuspended(context.Background(), d, fakeUsers{"u-bob": {ID: "u-bob"}}, "u-bob")
+	bob := "bob"
+	HoldDBIfSuspended(context.Background(), d, fakeUsers{"u-bob": {ID: "u-bob", Username: &bob}}, "u-bob")
 	if len(ag.calls) != 0 {
 		t.Fatalf("active owner: sent %v", ag.calls)
 	}
-	HoldDBIfSuspended(context.Background(), d, fakeUsers{"u-bob": {ID: "u-bob", Suspended: true}}, "u-bob")
+	HoldDBIfSuspended(context.Background(), d, fakeUsers{"u-bob": {ID: "u-bob", Username: &bob, Suspended: true}}, "u-bob")
 	if !contains(ag.calls, "lock mariadb bob_new") || !dbs.flags["d1"] {
 		t.Errorf("suspended owner: sent %v, flags %v", ag.calls, dbs.flags)
 	}

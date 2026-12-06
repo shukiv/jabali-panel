@@ -31,6 +31,11 @@ type cronRunNowParams struct {
 	// AllowShellScripts: the account's package includes SSH (GH #2290), as on
 	// cron.apply.
 	AllowShellScripts bool `json:"allow_shell_scripts,omitempty"`
+	// AccountSuspended: whether the job's account is suspended. A suspended
+	// account's jobs never run, and a caller that does not say is refused,
+	// so no door runs one by leaving it out. Both run paths (the job's unit,
+	// and runuser for a job with no unit) are behind this check.
+	AccountSuspended *bool `json:"account_suspended"`
 }
 
 // cronRunNowResponse is the output from cron.run_now.
@@ -71,6 +76,12 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 	}
 	if p.JobID == "" {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "job_id required"}
+	}
+	if p.AccountSuspended == nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "account_suspended required"}
+	}
+	if *p.AccountSuspended {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the account is suspended: its cron jobs don't run until the suspension is lifted"}
 	}
 	// The job id names the unit this handler starts; hold it to the ULID shape
 	// cron.apply enforces rather than trusting the caller.

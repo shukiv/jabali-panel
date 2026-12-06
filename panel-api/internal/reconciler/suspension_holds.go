@@ -47,8 +47,8 @@ func (r *Reconciler) reconcileSuspensionHolds(ctx context.Context) {
 		if d.Apps != nil {
 			warns = append(warns, suspendops.HoldApps(ctx, d, u.ID)...)
 		}
-		if d.DBUsers != nil {
-			warns = append(warns, suspendops.HoldDB(ctx, d, u.ID)...)
+		if d.DBUsers != nil && u.Username != nil {
+			warns = append(warns, suspendops.HoldDB(ctx, d, u.ID, *u.Username)...)
 		}
 		for _, w := range warns {
 			r.log.Warn("reconcile: suspension hold", "user_id", u.ID, "warning", w)

@@ -23,9 +23,11 @@ func TestReconcileCron_SuspendedOwnerGetsNoTimers(t *testing.T) {
 	alice.Suspended = true
 	on := &models.CronJob{ID: "01JR00TJ0B0000000000SUSP01", UserID: "u-alice", Enabled: true, Command: "php /home/alice/public_html/cron.php"}
 	off := &models.CronJob{ID: "01JR00TJ0B0000000000SUSP02", UserID: "u-alice", Enabled: false, Command: "php /home/alice/public_html/cron.php"}
-	jobs := []*models.CronJob{on, off}
+	// A job made before root jobs became admin-only: a system unit runs it.
+	root := &models.CronJob{ID: "01JR00TJ0B0000000000SUSP03", UserID: "u-alice", Enabled: true, RunAsRoot: true, Command: "php /home/alice/public_html/cron.php"}
+	jobs := []*models.CronJob{on, off, root}
 	ag := &cronParamsAgent{}
-	r := newCronSweepReconciler(nil, &fakeCronRepo{listed: jobs, byID: map[string]*models.CronJob{on.ID: on, off.ID: off}}, alice)
+	r := newCronSweepReconciler(nil, &fakeCronRepo{listed: jobs, byID: map[string]*models.CronJob{on.ID: on, off.ID: off, root.ID: root}}, alice)
 	r.agent = ag
 
 	r.reconcileCronJobs(context.Background())
@@ -40,6 +42,9 @@ func TestReconcileCron_SuspendedOwnerGetsNoTimers(t *testing.T) {
 	}
 	if !on.Enabled || off.Enabled {
 		t.Error("the rows keep their enabled flag, so unsuspend restores them as they were")
+	}
+	if p, ok := ag.call("cron.hold_root", ""); !ok || p["hold"] != true {
+		t.Errorf("the old root job's system timer must be held too: %v (sent=%v)", p, ok)
 	}
 }
 
