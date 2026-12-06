@@ -84,6 +84,11 @@ The reconciler writes the URL to webmail's environment (`webmail.editor.apply`) 
 
 Webmail picks up a change within about a minute.
 
+## Apps
+
+- **Docker**, **Docker apps for users**, **Python apps** and **Node.js apps** — on/off switches. See [Applications](../applications.md).
+- **Node.js Versions** — the Node.js versions apps can run on. 22 is the server's own; **Install** adds 24 or 26, **Remove** takes one away once no app uses it, and **Update now** moves each added version to its latest release (the server also does this daily). The card shows how many apps run on each version and the last error. See [Applications](../applications.md), "Node.js versions".
+
 ## Security
 
 - **AppSec policy** — log only / block (default).

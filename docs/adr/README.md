@@ -167,13 +167,14 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [0172](0172-system-jobs-catalog.md) | System jobs come from a fixed catalog; no disable from the list (GH #1686) | Accepted |
 | [0173](0173-wp-cache-generation-flush.md) | WP cache flushes bump a generation counter | Accepted |
 | [0174](0174-website-mail-smarthost-relay.md) | Website mail through the operator's smarthost (GH #2056) | Accepted |
-| [0175](0175-nodejs-apps.md) | Node.js apps on the Application Manager (runtime `node`) | Accepted |
+| [0175](0175-nodejs-apps.md) | Node.js apps on the Application Manager (runtime `node`) | Accepted (Node version partially superseded by ADR-0182) |
 | [0176](0176-composer-runs.md) | Composer runs from the panel (GH #2276) | Accepted |
 | [0177](0177-sandbox-log-socket.md) | An opt-in system log socket in the SSH sandbox | Accepted |
 | [0178](0178-git-deploy.md) | Deploying a domain from a Git repository (GH #2277) | Accepted |
 | [0179](0179-stalwart-1-0-migration.md) | Moving hosts from Stalwart 0.16 to 1.0 (GH #2338) | Accepted |
 | [0180](0180-root-owned-panel-checkout.md) | The panel checkout is root-owned | Proposed |
 | [0181](0181-scanner-drop-folders.md) | Scanner drop folders for shared Files resources (GH #2503) | Proposed |
+| [0182](0182-node-version-selector.md) | Node.js versions for apps (24 and 26 next to the system's 22) | Proposed |
 <!-- 0133-0140: numbers reserved during planning, no ADR file was ever written (JAB-161). -->
 <!-- /AUTO-GENERATED -->
 
