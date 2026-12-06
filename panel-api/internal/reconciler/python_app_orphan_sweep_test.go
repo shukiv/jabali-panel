@@ -234,3 +234,34 @@ func TestPythonAppListUnitsContract(t *testing.T) {
 		t.Fatalf("the panel drops or renames fields:\nwant %s\ngot  %s", raw, again)
 	}
 }
+
+type oneAppRepo struct {
+	repository.PythonAppRepository
+	apps []*models.PythonApp
+}
+
+func (o oneAppRepo) ListAll(context.Context) ([]*models.PythonApp, error) { return o.apps, nil }
+
+// With both app runtimes switched off the sweep still runs: a deleted user's
+// app unit (no row) goes, while the unit of an app that still has its row
+// (its runtime is only switched off) stays. Before, the pass returned before
+// the sweep, and the unit of a deleted account stayed enabled.
+func TestReconcilePythonApps_SweepsWithBothRuntimesOff(t *testing.T) {
+	ag := &sweepAgent{units: `{"app_ids":["01KEPT","01GONE"]}`}
+	r := sweepReconciler(ag)
+	r.pythonApps = oneAppRepo{apps: []*models.PythonApp{{ID: "01KEPT", UserID: "u1", Runtime: "node"}}}
+	r.users = notActiveUsers{}
+	r.serverSettings = appsSettings{s: &models.ServerSettings{PythonAppsEnabled: false, NodeAppsEnabled: false}}
+	agePythonAppOrphans(r, "01GONE")
+
+	r.reconcilePythonApps(context.Background())
+
+	if got := ag.removed(); !reflect.DeepEqual(got, []string{"01GONE"}) {
+		t.Fatalf("removed %q, want only the app with no row", got)
+	}
+	for _, c := range ag.calls {
+		if c.Command == "app.python.apply" || c.Command == "app.node.apply" {
+			t.Fatalf("an app of a switched-off runtime was applied: %+v", c)
+		}
+	}
+}
