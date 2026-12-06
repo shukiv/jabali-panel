@@ -3396,12 +3396,13 @@ ensure_security_feed_timer() {
 # `jabali node version update` daily: each Node.js major an admin installed for
 # apps (24, 26 under /opt/jabali/node, ADR-0182) gets its latest release, and
 # the apps on a major that changed restart. With none installed a run does
-# nothing and makes no network call, and this starts no run. Also makes sure
-# gpgv, which checks the release signature, is there. Never fails the caller.
+# nothing and makes no network call. This starts no run itself: it runs before
+# `jabali update` restarts the agent, which would cut the run short and alert
+# the admins for nothing. Also makes sure gpgv, which checks the release
+# signature, is there. Never fails the caller.
 ensure_node_runtime_timer() {
   local src_dir="${REPO_DIR:-/opt/jabali-panel}/install/systemd"
   local unit_dir=/etc/systemd/system
-  local node_root=/opt/jabali/node
   local u changed=0
   if ! command -v gpgv >/dev/null 2>&1; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gpgv >/dev/null 2>&1 \
@@ -3425,11 +3426,6 @@ ensure_node_runtime_timer() {
     _ok "Node.js versions: updated daily (jabali-node-runtime.timer)"
   else
     _warn "jabali-node-runtime.timer enable failed — check 'journalctl -u jabali-node-runtime.timer'"
-  fi
-  # A major is installed: bring it up to date now, not at the next timer run.
-  # The unit waits for jabali-autoupdate.service, so it runs the new binary.
-  if compgen -G "$node_root/[0-9]*/current" >/dev/null; then
-    systemctl start --no-block jabali-node-runtime.service >/dev/null 2>&1 || true
   fi
 }
 

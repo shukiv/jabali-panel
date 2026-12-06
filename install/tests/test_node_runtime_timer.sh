@@ -3,8 +3,8 @@
 #
 # jabali-node-runtime.timer runs `jabali node version update` daily.
 # ensure_node_runtime_timer installs the units on fresh installs and on every
-# `jabali update`, starts a run only when a major is installed (no network
-# call otherwise), and makes sure gpgv is there. This checks the converger,
+# `jabali update`, never starts a run itself (it runs before the update
+# restarts the agent), and makes sure gpgv is there. This checks the converger,
 # the units, both call sites, the uninstall and the Cron Jobs catalog entry.
 #
 # Run from repo root:
@@ -22,12 +22,9 @@ if [[ -z "$fn_src" ]]; then
   exit 1
 fi
 units="$tmp/etc/systemd/system"
-node_root="$tmp/opt/jabali/node"
-mkdir -p "$units" "$node_root"
+mkdir -p "$units"
 fn_tmp="${fn_src//local unit_dir=\/etc\/systemd\/system/local unit_dir=$units}"
-fn_tmp="${fn_tmp//local node_root=\/opt\/jabali\/node/local node_root=$node_root}"
 grep -qF "local unit_dir=$units" <<<"$fn_tmp" || { echo "FAIL: could not re-point the unit dir"; exit 1; }
-grep -qF "local node_root=$node_root" <<<"$fn_tmp" || { echo "FAIL: could not re-point the Node.js root"; exit 1; }
 
 export REPO_DIR="$tmp/repo"
 mkdir -p "$REPO_DIR/install/systemd"
@@ -48,28 +45,20 @@ run_converger() {
   )
 }
 
-# No major installed: units in, timer on, no run started.
+# Units in, timer on, no run started.
 run_converger
 for u in jabali-node-runtime.service jabali-node-runtime.timer; do
   cmp -s "install/systemd/$u" "$units/$u" || { echo "FAIL: $u was not installed"; fail=1; }
 done
 grep -qx "systemctl daemon-reload" "$calls" || { echo "FAIL: no daemon-reload after installing the units"; fail=1; }
 grep -qx "systemctl enable --now jabali-node-runtime.timer" "$calls" || { echo "FAIL: the timer was not enabled"; fail=1; }
-if grep -q "start --no-block jabali-node-runtime.service" "$calls"; then echo "FAIL: started a run with no major installed"; fail=1; fi
+if grep -q "systemctl start" "$calls"; then echo "FAIL: started a run before the update restarts the agent"; fail=1; fi
 if grep -q "^apt-get" "$calls"; then echo "FAIL: installed gpgv although it is there"; fail=1; fi
 
-# A major installed: unchanged units (no daemon-reload), and a run starts now.
-mkdir -p "$node_root/24/24.30.0/bin"
-ln -s 24.30.0 "$node_root/24/current"
+# Unchanged units: no daemon-reload, but the timer is still enabled.
 run_converger
 if grep -qx "systemctl daemon-reload" "$calls"; then echo "FAIL: daemon-reload on every run"; fail=1; fi
-grep -qx "systemctl start --no-block jabali-node-runtime.service" "$calls" || { echo "FAIL: no run started with 24 installed"; fail=1; }
-
-# A directory that is not an installed major does not count.
-rm -f "$node_root/24/current"
-mkdir -p "$node_root/.errors"
-run_converger
-if grep -q "start --no-block" "$calls"; then echo "FAIL: started a run with no current link"; fail=1; fi
+grep -qx "systemctl enable --now jabali-node-runtime.timer" "$calls" || { echo "FAIL: second run did not enable the timer"; fail=1; }
 
 # gpgv missing: install it.
 mkdir -p "$tmp/bin"
@@ -91,7 +80,10 @@ svc=install/systemd/jabali-node-runtime.service
 tmr=install/systemd/jabali-node-runtime.timer
 grep -qx "ExecStart=/usr/local/bin/jabali node version update" "$svc" || { echo "FAIL: $svc does not run the update"; fail=1; }
 grep -qx "Type=oneshot" "$svc" || { echo "FAIL: $svc is not oneshot"; fail=1; }
-grep -qE "^After=.*jabali-autoupdate\.service" "$svc" || { echo "FAIL: $svc does not wait for a panel update"; fail=1; }
+grep -qE "^After=.*jabali-autoupdate\.service" "$svc" || { echo "FAIL: $svc does not wait for the auto-update"; fail=1; }
+grep -qE "^After=.*jabali-update-oneshot\.service" "$svc" || { echo "FAIL: $svc does not wait for an update the Updates page started"; fail=1; }
+grep -qF 'updateUnitName = "jabali-update-oneshot.service"' panel-agent/internal/commands/system_update_run.go \
+  || { echo "FAIL: the Updates page's update unit was renamed; fix After= in $svc"; fail=1; }
 grep -qx "OnCalendar=daily" "$tmr" || { echo "FAIL: $tmr is not daily"; fail=1; }
 grep -qE "^RandomizedDelaySec=[0-9]+h$" "$tmr" || { echo "FAIL: $tmr fires on every server at once"; fail=1; }
 grep -qx "Persistent=true" "$tmr" || { echo "FAIL: $tmr skips a run missed while the server was off"; fail=1; }

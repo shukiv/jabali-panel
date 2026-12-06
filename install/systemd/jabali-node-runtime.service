@@ -4,9 +4,10 @@ Documentation=https://github.com/shukiv/jabali-panel/blob/main/docs/adr/0182-nod
 # `jabali node version update` asks the agent to install the latest release of
 # each Node.js major the admin installed (24, 26) and restart the apps on a
 # major that changed. With none installed it does nothing and makes no network
-# call. After jabali-autoupdate.service: a run due while an update swaps
-# binaries waits for it.
-After=network-online.target mariadb.service jabali-agent.service jabali-autoupdate.service
+# call. After the panel's update units (the daily auto-update, and the one the
+# Updates page starts): a run due while an update swaps binaries and restarts
+# the agent waits for it.
+After=network-online.target mariadb.service jabali-agent.service jabali-autoupdate.service jabali-update-oneshot.service
 Wants=network-online.target
 
 [Service]
