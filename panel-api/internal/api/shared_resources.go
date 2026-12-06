@@ -17,6 +17,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -304,7 +305,7 @@ func (h *sharedResourceHandler) loadDomainWithAuth(c *gin.Context, domainID stri
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil, false
 	}
@@ -327,7 +328,7 @@ func (h *sharedResourceHandler) loadResourceWithAuth(c *gin.Context, id string, 
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil, nil, false
 	}

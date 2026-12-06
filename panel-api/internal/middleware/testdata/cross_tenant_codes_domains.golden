@@ -55,7 +55,7 @@ GET /api/v1/domains/:id/mta-sts  A=403 forbidden  B=200   admin=200
 GET /api/v1/domains/:id/ownership  A=404 domain_not_found  B=200   admin=200 
 GET /api/v1/domains/:id/php-settings  A=403 forbidden  B=200   admin=200 
 GET /api/v1/domains/:id/php-settings/effective  A=403 forbidden  B=200   admin=200 
-GET /api/v1/domains/:id/shared-resources  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/shared-resources  A=403 forbidden  B=200   admin=200 
 GET /api/v1/domains/:id/skip-auto-san  A=404 domain_not_found  B=200   admin=200 
 GET /api/v1/domains/:id/ssl  A=403 forbidden  B=200   admin=200 
 GET /api/v1/domains/:id/ssl/certificate  A=403 forbidden  B=409 no_certificate_on_disk  admin=409 no_certificate_on_disk

@@ -15,6 +15,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -268,7 +269,7 @@ func (h *cronHandler) fetchAndAuthorize(ctx context.Context, c *gin.Context, id 
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return nil, false
 	}
-	if !claims.IsAdmin && job.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), job.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false
 	}
@@ -336,7 +337,7 @@ func (h *cronHandler) adminListAll(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if !claims.IsAdmin {
+	if !authz.ListScope(authz.FromClaims(claims)).All {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -398,11 +399,11 @@ func (h *cronHandler) create(c *gin.Context) {
 	}
 	// Thin adapter over cronops (the Cron Job Intake — ADR-0083/0101).
 	owner := claims.UserID
-	if claims.IsAdmin && req.UserID != "" {
+	if req.UserID != "" && authz.CanActOnUser(authz.FromClaims(claims), req.UserID) {
 		owner = req.UserID
 	}
 	runAsRoot := false
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		runAsRoot = req.RunAsRoot
 	}
 	// A root job is owned by the admin who creates it. Its command is checked

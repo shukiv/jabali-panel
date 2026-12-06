@@ -76,6 +76,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.SSLCertificateRepository]():            &fakeSSLCertificateRepository{w},
 		reflect.TypeFor[repository.ServerSettingsRepository]():            &fakeServerSettingsRepository{w},
 		reflect.TypeFor[repository.SharedCertificateRepository]():         &fakeSharedCertificateRepository{w},
+		reflect.TypeFor[repository.SharedResourceRepository]():            &fakeSharedResourceRepository{w},
 		reflect.TypeFor[repository.SnuffleupagusRepository]():             &fakeSnuffleupagusRepository{w},
 		reflect.TypeFor[repository.TLSRPTAggregateRepository]():           &fakeTLSRPTAggregateRepository{w},
 		reflect.TypeFor[repository.TerminalSessionRepository]():           &fakeTerminalSessionRepository{w},
@@ -3331,6 +3332,90 @@ func (f *fakeSharedCertificateRepository) UpdateACMEIssued(a0 context.Context, a
 
 func (f *fakeSharedCertificateRepository) UpdateInstalled(a0 context.Context, a1 string, a2 string, a3 string, a4 string, a5 time.Time) (r0 error) {
 	f.w.call("SharedCertificateRepository", "UpdateInstalled", []string{"ctx", "id", "certPath", "keyPath", "sansJSON", "expiresAt"}, []any{a0, a1, a2, a3, a4, a5}, []any{&r0})
+	return
+}
+
+type fakeSharedResourceRepository struct{ w *World }
+
+var _ repository.SharedResourceRepository = (*fakeSharedResourceRepository)(nil)
+
+func (f *fakeSharedResourceRepository) AddTombstone(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "AddTombstone", []string{"ctx", "email"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) Create(a0 context.Context, a1 *models.SharedResource) (r0 error) {
+	f.w.call("SharedResourceRepository", "Create", []string{"ctx", "r"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) Delete(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "Delete", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) DeleteTombstone(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "DeleteTombstone", []string{"ctx", "email"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ExistsByEmail(a0 context.Context, a1 string) (r0 bool, r1 error) {
+	f.w.call("SharedResourceRepository", "ExistsByEmail", []string{"ctx", "email"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) FindByID(a0 context.Context, a1 string) (r0 *models.SharedResource, r1 error) {
+	f.w.call("SharedResourceRepository", "FindByID", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListAll(a0 context.Context) (r0 []models.SharedResource, r1 error) {
+	f.w.call("SharedResourceRepository", "ListAll", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListAllGrants(a0 context.Context) (r0 []models.SharedResourceGrant, r1 error) {
+	f.w.call("SharedResourceRepository", "ListAllGrants", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListByDomainAndKind(a0 context.Context, a1 string, a2 string) (r0 []models.SharedResource, r1 error) {
+	f.w.call("SharedResourceRepository", "ListByDomainAndKind", []string{"ctx", "domainID", "kind"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListByDomainID(a0 context.Context, a1 string) (r0 []models.SharedResource, r1 error) {
+	f.w.call("SharedResourceRepository", "ListByDomainID", []string{"ctx", "domainID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListGrants(a0 context.Context, a1 string) (r0 []models.SharedResourceGrant, r1 error) {
+	f.w.call("SharedResourceRepository", "ListGrants", []string{"ctx", "resourceID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ListTombstones(a0 context.Context) (r0 []string, r1 error) {
+	f.w.call("SharedResourceRepository", "ListTombstones", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeSharedResourceRepository) PruneGranteeGrants(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "PruneGranteeGrants", []string{"ctx", "granteeKind", "granteeID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) ReplaceGrants(a0 context.Context, a1 string, a2 []models.SharedResourceGrant) (r0 error) {
+	f.w.call("SharedResourceRepository", "ReplaceGrants", []string{"ctx", "resourceID", "grants"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) UpdateMeta(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "UpdateMeta", []string{"ctx", "id", "displayName"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeSharedResourceRepository) UpdateProjection(a0 context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	f.w.call("SharedResourceRepository", "UpdateProjection", []string{"ctx", "id", "hostAccountID", "collectionID"}, []any{a0, a1, a2, a3}, []any{&r0})
 	return
 }
 

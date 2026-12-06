@@ -32,6 +32,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -95,7 +96,7 @@ type terminalMintResponse struct {
 
 func (h *terminalHandler) mint(c *gin.Context) {
 	claims := ginctx.Claims(c)
-	if claims == nil || !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -146,7 +147,7 @@ func (h *terminalHandler) mint(c *gin.Context) {
 
 func (h *terminalHandler) ws(c *gin.Context) {
 	claims := ginctx.Claims(c)
-	if claims == nil || !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
