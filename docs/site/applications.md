@@ -225,7 +225,8 @@ it is done.
   nothing is downloaded.
 - **Failures.** A failed install or update changes nothing, the card shows
   the error on that version's row, and the administrators get the "Node.js
-  update failed" notification. A release signed by a key the server does
+  install or update failed" notification. A run that finds another install or
+  update already running is skipped without one. A release signed by a key the server does
   not know yet is refused until a Jabali update adds the key.
 - **Remove.** **Remove** (or `jabali node version remove 24`) is refused
   while any app runs on that version: move those apps first. 22 can't be

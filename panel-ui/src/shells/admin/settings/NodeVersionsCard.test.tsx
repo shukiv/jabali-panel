@@ -99,6 +99,14 @@ describe("NodeVersionsCard", () => {
   });
 });
 
+describe("NodeVersionsCard errors", () => {
+  it("says when the list can't be loaded", async () => {
+    mockGet.mockRejectedValue({ response: { status: 503, data: { error: "unavailable" } } });
+    renderCard();
+    await screen.findByText("Could not load the Node.js versions: unavailable");
+  });
+});
+
 describe("op state", () => {
   it("reads systemd's states", () => {
     expect(nodeOpRunning("activating")).toBe(true);

@@ -96,6 +96,9 @@ export function NodeVersionsCard() {
           signature is checked. It is updated to its latest release every day,
           and the apps on it restart when it changes.
         </Typography.Paragraph>
+        {list.isError && (
+          <Alert type="error" showIcon message={`Could not load the Node.js versions: ${apiReason(list.error) || "unknown error"}`} />
+        )}
         {running && (
           <Alert type="info" showIcon message="A Node.js install or update is running." />
         )}
