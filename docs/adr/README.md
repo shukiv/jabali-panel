@@ -175,6 +175,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [0180](0180-root-owned-panel-checkout.md) | The panel checkout is root-owned | Proposed |
 | [0181](0181-scanner-drop-folders.md) | Scanner drop folders for shared Files resources (GH #2503) | Proposed |
 | [0182](0182-node-version-selector.md) | Node.js versions for apps (24 and 26 next to the system's 22) | Proposed |
+| [0183](0183-central-authorization.md) | Central authorization (reseller slice 0) | Proposed |
 <!-- 0133-0140: numbers reserved during planning, no ADR file was ever written (JAB-161). -->
 <!-- /AUTO-GENERATED -->
 
