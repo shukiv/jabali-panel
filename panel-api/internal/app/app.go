@@ -105,6 +105,10 @@ type Deps struct {
 	WebDomainAliases repository.WebDomainAliasRepository
 	// SharedResources: nil means NewWithDeps builds it from DB (fillRawRepos).
 	SharedResources repository.SharedResourceRepository
+	// DockerTenantFlagPath: the host flag file that turns tenant Docker apps on.
+	// Set in Go code only (the cross-tenant harness); never from env, config, a
+	// flag or the DB. Empty means the production default.
+	DockerTenantFlagPath string
 	// M6.6 — per-domain mail TLS rows.
 	MailCerts              repository.MailCertificateRepository
 	DomainDirectoryPrivacy repository.DomainDirectoryPrivacyRepository
@@ -1878,6 +1882,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				ServerSettings:   deps.ServerSettings,
 				WebDomainAliases: deps.WebDomainAliases,
 				Log:              deps.Log,
+				TenantFlagPath:   deps.DockerTenantFlagPath,
 			})
 		}
 		if deps.PythonApps != nil && deps.Agent != nil && deps.Domains != nil {

@@ -46,6 +46,15 @@ import (
 // permitted on this host. Overridable in tests.
 const defaultTenantDockerFlag = "/etc/jabali/docker-tenant-enabled"
 
+// tenantDockerFlagPath is the host flag that turns tenant Docker apps on:
+// p when set, else the production default.
+func tenantDockerFlagPath(p string) string {
+	if p == "" {
+		return defaultTenantDockerFlag
+	}
+	return p
+}
+
 // UserDockerAppHandlerConfig bundles tenant-handler dependencies.
 type UserDockerAppHandlerConfig struct {
 	Repo repository.DockerAppRepository
@@ -77,9 +86,7 @@ func RegisterUserDockerAppRoutes(g *gin.RouterGroup, cfg UserDockerAppHandlerCon
 	if cfg.Repo == nil || cfg.Catalog == nil {
 		return
 	}
-	if cfg.TenantFlagPath == "" {
-		cfg.TenantFlagPath = defaultTenantDockerFlag
-	}
+	cfg.TenantFlagPath = tenantDockerFlagPath(cfg.TenantFlagPath)
 	h := &userDockerAppHandler{
 		cfg:   cfg,
 		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains}},

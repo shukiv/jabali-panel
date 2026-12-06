@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -50,6 +52,11 @@ func NewRouter() (*gin.Engine, *World, error) {
 	cfg := config.Defaults()
 	cfg.Auth.Kratos.PublicURL = "http://127.0.0.1:4433"
 	cfg.Auth.Kratos.AdminURL = "http://127.0.0.1:4434"
+	flagPath := filepath.Join(os.TempDir(), "jabali-authztest-docker-tenant-enabled")
+	if err := os.WriteFile(flagPath, nil, 0o644); err != nil {
+		return nil, nil, err
+	}
+	deps.DockerTenantFlagPath = flagPath
 	return app.NewWithDeps(cfg, deps), w, nil
 }
 
