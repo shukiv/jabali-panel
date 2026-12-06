@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
@@ -46,7 +47,7 @@ func (h *domainHandler) rename(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -87,7 +88,7 @@ func (h *domainHandler) rename(c *gin.Context) {
 	// tenant's domain is the same cross-tenant DNS hijack the create path guards
 	// — rename foo.com → evil.example.com. Owner stays the domain's current owner;
 	// admins bypass (trusted delegation). Fail CLOSED on a lookup error.
-	if !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		// Generic detail on purpose — see the create path (GH #1789): naming the
 		// conflicting domain would leak another tenant's zone/subdomain existence.
 		if _, clash, cerr := CrossTenantSuffixCollision(ctx, h.cfg.Domains, newName, domain.UserID); cerr != nil {
@@ -109,7 +110,7 @@ func (h *domainHandler) rename(c *gin.Context) {
 	}
 	dec, derr := domainops.PlanRenameOwnership(ctx, domainops.OwnershipDeps{
 		Domains: finder, Policy: ownershipPolicy(h.cfg.DomainOwnership),
-	}, domain, newName, claims.IsAdmin)
+	}, domain, newName, authz.CanManageServer(authz.FromClaims(claims)))
 	if errors.Is(derr, domainops.ErrRenameUnprovenMail) {
 		c.JSON(http.StatusConflict, gin.H{"error": "rename_requires_proven_name",
 			"message": "this domain's mail would move to " + newName + ", which is not proven yet — ask an administrator, or add " + newName + " as a new domain and prove it first"})

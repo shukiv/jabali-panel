@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -139,7 +140,7 @@ func (h *domainAliasHandler) create(c *gin.Context) {
 	claims := ginctx.Claims(c)
 	dec, derr := domainops.DecideOwnership(ctx, domainops.OwnershipDeps{
 		Domains: h.cfg.Domains, Policy: ownershipPolicy(h.cfg.Ownership),
-	}, hostname, dom.UserID, claims != nil && claims.IsAdmin, nil)
+	}, hostname, dom.UserID, authz.CanManageServer(authz.FromClaims(claims)), nil)
 	if derr == nil {
 		derr = domainops.ApplyOwnershipDecision(&row.OwnershipState, dec, time.Now().UTC())
 	}
@@ -216,7 +217,7 @@ func (h *domainAliasHandler) resolveDomain(c *gin.Context) (*models.Domain, bool
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}

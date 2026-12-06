@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -76,7 +77,7 @@ func (h *dnsHandler) deleteZone(c *gin.Context) {
 	// delete of every record, so a tenant may drop the zone only if the policy
 	// permits delete on every user-manageable type; admins bypass. Same 403 shape
 	// as the per-record delete gate so a restricted tenant can't bypass it here.
-	if !claims.IsAdmin && !tenantMayDeleteZone(h.userRecordPolicy(ctx)) {
+	if !authz.CanManageServer(authz.FromClaims(claims)) && !tenantMayDeleteZone(h.userRecordPolicy(ctx)) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"error":  "record_type_forbidden",
 			"detail": "Your administrator does not allow deleting one or more DNS record types, so you cannot delete the whole zone.",

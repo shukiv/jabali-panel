@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -285,7 +286,7 @@ func (h *sslHandler) renewSSL(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -314,7 +315,7 @@ func (h *sslHandler) retrySSL(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -525,7 +526,7 @@ func (h *sslHandler) loadDomainOwned(c *gin.Context, domainID string) *models.Do
 		return nil
 	}
 
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil
 	}

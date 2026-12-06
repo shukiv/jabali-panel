@@ -33,17 +33,26 @@ Slice 0 changes no behavior. It moves the decision to one place and adds
 the tests that keep it there.
 
 1. **Package `authz`.** `FromClaims` builds a `Caller` (user id, admin,
-   impersonated-by, source). Three questions:
+   impersonated-by, source). Four questions:
    - `CanActOnUser(caller, userID)`: may the caller manage that account?
    - `CanActOnResource(caller, ownerID)`: may it touch a resource that
      account owns?
    - `ListScope(caller)`: whose rows may its lists show (all, or a set of
      user ids)?
+   - `CanManageServer(caller)`: does the caller run the server? It may then
+     change server-wide and admin-only settings (a domain's rate limits or
+     raw nginx directives, for example), and the limits and policies the
+     admin sets for tenants (the DNS record-type policy, the ownership proof
+     of a new name) do not apply to it.
 
-   Today each is "an admin, or the owner". They are separate names on
-   purpose: a reseller manages its users' accounts but not the server's
-   resources, and then only `authz` changes. An act-as request carries the
-   target user's claims, so a decision is made for the target.
+   Today the first three are "an admin, or the owner", and
+   `CanManageServer` is "an admin". They are separate names on purpose: a
+   reseller manages its users' accounts but not the server's resources, and
+   then only `authz` changes. `CanManageServer` is fail-closed (only an
+   admin; a tenant, an act-as request and a zero-value caller get false, and
+   so will a reseller) and is not built on the other three, so giving a
+   reseller user scope cannot grant it server rights. An act-as request
+   carries the target user's claims, so a decision is made for the target.
    `RequireOwner` already asks `authz`.
 
 2. **Route classes, as data.** `authz.RouteClasses` classes every admin-only
@@ -102,13 +111,16 @@ the tests that keep it there.
 
 4. **The guard.** A test type-checks the API handlers and the CLI and counts
    the reads of `AccessClaims.IsAdmin` per file. A file not on its allowlist
-   may have none, and a listed file may not go above its count.
+   may have none, and a listed file may not go above its count. A read of
+   `authz.Caller.IsAdmin` there is the same inline decision and is never
+   allowed.
 
 ## Plan
 
 - Conversion PRs by area swap each inline check for `authz`. Each keeps
-  every status code and body, adds a test of the exact code a cross-tenant
-  request gets, and lowers the guard's allowlist. The areas:
+  every status code and body, adds a test that pins the code and error the
+  area's routes give to another tenant, the owner and an admin (written on
+  the unconverted code), and lowers the guard's allowlist. The areas:
   1. domains, DNS, SSL;
   2. databases;
   3. mail;

@@ -1,0 +1,71 @@
+package middleware_test
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz/authztest"
+)
+
+var updateAuthzCodes = flag.Bool("update-authz-codes", false, "rewrite testdata/cross_tenant_codes_*.golden")
+
+// crossTenantCodes pins the answer each tenant route of one area gives to
+// tenant A (with B's ids in the path), to B (the owner) and to an admin. A
+// conversion to authz must keep every status code and error, so the golden
+// is written once on the unconverted code and never rewritten by the
+// conversion PR itself.
+func crossTenantCodes(t *testing.T, area string, prefixes ...string) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("requests every route of the area three times")
+	}
+	var lines []string
+	for _, rt := range harnessRoutes(t) {
+		if skipHarness(rt.Path) || !underAny(rt.Path, prefixes) {
+			continue
+		}
+		a := harnessDo(t, rt, authztest.UserA)
+		b := harnessDo(t, rt, authztest.UserB)
+		admin := harnessDo(t, rt, authztest.Admin)
+		lines = append(lines, fmt.Sprintf("%s  A=%d %s  B=%d %s  admin=%d %s",
+			rt, a.Code, errorCode(a.Body), b.Code, errorCode(b.Body), admin.Code, errorCode(admin.Body)))
+	}
+	if len(lines) == 0 {
+		t.Fatalf("no route under %v", prefixes)
+	}
+	sort.Strings(lines)
+	got := strings.Join(lines, "\n") + "\n"
+
+	golden := filepath.Join("testdata", "cross_tenant_codes_"+area+".golden")
+	if *updateAuthzCodes {
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("%v (write it with -update-authz-codes on the unconverted code)", err)
+	}
+	if got != string(want) {
+		t.Errorf("an answer changed in %s; want:\n%s\ngot:\n%s", golden, want, got)
+	}
+}
+
+func underAny(path string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCrossTenantCodes_Domains(t *testing.T) {
+	crossTenantCodes(t, "domains", "/api/v1/domains", "/api/v1/dns", "/api/v1/ssl-certificates")
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -122,7 +123,7 @@ func (h *dnsHandler) loadDomainOwned(c *gin.Context, domainID string) *models.Do
 		return nil
 	}
 
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil
 	}
@@ -209,7 +210,8 @@ func (h *dnsHandler) listZoneInventory(c *gin.Context) {
 		total   int64
 		err     error
 	)
-	if claims.IsAdmin {
+	scope := authz.ListScope(authz.FromClaims(claims))
+	if scope.All {
 		// Admins may scope to one owner via ?user_id (mirrors the domains list);
 		// tenants are always owner-scoped and cannot select another owner.
 		if uid := c.Query("user_id"); uid != "" {
@@ -278,7 +280,7 @@ func (h *dnsHandler) listZoneInventory(c *gin.Context) {
 				rows[i].RecordCount = counts[z.ID]
 				rows[i].PushStatus = dnsZonePushStatus(&z)
 				rows[i].LastPushedAt = z.LastPushedAt
-				if claims.IsAdmin && z.PushFailed() {
+				if authz.CanManageServer(authz.FromClaims(claims)) && z.PushFailed() {
 					rows[i].LastPushError = *z.LastPushError
 				}
 			}
@@ -286,7 +288,7 @@ func (h *dnsHandler) listZoneInventory(c *gin.Context) {
 
 		// Owner username (admin scope only): one batch lookup, non-fatal —
 		// user_id stays on the wire as the fallback (mirrors the domains list).
-		if claims.IsAdmin && h.cfg.Users != nil {
+		if scope.All && h.cfg.Users != nil {
 			userIDs := make([]string, 0, len(domains))
 			seen := make(map[string]struct{}, len(domains))
 			for i := range domains {
@@ -543,7 +545,7 @@ func (h *dnsHandler) createRecord(c *gin.Context) {
 	}
 
 	// Per-type permission gate for non-admin tenants (GH #466). Admins bypass.
-	if claims := ginctx.Claims(c); claims != nil && !claims.IsAdmin {
+	if claims := ginctx.Claims(c); claims != nil && !authz.CanManageServer(authz.FromClaims(claims)) {
 		if !h.userRecordPolicy(c.Request.Context()).Allows(req.Type, "create") {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":  "record_type_forbidden",
@@ -626,7 +628,7 @@ func (h *dnsHandler) updateRecord(c *gin.Context) {
 	}
 
 	// Check authorization
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -635,7 +637,7 @@ func (h *dnsHandler) updateRecord(c *gin.Context) {
 		// Per-type permission gate for non-admin tenants (GH #466): editing the
 		// record needs the edit right on its current type, and changing its type
 		// additionally needs the create right on the new type. Admins bypass.
-		if !claims.IsAdmin {
+		if !authz.CanManageServer(authz.FromClaims(claims)) {
 			pol := h.userRecordPolicy(c.Request.Context())
 			if !pol.Allows(oldRecordType, "edit") {
 				return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow editing " + strings.ToUpper(oldRecordType) + " records."}
@@ -694,14 +696,14 @@ func (h *dnsHandler) deleteRecord(c *gin.Context) {
 	}
 
 	// Check authorization
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
 
 	_, opErr := deleteDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, record, func(record *models.DNSRecord) *dnsRecordOpError {
 		// Per-type permission gate for non-admin tenants (GH #466). Admins bypass.
-		if !claims.IsAdmin && !h.userRecordPolicy(c.Request.Context()).Allows(record.Type, "delete") {
+		if !authz.CanManageServer(authz.FromClaims(claims)) && !h.userRecordPolicy(c.Request.Context()).Allows(record.Type, "delete") {
 			return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow deleting " + strings.ToUpper(record.Type) + " records."}
 		}
 
@@ -960,7 +962,7 @@ func (h *dnsHandler) getPolicy(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 		return
 	}
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		c.JSON(http.StatusOK, gin.H{"policy": models.DefaultDNSUserRecordPolicy(), "is_admin": true})
 		return
 	}

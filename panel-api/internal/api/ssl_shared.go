@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -230,7 +231,7 @@ func (h *sslHandler) attachSharedCert(c *gin.Context) {
 		return
 	}
 	claims := ginctx.Claims(c)
-	if cert.UserID != nil && (claims == nil || (!claims.IsAdmin && *cert.UserID != claims.UserID)) {
+	if cert.UserID != nil && !authz.CanActOnResource(authz.FromClaims(claims), *cert.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden", "detail": "not your certificate"})
 		return
 	}

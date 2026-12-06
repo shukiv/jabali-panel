@@ -1,0 +1,122 @@
+DELETE /api/v1/dns/records/:recordId  A=403 forbidden  B=403 record_type_forbidden  admin=204 
+DELETE /api/v1/domains/:id  A=403 forbidden  B=204   admin=204 
+DELETE /api/v1/domains/:id/acls/:acl_id  A=404 domain_not_found  B=404 acl_not_found  admin=404 acl_not_found
+DELETE /api/v1/domains/:id/aliases/:alias_id  A=404 domain_not_found  B=404 alias_not_found  admin=404 alias_not_found
+DELETE /api/v1/domains/:id/bot-challenge-exclusions/:excl_id  A=403 forbidden  B=403 forbidden  admin=200 
+DELETE /api/v1/domains/:id/catchall  A=403 forbidden  B=204   admin=204 
+DELETE /api/v1/domains/:id/directory-privacy/:rule_id  A=404 domain_not_found  B=404 rule_not_found  admin=404 rule_not_found
+DELETE /api/v1/domains/:id/directory-privacy/:rule_id/credentials/:cred_id  A=404 domain_not_found  B=404 rule_not_found  admin=404 rule_not_found
+DELETE /api/v1/domains/:id/disclaimer  A=403 forbidden  B=403 email_not_enabled  admin=403 email_not_enabled
+DELETE /api/v1/domains/:id/dns/zone  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/domains/:id/email  A=403 forbidden  B=204   admin=204 
+DELETE /api/v1/domains/:id/git  A=403 forbidden  B=500 internal  admin=500 internal
+DELETE /api/v1/domains/:id/git/webhook  A=403 forbidden  B=500 internal  admin=500 internal
+DELETE /api/v1/domains/:id/php-pool  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/domains/:id/ssl  A=403 forbidden  B=202   admin=202 
+DELETE /api/v1/domains/:id/ssl/shared  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/domains/:id/webmail-branding  A=403 forbidden  B=500 internal  admin=500 internal
+DELETE /api/v1/domains/:id/webmail-branding/:asset  A=403 forbidden  B=404 unknown_picture  admin=404 unknown_picture
+GET /api/v1/dns/policy  A=200   B=200   admin=200 
+GET /api/v1/dns/zones  A=200   B=200   admin=200 
+GET /api/v1/domains  A=200   B=200   admin=200 
+GET /api/v1/domains/:id  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/acls  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/aliases  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/autoresponders  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/bandwidth  A=404 domain not found  B=200   admin=200 
+GET /api/v1/domains/:id/bot-challenge-exclusions  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/domains/:id/browse  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/cache  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/catchall  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/composer  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/composer/runs  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/composer/runs/:runId  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/directory-privacy  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/directory-privacy/:rule_id/credentials  A=404 domain_not_found  B=404 rule_not_found  admin=404 rule_not_found
+GET /api/v1/domains/:id/disclaimer  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/dns/records  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/dns/system-records  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/dns/zone  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/dnssec  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/dnssec/ds  A=403 forbidden  B=409 not_enabled  admin=409 not_enabled
+GET /api/v1/domains/:id/email  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/env-vars  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/git  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/git/branches  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/git/deployments  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/git/deployments/:runId  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/git/releases  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/git/webhook  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/mail-certificate  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/mailbox-group-memberships  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/mailboxes  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/mailgroups  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/mta-sts  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/ownership  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/php-settings  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/php-settings/effective  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/shared-resources  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/skip-auto-san  A=404 domain_not_found  B=200   admin=200 
+GET /api/v1/domains/:id/ssl  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/ssl/certificate  A=403 forbidden  B=409 no_certificate_on_disk  admin=409 no_certificate_on_disk
+GET /api/v1/domains/:id/waf-mode  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/domains/:id/webmail-branding  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/domains/:id/webmail-branding/:asset  A=403 forbidden  B=404 unknown_picture  admin=404 unknown_picture
+GET /api/v1/domains/:id/whois  A=403 forbidden  B=200   admin=200 
+GET /api/v1/domains/:id/xmlrpc  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/ssl-certificates  A=200   B=200   admin=200 
+PATCH /api/v1/dns/records/:recordId  A=403 forbidden  B=409 dns_not_served  admin=409 dns_not_served
+PATCH /api/v1/domains/:id  A=403 forbidden  B=200   admin=200 
+PATCH /api/v1/domains/:id/dns/zone  A=403 forbidden  B=200   admin=200 
+PATCH /api/v1/domains/:id/php-settings  A=403 forbidden  B=403 php_setting_not_permitted  admin=200 
+POST /api/v1/domains  A=422 validation_failed  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/acls  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/aliases  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/aliases/:alias_id/ownership/verify  A=404 domain_not_found  B=404 alias_not_found  admin=404 alias_not_found
+POST /api/v1/domains/:id/bot-challenge-exclusions  A=403 forbidden  B=403 forbidden  admin=400 path is required
+POST /api/v1/domains/:id/cache/purge  A=403 forbidden  B=200   admin=200 
+POST /api/v1/domains/:id/composer/runs  A=403 forbidden  B=422 invalid_run  admin=422 invalid_run
+POST /api/v1/domains/:id/composer/runs/:runId/cancel  A=403 forbidden  B=500 internal  admin=500 internal
+POST /api/v1/domains/:id/directory-privacy  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/directory-privacy/:rule_id/credentials  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/dns/records  A=403 forbidden  B=422 validation_failed  admin=422 validation_failed
+POST /api/v1/domains/:id/dns/zone  A=403 forbidden  B=200   admin=200 
+POST /api/v1/domains/:id/email  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/email/dkim-rotate  A=403 forbidden  B=409 email_not_enabled  admin=409 email_not_enabled
+POST /api/v1/domains/:id/email/purge  A=403 forbidden  B=400 confirm_mismatch  admin=400 confirm_mismatch
+POST /api/v1/domains/:id/git/deployments  A=403 forbidden  B=500   admin=500 
+POST /api/v1/domains/:id/git/deployments/:runId/cancel  A=403 forbidden  B=500 internal  admin=500 internal
+POST /api/v1/domains/:id/git/releases/:release/activate  A=403 forbidden  B=500 internal  admin=500 internal
+POST /api/v1/domains/:id/git/webhook  A=403 forbidden  B=500 internal  admin=500 internal
+POST /api/v1/domains/:id/htaccess/preview  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/domains/:id/mail-certificate/disable  A=404 domain_not_found  B=204   admin=204 
+POST /api/v1/domains/:id/mail-certificate/enable  A=404 domain_not_found  B=200   admin=200 
+POST /api/v1/domains/:id/mail-certificate/reissue  A=404 domain_not_found  B=200   admin=200 
+POST /api/v1/domains/:id/mailboxes  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/domains/:id/mailgroups  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/nginx-import/preview  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/domains/:id/ownership/verify  A=404 domain_not_found  B=500   admin=500 
+POST /api/v1/domains/:id/php-pool  A=400 pool_id_or_php_version_required  B=400 pool_id_or_php_version_required  admin=400 pool_id_or_php_version_required
+POST /api/v1/domains/:id/php-settings/opcache-reset  A=403 forbidden  B=200   admin=200 
+POST /api/v1/domains/:id/rename  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/domains/:id/shared-resources  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/ssl  A=403 forbidden  B=400 missing_admin_email  admin=400 missing_admin_email
+POST /api/v1/domains/:id/ssl/renew  A=403 forbidden  B=403 forbidden  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/ssl/retry  A=403 forbidden  B=403 forbidden  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/ssl/shared  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
+POST /api/v1/domains/:id/webmail-branding/:asset  A=403 forbidden  B=404 unknown_picture  admin=404 unknown_picture
+PUT /api/v1/domains/:id/cache  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/domains/:id/catchall  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/domains/:id/composer/settings  A=403 forbidden  B=500 internal  admin=500 internal
+PUT /api/v1/domains/:id/directory-privacy/:rule_id  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
+PUT /api/v1/domains/:id/disclaimer  A=403 forbidden  B=403 email_not_enabled  admin=403 email_not_enabled
+PUT /api/v1/domains/:id/dnssec  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/domains/:id/env-vars  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/domains/:id/git  A=403 forbidden  B=422 invalid_repo_url  admin=422 invalid_repo_url
+PUT /api/v1/domains/:id/mta-sts  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/domains/:id/reverse-proxy-port  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+PUT /api/v1/domains/:id/skip-auto-san  A=404 domain_not_found  B=200   admin=200 
+PUT /api/v1/domains/:id/ssl/custom  A=403 forbidden  B=400 cert_and_key_required  admin=400 cert_and_key_required
+PUT /api/v1/domains/:id/waf-mode  A=403 forbidden  B=403 forbidden  admin=422 validation_failed
+PUT /api/v1/domains/:id/webmail-branding  A=403 forbidden  B=500 internal  admin=500 internal
+PUT /api/v1/domains/:id/xmlrpc  A=403 forbidden  B=403 forbidden  admin=422 validation_failed
