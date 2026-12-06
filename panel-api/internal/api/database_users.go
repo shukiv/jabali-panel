@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -242,7 +243,8 @@ func (h *databaseUserHandler) list(c *gin.Context) {
 	var err error
 
 	// Admins see all database users; users see only their own
-	if claims.IsAdmin {
+	scope := authz.ListScope(authz.FromClaims(claims))
+	if scope.All {
 		users, total, err = h.cfg.DatabaseUsers.List(c.Request.Context(), opts)
 	} else {
 		users, total, err = h.cfg.DatabaseUsers.ListByUserID(c.Request.Context(), claims.UserID, opts)
@@ -260,7 +262,7 @@ func (h *databaseUserHandler) list(c *gin.Context) {
 	// For non-admins, enforce the panel-wide naming convention: users
 	// only see rows whose username has their linux-username prefix.
 	// Mirrors the filter in GET /databases.
-	if !claims.IsAdmin {
+	if !scope.All {
 		if u, uErr := h.cfg.Users.FindByID(c.Request.Context(), claims.UserID); uErr == nil && u != nil && u.Username != nil && *u.Username != "" {
 			prefix := *u.Username + "_"
 			filtered := users[:0]
@@ -383,7 +385,7 @@ func (h *databaseUserHandler) create(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin && (user.Username == nil || *user.Username == "") {
+	if !authz.CanManageServer(authz.FromClaims(claims)) && (user.Username == nil || *user.Username == "") {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
@@ -414,7 +416,7 @@ func (h *databaseUserHandler) create(c *gin.Context) {
 	// (admin creates use the bare name). We store the prefixed value so
 	// what the UI shows matches what MariaDB sees.
 	var finalUsername string
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		finalUsername = req.Username
 	} else {
 		finalUsername = *user.Username + "_" + req.Username
@@ -593,7 +595,7 @@ func (h *databaseUserHandler) addGrant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && du.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -609,7 +611,7 @@ func (h *databaseUserHandler) addGrant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && db.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), db.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -710,7 +712,7 @@ func (h *databaseUserHandler) deleteGrant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && du.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -773,7 +775,7 @@ func (h *databaseUserHandler) delete(c *gin.Context) {
 	}
 
 	// Check authorization
-	if !claims.IsAdmin && du.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -897,7 +899,7 @@ func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 	}
 
 	// Check authorization
-	if !claims.IsAdmin && du.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -994,7 +996,7 @@ func (h *databaseUserHandler) updateGrant(c *gin.Context) {
 	}
 
 	// Check authorization
-	if !claims.IsAdmin && du.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
