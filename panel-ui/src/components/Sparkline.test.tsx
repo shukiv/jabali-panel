@@ -81,4 +81,57 @@ describe("Sparkline", () => {
     const svg = container.querySelector("svg");
     expect(svg?.getAttribute("aria-label")).toBe("Sparkline of 1 points");
   });
+
+  it("fills the parent width in fluid mode and keeps the stroke unstretched", () => {
+    const { container } = render(
+      <Sparkline
+        data={[
+          { x: "a", y: 1 },
+          { x: "b", y: 2 },
+        ]}
+        width={920}
+        height={160}
+        fluid
+      />,
+    );
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("width")).toBe("100%");
+    expect(svg?.getAttribute("height")).toBe("160");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 920 160");
+    expect(svg?.getAttribute("preserveAspectRatio")).toBe("none");
+    const paths = Array.from(container.querySelectorAll("path"));
+    const strokePath = paths.find((p) => !p.getAttribute("d")?.endsWith("Z"));
+    const fillPath = paths.find((p) => p.getAttribute("d")?.endsWith("Z"));
+    expect(strokePath?.getAttribute("d")).toMatch(/^M /);
+    expect(strokePath?.getAttribute("vector-effect")).toBe("non-scaling-stroke");
+    expect(fillPath?.hasAttribute("vector-effect")).toBe(false);
+  });
+
+  it("fills the parent width in fluid mode when given no data", () => {
+    const { container } = render(
+      <Sparkline data={[]} width={100} height={20} fluid />,
+    );
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("width")).toBe("100%");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 100 20");
+    expect(svg?.getAttribute("preserveAspectRatio")).toBe("none");
+    expect(container.querySelector("rect")).not.toBeNull();
+  });
+
+  it("keeps the fixed width and omits viewBox when not fluid", () => {
+    const { container } = render(
+      <Sparkline
+        data={[
+          { x: "a", y: 1 },
+          { x: "b", y: 2 },
+        ]}
+        width={200}
+      />,
+    );
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("width")).toBe("200");
+    expect(svg?.hasAttribute("viewBox")).toBe(false);
+    expect(svg?.hasAttribute("preserveAspectRatio")).toBe(false);
+    expect(container.querySelector("path[vector-effect]")).toBeNull();
+  });
 });

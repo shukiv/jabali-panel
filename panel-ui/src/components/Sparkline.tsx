@@ -27,6 +27,11 @@ export interface SparklineProps {
   filled?: boolean;
   /** Hover-tooltip rendering hook for the y-value. */
   formatY?: (n: number) => string;
+  /**
+   * Fill the parent's width and follow resizes; width becomes the
+   * drawing's coordinate width, height stays in pixels.
+   */
+  fluid?: boolean;
 }
 
 export function Sparkline({
@@ -36,13 +41,19 @@ export function Sparkline({
   color,
   filled = true,
   formatY,
+  fluid = false,
 }: SparklineProps) {
   const { token } = antdTheme.useToken();
   const stroke = color ?? token.colorPrimary;
 
   if (data.length === 0) {
     return (
-      <svg width={width} height={height}>
+      <svg
+        width={fluid ? "100%" : width}
+        height={height}
+        viewBox={fluid ? `0 0 ${width} ${height}` : undefined}
+        preserveAspectRatio={fluid ? "none" : undefined}
+      >
         <rect width={width} height={height} fill={token.colorFillTertiary} rx={2} />
       </svg>
     );
@@ -71,8 +82,10 @@ export function Sparkline({
 
   return (
     <svg
-      width={width}
+      width={fluid ? "100%" : width}
       height={height}
+      viewBox={fluid ? `0 0 ${width} ${height}` : undefined}
+      preserveAspectRatio={fluid ? "none" : undefined}
       role="img"
       aria-label={
         formatY
@@ -83,7 +96,13 @@ export function Sparkline({
       {filled && fillPath && (
         <path d={fillPath} fill={stroke} fillOpacity={0.15} />
       )}
-      <path d={path} fill="none" stroke={stroke} strokeWidth={1.5} />
+      <path
+        d={path}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={1.5}
+        vectorEffect={fluid ? "non-scaling-stroke" : undefined}
+      />
     </svg>
   );
 }
