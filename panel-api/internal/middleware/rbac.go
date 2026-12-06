@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 )
 
@@ -20,6 +21,9 @@ func RequireAdmin() gin.HandlerFunc {
 			return
 		}
 		if !claims.IsAdmin {
+			if requireAdminDenied != nil {
+				requireAdminDenied(c)
+			}
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
@@ -27,14 +31,21 @@ func RequireAdmin() gin.HandlerFunc {
 	}
 }
 
+// requireAdminDenied is called for each request RequireAdmin refuses to a
+// non-admin. Only this package's tests set it (export_test.go), to learn
+// which routes are admin-only (ADR "central authorization"); it is nil in
+// every build of the panel.
+var requireAdminDenied func(c *gin.Context)
+
 // RequireOwner returns a middleware that responds 403 unless the caller
 // is either an admin or the owner of the resource identified by the named
 // path parameter. Example:
 //
 //	router.GET("/users/:id", RequireAuth(iss), RequireOwner("id"), handler)
 //
-// Compares the parameter value against claims.UserID (i.e. the JWT "sub"
-// claim). Admins always pass so operators can reach into any user's data.
+// The decision is authz.CanActOnUser: today an admin, or the caller whose
+// UserID is the parameter. Admins always pass so operators can reach into
+// any user's data.
 func RequireOwner(paramName string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims := ginctx.Claims(c)
@@ -42,11 +53,7 @@ func RequireOwner(paramName string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 			return
 		}
-		if claims.IsAdmin {
-			c.Next()
-			return
-		}
-		if c.Param(paramName) != claims.UserID {
+		if !authz.CanActOnUser(authz.FromClaims(claims), c.Param(paramName)) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
