@@ -1,0 +1,18 @@
+DELETE /api/v1/database-user-grants/:id  A=403 forbidden  B=204   admin=204 
+DELETE /api/v1/database-users/:id  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/databases/:id  A=403 forbidden  B=409 in_use_by_wordpress  admin=409 in_use_by_wordpress
+GET /api/v1/database-users  A=200   B=200   admin=200 
+GET /api/v1/databases  A=200   B=200   admin=200 
+GET /api/v1/databases/:id  A=403 forbidden  B=200   admin=200 
+GET /api/v1/databases/:id/backup  A=403 forbidden  B=500 internal  admin=500 internal
+GET /api/v1/databases/:id/restore-chunk-status  A=403 forbidden  B=400 invalid_upload_id  admin=400 invalid_upload_id
+GET /api/v1/databases/:id/restore-status  A=403 forbidden  B=400 invalid_upload_id  admin=400 invalid_upload_id
+PATCH /api/v1/database-user-grants/:id  A=400 invalid_grant  B=400 invalid_grant  admin=400 invalid_grant
+POST /api/v1/database-users  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/database-users/:id/grants  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/database-users/:id/rotate-password  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/databases  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/databases/:id/restore  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/databases/:id/restore-chunk  A=403 forbidden  B=400 missing_upload_params  admin=400 missing_upload_params
+POST /api/v1/sso/adminer  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+POST /api/v1/sso/phpmyadmin  A=403 forbidden  B=403 forbidden  admin=403 forbidden

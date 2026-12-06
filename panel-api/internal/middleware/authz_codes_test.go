@@ -69,3 +69,7 @@ func underAny(path string, prefixes []string) bool {
 func TestCrossTenantCodes_Domains(t *testing.T) {
 	crossTenantCodes(t, "domains", "/api/v1/domains", "/api/v1/dns", "/api/v1/ssl-certificates")
 }
+
+func TestCrossTenantCodes_Databases(t *testing.T) {
+	crossTenantCodes(t, "databases", "/api/v1/databases", "/api/v1/database-users", "/api/v1/database-user-grants", "/api/v1/sso/phpmyadmin", "/api/v1/sso/adminer")
+}
