@@ -1,0 +1,80 @@
+// Package authz decides who may act on which account and which resources
+// (ADR "central authorization", slice 0 of the reseller work).
+//
+// Today every answer reduces to "an admin, or the caller is the owner". The
+// three questions keep separate names on purpose: a reseller will later
+// manage its own users' accounts without managing the server, and then only
+// this package changes, not the handlers that ask.
+//
+// An act-as request (an admin acting as a tenant) carries the TARGET user's
+// claims, so a decision is made for the target, as before.
+package authz
+
+import "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+
+// Caller is who a request acts as.
+type Caller struct {
+	UserID         string
+	IsAdmin        bool
+	ImpersonatedBy string
+	Source         auth.AuthSource
+}
+
+// FromClaims builds the caller from a request's claims. Nil claims give a
+// caller with no rights at all.
+func FromClaims(cl *auth.AccessClaims) Caller {
+	if cl == nil {
+		return Caller{}
+	}
+	return Caller{UserID: cl.UserID, IsAdmin: cl.IsAdmin, ImpersonatedBy: cl.ImpersonatedBy, Source: cl.Source}
+}
+
+// CanActOnUser reports whether the caller may manage the account userID
+// itself: its profile, password, package, suspension, usage.
+func CanActOnUser(c Caller, userID string) bool {
+	return c.IsAdmin || isCaller(c, userID)
+}
+
+// CanActOnResource reports whether the caller may read or change a resource
+// (a domain, database, mailbox, app ...) owned by ownerID.
+func CanActOnResource(c Caller, ownerID string) bool {
+	return c.IsAdmin || isCaller(c, ownerID)
+}
+
+func isCaller(c Caller, userID string) bool {
+	return c.UserID != "" && c.UserID == userID
+}
+
+// Scope is the set of accounts whose rows a list may show.
+type Scope struct {
+	// All: every account's rows.
+	All bool
+	// UserIDs: only these accounts' rows (when All is false).
+	UserIDs []string
+}
+
+// ListScope is what the caller's lists may show: everything for an admin,
+// the caller's own rows otherwise, nothing for a caller with no identity.
+func ListScope(c Caller) Scope {
+	switch {
+	case c.IsAdmin:
+		return Scope{All: true}
+	case c.UserID != "":
+		return Scope{UserIDs: []string{c.UserID}}
+	default:
+		return Scope{}
+	}
+}
+
+// Includes reports whether the scope covers userID's rows.
+func (s Scope) Includes(userID string) bool {
+	if s.All {
+		return true
+	}
+	for _, id := range s.UserIDs {
+		if id != "" && id == userID {
+			return true
+		}
+	}
+	return false
+}

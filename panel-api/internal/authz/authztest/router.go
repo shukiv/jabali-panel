@@ -1,0 +1,139 @@
+package authztest
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/app"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
+)
+
+// recordingAgent answers every command with {} and records it.
+type recordingAgent struct{ w *World }
+
+func (a recordingAgent) Call(_ context.Context, cmd string, params any) (json.RawMessage, error) {
+	a.w.record(Call{Kind: "agent", Name: cmd, Args: argsJSON([]any{params})})
+	return json.RawMessage(`{}`), nil
+}
+
+var (
+	redisOnce sync.Once
+	redisSrv  *miniredis.Miniredis
+	redisErr  error
+)
+
+// NewRouter builds the panel's router on a fresh World: the generated
+// fakes for every repository dependency, a recording agent, a database
+// that answers no query (sqlmock without expectations) and an empty Redis.
+func NewRouter() (*gin.Engine, *World, error) {
+	gin.SetMode(gin.TestMode)
+	w := &World{}
+	deps, err := buildDeps(w)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg := config.Defaults()
+	cfg.Auth.Kratos.PublicURL = "http://127.0.0.1:4433"
+	cfg.Auth.Kratos.AdminURL = "http://127.0.0.1:4434"
+	return app.NewWithDeps(cfg, deps), w, nil
+}
+
+func buildDeps(w *World) (app.Deps, error) {
+	redisOnce.Do(func() { redisSrv, redisErr = miniredis.Run() })
+	if redisErr != nil {
+		return app.Deps{}, redisErr
+	}
+	redisSrv.FlushAll()
+	raw, _, err := sqlmock.New()
+	if err != nil {
+		return app.Deps{}, err
+	}
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: raw, SkipInitializeWithVersion: true}), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		return app.Deps{}, err
+	}
+
+	var deps app.Deps
+	v := reflect.ValueOf(&deps).Elem()
+	fakes := fakesFor(w)
+	agentType := reflect.TypeFor[agent.AgentInterface]()
+	for i := 0; i < v.NumField(); i++ {
+		f := v.Field(i)
+		ft := f.Type()
+		switch {
+		case ft == agentType:
+			f.Set(reflect.ValueOf(recordingAgent{w}))
+		case ft.Kind() == reflect.Interface:
+			if fake, ok := fakes[ft]; ok {
+				f.Set(reflect.ValueOf(fake))
+			}
+		case ft == reflect.TypeFor[*gorm.DB]():
+			f.Set(reflect.ValueOf(db))
+		case ft == reflect.TypeFor[*redis.Client]():
+			f.Set(reflect.ValueOf(redis.NewClient(&redis.Options{Addr: redisSrv.Addr()})))
+		case ft == reflect.TypeFor[*slog.Logger]():
+			f.Set(reflect.ValueOf(slog.New(slog.NewTextHandler(io.Discard, nil))))
+		case ft.Kind() == reflect.Pointer:
+			// Zero values, as the OpenAPI coverage test uses: registration
+			// only captures them; a request that uses one may fail, and
+			// the harness then counts that route as not proven.
+			if v.Type().Field(i).Name != "KratosClient" {
+				f.Set(reflect.New(ft.Elem()))
+			}
+		}
+	}
+	deps.QuotaMount = "/home"
+	// A real reconciler, never started: Schedule only marks a key dirty (a
+	// zero one panics in a handler's goroutine, outside gin's recovery).
+	deps.Reconciler = reconciler.New(deps.Domains, deps.Users, recordingAgent{w}, deps.Log, reconciler.Config{})
+	wireReconciler(deps.Reconciler, fakes, recordingAgent{w}, deps.Log)
+	return deps, nil
+}
+
+// wireReconciler calls each With* method of the reconciler whose arguments
+// are all fakes, the agent or the logger, the way serve.go wires the real
+// one. A handler that schedules work in a goroutine then reaches fakes, not
+// a nil repository (a panic there is outside gin's recovery and ends the
+// test binary).
+func wireReconciler(rec *reconciler.Reconciler, fakes map[reflect.Type]any, ag agent.AgentInterface, log *slog.Logger) {
+	rv := reflect.ValueOf(rec)
+	for i := 0; i < rv.NumMethod(); i++ {
+		m := rv.Type().Method(i)
+		if !strings.HasPrefix(m.Name, "With") {
+			continue
+		}
+		mt := rv.Method(i).Type()
+		args := make([]reflect.Value, 0, mt.NumIn())
+		for j := 0; j < mt.NumIn(); j++ {
+			pt := mt.In(j)
+			switch {
+			case pt == reflect.TypeFor[agent.AgentInterface]():
+				args = append(args, reflect.ValueOf(ag))
+			case pt == reflect.TypeFor[*slog.Logger]():
+				args = append(args, reflect.ValueOf(log))
+			default:
+				if f, ok := fakes[pt]; ok {
+					args = append(args, reflect.ValueOf(f))
+				}
+			}
+		}
+		if len(args) == mt.NumIn() && !mt.IsVariadic() {
+			rv.Method(i).Call(args)
+		}
+	}
+}
