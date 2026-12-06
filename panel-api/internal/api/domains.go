@@ -20,6 +20,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/frontcontroller"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -563,7 +564,7 @@ func (h *domainHandler) list(c *gin.Context) {
 	var total int64
 	var err error
 
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		// Admins can scope to a single owner via ?user_id (admin breadcrumbs /
 		// cross-entity links, #483). Validated as a ULID; empty = all domains.
 		if uid := c.Query("user_id"); uid != "" {
@@ -905,7 +906,7 @@ func (h *domainHandler) get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -939,7 +940,7 @@ func (h *domainHandler) create(c *gin.Context) {
 	req.Name = htmlTagRe.ReplaceAllString(req.Name, "")
 
 	targetUserID := req.UserID
-	if !claims.IsAdmin {
+	if !authz.CanActOnUser(authz.FromClaims(claims), req.UserID) {
 		targetUserID = claims.UserID
 	}
 
@@ -949,7 +950,7 @@ func (h *domainHandler) create(c *gin.Context) {
 		OwnerID:          targetUserID,
 		Name:             req.Name,
 		DocRoot:          req.DocRoot,
-		ActorIsAdmin:     claims.IsAdmin,
+		ActorIsAdmin:     authz.CanManageServer(authz.FromClaims(claims)),
 		MailProvider:     req.MailProvider,
 		M365Onmicrosoft:  req.M365Onmicrosoft,
 		GoogleDKIM:       req.GoogleDKIM,
@@ -1023,7 +1024,7 @@ func (h *domainHandler) update(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -1059,7 +1060,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// Request limits: admin-only, written by their own repo method below
 	// (Domain.Update's allowlist leaves them out). Checked before any write.
 	var rateLimits *[2]uint32
-	if claims.IsAdmin && (req.RateLimitRPS != nil || req.ConnectionLimit != nil) {
+	if authz.CanManageServer(authz.FromClaims(claims)) && (req.RateLimitRPS != nil || req.ConnectionLimit != nil) {
 		rl := [2]uint32{domain.RateLimitRPS, domain.ConnectionLimit}
 		if req.RateLimitRPS != nil {
 			rl[0] = *req.RateLimitRPS
@@ -1102,7 +1103,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// Tenants posting these fields get them silently dropped (rather
 	// than 403'd) so they can still PATCH unrelated fields like
 	// is_enabled. Admin role bypasses the gate.
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		if req.NginxCustomDirectives != nil {
 			// GH #1580: this field is already admin-only (the gate above), so an
 			// admin gets the relaxed validator — the full directive range minus a
@@ -1161,7 +1162,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// (server_settings.tenant_domain_options_enabled). proxy_pass/ip_access stay
 	// admin-only (see the admin block above). The field is silently dropped when
 	// the opt-in is off, mirroring nginx_safe_options, so other fields still PATCH.
-	if !claims.IsAdmin && req.NginxRules != nil {
+	if !authz.CanManageServer(authz.FromClaims(claims)) && req.NginxRules != nil {
 		allowed := false
 		if h.cfg.ServerSettings != nil {
 			if st, sErr := h.cfg.ServerSettings.Get(ctx); sErr == nil && st != nil && st.TenantDomainOptionsEnabled {
@@ -1182,7 +1183,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// has opted in (tenant_docroot_editable). Confined by
 	// validateTenantDocumentRoot; admins use the looser whole-home path above.
 	// Silently dropped when the opt-in is off so other fields still PATCH.
-	if !claims.IsAdmin && req.DocRoot != nil {
+	if !authz.CanManageServer(authz.FromClaims(claims)) && req.DocRoot != nil {
 		allowed := false
 		if h.cfg.ServerSettings != nil {
 			if st, sErr := h.cfg.ServerSettings.Get(ctx); sErr == nil && st != nil && st.TenantDocrootEditable {
@@ -1295,7 +1296,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// admin-only raw-directive surface. A non-admin owner with the opt-in off
 	// has the field silently dropped (so other fields still PATCH).
 	if req.NginxSafeOptions != nil {
-		allowed := claims.IsAdmin
+		allowed := authz.CanManageServer(authz.FromClaims(claims))
 		if !allowed && h.cfg.ServerSettings != nil {
 			if st, sErr := h.cfg.ServerSettings.Get(ctx); sErr == nil && st != nil && st.TenantDomainOptionsEnabled {
 				allowed = true
@@ -1322,7 +1323,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// Silently dropped when the opt-in is off (for a non-admin) so other fields
 	// still PATCH.
 	if req.NginxTenantDirectives != nil {
-		allowed := claims.IsAdmin
+		allowed := authz.CanManageServer(authz.FromClaims(claims))
 		if !allowed && h.cfg.ServerSettings != nil {
 			if st, sErr := h.cfg.ServerSettings.Get(ctx); sErr == nil && st != nil && st.TenantDomainOptionsEnabled {
 				allowed = true
@@ -1340,7 +1341,7 @@ func (h *domainHandler) update(c *gin.Context) {
 	// M24: per-domain IP binding — validate FK + family + (for non-admin)
 	// is_user_selectable. We resolve and validate before issuing any DB
 	// write so a bad ipv4 doesn't half-succeed against ipv6.
-	listenUpd, ipErr := h.resolveListenIPUpdate(ctx, claims.IsAdmin, req.ListenIPv4ID, req.ListenIPv6ID)
+	listenUpd, ipErr := h.resolveListenIPUpdate(ctx, authz.CanManageServer(authz.FromClaims(claims)), req.ListenIPv4ID, req.ListenIPv6ID)
 	if ipErr != nil {
 		c.JSON(ipErr.Status, gin.H{"error": ipErr.Code, "detail": ipErr.Detail})
 		return
@@ -1606,7 +1607,7 @@ func (h *domainHandler) delete(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -2918,7 +2919,7 @@ func (h *domainHandler) bandwidth(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain not found"})
 		return
 	}

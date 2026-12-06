@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -97,7 +98,7 @@ func (h *domainSkipAutoSANHandler) resolveDomain(c *gin.Context) (*models.Domain
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
