@@ -17,6 +17,10 @@ const (
 // either ("grey" below) is Server: a reseller then gets less, not more. The
 // route-class test fails for a route missing here and for a stale entry.
 var RouteClasses = map[string]Class{
+	"DELETE /api/v1/admin/node-versions/:major":                         Server,
+	"GET /api/v1/admin/node-versions":                                   Server,
+	"POST /api/v1/admin/node-versions":                                  Server,
+	"POST /api/v1/admin/node-versions/update":                           Server,
 	"DELETE /api/v1/admin/automation/tokens/:id":                        Server,
 	"DELETE /api/v1/admin/backup-destinations/:id":                      Server,
 	"DELETE /api/v1/admin/backup-runs/:run_id/jobs":                     Server, // grey: tenants' backups and restores, run server-wide
