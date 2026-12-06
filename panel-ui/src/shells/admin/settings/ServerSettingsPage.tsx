@@ -56,6 +56,7 @@ import { DatabasesCard } from "./DatabasesCard";
 import { DockerMarketplaceCard } from "./DockerMarketplaceCard";
 import { PythonAppsCard } from "./PythonAppsCard";
 import { NodeAppsCard } from "./NodeAppsCard";
+import { NodeVersionsCard } from "./NodeVersionsCard";
 import { AdminFileManagerCard } from "./AdminFileManagerCard";
 import { PHPPerformanceModesCard } from "./PHPPerformanceModesCard";
 import { DatabaseAdminSections } from "./DatabaseAdminSections";
@@ -1171,6 +1172,7 @@ export const ServerSettingsPage = () => {
           <DockerMarketplaceCard />
           <PythonAppsCard />
           <NodeAppsCard />
+          <NodeVersionsCard />
           <AdminFileManagerCard />
           <PHPPerformanceModesCard />
         </Space>

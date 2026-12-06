@@ -16,7 +16,7 @@ export type PythonApp = {
   domain_id: string;
   name: string;
   runtime: AppRuntime;
-  // A Node.js app keeps its Node.js major here ("22").
+  // A Node.js app keeps its Node.js major here ("22", "24", "26").
   python_version: string;
   app_root: string;
   app_type: AppType;
@@ -41,7 +41,8 @@ export type CreatePythonAppInput = {
   // runtime defaults to python on the server.
   runtime?: AppRuntime;
   python_version?: string;
-  // node_version is "22", the only Node.js version (the server's default).
+  // node_version is a Node.js major: 22 (the server's own, the default) or
+  // one the admin installed (ADR-0182).
   node_version?: string;
   app_root: string;
   // app_type + entrypoint are derived from the catalog when `framework` is set,
@@ -83,8 +84,12 @@ export function versionsForFramework(versions: string[], pythonMin?: string): st
   return versions.filter((v) => minor(v) >= minor(pythonMin));
 }
 
-// The Node.js version Node.js apps run on (ADR-0175: the server's, only).
+// The server's own Node.js major: a Node.js app runs on it unless another
+// installed major is chosen (ADR-0182).
 export const NODE_APP_VERSION = "22";
+
+// A Node.js major an app can run on, from GET /python-apps/node-versions.
+export type NodeVersionOption = { major: string; label: string; system?: boolean };
 
 // The API's entrypoint rules for a Node.js app (panel-api python_apps.go):
 // a .js/.mjs/.cjs file under the app directory with no "." or ".." segment,
@@ -110,6 +115,7 @@ export type CreateAppForm = {
   base_uri?: string;
   app_root: string;
   python_version?: string;
+  node_version?: string;
   app_type?: AppType;
   entrypoint?: string;
   static_url?: string;
@@ -149,7 +155,7 @@ export function createAppBody(
   return {
     ...body,
     ...assets,
-    node_version: NODE_APP_VERSION,
+    node_version: v.node_version || NODE_APP_VERSION,
     app_type: appType,
     ...(entrypoint ? { entrypoint } : {}),
   };
@@ -265,6 +271,47 @@ export function controlErrorMessage(action: string, err: unknown): string {
   }
   const reason = (e?.response?.data?.detail || e?.response?.data?.error || e?.message || "").trim();
   return reason ? `${action} failed: ${reason}` : `${action} failed`;
+}
+
+// useNodeVersions lists the Node.js majors an app can run on: 22 always, plus
+// the ones the admin installed.
+export function useNodeVersions(enabled: boolean) {
+  return useQuery({
+    queryKey: ["python-app-node-versions"],
+    enabled,
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ data: NodeVersionOption[] }>(
+        "/python-apps/node-versions",
+      );
+      return data.data ?? [];
+    },
+  });
+}
+
+// useSetNodeVersion moves a Node.js app to another major. It rebuilds and
+// restarts on it within a minute.
+export function useSetNodeVersion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: { id: string; node_version: string }) => {
+      await apiClient.put(`/python-apps/${vars.id}/node-version`, {
+        node_version: vars.node_version,
+      });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+// nodeVersionErrorMessage is the toast after a version change failed: a 409
+// build_running says to wait for the build, anything else gives the server's
+// detail.
+export function nodeVersionErrorMessage(err: unknown): string {
+  const e = err as { response?: { status?: number; data?: { error?: string; detail?: string } }; message?: string } | undefined;
+  if (e?.response?.status === 409 && e.response.data?.error === "build_running") {
+    return "The app is building. Change its Node.js version once that build has finished.";
+  }
+  const reason = (e?.response?.data?.detail || e?.response?.data?.error || e?.message || "").trim();
+  return reason ? `Node.js version change failed: ${reason}` : "Node.js version change failed";
 }
 
 export async function fetchPythonAppLogs(id: string): Promise<string> {
