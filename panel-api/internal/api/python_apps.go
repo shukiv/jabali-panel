@@ -20,6 +20,7 @@ import (
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -57,7 +58,9 @@ func RegisterPythonAppRoutes(g *gin.RouterGroup, cfg PythonAppHandlerConfig) {
 	grp.DELETE("/:id", h.delete)
 	grp.POST("/:id/control", h.control)
 	grp.GET("/:id/logs", h.logs)
+	grp.GET("/node-versions", h.nodeVersions)
 	grp.PUT("/:id/env", h.putEnv)
+	grp.PUT("/:id/node-version", h.putNodeVersion)
 	grp.PUT("/:id/static", h.putStatic)
 }
 
@@ -187,12 +190,13 @@ func (h *pythonAppHandler) get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"app": app, "env": env})
 }
 
-// Runtimes of the Application Manager and the one Node.js version apps run on:
-// the host's NodeSource Node.js 22 (ADR-0175).
+// Runtimes of the Application Manager, and the Node.js major an app gets
+// when it names none: the host's NodeSource Node.js 22 (ADR-0175). An app
+// may also run on an installed major (ADR-0182, nodeversions).
 const (
 	appRuntimePython = "python"
 	appRuntimeNode   = "node"
-	nodeAppVersion   = "22"
+	nodeAppVersion   = nodeversions.System
 )
 
 type createPythonAppRequest struct {
@@ -202,8 +206,8 @@ type createPythonAppRequest struct {
 	Runtime string `json:"runtime,omitempty"`
 	// PythonVersion is required for runtime python.
 	PythonVersion string `json:"python_version,omitempty"`
-	// NodeVersion is the Node.js major for runtime node: "22", the default and
-	// the only one. Stored in python_version.
+	// NodeVersion is the Node.js major for runtime node: "22" (the default)
+	// or an installed major. Stored in python_version.
 	NodeVersion string            `json:"node_version,omitempty"`
 	AppRoot     string            `json:"app_root" binding:"required"`
 	AppType     string            `json:"app_type"`
@@ -252,6 +256,9 @@ func (h *pythonAppHandler) create(c *gin.Context) {
 	if req.Runtime == appRuntimeNode {
 		if code, detail := normalizeNodeCreate(&req); code != "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": detail})
+			return
+		}
+		if !h.checkNodeVersion(c, req.NodeVersion) {
 			return
 		}
 	}
@@ -354,8 +361,8 @@ func normalizeNodeCreate(req *createPythonAppRequest) (code, detail string) {
 	if req.NodeVersion == "" {
 		req.NodeVersion = nodeAppVersion
 	}
-	if req.NodeVersion != nodeAppVersion {
-		return "invalid_node_version", "Node.js apps run on Node.js " + nodeAppVersion
+	if !nodeversions.Allowed(req.NodeVersion) {
+		return "invalid_node_version", nodeversions.Describe(nodeversions.ErrNotAllowed, nil)
 	}
 	req.PythonVersion = req.NodeVersion
 	switch req.AppType {
@@ -609,6 +616,83 @@ func (h *pythonAppHandler) logs(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json", raw)
+}
+
+// checkNodeVersion answers for a Node.js major an app can't use and reports
+// whether it can: 22 always; another only if allowlisted and installed,
+// which the agent is asked (fail closed).
+func (h *pythonAppHandler) checkNodeVersion(c *gin.Context, major string) bool {
+	err := nodeversions.Check(c.Request.Context(), h.cfg.Agent, major)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, nodeversions.ErrNotAllowed):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_node_version", "detail": nodeversions.Describe(err, nil)})
+	case errors.Is(err, nodeversions.ErrNotInstalled):
+		avail, _ := nodeversions.Installed(c.Request.Context(), h.cfg.Agent)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "node_version_not_installed", "detail": nodeversions.Describe(err, avail), "available": avail})
+	default:
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "node_versions_unavailable", "detail": nodeversions.Describe(err, nil)})
+	}
+	return false
+}
+
+// nodeVersions lists the Node.js majors an app can run on now.
+func (h *pythonAppHandler) nodeVersions(c *gin.Context) {
+	// On an agent error this is 22 alone: nothing unverified is offered.
+	majors, _ := nodeversions.Installed(c.Request.Context(), h.cfg.Agent)
+	type entry struct {
+		Major  string `json:"major"`
+		Label  string `json:"label"`
+		System bool   `json:"system,omitempty"`
+	}
+	data := make([]entry, 0, len(majors))
+	for _, m := range majors {
+		e := entry{Major: m, Label: m}
+		if m == nodeversions.System {
+			e.Label, e.System = m+" (system)", true
+		}
+		data = append(data, e)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+// putNodeVersion moves a Node.js app to another major. The reconciler
+// rebuilds it (the build marker carries the major) and restarts it with
+// the new unit.
+func (h *pythonAppHandler) putNodeVersion(c *gin.Context) {
+	app, ok := h.loadOwned(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		NodeVersion string `json:"node_version" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	if app.Runtime != appRuntimeNode {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "not_a_node_app", "detail": "only a Node.js app has a Node.js version"})
+		return
+	}
+	if app.Status == models.PythonAppStatusBuilding {
+		c.JSON(http.StatusConflict, gin.H{"error": "build_running", "detail": "a build of this app is running; change its Node.js version once it has finished"})
+		return
+	}
+	if !h.checkNodeVersion(c, req.NodeVersion) {
+		return
+	}
+	if req.NodeVersion != app.PythonVersion {
+		if err := h.cfg.Apps.SetPythonVersion(c.Request.Context(), app.ID, req.NodeVersion); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if h.cfg.Reconciler != nil {
+			h.cfg.Reconciler.Schedule(app.DomainID)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "node_version": req.NodeVersion})
 }
 
 func (h *pythonAppHandler) putEnv(c *gin.Context) {

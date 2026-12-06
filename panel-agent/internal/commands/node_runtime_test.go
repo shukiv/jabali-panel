@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -479,5 +480,37 @@ func TestExtractNodeRuntime_RefusesAChainedEscape(t *testing.T) {
 	})
 	if err := extractNodeRuntime(archive, dest, top); err == nil {
 		t.Fatal("a symlink chain that leaves the tree must be refused")
+	}
+}
+
+// The keys node.runtime.list answers with; the panel's nodeversions package
+// decodes the same keys (its listJSON fixture).
+func TestNodeRuntimeList_WireShape(t *testing.T) {
+	b, err := json.Marshal(nodeRuntimeListResponse{
+		Arch:     "x64",
+		Majors:   []nodeRuntimeEntry{{Major: "24", System: true, Installed: true, Version: "24.1.0", Versions: []string{"24.1.0"}, LastError: "e", LastErrorAt: "t"}},
+		OpState:  "inactive",
+		OpResult: "success",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatal(err)
+	}
+	var majors []map[string]any
+	if err := json.Unmarshal(top["majors"], &majors); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"arch", "majors", "op_state", "op_result"} {
+		if _, ok := top[k]; !ok {
+			t.Errorf("missing %q", k)
+		}
+	}
+	for _, k := range []string{"major", "system", "installed", "version", "versions", "last_error", "last_error_at"} {
+		if _, ok := majors[0][k]; !ok {
+			t.Errorf("missing majors[].%q", k)
+		}
 	}
 }

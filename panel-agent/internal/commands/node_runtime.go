@@ -35,7 +35,7 @@ var (
 
 // nodeRuntimeMajors are the majors an admin can install. 22 is the system's
 // NodeSource build, which apt keeps patched.
-var nodeRuntimeMajors = []string{"24", "26"}
+var nodeRuntimeMajors = agentwire.NodeRuntimeMajors
 
 // nodeReleaseTrust is the keyring and the pinned fingerprints a release's
 // SHASUMS256.txt is checked against. A var so tests can sign their own
