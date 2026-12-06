@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
@@ -121,7 +123,9 @@ func newNodeVersionInstallCmd() *cobra.Command {
 			defer cancel()
 			raw, err := sharedAgent.Call(ctx, "node.runtime.install", map[string]any{"major": major, "version": version})
 			if err != nil {
-				publishNodeRuntimeFailure(ctx, cmd, "Node.js "+major+" install failed", err)
+				if !nodeRuntimeBusy(err) {
+					publishNodeRuntimeFailure(ctx, cmd, "Node.js "+major+" install failed", err)
+				}
 				return err
 			}
 			var res struct {
@@ -151,6 +155,10 @@ func newNodeVersionUpdateCmd() *cobra.Command {
 			ctx, cancel := context.WithTimeout(context.Background(), nodeUpdateTimeout)
 			defer cancel()
 			raw, err := sharedAgent.Call(ctx, "node.runtime.update", map[string]any{})
+			if nodeRuntimeBusy(err) {
+				fmt.Fprintln(cmd.OutOrStdout(), "Another Node.js install, update or remove is running; this update is skipped.")
+				return nil
+			}
 			if err != nil {
 				publishNodeRuntimeFailure(ctx, cmd, "Node.js update failed", err)
 				return err
@@ -199,6 +207,13 @@ func newNodeVersionRemoveCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// nodeRuntimeBusy: the agent refused because another install, update or
+// remove holds the lock. Not a failure to alert on: that run goes on.
+func nodeRuntimeBusy(err error) bool {
+	var ae *agentwire.AgentError
+	return errors.As(err, &ae) && ae.Code == agentwire.CodeFailedPrecondition && ae.Message == agentwire.MsgNodeRuntimeBusy
 }
 
 // publishNodeRuntimeFailure raises the admin alert for a failed install or

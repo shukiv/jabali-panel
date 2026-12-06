@@ -48,6 +48,21 @@ var nodeReleaseTrust = func() ([]byte, []string, error) {
 // nodeRuntimeOpUnit runs an install or update the admin UI started.
 const nodeRuntimeOpUnit = "jabali-node-runtime-op.service"
 
+// nodeRuntimeTimerUnit is the daily update's unit (install/systemd).
+const nodeRuntimeTimerUnit = "jabali-node-runtime.service"
+
+func nodeRuntimeBusyErr() error {
+	return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: agentwire.MsgNodeRuntimeBusy}
+}
+
+// nodeUnitState is a unit's ActiveState ("active", "activating", ...).
+func nodeUnitState(ctx context.Context, unit string) string {
+	out, _ := execCommandContext(ctx, "systemctl", "is-active", unit).Output()
+	return strings.TrimSpace(string(out))
+}
+
+func nodeUnitRunning(state string) bool { return state == "active" || state == "activating" }
+
 // jabaliCLI is the panel's CLI, which the op unit runs.
 const jabaliCLI = "/usr/local/bin/jabali"
 
@@ -114,7 +129,7 @@ func lockNodeRuntime() (func(), error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "another Node.js install, update or remove is running"}
+			return nil, nodeRuntimeBusyErr()
 		}
 		return nil, err
 	}
@@ -177,16 +192,36 @@ func validateNodeRuntimeRequest(major, version string) error {
 // to the installed one changes nothing, an older one is refused. On any
 // failure nothing changes: the download and the half-made tree are removed
 // and current still points where it did.
-func installNodeRuntime(ctx context.Context, major, version string) (res nodeRuntimeResult, err error) {
-	res.Major = major
+func installNodeRuntime(ctx context.Context, major, version string) (nodeRuntimeResult, error) {
 	if err := validateNodeRuntimeRequest(major, version); err != nil {
-		return res, err
+		return nodeRuntimeResult{Major: major}, err
 	}
 	unlock, err := lockNodeRuntime()
 	if err != nil {
-		return res, err
+		return nodeRuntimeResult{Major: major}, err
 	}
 	defer unlock()
+	return installNodeRuntimeLocked(ctx, major, version)
+}
+
+// clearNodeRuntimeLeftovers removes what a run cut short (the agent restarted
+// mid-download, say) left behind: its download, half-made tree and link.
+// Only a lock holder writes these, so under the lock they are stale.
+func clearNodeRuntimeLeftovers(major string) {
+	_ = os.RemoveAll(filepath.Join(nodeRuntimeRoot, ".staging"))
+	for _, pat := range []string{".tmp-*", ".current.*"} {
+		stale, _ := filepath.Glob(filepath.Join(nodeRuntimeRoot, major, pat))
+		for _, s := range stale {
+			_ = os.RemoveAll(s)
+		}
+	}
+}
+
+// installNodeRuntimeLocked is installNodeRuntime for a caller that holds the
+// lock.
+func installNodeRuntimeLocked(ctx context.Context, major, version string) (res nodeRuntimeResult, err error) {
+	res.Major = major
+	clearNodeRuntimeLeftovers(major)
 	defer func() {
 		if err != nil {
 			recordNodeRuntimeError(major, err)
@@ -340,10 +375,20 @@ func nodeRuntimeUnitsUsing(major string) ([]string, error) {
 // restarts the apps on a major that changed. With no major installed it does
 // nothing and makes no network call.
 func updateNodeRuntimes(ctx context.Context) ([]nodeRuntimeResult, error) {
+	if len(installedNodeRuntimes()) == 0 {
+		return nil, nil
+	}
+	// One lock for the whole run: a busy refusal comes back as it is, not
+	// as one failure per major.
+	unlock, err := lockNodeRuntime()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var results []nodeRuntimeResult
 	var errs []error
 	for _, major := range installedNodeRuntimes() {
-		res, err := installNodeRuntime(ctx, major, "")
+		res, err := installNodeRuntimeLocked(ctx, major, "")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("Node.js %s: %w", major, err))
 			continue
@@ -434,6 +479,12 @@ func listNodeRuntimes(ctx context.Context) nodeRuntimeListResponse {
 			resp.OpState, resp.OpResult = lines[0], lines[1]
 		}
 	}
+	// The daily update runs in its own unit: show it as running too.
+	if !nodeUnitRunning(resp.OpState) {
+		if st := nodeUnitState(ctx, nodeRuntimeTimerUnit); nodeUnitRunning(st) {
+			resp.OpState, resp.OpResult = st, ""
+		}
+	}
 	return resp
 }
 
@@ -467,6 +518,9 @@ func nodeRuntimeInstallHandler(ctx context.Context, raw json.RawMessage) (any, e
 
 func nodeRuntimeUpdateHandler(ctx context.Context, _ json.RawMessage) (any, error) {
 	results, err := updateNodeRuntimes(ctx)
+	if ae, ok := err.(*agentwire.AgentError); ok { // the lock is busy
+		return nil, ae
+	}
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
@@ -504,8 +558,10 @@ func nodeRuntimeStartOpHandler(ctx context.Context, raw json.RawMessage) (any, e
 	default:
 		return nil, nodeRuntimeBad("action must be install or update")
 	}
-	if out, _ := execCommandContext(ctx, "systemctl", "is-active", nodeRuntimeOpUnit).Output(); strings.TrimSpace(string(out)) == "active" || strings.TrimSpace(string(out)) == "activating" {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "a Node.js install or update is already running"}
+	for _, u := range []string{nodeRuntimeOpUnit, nodeRuntimeTimerUnit} {
+		if nodeUnitRunning(nodeUnitState(ctx, u)) {
+			return nil, nodeRuntimeBusyErr()
+		}
 	}
 	_ = execCommandContext(ctx, "systemctl", "reset-failed", nodeRuntimeOpUnit).Run()
 	full := append([]string{"--unit=" + nodeRuntimeOpUnit, "--no-block", "--description=Jabali Node.js " + p.Action, jabaliCLI}, args...)

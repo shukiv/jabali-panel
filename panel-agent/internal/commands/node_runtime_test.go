@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // The fixtures in testdata/noderuntime were made once and committed:
@@ -512,5 +514,85 @@ func TestNodeRuntimeList_WireShape(t *testing.T) {
 		if _, ok := majors[0][k]; !ok {
 			t.Errorf("missing majors[].%q", k)
 		}
+	}
+}
+
+// A run that holds the lock makes the next one a busy refusal that comes
+// back as it is, so the CLI skips it without an alert, and no major's last
+// error is overwritten.
+func TestUpdateNodeRuntimes_BusyComesBackAsIs(t *testing.T) {
+	setupNodeRuntime(t)
+	if _, err := installNodeRuntime(context.Background(), "24", "24.29.0"); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockNodeRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	_, err = nodeRuntimeUpdateHandler(context.Background(), nil)
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeFailedPrecondition || ae.Message != agentwire.MsgNodeRuntimeBusy {
+		t.Fatalf("update while locked: %v, want the busy refusal", err)
+	}
+	if _, err := os.Stat(nodeRuntimeErrorPath("24")); !os.IsNotExist(err) {
+		t.Fatalf("a busy refusal was recorded as 24's last error (%v)", err)
+	}
+}
+
+// A run cut short (the agent restarted mid-download) leaves its download and
+// half-made tree; the next run clears them.
+func TestInstallNodeRuntime_ClearsWhatACutRunLeft(t *testing.T) {
+	setupNodeRuntime(t)
+	staging := filepath.Join(nodeRuntimeRoot, ".staging")
+	stale := []string{
+		filepath.Join(staging, "node-v24.30.0-linux-x64.tar.gz.abc123"),
+		filepath.Join(nodeRuntimeRoot, "24", ".tmp-24.28.0", "bin", "node"),
+	}
+	for _, f := range stale {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(nodeRuntimeRoot, "24", ".current.def456")
+	if err := os.Symlink("24.28.0", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installNodeRuntime(context.Background(), "24", "24.29.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{stale[0], filepath.Join(nodeRuntimeRoot, "24", ".tmp-24.28.0"), link} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s is still there", p)
+		}
+	}
+}
+
+// The daily update runs in its own unit: while it runs, the admin can't start
+// another install or update, and the list shows it running.
+func TestNodeRuntime_TheDailyUpdateCountsAsRunning(t *testing.T) {
+	env := setupNodeRuntime(t)
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "systemctl" && len(args) == 2 && args[0] == "is-active" && args[1] == nodeRuntimeTimerUnit {
+			return exec.CommandContext(ctx, "echo", "activating")
+		}
+		return prev(ctx, name, args...)
+	}
+	_, err := nodeRuntimeStartOpHandler(context.Background(), json.RawMessage(`{"action":"install","major":"26"}`))
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeFailedPrecondition {
+		t.Fatalf("start_op during the daily update: %v, want a refusal", err)
+	}
+	for _, c := range env.systemd {
+		if c[0] == "systemd-run" {
+			t.Fatalf("started a unit anyway: %v", c)
+		}
+	}
+	if got := listNodeRuntimes(context.Background()); got.OpState != "activating" {
+		t.Fatalf("op_state = %q, want activating", got.OpState)
 	}
 }

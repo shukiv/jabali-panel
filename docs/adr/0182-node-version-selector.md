@@ -56,7 +56,11 @@ Constraints:
 - **Admin**: Server Settings > Apps > Node.js Versions; `GET`, `POST`,
   `POST /update` and `DELETE /admin/node-versions`. An install or update runs
   in its own unit (`jabali-node-runtime-op.service`), because a download can
-  outlast an HTTP request; the UI polls. Remove is refused while any app is on
+  outlast an HTTP request; the UI polls. The daily run counts as running too:
+  while either runs, another start is refused, and a run that finds the lock
+  taken is skipped without an alert. A run cut short (the agent restarted)
+  leaves nothing behind for long: the next run clears its download and
+  half-made tree. Remove is refused while any app is on
   the major: the panel names the apps from its rows, and the agent refuses
   too while a unit references the major. CLI: `jabali node version
   list|install|update|remove`.
