@@ -23,6 +23,11 @@ type PythonAppRepository interface {
 	ListByDomain(ctx context.Context, domainID string) ([]*models.PythonApp, error)
 	Update(ctx context.Context, app *models.PythonApp) error
 	UpdateStatus(ctx context.Context, id, status string, lastError *string) error
+	// SetSuspendStopped records whether a suspension stopped the running app
+	// (migration 000362), so lifting it starts only those.
+	SetSuspendStopped(ctx context.Context, id string, stopped bool) error
+	// ListSuspendStopped returns every app a suspension stopped.
+	ListSuspendStopped(ctx context.Context) ([]*models.PythonApp, error)
 	// MarkScaffolded stamps scaffolded_at=now so the reconciler's one-shot
 	// framework scaffold never re-runs over the tenant's code.
 	MarkScaffolded(ctx context.Context, id string) error
@@ -78,6 +83,16 @@ func (r *pythonAppRepo) ListByDomain(ctx context.Context, domainID string) ([]*m
 		return nil, translate(err)
 	}
 	return apps, nil
+}
+
+func (r *pythonAppRepo) SetSuspendStopped(ctx context.Context, id string, stopped bool) error {
+	return translate(r.db.WithContext(ctx).Exec("UPDATE python_apps SET suspend_stopped = ? WHERE id = ?", stopped, id).Error)
+}
+
+func (r *pythonAppRepo) ListSuspendStopped(ctx context.Context) ([]*models.PythonApp, error) {
+	var apps []*models.PythonApp
+	err := r.db.WithContext(ctx).Where("suspend_stopped = ?", true).Order("id").Find(&apps).Error
+	return apps, translate(err)
 }
 
 func (r *pythonAppRepo) Update(ctx context.Context, app *models.PythonApp) error {

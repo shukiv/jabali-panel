@@ -489,6 +489,11 @@ func (h *cronHandler) runNow(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "job_disabled"})
 		return
 	}
+	// A suspended account's jobs don't run, not even on demand.
+	if owner, err := h.cfg.Users.FindByID(ctx, job.UserID); err == nil && owner != nil && owner.Suspended {
+		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its cron jobs don't run until the suspension is lifted"})
+		return
+	}
 	username, runAsRoot, ok := h.jobAccount(ctx, c, job)
 	if !ok {
 		return

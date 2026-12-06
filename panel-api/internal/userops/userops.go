@@ -26,6 +26,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 // AgentCaller is the slice of agent functionality userops needs.
@@ -111,6 +112,10 @@ type Deps struct {
 	// off the user's mailboxes at once. Optional: nil skips it (the
 	// reconciler's mail.credentials pass removes them on its next tick).
 	MailCredentials MailCredentialSweeper
+	// Suspension holds a suspended account's cron jobs, Python/Node.js apps
+	// and database accounts (suspendops). Suspend and Unsuspend report a
+	// warning when it is nil; the reconciler still converges them.
+	Suspension *suspendops.Deps
 }
 
 // CreateInput is the shared input shape. Both callers (REST + the

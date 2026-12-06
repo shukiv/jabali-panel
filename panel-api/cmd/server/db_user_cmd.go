@@ -28,6 +28,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 var dbUserNameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,30}$`)
@@ -131,6 +132,8 @@ func newDBUserCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// An account made for a suspended owner starts locked.
+			cliPrintWarnings(suspendops.HoldDBIfSuspended(ctx, suspendops.Deps{Agent: sharedAgent, DBUsers: dbUserRepoFromDB()}, userRepo(), panelUser.ID)...)
 			cliAuditOK(ctx, "db_user.create", "database_user", du.ID, &panelUser.ID)
 			fmt.Fprintf(os.Stdout, "Created db user %s (id=%s, engine=%s)\n", du.Username, du.ID, du.Engine)
 			if password == "" {

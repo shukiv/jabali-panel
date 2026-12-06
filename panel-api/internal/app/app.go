@@ -598,6 +598,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				DatabaseUsers:    deps.DatabaseUsers,
 				FtpAccounts:      deps.FtpAccounts,
 				DockerApps:       deps.DockerApps,
+				CronJobs:         deps.CronJobs,
+				PythonApps:       deps.PythonApps,
 				KratosClient:     deps.KratosClient,
 				LimitsReconciler: automationLimitsReconciler(deps.Reconciler),
 				DomainTeardowns:  deps.DomainTeardowns,
@@ -851,6 +853,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// GH #1238: the rename preflight refuses a tenant with Python apps.
 				PythonApps:      repository.NewPythonAppRepository(deps.DB),
 				DockerApps:      deps.DockerApps,
+				CronJobs:        deps.CronJobs,
 				DomainTeardowns: deps.DomainTeardowns,
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				Mailboxes:       deps.Mailboxes,

@@ -93,6 +93,9 @@ type UserHandlerConfig struct {
 	// keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+
+	// CronJobs: a suspension takes the account's cron timers off at once.
+	CronJobs repository.CronJobRepository
 }
 
 // kratosEnabled reports whether the Kratos client is wired up on this handler

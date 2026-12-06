@@ -16,6 +16,11 @@ type PythonApp struct {
 	DomainID string `gorm:"column:domain_id;type:char(26);not null" json:"domain_id"`
 	Name     string `gorm:"type:varchar(255);not null" json:"name"`
 
+	// SuspendStopped: the app was running when its owner's suspension stopped
+	// it, so lifting the suspension starts it again (migration 000362).
+	// Read-only here (->): only the dedicated setter writes it, never a Save.
+	SuspendStopped bool `gorm:"column:suspend_stopped;->" json:"-"`
+
 	// Runtime is "python" or "node" (ADR-0175: Node.js apps share this table).
 	Runtime string `gorm:"type:varchar(16);not null;default:'python'" json:"runtime"`
 	// PythonVersion is "3.11"/"3.12" — must be one the host has installed. A

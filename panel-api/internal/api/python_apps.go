@@ -561,6 +561,11 @@ func (h *pythonAppHandler) control(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_action", "detail": "action must be start, stop, restart or rebuild"})
 		return
 	}
+	// A suspended account's apps stay stopped until the suspension is lifted.
+	if req.Action != "stop" && h.ownerSuspended(c.Request.Context(), app.UserID) {
+		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its apps stay stopped until the suspension is lifted"})
+		return
+	}
 	raw, err := h.cfg.Agent.Call(c.Request.Context(), "app.python.control", map[string]any{"app_id": app.ID, "action": req.Action})
 	if err != nil {
 		// A rebuild while a build runs is refused until it ends (the running
@@ -575,6 +580,15 @@ func (h *pythonAppHandler) control(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json", raw)
+}
+
+// ownerSuspended reports whether the app's owner is suspended.
+func (h *pythonAppHandler) ownerSuspended(ctx context.Context, userID string) bool {
+	if h.cfg.Users == nil {
+		return false
+	}
+	u, err := h.cfg.Users.FindByID(ctx, userID)
+	return err == nil && u != nil && u.Suspended
 }
 
 // pythonAppControlActions are the controls an app owner may send. rebuild
