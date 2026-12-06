@@ -37,6 +37,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/tenantcompose"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -213,7 +214,7 @@ func RegisterDockerAppRoutes(g *gin.RouterGroup, cfg DockerAppHandlerConfig) {
 // (ADR-0116 Decision 1).
 func requireAdminForDockerApps(c *gin.Context) {
 	claims := ginctx.Claims(c)
-	if claims == nil || !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -655,7 +656,7 @@ func (h *dockerAppHandler) install(c *gin.Context) {
 				// another user (cross-tenant IDOR). Admin must attach
 				// only to a domain they own; for tenant-owned domains
 				// the tenant has to do the attach themselves.
-				if existingDom.UserID != claims.UserID && !claims.IsAdmin {
+				if !authz.CanActOnResource(authz.FromClaims(claims), existingDom.UserID) {
 					msg := "domain already owned by another user"
 					_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
 					c.JSON(http.StatusConflict, gin.H{"error": "domain_in_use", "detail": "domain " + req.Domain + " belongs to another user", "id": app.ID})
@@ -700,7 +701,7 @@ func (h *dockerAppHandler) install(c *gin.Context) {
 				// path runs — auto-creating a docker-app domain that nests under (or
 				// wraps) another tenant's domain is the identical hole. Non-admin
 				// only; fail CLOSED on a lookup error.
-				if !claims.IsAdmin {
+				if !authz.CanManageServer(authz.FromClaims(claims)) {
 					if _, clash, cerr := CrossTenantSuffixCollision(ctx, h.cfg.Domains, req.Domain, claims.UserID); cerr != nil {
 						msg := "domain auto-create failed: could not verify the name against existing domains"
 						_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
@@ -729,7 +730,7 @@ func (h *dockerAppHandler) install(c *gin.Context) {
 				// GH #1816: the same ownership decision as a domain create —
 				// a tenant's unproven name is created pending (its proxy
 				// vhost stays down until the owner proves it).
-				if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, claims.IsAdmin); oerr != nil {
+				if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, authz.CanManageServer(authz.FromClaims(claims))); oerr != nil {
 					msg := "domain auto-create failed: could not record the domain ownership state"
 					_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
 					c.JSON(http.StatusInternalServerError, gin.H{"error": "domain_ownership_failed", "detail": msg, "id": app.ID})
@@ -1297,7 +1298,7 @@ func (h *dockerAppHandler) update(c *gin.Context) {
 	if req.Domain != nil || len(req.Ports) > 0 {
 		uid, isAdmin := "", false
 		if claims := ginctx.Claims(c); claims != nil {
-			uid, isAdmin = claims.UserID, claims.IsAdmin
+			uid, isAdmin = claims.UserID, authz.CanManageServer(authz.FromClaims(claims))
 		}
 		// The edit rebuilds the app's domain row under uid. A tenant's app
 		// keeps its domain under the tenant: an admin acts for the owner with

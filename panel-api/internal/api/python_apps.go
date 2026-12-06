@@ -17,6 +17,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -145,7 +146,7 @@ func (h *pythonAppHandler) loadOwned(c *gin.Context) (*models.PythonApp, bool) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false
 	}
-	if !claims.IsAdmin && app.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), app.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil, false
 	}
@@ -160,7 +161,7 @@ func (h *pythonAppHandler) list(c *gin.Context) {
 	}
 	var apps []*models.PythonApp
 	var err error
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		// Admin owner-scope via ?user_id (#483).
 		if uid := c.Query("user_id"); uid != "" {
 			if !ids.IsValidULID(uid) {
@@ -407,7 +408,7 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -441,7 +442,7 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 	// Package entitlement + per-user quota (Gitea #491). Mirrors the tenant
 	// Docker path: gate only when the user has a package (no package = no
 	// quota gate, same as docker). Admins bypass.
-	if !claims.IsAdmin && h.cfg.Users != nil && h.cfg.Packages != nil {
+	if !authz.CanManageServer(authz.FromClaims(claims)) && h.cfg.Users != nil && h.cfg.Packages != nil {
 		user, uerr := h.cfg.Users.FindByID(ctx, claims.UserID)
 		if uerr != nil || user == nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "user_lookup_failed"})

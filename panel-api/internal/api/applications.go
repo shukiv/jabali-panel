@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -192,7 +193,7 @@ func (h *applicationsHandler) create(c *gin.Context) {
 	res, cerr := InstallApplication(c.Request.Context(), h.cfg, InstallParams{
 		AppType:      req.AppType,
 		UserID:       claims.UserID,
-		IsAdminCall:  claims.IsAdmin,
+		IsAdminCall:  authz.ListScope(authz.FromClaims(claims)).All,
 		DomainID:     req.DomainID,
 		Subdirectory: req.Subdirectory,
 		UseWWW:       req.UseWWW,

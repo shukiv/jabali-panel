@@ -31,6 +31,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -168,7 +169,7 @@ func (h *wordPressHandler) cache(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
 		return
 	}
-	err := h.setCacheCore(c.Request.Context(), c.Param("id"), req.Enabled, claims.IsAdmin, claims.UserID)
+	err := h.setCacheCore(c.Request.Context(), c.Param("id"), req.Enabled, authz.ListScope(authz.FromClaims(claims)).All, claims.UserID)
 	switch {
 	case err == nil:
 		c.JSON(http.StatusOK, gin.H{"cache_enabled": req.Enabled})

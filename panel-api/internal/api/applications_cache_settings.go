@@ -26,6 +26,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -104,7 +105,7 @@ func (h *wordPressHandler) setCacheSettings(c *gin.Context) {
 	// non-fatal (settings are already persisted, and the reconcile below still
 	// re-renders the page gate).
 	if inst.CacheEnabled {
-		if err := h.setCacheCore(c.Request.Context(), inst.ID, true, claims.IsAdmin, claims.UserID); err != nil {
+		if err := h.setCacheCore(c.Request.Context(), inst.ID, true, authz.ListScope(authz.FromClaims(claims)).All, claims.UserID); err != nil {
 			slog.WarnContext(c.Request.Context(), "cache: re-apply after settings save", "err", err, "install_id", inst.ID)
 		}
 	}
@@ -123,7 +124,7 @@ func (h *wordPressHandler) loadOwnedInstall(c *gin.Context, claims *auth.AccessC
 	id := c.Param("id")
 	var inst *models.ApplicationInstall
 	var err error
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		inst, err = h.cfg.ApplicationInstalls.FindByID(c.Request.Context(), id)
 	} else {
 		inst, err = h.cfg.ApplicationInstalls.FindByIDAndUserID(c.Request.Context(), id, claims.UserID)
@@ -363,7 +364,7 @@ func (h *wordPressHandler) cacheStats(c *gin.Context) {
 	// are Redis-instance-wide (shared across all tenants), so exposing them to a
 	// tenant would leak other tenants' aggregate cache activity (used_memory
 	// deltas). Tenants see only their own per-prefix stats (keys/connection).
-	if claims.IsAdmin && h.cfg.Redis != nil {
+	if authz.CanManageServer(authz.FromClaims(claims)) && h.cfg.Redis != nil {
 		if info, ok := redisServerInfo(c.Request.Context(), h.cfg.Redis, "stats", "memory"); ok {
 			hits := infoInt(info, "keyspace_hits")
 			miss := infoInt(info, "keyspace_misses")
@@ -586,7 +587,7 @@ func (h *wordPressHandler) cacheAdvise(c *gin.Context) {
 	}
 	// Redis eviction pressure (admin-privileged INFO).
 	evicted := 0
-	if claims.IsAdmin && h.cfg.Redis != nil {
+	if authz.CanManageServer(authz.FromClaims(claims)) && h.cfg.Redis != nil {
 		if info, ok := redisServerInfo(c.Request.Context(), h.cfg.Redis, "stats"); ok {
 			evicted = infoInt(info, "evicted_keys")
 			if evicted > 0 {

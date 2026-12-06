@@ -35,6 +35,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -652,7 +653,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 			// createDomainOp guards. Non-admin gate; fail CLOSED on a lookup error.
 			// Generic detail (via failInstall's err) so we never leak another
 			// tenant's zone/subdomain existence.
-			if !claims.IsAdmin {
+			if !authz.CanManageServer(authz.FromClaims(claims)) {
 				if _, clash, cerr := CrossTenantSuffixCollision(ctx, h.cfg.Domains, req.Domain, claims.UserID); cerr != nil {
 					h.failInstall(c, app.ID, "db_suffix_lookup", errors.New("could not verify the domain name against existing domains"))
 					return
@@ -669,7 +670,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 			// GH #1816: the same ownership decision as a domain create — a
 			// tenant's unproven name is created pending (its proxy vhost stays
 			// down until the owner proves it).
-			if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, claims.IsAdmin); oerr != nil {
+			if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, authz.CanManageServer(authz.FromClaims(claims))); oerr != nil {
 				h.failInstall(c, app.ID, "domain_ownership_failed", errors.New("could not record the domain ownership state"))
 				return
 			}
