@@ -36,6 +36,24 @@ func TestDecisions(t *testing.T) {
 	}
 }
 
+func TestCanManageServer(t *testing.T) {
+	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm"})
+	for _, tc := range []struct {
+		name string
+		c    Caller
+		want bool
+	}{
+		{"admin", Caller{UserID: "adm", IsAdmin: true}, true},
+		{"tenant", Caller{UserID: "alice"}, false},
+		{"zero-value Caller", Caller{}, false},
+		{"act-as is the tenant", actAs, false},
+	} {
+		if got := CanManageServer(tc.c); got != tc.want {
+			t.Errorf("CanManageServer %s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestListScope(t *testing.T) {
 	if s := ListScope(Caller{UserID: "adm", IsAdmin: true}); !s.All || !s.Includes("anyone") {
 		t.Errorf("admin scope = %+v", s)

@@ -1,10 +1,11 @@
 // Package authz decides who may act on which account and which resources
 // (ADR "central authorization", slice 0 of the reseller work).
 //
-// Today every answer reduces to "an admin, or the caller is the owner". The
-// three questions keep separate names on purpose: a reseller will later
-// manage its own users' accounts without managing the server, and then only
-// this package changes, not the handlers that ask.
+// Today every answer reduces to "an admin, or the caller is the owner", or to
+// "an admin" for CanManageServer. The questions keep separate names on
+// purpose: a reseller will later manage its own users' accounts without
+// managing the server, and then only this package changes, not the handlers
+// that ask.
 //
 // An act-as request (an admin acting as a tenant) carries the TARGET user's
 // claims, so a decision is made for the target, as before.
@@ -39,6 +40,15 @@ func CanActOnUser(c Caller, userID string) bool {
 // (a domain, database, mailbox, app ...) owned by ownerID.
 func CanActOnResource(c Caller, ownerID string) bool {
 	return c.IsAdmin || isCaller(c, ownerID)
+}
+
+// CanManageServer reports whether the caller runs the server: it may change
+// server-wide and admin-only settings (a domain's rate limits or raw nginx
+// directives, for example), and the limits and policies the admin sets for
+// tenants do not apply to it. A reseller will not run the server, and an
+// act-as request is the tenant.
+func CanManageServer(c Caller) bool {
+	return c.IsAdmin
 }
 
 func isCaller(c Caller, userID string) bool {
