@@ -297,12 +297,25 @@ var rootCronTimerExists = func(jobID string) bool {
 	return fileExists(filepath.Join("/etc/systemd/system", "jabali-cron-"+jobID+".timer"))
 }
 
+// rootCronHeldDir records the root timers a hold turned off, one empty file
+// per job id. A release turns on only those, so a timer that was already off
+// (an admin turned it off by hand) stays off. A var so tests can move it.
+var rootCronHeldDir = "/var/lib/jabali/suspend-held-cron"
+
+// rootCronTimerOn reports whether a system timer is enabled or running. A
+// var so tests can stub it.
+var rootCronTimerOn = func(ctx context.Context, timer string) bool {
+	return execCommandContext(ctx, "systemctl", "is-enabled", "--quiet", timer).Run() == nil ||
+		execCommandContext(ctx, "systemctl", "is-active", "--quiet", timer).Run() == nil
+}
+
 // cronHoldRootHandler stops and disables (hold) or enables and starts
 // (release) the system timers of jobs that run as root. A tenant's job made
 // before root jobs became admin-only can still have one, outside the user's
-// manager that cron.remove and cron.stop_runs reach. The unit files stay, so
-// a release puts the job back as it was. A job with no system timer is
-// skipped.
+// manager that cron.remove and cron.stop_runs reach. The unit files stay.
+// A hold records each timer it turns off before turning it off, and a
+// release turns on only recorded timers, so the job comes back exactly as it
+// was. A job with no system timer is skipped.
 func cronHoldRootHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p cronHoldRootParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -315,20 +328,38 @@ func cronHoldRootHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 	changed := []string{}
 	for _, id := range p.JobIDs {
+		record := filepath.Join(rootCronHeldDir, id)
 		if !rootCronTimerExists(id) {
+			if !p.Hold {
+				_ = os.Remove(record)
+			}
 			continue
 		}
 		timer, service := "jabali-cron-"+id+".timer", "jabali-cron-"+id+".service"
-		var err error
 		if p.Hold {
-			err = execCommandContext(ctx, "systemctl", "disable", "--now", "--quiet", timer).Run()
+			if rootCronTimerOn(ctx, timer) {
+				// Record first: a timer is never off without its record.
+				if err := os.MkdirAll(rootCronHeldDir, 0o700); err != nil {
+					return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("record %s: %v", timer, err)}
+				}
+				if err := os.WriteFile(record, nil, 0o600); err != nil {
+					return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("record %s: %v", timer, err)}
+				}
+				if err := execCommandContext(ctx, "systemctl", "disable", "--now", "--quiet", timer).Run(); err != nil {
+					return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("%s: %v", timer, err)}
+				}
+				changed = append(changed, id)
+			}
 			_ = execCommandContext(ctx, "systemctl", "stop", service).Run()
-		} else {
-			err = execCommandContext(ctx, "systemctl", "enable", "--now", "--quiet", timer).Run()
+			continue
 		}
-		if err != nil {
+		if !fileExists(record) {
+			continue // the hold didn't turn it off
+		}
+		if err := execCommandContext(ctx, "systemctl", "enable", "--now", "--quiet", timer).Run(); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("%s: %v", timer, err)}
 		}
+		_ = os.Remove(record)
 		changed = append(changed, id)
 	}
 	return map[string]any{"changed": changed}, nil

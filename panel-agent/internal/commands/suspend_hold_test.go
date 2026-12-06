@@ -269,9 +269,11 @@ func TestAppResume_EnablesAndStarts(t *testing.T) {
 // job (outside the user's manager), and a release starts it again. A job
 // with no system timer is skipped.
 func TestCronHoldRoot_HoldsAndReleasesSystemTimers(t *testing.T) {
-	prev := rootCronTimerExists
+	prev, prevOn, prevDir := rootCronTimerExists, rootCronTimerOn, rootCronHeldDir
 	rootCronTimerExists = func(id string) bool { return id == "01JR00TJ0B0000000000RTJ0B1" }
-	t.Cleanup(func() { rootCronTimerExists = prev })
+	rootCronTimerOn = func(context.Context, string) bool { return true }
+	rootCronHeldDir = t.TempDir()
+	t.Cleanup(func() { rootCronTimerExists, rootCronTimerOn, rootCronHeldDir = prev, prevOn, prevDir })
 
 	calls := captureHoldExec(t)
 	raw, _ := json.Marshal(map[string]any{"job_ids": []string{"01JR00TJ0B0000000000RTJ0B1", "01JR00TJ0B0000000000NXJ0B2"}, "hold": true})
@@ -303,9 +305,49 @@ func TestCronHoldRoot_HoldsAndReleasesSystemTimers(t *testing.T) {
 		t.Fatalf("release ran %q", got)
 	}
 
+	if fileExists(filepath.Join(rootCronHeldDir, "01JR00TJ0B0000000000RTJ0B1")) {
+		t.Fatal("a release drops the record")
+	}
+
 	raw, _ = json.Marshal(map[string]any{"job_ids": []string{"../../etc/passwd"}, "hold": true})
 	if _, err := cronHoldRootHandler(context.Background(), raw); err == nil {
 		t.Fatal("a job id that is not a ULID must be refused")
+	}
+}
+
+// A timer that was already off when the account was suspended (an admin
+// turned it off by hand) is not turned on by the unsuspend: the hold records
+// only the timers it turned off.
+func TestCronHoldRoot_ReleaseLeavesATimerThatWasOffAlone(t *testing.T) {
+	prev, prevOn, prevDir := rootCronTimerExists, rootCronTimerOn, rootCronHeldDir
+	rootCronTimerExists = func(string) bool { return true }
+	rootCronTimerOn = func(context.Context, string) bool { return false }
+	rootCronHeldDir = t.TempDir()
+	t.Cleanup(func() { rootCronTimerExists, rootCronTimerOn, rootCronHeldDir = prev, prevOn, prevDir })
+
+	id := "01JR00TJ0B0000000000RTJ0B1"
+	calls := captureHoldExec(t)
+	raw, _ := json.Marshal(map[string]any{"job_ids": []string{id}, "hold": true})
+	res, err := cronHoldRootHandler(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.(map[string]any)["changed"]; !reflect.DeepEqual(got, []string{}) {
+		t.Fatalf("an off timer is not changed by a hold: %v", got)
+	}
+	for _, c := range calls() {
+		if strings.Contains(strings.Join(c.argv, " "), "disable") {
+			t.Fatalf("an off timer needs no disable: %v", c.argv)
+		}
+	}
+
+	calls = captureHoldExec(t)
+	raw, _ = json.Marshal(map[string]any{"job_ids": []string{id}, "hold": false})
+	if _, err := cronHoldRootHandler(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls()) != 0 {
+		t.Fatalf("the release turned on a timer that was off before the suspension: %v", calls())
 	}
 }
 
