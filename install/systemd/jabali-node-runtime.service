@@ -1,0 +1,23 @@
+[Unit]
+Description=Jabali Node.js runtimes update
+Documentation=https://github.com/shukiv/jabali-panel/blob/main/docs/adr/0182-node-version-selector.md
+# `jabali node version update` asks the agent to install the latest release of
+# each Node.js major the admin installed (24, 26) and restart the apps on a
+# major that changed. With none installed it does nothing and makes no network
+# call. After jabali-autoupdate.service: a run due while an update swaps
+# binaries waits for it.
+After=network-online.target mariadb.service jabali-agent.service jabali-autoupdate.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root: it talks to the agent's socket (which downloads, verifies and
+# installs) and reads the panel settings to tell the admins when it fails.
+ExecStart=/usr/local/bin/jabali node version update
+TimeoutStartSec=70min
+StandardOutput=journal
+StandardError=journal
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+Restart=no
