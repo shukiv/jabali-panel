@@ -64,9 +64,9 @@ func harnessPath(path string) string {
 	return strings.Join(parts, "/")
 }
 
-// harnessDo sends one request as user on a fresh router, with an empty JSON
-// body and a 3-second deadline (a stream route never ends on its own).
-func harnessDo(t *testing.T, rt harnessRoute, user string) harnessResult {
+// harnessDoPath sends one request as user on a fresh router, with an empty
+// JSON body and a 3-second deadline (a stream route never ends on its own).
+func harnessDoPath(t *testing.T, method, path, user string) harnessResult {
 	t.Helper()
 	r, w, err := authztest.NewRouter()
 	if err != nil {
@@ -76,13 +76,32 @@ func harnessDo(t *testing.T, rt harnessRoute, user string) harnessResult {
 	defer middleware.SetRequireAdminDeniedHook(func(*gin.Context) { res.Denied = true })()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	req := httptest.NewRequest(rt.Method, harnessPath(rt.Path), strings.NewReader("{}")).WithContext(ctx)
+	req := httptest.NewRequest(method, path, strings.NewReader("{}")).WithContext(ctx)
 	req.Header.Set("Authorization", "Bearer "+authztest.Token(user))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	res.Code, res.Body, res.Calls = rec.Code, rec.Body.String(), w.Calls()
 	return res
+}
+
+// harnessDo sends the request with harnessPath's ids.
+func harnessDo(t *testing.T, rt harnessRoute, user string) harnessResult {
+	t.Helper()
+	return harnessDoPath(t, rt.Method, harnessPath(rt.Path), user)
+}
+
+// missingPath fills each path parameter with an id that does not exist.
+func missingPath(path string) string {
+	parts := strings.Split(path, "/")
+	n := 0
+	for i, p := range parts {
+		if strings.HasPrefix(p, ":") || strings.HasPrefix(p, "*") {
+			n++
+			parts[i] = fmt.Sprintf("%s%022d", authztest.MissingPrefix, 900+n)
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // skipHarness are /api/v1 routes outside the tenant API: the Automation API

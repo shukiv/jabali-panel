@@ -29,6 +29,10 @@ const (
 	Admin   = "01JCCCCCCCCCCCCCCCCCCCCCCC"
 	BPrefix = "01JB"
 	Marker  = "bsecret"
+
+	// MissingPrefix starts an id that names no row: a lookup of it finds
+	// nothing, as the real repository would for an id that does not exist.
+	MissingPrefix = "01JZ"
 )
 
 // Token is the API token a test sends to act as userID (a full token: no
@@ -139,6 +143,16 @@ func (w *World) call(iface, method string, names []string, args []any, results [
 		return
 	}
 	w.record(Call{Kind: "repo", Name: key, Args: argsJSON(args), Mutator: !IsReader(method)})
+	if strings.Contains(argsJSON(args), MissingPrefix) {
+		// An id that does not exist: lookups find nothing, other calls
+		// return zero values.
+		for _, r := range results {
+			if e, ok := r.(*error); ok && (strings.HasPrefix(method, "Find") || strings.HasPrefix(method, "Get")) {
+				*e = repository.ErrNotFound
+			}
+		}
+		return
+	}
 	owner, id, mixed := ownerAndID(names, args)
 	if mixed {
 		// A lookup scoped to one account for another account's row: the
