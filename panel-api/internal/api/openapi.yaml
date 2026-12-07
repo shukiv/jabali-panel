@@ -3228,7 +3228,7 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses:
         "202": { description: Started }
-        "403": { description: forbidden when an admin cannot access the install's account }
+        "403": { description: "forbidden: admin only, when the destination domain belongs to a different account than the install" }
         "404": { description: "source_install_not_found or domain_not_found (unknown or owned by another account)" }
 
   /applications/{id}/magic-link:
@@ -3945,7 +3945,9 @@ paths:
       summary: Update database user grant
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found (missing grant, or its database user belongs to another account)" }
 
 
   # --- Database Users (auto) ---
