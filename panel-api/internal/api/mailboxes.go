@@ -222,7 +222,7 @@ func (h *mailboxHandler) list(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -270,7 +270,7 @@ func (h *mailboxHandler) create(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -645,7 +645,7 @@ func (h *mailboxHandler) mintSSO(c *gin.Context) {
 // and verifies that `claims` can see it (admin, or the domain's owner).
 // Returns one of these error sentinels for the caller to translate:
 //   - repository.ErrNotFound → 404
-//   - errMailboxForbidden → 403
+//   - errMailboxForbidden → 404 (same answer as a missing mailbox)
 //   - any other err → 500
 func (h *mailboxHandler) loadMailboxWithAuth(ctx context.Context, id string, claims *auth.AccessClaims) (*models.Mailbox, *models.Domain, error) {
 	mb, err := h.cfg.Mailboxes.FindByID(ctx, id)
@@ -674,7 +674,7 @@ func (h *mailboxHandler) writeLoadErr(c *gin.Context, err error) {
 		return
 	}
 	if err == errMailboxForbidden {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

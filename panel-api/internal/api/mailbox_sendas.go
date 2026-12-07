@@ -275,7 +275,7 @@ func (h *sendAsHandler) writeNotApplied(c *gin.Context, err error) {
 func (h *sendAsHandler) writeErr(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errMailboxForbidden):
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	case errors.Is(err, repository.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	default:

@@ -324,7 +324,7 @@ func (h *logHandler) deleteAccess(c *gin.Context) {
 
 	// Users can only delete their own streams, admins can delete any
 	if !authz.CanActOnResource(authz.FromClaims(claims), stream.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "stream not found"})
 		return
 	}
 

@@ -111,7 +111,7 @@ func (h *mailboxAutoresponderHandler) listByDomain(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	rows, err := h.cfg.Autoresponders.ListByDomain(ctx, dom.ID)
@@ -187,7 +187,7 @@ func (h *mailboxAutoresponderHandler) get(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -230,7 +230,7 @@ func (h *mailboxAutoresponderHandler) put(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -306,7 +306,7 @@ func (h *mailboxAutoresponderHandler) del(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

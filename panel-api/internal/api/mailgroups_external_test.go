@@ -228,6 +228,6 @@ func TestSetExternalMembers_OtherOwnerForbidden(t *testing.T) {
 	fx := newMGFixture(t, "distribution", false, 0)
 	fx.dom.dom.UserID = "someone-else"
 	w := do(t, fx.router, "PUT", externalPath, map[string]any{"addresses": []string{"partner@gmail.com"}})
-	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 	require.False(t, fx.groups.externalSaved)
 }

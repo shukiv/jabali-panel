@@ -832,7 +832,7 @@ func (h *mailGroupHandler) loadDomainWithAuth(c *gin.Context, domainID string, c
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	return dom, true
@@ -855,7 +855,7 @@ func (h *mailGroupHandler) loadGroupWithAuth(c *gin.Context, groupID string, cla
 		return nil, nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "group_not_found"})
 		return nil, nil, false
 	}
 	return g, dom, true

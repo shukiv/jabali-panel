@@ -147,7 +147,7 @@ func (h *pythonAppHandler) loadOwned(c *gin.Context) (*models.PythonApp, bool) {
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), app.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false
 	}
 	return app, true

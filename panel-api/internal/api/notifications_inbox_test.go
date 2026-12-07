@@ -191,14 +191,14 @@ func TestInbox_MarkRead_OwnRow(t *testing.T) {
 	require.Equal(t, "a", repo.markedID)
 }
 
-func TestInbox_MarkRead_OtherUserIs403(t *testing.T) {
+func TestInbox_MarkRead_OtherUserIs404(t *testing.T) {
 	t.Parallel()
 	repo := &fakeHistoryRepo{rows: map[string]*models.NotificationHistory{
 		"a": {ID: "a", UserID: strPtrForTest("someone-else")},
 	}}
 	r := newInboxRouter(t, repo, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/inbox/a/read", nil)
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestInbox_MarkRead_AdminOnBroadcast(t *testing.T) {
