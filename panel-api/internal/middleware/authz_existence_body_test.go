@@ -33,6 +33,10 @@ func TestCrossTenantExistenceBody(t *testing.T) {
 	if testing.Short() {
 		t.Skip("sends three requests for each explicit body/query fixture")
 	}
+	worldOptions := authztest.WorldOptions{
+		VerifiedDomains:  true,
+		BWebPushEndpoint: authztest.TenantBWebPushEndpoint,
+	}
 	a := func(n string) string { return "01JA" + strings.Repeat("0", 21) + n }
 	x := "{X}"
 	cases := []bodyExistenceCase{
@@ -53,7 +57,7 @@ func TestCrossTenantExistenceBody(t *testing.T) {
 		{label: "R15 POST /domains/{A:1}/ssl/shared body shared_certificate_id", method: "POST", path: "/api/v1/domains/{A:1}/ssl/shared", body: `{"shared_certificate_id":"` + x + `"}`},
 		{label: "R16 POST /sso/phpmyadmin body database_id", method: "POST", path: "/api/v1/sso/phpmyadmin", body: `{"database_id":"` + x + `"}`, headers: map[string]string{"Origin": "http://example.com"}},
 		{label: "R17 POST /sso/adminer body database_id", method: "POST", path: "/api/v1/sso/adminer", body: `{"database_id":"` + x + `"}`, headers: map[string]string{"Origin": "http://example.com"}},
-		{label: "R18 DELETE /notifications/webpush/subscribe body endpoint", method: "DELETE", path: "/api/v1/notifications/webpush/subscribe", body: `{"endpoint":"{X}"}`, bValue: authztest.BWebPushEndpoint, missingValue: "https://push.example.test/unknown"},
+		{label: "R18 DELETE /notifications/webpush/subscribe body endpoint", method: "DELETE", path: "/api/v1/notifications/webpush/subscribe", body: `{"endpoint":"{X}"}`, bValue: authztest.TenantBWebPushEndpoint, missingValue: "https://push.example.test/unknown"},
 	}
 	for i := range cases {
 		cases[i].path = replaceBodyTokens(cases[i].path, a, "{X}")
@@ -78,9 +82,9 @@ func TestCrossTenantExistenceBody(t *testing.T) {
 			bodyM := replaceBodyTokens(tc.body, a, mID)
 			queryB := replaceBodyTokens(tc.query, a, bID)
 			queryM := replaceBodyTokens(tc.query, a, mID)
-			gotB := harnessDoRequest(t, tc.method, appendQuery(pathB, queryB), authztest.UserA, bodyB, tc.headers)
-			gotM := harnessDoRequest(t, tc.method, appendQuery(pathM, queryM), authztest.UserA, bodyM, tc.headers)
-			gotAdmin := harnessDoRequest(t, tc.method, appendQuery(pathB, queryB), authztest.Admin, bodyB, tc.headers)
+			gotB := harnessDoRequest(t, tc.method, appendQuery(pathB, queryB), authztest.UserA, bodyB, tc.headers, worldOptions)
+			gotM := harnessDoRequest(t, tc.method, appendQuery(pathM, queryM), authztest.UserA, bodyM, tc.headers, worldOptions)
+			gotAdmin := harnessDoRequest(t, tc.method, appendQuery(pathB, queryB), authztest.Admin, bodyB, tc.headers, worldOptions)
 			goldenLines = append(goldenLines, fmt.Sprintf("%s  A-other=%d %s  A-missing=%d %s  admin=%d %s", tc.label, gotB.Code, normalizeBody(gotB.Body), gotM.Code, normalizeBody(gotM.Body), gotAdmin.Code, normalizeBody(gotAdmin.Body)))
 			if gotB.Code != gotM.Code || normalizeBody(gotB.Body) != normalizeBody(gotM.Body) {
 				t.Errorf("tenant A gets different answers for B-owned and missing value: other=%d %s; missing=%d %s", gotB.Code, gotB.Body, gotM.Code, gotM.Body)
@@ -109,6 +113,10 @@ func TestCrossTenantExistenceChild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requests every multi-id tenant route twice")
 	}
+	worldOptions := authztest.WorldOptions{
+		VerifiedDomains:  true,
+		BWebPushEndpoint: authztest.TenantBWebPushEndpoint,
+	}
 	for _, rt := range harnessRoutes(t) {
 		if skipHarness(rt.Path) || strings.HasPrefix(rt.Path, "/api/v1/admin/") || pathParamCount(rt.Path) < 2 {
 			continue
@@ -116,12 +124,12 @@ func TestCrossTenantExistenceChild(t *testing.T) {
 		route := rt
 		t.Run(route.String(), func(t *testing.T) {
 			aPath := childPath(route.Path, false)
-			asTenant := harnessDoPath(t, route.Method, aPath, authztest.UserA)
+			asTenant := harnessDoPathWithOptions(t, route.Method, aPath, authztest.UserA, worldOptions)
 			if isAdminRoute(route, asTenant) {
 				t.Skip("admin-only route")
 			}
-			other := harnessDoPath(t, route.Method, childPath(route.Path, true), authztest.UserA)
-			missing := harnessDoPath(t, route.Method, childMissingPath(route.Path), authztest.UserA)
+			other := harnessDoPathWithOptions(t, route.Method, childPath(route.Path, true), authztest.UserA, worldOptions)
+			missing := harnessDoPathWithOptions(t, route.Method, childMissingPath(route.Path), authztest.UserA, worldOptions)
 			if other.Code != missing.Code || normID(other.Body) != normID(missing.Body) {
 				t.Errorf("tenant A gets different answers for B-owned last path id and missing id: other=%d %s; missing=%d %s", other.Code, other.Body, missing.Code, missing.Body)
 			}
@@ -129,9 +137,9 @@ func TestCrossTenantExistenceChild(t *testing.T) {
 	}
 }
 
-func harnessDoRequest(t *testing.T, method, path, user, body string, headers map[string]string) harnessResult {
+func harnessDoRequest(t *testing.T, method, path, user, body string, headers map[string]string, options authztest.WorldOptions) harnessResult {
 	t.Helper()
-	r, w, err := authztest.NewRouter()
+	r, w, err := authztest.NewRouterWithOptions(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +153,25 @@ func harnessDoRequest(t *testing.T, method, path, user, body string, headers map
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	res.Code, res.Body, res.Calls = rec.Code, rec.Body.String(), w.Calls()
+	return res
+}
+
+func harnessDoPathWithOptions(t *testing.T, method, path, user string, options authztest.WorldOptions) harnessResult {
+	t.Helper()
+	r, w, err := authztest.NewRouterWithOptions(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res harnessResult
+	defer middleware.SetRequireAdminDeniedHook(func(*gin.Context) { res.Denied = true })()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(method, path, strings.NewReader("{}")).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+authztest.Token(user))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	res.Code, res.Body, res.Calls = rec.Code, rec.Body.String(), w.Calls()
