@@ -81,9 +81,12 @@ tmr=install/systemd/jabali-node-runtime.timer
 grep -qx "ExecStart=/usr/local/bin/jabali node version update" "$svc" || { echo "FAIL: $svc does not run the update"; fail=1; }
 grep -qx "Type=oneshot" "$svc" || { echo "FAIL: $svc is not oneshot"; fail=1; }
 grep -qE "^After=.*jabali-autoupdate\.service" "$svc" || { echo "FAIL: $svc does not wait for the auto-update"; fail=1; }
-grep -qE "^After=.*jabali-update-oneshot\.service" "$svc" || { echo "FAIL: $svc does not wait for an update the Updates page started"; fail=1; }
-grep -qF 'updateUnitName = "jabali-update-oneshot.service"' panel-agent/internal/commands/system_update_run.go \
-  || { echo "FAIL: the Updates page's update unit was renamed; fix After= in $svc"; fail=1; }
+for f in install/systemd/*; do
+  if awk '/^[[:space:]]*#/ { next } /jabali-update-oneshot\.service/ { found=1 } END { exit !found }' "$f"; then
+    echo "FAIL: $f names jabali-update-oneshot.service outside a comment: a dependency keeps that transient unit loaded and the next update from the Updates page fails (GH #2717)"
+    fail=1
+  fi
+done
 grep -qx "OnCalendar=daily" "$tmr" || { echo "FAIL: $tmr is not daily"; fail=1; }
 grep -qE "^RandomizedDelaySec=[0-9]+h$" "$tmr" || { echo "FAIL: $tmr fires on every server at once"; fail=1; }
 grep -qx "Persistent=true" "$tmr" || { echo "FAIL: $tmr skips a run missed while the server was off"; fail=1; }
