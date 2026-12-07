@@ -12872,16 +12872,27 @@ scan_user_access_minuid="1000"
 inotify_docroot="domains"
 inotify_minuid="1000"
 scan_max_filesize="2048k"
+# The upstream /etc/cron.daily/maldet scans docroot layouts of other control
+# panels that do not exist on Jabali, so it finds an empty file list. Jabali's
+# own jabali-maldet-scan-daily.timer scans /home. cron_daily_scan="0" keeps the
+# upstream cron job's maintenance (pruning, signature/version update,
+# --maintenance, digest, monitor report) and skips only its scan.
+cron_daily_scan="0"
 
 # Post-scan hook — replaces the 5s sessionwatcher polling. Hook receives
 # JSON on stdin (post_scan_hook_format=json) describing the scan result;
 # it parses LMD_SESSION_FILE (TSV: sig\tfilepath\tquarpath) and POSTs to
-# panel-api over the local UDS. async so a panel-api outage doesn't block
-# scan completion. min_hits=0 means we get scan_completed events for every
-# scan (not just hits).
+# panel-api over the local UDS. sync because a scan run inside a systemd
+# unit — this daily timer, and the panel's per-user "Scan now" via
+# systemd-run transient units — ends when maldet exits; systemd then kills
+# leftover processes, so an async hook can die before it POSTs the result.
+# maldet's own conf forces async in monitor mode, so real-time monitoring is
+# unchanged. The hook stays bounded: it exits at once when the panel socket
+# is missing, curl has --max-time 10, and post_scan_hook_timeout is 30.
+# min_hits=0 means we get scan_completed events for every scan (not just hits).
 post_scan_hook="/etc/jabali/maldet/post-scan-hook.sh"
 post_scan_hook_format="json"
-post_scan_hook_exec="async"
+post_scan_hook_exec="sync"
 post_scan_hook_timeout="30"
 post_scan_hook_on="all"
 post_scan_hook_min_hits="0"
@@ -13366,7 +13377,13 @@ Description=Jabali maldet daily scan of all user homes (M33)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/maldetect/maldet -b -r /home 1
+# -b makes maldet fork the scan into the background and exit at once; systemd
+# then marks this oneshot done and kills every process left in the unit's
+# cgroup, scan included (GH #2715). So the scan runs in the foreground.
+# TimeoutStartSec guards a hung scan from blocking every later run; it stays
+# below the daily period, so a slow but healthy scan is never cut.
+ExecStart=/usr/local/maldetect/maldet -r /home 1
+TimeoutStartSec=20h
 Nice=19
 IOSchedulingClass=idle
 SCAN_UNIT
