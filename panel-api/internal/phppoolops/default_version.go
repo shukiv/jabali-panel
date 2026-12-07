@@ -51,7 +51,8 @@ func ReadyForDefault(versions []VersionState, version string) bool {
 
 // VersionPoolExistsError means the user already has a separate pool at Version
 // (a per-domain pool, GH #329), so the default pool can't take that version
-// (uniq_user_phpver; JAB-174). Callers word their own message.
+// until the separate pool is merged (uniq_user_phpver; JAB-174). Callers word
+// their own message.
 type VersionPoolExistsError struct {
 	UserID  string
 	Version string
@@ -90,11 +91,12 @@ func SwitchDefaultPoolVersion(ctx context.Context, pools PoolVersionStore, pool 
 	return nil
 }
 
-// DefaultPoolStore is what the bulk move needs: the default-pool lister and the
-// switch store.
+// DefaultPoolStore is what the bulk move needs: the default-pool lister, switch
+// store, and operation to merge a colliding versioned pool into the default.
 type DefaultPoolStore interface {
 	PoolVersionStore
 	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
+	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error
 }
 
 // UserFinder looks up the owner of a default pool.
@@ -104,14 +106,14 @@ type UserFinder interface {
 
 // MovedAccount is one account whose default pool was switched.
 type MovedAccount struct {
-	UserID   string `json:"user_id"`
-	Username string `json:"username"`
-	PoolID   string `json:"pool_id"`
+	UserID       string `json:"user_id"`
+	Username     string `json:"username"`
+	PoolID       string `json:"pool_id"`
+	MergedPoolID string `json:"merged_pool_id,omitempty"`
 }
 
 // SkippedAccount is one account whose default pool was left on its version.
-// Reason is one of: version_pool_exists, suspended, no_linux_account,
-// user_not_found.
+// Reason is one of: suspended, no_linux_account, user_not_found.
 type SkippedAccount struct {
 	UserID      string `json:"user_id"`
 	Username    string `json:"username"`
@@ -122,8 +124,8 @@ type SkippedAccount struct {
 // MoveDefaultPools switches every account whose default pool is on from to to.
 // Per-domain pools and default pools on other versions are not touched.
 // Suspended accounts and accounts with no Linux user are skipped, so the move
-// never changes an account's state. A user with a separate pool at to is
-// skipped, not failed. Any other error stops the move.
+// never changes an account's state. A user with a separate pool at to has that
+// pool merged into the default. Any other error stops the move.
 func MoveDefaultPools(ctx context.Context, pools DefaultPoolStore, users UserFinder, from, to string) (moved []MovedAccount, skipped []SkippedAccount, err error) {
 	moved, skipped = []MovedAccount{}, []SkippedAccount{}
 	if from == to {
@@ -161,7 +163,10 @@ func MoveDefaultPools(ctx context.Context, pools DefaultPoolStore, users UserFin
 		if sErr := SwitchDefaultPoolVersion(ctx, pools, pool, to); sErr != nil {
 			var ve *VersionPoolExistsError
 			if errors.As(sErr, &ve) {
-				skipped = append(skipped, SkippedAccount{UserID: user.ID, Username: name, Reason: "version_pool_exists", OtherPoolID: ve.PoolID})
+				if err := pools.MergeVersionedIntoDefault(ctx, pool, ve.PoolID, to); err != nil {
+					return moved, skipped, fmt.Errorf("merge pool %s for user %s: %w", ve.PoolID, user.ID, err)
+				}
+				moved = append(moved, MovedAccount{UserID: user.ID, Username: name, PoolID: pool.ID, MergedPoolID: ve.PoolID})
 				continue
 			}
 			return moved, skipped, fmt.Errorf("move user %s: %w", user.ID, sErr)

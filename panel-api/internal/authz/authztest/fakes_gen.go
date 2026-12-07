@@ -2839,6 +2839,11 @@ func (f *fakePHPPoolRepository) ListDefaultPools(a0 context.Context) (r0 []model
 	return
 }
 
+func (f *fakePHPPoolRepository) MergeVersionedIntoDefault(a0 context.Context, a1 *models.PHPPool, a2 string, a3 string) (r0 error) {
+	f.w.call("PHPPoolRepository", "MergeVersionedIntoDefault", []string{"ctx", "def", "versionedID", "version"}, []any{a0, a1, a2, a3}, []any{&r0})
+	return
+}
+
 func (f *fakePHPPoolRepository) SetStatus(a0 context.Context, a1 string, a2 string, a3 *string) (r0 error) {
 	f.w.call("PHPPoolRepository", "SetStatus", []string{"ctx", "id", "status", "lastErr"}, []any{a0, a1, a2, a3}, []any{&r0})
 	return
