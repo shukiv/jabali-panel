@@ -73,40 +73,6 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 		}
 	}
 
-	// A stale DB reference can outlive an already-removed pool. When none of
-	// the slug's managed files, runtime state, or systemd drop-ins exist, the
-	// removal is a no-op: do not run cleanup against unrelated side state.
-	fpmConfRoot := os.Getenv("JABALI_FPM_CONFIG_ROOT")
-	if fpmConfRoot == "" {
-		fpmConfRoot = "/etc/jabali-panel/fpm"
-	}
-	verPinRoot := os.Getenv("JABALI_PHP_VER_PIN_ROOT")
-	if verPinRoot == "" {
-		verPinRoot = "/etc/jabali-panel/user-phpver"
-	}
-	runtimeRoot := os.Getenv("JABALI_PHP_RUN_ROOT")
-	if runtimeRoot == "" {
-		runtimeRoot = "/run/php"
-	}
-	dropinDir := filepath.Join(systemdRoot(), fmt.Sprintf("jabali-fpm@%s.service.d", slug))
-	artifacts := []string{
-		filepath.Join(fpmConfRoot, slug+".conf"),
-		filepath.Join(verPinRoot, slug),
-		filepath.Join(runtimeRoot, "jabali-"+slug),
-		dropinDir,
-	}
-	hasArtifact := false
-	for _, path := range artifacts {
-		exists, statErr := pathExists(path)
-		if statErr != nil {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to inspect pool path %s: %v", path, statErr)}
-		}
-		hasArtifact = hasArtifact || exists
-	}
-	if len(matches) == 0 && !hasArtifact {
-		return phpPoolRemoveResponse{Removed: 0}, nil
-	}
-
 	// Remove pool files.
 	for _, path := range matches {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -118,6 +84,10 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 
 	// Remove per-user FPM config.
+	fpmConfRoot := os.Getenv("JABALI_FPM_CONFIG_ROOT")
+	if fpmConfRoot == "" {
+		fpmConfRoot = "/etc/jabali-panel/fpm"
+	}
 	fpmConfPath := filepath.Join(fpmConfRoot, slug+".conf")
 	if err := os.Remove(fpmConfPath); err != nil && !os.IsNotExist(err) {
 		return nil, &agentwire.AgentError{
@@ -127,6 +97,10 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 
 	// Remove version pin file.
+	verPinRoot := os.Getenv("JABALI_PHP_VER_PIN_ROOT")
+	if verPinRoot == "" {
+		verPinRoot = "/etc/jabali-panel/user-phpver"
+	}
 	verPinPath := filepath.Join(verPinRoot, slug)
 	if err := os.Remove(verPinPath); err != nil && !os.IsNotExist(err) {
 		return nil, &agentwire.AgentError{
@@ -161,6 +135,7 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	// version leaves nothing behind (the default pool's drop-in is owned by
 	// user.slice.ensure and must be left intact).
 	if isVersioned {
+		dropinDir := filepath.Join(systemdRoot(), fmt.Sprintf("jabali-fpm@%s.service.d", slug))
 		_ = os.RemoveAll(dropinDir)
 		if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
 			_ = execCommandContext(ctx, "systemctl", "daemon-reload").Run()
@@ -170,14 +145,6 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	return phpPoolRemoveResponse{
 		Removed: len(matches),
 	}, nil
-}
-
-func pathExists(path string) (bool, error) {
-	_, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 func init() {

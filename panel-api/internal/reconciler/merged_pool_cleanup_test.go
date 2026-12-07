@@ -73,6 +73,14 @@ func TestReconcilePHPPools_NoApplyMeansNoMergedFilesRemoval(t *testing.T) {
 	require.Zero(t, countMethod(agent, "php.pool.remove"))
 }
 
+func TestRemoveMergedFilesDropsDeletedUser(t *testing.T) {
+	r, agent, domains := mergedPoolCleanupFixture(t, false)
+	r.mergedPoolSlugs = map[string]string{"deleted-user": "deleted-php8.6"}
+	r.removeMergedPoolFiles(context.Background(), domains)
+	require.Zero(t, countMethod(agent, "php.pool.remove"))
+	require.NotContains(t, r.mergedPoolSlugs, "deleted-user")
+}
+
 func callsForMethod(agent *fakeAgent, method string) []fakeCall {
 	agent.mu.Lock()
 	defer agent.mu.Unlock()

@@ -2406,6 +2406,14 @@ func (r *Reconciler) removeMergedPoolFiles(ctx context.Context, allDomains []mod
 	r.mergedPoolMu.Unlock()
 	for userID, slug := range pending {
 		user, err := r.users.FindByID(ctx, userID)
+		if errors.Is(err, repository.ErrNotFound) {
+			r.mergedPoolMu.Lock()
+			if r.mergedPoolSlugs[userID] == slug {
+				delete(r.mergedPoolSlugs, userID)
+			}
+			r.mergedPoolMu.Unlock()
+			continue
+		}
 		if err != nil || user == nil || user.Username == nil || *user.Username == "" {
 			r.log.Warn("merged PHP pool cleanup: cannot load username; will retry", "user_id", userID, "slug", slug, "err", err)
 			continue

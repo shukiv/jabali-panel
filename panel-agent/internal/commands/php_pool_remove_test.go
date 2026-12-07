@@ -157,37 +157,3 @@ func TestPoolRemoveRefusesForeignSlug(t *testing.T) {
 		t.Fatalf("foreign pin was removed: %v", statErr)
 	}
 }
-
-func TestPoolRemoveMissingSlugIsNoOp(t *testing.T) {
-	dir := t.TempDir()
-	oldRulesDir, oldEtcRoot := phpDefensePoolRulesDir, phpEtcRoot
-	phpDefensePoolRulesDir = filepath.Join(dir, "defense-rules")
-	phpEtcRoot = filepath.Join(dir, "php")
-	t.Cleanup(func() { phpDefensePoolRulesDir, phpEtcRoot = oldRulesDir, oldEtcRoot })
-	if err := os.MkdirAll(phpDefensePoolRulesDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sentinel := phpDefensePoolRulesPath("alice-php8.6")
-	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("JABALI_PHP_VER_PIN_ROOT", filepath.Join(dir, "pins"))
-	t.Setenv("JABALI_FPM_CONFIG_ROOT", filepath.Join(dir, "fpm"))
-	t.Setenv("JABALI_PHP_RUN_ROOT", filepath.Join(dir, "run"))
-	t.Setenv("JABALI_SYSTEMD_ROOT", filepath.Join(dir, "systemd"))
-	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
-	params, _ := json.Marshal(phpPoolRemoveParams{Username: "alice", Slug: "alice-php8.6"})
-	result, err := phpPoolRemoveHandler(context.Background(), params)
-	if err != nil {
-		t.Fatalf("missing pool removal failed: %v", err)
-	}
-	if got := result.(phpPoolRemoveResponse).Removed; got != 0 {
-		t.Fatalf("removed=%d, want 0", got)
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("no-op touched or removed parent: %v", err)
-	}
-	if _, err := os.Stat(sentinel); err != nil {
-		t.Fatalf("missing-slug no-op removed unrelated defense state: %v", err)
-	}
-}
