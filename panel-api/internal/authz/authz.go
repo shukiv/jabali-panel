@@ -2,7 +2,8 @@
 // (ADR "central authorization", slice 0 of the reseller work).
 //
 // Today every answer reduces to "an admin, or the caller is the owner", or to
-// "an admin" for CanManageServer. The questions keep separate names on
+// "an admin" for CanManageServer, or to "an admin, or an act-as session" for
+// CanBypassTenantPHPPolicy. The questions keep separate names on
 // purpose: a reseller will later manage its own users' accounts without
 // managing the server, and then only this package changes, not the handlers
 // that ask.
