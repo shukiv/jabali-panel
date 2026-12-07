@@ -110,6 +110,11 @@ func newPHPVersionDefaultCmd() *cobra.Command {
 			fmt.Printf("Default PHP is now %s for new accounts.\n", version)
 			if moveExisting {
 				fmt.Printf("Moved %d account(s) to PHP %s.\n", len(moved), version)
+				for _, account := range moved {
+					if account.MergedPoolID != "" {
+						fmt.Printf("  %s: merged its separate PHP %s pool\n", account.Username, version)
+					}
+				}
 				for _, sk := range skipped {
 					fmt.Printf("Skipped %s (%s): %s\n", sk.Username, sk.UserID, sk.Reason)
 				}

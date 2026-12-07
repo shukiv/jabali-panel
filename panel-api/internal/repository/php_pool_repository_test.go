@@ -269,6 +269,53 @@ func TestPHPPoolRepository_SetStatus(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestPHPPoolRepository_MergeVersionedIntoDefault(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+	repo := NewPHPPoolRepository(db)
+	def := &models.PHPPool{ID: "D", UserID: "u1", PHPVersion: "8.4", Status: "active"}
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE php_pool_id = \\?").
+		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM `php_pool_ini_overrides` WHERE pool_id = \\?").
+		WithArgs("V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM `php_pools` WHERE id = \\? AND user_id = \\? AND id <> \\?").
+		WithArgs("V", "u1", "D").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `php_pools` SET .* WHERE id = \\?").
+		WithArgs(sqlmock.AnyArg(), "8.6", "pending", sqlmock.AnyArg(), "D").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6"))
+	require.Equal(t, "8.6", def.PHPVersion)
+	require.Equal(t, "pending", def.Status)
+	require.Nil(t, def.LastError)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPHPPoolRepository_MergeVersionedIntoDefaultRejectsAnotherUser(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+	repo := NewPHPPoolRepository(db)
+	def := &models.PHPPool{ID: "D", UserID: "u1", PHPVersion: "8.4", Status: "active"}
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE php_pool_id = \\?").
+		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM `php_pool_ini_overrides` WHERE pool_id = \\?").
+		WithArgs("V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM `php_pools` WHERE id = \\? AND user_id = \\? AND id <> \\?").
+		WithArgs("V", "u1", "D").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectRollback()
+
+	err := repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6")
+	require.Error(t, err)
+	require.Equal(t, "8.4", def.PHPVersion)
+	require.Equal(t, "active", def.Status)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // TestPHPPoolRepository_ListDefaultPools verifies the query returns one row per
 // user: the same earliest row (created_at ASC, id ASC) FindByUserID picks (GH #2698).
 func TestPHPPoolRepository_ListDefaultPools(t *testing.T) {

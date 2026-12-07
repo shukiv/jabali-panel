@@ -521,6 +521,11 @@ type Reconciler struct {
 	// every pass, so a pool rebound in between starts its drain over.
 	releasableMu    sync.Mutex
 	releasableSince map[string]time.Time
+	// mergedPoolSlugs tracks obsolete versioned files after their DB rows were
+	// merged into default pools. Guarded because admin and loop reconciliation
+	// can run at the same time.
+	mergedPoolMu    sync.Mutex
+	mergedPoolSlugs map[string]string
 }
 
 // WithPanelCertificate injects the M32 panel-cert repo + routability
@@ -1450,6 +1455,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// Moving a domain off a versioned pool only changes its DB row; the loop
 	// above moved its vhost. Reaping before that gave the site 502s.
 	r.reapOrphanVersionedPools(ctx, versionedOrphans, allDomains)
+	r.removeMergedPoolFiles(ctx, allDomains)
 	// GH #2680: drain and remove the dedicated masters nothing wants any more.
 	r.reapDedicatedFPM(ctx, allDomains, totalDomains)
 
@@ -2370,11 +2376,83 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	r.log.Info("PHP pool applied and marked active", "pool_id", pool.ID, "user_id", user.ID, "username", username, "php_version", pool.PHPVersion)
+	if isDefault {
+		// uniq_user_phpver means no versioned row can exist at the default's version,
+		// so the versioned slug at the default's version is always stale.
+		// shortcut: process-local; a panel restart between the merge and the next pass leaves the old pool's files; persist it if that matters.
+		r.mergedPoolMu.Lock()
+		if r.mergedPoolSlugs == nil {
+			r.mergedPoolSlugs = make(map[string]string)
+		}
+		r.mergedPoolSlugs[user.ID] = models.PoolSlug(username, pool.PHPVersion, false)
+		r.mergedPoolMu.Unlock()
+	}
 	// GH #2680: the dedicated masters follow the pool, before the vhosts that move to them.
 	r.applyDedicatedForPool(ctx, pool)
 
 	// Trigger nginx regeneration for all domains bound to this pool
 	r.regenerateNginxForPool(ctx, pool)
+}
+
+// removeMergedPoolFiles removes the versioned slug that became stale when a
+// merged default pool was successfully applied, after all live vhosts have
+// rendered onto pool rows that still exist.
+func (r *Reconciler) removeMergedPoolFiles(ctx context.Context, allDomains []models.Domain) {
+	r.mergedPoolMu.Lock()
+	pending := make(map[string]string, len(r.mergedPoolSlugs))
+	for userID, slug := range r.mergedPoolSlugs {
+		pending[userID] = slug
+	}
+	r.mergedPoolMu.Unlock()
+	for userID, slug := range pending {
+		user, err := r.users.FindByID(ctx, userID)
+		if errors.Is(err, repository.ErrNotFound) {
+			r.mergedPoolMu.Lock()
+			if r.mergedPoolSlugs[userID] == slug {
+				delete(r.mergedPoolSlugs, userID)
+			}
+			r.mergedPoolMu.Unlock()
+			continue
+		}
+		if err != nil || user == nil || user.Username == nil || *user.Username == "" {
+			r.log.Warn("merged PHP pool cleanup: cannot load username; will retry", "user_id", userID, "slug", slug, "err", err)
+			continue
+		}
+		pools, err := r.phpPools.ListByUserID(ctx, userID)
+		if err != nil {
+			r.log.Warn("merged PHP pool cleanup: cannot list current pools; will retry", "user_id", userID, "slug", slug, "err", err)
+			continue
+		}
+		current := make(map[string]bool, len(pools))
+		for i := range pools {
+			current[pools[i].ID] = true
+		}
+		staleVhost := false
+		for i := range allDomains {
+			if allDomains[i].UserID != userID {
+				continue
+			}
+			if v, ok := r.vhostPool.Load(allDomains[i].ID); ok && !current[v.(string)] {
+				staleVhost = true
+				break
+			}
+		}
+		if staleVhost {
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, err = r.agent.Call(callCtx, "php.pool.remove", map[string]string{"username": *user.Username, "slug": slug})
+		cancel()
+		if err != nil {
+			r.log.Warn("merged PHP pool cleanup: agent remove failed; will retry", "user_id", userID, "slug", slug, "err", err)
+			continue
+		}
+		r.mergedPoolMu.Lock()
+		if r.mergedPoolSlugs[userID] == slug {
+			delete(r.mergedPoolSlugs, userID)
+		}
+		r.mergedPoolMu.Unlock()
+	}
 }
 
 // waitSocketReady checks if a Unix socket file exists and is ready.

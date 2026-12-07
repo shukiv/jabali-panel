@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -31,6 +33,9 @@ type PHPPoolRepository interface {
 	// one per user, ordered by user_id. Used by the bulk default-version move
 	// (GH #2698).
 	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
+	// MergeVersionedIntoDefault rebinds domains and removes one same-user
+	// versioned pool before moving the default row to that version.
+	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error
 	ListAll(ctx context.Context, opts ListOptions) ([]models.PHPPool, int64, error)
 	Update(ctx context.Context, p *models.PHPPool) error
 	Delete(ctx context.Context, id string) error
@@ -146,6 +151,45 @@ func (r *phpPoolRepo) ListAll(ctx context.Context, opts ListOptions) ([]models.P
 
 func (r *phpPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	return r.db.WithContext(ctx).Save(p).Error
+}
+
+func (r *phpPoolRepo) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error {
+	if def == nil {
+		return errors.New("merge versioned PHP pool: default pool is nil")
+	}
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.Domain{}).Where("php_pool_id = ?", versionedID).
+			UpdateColumn("php_pool_id", def.ID).Error; err != nil {
+			return fmt.Errorf("rebind domains from pool %s: %w", versionedID, err)
+		}
+		if err := tx.Where("pool_id = ?", versionedID).Delete(&models.PHPPoolIniOverride{}).Error; err != nil {
+			return fmt.Errorf("delete ini overrides for pool %s: %w", versionedID, err)
+		}
+		result := tx.Where("id = ? AND user_id = ? AND id <> ?", versionedID, def.UserID, def.ID).
+			Delete(&models.PHPPool{})
+		if result.Error != nil {
+			return fmt.Errorf("delete merged PHP pool %s: %w", versionedID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("delete merged PHP pool %s: expected one row, deleted %d", versionedID, result.RowsAffected)
+		}
+		if err := tx.Model(&models.PHPPool{}).Where("id = ?", def.ID).Updates(map[string]any{
+			"php_version": version,
+			"status":      "pending",
+			"last_error":  nil,
+			"updated_at":  time.Now(),
+		}).Error; err != nil {
+			return fmt.Errorf("update default PHP pool %s: %w", def.ID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("merge versioned PHP pool %s into default %s: %w", versionedID, def.ID, err)
+	}
+	def.PHPVersion = version
+	def.Status = "pending"
+	def.LastError = nil
+	return nil
 }
 
 func (r *phpPoolRepo) Delete(ctx context.Context, id string) error {

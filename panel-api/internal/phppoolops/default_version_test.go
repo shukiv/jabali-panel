@@ -19,8 +19,10 @@ import (
 // dvPools is an in-memory pool store with the real query semantics that
 // matter here: one default per user (earliest created_at, then id).
 type dvPools struct {
-	mu    sync.Mutex
-	pools map[string]*models.PHPPool
+	mu       sync.Mutex
+	pools    map[string]*models.PHPPool
+	merged   []string
+	mergeErr error
 }
 
 func newDVPools(ps ...*models.PHPPool) *dvPools {
@@ -72,6 +74,22 @@ func (f *dvPools) Update(ctx context.Context, p *models.PHPPool) error {
 	defer f.mu.Unlock()
 	cp := *p
 	f.pools[p.ID] = &cp
+	return nil
+}
+
+func (f *dvPools) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.merged = append(f.merged, def.ID+":"+versionedID+":"+version)
+	if f.mergeErr != nil {
+		return f.mergeErr
+	}
+	delete(f.pools, versionedID)
+	def.PHPVersion = version
+	def.Status = "pending"
+	def.LastError = nil
+	cp := *def
+	f.pools[def.ID] = &cp
 	return nil
 }
 
@@ -135,7 +153,7 @@ func TestMoveDefaultPools_OnlyDefaultPoolsOnOldVersionMove(t *testing.T) {
 	assert.Equal(t, "8.4", pools.get("p4v").PHPVersion)
 }
 
-func TestMoveDefaultPools_SkipsCollisionSuspendedAndNoLinuxAccount(t *testing.T) {
+func TestMoveDefaultPools_MergesCollisionAndSkipsSuspendedAndNoLinuxAccount(t *testing.T) {
 	t.Parallel()
 	pools := newDVPools(
 		dvPool("p5", "u5", "8.4", 1, "active"),
@@ -154,24 +172,37 @@ func TestMoveDefaultPools_SkipsCollisionSuspendedAndNoLinuxAccount(t *testing.T)
 
 	moved, skipped, err := phppoolops.MoveDefaultPools(context.Background(), pools, users, "8.4", "8.6")
 	require.NoError(t, err)
-	assert.Empty(t, moved)
-	require.Len(t, skipped, 5)
+	require.Len(t, moved, 1)
+	assert.Equal(t, "p5x", moved[0].MergedPoolID)
+	assert.Equal(t, []string{"p5:p5x:8.6"}, pools.merged)
+	assert.NotContains(t, pools.pools, "p5x")
+	require.Len(t, skipped, 4)
 	byUser := map[string]phppoolops.SkippedAccount{}
 	for _, s := range skipped {
 		byUser[s.UserID] = s
 	}
-	assert.Equal(t, "version_pool_exists", byUser["u5"].Reason)
-	assert.Equal(t, "p5x", byUser["u5"].OtherPoolID)
 	assert.Equal(t, "suspended", byUser["u6"].Reason)
 	assert.Equal(t, "no_linux_account", byUser["u7"].Reason)
 	assert.Equal(t, "no_linux_account", byUser["u8"].Reason)
 	assert.Equal(t, "user_not_found", byUser["u9"].Reason)
 
-	for _, id := range []string{"p5", "p6", "p7", "p8", "p9"} {
+	for _, id := range []string{"p6", "p7", "p8", "p9"} {
 		p := pools.get(id)
 		assert.Equal(t, "8.4", p.PHPVersion, "skipped pool %s must keep its version", id)
 		assert.Equal(t, "active", p.Status, "skipped pool %s must not be marked pending", id)
 	}
+	assert.Equal(t, "8.6", pools.get("p5").PHPVersion)
+	assert.Equal(t, "pending", pools.get("p5").Status)
+}
+
+func TestMoveDefaultPools_MergeErrorStopsMove(t *testing.T) {
+	pools := newDVPools(dvPool("p1", "u1", "8.4", 1, "active"), dvPool("p1v", "u1", "8.6", 2, "active"), dvPool("p2", "u2", "8.4", 3, "active"))
+	pools.mergeErr = errors.New("merge failed")
+	moved, skipped, err := phppoolops.MoveDefaultPools(context.Background(), pools, dvUsers{"u1": dvUser("u1", "one"), "u2": dvUser("u2", "two")}, "8.4", "8.6")
+	require.ErrorContains(t, err, "merge failed")
+	assert.Empty(t, moved)
+	assert.Empty(t, skipped)
+	assert.Equal(t, "8.4", pools.get("p1").PHPVersion)
 }
 
 func TestMoveDefaultPools_SameVersionDoesNothing(t *testing.T) {

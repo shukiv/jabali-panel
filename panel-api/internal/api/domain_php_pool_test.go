@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -157,6 +158,20 @@ func (m *mockPHPPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	case m.updated <- st:
 	default:
 	}
+	return nil
+}
+
+func (m *mockPHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.pools[versionedID]; !ok || p.UserID != def.UserID || p.ID == def.ID {
+		return errors.New("versioned pool missing or belongs to another user")
+	}
+	delete(m.pools, versionedID)
+	def.PHPVersion = version
+	def.Status = "pending"
+	def.LastError = nil
+	m.pools[def.ID] = def
 	return nil
 }
 
