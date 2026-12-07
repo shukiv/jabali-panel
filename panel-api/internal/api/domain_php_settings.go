@@ -767,7 +767,7 @@ func eqPtr[T comparable](a, b *T) bool {
 // is a recorded exception to ADR-0128's "IsAdmin=false during act-as" rule;
 // see its "Exception: per-domain PHP settings policy" section.
 func phpPolicyAdmin(claims *auth.AccessClaims) bool {
-	return claims.IsAdmin || claims.ImpersonatedBy != ""
+	return authz.CanBypassTenantPHPPolicy(authz.FromClaims(claims))
 }
 
 // domainPHPEffectiveResponse is what the domain's PHP pool really runs with

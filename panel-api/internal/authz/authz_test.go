@@ -54,6 +54,24 @@ func TestCanManageServer(t *testing.T) {
 	}
 }
 
+func TestCanBypassTenantPHPPolicy(t *testing.T) {
+	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm"})
+	for _, tc := range []struct {
+		name string
+		c    Caller
+		want bool
+	}{
+		{"admin", Caller{UserID: "adm", IsAdmin: true}, true},
+		{"tenant", Caller{UserID: "alice"}, false},
+		{"act-as", actAs, true},
+		{"zero-value Caller", Caller{}, false},
+	} {
+		if got := CanBypassTenantPHPPolicy(tc.c); got != tc.want {
+			t.Errorf("CanBypassTenantPHPPolicy %s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestListScope(t *testing.T) {
 	if s := ListScope(Caller{UserID: "adm", IsAdmin: true}); !s.All || !s.Includes("anyone") {
 		t.Errorf("admin scope = %+v", s)

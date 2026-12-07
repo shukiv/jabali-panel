@@ -33,11 +33,13 @@ var updateAuthzGolden = flag.Bool("update-authz", false, "rewrite testdata/cross
 
 const crossTenantGolden = "testdata/cross_tenant_inconclusive.golden"
 
-// crossTenantAllowed are routes the harness reads as a violation that are
-// safe, and why. Each entry was checked by hand.
+// crossTenantAllowed are the routes the harness reads as a violation that
+// are scoped to the caller in a way it can't see. The list is permanent
+// (ADR-0183): each entry says why the route is safe and names the unit
+// tests that prove it. Never add an entry without such a test.
 var crossTenantAllowed = map[string]string{
-	"DELETE /api/v1/me/egress/requests/:id": "CancelPending(id, userID) deletes only the caller's own pending request (WHERE id = ? AND user_id = ?)",
-	"GET /api/v1/files/jobs/:id":            "the agent finds the job by (job id, caller's username), so another user's job is not found",
+	"DELETE /api/v1/me/egress/requests/:id": "CancelPending(id, userID) deletes only the caller's own pending request (WHERE id = ? AND user_id = ? AND status = ?), so another user's id is 404 and their request stays pending; proven by TestMeCancelRequest_OtherUsersRequestStaysPending and TestMeCancelRequest_OwnPendingRequestIsDeleted (internal/api)",
+	"GET /api/v1/files/jobs/:id":            "the panel sends the caller's username from its claims and the agent finds a job only by (job id, that username), so another user's job is 404; proven by TestJobStatus_ForwardsClaimsUsername and TestJobStatus_AgentNotFoundIs404 (panel-api internal/api) and TestFileJobs_OwnershipAndLifecycle (panel-agent internal/commands)",
 }
 
 func TestCrossTenant(t *testing.T) {
