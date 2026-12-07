@@ -35,6 +35,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -45,6 +46,15 @@ import (
 // enable-tenant`; its presence means userns-remap is live and tenant docker is
 // permitted on this host. Overridable in tests.
 const defaultTenantDockerFlag = "/etc/jabali/docker-tenant-enabled"
+
+// tenantDockerFlagPath is the host flag that turns tenant Docker apps on:
+// p when set, else the production default.
+func tenantDockerFlagPath(p string) string {
+	if p == "" {
+		return defaultTenantDockerFlag
+	}
+	return p
+}
 
 // UserDockerAppHandlerConfig bundles tenant-handler dependencies.
 type UserDockerAppHandlerConfig struct {
@@ -77,9 +87,7 @@ func RegisterUserDockerAppRoutes(g *gin.RouterGroup, cfg UserDockerAppHandlerCon
 	if cfg.Repo == nil || cfg.Catalog == nil {
 		return
 	}
-	if cfg.TenantFlagPath == "" {
-		cfg.TenantFlagPath = defaultTenantDockerFlag
-	}
+	cfg.TenantFlagPath = tenantDockerFlagPath(cfg.TenantFlagPath)
 	h := &userDockerAppHandler{
 		cfg:   cfg,
 		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains}},
@@ -645,7 +653,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 			// createDomainOp guards. Non-admin gate; fail CLOSED on a lookup error.
 			// Generic detail (via failInstall's err) so we never leak another
 			// tenant's zone/subdomain existence.
-			if !claims.IsAdmin {
+			if !authz.CanManageServer(authz.FromClaims(claims)) {
 				if _, clash, cerr := CrossTenantSuffixCollision(ctx, h.cfg.Domains, req.Domain, claims.UserID); cerr != nil {
 					h.failInstall(c, app.ID, "db_suffix_lookup", errors.New("could not verify the domain name against existing domains"))
 					return
@@ -662,7 +670,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 			// GH #1816: the same ownership decision as a domain create — a
 			// tenant's unproven name is created pending (its proxy vhost stays
 			// down until the owner proves it).
-			if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, claims.IsAdmin); oerr != nil {
+			if oerr := stampDockerDomainOwnership(ctx, h.cfg.Domains, h.cfg.DomainOwnership, dom, authz.CanManageServer(authz.FromClaims(claims))); oerr != nil {
 				h.failInstall(c, app.ID, "domain_ownership_failed", errors.New("could not record the domain ownership state"))
 				return
 			}

@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -148,7 +149,7 @@ func (h *phpPoolHandler) list(c *gin.Context) {
 	var total int64
 	var err error
 
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		// Admins see all pools
 		pools, total, err = h.cfg.PHPPools.ListAll(ctx, opts)
 	} else {
@@ -210,7 +211,7 @@ func (h *phpPoolHandler) get(c *gin.Context) {
 	}
 
 	// Check authorization: user can only see their own pools
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -239,13 +240,13 @@ func (h *phpPoolHandler) create(c *gin.Context) {
 
 	// Determine target user ID
 	targetUserID := req.UserID
-	if !claims.IsAdmin {
+	if !authz.CanActOnUser(authz.FromClaims(claims), req.UserID) {
 		// Non-admin users can only create pools for themselves
 		targetUserID = claims.UserID
 	}
 
 	// If target user is not the requestor, must be admin
-	if targetUserID != claims.UserID && !claims.IsAdmin {
+	if !authz.CanActOnUser(authz.FromClaims(claims), targetUserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -275,7 +276,7 @@ func (h *phpPoolHandler) create(c *gin.Context) {
 	// pm_max_children cap + idle ceiling + FPM dynamic constraint) so the
 	// operator CLI create can't drift from this handler. The returned field key
 	// maps 1:1 onto the error codes this endpoint has always returned.
-	tuning, msg, field, ok := phppoolops.ResolveCreateTuning(claims.IsAdmin, phppoolops.CreateTuning{
+	tuning, msg, field, ok := phppoolops.ResolveCreateTuning(authz.CanManageServer(authz.FromClaims(claims)), phppoolops.CreateTuning{
 		PmMode:                         req.PmMode,
 		PmMaxChildren:                  req.PmMaxChildren,
 		ProcessIdleTimeoutSeconds:      req.ProcessIdleTimeoutSeconds,
@@ -383,7 +384,7 @@ func (h *phpPoolHandler) update(c *gin.Context) {
 	}
 
 	// Check authorization: user can only update their own pools
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -411,7 +412,7 @@ func (h *phpPoolHandler) update(c *gin.Context) {
 	// a higher (still bounded) one to avoid a typo bricking the box.
 	if req.PmMaxChildren > 0 {
 		maxChildren := uint32(phpPoolUserMaxChildrenCap)
-		if claims.IsAdmin {
+		if authz.CanManageServer(authz.FromClaims(claims)) {
 			maxChildren = phpPoolAdminMaxChildrenCap
 		}
 		if req.PmMaxChildren > maxChildren {
@@ -508,7 +509,7 @@ func (h *phpPoolHandler) delete(c *gin.Context) {
 	// has one. To "disable PHP" for a domain, the user unbinds the pool
 	// from the domain (POST /domains/:id/php-pool DELETE), not by deleting
 	// the pool itself.
-	if !claims.IsAdmin {
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "admin_required"})
 		return
 	}
@@ -615,7 +616,7 @@ func (h *phpPoolHandler) listIniOverrides(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -671,7 +672,7 @@ func (h *phpPoolHandler) createIniOverride(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -767,7 +768,7 @@ func (h *phpPoolHandler) updateIniOverride(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -849,7 +850,7 @@ func (h *phpPoolHandler) deleteIniOverride(c *gin.Context) {
 		return
 	}
 
-	if !claims.IsAdmin && pool.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}

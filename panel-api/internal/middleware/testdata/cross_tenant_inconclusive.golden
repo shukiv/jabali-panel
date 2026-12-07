@@ -1,5 +1,4 @@
 DELETE /api/v1/dns/records/:recordId  A=403 forbidden  B=403 record_type_forbidden
-DELETE /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
 DELETE /api/v1/domains/:id/disclaimer  A=403 forbidden  B=403 email_not_enabled
 DELETE /api/v1/files  A=400 path_required  B=400 path_required
 DELETE /api/v1/forwarders/:id  A=404 domain_scoped_forwarder  B=404 domain_scoped_forwarder
@@ -9,13 +8,7 @@ DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
-GET /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id/env  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id/logs  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/catalog  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/catalog/:slug/icon  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/usage  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
+GET /api/v1/docker-apps/catalog/:slug/icon  A=404 not_found  B=404 not_found
 GET /api/v1/files  A=400 path_required  B=400 path_required
 GET /api/v1/files/download  A=400 path_required  B=400 path_required
 GET /api/v1/files/preview  A=400 path_required  B=400 path_required
@@ -50,10 +43,7 @@ POST /api/v1/database-users  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/grants  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/rotate-password  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/databases  A=400 invalid_request  B=400 invalid_request
-POST /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/restart  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/start  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/stop  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
+POST /api/v1/docker-apps  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/domains  A=422 validation_failed  B=422 validation_failed
 POST /api/v1/domains/:id/php-pool  A=400 pool_id_or_php_version_required  B=400 pool_id_or_php_version_required
 POST /api/v1/domains/:id/ssl/renew  A=403 forbidden  B=403 forbidden

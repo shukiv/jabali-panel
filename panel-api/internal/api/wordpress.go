@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -229,7 +230,7 @@ func (h *wordPressHandler) create(c *gin.Context) {
 		return
 	}
 	if domain.UserID != targetUserID {
-		if claims.IsAdmin {
+		if authz.ListScope(authz.FromClaims(claims)).All {
 			// Admin can operate on any domain, but reject if different user owns it
 			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
@@ -479,7 +480,7 @@ func (h *wordPressHandler) list(c *gin.Context) {
 	var err error
 
 	// Admins see all; users see only their own
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		installs, total, err = h.cfg.ApplicationInstalls.List(ctx, opts)
 	} else {
 		installs, total, err = h.cfg.ApplicationInstalls.ListByUserID(ctx, claims.UserID, opts)
@@ -587,7 +588,7 @@ func (h *wordPressHandler) get(c *gin.Context) {
 	var install *models.WordPressInstall
 	var err error
 
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		install, err = h.cfg.ApplicationInstalls.FindByID(ctx, installID)
 	} else {
 		install, err = h.cfg.ApplicationInstalls.FindByIDAndUserID(ctx, installID, claims.UserID)
@@ -647,7 +648,7 @@ func (h *wordPressHandler) delete(c *gin.Context) {
 	var install *models.WordPressInstall
 	var err error
 
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		install, err = h.cfg.ApplicationInstalls.FindByID(ctx, installID)
 	} else {
 		install, err = h.cfg.ApplicationInstalls.FindByIDAndUserID(ctx, installID, claims.UserID)
@@ -737,7 +738,7 @@ func (h *wordPressHandler) clone(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.cloneCore(c.Request.Context(), c.Param("id"), req.DestDomainID, claims.IsAdmin, claims.UserID, true)
+	resp, err := h.cloneCore(c.Request.Context(), c.Param("id"), req.DestDomainID, authz.ListScope(authz.FromClaims(claims)).All, claims.UserID, true)
 	var agentErr *cloneAgentError
 	switch {
 	case err == nil:
@@ -1029,7 +1030,7 @@ func (h *wordPressHandler) health(c *gin.Context) {
 	// Ownership check
 	var err error
 
-	if claims.IsAdmin {
+	if authz.ListScope(authz.FromClaims(claims)).All {
 		_, err = h.cfg.ApplicationInstalls.FindByID(ctx, installID)
 	} else {
 		_, err = h.cfg.ApplicationInstalls.FindByIDAndUserID(ctx, installID, claims.UserID)
