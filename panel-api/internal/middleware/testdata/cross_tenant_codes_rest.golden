@@ -1,0 +1,121 @@
+DELETE /api/v1/logs/access/:stream_key  A=403 access denied  B=204   admin=204 
+DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found  admin=404 schedule_not_found
+DELETE /api/v1/me/backups/:id  A=404 not_found  B=200   admin=404 not_found
+DELETE /api/v1/me/cloudflare-token  A=200   B=200   admin=200 
+DELETE /api/v1/me/egress/requests/:id  A=204   B=204   admin=204 
+DELETE /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
+DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+DELETE /api/v1/notifications/inbox  A=200   B=200   admin=200 
+DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required  admin=422 endpoint required
+DELETE /api/v1/users/:id  A=403 forbidden  B=403 forbidden  admin=204 
+DELETE /api/v1/users/:id/limit-overrides  A=403 forbidden  B=403 forbidden  admin=204 
+GET /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/egress/drop-events  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/egress/drops-24h  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/slice-status  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/ssh-forwarding  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/logs/stream/:stream_key  A=400 invalid stream key  B=400 invalid stream key  admin=400 invalid stream key
+GET /api/v1/logs/stream/:stream_key/goaccess.html  A=400 invalid stream key  B=400 invalid stream key  admin=400 invalid stream key
+GET /api/v1/logs/tail  A=400 log_type must be 'access', 'error' or 'php'  B=400 log_type must be 'access', 'error' or 'php'  admin=400 log_type must be 'access', 'error' or 'php'
+GET /api/v1/logs/types  A=200   B=200   admin=200 
+GET /api/v1/logs/waf-blocks  A=503 waf_blocks_unavailable  B=503 waf_blocks_unavailable  admin=503 waf_blocks_unavailable
+GET /api/v1/me  A=200   B=200   admin=200 
+GET /api/v1/me/activity  A=500 internal  B=500 internal  admin=500 internal
+GET /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+GET /api/v1/me/backup-schedule  A=200   B=200   admin=200 
+GET /api/v1/me/backup-schedules  A=200   B=200   admin=200 
+GET /api/v1/me/backups  A=200   B=200   admin=200 
+GET /api/v1/me/backups/:id/download  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
+GET /api/v1/me/backups/:id/download/prepare-status  A=404   B=404   admin=404 
+GET /api/v1/me/backups/:id/manifest  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
+GET /api/v1/me/backups/destinations  A=200   B=200   admin=200 
+GET /api/v1/me/backups/exclusions  A=200   B=200   admin=200 
+GET /api/v1/me/backups/restore-upload/status  A=400 invalid_upload_id  B=400 invalid_upload_id  admin=400 invalid_upload_id
+GET /api/v1/me/cloudflare-token  A=200   B=200   admin=200 
+GET /api/v1/me/composer-channel  A=200   B=200   admin=200 
+GET /api/v1/me/disk-usage  A=200   B=200   admin=200 
+GET /api/v1/me/disk-usage/files  A=200   B=200   admin=200 
+GET /api/v1/me/egress  A=200   B=200   admin=200 
+GET /api/v1/me/egress/requests  A=200   B=200   admin=200 
+GET /api/v1/me/ftp-accounts  A=200   B=200   admin=200 
+GET /api/v1/me/mail-domains  A=200   B=200   admin=200 
+GET /api/v1/me/mailboxes  A=200   B=200   admin=200 
+GET /api/v1/me/nav-counts  A=500 internal  B=500 internal  admin=500 internal
+GET /api/v1/me/notifications/channels  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+GET /api/v1/me/notifications/event-catalog  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+GET /api/v1/me/notifications/routes  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+GET /api/v1/me/php-cli-version  A=200   B=200   admin=200 
+GET /api/v1/me/php-extensions  A=200   B=200   admin=200 
+GET /api/v1/me/php-fpm-policy  A=200   B=200   admin=200 
+GET /api/v1/me/php-opcache  A=200   B=200   admin=200 
+GET /api/v1/me/php-pool-tuning  A=200   B=200   admin=200 
+GET /api/v1/me/php-xdebug  A=200   B=200   admin=200 
+GET /api/v1/me/redis-access  A=500 internal  B=500 internal  admin=409 no_linux_user
+GET /api/v1/me/redis-access/keys  A=500 internal  B=500 internal  admin=409 no_linux_user
+GET /api/v1/me/server-capabilities  A=200   B=200   admin=200 
+GET /api/v1/me/ssh-connection  A=200   B=200   admin=200 
+GET /api/v1/me/ssh-forwarding  A=200   B=200   admin=200 
+GET /api/v1/me/ui-prefs  A=500 internal  B=500 internal  admin=500 internal
+GET /api/v1/notifications/inbox  A=200   B=200   admin=200 
+GET /api/v1/notifications/inbox/stream  A=200   B=200   admin=200 
+GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet seeded  B=503 VAPID keypair not yet seeded  admin=503 VAPID keypair not yet seeded
+GET /api/v1/users  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/users/:id  A=403 forbidden  B=200   admin=200 
+GET /api/v1/users/:id/redis-access  A=403 forbidden  B=403 forbidden  admin=500 internal
+GET /api/v1/users/:id/redis-access/keys  A=403 forbidden  B=403 forbidden  admin=500 internal
+GET /api/v1/users/:id/usage  A=403 forbidden  B=200   admin=200 
+PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
+PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+PATCH /api/v1/users/:id  A=403 forbidden  B=200   admin=200 
+POST /api/v1/admin/users/:id/2fa/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
+POST /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=201 
+POST /api/v1/admin/users/:id/password/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
+POST /api/v1/admin/users/:id/rename  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/users/:id/ssh-forwarding  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/admin/users/:id/suspend  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/admin/users/:id/unsuspend  A=403 forbidden  B=403 forbidden  admin=200 
+POST /api/v1/logs/access  A=400 invalid request  B=400 invalid request  admin=400 invalid request
+POST /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+POST /api/v1/me/backup-schedules  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
+POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included  admin=201 
+POST /api/v1/me/backups/:id/cancel  A=404 not_found  B=409 job_not_active  admin=404 not_found
+POST /api/v1/me/backups/:id/download/prepare  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
+POST /api/v1/me/backups/:id/restore  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
+POST /api/v1/me/backups/restore-upload  A=400 invalid_upload_id  B=400 invalid_upload_id  admin=400 invalid_upload_id
+POST /api/v1/me/backups/restore-upload/apply  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/me/backups/restore-upload/inspect  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/me/disk-usage/refresh  A=200   B=200   admin=200 
+POST /api/v1/me/egress/request  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+POST /api/v1/me/ftp-accounts  A=403 ftp_accounts_not_in_package  B=403 ftp_accounts_not_in_package  admin=403 ftp_accounts_not_in_package
+POST /api/v1/me/ftp-accounts/:id/password  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+POST /api/v1/me/notifications/channels  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+POST /api/v1/me/notifications/channels/:id/test  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+POST /api/v1/me/notifications/routes  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
+POST /api/v1/me/php-opcache/reset  A=200   B=200   admin=200 
+POST /api/v1/me/redis-access/flush  A=500 internal  B=500 internal  admin=409 no_linux_user
+POST /api/v1/me/redis-access/keys/delete  A=422 invalid_keys  B=422 invalid_keys  admin=409 no_linux_user
+POST /api/v1/notifications/inbox/:id/read  A=403 not your notification  B=204   admin=403 not your notification
+POST /api/v1/notifications/inbox/read-all  A=200   B=200   admin=200 
+POST /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required  admin=422 endpoint required
+POST /api/v1/users  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
+POST /api/v1/users/:id/redis-access/flush  A=403 forbidden  B=403 forbidden  admin=500 internal
+POST /api/v1/users/:id/redis-access/keys/delete  A=403 forbidden  B=403 forbidden  admin=422 invalid_keys
+POST /api/v1/users/:id/reprovision  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
+POST /api/v1/users/:id/usage/measure-disk  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=400 invalid_body
+PUT /api/v1/me/backup-schedule  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
+PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
+PUT /api/v1/me/backups/exclusions  A=200   B=200   admin=200 
+PUT /api/v1/me/cloudflare-token  A=400 invalid_token  B=400 invalid_token  admin=400 invalid_token
+PUT /api/v1/me/composer-channel  A=200   B=200   admin=200 
+PUT /api/v1/me/php-cli-version  A=200   B=200   admin=200 
+PUT /api/v1/me/php-extensions  A=200   B=200   admin=200 
+PUT /api/v1/me/php-opcache  A=200   B=200   admin=200 
+PUT /api/v1/me/php-performance-mode  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+PUT /api/v1/me/php-pool-tuning  A=200   B=200   admin=200 
+PUT /api/v1/me/php-xdebug  A=200   B=200   admin=200 
+PUT /api/v1/me/ui-prefs/:key  A=500 internal  B=500 internal  admin=500 internal
+PUT /api/v1/users/:id/limit-overrides  A=403 forbidden  B=403 forbidden  admin=200 
