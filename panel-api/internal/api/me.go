@@ -11,6 +11,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/paneltime"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -191,7 +192,7 @@ func meHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"id":       claims.UserID,
 		"email":    claims.Email,
-		"is_admin": claims.IsAdmin,
+		"is_admin": authz.CanManageServer(authz.FromClaims(claims)),
 	})
 }
 
@@ -210,7 +211,7 @@ func meHandlerWithConfig(cfg MeHandlerConfig) gin.HandlerFunc {
 		resp := gin.H{
 			"id":       claims.UserID,
 			"email":    claims.Email,
-			"is_admin": claims.IsAdmin,
+			"is_admin": authz.CanManageServer(authz.FromClaims(claims)),
 		}
 		// Surface the file-manager upload ceiling so the uploader can
 		// reject oversize files client-side with an accurate message

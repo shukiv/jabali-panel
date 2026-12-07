@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -172,7 +173,7 @@ func (h *webpushHandler) unsubscribe(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load failed"})
 		return
 	}
-	if existing.UserID != claims.UserID && !claims.IsAdmin {
+	if !authz.CanActOnResource(authz.FromClaims(claims), existing.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "not your subscription"})
 		return
 	}

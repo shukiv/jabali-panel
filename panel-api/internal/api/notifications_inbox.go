@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
@@ -99,7 +100,7 @@ func (h *inboxHandler) stream(c *gin.Context) {
 	fingerprint := func() (string, bool) {
 		var unread int64
 		var err error
-		if claims.IsAdmin {
+		if authz.CanManageServer(authz.FromClaims(claims)) {
 			unread, err = h.cfg.History.CountUnreadForAdminInbox(ctx, claims.UserID)
 		} else {
 			unread, err = h.cfg.History.CountUnreadForUser(ctx, claims.UserID)
@@ -110,7 +111,7 @@ func (h *inboxHandler) stream(c *gin.Context) {
 		// Latest row id catches the read-one-while-another-arrives case
 		// where the unread count alone stays flat.
 		var rows []models.NotificationHistory
-		if claims.IsAdmin {
+		if authz.CanManageServer(authz.FromClaims(claims)) {
 			rows, _, err = h.cfg.History.ListForAdminInbox(ctx, claims.UserID, repository.ListOptions{Limit: 1})
 		} else {
 			rows, _, err = h.cfg.History.ListForUser(ctx, claims.UserID, repository.ListOptions{Limit: 1})
@@ -201,7 +202,7 @@ func (h *inboxHandler) list(c *gin.Context) {
 	var total int64
 	var err error
 	ctx := c.Request.Context()
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		rows, total, err = h.cfg.History.ListForAdminInbox(ctx, claims.UserID, opts)
 	} else {
 		rows, total, err = h.cfg.History.ListForUser(ctx, claims.UserID, opts)
@@ -224,7 +225,7 @@ func (h *inboxHandler) list(c *gin.Context) {
 	}
 
 	var unread int64
-	if claims.IsAdmin {
+	if authz.CanManageServer(authz.FromClaims(claims)) {
 		unread, _ = h.cfg.History.CountUnreadForAdminInbox(ctx, claims.UserID)
 	} else {
 		unread, _ = h.cfg.History.CountUnreadForUser(ctx, claims.UserID)
@@ -302,7 +303,7 @@ func (h *inboxHandler) markRead(c *gin.Context) {
 	// Ownership: row must belong to caller, or be system-wide (NULL
 	// user_id) and the caller must be an admin.
 	ownsRow := row.UserID != nil && *row.UserID == claims.UserID
-	adminSeesSystem := row.UserID == nil && claims.IsAdmin
+	adminSeesSystem := row.UserID == nil && authz.CanManageServer(authz.FromClaims(claims))
 	if !ownsRow && !adminSeesSystem {
 		c.JSON(http.StatusForbidden, gin.H{"error": "not your notification"})
 		return
@@ -336,7 +337,7 @@ func (h *inboxHandler) clearAll(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 		return
 	}
-	n, err := h.cfg.History.DeleteAllForUser(c.Request.Context(), claims.UserID, claims.IsAdmin)
+	n, err := h.cfg.History.DeleteAllForUser(c.Request.Context(), claims.UserID, authz.CanManageServer(authz.FromClaims(claims)))
 	if err != nil {
 		h.cfg.Log.Error("clear all failed", "err", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "clear failed"})

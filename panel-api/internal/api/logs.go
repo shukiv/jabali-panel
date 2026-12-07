@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/logaccess"
@@ -115,7 +116,7 @@ func (h *logHandler) tail(c *gin.Context) {
 		}
 		return
 	}
-	if !claims.IsAdmin && domain.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain not found"})
 		return
 	}
@@ -232,7 +233,7 @@ func (h *logHandler) createAccess(c *gin.Context) {
 		domainOwned = domain.UserID == claims.UserID
 	}
 
-	if err := logaccess.ValidateGrantScope(claims.IsAdmin, domainProvided, domainOwned); err != nil {
+	if err := logaccess.ValidateGrantScope(authz.CanManageServer(authz.FromClaims(claims)), domainProvided, domainOwned); err != nil {
 		if errors.Is(err, logaccess.ErrDomainNotOwned) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
 		} else {
@@ -322,7 +323,7 @@ func (h *logHandler) deleteAccess(c *gin.Context) {
 	}
 
 	// Users can only delete their own streams, admins can delete any
-	if !claims.IsAdmin && stream.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), stream.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
 		return
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -135,7 +136,7 @@ func (h *magicLinkHandlers) mint(c *gin.Context) {
 
 	installID := c.Param("id")
 
-	install, err := h.loadInstall(ctx, installID, claims.UserID, claims.IsAdmin)
+	install, err := h.loadInstall(ctx, installID, claims.UserID, authz.ListScope(authz.FromClaims(claims)).All)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Don't leak existence on cross-tenant attempts.
