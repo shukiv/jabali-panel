@@ -1,4 +1,4 @@
-DELETE /api/v1/logs/access/:stream_key  A=403 access denied  B=204   admin=204 
+DELETE /api/v1/logs/access/:stream_key  A=404 stream not found  B=204   admin=204 
 DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found  admin=404 schedule_not_found
 DELETE /api/v1/me/backups/:id  A=404 not_found  B=200   admin=404 not_found
@@ -97,7 +97,7 @@ POST /api/v1/me/notifications/routes  A=403 token_cannot_manage_tokens  B=403 to
 POST /api/v1/me/php-opcache/reset  A=200   B=200   admin=200 
 POST /api/v1/me/redis-access/flush  A=500 internal  B=500 internal  admin=409 no_linux_user
 POST /api/v1/me/redis-access/keys/delete  A=422 invalid_keys  B=422 invalid_keys  admin=409 no_linux_user
-POST /api/v1/notifications/inbox/:id/read  A=403 not your notification  B=204   admin=403 not your notification
+POST /api/v1/notifications/inbox/:id/read  A=404 notification not found  B=204   admin=404 notification not found
 POST /api/v1/notifications/inbox/read-all  A=200   B=200   admin=200 
 POST /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required  admin=422 endpoint required
 POST /api/v1/users  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
