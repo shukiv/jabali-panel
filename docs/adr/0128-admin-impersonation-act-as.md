@@ -83,6 +83,8 @@ page for a domain's PHP settings, so act-as is the only UI path an admin has
 to that surface, and without this exception an admin could change an
 admin-only directive only through the CLI.
 
+`phpPolicyAdmin` asks `authz.CanBypassTenantPHPPolicy` (ADR-0183). Before anyone other than an admin can start act-as, change that question to check the impersonator's role.
+
 The exception is narrow:
 - It covers this one handler and only the package-policy check. The IDOR
   check still confines the request to the target's own domains, and every

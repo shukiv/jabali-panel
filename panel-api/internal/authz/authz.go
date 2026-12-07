@@ -51,6 +51,23 @@ func CanManageServer(c Caller) bool {
 	return c.IsAdmin
 }
 
+// CanBypassTenantPHPPolicy reports whether the caller may set a domain's
+// PHP directives free of the owner's package PHP settings policy: an admin,
+// or an act-as session (ADR-0128, "Exception: per-domain PHP settings
+// policy"). An admin has no separate page for a domain's PHP settings and
+// opens the owner's page through act-as. Ownership is still checked apart.
+//
+// SECURITY: an act-as session counts only because today only an admin can
+// start one (ResolveImpersonation checks that the real session is an
+// admin's), so ImpersonatedBy != "" means an admin started it. When a
+// reseller, or anyone who is not an admin, can start act-as, this MUST
+// check the impersonator's role instead. Otherwise a reseller acting as its
+// customer bypasses the server's PHP policy. It is deliberately not built
+// on CanManageServer, which stays false during act-as.
+func CanBypassTenantPHPPolicy(c Caller) bool {
+	return c.IsAdmin || c.ImpersonatedBy != ""
+}
+
 func isCaller(c Caller, userID string) bool {
 	return c.UserID != "" && c.UserID == userID
 }

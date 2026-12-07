@@ -33,7 +33,7 @@ Slice 0 changes no behavior. It moves the decision to one place and adds
 the tests that keep it there.
 
 1. **Package `authz`.** `FromClaims` builds a `Caller` (user id, admin,
-   impersonated-by, source). Four questions:
+   impersonated-by, source). Five questions:
    - `CanActOnUser(caller, userID)`: may the caller manage that account?
    - `CanActOnResource(caller, ownerID)`: may it touch a resource that
      account owns?
@@ -44,6 +44,9 @@ the tests that keep it there.
      raw nginx directives, for example), and the limits and policies the
      admin sets for tenants (the DNS record-type policy, the ownership proof
      of a new name) do not apply to it.
+   - `CanBypassTenantPHPPolicy(caller)`: may the caller set a domain's PHP
+     directives that the owner's package keeps for admins? An admin, or an
+     act-as session (ADR-0128's exception for PHP settings).
 
    Today the first three are "an admin, or the owner", and
    `CanManageServer` is "an admin". They are separate names on purpose: a
@@ -54,6 +57,13 @@ the tests that keep it there.
    reseller user scope cannot grant it server rights. An act-as request
    carries the target user's claims, so a decision is made for the target.
    `RequireOwner` already asks `authz`.
+
+   **SECURITY.** `CanBypassTenantPHPPolicy` trusts an act-as session only
+   because today only an admin can start one. When a reseller, or anyone
+   who is not an admin, can start act-as, it must check the impersonator's
+   role instead, or a reseller acting as its customer bypasses the server's
+   PHP policy. It is not built on `CanManageServer`, which stays false
+   during act-as.
 
 2. **Route classes, as data.** `authz.RouteClasses` classes every admin-only
    route and every Automation API route as:
