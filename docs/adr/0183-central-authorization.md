@@ -120,8 +120,8 @@ the tests that keep it there.
    built on the raw database connection, not on `Deps`, stay inconclusive.
 
 4. **The guard.** A test type-checks the API handlers and the CLI and counts
-   the reads of `AccessClaims.IsAdmin` per file. A file not on its allowlist
-   may have none, and a listed file may not go above its count. A read of
+   the reads of `AccessClaims.IsAdmin` per file. Since slice 0's last PR
+   there is no allowlist: any read fails the test. A read of
    `authz.Caller.IsAdmin` there is the same inline decision and is never
    allowed.
 
@@ -137,7 +137,7 @@ the tests that keep it there.
   4. files, FTP, SSH keys, cron;
   5. apps and Git deploy;
   6. backups, logs, stats and the rest.
-- The last PR empties the guard's allowlist and deletes it.
+- The last PR emptied the guard's allowlist and deleted it.
 - A separate PR, after slice 0, answers 404 to every cross-tenant request,
   so a route no longer reveals that a resource exists.
 - No reseller role, migration, UI, change to how admin is stored, or token

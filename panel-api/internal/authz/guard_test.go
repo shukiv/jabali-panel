@@ -1,11 +1,8 @@
 package authz
 
-// The guard: ownership and admin decisions belong in this package. A
-// handler that reads AccessClaims.IsAdmin decides inline, which is what the
-// conversion PRs remove (ADR "central authorization"). Files that still do
-// are listed in guardAllowlist with how many reads they have; the count may
-// only go down, and a file not listed may have none. Reading Caller.IsAdmin
-// outside this package is the same inline decision and is never allowed.
+// The guard: ownership and admin decisions belong in this package. A handler
+// or CLI file may not read AccessClaims.IsAdmin or authz.Caller.IsAdmin; it
+// asks authz instead (ADR "central authorization").
 
 import (
 	"fmt"
@@ -17,12 +14,11 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
 
-// guardDirs are the packages scanned: name in the allowlist -> directory
+// guardDirs are the packages scanned: file name prefix -> directory
 // relative to panel-api/internal/authz.
 var guardDirs = map[string]string{"internal/api": "../api", "cmd/server": "../../cmd/server"}
 
@@ -37,31 +33,8 @@ func TestGuard_NoInlineAdminDecisions(t *testing.T) {
 	for file, n := range callerReads {
 		t.Errorf("%s reads authz.Caller.IsAdmin %d time(s): ask authz (CanActOnUser, CanActOnResource, ListScope, CanManageServer) instead", file, n)
 	}
-	if os.Getenv("AUTHZ_GUARD_PRINT") != "" {
-		keys := make([]string, 0, len(got))
-		for k := range got {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Printf("\t%q: %d,\n", k, got[k])
-		}
-	}
 	for file, n := range got {
-		allowed, ok := guardAllowlist[file]
-		switch {
-		case !ok:
-			t.Errorf("%s reads AccessClaims.IsAdmin %d time(s): ask authz (CanActOnUser, CanActOnResource, ListScope, CanManageServer) instead", file, n)
-		case n > allowed:
-			t.Errorf("%s reads AccessClaims.IsAdmin %d times, more than its %d in guardAllowlist: ask authz instead", file, n, allowed)
-		case n < allowed:
-			t.Errorf("%s now reads AccessClaims.IsAdmin %d times: lower its guardAllowlist entry from %d", file, n, allowed)
-		}
-	}
-	for file := range guardAllowlist {
-		if _, ok := got[file]; !ok {
-			t.Errorf("%s no longer reads AccessClaims.IsAdmin: remove it from guardAllowlist", file)
-		}
+		t.Errorf("%s reads AccessClaims.IsAdmin %d time(s): ask authz (CanActOnUser, CanActOnResource, ListScope, CanManageServer) instead", file, n)
 	}
 }
 
