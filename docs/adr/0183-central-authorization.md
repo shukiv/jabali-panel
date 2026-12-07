@@ -139,8 +139,15 @@ the tests that keep it there.
   5. apps and Git deploy;
   6. backups, logs, stats and the rest.
 - The last PR emptied the guard's allowlist and deleted it.
-- A separate PR, after slice 0, answers 404 to every cross-tenant request,
-  so a route no longer reveals that a resource exists.
+- A separate PR after slice 0 made every tenant route with an id in its
+  path answer another account's id exactly as an id that does not exist:
+  133 routes moved from 403 to the route's own not-found answer, and
+  `DELETE /forwarders/:id` no longer tells another account that a
+  forwarder is domain-wide. `TestCrossTenantExistence` keeps it so: for
+  every such route, tenant A's answer for another account's id must equal
+  its answer for a missing id. The four `/users/:id` routes answer 403 to
+  both and pass. Ids in a request body or a query string are not covered
+  yet.
 - No reseller role, migration, UI, change to how admin is stored, or token
   change belongs to slice 0.
 
@@ -151,5 +158,7 @@ the tests that keep it there.
 - A new route under `/admin`, or a new `RequireAdmin` route, fails CI until
   it is classed.
 - A new inline admin-or-owner check fails CI.
+- A tenant route that answers another account's id differently from a
+  missing one fails CI.
 - The harness and the guard add about 15 and 60 to 100 seconds to the test run.
   The guard type-checks two packages from source.
