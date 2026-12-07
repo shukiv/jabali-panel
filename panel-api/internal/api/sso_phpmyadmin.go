@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbconsoleops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -97,7 +98,11 @@ func (h *ssoPhpMyAdminHandler) issueSSOToken(c *gin.Context) {
 
 	if db.UserID != claims.UserID {
 		h.auditLog(ctx, claims.UserID, req.DatabaseID, "", "unauthorized:owner_mismatch")
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		if authz.CanManageServer(authz.FromClaims(claims)) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		} else {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		}
 		return
 	}
 

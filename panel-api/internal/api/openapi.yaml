@@ -2103,6 +2103,7 @@ paths:
         "201": { description: Created, content: { application/json: { schema: { type: object, properties: { app: { $ref: "#/components/schemas/PythonApp" } } } } } }
         "400": { description: "Validation error (`invalid_runtime`, `invalid_node_version`, `node_version_not_installed`, `invalid_app_type`, `invalid_entrypoint`, `reserved_env`, ...)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "403": { description: "`python_apps_disabled` / `node_apps_disabled`, or the package does not include apps or its app quota is reached", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "domain_not_found (unknown or owned by another account)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: "`node_versions_unavailable`: the server could not say which Node.js versions it has (only for a version other than 22)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /python-apps/node-versions:
@@ -2252,7 +2253,9 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } } ]
       requestBody: { content: { application/json: { schema: { type: object } } } }
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox <id> not found" for a missing or another account mailbox' }
 
   /mailgroups/{gid}/external-members:
     put:
@@ -2286,13 +2289,17 @@ paths:
       summary: Add a member
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } }, { in: path, name: mbid, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox not found" for a missing or another account mailbox' }
     delete:
       tags: [Mail Groups]
       summary: Remove a member
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } }, { in: path, name: mbid, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "204": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox not found" for a missing or another account mailbox' }
 
 
   # --- Malware ---
@@ -3219,7 +3226,10 @@ paths:
       summary: Clone applications
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "202": { description: Started }
+        "403": { description: forbidden when an admin cannot access the install's account }
+        "404": { description: "source_install_not_found or domain_not_found (unknown or owned by another account)" }
 
   /applications/{id}/magic-link:
     post:
@@ -3966,7 +3976,9 @@ paths:
       summary: Grants database users
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found for a missing or another account's database user; database_not_found for a missing or another account's database" }
 
   /database-users/{id}/rotate-password:
     post:
@@ -3974,7 +3986,9 @@ paths:
       summary: Rotate Password database users
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found (missing or owned by another account)" }
 
 
   # --- Databases (auto) ---
@@ -4765,7 +4779,9 @@ paths:
       tags: [Logs]
       summary: Create acces
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "domain not found (unknown or owned by another account)" }
 
   /logs/access/{stream_key}:
     delete:
@@ -5009,8 +5025,7 @@ paths:
       responses:
         "200": { description: "{ data: [ forwarder ], total, page, page_size }" }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
   /mail/forwarders/domain-scoped:
     get:
@@ -5022,8 +5037,7 @@ paths:
       responses:
         "200": { description: OK }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
   /mail/logs:
     get:
@@ -5052,8 +5066,7 @@ paths:
       responses:
         "200": { description: "{ data: [ share ], total, page, page_size }" }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
 
   # --- Mail Certificate (auto) ---
@@ -6214,7 +6227,7 @@ paths:
       tags: [Notifications]
       summary: Delete subscribe
       security: [ { KratosSession: [] } ]
-      responses: { "204": { description: OK } }
+      responses: { "204": { description: "Unknown or another account's endpoint is hidden and not deleted" } }
     post:
       tags: [Notifications]
       summary: Create subscribe
@@ -6467,13 +6480,18 @@ paths:
       summary: Php Pool domains
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "204": { description: OK }
+        "404": { description: domain_not_found (missing or owned by another account) }
     post:
       tags: [Php Pool]
       summary: Php Pool domains
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "403": { description: pool_not_owned_by_domain_user (including for admins) }
+        "404": { description: "domain_not_found, or pool_not_found for a missing or another account's pool" }
 
 
   # --- Php Pools (auto) ---
@@ -7647,7 +7665,9 @@ paths:
       summary: Attach a shared certificate to a domain
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "certificate_not_found (missing or owned by another account)" }
     delete:
       tags: [Ssl Certificates]
       summary: Detach a shared certificate from a domain
@@ -9344,8 +9364,8 @@ paths:
       responses:
         "200": { description: "{ redirect_url }: open it to land signed in; the token in it works once" }
         "400": { description: Invalid request }
-        "403": { description: "No session, a cross-origin request, or not your database" }
-        "404": { description: Database not found }
+        "403": { description: "No session, a cross-origin request, or admin cannot open another user's database" }
+        "404": { description: "not_found (missing or owned by another account)" }
         "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }
 
   /sso/adminer:
@@ -9365,6 +9385,6 @@ paths:
       responses:
         "200": { description: "{ redirect_url }: open it to land signed in; the token in it works once" }
         "400": { description: Invalid request }
-        "403": { description: "No session, a cross-origin request, or not your database" }
-        "404": { description: Database not found }
+        "403": { description: "No session, a cross-origin request, or admin cannot open another user's database" }
+        "404": { description: "not_found (missing or owned by another account)" }
         "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }

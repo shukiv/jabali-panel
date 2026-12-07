@@ -106,6 +106,17 @@ func saRouter(cfg MailboxSendAsHandlerConfig) *gin.Engine {
 	return r
 }
 
+func saTenantRouter(cfg MailboxSendAsHandlerConfig) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
+		c.Next()
+	})
+	RegisterMailboxSendAsRoutes(r.Group(""), cfg)
+	return r
+}
+
 func saFixture() (MailboxSendAsHandlerConfig, *saAgent) {
 	dom := &models.Domain{ID: "dom1", Name: "x.test", UserID: "u1"}
 	otherDom := &models.Domain{ID: "dom2", Name: "y.test", UserID: "u1"}
@@ -167,6 +178,28 @@ func TestSendAsAdd_CrossDomainRejected(t *testing.T) {
 	w := saPost(r, `{"grantor_mailbox_id":"mbExtern"}`) // grantor in dom2
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("cross-domain status %d, want 400: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSendAsAdd_HidesAnotherAccountsGrantorByIDAndEmail(t *testing.T) {
+	cfg, _ := saFixture()
+	domains := cfg.Domains.(*saDomainRepo)
+	domains.byID["dom2"].UserID = "u2"
+	r := saTenantRouter(cfg)
+	for _, body := range []string{`{"grantor_mailbox_id":"mbExtern"}`, `{"grantor_email":"z@y.test"}`} {
+		w := saPost(r, body)
+		if w.Code != http.StatusNotFound || w.Body.String() != `{"error":"grantor_not_found"}` {
+			t.Errorf("body %s: got %d %s, want 404 grantor_not_found", body, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestSendAsAdd_OwnGrantorInAnotherDomainKeepsRuleError(t *testing.T) {
+	cfg, _ := saFixture()
+	r := saTenantRouter(cfg)
+	w := saPost(r, `{"grantor_mailbox_id":"mbExtern"}`)
+	if w.Code != http.StatusBadRequest || w.Body.String() != `{"error":"grantor_different_domain"}` {
+		t.Fatalf("got %d %s, want 400 grantor_different_domain", w.Code, w.Body.String())
 	}
 }
 

@@ -101,6 +101,19 @@ type mgMbFake struct {
 	byID map[string]*models.Mailbox
 }
 
+type mgOwnerDomains struct {
+	repository.DomainRepository
+	byID map[string]*models.Domain
+}
+
+func (f *mgOwnerDomains) FindByID(_ context.Context, id string) (*models.Domain, error) {
+	d, ok := f.byID[id]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return d, nil
+}
+
 func (f *mgMbFake) FindByID(_ context.Context, id string) (*models.Mailbox, error) {
 	mb, ok := f.byID[id]
 	if !ok {
@@ -236,6 +249,60 @@ func TestRemoveMember_ResourceProjectsRemoval(t *testing.T) {
 	w := do(t, fx.router, "DELETE", "/api/v1/mailgroups/grp1/members/mb1", nil)
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	require.Contains(t, fx.ag.calls, "mailgroup.members_set")
+}
+
+func TestMailGroupMembers_HideAnotherAccountsMailbox(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, want string
+	}{
+		{http.MethodPut, "/api/v1/mailgroups/grp1/members", `{"error":"invalid_member","detail":"mailbox mbOther not found"}`},
+		{http.MethodPost, "/api/v1/mailgroups/grp1/members/mbOther", `{"error":"invalid_member","detail":"mailbox not found"}`},
+		{http.MethodDelete, "/api/v1/mailgroups/grp1/members/mbOther", `{"error":"invalid_member","detail":"mailbox not found"}`},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			fx := newMGFixture(t, "resource", false, 0)
+			mailboxes := &mgMbFake{byID: map[string]*models.Mailbox{
+				"mbOther": {ID: "mbOther", DomainID: "dom2", EmailCached: "other@example.net"},
+			}}
+			domains := &mgOwnerDomains{byID: map[string]*models.Domain{
+				"dom1": {ID: "dom1", UserID: "user1"},
+				"dom2": {ID: "dom2", UserID: "user2"},
+			}}
+			r := gin.New()
+			r.Use(func(c *gin.Context) {
+				ginctx.SetClaims(c, &auth.AccessClaims{UserID: "user1"})
+				c.Next()
+			})
+			RegisterMailGroupRoutes(r.Group("/api/v1"), MailGroupHandlerConfig{Groups: fx.groups, Mailboxes: mailboxes, Domains: domains, Agent: fx.ag, Settings: fx.settings})
+			var body any
+			if tc.method == http.MethodPut {
+				body = map[string]any{"mailbox_ids": []string{"mbOther"}}
+			}
+			w := do(t, r, tc.method, tc.path, body)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.JSONEq(t, tc.want, w.Body.String())
+		})
+	}
+}
+
+func TestMailGroupMember_OwnMailboxInOtherDomainKeepsRuleError(t *testing.T) {
+	fx := newMGFixture(t, "resource", false, 0)
+	mailboxes := &mgMbFake{byID: map[string]*models.Mailbox{
+		"mbOwn": {ID: "mbOwn", DomainID: "dom2", EmailCached: "own@example.net"},
+	}}
+	domains := &mgOwnerDomains{byID: map[string]*models.Domain{
+		"dom1": {ID: "dom1", UserID: "user1"},
+		"dom2": {ID: "dom2", UserID: "user1"},
+	}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: "user1"})
+		c.Next()
+	})
+	RegisterMailGroupRoutes(r.Group("/api/v1"), MailGroupHandlerConfig{Groups: fx.groups, Mailboxes: mailboxes, Domains: domains, Agent: fx.ag, Settings: fx.settings})
+	w := do(t, r, http.MethodPost, "/api/v1/mailgroups/grp1/members/mbOwn", nil)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.JSONEq(t, `{"error":"member_wrong_domain"}`, w.Body.String())
 }
 
 func TestCreate_DistributionSendsKind(t *testing.T) {

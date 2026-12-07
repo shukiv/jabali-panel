@@ -288,7 +288,7 @@ func TestMailLists_DomainFilter_Refusals(t *testing.T) {
 			{"malformed", "not-a-ulid", http.StatusBadRequest, "invalid_domain_id"},
 			{"empty", "", http.StatusBadRequest, "invalid_domain_id"},
 			{"unknown", unknown, http.StatusNotFound, "domain_not_found"},
-			{"another account's", w.domC, http.StatusForbidden, "forbidden"},
+			{"another account's", w.domC, http.StatusNotFound, "domain_not_found"},
 		} {
 			path := base + "?domain_id=" + tc.domainID
 			code, got, _, errCode := dfGet(t, r, path)

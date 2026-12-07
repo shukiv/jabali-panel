@@ -212,7 +212,8 @@ func (h *logHandler) createAccess(c *gin.Context) {
 	}
 
 	// Validate grant scope through the shared policy (JAB-303). The caller is
-	// the beneficiary here, so claims.IsAdmin is the beneficiary's admin status.
+	// the beneficiary here, so CanManageServer decides whether the caller may
+	// request a server-wide grant.
 	domainProvided := req.DomainID != ""
 	domainOwned := false
 	if domainProvided {
@@ -230,12 +231,12 @@ func (h *logHandler) createAccess(c *gin.Context) {
 			}
 			return
 		}
-		domainOwned = domain.UserID == claims.UserID
+		domainOwned = authz.CanActOnResource(authz.FromClaims(claims), domain.UserID)
 	}
 
 	if err := logaccess.ValidateGrantScope(authz.CanManageServer(authz.FromClaims(claims)), domainProvided, domainOwned); err != nil {
 		if errors.Is(err, logaccess.ErrDomainNotOwned) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "domain not found"})
 		} else {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "domain_id required for non-admin users"})
 		}
