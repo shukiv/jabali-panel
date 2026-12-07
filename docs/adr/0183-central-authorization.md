@@ -111,9 +111,10 @@ the tests that keep it there.
      are pinned in a golden file.
 
    At the start: 175 proven, 68 scoped lists, 111 inconclusive, and 2
-   violations. Both are allowed, each checked by hand and scoped to the
-   caller (`CancelPending(id, userID)`; the agent's file job lookup by the
-   caller's username).
+   violations. Both are allowed for good, on a documented list in the
+   harness: each is scoped to the caller in a way the harness can't see
+   (`CancelPending(id, userID)`; the agent's file job lookup by the caller's
+   username), and each entry names the unit tests that prove it.
 
    Limits: only path ids are attacked, not ids in a body or a query string,
    and only with an empty JSON body. Routes that read through repositories
