@@ -135,7 +135,7 @@ func (h *domainWebmailBrandingHandler) access(c *gin.Context) (*brandingAccess, 
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	allows, err := h.packageAllows(ctx, dom.UserID)

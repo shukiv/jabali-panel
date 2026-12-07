@@ -527,7 +527,8 @@ func (h *sslHandler) loadDomainOwned(c *gin.Context, domainID string) *models.Do
 	}
 
 	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		// Another account's domain answers like a missing one, so the answer does not reveal that it exists.
+		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil
 	}
 

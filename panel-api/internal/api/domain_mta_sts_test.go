@@ -102,7 +102,7 @@ func TestMTASts_DisableRemovesRecords(t *testing.T) {
 	assert.Empty(t, recs, "disable should have removed all managed_by=mta-sts records")
 }
 
-func TestMTASts_NonOwner_403(t *testing.T) {
+func TestMTASts_NonOwner_404(t *testing.T) {
 	r, dr, zr, _, _, _ := mtaStsRouter(t, "intruder", false)
 	seedMTAStsDomain(t, dr, zr)
 	body, _ := json.Marshal(map[string]any{"enabled": true})
@@ -110,7 +110,7 @@ func TestMTASts_NonOwner_403(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestMTASts_AdminCanToggleAnyDomain(t *testing.T) {

@@ -154,8 +154,8 @@ func TestDeleteZone_NonOwnerTenant_Forbidden(t *testing.T) {
 	dom := &models.Domain{ID: "d1", Name: "ex.com", UserID: "owner", EmailEnabled: true}
 	h, dr, _, _, ag := dzHandler(dom, nil)
 	w := dzDo(h, "d1", "someone-else", false)
-	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Contains(t, w.Body.String(), "forbidden")
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Contains(t, w.Body.String(), "not_found")
 	assert.Equal(t, 0, dr.flipCalls)
 	assert.Equal(t, 0, ag.callCount)
 }
@@ -280,7 +280,7 @@ func TestEnableZone_NonOwner_Forbidden(t *testing.T) {
 	h := &dnsHandler{cfg: DNSHandlerConfig{Domains: dr}}
 
 	w := ezDo(h, "d1", "someone-else", false)
-	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Equal(t, 0, dr.flipCalls, "no flip for a non-owner")
 }
 

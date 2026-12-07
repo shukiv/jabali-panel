@@ -124,7 +124,7 @@ func (h *dnsHandler) loadDomainOwned(c *gin.Context, domainID string) *models.Do
 	}
 
 	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil
 	}
 
@@ -629,7 +629,7 @@ func (h *dnsHandler) updateRecord(c *gin.Context) {
 
 	// Check authorization
 	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 
@@ -697,7 +697,7 @@ func (h *dnsHandler) deleteRecord(c *gin.Context) {
 
 	// Check authorization
 	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 

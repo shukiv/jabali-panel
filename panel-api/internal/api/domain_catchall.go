@@ -78,7 +78,7 @@ func (h *domainCatchallHandler) get(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -121,7 +121,7 @@ func (h *domainCatchallHandler) update(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -179,7 +179,7 @@ func (h *domainCatchallHandler) delete(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 

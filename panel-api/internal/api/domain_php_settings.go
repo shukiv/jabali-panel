@@ -229,7 +229,7 @@ func (h *domainPHPSettingsHandler) get(c *gin.Context) {
 
 	// Owner or admin check
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -450,7 +450,7 @@ func (h *domainPHPSettingsHandler) patch(c *gin.Context) {
 
 	// Owner or admin check
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -624,7 +624,7 @@ func (h *domainPHPSettingsHandler) resetOpcache(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 	if !h.opcacheResetAllowed(ctx, claims, dom.UserID) {
@@ -863,7 +863,7 @@ func (h *domainPHPSettingsHandler) effective(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 	pool := h.domainPool(ctx, dom)

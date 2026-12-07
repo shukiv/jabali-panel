@@ -106,7 +106,7 @@ func (h *domainEmailHandler) rotateDKIM(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 	// The rotation lifecycle (email-enabled guard, agent call, new-key
@@ -209,7 +209,7 @@ func (h *domainEmailHandler) get(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -254,7 +254,7 @@ func (h *domainEmailHandler) enable(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -322,7 +322,7 @@ func (h *domainEmailHandler) disable(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 

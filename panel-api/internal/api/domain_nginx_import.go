@@ -32,7 +32,9 @@ func RegisterDomainNginxImportRoutes(g *gin.RouterGroup, cfg DomainNginxImportHa
 	g.POST("/domains/:id/nginx-import/preview", h.preview)
 }
 
-type domainNginxImportHandler struct{ cfg DomainNginxImportHandlerConfig }
+type domainNginxImportHandler struct {
+	cfg DomainNginxImportHandlerConfig
+}
 
 type nginxImportPreviewRequest struct {
 	Content string `json:"content" binding:"required"`
@@ -65,7 +67,7 @@ func (h *domainNginxImportHandler) preview(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), domain.UserID) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 

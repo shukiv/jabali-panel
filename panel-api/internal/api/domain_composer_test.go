@@ -281,8 +281,8 @@ func TestComposerRoutes_OnlyTheOwnerOrAnAdmin(t *testing.T) {
 		{http.MethodGet, "/domains/d-other/composer/runs"},
 		{http.MethodPost, "/domains/d-other/composer/runs"},
 	} {
-		if code, _ := env.do(t, req[0], req[1], `{"command":"install"}`); code != http.StatusForbidden {
-			t.Errorf("%s %s = %d, want 403", req[0], req[1], code)
+		if code, _ := env.do(t, req[0], req[1], `{"command":"install"}`); code != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", req[0], req[1], code)
 		}
 	}
 	if code, _ := env.do(t, http.MethodGet, "/domains/nope/composer", ""); code != http.StatusNotFound {
@@ -465,8 +465,8 @@ func TestComposerRoutes_RefusesABadProjectFolder(t *testing.T) {
 	}
 
 	// Only the owner or an admin, and only with Composer in the package.
-	if code, _ := env.do(t, http.MethodPut, "/domains/d-other/composer/settings", `{"project_dir":"domains"}`); code != http.StatusForbidden {
-		t.Errorf("another user's domain = %d, want 403", code)
+	if code, _ := env.do(t, http.MethodPut, "/domains/d-other/composer/settings", `{"project_dir":"domains"}`); code != http.StatusNotFound {
+		t.Errorf("another user's domain = %d, want 404", code)
 	}
 	env.pkg.ComposerEnabled = false
 	if code, body := env.do(t, http.MethodPut, "/domains/d-example/composer/settings", `{"project_dir":"domains"}`); code != http.StatusForbidden || body["error"] != "composer_not_in_package" {

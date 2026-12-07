@@ -324,7 +324,7 @@ func TestDomainGit_Gate(t *testing.T) {
 		t.Errorf("no package: PUT = %d %v", code, out)
 	}
 	e.claims = &auth.AccessClaims{UserID: "u-alice"}
-	if code, _, _ := e.do(t, http.MethodGet, "/domains/d2/git", ""); code != http.StatusForbidden {
+	if code, _, _ := e.do(t, http.MethodGet, "/domains/d2/git", ""); code != http.StatusNotFound {
 		t.Errorf("alice reading bob's domain = %d", code)
 	}
 	e.claims = &auth.AccessClaims{UserID: "admin", IsAdmin: true}

@@ -70,7 +70,7 @@ func TestCacheToggle_NonOwnerForbidden(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code)
 	assert.Empty(t, rc.scheduled)
 }
 

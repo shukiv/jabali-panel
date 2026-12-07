@@ -90,5 +90,5 @@ func TestNginxImportPreview_ForbidsOtherTenant(t *testing.T) {
 	dr.Create(context.Background(), &models.Domain{ID: "dom1", UserID: "owner", Name: "example.com"})
 
 	w := postNginxImport(r, "dom1", map[string]any{"content": "rewrite ^/a$ /b;"})
-	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }

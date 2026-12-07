@@ -281,8 +281,8 @@ func TestDomainOpcacheReset_TenantWithoutFPMEditingIsRefused(t *testing.T) {
 func TestDomainOpcacheReset_AnotherUsersDomainIsRefused(t *testing.T) {
 	f := newApplyNowFixture(t)
 	w := f.do(t, http.MethodPost, "/api/v1/domains/d2/php-settings/opcache-reset", nil)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("reset of another user's domain: %d %s, want 403", w.Code, w.Body.String())
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("reset of another user's domain: %d %s, want 404", w.Code, w.Body.String())
 	}
 	if got := f.opcacheResets(); len(got) != 0 {
 		t.Errorf("php.opcache.reset called %v", got)

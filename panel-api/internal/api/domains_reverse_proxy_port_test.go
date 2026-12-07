@@ -86,7 +86,7 @@ func TestSetReverseProxyPort_Refusals(t *testing.T) {
 		code   string
 	}{
 		{"unauthenticated", nil, proxyDomainRow(), nil, `{"port":5000}`, http.StatusUnauthorized, "unauthenticated"},
-		{"another tenant's domain", &auth.AccessClaims{UserID: "u2"}, proxyDomainRow(), nil, `{"port":5000}`, http.StatusForbidden, "forbidden"},
+		{"another tenant's domain", &auth.AccessClaims{UserID: "u2"}, proxyDomainRow(), nil, `{"port":5000}`, http.StatusNotFound, "not_found"},
 		{"no such domain", &auth.AccessClaims{UserID: "u1"}, nil, nil, `{"port":5000}`, http.StatusNotFound, "not_found"},
 		{"no port", &auth.AccessClaims{UserID: "u1"}, proxyDomainRow(), nil, `{}`, http.StatusBadRequest, "invalid_request"},
 		{"not json", &auth.AccessClaims{UserID: "u1"}, proxyDomainRow(), nil, `port=5000`, http.StatusBadRequest, "invalid_request"},

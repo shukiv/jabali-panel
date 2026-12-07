@@ -62,7 +62,7 @@ func (h *domainEnvVarsHandler) loadOwned(c *gin.Context) (*models.Domain, bool) 
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	return dom, true

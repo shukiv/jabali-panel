@@ -138,8 +138,8 @@ func TestMailPurge_CrossTenantForbidden(t *testing.T) {
 	r := purgeRouter(t, "intruder", false, DomainMailPurgeHandlerConfig{Domains: dr, Agent: ag})
 
 	w := doPurge(r, "d1", `{"confirm_domain":"foo.test"}`)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("want 403, got %d", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("want 404, got %d", w.Code)
 	}
 	if len(ag.calls) != 0 {
 		t.Fatalf("no agent calls expected for a foreign domain, got %v", ag.calls)
