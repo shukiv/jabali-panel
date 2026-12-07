@@ -19,6 +19,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -425,7 +426,7 @@ func (h *userHandler) update(c *gin.Context) {
 	// Only admins may toggle is_admin. A non-admin owner who sends the field
 	// (even with their own current value) gets 403 — easier to reason about
 	// than silently stripping it.
-	if req.IsAdmin != nil && !claims.IsAdmin {
+	if req.IsAdmin != nil && !authz.CanManageServer(authz.FromClaims(claims)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
@@ -475,7 +476,7 @@ func (h *userHandler) update(c *gin.Context) {
 	// and schedules the limits reconcile exactly once on an actual change — the
 	// same operation the automation billing API already uses. Every other
 	// update persists directly.
-	if req.PackageID != nil && claims.IsAdmin {
+	if req.PackageID != nil && authz.CanManageServer(authz.FromClaims(claims)) {
 		if err := userops.SetPackage(ctx, h.userOpsDeps(), existing, req.PackageID, h.cfg.Reconciler); err != nil {
 			if errors.Is(err, userops.ErrInvalidPackage) {
 				c.JSON(http.StatusBadRequest, gin.H{
@@ -512,7 +513,7 @@ func (h *userHandler) update(c *gin.Context) {
 		// password must prove knowledge of the current one. Verified against the
 		// stored bcrypt hash (kept in sync on every rotation). Admins are exempt
 		// — they legitimately reset other accounts' passwords.
-		if !claims.IsAdmin {
+		if !authz.CanManageServer(authz.FromClaims(claims)) {
 			if req.CurrentPassword == nil || *req.CurrentPassword == "" {
 				c.JSON(http.StatusForbidden, gin.H{
 					"error":  "current_password_required",

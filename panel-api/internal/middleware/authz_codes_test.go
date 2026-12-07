@@ -85,3 +85,7 @@ func TestCrossTenantCodes_Files(t *testing.T) {
 func TestCrossTenantCodes_Apps(t *testing.T) {
 	crossTenantCodes(t, "apps", "/api/v1/applications", "/api/v1/docker-apps", "/api/v1/admin/docker-apps", "/api/v1/python-apps", "/api/v1/php-pools")
 }
+
+func TestCrossTenantCodes_Rest(t *testing.T) {
+	crossTenantCodes(t, "rest", "/api/v1/logs", "/api/v1/notifications", "/api/v1/users", "/api/v1/admin/users", "/api/v1/me")
+}
