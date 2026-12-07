@@ -2,8 +2,8 @@ DELETE /api/v1/admin/files  A=403 forbidden  B=403 forbidden  admin=403 stepup_u
 DELETE /api/v1/cron/:id  A=404 not_found  B=204   admin=204 
 DELETE /api/v1/files  A=400 path_required  B=400 path_required  admin=400 path_required
 DELETE /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
-DELETE /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
-DELETE /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=500 internal  admin=500 internal
+DELETE /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
+DELETE /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=500 internal  admin=500 internal
 DELETE /api/v1/ssh-keys/:id  A=404 key_not_found  B=204   admin=204 
 GET /api/v1/admin/cron  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/files  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
@@ -25,12 +25,12 @@ GET /api/v1/files/preview  A=400 path_required  B=400 path_required  admin=400 p
 GET /api/v1/files/tree  A=400 path_required  B=400 path_required  admin=400 path_required
 GET /api/v1/files/upload-chunk-status  A=400 invalid_upload_id  B=400 invalid_upload_id  admin=400 invalid_upload_id
 GET /api/v1/me/ftp-accounts  A=200   B=200   admin=200 
-GET /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
-GET /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=422 not_files  admin=422 not_files
+GET /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
+GET /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=422 not_files  admin=422 not_files
 GET /api/v1/ssh-keys  A=200   B=200   admin=200 
 PATCH /api/v1/cron/:id  A=404 not_found  B=200   admin=200 
 PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
-PATCH /api/v1/shared-resources/:rid  A=403 forbidden  B=200   admin=200 
+PATCH /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
 POST /api/v1/admin/files/archive  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/files/chmod  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/files/copy  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
@@ -56,5 +56,5 @@ POST /api/v1/files/write  A=400 invalid_request  B=400 invalid_request  admin=40
 POST /api/v1/me/ftp-accounts  A=403 ftp_accounts_not_in_package  B=403 ftp_accounts_not_in_package  admin=403 ftp_accounts_not_in_package
 POST /api/v1/me/ftp-accounts/:id/password  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
 POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
-PUT /api/v1/shared-resources/:rid/grants  A=403 forbidden  B=200   admin=200 
-PUT /api/v1/shared-resources/:rid/scanner  A=403 forbidden  B=500 internal  admin=500 internal
+PUT /api/v1/shared-resources/:rid/grants  A=404 resource_not_found  B=200   admin=200 
+PUT /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=500 internal  admin=500 internal

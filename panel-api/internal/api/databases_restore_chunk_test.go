@@ -119,7 +119,7 @@ func TestRestoreChunk_NonOwnerForbidden(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/v1/databases/db1/restore-chunk?upload_id=up-x&offset=0", bytes.NewReader([]byte("x")))
 	req.Header.Set("Content-Type", "application/octet-stream")
 	r.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Equal(t, 0, agent.callCount, "a forbidden request must never reach the agent")
 }
 

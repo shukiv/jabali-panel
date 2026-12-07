@@ -1,11 +1,11 @@
-DELETE /api/v1/forwarders/:id  A=404 domain_scoped_forwarder  B=404 domain_scoped_forwarder  admin=404 domain_scoped_forwarder
-DELETE /api/v1/mailboxes/:mbid  A=403 forbidden  B=204   admin=204 
-DELETE /api/v1/mailboxes/:mbid/autoresponder  A=403 forbidden  B=204   admin=204 
-DELETE /api/v1/mailboxes/:mbid/send-as/:grantorId  A=403 forbidden  B=500 internal  admin=500 internal
-DELETE /api/v1/mailboxes/:mbid/shares/:shareId  A=403 forbidden  B=404 not_found  admin=404 not_found
-DELETE /api/v1/mailboxes/:mbid/trusted-senders/:id  A=403 forbidden  B=500 internal  admin=500 internal
-DELETE /api/v1/mailgroups/:gid  A=403 forbidden  B=204   admin=204 
-DELETE /api/v1/mailgroups/:gid/members/:mbid  A=403 forbidden  B=204   admin=204 
+DELETE /api/v1/forwarders/:id  A=404 not_found  B=404 domain_scoped_forwarder  admin=404 domain_scoped_forwarder
+DELETE /api/v1/mailboxes/:mbid  A=404 not_found  B=204   admin=204 
+DELETE /api/v1/mailboxes/:mbid/autoresponder  A=404 not_found  B=204   admin=204 
+DELETE /api/v1/mailboxes/:mbid/send-as/:grantorId  A=404 not_found  B=500 internal  admin=500 internal
+DELETE /api/v1/mailboxes/:mbid/shares/:shareId  A=404 not_found  B=404 not_found  admin=404 not_found
+DELETE /api/v1/mailboxes/:mbid/trusted-senders/:id  A=404 not_found  B=500 internal  admin=500 internal
+DELETE /api/v1/mailgroups/:gid  A=404 group_not_found  B=204   admin=204 
+DELETE /api/v1/mailgroups/:gid/members/:mbid  A=404 group_not_found  B=204   admin=204 
 GET /api/v1/mail/autoresponders  A=200   B=200   admin=200 
 GET /api/v1/mail/forwarders  A=200   B=200   admin=200 
 GET /api/v1/mail/forwarders/domain-scoped  A=200   B=200   admin=200 
@@ -14,22 +14,22 @@ GET /api/v1/mail/logs/detail  A=400 queue_id_required  B=400 queue_id_required  
 GET /api/v1/mail/mailbox-group-memberships  A=200   B=200   admin=200 
 GET /api/v1/mail/shares  A=200   B=200   admin=200 
 GET /api/v1/mail/stats  A=500 traffic failed  B=500 traffic failed  admin=500 traffic failed
-GET /api/v1/mailboxes/:mbid  A=403 forbidden  B=200   admin=200 
-GET /api/v1/mailboxes/:mbid/autoresponder  A=403 forbidden  B=200   admin=200 
-GET /api/v1/mailboxes/:mbid/send-as  A=403 forbidden  B=500 internal  admin=500 internal
-GET /api/v1/mailboxes/:mbid/shares  A=403 forbidden  B=200   admin=200 
-GET /api/v1/mailboxes/:mbid/trusted-senders  A=403 forbidden  B=500 internal  admin=500 internal
-GET /api/v1/mailgroups/:gid  A=403 forbidden  B=200   admin=200 
+GET /api/v1/mailboxes/:mbid  A=404 not_found  B=200   admin=200 
+GET /api/v1/mailboxes/:mbid/autoresponder  A=404 not_found  B=200   admin=200 
+GET /api/v1/mailboxes/:mbid/send-as  A=404 not_found  B=500 internal  admin=500 internal
+GET /api/v1/mailboxes/:mbid/shares  A=404 not_found  B=200   admin=200 
+GET /api/v1/mailboxes/:mbid/trusted-senders  A=404 not_found  B=500 internal  admin=500 internal
+GET /api/v1/mailgroups/:gid  A=404 group_not_found  B=200   admin=200 
 GET /api/v1/me/mailboxes  A=200   B=200   admin=200 
-PATCH /api/v1/mailboxes/:mbid  A=403 forbidden  B=200   admin=200 
-PATCH /api/v1/mailgroups/:gid  A=403 forbidden  B=200   admin=200 
-POST /api/v1/mailboxes/:mbid/forwarders  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
-POST /api/v1/mailboxes/:mbid/rotate-password  A=403 forbidden  B=200   admin=200 
-POST /api/v1/mailboxes/:mbid/send-as  A=403 forbidden  B=400 grantor_required  admin=400 grantor_required
-POST /api/v1/mailboxes/:mbid/shares  A=403 forbidden  B=400 invalid_body  admin=400 invalid_body
-POST /api/v1/mailboxes/:mbid/sso  A=403 forbidden  B=200   admin=200 
-POST /api/v1/mailboxes/:mbid/trusted-senders  A=403 forbidden  B=422 invalid_address  admin=422 invalid_address
-POST /api/v1/mailgroups/:gid/members/:mbid  A=403 forbidden  B=204   admin=204 
-PUT /api/v1/mailboxes/:mbid/autoresponder  A=403 forbidden  B=200   admin=200 
-PUT /api/v1/mailgroups/:gid/external-members  A=403 forbidden  B=422 not_a_distribution_list  admin=422 not_a_distribution_list
-PUT /api/v1/mailgroups/:gid/members  A=403 forbidden  B=200   admin=200 
+PATCH /api/v1/mailboxes/:mbid  A=404 not_found  B=200   admin=200 
+PATCH /api/v1/mailgroups/:gid  A=404 group_not_found  B=200   admin=200 
+POST /api/v1/mailboxes/:mbid/forwarders  A=404 not_found  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
+POST /api/v1/mailboxes/:mbid/rotate-password  A=404 not_found  B=200   admin=200 
+POST /api/v1/mailboxes/:mbid/send-as  A=404 not_found  B=400 grantor_required  admin=400 grantor_required
+POST /api/v1/mailboxes/:mbid/shares  A=404 not_found  B=400 invalid_body  admin=400 invalid_body
+POST /api/v1/mailboxes/:mbid/sso  A=404 not_found  B=200   admin=200 
+POST /api/v1/mailboxes/:mbid/trusted-senders  A=404 not_found  B=422 invalid_address  admin=422 invalid_address
+POST /api/v1/mailgroups/:gid/members/:mbid  A=404 group_not_found  B=204   admin=204 
+PUT /api/v1/mailboxes/:mbid/autoresponder  A=404 not_found  B=200   admin=200 
+PUT /api/v1/mailgroups/:gid/external-members  A=404 group_not_found  B=422 not_a_distribution_list  admin=422 not_a_distribution_list
+PUT /api/v1/mailgroups/:gid/members  A=404 group_not_found  B=200   admin=200 

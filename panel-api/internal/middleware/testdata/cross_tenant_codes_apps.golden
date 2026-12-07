@@ -3,7 +3,7 @@ DELETE /api/v1/applications/:id  A=404 install_not_found  B=202   admin=202
 DELETE /api/v1/docker-apps/:id  A=404 not_found  B=200   admin=200 
 DELETE /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=204 
 DELETE /api/v1/php-pools/:id/ini-overrides/:override_id  A=403 forbidden  B=403 forbidden  admin=404 override_not_found
-DELETE /api/v1/python-apps/:id  A=403 forbidden  B=200   admin=200 
+DELETE /api/v1/python-apps/:id  A=404 not_found  B=200   admin=200 
 GET /api/v1/admin/docker-apps  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/docker-apps/:id  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/docker-apps/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
@@ -32,8 +32,8 @@ GET /api/v1/php-pools  A=403 forbidden  B=403 forbidden  admin=200
 GET /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/php-pools/:id/ini-overrides  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/python-apps  A=200   B=200   admin=200 
-GET /api/v1/python-apps/:id  A=403 forbidden  B=200   admin=200 
-GET /api/v1/python-apps/:id/logs  A=403 forbidden  B=200   admin=200 
+GET /api/v1/python-apps/:id  A=404 not_found  B=200   admin=200 
+GET /api/v1/python-apps/:id/logs  A=404 not_found  B=200   admin=200 
 GET /api/v1/python-apps/frameworks  A=200   B=200   admin=200 
 GET /api/v1/python-apps/node-versions  A=200   B=200   admin=200 
 GET /api/v1/python-apps/versions  A=200   B=200   admin=200 
@@ -63,12 +63,12 @@ POST /api/v1/docker-apps/:id/stop  A=404 not_found  B=200   admin=200
 POST /api/v1/php-pools  A=403 forbidden  B=403 forbidden  admin=400 invalid_php_version
 POST /api/v1/php-pools/:id/ini-overrides  A=403 forbidden  B=403 forbidden  admin=400 invalid_directive
 POST /api/v1/python-apps  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
-POST /api/v1/python-apps/:id/control  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/python-apps/:id/control  A=404 not_found  B=400 invalid_request  admin=400 invalid_request
 PUT /api/v1/admin/docker-apps/:id/env  A=403 forbidden  B=403 forbidden  admin=422 catalog_entry_missing
 PUT /api/v1/applications/:id/cache  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 PUT /api/v1/applications/:id/cache-settings  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 PUT /api/v1/php-pools/:id  A=403 forbidden  B=403 forbidden  admin=200 
 PUT /api/v1/php-pools/:id/ini-overrides/:override_id  A=403 forbidden  B=403 forbidden  admin=404 override_not_found
-PUT /api/v1/python-apps/:id/env  A=403 forbidden  B=200   admin=200 
-PUT /api/v1/python-apps/:id/node-version  A=403 forbidden  B=400 invalid_request  admin=400 invalid_request
-PUT /api/v1/python-apps/:id/static  A=403 forbidden  B=200   admin=200 
+PUT /api/v1/python-apps/:id/env  A=404 not_found  B=200   admin=200 
+PUT /api/v1/python-apps/:id/node-version  A=404 not_found  B=400 invalid_request  admin=400 invalid_request
+PUT /api/v1/python-apps/:id/static  A=404 not_found  B=200   admin=200 

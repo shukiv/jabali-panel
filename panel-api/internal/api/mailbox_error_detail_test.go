@@ -39,7 +39,7 @@ func TestShareRejections_CarryADetail(t *testing.T) {
 		{"no rights", http.MethodPost, "alice", "", `{"shared_with_mailbox_id":"bob","rights":{}}`, false, http.StatusBadRequest, "rights_required"},
 		{"duplicate", http.MethodPost, "alice", "", `{"shared_with_mailbox_id":"bob","rights":{"mayRead":true}}`, true, http.StatusConflict, "already_shared"},
 		{"unknown mailbox", http.MethodPost, "nobody", "", `{"shared_with_mailbox_id":"bob","rights":{"mayRead":true}}`, false, http.StatusNotFound, "not_found"},
-		{"another tenant's mailbox", http.MethodPost, "mallory", "", `{"shared_with_mailbox_id":"bob","rights":{"mayRead":true}}`, false, http.StatusForbidden, "forbidden"},
+		{"another tenant's mailbox", http.MethodPost, "mallory", "", `{"shared_with_mailbox_id":"bob","rights":{"mayRead":true}}`, false, http.StatusNotFound, "not_found"},
 		{"delete unknown share", http.MethodDelete, "alice", "nope", "", false, http.StatusNotFound, "not_found"},
 	}
 	for _, tc := range cases {

@@ -20,9 +20,9 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -284,7 +284,7 @@ func (h *databaseHandler) get(c *gin.Context) {
 
 	// Check authorization: admins can access any database; users can only access their own
 	if !authz.CanActOnResource(authz.FromClaims(claims), db.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 
@@ -386,7 +386,7 @@ func (h *databaseHandler) delete(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 
@@ -446,7 +446,7 @@ func (h *databaseHandler) backup(c *gin.Context) {
 
 	// Check authorization: admins can backup any; users only their own
 	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 
@@ -582,7 +582,7 @@ func (h *databaseHandler) restore(c *gin.Context) {
 
 	// Check authorization: admins can restore any; users only their own
 	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 

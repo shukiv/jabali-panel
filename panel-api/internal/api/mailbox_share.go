@@ -309,7 +309,7 @@ func (h *shareHandler) writeErr(c *gin.Context, err error) {
 		return
 	}
 	if errors.Is(err, errMailboxForbidden) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden", "detail": "you do not have access to that mailbox"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "detail": "mailbox not found"})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal", "detail": "the server could not complete the request"})

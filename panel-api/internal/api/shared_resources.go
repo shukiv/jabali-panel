@@ -306,7 +306,7 @@ func (h *sharedResourceHandler) loadDomainWithAuth(c *gin.Context, domainID stri
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	return dom, true
@@ -329,7 +329,7 @@ func (h *sharedResourceHandler) loadResourceWithAuth(c *gin.Context, id string, 
 		return nil, nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "resource_not_found"})
 		return nil, nil, false
 	}
 	return sr, dom, true

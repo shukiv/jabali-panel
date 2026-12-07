@@ -301,7 +301,7 @@ func TestTrustedSenders_OnlyTheOwnerOrAnAdmin(t *testing.T) {
 		{"POST", "/mailboxes/mb1/trusted-senders", `{"address":"bob@example.com"}`},
 		{"DELETE", "/mailboxes/mb1/trusted-senders/a", ""},
 	} {
-		if w := tsDo(r, c.method, c.path, c.body); w.Code != http.StatusForbidden {
+		if w := tsDo(r, c.method, c.path, c.body); w.Code != http.StatusNotFound {
 			t.Fatalf("%s %s: status %d", c.method, c.path, w.Code)
 		}
 	}

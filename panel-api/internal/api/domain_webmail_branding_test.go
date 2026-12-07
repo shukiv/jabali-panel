@@ -297,11 +297,11 @@ func TestWebmailBranding_AdminBrandsAnyDomain(t *testing.T) {
 
 func TestWebmailBranding_OtherUsersAreRefused(t *testing.T) {
 	f := wbSetup(t, &auth.AccessClaims{UserID: "someone-else"}, true, false)
-	if w, _ := f.do(t, http.MethodGet, "", nil); w.Code != http.StatusForbidden {
-		t.Fatalf("GET = %d, want 403", w.Code)
+	if w, _ := f.do(t, http.MethodGet, "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("GET = %d, want 404", w.Code)
 	}
-	if w, _ := f.do(t, http.MethodPut, "", wbFields); w.Code != http.StatusForbidden {
-		t.Fatalf("PUT = %d, want 403", w.Code)
+	if w, _ := f.do(t, http.MethodPut, "", wbFields); w.Code != http.StatusNotFound {
+		t.Fatalf("PUT = %d, want 404", w.Code)
 	}
 }
 

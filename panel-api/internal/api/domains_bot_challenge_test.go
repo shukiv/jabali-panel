@@ -48,8 +48,8 @@ func TestDomainPatch_AdminSetsBotChallengeExempt(t *testing.T) {
 // Another tenant cannot touch either flag on a domain they do not own.
 func TestDomainPatch_OtherTenantCannotSetBotChallenge(t *testing.T) {
 	_, repo, patch := botChallengeHarness(t, &auth.AccessClaims{UserID: "u2"})
-	if code := patch(`{"bot_challenge_include":true}`); code != http.StatusForbidden {
-		t.Fatalf("code = %d, want 403", code)
+	if code := patch(`{"bot_challenge_include":true}`); code != http.StatusNotFound {
+		t.Fatalf("code = %d, want 404", code)
 	}
 	if repo.domains["d1"].BotChallengeInclude {
 		t.Error("another tenant's PATCH changed the opt-in")

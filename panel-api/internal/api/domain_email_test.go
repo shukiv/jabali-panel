@@ -167,7 +167,7 @@ func TestDomainEmail_Enable_AgentBadResponse(t *testing.T) {
 }
 
 // TestDomainEmail_Enable_ForbiddenOtherOwner — non-admin trying to
-// flip another user's domain must hit 403, and the agent must not be
+// flip another user's domain must hit 404, and the agent must not be
 // called. The row stays untouched.
 func TestDomainEmail_Enable_ForbiddenOtherOwner(t *testing.T) {
 	ma := &mockAgent{}
@@ -177,7 +177,7 @@ func TestDomainEmail_Enable_ForbiddenOtherOwner(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Equal(t, 0, ma.callCount, "agent must not be contacted on auth failure")
 	require.False(t, domains.domains["dom1"].EmailEnabled)
 }

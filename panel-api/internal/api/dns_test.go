@@ -616,7 +616,7 @@ func TestGetZoneNonOwnerForbidden(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestGetZoneSuccess(t *testing.T) {
@@ -1388,7 +1388,7 @@ func TestSystemRecords_NonOwnerForbidden(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func (*mockDomainRepo) AttachDockerApp(context.Context, string, string, models.NginxRules) error {

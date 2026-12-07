@@ -162,7 +162,7 @@ func (h *databaseHandler) loadRestoreDatabase(c *gin.Context) (*models.Database,
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), d.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false
 	}
 	return d, true

@@ -84,7 +84,7 @@ func TestHtaccessPreview_NonOwnerForbidden(t *testing.T) {
 	dr.Create(context.Background(), &models.Domain{ID: "dom1", UserID: "owner", Name: "example.com"})
 
 	w := postPreview(r, "dom1", map[string]any{"content": "Redirect 301 /a /b"})
-	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestHtaccessPreview_MissingContent(t *testing.T) {

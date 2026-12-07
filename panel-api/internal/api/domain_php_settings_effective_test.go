@@ -143,8 +143,8 @@ func TestPHPSettingsEffective_PassesExecConfined(t *testing.T) {
 func TestPHPSettingsEffective_OtherTenantRefused(t *testing.T) {
 	ag := &effectiveAgent{}
 	w := getEffective(newEffectiveRouter(t, "u2", false, ag))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("want 403, got %d", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("want 404, got %d", w.Code)
 	}
 	if ag.calls != 0 {
 		t.Fatal("the agent was asked about another tenant's pool")

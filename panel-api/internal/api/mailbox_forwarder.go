@@ -202,6 +202,10 @@ func (h *forwarderHandler) create(c *gin.Context) {
 	claims := ginctx.Claims(c)
 	mb, dom, err := h.loadMailbox(ctx, c.Param("mbid"), claims)
 	if err != nil {
+		if errors.Is(err, errMailboxForbidden) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "detail": "mailbox not found"})
+			return
+		}
 		h.writeErr(c, err)
 		return
 	}
@@ -313,11 +317,28 @@ func (h *forwarderHandler) del(c *gin.Context) {
 		return
 	}
 	if f.MailboxID == nil {
+		dom, err := h.cfg.Domains.FindByID(ctx, f.DomainID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "detail": "forwarder not found"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal", "detail": "the server could not complete the request"})
+			return
+		}
+		if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "detail": "forwarder not found"})
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_scoped_forwarder", "detail": "this is a domain-wide forwarder, not a mailbox forwarder"})
 		return
 	}
 	mb, dom, err := h.loadMailbox(ctx, *f.MailboxID, claims)
 	if err != nil {
+		if errors.Is(err, errMailboxForbidden) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "detail": "forwarder not found"})
+			return
+		}
 		h.writeErr(c, err)
 		return
 	}

@@ -305,7 +305,7 @@ func (h *inboxHandler) markRead(c *gin.Context) {
 	ownsRow := row.UserID != nil && *row.UserID == claims.UserID
 	adminSeesSystem := row.UserID == nil && authz.CanManageServer(authz.FromClaims(claims))
 	if !ownsRow && !adminSeesSystem {
-		c.JSON(http.StatusForbidden, gin.H{"error": "not your notification"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "notification not found"})
 		return
 	}
 	if err := h.cfg.History.MarkRead(ctx, id); err != nil {

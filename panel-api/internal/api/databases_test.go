@@ -545,10 +545,10 @@ func TestDatabaseGetUserForbidden(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code)
 	var resp map[string]interface{}
 	json.NewDecoder(w.Body).Decode(&resp)
-	assert.Equal(t, "forbidden", resp["error"])
+	assert.Equal(t, "not_found", resp["error"])
 }
 
 func TestDatabaseGetNotFound(t *testing.T) {
@@ -704,10 +704,10 @@ func TestDatabaseDeleteForbidden(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code)
 	var resp map[string]interface{}
 	json.NewDecoder(w.Body).Decode(&resp)
-	assert.Equal(t, "forbidden", resp["error"])
+	assert.Equal(t, "not_found", resp["error"])
 }
 
 func TestDatabaseDeleteAdminCanDeleteAny(t *testing.T) {
