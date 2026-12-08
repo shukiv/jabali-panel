@@ -54,6 +54,7 @@ The admin sets the server's default PHP version on `/jabali-admin/php-pools` (Ve
 - **Existing accounts** keep their version. The confirmation prompt has an opt-in box, **Also switch the N accounts now on PHP X to PHP Y**, unchecked by default. Ticking it moves every account whose default pool is on the old default to the new version. A suspended account is still skipped. If an account already has a separate pool on the new version, that pool is merged into its default pool: its domains move onto the default pool and take the default pool's settings, while the separate pool's worker settings and PHP setting overrides are dropped.
 - **Per-domain versions** stay as set: a domain pinned to its own PHP version keeps it.
 - **A tenant's own CLI version choice** (set for the account) stays as it is. An account without one has its `php` command follow its pool version.
+- **The server's own `php` command** (root, system tasks) stays on the version the installer set (PHP 8.4 today); setting a default does not change it. The Versions tab shows which version it is.
 
 The same from the command line:
 

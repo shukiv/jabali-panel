@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
-import { Checkbox, Modal, Spin, Table, Tag, Tooltip } from "antd";
+import { Checkbox, Modal, Spin, Table, Tag, Tooltip, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import {
   CheckCircleOutlined,
@@ -25,6 +25,7 @@ interface PHPVersionStatus {
 
 interface PHPVersionStatusResponse {
   default_version: string;
+  system_cli_version?: string;
   versions: PHPVersionStatus[];
   // Accounts whose default pool is on each version (GH #2698).
   default_accounts?: Record<string, number>;
@@ -260,6 +261,16 @@ export const VersionsTab = () => {
         description={t("versionstab.uninstalling_php_versions_may_break_websites")}
         style={{ marginBottom: 16 }}
       />
+
+      {statusData?.system_cli_version && (
+        <div style={{ marginBottom: 16 }}>
+          <Typography.Text type="secondary">
+            {t("versionstab.system_cli_php", {
+              version: statusData.system_cli_version,
+            })}
+          </Typography.Text>
+        </div>
+      )}
 
       <Table<PHPVersionStatus>
         dataSource={tableData}

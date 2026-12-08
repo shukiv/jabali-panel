@@ -39,6 +39,30 @@ describe("VersionsTab warning (GH #2242)", () => {
   });
 });
 
+describe("VersionsTab system PHP command version", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.mocked(apiClient.get).mockReset();
+  });
+
+  it("shows the server's system PHP command version", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: { default_version: "8.5", system_cli_version: "8.4", versions: [] },
+    });
+    render(<VersionsTab />);
+    expect(await screen.findByText(/PHP 8\.4/)).toBeInTheDocument();
+  });
+
+  it("omits the system PHP command line when the version is missing", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: { default_version: "8.5", versions: [] },
+    });
+    render(<VersionsTab />);
+    await screen.findByRole("table");
+    expect(screen.queryByText(/PHP 8\.4/)).not.toBeInTheDocument();
+  });
+});
+
 // GH #2698: "set as default" asks first. The move of existing accounts is an
 // opt-in checkbox, unchecked by default.
 describe("VersionsTab set default (GH #2698)", () => {
