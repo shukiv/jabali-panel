@@ -44,6 +44,10 @@ func appsecBlocksCall(t *testing.T, hosts []string, limit int) appsecBlocksRespo
 	return out.(appsecBlocksResponse)
 }
 
+func recentAlertTime() string {
+	return time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+}
+
 func TestAppsecBlocksFixtures(t *testing.T) {
 	for _, tc := range []struct {
 		file   string
@@ -179,7 +183,7 @@ func TestAppsecBlocksConcurrentCache(t *testing.T) {
 }
 
 func TestAppsecBlocksCallerCancellationDoesNotPoisonCache(t *testing.T) {
-	raw := []byte(`[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/ok"},{"key":"rule_name","value":"native_rule:942100"}]}]}]`)
+	raw := []byte(strings.ReplaceAll(`[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/ok"},{"key":"rule_name","value":"native_rule:942100"}]}]}]`, "2026-12-01T17:00:00Z", recentAlertTime()))
 	path := t.TempDir() + "/alerts.json"
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
@@ -200,11 +204,11 @@ func TestAppsecBlocksCallerCancellationDoesNotPoisonCache(t *testing.T) {
 }
 
 func TestAppsecBlocksSkipsOddAlerts(t *testing.T) {
-	good := `{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/good"},{"key":"rule_name","value":"native_rule:942100"}]}]}`
+	good := strings.ReplaceAll(`{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/good"},{"key":"rule_name","value":"native_rule:942100"}]}]}`, "2026-12-01T17:00:00Z", recentAlertTime())
 	for _, tc := range []struct{ name, bad string }{
-		{"mixed host", `{"created_at":"2026-12-01T17:00:00Z","events":[
+		{"mixed host", strings.ReplaceAll(`{"created_at":"2026-12-01T17:00:00Z","events":[
 			{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/a"},{"key":"rule_name","value":"native_rule:942100"}]},
-			{"meta":[{"key":"target_fqdn","value":"other.example"},{"key":"uri","value":"/a"},{"key":"rule_name","value":"native_rule:942100"}]}]}`},
+			{"meta":[{"key":"target_fqdn","value":"other.example"},{"key":"uri","value":"/a"},{"key":"rule_name","value":"native_rule:942100"}]}]}`, "2026-12-01T17:00:00Z", recentAlertTime())},
 		{"bad timestamp", `{"created_at":"not-a-time","events":[{"meta":[{"key":"target_fqdn","value":"tenant.example"},{"key":"uri","value":"/bad"},{"key":"rule_name","value":"native_rule:942100"}]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,11 +227,11 @@ func TestAppsecBlocksSkipsOddAlerts(t *testing.T) {
 }
 
 func TestAppsecBlocksVirtualPatchRule(t *testing.T) {
-	raw := `[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
+	raw := strings.ReplaceAll(`[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
 		{"key":"target_fqdn","value":"tenant.example"},
 		{"key":"uri","value":"/vpatch"},
 		{"key":"rule_name","value":"crowdsecurity/vpatch-CVE-2023-1234"}
-	]}]}]`
+	]}]}]`, "2026-12-01T17:00:00Z", recentAlertTime())
 	rows, _, skipped, err := parseAppsecBlocks(strings.NewReader(raw), false)
 	if err != nil || skipped != 0 {
 		t.Fatalf("rows=%+v skipped=%d err=%v", rows, skipped, err)
@@ -242,12 +246,12 @@ func TestAppsecBlocksVirtualPatchRule(t *testing.T) {
 }
 
 func TestAppsecBlocksNeverReadsMessageMeta(t *testing.T) {
-	raw := `[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
+	raw := strings.ReplaceAll(`[{"created_at":"2026-12-01T17:00:00Z","events":[{"meta":[
 		{"key":"target_fqdn","value":"tenant.example"},
 		{"key":"uri","value":"/secret"},
 		{"key":"rule_name","value":"native_rule:921180"},
 		{"key":"message","value":"HTTP Parameter Pollution (SECRETPARAM)"}
-	]}]}]`
+	]}]}]`, "2026-12-01T17:00:00Z", recentAlertTime())
 	rows, _, _, err := parseAppsecBlocks(strings.NewReader(raw), false)
 	if err != nil {
 		t.Fatal(err)
