@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -85,5 +86,24 @@ func TestCacheDoctorLegacyOnlyRequiresMigrateACL(t *testing.T) {
 	cmd.SetArgs([]string{"--legacy-only"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--legacy-only needs --migrate-acl") {
 		t.Fatalf("err=%v, want legacy-only validation error", err)
+	}
+}
+
+func TestCacheDoctorLegacyOnlySkipsDriftScan(t *testing.T) {
+	oldHealth := cacheDoctorCacheHealth
+	t.Cleanup(func() { cacheDoctorCacheHealth = oldHealth })
+
+	healthCalls := 0
+	cacheDoctorCacheHealth = func(context.Context, string, string) (json.RawMessage, error) {
+		healthCalls++
+		return nil, nil
+	}
+	var report bytes.Buffer
+	runCacheDoctorDriftScan(true, func() {
+		_, _ = cacheDoctorCacheHealth(context.Background(), "/site", "tenant")
+		_, _ = report.WriteString("DRIFT site\n")
+	})
+	if healthCalls != 0 || report.Len() != 0 {
+		t.Fatalf("health calls=%d report=%q, want no health calls or report", healthCalls, report.String())
 	}
 }

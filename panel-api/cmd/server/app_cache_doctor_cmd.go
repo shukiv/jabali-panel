@@ -37,6 +37,19 @@ type cacheACLMigrationSummary struct {
 
 var cacheDoctorSetApplicationCache = api.SetApplicationCache
 var cacheDoctorReapLegacySharedCacheACL = api.ReapLegacySharedCacheACL
+var cacheDoctorCacheHealth = func(ctx context.Context, installPath, osUser string) (json.RawMessage, error) {
+	raw, err := sharedAgent.Call(ctx, "wordpress.cache_health", map[string]any{
+		"install_path": installPath,
+		"os_user":      osUser,
+	})
+	return json.RawMessage(raw), err
+}
+
+func runCacheDoctorDriftScan(legacyOnly bool, scan func()) {
+	if !legacyOnly {
+		scan()
+	}
+}
 
 func cacheDoctorLegacySharedACLExists(ctx context.Context, rdb *redis.Client, osUser string) (bool, error) {
 	if rdb == nil {
@@ -185,87 +198,86 @@ func newAppCacheDoctorCmd() *cobra.Command {
 				}
 			}
 
-			for i := range installs {
-				in := installs[i]
-				if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
-					continue
-				}
-				dom, dErr := domRepo.FindByID(ctx, in.DomainID)
-				if dErr != nil || dom == nil || dom.DocRoot == "" {
-					continue
-				}
-				u, uErr := userRepo.FindByID(ctx, in.UserID)
-				if uErr != nil || u == nil || u.Username == nil || *u.Username == "" {
-					continue
-				}
-				installPath := dom.DocRoot
-				if in.Subdirectory != "" {
-					installPath = path.Join(dom.DocRoot, in.Subdirectory)
-				}
-				checked++
-
-				callCtx, callCancel := context.WithTimeout(ctx, 90*time.Second)
-				raw, hErr := sharedAgent.Call(callCtx, "wordpress.cache_health", map[string]any{
-					"install_path": installPath,
-					"os_user":      *u.Username,
-				})
-				callCancel()
-
-				r := report{InstallID: in.ID, Path: installPath, Healthy: true}
-				if hErr != nil {
-					// Agent transport failure — can't determine health; flag it.
-					r.Healthy = false
-					r.Detail = "health check failed: " + hErr.Error()
-				} else {
-					var hv struct {
-						Healthy bool   `json:"healthy"`
-						Detail  string `json:"detail"`
-					}
-					_ = json.Unmarshal(raw, &hv)
-					r.Healthy = hv.Healthy
-					r.Detail = hv.Detail
-				}
-
-				if !r.Healthy {
-					drifted++
-					if repair {
-						rErr := api.SetApplicationCache(ctx, repairCfg, in.ID, true, true, "")
-						if rErr != nil {
-							r.RepairErr = rErr.Error()
-							failed++
-						} else {
-							r.Repaired = true
-							repaired++
-						}
-					}
-				}
-				reports = append(reports, r)
-			}
-
-			if jsonOut {
-				_ = printJSON(map[string]any{
-					"checked": checked, "drifted": drifted,
-					"repaired": repaired, "repair_failed": failed,
-					"installs": reports,
-				})
-			} else {
-				for _, r := range reports {
-					if r.Healthy {
+			runCacheDoctorDriftScan(legacyOnly, func() {
+				for i := range installs {
+					in := installs[i]
+					if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
 						continue
 					}
-					line := fmt.Sprintf("DRIFT %s (%s): %s", r.InstallID, r.Path, r.Detail)
-					if repair {
-						if r.Repaired {
-							line += "  -> REPAIRED"
-						} else {
-							line += "  -> REPAIR FAILED: " + r.RepairErr
+					dom, dErr := domRepo.FindByID(ctx, in.DomainID)
+					if dErr != nil || dom == nil || dom.DocRoot == "" {
+						continue
+					}
+					u, uErr := userRepo.FindByID(ctx, in.UserID)
+					if uErr != nil || u == nil || u.Username == nil || *u.Username == "" {
+						continue
+					}
+					installPath := dom.DocRoot
+					if in.Subdirectory != "" {
+						installPath = path.Join(dom.DocRoot, in.Subdirectory)
+					}
+					checked++
+
+					callCtx, callCancel := context.WithTimeout(ctx, 90*time.Second)
+					raw, hErr := cacheDoctorCacheHealth(callCtx, installPath, *u.Username)
+					callCancel()
+
+					r := report{InstallID: in.ID, Path: installPath, Healthy: true}
+					if hErr != nil {
+						// Agent transport failure — can't determine health; flag it.
+						r.Healthy = false
+						r.Detail = "health check failed: " + hErr.Error()
+					} else {
+						var hv struct {
+							Healthy bool   `json:"healthy"`
+							Detail  string `json:"detail"`
+						}
+						_ = json.Unmarshal(raw, &hv)
+						r.Healthy = hv.Healthy
+						r.Detail = hv.Detail
+					}
+
+					if !r.Healthy {
+						drifted++
+						if repair {
+							rErr := api.SetApplicationCache(ctx, repairCfg, in.ID, true, true, "")
+							if rErr != nil {
+								r.RepairErr = rErr.Error()
+								failed++
+							} else {
+								r.Repaired = true
+								repaired++
+							}
 						}
 					}
-					fmt.Println(line)
+					reports = append(reports, r)
 				}
-				fmt.Printf("done: %d checked, %d drifted, %d repaired, %d repair-failed\n",
-					checked, drifted, repaired, failed)
-			}
+
+				if jsonOut {
+					_ = printJSON(map[string]any{
+						"checked": checked, "drifted": drifted,
+						"repaired": repaired, "repair_failed": failed,
+						"installs": reports,
+					})
+				} else {
+					for _, r := range reports {
+						if r.Healthy {
+							continue
+						}
+						line := fmt.Sprintf("DRIFT %s (%s): %s", r.InstallID, r.Path, r.Detail)
+						if repair {
+							if r.Repaired {
+								line += "  -> REPAIRED"
+							} else {
+								line += "  -> REPAIR FAILED: " + r.RepairErr
+							}
+						}
+						fmt.Println(line)
+					}
+					fmt.Printf("done: %d checked, %d drifted, %d repaired, %d repair-failed\n",
+						checked, drifted, repaired, failed)
+				}
+			})
 
 			if migrateACL {
 				// JAB-62: force re-provision EVERY cache-enabled install to a per-install
