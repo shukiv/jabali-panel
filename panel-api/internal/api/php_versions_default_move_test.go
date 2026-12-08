@@ -49,6 +49,7 @@ type defaultMoveFixture struct {
 func newDefaultMoveFixture(t *testing.T) *defaultMoveFixture {
 	t.Helper()
 	ag := agent.NewMockClient().On("php.version.status", map[string]any{
+		"system_cli_version": "8.4",
 		"versions": []map[string]any{
 			{"version": "8.4", "installed": true, "fpm_running": true},
 			{"version": "8.5", "installed": true, "fpm_running": false},
@@ -213,10 +214,12 @@ func TestPHPVersionStatus_ReportsDefaultAccountsPerVersion(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var resp struct {
-		DefaultVersion  string         `json:"default_version"`
-		DefaultAccounts map[string]int `json:"default_accounts"`
+		DefaultVersion   string         `json:"default_version"`
+		DefaultAccounts  map[string]int `json:"default_accounts"`
+		SystemCLIVersion string         `json:"system_cli_version"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, "8.4", resp.DefaultVersion)
 	assert.Equal(t, map[string]int{"8.4": 2, "8.5": 1}, resp.DefaultAccounts)
+	assert.Equal(t, "8.4", resp.SystemCLIVersion)
 }

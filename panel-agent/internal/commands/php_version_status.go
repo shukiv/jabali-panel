@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -15,8 +17,30 @@ var SupportedPHPVersions = []string{"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8
 
 // phpVersionStatusResponse is the output shape for php.version.status.
 type phpVersionStatusResponse struct {
-	DefaultVersion string                   `json:"default_version"`
-	Versions       []phpVersionStatusDetail `json:"versions"`
+	DefaultVersion   string                   `json:"default_version"`
+	SystemCLIVersion string                   `json:"system_cli_version,omitempty"`
+	Versions         []phpVersionStatusDetail `json:"versions"`
+}
+
+var systemPHPBinary = "/usr/bin/php"
+
+var systemPHPVersionPattern = regexp.MustCompile(`^php([0-9]+\.[0-9]+)$`)
+
+func systemCLIPHPVersion() string {
+	resolved, err := filepath.EvalSymlinks(systemPHPBinary)
+	if err != nil {
+		return ""
+	}
+	match := systemPHPVersionPattern.FindStringSubmatch(filepath.Base(resolved))
+	if len(match) != 2 {
+		return ""
+	}
+	for _, version := range SupportedPHPVersions {
+		if match[1] == version {
+			return version
+		}
+	}
+	return ""
 }
 
 // phpVersionStatusDetail represents the status of a single PHP version.
@@ -115,8 +139,9 @@ func phpVersionStatusHandler(ctx context.Context, params json.RawMessage) (any, 
 	}
 
 	return phpVersionStatusResponse{
-		DefaultVersion: "8.5",
-		Versions:       versions,
+		DefaultVersion:   "8.5",
+		SystemCLIVersion: systemCLIPHPVersion(),
+		Versions:         versions,
 	}, nil
 }
 

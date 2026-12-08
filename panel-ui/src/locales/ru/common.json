@@ -956,6 +956,7 @@
     "modifying_php_versions_can_cause_server_down": "Изменение версий PHP может вызвать простой сервера",
     "php_version": "Версия PHP",
     "set_default_move_existing": "Также переключить {{accounts}} аккаунтов, которые сейчас используют PHP {{from}}, на PHP {{version}}. Домены с собственной версией PHP не изменяются.",
+    "system_cli_php": "Системная команда php на сервере остаётся на PHP {{version}}. Установка версии по умолчанию её не меняет; команда php каждого аккаунта использует версию PHP этого аккаунта.",
     "set_default_moved": "PHP {{version}} теперь версия по умолчанию. Переключено аккаунтов: {{accounts}}.",
     "set_default_ok": "Сделать по умолчанию",
     "set_default_skipped": "Не переключено аккаунтов: {{accounts}}: {{list}}",

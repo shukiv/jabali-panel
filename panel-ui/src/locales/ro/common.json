@@ -790,6 +790,7 @@
     "modifying_php_versions_can_cause_server_down": "",
     "php_version": "",
     "set_default_move_existing": "Mută și cele {{accounts}} conturi care folosesc acum PHP {{from}} pe PHP {{version}}. Domeniile cu propria versiune PHP nu se schimbă.",
+    "system_cli_php": "Comanda php proprie a serverului rămâne la PHP {{version}}. Setarea unei versiuni implicite nu o schimbă; comanda php a fiecărui cont urmează versiunea PHP a acelui cont.",
     "set_default_moved": "PHP {{version}} este acum implicit. Au fost mutate {{accounts}} conturi.",
     "set_default_ok": "Setează implicit",
     "set_default_skipped": "{{accounts}} conturi nu au fost mutate: {{list}}",
