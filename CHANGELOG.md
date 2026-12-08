@@ -30,6 +30,18 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-08 — hotfix: `dd8cfa342`
+
+`stable` moved from `b086e6e7a` to `dd8cfa342`: 1 change.
+
+No migrations.
+
+- `dd8cfa342` Page cache: the cookie gate regex can no longer backtrack into a 500 ([#2721](https://github.com/shukiv/jabali-panel/pull/2721), copied from `24ca90b90`)
+
+On the first update with this build:
+
+- Within about 15 minutes of the agent restarting, the panel rewrites every PHP site's nginx config with the new cookie rule and reloads nginx. Visitors with many tracking cookies stop getting 500s; which pages are cached does not change.
+
 ## 2026-12-02 — monthly cut: `b086e6e7a`
 
 `stable` moved from `00a08131d` to `b086e6e7a`: 181 changes. Three of them ([#2574](https://github.com/shukiv/jabali-panel/pull/2574), [#2578](https://github.com/shukiv/jabali-panel/pull/2578), [#2581](https://github.com/shukiv/jabali-panel/pull/2581)) reached stable servers early, in the 2026-11-25 hotfix.
