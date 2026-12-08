@@ -281,7 +281,7 @@ func validatePoolIniOverrides(values, flags []KV) *agentwire.AgentError {
 // for a single user coexist. Returns a map of PHP versions whose pool
 // files were deleted (for subsequent reload).
 func globDeletePoolFiles(username string, excludeVersion ...string) (map[string]bool, error) {
-	pattern := fmt.Sprintf("/etc/php/*/fpm/pool.d/jabali-%s.conf", username)
+	pattern := filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", fmt.Sprintf("jabali-%s.conf", username))
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("glob failed: %w", err)
@@ -295,12 +295,12 @@ func globDeletePoolFiles(username string, excludeVersion ...string) (map[string]
 
 	deletedVersions := make(map[string]bool)
 	for _, path := range matches {
-		// Extract version from /etc/php/<version>/fpm/pool.d/...
-		parts := strings.Split(path, "/")
-		var version string
-		if len(parts) >= 3 && parts[1] == "etc" && parts[2] == "php" {
-			version = parts[3]
+		// Extract the PHP version relative to the configurable PHP root.
+		rel, err := filepath.Rel(phpEtcRoot, path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve pool version for %s: %w", path, err)
 		}
+		version := strings.SplitN(rel, string(filepath.Separator), 2)[0]
 		if keep[version] {
 			continue
 		}
@@ -413,7 +413,7 @@ func writeVersionPinFile(username, version string) error {
 		return fmt.Errorf("failed to create version pin dir: %w", err)
 	}
 	verPinPath := filepath.Join(verPinRoot, username)
-	if err := os.WriteFile(verPinPath, []byte(version+"\n"), 0644); err != nil {
+	if err := writeFileAtomically(verPinPath, []byte(version+"\n"), 0644); err != nil {
 		return fmt.Errorf("failed to write version pin: %w", err)
 	}
 	return nil
@@ -430,7 +430,7 @@ func writePerUserFPMConfig(username, version string, processMax uint32) error {
 	}
 
 	fpmConfPath := filepath.Join(fpmConfRoot, username+".conf")
-	poolConfigPath := fmt.Sprintf("/etc/php/%s/fpm/pool.d/jabali-%s.conf", version, username)
+	poolConfigPath := filepath.Join(phpEtcRoot, version, "fpm", "pool.d", "jabali-"+username+".conf")
 
 	// process.max caps the workers of all pools in this master (GH #2680).
 	processMaxLine := ""
@@ -450,7 +450,7 @@ process_control_timeout = 10s
 include=%s
 `, username, username, processMaxLine, poolConfigPath)
 
-	if err := os.WriteFile(fpmConfPath, []byte(confContent), 0644); err != nil {
+	if err := writeFileAtomically(fpmConfPath, []byte(confContent), 0644); err != nil {
 		return fmt.Errorf("failed to write per-user fpm config: %w", err)
 	}
 	return nil
@@ -522,7 +522,7 @@ func ensureUserLogsDir(username string) (string, error) {
 
 // acquireLock acquires an exclusive flock on a per-user lock file with a 30-second timeout.
 func acquireLock(username string) (*os.File, error) {
-	lockDir := "/run/jabali"
+	lockDir := poolApplyLockDir
 	if err := os.MkdirAll(lockDir, 0700); err != nil {
 		return nil, fmt.Errorf("failed to create lock dir: %w", err)
 	}
@@ -551,6 +551,15 @@ func acquireLock(username string) (*os.File, error) {
 		return nil, fmt.Errorf("lock acquisition timeout (30s) — stuck apply?")
 	}
 }
+
+// Paths used by php.pool.apply. Package variables let tests use temporary
+// filesystems without changing production paths or adding environment knobs.
+var (
+	poolApplyLockDir = "/run/jabali"
+	phpFPMBinaryPath = func(version string) string {
+		return fmt.Sprintf("/usr/sbin/php-fpm%s", version)
+	}
+)
 
 func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p phpPoolApplyParams
@@ -616,7 +625,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	poolDir := fmt.Sprintf("/etc/php/%s/fpm/pool.d/", p.PHPVersion)
+	poolDir := filepath.Join(phpEtcRoot, p.PHPVersion, "fpm", "pool.d")
 	if info, err := os.Stat(poolDir); err != nil || !info.IsDir() {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -678,7 +687,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// the master with a bare exit 127. Fail fast with a clear message so the
 	// pool lands in "error" with an actionable reason instead (GH #329). Checked
 	// after argument validation so a bad request still returns InvalidArgument.
-	fpmBinary := fmt.Sprintf("/usr/sbin/php-fpm%s", p.PHPVersion)
+	fpmBinary := phpFPMBinaryPath(p.PHPVersion)
 	if _, err := os.Stat(fpmBinary); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeFailedPrecondition,
@@ -714,26 +723,18 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// being upserted should be deleted-and-rewritten. The `additive`
 	// flag toggles between the two: additive=true leaves other-version
 	// pools intact; additive=false (legacy default) wipes everything.
-	var keep []string
-	if p.Additive || isVersioned {
-		keep = append(keep, p.PHPVersion)
-	}
+	// The pool file written by this apply must survive cleanup even for the
+	// legacy non-additive default-pool path.
+	keep := []string{p.PHPVersion}
 	// A versioned slug's glob (jabali-<user>-php<ver>.conf) only ever matches
 	// its own single version dir, so this never touches the default pool or
 	// any sibling version — it just rewrites this slug's own file.
-	_, err = globDeletePoolFiles(slug, keep...)
-	if err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to clean stale pools: %v", err),
-		}
-	}
 
 	// Build pool config path and socket path.
 	// Support JABALI_PHP_POOL_CONFIG_DIR env var for testing.
 	poolConfigDir := os.Getenv("JABALI_PHP_POOL_CONFIG_DIR")
 	if poolConfigDir == "" {
-		poolConfigDir = fmt.Sprintf("/etc/php/%s/fpm/pool.d", p.PHPVersion)
+		poolConfigDir = filepath.Join(phpEtcRoot, p.PHPVersion, "fpm", "pool.d")
 	}
 	poolConfigPath := fmt.Sprintf("%s/jabali-%s.conf", poolConfigDir, slug)
 	// Socket lives in a slug-owned subdir of /run/php (see fpm-pre-start).
@@ -871,11 +872,19 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	// Write the pool config file.
-	if err := os.WriteFile(poolConfigPath, []byte(conf), 0644); err != nil {
+	// Atomically replace the pool config before deleting stale versions, so
+	// render and write failures always leave a usable pool file on disk.
+	if err := writeFileAtomically(poolConfigPath, []byte(conf), 0644); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write pool config: %v", err),
+		}
+	}
+	_, err = globDeletePoolFiles(slug, keep...)
+	if err != nil {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInternal,
+			Message: fmt.Sprintf("failed to clean stale pools: %v", err),
 		}
 	}
 

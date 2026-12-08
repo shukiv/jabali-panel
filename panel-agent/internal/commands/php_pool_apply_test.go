@@ -481,3 +481,175 @@ func TestPoolApplyDedicatedSlugOwnership(t *testing.T) {
 		t.Fatal("69-char dedicated slug rejected by phpPoolSlugRegex")
 	}
 }
+
+func TestPHPPoolApplyPreservesPoolAcrossRenderFailureAndReapply(t *testing.T) {
+	t.Run("render failure same version preserves existing pool", func(t *testing.T) {
+		fs := newPHPPoolApplyTestFS(t)
+		old := fs.writePool(t, "8.4", "alice", "old pool bytes\n")
+		fs.setTemplate(t, "{{")
+
+		_, err := fs.apply(t, "8.4", "alice", false)
+		if err == nil {
+			t.Fatal("apply with malformed template succeeded")
+		}
+		if got := fs.readPool(t, "8.4", "alice"); got != old {
+			t.Fatalf("existing pool changed after render failure: got %q, want %q", got, old)
+		}
+	})
+
+	t.Run("render failure during version switch preserves old pool", func(t *testing.T) {
+		fs := newPHPPoolApplyTestFS(t)
+		old := fs.writePool(t, "8.4", "alice", "old 8.4 pool bytes\n")
+		fs.setTemplate(t, "{{")
+
+		_, err := fs.apply(t, "8.6", "alice", false)
+		if err == nil {
+			t.Fatal("apply with malformed template succeeded")
+		}
+		if got := fs.readPool(t, "8.4", "alice"); got != old {
+			t.Fatalf("old-version pool changed after render failure: got %q, want %q", got, old)
+		}
+	})
+
+	t.Run("success replaces same-version pool without temp files", func(t *testing.T) {
+		fs := newPHPPoolApplyTestFS(t)
+		fs.writePool(t, "8.4", "alice", "old pool bytes\n")
+		fs.setTemplate(t, "[{{.PoolName}}]\nuser = {{.User}}\n")
+
+		if _, err := fs.apply(t, "8.4", "alice", false); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		got := fs.readPool(t, "8.4", "alice")
+		if got == "old pool bytes\n" || !strings.Contains(got, "[jabali-alice]") {
+			t.Fatalf("pool was not replaced with rendered content: %q", got)
+		}
+		entries, err := os.ReadDir(filepath.Join(fs.phpRoot, "8.4", "fpm", "pool.d"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".tmp-") {
+				t.Fatalf("temporary file left behind: %s", entry.Name())
+			}
+		}
+	})
+
+	t.Run("success switches version and removes old pool", func(t *testing.T) {
+		fs := newPHPPoolApplyTestFS(t)
+		fs.writePool(t, "8.4", "alice", "old pool bytes\n")
+		fs.setTemplate(t, "[{{.PoolName}}]\nuser = {{.User}}\n")
+
+		if _, err := fs.apply(t, "8.6", "alice", false); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if _, err := os.Stat(fs.poolPath("8.4", "alice")); !os.IsNotExist(err) {
+			t.Fatalf("old-version pool still exists, stat err = %v", err)
+		}
+		if got := fs.readPool(t, "8.6", "alice"); !strings.Contains(got, "[jabali-alice]") {
+			t.Fatalf("new-version pool has unexpected content: %q", got)
+		}
+	})
+
+	t.Run("additive versioned slug preserves default pool", func(t *testing.T) {
+		fs := newPHPPoolApplyTestFS(t)
+		old := fs.writePool(t, "8.4", "alice", "default pool bytes\n")
+		fs.setTemplate(t, "[{{.PoolName}}]\nuser = {{.User}}\n")
+
+		if _, err := fs.apply(t, "8.6", "alice-php8.6", true); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if got := fs.readPool(t, "8.4", "alice"); got != old {
+			t.Fatalf("default pool changed: got %q, want %q", got, old)
+		}
+	})
+}
+
+type phpPoolApplyTestFS struct {
+	root    string
+	phpRoot string
+}
+
+func newPHPPoolApplyTestFS(t *testing.T) *phpPoolApplyTestFS {
+	t.Helper()
+	root := t.TempDir()
+	phpRoot := filepath.Join(root, "php")
+	for _, version := range []string{"8.4", "8.6"} {
+		if err := os.MkdirAll(filepath.Join(phpRoot, version, "fpm", "pool.d"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldPHPRoot := phpEtcRoot
+	oldLockDir := poolApplyLockDir
+	oldBinaryPath := phpFPMBinaryPath
+	oldLogsRoot := userLogsHomeRoot
+	phpEtcRoot = phpRoot
+	poolApplyLockDir = filepath.Join(root, "run")
+	userLogsHomeRoot = filepath.Join(root, "home")
+	phpFPMBinaryPath = func(string) string {
+		path := filepath.Join(root, "php-fpm")
+		if err := os.WriteFile(path, []byte("test binary placeholder"), 0755); err != nil {
+			t.Fatalf("write fake fpm binary: %v", err)
+		}
+		return path
+	}
+	t.Cleanup(func() {
+		phpEtcRoot = oldPHPRoot
+		poolApplyLockDir = oldLockDir
+		phpFPMBinaryPath = oldBinaryPath
+		userLogsHomeRoot = oldLogsRoot
+	})
+	t.Setenv("JABALI_PHP_POOL_CONFIG_DIR", filepath.Join(phpRoot, "8.4", "fpm", "pool.d"))
+	t.Setenv("JABALI_PHP_VER_PIN_ROOT", filepath.Join(root, "pins"))
+	t.Setenv("JABALI_FPM_CONFIG_ROOT", filepath.Join(root, "fpm"))
+	t.Setenv("JABALI_SYSTEMD_ROOT", filepath.Join(root, "systemd"))
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
+	return &phpPoolApplyTestFS{root: root, phpRoot: phpRoot}
+}
+
+func (fs *phpPoolApplyTestFS) setTemplate(t *testing.T, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(fs.root, "pool.tmpl"), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JABALI_PHP_POOL_TEMPLATE_PATH", filepath.Join(fs.root, "pool.tmpl"))
+}
+
+func (fs *phpPoolApplyTestFS) poolPath(version, slug string) string {
+	return filepath.Join(fs.phpRoot, version, "fpm", "pool.d", "jabali-"+slug+".conf")
+}
+
+func (fs *phpPoolApplyTestFS) writePool(t *testing.T, version, slug, content string) string {
+	t.Helper()
+	if err := os.WriteFile(fs.poolPath(version, slug), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+func (fs *phpPoolApplyTestFS) readPool(t *testing.T, version, slug string) string {
+	t.Helper()
+	b, err := os.ReadFile(fs.poolPath(version, slug))
+	if err != nil {
+		t.Fatalf("read pool %s/%s: %v", version, slug, err)
+	}
+	return string(b)
+}
+
+func (fs *phpPoolApplyTestFS) apply(t *testing.T, version, slug string, additive bool) (any, error) {
+	t.Helper()
+	poolDir := filepath.Join(fs.phpRoot, version, "fpm", "pool.d")
+	t.Setenv("JABALI_PHP_POOL_CONFIG_DIR", poolDir)
+	username := slug
+	if strings.Contains(slug, "-php") {
+		username = strings.SplitN(slug, "-php", 2)[0]
+	}
+	p := phpPoolApplyParams{
+		Username: username, PHPVersion: version, Slug: slug, Additive: additive,
+		PmMode: "ondemand", PmMaxChildren: 5, ProcessIdleTimeoutSeconds: 60,
+	}
+	params, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return phpPoolApplyHandler(context.Background(), params)
+}
