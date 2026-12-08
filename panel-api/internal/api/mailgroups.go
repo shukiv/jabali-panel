@@ -541,6 +541,11 @@ func (h *mailGroupHandler) setMembers(c *gin.Context) {
 				"detail": "mailbox " + mid + " not found"})
 			return
 		}
+		memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+		if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox " + mid + " not found"})
+			return
+		}
 		if mb.DomainID != g.DomainID {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "member_wrong_domain",
 				"detail": "mailbox " + mb.EmailCached + " is not in this group's domain"})
@@ -662,6 +667,11 @@ func (h *mailGroupHandler) addMember(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
 		return
 	}
+	memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+	if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
+		return
+	}
 	if mb.DomainID != g.DomainID {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "member_wrong_domain"})
 		return
@@ -713,6 +723,11 @@ func (h *mailGroupHandler) removeMember(c *gin.Context) {
 	}
 	mb, err := h.cfg.Mailboxes.FindByID(ctx, c.Param("mbid"))
 	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
+		return
+	}
+	memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+	if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
 		return
 	}

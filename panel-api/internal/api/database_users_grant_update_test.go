@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -135,6 +136,50 @@ func postGrant(h *databaseUserHandler, body string) *httptest.ResponseRecorder {
 	ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1", IsAdmin: true})
 	h.addGrant(c)
 	return w
+}
+
+func tenantDatabaseUserRequest(method, path, body string, param gin.Param, handler func(*gin.Context)) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{param}
+	c.Request = httptest.NewRequest(method, path, strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
+	handler(c)
+	return w
+}
+
+func TestDatabaseUserOwnershipRefusalsMatchMissing(t *testing.T) {
+	t.Run("addGrant path database user", func(t *testing.T) {
+		h, _ := guHandler(&guCapturingAgent{}, &models.DatabaseUserGrant{}, "mariadb")
+		h.cfg.DatabaseUsers.(*guDBUsersRepo).du.UserID = "u2"
+		w := tenantDatabaseUserRequest(http.MethodPost, "/database-users/du1/grants", `{"database_id":"db1","grant_level":"rw"}`, gin.Param{Key: "id", Value: "du1"}, h.addGrant)
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.JSONEq(t, `{"error":"not_found"}`, w.Body.String())
+	})
+	t.Run("addGrant body database", func(t *testing.T) {
+		h, _ := guHandler(&guCapturingAgent{}, &models.DatabaseUserGrant{}, "mariadb")
+		h.cfg.Databases.(*guDatabasesRepo).db.UserID = "u2"
+		w := tenantDatabaseUserRequest(http.MethodPost, "/database-users/du1/grants", `{"database_id":"db1","grant_level":"rw"}`, gin.Param{Key: "id", Value: "du1"}, h.addGrant)
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.JSONEq(t, `{"error":"database_not_found"}`, w.Body.String())
+	})
+	t.Run("rotate password", func(t *testing.T) {
+		h, _ := guHandler(&guCapturingAgent{}, &models.DatabaseUserGrant{}, "mariadb")
+		h.cfg.DatabaseUsers.(*guDBUsersRepo).du.UserID = "u2"
+		w := tenantDatabaseUserRequest(http.MethodPost, "/database-users/du1/rotate-password", `{"new_password":"Placeholder-Pw-123456"}`, gin.Param{Key: "id", Value: "du1"}, h.rotatePassword) // gitleaks:allow
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.JSONEq(t, `{"error":"not_found"}`, w.Body.String())
+	})
+	t.Run("update grant", func(t *testing.T) {
+		grant := &models.DatabaseUserGrant{ID: "g1", DatabaseUserID: "du1", GrantLevel: "rw", Privileges: "ALL"}
+		h, _ := guHandler(&guCapturingAgent{}, grant, "mariadb")
+		h.cfg.DatabaseUsers.(*guDBUsersRepo).du.UserID = "u2"
+		w := tenantDatabaseUserRequest(http.MethodPatch, "/database-user-grants/g1", `{"grant_level":"rw"}`, gin.Param{Key: "id", Value: "g1"}, h.updateGrant)
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.JSONEq(t, `{"error":"not_found"}`, w.Body.String())
+	})
 }
 
 // A custom-privileges PATCH on a MariaDB grant must grant/revoke by the

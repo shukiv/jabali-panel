@@ -748,7 +748,11 @@ func (h *wordPressHandler) clone(c *gin.Context) {
 	case errors.Is(err, errCloneDomainNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 	case errors.Is(err, errCloneForbidden):
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		if authz.ListScope(authz.FromClaims(claims)).All {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		} else {
+			c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
+		}
 	case errors.Is(err, errCloneInstallExists):
 		c.JSON(http.StatusConflict, gin.H{"error": "install_exists"})
 	case errors.Is(err, errCloneUserNotProvisioned):

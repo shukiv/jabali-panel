@@ -47,7 +47,7 @@ func adminerRequest(t *testing.T, dbID, origin string, withClaims bool) (*httpte
 	return w, c
 }
 
-// Ownership check: a database owned by another tenant is refused with 403.
+// Ownership check: tenants see a missing database; admins remain refused.
 func TestSSOAdminer_NotAuthorized(t *testing.T) {
 	dbs := &mockDatabaseRepo{databases: []models.Database{
 		{ID: "db1", Name: "otherdb", UserID: "user2", Engine: "postgres"},
@@ -57,6 +57,13 @@ func TestSSOAdminer_NotAuthorized(t *testing.T) {
 	w, c := adminerRequest(t, "db1", "http://example.com", true)
 	h.issueSSOToken(c)
 
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String())
+
+	claims := &auth.AccessClaims{UserID: "admin", IsAdmin: true}
+	w, c = adminerRequest(t, "db1", "http://example.com", false)
+	ginctx.SetClaims(c, claims)
+	h.issueSSOToken(c)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 

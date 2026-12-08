@@ -204,7 +204,7 @@ func TestWebPush_Unsubscribe_Own(t *testing.T) {
 	require.Equal(t, 1, subs.deletedCount)
 }
 
-func TestWebPush_Unsubscribe_OtherUserIs403(t *testing.T) {
+func TestWebPush_Unsubscribe_OtherUserIsHidden(t *testing.T) {
 	t.Parallel()
 	subs := &fakeSubsRepo{byEndpoint: map[string]*models.WebPushSubscription{
 		"https://push.example/sub1": {ID: "s1", Endpoint: "https://push.example/sub1", UserID: "someone-else"},
@@ -213,5 +213,7 @@ func TestWebPush_Unsubscribe_OtherUserIs403(t *testing.T) {
 	rec := doNotifJSON(t, r, http.MethodDelete, "/api/v1/notifications/webpush/subscribe", map[string]any{
 		"endpoint": "https://push.example/sub1",
 	})
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Empty(t, rec.Body.String())
+	require.Zero(t, subs.deletedCount)
 }

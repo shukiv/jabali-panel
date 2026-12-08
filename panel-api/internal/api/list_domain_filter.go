@@ -20,7 +20,7 @@ import (
 // listDomainFilter resolves ?domain_id=. Without the parameter it returns
 // (nil, true) and the list stays account-wide. Otherwise it answers as
 // /domains/:id/mailboxes does: a malformed id is 400, an unknown domain 404,
-// and another account's domain 403 (an admin may name any domain). When it
+// and another account's domain 404 (an admin may name any domain). When it
 // returns false, the response has been written.
 func listDomainFilter(c *gin.Context, domains repository.DomainRepository, claims *auth.AccessClaims) (*models.Domain, bool) {
 	id, set := c.GetQuery("domain_id")
@@ -41,7 +41,7 @@ func listDomainFilter(c *gin.Context, domains repository.DomainRepository, claim
 		return nil, false
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	return dom, true

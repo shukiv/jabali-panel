@@ -160,5 +160,8 @@ the tests that keep it there.
 - A new inline admin-or-owner check fails CI.
 - A tenant route that answers another account's id differently from a
   missing one fails CI.
+- Ids sent in a body or query string, and child path ids, answer like a missing id
+  when they belong to another account; the four mail-group, send-as, and PHP-pool
+  business-rule checks run ownership first.
 - The harness and the guard add about 15 and 60 to 100 seconds to the test run.
   The guard type-checks two packages from source.

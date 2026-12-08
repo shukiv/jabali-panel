@@ -155,6 +155,15 @@ func (h *sendAsHandler) add(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
 		return
 	}
+	grantorDomain, err := h.cfg.Domains.FindByID(ctx, grantor.DomainID)
+	if err != nil || grantorDomain == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
+		return
+	}
+	if !authz.CanActOnResource(authz.FromClaims(claims), grantorDomain.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
+		return
+	}
 
 	// Policy: real, enabled mailboxes; grantor in the SAME domain as the delegate
 	// (surfaced in the ADR); no self-delegation; no duplicates.

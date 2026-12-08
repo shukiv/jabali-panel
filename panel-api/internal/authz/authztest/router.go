@@ -43,8 +43,24 @@ var (
 // fakes for every repository dependency, a recording agent, a database
 // that answers no query (sqlmock without expectations) and an empty Redis.
 func NewRouter() (*gin.Engine, *World, error) {
+	return NewRouterWithOptions(WorldOptions{})
+}
+
+// WorldOptions enables fixture behavior that only specific tests need. The
+// zero value preserves the default fake-world answers used by other harnesses.
+type WorldOptions struct {
+	VerifiedDomains  bool
+	BWebPushEndpoint string
+}
+
+// NewRouterWithOptions builds the panel's router with explicit fake-world
+// behavior enabled for the caller.
+func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 	gin.SetMode(gin.TestMode)
-	w := &World{}
+	w := &World{
+		VerifiedDomains:  options.VerifiedDomains,
+		BWebPushEndpoint: options.BWebPushEndpoint,
+	}
 	deps, err := buildDeps(w)
 	if err != nil {
 		return nil, nil, err
