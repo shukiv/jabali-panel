@@ -33,6 +33,8 @@ const (
 	// MissingPrefix starts an id that names no row: a lookup of it finds
 	// nothing, as the real repository would for an id that does not exist.
 	MissingPrefix = "01JZ"
+	// TenantBWebPushEndpoint is the fake browser subscription owned by tenant B.
+	TenantBWebPushEndpoint = "https://push.example.test/01JBBBBBBBBBBBBBBBBBBBBBBB"
 )
 
 // Token is the API token a test sends to act as userID (a full token: no
@@ -55,9 +57,11 @@ func (c Call) TouchesB() bool {
 // World is the state behind one router: what each call returns and what it
 // was asked.
 type World struct {
-	mu    sync.Mutex
-	calls []Call
-	seq   int
+	mu               sync.Mutex
+	calls            []Call
+	seq              int
+	VerifiedDomains  bool
+	BWebPushEndpoint string
 }
 
 // Calls returns the calls so far.
@@ -143,6 +147,13 @@ func (w *World) call(iface, method string, names []string, args []any, results [
 		return
 	}
 	w.record(Call{Kind: "repo", Name: key, Args: argsJSON(args), Mutator: !IsReader(method)})
+	if key == "WebPushSubscriptionRepository.FindByEndpoint" && w.BWebPushEndpoint != "" {
+		endpoint, _ := args[1].(string)
+		if endpoint != w.BWebPushEndpoint {
+			*results[1].(*error) = repository.ErrNotFound
+			return
+		}
+	}
 	if strings.Contains(argsJSON(args), MissingPrefix) {
 		// An id that does not exist: lookups find nothing, other calls
 		// return zero values.
@@ -381,6 +392,11 @@ func (w *World) fillStruct(v reflect.Value, owner, id string) {
 		case fv.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.String:
 			val := valueFor(owner, f.Name)
 			fv.Set(reflect.ValueOf(&val))
+		}
+	}
+	if t.Name() == "Domain" && w.VerifiedDomains {
+		if status := v.FieldByName("OwnershipStatus"); status.IsValid() && status.CanSet() && status.Kind() == reflect.String {
+			status.SetString(models.OwnershipVerified)
 		}
 	}
 	if f := v.FieldByName("IsAdmin"); f.IsValid() && f.Kind() == reflect.Bool && f.CanSet() {

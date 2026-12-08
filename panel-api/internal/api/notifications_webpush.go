@@ -174,7 +174,7 @@ func (h *webpushHandler) unsubscribe(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), existing.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "not your subscription"})
+		c.Status(http.StatusNoContent)
 		return
 	}
 	if err := h.cfg.Subs.DeleteByEndpoint(ctx, req.Endpoint); err != nil {

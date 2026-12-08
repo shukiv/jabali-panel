@@ -984,8 +984,8 @@ func TestApplicationsClone_Characterization(t *testing.T) {
 		// domain2 is owned by a different user -> ownership check must 403.
 		domainRepo.domains["domain2"] = &models.Domain{ID: "domain2", UserID: "user2", Name: "other.com", DocRoot: "/home/bob/domains/other.com/public_html"}
 		r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
-		if w := postClone(r, "src", "domain2"); w.Code != http.StatusForbidden {
-			t.Fatalf("want 403, got %d: %s", w.Code, w.Body.String())
+		if w := postClone(r, "src", "domain2"); w.Code != http.StatusNotFound || w.Body.String() != `{"error":"domain_not_found"}` {
+			t.Fatalf("want 404 domain_not_found, got %d: %s", w.Code, w.Body.String())
 		}
 	})
 

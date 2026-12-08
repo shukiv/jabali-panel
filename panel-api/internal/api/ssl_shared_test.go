@@ -18,6 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -171,6 +174,26 @@ func TestDeleteSharedCert_OK(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, []string{"C1"}, repo.deleted)
 	require.Equal(t, []string{"C1"}, ag.deleteCalls)
+}
+
+func TestAttachSharedCert_HidesAnotherAccountsCertificate(t *testing.T) {
+	wild := `["*.example.com","example.com"]`
+	certs := &fakeSharedRepo{byID: map[string]*models.SharedCertificate{
+		"c1": {ID: "c1", UserID: stringPtr("u2"), SANs: &wild},
+	}}
+	domains := &attachDomains{dom: &models.Domain{ID: "d1", UserID: "u1", Name: "shop.example.com",
+		OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipVerified}}}
+	h := newSSLHandler(SSLHandlerConfig{Domains: domains, SharedCerts: certs})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "d1"}}
+	c.Request = httptest.NewRequest(http.MethodPost, "/domains/d1/ssl/shared", bytes.NewReader([]byte(`{"shared_certificate_id":"c1"}`)))
+	c.Request.Header.Set("Content-Type", "application/json")
+	ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
+	h.attachSharedCert(c)
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.JSONEq(t, `{"error":"certificate_not_found"}`, w.Body.String())
+	require.Zero(t, domains.set)
 }
 
 // The wildcard matcher itself (x509.VerifyHostname semantics) is now the

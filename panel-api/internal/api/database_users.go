@@ -596,7 +596,7 @@ func (h *databaseUserHandler) addGrant(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	// A postgres grant is always full-access whatever level was requested.
@@ -612,7 +612,7 @@ func (h *databaseUserHandler) addGrant(c *gin.Context) {
 		return
 	}
 	if !authz.CanActOnResource(authz.FromClaims(claims), db.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "database_not_found"})
 		return
 	}
 
@@ -900,7 +900,7 @@ func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 
 	// Check authorization
 	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 
@@ -997,7 +997,7 @@ func (h *databaseUserHandler) updateGrant(c *gin.Context) {
 
 	// Check authorization
 	if !authz.CanActOnResource(authz.FromClaims(claims), du.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	// A postgres grant is always full-access whatever level was requested.

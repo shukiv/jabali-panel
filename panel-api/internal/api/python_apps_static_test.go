@@ -184,3 +184,14 @@ func TestPutStatic_ForbidsOtherUsersApp(t *testing.T) {
 		t.Fatalf("status = %d, want 404", w.Code)
 	}
 }
+
+func TestCreateApp_HidesAnotherAccountsDomain(t *testing.T) {
+	h := &pythonAppHandler{cfg: PythonAppHandlerConfig{
+		Domains: &staticFakeDomains{domain: &models.Domain{ID: "dom2", UserID: "u2"}},
+	}}
+	c, w := putStaticCtx(t, "", map[string]any{})
+	h.createApp(c, &auth.AccessClaims{UserID: "u1"}, &createPythonAppRequest{DomainID: "dom2"}, nil)
+	if w.Code != 404 || w.Body.String() != `{"error":"domain_not_found"}` {
+		t.Fatalf("got %d %s, want 404 domain_not_found", w.Code, w.Body.String())
+	}
+}
