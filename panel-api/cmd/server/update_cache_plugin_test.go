@@ -38,6 +38,24 @@ func TestUpdate_SyncsBundledCachePluginBeforeRefresh(t *testing.T) {
 	}
 }
 
+func TestUpdate_MigratesLegacyCacheACLBeforeRefresh(t *testing.T) {
+	src := stripLineComments(readGoSource(t, "update.go"))
+	migrate := strings.Index(src, `{"move cache sites off the legacy shared Redis user (JAB-62)", func() error {`)
+	refresh := strings.Index(src, `{"refresh jabali-cache plugin on cache-enabled sites (GH #613)", func() error {`)
+	if migrate < 0 || refresh < 0 || migrate > refresh {
+		t.Fatalf("migration step index=%d, refresh step index=%d; migration must precede refresh", migrate, refresh)
+	}
+	step := src[migrate:refresh]
+	for _, want := range []string{
+		`run("", defaultPanelBinPath, "app", "cache-doctor", "--migrate-acl", "--legacy-only")`,
+		`(legacy Redis user migration: %v -- the accounts named above keep their shared user)`,
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("migration prelude step must contain %q", want)
+		}
+	}
+}
+
 // The panel and the agent must agree on where the bundle lives.
 func TestBundledCachePluginDir_MatchesAgent(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "panel-agent", "internal", "commands", "wordpress_cache.go"))

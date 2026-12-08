@@ -166,7 +166,7 @@ jabali app cache-doctor [flags]
 **Flags:**
 
 - `--json` — emit a JSON report
-- `--migrate-acl` — re-provision every cache-enabled install to a per-install Redis ACL user, then reap orphaned legacy shared users (safe/idempotent)
+- `--migrate-acl` — re-provision every cache-enabled install to a per-install Redis ACL user, then reap orphaned legacy shared users (safe/idempotent). Updates now run this migration automatically for accounts that still have the legacy shared user.
 - `--repair` — re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)
 
 #### `jabali app cache-doctor-run`

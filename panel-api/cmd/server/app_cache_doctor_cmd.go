@@ -13,24 +13,145 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
+type cacheACLMigrationSummary struct {
+	Accounts    int
+	LegacyUsers int
+	Reaped      int
+	Skipped     int
+	Failed      int
+}
+
+var cacheDoctorSetApplicationCache = api.SetApplicationCache
+var cacheDoctorReapLegacySharedCacheACL = api.ReapLegacySharedCacheACL
+
+func cacheDoctorLegacySharedACLExists(ctx context.Context, rdb *redis.Client, osUser string) (bool, error) {
+	if rdb == nil {
+		return false, fmt.Errorf("Redis client is nil")
+	}
+	user, err := rdb.Do(ctx, "ACL", "GETUSER", "wp_"+osUser).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check legacy Redis ACL user: %w", err)
+	}
+	if user == nil {
+		return false, nil
+	}
+	return true, nil
+}
+
+func runCacheACLMigration(
+	ctx context.Context,
+	installs []models.ApplicationInstall,
+	usernames map[string]string,
+	cfg api.ApplicationHandlerConfig,
+	legacyOnly bool,
+	out io.Writer,
+	lookup func(context.Context, *redis.Client, string) (bool, error),
+	setCache func(context.Context, api.ApplicationHandlerConfig, string, bool, bool, string) error,
+	reap func(context.Context, *redis.Client, string) error,
+) (cacheACLMigrationSummary, error) {
+	accounts := make(map[string][]models.ApplicationInstall)
+	for _, in := range installs {
+		if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
+			continue
+		}
+		osUser := usernames[in.UserID]
+		if osUser == "" {
+			continue
+		}
+		accounts[osUser] = append(accounts[osUser], in)
+	}
+
+	var summary cacheACLMigrationSummary
+	summary.Accounts = len(accounts)
+	perUserOK := make(map[string]int, len(accounts))
+	eligible := make(map[string]bool, len(accounts))
+	for osUser, sites := range accounts {
+		if legacyOnly {
+			exists, err := lookup(ctx, cfg.Redis, osUser)
+			if err != nil {
+				summary.Failed++
+				fmt.Fprintf(out, "MIGRATE-ACL FAILED legacy-user lookup %s: %v\n", osUser, err)
+				continue
+			}
+			if !exists {
+				continue
+			}
+			summary.LegacyUsers++
+		}
+		eligible[osUser] = true
+		for _, in := range sites {
+			if err := setCache(ctx, cfg, in.ID, true, true, ""); err != nil {
+				summary.Failed++
+				fmt.Fprintf(out, "MIGRATE-ACL FAILED %s (%s): %v\n", in.ID, osUser, err)
+			} else {
+				perUserOK[osUser]++
+			}
+		}
+	}
+
+	for osUser, sites := range accounts {
+		if !eligible[osUser] {
+			continue
+		}
+		if perUserOK[osUser] == len(sites) {
+			if err := reap(ctx, cfg.Redis, osUser); err != nil {
+				fmt.Fprintf(out, "reap wp_%s: %v\n", osUser, err)
+			} else {
+				summary.Reaped++
+				cliAuditOK(ctx, "cache_acl_reap_shared", "cache_acl", "wp_"+osUser, nil)
+			}
+		} else {
+			summary.Skipped++
+			fmt.Fprintf(out, "SKIP reap wp_%s: %d/%d installs migrated (leaving shared user for un-migrated sibling)\n", osUser, perUserOK[osUser], len(sites))
+		}
+	}
+	if legacyOnly {
+		fmt.Fprintf(out, "migrate-acl: %d users, %d accounts with legacy user, %d reaped, %d skipped, %d migration failures\n", summary.Accounts, summary.LegacyUsers, summary.Reaped, summary.Skipped, summary.Failed)
+	} else {
+		fmt.Fprintf(out, "migrate-acl: %d users, %d reaped, %d skipped, %d install re-provision failures\n", summary.Accounts, summary.Reaped, summary.Skipped, summary.Failed)
+	}
+	if summary.Failed > 0 {
+		if legacyOnly {
+			return summary, fmt.Errorf("%d account(s) or install(s) failed ACL migration", summary.Failed)
+		}
+		return summary, fmt.Errorf("%d install(s) failed ACL migration", summary.Failed)
+	}
+	return summary, nil
+}
+
 func newAppCacheDoctorCmd() *cobra.Command {
-	var repair, jsonOut, migrateACL bool
+	var repair, jsonOut, migrateACL, legacyOnly bool
 	cmd := &cobra.Command{
-		Use:     "cache-doctor",
-		Short:   "Detect (and optionally --repair) drift on cache-enabled WordPress installs",
-		Args:    cobra.NoArgs,
-		PreRunE: requireDBAndAgent,
+		Use:   "cache-doctor",
+		Short: "Detect (and optionally --repair) drift on cache-enabled WordPress installs",
+		Args:  cobra.NoArgs,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			if legacyOnly && !migrateACL {
+				return fmt.Errorf("--legacy-only needs --migrate-acl")
+			}
+			return requireDBAndAgent(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if legacyOnly && !migrateACL {
+				return fmt.Errorf("--legacy-only needs --migrate-acl")
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Minute)
 			defer cancel()
 
@@ -152,9 +273,7 @@ func newAppCacheDoctorCmd() *cobra.Command {
 				// install on the legacy shared user must still migrate). Then reap the
 				// orphaned shared user, but ONLY after ALL of that user's installs
 				// re-provisioned this run — else a not-yet-migrated sibling loses cache.
-				perUserTotal := map[string]int{}
-				perUserOK := map[string]int{}
-				migFailed := 0
+				usernames := make(map[string]string)
 				for i := range installs {
 					in := installs[i]
 					if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
@@ -164,32 +283,10 @@ func newAppCacheDoctorCmd() *cobra.Command {
 					if uErr != nil || u == nil || u.Username == nil || *u.Username == "" {
 						continue
 					}
-					osUser := *u.Username
-					perUserTotal[osUser]++
-					if rErr := api.SetApplicationCache(ctx, repairCfg, in.ID, true, true, ""); rErr != nil {
-						migFailed++
-						fmt.Printf("MIGRATE-ACL FAILED %s (%s): %v\n", in.ID, osUser, rErr)
-					} else {
-						perUserOK[osUser]++
-					}
+					usernames[in.UserID] = *u.Username
 				}
-				reaped, skipped := 0, 0
-				for osUser, total := range perUserTotal {
-					if perUserOK[osUser] == total {
-						if rErr := api.ReapLegacySharedCacheACL(ctx, repairCfg.Redis, osUser); rErr != nil {
-							fmt.Printf("reap wp_%s: %v\n", osUser, rErr)
-						} else {
-							reaped++
-							cliAuditOK(ctx, "cache_acl_reap_shared", "cache_acl", "wp_"+osUser, nil)
-						}
-					} else {
-						skipped++
-						fmt.Printf("SKIP reap wp_%s: %d/%d installs migrated (leaving shared user for un-migrated sibling)\n", osUser, perUserOK[osUser], total)
-					}
-				}
-				fmt.Printf("migrate-acl: %d users, %d reaped, %d skipped, %d install re-provision failures\n", len(perUserTotal), reaped, skipped, migFailed)
-				if migFailed > 0 {
-					return fmt.Errorf("%d install(s) failed ACL migration", migFailed)
+				if _, err := runCacheACLMigration(ctx, installs, usernames, repairCfg, legacyOnly, cmd.OutOrStdout(), cacheDoctorLegacySharedACLExists, cacheDoctorSetApplicationCache, cacheDoctorReapLegacySharedCacheACL); err != nil {
+					return err
 				}
 			}
 
@@ -202,6 +299,7 @@ func newAppCacheDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&repair, "repair", false, "re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)")
 	cmd.Flags().BoolVar(&migrateACL, "migrate-acl", false, "re-provision every cache-enabled install to a per-install Redis ACL user, then reap orphaned legacy shared users (safe/idempotent)")
+	cmd.Flags().BoolVar(&legacyOnly, "legacy-only", false, "with --migrate-acl, only migrate accounts that still have a legacy shared Redis user")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit a JSON report")
 	return cmd
 }
