@@ -2075,6 +2075,14 @@ fi
 			}
 			return nil
 		}},
+		{"move cache sites off the legacy shared Redis user (JAB-62)", func() error {
+			// JAB-62: move sites that still use the account-wide Redis credential
+			// to their per-install ACL users before the plugin refresh runs.
+			if err := run("", defaultPanelBinPath, "app", "cache-doctor", "--migrate-acl", "--legacy-only"); err != nil {
+				fmt.Printf("  (legacy Redis user migration: %v -- the accounts named above keep their shared user)\n", err)
+			}
+			return nil
+		}},
 		{"refresh jabali-cache plugin on cache-enabled sites (GH #613)", func() error {
 			// Existing cache-enabled sites only pick up a new plugin version
 			// on a cache re-toggle. Sweep them here so `jabali update` bumps
