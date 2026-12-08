@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
@@ -121,11 +122,7 @@ func TestVhostTemplate_ExtraBypass(t *testing.T) {
 func TestVhostTemplate_CookieGateAllowsWooAttributionCookies(t *testing.T) {
 	t.Parallel()
 	out := renderQAllowVhost(t, canonicalCacheVhostData())
-	m := regexp.MustCompile(`if \(\$http_cookie ~\* "([^"]+)"\) \{ set \$jabali_skip 0; \}`).FindStringSubmatch(out)
-	if m == nil {
-		t.Fatal("cookie gate not found in the rendered vhost")
-	}
-	gate := regexp.MustCompile("(?i)" + m[1]) // ~* is case-insensitive
+	gate := renderedCookieGate(t, out)
 	for cookie, cacheable := range map[string]bool{
 		"sbjs_migrations=1418474375998%3D1; sbjs_current_add=fd%3D2026; sbjs_first=typ%3Dtypein; sbjs_udata=vst%3D1; sbjs_session=pgs%3D1": true,
 		"_ga=GA1.1.1.1; sbjs_current=typ%3Dorganic":                      true,
@@ -148,11 +145,7 @@ func TestVhostTemplate_CookieGateAllowsWooAttributionCookies(t *testing.T) {
 func TestVhostTemplate_CookieGateAllowsCloudflareCookies(t *testing.T) {
 	t.Parallel()
 	out := renderQAllowVhost(t, canonicalCacheVhostData())
-	m := regexp.MustCompile(`if \(\$http_cookie ~\* "([^"]+)"\) \{ set \$jabali_skip 0; \}`).FindStringSubmatch(out)
-	if m == nil {
-		t.Fatal("cookie gate not found in the rendered vhost")
-	}
-	gate := regexp.MustCompile("(?i)" + m[1])
+	gate := renderedCookieGate(t, out)
 	for cookie, cacheable := range map[string]bool{
 		"__cf_bm=Xy.z-1764100000-1.0.1.1-AbC":                           true,
 		"_cfuvid=AbC.dEf-1764100000000-0.0.1.1-604800000":               true,
@@ -165,6 +158,66 @@ func TestVhostTemplate_CookieGateAllowsCloudflareCookies(t *testing.T) {
 		"cf_clearance_extra=1": false,
 		"x_cfuvid=1":           false,
 	} {
+		if got := gate.MatchString(cookie); got != cacheable {
+			t.Errorf("cookie %q: cacheable=%v, want %v", cookie, got, cacheable)
+		}
+	}
+}
+
+func renderedCookieGate(t *testing.T, out string) *regexp.Regexp {
+	t.Helper()
+	m := regexp.MustCompile(`if \(\$http_cookie ~\* "([^"]+)"\) \{ set \$jabali_skip 0; \}`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatal("cookie gate not found in the rendered vhost")
+	}
+	// RE2 never backtracks, and the atomic group does not change matches here because each repeat must end at the next ';' or the end.
+	return regexp.MustCompile("(?i)" + strings.ReplaceAll(m[1], "(?>", "(?:"))
+}
+
+func TestVhostTemplate_CookieGateCannotBacktrack(t *testing.T) {
+	t.Parallel()
+	out := renderQAllowVhost(t, canonicalCacheVhostData())
+	var gateLines []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, `if ($http_cookie ~* `) {
+			gateLines = append(gateLines, line)
+			if !strings.Contains(line, `"^(?>`) {
+				t.Errorf("cookie gate must begin its repeat with an atomic group: %s", line)
+			}
+			if strings.Contains(line, `;?\s*)+$`) {
+				t.Errorf("cookie gate contains the old backtracking tail: %s", line)
+			}
+		}
+	}
+	if len(gateLines) != 2 {
+		t.Errorf("found %d cookie-gate lines, want 2", len(gateLines))
+	}
+
+	gate := renderedCookieGate(t, out)
+	cases := map[string]bool{
+		"_ga=GA1.1.123; _gid=GA1.1.456; _fbp=fb.1.1700.99": true,
+		"_ga=GA1.1.123;":  true,
+		"_ga=GA1.1.123; ": true,
+		"_ga=1;_gid=2":    true,
+		"_ga=1.1.1; wordpress_logged_in_abc=admin|123": false,
+		"PHPSESSID=abc; _ga=1":                         false,
+		" ":                                            false,
+		"_ga":                                          false,
+	}
+	var longHeader strings.Builder
+	longHeader.WriteString("_gcl_aw=")
+	longHeader.WriteString(strings.Repeat("a", 100))
+	longHeader.WriteString("; _fbc=")
+	longHeader.WriteString(strings.Repeat("b", 80))
+	for i := 0; i < 14; i++ {
+		longHeader.WriteString("; _ga_X")
+		longHeader.WriteString(strconv.Itoa(i))
+		longHeader.WriteString("=GS1.1.17000.1.1.17000.0.0.0")
+	}
+	longHeader.WriteString("; wp_lang=he_IL")
+	cases[longHeader.String()] = false
+
+	for cookie, cacheable := range cases {
 		if got := gate.MatchString(cookie); got != cacheable {
 			t.Errorf("cookie %q: cacheable=%v, want %v", cookie, got, cacheable)
 		}
