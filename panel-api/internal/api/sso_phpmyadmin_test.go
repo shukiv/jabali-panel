@@ -177,7 +177,8 @@ func TestSSO_IssueToken_SecondClick(t *testing.T) {
 	assert.Equal(t, 0, mockAgent.callCount, "agent should not be called when shadow account exists")
 }
 
-// TestSSO_IssueToken_NotAuthorized tests ownership check: 403 if database doesn't belong to user.
+// TestSSO_IssueToken_NotAuthorized hides another tenant's database from tenants but
+// keeps the admin refusal because SSO must not widen what an admin can open.
 func TestSSO_IssueToken_NotAuthorized(t *testing.T) {
 	key := generateTestKeySSOPhpMyAdmin(t)
 
@@ -229,6 +230,18 @@ func TestSSO_IssueToken_NotAuthorized(t *testing.T) {
 
 	h.issueSSOToken(c)
 
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String())
+
+	adminClaims := &auth.AccessClaims{UserID: "admin", IsAdmin: true}
+	ginctx.SetClaims(c, adminClaims)
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/sso/phpmyadmin", bytes.NewReader(bodyJSON))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("Origin", "http://example.com")
+	ginctx.SetClaims(c, adminClaims)
+	h.issueSSOToken(c)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 

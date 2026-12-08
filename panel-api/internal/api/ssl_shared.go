@@ -232,7 +232,7 @@ func (h *sslHandler) attachSharedCert(c *gin.Context) {
 	}
 	claims := ginctx.Claims(c)
 	if cert.UserID != nil && !authz.CanActOnResource(authz.FromClaims(claims), *cert.UserID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden", "detail": "not your certificate"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "certificate_not_found"})
 		return
 	}
 	if !sharedCertCoversHost(cert.SANs, domain.Name) {
