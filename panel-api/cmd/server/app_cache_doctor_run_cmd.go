@@ -21,6 +21,8 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
+var cacheDoctorRunLegacyMigration = migrateLegacyCacheACL
+
 func newAppCacheDoctorRunCmd() *cobra.Command {
 	var kind string
 	cmd := &cobra.Command{
@@ -31,7 +33,8 @@ cache_doctor_runs row visible in the admin Cache page. --kind doctor (default)
 detects drift read-only; repair re-provisions drifted installs; refresh updates
 the jabali-cache plugin fleet-wide. Runs the same executor as the GUI trigger.
 Invoked hourly by jabali-cache-doctor.timer. With no WordPress site that has
-the page cache on, it records nothing.`,
+the page cache on, it records nothing. The repair sweep also moves sites off a
+legacy shared Redis user.`,
 		Args:    cobra.NoArgs,
 		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -88,6 +91,11 @@ func runRecordedCacheDoctor(ctx context.Context, cfg api.ApplicationHandlerConfi
 		run.ID, run.Kind, run.Checked, run.Total, run.Drifted, run.Repaired, run.Refreshed, run.Failed)
 	if run.FirstError != "" {
 		fmt.Fprintf(out, "  first error: %s\n", run.FirstError)
+	}
+	if kind == models.CacheDoctorKindRepair {
+		if err := cacheDoctorRunLegacyMigration(ctx, cfg, out); err != nil {
+			fmt.Fprintf(out, "legacy Redis user migration: %v\n", err)
+		}
 	}
 	return nil
 }
