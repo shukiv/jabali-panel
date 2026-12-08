@@ -413,7 +413,7 @@ func writeVersionPinFile(username, version string) error {
 		return fmt.Errorf("failed to create version pin dir: %w", err)
 	}
 	verPinPath := filepath.Join(verPinRoot, username)
-	if err := os.WriteFile(verPinPath, []byte(version+"\n"), 0644); err != nil {
+	if err := writeFileAtomically(verPinPath, []byte(version+"\n"), 0644); err != nil {
 		return fmt.Errorf("failed to write version pin: %w", err)
 	}
 	return nil
@@ -450,7 +450,7 @@ process_control_timeout = 10s
 include=%s
 `, username, username, processMaxLine, poolConfigPath)
 
-	if err := os.WriteFile(fpmConfPath, []byte(confContent), 0644); err != nil {
+	if err := writeFileAtomically(fpmConfPath, []byte(confContent), 0644); err != nil {
 		return fmt.Errorf("failed to write per-user fpm config: %w", err)
 	}
 	return nil
@@ -723,20 +723,12 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// being upserted should be deleted-and-rewritten. The `additive`
 	// flag toggles between the two: additive=true leaves other-version
 	// pools intact; additive=false (legacy default) wipes everything.
-	var keep []string
-	if p.Additive || isVersioned {
-		keep = append(keep, p.PHPVersion)
-	}
+	// The pool file written by this apply must survive cleanup even for the
+	// legacy non-additive default-pool path.
+	keep := []string{p.PHPVersion}
 	// A versioned slug's glob (jabali-<user>-php<ver>.conf) only ever matches
 	// its own single version dir, so this never touches the default pool or
 	// any sibling version — it just rewrites this slug's own file.
-	_, err = globDeletePoolFiles(slug, keep...)
-	if err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to clean stale pools: %v", err),
-		}
-	}
 
 	// Build pool config path and socket path.
 	// Support JABALI_PHP_POOL_CONFIG_DIR env var for testing.
@@ -880,11 +872,19 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	// Write the pool config file.
-	if err := os.WriteFile(poolConfigPath, []byte(conf), 0644); err != nil {
+	// Atomically replace the pool config before deleting stale versions, so
+	// render and write failures always leave a usable pool file on disk.
+	if err := writeFileAtomically(poolConfigPath, []byte(conf), 0644); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write pool config: %v", err),
+		}
+	}
+	_, err = globDeletePoolFiles(slug, keep...)
+	if err != nil {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInternal,
+			Message: fmt.Sprintf("failed to clean stale pools: %v", err),
 		}
 	}
 
