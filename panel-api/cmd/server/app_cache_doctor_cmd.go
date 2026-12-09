@@ -51,6 +51,34 @@ func runCacheDoctorDriftScan(legacyOnly bool, scan func()) {
 	}
 }
 
+func cacheDoctorUsernames(ctx context.Context, installs []models.ApplicationInstall, userRepo repository.UserRepository) map[string]string {
+	usernames := make(map[string]string)
+	for i := range installs {
+		in := installs[i]
+		if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
+			continue
+		}
+		u, err := userRepo.FindByID(ctx, in.UserID)
+		if err != nil || u == nil || u.Username == nil || *u.Username == "" {
+			continue
+		}
+		usernames[in.UserID] = *u.Username
+	}
+	return usernames
+}
+
+func migrateLegacyCacheACL(ctx context.Context, cfg api.ApplicationHandlerConfig, out io.Writer) error {
+	installs, _, err := repository.NewApplicationInstallRepository(sharedDB).List(ctx, repository.ListOptions{Limit: 100000})
+	if err != nil {
+		return fmt.Errorf("list installs for legacy Redis user migration: %w", err)
+	}
+	usernames := cacheDoctorUsernames(ctx, installs, repository.NewUserRepository(sharedDB))
+	if _, err := runCacheACLMigration(ctx, installs, usernames, cfg, true, out, cacheDoctorLegacySharedACLExists, cacheDoctorSetApplicationCache, cacheDoctorReapLegacySharedCacheACL); err != nil {
+		return fmt.Errorf("migrate legacy Redis users: %w", err)
+	}
+	return nil
+}
+
 func cacheDoctorLegacySharedACLExists(ctx context.Context, rdb *redis.Client, osUser string) (bool, error) {
 	if rdb == nil {
 		return false, fmt.Errorf("Redis client is nil")
@@ -285,18 +313,7 @@ func newAppCacheDoctorCmd() *cobra.Command {
 				// install on the legacy shared user must still migrate). Then reap the
 				// orphaned shared user, but ONLY after ALL of that user's installs
 				// re-provisioned this run — else a not-yet-migrated sibling loses cache.
-				usernames := make(map[string]string)
-				for i := range installs {
-					in := installs[i]
-					if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
-						continue
-					}
-					u, uErr := userRepo.FindByID(ctx, in.UserID)
-					if uErr != nil || u == nil || u.Username == nil || *u.Username == "" {
-						continue
-					}
-					usernames[in.UserID] = *u.Username
-				}
+				usernames := cacheDoctorUsernames(ctx, installs, userRepo)
 				if _, err := runCacheACLMigration(ctx, installs, usernames, repairCfg, legacyOnly, cmd.OutOrStdout(), cacheDoctorLegacySharedACLExists, cacheDoctorSetApplicationCache, cacheDoctorReapLegacySharedCacheACL); err != nil {
 					return err
 				}
