@@ -42,13 +42,20 @@ if [ ! -d "$(dirname "$OUT")" ]; then
   exit 0
 fi
 
+# yr follows an include relative to its working directory, and this runs as
+# root. An empty --include-dir makes every include fail to resolve (yr refuses
+# absolute and ../ paths there), so a rule file can never pull in another file.
+noinc=$(mktemp -d) || exit 1
+tmp=""
+trap 'rmdir "$noinc"; [ -n "$tmp" ] && rm -f "$tmp"' EXIT
+
 args=()
 skipped=0
 add() { # add <namespace prefix> <file>
   local base ns
   base=$(basename "$2")
   ns="$1_$(printf '%s' "${base%.*}" | tr -c 'A-Za-z0-9_' '_')"
-  if "$YR" compile -o /dev/null "$2" >/dev/null 2>&1; then
+  if "$YR" compile --include-dir "$noinc" -o /dev/null "$2" >/dev/null 2>&1; then
     args+=("$ns:$2")
   else
     log "skipped $2: yr cannot compile it on its own"
@@ -77,8 +84,7 @@ if [ ${#args[@]} -eq 0 ]; then
 fi
 
 tmp=$(mktemp "$OUT.XXXXXX") || exit 1
-trap 'rm -f "$tmp"' EXIT
-if ! err=$("$YR" compile -o "$tmp" "${args[@]}" 2>&1 >/dev/null); then
+if ! err=$("$YR" compile --include-dir "$noinc" -o "$tmp" "${args[@]}" 2>&1 >/dev/null); then
   log "compile failed, keeping the previous $OUT: $err"
   exit 1
 fi
@@ -88,5 +94,5 @@ if ! "$YR" scan -C "$tmp" /dev/null >/dev/null 2>&1; then
 fi
 chmod 0644 "$tmp"
 mv -f "$tmp" "$OUT"
-trap - EXIT
+tmp=""
 log "built $OUT from ${#args[@]} rule files ($skipped skipped)"

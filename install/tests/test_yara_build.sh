@@ -26,12 +26,26 @@ trap 'rm -rf "$tmp"' EXIT
 
 cat >"$tmp/yr" <<'EOF'
 #!/bin/bash
-# fake yr: "compile -o OUT [ns:]file..." fails on a file containing BADRULE;
-# FAIL_COMBINED fails any multi-file compile. "scan" always succeeds.
+# fake yr: "compile --include-dir DIR -o OUT [ns:]file..." fails on a file
+# containing BADRULE, and on an include unless DIR holds the included file
+# (never: the build passes an empty dir). FAIL_COMBINED fails any multi-file
+# compile. Every call is logged to $YRLOG. "scan" always succeeds.
+echo "$*" >>"$YRLOG"
 case "$1" in
   compile)
-    shift; [ "$1" = -o ] || exit 2; out=$2; shift 2
-    for a in "$@"; do grep -q BADRULE "${a#*:}" && { echo "error: bad rule" >&2; exit 1; }; done
+    shift; inc=""
+    if [ "$1" = --include-dir ]; then
+      inc=$2; shift 2
+      [ -z "$(ls -A "$inc")" ] || echo "include dir not empty" >>"$YRLOG"
+    fi
+    [ "$1" = -o ] || exit 2; out=$2; shift 2
+    for a in "$@"; do
+      grep -q BADRULE "${a#*:}" && { echo "error: bad rule" >&2; exit 1; }
+      f=$(sed -n 's/^include "\(.*\)"$/\1/p' "${a#*:}")
+      if [ -n "$f" ] && ! { [ -n "$inc" ] && [ -f "$inc/$f" ]; }; then
+        echo "error[E043]: include file not found" >&2; exit 1
+      fi
+    done
     if [ -n "${FAIL_COMBINED:-}" ] && [ $# -gt 1 ]; then echo "error: combined" >&2; exit 1; fi
     [ "$out" = /dev/null ] || printf '%s\n' "$@" >"$out"
     exit 0 ;;
@@ -40,6 +54,7 @@ esac
 exit 2
 EOF
 chmod +x "$tmp/yr"
+export YRLOG=$tmp/yr.log
 
 sb=$tmp/sb; admin=$tmp/admin; out=$tmp/sigs/compiled.yarc
 mkdir -p "$sb" "$admin" "$tmp/sigs"
@@ -51,6 +66,7 @@ echo 'not a rule file' >"$sb/README.md"
 echo 'rule mine { condition: true }' >"$admin/mine.yar"
 echo 'rule off { condition: true }' >"$admin/off.yar.disabled"
 echo 'BADRULE' >"$admin/broken.yara"
+printf 'include "etc/shadow"\nrule i { condition: true }\n' >"$admin/incl.yar"
 
 runb() { bash "$build" --sigbase "$sb" --admin "$admin" --out "$out" --yr "$tmp/yr" 2>"$tmp/err"; }
 
@@ -60,7 +76,10 @@ for want in "sb_gen_webshells:$sb/gen_webshells.yar" "sb_apt_laudanum_webshells:
             "sb_thor_webshells:$sb/thor-webshells.yar" "sb_crime_x:$sb/crime_x.yara" "admin_mine:$admin/mine.yar"; do
   grep -qxF "$want" "$out" || { echo "FAIL: compiled set lacks $want"; fail=1; }
 done
-for bad in apt_foo_backdoor gen_ext_vars README off.yar broken.yara; do
+grep -q "skipped $admin/incl.yar" "$tmp/err" || { echo "FAIL: a rule with an include must be skipped: the include must not resolve (yr runs as root)"; fail=1; }
+if grep '^compile' "$YRLOG" | grep -v -q -- '--include-dir'; then echo "FAIL: every yr compile must pass an empty --include-dir"; fail=1; fi
+if grep -q 'include dir not empty' "$YRLOG"; then echo "FAIL: the --include-dir must be empty"; fail=1; fi
+for bad in apt_foo_backdoor gen_ext_vars README off.yar broken.yara incl.yar; do
   if grep -q "$bad" "$out"; then echo "FAIL: compiled set must not include $bad"; fail=1; fi
 done
 grep -q "skipped $sb/gen_ext_vars.yar" "$tmp/err" || { echo "FAIL: skipped signature-base file not named in the log"; fail=1; }
