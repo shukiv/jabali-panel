@@ -288,6 +288,11 @@ is picked up on the next reconciler pass, within a minute.
 
 ## Additional hardening
 
+- **Another account's data looks like missing data** — when a request names
+  something that belongs to another account (an id in the URL path, the query
+  string or the request body), the panel answers `404 Not Found`, exactly as it
+  does for an id that doesn't exist. A user can't probe which ids exist on the
+  server. API clients that expected `403` for this case now get `404`.
 - **Step-up auth for high-risk admin tools** — the admin File Manager
   and Root Terminal require a fresh (recent-auth / MFA) re-authentication before
   they open, so a stolen session alone can't reach a root shell or the whole

@@ -16,6 +16,8 @@ Per-user pools mean:
 - Per-user `memory_limit`, `upload_max_filesize`, etc. (managed in the panel UI under PHP Settings).
 - Per-user worker counts (computed from the user's package).
 
+A pool change reloads PHP-FPM gracefully: requests that are already running get up to 10 seconds to finish before the old workers stop.
+
 ### Workers per site
 
 Every site on an account gets its own worker cap inside the account's pool, so
