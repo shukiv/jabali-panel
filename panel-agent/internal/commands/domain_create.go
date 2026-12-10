@@ -343,6 +343,12 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # with a ^~ prefix location in the domain's raw directives.
     location ~ /wp-content/uploads/woocommerce_uploads/ { internal; }
     location ~ /wp-content/(?:uploads/(?:wc-logs|funnelkit)|ai1wm-backups)/ { deny all; }
+    # Uploads are data, never code: a .php under WordPress's uploads folder or
+    # Drupal's public files folder is refused instead of run, so a web shell
+    # dropped through a vulnerable upload form can't execute. Case-insensitive
+    # and with a trailing /path too (PATH_INFO), and before the PHP locations
+    # so it wins over them.
+    location ~* /(?:wp-content/uploads|sites/[^/]+/files)/.*\.php(?:/|$) { deny all; }
 {{ if and .InterceptErrors .HasPHP }}
     # GH #879: with interception on, the PHP locations carry a 50x-ONLY
     # error_page set (so FPM 404s pass through to the app). That also
