@@ -136,12 +136,6 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   deny /run/dbus/system_bus_socket rw,
   deny /var/run/dbus/system_bus_socket rw,
 
-  # Site-specific rules, kept across updates: jabali update overwrites this
-  # file but not /etc/apparmor.d/local/usr.local.libexec.jabali.fpm-exec. After editing that
-  # file, reload with: apparmor_parser -r /etc/apparmor.d/usr.local.libexec.jabali.fpm-exec
-  # A deny rule above still wins over an allow rule added there.
-  include if exists <local/usr.local.libexec.jabali.fpm-exec>
-
   # The upload check: read the upload (PHP writes it to /tmp), scan it with
   # yr and the public rule set, log a match. No write, no network.
   profile upload_scan flags=(attach_disconnected) {
@@ -162,4 +156,10 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
     @{PROC}/@{pid}/cgroup r,
     @{PROC}/@{pid}/mountinfo r,
   }
+
+  # Site-specific rules, kept across updates: jabali update overwrites this
+  # file but not /etc/apparmor.d/local/usr.local.libexec.jabali.fpm-exec. After editing that
+  # file, reload with: apparmor_parser -r /etc/apparmor.d/usr.local.libexec.jabali.fpm-exec
+  # A deny rule above still wins over an allow rule added there.
+  include if exists <local/usr.local.libexec.jabali.fpm-exec>
 }
