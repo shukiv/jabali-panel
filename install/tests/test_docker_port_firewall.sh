@@ -167,6 +167,12 @@ printf 'ENABLED=no\n' >"$tmp/ufw.conf"
 o=$(runfw)
 absent ufw-off "$o" "^-A $C"
 printf 'ENABLED=yes\n' >"$tmp/ufw.conf"
+# IPV6=no: UFW then accepts IPv6 on loopback only, so Docker's IPv6 ports close.
+sed -i 's/^IPV6=yes/IPV6=no/' "$tmp/default"
+o=$(runfw)
+[[ "$(section 6 "$o" | grep -- "^-A $C")" == "$closed" ]] || { echo "FAIL: IPV6=no must give the fail-closed IPv6 chain"; fail=1; }
+check ipv6-off "$(section 4 "$o")" "-A $C -p tcp -m conntrack --ctorigdstport 22 -j RETURN"
+sed -i 's/^IPV6=no/IPV6=yes/' "$tmp/default"
 sed -i 's/DEFAULT_INPUT_POLICY="DROP"/DEFAULT_INPUT_POLICY="ACCEPT"/' "$tmp/default"
 o=$(runfw)
 absent accept-policy "$o" "^-A $C -j DROP$"

@@ -35,6 +35,12 @@ func TestRunDockerCompose_UpRefreshesPortFirewall(t *testing.T) {
 	}
 
 	calls = nil
+	_, _ = runDockerCompose(context.Background(), t.TempDir(), "down", "-v")
+	if len(calls) != 2 || calls[1] != fw {
+		t.Fatalf("down must run compose then the port filter, got %q", calls)
+	}
+
+	calls = nil
 	_, _ = runDockerCompose(context.Background(), t.TempDir(), "ps", "--format", "json")
 	if len(calls) != 1 {
 		t.Fatalf("ps must not run the port filter, got %q", calls)

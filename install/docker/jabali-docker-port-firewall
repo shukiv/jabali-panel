@@ -235,7 +235,7 @@ def build(ufw_dir, ufw_conf, ufw_default, containers):
     out = {}
     for fam in (4, 6):
         if fam == 6 and defaults.get("IPV6", "yes") == "no":
-            out[fam] = []  # UFW does not filter IPv6 here either
+            out[fam] = fail_closed_lines()  # UFW then accepts IPv6 on loopback only
             continue
         lines = head_lines()
         for r in rules[fam]:
@@ -263,6 +263,9 @@ def run(cmd, data=None):
 
 def apply_family(fam, lines):
     tool = "iptables" if fam == 4 else "ip6tables"
+    if fam == 6 and run([tool, "-S", "FORWARD"]).returncode != 0:
+        log("ip6tables is not usable here (no IPv6 netfilter); skipping IPv6")
+        return True
     run([tool, "-N", "DOCKER-USER"])  # exists already on a running Docker: fine
     res = run([tool + "-restore", "--noflush"], restore_payload(lines))
     if res.returncode != 0:

@@ -537,8 +537,9 @@ func composeCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // the combined stdout+stderr, plus any exec error.
 func runDockerCompose(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := composeCommand(ctx, dir, args...).CombinedOutput()
-	if len(args) > 0 && args[0] == "up" {
-		// Even a failed up can leave containers running with their ports.
+	if len(args) > 0 && (args[0] == "up" || args[0] == "down") {
+		// Even a failed up can leave containers running with their ports;
+		// down drops a removed app's public ports from the filter.
 		refreshDockerPortFirewall(ctx)
 	}
 	return string(out), err
@@ -548,8 +549,9 @@ func runDockerCompose(ctx context.Context, dir string, args ...string) (string, 
 // ensure_docker_port_firewall). A var so tests can point it elsewhere.
 var dockerPortFirewall = "/usr/local/bin/jabali-docker-port-firewall"
 
-// refreshDockerPortFirewall re-runs the filter after `compose up`, so a port the
-// admin made public for this app opens now, not at the next docker restart.
+// refreshDockerPortFirewall re-runs the filter after `compose up`/`down`, so a
+// port the admin made public for an app opens (or closes) now, not at the next
+// docker restart.
 // The filter fails closed, so an error only leaves that port closed: log it.
 func refreshDockerPortFirewall(ctx context.Context) {
 	if _, err := os.Stat(dockerPortFirewall); err != nil {
