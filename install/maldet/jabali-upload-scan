@@ -23,14 +23,14 @@ f=${1-}
 [ -s "$RULES" ] && [ -x "$YR" ] || exit 0
 
 # A match is a "namespace:rule path" line on stdout; yr's exit code says
-# nothing about matches, and an error or timeout prints none.
+# nothing about matches, and an error or timeout prints none. Any other line
+# is not a match.
 out=$("$YR" scan -C -w --disable-console-logs -e -p 1 -a 10 -z 16777216 "$RULES" "$f" 2>/dev/null)
-[ -n "$out" ] || exit 0
-
 rules=""
 while read -r r _; do
-  [ -n "$r" ] && rules+="${rules:+,}$r"
+  [[ $r =~ ^[A-Za-z0-9_]+:[A-Za-z0-9_]+$ ]] && rules+="${rules:+,}$r"
 done <<<"$out"
+[ -n "$rules" ] || exit 0
 clean() { # printable ASCII without quotes, at most 200 bytes
   local v=${1//[^[:print:]]/?}
   v=${v//\"/?}

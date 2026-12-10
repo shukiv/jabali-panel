@@ -6,12 +6,14 @@
 #
 # Asserts (fake yr + logger, no host mutation):
 #   1. a match exits 1 and logs the rule names and a cleaned file name; no match,
-#      a yr error, missing/empty rules, missing yr or file all exit 0; it runs
+#      other yr output, a yr error, missing/empty rules, missing yr or file all
+#      exit 0; it runs
 #      with Snuffleupagus's bare environment (no PATH);
 #   2. yr gets the compiled public set, one thread, a timeout and a size cap;
 #   3. the rule names the installed script; install.sh installs it before the
 #      bundle sync on install and update, only when it changed; the fpm
-#      AppArmor profile lets PHP run it.
+#      AppArmor profile runs it in a child profile, so tenant PHP itself still
+#      can't start yr or logger.
 #
 # Run from repo root:
 #     bash install/tests/test_upload_scan.sh
@@ -30,6 +32,7 @@ cat >"$tmp/yr" <<'EOF'
 echo "$*" >>"$YRLOG"
 f=${!#}
 grep -q BROKEN "$f" && { echo "error: scan failed" >&2; exit 1; }
+grep -q NOISE "$f" && { echo "1 file(s) scanned"; echo "warning: slow rule"; }
 grep -q EVIL "$f" && { echo "sb_gen:WEBSHELL_A $f"; echo "rfxn:php_b $f"; }
 exit 0
 EOF
@@ -43,6 +46,7 @@ echo compiled >"$tmp/upload.yarc"
 echo '<?php EVIL ?>' >"$tmp/evil"
 echo 'just a picture' >"$tmp/clean"
 echo 'EVIL BROKEN' >"$tmp/broken"
+echo 'NOISE' >"$tmp/noise"
 YRLOG=$tmp/yr.log LOGLOG=$tmp/log.log
 
 # Snuffleupagus passes exactly these four variables and nothing else.
@@ -66,6 +70,7 @@ grep -qF 'file="sh?ell?.php"' <<<"$log" || { echo "FAIL: the file name must be l
 : >"$LOGLOG"
 [[ "$(rc runs "$tmp/upload.yarc" "$tmp/yr" "$tmp/clean")" == 0 ]] || { echo "FAIL: no match must exit 0"; fail=1; }
 [[ "$(rc runs "$tmp/upload.yarc" "$tmp/yr" "$tmp/broken")" == 0 ]] || { echo "FAIL: a yr error must exit 0 (never block on a scanner problem)"; fail=1; }
+[[ "$(rc runs "$tmp/upload.yarc" "$tmp/yr" "$tmp/noise")" == 0 ]] || { echo "FAIL: only namespace:rule lines are matches; other output must exit 0"; fail=1; }
 [[ ! -s "$LOGLOG" ]] || { echo "FAIL: only a match is logged: $(cat "$LOGLOG")"; fail=1; }
 
 : >"$YRLOG"
@@ -106,11 +111,24 @@ for f in install_snuffleupagus provision_new_software; do
     || { echo "FAIL: $f must install the script before the bundle sync (got: $order)"; fail=1; }
 done
 
+# Tenant PHP runs the script in a child profile: the worker itself must not
+# gain yr or logger (an enforced profile lets PHP start only sh and cat).
 profile=install/apparmor/usr.local.libexec.jabali.fpm-exec
 block=$(awk '/^profile jabali-fpm-app /{on=1} on{print} on && /^}/{exit}' "$profile")
-for want in '/usr/local/libexec/jabali/jabali-upload-scan rix,' '/usr/local/bin/yr rix,' '/usr/bin/logger rix,' '/var/lib/jabali/yara/upload.yarc r,'; do
-  grep -qxF "  $want" <<<"$block" || { echo "FAIL: jabali-fpm-app lacks '$want'"; fail=1; }
+child=$(awk '/^  profile upload_scan /{on=1} on{print} on && /^  }/{exit}' "$profile")
+grep -qxF '  /usr/local/libexec/jabali/jabali-upload-scan Cx -> upload_scan,' <<<"$block" \
+  || { echo "FAIL: jabali-fpm-app must run the script in its upload_scan child"; fail=1; }
+parent=$(grep -v -F -x -f <(printf '%s\n' "$child") <<<"$block")
+for bin in /usr/local/bin/yr /usr/bin/logger /var/lib/jabali/yara/upload.yarc; do
+  if grep -qF "$bin" <<<"$parent"; then echo "FAIL: tenant PHP itself must not get $bin"; fail=1; fi
 done
+for want in '/usr/local/libexec/jabali/jabali-upload-scan r,' '/usr/bin/bash rix,' '/usr/local/bin/yr rix,' \
+            '/usr/bin/logger rix,' '/var/lib/jabali/yara/upload.yarc r,' '/tmp/** r,'; do
+  grep -qxF "    $want" <<<"$child" || { echo "FAIL: upload_scan child lacks '$want'"; fail=1; }
+done
+if grep -qE '^\s+[^#].* [a-z]*w[a-z]*,$' <<<"$(grep -v -E 'dev-log w,|/dev/log w,' <<<"$child")"; then
+  echo "FAIL: the upload_scan child must not write files"; fail=1
+fi
 
 if [[ "$fail" -ne 0 ]]; then exit 1; fi
 echo "OK: PHP uploads are YARA-scanned; a match exits 1, every scanner problem exits 0"
