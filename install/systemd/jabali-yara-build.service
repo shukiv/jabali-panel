@@ -1,0 +1,8 @@
+[Unit]
+Description=Build the YARA rule set maldet loads (signature-base and admin rules)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/jabali/jabali-yara-build
+Nice=15
+IOSchedulingClass=idle

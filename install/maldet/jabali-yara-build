@@ -1,0 +1,92 @@
+#!/bin/bash
+# jabali-yara-build: build /usr/local/maldetect/sigs/compiled.yarc, the one
+# extra YARA rule set maldet loads, from signature-base and the admin's rules
+# in /etc/jabali/yara.
+#
+# Why compiled: maldet runs one `yr scan` pass over every file for EACH loose
+# rule file in custom.yara.d, and ignores sub-directories there. Hundreds of
+# signature-base files as loose files would mean hundreds of passes; as one
+# compiled set it is a single pass. Each source file gets its own namespace, so
+# rule names may repeat across files.
+#
+# A file that yr cannot compile on its own is skipped and named in the log
+# (some signature-base rules need external variables maldet never sets).
+# signature-base's apt_* files (mostly Windows nation-state tooling) are left
+# out, except its webshell ones. If the build fails, the old compiled.yarc stays.
+#
+# Usage: jabali-yara-build [--sigbase DIR] [--admin DIR] [--out FILE] [--yr PATH]
+set -u
+
+SB=/opt/jabali/signature-base/yara
+ADMIN=/etc/jabali/yara
+OUT=/usr/local/maldetect/sigs/compiled.yarc
+YR=/usr/local/bin/yr
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sigbase) SB=$2; shift 2 ;;
+    --admin) ADMIN=$2; shift 2 ;;
+    --out) OUT=$2; shift 2 ;;
+    --yr) YR=$2; shift 2 ;;
+    *) echo "usage: $0 [--sigbase DIR] [--admin DIR] [--out FILE] [--yr PATH]" >&2; exit 2 ;;
+  esac
+done
+
+log() { echo "jabali-yara-build: $*" >&2; }
+
+if [ ! -x "$YR" ]; then
+  log "$YR not found; maldet only reads compiled rules built by yr, nothing to build"
+  exit 0
+fi
+if [ ! -d "$(dirname "$OUT")" ]; then
+  log "$(dirname "$OUT") missing (maldet not installed); nothing to build"
+  exit 0
+fi
+
+args=()
+skipped=0
+add() { # add <namespace prefix> <file>
+  local base ns
+  base=$(basename "$2")
+  ns="$1_$(printf '%s' "${base%.*}" | tr -c 'A-Za-z0-9_' '_')"
+  if "$YR" compile -o /dev/null "$2" >/dev/null 2>&1; then
+    args+=("$ns:$2")
+  else
+    log "skipped $2: yr cannot compile it on its own"
+    skipped=$((skipped + 1))
+  fi
+}
+
+shopt -s nullglob
+for f in "$SB"/*.yar "$SB"/*.yara; do
+  case "$(basename "$f")" in
+    apt_*webshell*) ;;
+    apt_*) continue ;;
+  esac
+  add sb "$f"
+done
+for f in "$ADMIN"/*.yar "$ADMIN"/*.yara; do
+  add admin "$f"
+done
+
+if [ ${#args[@]} -eq 0 ]; then
+  if [ -e "$OUT" ]; then
+    : > "$OUT"  # no rules left: maldet ignores an empty file
+  fi
+  log "no rule files to compile"
+  exit 0
+fi
+
+tmp=$(mktemp "$OUT.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+if ! err=$("$YR" compile -o "$tmp" "${args[@]}" 2>&1 >/dev/null); then
+  log "compile failed, keeping the previous $OUT: $err"
+  exit 1
+fi
+if ! "$YR" scan -C "$tmp" /dev/null >/dev/null 2>&1; then
+  log "compiled rules do not load, keeping the previous $OUT"
+  exit 1
+fi
+chmod 0644 "$tmp"
+mv -f "$tmp" "$OUT"
+trap - EXIT
+log "built $OUT from ${#args[@]} rule files ($skipped skipped)"

@@ -39,13 +39,14 @@ func yrPath() string {
 //   - rfxn.yara  (shipped + refreshed by maldet)
 //   - /etc/jabali/yara/  (admin-uploaded custom rules)
 //
-// signature-base (Neo23x0) is INTENTIONALLY EXCLUDED here — many of
-// its host-detection rules reference yara identifiers (filename, magic)
-// that yara-x doesn't expose, and yr aborts the whole compile if ANY
-// rule fails to parse. The filesystem maldet scanner runs signature-base
-// via the libclamav-YARA engine which is more permissive. Mail
-// attachments are predominantly script/Office payloads that rfxn covers
-// well — full host-rule depth isn't load-bearing for the mail path.
+// signature-base (Neo23x0) is INTENTIONALLY EXCLUDED here — some of
+// its host-detection rules reference external variables (filename,
+// filepath) that mailscan never sets, and yr aborts the whole compile if
+// ANY rule fails to parse. maldet's file scans get signature-base from
+// sigs/compiled.yarc, which install/maldet/jabali-yara-build compiles
+// file by file, skipping the files yr rejects. Mail attachments are
+// predominantly script/Office payloads that rfxn covers well — full
+// host-rule depth isn't load-bearing for the mail path.
 //
 // Missing dirs are silently skipped — rfxn.yara always exists
 // post-install and /etc/jabali/yara is a growth surface.
