@@ -197,7 +197,7 @@ The panel API daemon holds **no** AppArmor policy-management capability (`mac_ad
 
 ## Snuffleupagus
 
-PHP runtime hardening, built for every installed PHP version and loaded into PHP-FPM and the PHP command line. The mode is **off** by default; **simulation** logs what would be stopped and **enforce** stops it. The loaded rules block the command-execution functions (`system`, `exec`, `shell_exec`, `passthru`, `popen`, `proc_open`, `pcntl_exec`), `assert`, `show_source`, `highlight_file` and `phpinfo`, and harden sessions (SameSite cookie, signed `unserialize()` data, XXE protection). More rules ship in the bundle but are not loaded yet; see [PHP Defense](./admin/snuffleupagus.md).
+PHP runtime hardening, built for every installed PHP version and loaded into PHP-FPM and the PHP command line. The mode is **off** by default; **simulation** logs what would be stopped and **enforce** stops it. The loaded rules block the command-execution functions (`system`, `exec`, `shell_exec`, `passthru`, `popen`, `proc_open`, `pcntl_exec`), `assert`, `show_source`, `highlight_file` and `phpinfo`, and harden sessions (SameSite cookie, signed `unserialize()` data, XXE protection). Every file uploaded to a PHP site is scanned with YARA-X before the site sees it; in enforce mode a match stops the upload. More rules ship in the bundle but are not loaded yet; see [PHP Defense](./admin/snuffleupagus.md).
 
 ## AIDE host-integrity
 

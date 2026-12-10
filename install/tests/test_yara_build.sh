@@ -7,7 +7,9 @@
 # Asserts (fake yr, no host mutation):
 #   1. signature-base files and enabled admin rules go in, each in its own
 #      sanitised namespace; apt_* files are left out except webshell ones;
-#      files yr cannot compile alone are skipped and named;
+#      files yr cannot compile alone are skipped and named; the upload set
+#      (read by every site's user) holds rfxn + signature-base, never the
+#      admin's rules;
 #   2. a failed combined compile keeps the previous compiled.yarc and leaves no
 #      temp file; no rules -> empty file; no yr -> nothing touched;
 #   3. install.sh installs + enables it from install_malware_stack (install and
@@ -57,6 +59,7 @@ chmod +x "$tmp/yr"
 export YRLOG=$tmp/yr.log
 
 sb=$tmp/sb; admin=$tmp/admin; out=$tmp/sigs/compiled.yarc
+rfxn=$tmp/sigs/rfxn.yara; up=$tmp/up/upload.yarc
 mkdir -p "$sb" "$admin" "$tmp/sigs"
 for f in gen_webshells.yar apt_laudanum_webshells.yar apt_foo_backdoor.yar thor-webshells.yar crime_x.yara; do
   echo 'rule r { condition: true }' >"$sb/$f"
@@ -64,11 +67,12 @@ done
 echo 'BADRULE' >"$sb/gen_ext_vars.yar"
 echo 'not a rule file' >"$sb/README.md"
 echo 'rule mine { condition: true }' >"$admin/mine.yar"
+echo 'rule rf { condition: true }' >"$rfxn"
 echo 'rule off { condition: true }' >"$admin/off.yar.disabled"
 echo 'BADRULE' >"$admin/broken.yara"
 printf 'include "etc/shadow"\nrule i { condition: true }\n' >"$admin/incl.yar"
 
-runb() { bash "$build" --sigbase "$sb" --admin "$admin" --out "$out" --yr "$tmp/yr" 2>"$tmp/err"; }
+runb() { bash "$build" --sigbase "$sb" --admin "$admin" --rfxn "$rfxn" --out "$out" --upload-out "$up" --yr "$tmp/yr" 2>"$tmp/err"; }
 
 # --- 1 ---
 runb || { echo "FAIL: build exited non-zero: $(cat "$tmp/err")"; fail=1; }
@@ -84,19 +88,26 @@ for bad in apt_foo_backdoor gen_ext_vars README off.yar broken.yara incl.yar; do
 done
 grep -q "skipped $sb/gen_ext_vars.yar" "$tmp/err" || { echo "FAIL: skipped signature-base file not named in the log"; fail=1; }
 grep -q "skipped $admin/broken.yara" "$tmp/err" || { echo "FAIL: skipped admin rule not named in the log"; fail=1; }
+for want in "rfxn:$rfxn" "sb_gen_webshells:$sb/gen_webshells.yar" "sb_crime_x:$sb/crime_x.yara"; do
+  grep -qxF "$want" "$up" || { echo "FAIL: upload set lacks $want"; fail=1; }
+done
+if grep -q admin "$up"; then echo "FAIL: the upload set is readable by every site's user; it must not hold the admin's rules"; fail=1; fi
+[[ "$(stat -c %a "$up") $(stat -c %a "$(dirname "$up")")" == "644 755" ]] || { echo "FAIL: PHP runs the upload scan as the site's user: set 0644 in a 0755 dir"; fail=1; }
 
 # --- 2 ---
-echo previous >"$out"
+echo previous >"$out"; echo previous >"$up"
 if FAIL_COMBINED=1 runb; then echo "FAIL: a failed combined compile must exit non-zero"; fail=1; fi
 [[ "$(cat "$out")" == previous ]] || { echo "FAIL: a failed build must keep the previous compiled.yarc"; fail=1; }
-if compgen -G "$out.*" >/dev/null; then echo "FAIL: temp file left behind: $(ls "$out".*)"; fail=1; fi
+[[ "$(cat "$up")" == previous ]] || { echo "FAIL: a failed build must keep the previous upload.yarc"; fail=1; }
+if compgen -G "$out.*" >/dev/null || compgen -G "$up.*" >/dev/null; then echo "FAIL: temp file left behind"; fail=1; fi
 
 mkdir -p "$tmp/empty"
-bash "$build" --sigbase "$tmp/empty" --admin "$tmp/empty" --out "$out" --yr "$tmp/yr" 2>/dev/null || { echo "FAIL: no rules must exit 0"; fail=1; }
+bash "$build" --sigbase "$tmp/empty" --admin "$tmp/empty" --rfxn "$tmp/empty/none" --out "$out" --upload-out "$up" --yr "$tmp/yr" 2>/dev/null || { echo "FAIL: no rules must exit 0"; fail=1; }
 [[ ! -s "$out" ]] || { echo "FAIL: no rules must leave an empty compiled.yarc (maldet skips it)"; fail=1; }
+[[ ! -s "$up" ]] || { echo "FAIL: no rules must leave an empty upload.yarc (the scan skips it)"; fail=1; }
 
 echo previous >"$out"
-bash "$build" --sigbase "$sb" --admin "$admin" --out "$out" --yr "$tmp/no-yr" 2>/dev/null || { echo "FAIL: missing yr must exit 0"; fail=1; }
+bash "$build" --sigbase "$sb" --admin "$admin" --out "$out" --upload-out "$up" --yr "$tmp/no-yr" 2>/dev/null || { echo "FAIL: missing yr must exit 0"; fail=1; }
 [[ "$(cat "$out")" == previous ]] || { echo "FAIL: missing yr must not touch compiled.yarc"; fail=1; }
 
 # --- 3 ---
@@ -107,7 +118,7 @@ grep -qE '^\s+if /usr/local/libexec/jabali/jabali-yara-build; then' <<<"$body" |
 if grep -qE 'ln -sf .*custom\.yara\.d' <<<"$body"; then echo "FAIL: directory links into custom.yara.d load nothing; do not create them"; fail=1; fi
 grep -qE '^\s+install_malware_stack$' <(awk 'on && /^[a-z_]+\(\) *\{/ {exit} /^provision_new_software\(\)/ {on=1} on {print}' install.sh) \
   || { echo "FAIL: provision_new_software must re-run install_malware_stack (update path)"; fail=1; }
-for p in /etc/jabali/yara /opt/jabali/signature-base/.git/HEAD; do
+for p in /etc/jabali/yara /opt/jabali/signature-base/.git/HEAD /usr/local/maldetect/sigs/rfxn.yara; do
   grep -qxF "PathChanged=$p" install/systemd/jabali-yara-build.path || { echo "FAIL: path unit must watch $p"; fail=1; }
 done
 grep -qxF 'ExecStart=/usr/local/libexec/jabali/jabali-yara-build' install/systemd/jabali-yara-build.service || { echo "FAIL: service must run the build"; fail=1; }

@@ -1,7 +1,11 @@
 #!/bin/bash
-# jabali-yara-build: build /usr/local/maldetect/sigs/compiled.yarc, the one
-# extra YARA rule set maldet loads, from signature-base and the admin's rules
-# in /etc/jabali/yara.
+# jabali-yara-build: build the YARA rule sets from signature-base, maldet's
+# rfxn rules and the admin's rules in /etc/jabali/yara:
+#   - /usr/local/maldetect/sigs/compiled.yarc, the one extra set maldet loads:
+#     signature-base + the admin's rules;
+#   - /var/lib/jabali/yara/upload.yarc, for jabali-upload-scan, which PHP runs
+#     on every uploaded file AS THE SITE'S USER. That user can read the file,
+#     so it holds public rules only (rfxn + signature-base), never the admin's.
 #
 # Why compiled: maldet runs one `yr scan` pass over every file for EACH loose
 # rule file in custom.yara.d, and ignores sub-directories there. Hundreds of
@@ -12,22 +16,27 @@
 # A file that yr cannot compile on its own is skipped and named in the log
 # (some signature-base rules need external variables maldet never sets).
 # signature-base's apt_* files (mostly Windows nation-state tooling) are left
-# out, except its webshell ones. If the build fails, the old compiled.yarc stays.
+# out, except its webshell ones. If a build fails, the old file stays.
 #
-# Usage: jabali-yara-build [--sigbase DIR] [--admin DIR] [--out FILE] [--yr PATH]
+# Usage: jabali-yara-build [--sigbase DIR] [--admin DIR] [--rfxn FILE]
+#          [--out FILE] [--upload-out FILE|''] [--yr PATH]
 set -u
 
 SB=/opt/jabali/signature-base/yara
 ADMIN=/etc/jabali/yara
+RFXN=/usr/local/maldetect/sigs/rfxn.yara
 OUT=/usr/local/maldetect/sigs/compiled.yarc
+UPLOAD_OUT=/var/lib/jabali/yara/upload.yarc
 YR=/usr/local/bin/yr
 while [ $# -gt 0 ]; do
   case "$1" in
     --sigbase) SB=$2; shift 2 ;;
     --admin) ADMIN=$2; shift 2 ;;
+    --rfxn) RFXN=$2; shift 2 ;;
     --out) OUT=$2; shift 2 ;;
+    --upload-out) UPLOAD_OUT=$2; shift 2 ;;
     --yr) YR=$2; shift 2 ;;
-    *) echo "usage: $0 [--sigbase DIR] [--admin DIR] [--out FILE] [--yr PATH]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--sigbase DIR] [--admin DIR] [--rfxn FILE] [--out FILE] [--upload-out FILE|''] [--yr PATH]" >&2; exit 2 ;;
   esac
 done
 
@@ -35,10 +44,6 @@ log() { echo "jabali-yara-build: $*" >&2; }
 
 if [ ! -x "$YR" ]; then
   log "$YR not found; maldet only reads compiled rules built by yr, nothing to build"
-  exit 0
-fi
-if [ ! -d "$(dirname "$OUT")" ]; then
-  log "$(dirname "$OUT") missing (maldet not installed); nothing to build"
   exit 0
 fi
 
@@ -50,18 +55,18 @@ tmp=""
 trap 'rmdir "$noinc"; [ -n "$tmp" ] && rm -f "$tmp"' EXIT
 cd "$noinc" || exit 1  # nor relative to the working directory
 
-args=()
+sb=() admin=() rfxn=()
 skipped=0
-add() { # add <namespace prefix> <file>
-  local base ns
+ok() { # ok <file>: yr compiles it on its own
+  "$YR" compile --include-dir "$noinc" -o /dev/null "$1" >/dev/null 2>&1 && return 0
+  log "skipped $1: yr cannot compile it on its own"
+  skipped=$((skipped + 1))
+  return 1
+}
+ns() { # ns <prefix> <file>: a namespace per source file
+  local base
   base=$(basename "$2")
-  ns="$1_$(printf '%s' "${base%.*}" | tr -c 'A-Za-z0-9_' '_')"
-  if "$YR" compile --include-dir "$noinc" -o /dev/null "$2" >/dev/null 2>&1; then
-    args+=("$ns:$2")
-  else
-    log "skipped $2: yr cannot compile it on its own"
-    skipped=$((skipped + 1))
-  fi
+  printf '%s_%s' "$1" "$(printf '%s' "${base%.*}" | tr -c 'A-Za-z0-9_' '_')"
 }
 
 shopt -s nullglob
@@ -70,30 +75,53 @@ for f in "$SB"/*.yar "$SB"/*.yara; do
     apt_*webshell*) ;;
     apt_*) continue ;;
   esac
-  add sb "$f"
+  ok "$f" && sb+=("$(ns sb "$f"):$f")
 done
 for f in "$ADMIN"/*.yar "$ADMIN"/*.yara; do
-  add admin "$f"
+  ok "$f" && admin+=("$(ns admin "$f"):$f")
 done
+if [ -f "$RFXN" ] && ok "$RFXN"; then
+  rfxn=("rfxn:$RFXN")
+fi
 
-if [ ${#args[@]} -eq 0 ]; then
-  if [ -e "$OUT" ]; then
-    : > "$OUT"  # no rules left: maldet ignores an empty file
+build() { # build <out> [ns:file...]: compile, check it loads, then swap it in
+  local out=$1 err
+  shift
+  if [ $# -eq 0 ]; then
+    if [ -e "$out" ]; then
+      : > "$out"  # no rules left: maldet and jabali-upload-scan skip an empty file
+    fi
+    log "no rule files to compile for $out"
+    return 0
   fi
-  log "no rule files to compile"
-  exit 0
-fi
+  tmp=$(mktemp "$out.XXXXXX") || return 1
+  if ! err=$("$YR" compile --include-dir "$noinc" -o "$tmp" "$@" 2>&1 >/dev/null); then
+    log "compile failed, keeping the previous $out: $err"
+    rm -f "$tmp"; tmp=""
+    return 1
+  fi
+  if ! "$YR" scan -C "$tmp" /dev/null >/dev/null 2>&1; then
+    log "compiled rules do not load, keeping the previous $out"
+    rm -f "$tmp"; tmp=""
+    return 1
+  fi
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$out"
+  tmp=""
+  log "built $out from $# rule files ($skipped skipped)"
+}
 
-tmp=$(mktemp "$OUT.XXXXXX") || exit 1
-if ! err=$("$YR" compile --include-dir "$noinc" -o "$tmp" "${args[@]}" 2>&1 >/dev/null); then
-  log "compile failed, keeping the previous $OUT: $err"
-  exit 1
+rc=0
+if [ -d "$(dirname "$OUT")" ]; then
+  build "$OUT" "${sb[@]}" "${admin[@]}" || rc=1
+else
+  log "$(dirname "$OUT") missing (maldet not installed); not building $OUT"
 fi
-if ! "$YR" scan -C "$tmp" /dev/null >/dev/null 2>&1; then
-  log "compiled rules do not load, keeping the previous $OUT"
-  exit 1
+if [ -n "$UPLOAD_OUT" ]; then
+  if install -d -m 0755 "$(dirname "$UPLOAD_OUT")"; then
+    build "$UPLOAD_OUT" "${rfxn[@]}" "${sb[@]}" || rc=1
+  else
+    rc=1
+  fi
 fi
-chmod 0644 "$tmp"
-mv -f "$tmp" "$OUT"
-tmp=""
-log "built $OUT from ${#args[@]} rule files ($skipped skipped)"
+exit $rc

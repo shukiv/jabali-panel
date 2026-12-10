@@ -17,8 +17,23 @@ Change it on the page or with `jabali php-defense mode <off|simulation|enforce>`
 - Session hardening: SameSite=Lax on the session cookie, an HMAC on `unserialize()` data, a hardened random-number generator, and XXE protection when the XML extension is loaded.
 - Command execution: `system`, `exec`, `shell_exec`, `passthru`, `popen`, `proc_open`, `pcntl_exec`.
 - `assert` (evaluates a string as code), and the information leaks `show_source`, `highlight_file`, `phpinfo`.
+- Upload scan: every file uploaded to a PHP site is scanned with YARA-X before the site's code sees it, see [Upload scan](#upload-scan).
 
 In enforce mode these also stop code that calls them for harmless reasons. Symfony Console reads the terminal size through `proc_open`, so Composer and the command-line installers that use it (Drupal, phpBB) stop with an error. A Composer run started from the panel loads rules without these bans (see [Composer runs from the panel](#composer-runs-from-the-panel)).
+
+## Upload scan
+
+For each uploaded file, PHP runs `/usr/local/libexec/jabali/jabali-upload-scan` as the site's user. The script scans the file with the public YARA rules: LMD's rfxn pack and signature-base (see [YARA rules](./malware.md#yara-rules)).
+
+- **Enforce:** a match stops the request, so the upload never reaches the site.
+- **Simulation:** a match is logged and the upload goes through.
+- **Off:** no scan.
+
+A match shows under Incidents as `sp.upload_validation`. The matched rule names are in `journalctl -t jabali-upload-scan`.
+
+The scan never blocks an upload for its own problems. A file over 16 MiB, a scan longer than 10 seconds, or a missing rule set or `yr` lets the upload through. Such a file still can't run as PHP from the uploads folders, and LMD's scans check it later. Your own uploaded YARA rules are not used here: the site's user would be able to read them.
+
+If the script is not installed, the rule is left out of the rendered rules: with the script missing, Snuffleupagus would reject the whole rules file and apply no rule at all. To stop the scan on a server, turn its rule off (see [Turning one rule off](#turning-one-rule-off)).
 
 ## Rules not loaded yet
 

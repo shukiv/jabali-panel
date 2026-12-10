@@ -1,0 +1,42 @@
+#!/bin/bash
+# jabali-upload-scan: the Snuffleupagus upload check
+# (install/snuffleupagus/rules/20-upload-scan.rules).
+#
+# PHP runs this once per uploaded file, as the site's user, with the upload's
+# temporary path as $1 and only SP_FILENAME, SP_FILESIZE, SP_REMOTE_ADDR and
+# SP_CURRENT_FILE in the environment (no PATH). It scans the file with the
+# public YARA set jabali-yara-build writes. Exit 1 = a rule matched: PHP then
+# stops the request (enforce mode) or logs it (simulation mode). Every other
+# outcome exits 0, so a scanner problem never blocks an upload.
+#
+# shortcut: files over 16 MiB and scans past 10 s are let through (it runs
+# inside the request; a web shell is small). nginx still refuses .php under
+# the uploads folders, and maldet's scans cover the rest.
+PATH=/usr/bin:/bin
+LC_ALL=C
+RULES=${JABALI_UPLOAD_SCAN_RULES:-/var/lib/jabali/yara/upload.yarc}
+YR=${JABALI_UPLOAD_SCAN_YR:-/usr/local/bin/yr}
+LOGGER=${JABALI_UPLOAD_SCAN_LOGGER:-/usr/bin/logger}
+
+f=${1-}
+[ -n "$f" ] && [ -f "$f" ] || exit 0
+[ -s "$RULES" ] && [ -x "$YR" ] || exit 0
+
+# A match is a "namespace:rule path" line on stdout; yr's exit code says
+# nothing about matches, and an error or timeout prints none.
+out=$("$YR" scan -C -w --disable-console-logs -e -p 1 -a 10 -z 16777216 "$RULES" "$f" 2>/dev/null)
+[ -n "$out" ] || exit 0
+
+rules=""
+while read -r r _; do
+  [ -n "$r" ] && rules+="${rules:+,}$r"
+done <<<"$out"
+clean() { # printable ASCII without quotes, at most 200 bytes
+  local v=${1//[^[:print:]]/?}
+  v=${v//\"/?}
+  printf '%s' "${v:0:200}"
+}
+"$LOGGER" -t jabali-upload-scan -p auth.warning -- \
+  "upload matched YARA: file=\"$(clean "${SP_FILENAME-}")\" uid=$EUID rules=${rules:0:500}" \
+  >/dev/null 2>&1
+exit 1

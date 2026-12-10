@@ -1,9 +1,10 @@
 [Unit]
-Description=Rebuild maldet's YARA rule set when the admin rules or signature-base change
+Description=Rebuild the YARA rule sets when the admin rules, signature-base or maldet's rules change
 
 [Path]
 PathChanged=/etc/jabali/yara
 PathChanged=/opt/jabali/signature-base/.git/HEAD
+PathChanged=/usr/local/maldetect/sigs/rfxn.yara
 
 [Install]
 WantedBy=multi-user.target

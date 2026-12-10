@@ -105,6 +105,15 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   # surface of this profile.
   /usr/local/libexec/jabali/jabali-sendmail Px -> jabali-sendmail,
 
+  # Upload check (Snuffleupagus upload_validation, 20-upload-scan.rules): PHP
+  # runs it on every uploaded file, and it runs yr over that file. Inherited:
+  # it gets nothing the worker lacks, and upload.yarc holds public rules only.
+  # Without these an enforced profile fails the exec, which rejects the upload.
+  /usr/local/libexec/jabali/jabali-upload-scan rix,
+  /usr/local/bin/yr rix,
+  /usr/bin/logger rix,
+  /var/lib/jabali/yara/upload.yarc r,
+
   # Backing services over unix sockets.
   unix (connect, receive, send) type=stream,
   /run/redis/redis.sock rw,

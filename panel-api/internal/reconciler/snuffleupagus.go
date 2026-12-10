@@ -31,6 +31,19 @@ import (
 
 var simulationRe = regexp.MustCompile(`\.drop\(\)(?:\.simulation\(\))?;`)
 
+// sp.upload_validation has no .drop(): its script's verdict is enforced unless
+// the rule carries .simulation(). The capture is the script path.
+var uploadValidationRe = regexp.MustCompile(`^\s*sp\.upload_validation\.script\("([^"]+)"\)`)
+
+// snufScriptUsable reports whether every tenant can run the upload script. With
+// the script missing Snuffleupagus rejects the whole rules file and PHP runs
+// with no rules at all (0.14, checked on the test box); a script PHP cannot
+// exec rejects every upload.
+var snufScriptUsable = func(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o005 == 0o005
+}
+
 const snufActiveRulesPath = "/etc/jabali/snuffleupagus/active.rules"
 
 // Variables so tests can render from the repo bundle.
@@ -166,6 +179,15 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 			if disabledLines[base+"#"+strconv.Itoa(i+1)] {
 				buf.WriteString("# DISABLED by operator: " + line + "\n")
 				continue
+			}
+			if m := uploadValidationRe.FindStringSubmatch(line); m != nil {
+				if !snufScriptUsable(m[1]) {
+					buf.WriteString("# SKIPPED, script not installed: " + line + "\n")
+					continue
+				}
+				if mode == models.SnuffleupagusModeSimulation && !strings.Contains(line, ".simulation()") {
+					line = strings.Replace(line, ".enable();", ".simulation().enable();", 1)
+				}
 			}
 			if mode == models.SnuffleupagusModeSimulation {
 				line = string(simulationRe.ReplaceAll([]byte(line), []byte(".drop().simulation();")))
