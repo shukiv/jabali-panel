@@ -5,7 +5,8 @@
 ## What you can do
 
 - Browse: navigate inside your own home directory (`/home/<you>`). Symlinks resolved, no escaping above your root.
-- Upload: drag-and-drop multiple files; **chunked uploads with a cancel button and a live speed readout**. Direct upload works even over a bare IP (no domain configured yet).
+- Select: click a row; Ctrl-click (⌘-click on a Mac) adds or removes one row, Shift-click selects a range.
+- Upload: drag-and-drop multiple files; **chunked uploads with a cancel button and a live speed readout**. The folder you drop on lights up. Direct upload works even over a bare IP (no domain configured yet).
 - Download: single file or selected files (zipped server-side).
 - Create / rename / delete: files and directories.
 - Edit text files in-browser (Monaco editor; syntax highlighting for common languages).
