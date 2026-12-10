@@ -10,21 +10,20 @@ A compromised tenant whose PHP scripts can call any external host becomes an exc
 
 Per-user, the nftables ruleset:
 
-- **Allows** `:443/tcp` to anywhere (HTTPS — legitimate API use).
-- **Allows** `:587/tcp` and `:465/tcp` to the panel's own mail host (so PHP scripts can submit mail).
-- **Allows** `:993/tcp` to the panel's own mail host (IMAP submission of replies, if needed).
-- **Allows** `:53/udp` and `:53/tcp` to `127.0.0.1` (the loopback recursor).
-- **Drops** everything else.
+- **Allows** loopback (`127.0.0.0/8` and `::1`) to any port.
+- **Allows** TCP ports `25, 53, 80, 110, 143, 443, 465, 587, 993, 995` and UDP port `53` to any destination.
+- **Drops** everything else in an enforced policy. A learning policy allows and logs it.
 
-The package's `egress_policy` field selects this default or `unrestricted` (no per-user filtering).
+Each user has one of three states: **off** (no filter), **learning** (log only) or **enforced** (drop).
 
 ## Per-user overrides
 
-Users → Edit → Egress allows the admin to:
+Under **Security → Egress (per-user)**, **Edit policy** on a user's row sets that user's state (**Off (no filter)**, **Learning (log only)** or **Enforced (drop)**). The same drawer adds allowed destinations, up to 50. Each one has:
 
-- Permit specific destination CIDRs on specific ports.
-- Permit FQDN-based destinations (resolved at apply time; refreshed on a daily timer).
-- Block specific ports / destinations even when otherwise allowed.
+- **CIDR** (required), for example `203.0.113.0/24`.
+- **Port** (optional, 1 to 65535).
+- **Protocol**, TCP or UDP.
+- **Comment** (optional).
 
 Each rule is namespaced per-user; no rule from one user can affect another.
 
@@ -39,9 +38,7 @@ The setup was live-verified with the drop counter incrementing on a blocked port
 
 ## Per-page surface
 
-- **Per-user table** — current policy, exception count, drop count (last hour, 24 h).
-- **Per-user drill-in** — the active ruleset rendered as a readable summary plus the raw nftables fragment.
-- **Test connectivity** — pick a user and a destination; the page invokes a one-shot agent call that runs the same nftables decision against the simulated socket and returns "allowed" or "dropped".
+- **Per-user table** — each user's egress state, drops at the last check, drops in the last 24 h, and an **Edit policy** button.
 
 ## Learning mode, the drops list and alerts
 

@@ -92,7 +92,6 @@ Webmail picks up a change within about a minute.
 ## Security
 
 - **AppSec policy** — log only / block (default).
-- **Default per-user egress policy** — `default-restricted` / `unrestricted`.
 - **AIDE schedule** — daily / weekly / off.
 - **Snuffleupagus rule pack** — enabled / disabled.
 

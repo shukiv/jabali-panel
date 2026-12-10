@@ -209,22 +209,22 @@ Security → AIDE runs a check, or rebuilds the baseline, in the background; the
 
 nftables + cgroup v2 vmap. Each user's processes run in their slice; the nftables ruleset matches by cgroup ID and decides:
 
-- Allow `:443` to anywhere (HTTPS — legitimate API use).
-- Allow `:587/465/993` to the panel's own mail host (so PHP scripts can submit mail).
-- Drop everything else by default.
+- Allow loopback to any port.
+- Allow TCP `25, 53, 80, 110, 143, 443, 465, 587, 993, 995` and UDP `53` to any destination.
+- Drop everything else in an enforced policy. A learning policy allows and logs it.
 
 **External database ports are dropped by default**. The default
-allowlist is web + mail only (`25, 53, 80, 443, 465, 587`); outbound to a
+allowlist is web, mail and DNS only (TCP `25, 53, 80, 110, 143, 443, 465, 587, 993, 995`, UDP `53`); outbound to a
 **remote** database — MSSQL `1433`, MySQL/MariaDB `3306`, PostgreSQL `5432`,
 Redis `6379`, MongoDB `27017`, etc. — is dropped by the enforced chain. This is
 intentional (a compromised tenant can't exfiltrate to or pivot through an
 arbitrary remote DB), but it also blocks a *legitimate* app that connects to an
 external managed database. A dropped connection surfaces in the panel under
-**Users → Edit → Egress** (recent drops feed) so the operator can see *why* a
+**Security → Egress (per-user)** (click a user's drop count) so the operator can see *why* a
 tenant's outbound DB connection is failing rather than guessing.
 
-To allow a legitimate external DB, add the port (and optionally the destination
-CIDR) to that user's egress allowlist under **Users → Edit → Egress**. Prefer a
+To allow a legitimate external DB, add the port and the destination CIDR to that
+user's allowlist under **Security → Egress (per-user) → Edit policy**. Prefer a
 CIDR-scoped rule (the specific DB host) over opening the port to `0.0.0.0/0`.
 
 **FTP needs no egress entry.** An FTP session runs as its user, so the directory
@@ -235,7 +235,7 @@ against the allowlist. Earlier releases dropped those replies, so FTP logged in
 and then timed out on the first listing. An `0.0.0.0/0` entry added to work
 around that lets the user's processes connect to any IPv4 address on any port, and can be removed.
 
-Admin overrides per-user under Users → Edit → Egress.
+Admins override per user under Security → Egress (per-user) → Edit policy.
 
 **Every hosting user is enrolled.** The reconciler gives each user without a
 policy a row on every tick. On a host installed before the egress firewall
@@ -243,7 +243,7 @@ existed, the row starts in **learning**: each new connection the allowlist
 would block is allowed and logged (`journalctl -k | grep jabali-egress-learn-<user>`),
 and Security → Egress lists it as **Allowed (learning)**. After 7 days
 the nightly timer switches it to **enforced**. On newer hosts it starts
-enforced. Watch **Users → Edit → Egress** during those 7 days, and add the
+enforced. Watch **Security → Egress (per-user)** during those 7 days, and add the
 extras a tenant's app needs. To hold every learning user in learning, run
 `echo learning > /etc/jabali/per-user-egress.pin`. The
 `/etc/jabali/per-user-egress.mode` file only picks the starting state; it is

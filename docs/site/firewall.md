@@ -148,7 +148,7 @@ This walks `ufw status numbered`, lifts every `from <ip>` deny rule into a Crowd
 
 ## Per-user egress
 
-See [security.md](./security.md#per-user-egress-firewall). The default policy is "outbound 443 + mail submission to localhost only, everything else dropped"; admin overrides per-user.
+See [security.md](./security.md#per-user-egress-firewall). The default allowlist is loopback plus web, mail and DNS ports (TCP `25, 53, 80, 110, 143, 443, 465, 587, 993, 995`, UDP `53`) to any destination. In an enforced policy everything else is dropped. Admins override per user.
 
 ## What about IPv6?
 
