@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -536,7 +537,27 @@ func composeCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // the combined stdout+stderr, plus any exec error.
 func runDockerCompose(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := composeCommand(ctx, dir, args...).CombinedOutput()
+	if len(args) > 0 && args[0] == "up" {
+		// Even a failed up can leave containers running with their ports.
+		refreshDockerPortFirewall(ctx)
+	}
 	return string(out), err
+}
+
+// dockerPortFirewall makes Docker-published ports obey UFW (install.sh
+// ensure_docker_port_firewall). A var so tests can point it elsewhere.
+var dockerPortFirewall = "/usr/local/bin/jabali-docker-port-firewall"
+
+// refreshDockerPortFirewall re-runs the filter after `compose up`, so a port the
+// admin made public for this app opens now, not at the next docker restart.
+// The filter fails closed, so an error only leaves that port closed: log it.
+func refreshDockerPortFirewall(ctx context.Context) {
+	if _, err := os.Stat(dockerPortFirewall); err != nil {
+		return // host without the filter (no Docker hardening yet): nothing to refresh
+	}
+	if out, err := execCommandContext(ctx, dockerPortFirewall).CombinedOutput(); err != nil {
+		slog.Warn("docker port firewall refresh failed", "err", err, "output", lastNonEmptyLines(string(out), 5))
+	}
 }
 
 // composeFailMessage builds a user-facing error that includes the TAIL of the

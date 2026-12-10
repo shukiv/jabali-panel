@@ -35,6 +35,33 @@ ALLOW OUT ALL    # outbound left open by default (constrained per-user by nftabl
 
 Add / remove ports at `/jabali-admin/security` → UFW.
 
+## Docker published ports
+
+Docker publishes a container port by forwarding it, so on its own the traffic
+never passes UFW's incoming rules and the port is open to everyone. On a server
+with Docker the panel applies UFW to those ports too:
+
+- A port UFW allows is open, with the same limits as the UFW rule (source
+  address, interface). A port UFW denies is closed. A `ufw limit` rule opens
+  the port without its rate limit.
+- A port you set to **public** for a Docker app in the panel is open, unless a
+  UFW rule names that port; then the UFW rules decide. So `ufw deny 2222/tcp`
+  closes a public Forgejo SSH port, and `ufw allow from 203.0.113.0/24 to any
+  port 2222 proto tcp` opens it to that network only.
+- Any other published port is closed, as UFW's default incoming policy says.
+  A container you start by hand with `docker run -p 8080:80` is reachable only
+  after `ufw allow 8080/tcp`.
+- Ports bound to `127.0.0.1` are not affected.
+- When UFW is turned off, Docker ports are not filtered either.
+
+Changes take effect within a few seconds of a UFW change, and again whenever
+Docker starts. Containers still reach each other's published ports. If the
+panel cannot read the UFW rules, every published port is closed until it can.
+
+The rules are in the `JABALI-DOCKER-IN` chain (`iptables -S JABALI-DOCKER-IN`,
+`ip6tables -S JABALI-DOCKER-IN`). To apply them by hand, run
+`jabali-docker-port-firewall`.
+
 ## Blocklists
 
 Besides its own detections, CrowdSec pulls the free CrowdSec community

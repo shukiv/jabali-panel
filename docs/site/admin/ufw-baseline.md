@@ -43,6 +43,11 @@ UFW is excellent at static port baselines, and the operator-readable syntax stay
 
 The same port rules apply over IPv6. CrowdSec scenarios match both address families uniformly.
 
+## Docker ports
+
+The UFW rules also decide who reaches the ports Docker containers publish. See
+[Docker published ports](../firewall.md#docker-published-ports).
+
 ## CLI
 
 Standard UFW commands work:
