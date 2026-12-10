@@ -25,6 +25,7 @@ func TestVhostWordPressPrivateDirs(t *testing.T) {
 	}
 	const internalLoc = "location ~ /wp-content/uploads/woocommerce_uploads/ { internal; }"
 	const denyLoc = "location ~ /wp-content/(?:uploads/(?:wc-logs|funnelkit)|ai1wm-backups)/ { deny all; }"
+	const noExecLoc = "location ~* /(?:wp-content/uploads|sites/[^/]+/files)/.*\\.php(?:/|$) { deny all; }"
 
 	for name, vd := range map[string]vhostData{
 		"php, cache on": {Domain: "a.com", DocRoot: "/home/u/a", HasPHP: true, Username: "u", IsEnabled: true, CacheEnabled: true, CachePath: "/", CacheTTLSeconds: 60},
@@ -41,6 +42,17 @@ func TestVhostWordPressPrivateDirs(t *testing.T) {
 		if deny < at {
 			t.Errorf("%s: unexpected order", name)
 		}
+		// Uploaded PHP never runs: this deny must precede the static-cache and
+		// PHP regex locations, or ~ \.php$ would hand the file to PHP-FPM.
+		noExec := strings.Index(out, noExecLoc)
+		if noExec < 0 {
+			t.Fatalf("%s: uploads no-PHP location missing", name)
+		}
+		for _, later := range []string{"location ~ \\.php$", "location ~* \\.(?:css", "location ~ ^(?<jabali_pi_script>"} {
+			if i := strings.Index(out, later); i >= 0 && i < noExec {
+				t.Errorf("%s: %q comes before the uploads no-PHP location", name, later)
+			}
+		}
 	}
 
 	if rp := render(vhostData{Domain: "rp.com", DocRoot: "/home/u/r", HasPHP: true, Username: "u", IsEnabled: true, RootOverridden: true}); strings.Contains(rp, "woocommerce_uploads") {
@@ -50,7 +62,18 @@ func TestVhostWordPressPrivateDirs(t *testing.T) {
 	// The location regexes (RE2-compatible as written) against request paths.
 	internalRe := regexp.MustCompile(`/wp-content/uploads/woocommerce_uploads/`)
 	denyRe := regexp.MustCompile(`/wp-content/(?:uploads/(?:wc-logs|funnelkit)|ai1wm-backups)/`)
+	noExecRe := regexp.MustCompile(`(?i)/(?:wp-content/uploads|sites/[^/]+/files)/.*\.php(?:/|$)`)
 	for path, want := range map[string]string{
+		"/wp-content/uploads/2024/01/shell.php":                          "noexec",
+		"/blog/wp-content/uploads/x.PHP":                                 "noexec",
+		"/wp-content/uploads/photo.jpg/x.php":                            "noexec",
+		"/wp-content/uploads/x.php/extra/path":                           "noexec",
+		"/sites/default/files/styles/x.php":                              "noexec",
+		"/wp-content/uploads/photo.php.jpg":                              "",
+		"/wp-content/uploads/phpinfo.txt":                                "",
+		"/wp-content/plugins/akismet/akismet.php":                        "",
+		"/wp-admin/admin-ajax.php":                                       "",
+		"/sites/default/settings.php":                                    "",
 		"/wp-content/uploads/woocommerce_uploads/2024/01/ebook.pdf":      "internal",
 		"/shop/wp-content/uploads/woocommerce_uploads/x.zip":             "internal",
 		"/wp-content/uploads/wc-logs/fatal-errors-2026-11-24-abc.log":    "deny",
@@ -67,6 +90,8 @@ func TestVhostWordPressPrivateDirs(t *testing.T) {
 			got = "internal"
 		case denyRe.MatchString(path):
 			got = "deny"
+		case noExecRe.MatchString(path):
+			got = "noexec"
 		}
 		if got != want {
 			t.Errorf("%s: got %q, want %q", path, got, want)

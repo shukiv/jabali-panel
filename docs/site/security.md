@@ -293,6 +293,14 @@ is picked up on the next reconciler pass, within a minute.
   string or the request body), the panel answers `404 Not Found`, exactly as it
   does for an id that doesn't exist. A user can't probe which ids exist on the
   server. API clients that expected `403` for this case now get `404`.
+- **Uploads never run as PHP** — on every site, nginx refuses (`403`) a `.php`
+  file under WordPress's `wp-content/uploads` folder or Drupal's
+  `sites/<site>/files` folder instead of running it, so a web shell dropped
+  through a vulnerable upload form can't execute. nginx also never serves the
+  folders WordPress plugins keep private on Apache with `.htaccess`:
+  WooCommerce's paid downloads (served only through the store) and logs,
+  FunnelKit's data and All-in-One WP Migration's backups. To allow a path
+  anyway, add a `^~` prefix location for it in the domain's nginx directives.
 - **Step-up auth for high-risk admin tools** — the admin File Manager
   and Root Terminal require a fresh (recent-auth / MFA) re-authentication before
   they open, so a stolen session alone can't reach a root shell or the whole
