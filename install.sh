@@ -4433,6 +4433,9 @@ DROPIN_EOF
   /usr/local/bin/jabali-docker-egress-rules || _warn "could not apply docker egress drops now (will retry on docker restart)"
   _ok "docker container egress drops applied (link-local/metadata blocked)"
 
+  # SECURITY: published ports must obey UFW (see ensure_docker_port_firewall).
+  ensure_docker_port_firewall
+
   # SECURITY (#519): isolate tenant Docker app loopback ports. Apps publish on
   # 127.0.0.1:<10000-19999>, which every local process can otherwise reach — so
   # one tenant could curl another tenant's app backend. Drop traffic from any
@@ -4505,6 +4508,33 @@ UNIT
   fi
 
   _ok "docker engine ready (live-restore + journald; panel user NOT in docker group)"
+}
+
+# SECURITY: Docker publishes a port with DNAT + FORWARD, so the packets never
+# pass UFW's INPUT rules: a published port was reachable from anywhere, whatever
+# UFW said (Docker docs, "Packet filtering and firewalls"). The script mirrors
+# UFW's incoming rules into DOCKER-USER, keeps open the ports an admin made
+# public for a panel app, and drops the rest; it fails closed. It re-runs before
+# and after dockerd starts, whenever a UFW rule file changes, and after the
+# agent brings a panel app up. Called from install_docker_engine AND
+# provision_new_software: install_docker_engine is opt-in and never runs on
+# `jabali update`, so this is how existing Docker hosts get it.
+ensure_docker_port_firewall() {
+  command -v dockerd >/dev/null 2>&1 || return 0
+  install -m 0755 "$REPO_DIR/install/docker/jabali-docker-port-firewall" /usr/local/bin/jabali-docker-port-firewall
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-docker-port-firewall.service" \
+    "$REPO_DIR/install/systemd/jabali-docker-port-firewall.path" /etc/systemd/system/
+  install -d -m 0755 /etc/systemd/system/docker.service.d
+  install -m 0644 "$REPO_DIR/install/systemd/docker-jabali-port-firewall.conf" \
+    /etc/systemd/system/docker.service.d/jabali-port-firewall.conf
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-docker-port-firewall.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-docker-port-firewall.path (UFW changes reach Docker ports on the next docker restart)"
+  if /usr/local/bin/jabali-docker-port-firewall; then
+    _ok "Docker published ports now follow UFW"
+  else
+    _warn "could not apply the Docker published-port filter now (see the messages above); it is retried when docker starts"
+  fi
 }
 
 # Package redis-server is installed in install_base_packages' one-shot
@@ -19381,6 +19411,9 @@ EOF
   if declare -f ensure_crowdsec_diag_isolation >/dev/null 2>&1; then
     ensure_crowdsec_diag_isolation
   fi
+
+  # Docker-published ports follow UFW (no-op without Docker).
+  ensure_docker_port_firewall
 
   # nginx refuses a Host header that disagrees with the request line's
   # host. install_crowdsec_nginx_bouncer runs when the security module is

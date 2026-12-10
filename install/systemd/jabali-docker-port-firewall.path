@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-apply the Docker published-port filter when UFW changes
+
+[Path]
+PathChanged=/etc/ufw/user.rules
+PathChanged=/etc/ufw/user6.rules
+PathChanged=/etc/ufw/ufw.conf
+PathChanged=/etc/default/ufw
+
+[Install]
+WantedBy=multi-user.target

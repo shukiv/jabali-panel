@@ -1,0 +1,7 @@
+[Unit]
+Description=Make Docker-published ports follow the UFW rules
+After=ufw.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/jabali-docker-port-firewall

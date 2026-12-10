@@ -1,0 +1,349 @@
+#!/usr/bin/python3 -I
+"""Make ports published by Docker obey UFW.
+
+Docker publishes a port with DNAT + FORWARD, so the packets never pass UFW's
+INPUT rules and a published port is reachable from anywhere, whatever UFW says
+(Docker docs, "Packet filtering and firewalls"). This script rebuilds the
+JABALI-DOCKER-IN chain (IPv4 and IPv6) and jumps to it from the top of
+DOCKER-USER for DNATed packets headed into a Docker bridge:
+
+  1. established/related traffic, and traffic coming from a Docker bridge: RETURN
+  2. each UFW incoming rule, in UFW's order: allow/limit -> RETURN,
+     deny/reject -> DROP, matched on the original (pre-DNAT) address and port
+  3. a port a panel app publishes on a public address, when no UFW rule names
+     that port: RETURN (the admin chose "public" for it in the panel)
+  4. UFW enabled with a deny incoming policy: DROP
+
+Anything that cannot be read or parsed fails closed: the chain becomes
+rule 1 + DROP. The chain is replaced in one iptables-restore transaction.
+
+  jabali-docker-port-firewall          rebuild and apply
+  jabali-docker-port-firewall --pre    same without asking Docker (ExecStartPre:
+                                       dockerd is not running yet)
+  jabali-docker-port-firewall --print  print the rules instead of applying
+      [--ufw-dir DIR] [--ufw-conf FILE] [--ufw-default FILE] [--containers FILE]
+"""
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+
+CHAIN = "JABALI-DOCKER-IN"
+APPS_ROOT = "/var/lib/jabali/docker-apps"
+BRIDGES = ("docker0", "br-+")
+TUPLE = "### tuple ### "
+PORTS_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?)*$")
+PROTO_RE = re.compile(r"^[a-z0-9]{1,16}$")
+IFACE_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,15}$")
+HOSTPORT_RE = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
+# ip6tables errors that mean the kernel has no IPv6 netfilter at all.
+NO_IPV6_NETFILTER = ("Table does not exist", "can't initialize", "Address family not supported")
+
+
+class Bad(Exception):
+    pass
+
+
+def log(msg):
+    print("jabali-docker-port-firewall: " + msg, file=sys.stderr)
+
+
+def port_items(spec):
+    """'80,6000:6010' -> [(80, 80), (6000, 6010)]; raises Bad on junk."""
+    if not PORTS_RE.match(spec):
+        raise Bad("bad port list %r" % spec)
+    out = []
+    for item in spec.split(","):
+        lo, _, hi = item.partition(":")
+        lo, hi = int(lo), int(hi or lo)
+        if not 1 <= lo <= hi <= 65535:
+            raise Bad("bad port %r" % item)
+        out.append((lo, hi))
+    return out
+
+
+def network(text, family):
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise Bad("bad address %r" % text)
+    if net.version != family:
+        raise Bad("address %r in the IPv%d file" % (text, family))
+    return net
+
+
+def parse_tuple(line, family):
+    """One '### tuple ###' line -> rule dict, or None for rules that do not
+    govern incoming traffic (outgoing, routed)."""
+    f = line[len(TUPLE):].split()
+    if f and f[-1].startswith("comment="):
+        f.pop()
+    if len(f) == 9:  # application rule: ... <dapp> <sapp> <direction>
+        f = f[:6] + f[8:]
+    if len(f) != 7:
+        raise Bad("unexpected field count")
+    action, proto, dports, dst, sports, src, direction = f
+    if action.startswith("route:"):
+        return None
+    action = action.split("_", 1)[0]  # allow_log / allow_log-all -> allow
+    if action not in ("allow", "limit", "deny", "reject"):
+        raise Bad("unknown action %r" % action)
+    way, _, iface = direction.partition("_")
+    if way == "out":
+        return None
+    if way != "in" or (iface and not IFACE_RE.match(iface)):
+        raise Bad("bad direction %r" % direction)
+    if not PROTO_RE.match(proto):
+        raise Bad("bad protocol %r" % proto)
+    return {
+        "allow": action in ("allow", "limit"),  # shortcut: limit's rate cap is not copied, it allows
+        "proto": proto,
+        "dports": None if dports == "any" else port_items(dports),
+        "sports": None if sports == "any" else port_items(sports),
+        "dst": network(dst, family),
+        "src": network(src, family),
+        "iface": iface or None,
+    }
+
+
+def read_tuples(path, family):
+    with open(path, encoding="utf-8") as fh:
+        lines = [ln.rstrip("\n") for ln in fh if ln.startswith(TUPLE)]
+    rules = []
+    for ln in lines:
+        try:
+            r = parse_tuple(ln, family)
+        except Bad as e:
+            raise Bad("%s: %s: %s" % (path, e, ln))
+        if r is not None:
+            rules.append(r)
+    return rules
+
+
+def read_kv(path):
+    out = {}
+    with open(path, encoding="utf-8") as fh:
+        for ln in fh:
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and "=" in ln:
+                k, _, v = ln.partition("=")
+                out[k.strip()] = v.strip().strip("\"'")
+    return out
+
+
+def span(lo, hi):
+    return str(lo) if lo == hi else "%d:%d" % (lo, hi)
+
+
+def tuple_lines(r):
+    target = "RETURN" if r["allow"] else "DROP"
+    base = []
+    if r["iface"]:
+        base += ["-i", r["iface"]]
+    if r["src"].prefixlen:
+        base += ["-s", str(r["src"])]
+    ct = ["--ctorigdst", str(r["dst"])] if r["dst"].prefixlen else []
+    has_ports = r["dports"] or r["sports"]
+    if r["proto"] != "any":
+        protos = [r["proto"]]
+    else:
+        protos = ["tcp", "udp"] if has_ports else [None]
+    out = []
+    for proto in protos:
+        for dp in r["dports"] or [None]:
+            for sp in r["sports"] or [None]:
+                args = list(base)
+                if proto:
+                    args += ["-p", proto]
+                c = list(ct)
+                if dp:
+                    c += ["--ctorigdstport", span(*dp)]
+                if sp:
+                    c += ["--ctorigsrcport", span(*sp)]
+                if c:
+                    args += ["-m", "conntrack"] + c
+                out.append(" ".join(["-A", CHAIN] + args + ["-j", target]))
+    return out
+
+
+def head_lines():
+    out = ["-A %s -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN" % CHAIN]
+    out += ["-A %s -i %s -j RETURN" % (CHAIN, b) for b in BRIDGES]
+    return out
+
+
+def fail_closed_lines():
+    return head_lines() + ["-A %s -j DROP" % CHAIN]
+
+
+def panel_public_ports(containers):
+    """(proto, lo, hi) for each port a panel app publishes on a non-loopback
+    address. Panel apps are compose projects under APPS_ROOT."""
+    out = set()
+    for c in containers:
+        labels = (c.get("Config") or {}).get("Labels") or {}
+        wd = os.path.normpath(labels.get("com.docker.compose.project.working_dir") or "/")
+        if not wd.startswith(APPS_ROOT + "/"):
+            continue
+        for key, binds in ((c.get("HostConfig") or {}).get("PortBindings") or {}).items():
+            proto = key.partition("/")[2] or "tcp"
+            if proto not in ("tcp", "udp", "sctp"):
+                continue
+            for b in binds or []:
+                hip = b.get("HostIp") or ""
+                try:
+                    if hip and ipaddress.ip_address(hip).is_loopback:
+                        continue
+                except ValueError:
+                    continue
+                m = HOSTPORT_RE.match(b.get("HostPort") or "")
+                if not m:
+                    continue  # empty = random host port: unknown, stays closed
+                lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+                if 1 <= lo <= hi <= 65535:
+                    out.add((proto, lo, hi))
+    return sorted(out)
+
+
+def named_by_ufw(rules, proto, lo, hi):
+    for r in rules:
+        if r["dports"] is None or r["proto"] not in ("any", proto):
+            continue
+        if any(a <= hi and lo <= b for a, b in r["dports"]):
+            return True
+    return False
+
+
+def build(ufw_dir, ufw_conf, ufw_default, containers):
+    """-> {4: [rule lines], 6: [rule lines]}; raises Bad/OSError on bad input."""
+    enabled = read_kv(ufw_conf).get("ENABLED")
+    defaults = read_kv(ufw_default)
+    if enabled not in ("yes", "no"):
+        raise Bad("%s: ENABLED is %r" % (ufw_conf, enabled))
+    if enabled == "no":
+        return {4: [], 6: []}  # UFW off: the host has no firewall to mirror
+    rules = {
+        4: read_tuples(os.path.join(ufw_dir, "user.rules"), 4),
+        6: read_tuples(os.path.join(ufw_dir, "user6.rules"), 6),
+    }
+    public = [p for p in panel_public_ports(containers)
+              if not named_by_ufw(rules[4] + rules[6], *p)]
+    drop_rest = defaults.get("DEFAULT_INPUT_POLICY", "DROP") != "ACCEPT"
+    out = {}
+    for fam in (4, 6):
+        if fam == 6 and defaults.get("IPV6", "yes") == "no":
+            out[fam] = fail_closed_lines()  # UFW then accepts IPv6 on loopback only
+            continue
+        lines = head_lines()
+        for r in rules[fam]:
+            lines += tuple_lines(r)
+        for proto, lo, hi in public:
+            lines.append("-A %s -p %s -m conntrack --ctorigdstport %s -j RETURN"
+                         % (CHAIN, proto, span(lo, hi)))
+        if drop_rest:
+            lines.append("-A %s -j DROP" % CHAIN)
+        out[fam] = lines
+    return out
+
+
+def restore_payload(lines):
+    return "*filter\n:%s - [0:0]\n%sCOMMIT\n" % (CHAIN, "".join(ln + "\n" for ln in lines))
+
+
+def jump_specs():
+    return [["-m", "conntrack", "--ctstate", "DNAT", "-o", b, "-j", CHAIN] for b in BRIDGES]
+
+
+def run(cmd, data=None):
+    return subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=60)
+
+
+def apply_family(fam, lines):
+    tool = "iptables" if fam == 4 else "ip6tables"
+    probe = run([tool, "-w", "-S", "FORWARD"])
+    if probe.returncode != 0:
+        # Skip only a kernel without IPv6 netfilter (then Docker cannot publish
+        # over IPv6 with NAT either); any other failure is reported, not skipped.
+        if fam == 6 and any(s in probe.stderr for s in NO_IPV6_NETFILTER):
+            log("no IPv6 netfilter on this host; skipping IPv6")
+            return True
+        log("%s does not work: %s" % (tool, probe.stderr.strip()))
+        return False
+    run([tool, "-w", "-N", "DOCKER-USER"])  # exists already on a running Docker: fine
+    res = run([tool + "-restore", "-w", "--noflush"], restore_payload(lines))
+    if res.returncode != 0:
+        log("%s-restore failed (%s); applying the fail-closed chain" % (tool, res.stderr.strip()))
+        res = run([tool + "-restore", "-w", "--noflush"], restore_payload(fail_closed_lines()))
+        if res.returncode != 0:
+            log("%s-restore of the fail-closed chain failed: %s" % (tool, res.stderr.strip()))
+            return False
+    for spec in reversed(jump_specs()):
+        if run([tool, "-w", "-C", "DOCKER-USER"] + spec).returncode != 0:
+            res = run([tool, "-w", "-I", "DOCKER-USER", "1"] + spec)
+            if res.returncode != 0:
+                log("%s: could not add the DOCKER-USER jump: %s" % (tool, res.stderr.strip()))
+                return False
+    return True
+
+
+def docker_containers():
+    ids = run(["docker", "ps", "-aq", "--no-trunc"])
+    if ids.returncode != 0:
+        raise OSError("docker ps failed: " + ids.stderr.strip())
+    if not ids.stdout.split():
+        return []
+    res = run(["docker", "inspect"] + ids.stdout.split())
+    if res.returncode != 0:
+        raise OSError("docker inspect failed: " + res.stderr.strip())
+    return json.loads(res.stdout)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Make Docker-published ports obey UFW.")
+    ap.add_argument("--pre", action="store_true")
+    ap.add_argument("--print", dest="dry", action="store_true")
+    ap.add_argument("--ufw-dir", default="/etc/ufw")
+    ap.add_argument("--ufw-conf", default="/etc/ufw/ufw.conf")
+    ap.add_argument("--ufw-default", default="/etc/default/ufw")
+    ap.add_argument("--containers", help="docker inspect JSON (tests)")
+    a = ap.parse_args()
+
+    containers = []
+    try:
+        if a.containers:
+            with open(a.containers, encoding="utf-8") as fh:
+                containers = json.load(fh)
+        elif not a.pre:
+            containers = docker_containers()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        # Panel-public ports stay closed until the next run; UFW rules still apply.
+        log("could not list containers (%s); panel public ports stay closed" % e)
+
+    try:
+        fams = build(a.ufw_dir, a.ufw_conf, a.ufw_default, containers)
+    except (Bad, OSError, UnicodeDecodeError) as e:
+        log("cannot mirror UFW (%s); failing closed" % e)
+        fams = {4: fail_closed_lines(), 6: fail_closed_lines()}
+
+    if a.dry:
+        for fam in (4, 6):
+            print("# IPv%d" % fam)
+            print(restore_payload(fams[fam]), end="")
+            for spec in jump_specs():
+                print("-I DOCKER-USER " + " ".join(spec))
+        return 0
+
+    with open("/run/jabali-docker-port-firewall.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ok4 = apply_family(4, fams[4])
+        ok6 = apply_family(6, fams[6])
+    return 0 if ok4 and ok6 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
