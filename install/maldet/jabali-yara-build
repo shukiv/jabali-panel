@@ -48,6 +48,7 @@ fi
 noinc=$(mktemp -d) || exit 1
 tmp=""
 trap 'rmdir "$noinc"; [ -n "$tmp" ] && rm -f "$tmp"' EXIT
+cd "$noinc" || exit 1  # nor relative to the working directory
 
 args=()
 skipped=0
