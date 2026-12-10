@@ -12881,8 +12881,9 @@ email_alert="0"
 # falls back to libyara4. Loads sigs from:
 #   - sigs/rfxn.yara (upstream YARA-Forge pack, refreshed by `maldet -u`)
 #   - sigs/custom.yara (single file)
-#   - sigs/custom.yara.d/*.yar (drop-in dir — Jabali symlinks signature-base
-#     webshells/crime + admin uploads here)
+#   - sigs/custom.yara.d/*.yar (drop-in dir, one scan pass per file)
+#   - sigs/compiled.yarc (one pass; jabali-yara-build compiles signature-base
+#     + the admin rules in /etc/jabali/yara into it)
 # scope=all means native YARA handles everything (no clamscan dependency).
 scan_yara="1"
 scan_yara_scope="all"
@@ -13000,10 +13001,8 @@ YARA_EX
   # PR review, same as LMD_VERSION/LMD_SHA256.
   local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
   #
-  # Custom YARA scanner picks up rules via the maldet 2.0.1 drop-in dir
-  # at /usr/local/maldetect/sigs/custom.yara.d/. We symlink:
-  #   custom.yara.d/signature-base/  → /opt/jabali/signature-base/yara/  (subset)
-  #   custom.yara.d/jabali/          → /etc/jabali/yara/                  (admin uploads)
+  # maldet loads signature-base and the admin rules (/etc/jabali/yara) from
+  # sigs/compiled.yarc, built by jabali-yara-build (see below).
   install -d -m 0755 /opt/jabali
   # Fetch-by-SHA (GitHub serves reachable SHAs to shallow fetches) +
   # detached checkout: works for both fresh installs and existing hosts
@@ -13045,14 +13044,15 @@ YARA_EX
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs 2>/dev/null || true
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs/custom.yara.d 2>/dev/null || true
   fi
-  # signature-base subset: webshells/ + crime/ are the highest-relevance
-  # for shared-PHP hosting. Could add more (apt/, exploit_kits/, etc.) but
-  # webshells is the load-bearing one.
-  if [[ -d /opt/jabali/signature-base/yara ]]; then
-    rm -f /usr/local/maldetect/sigs/custom.yara.d/signature-base 2>/dev/null
-    ln -sf /opt/jabali/signature-base/yara \
-      /usr/local/maldetect/sigs/custom.yara.d/signature-base
-  fi
+  # Older installs linked whole directories into custom.yara.d. maldet only
+  # reads the *.yar files directly in that dir, so those links loaded nothing;
+  # jabali-yara-build below replaces them.
+  local _old_link
+  for _old_link in signature-base jabali; do
+    if [[ -L /usr/local/maldetect/sigs/custom.yara.d/$_old_link ]]; then
+      rm -f "/usr/local/maldetect/sigs/custom.yara.d/$_old_link"
+    fi
+  done
   # git clone runs under install.sh umask 077 -> the tree is 0700 dirs /
   # 0600 files. The M33.2 mailscan tick spawns a `yr` subprocess as the
   # unprivileged `jabali` user against these rules; a 0700 tree makes
@@ -13064,12 +13064,25 @@ YARA_EX
   if [[ -d /opt/jabali/signature-base ]]; then
     chmod -R a+rX /opt/jabali/signature-base 2>/dev/null || true
   fi
-  # admin-editable YARA dir — /etc/jabali/yara/ already exists from
-  # earlier install (legacy path used by upload UI). Symlink so files
-  # written there are scanned without an extra copy step.
+  # admin-editable YARA dir (the panel's upload UI writes here).
   install -d -m 0755 -o root -g root /etc/jabali/yara
-  rm -f /usr/local/maldetect/sigs/custom.yara.d/jabali 2>/dev/null
-  ln -sf /etc/jabali/yara /usr/local/maldetect/sigs/custom.yara.d/jabali
+
+  # maldet runs one yr pass over every file per loose rule file, so
+  # signature-base (hundreds of files) and the admin rules go in as ONE
+  # compiled set: sigs/compiled.yarc. The path unit rebuilds it when an admin
+  # rule changes or the signature-base checkout moves.
+  install -d -m 0755 /usr/local/libexec/jabali
+  install -m 0755 "$REPO_DIR/install/maldet/jabali-yara-build" /usr/local/libexec/jabali/jabali-yara-build
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-yara-build.service" \
+    "$REPO_DIR/install/systemd/jabali-yara-build.path" /etc/systemd/system/
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-yara-build.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-yara-build.path (YARA rule changes apply on the next update)"
+  if /usr/local/libexec/jabali/jabali-yara-build; then
+    _ok "maldet YARA set built (signature-base + admin rules)"
+  else
+    _warn "could not build maldet's YARA set (see above); the previous set stays in use"
+  fi
 
   # Cleanup of M33 amendment artifacts that this stack replaces.
   rm -f /etc/jabali/maldet/build-rfxn-yara.sh 2>/dev/null
