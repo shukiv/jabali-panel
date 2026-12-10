@@ -13,8 +13,8 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 | **Stalwart Mail** | 1.2.2 | SMTP + IMAP + JMAP + mailbox store (single binary) | AGPL-3.0 |
 | **Bulwark** | 1.22.1 (GitHub release tarball) | Node + Next.js standalone JMAP webmail on `mail.<domain>`, plus autoconfig / autodiscover and the magic-link bridge | own |
 | **Ory Kratos** | 26.2.0 | Identity (login, 2FA, recovery); Unix sockets only | Apache-2.0 |
-| **nginx** | Debian native | Reverse-proxy + per-vhost server. Sury-nginx purged defensively | BSD-2 |
-| **PHP-FPM** (Sury) | 8.1–8.6 | One master per panel user (`jabali-fpm@<user>`), on that user's version; the distro units are masked | PHP License |
+| **nginx** | Debian native | Reverse-proxy + per-vhost server | BSD-2 |
+| **PHP-FPM** (Sury) | 7.4–8.6 (8.4 installed by default) | One master per panel user (`jabali-fpm@<user>`), on that user's version; the distro units are masked | PHP License |
 | **MariaDB** | Debian | Panel DB + tenant DBs; socket plus loopback `127.0.0.1:3306` only (loopback TCP because Stalwart's SQL directory needs it) | GPL-2 |
 | **PostgreSQL** | Debian 17 | Tenant DBs only; opt-in | PostgreSQL |
 | **Redis** | Debian | Notification dispatcher stream + panel cache | BSD-3 |

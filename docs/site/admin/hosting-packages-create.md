@@ -42,8 +42,10 @@ Packages don't set request rate limits. The admin sets them per domain; see
 
 ## Egress
 
-- **Default-restricted** — nftables ruleset allows `:443` to anywhere plus mail submission to the panel's mail host; everything else is dropped.
-- **Unrestricted** — outbound left open. Choose this only for trusted tenants.
+- **Allow outbound SSH (port 22)** — off by default. When on, **Outbound SSH destinations** takes a list of CIDRs; empty means any destination.
+- **Allow ping (ICMP echo)** — off by default.
+
+Both only affect users whose outbound firewall is enforced or learning.
 
 ## Save
 

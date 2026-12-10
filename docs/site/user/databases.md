@@ -49,7 +49,7 @@ Each row also has **Download backup** and **Restore from file** (both engines):
 
 ## Connecting from an application
 
-Your application connects via a Unix socket (the panel runs MariaDB with `skip-networking`; tenant connections happen over the socket):
+Your application connects via a Unix socket (MariaDB listens on loopback only; tenant connections happen over the socket):
 
 ```
 host=/run/mysqld/mysqld.sock

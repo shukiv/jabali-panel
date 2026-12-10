@@ -8,7 +8,7 @@ For brand-new hosts. Assumes Debian 13 (Trixie), root, public IPv4, and DNS poin
 curl -fsSL https://get.jabali-panel.com | bash
 ```
 
-The installer brings up MariaDB, PowerDNS (auth + recursor), PHP-FPM (all current Sury versions), Stalwart mail, CrowdSec, Kratos, and the Jabali panel itself. End-to-end takes 8–15 minutes on a fresh VPS.
+The installer brings up MariaDB, PowerDNS (auth + recursor), PHP-FPM (PHP 8.4 by default), Stalwart mail, CrowdSec, Kratos, and the Jabali panel itself. End-to-end takes 8–15 minutes on a fresh VPS.
 
 Override the upstream resolver if `:53/udp` outbound is blocked at the lab firewall:
 

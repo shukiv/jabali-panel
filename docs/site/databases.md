@@ -4,7 +4,7 @@ MariaDB and PostgreSQL, per-user databases and DB-users, with SSO into phpMyAdmi
 
 ## Engines
 
-- **MariaDB 11.x** — primary, installed by default. `skip-networking` on — clients connect via Unix socket only; no `tcp/3306`.
+- **MariaDB 11.x** — primary, installed by default. It listens on `127.0.0.1:3306` only, so no remote host can reach it. Local clients use the Unix socket.
 - **PostgreSQL** — installed alongside, off by default. Per-user DBs create on demand.
 
 (Both are connected to the panel itself via Unix socket; the panel DB connection string is `unix:///run/mysqld/mysqld.sock`.)
@@ -65,7 +65,7 @@ The handler in `panel-api/internal/api/databases_admin_ops.go` is the adapter; t
 
 ## Architecture
 
-- **MariaDB skip-networking** — DBs are reachable only via socket. phpMyAdmin connects via socket; the panel connects via socket; user apps connect via socket.
+- **MariaDB loopback only** — MariaDB listens on `127.0.0.1` only, not on public addresses. phpMyAdmin, the panel and user apps connect via socket; Stalwart connects over `127.0.0.1:3306`.
 - **Socket peer auth** for the panel itself — the `jabali` Linux user is the DB owner; no password needed for the panel's own connection.
 - **Root password alongside socket peer auth** — root has a password (so `mysql -uroot -p` from a console still works) plus socket peer auth (so the panel never sends it).
 - **No program execution from phpMyAdmin or Adminer** — their PHP pool (`jabali-pma`, user `www-data`) disables the command-exec functions, `putenv` and `mail`, so a flaw in either app cannot start programs that would read other sites' files. See [Security → AppArmor](security.md#apparmor).

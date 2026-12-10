@@ -96,7 +96,7 @@ Setup + redirect config live in `deploy/get-installer/`.
 | `Dirty database version N` on boot | A failed migration. `jabali migrate up` to retry; if it's deterministic, file an issue with the journal output. |
 | `nginx -t` fails after a domain edit | Missing FastCGI cache keyzone (if you enabled cache before `jabali update` landed the keyzone conf). Run `jabali update` once. |
 | Mail accounts work in IMAP but not SMTP submission | Bulwark may be down. `systemctl status bulwark`; check `:587` listener. |
-| User app suddenly can't reach external API | Per-user egress firewall may have dropped the destination. Users → Edit → Egress. |
+| User app suddenly can't reach external API | Per-user egress firewall may have dropped the destination. Security → Egress (per-user) → Edit policy. |
 
 ## Repair
 

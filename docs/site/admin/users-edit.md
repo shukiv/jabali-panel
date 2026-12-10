@@ -8,7 +8,7 @@ Reached from the **Edit** action on a row in [Users](./users.md). Modifies every
 - **Package** — reassign to a different package. Quotas and limits converge on the next reconciler tick.
 - **Quotas (overrides)** — per-user override of disk quota, memory limit, CPU percentage, request rate, and PHP-INI values. Each override is independent; clearing an override returns the field to the package default.
 - **Suspension** — set the suspension reason and effective date. The reconciler stamps `is_suspended=1` on the row; vhosts return a suspended page.
-- **Egress firewall** — per-user destination overrides for the nftables ruleset. See [Per-User Egress](./egress.md).
+- **Egress firewall** — not on this page. Set it under **Security → Egress (per-user)**. See [Per-User Egress](./egress.md).
 - **SSH** — toggle password authentication (default off — SSH keys only).
 - **Notifications** — opt-in / opt-out per event source for this user's own events (cron failure, backup result, mail quarantine).
 

@@ -95,9 +95,9 @@ If `docker`, `docker_apps` or `postgres` fails to install, the installer warns a
 ## What the installer does
 
 1. Verifies root, Debian 13, no conflicting cPanel/Plesk/CyberPanel install.
-2. Adds Sury PHP repository (PHP 8.1–8.6) and PackageCloud for CrowdSec.
-3. **Purges sury-nginx** if present — Jabali uses Debian-native nginx (Sury dropped nginx in 2026; this is defensive).
-4. Installs system packages: nginx, mariadb, php-fpm (all current Sury versions), redis, certbot, restic, ufw. The modules add their own: pdns-server and pdns-recursor for `dns`; Stalwart for `mail`; CrowdSec, Linux Malware Detect (LMD) and YARA-X for `security`, which also sets up the UFW firewall; Docker for `docker`; postgresql for `postgres`.
+2. Adds Sury PHP repository (PHP 7.4–8.6) and PackageCloud for CrowdSec.
+3. Installs Debian's own nginx package. Jabali does not use a Sury nginx build.
+4. Installs system packages: nginx, mariadb, php-fpm (PHP 8.4 by default; set `JABALI_PHP_VERSIONS` to install more), redis, certbot, restic, ufw. The modules add their own: pdns-server and pdns-recursor for `dns`; Stalwart for `mail`; CrowdSec, Linux Malware Detect (LMD) and YARA-X for `security`, which also sets up the UFW firewall; Docker for `docker`; postgresql for `postgres`.
 5. Installs Kratos, and with `mail` Bulwark (Node SPA bridge), on Unix sockets — no TCP `:4433/:4434/:3000` exposure.
 6. Builds `jabali-panel-api` (Go) and `jabali-agent` (Go), writes systemd units, starts services.
 7. Runs DB migrations.
