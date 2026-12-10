@@ -1,3 +1,8 @@
+//go:build !race
+
+// Runs without -race through make test-sweeps (part of make test): it is a
+// behaviour sweep, not a concurrency test, and it dominated the race step.
+
 package middleware_test
 
 // The cross-tenant harness (ADR "central authorization"). Every tenant

@@ -1,4 +1,4 @@
-.PHONY: help build run test test-short test-coverage coverage-check lint fmt vet tidy clean \
+.PHONY: help build run test test-race test-sweeps test-short test-coverage coverage-check lint fmt vet tidy clean \
 	test-ui test-e2e test-all ui-install ui-build demo-guard
 
 GO         := go
@@ -33,8 +33,13 @@ demo-guard: ## JAB-159: prod build must EXCLUDE demo code; demo build must INCLU
 run: ## Run the panel server (dev)
 	$(GO) run ./panel-api/cmd/server
 
-test: ## Run all Go tests across the workspace
+test: test-race test-sweeps ## Run all Go tests: the race suite and the authorization sweeps
+
+test-race: ## Run all Go tests under -race (the authorization sweeps are tagged !race)
 	$(GO) test -race -count=1 $(ALL_PKG)
+
+test-sweeps: ## Run the authorization sweeps without -race (kept out of the race build)
+	$(GO) test -count=1 ./panel-api/internal/authz/ ./panel-api/internal/middleware/
 
 test-short: ## Run only fast unit tests (skip integration)
 	$(GO) test -race -count=1 -short $(ALL_PKG)
