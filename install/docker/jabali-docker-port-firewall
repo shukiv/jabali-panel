@@ -41,6 +41,8 @@ PORTS_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?)*$")
 PROTO_RE = re.compile(r"^[a-z0-9]{1,16}$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,15}$")
 HOSTPORT_RE = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
+# ip6tables errors that mean the kernel has no IPv6 netfilter at all.
+NO_IPV6_NETFILTER = ("Table does not exist", "can't initialize", "Address family not supported")
 
 
 class Bad(Exception):
@@ -263,20 +265,26 @@ def run(cmd, data=None):
 
 def apply_family(fam, lines):
     tool = "iptables" if fam == 4 else "ip6tables"
-    if fam == 6 and run([tool, "-S", "FORWARD"]).returncode != 0:
-        log("ip6tables is not usable here (no IPv6 netfilter); skipping IPv6")
-        return True
-    run([tool, "-N", "DOCKER-USER"])  # exists already on a running Docker: fine
-    res = run([tool + "-restore", "--noflush"], restore_payload(lines))
+    probe = run([tool, "-w", "-S", "FORWARD"])
+    if probe.returncode != 0:
+        # Skip only a kernel without IPv6 netfilter (then Docker cannot publish
+        # over IPv6 with NAT either); any other failure is reported, not skipped.
+        if fam == 6 and any(s in probe.stderr for s in NO_IPV6_NETFILTER):
+            log("no IPv6 netfilter on this host; skipping IPv6")
+            return True
+        log("%s does not work: %s" % (tool, probe.stderr.strip()))
+        return False
+    run([tool, "-w", "-N", "DOCKER-USER"])  # exists already on a running Docker: fine
+    res = run([tool + "-restore", "-w", "--noflush"], restore_payload(lines))
     if res.returncode != 0:
         log("%s-restore failed (%s); applying the fail-closed chain" % (tool, res.stderr.strip()))
-        res = run([tool + "-restore", "--noflush"], restore_payload(fail_closed_lines()))
+        res = run([tool + "-restore", "-w", "--noflush"], restore_payload(fail_closed_lines()))
         if res.returncode != 0:
             log("%s-restore of the fail-closed chain failed: %s" % (tool, res.stderr.strip()))
             return False
     for spec in reversed(jump_specs()):
-        if run([tool, "-C", "DOCKER-USER"] + spec).returncode != 0:
-            res = run([tool, "-I", "DOCKER-USER", "1"] + spec)
+        if run([tool, "-w", "-C", "DOCKER-USER"] + spec).returncode != 0:
+            res = run([tool, "-w", "-I", "DOCKER-USER", "1"] + spec)
             if res.returncode != 0:
                 log("%s: could not add the DOCKER-USER jump: %s" % (tool, res.stderr.strip()))
                 return False
