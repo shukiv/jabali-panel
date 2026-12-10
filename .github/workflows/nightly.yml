@@ -48,9 +48,6 @@ jobs:
   e2e:
     name: Playwright E2E (full)
     runs-on: ubuntu-latest
-    concurrency:
-      group: e2e-port-4173
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -61,17 +58,6 @@ jobs:
       - run: cd panel-ui && npm ci --no-audit --no-fund --prefer-offline
       - run: cd panel-ui && npx playwright install chromium
       - run: cd panel-ui && npm run build
-      - name: Free port 4173
-        run: |
-          pkill -9 -f "vite preview" 2>/dev/null || true
-          for i in $(seq 1 10); do
-            ss -tln | grep -q ":4173 " || break
-            sleep 1
-          done
-          if ss -tln | grep -q ":4173 "; then
-            echo "ERROR: port 4173 still in use after kill + 10s wait"
-            exit 1
-          fi
       - run: cd panel-ui && npx playwright test --project=chromium --reporter=list
       - name: Upload failure artifacts
         if: failure()

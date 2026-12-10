@@ -92,8 +92,11 @@ jobs:
           cache: true
       - name: go vet
         run: make vet
-      - name: go test -race
-        run: make test
+      # The race suite and the authorization sweeps run at the same time. The
+      # sweeps are kept out of the race build (//go:build !race, see Makefile):
+      # they are behaviour checks, and under -race they dominated this step.
+      - name: go test -race + authorization sweeps (no race)
+        run: make -j2 --output-sync=target test
 
   # Apply the full embedded migration chain to a real MariaDB so a migration
   # that only fails against a production-shaped schema (e.g. server_settings at
@@ -405,10 +408,9 @@ jobs:
   e2e:
     name: Playwright E2E
     runs-on: ubuntu-latest
-    # Serialize e2e across ALL refs — port 4173 is a host-level resource.
-    concurrency:
-      group: e2e-port-4173
-      cancel-in-progress: false
+    # No cross-ref concurrency group: every job gets its own GitHub-hosted VM,
+    # so port 4173 is never shared, and a shared group only queued E2E behind
+    # other PRs and cancelled pending runs.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -422,18 +424,6 @@ jobs:
         run: cd panel-ui && npx playwright install chromium
       - name: Build SPA
         run: cd panel-ui && npm run build
-      - name: Free port 4173
-        run: |
-          pgrep -a -f "vite preview" || echo "(none)"
-          pkill -9 -f "vite preview" 2>/dev/null || true
-          for i in $(seq 1 10); do
-            ss -tln | grep -q ":4173 " || break
-            sleep 1
-          done
-          if ss -tln | grep -q ":4173 "; then
-            echo "ERROR: port 4173 still in use after kill + 10s wait"
-            exit 1
-          fi
       - name: Playwright
         run: cd panel-ui && npx playwright test --project=chromium --reporter=list
       - name: Upload failure artifacts
