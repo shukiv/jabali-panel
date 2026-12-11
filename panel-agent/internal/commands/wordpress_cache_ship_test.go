@@ -190,3 +190,22 @@ func TestRefreshBundledCachePlugin_ReportsRemovedDevFiles(t *testing.T) {
 		t.Errorf("second refresh = %+v, %v; want refreshed, nothing removed", res, err)
 	}
 }
+
+// On the WordPress.org channel `plugin install --force` replaces the whole
+// folder; a site that still had the bundle's dev files reports them, so the
+// panel purges its page cache too.
+func TestCachePluginRefresh_WordPressOrgChannelReportsRemovedDevFiles(t *testing.T) {
+	_, site := stageEnv(t)
+	t.Setenv("JABALI_WP_CACHE_SOURCE", "wordpress-org")
+	captureExec(t)
+	writeFile(t, filepath.Join(site, "wp-content", "plugins", "jabali-cache", "tests", "test-lib.php"))
+
+	raw, _ := json.Marshal(wordpressCachePluginRefreshParams{InstallPath: site, OSUser: "bob"})
+	out, err := wordpressCachePluginRefreshHandler(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := out.(wordpressCachePluginRefreshResult); !res.Refreshed || !res.DevFilesRemoved {
+		t.Errorf("result = %+v, want refreshed with dev_files_removed", res)
+	}
+}

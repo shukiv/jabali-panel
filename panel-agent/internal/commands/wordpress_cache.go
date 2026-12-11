@@ -420,6 +420,9 @@ func wordpressCachePluginRefreshHandler(ctx context.Context, raw json.RawMessage
 		return wordpressCachePluginRefreshResult{Refreshed: false, Detail: "plugin not installed: " + truncateReason(out, 200)}, nil
 	}
 
+	// --force replaces the whole folder, so any dev files an earlier bundled
+	// staging left there go too; report them so the panel purges the cache.
+	dev := cachePluginHasDevFiles(p.InstallPath, p.OSUser)
 	// Use `plugin install --force`, NOT `plugin update`: `update` honors
 	// WordPress's ~12h "update available?" transient, so right after a WP.org
 	// release it can report "nothing to do" and silently no-op. `install --force`
@@ -432,7 +435,7 @@ func wordpressCachePluginRefreshHandler(ctx context.Context, raw json.RawMessage
 	}
 	// Report the resulting version (best-effort).
 	ver, _ := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "plugin", "get", "jabali-cache", "--field=version")
-	return wordpressCachePluginRefreshResult{Refreshed: true, Version: strings.TrimSpace(ver)}, nil
+	return wordpressCachePluginRefreshResult{Refreshed: true, Version: strings.TrimSpace(ver), DevFilesRemoved: dev}, nil
 }
 
 // parseCachePluginParams reads and checks the params of the cache_plugin
