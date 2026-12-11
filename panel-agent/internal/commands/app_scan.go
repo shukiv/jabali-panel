@@ -25,9 +25,9 @@ type appScanParams struct {
 // appScanHit is one detected install. Fields map 1:1 onto the panel's
 // ApplicationInstall row the handler will INSERT.
 type appScanHit struct {
-	Domain        string `json:"domain"`        // panel-side domain name (the docroot's parent dir)
-	Subdirectory  string `json:"subdirectory"`  // "" for docroot root, e.g. "blog" for blog/
-	AppType       string `json:"app_type"`      // wordpress | joomla | drupal | magento
+	Domain        string `json:"domain"`       // panel-side domain name (the docroot's parent dir)
+	Subdirectory  string `json:"subdirectory"` // "" for docroot root, e.g. "blog" for blog/
+	AppType       string `json:"app_type"`     // wordpress | joomla | drupal | magento
 	Version       string `json:"version,omitempty"`
 	AdminUsername string `json:"admin_username,omitempty"` // best-effort detection (WP: wp_users)
 }
@@ -191,14 +191,19 @@ func init() {
 	Default.Register("app.scan", appScanHandler)
 }
 
-
 // detectWPAdmin parses wp-config.php for DB_NAME + $table_prefix +
 // queries the local MariaDB (agent connects as root via unix socket)
 // for the first administrator user. Empty string on any failure —
 // the SSO template's WP_User_Query fallback handles missing admin
 // names so this is opportunistic enrichment, never load-bearing.
+// The config is read bounded and without following links, and only a
+// database of the account that owns docroot is looked up.
 func detectWPAdmin(docroot string) string {
-	cfg, err := os.ReadFile(filepath.Join(docroot, "wp-config.php"))
+	_, account, err := tenantHomeOf(docroot)
+	if err != nil {
+		return ""
+	}
+	cfg, err := readTenantRegular(filepath.Join(docroot, "wp-config.php"))
 	if err != nil {
 		return ""
 	}
@@ -212,6 +217,9 @@ func detectWPAdmin(docroot string) string {
 	if !safeMySQLIdent(dbName) || !safeMySQLIdent(prefix) {
 		return ""
 	}
+	if !accountOwnsDBName(account, dbName) {
+		return ""
+	}
 	q := fmt.Sprintf(
 		"SELECT u.user_login FROM `%s`.`%susers` u JOIN `%s`.`%susermeta` m ON u.ID = m.user_id WHERE m.meta_key = '%scapabilities' AND m.meta_value LIKE '%%\"administrator\"%%' ORDER BY u.ID ASC LIMIT 1",
 		dbName, prefix, dbName, prefix, prefix,
@@ -221,6 +229,31 @@ func detectWPAdmin(docroot string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// accountOwnsDBName reports whether dbName follows the panel's
+// "<account>_<name>" naming for account and no other account. Account
+// names may contain '_', so a name is refused when any other '_'-delimited
+// prefix of it is also an account. Names are lowercase, as the panel makes
+// them, so the check holds whatever the server's name case setting.
+func accountOwnsDBName(account, dbName string) bool {
+	if dbName != strings.ToLower(dbName) ||
+		len(dbName) <= len(account)+1 || !strings.HasPrefix(dbName, account+"_") {
+		return false
+	}
+	for i := 1; i < len(dbName); i++ {
+		if dbName[i] != '_' || i == len(account) {
+			continue
+		}
+		other := dbName[:i]
+		if _, err := os.Lstat(filepath.Join(tenantHomeRoot, other)); err == nil {
+			return false
+		}
+		if _, err := user.Lookup(other); err == nil {
+			return false
+		}
+	}
+	return true
 }
 
 var (
