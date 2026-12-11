@@ -63,6 +63,14 @@ else
   pass "the scan unit bounds a hung scan with TimeoutStartSec"
 fi
 
+# maldet 2.x exits 2 for a run that found hits; without this the unit shows
+# failed every day the scan finds malware. Exit 1 (error) must still fail it.
+if ! grep -qx 'SuccessExitStatus=2' "$tmp/scan-unit"; then
+  bad "the scan unit does not set SuccessExitStatus=2 (a scan with hits marks the unit failed)"
+else
+  pass "the scan unit counts maldet's exit 2 (hits found) as success"
+fi
+
 # --- The maldet drop-in heredoc. ---
 awk "/<<'MALDET_DROPIN'/{p=1; next} p && /^MALDET_DROPIN\$/{exit} p" "$INSTALL_SH" >"$tmp/dropin"
 if [[ ! -s "$tmp/dropin" ]]; then
