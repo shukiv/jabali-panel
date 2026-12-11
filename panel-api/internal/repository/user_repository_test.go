@@ -39,6 +39,8 @@ func TestUserRepository_Create(t *testing.T) {
 			"",  // name_last default
 			u.PasswordHash,
 			false,            // is_admin
+			false,            // is_reseller (migration 000364)
+			nil,              // parent_user_id
 			nil,              // package_id
 			nil,              // linux_uid
 			nil,              // mysqladmin_username (SSO shadow, ADR-0022)
