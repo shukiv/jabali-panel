@@ -10,7 +10,7 @@ Each row shows the unit's name, its state and its buttons. A unit's buttons depe
 - **Restart**: shown when the unit is running.
 - **Reload**: shown when `nginx` or `pdns` is running. A reload does not drop connections in progress.
 - **Stop**: shown when the unit is running. It is not shown for the units in [Units you cannot stop](#units-you-cannot-stop).
-- **Enable at boot** / **Disable at boot**: change the unit's boot-time autostart. Disable is not shown for the units in [Units you cannot stop](#units-you-cannot-stop).
+- **Enable at boot** / **Disable at boot**: change the unit's boot-time autostart. Disable is not shown for the units in [Units you cannot stop](#units-you-cannot-stop). Disable also clears a `failed` state, so a unit that crashed earlier stops alerting.
 
 Stop, Disable and Restart ask you to confirm first. The agent runs each action, and the panel logs it with the admin who ran it (`event=audit kind=service_action`). Only admins can use these buttons.
 
@@ -65,7 +65,7 @@ The `service.down` notification checks its own list of units once a minute:
 - `pdns` and `pdns-recursor`
 - `nginx`, `mariadb` and `redis-server`
 
-A `failed` unit sends the notification at once. An inactive unit sends it only when the unit is enabled at boot and stays inactive for 2 minutes; the delay skips the short restarts that `jabali update` does. A unit that is disabled, masked or not installed never sends it. See [Notification events](./notifications-events.md).
+A `failed` unit sends the notification at once. An inactive unit sends it only when the unit is enabled at boot and stays inactive for 2 minutes; the delay skips the short restarts that `jabali update` does. A unit that is disabled, masked or not installed never sends it. A unit of a feature that is off never sends it either: `jabali-webmail` when Mail or Webmail is off, `jabali-stalwart` when Mail is off, and `pdns` when DNS is off (see [Modules](./server-settings.md#modules)); `pdns-recursor` is always watched. While a unit stays down, reminders follow at growing intervals; see [Service down reminders](./notifications-events.md#service-down-reminders).
 
 ## CLI
 
