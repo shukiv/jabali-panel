@@ -120,9 +120,6 @@ func wpHashFile(scope *filesafe.Scope, p string, newHash func() hash.Hash, budge
 	case li.Size > wpIntegrityMaxFileBytes:
 		return "", agentwire.WPIssueTooLarge, nil
 	}
-	if budget.bytes -= li.Size; budget.bytes < 0 {
-		return "", "", errWPTooMuchData
-	}
 	f, err := scope.OpenInScope(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if wpRefused(err) {
 		return "", agentwire.WPIssueNotRegular, nil
@@ -131,8 +128,22 @@ func wpHashFile(scope *filesafe.Scope, p string, newHash func() hash.Hash, budge
 		return "", "", err
 	}
 	defer f.Close()
+	// The file may have changed since the lstat: decide on the open file,
+	// charge its size before reading and read no more than that.
+	st, err := f.Stat()
+	switch {
+	case err != nil:
+		return "", "", err
+	case !st.Mode().IsRegular():
+		return "", agentwire.WPIssueNotRegular, nil
+	case st.Size() > wpIntegrityMaxFileBytes:
+		return "", agentwire.WPIssueTooLarge, nil
+	}
+	if budget.bytes -= st.Size(); budget.bytes < 0 {
+		return "", "", errWPTooMuchData
+	}
 	h := newHash()
-	if _, err := io.Copy(h, io.LimitReader(f, wpIntegrityMaxFileBytes+1)); err != nil {
+	if _, err := io.Copy(h, io.LimitReader(f, st.Size())); err != nil {
 		return "", "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), "", nil
@@ -469,6 +480,10 @@ func wpIntegrityCompareHandler(ctx context.Context, raw json.RawMessage) (any, e
 		}
 	}
 	budget := wpBudget{files: wpIntegrityMaxFiles, bytes: wpIntegrityMaxBytes}
+	if p.MaxBytes > 0 && p.MaxBytes < budget.bytes {
+		budget.bytes = p.MaxBytes
+	}
+	startBytes := budget.bytes
 	rep := agentwire.WPIntegrityReport{}
 	fail := func(err error) (any, error) {
 		if errors.Is(err, errWPTooManyFiles) || errors.Is(err, errWPTooMuchData) {
@@ -503,6 +518,7 @@ func wpIntegrityCompareHandler(ctx context.Context, raw json.RawMessage) (any, e
 			return fail(err)
 		}
 	}
+	rep.Hashed = startBytes - budget.bytes
 	return rep, nil
 }
 

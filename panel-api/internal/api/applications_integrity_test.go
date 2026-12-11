@@ -483,3 +483,54 @@ func TestIntegrityCheck_WaitsForAFreeSlot(t *testing.T) {
 		t.Error("the check never ran after a slot freed")
 	}
 }
+
+func TestIntegrityCheck_OneCheckPerAccount(t *testing.T) {
+	wpIntegrityAccountBusy.Store("user1", true) // a check of another of user1's sites
+	ag := &fakeIntegrityAgent{inv: agentwire.WPIntegrityInventory{Version: "7.2"}}
+	runs := newFakeIntegrityRuns()
+	r := integrityRouter(t, "user1", "wordpress", ag, runs, &fakeWPSums{coreErr: wporg.ErrNotFound})
+	if code, body := integrityDo(t, r, "POST"); code != http.StatusConflict || body["error"] != "integrity_check_account_busy" {
+		t.Errorf("POST while the account has a check running = %d %v, want 409 integrity_check_account_busy", code, body)
+	}
+	if _, busy := wpIntegrityBusy.Load(integrityInstallID); busy {
+		t.Error("a refused POST left the install marked busy")
+	}
+	wpIntegrityAccountBusy.Delete("user1")
+	if code, _ := integrityDo(t, r, "POST"); code != http.StatusAccepted {
+		t.Fatalf("POST after the other check = %d", code)
+	}
+	runs.wait(t)
+	if _, busy := wpIntegrityAccountBusy.Load("user1"); busy {
+		t.Error("the account stayed busy after its check")
+	}
+}
+
+// The hashing budget spans the whole check: each call gets what is left,
+// and a check that has used it all stops.
+func TestRunWPIntegrityCheck_ByteBudgetSpansCalls(t *testing.T) {
+	ag := &fakeIntegrityAgent{
+		inv: agentwire.WPIntegrityInventory{Version: "7.2", Plugins: []agentwire.WPIntegrityPlugin{
+			{Slug: "a", Version: "1"}, {Slug: "b", Version: "1"},
+		}},
+		report: func(p agentwire.WPIntegrityCompareParams) agentwire.WPIntegrityReport {
+			return agentwire.WPIntegrityReport{Hashed: 1 << 30}
+		},
+	}
+	big := map[string][]string{}
+	for i := 0; i < wpIntegrityBatchFiles; i++ {
+		big[fmt.Sprintf("f%d.php", i)] = []string{"s"}
+	}
+	src := &fakeWPSums{core: map[string]string{"index.php": "x"}, plugins: map[string]map[string][]string{"a@1": big, "b@1": big}}
+	_, err := runWPIntegrityCheck(context.Background(), ag, src, "/p", "u")
+	if !errors.Is(err, errWPCheckTooBig) {
+		t.Fatalf("err = %v, want errWPCheckTooBig", err)
+	}
+	if len(ag.calls) != 2 || ag.calls[0].MaxBytes != wpIntegrityMaxCheckBytes || ag.calls[1].MaxBytes != 1<<30 {
+		t.Errorf("calls = %d, max_bytes %v", len(ag.calls), func() (m []int64) {
+			for _, c := range ag.calls {
+				m = append(m, c.MaxBytes)
+			}
+			return
+		}())
+	}
+}

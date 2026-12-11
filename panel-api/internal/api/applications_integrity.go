@@ -45,6 +45,7 @@ const (
 	wpIntegrityBatchFiles     = 20000 // plugin files per compare call, well under the agent's 8 MiB request cap
 	wpIntegrityMaxPluginFiles = 50000 // a plugin with more files is left unverified
 	wpIntegrityMaxReportSz    = 8 << 20
+	wpIntegrityMaxCheckBytes  = 2 << 30 // bytes one check may have the agent hash, all calls together
 )
 
 // Status of the core or of a plugin in a report.
@@ -100,12 +101,16 @@ type wpIntegrityRunView struct {
 	Result     *WPIntegrityResult `json:"result,omitempty"`
 }
 
-// wpIntegrityBusy holds the installs with a check running in this process;
-// wpIntegritySlots bounds how many hash at once.
+// wpIntegrityBusy holds the installs with a check running in this process,
+// wpIntegrityAccountBusy their owners (one check per account, so no account
+// holds every slot); wpIntegritySlots bounds how many hash at once.
 var (
-	wpIntegrityBusy  sync.Map
-	wpIntegritySlots = make(chan struct{}, wpIntegrityParallel)
+	wpIntegrityBusy        sync.Map
+	wpIntegrityAccountBusy sync.Map
+	wpIntegritySlots       = make(chan struct{}, wpIntegrityParallel)
 )
+
+var errWPCheckTooBig = fmt.Errorf("the site has more than %d GiB of files to check", wpIntegrityMaxCheckBytes>>30)
 
 func wpIntegrityView(run *models.WPIntegrityRun) wpIntegrityRunView {
 	v := wpIntegrityRunView{ID: run.ID, State: run.State, Error: run.ErrorText, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
@@ -147,17 +152,27 @@ func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "integrity_check_running"})
 		return
 	}
+	owner := inst.UserID
+	if _, busy := wpIntegrityAccountBusy.LoadOrStore(owner, true); busy {
+		wpIntegrityBusy.Delete(inst.ID)
+		c.JSON(http.StatusConflict, gin.H{"error": "integrity_check_account_busy"})
+		return
+	}
+	release := func() {
+		wpIntegrityAccountBusy.Delete(owner)
+		wpIntegrityBusy.Delete(inst.ID)
+	}
 	now := time.Now().UTC()
 	run := &models.WPIntegrityRun{ID: ids.NewULID(), InstallID: inst.ID, State: models.WPIntegrityStateRunning, StartedAt: &now}
 	if err := h.cfg.WPIntegrityRuns.Create(ctx, run); err != nil {
-		wpIntegrityBusy.Delete(inst.ID)
+		release()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
 		return
 	}
 	view := wpIntegrityView(run) // before the goroutine starts changing run
 	runs, ag, src := h.cfg.WPIntegrityRuns, h.cfg.Agent, h.cfg.WPChecksums
 	go func() {
-		defer wpIntegrityBusy.Delete(run.InstallID)
+		defer release()
 		wctx, cancel := context.WithTimeout(context.Background(), wpIntegrityTimeout)
 		defer cancel()
 		var res *WPIntegrityResult
@@ -335,8 +350,12 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 	wg.Wait()
 
 	reports := map[string]agentwire.WPIntegrityPluginReport{}
+	budget := int64(wpIntegrityMaxCheckBytes)
 	compare := func(p agentwire.WPIntegrityCompareParams) error {
-		p.InstallPath, p.OSUser = installPath, osUser
+		if budget <= 0 {
+			return errWPCheckTooBig
+		}
+		p.InstallPath, p.OSUser, p.MaxBytes = installPath, osUser, budget
 		raw, err := ag.Call(ctx, agentwire.WPIntegrityCompareCmd, p)
 		if err != nil {
 			return fmt.Errorf("compare the files: %w", err)
@@ -353,6 +372,7 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 			reports[pr.Slug] = pr
 		}
 		res.Truncated = res.Truncated || rep.Truncated
+		budget -= rep.Hashed
 		return nil
 	}
 	if core != nil || len(bundled) > 0 {

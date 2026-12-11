@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -311,5 +312,27 @@ func TestWPIntegrityCompare_ByteBudget(t *testing.T) {
 	checked, _, err := wpCompareFiles(context.Background(), scope, root, want, md5.New, found, &wpBudget{files: 10, bytes: wpIntegrityMaxBytes}, nil)
 	if err != nil || checked != 2 || findings(found.list)["b.php"] != agentwire.WPIssueModified {
 		t.Fatalf("within budget: checked %d, findings %v, err %v", checked, found.list, err)
+	}
+}
+
+// The panel passes what is left of the check's budget; the agent reports
+// what it hashed, and refuses a call that would go over.
+func TestWPIntegrityCompare_MaxBytesAndHashed(t *testing.T) {
+	body := strings.Repeat("x", 100)
+	root := wpSite(t, map[string]string{"index.php": body, "wp-includes/version.php": versionPHP})
+	core := map[string]string{"index.php": md5hex(body)}
+
+	out, err := callWP(t, wpIntegrityCompareHandler, agentwire.WPIntegrityCompareParams{InstallPath: root, OSUser: "tu", Core: core})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep := out.(agentwire.WPIntegrityReport); rep.Hashed != 100 || rep.CoreChecked != 1 {
+		t.Errorf("hashed %d bytes, checked %d; want 100, 1", rep.Hashed, rep.CoreChecked)
+	}
+
+	_, err = callWP(t, wpIntegrityCompareHandler, agentwire.WPIntegrityCompareParams{InstallPath: root, OSUser: "tu", Core: core, MaxBytes: 50})
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeFailedPrecondition {
+		t.Errorf("100 bytes against max_bytes 50: err = %v, want FailedPrecondition", err)
 	}
 }

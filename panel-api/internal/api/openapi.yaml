@@ -3261,7 +3261,7 @@ paths:
         "202": { description: "Started: {run}" }
         "400": { description: integrity_check_only_for_wordpress }
         "404": { description: install_not_found (unknown or owned by another account) }
-        "409": { description: integrity_check_running }
+        "409": { description: "integrity_check_running (this site), or integrity_check_account_busy (another site of the same account)" }
         "429": { description: Too many requests }
         "503": { description: integrity_check_unavailable }
 

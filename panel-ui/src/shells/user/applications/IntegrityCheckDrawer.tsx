@@ -60,6 +60,11 @@ const reasonText: Record<string, string> = {
   too_many_files: "Too many files to check",
 };
 
+const startErrorText: Record<string, string> = {
+  integrity_check_running: "A check of this site is already running.",
+  integrity_check_account_busy: "Another of your sites is being checked. Try again when it is done.",
+};
+
 // File names come from the site's disk: show control and format characters
 // as escapes, so a right-to-left override can't make "gpj.php" read "php.jpg".
 export const visibleName = (s: string) =>
@@ -226,7 +231,10 @@ export function IntegrityCheckDrawer({
   const start = useMutation({
     mutationFn: async () => (await apiClient.post(`/applications/${install!.id}/integrity-check`)).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
-    onError: (err) => message.error(extractApiError(err, "Could not start the check")),
+    onError: (err) => {
+      const code = extractApiError(err, "Could not start the check");
+      message.error(startErrorText[code] ?? code);
+    },
   });
 
   const run = runQuery.data?.run ?? null;

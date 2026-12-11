@@ -59,6 +59,9 @@ type WPIntegrityCompareParams struct {
 	CoreLocaleFallback bool                           `json:"core_locale_fallback,omitempty"`
 	Plugins            map[string]map[string][]string `json:"plugins,omitempty"`
 	Bundled            []string                       `json:"bundled,omitempty"`
+	// MaxBytes is what is left of the check's hashing budget; the agent
+	// applies the smaller of it and its own per-call cap. 0 = its own cap.
+	MaxBytes int64 `json:"max_bytes,omitempty"`
 }
 
 // Issues a finding can have.
@@ -95,4 +98,5 @@ type WPIntegrityReport struct {
 	Core        []WPIntegrityFinding      `json:"core,omitempty"`
 	Plugins     []WPIntegrityPluginReport `json:"plugins,omitempty"`
 	Truncated   bool                      `json:"truncated,omitempty"`
+	Hashed      int64                     `json:"hashed"` // bytes this call hashed
 }
