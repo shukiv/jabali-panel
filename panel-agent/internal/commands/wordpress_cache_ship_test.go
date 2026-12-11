@@ -174,3 +174,19 @@ func TestCachePluginStrip_RefusesAnotherAccountsSite(t *testing.T) {
 		t.Errorf("alice's file was removed: %v", err)
 	}
 }
+
+// A refresh says when it removed the plugin's dev files, so the panel can
+// purge the site's page cache once; the next refresh has nothing to report.
+func TestRefreshBundledCachePlugin_ReportsRemovedDevFiles(t *testing.T) {
+	_, site := stageEnv(t)
+	writeFile(t, filepath.Join(site, "wp-content", "plugins", "jabali-cache", "tests", "test-lib.php"))
+
+	res, err := refreshBundledCachePlugin(context.Background(), site, "bob")
+	if err != nil || !res.Refreshed || !res.DevFilesRemoved {
+		t.Fatalf("first refresh = %+v, %v; want refreshed with dev_files_removed", res, err)
+	}
+	res, err = refreshBundledCachePlugin(context.Background(), site, "bob")
+	if err != nil || !res.Refreshed || res.DevFilesRemoved {
+		t.Errorf("second refresh = %+v, %v; want refreshed, nothing removed", res, err)
+	}
+}
