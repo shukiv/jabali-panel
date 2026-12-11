@@ -6143,7 +6143,11 @@ install_go() {
   fi
 
   _log "installing Go $GO_VERSION ($GO_ARCH)"
-  local tarball="/tmp/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+  # A private temp dir: /tmp is shared with the hosting accounts. The file keeps
+  # its upstream name, which the checksum lookup below reads.
+  local go_dl
+  go_dl="$(mktemp -d /tmp/jabali-go.XXXXXXXX)" || _die "could not create a temporary directory for the Go download"
+  local tarball="${go_dl}/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
   local go_curl=(curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30)
   if ! "${go_curl[@]}" -o "$tarball" "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; then
     # GH #670: the pinned tarball can 404 on a given host even though go.dev
@@ -6166,12 +6170,12 @@ install_go() {
     for _ver in $_go_list; do
       [[ "$_ver" == "$failed_pin" ]] && continue
       _log "trying published stable go${_ver}"
-      tarball="/tmp/go${_ver}.linux-${GO_ARCH}.tar.gz"
+      tarball="${go_dl}/go${_ver}.linux-${GO_ARCH}.tar.gz"
       if "${go_curl[@]}" -o "$tarball" "https://go.dev/dl/go${_ver}.linux-${GO_ARCH}.tar.gz"; then
         GO_VERSION="$_ver"; _got=1; break
       fi
     done
-    [[ -n "$_got" ]] || _die "failed to download Go: pinned go${failed_pin} and every published stable fallback failed from go.dev over IPv6 and IPv4 -- check egress to go.dev / dl.google.com from this host"
+    [[ -n "$_got" ]] || { rm -rf "$go_dl"; _die "failed to download Go: pinned go${failed_pin} and every published stable fallback failed from go.dev over IPv6 and IPv4 -- check egress to go.dev / dl.google.com from this host"; }
     # A downgrade is a security-relevant event, not a detail: the host is now
     # building the panel with an older toolchain that may carry known CVEs, and
     # simply making the pinned URL fail is enough to trigger it. Say so loudly.
@@ -6205,16 +6209,19 @@ install_go() {
   fi
   go_actual="$(sha256sum "$tarball" | awk '{print $1}')"
   if [[ -z "$go_expected" ]]; then
-    rm -f "$tarball"
+    rm -rf "$go_dl"
     _die "could not determine an expected checksum for ${go_tar_name} — refusing to install an unverified Go toolchain"
   fi
   if [[ "$go_expected" != "$go_actual" ]]; then
-    rm -f "$tarball"
+    rm -rf "$go_dl"
     _die "Go toolchain checksum mismatch for ${go_tar_name}: expected $go_expected, got $go_actual — NOT extracting"
   fi
   _ok "Go toolchain checksum verified (${go_tar_name})"
-  tar -C /usr/local -xzf "$tarball"
-  rm -f "$tarball"
+  if ! tar -C /usr/local -xzf "$tarball"; then
+    rm -rf "$go_dl"
+    _die "could not unpack ${go_tar_name} into /usr/local"
+  fi
+  rm -rf "$go_dl"
 
   # Make `go` available for interactive shells.
   cat >/etc/profile.d/jabali-go.sh <<'EOF'
@@ -7077,14 +7084,12 @@ ensure_pdns_records_utf8mb4() {
 # ensure_tmp_hardening — assert the kernel's /tmp symlink + hardlink
 # protections, and persist them.
 #
-# install.sh downloads several artifacts to PREDICTABLE root-owned paths in
-# world-writable /tmp (the Go tarball, wp-cli, phpMyAdmin, Kratos, Stalwart,
-# the maldet log). Their contents are sha256-verified, so a content swap
-# fails — but an unprivileged local user who pre-creates one of those names as
-# a symlink can still redirect a root write. Some of those paths are shared
-# ON PURPOSE (concurrent installer re-entry races on the same download), so
-# converting them to mktemp would break that design; hardening the directory
-# semantics fixes the whole class without touching any of them.
+# install.sh downloads and unpacks its artifacts (the Go tarball, wp-cli,
+# phpMyAdmin, Kratos, Stalwart, Bulwark) in private temp dirs made by mktemp,
+# never under a fixed name in world-writable /tmp
+# (install/tests/test_install_private_tmp_paths.sh keeps it that way). These
+# sysctls are a second layer for /tmp as a whole, for any other root process
+# on the host.
 #
 # fs.protected_symlinks / protected_hardlinks default to 1 on Debian, but the
 # installer never checked, and a host with a hand-rolled sysctl.conf can have
@@ -8541,10 +8546,10 @@ start_and_verify() {
   #
   # First-run migrations can take a while on a fresh InnoDB (45s+
   # observed). Give the service up to 120s before declaring defeat.
-  local ok=0
+  local ok=0 health=""
   local deadline=$((SECONDS + 120))
   while (( SECONDS < deadline )); do
-    if curl -fsS -m 2 --unix-socket /run/jabali-panel/api.sock http://panel/health >/tmp/jabali-health.json 2>/dev/null; then
+    if health="$(curl -fsS -m 2 --unix-socket /run/jabali-panel/api.sock http://panel/health 2>/dev/null)"; then
       ok=1; break
     fi
     sleep 1
@@ -8556,8 +8561,7 @@ start_and_verify() {
     _die "$SERVICE_NAME did not come up"
   fi
 
-  _ok "health OK: $(cat /tmp/jabali-health.json)"
-  rm -f /tmp/jabali-health.json
+  _ok "health OK: ${health}"
 
   # M25 Step 4 verification: socket must be jabali:jabali-sockets 0660.
   # (Pre-M25 we also asserted no all-interface bind on :8443 — that check
@@ -9679,7 +9683,7 @@ install_wp_cli() {
   local wp_root="/opt/wp-cli"
   local wp_phar="${wp_root}/wp-cli-${wp_version}.phar"
   local wp_link="${wp_root}/current"
-  local wp_archive="/tmp/wp-cli-${wp_version}.phar"
+  local wp_archive
 
   # Ensure the root directory exists
   mkdir -p "$wp_root"
@@ -9693,8 +9697,12 @@ install_wp_cli() {
   # the symlinks are always re-pointed below.
   if [[ ! -f "$wp_phar" ]]; then
     _log "downloading wp-cli $wp_version"
+    # A private temp file (mktemp, 0600 root): /tmp is shared with the hosting
+    # accounts, and this file is moved into place as the wp binary.
+    wp_archive="$(mktemp /tmp/jabali-wp-cli.XXXXXXXX)" || _die "could not create a temporary file for the wp-cli download"
     if ! curl_ipv4_retry -fsSL -o "$wp_archive" \
       "https://github.com/wp-cli/wp-cli/releases/download/v${wp_version}/wp-cli-${wp_version}.phar"; then
+      rm -f "$wp_archive"
       _die "failed to download wp-cli $wp_version phar"
     fi
     _log "verifying wp-cli checksum"
@@ -9832,17 +9840,17 @@ install_phpmyadmin() {
   local pma_root="/opt/phpmyadmin"
   local pma_extract="${pma_root}/phpMyAdmin-${pma_version}-all-languages"
   local pma_link="${pma_root}/current"
-  local pma_archive="/tmp/phpMyAdmin-${pma_version}-all-languages.tar.gz"
+  local pma_dl="" pma_archive=""
 
   # Serialize the whole function behind an flock (GH #545/#574 concurrent
   # re-entry class): install.sh's own call and the panel agent re-entering via
-  # provision_new_software both reach install_phpmyadmin, and race on the shared
-  # /tmp/phpMyAdmin-*.tar.gz download + the /opt/phpmyadmin extract. The losing
-  # racer's `tar -xzf` reads a tarball the winner's `rm -f "$pma_archive"` has
-  # already removed -> `tar` exit 2 -> `set -e` kills the install (same failure
-  # as install_bulwark #574 / install_stalwart #555). The idempotency check
-  # below then makes the second caller a fast no-op. Best-effort: proceed
-  # unlocked if flock is unavailable.
+  # provision_new_software both reach install_phpmyadmin, and raced on the
+  # download (once a shared name in /tmp, now a private temp dir per run) + the
+  # /opt/phpmyadmin extract. The losing racer's `tar -xzf` read a tarball the
+  # winner had already removed -> `tar` exit 2 -> `set -e` killed the install
+  # (same failure as install_bulwark #574 / install_stalwart #555). The
+  # idempotency check below then makes the second caller a fast no-op.
+  # Best-effort: proceed unlocked if flock is unavailable.
   local _pma_lockfd=""
   if command -v flock >/dev/null 2>&1; then
     exec {_pma_lockfd}>/run/lock/jabali-phpmyadmin-install.lock 2>/dev/null || _pma_lockfd=""
@@ -9870,9 +9878,13 @@ install_phpmyadmin() {
     # total wall-time so the installer doesn't stall forever on a
     # dead upstream.
     _log "downloading phpMyAdmin $pma_version"
+    # A private temp dir: /tmp is shared with the hosting accounts.
+    pma_dl="$(mktemp -d /tmp/jabali-phpmyadmin.XXXXXXXX)" || _die "could not create a temporary directory for the phpMyAdmin download"
+    pma_archive="${pma_dl}/phpMyAdmin-${pma_version}-all-languages.tar.gz"
     if ! curl_ipv4_retry -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
          --max-time 300 -o "$pma_archive" \
          "https://files.phpmyadmin.net/phpMyAdmin/${pma_version}/phpMyAdmin-${pma_version}-all-languages.tar.gz"; then
+      rm -rf "$pma_dl"
       # Non-fatal: phpMyAdmin is optional and its CDN is flaky. Don't abort
       # the whole install (and leave the panel down) over it — skip it,
       # keep the placeholder include so the :8443 vhost stays valid, and
@@ -9891,15 +9903,18 @@ install_phpmyadmin() {
     local actual_sum
     actual_sum="$(sha256sum "$pma_archive" | awk '{print $1}')"
     if [[ "$expected_sum" != "$actual_sum" ]]; then
-      rm -f "$pma_archive"
+      rm -rf "$pma_dl"
       _die "phpMyAdmin checksum mismatch: expected $expected_sum, got $actual_sum"
     fi
     _ok "checksum verified"
 
     # Extract
     _log "extracting phpMyAdmin to $pma_root"
-    tar -C "$pma_root" -xzf "$pma_archive"
-    rm -f "$pma_archive"
+    if ! tar -C "$pma_root" -xzf "$pma_archive"; then
+      rm -rf "$pma_dl"
+      _die "could not unpack the phpMyAdmin $pma_version tarball into $pma_root"
+    fi
+    rm -rf "$pma_dl"
 
     # Create symlink for easy access
     rm -f "$pma_link"
@@ -12823,7 +12838,7 @@ install_malware_stack() {
   if [[ -f "$lmd_marker" ]] && command -v maldet >/dev/null 2>&1; then
     _log "maldet ${LMD_VERSION} already installed (marker present)"
   else
-    local tmp_lmd
+    local tmp_lmd lmd_log="${LOG_DIR}/lmd-install.log"
     tmp_lmd=$(mktemp -d -t lmd-XXXXXX)
     if (
       cd "$tmp_lmd" && \
@@ -12831,7 +12846,7 @@ install_malware_stack() {
       echo "${LMD_SHA256}  lmd.tar.gz" | sha256sum -c - >/dev/null && \
       tar -xzf lmd.tar.gz && \
       cd "linux-malware-detect-${LMD_VERSION}" && \
-      bash ./install.sh >/tmp/lmd-install.log 2>&1
+      bash ./install.sh >"$lmd_log" 2>&1
     ); then
       mkdir -p /usr/local/maldetect
       # Drop the old 1.6.x marker so re-runs of jabali update on hosts
@@ -12839,9 +12854,9 @@ install_malware_stack() {
       rm -f /usr/local/maldetect/.jabali-installed-1.6.6 \
             /usr/local/maldetect/.jabali-installed-1.6.6.1 2>/dev/null || true
       touch "$lmd_marker"
-      _ok "maldet ${LMD_VERSION} installed (log: /tmp/lmd-install.log)"
+      _ok "maldet ${LMD_VERSION} installed (log: ${lmd_log})"
     else
-      _warn "maldet install failed (download/sha/install) — see /tmp/lmd-install.log; continuing with stack provisioning"
+      _warn "maldet install failed (download/sha/install) — see ${lmd_log}; continuing with stack provisioning"
     fi
     rm -rf "$tmp_lmd"
   fi
@@ -16665,30 +16680,39 @@ _fetch_stalwart_release() {
   local sha_file="$3"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-${arch}.tar.gz"
-  local tarball_path="/tmp/${tarball}"
   local url="https://github.com/stalwartlabs/stalwart/releases/download/v${version}/${tarball}"
+  # A private temp dir for the download: /tmp is shared with the hosting
+  # accounts.
+  local dl_dir
+  dl_dir="$(mktemp -d /tmp/jabali-stalwart.XXXXXXXX)" || _die "could not create a temporary directory for the Stalwart download"
+  local tarball_path="${dl_dir}/${tarball}"
 
   _log "downloading Stalwart $version from GitHub"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$dl_dir"
     _die "failed to download Stalwart from $url"
   fi
 
   if [[ ! -f "$sha_file" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 checksum file not found at $sha_file"
   fi
 
   local expected_sha
   expected_sha="$(awk '/^[[:space:]]*#/ || NF==0 { next } { print $1; exit }' "$sha_file")"
   if [[ -z "$expected_sha" ]]; then
+    rm -rf "$dl_dir"
     _die "no checksum line found in $sha_file (comments only?)"
   fi
   if [[ "$expected_sha" == "PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 placeholder in $sha_file — capture the real checksum on first deploy and bump the file (see file header)"
   fi
 
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
@@ -16703,9 +16727,12 @@ _fetch_stalwart_release() {
   # binary always lives outside any hosting user's quota scope.
   rm -rf "$new_dir"
   install -d -m 0755 -o root -g root "$new_dir"
-  tar -xzf "$tarball_path" -C "$new_dir" --strip-components=0 --no-same-owner
+  if ! tar -xzf "$tarball_path" -C "$new_dir" --strip-components=0 --no-same-owner; then
+    rm -rf "$dl_dir" "$new_dir"
+    _die "could not unpack the Stalwart $version tarball into $new_dir"
+  fi
   chown -R root:root "$new_dir"
-  rm -f "$tarball_path"
+  rm -rf "$dl_dir"
 
   # Stalwart tarball layout: top-level `stalwart` binary. v0.16.0 ships
   # it mode 0644 (no exec bit) — the installer must chmod it +x before
@@ -17061,7 +17088,6 @@ _install_stalwart_cli() {
   local cli_binary="/usr/local/bin/stalwart-cli"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-cli-${arch}.tar.xz"
-  local tarball_path="/tmp/${tarball}"
   local url="https://github.com/stalwartlabs/cli/releases/download/v${cli_version}/${tarball}"
   local sha_file="${REPO_DIR}/install/stalwart-cli.sha256"
 
@@ -17095,33 +17121,45 @@ _install_stalwart_cli() {
     _warn "upgrading stalwart-cli $installed_version -> $cli_version"
   fi
 
+  # The download and the extract both go into a private temp dir (mktemp -d,
+  # 0700 root): /tmp is shared with the hosting accounts, and the binary found
+  # in it is installed as root.
+  local new_dir
+  new_dir="$(mktemp -d /tmp/stalwart-cli.XXXXXXXX)" || _die "could not create a temporary directory for the stalwart-cli download"
+  local tarball_path="${new_dir}/${tarball}"
+
   _log "downloading stalwart-cli $cli_version"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$new_dir"
     _die "failed to download stalwart-cli from $url"
   fi
 
   if [[ ! -f "$sha_file" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 checksum file not found at $sha_file"
   fi
   local expected_sha
   expected_sha="$(awk '/^[[:space:]]*#/ || NF==0 { next } { print $1; exit }' "$sha_file")"
   if [[ -z "$expected_sha" ]]; then
+    rm -rf "$new_dir"
     _die "no checksum line found in $sha_file (comments only?)"
   fi
   if [[ "$expected_sha" == "PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 placeholder in $sha_file — capture the real checksum on first deploy and bump the file"
   fi
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
-  # .tar.xz — extract to a tmp dir, find the binary, atomic swap.
-  local new_dir="/tmp/stalwart-cli.new"
-  rm -rf "$new_dir"
-  install -d -m 0755 -o root -g root "$new_dir"
-  tar -xJf "$tarball_path" -C "$new_dir"
+  # .tar.xz — extract next to the tarball, find the binary, atomic swap.
+  if ! tar -xJf "$tarball_path" -C "$new_dir"; then
+    rm -rf "$new_dir"
+    _die "could not unpack the stalwart-cli tarball"
+  fi
   rm -f "$tarball_path"
 
   local bin_in_tar
@@ -17131,7 +17169,10 @@ _install_stalwart_cli() {
     _die "stalwart-cli binary not found in tarball"
   fi
 
-  install -m 0755 -o root -g root "$bin_in_tar" "$cli_binary"
+  if ! install -m 0755 -o root -g root "$bin_in_tar" "$cli_binary"; then
+    rm -rf "$new_dir"
+    _die "could not install stalwart-cli at $cli_binary"
+  fi
   rm -rf "$new_dir"
   _ok "stalwart-cli $cli_version installed at $cli_binary"
 
@@ -17185,7 +17226,9 @@ _install_spam_rules() {
   fi
 
   local url="https://github.com/stalwartlabs/spam-filter/releases/download/v${version}/spam-filter-rules.json.gz"
-  local tmp="/tmp/spam-filter-rules.json.gz.$$"
+  # A private temp file (mktemp): /tmp is shared with the hosting accounts.
+  local tmp
+  tmp="$(mktemp /tmp/spam-filter-rules.XXXXXXXX.json.gz)" || _die "could not create a temporary file for the spam-filter rules download"
   _log "downloading Stalwart spam-filter rules v${version}"
   if ! curl_ipv4_retry -fsSL "$url" -o "$tmp"; then
     rm -f "$tmp"
@@ -17224,10 +17267,10 @@ install_bulwark() {
   # re-entry class): two install.sh invocations overlap on a fresh install --
   # install.sh's own inline call, and the panel agent re-entering via
   # `source install.sh && install_bulwark` to provision the mail module once
-  # the panel is up. Both race on the shared /tmp/${tarball} download, the
-  # /opt/jabali-webmail.stage extract, and the atomic swap; the losing racer
-  # dies with `tar` exit 2 when the winner's cleanup removes the tarball / stage
-  # out from under its extract (observed on 10.0.3.14: install-<A>.log died
+  # the panel is up. Both raced on the download (once a shared name in /tmp, now
+  # a private temp dir per run), the /opt/jabali-webmail.stage extract, and the
+  # atomic swap; the losing racer died with `tar` exit 2 when the winner's
+  # cleanup removed the tarball / stage out from under its extract (observed on 10.0.3.14: install-<A>.log died
   # right after "downloading" while install-<B>.log completed the module 3s
   # later). The version/dir idempotency below then turns the second caller into
   # a fast no-op. Best-effort: if flock is unavailable proceed unlocked rather
@@ -17314,16 +17357,21 @@ install_bulwark() {
     _die "Bulwark SHA-256 placeholder in $sha_file — capture with: curl -sSL $url | sha256sum, then bump the file"
   fi
 
-  local tarball_path="/tmp/${tarball}"
+  # A private temp dir for the download: /tmp is shared with the hosting
+  # accounts.
+  local dl_dir
+  dl_dir="$(mktemp -d /tmp/jabali-bulwark.XXXXXXXX)" || _die "could not create a temporary directory for the Bulwark download"
+  local tarball_path="${dl_dir}/${tarball}"
   _log "downloading $tarball"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$dl_dir"
     _die "failed to download Bulwark from $url"
   fi
 
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
-    rm -f "$tarball_path"
+    rm -rf "$dl_dir"
     _die "Bulwark SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
@@ -17333,8 +17381,11 @@ install_bulwark() {
   local stage="/opt/jabali-webmail.stage"
   rm -rf "$stage"
   install -d -m 0755 -o jabali-webmail -g jabali-webmail "$stage"
-  tar -xzf "$tarball_path" -C "$stage"
-  rm -f "$tarball_path"
+  if ! tar -xzf "$tarball_path" -C "$stage"; then
+    rm -rf "$dl_dir" "$stage"
+    _die "could not unpack the Bulwark $bulwark_version tarball into $stage"
+  fi
+  rm -rf "$dl_dir"
 
   local inner_dir="$stage/bulwark-standalone"
   if [[ ! -d "$inner_dir" ]]; then
@@ -17834,7 +17885,7 @@ install_kratos() {
   _log "installing Ory Kratos identity provider (v${kratos_version})"
 
   local kratos_binary="/usr/local/bin/kratos"
-  local kratos_tar="/tmp/kratos_${kratos_version}-linux_64bit.tar.gz"
+  local kratos_dl="" kratos_tar=""
   local kratos_sha_file="${REPO_DIR}/install/kratos.sha256"
   local kratos_url="https://github.com/ory/kratos/releases/download/v${kratos_version}/kratos_${kratos_version}-linux_64bit.tar.gz"
 
@@ -17855,11 +17906,18 @@ install_kratos() {
   # on this fall-through).
   if [[ "${_kratos_skip_binary:-0}" != "1" ]]; then
     _log "downloading Kratos $kratos_version from GitHub"
+    # The download and the extract both go into a private temp dir (mktemp -d,
+    # 0700 root): /tmp is shared with the hosting accounts, and the binary
+    # unpacked there is installed as root.
+    kratos_dl="$(mktemp -d /tmp/jabali-kratos.XXXXXXXX)" || _die "could not create a temporary directory for the Kratos download"
+    kratos_tar="${kratos_dl}/kratos_${kratos_version}-linux_64bit.tar.gz"
     if ! curl_ipv4_retry -fsSL "$kratos_url" -o "$kratos_tar"; then
+      rm -rf "$kratos_dl"
       _die "failed to download Kratos from $kratos_url"
     fi
 
     if [[ ! -f "$kratos_sha_file" ]]; then
+      rm -rf "$kratos_dl"
       _die "Kratos SHA-256 checksum file not found at $kratos_sha_file"
     fi
 
@@ -17871,16 +17929,21 @@ install_kratos() {
     local actual_sha
     actual_sha="$(sha256sum "$kratos_tar" | awk '{print $1}')"
     if [[ -z "$expected_sha" ]]; then
+      rm -rf "$kratos_dl"
       _die "no checksum line found in $kratos_sha_file (comments only?)"
     fi
     if [[ "$expected_sha" != "$actual_sha" ]]; then
+      rm -rf "$kratos_dl"
       _die "Kratos SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
     fi
 
     # Extract + install binary.
-    tar -xzf "$kratos_tar" -C /tmp/
-    install -m 0755 -o root -g root /tmp/kratos "$kratos_binary"
-    rm -f "$kratos_tar" /tmp/kratos
+    if ! tar -xzf "$kratos_tar" -C "$kratos_dl" \
+      || ! install -m 0755 -o root -g root "${kratos_dl}/kratos" "$kratos_binary"; then
+      rm -rf "$kratos_dl"
+      _die "could not unpack and install the Kratos $kratos_version binary"
+    fi
+    rm -rf "$kratos_dl"
 
     _ok "Kratos binary installed at $kratos_binary"
   fi
@@ -18029,7 +18092,8 @@ install_kratos() {
   if [[ -d /sys/kernel/security/apparmor ]] && command -v aa-exec >/dev/null 2>&1; then
     _kratos_migrate_cmd=(aa-exec -p unconfined -- "${_kratos_migrate_cmd[@]}")
   fi
-  local kratos_migrate_log="/tmp/jabali-kratos-migrate.$$.log"
+  local kratos_migrate_log
+  kratos_migrate_log="$(mktemp /tmp/jabali-kratos-migrate.XXXXXXXX.log)" || _die "could not create a temporary file for the Kratos migration log"
   if ! "${_kratos_migrate_cmd[@]}" >"$kratos_migrate_log" 2>&1; then
     _err "Kratos database migrations failed — full output:"
     cat "$kratos_migrate_log" >&2
@@ -19012,8 +19076,7 @@ provision_new_software() {
   ensure_node_runtime_timer
   # Also on UPDATE, not just fresh install: `jabali update` runs this trimmed
   # path, not main(), so wiring the call only into main() left every EXISTING
-  # host — the ones that have been downloading to predictable /tmp paths for
-  # months — without the protection. Caught on the testserver deploy: the
+  # host without the protection. Caught on the testserver deploy: the
   # function was present in install.sh and had simply never run.
   ensure_tmp_hardening
 
@@ -19808,9 +19871,8 @@ main() {
   # Set the system hostname up front so every downstream step (certs, mail,
   # DNS, panel identity) uses it.
   apply_system_hostname
-  # Before ANY download lands in /tmp (Go toolchain, wp-cli, phpMyAdmin,
-  # Kratos, Stalwart): make sure the kernel refuses to follow a symlink an
-  # unprivileged user planted at one of those predictable root-owned paths.
+  # Before any download: the kernel's /tmp link protections, a second layer
+  # under the private temp dirs the downloads use.
   ensure_tmp_hardening
   # Swap MUST land before install_base_packages — apt + CrowdSec hub
   # downloads + npm ci all pull 100MB+ into RAM, OOM-killing each
