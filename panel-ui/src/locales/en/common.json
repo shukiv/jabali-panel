@@ -1178,7 +1178,7 @@
     "re_enable_this_rule": "Re-enable this rule?",
     "request_uri": "Request URI",
     "rule": "Rule",
-    "rules_log_incidents_below_without_blocking_s": "Rules log incidents below without blocking. Soak for 7 days to identify false positives, then flip to enforce.",
+    "rules_log_incidents_below_without_blocking_s": "Rules log incidents below without blocking, except the upload scan, which blocks malware uploads in every mode. Soak for 7 days to identify false positives, then flip to enforce.",
     "simulation_mode_active": "Simulation mode active",
     "source_ip": "Source IP",
     "when": "When"
