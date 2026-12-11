@@ -59,6 +59,12 @@ type ApplicationHandlerConfig struct {
 	// CacheDoctorRuns persists fleet cache-doctor/repair/refresh run records
 	// (JAB-11). Optional; nil → the admin fleet endpoints return 503.
 	CacheDoctorRuns repository.CacheDoctorRunRepository
+	// WPIntegrityRuns stores WordPress file integrity checks, and WPChecksums
+	// fetches the lists they compare with. Optional; nil -> 503.
+	WPIntegrityRuns repository.WPIntegrityRunRepository
+	WPChecksums     WPChecksumSource
+	// IntegrityCheckRateLimit gates starting a check. Optional; nil = no limit (tests).
+	IntegrityCheckRateLimit gin.HandlerFunc
 	// Reconciler re-renders the domain vhost after the nginx page-cache flag
 	// flips (mirrors DomainCacheHandlerConfig.Reconciler). Optional.
 	Reconciler DNSScheduler

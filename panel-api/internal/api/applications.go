@@ -101,6 +101,15 @@ func RegisterApplicationRoutes(g *gin.RouterGroup, cfg ApplicationHandlerConfig)
 	adminCache.GET("/doctor-runs", wp.listCacheDoctorRuns)
 	adminCache.GET("/doctor-runs/:id", wp.getCacheDoctorRun)
 	apps.POST("/:id/cache-advise", wp.cacheAdvise) // GH #620
+
+	// WordPress file integrity check: hashes every core and plugin file and
+	// fetches lists from WordPress.org, so starting one is rate-limited.
+	integrityLimit := cfg.IntegrityCheckRateLimit
+	if integrityLimit == nil {
+		integrityLimit = func(c *gin.Context) { c.Next() }
+	}
+	apps.POST("/:id/integrity-check", integrityLimit, wp.startIntegrityCheck)
+	apps.GET("/:id/integrity-check", wp.getIntegrityCheck)
 }
 
 type applicationsHandler struct{ cfg ApplicationHandlerConfig }

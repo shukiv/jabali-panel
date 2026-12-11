@@ -1,0 +1,26 @@
+{
+ "plugin": "akismet",
+ "version": "5.7.2",
+ "source": "https://plugins.svn.wordpress.org/akismet/tags/5.7.2/",
+ "zip": "https://downloads.wordpress.org/plugins/akismet.5.7.2.zip",
+ "files": {
+  ".htaccess": {
+   "md5": "95ee2e6ff215e9579a8c2dd5b22270a1",
+   "sha256": "63553e7f320285fe2417cdb00664a136958d70baa07d7325e86f0847f11dd17c"
+  },
+  "LICENSE.txt": {
+   "md5": "b234ee4d69f5fce4486a80fdaf4a4263",
+   "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+  },
+  "readme.txt": {
+   "md5": [
+    "1392eb94774c18385231e83ab6f34a4a",
+    "c73b962ea952f0b3fd5431f8070f0250"
+   ],
+   "sha256": [
+    "49b50fb619f8b43490a5d1cbd4c12b5d34402f78ce70241bc51c1ead3581c86d",
+    "1303826c39816db64f78cdd13adc573809f9364cc2e8cc40edc66c7a248458fb"
+   ]
+  }
+ }
+}

@@ -37,6 +37,10 @@ This is the self-deleting SSO file pattern (Installatron / Softaculous style). T
 
 Applications → Clone → pick source install + destination domain. The agent rsyncs the install dir, dumps + restores the DB into a new DB row, runs `wp search-replace` on the site URL, writes a fresh SSO file.
 
+## Check files
+
+Applications → Check files compares WordPress core and the plugins from WordPress.org with the checksums WordPress.org publishes for the installed versions, and lists changed, missing and added files. Read-only, and it runs none of the site's code (no wp-cli). Themes, mu-plugins, drop-ins and paid plugins have no published checksums and are listed for review. CLI: `jabali app integrity-check <install-id>`. Details: [WordPress (User)](user/wordpress.md#checking-files).
+
 ## Delete
 
 Applications → Delete. Removes the install dir, drops the DB + DB user, removes the install record. Asks twice; destructive.

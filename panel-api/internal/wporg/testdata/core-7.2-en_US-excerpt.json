@@ -1,0 +1,8 @@
+{
+ "checksums": {
+  "index.php": "926dd0f95df723f9ed934eb058882cc8",
+  "wp-includes/version.php": "8b9df7b4cf5e7d930fcb80f3d3d9f251",
+  "wp-admin/index.php": "02376a97528fab0a94fd0e589408f1ac",
+  "wp-content/plugins/hello.php": "4785e1150d33c41ab2041c5988960853"
+ }
+}

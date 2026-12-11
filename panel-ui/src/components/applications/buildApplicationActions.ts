@@ -11,6 +11,7 @@ import {
   DeleteOutlined,
   ThunderboltOutlined,
   CopyOutlined,
+  SafetyCertificateOutlined,
 } from "@icons";
 import type { RowAction } from "../RowActions";
 
@@ -36,6 +37,9 @@ export interface TenantActionCtx extends SharedActionCtx {
   warming: boolean;
   canClone: boolean;
   onClone: () => void;
+  // WordPress file integrity check (ready WordPress installs only).
+  canCheckFiles: boolean;
+  onCheckFiles: () => void;
 }
 
 const isTenantCtx = (
@@ -101,6 +105,14 @@ export function buildApplicationActions(
       tooltip: ctx.canClone
         ? undefined
         : "Clone is only available for healthy WordPress installs",
+    },
+    {
+      key: "integrity",
+      label: "Check files",
+      icon: createElement(SafetyCertificateOutlined),
+      onClick: ctx.onCheckFiles,
+      hidden: !ctx.canCheckFiles,
+      tooltip: "Compare the WordPress and plugin files with WordPress.org",
     },
     del,
   ];

@@ -19,6 +19,7 @@ GET /api/v1/applications/:id/cache-health  A=404 install_not_found  B=400 cache_
 GET /api/v1/applications/:id/cache-settings  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 GET /api/v1/applications/:id/cache-stats  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 GET /api/v1/applications/:id/cache-warmup  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
+GET /api/v1/applications/:id/integrity-check  A=404 install_not_found  B=400 integrity_check_only_for_wordpress  admin=400 integrity_check_only_for_wordpress
 GET /api/v1/applications/cache-profiles  A=200   B=200   admin=200 
 GET /api/v1/applications/registry  A=200   B=200   admin=200 
 GET /api/v1/docker-apps  A=200   B=200   admin=200 
@@ -54,6 +55,7 @@ POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request  admin=4
 POST /api/v1/applications/:id/cache-advise  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 POST /api/v1/applications/:id/cache-warmup  A=404 install_not_found  B=400 cache_only_for_wordpress  admin=400 cache_only_for_wordpress
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/applications/:id/integrity-check  A=404 install_not_found  B=400 integrity_check_only_for_wordpress  admin=400 integrity_check_only_for_wordpress
 POST /api/v1/applications/:id/magic-link  A=404 install not found  B=409 install_not_ready  admin=409 install_not_ready
 POST /api/v1/applications/scan  A=200   B=200   admin=200 
 POST /api/v1/docker-apps  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request

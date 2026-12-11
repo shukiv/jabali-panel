@@ -44,6 +44,7 @@ import { InstallApplicationModal } from "./InstallApplicationModal";
 import { MigrateRemoteDrawer } from "./MigrateRemoteDrawer";
 import { CloneApplicationModal } from "./CloneApplicationModal";
 import { CacheSettingsDrawer } from "./CacheSettingsDrawer";
+import { IntegrityCheckDrawer } from "./IntegrityCheckDrawer";
 import { CatalogTab } from "./CatalogTab";
 import { appDisplayName } from "./CmsIcon";
 import { useAppRegistry } from "./appRegistry";
@@ -56,6 +57,7 @@ interface ActionsCellProps {
   canClone: boolean;
   canLogin: boolean;
   onClone: () => void;
+  onCheckFiles: () => void;
   onDelete: () => void;
 }
 
@@ -65,6 +67,7 @@ const ActionsCell = ({
   canClone,
   canLogin,
   onClone,
+  onCheckFiles,
   onDelete,
 }: ActionsCellProps) => {
   const { mint, loading: loginLoading, error: loginError } = useMagicLink(record.id);
@@ -123,6 +126,9 @@ const ActionsCell = ({
         warming,
         canClone,
         onClone,
+        // Same rule as clone: a ready WordPress install.
+        canCheckFiles: canClone,
+        onCheckFiles,
       })}
     />
   );
@@ -150,6 +156,7 @@ export const UserApplicationList = () => {
   const [cachingId, setCachingId] = useState<string | null>(null);
   const [cacheSettingsFor, setCacheSettingsFor] =
     useState<ApplicationInstall | null>(null);
+  const [integrityFor, setIntegrityFor] = useState<ApplicationInstall | null>(null);
   const [scanning, setScanning] = useState(false);
 
   const handleScan = async () => {
@@ -312,6 +319,8 @@ export const UserApplicationList = () => {
         install={cacheSettingsFor}
         onClose={() => setCacheSettingsFor(null)}
       />
+
+      <IntegrityCheckDrawer install={integrityFor} onClose={() => setIntegrityFor(null)} />
 
       {/* JAB-167: plain <Tabs>, matching the Docker Apps + Python Apps
           marketplaces (was a Card.tabList, which rendered a heavier card-header
@@ -495,6 +504,7 @@ export const UserApplicationList = () => {
                     setCloningId(r.id);
                     setCloneOpen(true);
                   }}
+                  onCheckFiles={() => setIntegrityFor(r)}
                   onDelete={() => deleteApplication(r)}
                 />
               );

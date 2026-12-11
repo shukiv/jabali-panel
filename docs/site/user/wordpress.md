@@ -44,6 +44,21 @@ WordPress supports clone-to-another-domain from the Applications page:
 
 The clone preserves themes, plugins, and content. Salts are regenerated so the cloned site does not share login cookies with the source.
 
+## Checking files
+
+**Check files** in the row's actions compares the site's files with the official copies, using the checksums WordPress.org publishes for the installed versions:
+
+- **WordPress itself**: every file in `wp-admin`, `wp-includes` and the site's main folder. A file that was changed or removed is listed, and so is any file added to `wp-admin` or `wp-includes` and any PHP file added to the main folder. `wp-config.php` is yours and is not checked.
+- **Plugins from WordPress.org**: each plugin's files, for the version in its header. A changed or missing file, or a PHP file the plugin never shipped, is listed. The Jabali Cache plugin is compared with the copy on the server.
+- **Not covered**: themes, mu-plugins and drop-ins (such as `object-cache.php`) have no published checksums. The check lists them so you can confirm you know each one.
+- **Not verified**: a plugin WordPress.org has no checksums for is marked not verified. That is a paid or custom plugin, or one whose version number was edited, so make sure you know where each one came from.
+
+The check runs in the background and takes up to a few minutes; a server runs two checks at a time and one per account, and a later one waits its turn. A very large site (over 2 GiB of WordPress or plugin files) may not be checked. The check only reads files: nothing on the site is changed, and none of the site's code is run. A site in another language is compared with that language's checksums when WordPress.org has them, otherwise with the English ones; `wp-includes/version.php`, the one core file a translation changes, is compared without its language line.
+
+A changed or unexpected file can be malware, but it can also be your own edit. Look at each one before you trust the site.
+
+The server administrator can run the same check from the command line: `jabali app integrity-check <install-id>`.
+
 ## Deleting
 
 Per-row **Delete**. Asks twice. Removes the install directory, drops the DB and DB user, removes the install record.
