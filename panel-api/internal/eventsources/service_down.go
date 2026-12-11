@@ -171,8 +171,9 @@ func enabledStateSkips(enabled string) bool {
 }
 
 // unitEnabled returns the `systemctl is-enabled <unit>` string. Empty
-// string + error when the unit is unknown to systemd.
-func unitEnabled(ctx context.Context, unit string) (string, error) {
+// string + error when the unit is unknown to systemd. A var so tests can
+// fake systemctl.
+var unitEnabled = func(ctx context.Context, unit string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "is-enabled", unit).Output()
@@ -196,7 +197,8 @@ func fireServiceDown(ctx context.Context, d Deps, unit, state string) {
 	}
 }
 
-func unitState(ctx context.Context, unit string) (string, error) {
+// unitState is a var so tests can fake systemctl.
+var unitState = func(ctx context.Context, unit string) (string, error) {
 	// `systemctl is-active <unit>` prints the state + exit 0 (active)
 	// or non-zero (everything else). We want the string either way.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
