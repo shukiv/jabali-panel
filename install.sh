@@ -3360,6 +3360,25 @@ JABALI_HOOK_EOF
   _ok "security updates: vendor repos allowed in unattended-upgrades; services reload after an upgrade"
 }
 
+# install_run_php_apt_hook — installs install/apt/90jabali-run-php as
+# /etc/apt/apt.conf.d/90jabali-run-php. Installing or upgrading a
+# php<ver>-fpm package applies its tmpfiles entry, which makes /run/php owned
+# by www-data until the next PHP-FPM start (fpm-pre-start makes it root:root
+# 0755 again). The DPkg::Post-Invoke hook does the same right after every apt
+# run that called dpkg, and never fails apt. Fresh install (main) and jabali
+# update (provision_new_software) both call it, before ensure_security_updates
+# upgrades PHP. Idempotent; never fails the caller.
+install_run_php_apt_hook() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/apt/90jabali-run-php"
+  local dst=/etc/apt/apt.conf.d/90jabali-run-php
+  if [[ ! -f "$src" ]]; then
+    _warn "apt hook missing at $src — /run/php is made root-owned again only on PHP-FPM starts"
+    return 0
+  fi
+  install -d -m 0755 /etc/apt/apt.conf.d
+  install -m 0644 -o root -g root "$src" "$dst" || _warn "could not install $dst"
+}
+
 # ensure_security_feed_timer — install jabali-security-feed.timer, which runs
 # `jabali security feed-check` hourly. A Jabali security advisory then makes
 # this server act within the hour instead of at its next daily run: install
@@ -19007,6 +19026,7 @@ provision_new_software() {
   # the new binary; from then on unattended-upgrades and the apt hook keep
   # PHP and the other vendor packages current (CVE-2026-109618 /
   # CVE-2026-109619 were fixed in the October 21 PHP releases).
+  install_run_php_apt_hook
   ensure_security_updates 1
   ensure_security_feed_timer
   ensure_node_runtime_timer
@@ -19955,6 +19975,7 @@ main() {
   run_if_module security install_malware_stack
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
+  install_run_php_apt_hook  # /run/php root-owned again after every apt run
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
   ensure_security_feed_timer  # hourly security advisory check
   ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
@@ -20405,6 +20426,7 @@ RESOLV
   rm -f  /etc/apt/apt.conf.d/52jabali-security-updates
   rm -f  /etc/apt/apt.conf.d/99jabali-service-refresh
   rm -f  /usr/local/sbin/jabali-service-refresh
+  rm -f  /etc/apt/apt.conf.d/90jabali-run-php
   rm -f  /etc/apt/sources.list.d/crowdsec.list
   rm -f  /etc/apt/keyrings/crowdsec.gpg
   rm -f  /etc/sysctl.d/60-jabali-malware.conf

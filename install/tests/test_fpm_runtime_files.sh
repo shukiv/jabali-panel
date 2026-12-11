@@ -31,6 +31,15 @@
 #      owned by the pool's user is kept. (The test runs unprivileged: the
 #      pool's user is the test's own user, or root to make the test's
 #      directory a foreign one.)
+#   9. install/apt/90jabali-run-php holds the DPkg::Post-Invoke line that
+#      makes /run/php root:root 0755 again after an apt run (a php<ver>-fpm
+#      upgrade applies the package's tmpfiles entry, www-data-owned); apt-config
+#      reads it as that one command, when apt-config is present. The command
+#      exits 0 whether /run/php is absent (and leaves it absent) or present.
+#  10. install.sh installs it root:root 0644 as
+#      /etc/apt/apt.conf.d/90jabali-run-php from install_run_php_apt_hook,
+#      which provision_new_software (jabali update) and main (fresh install)
+#      both call; uninstall removes it.
 #
 # Run from repo root:
 #     bash install/tests/test_fpm_runtime_files.sh
@@ -171,6 +180,51 @@ else
       || failed "a link inside a foreign runtime directory was followed"
   fi
 fi
+
+# 9. The apt hook file.
+apt_src=install/apt/90jabali-run-php
+apt_cmd='if [ -d /run/php ]; then install -d -m 0755 -o root -g root /run/php; fi || true'
+if ! grep -qxF -- "DPkg::Post-Invoke { \"$apt_cmd\"; };" "$apt_src" 2>/dev/null; then
+  failed "$apt_src is missing or lacks: DPkg::Post-Invoke { \"$apt_cmd\"; };"
+else
+  if command -v apt-config >/dev/null 2>&1; then
+    apt_dump=$(apt-config -c "$apt_src" dump 2>/dev/null || true)
+    grep -qxF -- "DPkg::Post-Invoke:: \"$apt_cmd\";" <<<"$apt_dump" \
+      || failed "apt-config does not read $apt_src as that one DPkg::Post-Invoke command"
+  fi
+  apt_work=$(mktemp -d "${TMPDIR:-/tmp}/fpm-runtime-apt.XXXXXX")
+  trap 'rm -rf "${work:-}" "$apt_work"' EXIT
+  from=/run/php to="$apt_work/run/php"
+  cmd=${apt_cmd//"$from"/"$to"}
+  sh -c "$cmd" 2>/dev/null || failed "the hook command fails apt when /run/php is absent"
+  [[ ! -e "$apt_work/run/php" ]] || failed "the hook command creates a missing /run/php"
+  mkdir -p "$apt_work/run/php"
+  chmod 0700 "$apt_work/run/php"
+  sh -c "$cmd" 2>/dev/null || failed "the hook command fails apt when /run/php is present"
+  if [[ $(id -u) -eq 0 && "$(stat -c '%U:%G %a' "$apt_work/run/php")" != "root:root 755" ]]; then
+    failed "the hook command does not make /run/php root:root 0755"
+  fi
+fi
+
+# 10. install.sh installs it on fresh install and on update.
+hook_fn=$(awk '/^install_run_php_apt_hook\(\) \{$/,/^\}$/' install.sh)
+if [[ -z "$hook_fn" ]]; then
+  failed "install.sh has no install_run_php_apt_hook()"
+else
+  grep -qF 'local src="${REPO_DIR:-/opt/jabali-panel}/install/apt/90jabali-run-php"' <<<"$hook_fn" \
+    || failed "install_run_php_apt_hook doesn't take install/apt/90jabali-run-php from the repo"
+  grep -qxF '  local dst=/etc/apt/apt.conf.d/90jabali-run-php' <<<"$hook_fn" \
+    || failed "install_run_php_apt_hook doesn't install /etc/apt/apt.conf.d/90jabali-run-php"
+  grep -qF 'install -m 0644 -o root -g root "$src" "$dst"' <<<"$hook_fn" \
+    || failed "install_run_php_apt_hook doesn't install the file root:root 0644"
+fi
+provision_calls=$(grep -cxE '[[:space:]]*install_run_php_apt_hook' <<<"$provision" || true)
+[[ "$provision_calls" -ge 1 ]] || failed "provision_new_software (jabali update) doesn't call install_run_php_apt_hook"
+main_fn=$(awk '/^main\(\) \{$/,/^\}$/' install.sh)
+main_calls=$(grep -cxE '[[:space:]]*install_run_php_apt_hook([[:space:]]+#.*)?' <<<"$main_fn" || true)
+[[ "$main_calls" -ge 1 ]] || failed "main (fresh install) doesn't call install_run_php_apt_hook"
+grep -qE '^[[:space:]]*rm -f +/etc/apt/apt.conf.d/90jabali-run-php$' install.sh \
+  || failed "uninstall doesn't remove /etc/apt/apt.conf.d/90jabali-run-php"
 
 if [[ $fail -eq 0 ]]; then
   echo "PASS: FPM start scripts keep root's writes in root-owned places"
