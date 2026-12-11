@@ -53,15 +53,20 @@ chmod 0750 "$userrundir"
 # Best-effort: a host without ACL support just keeps the post-start path.
 setfacl -d -m u:www-data:rwx "$userrundir" 2>/dev/null || true
 
-# Publish the resolved PHP version into the per-user runtime dir so the
-# unprivileged ExecStart (fpm-exec) never has to read it back out of
-# /etc/jabali-panel/user-phpver/<user>. That parent is root:jabali and
-# a single mis-set mode (0750) there used to crash-loop this unit for
-# every hosting user. This shim runs as root (ExecStartPre "+") and can
-# always read the pin; fpm-exec then only reads this user-owned file.
-printf '%s' "$ver" > "$userrundir/phpver"
-chown "${os_user}:${os_group}" "$userrundir/phpver"
-chmod 0440 "$userrundir/phpver"
+# Publish the resolved PHP version so the unprivileged ExecStart (fpm-exec)
+# never has to read it back out of /etc/jabali-panel/user-phpver/<user>.
+# That parent is root:jabali and a single mis-set mode (0750) there used to
+# crash-loop this unit for every hosting user. This shim runs as root
+# (ExecStartPre "+") and can always read the pin. The copy is written in a
+# root-owned place, not in the account's runtime dir: a temp file in the same
+# directory, renamed over the previous one. It holds only "X.Y", so it is
+# readable by all.
+phpverdir=/run/jabali-fpm
+install -d -m 0755 -o root -g root "$phpverdir"
+phpvertmp=$(mktemp "$phpverdir/.phpver.XXXXXX")
+printf '%s' "$ver" > "$phpvertmp"
+chmod 0444 "$phpvertmp"
+mv -fT -- "$phpvertmp" "$phpverdir/${user}.phpver"
 
 # Pre-create the FPM error log owned by the effective OS user. The
 # per-user config writes error_log to /var/log/php-fpm-<user>.log but

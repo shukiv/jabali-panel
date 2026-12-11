@@ -22,10 +22,10 @@
 #      independent of install_powerdns / sso-key running.
 #   C3 fpm-exec never reads anything under /etc/jabali-panel (it must be
 #      structurally immune to the parent-perm regression).
-#   C4 fpm-exec reads the resolved PHP version from the per-user runtime
-#      dir /run/php/jabali-<user>/phpver instead.
+#   C4 fpm-exec reads the resolved PHP version from the runtime file
+#      /run/jabali-fpm/<user>.phpver instead.
 #   C5 fpm-pre-start (root, via "+" ExecStartPre) writes that runtime
-#      phpver file so the decoupling is real, not a dangling read.
+#      file so the decoupling is real, not a dangling read.
 #
 # Sandboxed/static only — no root, no real systemd. Mirrors the style
 # of tools/test-apparmor-gate.sh.
@@ -83,41 +83,41 @@ grep -q '/etc/jabali-panel/user-phpver' <<<"$fpm_exec_code" \
   && fail "C3: fpm-exec code still references /etc/jabali-panel/user-phpver" || true
 pass "C3: fpm-exec code no longer reads the phpver pin from /etc/jabali-panel"
 
-# ---- C4: fpm-exec reads ver from the per-user runtime dir ----------
-grep -Eq '/run/php/jabali-\$\{?user\}?/phpver' "$FPM_EXEC" \
-  || fail "C4: fpm-exec does not read /run/php/jabali-<user>/phpver"
-pass "C4: fpm-exec reads ver from /run/php/jabali-<user>/phpver"
+# ---- C4: fpm-exec reads ver from the runtime file -------------------
+grep -Eq '/run/jabali-fpm/\$\{?user\}?\.phpver' "$FPM_EXEC" \
+  || fail "C4: fpm-exec does not read /run/jabali-fpm/<user>.phpver"
+pass "C4: fpm-exec reads ver from /run/jabali-fpm/<user>.phpver"
 
-# ---- C5: fpm-pre-start writes that runtime phpver file -------------
-# fpm-pre-start may write the literal path or via its $userrundir var
-# (userrundir="/run/php/jabali-${user}"). Accept either, but require
-# both that the runtime dir is that path AND a phpver file is written
-# into it, AND that pre-start runs as root (ExecStartPre "+" — it must
-# be able to read the protected pin to publish it).
-grep -Eq 'userrundir="/run/php/jabali-\$\{?user\}?"' "$FPM_PRE" \
-  || fail "C5: fpm-pre-start userrundir is not /run/php/jabali-<user>"
-grep -Eq '(/run/php/jabali-\$\{?user\}?/phpver|\$\{?userrundir\}?/phpver)' "$FPM_PRE" \
-  || fail "C5: fpm-pre-start does not write the phpver file into the user runtime dir"
-grep -q 'printf .* "\$ver" > "\$userrundir/phpver"' "$FPM_PRE" \
-  || fail "C5: fpm-pre-start does not write the validated \$ver into \$userrundir/phpver"
-pass "C5: fpm-pre-start publishes /run/php/jabali-<user>/phpver"
+# ---- C5: fpm-pre-start writes that runtime file ---------------------
+# fpm-pre-start (root, ExecStartPre "+" — it must be able to read the
+# protected pin to publish it) writes the validated $ver into a temp
+# file in $phpverdir (/run/jabali-fpm) and moves it onto
+# $phpverdir/<user>.phpver. install/tests/test_fpm_runtime_files.sh
+# checks how it is written.
+grep -Eq '^phpverdir=/run/jabali-fpm$' "$FPM_PRE" \
+  || fail "C5: fpm-pre-start phpverdir is not /run/jabali-fpm"
+grep -q 'printf .* "\$ver" > "\$phpvertmp"' "$FPM_PRE" \
+  || fail "C5: fpm-pre-start does not write the validated \$ver"
+grep -qF 'mv -fT -- "$phpvertmp" "$phpverdir/${user}.phpver"' "$FPM_PRE" \
+  || fail "C5: fpm-pre-start does not publish \$phpverdir/\${user}.phpver"
+pass "C5: fpm-pre-start publishes /run/jabali-fpm/<user>.phpver"
 
 # ---- Behavioral sandbox: prove the decoupled read works even when
 #      /etc/jabali-panel is totally unreadable (0000) ----------------
 SBX="$(mktemp -d)"
 trap 'chmod -R u+rwx "$SBX" 2>/dev/null || true; rm -rf "$SBX"' EXIT
-mkdir -p "$SBX/etc/jabali-panel/user-phpver" "$SBX/run/php/jabali-bob"
+mkdir -p "$SBX/etc/jabali-panel/user-phpver" "$SBX/run/jabali-fpm"
 echo "8.5" > "$SBX/etc/jabali-panel/user-phpver/bob"
 # Simulate fpm-pre-start (root): resolve ver from the protected file
-# (root can read it) and publish to the user-runtime dir.
+# (root can read it) and publish it to the runtime file.
 ver_root="$(cat "$SBX/etc/jabali-panel/user-phpver/bob")"
-printf '%s' "$ver_root" > "$SBX/run/php/jabali-bob/phpver"
+printf '%s' "$ver_root" > "$SBX/run/jabali-fpm/bob.phpver"
 # Now make the whole /etc/jabali-panel tree unreadable, mimicking the
 # 0750-vs-non-jabali-user regression in its worst form.
 chmod 0000 "$SBX/etc/jabali-panel"
 # Simulate fpm-exec (dropped to the hosting user): it must resolve the
 # version WITHOUT reading anything under /etc/jabali-panel.
-ver_exec="$(cat "$SBX/run/php/jabali-bob/phpver")"
+ver_exec="$(cat "$SBX/run/jabali-fpm/bob.phpver")"
 [[ "$ver_exec" == "8.5" ]] \
   || fail "behavioral: decoupled fpm-exec read resolved '$ver_exec', expected '8.5'"
 if cat "$SBX/etc/jabali-panel/user-phpver/bob" >/dev/null 2>&1; then
