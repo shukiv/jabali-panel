@@ -648,16 +648,8 @@ func unitShouldBeRunning(unitFileState string) bool {
 	return false
 }
 
-// moduleGatedUnits maps an optional-module systemd unit to the ServerSettings
-// flag that must be ON for it to appear in the Services card (JAB request: hide
-// disabled modules' services). Everything not listed here is core → always shown.
-var moduleGatedUnits = map[string]func(*models.ServerSettings) bool{
-	"jabali-stalwart.service": func(s *models.ServerSettings) bool { return s.MailEnabled },
-	"jabali-webmail.service":  func(s *models.ServerSettings) bool { return s.MailEnabled },
-	"pdns.service":            func(s *models.ServerSettings) bool { return s.DNSEnabled },
-}
-
-// filterModuleServices drops services whose owning module is disabled. Relays
+// filterModuleServices drops services whose owning module or feature is off
+// (models.ServerSettings.UnitFeatureOff, shared with the alerts). Relays
 // the raw payload unchanged when settings can't be loaded or nothing is gated,
 // so a settings hiccup never blanks the Services card.
 func (h *adminServerStatusHandler) filterModuleServices(ctx context.Context, raw json.RawMessage) json.RawMessage {
@@ -684,8 +676,8 @@ func (h *adminServerStatusHandler) filterModuleServices(ctx context.Context, raw
 		if ls, _ := svc["load_state"].(string); ls == "masked" || ls == "not-found" {
 			continue
 		}
-		if gate, ok := moduleGatedUnits[unit]; ok && !gate(settings) {
-			continue // owning module is off — hide it
+		if settings.UnitFeatureOff(unit) {
+			continue // owning feature is off — hide it
 		}
 		kept = append(kept, svc)
 	}
