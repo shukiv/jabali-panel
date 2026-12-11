@@ -1,0 +1,358 @@
+package api
+
+// WordPress file integrity check: compare an install's files with the
+// checksums WordPress.org publishes, without running any of the site's code
+// (wp-cli would load wp-config.php and mu-plugins, where malware sits). The
+// agent reads the versions and hashes the files; panel-api fetches the
+// checksums (the agent never calls out, ADR-0050). A check fetches lists and
+// hashes thousands of files, longer than a request may last, so it runs in
+// the background and the page asks for the latest run.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"path"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/wporg"
+)
+
+// WPChecksumSource is what the check needs from WordPress.org (wporg.Client).
+type WPChecksumSource interface {
+	Core(ctx context.Context, version, locale string) (map[string]string, bool, error)
+	Plugin(ctx context.Context, slug, version string) (map[string][]string, error)
+}
+
+const (
+	wpIntegrityTimeout     = 10 * time.Minute
+	wpIntegrityStale       = 20 * time.Minute // a run still "running" after this was cut off
+	wpIntegrityKeepRuns    = 5
+	wpIntegrityFetchers    = 4
+	wpIntegrityBatchFiles  = 20000 // plugin files per compare call, under the agent's 8 MiB request cap
+	wpIntegrityMaxReportSz = 8 << 20
+)
+
+// Status of the core or of a plugin in a report.
+const (
+	wpStatusOK         = "ok"
+	wpStatusChanged    = "changed"
+	wpStatusUnverified = "unverified"
+)
+
+// Why a plugin could not be verified.
+const (
+	wpWhyNotOnWPOrg   = "not_on_wordpress_org" // a paid or custom plugin
+	wpWhyNoVersion    = "no_version"           // no readable Version header
+	wpWhyLookupFailed = "lookup_failed"        // WordPress.org did not answer
+	wpWhyNoBundle     = "no_reference_copy"    // Jabali's own plugin, but no copy on this server
+)
+
+type wpIntegrityPluginResult struct {
+	Slug     string                         `json:"slug"`
+	Version  string                         `json:"version,omitempty"`
+	Source   string                         `json:"source,omitempty"` // wordpress.org | jabali
+	Status   string                         `json:"status"`
+	Reason   string                         `json:"reason,omitempty"`
+	Checked  int                            `json:"checked"`
+	Findings []agentwire.WPIntegrityFinding `json:"findings,omitempty"`
+}
+
+// wpIntegrityResult is the stored report of one check.
+type wpIntegrityResult struct {
+	Version            string                         `json:"version"`
+	Locale             string                         `json:"locale,omitempty"`
+	CoreStatus         string                         `json:"core_status"`
+	CoreLocaleFallback bool                           `json:"core_locale_fallback,omitempty"`
+	CoreChecked        int                            `json:"core_checked"`
+	Core               []agentwire.WPIntegrityFinding `json:"core"`
+	Plugins            []wpIntegrityPluginResult      `json:"plugins"`
+	MUPlugins          []string                       `json:"mu_plugins"`
+	DropIns            []string                       `json:"drop_ins"`
+	PluginFiles        []string                       `json:"plugin_files"`
+	Themes             []string                       `json:"themes"`
+	Truncated          bool                           `json:"truncated,omitempty"`
+}
+
+type wpIntegrityRunView struct {
+	ID         string             `json:"id"`
+	State      string             `json:"state"`
+	Error      string             `json:"error,omitempty"`
+	StartedAt  *time.Time         `json:"started_at,omitempty"`
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Result     *wpIntegrityResult `json:"result,omitempty"`
+}
+
+// wpIntegrityBusy holds the installs with a check running in this process.
+var wpIntegrityBusy sync.Map
+
+func wpIntegrityView(run *models.WPIntegrityRun) wpIntegrityRunView {
+	v := wpIntegrityRunView{ID: run.ID, State: run.State, Error: run.ErrorText, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+	if run.State == models.WPIntegrityStateRunning && run.StartedAt != nil && time.Since(*run.StartedAt) > wpIntegrityStale {
+		if _, busy := wpIntegrityBusy.Load(run.InstallID); !busy {
+			v.State, v.Error = models.WPIntegrityStateFailed, "the check was interrupted; run it again"
+		}
+	}
+	if run.Result != nil {
+		var r wpIntegrityResult
+		if json.Unmarshal([]byte(*run.Result), &r) == nil {
+			v.Result = &r
+		}
+	}
+	return v
+}
+
+func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
+	claims := ginctx.Claims(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	inst := h.loadOwnedWordPress(c, claims, "integrity_check_only_for_wordpress")
+	if inst == nil {
+		return
+	}
+	if h.cfg.Agent == nil || h.cfg.WPIntegrityRuns == nil || h.cfg.WPChecksums == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "integrity_check_unavailable"})
+		return
+	}
+	ctx := c.Request.Context()
+	dom, err := h.cfg.Domains.FindByID(ctx, inst.DomainID)
+	if err != nil || dom == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
+		return
+	}
+	u, err := h.cfg.Users.FindByID(ctx, inst.UserID)
+	if err != nil || u == nil || u.Username == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_found"})
+		return
+	}
+	installPath := dom.DocRoot
+	if inst.Subdirectory != "" {
+		installPath = path.Join(dom.DocRoot, inst.Subdirectory)
+	}
+	if _, busy := wpIntegrityBusy.LoadOrStore(inst.ID, true); busy {
+		c.JSON(http.StatusConflict, gin.H{"error": "integrity_check_running"})
+		return
+	}
+	now := time.Now().UTC()
+	run := &models.WPIntegrityRun{ID: ids.NewULID(), InstallID: inst.ID, State: models.WPIntegrityStateRunning, StartedAt: &now}
+	if err := h.cfg.WPIntegrityRuns.Create(ctx, run); err != nil {
+		wpIntegrityBusy.Delete(inst.ID)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
+		return
+	}
+	view := wpIntegrityView(run) // before the goroutine starts changing run
+	runs, ag, src, osUser := h.cfg.WPIntegrityRuns, h.cfg.Agent, h.cfg.WPChecksums, *u.Username
+	go func() {
+		defer wpIntegrityBusy.Delete(run.InstallID)
+		wctx, cancel := context.WithTimeout(context.Background(), wpIntegrityTimeout)
+		defer cancel()
+		res, err := runWPIntegrityCheck(wctx, ag, src, installPath, osUser)
+		finishWPIntegrityRun(run, res, err)
+		if uerr := runs.Update(context.Background(), run); uerr != nil {
+			slog.Warn("wp integrity: save run", "run", run.ID, "err", uerr)
+		}
+		if perr := runs.Prune(context.Background(), run.InstallID, wpIntegrityKeepRuns); perr != nil {
+			slog.Warn("wp integrity: prune runs", "install", run.InstallID, "err", perr)
+		}
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"run": view})
+}
+
+func (h *wordPressHandler) getIntegrityCheck(c *gin.Context) {
+	claims := ginctx.Claims(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	inst := h.loadOwnedWordPress(c, claims, "integrity_check_only_for_wordpress")
+	if inst == nil {
+		return
+	}
+	if h.cfg.WPIntegrityRuns == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "integrity_check_unavailable"})
+		return
+	}
+	run, err := h.cfg.WPIntegrityRuns.LatestForInstall(c.Request.Context(), inst.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusOK, gin.H{"run": nil})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"run": wpIntegrityView(run)})
+}
+
+func finishWPIntegrityRun(run *models.WPIntegrityRun, res *wpIntegrityResult, err error) {
+	now := time.Now().UTC()
+	run.FinishedAt = &now
+	run.State = models.WPIntegrityStateFailed
+	if err != nil {
+		msg := err.Error()
+		if len(msg) > 1000 {
+			msg = msg[:1000]
+		}
+		run.ErrorText = msg
+		return
+	}
+	b, err := json.Marshal(res)
+	if err != nil || len(b) > wpIntegrityMaxReportSz {
+		run.ErrorText = "the report is too large to store"
+		return
+	}
+	s := string(b)
+	run.State, run.Result = models.WPIntegrityStateDone, &s
+}
+
+// runWPIntegrityCheck reads the install, fetches the checksums and has the
+// agent compare. WordPress.org not answering for the core fails the check;
+// for a plugin it only leaves that plugin unverified.
+func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChecksumSource, installPath, osUser string) (*wpIntegrityResult, error) {
+	raw, err := ag.Call(ctx, agentwire.WPIntegrityInventoryCmd, agentwire.WPIntegrityInventoryParams{InstallPath: installPath, OSUser: osUser})
+	if err != nil {
+		return nil, fmt.Errorf("read the install: %w", err)
+	}
+	var inv agentwire.WPIntegrityInventory
+	if err := json.Unmarshal(raw, &inv); err != nil {
+		return nil, fmt.Errorf("read the install: %w", err)
+	}
+	res := &wpIntegrityResult{
+		Version: inv.Version, Locale: inv.Locale, CoreStatus: wpStatusUnverified,
+		Core: []agentwire.WPIntegrityFinding{}, Plugins: []wpIntegrityPluginResult{},
+		MUPlugins: inv.MUPlugins, DropIns: inv.DropIns, PluginFiles: inv.PluginFiles, Themes: inv.Themes,
+	}
+
+	// An unreadable version or a locale wporg refuses leaves the core unverified.
+	var core map[string]string
+	if wporg.ValidVersion(inv.Version) && (inv.Locale == "" || wporg.ValidLocale(inv.Locale)) {
+		core, res.CoreLocaleFallback, err = src.Core(ctx, inv.Version, inv.Locale)
+		if err != nil && !errors.Is(err, wporg.ErrNotFound) {
+			return nil, fmt.Errorf("fetch the WordPress checksums from WordPress.org: %w", err)
+		}
+	}
+
+	plugins := make([]wpIntegrityPluginResult, len(inv.Plugins))
+	sums := map[string]map[string][]string{}
+	var bundled []string
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, wpIntegrityFetchers)
+	for i, p := range inv.Plugins {
+		r := &plugins[i]
+		r.Slug, r.Version, r.Status = p.Slug, p.Version, wpStatusUnverified
+		switch {
+		case p.Slug == "jabali-cache":
+			r.Source = "jabali"
+			bundled = append(bundled, p.Slug)
+			continue
+		case !wporg.ValidSlug(p.Slug):
+			r.Reason = wpWhyNotOnWPOrg
+			continue
+		case !wporg.ValidVersion(p.Version):
+			r.Reason = wpWhyNoVersion
+			continue
+		}
+		wg.Add(1)
+		go func(r *wpIntegrityPluginResult) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			files, err := src.Plugin(ctx, r.Slug, r.Version)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, wporg.ErrNotFound):
+				r.Reason = wpWhyNotOnWPOrg
+			case err != nil:
+				r.Reason = wpWhyLookupFailed
+			default:
+				r.Source = "wordpress.org"
+				sums[r.Slug] = files
+			}
+		}(r)
+	}
+	wg.Wait()
+
+	reports := map[string]agentwire.WPIntegrityPluginReport{}
+	compare := func(p agentwire.WPIntegrityCompareParams) error {
+		p.InstallPath, p.OSUser = installPath, osUser
+		raw, err := ag.Call(ctx, agentwire.WPIntegrityCompareCmd, p)
+		if err != nil {
+			return fmt.Errorf("compare the files: %w", err)
+		}
+		var rep agentwire.WPIntegrityReport
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			return fmt.Errorf("compare the files: %w", err)
+		}
+		if p.Core != nil {
+			res.CoreChecked = rep.CoreChecked
+			res.Core = append(res.Core, rep.Core...)
+		}
+		for _, pr := range rep.Plugins {
+			reports[pr.Slug] = pr
+		}
+		res.Truncated = res.Truncated || rep.Truncated
+		return nil
+	}
+	if core != nil || len(bundled) > 0 {
+		if err := compare(agentwire.WPIntegrityCompareParams{Core: core, CoreLocaleFallback: res.CoreLocaleFallback, Bundled: bundled}); err != nil {
+			return nil, err
+		}
+	}
+	slugs := make([]string, 0, len(sums))
+	for s := range sums {
+		slugs = append(slugs, s)
+	}
+	sort.Strings(slugs)
+	batch, files := map[string]map[string][]string{}, 0
+	for i, s := range slugs {
+		batch[s] = sums[s]
+		files += len(sums[s])
+		if files >= wpIntegrityBatchFiles || i == len(slugs)-1 {
+			if err := compare(agentwire.WPIntegrityCompareParams{Plugins: batch}); err != nil {
+				return nil, err
+			}
+			batch, files = map[string]map[string][]string{}, 0
+		}
+	}
+
+	if core != nil {
+		res.CoreStatus = wpStatusOK
+		if len(res.Core) > 0 {
+			res.CoreStatus = wpStatusChanged
+		}
+	}
+	for i := range plugins {
+		r := &plugins[i]
+		if r.Source == "" {
+			continue
+		}
+		pr, ok := reports[r.Slug]
+		if !ok { // only the bundled plugin can be missing: no copy on this server
+			r.Source, r.Reason = "", wpWhyNoBundle
+			continue
+		}
+		r.Checked, r.Findings, r.Status = pr.Checked, pr.Findings, wpStatusOK
+		if len(pr.Findings) > 0 {
+			r.Status = wpStatusChanged
+		}
+	}
+	res.Plugins = plugins
+	return res, nil
+}

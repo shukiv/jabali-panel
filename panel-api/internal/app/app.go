@@ -37,6 +37,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webmailsso"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webui"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/wporg"
 	panelui "git.jabali-panel.com/shukivaknin/jabali2/panel-ui"
 )
 
@@ -1770,24 +1771,27 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		if deps.WordPressInstalls != nil && deps.Databases != nil && deps.DatabaseUsers != nil &&
 			deps.DatabaseUserGrants != nil && deps.Domains != nil && deps.Users != nil && deps.Agent != nil {
 			appCfg := api.ApplicationHandlerConfig{
-				ApplicationInstalls: deps.WordPressInstalls,
-				Databases:           deps.Databases,
-				DatabaseUsers:       deps.DatabaseUsers,
-				DatabaseGrants:      deps.DatabaseUserGrants,
-				Domains:             deps.Domains,
-				Users:               deps.Users,
-				Packages:            deps.Packages,
-				Agent:               deps.Agent,
-				Apps:                deps.Apps,
-				CronJobs:            deps.CronJobs,
-				CRSExclusions:       repository.NewCRSRuleExclusionRepository(deps.DB),
-				CRSHostModes:        repository.NewCRSHostModeRepository(deps.DB),
-				Redis:               deps.Redis,
-				Reconciler:          deps.Reconciler,
-				CacheTokenSecret:    cacheHMACSecret(),
-				CacheTokenSalts:     repository.NewCacheTokenSaltRepository(deps.DB),
-				CacheWarmupRuns:     repository.NewCacheWarmupRunRepository(deps.DB),
-				CacheDoctorRuns:     repository.NewCacheDoctorRunRepository(deps.DB),
+				ApplicationInstalls:     deps.WordPressInstalls,
+				Databases:               deps.Databases,
+				DatabaseUsers:           deps.DatabaseUsers,
+				DatabaseGrants:          deps.DatabaseUserGrants,
+				Domains:                 deps.Domains,
+				Users:                   deps.Users,
+				Packages:                deps.Packages,
+				Agent:                   deps.Agent,
+				Apps:                    deps.Apps,
+				CronJobs:                deps.CronJobs,
+				CRSExclusions:           repository.NewCRSRuleExclusionRepository(deps.DB),
+				CRSHostModes:            repository.NewCRSHostModeRepository(deps.DB),
+				Redis:                   deps.Redis,
+				Reconciler:              deps.Reconciler,
+				CacheTokenSecret:        cacheHMACSecret(),
+				CacheTokenSalts:         repository.NewCacheTokenSaltRepository(deps.DB),
+				CacheWarmupRuns:         repository.NewCacheWarmupRunRepository(deps.DB),
+				CacheDoctorRuns:         repository.NewCacheDoctorRunRepository(deps.DB),
+				WPIntegrityRuns:         repository.NewWPIntegrityRunRepository(deps.DB),
+				WPChecksums:             wporg.New(),
+				IntegrityCheckRateLimit: rl.StrictPerActor(),
 			}
 			api.RegisterApplicationRoutes(v1, appCfg)
 

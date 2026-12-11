@@ -121,6 +121,12 @@ func (h *wordPressHandler) setCacheSettings(c *gin.Context) {
 // loadOwnedInstall resolves the :id install scoped to the caller (admins see
 // any), 404s otherwise. Mirrors setCacheCore's ownership rule.
 func (h *wordPressHandler) loadOwnedInstall(c *gin.Context, claims *auth.AccessClaims) *models.ApplicationInstall {
+	return h.loadOwnedWordPress(c, claims, "cache_only_for_wordpress")
+}
+
+// loadOwnedWordPress finds the install (404 when the caller doesn't own it)
+// and answers 400 notWP for anything but WordPress.
+func (h *wordPressHandler) loadOwnedWordPress(c *gin.Context, claims *auth.AccessClaims, notWP string) *models.ApplicationInstall {
 	id := c.Param("id")
 	var inst *models.ApplicationInstall
 	var err error
@@ -134,7 +140,7 @@ func (h *wordPressHandler) loadOwnedInstall(c *gin.Context, claims *auth.AccessC
 		return nil
 	}
 	if inst.AppType != "wordpress" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cache_only_for_wordpress"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": notWP})
 		return nil
 	}
 	return inst
