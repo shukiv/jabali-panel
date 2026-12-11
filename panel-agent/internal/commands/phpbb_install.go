@@ -187,8 +187,10 @@ func yamlSingleQuoted(s string) string {
 // writePhpbbInstallerYAML renders the YAML config phpBB's CLI
 // installer reads. We use single-quoted scalars throughout so user-
 // supplied strings (titles, descriptions, passwords) can't break the
-// YAML structure or accidentally be interpreted as booleans.
-func writePhpbbInstallerYAML(req phpbbInstallReq, dest, scriptPath string, port int, secure bool) error {
+// YAML structure or accidentally be interpreted as booleans. It holds the
+// passwords, so only uid:gid, the account the installer runs as, can read it
+// (writeStagedSecret).
+func writePhpbbInstallerYAML(req phpbbInstallReq, dest, scriptPath string, port int, secure bool, uid, gid int) error {
 	dbHost := req.DBHost
 	if dbHost == "" {
 		dbHost = "localhost"
@@ -244,7 +246,7 @@ func writePhpbbInstallerYAML(req phpbbInstallReq, dest, scriptPath string, port 
 		"    server_port: " + fmt.Sprintf("%d", port) + "\n" +
 		"    script_path: " + yamlSingleQuoted(scriptPath) + "\n"
 
-	return os.WriteFile(dest, []byte(yaml), 0o600)
+	return writeStagedSecret(dest, []byte(yaml), uid, gid)
 }
 
 // runPhpbbCLIInstaller drives `php phpbbcli.php install <config>`.
@@ -422,12 +424,13 @@ func phpbbInstallHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	configPath := filepath.Join(tmpDir, "install-config.yml")
-	if err := writePhpbbInstallerYAML(req, configPath, scriptPath, port, secure); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write installer yaml: %v", err)}
+	uid, gid, err := lookupOwnerIDs(req.OSUser, req.OSUser)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("resolve owner for installer yaml: %v", err)}
 	}
-	if err := os.Chmod(configPath, 0o644); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod installer yaml: %v", err)}
+	configPath := filepath.Join(tmpDir, "install-config.yml")
+	if err := writePhpbbInstallerYAML(req, configPath, scriptPath, port, secure, uid, gid); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write installer yaml: %v", err)}
 	}
 
 	if err := runPhpbbCLIInstaller(ctx, req.OSUser, installPath, configPath); err != nil {
