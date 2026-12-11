@@ -1610,10 +1610,11 @@ func createPrestaShopInstallAndKickAgent(parentCtx context.Context, args prestas
 	cfg.ApplicationInstalls.UpdateStatus(ctx, args.InstallID, "ready", nil, &version)
 }
 
-// pickAdminUsername prefers the agent-detected WP admin login (from
-// wp_users) over the operator's email. Empty / missing detection
-// falls back to the operator email so the row at least has SOMETHING
-// non-empty (magic_link.go refuses empty admin_username).
+// pickAdminUsername returns detected when it is set, else fallback. The
+// app scan doesn't report an admin login, so a scan-found install gets
+// the operator's email (magic_link.go refuses an empty admin_username),
+// and the WordPress SSO template then falls back to the site's first
+// administrator.
 func pickAdminUsername(detected, fallback string) string {
 	if detected != "" {
 		return detected
