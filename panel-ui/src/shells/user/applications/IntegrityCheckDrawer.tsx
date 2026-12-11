@@ -150,6 +150,12 @@ function Report({ r }: { r: IntegrityResult }) {
           </Space>
         </Descriptions.Item>
       </Descriptions>
+      {r.core_locale_fallback && (
+        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+          WordPress.org has no checksums for this language, so the English ones are used. A translated
+          wp-config-sample.php or readme.html shows as changed.
+        </Typography.Paragraph>
+      )}
       {r.core.length > 0 && <FindingsTable findings={r.core} />}
 
       <Typography.Title level={5} style={{ margin: 0 }}>

@@ -44,7 +44,9 @@ const (
 
 var (
 	wpLocalPackageRe     = regexp.MustCompile(`(?m)^\$wp_local_package\s*=\s*'([A-Za-z0-9_]{0,20})';`)
-	wpLocalPackageLineRe = regexp.MustCompile(`(?m)^\$wp_local_package\s*=\s*'[^'\n]*';[ \t]*\r?\n`)
+	// A localized build appends a blank line and the language line to the
+	// en_US version.php; both go, and nothing else may share those lines.
+	wpLocalPackageLineRe = regexp.MustCompile(`(?m)^(?:[ \t]*\r?\n)?\$wp_local_package\s*=\s*'[^'\n]*';[ \t]*(?:\r?\n|\z)`)
 	wpPluginNameRe       = regexp.MustCompile(`(?mi)^[ \t/*#@]*Plugin Name:[ \t]*\S`)
 	wpPHPFileRe          = regexp.MustCompile(`(?i)\.(php[0-9]?|phtml|phar|pht|phps)$`)
 	wpSlugRe             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
