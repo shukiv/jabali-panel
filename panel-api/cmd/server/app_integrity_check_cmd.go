@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -45,28 +47,40 @@ func newAppIntegrityCheckCmd() *cobra.Command {
 	}
 }
 
+// termSafe quotes a name holding a control or format character: file names
+// come from the tenant's disk, and an escape sequence must not reach the
+// operator's terminal.
+func termSafe(s string) string {
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return strconv.QuoteToGraphic(s)
+		}
+	}
+	return s
+}
+
 func printWPIntegrity(w io.Writer, r *api.WPIntegrityResult) {
-	locale := r.Locale
+	locale := termSafe(r.Locale)
 	if locale == "" {
 		locale = "en_US"
 	}
 	if r.CoreLocaleFallback {
 		locale += ", compared with en_US"
 	}
-	fmt.Fprintf(w, "WordPress %s (%s): core %s, %d files checked\n", r.Version, locale, r.CoreStatus, r.CoreChecked)
+	fmt.Fprintf(w, "WordPress %s (%s): core %s, %d files checked\n", termSafe(r.Version), locale, r.CoreStatus, r.CoreChecked)
 	for _, f := range r.Core {
-		fmt.Fprintf(w, "  %-11s %s\n", f.Issue, f.Path)
+		fmt.Fprintf(w, "  %-11s %s\n", termSafe(f.Issue), termSafe(f.Path))
 	}
 	for _, p := range r.Plugins {
-		line := fmt.Sprintf("plugin %s %s: %s", p.Slug, p.Version, p.Status)
+		line := fmt.Sprintf("plugin %s %s: %s", termSafe(p.Slug), termSafe(p.Version), termSafe(p.Status))
 		if p.Reason != "" {
-			line += " (" + p.Reason + ")"
+			line += " (" + termSafe(p.Reason) + ")"
 		} else {
 			line += fmt.Sprintf(", %d files checked", p.Checked)
 		}
 		fmt.Fprintln(w, line)
 		for _, f := range p.Findings {
-			fmt.Fprintf(w, "  %-11s %s\n", f.Issue, f.Path)
+			fmt.Fprintf(w, "  %-11s %s\n", termSafe(f.Issue), termSafe(f.Path))
 		}
 	}
 	for _, l := range []struct {
@@ -74,7 +88,11 @@ func printWPIntegrity(w io.Writer, r *api.WPIntegrityResult) {
 		items []string
 	}{{"mu-plugins", r.MUPlugins}, {"drop-ins", r.DropIns}, {"loose plugin files", r.PluginFiles}, {"themes", r.Themes}} {
 		if len(l.items) > 0 {
-			fmt.Fprintf(w, "not covered by checksums, %s: %s\n", l.name, strings.Join(l.items, ", "))
+			safe := make([]string, len(l.items))
+			for i, it := range l.items {
+				safe[i] = termSafe(it)
+			}
+			fmt.Fprintf(w, "not covered by checksums, %s: %s\n", l.name, strings.Join(safe, ", "))
 		}
 	}
 	if r.Truncated {

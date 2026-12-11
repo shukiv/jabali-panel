@@ -36,3 +36,19 @@ func TestPrintWPIntegrity(t *testing.T) {
 		t.Errorf("empty lists printed:\n%s", out)
 	}
 }
+
+func TestPrintWPIntegrity_EscapesTenantNames(t *testing.T) {
+	var b bytes.Buffer
+	printWPIntegrity(&b, &api.WPIntegrityResult{
+		Version: "7.2", CoreStatus: "changed",
+		Core:      []agentwire.WPIntegrityFinding{{Path: "wp-admin/x\x1b[2J.php", Issue: "unexpected"}},
+		MUPlugins: []string{"evil\u202e.php"},
+	})
+	out := b.String()
+	if strings.ContainsAny(out, "\x1b\u202e") {
+		t.Fatalf("control or format character reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, `"wp-admin/x\x1b[2J.php"`) || !strings.Contains(out, `"evil\u202e.php"`) {
+		t.Errorf("names not shown escaped:\n%s", out)
+	}
+}
