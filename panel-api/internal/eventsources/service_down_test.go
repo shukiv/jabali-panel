@@ -93,6 +93,7 @@ func fakeSystemctl(t *testing.T, states map[string]string) {
 
 func resetServiceDownState() {
 	serviceDownInactiveSince = map[string]time.Time{}
+	serviceDownAlerted = map[string]serviceDownAlert{}
 }
 
 // fires counts the service.down envelopes published for unit.

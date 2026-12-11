@@ -29,6 +29,26 @@ const (
 // >= serviceDownGrace, debouncing controlled restarts.
 var serviceDownInactiveSince = map[string]time.Time{}
 
+// serviceDownReminders are the waits between service.down events for a unit
+// that stays down: the first event is immediate, the next comes 5 minutes
+// later, then 30 minutes, 2 hours, and every 6 hours after that. A crashed
+// unit used to re-fire every serviceDownCoolOff, 100+ times (GH #2749).
+var serviceDownReminders = []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 6 * time.Hour}
+
+// serviceDownAlert is when a down unit last raised service.down and how many
+// events it has raised since it went down.
+type serviceDownAlert struct {
+	at    time.Time
+	count int
+}
+
+// serviceDownAlerted holds the reminder state per unit. It is cleared when the
+// unit is up again or its feature is turned off.
+// shortcut: in memory, so a panel restart starts the schedule over (the
+// serviceDownCoolOff history window still applies); persist it if that ever
+// matters.
+var serviceDownAlerted = map[string]serviceDownAlert{}
+
 // jabaliUnits is the hard-coded list of systemd units we monitor. It
 // matches what install.sh enables — add new units here when
 // install.sh adds them.
@@ -55,9 +75,10 @@ var jabaliUnits = []string{
 
 // runServiceDown polls systemctl is-active for each configured
 // jabali-* unit every minute. A non-active result fires service.down.
-// Dedupe is per-unit: the event only re-fires every 5 minutes so a
-// genuinely broken service doesn't spam the queue, but a flap on one
-// unit doesn't silence a separate failure on another.
+// Dedupe is per-unit: while a unit stays down its reminders come at
+// growing intervals (serviceDownReminders) so a genuinely broken service
+// doesn't spam the queue, but a flap on one unit doesn't silence a
+// separate failure on another.
 //
 // We exec systemctl rather than talking D-Bus directly to stay aligned
 // with ADR-0050 (panel-api has no privileged daemon bus access).
@@ -95,7 +116,16 @@ func serviceStateNotDown(state string) bool {
 }
 
 func serviceDownPass(ctx context.Context, d Deps) {
+	settings := serviceDownSettings(ctx, d)
 	for _, unit := range jabaliUnits {
+		// A unit whose feature an administrator turned off (webmail, mail,
+		// DNS) is not monitored: turning the feature off stops it, and a
+		// crash from before must not keep alerting (GH #2749).
+		if settings.UnitFeatureOff(unit) {
+			delete(serviceDownInactiveSince, unit)
+			delete(serviceDownAlerted, unit)
+			continue
+		}
 		state, err := unitState(ctx, unit)
 		if err != nil {
 			// systemctl returns non-zero for inactive/failed — that's
@@ -112,6 +142,7 @@ func serviceDownPass(ctx context.Context, d Deps) {
 			// spams a false service.down with a blank state ("<unit> is ").
 			if state == "active" || state == "activating" {
 				delete(serviceDownInactiveSince, unit)
+				delete(serviceDownAlerted, unit)
 			}
 			continue
 		}
@@ -154,6 +185,20 @@ func serviceDownPass(ctx context.Context, d Deps) {
 	}
 }
 
+// serviceDownSettings reads the server settings once per pass. Nil when they
+// can't be read, which keeps every unit monitored (fail open).
+func serviceDownSettings(ctx context.Context, d Deps) *models.ServerSettings {
+	if d.ServerSettings == nil {
+		return nil
+	}
+	s, err := d.ServerSettings.Get(ctx)
+	if err != nil {
+		d.Log.Warn("eventsources: service_down settings read failed; monitoring every unit", "err", err)
+		return nil
+	}
+	return s
+}
+
 // enabledStateSkips reports whether a `systemctl is-enabled <unit>` result means
 // an inactive unit should NOT fire service.down. Beyond the operator-off states
 // (disabled/static/masked/...), it covers "not-found" and empty: a unit that
@@ -180,7 +225,15 @@ var unitEnabled = func(ctx context.Context, unit string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// fireServiceDown publishes service.down for unit unless its next reminder
+// is not due yet (serviceDownReminders). The history cool-off still applies
+// on top, so a panel restart doesn't re-fire every down unit at once.
 func fireServiceDown(ctx context.Context, d Deps, unit, state string) {
+	now := d.Now()
+	last, alerted := serviceDownAlerted[unit]
+	if alerted && now.Sub(last.at) < serviceDownReminders[min(last.count, len(serviceDownReminders))-1] {
+		return
+	}
 	tag := "unit:" + unit
 	if !shouldFire(ctx, d, "service.down", tag, serviceDownCoolOff) {
 		return
@@ -194,7 +247,9 @@ func fireServiceDown(ctx context.Context, d Deps, unit, state string) {
 	})
 	if err != nil {
 		d.Log.Warn("eventsources: publish service_down failed", "unit", unit, "err", err)
+		return
 	}
+	serviceDownAlerted[unit] = serviceDownAlert{at: now, count: last.count + 1}
 }
 
 // unitState is a var so tests can fake systemctl.

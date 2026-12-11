@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -143,6 +144,15 @@ func runServiceAction(ctx context.Context, verb, name string) (any, error) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("systemctl %s %s failed: %s", verb, strings.Join(units, " "), strings.TrimSpace(out)),
+		}
+	}
+	// A unit that crashed stays "failed" after disable and keeps alerting
+	// (GH #2749). Best effort, before the probe so the reply isn't a stale
+	// "failed".
+	if verb == "disable" {
+		if out, err := systemctlRunner(ctx, append([]string{"reset-failed"}, units...)...); err != nil {
+			slog.Warn("service.disable: reset-failed failed",
+				"units", strings.Join(units, " "), "err", err, "output", strings.TrimSpace(out))
 		}
 	}
 	post := probeService(ctx, name)
