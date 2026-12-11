@@ -6,9 +6,11 @@ Security → PHP Defense. Snuffleupagus is a PHP extension that stops dangerous 
 
 | Mode | Effect |
 |---|---|
-| **Off** (default) | The extension is loaded with an empty rule set. |
-| **Simulation** | Each rule logs what it would have stopped; nothing is stopped. |
+| **Off** (default) | The extension is loaded with only the [upload scan](#upload-scan). |
+| **Simulation** | Each rule logs what it would have stopped; nothing is stopped, except by the upload scan. |
 | **Enforce** | A matching call ends the request or script with an error. |
+
+The upload scan runs in every mode and stops a matching upload in each of them.
 
 Change it on the page or with `jabali php-defense mode <off|simulation|enforce>`. Every PHP-FPM pool reloads to pick up the change.
 
@@ -25,9 +27,7 @@ In enforce mode these also stop code that calls them for harmless reasons. Symfo
 
 For each uploaded file, PHP runs `/usr/local/libexec/jabali/jabali-upload-scan` as the site's user. The script scans the file with the public YARA rules: LMD's rfxn pack and signature-base (see [YARA rules](./malware.md#yara-rules)). This covers every file in the request, also files sent under an array field name such as `files[]`. Upstream Snuffleupagus skipped those; Jabali's build patches it. A scan takes about 0.3 seconds per file.
 
-- **Enforce:** a match stops the request, so the upload never reaches the site. The visitor gets a 502 error.
-- **Simulation:** a match is logged and the upload goes through.
-- **Off:** no scan.
+A match stops the request in every PHP Defense mode, Off included, so the upload never reaches the site. The visitor gets a 502 error. To turn the scan off, turn its rule, `sp.upload_validation`, off (see [Turning one rule off](#turning-one-rule-off)); a rule turned off stays off in every mode.
 
 A match shows under Incidents as `sp.upload_validation`. The matched rule names are in `journalctl -t jabali-upload-scan`.
 
@@ -35,7 +35,7 @@ The scan never blocks an upload for its own problems. A file over 16 MiB, a scan
 
 Under the `jabali-fpm-app` AppArmor profile the script runs in a child profile, `jabali-fpm-app//upload_scan`. That child alone may start `yr` and `logger`, and it can only read the upload and the rule set.
 
-If the script is not installed, the rule is left out of the rendered rules: with the script missing, Snuffleupagus would reject the whole rules file and apply no rule at all. To stop the scan on a server, turn its rule off (see [Turning one rule off](#turning-one-rule-off)).
+If the script is not installed, the rule is left out of the rendered rules: with the script missing, Snuffleupagus would reject the whole rules file and apply no rule at all.
 
 ## Rules not loaded yet
 

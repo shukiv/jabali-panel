@@ -30,23 +30,34 @@ func render(t *testing.T, mode models.SnuffleupagusMode, ov []models.Snuffleupag
 	return string(out)
 }
 
-// upload_validation has no .drop(), so simulation mode must add .simulation()
-// itself; otherwise "simulation" would reject uploads for real.
-func TestRenderActiveRules_UploadScanFollowsMode(t *testing.T) {
-	withRepoBundle(t, true)
+var allModes = []models.SnuffleupagusMode{models.SnuffleupagusModeOff, models.SnuffleupagusModeSimulation, models.SnuffleupagusModeEnforce}
 
-	if s := render(t, models.SnuffleupagusModeSimulation, nil); !strings.Contains(s, "\n"+uploadRule+".simulation().enable();\n") {
-		t.Errorf("simulation render must log-only the upload scan:\n%s", s)
+// directives returns the rendered lines that are not comments.
+func directives(s string) []string {
+	var out []string
+	for _, ln := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(ln); t != "" && !strings.HasPrefix(t, "#") {
+			out = append(out, t)
+		}
 	}
-	s := render(t, models.SnuffleupagusModeEnforce, nil)
-	if !strings.Contains(s, "\n"+uploadRule+".enable();\n") {
-		t.Errorf("enforce render must enforce the upload scan:\n%s", s)
+	return out
+}
+
+// The upload scan blocks a match whatever the PHP Defense mode, off (the
+// default) included; disabling its rule is how it is turned off.
+func TestRenderActiveRules_UploadScanEnforcedInEveryMode(t *testing.T) {
+	withRepoBundle(t, true)
+	for _, mode := range allModes {
+		s := render(t, mode, nil)
+		if !strings.Contains(s, "\n"+uploadRule+".enable();\n") {
+			t.Errorf("%s render must enforce the upload scan:\n%s", mode, s)
+		}
+		if strings.Contains(s, uploadRule+".simulation()") {
+			t.Errorf("%s render must not make the upload scan log-only", mode)
+		}
 	}
-	if strings.Contains(s, uploadRule+".simulation()") {
-		t.Error("enforce render must not keep .simulation() on the upload scan")
-	}
-	if s := render(t, models.SnuffleupagusModeOff, nil); strings.Contains(s, "upload_validation") {
-		t.Errorf("off render must not load the upload scan:\n%s", s)
+	if d := directives(render(t, models.SnuffleupagusModeOff, nil)); len(d) != 1 || d[0] != uploadRule+".enable();" {
+		t.Errorf("off render must load the upload scan and nothing else, got %q", d)
 	}
 }
 
@@ -54,7 +65,7 @@ func TestRenderActiveRules_UploadScanFollowsMode(t *testing.T) {
 // applies), and a script PHP can't exec rejects every upload.
 func TestRenderActiveRules_UploadScanLeftOutWithoutScript(t *testing.T) {
 	withRepoBundle(t, false)
-	for _, mode := range []models.SnuffleupagusMode{models.SnuffleupagusModeSimulation, models.SnuffleupagusModeEnforce} {
+	for _, mode := range allModes {
 		s := render(t, mode, nil)
 		for _, line := range strings.Split(s, "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "sp.upload_validation") {
@@ -64,8 +75,11 @@ func TestRenderActiveRules_UploadScanLeftOutWithoutScript(t *testing.T) {
 		if !strings.Contains(s, "# SKIPPED, script not installed: "+uploadRule) {
 			t.Errorf("%s render must say why the upload scan is out", mode)
 		}
-		if !strings.Contains(s, `sp.disable_function.function("system")`) {
+		if mode != models.SnuffleupagusModeOff && !strings.Contains(s, `sp.disable_function.function("system")`) {
 			t.Errorf("%s render must still load the other rules", mode)
+		}
+		if mode == models.SnuffleupagusModeOff && len(directives(s)) != 0 {
+			t.Errorf("off render without the script must load no rule, got %q", directives(s))
 		}
 	}
 }
@@ -90,9 +104,14 @@ func TestRenderActiveRules_UploadScanCanBeDisabled(t *testing.T) {
 		RuleName: "20-upload-scan.rules#" + strconv.Itoa(n) + " sp.upload_validation:/usr/local/libexec/jabali/jabali-upload-scan",
 		SetAt:    time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
 	}}
-	s := render(t, models.SnuffleupagusModeEnforce, ov)
-	if !strings.Contains(s, "# DISABLED by operator: "+uploadRule) || strings.Contains(s, "\n"+uploadRule) {
-		t.Errorf("a disabled upload scan must be commented out:\n%s", s)
+	for _, mode := range allModes {
+		s := render(t, mode, ov)
+		if !strings.Contains(s, "# DISABLED by operator: "+uploadRule) || strings.Contains(s, "\n"+uploadRule) {
+			t.Errorf("%s: a disabled upload scan must be commented out:\n%s", mode, s)
+		}
+	}
+	if d := directives(render(t, models.SnuffleupagusModeOff, ov)); len(d) != 0 {
+		t.Errorf("off with the upload scan disabled must load no rule, got %q", d)
 	}
 }
 

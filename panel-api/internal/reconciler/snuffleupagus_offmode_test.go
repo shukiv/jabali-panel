@@ -12,10 +12,11 @@ import (
 // mode=off must NOT emit `sp.global.enable(0);`. That directive is not valid in
 // the shipped Snuffleupagus (v0.13 — no master switch); it fatals PHP-FPM with
 // "Unexpected keyword 'enable' ... Invalid configuration file ... Could not
-// startup" and 500s every WordPress/PHP site on the pool. "Off" is a
-// comment-only (empty) ruleset carrying the `# mode=off` marker the agent's
-// status handler reads.
+// startup" and 500s every WordPress/PHP site on the pool. "Off" carries the
+// `# mode=off` marker the agent's status handler reads, and no directive but
+// the upload scan (see TestRenderActiveRules_UploadScanEnforcedInEveryMode).
 func TestRenderActiveRules_OffModeIsValidEmpty(t *testing.T) {
+	withRepoBundle(t, true)
 	out, err := renderActiveRules(models.SnuffleupagusModeOff, nil)
 	if err != nil {
 		t.Fatalf("renderActiveRules(off): %v", err)
@@ -29,14 +30,11 @@ func TestRenderActiveRules_OffModeIsValidEmpty(t *testing.T) {
 		t.Errorf("off render missing the `# mode=off` marker the agent reads:\n%s", s)
 	}
 
-	// Every non-blank line must be a comment — an "off" ruleset carries no
-	// active directive at all (empty ruleset = enforce nothing).
-	for _, ln := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(ln)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
+	// The only directive of an "off" ruleset is the upload scan.
+	for _, d := range directives(s) {
+		if !strings.HasPrefix(d, "sp.upload_validation.") {
+			t.Errorf("off render has directive %q; off loads only the upload scan", d)
 		}
-		t.Errorf("off render has a non-comment directive line %q — off must be empty", trimmed)
 	}
 
 	// ASCII-only: any byte > 0x7f (em-dash, smart quote) corrupts the
