@@ -268,7 +268,7 @@ jabali app magic-link <install-id>
 
 #### `jabali app refresh-cache-plugin`
 
-Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site
+Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site, and remove its dev files from the others
 
 ```
 jabali app refresh-cache-plugin

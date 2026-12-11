@@ -10,6 +10,10 @@
 // sweep re-applies that site's Redis ACL rule, which no longer grants SCAN
 // (ADR-0173). Sites provisioned before that change keep their old rule until
 // then.
+//
+// WordPress sites with cache off only get the plugin's tests and release
+// scripts removed, which older releases staged with it; their plugin is not
+// touched otherwise.
 package main
 
 import (
@@ -17,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,10 +54,30 @@ func refreshResyncACL(ctx context.Context, cfg api.ApplicationHandlerConfig, res
 	return true, nil
 }
 
+// cachePluginStripCmd removes the plugin's tests and release scripts from a
+// site and stages nothing.
+const cachePluginStripCmd = "wordpress.cache_plugin_strip"
+
+// cacheSweepCommand is the agent command the sweep sends for one install, or
+// "" to pass it by. A cache-enabled site gets the plugin re-staged, which now
+// copies only its release files. A site with cache off keeps the plugin's
+// files (turning cache off only deactivates it), so it only has the tests and
+// scripts that older releases staged removed.
+func cacheSweepCommand(appType, status string, cacheEnabled bool) string {
+	switch {
+	case appType != "wordpress" || status != "ready":
+		return ""
+	case cacheEnabled:
+		return "wordpress.cache_plugin_refresh"
+	default:
+		return cachePluginStripCmd
+	}
+}
+
 func newAppRefreshCachePluginCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "refresh-cache-plugin",
-		Short:   "Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site",
+		Short:   "Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site, and remove its dev files from the others",
 		Args:    cobra.NoArgs,
 		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -72,10 +97,11 @@ func newAppRefreshCachePluginCmd() *cobra.Command {
 			// Redis the re-sync is skipped and the sweep only refreshes.
 			cacheCfg, _ := buildAppDeps()
 
-			refreshed, skipped, failed, aclSynced, aclFailed := 0, 0, 0, 0, 0
+			refreshed, skipped, failed, aclSynced, aclFailed, stripped := 0, 0, 0, 0, 0, 0
 			for i := range installs {
 				in := installs[i]
-				if in.AppType != "wordpress" || !in.CacheEnabled || in.Status != "ready" {
+				verb := cacheSweepCommand(in.AppType, in.Status, in.CacheEnabled)
+				if verb == "" {
 					continue
 				}
 				dom, dErr := domRepo.FindByID(ctx, in.DomainID)
@@ -96,7 +122,7 @@ func newAppRefreshCachePluginCmd() *cobra.Command {
 				}
 
 				callCtx, callCancel := context.WithTimeout(ctx, 3*time.Minute)
-				raw, cErr := sharedAgent.Call(callCtx, "wordpress.cache_plugin_refresh", map[string]any{
+				raw, cErr := sharedAgent.Call(callCtx, verb, map[string]any{
 					"install_path": installPath,
 					"os_user":      *u.Username,
 				})
@@ -104,6 +130,17 @@ func newAppRefreshCachePluginCmd() *cobra.Command {
 				if cErr != nil {
 					fmt.Printf("  FAIL %s (%s): %v\n", in.ID, installPath, cErr)
 					failed++
+					continue
+				}
+				if verb == cachePluginStripCmd {
+					var sr struct {
+						Removed []string `json:"removed"`
+					}
+					_ = json.Unmarshal(raw, &sr)
+					if len(sr.Removed) > 0 {
+						fmt.Printf("  removed the plugin's dev files from %s (%s): %s\n", in.ID, installPath, strings.Join(sr.Removed, ", "))
+						stripped++
+					}
 					continue
 				}
 				var res cachePluginRefreshResult
@@ -124,10 +161,10 @@ func newAppRefreshCachePluginCmd() *cobra.Command {
 				}
 			}
 
-			fmt.Printf("done: %d refreshed, %d skipped, %d failed; %d Redis ACLs re-synced, %d failed\n", refreshed, skipped, failed, aclSynced, aclFailed)
+			fmt.Printf("done: %d refreshed, %d skipped, %d failed; %d Redis ACLs re-synced, %d failed; dev files removed from %d cache-off sites\n", refreshed, skipped, failed, aclSynced, aclFailed, stripped)
 			cliAuditOK(ctx, "app.refresh_cache_plugin", "app_install", "*", nil)
 			if failed > 0 {
-				return fmt.Errorf("%d site(s) failed to refresh", failed)
+				return fmt.Errorf("%d site(s) failed to refresh or clean", failed)
 			}
 			if aclFailed > 0 {
 				return fmt.Errorf("%d site(s) failed to re-sync their Redis ACL (they keep the previous rule)", aclFailed)
