@@ -287,13 +287,17 @@ func TestApply_UploadedPoolSettingsPassThePoolPagesChecks(t *testing.T) {
 		{ID: "o-kind", Directive: "max_input_vars", Value: "3000", Kind: "admin"},
 		{ID: "o-name", Directive: "", Value: "1", Kind: "value"},
 		{ID: "o-mem", Directive: "memory_limit", Value: "768M\r", Kind: "value"},
+		// GH #2698: a directive the pool page refuses (the agent would refuse
+		// the whole pool apply for it).
+		{ID: "o-sot", Directive: "short_open_tag", Value: " ON ", Kind: "flag"},
 	}
 	good := []internalbackup.MetadataPHPPoolIniOverride{
 		{ID: "o-ok", Directive: "max_execution_time", Value: "120", Kind: "value"},
-		{ID: "o-on", Directive: "short_open_tag", Value: " ON ", Kind: "flag"},
+		{ID: "o-on", Directive: "log_errors", Value: " ON ", Kind: "flag"},
 	}
 	wantLines := []string{
-		"php_pool_ini o-ctl: not restored: value must not contain control characters",
+		`php_pool_ini o-ctl: not restored: "error_log" is not a directive a pool may set`,
+		`php_pool_ini o-sot: not restored: "short_open_tag" is not a directive a pool may set`,
 		"php_pool_ini o-flag: not restored: a flag value must be 'on' or 'off'",
 		"php_pool_ini o-kind: not restored: kind must be 'value' or 'flag'",
 		"php_pool_ini o-name: not restored: directive is required",
@@ -324,11 +328,11 @@ func TestApply_UploadedPoolSettingsPassThePoolPagesChecks(t *testing.T) {
 			if got, _ := ini.value(tc.poolID, "max_execution_time"); got != "120" {
 				t.Errorf("max_execution_time = %q, want 120", got)
 			}
-			if got, _ := ini.value(tc.poolID, "short_open_tag"); got != "on" {
-				t.Errorf("short_open_tag = %q, want the pool page's \"on\"", got)
+			if got, _ := ini.value(tc.poolID, "log_errors"); got != "on" {
+				t.Errorf("log_errors = %q, want the pool page's \"on\"", got)
 			}
 			for _, o := range ini.rows {
-				if o.Directive == "" || o.Directive == "error_log" || o.Directive == "display_errors" || o.Directive == "max_input_vars" {
+				if o.Directive == "" || o.Directive == "error_log" || o.Directive == "display_errors" || o.Directive == "max_input_vars" || o.Directive == "short_open_tag" {
 					t.Errorf("override %+v restored, want it refused", o)
 				}
 			}

@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpinidirectives"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -442,12 +443,29 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 // (the settings/version-save path) and reconciler.applyPHPPool (the periodic
 // sweep, GH #1550) — so a sweep re-apply can no longer drop the overrides the
 // save path carries. Returns non-nil empty slices for an empty input.
+//
+// The agent refuses the whole apply for one row it does not accept, so each
+// row goes through ValidIniOverride first (GH #2698): a row is sent with the
+// kind and value it would be saved with today (opcache.enable "On" saved as a
+// value goes as the flag "on"), and a row it refuses is left out and logged.
+// Nothing is written back.
 func SplitIniOverrides(overrides []models.PHPPoolIniOverride) (adminValues, adminFlags []map[string]string) {
 	adminValues = []map[string]string{}
 	adminFlags = []map[string]string{}
 	for _, override := range overrides {
-		kv := map[string]string{"name": override.Directive, "value": override.Value}
-		if override.Kind == "flag" {
+		kind := override.Kind
+		if kind != "flag" {
+			kind = "value"
+		}
+		kind, value, problem := ValidIniOverride(override.Directive, kind, override.Value)
+		if problem != "" {
+			slog.Warn("phppoolops: ini override left out of the pool apply",
+				"pool_id", override.PoolID, "override_id", override.ID,
+				"directive", override.Directive, "problem", problem)
+			continue
+		}
+		kv := map[string]string{"name": override.Directive, "value": value}
+		if kind == "flag" {
 			adminFlags = append(adminFlags, kv)
 		} else {
 			adminValues = append(adminValues, kv)
@@ -486,23 +504,69 @@ func ValidIniOverrideValue(kind, value string) (string, string) {
 // DirectiveOpcacheFileCache turns a pool's OPcache file cache on or off. Only
 // an admin sets it: the folder belongs to the account, and a file put there
 // runs in place of the matching PHP script. The agent renders the path itself.
-const DirectiveOpcacheFileCache = "opcache.file_cache"
+const DirectiveOpcacheFileCache = phpinidirectives.OpcacheFileCache
 
-// ValidIniOverride is ValidIniOverrideValue for directive: every door that
-// saves an override uses it. opcache.file_cache is kind value and on or off
-// (stored lowercase), never a path.
-func ValidIniOverride(directive, kind, value string) (string, string) {
+// ValidIniOverride checks a pool ini override and returns its kind and value
+// normalised, or a problem to show the caller. Every door that saves an
+// override uses it, and so does the apply path (SplitIniOverrides).
+//
+// The directive must be one the agent accepts (internal/phpinidirectives):
+// the agent refuses the whole pool apply for any other. An on/off flag
+// directive given as kind value with a boolean word (on/off, 1/0, true/false,
+// yes/no, any case) becomes the flag. A value is ValidIniOverrideValue's, and
+// an OPcache startup value must also match its pattern. opcache.file_cache is
+// kind value and on or off (stored lowercase), never a path, and never a flag.
+func ValidIniOverride(directive, kind, value string) (string, string, string) {
 	if directive == DirectiveOpcacheFileCache {
 		if kind != "value" {
-			return "", "opcache.file_cache takes kind 'value'"
+			return "", "", "opcache.file_cache takes kind 'value'"
 		}
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v != "on" && v != "off" {
-			return "", "opcache.file_cache must be 'on' or 'off'"
+			return "", "", "opcache.file_cache must be 'on' or 'off'"
 		}
-		return v, ""
+		return kind, v, ""
 	}
-	return ValidIniOverrideValue(kind, value)
+	if phpinidirectives.Forbidden[directive] {
+		return "", "", fmt.Sprintf("%q can never be set in a pool", directive)
+	}
+	if !phpinidirectives.Allowed(directive) {
+		return "", "", fmt.Sprintf("%q is not a directive a pool may set", directive)
+	}
+	if kind != "value" && kind != "flag" {
+		return "", "", "kind must be 'value' or 'flag'"
+	}
+	isFlag := phpinidirectives.AdminFlags[directive]
+	if kind == "value" && isFlag {
+		v, ok := iniBoolWord(value)
+		if !ok {
+			return "", "", fmt.Sprintf("%s is an on/off flag: give 'on' or 'off'", directive)
+		}
+		return "flag", v, ""
+	}
+	if kind == "flag" && !isFlag {
+		return "", "", fmt.Sprintf("%s takes kind 'value', not 'flag'", directive)
+	}
+	v, problem := ValidIniOverrideValue(kind, value)
+	if problem != "" {
+		return "", "", problem
+	}
+	if !phpinidirectives.ValidStartupValue(directive, v) {
+		return "", "", fmt.Sprintf("%s: %q is not a valid value", directive, v)
+	}
+	return kind, v, ""
+}
+
+// iniBoolWord reads a boolean word (on/off, 1/0, true/false, yes/no, any case)
+// as "on" or "off".
+func iniBoolWord(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "on", "1", "true", "yes":
+		return "on", true
+	case "off", "0", "false", "no":
+		return "off", true
+	}
+	return "", false
 }
 
 // AddPoolDisableFunctions puts a package's disable_functions list into

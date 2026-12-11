@@ -331,7 +331,8 @@ func TestPhpPoolDedicatedList_ReportsInactiveMaster(t *testing.T) {
 }
 
 // Finding C: a dedicated master that hit its start limit is cleared with
-// reset-failed before it is reloaded or restarted; the account master is not.
+// reset-failed before it is reloaded or restarted. Since GH #2698 the account
+// master is too: a deliberate restart must not count toward the start limit.
 func TestRestartOrReloadClearsFailedDedicatedMaster(t *testing.T) {
 	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "")
 	calls := stubExec(t)
@@ -349,7 +350,10 @@ func TestRestartOrReloadClearsFailedDedicatedMaster(t *testing.T) {
 	if err := restartOrReloadUserFPM(context.Background(), "bob", "8.4", "8.4"); err != nil {
 		t.Fatal(err)
 	}
-	if n := countCall(*calls, "reset-failed"); n != 0 {
-		t.Fatalf("account master got reset-failed %d times", n)
+	bobUnit := "jabali-fpm@bob.service"
+	reset = indexOfCall(*calls, "systemctl", "reset-failed", bobUnit)
+	reload = indexOfCall(*calls, "systemctl", "reload", bobUnit)
+	if reset < 0 || reload < 0 || reset > reload {
+		t.Fatalf("account master: reset-failed must come before reload; calls=%v", *calls)
 	}
 }

@@ -145,3 +145,46 @@ func TestIniOverride_OpcacheFileCacheIsOnOrOff(t *testing.T) {
 		t.Fatalf("stored %+v ok=%v, want on", o, ok)
 	}
 }
+
+// GH #2698 follow-up: opcache.enable is an on/off flag. Given as kind value with
+// a boolean word, it is saved as the flag the agent accepts, not as a value row
+// that fails every later apply of the pool.
+func TestIniOverride_FlagDirectiveAsValueIsSavedAsFlag(t *testing.T) {
+	r, ov, pools := setupIniOverrideRouter(t)
+	w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", `{"directive":"opcache.enable","value":"On","kind":"value"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create opcache.enable On: %d %s, want 201", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	o, ok := ov.byDirective("p1", "opcache.enable")
+	if !ok || o.Kind != "flag" || o.Value != "on" {
+		t.Fatalf("stored %+v ok=%v, want kind flag value on", o, ok)
+	}
+}
+
+// A directive the agent does not know is refused when saving, with nothing
+// stored, on create and on update (a row saved before this check).
+func TestIniOverride_UnknownDirectiveIsRefused(t *testing.T) {
+	r, ov, _ := setupIniOverrideRouter(t)
+	for _, body := range []string{
+		`{"directive":"unknown.directive","value":"1","kind":"value"}`,
+		`{"directive":"open_basedir","value":"/","kind":"value"}`,
+	} {
+		w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_directive") {
+			t.Fatalf("create %s: %d %s, want 400 invalid_directive", body, w.Code, w.Body.String())
+		}
+	}
+	if len(ov.rows) != 2 {
+		t.Fatalf("a refused create was stored: %d rows", len(ov.rows))
+	}
+
+	ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-bad", PoolID: "p1", Directive: "unknown.directive", Value: "1", Kind: "value"})
+	w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-bad", `{"value":"2"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_directive") {
+		t.Fatalf("update unknown directive: %d %s, want 400 invalid_directive", w.Code, w.Body.String())
+	}
+	if got := ov.rows["o-bad"].Value; got != "1" {
+		t.Fatalf("a refused update was stored: %q", got)
+	}
+}

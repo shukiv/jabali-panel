@@ -63,6 +63,40 @@ func TestRestartOrReloadUserFPM_RestartFailureCarriesSystemctlReason(t *testing.
 	}
 }
 
+// GH #2698 follow-up: every change to an OPcache startup directive restarts the
+// pool's master. A deliberate restart must not count toward systemd's start
+// limit, or a few quick saves leave the pool's master failed and the sites'
+// PHP down. reset-failed runs before the restart for an account's own master,
+// not only for a dedicated one.
+func TestRestartOrReloadUserFPM_ResetFailedBeforeRestart(t *testing.T) {
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "")
+	var verbs []string
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "systemctl" && len(args) > 0 {
+			verbs = append(verbs, strings.Join(args, " "))
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	if err := restartOrReloadUserFPM(context.Background(), "bob", "8.3", "8.4"); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	reset, restart := -1, -1
+	for i, v := range verbs {
+		switch v {
+		case "reset-failed jabali-fpm@bob.service":
+			reset = i
+		case "restart jabali-fpm@bob.service":
+			restart = i
+		}
+	}
+	if reset < 0 || restart < 0 || reset > restart {
+		t.Fatalf("want reset-failed before restart, got %q", verbs)
+	}
+}
+
 func TestSystemctlDetail(t *testing.T) {
 	if got := systemctlDetail(nil); got != "" {
 		t.Fatalf("no output → %q, want empty", got)

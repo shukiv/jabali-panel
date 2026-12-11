@@ -183,33 +183,46 @@ func (h *phpUserTuningHandler) setOpcache(c *gin.Context) {
 	}
 
 	// Map struct → directive rows (upsert on set, delete on unset).
-	apply := func(dir string, set bool, value, kind string) bool {
-		if set {
-			return h.upsertOverride(c, pool.ID, dir, value, kind) == nil
-		}
-		return h.deleteOverride(c, pool.ID, dir) == nil
-	}
-	okAll := true
-	okAll = apply(dirOpcacheEnable, req.Enable != nil, onOff(req.Enable), "flag") && okAll
-	okAll = apply(dirOpcacheValidateTS, req.ValidateTimestamps != nil, onOff(req.ValidateTimestamps), "flag") && okAll
-	okAll = apply(dirOpcacheMemory, req.MemoryConsumptionMB != nil, u32str(req.MemoryConsumptionMB), "value") && okAll
-	okAll = apply(dirOpcacheMaxFiles, req.MaxAcceleratedFiles != nil, u32str(req.MaxAcceleratedFiles), "value") && okAll
-	okAll = apply(dirOpcacheRevalFreq, req.RevalidateFreq != nil, u32str(req.RevalidateFreq), "value") && okAll
 	// JIT: two controls, three directives. Enabled → opcache.jit=tracing (+
 	// buffer); disabled → opcache.jit=off and the buffer override is dropped.
-	if req.JitEnabled != nil {
-		if *req.JitEnabled {
-			okAll = h.upsertOverride(c, pool.ID, dirOpcacheJit, opcacheJitOn, "value") == nil && okAll
-		} else {
-			okAll = h.upsertOverride(c, pool.ID, dirOpcacheJit, opcacheJitOff, "value") == nil && okAll
-		}
-	} else {
-		okAll = h.deleteOverride(c, pool.ID, dirOpcacheJit) == nil && okAll
+	jit := opcacheJitOff
+	if req.JitEnabled != nil && *req.JitEnabled {
+		jit = opcacheJitOn
 	}
-	if req.JitBufferSizeMB != nil {
-		okAll = h.upsertOverride(c, pool.ID, dirOpcacheJitBufferSize, u32str(req.JitBufferSizeMB)+"M", "value") == nil && okAll
-	} else {
-		okAll = h.deleteOverride(c, pool.ID, dirOpcacheJitBufferSize) == nil && okAll
+	type opcacheRow struct {
+		dir         string
+		set         bool
+		value, kind string
+	}
+	rows := []opcacheRow{
+		{dirOpcacheEnable, req.Enable != nil, onOff(req.Enable), "flag"},
+		{dirOpcacheValidateTS, req.ValidateTimestamps != nil, onOff(req.ValidateTimestamps), "flag"},
+		{dirOpcacheMemory, req.MemoryConsumptionMB != nil, u32str(req.MemoryConsumptionMB), "value"},
+		{dirOpcacheMaxFiles, req.MaxAcceleratedFiles != nil, u32str(req.MaxAcceleratedFiles), "value"},
+		{dirOpcacheRevalFreq, req.RevalidateFreq != nil, u32str(req.RevalidateFreq), "value"},
+		{dirOpcacheJit, req.JitEnabled != nil, jit, "value"},
+		{dirOpcacheJitBufferSize, req.JitBufferSizeMB != nil, u32str(req.JitBufferSizeMB) + "M", "value"},
+	}
+	// The agent's checks, before anything is written (GH #2698): a refused
+	// row must not leave the others half saved.
+	for i := range rows {
+		if !rows[i].set {
+			continue
+		}
+		kind, value, problem := phppoolops.ValidIniOverride(rows[i].dir, rows[i].kind, rows[i].value)
+		if problem != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
+			return
+		}
+		rows[i].kind, rows[i].value = kind, value
+	}
+	okAll := true
+	for _, row := range rows {
+		if row.set {
+			okAll = h.upsertOverride(c, pool.ID, row.dir, row.value, row.kind) == nil && okAll
+		} else {
+			okAll = h.deleteOverride(c, pool.ID, row.dir) == nil && okAll
+		}
 	}
 	if !okAll {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "override_write_failed"})

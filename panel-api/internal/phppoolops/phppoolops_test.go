@@ -354,8 +354,32 @@ func TestSplitIniOverrides(t *testing.T) {
 		{"name": "memory_limit", "value": "256M"},
 		{"name": "upload_max_filesize", "value": "64M"},
 	}, values)
+	// The agent takes a flag only as lowercase on/off (GH #2698).
 	assert.Equal(t, []map[string]string{
-		{"name": "display_errors", "value": "On"},
+		{"name": "display_errors", "value": "on"},
+	}, flags)
+}
+
+// GH #2698 follow-up: the agent refuses the whole pool apply for one row it
+// does not accept, so a stored row is sent the way the panel saves it today
+// (opcache.enable "On" as kind value becomes the flag "on") and a row the agent
+// would refuse is left out, keeping the others.
+func TestSplitIniOverrides_NormalisesAndDropsRefusedRows(t *testing.T) {
+	values, flags := phppoolops.SplitIniOverrides([]models.PHPPoolIniOverride{
+		{ID: "o1", PoolID: "p1", Directive: "opcache.enable", Value: "On", Kind: "value"},
+		{ID: "o2", PoolID: "p1", Directive: "opcache.memory_consumption", Value: "512", Kind: "value"},
+		{ID: "o3", PoolID: "p1", Directive: "unknown.directive", Value: "1", Kind: "value"},
+		{ID: "o4", PoolID: "p1", Directive: "open_basedir", Value: "/", Kind: "value"},
+		{ID: "o5", PoolID: "p1", Directive: "opcache.max_accelerated_files", Value: "50000; x", Kind: "value"},
+		{ID: "o6", PoolID: "p1", Directive: "opcache.file_cache", Value: "on", Kind: "value"},
+		{ID: "o7", PoolID: "p1", Directive: "log_errors", Value: "maybe", Kind: "flag"},
+	})
+	assert.Equal(t, []map[string]string{
+		{"name": "opcache.memory_consumption", "value": "512"},
+		{"name": "opcache.file_cache", "value": "on"},
+	}, values)
+	assert.Equal(t, []map[string]string{
+		{"name": "opcache.enable", "value": "on"},
 	}, flags)
 }
 
@@ -419,9 +443,9 @@ func TestValidIniOverride(t *testing.T) {
 		{"opcache.file_cache", "flag", "on", "", false},
 		{"opcache.file_cache", "", "on", "", false},
 	} {
-		got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
-		if (problem == "") != tc.ok || got != tc.want {
-			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q; want %q ok=%v", tc.directive, tc.kind, tc.in, got, problem, tc.want, tc.ok)
+		kind, got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
+		if (problem == "") != tc.ok || got != tc.want || (tc.ok && kind != "value") {
+			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q, %q; want value, %q ok=%v", tc.directive, tc.kind, tc.in, kind, got, problem, tc.want, tc.ok)
 		}
 	}
 	// Any other directive: exactly ValidIniOverrideValue.
@@ -434,10 +458,65 @@ func TestValidIniOverride(t *testing.T) {
 		{"display_errors", "flag", "1"},
 		{"opcache.jit", "value", "tracing"},
 	} {
-		got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
+		kind, got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
 		wantGot, wantProblem := phppoolops.ValidIniOverrideValue(tc.kind, tc.in)
-		if got != wantGot || problem != wantProblem {
-			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q; want %q, %q", tc.directive, tc.kind, tc.in, got, problem, wantGot, wantProblem)
+		if got != wantGot || problem != wantProblem || (problem == "" && kind != tc.kind) {
+			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q, %q; want %q, %q, %q", tc.directive, tc.kind, tc.in, kind, got, problem, tc.kind, wantGot, wantProblem)
+		}
+	}
+}
+
+// GH #2698 follow-up: the directive is checked too. A directive the agent
+// does not know, or one it forbids, is refused and named; an on/off flag given
+// as kind value with a boolean word becomes the flag; a startup OPcache value
+// must match its pattern.
+func TestValidIniOverride_Directive(t *testing.T) {
+	for _, tc := range []struct {
+		directive, kind, in string
+		wantKind, want      string
+		problem             string // "" = ok; else a substring of the problem
+	}{
+		{"opcache.enable", "value", "On", "flag", "on", ""},
+		{"opcache.enable", "value", "1", "flag", "on", ""},
+		{"opcache.enable", "value", " TRUE ", "flag", "on", ""},
+		{"opcache.enable", "value", "yes", "flag", "on", ""},
+		{"opcache.enable", "value", "Off", "flag", "off", ""},
+		{"opcache.enable", "value", "0", "flag", "off", ""},
+		{"opcache.enable", "value", "false", "flag", "off", ""},
+		{"opcache.enable", "value", "no", "flag", "off", ""},
+		{"opcache.enable", "value", "maybe", "", "", "opcache.enable"},
+		{"opcache.enable", "flag", "on", "flag", "on", ""},
+		{"opcache.enable", "flag", "maybe", "", "", "'on' or 'off'"},
+		{"opcache.enable", "flag", "1", "", "", "'on' or 'off'"},
+		{"display_errors", "value", "On", "flag", "on", ""},
+		{"unknown.directive", "value", "1", "", "", "unknown.directive"},
+		{"unknown.directive", "flag", "on", "", "", "unknown.directive"},
+		{"open_basedir", "value", "/", "", "", "open_basedir"},
+		{"disable_functions", "value", "", "", "", "disable_functions"},
+		{"zend_extension", "value", "x.so", "", "", "zend_extension"},
+		{"", "value", "1", "", "", "directive"},
+		{"memory_limit", "flag", "on", "", "", "memory_limit"},
+		{"memory_limit", "admin", "256M", "", "", "kind"},
+		{"opcache.memory_consumption", "value", "512", "value", "512", ""},
+		{"opcache.memory_consumption", "value", "512M", "value", "512M", ""},
+		{"opcache.memory_consumption", "value", "512; x", "", "", "opcache.memory_consumption"},
+		{"opcache.max_accelerated_files", "value", "50000", "value", "50000", ""},
+		{"opcache.max_accelerated_files", "value", "50000K", "", "", "opcache.max_accelerated_files"},
+		{"opcache.jit_buffer_size", "value", "256M", "value", "256M", ""},
+		{"opcache.jit", "value", "tracing\nx=1", "", "", "control characters"},
+		{"memory_limit", "value", "256M\x00", "", "", "control characters"},
+		{"opcache.file_cache", "value", "On", "value", "on", ""},
+		{"opcache.file_cache", "flag", "on", "", "", "kind 'value'"},
+	} {
+		kind, got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
+		if tc.problem == "" {
+			if problem != "" || kind != tc.wantKind || got != tc.want {
+				t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q, %q; want %q, %q", tc.directive, tc.kind, tc.in, kind, got, problem, tc.wantKind, tc.want)
+			}
+			continue
+		}
+		if !strings.Contains(problem, tc.problem) || kind != "" || got != "" {
+			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q, %q; want a problem naming %q", tc.directive, tc.kind, tc.in, kind, got, problem, tc.problem)
 		}
 	}
 }

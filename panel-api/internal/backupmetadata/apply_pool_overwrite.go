@@ -79,6 +79,5 @@ func uploadedIniOverride(o internalbackup.MetadataPHPPoolIniOverride) (kind, val
 	if kind != "value" && kind != "flag" {
 		return "", "", "kind must be 'value' or 'flag'"
 	}
-	value, problem = phppoolops.ValidIniOverride(o.Directive, kind, o.Value)
-	return kind, value, problem
+	return phppoolops.ValidIniOverride(o.Directive, kind, o.Value)
 }
