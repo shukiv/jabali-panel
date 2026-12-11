@@ -16,11 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
-const (
-	wantGitDeployDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain, or turn Git deployment off for this domain first."
-	// The settings are gone, but the site is still served from a release.
-	wantGitReleaseDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain."
-)
+const wantGitDeployDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain."
 
 // gitAppsRouter is applicationsRouter with the domains' Git settings wired.
 func gitAppsRouter(t *testing.T, gitRows map[string]*models.DomainGitRepo, wpRepo *mockWordPressInstallRepo, domainRepo *mockDomainRepo, userRepo *mockUserRepo) (*gin.Engine, *mockAgent) {
@@ -107,7 +103,7 @@ func TestApplications_Create_DomainServedFromAGitReleaseIsRefused(t *testing.T) 
 	domainRepo.domains["domain1"].DocRoot = "/home/alice/domains/example.com/current/public"
 	r, ag := gitAppsRouter(t, map[string]*models.DomainGitRepo{}, wpRepo, domainRepo, userRepo)
 
-	wantGitDeployRefusal(t, postWordPressInstall(r, "domain1"), ag, wpRepo, 0, wantGitReleaseDetail)
+	wantGitDeployRefusal(t, postWordPressInstall(r, "domain1"), ag, wpRepo, 0, wantGitDeployDetail)
 }
 
 // A domain without Git deployment still installs; Git settings a previous

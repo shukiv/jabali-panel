@@ -16,9 +16,7 @@ import (
 // app would drop out of the site at the next one.
 const (
 	gitDeployDomainCode   = "git_deploy_domain"
-	gitDeployDomainDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain, or turn Git deployment off for this domain first."
-	// The Git settings are gone, but the site is still served from a release.
-	gitReleaseDomainDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain."
+	gitDeployDomainDetail = "Apps can't be installed on a domain that deploys from Git: each deploy replaces the site's files. Install the app on another domain or subdomain."
 )
 
 // gitDeployRefusal refuses an app on a domain that deploys from Git. Its
@@ -42,7 +40,7 @@ func checkGitDeploy(ctx context.Context, repos repository.DomainGitRepoRepositor
 		}
 	}
 	if servedFromGitRelease(dom) {
-		return &gitDeployRefusal{detail: gitReleaseDomainDetail}
+		return &gitDeployRefusal{detail: gitDeployDomainDetail}
 	}
 	return nil
 }
