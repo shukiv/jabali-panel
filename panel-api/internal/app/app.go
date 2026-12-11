@@ -721,11 +721,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// hash lookup the bearer middleware does. Open path, no
 		// auth middleware in front — Basic auth is the only gate.
 		api.RegisterDDNSRoutes(r, api.DDNSConfig{
-			Tokens:     deps.UserAPITokens,
-			Domains:    deps.Domains,
-			Zones:      deps.DNSZones,
-			Records:    deps.DNSRecords,
-			Reconciler: deps.Reconciler,
+			Tokens:         deps.UserAPITokens,
+			Users:          deps.Users,
+			Domains:        deps.Domains,
+			Zones:          deps.DNSZones,
+			Records:        deps.DNSRecords,
+			ServerSettings: deps.ServerSettings,
+			Reconciler:     deps.Reconciler,
 		})
 		// ADR-0128 — admin act-as override. Runs after RequireKratosSession
 		// (claims populated) and BEFORE AuditRecord so the audit records the
