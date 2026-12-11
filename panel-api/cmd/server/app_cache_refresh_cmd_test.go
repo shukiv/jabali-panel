@@ -85,3 +85,25 @@ func TestRefreshCachePlugin_ResyncsTheACLAfterEachRefresh(t *testing.T) {
 		t.Fatal("the sweep must build the Redis + cache token deps the re-sync needs")
 	}
 }
+
+// A cache-enabled WordPress site gets the plugin re-staged; one with cache
+// off only has the plugin's dev files removed, never the plugin staged into
+// it; anything else is passed by.
+func TestCacheSweepCommand(t *testing.T) {
+	for _, c := range []struct {
+		app, status string
+		cache       bool
+		want        string
+	}{
+		{"wordpress", "ready", true, "wordpress.cache_plugin_refresh"},
+		{"wordpress", "ready", false, "wordpress.cache_plugin_strip"},
+		{"wordpress", "installing", true, ""},
+		{"wordpress", "failed", false, ""},
+		{"joomla", "ready", true, ""},
+		{"joomla", "ready", false, ""},
+	} {
+		if got := cacheSweepCommand(c.app, c.status, c.cache); got != c.want {
+			t.Errorf("cacheSweepCommand(%q, %q, %v) = %q, want %q", c.app, c.status, c.cache, got, c.want)
+		}
+	}
+}

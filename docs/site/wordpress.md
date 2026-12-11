@@ -53,6 +53,7 @@ Per-install toggle. When on, the panel runs `wp core update && wp plugin update 
 
 - **Per-domain nginx FastCGI page cache** — per-install toggle. Cookie/auth-aware bypass (never caches authenticated requests), per-domain TTL, `Vary`-aware, revalidates expired entries, and targeted + full purge.
 - **Jabali Cache plugin** (`jabali-cache`) — ships WordPress object-cache + page-cache drop-ins and **auto-purges** the nginx page cache on content changes (post/comment/update).
+- **Only the plugin's release files on sites** — a site gets the same files as the WordPress.org build of Jabali Cache. The plugin's tests and release scripts stay on the server. Earlier releases copied them into each site's `wp-content/plugins/jabali-cache` too; `jabali update` removes them from every WordPress site, with cache on or off, and the WordPress file check reports any copy left as an unexpected file.
 - **One Redis user per site** — each cache-enabled site gets its own Redis user, `wp_<account>_<site id>`, that can only reach that site's keys (`jc:<account>:<site id>:*`) with a fixed list of cache commands; it cannot list (`SCAN`, `KEYS`) or flush the server's keys. Servers set up before this had one shared Redis user per account, `wp_<account>`. `jabali update` and the hourly cache repair run (`jabali-cache-doctor.timer`) move those sites to their own users and remove the shared one, so no action is needed. To do it at once: `jabali app cache-doctor --migrate-acl --legacy-only`.
 
 ## What is *not* shipped
