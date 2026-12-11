@@ -30,6 +30,8 @@ const tenantCtx: TenantActionCtx = {
   warming: false,
   canClone: true,
   onClone: noop,
+  canCheckFiles: true,
+  onCheckFiles: noop,
 };
 
 const keys = (ctx: SharedActionCtx | TenantActionCtx) =>
@@ -40,8 +42,14 @@ describe("buildApplicationActions", () => {
     expect(keys(adminCtx)).toEqual(["login", "delete"]);
   });
 
-  it("tenant gets login + cache + clone + delete", () => {
-    expect(keys(tenantCtx)).toEqual(["login", "purge", "warmup", "clone", "delete"]);
+  it("tenant gets login + cache + clone + file check + delete", () => {
+    expect(keys(tenantCtx)).toEqual(["login", "purge", "warmup", "clone", "integrity", "delete"]);
+  });
+
+  it("hides the file check for an install that is not a ready WordPress", () => {
+    const actions = buildApplicationActions({ ...tenantCtx, canCheckFiles: false });
+    expect(actions.find((a) => a.key === "integrity")?.hidden).toBe(true);
+    expect(buildApplicationActions(tenantCtx).find((a) => a.key === "integrity")?.hidden).toBe(false);
   });
 
   it("hides login when the row cannot log in", () => {
