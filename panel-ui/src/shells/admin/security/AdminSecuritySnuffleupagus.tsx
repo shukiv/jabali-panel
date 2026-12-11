@@ -144,6 +144,11 @@ export function AdminSecuritySnuffleupagus() {
           <Button type="link" onClick={() => setRulesOpen(true)} style={{ marginLeft: 12 }}>
             Manage rules ({rules.data?.length ?? 0})
           </Button>
+          <Text type="secondary" style={{ display: "block", marginTop: 4 }}>
+            The upload scan blocks malware uploads in every mode, Off included.
+            To turn it off, disable its rule (sp.upload_validation) under Manage
+            rules.
+          </Text>
         </div>
 
         {data?.mode === "simulation" && (

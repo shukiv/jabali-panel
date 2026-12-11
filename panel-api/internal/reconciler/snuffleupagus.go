@@ -12,13 +12,13 @@ package reconciler
 
 import (
 	"bytes"
-	"regexp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,13 +108,15 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 }
 
 // renderActiveRules composes the rule bundle for the given mode.
-//   - mode=off:        comment-only (empty ruleset); no directive —
-//                      `sp.global.enable` is invalid in v0.13 and fatals FPM (GH #718).
+//   - mode=off:        the upload scan only; no other directive —
+//     `sp.global.enable` is invalid in v0.13 and fatals FPM (GH #718).
 //   - mode=simulation: concat the bundle, wrap each rule with .simulation()
-//                      where the directive supports it (drop, default action).
+//     where the directive supports it (drop, default action).
 //   - mode=enforce:    concat the bundle as-is.
-// In all non-off modes the override list disables individual rules by
-// commenting them out at the end of the file.
+//
+// The upload scan (sp.upload_validation) is enforced in every mode; disabling
+// its rule is how an admin turns it off. The override list disables
+// individual rules by commenting them out.
 // diskSHAMatches returns true if the file at path exists and its SHA256
 // hex matches expected. Any read error (missing file, permission denied)
 // returns false so the caller re-renders.
@@ -132,15 +134,12 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 	buf.WriteString("# Jabali Snuffleupagus active rules -- RENDERED, do not edit.\n")
 	buf.WriteString(fmt.Sprintf("# mode=%s rendered_at=%s\n\n", mode, time.Now().UTC().Format(time.RFC3339)))
 
-	if mode == models.SnuffleupagusModeOff {
-		// Snuffleupagus v0.13 has NO master switch: `sp.global.enable(0)` is not
-		// a valid directive — it fatals "Unexpected keyword 'enable'", which
-		// crashes PHP-FPM and 500s every site on the pool (GH #718). "Off" is an
-		// EMPTY ruleset — the extension loads but enforces nothing. The
-		// `# mode=off` header written above is the marker the agent status
-		// handler reads to report the mode.
-		return buf.Bytes(), nil
-	}
+	// Snuffleupagus v0.13 has NO master switch: `sp.global.enable(0)` is not
+	// a valid directive — it fatals "Unexpected keyword 'enable'", which
+	// crashes PHP-FPM and 500s every site on the pool (GH #718). "Off" loads
+	// no rule but the upload scan. The `# mode=off` header written above is
+	// the marker the agent status handler reads to report the mode.
+	off := mode == models.SnuffleupagusModeOff
 
 	// Concat bundle files in numeric prefix order.
 	bundleDir := snufBundleDir
@@ -176,18 +175,17 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 		base := filepath.Base(f)
 		buf.WriteString(fmt.Sprintf("\n# --- %s ---\n", base))
 		for i, line := range strings.Split(string(data), "\n") {
+			m := uploadValidationRe.FindStringSubmatch(line)
+			if off && m == nil {
+				continue
+			}
 			if disabledLines[base+"#"+strconv.Itoa(i+1)] {
 				buf.WriteString("# DISABLED by operator: " + line + "\n")
 				continue
 			}
-			if m := uploadValidationRe.FindStringSubmatch(line); m != nil {
-				if !snufScriptUsable(m[1]) {
-					buf.WriteString("# SKIPPED, script not installed: " + line + "\n")
-					continue
-				}
-				if mode == models.SnuffleupagusModeSimulation && !strings.Contains(line, ".simulation()") {
-					line = strings.Replace(line, ".enable();", ".simulation().enable();", 1)
-				}
+			if m != nil && !snufScriptUsable(m[1]) {
+				buf.WriteString("# SKIPPED, script not installed: " + line + "\n")
+				continue
 			}
 			if mode == models.SnuffleupagusModeSimulation {
 				line = string(simulationRe.ReplaceAll([]byte(line), []byte(".drop().simulation();")))

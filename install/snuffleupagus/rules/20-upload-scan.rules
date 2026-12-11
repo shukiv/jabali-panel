@@ -3,8 +3,8 @@
 # PHP runs the script once per uploaded file, as the site's user, before the
 # site's own code sees the upload. The script scans the file with the public
 # YARA rules (rfxn + signature-base, /var/lib/jabali/yara/upload.yarc) and
-# exits 1 on a match. In enforce mode the request is then stopped; in
-# simulation mode it is only logged (the renderer adds .simulation()).
+# exits 1 on a match, and the request is then stopped. This rule is loaded in
+# every PHP Defense mode, off included; disabling it turns the scan off.
 # A scanner problem never blocks an upload: the script exits 0 then.
 # If the script is not installed the renderer leaves this line out: with the
 # script missing, Snuffleupagus rejects this whole file and applies no rule.
