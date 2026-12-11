@@ -193,7 +193,7 @@ func serviceDownSettings(ctx context.Context, d Deps) *models.ServerSettings {
 	}
 	s, err := d.ServerSettings.Get(ctx)
 	if err != nil {
-		d.Log.Warn("eventsources: service_down settings read failed; monitoring every unit", "err", err)
+		d.Log.Debug("eventsources: service_down settings read failed; monitoring every unit", "err", err)
 		return nil
 	}
 	return s
