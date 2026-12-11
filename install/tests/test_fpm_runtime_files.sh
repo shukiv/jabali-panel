@@ -20,6 +20,17 @@
 #   6. provision_new_software (every jabali update) reloads the AppArmor
 #      profiles before it installs the new FPM helpers, so an fpm-exec that
 #      reads the new path never runs under a profile that predates it.
+#   7. fpm-pre-start makes /run/php root:root 0755 before it touches anything
+#      under /run/php (the php-fpm packages' tmpfiles entry makes it
+#      www-data-owned at boot and on each package upgrade).
+#   8. fpm-pre-start's runtime dir block, run against a temp root: an entry
+#      at /run/php/jabali-<user> that is a symlink or a file is removed, not
+#      followed (the link's target keeps its contents), and a real directory
+#      is created in its place. A directory owned by neither root nor the
+#      pool's user is recreated empty, its links not followed. A directory
+#      owned by the pool's user is kept. (The test runs unprivileged: the
+#      pool's user is the test's own user, or root to make the test's
+#      directory a foreign one.)
 #
 # Run from repo root:
 #     bash install/tests/test_fpm_runtime_files.sh
@@ -102,6 +113,63 @@ if [[ -z "$helpers_line" ]]; then
   failed "provision_new_software no longer installs the FPM helpers"
 elif [[ -z "$apply_line" || "$apply_line" -gt "$helpers_line" ]]; then
   failed "provision_new_software installs the FPM helpers before it reloads the AppArmor profiles"
+fi
+
+# 7. /run/php is root:root 0755 before anything under it is touched.
+runphp_line=$(grep -nxF 'install -d -m 0755 -o root -g root /run/php' <<<"$pre_code" | head -1 | cut -d: -f1 || true)
+first_under=$(grep -nE '/run/php/|\$\{?userrundir\}?' <<<"$pre_code" | head -1 | cut -d: -f1 || true)
+if [[ -z "$runphp_line" ]]; then
+  failed "$pre doesn't make /run/php root:root 0755 (install -d -m 0755 -o root -g root /run/php)"
+elif [[ -n "$first_under" && "$first_under" -lt "$runphp_line" ]]; then
+  failed "$pre touches a path under /run/php before it makes /run/php root-owned"
+fi
+
+# 8. The runtime dir block, run against a temp root.
+block=$(awk '$0 == "userrundir=\"/run/php/jabali-${user}\"" {p=1} p {print} p && $0 == "mkdir -p \"$userrundir\"" {exit}' "$pre")
+if [[ -z "$block" || "$block" != *'mkdir -p "$userrundir"' ]]; then
+  failed "$pre has no userrundir=\"/run/php/jabali-\${user}\" ... mkdir -p \"\$userrundir\" block"
+else
+  work=$(mktemp -d "${TMPDIR:-/tmp}/fpm-runtime-files.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  from=/run/php/ to="$work/run/php/"
+  block=${block//"$from"/"$to"}
+  me=$(id -un)
+  run_block() { (set -euo pipefail; user=alice; os_user=${1:-$me}; eval "$block") 2>/dev/null; }
+  dir="$work/run/php/jabali-alice"
+
+  mkdir -p "$work/run/php" "$work/target"
+  echo keep > "$work/target/keep"
+  ln -s "$work/target" "$dir"
+  if ! run_block || [[ -L "$dir" || ! -d "$dir" ]]; then
+    failed "a symlink at /run/php/jabali-<user> is not replaced by a real directory"
+  fi
+  [[ "$(cat "$work/target/keep" 2>/dev/null)" == keep ]] \
+    || failed "the symlink's target was changed"
+  rm -rf "$dir"
+
+  echo stray > "$dir"
+  if ! run_block || [[ ! -d "$dir" ]]; then
+    failed "a file at /run/php/jabali-<user> is not replaced by a real directory"
+  fi
+  rm -rf "$dir"
+
+  mkdir -p "$dir"
+  echo live > "$dir/fpm.pid"
+  if ! run_block || [[ "$(cat "$dir/fpm.pid" 2>/dev/null)" != live ]]; then
+    failed "a runtime directory owned by the pool's user is not kept"
+  fi
+  rm -rf "$dir"
+
+  if [[ $(id -u) -ne 0 ]]; then
+    mkdir -p "$dir"
+    echo planted > "$dir/stray"
+    ln -s "$work/target/keep" "$dir/fpm.pid"
+    if ! run_block root || [[ -L "$dir" || ! -d "$dir" || -e "$dir/stray" || -e "$dir/fpm.pid" ]]; then
+      failed "a runtime directory owned by neither root nor the pool's user is not recreated empty"
+    fi
+    [[ "$(cat "$work/target/keep" 2>/dev/null)" == keep ]] \
+      || failed "a link inside a foreign runtime directory was followed"
+  fi
 fi
 
 if [[ $fail -eq 0 ]]; then

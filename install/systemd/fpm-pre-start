@@ -28,17 +28,31 @@ os_group=$(awk -F= '/^[[:space:]]*group[[:space:]]*=/ {gsub(/[[:space:]]/,"",$2)
 id -u "$os_user" >/dev/null 2>&1 || { echo "fpm-pre-start: OS user '$os_user' (from $poolfile) does not exist" >&2; exit 1; }
 
 # The unit's RuntimeDirectory-less setup means we're responsible for
-# /run/php existing with the expected perms. Sury's php-fpm package
-# creates it at package install time as root:root 0755.
-mkdir -p /run/php
-chmod 0755 /run/php
+# /run/php existing with the expected perms. The php-fpm packages'
+# tmpfiles entry (/usr/lib/tmpfiles.d/php<ver>-fpm.conf) creates it owned
+# by www-data, at boot and again on each package upgrade. Nothing needs
+# that (the packages' own php<ver>-fpm units are masked), so it is made
+# root:root 0755 here on every start, before anything under it is touched.
+# /run is root-owned, so this path can't be redirected.
+install -d -m 0755 -o root -g root /run/php
 
 # Per-user FPM runtime dir. FPM (after dropping to User=<os_user>) cannot
-# write to /run/php itself (www-data-owned), so we give it a user-owned
+# write to /run/php itself (root-owned), so we give it a user-owned
 # subdirectory to create its socket in. Group=www-data + mode=0750 lets
 # nginx traverse the dir to reach the socket but keeps it unreadable to
-# other hosting users.
+# other hosting users. An entry left at this path that is not a real
+# directory (a link or anything else), or a directory owned by neither root
+# nor the pool's user (made while /run/php was www-data-owned), is removed
+# without following links and the directory created fresh.
 userrundir="/run/php/jabali-${user}"
+if [[ -L "$userrundir" || ( -e "$userrundir" && ! -d "$userrundir" ) ]]; then
+  rm -f -- "$userrundir"
+elif [[ -d "$userrundir" ]]; then
+  rundir_owner=$(stat -c %u -- "$userrundir")
+  if [[ "$rundir_owner" != 0 && "$rundir_owner" != "$(id -u "$os_user")" ]]; then
+    rm -rf --one-file-system -- "$userrundir"
+  fi
+fi
 mkdir -p "$userrundir"
 chown "${os_user}:www-data" "$userrundir"
 chmod 0750 "$userrundir"
