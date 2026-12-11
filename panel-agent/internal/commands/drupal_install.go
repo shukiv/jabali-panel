@@ -436,7 +436,7 @@ func drupalInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 		// Best-effort cleanup of half-written settings.php so a
 		// re-install attempt isn't blocked.
 		settingsPath := filepath.Join(installPath, "sites", "default", "settings.php")
-		_ = execCommandContext(ctx, "rm", "-f", settingsPath).Run()
+		removeInTenantHome(ctx, false, settingsPath)
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

@@ -432,7 +432,7 @@ func phpbbInstallHandler(ctx context.Context, params json.RawMessage) (any, erro
 
 	if err := runPhpbbCLIInstaller(ctx, req.OSUser, installPath, configPath); err != nil {
 		// Best-effort cleanup of partial config.php so re-install works.
-		_ = execCommandContext(ctx, "rm", "-f", filepath.Join(installPath, "config.php")).Run()
+		removeInTenantHome(ctx, false, filepath.Join(installPath, "config.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

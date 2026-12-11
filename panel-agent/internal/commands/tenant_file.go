@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -40,6 +41,25 @@ func tenantScope(path string) (*filesafe.Scope, error) {
 		return nil, err
 	}
 	return filesafe.NewScope(account, account, []string{home})
+}
+
+// removeInTenantHome removes each path under a tenant home, best-effort. Each
+// one resolves beneath that home by file descriptor (tenantScope), never by
+// path as root, so no link on the way takes the removal out of the home. With
+// all set a directory goes with its contents; otherwise only a file or a link
+// is removed.
+func removeInTenantHome(ctx context.Context, all bool, paths ...string) {
+	for _, p := range paths {
+		scope, err := tenantScope(p)
+		if err != nil {
+			continue
+		}
+		if all {
+			_ = scope.RemoveAllInScope(ctx, p)
+		} else {
+			_ = scope.RemoveInScope(p, false)
+		}
+	}
 }
 
 // tenantReadMax caps a root-side read of a tenant-controlled file. Version and

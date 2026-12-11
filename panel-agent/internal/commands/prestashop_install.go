@@ -141,12 +141,11 @@ func extractPrestaShopZip(ctx context.Context, osUser, outerZip, installPath, st
 		return fmt.Errorf("inner prestashop.zip missing from outer archive: %w", err)
 	}
 
+	// stagingDir is the account's, so the inner stage is made as the account:
+	// root never works on a path the account controls.
 	innerStage := filepath.Join(stagingDir, "inner")
-	if err := execCommandContext(ctx, "mkdir", "-p", innerStage).Run(); err != nil {
-		return fmt.Errorf("mkdir inner stage: %w", err)
-	}
-	if err := execCommandContext(ctx, "chown", osUser+":"+osUser, innerStage).Run(); err != nil {
-		return fmt.Errorf("chown inner stage: %w", err)
+	if out, err := runBoundedOutput(buildSystemdRunCmd(ctx, osUser, "mkdir", "-p", innerStage), 0); err != nil {
+		return fmt.Errorf("mkdir inner stage: %w (output: %s)", err, truncateStr(string(out), 256))
 	}
 
 	cmd2 := buildSystemdRunCmd(ctx, osUser, "unzip", "-q", "-o", innerZip, "-d", innerStage)
@@ -348,7 +347,7 @@ func prestashopInstallHandler(ctx context.Context, params json.RawMessage) (any,
 	installCtx, installCancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer installCancel()
 	if err := runPrestaShopCLIInstaller(installCtx, req, installPath); err != nil {
-		_ = execCommandContext(ctx, "rm", "-rf", filepath.Join(installPath, "app", "config", "parameters.php")).Run()
+		removeInTenantHome(ctx, true, filepath.Join(installPath, "app", "config", "parameters.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

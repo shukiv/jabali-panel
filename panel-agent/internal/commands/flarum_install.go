@@ -410,7 +410,7 @@ func flarumInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 
 	if err := runFlarumCLIInstaller(ctx, req.OSUser, installPath, configPath); err != nil {
 		// Best-effort cleanup of a partial config.php so re-install works.
-		_ = execCommandContext(ctx, "rm", "-f", filepath.Join(installPath, "config.php")).Run()
+		removeInTenantHome(ctx, false, filepath.Join(installPath, "config.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 
