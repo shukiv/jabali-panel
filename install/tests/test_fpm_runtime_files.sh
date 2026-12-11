@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# install/tests/test_fpm_runtime_files.sh — the per-user FPM start scripts
+# keep the files root writes in root-owned places.
+#
+# fpm-pre-start and fpm-post-start run as root (ExecStartPre/ExecStartPost
+# "+"); /run/php/jabali-<user> belongs to the pool's user. Static checks on
+# the scripts' code (comment lines stripped):
+#
+# Asserts:
+#   1. fpm-pre-start writes, chowns or chmods nothing under "$userrundir/".
+#   2. fpm-pre-start publishes the PHP version in /run/jabali-fpm, a root-owned
+#      0755 directory: a mktemp file in that directory, chmod 0444, then
+#      mv -fT onto /run/jabali-fpm/<user>.phpver.
+#   3. fpm-exec reads /run/jabali-fpm/<user>.phpver, not the old path, and
+#      keeps its X.Y format check.
+#   4. The fpm-exec AppArmor profile allows reading /run/jabali-fpm/*.phpver
+#      and has no rule for the old path.
+#   5. fpm-post-start runs every setfacl through setpriv as the pool's user,
+#      resolved from the pool config.
+#   6. provision_new_software (every jabali update) reloads the AppArmor
+#      profiles before it installs the new FPM helpers, so an fpm-exec that
+#      reads the new path never runs under a profile that predates it.
+#
+# Run from repo root:
+#     bash install/tests/test_fpm_runtime_files.sh
+#
+# Exit 0 = pass.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+pre=install/systemd/fpm-pre-start
+exe=install/systemd/fpm-exec
+post=install/systemd/fpm-post-start
+profile=install/apparmor/usr.local.libexec.jabali.fpm-exec
+
+fail=0
+failed() { echo "FAIL: $*"; fail=1; }
+
+code() { grep -vE '^[[:space:]]*#' "$1"; }
+pre_code=$(code "$pre")
+exe_code=$(code "$exe")
+post_code=$(code "$post")
+profile_code=$(code "$profile")
+
+# 1. Nothing under the pool user's runtime dir.
+if grep -Eq '\$\{?userrundir\}?/' <<<"$pre_code"; then
+  failed "$pre still writes or changes a file under \$userrundir/: $(grep -E '\$\{?userrundir\}?/' <<<"$pre_code" | tr -s ' ' | head -3)"
+fi
+
+# 2. The version file: root-owned directory, temp file, rename.
+grep -qxF 'phpverdir=/run/jabali-fpm' <<<"$pre_code" \
+  || failed "$pre has no phpverdir=/run/jabali-fpm"
+grep -qF 'install -d -m 0755 -o root -g root "$phpverdir"' <<<"$pre_code" \
+  || failed "$pre doesn't create \$phpverdir root-owned, mode 0755"
+grep -qF 'phpvertmp=$(mktemp "$phpverdir/' <<<"$pre_code" \
+  || failed "$pre doesn't write the version to a mktemp file in \$phpverdir"
+grep -qF "printf '%s' \"\$ver\" > \"\$phpvertmp\"" <<<"$pre_code" \
+  || failed "$pre doesn't write \$ver into the temp file"
+grep -qF 'chmod 0444 "$phpvertmp"' <<<"$pre_code" \
+  || failed "$pre doesn't make the temp file 0444"
+grep -qF 'mv -fT -- "$phpvertmp" "$phpverdir/${user}.phpver"' <<<"$pre_code" \
+  || failed "$pre doesn't mv -fT the temp file onto \$phpverdir/\${user}.phpver"
+
+# 3. fpm-exec reads the new file only.
+grep -qF 'verfile="/run/jabali-fpm/${user}.phpver"' <<<"$exe_code" \
+  || failed "$exe doesn't read /run/jabali-fpm/\${user}.phpver"
+if grep -q 'phpver' <<<"$(grep -F '/run/php/' <<<"$exe_code")"; then
+  failed "$exe still reads a version file under /run/php"
+fi
+grep -qF '[[ "$ver" =~ ^[0-9]+\.[0-9]+$ ]]' <<<"$exe_code" \
+  || failed "$exe lost its X.Y check on the version"
+
+# 4. AppArmor: the narrow read rule, and no rule for the old file.
+grep -qxE '[[:space:]]*/run/jabali-fpm/\*\.phpver r,' <<<"$profile_code" \
+  || failed "$profile has no '/run/jabali-fpm/*.phpver r,' rule"
+if grep -qF '/run/php/jabali-*/phpver' <<<"$profile_code"; then
+  failed "$profile still has a rule for /run/php/jabali-*/phpver"
+fi
+
+# 5. Every setfacl in fpm-post-start runs as the pool's user.
+acl_lines=$(grep -E 'setfacl[[:space:]]+-' <<<"$post_code" || true)
+if [[ -z "$acl_lines" ]]; then
+  failed "$post has no setfacl call"
+fi
+while IFS= read -r line; do
+  [[ -n "$line" ]] || continue
+  if ! grep -qE 'setpriv --reuid="\$os_user" --regid="\$os_group" --clear-groups -- setfacl ' <<<"$line"; then
+    failed "$post runs setfacl other than through setpriv as the pool user: $(tr -s ' ' <<<"$line")"
+  fi
+done <<<"$acl_lines"
+grep -qF 'poolfile="/etc/php/${ver}/fpm/pool.d/jabali-${user}.conf"' <<<"$post_code" \
+  || failed "$post doesn't read the pool config"
+grep -qF "os_user=\$(awk -F= '/^[[:space:]]*user[[:space:]]*=/" <<<"$post_code" \
+  || failed "$post doesn't take the pool's user from the pool config"
+
+# 6. Update order: profiles reloaded before the new helpers land.
+provision=$(awk '/^provision_new_software\(\) \{/,/^}/' install.sh)
+apply_line=$(grep -nF 'apply_apparmor_profiles 0' <<<"$provision" | head -1 | cut -d: -f1 || true)
+helpers_line=$(grep -nF 'for _h in fpm-pre-start fpm-exec fpm-post-start' <<<"$provision" | head -1 | cut -d: -f1 || true)
+if [[ -z "$helpers_line" ]]; then
+  failed "provision_new_software no longer installs the FPM helpers"
+elif [[ -z "$apply_line" || "$apply_line" -gt "$helpers_line" ]]; then
+  failed "provision_new_software installs the FPM helpers before it reloads the AppArmor profiles"
+fi
+
+if [[ $fail -eq 0 ]]; then
+  echo "PASS: FPM start scripts keep root's writes in root-owned places"
+fi
+exit $fail

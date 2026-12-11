@@ -20216,6 +20216,13 @@ provision_new_software() {
   # per-user FPM socket (#430); if it is missing the ACL never lands and
   # nginx gets "connect() ... failed (13: Permission denied)" on the socket.
   if [[ -d "$REPO_DIR/install/systemd" ]]; then
+    # Reload the shipped AppArmor profiles first: the new fpm-exec may read a
+    # path only the new jabali-fpm-app profile allows, and a pool master that
+    # starts before install_apparmor runs (below) would run it under the old
+    # profile. Keeps each profile's mode.
+    if declare -f apply_apparmor_profiles >/dev/null 2>&1; then
+      apply_apparmor_profiles 0 || _warn "provision: AppArmor profiles not reloaded before the FPM helpers"
+    fi
     install -d -m 0755 /usr/local/libexec/jabali
     local _h
     for _h in fpm-pre-start fpm-exec fpm-post-start cron-precheck; do
