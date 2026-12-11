@@ -132,6 +132,17 @@ func InstallApplication(ctx context.Context, deps ApplicationHandlerConfig, p In
 		return nil, newInstallErr(http.StatusNotFound, "domain_not_found", "")
 	}
 
+	// Before anything is stored or sent to the agent: a domain that deploys
+	// from Git gets no app (ADR-0178).
+	if err := checkGitDeploy(ctx, deps.GitRepos, domain); err != nil {
+		var refused *gitDeployRefusal
+		if errors.As(err, &refused) {
+			return nil, newInstallErr(http.StatusUnprocessableEntity, gitDeployDomainCode, refused.detail)
+		}
+		slog.ErrorContext(ctx, "applications create: Git settings lookup failed", "err", err, "domain_id", p.DomainID)
+		return nil, newInstallErr(http.StatusInternalServerError, "internal", "")
+	}
+
 	// (domain, subdirectory) precheck — at most one app per slot
 	// regardless of app_type. Migration 000046 still includes app_type
 	// in the DB UNIQUE for forward compat, so this stricter rule lives

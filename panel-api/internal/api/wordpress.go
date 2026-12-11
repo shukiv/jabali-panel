@@ -38,6 +38,9 @@ type ApplicationHandlerConfig struct {
 	Users               repository.UserRepository
 	Packages            repository.PackageRepository
 	Agent               agent.AgentInterface
+	// GitRepos holds the domains' Git deployment settings (ADR-0178): an app
+	// install or clone onto a domain that deploys from Git is refused.
+	GitRepos repository.DomainGitRepoRepository
 	// Redis is the panel's jabali_panel-authenticated client (ADR-0148, #406).
 	// Provisions the per-tenant wp_<osuser> ACL user that gates the WP object
 	// cache. Nil when Redis isn't configured -> the cache switch returns 503.
@@ -746,9 +749,12 @@ func (h *wordPressHandler) clone(c *gin.Context) {
 
 	resp, err := h.cloneCore(c.Request.Context(), c.Param("id"), req.DestDomainID, authz.ListScope(authz.FromClaims(claims)).All, claims.UserID, true)
 	var agentErr *cloneAgentError
+	var gitRefused *gitDeployRefusal
 	switch {
 	case err == nil:
 		c.JSON(http.StatusAccepted, resp)
+	case errors.As(err, &gitRefused):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": gitDeployDomainCode, "detail": gitRefused.detail})
 	case errors.Is(err, errCloneSourceNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "source_install_not_found"})
 	case errors.Is(err, errCloneDomainNotFound):
@@ -813,6 +819,11 @@ func (h *wordPressHandler) cloneCore(ctx context.Context, sourceInstallID, destD
 	}
 	if destDomain.UserID != targetUserID {
 		return nil, errCloneForbidden
+	}
+	// A clone is an install on the destination: none on a domain that
+	// deploys from Git (ADR-0178).
+	if err := checkGitDeploy(ctx, h.cfg.GitRepos, destDomain); err != nil {
+		return nil, err
 	}
 
 	// Check for existing install at the same (dest_domain, source_subdir).

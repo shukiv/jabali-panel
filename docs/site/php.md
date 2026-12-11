@@ -275,7 +275,7 @@ A user whose hosting package includes Git deploy (`git_deploy_enabled`, off by d
 
 The five newest releases are kept. `POST /api/v1/domains/{id}/git/releases/{release}/activate` makes an earlier one live again (a rollback); `GET .../git/releases` lists them. A deployment in progress can be cancelled; until its release goes live, the site is unchanged.
 
-Anything the site writes inside a release, outside its shared paths, is gone after the next deployment: make uploads and caches shared paths. Submodules are not fetched.
+Anything the site writes inside a release, outside its shared paths, is gone after the next deployment: make uploads and caches shared paths. Submodules are not fetched. An app can't be installed or cloned onto a domain that deploys from Git, or one that still serves a release after its Git settings are removed (the API answers 422 `git_deploy_domain`): each deploy replaces the site's files, so install the app on another domain or subdomain.
 
 ### Deploying on push
 
