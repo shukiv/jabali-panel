@@ -14,17 +14,17 @@ import (
 
 // wordpressCloneReq is the input shape for wordpress.clone.
 type wordpressCloneReq struct {
-	OSUser         string `json:"os_user"`           // domain owner (e.g. "shuki")
-	SrcDocroot     string `json:"src_docroot"`       // source docroot
-	DstDocroot     string `json:"dst_docroot"`       // destination docroot
-	SrcDBName      string `json:"src_db_name"`       // source database name
-	DstDBName      string `json:"dst_db_name"`       // destination database name
-	DstDBUser      string `json:"dst_db_user"`       // destination database user
-	DstDBPassword  string `json:"dst_db_password"`   // destination database password
-	DstDBHost      string `json:"dst_db_host"`       // destination database host
-	SrcSiteURL     string `json:"src_site_url"`      // source site URL (e.g., https://example.com)
-	DstSiteURL     string `json:"dst_site_url"`      // destination site URL
-	UseWWW         bool   `json:"use_www"`           // prepend www. to domain in siteurl
+	OSUser          string `json:"os_user"`          // domain owner (e.g. "shuki")
+	SrcDocroot      string `json:"src_docroot"`      // source docroot
+	DstDocroot      string `json:"dst_docroot"`      // destination docroot
+	SrcDBName       string `json:"src_db_name"`      // source database name
+	DstDBName       string `json:"dst_db_name"`      // destination database name
+	DstDBUser       string `json:"dst_db_user"`      // destination database user
+	DstDBPassword   string `json:"dst_db_password"`  // destination database password
+	DstDBHost       string `json:"dst_db_host"`      // destination database host
+	SrcSiteURL      string `json:"src_site_url"`     // source site URL (e.g., https://example.com)
+	DstSiteURL      string `json:"dst_site_url"`     // destination site URL
+	UseWWW          bool   `json:"use_www"`          // prepend www. to domain in siteurl
 	DstSubdirectory string `json:"dst_subdirectory"` // destination subdirectory (optional)
 }
 
@@ -124,7 +124,6 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 			Message: fmt.Sprintf("invalid dst_docroot: %v", err),
 		}
 	}
-
 
 	// Compute dstInstallPath: dst_docroot + optional subdirectory
 	dstInstallPath := req.DstDocroot
@@ -309,8 +308,7 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 		)
 	}
 
-	// Write back with restricted permissions (0640)
-	if err := writeFileAsUser(ctx, req.OSUser, configPath, configContent, 0640); err != nil {
+	if err := writeClonedWPConfig(req.OSUser, configPath, configContent); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write wp-config.php: %v", err),
@@ -371,29 +369,17 @@ func readFileAsUser(ctx context.Context, osUser, filePath string) (string, error
 	return out.String(), nil
 }
 
-// writeFileAsUser writes a file as the given user via tee in systemd-run
-func writeFileAsUser(ctx context.Context, osUser, filePath, content string, perm uint32) error {
-	// Use tee to write the file and chown simultaneously
-	cmd := buildSystemdRunCmd(ctx, osUser, "tee", filePath)
-	cmd.Stdin = strings.NewReader(content)
-	cmd.Stdout = io.Discard
-	if err := cmd.Run(); err != nil {
-		return err
+// writeClonedWPConfig writes the clone's wp-config.php the way the WordPress
+// installer does: through the account's tree with a link at the leaf refused,
+// and owner <user>, group www-data set on the open file. The mode is
+// owner-only, where the installer's tree normalization leaves it: the file
+// holds the database password.
+func writeClonedWPConfig(osUser, configPath, content string) error {
+	uid, gid, err := lookupOwnerIDs(osUser, "www-data")
+	if err != nil {
+		return fmt.Errorf("resolve owner: %w", err)
 	}
-
-	// Chown to the user (required because tee inherits umask)
-	chownCmd := execCommandContext(ctx, "chown", osUser+":"+osUser, filePath)
-	if err := chownCmd.Run(); err != nil {
-		return err
-	}
-
-	// Set permissions
-	chmodCmd := execCommandContext(ctx, "chmod", fmt.Sprintf("%o", perm), filePath)
-	if err := chmodCmd.Run(); err != nil {
-		return err
-	}
-
-	return nil
+	return writeTenantFile(configPath, []byte(content), sensitiveFileMode(configPath, 0o640), uid, gid)
 }
 
 // replaceWordPressConstant replaces a WordPress constant value in wp-config.php

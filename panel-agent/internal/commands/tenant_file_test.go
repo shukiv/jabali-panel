@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // useTenantHomeRoot points tenantHomeRoot at a temporary tree for one test and
@@ -83,6 +84,34 @@ func TestWriteTenantFile_RefusesPlantedLeafSymlink(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(outside); string(b) != "keep" {
 		t.Fatalf("outside file was modified: %q", b)
+	}
+}
+
+// The writer must not hang on a FIFO standing where the file should be, and
+// must not set its owner or mode.
+func TestWriteTenantFile_RefusesFIFOWithoutBlocking(t *testing.T) {
+	home := useTenantHomeRoot(t, "tu")
+	p := filepath.Join(home, "domains", "example.com", "public_html", "wp-config.php")
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- writeTenantFile(p, []byte("x"), 0o640, os.Getuid(), os.Getgid()) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("writeTenantFile wrote to a FIFO")
+		}
+	case <-time.After(2 * time.Second):
+		// Open the read end so the blocked writer returns.
+		if f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			<-done
+			f.Close()
+		}
+		t.Fatal("writeTenantFile blocked on a FIFO")
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("FIFO mode changed: %v, %v", fi.Mode(), err)
 	}
 }
 
