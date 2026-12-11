@@ -78,18 +78,26 @@ func readTenantRegular(path string) ([]byte, error) {
 
 // writeTenantFile creates or replaces a regular file under a tenant home. The
 // file is opened through the scope with O_NOFOLLOW, so a symlink planted at the
-// leaf is refused rather than written through. Owner and mode are set on the
-// open descriptor, not by path.
+// leaf is refused rather than written through. The open does not block on a
+// FIFO, and anything but a regular file is refused. Owner and mode are set on
+// the open descriptor, not by path.
 func writeTenantFile(path string, data []byte, perm os.FileMode, uid, gid int) error {
 	scope, err := tenantScope(path)
 	if err != nil {
 		return err
 	}
-	f, err := scope.OpenInScope(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
+	f, err := scope.OpenInScope(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, perm)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", path)
+	}
 	if err := f.Chown(uid, gid); err != nil {
 		return err
 	}
