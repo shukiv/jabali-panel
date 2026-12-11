@@ -13443,6 +13443,8 @@ Type=oneshot
 # TimeoutStartSec guards a hung scan from blocking every later run; it stays
 # below the daily period, so a slow but healthy scan is never cut.
 ExecStart=/usr/local/maldetect/maldet -r /home 1
+# maldet exits 2 for a run that found hits (the post-scan hook reports them); 1 = error still fails the unit.
+SuccessExitStatus=2
 TimeoutStartSec=20h
 Nice=19
 IOSchedulingClass=idle
