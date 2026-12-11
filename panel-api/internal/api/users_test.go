@@ -664,7 +664,8 @@ func TestUsers_Patch_AdminFlipsIsAdmin(t *testing.T) {
 	repo.seed(admin2)
 	repo.seed(target)
 
-	r := buildRouter(repo, &auth.AccessClaims{UserID: admin.ID, IsAdmin: true})
+	// Granting admin requires a recent interactive sign-in.
+	r := buildRouter(repo, &auth.AccessClaims{UserID: admin.ID, IsAdmin: true, AuthenticatedAt: time.Now()})
 	rec := doJSON(t, r, http.MethodPatch, "/api/v1/users/"+target.ID, map[string]any{
 		"is_admin": true,
 	})
