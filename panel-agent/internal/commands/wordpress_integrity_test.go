@@ -244,7 +244,7 @@ func TestWPIntegrityCompare_Plugin(t *testing.T) {
 // jabali-cache is staged from Jabali's own copy, not from WordPress.org.
 func TestWPIntegrityCompare_BundledCachePlugin(t *testing.T) {
 	bundle := t.TempDir()
-	for rel, body := range map[string]string{"jabali-cache.php": "<?php // jc\n", "includes/object-cache.php": "<?php // oc\n"} {
+	for rel, body := range map[string]string{"jabali-cache.php": "<?php // jc\n", "includes/object-cache.php": "<?php // oc\n", "tests/test-lib.php": "<?php // t\n"} {
 		p := filepath.Join(bundle, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -260,6 +260,9 @@ func TestWPIntegrityCompare_BundledCachePlugin(t *testing.T) {
 		"wp-includes/version.php":                                   versionPHP,
 		"wp-content/plugins/jabali-cache/jabali-cache.php":          "<?php // jc\n",
 		"wp-content/plugins/jabali-cache/includes/object-cache.php": "<?php // oc, changed\n",
+		// Releases before cachePluginShipped staged the bundle's tests; sites
+		// never get them now, so a copy left on a site is reported.
+		"wp-content/plugins/jabali-cache/tests/test-lib.php": "<?php // t\n",
 	})
 	got, err := callWP(t, wpIntegrityCompareHandler, agentwire.WPIntegrityCompareParams{InstallPath: root, OSUser: "tu", Bundled: []string{"jabali-cache", "other"}})
 	if err != nil {
@@ -269,7 +272,7 @@ func TestWPIntegrityCompare_BundledCachePlugin(t *testing.T) {
 	if len(rep.Plugins) != 1 {
 		t.Fatalf("plugins = %+v, want jabali-cache only", rep.Plugins)
 	}
-	if g := findings(rep.Plugins[0].Findings); !reflect.DeepEqual(g, map[string]string{"includes/object-cache.php": agentwire.WPIssueModified}) {
+	if g := findings(rep.Plugins[0].Findings); !reflect.DeepEqual(g, map[string]string{"includes/object-cache.php": agentwire.WPIssueModified, "tests/test-lib.php": agentwire.WPIssueUnexpected}) {
 		t.Errorf("jabali-cache findings = %v", g)
 	}
 }

@@ -340,26 +340,38 @@ func wpComparePlugin(ctx context.Context, scope *filesafe.Scope, root, slug stri
 	return nil
 }
 
-// wpBundleManifest hashes Jabali's own copy of a plugin (root-owned).
+// wpBundleManifest hashes the files a site gets from Jabali's own copy of
+// the plugin (root-owned): cachePluginShipped, never its tests or scripts.
 func wpBundleManifest(dir string) (map[string][]string, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, err
+	}
 	out := map[string][]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !d.Type().IsRegular() {
-			return err
-		}
-		rel, err := filepath.Rel(dir, p)
+	for _, name := range cachePluginShipped {
+		err := filepath.WalkDir(filepath.Join(dir, name), func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && p == filepath.Join(dir, name) {
+				return nil // not in this bundle; staging skips it too
+			}
+			if err != nil || d.IsDir() || !d.Type().IsRegular() {
+				return err
+			}
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			s := sha256.Sum256(b)
+			out[filepath.ToSlash(rel)] = []string{hex.EncodeToString(s[:])}
+			return nil
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		s := sha256.Sum256(b)
-		out[filepath.ToSlash(rel)] = []string{hex.EncodeToString(s[:])}
-		return nil
-	})
-	return out, err
+	}
+	return out, nil
 }
 
 // wpReadHead reads the start of a regular file in the scope.

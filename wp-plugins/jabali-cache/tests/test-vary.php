@@ -10,6 +10,11 @@
  * @package Jabali_Cache
  */
 
+// Command-line only: this is a test, not part of the plugin.
+if ( 'cli' !== PHP_SAPI ) {
+	exit;
+}
+
 error_reporting( E_ALL );
 
 define( 'ABSPATH', __DIR__ . '/' );
