@@ -19857,9 +19857,9 @@ main() {
   tune_mariadb_for_ram
   install_php_opcache_tuning   # #597: opcache defaults for multi-tenant WP
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
-  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
-  ensure_security_feed_timer  # hourly security advisory check
-  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
+  # ensure_security_updates, ensure_security_feed_timer and
+  # ensure_node_runtime_timer copy from $REPO_DIR/install/: they run after
+  # clone_or_update_repo below.
   # M48 Phase 8 (opt-in): install_docker_engine no longer runs on
   # fresh install. Operator flips server_settings.docker_marketplace_enabled
   # in Server Settings; panel-api dispatches docker.install which
@@ -19910,7 +19910,8 @@ main() {
   # clone_or_update_repo. They run just after it.
   run_if_module security install_crowdsec_blocklists
   cleanup_modsecurity
-  run_if_module security install_malware_stack
+  # install_malware_stack runs after clone_or_update_repo: it installs the YARA
+  # build helper from $REPO_DIR/install/maldet/.
   # UFW is part of the security suite (it fronts the CrowdSec firewall bouncer).
   # A Minimal install opted out of security, so don't enable an unprompted
   # default-deny firewall — gate it on the security module.
@@ -19931,6 +19932,20 @@ main() {
   run_if_module security install_aide
   install_logrotate
   install_notify_template
+  # Same group: each reads $REPO_DIR/install/. Called above the clone they
+  # either killed a fresh install (install_malware_stack, whose YARA build
+  # helper is installed with a bare `install`) or warned and skipped, so the
+  # host ran without them until its first `jabali update`. The diag isolation
+  # and the nginx Host check are also called inside install_crowdsec and
+  # install_crowdsec_nginx_bouncer above, where they skip on a fresh host;
+  # these calls are the ones that apply them, as provision_new_software does
+  # on an update.
+  run_if_module security install_malware_stack
+  run_if_module security ensure_crowdsec_diag_isolation
+  ensure_nginx_host_match
+  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
+  ensure_security_feed_timer  # hourly security advisory check
+  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
   run_if_module dns install_pdns_local_address_helper
   run_if_module security install_crowdsec_jabali_stalwart_scenarios
   run_if_module security install_crowdsec_jabali_kratos_scenarios

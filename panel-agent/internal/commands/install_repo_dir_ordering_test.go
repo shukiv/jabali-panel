@@ -13,12 +13,18 @@ var (
 	mainFuncRe = regexp.MustCompile(`(?m)^main\(\) \{`)
 
 	// installCallRe matches a call inside main(), with or without the
-	// run_if_module <module> prefix, and captures the function name.
-	installCallRe = regexp.MustCompile(`(?m)^[[:space:]]+(?:run_if_module [a-z_]+ )?([a-z_][a-z0-9_]*)[[:space:]]*$`)
+	// run_if_module <module> prefix and with or without a trailing comment,
+	// and captures the function name.
+	installCallRe = regexp.MustCompile(`(?m)^[[:space:]]+(?:run_if_module [a-z_]+ )?([a-z_][a-z0-9_]*)[[:space:]]*(?:#.*)?$`)
 
 	// repoInstallRefRe matches a read of the repo's install/ tree, which does
-	// not exist until clone_or_update_repo has run.
-	repoInstallRefRe = regexp.MustCompile(`\$\{?REPO_DIR\}?/install/`)
+	// not exist until clone_or_update_repo has run: $REPO_DIR/install/,
+	// ${REPO_DIR}/install/ and ${REPO_DIR:-/opt/jabali-panel}/install/.
+	repoInstallRefRe = regexp.MustCompile(`\$\{?REPO_DIR(?::-[^}]*)?\}?/install/`)
+
+	// heredocStartRe matches a heredoc start (<<TAG, <<'TAG', <<"TAG", <<-TAG)
+	// and captures the dash and the terminator.
+	heredocStartRe = regexp.MustCompile(`<<(-?)[[:space:]]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 )
 
 // TestNoRepoDirReadsBeforeClone pins an ordering rule that install.sh states in
@@ -95,7 +101,10 @@ func TestNoRepoDirReadsBeforeClone(t *testing.T) {
 		calledAfterClone[m[1]] = true
 	}
 
-	bodies := installShFunctionBodies(script)
+	code := map[string]string{}
+	for name, body := range installShFunctionBodies(script) {
+		code[name] = installShCode(body)
+	}
 
 	seen := map[string]bool{}
 	checked := 0
@@ -108,19 +117,22 @@ func TestNoRepoDirReadsBeforeClone(t *testing.T) {
 		if calledAfterClone[name] {
 			continue
 		}
-		fnBody, ok := bodies[name]
-		if !ok {
+		if _, ok := code[name]; !ok {
 			// Not a function defined in install.sh (a builtin, a variable
 			// assignment that looks like a call, etc.).
 			continue
 		}
 		checked++
-		if repoInstallRefRe.MatchString(fnBody) {
-			t.Errorf("%s() is called before clone_or_update_repo but reads "+
+		// Follow the functions it calls too: install_malware_stack's YARA
+		// build helper and the nginx Host check (called inside
+		// install_crowdsec_nginx_bouncer) slipped past a direct-body check.
+		if chain := repoInstallReader(name, code, calledAfterClone, map[string]bool{}); chain != "" {
+			t.Errorf("%s is called before clone_or_update_repo but reads "+
 				"$REPO_DIR/install/. On a fresh install that path does not "+
-				"exist yet, and the function warns and returns 0 rather than "+
-				"failing — so the install completes green with the files "+
-				"missing. Move the call to after clone_or_update_repo.", name)
+				"exist yet: the function either dies (a bare `install`) or "+
+				"warns and returns 0, so the host runs without the files until "+
+				"its first update. Move the call to after clone_or_update_repo, "+
+				"or call it there as well.", chain)
 		}
 	}
 
@@ -132,20 +144,107 @@ func TestNoRepoDirReadsBeforeClone(t *testing.T) {
 }
 
 // installShFunctionBodies maps every top-level `name() {` in install.sh to its
-// body, ending at the first line that is exactly "}". install.sh consistently
-// closes top-level functions in column 0, which makes that terminator reliable
-// without needing to balance braces.
+// body, verbatim, ending at the first line that is exactly "}" outside a
+// heredoc. install.sh consistently closes top-level functions in column 0,
+// which makes that terminator reliable without needing to balance braces; a
+// heredoc can hold a column-0 "}" of its own (the example YARA rule in
+// install_malware_stack does), so heredoc lines never end a body.
 func installShFunctionBodies(script string) map[string]string {
 	defRe := regexp.MustCompile(`(?m)^([a-z_][a-z0-9_]*)\(\)[[:space:]]*\{$`)
 	out := map[string]string{}
 	for _, m := range defRe.FindAllStringSubmatchIndex(script, -1) {
 		name := script[m[2]:m[3]]
 		rest := script[m[1]:]
-		if end := strings.Index(rest, "\n}"); end >= 0 {
-			out[name] = rest[:end]
-		} else {
-			out[name] = rest
-		}
+		out[name] = rest[:installShBodyEnd(rest)]
 	}
 	return out
+}
+
+// installShBodyEnd returns the offset of the newline before the "}" line that
+// closes the function whose body starts rest, or len(rest).
+func installShBodyEnd(rest string) int {
+	tag, dash := "", false
+	for off := 0; off < len(rest); {
+		line, next := rest[off:], len(rest)
+		if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+			line, next = line[:nl], off+nl+1
+		}
+		switch {
+		case tag != "":
+			if heredocEnds(line, tag, dash) {
+				tag = ""
+			}
+		case off > 0 && line == "}":
+			return off - 1
+		case !strings.HasPrefix(strings.TrimSpace(line), "#"):
+			if hm := heredocStartRe.FindStringSubmatch(line); hm != nil {
+				tag, dash = hm[2], hm[1] == "-"
+			}
+		}
+		off = next
+	}
+	return len(rest)
+}
+
+func heredocEnds(line, tag string, dash bool) bool {
+	if dash {
+		line = strings.TrimLeft(line, "\t")
+	}
+	return line == tag
+}
+
+// installShCode is a function body without its heredoc contents and comment
+// lines: the commands it runs. A heredoc's text is data written to a file, and
+// a comment that names a function or $REPO_DIR is not a call or a read.
+func installShCode(body string) string {
+	var b strings.Builder
+	tag, dash := "", false
+	for _, line := range strings.Split(body, "\n") {
+		if tag != "" {
+			if heredocEnds(line, tag, dash) {
+				tag = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if hm := heredocStartRe.FindStringSubmatch(line); hm != nil {
+			tag, dash = hm[2], hm[1] == "-"
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// cmdPosRe captures a word in command position: at the start of a line or
+// after ; & | ( ! or a then/do/else/if/elif/while/until keyword.
+var cmdPosRe = regexp.MustCompile(`(?m)(?:^|[;&|(!]|\b(?:then|do|else|if|elif|while|until)\b)[[:space:]]*([a-z_][a-z0-9_]*)`)
+
+// repoInstallReader returns the call chain through which name() reads
+// $REPO_DIR/install/ — directly or through an install.sh function it calls that
+// main() does not also call after the clone (exempt) — or "" when it doesn't.
+func repoInstallReader(name string, code map[string]string, exempt, seen map[string]bool) string {
+	if seen[name] {
+		return ""
+	}
+	seen[name] = true
+	body := code[name]
+	if repoInstallRefRe.MatchString(body) {
+		return name + "()"
+	}
+	for _, m := range cmdPosRe.FindAllStringSubmatch(body, -1) {
+		callee := m[1]
+		if callee == name || exempt[callee] {
+			continue
+		}
+		if _, ok := code[callee]; !ok {
+			continue
+		}
+		if chain := repoInstallReader(callee, code, exempt, seen); chain != "" {
+			return name + "() -> " + chain
+		}
+	}
+	return ""
 }
