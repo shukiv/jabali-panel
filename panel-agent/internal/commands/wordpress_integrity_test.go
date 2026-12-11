@@ -167,20 +167,29 @@ func TestWPIntegrityCompare_Core(t *testing.T) {
 // A localized build adds a $wp_local_package line to version.php. With the
 // en_US list as fallback that line is ignored; without the fallback it counts.
 func TestWPIntegrityCompare_LocaleFallback(t *testing.T) {
-	root := wpSite(t, map[string]string{"wp-includes/version.php": versionPHP + "$wp_local_package = 'he_IL';\n"})
 	core := map[string]string{"wp-includes/version.php": md5hex(versionPHP)}
-	for _, fallback := range []bool{true, false} {
-		got, err := callWP(t, wpIntegrityCompareHandler, agentwire.WPIntegrityCompareParams{
-			InstallPath: root, OSUser: "tu", Core: core, CoreLocaleFallback: fallback})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := findings(got.(agentwire.WPIntegrityReport).Core)
-		if fallback && len(f) != 0 {
-			t.Errorf("fallback: version.php with only the locale line added must match, got %v", f)
-		}
-		if !fallback && f["wp-includes/version.php"] != agentwire.WPIssueModified {
-			t.Errorf("no fallback: the locale line is a difference, got %v", f)
+	for name, tc := range map[string]struct {
+		file  string
+		clean bool // matches en_US once the language line is ignored
+	}{
+		// What a localized build appends (diff of de_DE 7.2 against en_US).
+		"blank line and language line": {versionPHP + "\n$wp_local_package = 'he_IL';\n", true},
+		"language line only":           {versionPHP + "$wp_local_package = 'he_IL';\n", true},
+		"no final newline":             {versionPHP + "\n$wp_local_package = 'he_IL';", true},
+		"code after the language line": {versionPHP + "\n$wp_local_package = 'he_IL'; eval($_GET['x']);\n", false},
+		"code on the blank line":       {versionPHP + "eval($_GET['x']);\n$wp_local_package = 'he_IL';\n", false},
+	} {
+		root := wpSite(t, map[string]string{"wp-includes/version.php": tc.file})
+		for _, fallback := range []bool{true, false} {
+			got, err := callWP(t, wpIntegrityCompareHandler, agentwire.WPIntegrityCompareParams{
+				InstallPath: root, OSUser: "tu", Core: core, CoreLocaleFallback: fallback})
+			if err != nil {
+				t.Fatal(err)
+			}
+			modified := findings(got.(agentwire.WPIntegrityReport).Core)["wp-includes/version.php"] == agentwire.WPIssueModified
+			if want := !(fallback && tc.clean); modified != want {
+				t.Errorf("%s, fallback %v: modified = %v, want %v", name, fallback, modified, want)
+			}
 		}
 	}
 }
