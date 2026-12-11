@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -284,5 +285,31 @@ func TestWPIntegrityCompare_FindingsCapped(t *testing.T) {
 	}
 	if !sort.StringsAreSorted(paths) {
 		t.Error("findings should come in a stable order")
+	}
+}
+
+// A sparse file costs the tenant no disk but the agent a full read, so bytes
+// hashed are budgeted per call, by apparent size, before reading.
+func TestWPIntegrityCompare_ByteBudget(t *testing.T) {
+	root := wpSite(t, map[string]string{"a.php": "12345", "b.php": ""})
+	if err := os.Truncate(filepath.Join(root, "b.php"), 60<<20); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := tenantScope(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"a.php": {md5hex("12345")}, "b.php": {md5hex("x")}}
+	newFound := func() *wpFindings { return &wpFindings{max: 10, truncated: new(bool)} }
+
+	_, _, err = wpCompareFiles(context.Background(), scope, root, want, md5.New, newFound(), &wpBudget{files: 10, bytes: 1 << 20}, nil)
+	if !errors.Is(err, errWPTooMuchData) {
+		t.Fatalf("60 MiB against a 1 MiB budget: err = %v, want errWPTooMuchData", err)
+	}
+
+	found := newFound()
+	checked, _, err := wpCompareFiles(context.Background(), scope, root, want, md5.New, found, &wpBudget{files: 10, bytes: wpIntegrityMaxBytes}, nil)
+	if err != nil || checked != 2 || findings(found.list)["b.php"] != agentwire.WPIssueModified {
+		t.Fatalf("within budget: checked %d, findings %v, err %v", checked, found.list, err)
 	}
 }

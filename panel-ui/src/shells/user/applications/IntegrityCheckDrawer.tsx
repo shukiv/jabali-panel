@@ -52,10 +52,12 @@ const issueText: Record<string, string> = {
 };
 
 const reasonText: Record<string, string> = {
-  not_on_wordpress_org: "Not on WordPress.org (a paid or custom plugin)",
+  not_on_wordpress_org:
+    "WordPress.org has no checksums for this plugin and version: a paid or custom plugin, or an edited version number",
   no_version: "No version in the plugin header",
   lookup_failed: "WordPress.org did not answer",
   no_reference_copy: "No reference copy on this server",
+  too_many_files: "Too many files to check",
 };
 
 // File names come from the site's disk: show control and format characters
@@ -96,6 +98,7 @@ function FindingsTable({ findings }: { findings: Finding[] }) {
 function Report({ r }: { r: IntegrityResult }) {
   const changedPlugins = r.plugins.filter((p) => p.status === "changed").length;
   const okPlugins = r.plugins.filter((p) => p.status === "ok").length;
+  const unverified = r.plugins.length - okPlugins - changedPlugins;
   const anyChanged = r.core_status === "changed" || changedPlugins > 0;
   const notCovered = [
     { label: "mu-plugins", items: r.mu_plugins ?? [] },
@@ -116,9 +119,14 @@ function Report({ r }: { r: IntegrityResult }) {
         />
       ) : r.core_status === "ok" ? (
         <Alert
-          type="success"
+          type={unverified > 0 ? "info" : "success"}
           showIcon
           message={`WordPress and ${okPlugins} plugin${okPlugins === 1 ? "" : "s"} match WordPress.org`}
+          description={
+            unverified > 0
+              ? `${unverified} plugin${unverified === 1 ? "" : "s"} could not be verified. Make sure you know where ${unverified === 1 ? "it" : "they"} came from.`
+              : undefined
+          }
         />
       ) : null}
       {r.truncated && <Alert type="warning" showIcon message="The list of findings was cut short" />}

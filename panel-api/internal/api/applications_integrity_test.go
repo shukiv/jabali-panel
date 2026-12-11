@@ -376,7 +376,7 @@ func TestRunWPIntegrityCheck_PluginsBatchedAndLookupFailure(t *testing.T) {
 	ag := &fakeIntegrityAgent{
 		inv: agentwire.WPIntegrityInventory{Version: "7.2", Plugins: []agentwire.WPIntegrityPlugin{
 			{Slug: "a", Version: "1"}, {Slug: "b", Version: "1"}, {Slug: "c", Version: "1"}, {Slug: "down", Version: "1"},
-			{Slug: "jabali-cache", Version: "1"},
+			{Slug: "jabali-cache", Version: "1"}, {Slug: "huge", Version: "1"},
 		}},
 		report: func(p agentwire.WPIntegrityCompareParams) agentwire.WPIntegrityReport {
 			rep := agentwire.WPIntegrityReport{}
@@ -392,22 +392,34 @@ func TestRunWPIntegrityCheck_PluginsBatchedAndLookupFailure(t *testing.T) {
 		pluginErr: errors.New("connection reset"),
 		plugins: map[string]map[string][]string{
 			"a@1": big(wpIntegrityBatchFiles - 10), "b@1": big(15), "c@1": big(5),
+			"huge@1": big(wpIntegrityMaxPluginFiles + 1),
 		},
 	}
 	res, err := runWPIntegrityCheck(context.Background(), ag, src, "/p", "u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// core+bundled, then [a b] (crosses the line), then [c].
-	if len(ag.calls) != 3 || len(ag.calls[1].Plugins) != 2 || len(ag.calls[2].Plugins) != 1 || ag.calls[2].Plugins["c"] == nil {
+	// core+bundled, then [a] (b would cross the line), then [b c]; huge never sent.
+	if len(ag.calls) != 3 || len(ag.calls[1].Plugins) != 1 || ag.calls[1].Plugins["a"] == nil ||
+		len(ag.calls[2].Plugins) != 2 || ag.calls[2].Plugins["c"] == nil {
 		t.Fatalf("compare calls = %d", len(ag.calls))
+	}
+	for i, c := range ag.calls {
+		n := 0
+		for _, f := range c.Plugins {
+			n += len(f)
+		}
+		if n > wpIntegrityBatchFiles || c.Plugins["huge"] != nil {
+			t.Errorf("call %d sends %d plugin files (huge: %v)", i, n, c.Plugins["huge"] != nil)
+		}
 	}
 	got := map[string]string{}
 	for _, p := range res.Plugins {
 		got[p.Slug] = p.Status + "/" + p.Reason
 	}
 	want := map[string]string{"a": "changed/", "b": "changed/", "c": "changed/",
-		"down": "unverified/" + wpWhyLookupFailed, "jabali-cache": "unverified/" + wpWhyNoBundle}
+		"down": "unverified/" + wpWhyLookupFailed, "jabali-cache": "unverified/" + wpWhyNoBundle,
+		"huge": "unverified/" + wpWhyTooManyFiles}
 	for s, w := range want {
 		if got[s] != w {
 			t.Errorf("plugin %s = %s, want %s", s, got[s], w)
@@ -416,10 +428,15 @@ func TestRunWPIntegrityCheck_PluginsBatchedAndLookupFailure(t *testing.T) {
 }
 
 func TestWPIntegrityRunViewAndFinish(t *testing.T) {
-	old := time.Now().Add(-time.Hour)
-	run := &models.WPIntegrityRun{ID: "r", InstallID: "not-busy", State: models.WPIntegrityStateRunning, StartedAt: &old}
+	now := time.Now()
+	run := &models.WPIntegrityRun{ID: "r", InstallID: "view-test", State: models.WPIntegrityStateRunning, StartedAt: &now}
+	wpIntegrityBusy.Store("view-test", true)
+	if v := wpIntegrityView(run); v.State != models.WPIntegrityStateRunning {
+		t.Errorf("a run this process is running shows %s", v.State)
+	}
+	wpIntegrityBusy.Delete("view-test")
 	if v := wpIntegrityView(run); v.State != models.WPIntegrityStateFailed || v.Error == "" {
-		t.Errorf("stale running run shows %s %q, want failed", v.State, v.Error)
+		t.Errorf("a running row no process runs (cut off by a restart) shows %s %q, want failed", v.State, v.Error)
 	}
 
 	finishWPIntegrityRun(run, nil, errors.New(strings.Repeat("e", 5000)))
@@ -438,5 +455,31 @@ func TestWPIntegrityRunViewAndFinish(t *testing.T) {
 	finishWPIntegrityRun(run, &WPIntegrityResult{Version: "7.2", CoreStatus: wpStatusOK}, nil)
 	if run.State != models.WPIntegrityStateDone || run.Result == nil || !strings.Contains(*run.Result, `"version":"7.2"`) {
 		t.Errorf("done finish = %s %v", run.State, run.Result)
+	}
+}
+
+func TestIntegrityCheck_WaitsForAFreeSlot(t *testing.T) {
+	for i := 0; i < wpIntegrityParallel; i++ {
+		wpIntegritySlots <- struct{}{} // other checks hold every slot
+	}
+	ag := &fakeIntegrityAgent{inv: agentwire.WPIntegrityInventory{Version: "7.2"}}
+	runs := newFakeIntegrityRuns()
+	r := integrityRouter(t, "user1", "wordpress", ag, runs, &fakeWPSums{coreErr: wporg.ErrNotFound})
+	if code, _ := integrityDo(t, r, "POST"); code != http.StatusAccepted {
+		t.Fatalf("POST = %d", code)
+	}
+	time.Sleep(50 * time.Millisecond)
+	ag.mu.Lock()
+	early := ag.invPath
+	ag.mu.Unlock()
+	if early != "" {
+		t.Fatal("the check ran while every slot was taken")
+	}
+	for i := 0; i < wpIntegrityParallel; i++ {
+		<-wpIntegritySlots
+	}
+	runs.wait(t)
+	if ag.invPath == "" {
+		t.Error("the check never ran after a slot freed")
 	}
 }

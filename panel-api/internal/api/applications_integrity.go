@@ -38,12 +38,13 @@ type WPChecksumSource interface {
 }
 
 const (
-	wpIntegrityTimeout     = 10 * time.Minute
-	wpIntegrityStale       = 20 * time.Minute // a run still "running" after this was cut off
-	wpIntegrityKeepRuns    = 5
-	wpIntegrityFetchers    = 4
-	wpIntegrityBatchFiles  = 20000 // plugin files per compare call, under the agent's 8 MiB request cap
-	wpIntegrityMaxReportSz = 8 << 20
+	wpIntegrityTimeout        = 10 * time.Minute
+	wpIntegrityKeepRuns       = 5
+	wpIntegrityFetchers       = 4
+	wpIntegrityParallel       = 2     // checks hashing at once on this server; more wait their turn
+	wpIntegrityBatchFiles     = 20000 // plugin files per compare call, well under the agent's 8 MiB request cap
+	wpIntegrityMaxPluginFiles = 50000 // a plugin with more files is left unverified
+	wpIntegrityMaxReportSz    = 8 << 20
 )
 
 // Status of the core or of a plugin in a report.
@@ -55,10 +56,13 @@ const (
 
 // Why a plugin could not be verified.
 const (
-	wpWhyNotOnWPOrg   = "not_on_wordpress_org" // a paid or custom plugin
-	wpWhyNoVersion    = "no_version"           // no readable Version header
-	wpWhyLookupFailed = "lookup_failed"        // WordPress.org did not answer
-	wpWhyNoBundle     = "no_reference_copy"    // Jabali's own plugin, but no copy on this server
+	// WordPress.org has no checksums for this slug and version: a paid or
+	// custom plugin, or a Version header someone edited.
+	wpWhyNotOnWPOrg   = "not_on_wordpress_org"
+	wpWhyNoVersion    = "no_version"        // no readable Version header
+	wpWhyLookupFailed = "lookup_failed"     // WordPress.org did not answer
+	wpWhyNoBundle     = "no_reference_copy" // Jabali's own plugin, but no copy on this server
+	wpWhyTooManyFiles = "too_many_files"
 )
 
 type WPIntegrityPluginResult struct {
@@ -96,15 +100,19 @@ type wpIntegrityRunView struct {
 	Result     *WPIntegrityResult `json:"result,omitempty"`
 }
 
-// wpIntegrityBusy holds the installs with a check running in this process.
-var wpIntegrityBusy sync.Map
+// wpIntegrityBusy holds the installs with a check running in this process;
+// wpIntegritySlots bounds how many hash at once.
+var (
+	wpIntegrityBusy  sync.Map
+	wpIntegritySlots = make(chan struct{}, wpIntegrityParallel)
+)
 
 func wpIntegrityView(run *models.WPIntegrityRun) wpIntegrityRunView {
 	v := wpIntegrityRunView{ID: run.ID, State: run.State, Error: run.ErrorText, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
-	if run.State == models.WPIntegrityStateRunning && run.StartedAt != nil && time.Since(*run.StartedAt) > wpIntegrityStale {
-		if _, busy := wpIntegrityBusy.Load(run.InstallID); !busy {
-			v.State, v.Error = models.WPIntegrityStateFailed, "the check was interrupted; run it again"
-		}
+	// Only this process runs checks: a running row it isn't running was cut
+	// off by a restart (an update restarts the panel).
+	if _, busy := wpIntegrityBusy.Load(run.InstallID); run.State == models.WPIntegrityStateRunning && !busy {
+		v.State, v.Error = models.WPIntegrityStateFailed, "the check was interrupted; run it again"
 	}
 	if run.Result != nil {
 		var r WPIntegrityResult
@@ -152,7 +160,15 @@ func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
 		defer wpIntegrityBusy.Delete(run.InstallID)
 		wctx, cancel := context.WithTimeout(context.Background(), wpIntegrityTimeout)
 		defer cancel()
-		res, err := runWPIntegrityCheck(wctx, ag, src, installPath, osUser)
+		var res *WPIntegrityResult
+		var err error
+		select {
+		case wpIntegritySlots <- struct{}{}:
+			res, err = runWPIntegrityCheck(wctx, ag, src, installPath, osUser)
+			<-wpIntegritySlots
+		case <-wctx.Done():
+			err = errors.New("other checks kept the server busy; run it again")
+		}
 		finishWPIntegrityRun(run, res, err)
 		if uerr := runs.Update(context.Background(), run); uerr != nil {
 			slog.Warn("wp integrity: save run", "run", run.ID, "err", uerr)
@@ -349,16 +365,32 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 		slugs = append(slugs, s)
 	}
 	sort.Strings(slugs)
+	tooBig := map[string]bool{}
 	batch, files := map[string]map[string][]string{}, 0
-	for i, s := range slugs {
-		batch[s] = sums[s]
-		files += len(sums[s])
-		if files >= wpIntegrityBatchFiles || i == len(slugs)-1 {
-			if err := compare(agentwire.WPIntegrityCompareParams{Plugins: batch}); err != nil {
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := compare(agentwire.WPIntegrityCompareParams{Plugins: batch})
+		batch, files = map[string]map[string][]string{}, 0
+		return err
+	}
+	for _, s := range slugs {
+		n := len(sums[s])
+		if n > wpIntegrityMaxPluginFiles {
+			tooBig[s] = true
+			continue
+		}
+		if files+n > wpIntegrityBatchFiles { // send what fits first
+			if err := flush(); err != nil {
 				return nil, err
 			}
-			batch, files = map[string]map[string][]string{}, 0
 		}
+		batch[s] = sums[s]
+		files += n
+	}
+	if err := flush(); err != nil {
+		return nil, err
 	}
 
 	if core != nil {
@@ -373,8 +405,11 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 			continue
 		}
 		pr, ok := reports[r.Slug]
-		if !ok { // only the bundled plugin can be missing: no copy on this server
-			r.Source, r.Reason = "", wpWhyNoBundle
+		if !ok {
+			r.Source, r.Reason = "", wpWhyNoBundle // the bundled plugin: no copy on this server
+			if tooBig[r.Slug] {
+				r.Reason = wpWhyTooManyFiles
+			}
 			continue
 		}
 		r.Checked, r.Findings, r.Status = pr.Checked, pr.Findings, wpStatusOK

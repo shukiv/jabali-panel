@@ -34,6 +34,7 @@ import (
 const (
 	wpIntegrityMaxFileBytes      = 64 << 20 // a bigger file is reported too_large, not hashed
 	wpIntegrityMaxFiles          = 300000   // files looked at per call
+	wpIntegrityMaxBytes          = 2 << 30  // bytes hashed per call; a sparse file counts at its full size
 	wpIntegrityMaxCoreFindings   = 500
 	wpIntegrityMaxPluginFindings = 200
 	wpIntegrityMaxListed         = 2000    // entries per inventory list
@@ -49,7 +50,24 @@ var (
 	wpSlugRe             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
 )
 
-var errWPTooManyFiles = fmt.Errorf("the install has more than %d files", wpIntegrityMaxFiles)
+var (
+	errWPTooManyFiles = fmt.Errorf("the install has more than %d files", wpIntegrityMaxFiles)
+	errWPTooMuchData  = fmt.Errorf("the install has more than %d GiB of files to check", wpIntegrityMaxBytes>>30)
+)
+
+// wpBudget bounds one compare call: files looked at and bytes hashed. A
+// tenant's files cost the root agent CPU, and sparse files cost no quota.
+type wpBudget struct {
+	files int
+	bytes int64
+}
+
+func (b *wpBudget) file() error {
+	if b.files--; b.files < 0 {
+		return errWPTooManyFiles
+	}
+	return nil
+}
 
 // wpIntegrityTarget validates the install and returns its cleaned path and a
 // scope confined to the owner's home.
@@ -88,7 +106,7 @@ func wpRefused(err error) bool {
 
 // wpHashFile hashes a regular file through the scope. issue is set, and sum
 // empty, when the file is missing, not a regular file or too large.
-func wpHashFile(scope *filesafe.Scope, p string, newHash func() hash.Hash) (sum, issue string, err error) {
+func wpHashFile(scope *filesafe.Scope, p string, newHash func() hash.Hash, budget *wpBudget) (sum, issue string, err error) {
 	li, err := scope.ExistsInScope(p)
 	switch {
 	case wpRefused(err):
@@ -101,6 +119,9 @@ func wpHashFile(scope *filesafe.Scope, p string, newHash func() hash.Hash) (sum,
 		return "", agentwire.WPIssueNotRegular, nil
 	case li.Size > wpIntegrityMaxFileBytes:
 		return "", agentwire.WPIssueTooLarge, nil
+	}
+	if budget.bytes -= li.Size; budget.bytes < 0 {
+		return "", "", errWPTooMuchData
 	}
 	f, err := scope.OpenInScope(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if wpRefused(err) {
@@ -133,7 +154,7 @@ func wpHashVersionPHP(p string) (sum, issue string, err error) {
 
 // wpWalk calls fn for every entry under dir that is not a folder (links
 // included, never followed), rel being its path from the walk's base.
-func wpWalk(ctx context.Context, scope *filesafe.Scope, dir, rel string, budget *int, fn func(rel string)) error {
+func wpWalk(ctx context.Context, scope *filesafe.Scope, dir, rel string, budget *wpBudget, fn func(rel string)) error {
 	entries, err := scope.ReadDirInScope(dir)
 	if os.IsNotExist(err) || wpRefused(err) {
 		return nil
@@ -145,8 +166,8 @@ func wpWalk(ctx context.Context, scope *filesafe.Scope, dir, rel string, budget 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if *budget--; *budget < 0 {
-			return errWPTooManyFiles
+		if err := budget.file(); err != nil {
+			return err
 		}
 		r := path.Join(rel, e.Name)
 		if e.IsDir {
@@ -183,7 +204,7 @@ type wpSpecialHash func(rel string) (sum, issue string, handled bool, err error)
 // sums). It returns how many files it looked at and the set of valid paths
 // in want, for the caller's search for unexpected files.
 func wpCompareFiles(ctx context.Context, scope *filesafe.Scope, base string, want map[string][]string,
-	newHash func() hash.Hash, found *wpFindings, budget *int, special wpSpecialHash) (int, map[string]bool, error) {
+	newHash func() hash.Hash, found *wpFindings, budget *wpBudget, special wpSpecialHash) (int, map[string]bool, error) {
 	expected := make(map[string]bool, len(want))
 	paths := make([]string, 0, len(want))
 	for p := range want {
@@ -198,8 +219,8 @@ func wpCompareFiles(ctx context.Context, scope *filesafe.Scope, base string, wan
 		if err := ctx.Err(); err != nil {
 			return checked, expected, err
 		}
-		if *budget--; *budget < 0 {
-			return checked, expected, errWPTooManyFiles
+		if err := budget.file(); err != nil {
+			return checked, expected, err
 		}
 		var sum, issue string
 		var err error
@@ -208,7 +229,7 @@ func wpCompareFiles(ctx context.Context, scope *filesafe.Scope, base string, wan
 			sum, issue, handled, err = special(p)
 		}
 		if !handled {
-			sum, issue, err = wpHashFile(scope, filepath.Join(base, filepath.FromSlash(p)), newHash)
+			sum, issue, err = wpHashFile(scope, filepath.Join(base, filepath.FromSlash(p)), newHash, budget)
 		}
 		if err != nil {
 			return checked, expected, fmt.Errorf("%s: %w", p, err)
@@ -233,7 +254,7 @@ func wpCompareFiles(ctx context.Context, scope *filesafe.Scope, base string, wan
 }
 
 func wpCompareCore(ctx context.Context, scope *filesafe.Scope, root string, core map[string]string, fallback bool,
-	rep *agentwire.WPIntegrityReport, budget *int) error {
+	rep *agentwire.WPIntegrityReport, budget *wpBudget) error {
 	want := make(map[string][]string, len(core))
 	for p, sum := range core {
 		if !strings.HasPrefix(p, "wp-content/") {
@@ -285,7 +306,7 @@ func wpCompareCore(ctx context.Context, scope *filesafe.Scope, root string, core
 }
 
 func wpComparePlugin(ctx context.Context, scope *filesafe.Scope, root, slug string, want map[string][]string,
-	rep *agentwire.WPIntegrityReport, budget *int) error {
+	rep *agentwire.WPIntegrityReport, budget *wpBudget) error {
 	dir := filepath.Join(root, "wp-content", "plugins", slug)
 	found := &wpFindings{max: wpIntegrityMaxPluginFindings, truncated: &rep.Truncated}
 	checked, expected, err := wpCompareFiles(ctx, scope, dir, want, sha256.New, found, budget, nil)
@@ -447,10 +468,10 @@ func wpIntegrityCompareHandler(ctx context.Context, raw json.RawMessage) (any, e
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("plugin slug %q is not valid", slug)}
 		}
 	}
-	budget := wpIntegrityMaxFiles
+	budget := wpBudget{files: wpIntegrityMaxFiles, bytes: wpIntegrityMaxBytes}
 	rep := agentwire.WPIntegrityReport{}
 	fail := func(err error) (any, error) {
-		if errors.Is(err, errWPTooManyFiles) {
+		if errors.Is(err, errWPTooManyFiles) || errors.Is(err, errWPTooMuchData) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: err.Error() + "; not checked"}
 		}
 		return nil, bkInternal("check WordPress files", err)

@@ -78,10 +78,38 @@ describe("IntegrityCheckDrawer", () => {
     expect(screen.getByText("wp-includes/x\\u202egpj.php")).toBeTruthy();
     expect(screen.getByText("Not part of WordPress")).toBeTruthy();
     expect(screen.getByText("34 files checked")).toBeTruthy();
-    expect(screen.getByText("Not on WordPress.org (a paid or custom plugin)")).toBeTruthy();
+    expect(screen.getByText(/WordPress.org has no checksums for this plugin and version/)).toBeTruthy();
     expect(screen.getByText("loader.php")).toBeTruthy();
     expect(screen.getByText("twentytwentyfive")).toBeTruthy();
     expect(screen.getByText(/compared with en_US/)).toBeTruthy();
+  });
+
+  it("says when plugins could not be verified, even with clean files", async () => {
+    mocked.get.mockResolvedValue({
+      data: {
+        run: {
+          id: "r1",
+          state: "done",
+          result: {
+            version: "7.2",
+            core_status: "ok",
+            core_checked: 1890,
+            core: [],
+            plugins: [
+              { slug: "akismet", version: "5.7.2", status: "ok", checked: 34 },
+              { slug: "renamed", version: "9.9", status: "unverified", reason: "not_on_wordpress_org", checked: 0 },
+            ],
+            mu_plugins: null,
+            drop_ins: null,
+            plugin_files: null,
+            themes: null,
+          },
+        },
+      },
+    });
+    renderDrawer();
+    await screen.findByText("WordPress and 1 plugin match WordPress.org");
+    expect(screen.getByText(/1 plugin could not be verified/)).toBeTruthy();
   });
 
   it("shows why a check failed", async () => {
