@@ -15,6 +15,10 @@ jabali notification events list
 jabali notification events set <event-kind> --enabled <true|false>
 ```
 
+## Service down reminders
+
+`service.down` comes at once when a service fails. While the service stays down, reminders follow 5 minutes later, then 30 minutes later, then 2 hours later, then every 6 hours. A service of a module that is off raises none (see [Modules](./server-settings.md#modules)).
+
 ## Severity
 
 Each event has one of four severities: `info`, `warning`, `error` or `critical`.
