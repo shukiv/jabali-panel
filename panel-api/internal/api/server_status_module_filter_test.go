@@ -52,3 +52,33 @@ func TestFilterModuleServices(t *testing.T) {
 		t.Errorf("nil settings should relay unchanged, got %s", got)
 	}
 }
+
+// The Services card follows the webmail switch too, through the same rule as
+// the alerts: jabali-webmail is hidden when webmail is off server-wide with
+// mail on, and shown when both are on.
+func TestFilterModuleServices_WebmailSwitch(t *testing.T) {
+	raw := json.RawMessage(`{"services":[
+		{"unit":"jabali-stalwart.service","active":"active"},
+		{"unit":"jabali-webmail.service","active":"inactive"}
+	]}`)
+	for _, tc := range []struct {
+		name    string
+		webmail bool
+	}{
+		{"webmail off", false},
+		{"webmail on", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &adminServerStatusHandler{cfg: AdminServerStatusHandlerConfig{
+				ServerSettings: &fakeStatusSettingsRepo{s: &models.ServerSettings{MailEnabled: true, WebmailEnabled: tc.webmail, DNSEnabled: true}},
+			}}
+			out := string(h.filterModuleServices(context.Background(), raw))
+			if got := strings.Contains(out, "jabali-webmail.service"); got != tc.webmail {
+				t.Errorf("jabali-webmail.service shown = %v, want %v: %s", got, tc.webmail, out)
+			}
+			if !strings.Contains(out, "jabali-stalwart.service") {
+				t.Errorf("mail on: jabali-stalwart.service should be shown, got %s", out)
+			}
+		})
+	}
+}

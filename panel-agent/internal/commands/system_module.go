@@ -318,6 +318,12 @@ func systemModuleDisableHandler(ctx context.Context, raw json.RawMessage) (any, 
 					"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
 			}
 		}
+		// A unit that crashed stays "failed" after disable, and a failed unit
+		// keeps alerting for a module that is off (GH #2749).
+		if out, err := execCommandContext(ctx, "systemctl", "reset-failed", unit).CombinedOutput(); err != nil {
+			slog.Warn("system.module.disable: unit reset-failed failed",
+				"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+		}
 	}
 	return probeModule(ctx, req.Key), nil
 }

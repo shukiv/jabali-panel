@@ -692,6 +692,26 @@ func (s *ServerSettings) SupportChatEnabled() bool {
 	return s.SupportChatAdmin || s.SupportChatClients
 }
 
+// UnitFeatureOff reports whether a systemd unit (with its .service suffix)
+// belongs to a feature an administrator turned off, so a failed or stopped
+// unit is expected and must raise no alert (GH #2749). pdns-recursor is never
+// off: it is the host's own resolver and runs with DNS off too. Nil settings
+// turn nothing off.
+func (s *ServerSettings) UnitFeatureOff(unit string) bool {
+	if s == nil {
+		return false
+	}
+	switch unit {
+	case "jabali-webmail.service":
+		return !s.MailEnabled || !s.WebmailEnabled
+	case "jabali-stalwart.service":
+		return !s.MailEnabled
+	case "pdns.service":
+		return !s.DNSEnabled
+	}
+	return false
+}
+
 func (ServerSettings) TableName() string { return "server_settings" }
 
 // Website mail modes (ServerSettings.WebsiteMailMode, GH #2056).

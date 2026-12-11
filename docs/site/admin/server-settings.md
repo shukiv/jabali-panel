@@ -26,6 +26,14 @@ Backup schedules run on this clock too: a backup cron of `0 3 * * *` fires at 03
 
 Before this release, backup crons and the tenant backup window ran in UTC. After the update they run in the server's timezone, so on a server that is not on UTC each schedule moves by the server's UTC offset.
 
+## Modules
+
+General → **Modules** turns the optional modules on or off.
+
+Turning a module off stops and disables its services and keeps their data: zones, mailboxes and mail stay where they are, and turning the module on again brings them back. It also clears the failed state of a service that had crashed, so the module raises no more alerts. While a module is off, its services raise neither a "service down" notification nor a red banner: `jabali-stalwart` and `jabali-webmail` with Mail off, `jabali-webmail` with webmail off (Email → **Webmail**), and `pdns` with DNS off. Turning DNS off leaves `pdns-recursor`, the server's own resolver, alone, and its alerts stay on.
+
+A service that stays down is not reported every few minutes. The first "service down" notification comes at once. While the service stays down, reminders follow 5 minutes later, then 30 minutes later, then 2 hours later, then every 6 hours. Once the service is running again, its next failure is reported at once.
+
 ## Database
 
 - **Root password** — rotate the MariaDB root password (see [Admin DB ops](../databases.md#admin-db-ops)). Stored encrypted in `db_admin_secrets`.

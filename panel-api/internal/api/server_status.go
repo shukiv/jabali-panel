@@ -337,6 +337,14 @@ func (h *adminServerStatusHandler) get(c *gin.Context) {
 		env.Queues = queues
 	}
 
+	// A failed or stopped unit of a feature an administrator turned off
+	// raises no alert (GH #2749). Settings that can't be read keep them all.
+	if v, ok := fresh["services"]; ok && h.cfg.ServerSettings != nil {
+		if s, err := h.cfg.ServerSettings.Get(ctx); err == nil {
+			fresh["services"] = dropFeatureOffServices(v, s)
+		}
+	}
+
 	// AC #5 invariant: alert synthesis reads `fresh` (freshly-fetched slices),
 	// never `results` (which now also carries stale last-good bodies). Stale
 	// data is display-only — feeding it here would let a 3-minute-old snapshot
@@ -640,16 +648,8 @@ func unitShouldBeRunning(unitFileState string) bool {
 	return false
 }
 
-// moduleGatedUnits maps an optional-module systemd unit to the ServerSettings
-// flag that must be ON for it to appear in the Services card (JAB request: hide
-// disabled modules' services). Everything not listed here is core → always shown.
-var moduleGatedUnits = map[string]func(*models.ServerSettings) bool{
-	"jabali-stalwart.service": func(s *models.ServerSettings) bool { return s.MailEnabled },
-	"jabali-webmail.service":  func(s *models.ServerSettings) bool { return s.MailEnabled },
-	"pdns.service":            func(s *models.ServerSettings) bool { return s.DNSEnabled },
-}
-
-// filterModuleServices drops services whose owning module is disabled. Relays
+// filterModuleServices drops services whose owning module or feature is off
+// (models.ServerSettings.UnitFeatureOff, shared with the alerts). Relays
 // the raw payload unchanged when settings can't be loaded or nothing is gated,
 // so a settings hiccup never blanks the Services card.
 func (h *adminServerStatusHandler) filterModuleServices(ctx context.Context, raw json.RawMessage) json.RawMessage {
@@ -676,10 +676,34 @@ func (h *adminServerStatusHandler) filterModuleServices(ctx context.Context, raw
 		if ls, _ := svc["load_state"].(string); ls == "masked" || ls == "not-found" {
 			continue
 		}
-		if gate, ok := moduleGatedUnits[unit]; ok && !gate(settings) {
-			continue // owning module is off — hide it
+		if settings.UnitFeatureOff(unit) {
+			continue // owning feature is off — hide it
 		}
 		kept = append(kept, svc)
+	}
+	payload.Services = kept
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// dropFeatureOffServices removes from a system.service_details payload the
+// units of features turned off (models.ServerSettings.UnitFeatureOff), for
+// alert synthesis. Relays the payload unchanged when it can't be parsed.
+func dropFeatureOffServices(raw json.RawMessage, s *models.ServerSettings) json.RawMessage {
+	var payload struct {
+		Services []map[string]any `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return raw
+	}
+	kept := payload.Services[:0]
+	for _, svc := range payload.Services {
+		if unit, _ := svc["unit"].(string); !s.UnitFeatureOff(unit) {
+			kept = append(kept, svc)
+		}
 	}
 	payload.Services = kept
 	out, err := json.Marshal(payload)
