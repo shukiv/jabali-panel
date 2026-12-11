@@ -82,18 +82,17 @@ func (r *resellerRepo) SetQuota(ctx context.Context, q models.ResellerQuota) err
 }
 
 func (r *resellerRepo) AllowedPackages(ctx context.Context, resellerID string) ([]string, error) {
-	out := []string{}
+	ids := []string{}
 	if resellerID == "" {
-		return out, nil
+		return ids, nil
 	}
-	var ids []string
 	if err := r.db.WithContext(ctx).Model(&models.ResellerPackage{}).
 		Where("reseller_id = ?", resellerID).
 		Order("package_id").
 		Pluck("package_id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("list reseller packages: %w", translate(err))
 	}
-	return append(out, ids...), nil
+	return ids, nil
 }
 
 func (r *resellerRepo) SetAllowedPackages(ctx context.Context, resellerID string, ids []string) error {
@@ -149,15 +148,14 @@ func (r *resellerRepo) IsCustomerOf(ctx context.Context, resellerID, userID stri
 }
 
 func (r *resellerRepo) CustomerIDs(ctx context.Context, resellerID string) ([]string, error) {
-	out := []string{}
+	ids := []string{}
 	if resellerID == "" {
-		return out, nil
+		return ids, nil
 	}
-	var ids []string
 	if err := r.customersOf(ctx, resellerID).Order("c.id").Pluck("c.id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("list reseller customers: %w", translate(err))
 	}
-	return append(out, ids...), nil
+	return ids, nil
 }
 
 func (r *resellerRepo) CountCustomers(ctx context.Context, resellerID string) (int64, error) {
