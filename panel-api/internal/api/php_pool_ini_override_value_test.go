@@ -103,3 +103,45 @@ func TestIniOverride_RejectsOverlongValue(t *testing.T) {
 		t.Fatalf("256 chars: %d %s, want 400", w.Code, w.Body.String())
 	}
 }
+
+// opcache.file_cache is on or off, kind value, on create and on update; the
+// agent renders the path itself, so a path is refused. A saved override starts
+// the pool's reconcile in the background, which reads the mock's shared pool,
+// so a successful save is always the last request on its router.
+func TestIniOverride_OpcacheFileCacheIsOnOrOff(t *testing.T) {
+	r, ov, pools := setupIniOverrideRouter(t)
+	ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-fc", PoolID: "p1", Directive: "opcache.file_cache", Value: "on", Kind: "value"})
+	// Refused saves start no reconcile.
+	for _, body := range []string{
+		`{"directive":"opcache.file_cache","value":"/tmp","kind":"value"}`,
+		`{"directive":"opcache.file_cache","value":"1","kind":"value"}`,
+		`{"directive":"opcache.file_cache","value":"on","kind":"flag"}`,
+	} {
+		if w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", body); w.Code != http.StatusBadRequest {
+			t.Fatalf("create %s: %d %s, want 400", body, w.Code, w.Body.String())
+		}
+	}
+	if w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-fc", `{"value":"/var/cache/jabali/opcache/alice"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("update to a path: %d %s, want 400", w.Code, w.Body.String())
+	}
+	if len(ov.rows) != 3 || ov.rows["o-fc"].Value != "on" {
+		t.Fatalf("a refused save was stored: %d rows, o-fc=%q", len(ov.rows), ov.rows["o-fc"].Value)
+	}
+	if w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-fc", `{"value":"Off"}`); w.Code != http.StatusOK {
+		t.Fatalf("update Off: %d %s, want 200", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	if got := ov.rows["o-fc"].Value; got != "off" {
+		t.Fatalf("stored %q, want off", got)
+	}
+
+	r, ov, pools = setupIniOverrideRouter(t)
+	w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", `{"directive":"opcache.file_cache","value":"ON","kind":"value"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create ON: %d %s, want 201", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	if o, ok := ov.byDirective("p1", "opcache.file_cache"); !ok || o.Value != "on" {
+		t.Fatalf("stored %+v ok=%v, want on", o, ok)
+	}
+}

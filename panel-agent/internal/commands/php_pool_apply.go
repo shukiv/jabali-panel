@@ -160,6 +160,8 @@ var adminValueAllowlist = map[string]bool{
 	"opcache.revalidate_freq":       true,
 	"opcache.jit":                   true,
 	"opcache.jit_buffer_size":       true,
+	// on/off only; the agent renders the slug's own folder for on.
+	"opcache.file_cache": true,
 }
 
 // adminFlagAllowlist is the set of allowed php_admin_flag directives.

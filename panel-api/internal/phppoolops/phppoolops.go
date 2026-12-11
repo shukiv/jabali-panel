@@ -483,6 +483,28 @@ func ValidIniOverrideValue(kind, value string) (string, string) {
 	return value, ""
 }
 
+// DirectiveOpcacheFileCache turns a pool's OPcache file cache on or off. Only
+// an admin sets it: the folder belongs to the account, and a file put there
+// runs in place of the matching PHP script. The agent renders the path itself.
+const DirectiveOpcacheFileCache = "opcache.file_cache"
+
+// ValidIniOverride is ValidIniOverrideValue for directive: every door that
+// saves an override uses it. opcache.file_cache is kind value and on or off
+// (stored lowercase), never a path.
+func ValidIniOverride(directive, kind, value string) (string, string) {
+	if directive == DirectiveOpcacheFileCache {
+		if kind != "value" {
+			return "", "opcache.file_cache takes kind 'value'"
+		}
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v != "on" && v != "off" {
+			return "", "opcache.file_cache must be 'on' or 'off'"
+		}
+		return v, ""
+	}
+	return ValidIniOverrideValue(kind, value)
+}
+
 // AddPoolDisableFunctions puts a package's disable_functions list into
 // php.pool.apply params (GH #1701). The key is left out for the lockdown
 // default, so the agent applies its own safe default. The agent derives the

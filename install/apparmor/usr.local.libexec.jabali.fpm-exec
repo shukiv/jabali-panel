@@ -98,6 +98,13 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   /var/lib/php/sessions/** rwk,
   /run/php/** rw,
 
+  # The pool's OPcache file cache (an admin turns it on per pool):
+  # /var/cache/jabali/opcache/<pool>, owned by the account. Owner-scoped, so
+  # a worker reaches only its own account's folder.
+  /var/cache/jabali/opcache/ r,
+  owner /var/cache/jabali/opcache/*/ rw,
+  owner /var/cache/jabali/opcache/*/** rwk,
+
   # PHP mail() submission shim (JAB-230). Px — the shim runs under its OWN
   # profile (jabali-sendmail, in usr.local.libexec.jabali.jabali-sendmail),
   # so a compromised tenant worker exec'ing it gains network submit +

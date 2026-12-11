@@ -400,6 +400,48 @@ func TestValidIniOverrideValue(t *testing.T) {
 	}
 }
 
+// ValidIniOverride takes opcache.file_cache only as kind value, on or off
+// (stored lowercase); every other directive is checked as before.
+func TestValidIniOverride(t *testing.T) {
+	for _, tc := range []struct {
+		directive, kind, in, want string
+		ok                        bool
+	}{
+		{"opcache.file_cache", "value", "on", "on", true},
+		{"opcache.file_cache", "value", "ON", "on", true},
+		{"opcache.file_cache", "value", "off", "off", true},
+		{"opcache.file_cache", "value", " Off ", "off", true},
+		{"opcache.file_cache", "value", "/var/x", "", false},
+		{"opcache.file_cache", "value", "/var/cache/jabali/opcache/alice", "", false},
+		{"opcache.file_cache", "value", "1", "", false},
+		{"opcache.file_cache", "value", "", "", false},
+		{"opcache.file_cache", "value", "on;x", "", false},
+		{"opcache.file_cache", "flag", "on", "", false},
+		{"opcache.file_cache", "", "on", "", false},
+	} {
+		got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
+		if (problem == "") != tc.ok || got != tc.want {
+			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q; want %q ok=%v", tc.directive, tc.kind, tc.in, got, problem, tc.want, tc.ok)
+		}
+	}
+	// Any other directive: exactly ValidIniOverrideValue.
+	for _, tc := range []struct{ directive, kind, in string }{
+		{"memory_limit", "value", "256M"},
+		{"memory_limit", "value", "/var/x"},
+		{"memory_limit", "value", "256M\nx"},
+		{"memory_limit", "value", strings.Repeat("x", 256)},
+		{"display_errors", "flag", "ON"},
+		{"display_errors", "flag", "1"},
+		{"opcache.jit", "value", "tracing"},
+	} {
+		got, problem := phppoolops.ValidIniOverride(tc.directive, tc.kind, tc.in)
+		wantGot, wantProblem := phppoolops.ValidIniOverrideValue(tc.kind, tc.in)
+		if got != wantGot || problem != wantProblem {
+			t.Errorf("ValidIniOverride(%q, %q, %q) = %q, %q; want %q, %q", tc.directive, tc.kind, tc.in, got, problem, wantGot, wantProblem)
+		}
+	}
+}
+
 type listErrPools struct{ fakePools }
 
 func (listErrPools) ListByUserID(context.Context, string) ([]models.PHPPool, error) {

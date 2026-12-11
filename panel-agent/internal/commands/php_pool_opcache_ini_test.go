@@ -185,3 +185,156 @@ func TestPoolApplyRejectsBadOpcacheStartupValue(t *testing.T) {
 		t.Fatalf("valid OPcache values refused: %v", err)
 	}
 }
+
+func useOpcacheFileCacheTempRoot(t *testing.T) string {
+	t.Helper()
+	old := opcacheFileCacheRoot
+	opcacheFileCacheRoot = t.TempDir()
+	t.Cleanup(func() { opcacheFileCacheRoot = old })
+	return opcacheFileCacheRoot
+}
+
+// opcache.file_cache is on/off: on renders the slug's own folder, and JIT off
+// as the last line so it beats a JIT override; off renders nothing.
+func TestApplyPoolOpcacheIniFileCache(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		startup []KV
+		want    []string // the ini's lines after the header; nil: no ini
+	}{
+		{
+			name: "on, after a JIT override",
+			startup: []KV{
+				{Name: "opcache.memory_consumption", Value: "768"},
+				{Name: "opcache.file_cache", Value: "on"},
+				{Name: "opcache.jit", Value: "tracing"},
+				{Name: "opcache.jit_buffer_size", Value: "64M"},
+			},
+			want: []string{
+				"opcache.memory_consumption=768",
+				"opcache.jit=tracing",
+				"opcache.jit_buffer_size=64M",
+				"opcache.file_cache=/var/cache/jabali/opcache/alice",
+				"opcache.file_cache_consistency_checks=1",
+				"opcache.jit=disable",
+			},
+		},
+		{
+			name:    "on alone",
+			startup: []KV{{Name: "opcache.file_cache", Value: "on"}},
+			want: []string{
+				"opcache.file_cache=/var/cache/jabali/opcache/alice",
+				"opcache.file_cache_consistency_checks=1",
+				"opcache.jit=disable",
+			},
+		},
+		{
+			name:    "off",
+			startup: []KV{{Name: "opcache.memory_consumption", Value: "768"}, {Name: "opcache.file_cache", Value: "off"}},
+			want:    []string{"opcache.memory_consumption=768"},
+		},
+		{
+			name:    "off is the only startup directive",
+			startup: []KV{{Name: "opcache.file_cache", Value: "off"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := usePHPEtcTempRoot(t)
+			ini := filepath.Join(root, "8.4", "jabali-ext", "alice", phpPoolOpcacheIniName)
+			// An ini from an earlier apply, so "no ini" means it was removed.
+			if _, err := applyPoolOpcacheIni("8.4", "alice", []KV{{Name: "opcache.memory_consumption", Value: "128"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := applyPoolOpcacheIni("8.4", "alice", tc.startup); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(ini)
+			if tc.want == nil {
+				if !os.IsNotExist(err) {
+					t.Fatalf("ini left behind (err %v):\n%s", err, b)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+				if !strings.HasPrefix(line, ";") {
+					got = append(got, line)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ini lines = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(string(b), "opcache.file_cache=on") || strings.Contains(string(b), "opcache.file_cache=off") {
+				t.Fatalf("raw on/off rendered:\n%s", b)
+			}
+		})
+	}
+}
+
+// opcache.file_cache takes only on or off; never a path.
+func TestPoolApplyRejectsBadOpcacheFileCacheValue(t *testing.T) {
+	for _, v := range []string{"/tmp", "1", "on\n", "ON;x", "", "ON", "/var/cache/jabali/opcache/alice"} {
+		err := validatePoolIniOverrides([]KV{{Name: "opcache.file_cache", Value: v}}, nil)
+		if err == nil || err.Code != agentwire.CodeInvalidArgument {
+			t.Errorf("opcache.file_cache=%q: err = %v, want invalid_argument", v, err)
+		}
+	}
+	for _, v := range []string{"on", "off"} {
+		if err := validatePoolIniOverrides([]KV{{Name: "opcache.file_cache", Value: v}}, nil); err != nil {
+			t.Errorf("opcache.file_cache=%q refused: %v", v, err)
+		}
+	}
+}
+
+// Removing a pool removes its file cache folder. A symlink there goes, and
+// the folder it points at stays.
+func TestRemovePoolOpcacheIniFileCacheFolder(t *testing.T) {
+	usePHPEtcTempRoot(t)
+	root := useOpcacheFileCacheTempRoot(t)
+
+	dir := filepath.Join(root, "alice")
+	if err := os.MkdirAll(filepath.Join(dir, "abc", "home"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "abc", "home", "index.php.bin"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bob := filepath.Join(root, "bob")
+	if err := os.MkdirAll(bob, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	removePoolOpcacheIni("alice")
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("folder left behind: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".trash-*")); len(left) != 0 {
+		t.Fatalf("trash left behind: %v", left)
+	}
+	if _, err := os.Stat(bob); err != nil {
+		t.Fatalf("another slug's folder was removed: %v", err)
+	}
+
+	elsewhere := t.TempDir()
+	keep := filepath.Join(elsewhere, "keep.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, dir); err != nil {
+		t.Fatal(err)
+	}
+	removePoolOpcacheIni("alice")
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("symlink left behind: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("the symlink's target lost its file: %v", err)
+	}
+
+	removePoolOpcacheIni("../bob") // refused
+	if _, err := os.Stat(bob); err != nil {
+		t.Fatalf("a refused slug removed a folder: %v", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 )
 
 // OPcache / JIT controls (GH #1332). Per-pool = per (user, PHP version): a
@@ -63,6 +64,9 @@ type opcacheSettings struct {
 	RevalidateFreq      *uint32 `json:"revalidate_freq"`
 	JitEnabled          *bool   `json:"jit_enabled"`
 	JitBufferSizeMB     *uint32 `json:"jit_buffer_size_mb"`
+	// FileCache is the administrator's OPcache file cache switch. Read-only
+	// here: setOpcacheRequest has no such field.
+	FileCache *bool `json:"file_cache"`
 }
 
 // getOpcache returns the caller's OPcache/JIT overrides for a PHP version.
@@ -107,6 +111,8 @@ func (h *phpUserTuningHandler) readOpcache(c *gin.Context, pool *models.PHPPool)
 				v = v[:len(v)-1]
 			}
 			s.JitBufferSizeMB = uint32PtrFromStr(v)
+		case phppoolops.DirectiveOpcacheFileCache:
+			s.FileCache = boolPtr(strings.EqualFold(rows[i].Value, "on"))
 		}
 	}
 	return s
@@ -158,6 +164,22 @@ func (h *phpUserTuningHandler) setOpcache(c *gin.Context) {
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found"})
 		return
+	}
+	// The agent forces JIT off while the file cache is on; refuse a JIT the
+	// pool would never get, before anything is written.
+	if req.JitEnabled != nil && *req.JitEnabled {
+		on, err := h.fileCacheOn(c, pool.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if on {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":  "jit_conflicts_with_file_cache",
+				"detail": "Your administrator turned on the OPcache file cache for this PHP version; JIT stays off while it is on.",
+			})
+			return
+		}
 	}
 
 	// Map struct → directive rows (upsert on set, delete on unset).
@@ -227,6 +249,20 @@ func (h *phpUserTuningHandler) setOpcache(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, h.readOpcache(c, pool))
+}
+
+// fileCacheOn reports whether an admin turned on the pool's OPcache file cache.
+func (h *phpUserTuningHandler) fileCacheOn(c *gin.Context, poolID string) (bool, error) {
+	rows, err := h.cfg.PHPPoolIniOverrides.ListByPool(c.Request.Context(), poolID)
+	if err != nil {
+		return false, err
+	}
+	for i := range rows {
+		if rows[i].Directive == phppoolops.DirectiveOpcacheFileCache && strings.EqualFold(rows[i].Value, "on") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // upsertOverride writes (or replaces) one directive override on a pool.
