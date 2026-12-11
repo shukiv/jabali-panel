@@ -78,3 +78,42 @@ else
   chown "$os_user:$os_group" "$logfile"
   chmod 0640 "$logfile"
 fi
+
+# OPcache file cache (admin opt-in per pool). The agent renders
+# opcache.file_cache=<root>/<slug> into the slug's startup ini when an admin
+# turns it on. The folder is emptied on EVERY master start: code cached by
+# another PHP build (a version switch or PHP update) is useless, "Reset
+# OPcache" is a master restart, a validate_timestamps=0 pool must not keep
+# pre-deploy code, and a file the account planted there can't outlive a
+# restart. The account owns its folder, so it is moved aside inside the
+# root-owned parent before it is deleted, and nothing here follows a symlink.
+#
+# opcache_file_cache_dir ROOT SLUG INI OS_USER OS_GROUP
+# Returns non-zero on any failure. errexit is off inside a function called
+# from `||`, hence the explicit `|| return 1` on each step.
+opcache_file_cache_dir() {
+  local root=$1 slug=$2 ini=$3 owner=$4 group=$5
+  local dir="$root/$slug" trash
+  # Leftovers of an earlier start. A slug's trash ends in digits, so another
+  # slug that starts with this one ("<user>-php8.4") never matches.
+  for trash in "$root/.trash-$slug-"[0-9]*; do
+    [[ -e "$trash" || -L "$trash" ]] || continue
+    rm -rf --one-file-system -- "$trash" || return 1
+  done
+  if [[ -e "$dir" || -L "$dir" ]]; then
+    trash="$root/.trash-$slug-$(date +%s)"
+    mv -T -- "$dir" "$trash" || return 1
+    rm -rf --one-file-system -- "$trash" || return 1
+  fi
+  [[ -r "$ini" ]] && grep -qxF "opcache.file_cache=$dir" "$ini" || return 0
+  install -d -m 0711 -o root -g root "${root%/*}" "$root" || return 1
+  install -d -m 0700 -o "$owner" -g "$group" "$dir" || return 1
+}
+
+# Never fails the unit: without the folder the master runs without a usable
+# file cache.
+if [[ "$user" =~ ^[a-z][a-z0-9_.-]{0,79}$ && "$user" != *..* ]]; then
+  opcache_file_cache_dir /var/cache/jabali/opcache "$user" \
+    "/etc/php/${ver}/jabali-ext/${user}/30-jabali-opcache.ini" "$os_user" "$os_group" \
+    || echo "fpm-pre-start: OPcache file cache folder for $user not prepared; the pool runs without it" >&2
+fi

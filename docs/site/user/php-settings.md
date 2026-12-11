@@ -74,7 +74,7 @@ The **OPcache & JIT** tab on this page sets OPcache for one PHP version of your 
 - timestamp validation;
 - how often it checks files for changes (**Revalidate freq**: 0, 2, 5, 30 or 60 seconds).
 
-While you develop, set **Revalidate freq** to 0 seconds, so each saved change shows on the next request. Checking on every request costs a little speed, so set it back when the site is live. The settings apply to every domain of yours on that PHP version, and saving restarts that PHP pool. The tab works when your hosting package lets you pick a PHP performance mode (the administrator's **Users can pick a PHP Performance Mode** switch).
+While you develop, set **Revalidate freq** to 0 seconds, so each saved change shows on the next request. Checking on every request costs a little speed, so set it back when the site is live. The settings apply to every domain of yours on that PHP version, and saving restarts that PHP pool. The tab works when your hosting package lets you pick a PHP performance mode (the administrator's **Users can pick a PHP Performance Mode** switch). If your administrator turned on the OPcache file cache for a PHP version, you can't turn JIT on for that version.
 
 **Reset OPcache** on the domain's **PHP Settings** tab clears the cached code after you deploy files that PHP does not pick up on its own. The reset restarts the PHP pool that serves the domain, so every site on that pool sees a short restart; the panel asks you to confirm first. The button shows only when your hosting package lets you edit PHP-FPM settings. Administrators, also while impersonating, can always reset.
 

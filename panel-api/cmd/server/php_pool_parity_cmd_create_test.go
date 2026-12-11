@@ -49,7 +49,7 @@ func TestPHPPoolIni_ValidatesValueViaSharedValidator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read php_pool_parity_cmd.go: %v", err)
 	}
-	if n := strings.Count(string(src), "phppoolops.ValidIniOverrideValue("); n != 2 {
-		t.Fatalf("phppoolops.ValidIniOverrideValue called %d times, want 2 (ini add and ini update)", n)
+	if n := strings.Count(string(src), "phppoolops.ValidIniOverride("); n != 2 {
+		t.Fatalf("phppoolops.ValidIniOverride called %d times, want 2 (ini add and ini update)", n)
 	}
 }

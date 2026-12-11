@@ -191,3 +191,58 @@ func TestOpcache_UnsetFieldDeletesOverride(t *testing.T) {
 		t.Error("opcache.enable override must be deleted when field omitted")
 	}
 }
+
+// While the administrator's OPcache file cache is on, a tenant can't turn JIT
+// on: the request is refused before anything is written or applied. Other
+// saves leave the administrator's setting alone.
+func TestOpcache_JitConflictsWithFileCache(t *testing.T) {
+	ov := newStatefulOverrideRepo()
+	_ = ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-fc", PoolID: "p1", Directive: "opcache.file_cache", Value: "on", Kind: "value"})
+	var calls []string
+	r := setupOpcacheRouter(t, ov, &calls)
+
+	w := putOpcache(t, r, `{"php_version":"8.4","enable":true,"jit_enabled":true,"jit_buffer_size_mb":64}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"jit_conflicts_with_file_cache"`) {
+		t.Fatalf("want 400 jit_conflicts_with_file_cache, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(ov.rows) != 1 || len(calls) != 0 {
+		t.Fatalf("rows %v agent calls %v, want nothing written or applied", ov.rows, calls)
+	}
+
+	if w := putOpcache(t, r, `{"php_version":"8.4","jit_enabled":false}`); w.Code != http.StatusOK {
+		t.Fatalf("JIT off: want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if o, ok := ov.byDirective("p1", "opcache.file_cache"); !ok || o.Value != "on" {
+		t.Fatalf("the administrator's file cache setting changed: %+v ok=%v", o, ok)
+	}
+}
+
+// The OPcache view reports the administrator's file cache switch.
+func TestOpcache_ReadReportsFileCache(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string // "" = no override
+		want  *bool
+	}{
+		{"on", "on", boolPtr(true)},
+		{"off", "off", boolPtr(false)},
+		{"not set", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ov := newStatefulOverrideRepo()
+			if tc.value != "" {
+				_ = ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-fc", PoolID: "p1", Directive: "opcache.file_cache", Value: tc.value, Kind: "value"})
+			}
+			r := setupOpcacheRouter(t, ov, nil)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me/php-opcache?php_version=8.4", nil))
+			var got opcacheSettings
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode %d %s: %v", w.Code, w.Body.String(), err)
+			}
+			if (got.FileCache == nil) != (tc.want == nil) || (got.FileCache != nil && *got.FileCache != *tc.want) {
+				t.Fatalf("file_cache = %v, want %v", got.FileCache, tc.want)
+			}
+		})
+	}
+}

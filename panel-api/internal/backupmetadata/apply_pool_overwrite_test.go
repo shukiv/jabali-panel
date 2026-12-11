@@ -367,3 +367,58 @@ func TestApply_UploadedPoolDefaultsAreHeldToThePackageCap(t *testing.T) {
 		}
 	}
 }
+
+// The OPcache file cache is an administrator's setting: it doesn't travel with
+// a backup. A restored new pool gets the backup's other PHP settings without
+// it, trusted file or uploaded.
+func TestApply_NewPoolSkipsTheOpcacheFileCacheSetting(t *testing.T) {
+	for _, untrusted := range []bool{false, true} {
+		pools := &owpPools{ppPools: &ppPools{}}
+		ini := &owpIni{ppIni: &ppIni{}}
+		pkg := "pkg1"
+		r := Apply(context.Background(), owpIniMeta(
+			internalbackup.MetadataPHPPoolIniOverride{ID: "o-fc", Directive: "opcache.file_cache", Value: "on", Kind: "value"},
+			internalbackup.MetadataPHPPoolIniOverride{ID: "o1", Directive: "memory_limit", Value: "512M", Kind: "value"},
+		), Deps{
+			Users: &pcUsers{pkg: &pkg}, Packages: &pcPackages{cap: 10}, PHPPools: pools, PHPPoolIni: ini,
+			Untrusted: untrusted,
+		})
+		if len(r.Errors) != 0 || len(pools.rows) != 1 {
+			t.Fatalf("untrusted=%v: errors %v pools %+v, want the pool restored", untrusted, r.Errors, pools.rows)
+		}
+		if _, ok := ini.value("p-src", "opcache.file_cache"); ok {
+			t.Errorf("untrusted=%v: opcache.file_cache restored: %+v", untrusted, ini.rows)
+		}
+		if got, _ := ini.value("p-src", "memory_limit"); got != "512M" || len(ini.rows) != 1 {
+			t.Errorf("untrusted=%v: overrides %+v, want memory_limit=512M only", untrusted, ini.rows)
+		}
+	}
+}
+
+// Restored onto the account's own pool, with Overwrite, the backup's file
+// cache setting neither adds a row nor changes the pool's own; the other
+// settings still apply.
+func TestApply_OverwritePoolKeepsItsOwnOpcacheFileCacheSetting(t *testing.T) {
+	for name, own := range map[string]string{"pool has none": "", "pool has it off": "off"} {
+		t.Run(name, func(t *testing.T) {
+			pools := &owpPools{ppPools: &ppPools{rows: []models.PHPPool{owpOwnPool("p-own")}}}
+			ini := owpOwnIni()
+			if own != "" {
+				ini.rows = append(ini.rows, models.PHPPoolIniOverride{ID: "o-fc-own", PoolID: "p-own", Directive: "opcache.file_cache", Value: own, Kind: "value"})
+			}
+			r := owpApply(owpIniMeta(
+				internalbackup.MetadataPHPPoolIniOverride{ID: "o-fc", Directive: "opcache.file_cache", Value: "on", Kind: "value"},
+				internalbackup.MetadataPHPPoolIniOverride{ID: "o1", Directive: "memory_limit", Value: "768M", Kind: "value"},
+			), true, pools, ini, nil)
+			if len(r.Errors) != 0 {
+				t.Fatalf("errors %v", r.Errors)
+			}
+			if got, ok := ini.value("p-own", "opcache.file_cache"); got != own || ok != (own != "") {
+				t.Fatalf("opcache.file_cache = %q (set %v), want the pool's own %q; overrides %+v", got, ok, own, ini.rows)
+			}
+			if got, _ := ini.value("p-own", "memory_limit"); got != "768M" || ini.updates != 1 {
+				t.Fatalf("memory_limit = %q updates %d, want 768M updated in place", got, ini.updates)
+			}
+		})
+	}
+}

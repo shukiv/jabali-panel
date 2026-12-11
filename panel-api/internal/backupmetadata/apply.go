@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +36,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/forwarderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sshkeyops"
 )
@@ -646,8 +648,8 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 			if d.Agent != nil {
 				for mbID, email := range convergeFwds {
 					// nil autoresponders: the reconcile sweep re-converges the full
-				// composite (forwards + autoresponder) on its next tick (GH #1795).
-				if cErr := forwarderops.Converge(ctx, d.Agent, d.Forwarders, d.Autoresponders, mbID, email); cErr != nil {
+					// composite (forwards + autoresponder) on its next tick (GH #1795).
+					if cErr := forwarderops.Converge(ctx, d.Agent, d.Forwarders, d.Autoresponders, mbID, email); cErr != nil {
 						r.Errors = append(r.Errors, fmt.Sprintf("forwarder converge %s: %v", email, cErr))
 					}
 				}
@@ -1485,6 +1487,13 @@ func restorePoolIni(ctx context.Context, d Deps, r *ApplyResult, poolID string, 
 	now := time.Now().UTC()
 	changed := false
 	for _, o := range overrides {
+		// An admin-only setting doesn't travel with a backup: an uploaded
+		// file must not turn it on, and the pool here keeps its own.
+		if o.Directive == phppoolops.DirectiveOpcacheFileCache {
+			slog.DebugContext(ctx, "backup restore: admin-only PHP setting skipped", "pool_id", poolID, "directive", o.Directive)
+			r.Skipped++
+			continue
+		}
 		if d.Untrusted {
 			kind, value, problem := uploadedIniOverride(o)
 			if problem != "" {

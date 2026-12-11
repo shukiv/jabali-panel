@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // OPcache sizing per pool (GH #2466). The FPM master allocates OPcache's
@@ -29,7 +30,18 @@ var opcacheStartupDirectives = map[string]*regexp.Regexp{
 	"opcache.max_accelerated_files": regexp.MustCompile(`^[0-9]{1,9}$`),
 	"opcache.jit_buffer_size":       regexp.MustCompile(`^[0-9]{1,9}[KMGkmg]?$`),
 	"opcache.jit":                   regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`),
+	// The admin's on/off for the pool's OPcache file cache. The value is never
+	// a path: on renders the slug's own folder under opcacheFileCacheRoot.
+	"opcache.file_cache": regexp.MustCompile(`^(on|off)$`),
 }
+
+const opcacheFileCacheDirective = "opcache.file_cache"
+
+// opcacheFileCacheRoot holds one folder per slug for opcache.file_cache. It is
+// root-owned; fpm-pre-start empties and recreates the slug's folder, owned by
+// the pool's user, on every master start. A var so tests can point it at a
+// temp dir.
+var opcacheFileCacheRoot = "/var/cache/jabali/opcache"
 
 const phpPoolOpcacheIniName = "30-jabali-opcache.ini"
 
@@ -76,8 +88,31 @@ func applyPoolOpcacheIni(version, slug string, startup []KV) (bool, error) {
 		}
 	}
 
+	// opcache.file_cache is on/off, never rendered as such: on becomes the
+	// slug's folder, off renders nothing.
+	fileCache := false
+	lines := make([]string, 0, len(startup)+3)
+	for _, kv := range startup {
+		if kv.Name == opcacheFileCacheDirective {
+			fileCache = kv.Value == "on"
+			continue
+		}
+		lines = append(lines, kv.Name+"="+kv.Value)
+	}
+	if fileCache {
+		if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
+			return changed, fmt.Errorf("invalid pool slug %q", slug)
+		}
+		// PHP doesn't fill the file cache while JIT is on, and the last
+		// assignment in a file wins, so these two stay the last lines.
+		lines = append(lines,
+			opcacheFileCacheDirective+"="+filepath.Join(opcacheFileCacheRoot, slug),
+			"opcache.file_cache_consistency_checks=1",
+			"opcache.jit=disable")
+	}
+
 	path := phpPoolOpcacheIniPath(version, slug)
-	if len(startup) == 0 {
+	if len(lines) == 0 {
 		ok, err := removePHPDefenseFile(path)
 		if err != nil {
 			return changed, fmt.Errorf("remove pool OPcache ini: %w", err)
@@ -89,8 +124,8 @@ func applyPoolOpcacheIni(version, slug string, startup []KV) (bool, error) {
 	b.WriteString("; Jabali: this pool's OPcache sizing. The master reads it at startup,\n")
 	b.WriteString("; after the server-wide 15-jabali-opcache.ini (GH #2466).\n")
 	b.WriteString("; RENDERED by the agent, do not edit.\n")
-	for _, kv := range startup {
-		b.WriteString(kv.Name + "=" + kv.Value + "\n")
+	for _, line := range lines {
+		b.WriteString(line + "\n")
 	}
 	wrote, err := writePHPDefenseFile(path, []byte(b.String()))
 	if err != nil {
@@ -99,8 +134,9 @@ func applyPoolOpcacheIni(version, slug string, startup []KV) (bool, error) {
 	return changed || wrote, nil
 }
 
-// removePoolOpcacheIni deletes a slug's OPcache startup ini in every version.
-// Best-effort, for pool removal and the orphan reaper.
+// removePoolOpcacheIni deletes a slug's OPcache startup ini in every version,
+// and its OPcache file cache folder. Best-effort, for pool removal and the
+// orphan reaper.
 func removePoolOpcacheIni(slug string) {
 	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
 		return
@@ -109,4 +145,16 @@ func removePoolOpcacheIni(slug string) {
 	for _, p := range inis {
 		_ = os.Remove(p)
 	}
+	// The folder is the account's: move it aside in the root-owned parent
+	// first, then delete it. Rename and RemoveAll act on a symlink itself,
+	// never its target.
+	dir := filepath.Join(opcacheFileCacheRoot, slug)
+	if _, err := os.Lstat(dir); err != nil {
+		return
+	}
+	trash := filepath.Join(opcacheFileCacheRoot, fmt.Sprintf(".trash-%s-%d", slug, time.Now().UnixNano()))
+	if err := os.Rename(dir, trash); err != nil {
+		return
+	}
+	_ = os.RemoveAll(trash)
 }

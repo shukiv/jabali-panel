@@ -698,7 +698,7 @@ func (h *phpPoolHandler) createIniOverride(c *gin.Context) {
 		})
 		return
 	}
-	value, problem := phppoolops.ValidIniOverrideValue(req.Kind, req.Value)
+	value, problem := phppoolops.ValidIniOverride(req.Directive, req.Kind, req.Value)
 	if problem != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
 		return
@@ -791,7 +791,7 @@ func (h *phpPoolHandler) updateIniOverride(c *gin.Context) {
 		return
 	}
 
-	value, problem := phppoolops.ValidIniOverrideValue(override.Kind, req.Value)
+	value, problem := phppoolops.ValidIniOverride(override.Directive, override.Kind, req.Value)
 	if problem != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
 		return
