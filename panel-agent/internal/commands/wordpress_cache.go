@@ -394,6 +394,9 @@ type wordpressCachePluginRefreshResult struct {
 	Refreshed bool   `json:"refreshed"` // false when the site was skipped
 	Version   string `json:"version,omitempty"`
 	Detail    string `json:"detail,omitempty"`
+	// DevFilesRemoved: the site's old copy had the plugin's tests or
+	// scripts (cachePluginDevOnly), which the re-staging removed.
+	DevFilesRemoved bool `json:"dev_files_removed,omitempty"`
 }
 
 // wordpressCachePluginRefreshHandler re-stages the jabali-cache plugin on one
@@ -458,10 +461,31 @@ func refreshBundledCachePlugin(ctx context.Context, installPath, osUser string) 
 	if fi, err := os.Stat(plugins); err != nil || !fi.IsDir() {
 		return wordpressCachePluginRefreshResult{Refreshed: false, Detail: "no wp-content/plugins directory"}, nil
 	}
+	dev := cachePluginHasDevFiles(installPath, osUser)
 	if err := stageBundledCachePlugin(ctx, installPath, osUser); err != nil {
 		return wordpressCachePluginRefreshResult{}, err
 	}
-	return wordpressCachePluginRefreshResult{Refreshed: true, Version: bundledCachePluginVersion()}, nil
+	return wordpressCachePluginRefreshResult{Refreshed: true, Version: bundledCachePluginVersion(), DevFilesRemoved: dev}, nil
+}
+
+// cachePluginHasDevFiles reports whether a site's jabali-cache folder holds a
+// cachePluginDevOnly entry, as releases before cachePluginShipped left there.
+// An error reads as false; the staging that follows reports it.
+func cachePluginHasDevFiles(installPath, osUser string) bool {
+	home, dest, err := cachePluginTarget(installPath, osUser)
+	if err != nil {
+		return false
+	}
+	scope, err := filesafe.NewScope("", osUser, []string{home})
+	if err != nil {
+		return false
+	}
+	for _, name := range cachePluginDevOnly {
+		if li, err := scope.ExistsInScope(filepath.Join(dest, name)); err == nil && li != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // pluginHeaderVersionRe matches the Version: line of a WordPress plugin header.
