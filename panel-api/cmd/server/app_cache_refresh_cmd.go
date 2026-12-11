@@ -13,7 +13,8 @@
 //
 // WordPress sites with cache off only get the plugin's tests and release
 // scripts removed, which older releases staged with it; their plugin is not
-// touched otherwise.
+// touched otherwise. A site that had those files, cache on or off, gets its
+// page cache purged once, or nginx would keep serving their cached output.
 package main
 
 import (
@@ -30,10 +31,21 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// cachePluginRefreshResult is the agent's wordpress.cache_plugin_refresh reply.
+// cachePluginRefreshResult is the agent's wordpress.cache_plugin_refresh
+// reply; Removed is the wordpress.cache_plugin_strip one.
 type cachePluginRefreshResult struct {
-	Refreshed bool   `json:"refreshed"`
-	Version   string `json:"version"`
+	Refreshed       bool     `json:"refreshed"`
+	Version         string   `json:"version"`
+	DevFilesRemoved bool     `json:"dev_files_removed"`
+	Removed         []string `json:"removed"`
+}
+
+// devFilesGone reports whether the call removed the plugin's tests or
+// scripts from the site. Its page cache is then purged: nginx keeps serving a
+// cached copy of a removed file as STALE, because the 404 that would replace
+// it is not cached.
+func (r cachePluginRefreshResult) devFilesGone() bool {
+	return r.DevFilesRemoved || len(r.Removed) > 0
 }
 
 // resyncInstallACL is api.ResyncInstallACL; a seam for tests.
@@ -132,19 +144,24 @@ func newAppRefreshCachePluginCmd() *cobra.Command {
 					failed++
 					continue
 				}
-				if verb == cachePluginStripCmd {
-					var sr struct {
-						Removed []string `json:"removed"`
+				var res cachePluginRefreshResult
+				_ = json.Unmarshal(raw, &res)
+				if res.devFilesGone() {
+					pctx, pcancel := context.WithTimeout(ctx, 30*time.Second)
+					_, pErr := sharedAgent.Call(pctx, "nginx.cache.purge", map[string]any{"domain": dom.Name})
+					pcancel()
+					if pErr != nil {
+						fmt.Printf("  FAIL %s: purge the page cache of %s: %v\n", in.ID, dom.Name, pErr)
+						failed++
 					}
-					_ = json.Unmarshal(raw, &sr)
-					if len(sr.Removed) > 0 {
-						fmt.Printf("  removed the plugin's dev files from %s (%s): %s\n", in.ID, installPath, strings.Join(sr.Removed, ", "))
+				}
+				if verb == cachePluginStripCmd {
+					if len(res.Removed) > 0 {
+						fmt.Printf("  removed the plugin's dev files from %s (%s): %s\n", in.ID, installPath, strings.Join(res.Removed, ", "))
 						stripped++
 					}
 					continue
 				}
-				var res cachePluginRefreshResult
-				_ = json.Unmarshal(raw, &res)
 				if res.Refreshed {
 					fmt.Printf("  refreshed %s (%s) -> %s\n", in.ID, installPath, res.Version)
 					refreshed++
