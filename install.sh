@@ -11722,8 +11722,11 @@ install_crowdsec_appsec() {
   # first interface address: a NAT'd box lost its public IP, a box mid IP move
   # lost the new one. The IP pool's default addresses too: promoting one
   # (system.default_ipv4_rehost) adds it here without touching public_ipv4.
+  # The query's own `|| true` is needed: a here-string's $(...) does not inherit
+  # the outer `|| true`, so on a fresh host (no jabali_panel DB yet) the failed
+  # query fired the ERR trap and printed a false "install.sh died" banner.
   read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s ' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}"
-    command -v mariadb >/dev/null 2>&1 && mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null | tr '\n' ' ')" || true
+    command -v mariadb >/dev/null 2>&1 && { mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null || true; } | tr '\n' ' ')" || true
   for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
