@@ -1,0 +1,169 @@
+Check every file of an array upload field, not only scalar ones
+
+A field named f[] or f[a][b] makes $_FILES[f]['name'], ['tmp_name'] and
+['size'] parallel arrays. The upload_validation callback read them with
+Z_STRVAL_P / Z_LVAL_P as if they were strings, so it passed the script a
+bogus path and such uploads were never checked; any client can name its
+field f[]. Walk the arrays down to each file. Scalar fields behave as
+before.
+
+Applied at build time by ../apply-patches.sh (all patches or none).
+Upstream: https://github.com/jvoisin/snuffleupagus
+
+--- a/src/sp_upload_validation.c
++++ b/src/sp_upload_validation.c
+@@ -22,6 +22,89 @@
+ 
+ #else
+ 
++// Jabali: check one uploaded file (the loop body of upstream's callback).
++static void sp_validate_upload(const sp_config_upload_validation *config_upload,
++                               const char *filename, const char *tmp_name,
++                               size_t filesize) {
++  char *cmd[3] = {0};
++  char *env[5] = {0};
++  pid_t pid;
++
++  sp_log_debug("Filename: %s\nTmpname: %s\nSize: %zd\nScript: %s",
++               filename, tmp_name, filesize, ZSTR_VAL(config_upload->script));
++
++  cmd[0] = ZSTR_VAL(config_upload->script);
++  cmd[1] = (char *)tmp_name;
++  cmd[2] = NULL;
++
++  const char *remote_addr = getenv("REMOTE_ADDR");
++  spprintf(&env[0], 0, "SP_FILENAME=%s", filename);
++  spprintf(&env[1], 0, "SP_REMOTE_ADDR=%s", remote_addr ? remote_addr : "");
++  spprintf(&env[2], 0, "SP_CURRENT_FILE=%s", zend_get_executed_filename(TSRMLS_C));
++  spprintf(&env[3], 0, "SP_FILESIZE=%zu", filesize);
++  env[4] = NULL;
++
++  if ((pid = fork()) == 0) {
++    if (execve(ZSTR_VAL(config_upload->script), cmd, env) == -1) {
++      sp_log_warn("upload_validation", "Could not call '%s' : %s", ZSTR_VAL(config_upload->script), strerror(errno));
++      _exit(1);
++    }
++  } else if (pid == -1) {
++    // LCOV_EXCL_START
++    sp_log_err("upload_validation", "Could not fork process : %s\n", strerror(errno));
++    EFREE_3(env);
++    return;
++    // LCOV_EXCL_STOP
++  }
++
++  EFREE_3(env);
++  int waitstatus;
++  waitpid(pid, &waitstatus, 0);
++  if (WEXITSTATUS(waitstatus) != 0) {  // Nope
++    char *uri = getenv("REQUEST_URI");
++    int sim = config_upload->simulation;
++    sp_log_auto("upload_validation", sim, "The upload of %s on %s was rejected.", filename, uri ? uri : "?");
++  }
++}
++
++// Jabali: a field named f[] or f[a][b] makes name, tmp_name and size
++// parallel arrays, nested as deep as the field name. Upstream read them as
++// strings, so such uploads were never checked (any client can name its
++// field f[]). Walk the arrays down to each file's strings.
++static void sp_validate_upload_tree(const sp_config_upload_validation *config_upload,
++                                    zval *name, zval *tmp_name, zval *size) {
++  if (!name || !tmp_name) {
++    return;
++  }
++  ZVAL_DEREF(name);
++  ZVAL_DEREF(tmp_name);
++  if (size) {
++    ZVAL_DEREF(size);
++  }
++  if (Z_TYPE_P(name) == IS_STRING && Z_TYPE_P(tmp_name) == IS_STRING) {
++    size_t filesize = (size && Z_TYPE_P(size) == IS_LONG) ? (size_t)Z_LVAL_P(size) : 0;
++    sp_validate_upload(config_upload, Z_STRVAL_P(name), Z_STRVAL_P(tmp_name), filesize);
++    return;
++  }
++  if (Z_TYPE_P(name) != IS_ARRAY || Z_TYPE_P(tmp_name) != IS_ARRAY) {
++    return;
++  }
++  zend_string *key;
++  zend_ulong idx;
++  zval *n;
++  ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(name), idx, key, n) {
++    zval *t = key ? zend_hash_find(Z_ARRVAL_P(tmp_name), key)
++                  : zend_hash_index_find(Z_ARRVAL_P(tmp_name), idx);
++    zval *s = NULL;
++    if (size && Z_TYPE_P(size) == IS_ARRAY) {
++      s = key ? zend_hash_find(Z_ARRVAL_P(size), key)
++              : zend_hash_index_find(Z_ARRVAL_P(size), idx);
++    }
++    sp_validate_upload_tree(config_upload, n, t, s);
++  }
++  ZEND_HASH_FOREACH_END();
++}
++
+ static int sp_rfc1867_callback(unsigned int event, void *event_data, void **extra) {
+   int retval = SUCCESS;
+ 
+@@ -30,58 +113,19 @@
+   }
+ 
+   if (event == MULTIPART_EVENT_END) {
+-    zend_string *file_key __attribute__((unused)) = NULL;
+     const sp_config_upload_validation *config_upload = &(SPCFG(upload_validation));
+     zval *file;
+-    pid_t pid;
+ 
+     sp_log_debug("Got %d files", zend_hash_num_elements(Z_ARRVAL(PG(http_globals)[TRACK_VARS_FILES])));
+ 
+-    ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL(PG(http_globals)[TRACK_VARS_FILES]), file_key, file) {  // for each uploaded file
+-
+-      char *filename = Z_STRVAL_P(zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("name")));
+-      char *tmp_name = Z_STRVAL_P(zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("tmp_name")));
+-      size_t filesize = Z_LVAL_P(zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("size")));
+-      char *cmd[3] = {0};
+-      char *env[5] = {0};
+-
+-      sp_log_debug("Filename: %s\nTmpname: %s\nSize: %zd\nError: %lld\nScript: %s",
+-                   filename, tmp_name, filesize,
+-                   (unsigned long long) Z_LVAL_P(zend_hash_str_find(Z_ARRVAL_P(file), "error", 5)),
+-                   ZSTR_VAL(config_upload->script));
+-
+-      cmd[0] = ZSTR_VAL(config_upload->script);
+-      cmd[1] = tmp_name;
+-      cmd[2] = NULL;
+-
+-      const char *remote_addr = getenv("REMOTE_ADDR");
+-      spprintf(&env[0], 0, "SP_FILENAME=%s", filename);
+-      spprintf(&env[1], 0, "SP_REMOTE_ADDR=%s", remote_addr ? remote_addr : "");
+-      spprintf(&env[2], 0, "SP_CURRENT_FILE=%s", zend_get_executed_filename(TSRMLS_C));
+-      spprintf(&env[3], 0, "SP_FILESIZE=%zu", filesize);
+-      env[4] = NULL;
+-
+-      if ((pid = fork()) == 0) {
+-        if (execve(ZSTR_VAL(config_upload->script), cmd, env) == -1) {
+-          sp_log_warn("upload_validation", "Could not call '%s' : %s", ZSTR_VAL(config_upload->script), strerror(errno));
+-          _exit(1);
+-        }
+-      } else if (pid == -1) {
+-        // LCOV_EXCL_START
+-        sp_log_err("upload_validation", "Could not fork process : %s\n", strerror(errno));
+-        EFREE_3(env);
++    ZEND_HASH_FOREACH_VAL(Z_ARRVAL(PG(http_globals)[TRACK_VARS_FILES]), file) {  // for each upload field
++      if (Z_TYPE_P(file) != IS_ARRAY) {
+         continue;
+-        // LCOV_EXCL_STOP
+-      }
+-
+-      EFREE_3(env);
+-      int waitstatus;
+-      waitpid(pid, &waitstatus, 0);
+-      if (WEXITSTATUS(waitstatus) != 0) {  // Nope
+-        char *uri = getenv("REQUEST_URI");
+-        int sim = config_upload->simulation;
+-        sp_log_auto("upload_validation", sim, "The upload of %s on %s was rejected.", filename, uri ? uri : "?");
+       }
++      sp_validate_upload_tree(config_upload,
++                              zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("name")),
++                              zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("tmp_name")),
++                              zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("size")));
+     }
+     ZEND_HASH_FOREACH_END();
+   }

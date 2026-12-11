@@ -105,6 +105,12 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   # surface of this profile.
   /usr/local/libexec/jabali/jabali-sendmail Px -> jabali-sendmail,
 
+  # Upload check (Snuffleupagus upload_validation, 20-upload-scan.rules): PHP
+  # runs it on every uploaded file. Cx: it runs in the child profile below,
+  # so tenant PHP itself still can't start yr or logger. Without this an
+  # enforced profile fails the exec, which rejects every upload.
+  /usr/local/libexec/jabali/jabali-upload-scan Cx -> upload_scan,
+
   # Backing services over unix sockets.
   unix (connect, receive, send) type=stream,
   /run/redis/redis.sock rw,
@@ -129,6 +135,27 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   # applies whatever mode the profile is in.
   deny /run/dbus/system_bus_socket rw,
   deny /var/run/dbus/system_bus_socket rw,
+
+  # The upload check: read the upload (PHP writes it to /tmp), scan it with
+  # yr and the public rule set, log a match. No write, no network.
+  profile upload_scan flags=(attach_disconnected) {
+    #include <abstractions/base>
+
+    /usr/local/libexec/jabali/jabali-upload-scan r,
+    /bin/bash rix,
+    /usr/bin/bash rix,
+    /usr/local/bin/yr rix,
+    /usr/bin/logger rix,
+    /var/lib/jabali/yara/upload.yarc r,
+    /tmp/** r,
+    /dev/log w,
+    /run/systemd/journal/dev-log w,
+    # yr sizes its thread pool from the CPU count and cgroup quota.
+    /sys/devices/system/cpu/** r,
+    /sys/fs/cgroup/** r,
+    @{PROC}/@{pid}/cgroup r,
+    @{PROC}/@{pid}/mountinfo r,
+  }
 
   # Site-specific rules, kept across updates: jabali update overwrites this
   # file but not /etc/apparmor.d/local/usr.local.libexec.jabali.fpm-exec. After editing that

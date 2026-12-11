@@ -9722,6 +9722,20 @@ install_wp_cli() {
   _ok "wp-cli $wp_version installed; wp -> $wp_phar"
 }
 
+# ensure_upload_scan_hook: install the script Snuffleupagus runs on every
+# file uploaded to PHP (install/snuffleupagus/rules/20-upload-scan.rules).
+# Runs before the rule bundle sync. The renderer also leaves the rule out while
+# the script is missing: Snuffleupagus then rejects the whole rules file.
+# Copied only when it changed: a PHP upload exec'ing it mid-copy is rejected.
+ensure_upload_scan_hook() {
+  local src="${1:-${REPO_DIR:-/opt/jabali-panel}/install/maldet/jabali-upload-scan}"
+  local dst="${2:-/usr/local/libexec/jabali/jabali-upload-scan}"
+  [[ -f "$src" ]] || return 0
+  cmp -s "$src" "$dst" 2>/dev/null && return 0
+  install -d -m 0755 "$(dirname "$dst")"
+  install -m 0755 "$src" "$dst.new" && mv -f "$dst.new" "$dst"
+}
+
 # ensure_snuffleupagus_bundle_synced — mirror the repo rule bundle into
 # /usr/share so SnuffleupagusReconciler (which prefers /usr/share and
 # only falls back to the repo when /usr/share is ABSENT) renders the
@@ -18320,6 +18334,7 @@ EOF_CLI
   # the panel reconciler reads from a stable on-disk path independent of
   # the source checkout layout.
   install -d -m 0755 /usr/share/jabali/snuffleupagus/rules
+  ensure_upload_scan_hook
   ensure_snuffleupagus_bundle_synced \
     "${REPO_DIR}/install/snuffleupagus/rules" /usr/share/jabali/snuffleupagus/rules
 
@@ -19473,6 +19488,7 @@ EOF
     ensure_wpcli_symlink
   fi
   if declare -f ensure_snuffleupagus_bundle_synced >/dev/null 2>&1; then
+    ensure_upload_scan_hook
     ensure_snuffleupagus_bundle_synced
   fi
   if declare -f ensure_mariadb_socket_acl_for_jabali >/dev/null 2>&1; then

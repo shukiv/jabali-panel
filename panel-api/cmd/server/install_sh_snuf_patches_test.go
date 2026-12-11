@@ -58,6 +58,7 @@ func writePinnedSnufSource(t *testing.T) string {
 		"sp_execute.c":            "snuffleupagus-0.14.0-sp_execute-excerpt.c",
 		"sp_unserialize.c":        "snuffleupagus-0.14.0-sp_unserialize-excerpt.c",
 		"sp_var_value.c":          "snuffleupagus-0.14.0-sp_var_value-excerpt.c",
+		"sp_upload_validation.c":  "snuffleupagus-0.14.0-sp_upload_validation.c",
 	}
 	for name, fixture := range fixtures {
 		body, err := os.ReadFile(filepath.Join("testdata", fixture))
@@ -135,6 +136,36 @@ func TestSnufApplyPatches_PinnedSourceBuildsOnPHP86(t *testing.T) {
 	}
 	if strings.Contains(read("sp_cookie_encryption.c"), "zval_is_true(") {
 		t.Error("sp_cookie_encryption.c still calls zval_is_true(), which PHP 8.6 dropped")
+	}
+}
+
+// A field named f[] makes $_FILES[f]['name'] and ['tmp_name'] arrays, and
+// upstream read them as strings, so the upload check never saw such files.
+// The shipped patch must walk the arrays down to each file.
+func TestSnufApplyPatches_PinnedSourceChecksArrayUploadFields(t *testing.T) {
+	needPatchTools(t)
+	src := writePinnedSnufSource(t)
+	id := runApplyPatches(t, snufBuildDir, "--id")
+	if got := runApplyPatches(t, snufBuildDir, src); got != "+patch-"+id {
+		t.Fatalf("suffix = %q, want %q", got, "+patch-"+id)
+	}
+	b, err := os.ReadFile(filepath.Join(src, "src", "sp_upload_validation.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(b)
+	for _, n := range []string{
+		"static void sp_validate_upload_tree(",
+		"ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(name), idx, key, n)",
+		"sp_validate_upload_tree(config_upload, n, t, s);",
+		"Z_TYPE_P(name) == IS_STRING && Z_TYPE_P(tmp_name) == IS_STRING",
+	} {
+		if !strings.Contains(body, n) {
+			t.Errorf("sp_upload_validation.c: missing %q after patching", n)
+		}
+	}
+	if strings.Contains(body, `Z_STRVAL_P(zend_hash_str_find(Z_ARRVAL_P(file), ZEND_STRL("name")))`) {
+		t.Error("the upload callback still reads the name field as a string")
 	}
 }
 
