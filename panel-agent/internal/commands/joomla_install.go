@@ -299,7 +299,7 @@ func joomlaInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 		// Best-effort cleanup so re-install isn't blocked. Don't remove
 		// installation/ here — the user may want to retry the web
 		// installer manually for diagnostics.
-		_ = execCommandContext(ctx, "rm", "-f", filepath.Join(installPath, "configuration.php")).Run()
+		removeInTenantHome(ctx, false, filepath.Join(installPath, "configuration.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

@@ -339,8 +339,7 @@ func mediawikiInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 		// Best-effort cleanup so a re-install attempt isn't blocked by
 		// the half-extracted tree. Caller already marks the install
 		// row "failed"; this just clears the disk side.
-		cleanCmd := execCommandContext(ctx, "rm", "-rf", filepath.Join(installPath, "LocalSettings.php"))
-		_ = cleanCmd.Run()
+		removeInTenantHome(ctx, true, filepath.Join(installPath, "LocalSettings.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

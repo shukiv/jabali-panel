@@ -153,8 +153,9 @@ func extractFlarumTarball(ctx context.Context, osUser, tarballPath, installPath 
 // reads (FileDataProvider accepts JSON or YAML). Single-quoted scalars
 // throughout so user strings (title, password) can't break the YAML
 // structure or be coerced to booleans. The DB is dedicated per install,
-// so the table prefix is empty.
-func writeFlarumInstallerYAML(req flarumInstallReq, dest, baseURL, dbHost string) error {
+// so the table prefix is empty. It holds the passwords, so only uid:gid, the
+// account the installer runs as, can read it (writeStagedSecret).
+func writeFlarumInstallerYAML(req flarumInstallReq, dest, baseURL, dbHost string, uid, gid int) error {
 	yaml := "debug: false\n" +
 		"baseUrl: " + yamlSingleQuoted(baseURL) + "\n" +
 		"databaseConfiguration:\n" +
@@ -171,7 +172,7 @@ func writeFlarumInstallerYAML(req flarumInstallReq, dest, baseURL, dbHost string
 		"  email: " + yamlSingleQuoted(req.AdminEmail) + "\n" +
 		"settings:\n" +
 		"  forum_title: " + yamlSingleQuoted(req.SiteTitle) + "\n"
-	return os.WriteFile(dest, []byte(yaml), 0o600)
+	return writeStagedSecret(dest, []byte(yaml), uid, gid)
 }
 
 // runFlarumCLIInstaller drives `php flarum install -f <config>`. The
@@ -400,17 +401,18 @@ func flarumInstallHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 	baseURL := strings.TrimRight(req.SiteURL, "/")
 
-	configPath := filepath.Join(tmpDir, "flarum-install.yml")
-	if err := writeFlarumInstallerYAML(req, configPath, baseURL, dbHost); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write installer yaml: %v", err)}
+	uid, gid, err := lookupOwnerIDs(req.OSUser, req.OSUser)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("resolve owner for installer yaml: %v", err)}
 	}
-	if err := os.Chmod(configPath, 0o644); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod installer yaml: %v", err)}
+	configPath := filepath.Join(tmpDir, "flarum-install.yml")
+	if err := writeFlarumInstallerYAML(req, configPath, baseURL, dbHost, uid, gid); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write installer yaml: %v", err)}
 	}
 
 	if err := runFlarumCLIInstaller(ctx, req.OSUser, installPath, configPath); err != nil {
 		// Best-effort cleanup of a partial config.php so re-install works.
-		_ = execCommandContext(ctx, "rm", "-f", filepath.Join(installPath, "config.php")).Run()
+		removeInTenantHome(ctx, false, filepath.Join(installPath, "config.php"))
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

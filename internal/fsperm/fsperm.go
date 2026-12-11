@@ -192,6 +192,86 @@ func ChownTree(anchor, root string, uid, gid int) error {
 	return walkChown(fd, uid, gid)
 }
 
+// ChmodTree sets dirMode on root and every directory under it, and fileMode
+// on every regular file, AS ROOT over a tenant-writable tree. root is reached
+// from anchor as for ChownTree. A symlink is skipped, never followed; FIFOs,
+// devices and sockets are left alone.
+//
+// The walk is by file descriptor: a directory is chmodded through the fd it
+// was opened with, a file through an O_NOFOLLOW fd checked to be a regular
+// file. An entry swapped for a symlink after it was seen fails its open and
+// is skipped.
+func ChmodTree(anchor, root string, dirMode, fileMode uint32) error {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return walkChmod(fd, dirMode, fileMode)
+}
+
+// walkChmod chmods the directory at dfd and, recursively, what is in it.
+func walkChmod(dfd int, dirMode, fileMode uint32) error {
+	if err := unix.Fchmod(dfd, dirMode); err != nil {
+		return fmt.Errorf("fchmod: %w", err)
+	}
+	names, err := readEntryNames(dfd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		var cst unix.Stat_t
+		if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue // vanished — skip
+		}
+		switch cst.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			if beforeDescend != nil {
+				beforeDescend(dfd, name)
+			}
+			cfd, oerr := unix.Openat(dfd, name, openFlags, 0)
+			if oerr != nil {
+				continue // no longer a directory: skip, never follow
+			}
+			err = walkChmod(cfd, dirMode, fileMode)
+			unix.Close(cfd)
+			if err != nil {
+				return err
+			}
+		case unix.S_IFREG:
+			if err := chmodRegularAt(dfd, name, fileMode); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// chmodRegularAt chmods the regular file name in the directory dfd through an
+// O_NOFOLLOW descriptor. O_NONBLOCK keeps a FIFO raced in from blocking the
+// open; anything that is not a regular file by then is left alone.
+func chmodRegularAt(dfd int, name string, mode uint32) error {
+	fd, err := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) {
+		return nil // swapped for a symlink, or gone
+	}
+	if err != nil {
+		return fmt.Errorf("open %s: %w", name, err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("fstat %s: %w", name, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("fchmod %s: %w", name, err)
+	}
+	return nil
+}
+
 // OpenDirUnder opens the directory root, reached from anchor one component
 // at a time without following a symlink, and creates the components that are
 // missing with mode and owner uid:gid (GH #2303). A symlink or a file on the

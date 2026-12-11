@@ -1779,6 +1779,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:                   deps.Users,
 				Packages:                deps.Packages,
 				Agent:                   deps.Agent,
+				GitRepos:                repository.NewDomainGitRepoRepository(deps.DB),
 				Apps:                    deps.Apps,
 				CronJobs:                deps.CronJobs,
 				CRSExclusions:           repository.NewCRSRuleExclusionRepository(deps.DB),
