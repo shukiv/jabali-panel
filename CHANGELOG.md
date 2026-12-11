@@ -30,6 +30,20 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-11 — hotfix: `6d8c5ddbf`
+
+`stable` moved from `dd8cfa342` to `6d8c5ddbf`: 3 changes.
+
+No migrations.
+
+- `11d06d178` jabali-cache: sites get only the plugin's release files ([#2740](https://github.com/shukiv/jabali-panel/pull/2740), copied from `3ab044d80`)
+- `738698944` jabali-cache: purge a site's page cache once its plugin dev files are gone ([#2741](https://github.com/shukiv/jabali-panel/pull/2741), copied from `63e6da126`)
+- `6d8c5ddbf` Tests: AppSec block fixtures use a recent time, not a fixed date ([#2726](https://github.com/shukiv/jabali-panel/pull/2726), copied from `4781903eb`)
+
+On the first update with this build:
+
+- The update's cache-plugin sweep goes over every ready WordPress site. A site with the page cache on gets the jabali-cache plugin re-staged with only its release files; a site with the cache off has the plugin's `tests/`, `bin/` and other development files removed. When a site's development files go, its page cache is purged so nginx stops serving old copies of them (a site that takes the plugin from wordpress.org gets that purge with the next monthly release, #2744).
+
 ## 2026-12-08 — hotfix: `dd8cfa342`
 
 `stable` moved from `b086e6e7a` to `dd8cfa342`: 1 change.
