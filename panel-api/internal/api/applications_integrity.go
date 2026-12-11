@@ -61,7 +61,7 @@ const (
 	wpWhyNoBundle     = "no_reference_copy"    // Jabali's own plugin, but no copy on this server
 )
 
-type wpIntegrityPluginResult struct {
+type WPIntegrityPluginResult struct {
 	Slug     string                         `json:"slug"`
 	Version  string                         `json:"version,omitempty"`
 	Source   string                         `json:"source,omitempty"` // wordpress.org | jabali
@@ -71,15 +71,15 @@ type wpIntegrityPluginResult struct {
 	Findings []agentwire.WPIntegrityFinding `json:"findings,omitempty"`
 }
 
-// wpIntegrityResult is the stored report of one check.
-type wpIntegrityResult struct {
+// WPIntegrityResult is the stored report of one check.
+type WPIntegrityResult struct {
 	Version            string                         `json:"version"`
 	Locale             string                         `json:"locale,omitempty"`
 	CoreStatus         string                         `json:"core_status"`
 	CoreLocaleFallback bool                           `json:"core_locale_fallback,omitempty"`
 	CoreChecked        int                            `json:"core_checked"`
 	Core               []agentwire.WPIntegrityFinding `json:"core"`
-	Plugins            []wpIntegrityPluginResult      `json:"plugins"`
+	Plugins            []WPIntegrityPluginResult      `json:"plugins"`
 	MUPlugins          []string                       `json:"mu_plugins"`
 	DropIns            []string                       `json:"drop_ins"`
 	PluginFiles        []string                       `json:"plugin_files"`
@@ -93,7 +93,7 @@ type wpIntegrityRunView struct {
 	Error      string             `json:"error,omitempty"`
 	StartedAt  *time.Time         `json:"started_at,omitempty"`
 	FinishedAt *time.Time         `json:"finished_at,omitempty"`
-	Result     *wpIntegrityResult `json:"result,omitempty"`
+	Result     *WPIntegrityResult `json:"result,omitempty"`
 }
 
 // wpIntegrityBusy holds the installs with a check running in this process.
@@ -107,7 +107,7 @@ func wpIntegrityView(run *models.WPIntegrityRun) wpIntegrityRunView {
 		}
 	}
 	if run.Result != nil {
-		var r wpIntegrityResult
+		var r WPIntegrityResult
 		if json.Unmarshal([]byte(*run.Result), &r) == nil {
 			v.Result = &r
 		}
@@ -130,19 +130,10 @@ func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	dom, err := h.cfg.Domains.FindByID(ctx, inst.DomainID)
-	if err != nil || dom == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
+	installPath, osUser, missing := wpInstallTarget(ctx, h.cfg, inst)
+	if missing != "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": missing})
 		return
-	}
-	u, err := h.cfg.Users.FindByID(ctx, inst.UserID)
-	if err != nil || u == nil || u.Username == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_found"})
-		return
-	}
-	installPath := dom.DocRoot
-	if inst.Subdirectory != "" {
-		installPath = path.Join(dom.DocRoot, inst.Subdirectory)
 	}
 	if _, busy := wpIntegrityBusy.LoadOrStore(inst.ID, true); busy {
 		c.JSON(http.StatusConflict, gin.H{"error": "integrity_check_running"})
@@ -156,7 +147,7 @@ func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
 		return
 	}
 	view := wpIntegrityView(run) // before the goroutine starts changing run
-	runs, ag, src, osUser := h.cfg.WPIntegrityRuns, h.cfg.Agent, h.cfg.WPChecksums, *u.Username
+	runs, ag, src := h.cfg.WPIntegrityRuns, h.cfg.Agent, h.cfg.WPChecksums
 	go func() {
 		defer wpIntegrityBusy.Delete(run.InstallID)
 		wctx, cancel := context.WithTimeout(context.Background(), wpIntegrityTimeout)
@@ -199,7 +190,45 @@ func (h *wordPressHandler) getIntegrityCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"run": wpIntegrityView(run)})
 }
 
-func finishWPIntegrityRun(run *models.WPIntegrityRun, res *wpIntegrityResult, err error) {
+// wpInstallTarget resolves the install's directory and the account owning
+// its files; missing names what could not be found.
+func wpInstallTarget(ctx context.Context, cfg ApplicationHandlerConfig, inst *models.ApplicationInstall) (installPath, osUser, missing string) {
+	dom, err := cfg.Domains.FindByID(ctx, inst.DomainID)
+	if err != nil || dom == nil {
+		return "", "", "domain_not_found"
+	}
+	u, err := cfg.Users.FindByID(ctx, inst.UserID)
+	if err != nil || u == nil || u.Username == nil {
+		return "", "", "user_not_found"
+	}
+	installPath = dom.DocRoot
+	if inst.Subdirectory != "" {
+		installPath = path.Join(dom.DocRoot, inst.Subdirectory)
+	}
+	return installPath, *u.Username, ""
+}
+
+// RunWordPressIntegrityCheck checks one install now and waits for the
+// report: the CLI path (jabali app integrity-check). Nothing is stored.
+func RunWordPressIntegrityCheck(ctx context.Context, cfg ApplicationHandlerConfig, installID string) (*WPIntegrityResult, error) {
+	if cfg.Agent == nil || cfg.WPChecksums == nil {
+		return nil, errors.New("the agent or the WordPress.org client is not configured")
+	}
+	inst, err := cfg.ApplicationInstalls.FindByID(ctx, installID)
+	if err != nil || inst == nil {
+		return nil, fmt.Errorf("install %s not found", installID)
+	}
+	if inst.AppType != "wordpress" {
+		return nil, fmt.Errorf("install %s is %s, not WordPress", installID, inst.AppType)
+	}
+	installPath, osUser, missing := wpInstallTarget(ctx, cfg, inst)
+	if missing != "" {
+		return nil, fmt.Errorf("install %s: %s", installID, missing)
+	}
+	return runWPIntegrityCheck(ctx, cfg.Agent, cfg.WPChecksums, installPath, osUser)
+}
+
+func finishWPIntegrityRun(run *models.WPIntegrityRun, res *WPIntegrityResult, err error) {
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	run.State = models.WPIntegrityStateFailed
@@ -223,7 +252,7 @@ func finishWPIntegrityRun(run *models.WPIntegrityRun, res *wpIntegrityResult, er
 // runWPIntegrityCheck reads the install, fetches the checksums and has the
 // agent compare. WordPress.org not answering for the core fails the check;
 // for a plugin it only leaves that plugin unverified.
-func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChecksumSource, installPath, osUser string) (*wpIntegrityResult, error) {
+func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChecksumSource, installPath, osUser string) (*WPIntegrityResult, error) {
 	raw, err := ag.Call(ctx, agentwire.WPIntegrityInventoryCmd, agentwire.WPIntegrityInventoryParams{InstallPath: installPath, OSUser: osUser})
 	if err != nil {
 		return nil, fmt.Errorf("read the install: %w", err)
@@ -232,9 +261,9 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 	if err := json.Unmarshal(raw, &inv); err != nil {
 		return nil, fmt.Errorf("read the install: %w", err)
 	}
-	res := &wpIntegrityResult{
+	res := &WPIntegrityResult{
 		Version: inv.Version, Locale: inv.Locale, CoreStatus: wpStatusUnverified,
-		Core: []agentwire.WPIntegrityFinding{}, Plugins: []wpIntegrityPluginResult{},
+		Core: []agentwire.WPIntegrityFinding{}, Plugins: []WPIntegrityPluginResult{},
 		MUPlugins: inv.MUPlugins, DropIns: inv.DropIns, PluginFiles: inv.PluginFiles, Themes: inv.Themes,
 	}
 
@@ -247,7 +276,7 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 		}
 	}
 
-	plugins := make([]wpIntegrityPluginResult, len(inv.Plugins))
+	plugins := make([]WPIntegrityPluginResult, len(inv.Plugins))
 	sums := map[string]map[string][]string{}
 	var bundled []string
 	var mu sync.Mutex
@@ -269,7 +298,7 @@ func runWPIntegrityCheck(ctx context.Context, ag agent.AgentInterface, src WPChe
 			continue
 		}
 		wg.Add(1)
-		go func(r *wpIntegrityPluginResult) {
+		go func(r *WPIntegrityPluginResult) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()

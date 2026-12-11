@@ -90,7 +90,9 @@ type fakeIntegrityRuns struct {
 	pruned chan string
 }
 
-func newFakeIntegrityRuns() *fakeIntegrityRuns { return &fakeIntegrityRuns{pruned: make(chan string, 4)} }
+func newFakeIntegrityRuns() *fakeIntegrityRuns {
+	return &fakeIntegrityRuns{pruned: make(chan string, 4)}
+}
 
 func (r *fakeIntegrityRuns) Create(_ context.Context, run *models.WPIntegrityRun) error {
 	r.mu.Lock()
@@ -425,7 +427,7 @@ func TestWPIntegrityRunViewAndFinish(t *testing.T) {
 		t.Errorf("failed finish = %s len %d", run.State, len(run.ErrorText))
 	}
 
-	huge := &wpIntegrityResult{MUPlugins: []string{strings.Repeat("m", wpIntegrityMaxReportSz)}}
+	huge := &WPIntegrityResult{MUPlugins: []string{strings.Repeat("m", wpIntegrityMaxReportSz)}}
 	run = &models.WPIntegrityRun{}
 	finishWPIntegrityRun(run, huge, nil)
 	if run.State != models.WPIntegrityStateFailed || run.Result != nil {
@@ -433,7 +435,7 @@ func TestWPIntegrityRunViewAndFinish(t *testing.T) {
 	}
 
 	run = &models.WPIntegrityRun{}
-	finishWPIntegrityRun(run, &wpIntegrityResult{Version: "7.2", CoreStatus: wpStatusOK}, nil)
+	finishWPIntegrityRun(run, &WPIntegrityResult{Version: "7.2", CoreStatus: wpStatusOK}, nil)
 	if run.State != models.WPIntegrityStateDone || run.Result == nil || !strings.Contains(*run.Result, `"version":"7.2"`) {
 		t.Errorf("done finish = %s %v", run.State, run.Result)
 	}

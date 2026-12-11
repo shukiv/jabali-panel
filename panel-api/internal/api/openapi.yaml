@@ -3231,6 +3231,40 @@ paths:
         "403": { description: "forbidden: admin only, when the destination domain belongs to a different account than the install" }
         "404": { description: "source_install_not_found or domain_not_found (unknown or owned by another account)" }
 
+  /applications/{id}/integrity-check:
+    get:
+      tags: [Applications]
+      summary: Latest WordPress file integrity check
+      description: >-
+        The newest check of a WordPress install, or run null when none has run.
+        result lists core files that differ from WordPress.org (modified,
+        missing, unexpected, not_regular, too_large), each plugin's status
+        (ok, changed, unverified with a reason), and the mu-plugins, drop-ins,
+        loose plugin files and themes, which have no published checksums.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "{run: null | {id, state: running|done|failed, error, started_at, finished_at, result}}" }
+        "400": { description: integrity_check_only_for_wordpress }
+        "404": { description: install_not_found (unknown or owned by another account) }
+    post:
+      tags: [Applications]
+      summary: Start a WordPress file integrity check
+      description: >-
+        Compares the install's core and plugin files with the checksums
+        WordPress.org publishes for the installed versions. Runs in the
+        background and never runs the site's code; read the result with GET.
+        Read-only: nothing is changed.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "202": { description: "Started: {run}" }
+        "400": { description: integrity_check_only_for_wordpress }
+        "404": { description: install_not_found (unknown or owned by another account) }
+        "409": { description: integrity_check_running }
+        "429": { description: Too many requests }
+        "503": { description: integrity_check_unavailable }
+
   /applications/{id}/magic-link:
     post:
       tags: [Applications]

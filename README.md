@@ -395,8 +395,8 @@ jabali admin             backfill-usernames|purge-orphan-identities|
                          rebuild-kratos|relabel-identifiers|slice-cutover
 jabali aide              check|rebuild|status
 jabali app               cache|cache-doctor|cache-doctor-run|clone|delete|e2e|
-                         get|install|list|magic-link|refresh-cache-plugin|
-                         registry|scan
+                         get|install|integrity-check|list|magic-link|
+                         refresh-cache-plugin|registry|scan
 jabali apparmor          flip-mature|status
 jabali appsec            exclusion|explain|flarum-sync|host-mode|render-config
 jabali audit             prune|query|verify

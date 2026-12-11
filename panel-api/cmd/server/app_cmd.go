@@ -42,6 +42,7 @@ func newAppCmd() *cobra.Command {
 		newAppCacheDoctorCmd(),
 		newAppCacheDoctorRunCmd(),
 		newAppCloneCmd(),
+		newAppIntegrityCheckCmd(),
 		newAppMagicLinkCmd(),
 		newAppDeleteCmd(),
 		newAppE2ECmd(),
