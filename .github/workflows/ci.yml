@@ -328,6 +328,7 @@ jobs:
           php --version | head -1
           find . -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null
           bash bin/check-version.sh
+          bash tests/test-svn-deploy.sh
           failed=0
           for t in tests/test-*.php; do
             echo "::group::$(basename "$t")"
