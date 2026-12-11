@@ -42,6 +42,31 @@ for its other sites. At the default settings (20 workers, 10 per site) only one 
 fits; a second request is refused with "no room". The domain page shows the workers left and
 whether the master is running.
 
+### Pool INI overrides
+
+An administrator can set php.ini directives for one pool under PHP Manager → FPM Pools → the
+pool → INI overrides, or with `jabali php pool ini add`. A pool can set only these directives:
+
+- Values: `memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`,
+  `max_input_vars`, `max_input_time`, `date.timezone`, `opcache.memory_consumption`,
+  `opcache.max_accelerated_files`, `opcache.revalidate_freq`, `opcache.jit`,
+  `opcache.jit_buffer_size` and `opcache.file_cache`.
+- On/off flags: `display_errors`, `log_errors`, `file_uploads`, `opcache.enable` and
+  `opcache.validate_timestamps`.
+
+Any other directive is refused when you save it, with a message that names it. `open_basedir`,
+`disable_functions`, `extension_dir` and `zend_extension` can never be set in a pool.
+
+A flag takes `on` or `off`. `opcache.enable` is a flag: if you add it as a value with `On`,
+`1`, `true` or `yes` (or `Off`, `0`, `false`, `no`), it is saved as the flag `on` (or `off`).
+`opcache.file_cache` is a value, `on` or `off`. `opcache.memory_consumption` and
+`opcache.jit_buffer_size` take a number with an optional `K`, `M` or `G`, and
+`opcache.max_accelerated_files` takes a number.
+
+An override saved before these checks that the pool cannot use is left out when the pool is
+applied, and the panel log names it. The pool's other overrides still apply. A change to an
+OPcache size, JIT or the file cache restarts the pool's PHP master, so it takes effect at once.
+
 ## Per-version extensions
 
 `/jabali-admin/php-pools` → Extensions tab. Server-wide enable/disable for each extension on each installed PHP version. The agent's `phpext` package handles install/remove via `phpenmod`/`phpdismod`, then issues a graceful FPM reload.

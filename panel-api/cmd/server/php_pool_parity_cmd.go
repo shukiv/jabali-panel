@@ -262,11 +262,11 @@ func newPHPPoolIniAddCmd() *cobra.Command {
 			if kind != "value" && kind != "flag" {
 				return fmt.Errorf("--kind must be value|flag")
 			}
-			v, problem := phppoolops.ValidIniOverride(directive, kind, value)
+			k, v, problem := phppoolops.ValidIniOverride(directive, kind, value)
 			if problem != "" {
-				return fmt.Errorf("--value: %s", problem)
+				return fmt.Errorf("refused: %s", problem)
 			}
-			value = v
+			kind, value = k, v
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
 			poolRepo := repository.NewPHPPoolRepository(sharedDB)
@@ -307,11 +307,11 @@ func newPHPPoolIniUpdateCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("override not found: %w", err)
 			}
-			v, problem := phppoolops.ValidIniOverride(ov.Directive, ov.Kind, value)
+			k, v, problem := phppoolops.ValidIniOverride(ov.Directive, ov.Kind, value)
 			if problem != "" {
-				return fmt.Errorf("--value: %s", problem)
+				return fmt.Errorf("refused: %s", problem)
 			}
-			ov.Value = v
+			ov.Kind, ov.Value = k, v
 			if err := ovRepo.Update(ctx, ov); err != nil {
 				return fmt.Errorf("update override: %w", err)
 			}

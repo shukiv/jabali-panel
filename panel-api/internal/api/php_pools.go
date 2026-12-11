@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpinidirectives"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -698,12 +699,12 @@ func (h *phpPoolHandler) createIniOverride(c *gin.Context) {
 		})
 		return
 	}
-	value, problem := phppoolops.ValidIniOverride(req.Directive, req.Kind, req.Value)
+	kind, value, problem := phppoolops.ValidIniOverride(req.Directive, req.Kind, req.Value)
 	if problem != "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
+		c.JSON(http.StatusBadRequest, gin.H{"error": iniOverrideErrorCode(req.Directive), "detail": problem})
 		return
 	}
-	req.Value = value
+	req.Kind, req.Value = kind, value
 
 	// Create ini override record
 	now := time.Now().UTC()
@@ -734,6 +735,15 @@ func (h *phpPoolHandler) createIniOverride(c *gin.Context) {
 	go h.reconcilePoolAsync(*pool)
 
 	c.JSON(http.StatusCreated, override)
+}
+
+// iniOverrideErrorCode is the error code for an override ValidIniOverride
+// refused: its directive is not one a pool may set, or its value is wrong.
+func iniOverrideErrorCode(directive string) string {
+	if !phpinidirectives.Allowed(directive) {
+		return "invalid_directive"
+	}
+	return "invalid_value"
 }
 
 // ---- INI Overrides: Update ----
@@ -791,9 +801,9 @@ func (h *phpPoolHandler) updateIniOverride(c *gin.Context) {
 		return
 	}
 
-	value, problem := phppoolops.ValidIniOverride(override.Directive, override.Kind, req.Value)
+	kind, value, problem := phppoolops.ValidIniOverride(override.Directive, override.Kind, req.Value)
 	if problem != "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
+		c.JSON(http.StatusBadRequest, gin.H{"error": iniOverrideErrorCode(override.Directive), "detail": problem})
 		return
 	}
 	req.Value = value
@@ -801,8 +811,9 @@ func (h *phpPoolHandler) updateIniOverride(c *gin.Context) {
 	// Capture old value for audit logging
 	oldValue := override.Value
 
-	// Update the value
+	// Update the value; a flag directive saved as a value becomes the flag.
 	override.Value = req.Value
+	override.Kind = kind
 	override.UpdatedAt = time.Now().UTC()
 
 	if err := h.cfg.PHPPoolIniOverrides.Update(ctx, override); err != nil {

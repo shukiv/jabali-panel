@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpinidirectives"
 	"golang.org/x/sys/unix"
 )
 
@@ -142,37 +143,13 @@ var phpPoolUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // depth against a malformed slug ever reaching a filesystem path.
 var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
 
-// adminValueAllowlist is the set of allowed php_admin_value directives.
-var adminValueAllowlist = map[string]bool{
-	"memory_limit":        true,
-	"upload_max_filesize": true,
-	"post_max_size":       true,
-	"max_execution_time":  true,
-	"max_input_vars":      true,
-	"max_input_time":      true,
-	"date.timezone":       true,
-	// GH #1332 OPcache / JIT controls (per-pool = per-user,version). Values
-	// are clamped/validated by the panel endpoint before they reach here; this
-	// allowlist is the final gate on the directive NAMES. opcache.jit takes a
-	// CRTO string ("tracing"/"function"/"off"); the others are byte/int sizes.
-	"opcache.memory_consumption":    true,
-	"opcache.max_accelerated_files": true,
-	"opcache.revalidate_freq":       true,
-	"opcache.jit":                   true,
-	"opcache.jit_buffer_size":       true,
-	// on/off only; the agent renders the slug's own folder for on.
-	"opcache.file_cache": true,
-}
+// adminValueAllowlist is the set of allowed php_admin_value directives. The
+// list lives in internal/phpinidirectives, which panel-api checks too before
+// it saves or sends an override; this agent check stays the last gate.
+var adminValueAllowlist = phpinidirectives.AdminValues
 
 // adminFlagAllowlist is the set of allowed php_admin_flag directives.
-var adminFlagAllowlist = map[string]bool{
-	"display_errors": true,
-	"log_errors":     true,
-	"file_uploads":   true,
-	// GH #1332 OPcache on/off + timestamp validation (per-pool).
-	"opcache.enable":              true,
-	"opcache.validate_timestamps": true,
-}
+var adminFlagAllowlist = phpinidirectives.AdminFlags
 
 // defaultDisableFunctions is the GH #401 command-exec lockdown: the safe,
 // non-overridable php_admin_value[disable_functions] applied to every pool
@@ -184,12 +161,7 @@ const defaultDisableFunctions = "exec,passthru,shell_exec,system,proc_open,popen
 
 // forbiddenDirectives are directives that must never appear in overrides,
 // even if they pass the allowlist check. Belt-and-suspenders defense.
-var forbiddenDirectives = map[string]bool{
-	"open_basedir":      true,
-	"disable_functions": true,
-	"extension_dir":     true,
-	"zend_extension":    true,
-}
+var forbiddenDirectives = phpinidirectives.Forbidden
 
 // beltAndSuspendersCheck performs a final check on directive names to ensure
 // no jailbreak-relevant directives slip through.
@@ -244,7 +216,7 @@ func validatePoolIniOverrides(values, flags []KV) *agentwire.AgentError {
 		}
 		// OPcache sizing goes into an ini file the master reads at startup
 		// (GH #2466): only a plain size, count or JIT mode word.
-		if !validOpcacheStartupValue(av.Name, av.Value) {
+		if !phpinidirectives.ValidStartupValue(av.Name, av.Value) {
 			return &agentwire.AgentError{
 				Code:    agentwire.CodeInvalidArgument,
 				Message: fmt.Sprintf("admin_value %s: invalid value %q", av.Name, av.Value),
@@ -345,11 +317,13 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 	}
 
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
-	// A dedicated master that systemd gave up on (start limit) refuses both
-	// reload and restart until its failure is cleared (GH #2680 C).
-	if dedicatedMasterSlugRE.MatchString(username) {
-		_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
-	}
+	// A master that systemd gave up on (start limit) refuses both reload and
+	// restart until its failure is cleared (GH #2680 C). And a deliberate
+	// restart must not count toward that limit: each change to an OPcache
+	// startup directive restarts the master, and a few quick saves would
+	// leave it failed, the sites' PHP down (GH #2698). So clear it first, for
+	// every master. It fails harmlessly for a unit systemd hasn't loaded yet.
+	_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
 
 	// Try reload if versions match and oldVersion is not empty.
 	if oldVersion == newVersion && oldVersion != "" {

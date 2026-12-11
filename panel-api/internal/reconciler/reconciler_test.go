@@ -2694,7 +2694,8 @@ func TestApplyPHPPool_CarriesIniOverrides(t *testing.T) {
 	p := applyCallParams(t, agent)
 	require.Equal(t, []map[string]string{{"name": "memory_limit", "value": "256M"}},
 		p["admin_values"], "sweep must carry the pool's php_admin_value overrides")
-	require.Equal(t, []map[string]string{{"name": "display_errors", "value": "On"}},
+	// Sent as the agent takes a flag: lowercase on/off (GH #2698).
+	require.Equal(t, []map[string]string{{"name": "display_errors", "value": "on"}},
 		p["admin_flags"], "sweep must carry the pool's php_admin_flag overrides")
 }
 

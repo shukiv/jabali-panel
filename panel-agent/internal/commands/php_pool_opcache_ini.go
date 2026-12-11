@@ -4,38 +4,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpinidirectives"
 )
 
-// OPcache sizing per pool (GH #2466). The FPM master allocates OPcache's
-// shared memory, its file table and the JIT buffer once, at startup, from
-// php.ini and the scan dirs, before it reads any pool. A pool's
-// php_admin_value is applied later, in each worker, so a value there for one
-// of these directives changes nothing: every master on a box ran with the
-// server-wide 15-jabali-opcache.ini, whatever its pool said (PHP 8.5 refuses
-// opcache.memory_consumption there outright). opcache.jit belongs here too:
-// JIT can only be switched on at startup.
-//
-// So a pool's override for these goes into its own scan dir instead,
-// /etc/php/<ver>/jabali-ext/<slug>, which fpm-exec adds after the FPM conf.d:
-// the master reads it at startup and it wins over the server-wide value.
-//
-// Each value must match its pattern: a size (an optional K/M/G suffix, which
-// PHP's own parsing accepts and an admin's raw override may carry), a count,
-// or a JIT mode word or number. Nothing an ini file could read as more.
-var opcacheStartupDirectives = map[string]*regexp.Regexp{
-	"opcache.memory_consumption":    regexp.MustCompile(`^[0-9]{1,9}[KMGkmg]?$`),
-	"opcache.max_accelerated_files": regexp.MustCompile(`^[0-9]{1,9}$`),
-	"opcache.jit_buffer_size":       regexp.MustCompile(`^[0-9]{1,9}[KMGkmg]?$`),
-	"opcache.jit":                   regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`),
-	// The admin's on/off for the pool's OPcache file cache. The value is never
-	// a path: on renders the slug's own folder under opcacheFileCacheRoot.
-	"opcache.file_cache": regexp.MustCompile(`^(on|off)$`),
-}
+// OPcache sizing per pool (GH #2466). The FPM master reads these directives
+// only at startup, so a pool's override for one goes into its own scan dir,
+// /etc/php/<ver>/jabali-ext/<slug>, which fpm-exec adds after the FPM conf.d.
+// The directives and the pattern each value must match live in
+// internal/phpinidirectives (OpcacheStartup), shared with panel-api.
+// opcache.file_cache is on/off: on renders the slug's own folder under
+// opcacheFileCacheRoot, never a path from the panel.
+var opcacheStartupDirectives = phpinidirectives.OpcacheStartup
 
-const opcacheFileCacheDirective = "opcache.file_cache"
+const opcacheFileCacheDirective = phpinidirectives.OpcacheFileCache
 
 // opcacheFileCacheRoot holds one folder per slug for opcache.file_cache. It is
 // root-owned; fpm-pre-start empties and recreates the slug's folder, owned by
@@ -47,14 +31,6 @@ const phpPoolOpcacheIniName = "30-jabali-opcache.ini"
 
 func phpPoolOpcacheIniPath(version, slug string) string {
 	return filepath.Join(phpEtcRoot, version, "jabali-ext", slug, phpPoolOpcacheIniName)
-}
-
-// validOpcacheStartupValue reports whether value is well-formed for a startup
-// directive. These values are written into an ini file, so only plain sizes,
-// counts and JIT mode words pass.
-func validOpcacheStartupValue(name, value string) bool {
-	re, ok := opcacheStartupDirectives[name]
-	return !ok || re.MatchString(value)
 }
 
 // splitOpcacheStartupValues separates the startup-only OPcache directives from
