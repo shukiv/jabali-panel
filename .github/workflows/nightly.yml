@@ -28,6 +28,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+          # Same key as ci.yml's "Go tests + vet" job (see the note there): this
+          # run on main saves the full vet + race build cache that PRs restore.
+          cache-dependency-path: |
+            go.sum
+            Makefile
       - run: make vet
       - run: make test
 

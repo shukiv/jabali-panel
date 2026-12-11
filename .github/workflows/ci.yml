@@ -90,6 +90,15 @@ jobs:
           # run (JAB-238); the tar-layer conflict noted here historically
           # was specific to the old runner's persistent $GOMODCACHE.
           cache: true
+          # Own cache key, shared only with nightly.yml's go job. Every job using
+          # setup-go used to share one key, and the first job to save it on main
+          # owned it: the release workflow's migrations gate (one package) saved
+          # a 63 MB cache that this job then restored and could never replace.
+          # The nightly run on main builds exactly what this job builds, so the
+          # cache it saves is the full vet + race build.
+          cache-dependency-path: |
+            go.sum
+            Makefile
       - name: go vet
         run: make vet
       # The race suite and the authorization sweeps run at the same time. The
