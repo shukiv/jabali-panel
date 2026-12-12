@@ -294,6 +294,13 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	out.RestoredPostgresDBs = pgDBs
 	out.Applied = applied
 	out.Warnings = append(out.Warnings, warnings...)
+	// A stage the apply failed (a home copy stopped on the disk quota)
+	// carries its explanation; an uploaded restore reports warnings only.
+	for _, st := range stageResults {
+		if st.Status == backup.StageStatusFailed && st.Error != "" {
+			out.Warnings = append(out.Warnings, st.Name+": "+st.Error)
+		}
+	}
 	if enf.Claims != nil {
 		out.setClaims(enf.Claims)
 	}

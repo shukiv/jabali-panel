@@ -93,8 +93,13 @@ func TestAccountRestore_QuotaStopIsExplained(t *testing.T) {
 
 	applied, warnings := applyAccountRestore(context.Background(), root, me, backup.ManifestUser{Username: me}, stages, results, restoreEnforcement{})
 
-	if !slices.Contains(warnings, "home: "+restoreQuotaStop) {
-		t.Errorf("warnings %q, want the quota message", warnings)
+	// The home stage fails with the explanation; the panel reports the
+	// restore partial (or failed) and shows it.
+	if results[0].Status != backup.StageStatusFailed || results[0].Error != restoreQuotaStop {
+		t.Errorf("home stage %+v, want failed with the quota message", results[0])
+	}
+	if hasWarning(warnings, "home:") {
+		t.Errorf("warnings %q repeat the stage's message", warnings)
 	}
 	if hasWarning(applied, "home →") {
 		t.Errorf("a stopped copy is reported as applied: %q", applied)

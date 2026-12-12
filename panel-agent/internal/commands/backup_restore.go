@@ -658,12 +658,18 @@ func applyAccountRestore(
 				continue
 			} else if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--delete", "--whole-file"}, src, dst); err != nil {
 				// Files copied before the stop still get the owner and
-				// docroot group fixes below.
-				msg := copyStopped(ctx, err, out, "restore", "restored")
-				if msg == "" {
-					msg = fmt.Sprintf("rsync: %v", err)
+				// docroot group fixes below. A copy stopped on the disk
+				// quota or a stall fails the home stage itself, with the
+				// explanation, so the restore reports partial (or failed).
+				switch msg := copyStopped(ctx, err, out, "restore", "restored"); {
+				case msg != "" && i < len(stageResults):
+					stageResults[i].Status = backup.StageStatusFailed
+					stageResults[i].Error = msg
+				case msg != "":
+					warnings = append(warnings, "home: "+msg)
+				default:
+					warnings = append(warnings, fmt.Sprintf("home: rsync: %v", err))
 				}
-				warnings = append(warnings, "home: "+msg)
 				copied = false
 			}
 			// The user's own copy needs no chown, and the files kept stay

@@ -95,6 +95,34 @@ func TestRunAccountRestoreJob_PartialStagesSealPartial(t *testing.T) {
 	}
 }
 
+// A home copy stopped on the account's disk quota fails the home stage with
+// the explanation: the job seals partial and shows it on the row and in its log.
+func TestRunAccountRestoreJob_StoppedHomeCopySealsPartial(t *testing.T) {
+	const quota = "The restore stopped because the account reached its disk quota. " +
+		"Raise the account's disk quota or free some space, then run the restore again; files already restored are kept."
+	reply, _ := json.Marshal(map[string]any{
+		"job_id": "job-1",
+		"stages": []map[string]any{
+			{"name": "db", "status": "ok"},
+			{"name": "home", "status": "failed", "error": quota},
+		},
+	})
+	jobs := newSealCapture()
+	h := &backupHandler{cfg: BackupHandlerConfig{Jobs: jobs, Agent: restoreAgent{reply: reply}}}
+	h.runAccountRestoreJob("job-1", &models.BackupDestination{ID: "d1", Kind: "local"}, map[string]any{})
+	jobs.wait(t)
+	if jobs.status != models.BackupJobStatusPartial {
+		t.Errorf("status = %q, want partial", jobs.status)
+	}
+	if jobs.errText != "home: "+quota {
+		t.Errorf("error text %q, want the home stage's explanation", jobs.errText)
+	}
+	job := &models.BackupJob{Kind: models.BackupJobKindAccountRestore, Status: jobs.status, ManifestJSON: jobs.manifest}
+	if log := formatRestoreLog(job); !strings.Contains(log, "[FAILED] home: "+quota) {
+		t.Errorf("restore log does not show it:\n%s", log)
+	}
+}
+
 func TestRunSelectiveRestoreJob_PersistsOutcomeForTheDrawer(t *testing.T) {
 	jobs := newSealCapture()
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
