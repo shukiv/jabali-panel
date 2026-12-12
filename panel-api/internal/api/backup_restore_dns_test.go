@@ -67,6 +67,17 @@ func (r *rdRecords) Create(_ context.Context, rec *models.DNSRecord) error {
 	return nil
 }
 
+func (r *rdRecords) Update(_ context.Context, rec *models.DNSRecord) error {
+	for i := range r.rows {
+		if r.rows[i].ID == rec.ID {
+			r.rows[i] = *rec
+			return nil
+		}
+	}
+	r.rows = append(r.rows, *rec)
+	return nil
+}
+
 func (r *rdRecords) userRecords(zoneID string) []string {
 	var out []string
 	for _, x := range r.rows {
@@ -169,6 +180,27 @@ func TestRestoreBundleDNS_AddsTheBackupsRecordsOnceTheZoneExists(t *testing.T) {
 	// are in before the conflict checks run.
 	if f.zones.lookups["d1"] < 4 {
 		t.Fatalf("zone looked up %d times, want a settle look after it appeared", f.zones.lookups["d1"])
+	}
+}
+
+func TestRestoreBundleDNS_RestoresDisabledRecord(t *testing.T) {
+	fastRestoreDNSWait(t, time.Second)
+	f := newRDFixture()
+	disabled := rec("off", "TXT", "v=disabled")
+	disabled.IsEnabled = false
+	_, warnings := f.run(t, false, disabled)
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", warnings)
+	}
+	var restored *models.DNSRecord
+	for i := range f.records.rows {
+		if f.records.rows[i].Name == "off" {
+			restored = &f.records.rows[i]
+			break
+		}
+	}
+	if restored == nil || restored.IsEnabled {
+		t.Fatalf("disabled backup record was not restored disabled: %+v", restored)
 	}
 }
 

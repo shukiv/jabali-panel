@@ -578,6 +578,16 @@ func (s *Scheduler) enqueueBackup(ctx context.Context, sched models.BackupSchedu
 // that user's destinations (nil when unresolvable or not wired).
 func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.BackupSchedule, user *models.User, pkg *models.HostingPackage, dest *models.BackupDestination, runID string) bool {
 	logger := s.deps.Log.With("schedule_id", sched.ID, "user_id", user.ID, "destination_id", dest.ID, "run_id", runID)
+	// JAB-361: skip if a job for this exact (schedule, destination, user) target
+	// is already queued or running. Check before retention handling so a tick
+	// that will be skipped cannot forget an existing backup.
+	if pending, perr := s.deps.Jobs.HasPendingForTarget(ctx, sched.ID, dest.ID, user.ID); perr != nil {
+		logger.Error("check pending backup_job failed", "err", perr)
+		return false
+	} else if pending {
+		logger.Info("scheduled backup skipped: a job for this target is already queued/running")
+		return false
+	}
 	// Retention cap (GH #454): honour the tenant's package policy on scheduled
 	// backups, matching the on-demand path. Only enforced when the package repo
 	// is wired AND the plan actually caps backups; otherwise the scheduled
@@ -597,18 +607,6 @@ func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.Backu
 				return false
 			}
 		}
-	}
-	// JAB-361: skip if a job for this exact (schedule, destination, user) target
-	// is already queued or running. A slow/dead destination holds each slot for
-	// the finalizer's 4h stall window, so without this the cadence piles up
-	// duplicate jobs faster than they drain — the queue grows unbounded and real
-	// tenant backups starve for days behind the grind.
-	if pending, perr := s.deps.Jobs.HasPendingForTarget(ctx, sched.ID, dest.ID, user.ID); perr != nil {
-		logger.Error("check pending backup_job failed", "err", perr)
-		return false
-	} else if pending {
-		logger.Info("scheduled backup skipped: a job for this target is already queued/running")
-		return false
 	}
 	schedID := sched.ID
 	rid := runID

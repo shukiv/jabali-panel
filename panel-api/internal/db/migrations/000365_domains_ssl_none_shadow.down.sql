@@ -1,0 +1,1 @@
+-- No-op: the migration corrects derived data that cannot be safely reconstructed.

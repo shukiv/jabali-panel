@@ -33,6 +33,9 @@ type DoctorItem = {
   host?: string;
   healthy: boolean;
   drifted: boolean;
+  stale_options?: number;
+  stale_option_names?: string[];
+  stale_repaired?: boolean;
   repaired?: boolean;
   refreshed?: boolean;
   error?: string;
@@ -101,9 +104,12 @@ const itemColumns: ColumnsType<DoctorItem> = [
     dataIndex: "error",
     key: "error",
     render: (err: string | undefined, r) =>
-      err ? (
+      err || (r.stale_options ?? 0) > 0 ? (
         <Typography.Text type={r.repaired || r.refreshed ? "secondary" : "danger"} style={{ fontSize: 12 }}>
-          {err}
+          {err ? <>{err}{(r.stale_options ?? 0) > 0 ? "; " : ""}</> : null}
+          {(r.stale_options ?? 0) > 0
+            ? `stale cached options: ${r.stale_options} (${(r.stale_option_names ?? []).join(", ")})${r.stale_repaired ? " — cleared" : ""}`
+            : null}
           {r.drifted && !r.repaired ? " — run Repair, or toggle the site's cache off/on." : ""}
         </Typography.Text>
       ) : (

@@ -1,8 +1,10 @@
 package domainops
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -86,6 +88,23 @@ func (s *createStore) SetSharedCertificate(_ context.Context, id string, certID 
 	s.shared = append(s.shared, id+"|"+*certID+"|"+mode)
 	return nil
 }
+
+func (s *createStore) UpdateSSLMode(_ context.Context, id string, mode string) error {
+	for _, d := range s.created {
+		if d.ID == id {
+			d.SSLMode = mode
+			d.SSLEnabled = models.SSLEnabledForMode(mode)
+		}
+	}
+	return nil
+}
+
+type failingSSLModeStore struct {
+	*createStore
+	err error
+}
+
+func (s *failingSSLModeStore) UpdateSSLMode(context.Context, string, string) error { return s.err }
 
 type createOwners map[string]*models.User
 
@@ -334,4 +353,39 @@ func TestCreate(t *testing.T) {
 			t.Fatalf("want UserID u1, got %v %v", err, res)
 		}
 	})
+}
+
+func TestCreateContinuesWhenSSLShadowUpdateFails(t *testing.T) {
+	ctx := context.Background()
+	uname := "alice"
+	owner := &models.User{ID: "u1", Username: &uname}
+	store := &failingSSLModeStore{createStore: newCreateStore(), err: errors.New("update unavailable")}
+	var logs bytes.Buffer
+	d := CreateDeps{
+		Domains:   store,
+		Users:     createOwners{"u1": owner},
+		Ownership: ownershipPolicy{require: false},
+		Log:       slog.New(slog.NewTextHandler(&logs, nil)),
+	}
+	var hooks hookLog
+	in := CreateInput{
+		OwnerID:      "u1",
+		Name:         "shop.example.com",
+		SSLMode:      models.SSLModeNone,
+		MailProvider: models.MailProviderNone,
+	}
+
+	res, err := Create(ctx, d, hooks.hooks(), in)
+	if err != nil {
+		t.Fatalf("create should continue after SSL shadow update failure: %v", err)
+	}
+	if len(store.created) != 1 || res.Domain != store.created[0] {
+		t.Fatalf("domain was not retained: result=%+v created=%v", res, store.created)
+	}
+	if got := strings.Join(hooks.calls, ","); got != "inline-ssl,schedule" {
+		t.Fatalf("post-create hooks did not run: %s", got)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "domain=shop.example.com") || !strings.Contains(logs.String(), "update unavailable") {
+		t.Fatalf("expected warning with domain and update error, got %q", logs.String())
+	}
 }

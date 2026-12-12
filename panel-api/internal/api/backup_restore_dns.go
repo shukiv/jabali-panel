@@ -263,7 +263,7 @@ func restoreZoneRecords(ctx context.Context, d RestoreDNSDeps, srv *models.Serve
 			warnings = append(warnings, fmt.Sprintf("dns %s: record %s not restored: %v", domain.Name, label, err))
 			continue
 		}
-		if err := d.Records.Create(ctx, r); err != nil {
+		if err := createDNSRecord(ctx, d.Records, r); err != nil {
 			if errors.Is(err, repository.ErrConflict) {
 				already++
 				continue
