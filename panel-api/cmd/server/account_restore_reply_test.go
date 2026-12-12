@@ -120,3 +120,25 @@ func TestPrintFailedRestoreStages(t *testing.T) {
 		t.Errorf("printed %q, want %q", got, want)
 	}
 }
+
+// `jabali backup account-restore` prints each failed stage to stderr, one
+// line each, and fails; a restore with no failed stage succeeds and prints
+// nothing there.
+func TestFailedRestoreStages_FailTheCommand(t *testing.T) {
+	var buf bytes.Buffer
+	raw := `{"stages":[{"name":"db","status":"ok"},{"name":"home","status":"failed","error":"The restore stopped because the account reached its disk quota."},{"name":"mail","status":"failed","error":"maildir: no space"}]}`
+	err := failedRestoreStages(&buf, json.RawMessage(raw))
+	if err == nil || !strings.Contains(err.Error(), "2 stage(s) failed") {
+		t.Errorf("err %v, want 2 failed stages", err)
+	}
+	want := "  restore stage failed: home: The restore stopped because the account reached its disk quota.\n" +
+		"  restore stage failed: mail: maildir: no space\n"
+	if buf.String() != want {
+		t.Errorf("printed %q, want %q", buf.String(), want)
+	}
+
+	buf.Reset()
+	if err := failedRestoreStages(&buf, json.RawMessage(`{"stages":[{"name":"home","status":"ok"}]}`)); err != nil || buf.Len() != 0 {
+		t.Errorf("all stages ok: err %v, printed %q", err, buf.String())
+	}
+}

@@ -319,6 +319,29 @@ func printFailedRestoreStages(w io.Writer, stages []restoreReplyStage) {
 	}
 }
 
+// failedRestoreStages prints one line to w for each stage of the agent's
+// restore reply raw that failed, and then returns an error, so the command
+// exits 1. A reply with no failed stage returns nil.
+func failedRestoreStages(w io.Writer, raw json.RawMessage) error {
+	var resp struct {
+		Stages []restoreReplyStage `json:"stages"`
+	}
+	if json.Unmarshal(raw, &resp) != nil {
+		return nil
+	}
+	failed := 0
+	for _, s := range resp.Stages {
+		if s.Status == "failed" {
+			failed++
+		}
+	}
+	if failed == 0 {
+		return nil
+	}
+	printFailedRestoreStages(w, resp.Stages)
+	return fmt.Errorf("the restore did not finish: %d stage(s) failed", failed)
+}
+
 func handleRestoreReply(w io.Writer, raw json.RawMessage, apply bool,
 	applyMeta func(json.RawMessage), ensureUser func(accountRestoreUserBlock) error) {
 	var resp struct {
@@ -518,6 +541,12 @@ Examples:
 				func(u accountRestoreUserBlock) error { return ensurePanelUserRow(ctx, cmd, u) })
 			if applyFlag {
 				regrantRestoredPostgresCLI(ctx, cmd.OutOrStdout(), ag, raw, resolvedID)
+			}
+			// The metadata is applied above whatever failed; a failed stage
+			// still fails the command. Its lines say what failed, so no usage.
+			if err := failedRestoreStages(cmd.ErrOrStderr(), raw); err != nil {
+				cmd.SilenceUsage = true
+				return err
 			}
 			return nil
 		},

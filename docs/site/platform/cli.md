@@ -167,6 +167,8 @@ jabali backup schedule run-now <id>
 jabali backup account-restore --user alice --snapshot <id> --destination <name> --force
 ```
 
+`jabali backup account-restore` exits with status 1 when a restore stage fails, for example a home copy stopped at the account's disk quota. It prints one `restore stage failed: <stage>: <reason>` line per failed stage to stderr; the account's panel settings from the backup are still applied.
+
 ### Updates, repair and support
 
 ```bash

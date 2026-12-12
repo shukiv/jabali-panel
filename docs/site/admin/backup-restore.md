@@ -489,3 +489,5 @@ refuses it (`agent_update_required`).
 jabali backup account-restore --user <username> --snapshot <id> --destination recovery --force
 jabali system restore --remote-url <restic-repo-url> --credentials-ref /root/recovery.env --password-file /root/restic.password --snapshot <id> --force
 ```
+
+When a stage fails, for example a home copy that stopped at the account's disk quota, `jabali backup account-restore` still applies the account's panel settings from the backup. It then prints one `restore stage failed: <stage>: <reason>` line per failed stage to stderr and exits with status 1.
