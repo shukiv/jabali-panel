@@ -426,6 +426,8 @@ func (a *API) release(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := a.DNS.RemoveLabel(ctx, l.Label); err != nil {
 		a.Log.Error("release: dns", "label", l.Label, "err", err)
+		writeErr(w, http.StatusInternalServerError, "dns_failed", "could not remove the hostname records — retry release")
+		return
 	}
 	if err := a.Store.RevokeLabel(l.Label, l.Email); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "try again later")

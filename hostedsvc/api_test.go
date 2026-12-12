@@ -22,6 +22,7 @@ type fakeDNS struct {
 	a          map[string]string
 	wildcard   map[string]string
 	challenges map[string]string
+	removeErr  error
 }
 
 func newFakeDNS() *fakeDNS {
@@ -54,6 +55,9 @@ func (f *fakeDNS) ClearChallenge(_ context.Context, label string) error {
 func (f *fakeDNS) RemoveLabel(_ context.Context, label string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	delete(f.a, label)
 	delete(f.wildcard, label)
 	delete(f.challenges, label)
@@ -218,6 +222,27 @@ func TestReleaseRevokesAndBlocksToken(t *testing.T) {
 	l2, _ := registerAndClaim(t, a, mailer, "rel2@example.com", "45.79.1.9")
 	if l2 != "45-79-1-9-b" {
 		t.Errorf("burned label reissued: %q", l2)
+	}
+}
+
+func TestReleaseDNSFailureLeavesLabelLiveForRetry(t *testing.T) {
+	a, dns, mailer := newTestAPI(t)
+	label, token := registerAndClaim(t, a, mailer, "retry-release@example.com", "45.79.1.9")
+	dns.removeErr = context.DeadlineExceeded
+	w, out := call(t, a.Routes(), "/v1/release", "45.79.1.9", TokenRequest{Token: token})
+	if w.Code != http.StatusInternalServerError || out["error"] != "dns_failed" {
+		t.Fatalf("release failure: HTTP %d %v, want retryable dns_failed", w.Code, out)
+	}
+	if _, err := a.Store.LabelByToken(token); err != nil {
+		t.Fatalf("label was revoked despite DNS failure: %v", err)
+	}
+	dns.removeErr = nil
+	w, _ = call(t, a.Routes(), "/v1/release", "45.79.1.9", TokenRequest{Token: token})
+	if w.Code != http.StatusOK {
+		t.Fatalf("release retry: HTTP %d %s", w.Code, w.Body.String())
+	}
+	if _, err := a.Store.LabelByToken(token); err != ErrLabelRevoked {
+		t.Fatalf("label %s not revoked after successful retry: %v", label, err)
 	}
 }
 
