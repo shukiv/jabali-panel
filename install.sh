@@ -12756,6 +12756,33 @@ cleanup_modsecurity() {
   fi
 }
 
+merge_maldet_ignore_sigs() {
+  local ignore_file="$1"
+  shift
+  local entry
+
+  # LMD creates this file as root:640 when absent (lmd_scan.sh:909-912).
+  if [[ ! -e "$ignore_file" ]]; then
+    install -m 0640 -o root -g root /dev/null "$ignore_file"
+  fi
+
+  # LMD treats entries as extended-regex substrings; blank patterns match
+  # every signature. LMD normally strips blanks at scan startup, but ensure
+  # none can make it into the managed file before that happens.
+  sed -i '/^[[:space:]]*$/d' "$ignore_file"
+
+  for entry in "$@"; do
+    [[ -n "$entry" ]] || continue
+    if ! grep -Fqx -- "$entry" "$ignore_file"; then
+      # A file without a final newline needs a separator before appending.
+      if [[ -s "$ignore_file" ]] && [[ "$(tail -c 1 "$ignore_file" | wc -l)" -eq 0 ]]; then
+        printf '\n' >>"$ignore_file"
+      fi
+      printf '%s\n' "$entry" >>"$ignore_file"
+    fi
+  done
+}
+
 install_malware_stack() {
   # M33 — Linux Malware Detect + YARA-X + signature-base stack.
   # ADR-0072 (Tetragon removed 2026-04-30 by M39 — see ADR-0072
@@ -12845,6 +12872,20 @@ install_malware_stack() {
     fi
     rm -rf "$tmp_lmd"
   fi
+  # LMD ignore_sigs entries are regex substrings over signature names. Keep
+  # the exception list here, with the reason beside each entry; do not put
+  # comments in ignore_sigs because LMD treats them as patterns.
+  local -a jabali_ignored_maldet_signatures=(
+    # Known false positive on wp-config.php with a long Plesk WP Toolkit token before its header.
+    "Wordpress_Config_Webshell_Preprend"
+  )
+  if [[ -d /usr/local/maldetect ]]; then
+    merge_maldet_ignore_sigs /usr/local/maldetect/ignore_sigs \
+      "${jabali_ignored_maldet_signatures[@]}"
+  else
+    _warn "LMD directory missing; could not merge managed ignore_sigs entries"
+  fi
+
   # LMD's installer adds and enables its own maldet.service (`maldet
   # --monitor`), so after a reboot every box ran real-time scanning whatever
   # the panel's toggle said, and the toggle's jabali-maldet-monitor.service
