@@ -208,8 +208,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	// Build rsync argv. Trailing slash on source = copy contents.
 	// --copy-as: once connected (ssh keeps root's credentials), the local
 	// side, which receives and writes under dest, switches to the
-	// destination user; a link the account swaps into its tree mid-copy
-	// then leads only where the account could write anyway.
+	// destination user, so it writes only what that user can write.
 	rsyncArgs := []string{
 		"-aH", "--no-h", "--info=stats2", fmt.Sprintf("--copy-as=%d:%d", uid, ugid),
 		"--exclude=.lock", "--exclude=.cache",

@@ -10,10 +10,9 @@ import (
 	"testing"
 )
 
-// SECURITY: a migration copies into the destination account's home, which
-// the account owns and can change during the copy. The copy's receiving
-// side runs as the account, and root never names a path in the home to a
-// command (assertCopiedAsAccount, backup_restore_as_account_test.go).
+// SECURITY: a migration import writes into the destination account's home
+// as the account. Root never names a path in the home to a command
+// (assertCopiedAsAccount, backup_restore_as_account_test.go).
 
 func migrationImportFixture(t *testing.T) (src, home string, uid, gid int) {
 	t.Helper()

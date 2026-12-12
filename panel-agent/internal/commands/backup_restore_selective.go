@@ -451,10 +451,9 @@ func applySelectiveDomains(ctx context.Context, stagingRoot, username string, do
 // restoreDomainFiles copies the staged folder src over home/domains/<domain>
 // and re-owns it to uid:gid. The folder is opened from home one component at
 // a time without following a link (missing ones are created, the account's),
-// and the copy writes as the account, never as root (rsyncIntoHome): a link
-// swapped in anywhere in the folder, at any time, leads only where the
-// account could write anyway. deleteExtra deletes what the backup doesn't
-// hold, inside this folder only (GH #2303).
+// and the copy writes as the account, never as root (rsyncIntoHome), so it
+// writes only what the account itself can write. deleteExtra deletes what
+// the backup doesn't hold, inside this folder only (GH #2303).
 func restoreDomainFiles(ctx context.Context, src, home, domain string, uid, gid int, deleteExtra bool) error {
 	dst := filepath.Join(home, "domains", domain)
 	dir, err := fsperm.OpenDirUnder(home, dst, 0o750, uid, gid)

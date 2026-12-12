@@ -14,10 +14,9 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
-// SECURITY: a restore or a migration copies into a live account's home, which
-// the account owns and can change during the copy. The copy's receiving
-// side runs as the account, and root never names a path in the home to a
-// command: root's own passes over the home walk it by file descriptor.
+// SECURITY: a restore writes into the account's home as the account. Root
+// never names a path in the home to a command, and root's own passes over
+// the home go by file descriptor.
 
 func accountIDs(t *testing.T, name string) (uid, gid int) {
 	t.Helper()

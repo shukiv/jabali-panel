@@ -642,9 +642,8 @@ func applyAccountRestore(
 			// re-normalized below regardless (Gitea #462).
 			// Replace mirrors the backup (files added since are removed);
 			// keep-existing only adds the files that aren't there yet.
-			// The mirror writes as the account, never as root: the home is
-			// the account's, which can change it during the copy
-			// (rsyncIntoHome). --whole-file as a local copy has.
+			// The mirror writes as the account, never as root
+			// (rsyncIntoHome); --whole-file as a local copy has.
 			copied := true
 			if enf.KeepExisting {
 				if err := addMissingHomeFiles(ctx, src, dst, uid, gid); err != nil {
@@ -1087,16 +1086,13 @@ func stripRestoredCacheBlocks(username string) int {
 // app-created files keep inheriting the www-data group after the restore
 // (matches domain_create's 2750).
 //
-// SECURITY: this runs as root over a tenant-writable tree
-// (/home/<user>/domains is owned by the tenant). It must NEVER follow a
-// symlink, or a tenant who swaps domains/, a domain dir or public_html for
-// a symlink to /etc, another user's home, etc. could redirect the group
-// flip outside the docroot. So nothing here is reached by path: domains/
-// is opened from the home one component at a time with O_NOFOLLOW, each
-// domain and its public_html are opened with O_NOFOLLOW from the open
-// directory above, and every change goes through a descriptor (fsperm
-// walks the docroot the same way). A link in any of those places is
-// skipped, and one swapped in later changes nothing.
+// SECURITY: this runs as root over a tree the account owns
+// (/home/<user>/domains). It never follows a symlink and never reaches
+// anything by path: domains/ is opened from the home one component at a
+// time with O_NOFOLLOW, each domain and its public_html are opened with
+// O_NOFOLLOW from the open directory above, and every change goes through
+// a descriptor (fsperm walks the docroot the same way). A link in any of
+// those places is skipped.
 func restoreDocrootGroup(username string) error {
 	gid := wwwDataGID()
 	if gid < 0 {
@@ -1131,7 +1127,7 @@ func restoreDocrootGroup(username string) error {
 }
 
 // regroupRace, when set, runs between listing domains/ and opening a domain
-// in it. Tests swap entries there, as a racing tenant would.
+// in it. Tests change entries there.
 var regroupRace func(name string)
 
 // regroupDocroot gives the domain dir name, in the open domains/, group gid

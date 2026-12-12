@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// SECURITY: restoreDocrootGroup runs as root over ~/domains, which the
-// account owns. A domain, a docroot or domains/ itself that is a link, or is
-// swapped for one while the pass runs, is never followed: nothing outside
+// SECURITY: restoreDocrootGroup never follows a link at domains/, a domain
+// or a docroot, including one that appears while it runs: nothing outside
 // the home changes.
 
 func setgidOf(t *testing.T, path string) bool {
@@ -69,6 +68,6 @@ func TestRestoreDocrootGroup_DomainsSwappedForALink(t *testing.T) {
 		t.Logf("restoreDocrootGroup: %v", err)
 	}
 	if setgidOf(t, filepath.Join(outside, "a.test", "public_html")) {
-		t.Error("the pass followed domains/ swapped for a link and changed a docroot outside the home")
+		t.Error("the pass changed a docroot outside the home")
 	}
 }

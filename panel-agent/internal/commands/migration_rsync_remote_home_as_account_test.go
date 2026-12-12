@@ -11,10 +11,9 @@ import (
 	"testing"
 )
 
-// SECURITY: a migration pull writes into the destination account's home,
-// which the account owns and can change during the copy. The local side of
-// the copy writes as the account, and root's passes over the pulled tree go
-// by file descriptor, never by path.
+// SECURITY: the local side of a migration pull writes as the destination
+// account, and root's passes over the pulled tree go by file descriptor,
+// never by path.
 
 func TestRsyncRemoteHome_PullsAsTheAccount(t *testing.T) {
 	me := currentUsername(t)

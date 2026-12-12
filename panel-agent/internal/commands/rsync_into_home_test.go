@@ -51,9 +51,9 @@ func inode(t *testing.T, path string) uint64 {
 	return fi.Sys().(*syscall.Stat_t).Ino
 }
 
-// A real copy: the backup is mirrored, hard links stay linked, and a link
-// planted in the home where the backup has a directory is replaced by the
-// directory, never written through.
+// A real copy: the backup is mirrored, hard links stay linked, and a link in
+// the home where the backup has a directory is replaced by the directory,
+// never written through.
 func TestRsyncIntoHome_MirrorsWithoutWritingThroughALink(t *testing.T) {
 	realRsync(t)
 	src := filepath.Join(t.TempDir(), "staged") + "/"

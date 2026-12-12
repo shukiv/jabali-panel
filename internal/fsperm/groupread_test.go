@@ -59,8 +59,8 @@ func TestGroupReadTree_AddsGroupReadWithoutFollowingLinks(t *testing.T) {
 	}
 }
 
-// SECURITY: a directory or a file the tenant swaps for a link after the walk
-// saw it is skipped, never changed through the link.
+// SECURITY: a directory or a file that is a link by the time the walk opens
+// it is skipped, never changed through the link.
 func TestGroupReadTree_EntrySwappedForALinkIsNotFollowed(t *testing.T) {
 	home := t.TempDir()
 	sub := filepath.Join(home, "uploads")
@@ -93,10 +93,10 @@ func TestGroupReadTree_EntrySwappedForALinkIsNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := permOf(t, outDir); got != 0o700 {
-		t.Errorf("directory outside the home changed through the swapped link: %v", got)
+		t.Errorf("directory outside the home changed through the link: %v", got)
 	}
 	if got := permOf(t, outFile); got != 0o600 {
-		t.Errorf("file outside the home changed through the swapped link: %v", got)
+		t.Errorf("file outside the home changed through the link: %v", got)
 	}
 }
 

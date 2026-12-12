@@ -134,11 +134,10 @@ func GroupSetgidDir(dir *os.File, gid int) error {
 // tenant-writable tree, so nginx (www-data) can read it. root is reached
 // from anchor as for ChownTree.
 //
-// SECURITY (TOCTOU): the walk is by file descriptor, as walkChown. A symlink
-// is never followed or changed; an entry swapped for a symlink after it was
-// seen fails its O_NOFOLLOW open and is skipped. A file is changed through
-// its own descriptor (Fchmod), and only when that descriptor is a regular
-// file.
+// SECURITY: the walk is by file descriptor, as walkChown. A symlink is
+// never followed or changed: every entry is opened with O_NOFOLLOW, and one
+// that is a symlink by then is skipped. A file is changed through its own
+// descriptor (Fchmod), and only when that descriptor is a regular file.
 //
 // A regular file whose name is in ownerOnly (e.g. a secret config file) gets
 // 0600 instead, in the same walk, as in ChmodTree: the pass never widens it.
@@ -185,7 +184,7 @@ func walkGroupRead(dfd int, ownerOnly map[string]bool) error {
 		if kind == unix.S_IFDIR {
 			cfd, oerr := unix.Openat(dfd, name, openFlags, 0)
 			if oerr != nil {
-				continue // raced to a symlink or a file — skip
+				continue // no longer a directory — skip
 			}
 			err = walkGroupRead(cfd, ownerOnly)
 			unix.Close(cfd)
@@ -194,11 +193,11 @@ func walkGroupRead(dfd int, ownerOnly map[string]bool) error {
 			}
 			continue
 		}
-		// O_NONBLOCK: a FIFO raced into place opens without waiting, and
-		// the fstat below leaves it alone.
+		// O_NONBLOCK: a FIFO opens without waiting, and the fstat below
+		// leaves it alone.
 		ffd, oerr := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if oerr != nil {
-			continue // raced to a symlink or gone — skip
+			continue // a symlink or gone — skip
 		}
 		var fst unix.Stat_t
 		err = unix.Fstat(ffd, &fst)
