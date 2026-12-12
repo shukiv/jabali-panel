@@ -68,7 +68,8 @@ func formatRestoreLog(job *models.BackupJob) string {
 	}
 	if len(job.ManifestJSON) > 0 {
 		var res struct {
-			Stages []restoreStage `json:"stages"`
+			Stages   []restoreStage `json:"stages"`
+			Warnings []string       `json:"warnings"`
 		}
 		if err := json.Unmarshal(job.ManifestJSON, &res); err == nil && len(res.Stages) > 0 {
 			var b strings.Builder
@@ -79,6 +80,11 @@ func formatRestoreLog(job *models.BackupJob) string {
 				}
 				b.WriteString(line)
 				b.WriteString("\n")
+			}
+			// What went wrong putting the stages in place, such as a home
+			// copy that stopped on the account's disk quota.
+			for _, w := range res.Warnings {
+				b.WriteString("[WARNING] " + w + "\n")
 			}
 			return strings.TrimRight(b.String(), "\n")
 		}

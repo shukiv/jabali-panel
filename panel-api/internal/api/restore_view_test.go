@@ -88,6 +88,23 @@ func TestFormatRestoreLog_FullStages(t *testing.T) {
 	}
 }
 
+// A full restore's stages can all be in place while the copy into the home
+// stopped; the admin's log shows the agent's warning for it.
+func TestFormatRestoreLog_FullShowsWarnings(t *testing.T) {
+	quota := "home: The restore stopped because the account reached its disk quota. " +
+		"Raise the account's disk quota or free some space, then run the restore again; files already restored are kept."
+	manifest, _ := json.Marshal(map[string]any{
+		"stages":   []map[string]any{{"name": "home", "status": "ok"}},
+		"warnings": []string{quota},
+	})
+	job := &models.BackupJob{Kind: models.BackupJobKindAccountRestore, ManifestJSON: manifest}
+
+	got := formatRestoreLog(job)
+	if !strings.Contains(got, "[OK] home") || !strings.Contains(got, "[WARNING] "+quota) {
+		t.Errorf("restore log must show the stage and the warning:\n%s", got)
+	}
+}
+
 func TestFormatRestoreLog_EmptyIsExplicit(t *testing.T) {
 	job := &models.BackupJob{Kind: models.BackupJobKindAccountRestore}
 	got := formatRestoreLog(job)
