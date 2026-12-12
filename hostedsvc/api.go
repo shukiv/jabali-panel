@@ -93,6 +93,15 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "bad_email", "not a valid email address")
 		return
 	}
+	ip := ClientIP(r)
+	if ip == nil {
+		writeErr(w, http.StatusBadRequest, "no_ip", "could not determine source address")
+		return
+	}
+	if _, err := LabelFromIP(ip); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "bad_source", err.Error())
+		return
+	}
 	// Per-source-IP cap. The per-email resend gap below stops a user
 	// double-clicking; it does not stop someone mailing one victim every 60s
 	// forever, or fanning out across millions of addresses using this
