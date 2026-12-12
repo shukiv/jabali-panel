@@ -4,7 +4,7 @@ Tags: redis, object cache, cache, performance, page cache
 Requires at least: 5.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.3.3
+Stable tag: 1.3.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -127,6 +127,11 @@ Only if your host does not already have one. On Jabali, nginx serves a FastCGI m
 Deactivating removes the `object-cache.php` drop-in cleanly, so WordPress reverts to its built-in non-persistent cache. Uninstalling removes the plugin's options. Your Redis data is just a cache and is safe to discard.
 
 == Changelog ==
+
+= 1.3.4 =
+* Purge the page cache when Elementor CSS is regenerated, when a site-wide Elementor template or the kit is saved, after plugin/theme/core updates, plugin (de)activation and menu edits.
+* A cached WordPress option that no longer matches the database is refreshed when the option is next saved, and cached options expire within an hour.
+* Page cache purges now also work for edits made in wp-admin when PHP runs under the Jabali AppArmor profile.
 
 = 1.3.3 =
 * After a WordPress update, wp-admin no longer keeps sending you to the "Database update" screen, which says "No update required" and loops. When the update's cache flush did not reach Redis, the cached options still carried the old database version. Cached options whose database version does not match WordPress are now dropped and reloaded from the database.

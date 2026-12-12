@@ -3,7 +3,7 @@
  * Plugin Name:       Jabali Cache
  * Plugin URI:        https://jabali-panel.com/
  * Description:        Redis-backed object cache (and optional full-page cache) tuned for the Jabali hosting panel. Uses the shared panel Redis over a unix socket with per-site key isolation. Works with or without the phpredis extension.
- * Version:           1.3.3
+ * Version:           1.3.4
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            Jabali Panel
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 if ( ! defined( 'JABALI_CACHE_VERSION' ) ) {
-	define( 'JABALI_CACHE_VERSION', '1.3.3' );
+	define( 'JABALI_CACHE_VERSION', '1.3.4' );
 }
 if ( ! defined( 'JABALI_CACHE_PLUGIN_FILE' ) ) {
 	define( 'JABALI_CACHE_PLUGIN_FILE', __FILE__ );
@@ -159,7 +159,14 @@ function jabali_cache_register_purge_hooks() {
 	add_action( 'wp_set_comment_status', $purge );
 	add_action( 'switch_theme', $purge );
 	add_action( 'customize_save_after', $purge );
+	add_action( 'elementor/core/files/clear_cache', $purge );
+	add_action( 'elementor/document/after_save', 'jabali_cache_purge_elementor_document', 10, 1 );
+	add_action( 'upgrader_process_complete', $purge );
+	add_action( 'activated_plugin', $purge );
+	add_action( 'deactivated_plugin', $purge );
+	add_action( 'wp_update_nav_menu', $purge );
 	add_action( 'updated_option', 'jabali_cache_maybe_purge_on_option', 10, 1 );
+	add_filter( 'pre_update_option', 'jabali_cache_heal_stale_option', PHP_INT_MAX, 3 );
 }
 add_action( 'init', 'jabali_cache_register_purge_hooks' );
 
@@ -186,8 +193,12 @@ function jabali_cache_purge_redis() {
  */
 function jabali_cache_purge_nginx( $paths = array() ) {
 	$dir = JABALI_CACHE_NGINX_SPOOL;
-	if ( ! @is_dir( $dir ) || ! @is_writable( $dir ) ) { // @: open_basedir may hide /run (JAB-199) — treat as absent, no per-request warning.
+	if ( ! @is_dir( $dir ) ) { // @: open_basedir may hide /run (JAB-199) — treat as absent, no per-request warning.
 		return; // not on a Jabali host, or spool not provisioned.
+	}
+	if ( ! @is_writable( $dir ) ) {
+		error_log( 'jabali-cache: page cache purge request could not be written to ' . $dir );
+		return;
 	}
 	$host = wp_parse_url( home_url(), PHP_URL_HOST );
 	if ( empty( $host ) ) {
@@ -203,9 +214,13 @@ function jabali_cache_purge_nginx( $paths = array() ) {
 	// half-written request.
 	$base = $dir . '/' . uniqid( 'jc', true );
 	if ( false === @file_put_contents( $base . '.tmp', $req, LOCK_EX ) ) {
+		error_log( 'jabali-cache: page cache purge request could not be written to ' . $dir );
 		return;
 	}
-	@rename( $base . '.tmp', $base . '.json' );
+	if ( ! @rename( $base . '.tmp', $base . '.json' ) ) {
+		@unlink( $base . '.tmp' );
+		error_log( 'jabali-cache: page cache purge request could not be written to ' . $dir );
+	}
 }
 
 /**
@@ -215,6 +230,66 @@ function jabali_cache_purge_nginx( $paths = array() ) {
 function jabali_cache_purge_pages() {
 	jabali_cache_purge_redis();
 	jabali_cache_purge_nginx();
+}
+
+/**
+ * Purge the whole domain when a published Elementor library document changes.
+ * Elementor's save hooks also fire for autosaves, which must not churn cache.
+ *
+ * @param mixed $document Elementor document, when supported by this version.
+ */
+function jabali_cache_purge_elementor_document( $document ) {
+	if ( ! is_object( $document ) || ! method_exists( $document, 'get_main_id' ) || ! method_exists( $document, 'get_post' ) ) {
+		return;
+	}
+	$main_id = $document->get_main_id();
+	if ( ! $main_id || 'elementor_library' !== get_post_type( $main_id ) || 'publish' !== get_post_status( $main_id ) ) {
+		return;
+	}
+	$post = $document->get_post();
+	if ( ! is_object( $post ) || ! isset( $post->ID ) ) {
+		return;
+	}
+	if ( function_exists( 'wp_is_post_revision' ) && wp_is_post_revision( $post->ID ) ) {
+		return;
+	}
+	if ( function_exists( 'wp_is_post_autosave' ) && wp_is_post_autosave( $post->ID ) ) {
+		return;
+	}
+	jabali_cache_purge_pages();
+}
+
+/**
+ * Clear stale persistent option cache entries when a save finds the database
+ * already contains the requested value and WordPress therefore skips its write.
+ *
+ * @param mixed  $value     New option value.
+ * @param string $option    Option name.
+ * @param mixed  $old_value Value read by WordPress from the object cache.
+ * @return mixed
+ */
+function jabali_cache_heal_stale_option( $value, $option, $old_value ) {
+	if ( ! function_exists( 'wp_using_ext_object_cache' ) || ! wp_using_ext_object_cache() ) {
+		return $value;
+	}
+	if ( $value === $old_value || maybe_serialize( $value ) === maybe_serialize( $old_value ) ) {
+		return $value;
+	}
+	global $wpdb;
+	if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		return $value;
+	}
+	$sql = $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option );
+	if ( ! is_string( $sql ) ) {
+		return $value;
+	}
+	$db_value = $wpdb->get_var( $sql );
+	if ( maybe_serialize( $value ) === $db_value ) {
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+	return $value;
 }
 
 /**

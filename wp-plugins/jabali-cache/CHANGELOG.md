@@ -8,6 +8,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [1.3.4] — 2026-12-12
+
+### Fixed
+- Purge the page cache when Elementor CSS is regenerated, when a site-wide Elementor template or the kit is saved, after plugin/theme/core updates, plugin (de)activation and menu edits.
+- Repair stale persistent option values when a saved option already matches the database, and cap option-cache lifetimes at one hour so stale values self-expire.
+- Make PHP-FPM page-cache purges work under the Jabali AppArmor profile, and report purge-spool write failures to the PHP error log.
+
 ## [1.3.3] — 2026-12-02
 
 ### Fixed
