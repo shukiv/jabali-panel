@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -96,7 +98,7 @@ func SwitchDefaultPoolVersion(ctx context.Context, pools PoolVersionStore, pool 
 type DefaultPoolStore interface {
 	PoolVersionStore
 	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
-	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error
+	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) (carried, replaced []string, err error)
 }
 
 // UserFinder looks up the owner of a default pool.
@@ -110,6 +112,11 @@ type MovedAccount struct {
 	Username     string `json:"username"`
 	PoolID       string `json:"pool_id"`
 	MergedPoolID string `json:"merged_pool_id,omitempty"`
+	// CarriedIniOverrides are the INI directives moved from the merged pool
+	// onto the default pool; ReplacedIniOverrides are those of them that
+	// replaced the default pool's value.
+	CarriedIniOverrides  []string `json:"carried_ini_overrides,omitempty"`
+	ReplacedIniOverrides []string `json:"replaced_ini_overrides,omitempty"`
 }
 
 // SkippedAccount is one account whose default pool was left on its version.
@@ -163,10 +170,14 @@ func MoveDefaultPools(ctx context.Context, pools DefaultPoolStore, users UserFin
 		if sErr := SwitchDefaultPoolVersion(ctx, pools, pool, to); sErr != nil {
 			var ve *VersionPoolExistsError
 			if errors.As(sErr, &ve) {
-				if err := pools.MergeVersionedIntoDefault(ctx, pool, ve.PoolID, to); err != nil {
+				carried, replaced, err := pools.MergeVersionedIntoDefault(ctx, pool, ve.PoolID, to)
+				if err != nil {
 					return moved, skipped, fmt.Errorf("merge pool %s for user %s: %w", ve.PoolID, user.ID, err)
 				}
-				moved = append(moved, MovedAccount{UserID: user.ID, Username: name, PoolID: pool.ID, MergedPoolID: ve.PoolID})
+				moved = append(moved, MovedAccount{
+					UserID: user.ID, Username: name, PoolID: pool.ID, MergedPoolID: ve.PoolID,
+					CarriedIniOverrides: carried, ReplacedIniOverrides: replaced,
+				})
 				continue
 			}
 			return moved, skipped, fmt.Errorf("move user %s: %w", user.ID, sErr)
@@ -183,18 +194,23 @@ type DefaultVersionDeps struct {
 	Users    UserFinder
 }
 
+// MoveSource is the old default a move takes accounts from: the saved default
+// PHP version, or FallbackDefaultPHPVersion when unset.
+func MoveSource(settings *models.ServerSettings) string {
+	if settings.DefaultPHPVersion == "" {
+		return FallbackDefaultPHPVersion
+	}
+	return settings.DefaultPHPVersion
+}
+
 // SetServerDefault saves version as the server default PHP version. With
-// moveExisting it first moves the accounts on the old default (the saved value,
-// or FallbackDefaultPHPVersion when unset). The move runs before the save, so a
-// failed request can be retried. The caller checks that version is supported,
-// installed and running.
+// moveExisting it first moves the accounts on the old default (MoveSource).
+// The move runs before the save, so a failed request can be retried. The
+// caller checks that version is supported, installed and running.
 func SetServerDefault(ctx context.Context, deps DefaultVersionDeps, settings *models.ServerSettings, version string, moveExisting bool) (moved []MovedAccount, skipped []SkippedAccount, err error) {
 	moved, skipped = []MovedAccount{}, []SkippedAccount{}
 	if moveExisting {
-		from := settings.DefaultPHPVersion
-		if from == "" {
-			from = FallbackDefaultPHPVersion
-		}
+		from := MoveSource(settings)
 		moved, skipped, err = MoveDefaultPools(ctx, deps.Pools, deps.Users, from, version)
 		if err != nil {
 			return moved, skipped, fmt.Errorf("move existing: %w", err)
@@ -221,4 +237,39 @@ func CountDefaultPoolsByVersion(ctx context.Context, pools interface {
 		counts[p.PHPVersion]++
 	}
 	return counts, nil
+}
+
+// AlreadyDefaultHint explains a move to version that had nothing to move
+// because version already was the old default (from, see MoveSource): a move
+// takes accounts only from the saved default. It names the versions other
+// accounts' default pools are on. It returns "" when from is not version.
+func AlreadyDefaultHint(ctx context.Context, pools interface {
+	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
+}, from, version string) string {
+	if from != version {
+		return ""
+	}
+	msg := version + " was already the default, so no account was on an old default."
+	then := fmt.Sprintf("then `jabali php version default %s --move-existing`", version)
+	counts, err := CountDefaultPoolsByVersion(ctx, pools)
+	if err != nil {
+		return msg + " To move the accounts on <old>: run `jabali php version default <old>`, " + then + "."
+	}
+	others := []string{}
+	for v, n := range counts {
+		if v != version && n > 0 {
+			others = append(others, v)
+		}
+	}
+	sort.Strings(others)
+	switch len(others) {
+	case 0:
+		return msg
+	case 1:
+		return fmt.Sprintf("%s To move the accounts on %s: run `jabali php version default %s`, %s.", msg, others[0], others[0], then)
+	default:
+		last := len(others) - 1
+		return fmt.Sprintf("%s To move the accounts on %s or %s: run `jabali php version default <old>` with one of them, %s; repeat for each.",
+			msg, strings.Join(others[:last], ", "), others[last], then)
+	}
 }

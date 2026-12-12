@@ -78,7 +78,7 @@ OPcache size, JIT or the file cache restarts the pool's PHP master, so it takes 
 The admin sets the server's default PHP version on `/jabali-admin/php-pools` (Versions tab, **Set default**). The new default applies to new accounts only:
 
 - **New accounts** get the default version for their pool and CLI.
-- **Existing accounts** keep their version. The confirmation prompt has an opt-in box, **Also switch the N accounts now on PHP X to PHP Y**, unchecked by default. Ticking it moves every account whose default pool is on the old default to the new version. A suspended account is still skipped. If an account already has a separate pool on the new version, that pool is merged into its default pool: its domains move onto the default pool and take the default pool's settings, while the separate pool's worker settings and PHP setting overrides are dropped.
+- **Existing accounts** keep their version. The confirmation prompt has an opt-in box, **Also switch the N accounts now on PHP X to PHP Y**, unchecked by default. Ticking it moves every account whose default pool is on the old default to the new version. A suspended account is still skipped. If an account already has a separate pool on the new version, that pool is merged into its default pool: its domains move onto the default pool and run with the default pool's worker settings, and the separate pool's worker settings are dropped. The separate pool's PHP setting overrides move to the default pool. For a setting both pools override, the separate pool's value wins, because it was set for the version the default pool now runs. The default pool's other overrides stay.
 - **Per-domain versions** stay as set: a domain pinned to its own PHP version keeps it.
 - **A tenant's own CLI version choice** (set for the account) stays as it is. An account without one has its `php` command follow its pool version.
 - **The server's own `php` command** (root, system tasks) stays on the version the installer set (PHP 8.4 today); setting a default does not change it. The Versions tab shows which version it is.
@@ -89,6 +89,17 @@ The same from the command line:
 jabali php version default <version>                    # new accounts only
 jabali php version default <version> --move-existing    # also move the accounts on the old default
 ```
+
+For each merged pool, the output says how many overrides it brought along and which of them replaced a value the default pool had.
+
+A move takes accounts only from the saved default. If the version you give is already the default, nothing moves, and the command says so and names the versions the accounts are on. To move the accounts on an older version, make that version the default again first, then set the new one with the move:
+
+```bash
+jabali php version default 8.4
+jabali php version default 8.6 --move-existing
+```
+
+The older version must still be installed and running for the first step.
 
 ## Per-domain version
 

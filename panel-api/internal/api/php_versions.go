@@ -125,7 +125,8 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 	// so we don't leave new users pointing at a broken version.
 	// Body (optional): {"move_existing": true} also switches every account whose
 	// default pool is on the old default to this version (GH #2698). Without it,
-	// existing accounts keep their version.
+	// existing accounts keep their version. When version already was the
+	// default, "note" says so and names the versions accounts are on.
 	php.POST("/versions/:version/default", func(c *gin.Context) {
 		version := c.Param("version")
 		if !isVersionSupported(version) {
@@ -175,6 +176,7 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 			settings = &models.ServerSettings{ID: 1}
 		}
 		deps := phppoolops.DefaultVersionDeps{Settings: settingsRepo, Pools: poolRepo, Users: userRepo}
+		from := phppoolops.MoveSource(settings) // SetServerDefault overwrites the saved default
 		moved, skipped, setErr := phppoolops.SetServerDefault(c.Request.Context(), deps, settings, version, req.MoveExisting)
 		if setErr != nil {
 			slog.ErrorContext(c.Request.Context(), "set default php version", "version", version, "move_existing", req.MoveExisting, "error", setErr)
@@ -185,7 +187,13 @@ func RegisterPHPVersionAdminRoutes(rg *gin.RouterGroup, cli agent.AgentInterface
 			c.JSON(http.StatusOK, gin.H{"default_version": version})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"default_version": version, "moved": moved, "skipped": skipped})
+		resp := gin.H{"default_version": version, "moved": moved, "skipped": skipped}
+		// The page hides "Set default" on the current default, so only a
+		// direct API call gets here with nothing to move.
+		if note := phppoolops.AlreadyDefaultHint(c.Request.Context(), poolRepo, from, version); note != "" {
+			resp["note"] = note
+		}
+		c.JSON(http.StatusOK, resp)
 	})
 
 	// POST /php/versions/:version/install — install a PHP version

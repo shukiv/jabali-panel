@@ -269,6 +269,12 @@ func TestPHPPoolRepository_SetStatus(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// The merged pool's INI overrides move onto the default pool in the same
+// transaction (GH #2698). The versioned pool V has memory_limit (A) and
+// opcache.memory_consumption (B); the default pool D has its own B and
+// upload_max_filesize (C). D's B is deleted, V's rows A and B are re-pointed at
+// D with their Kind and Value, C is never touched, then V is deleted. Before
+// the fix V's rows were deleted, so the admin's overrides were lost.
 func TestPHPPoolRepository_MergeVersionedIntoDefault(t *testing.T) {
 	db, mock, raw := newMockDB(t)
 	defer raw.Close()
@@ -278,8 +284,16 @@ func TestPHPPoolRepository_MergeVersionedIntoDefault(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `domains` SET .* WHERE php_pool_id = \\?").
 		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("DELETE FROM `php_pool_ini_overrides` WHERE pool_id = \\?").
-		WithArgs("V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT `directive` FROM `php_pool_ini_overrides` WHERE pool_id = \\? ORDER BY directive").
+		WithArgs("V").
+		WillReturnRows(sqlmock.NewRows([]string{"directive"}).AddRow("memory_limit").AddRow("opcache.memory_consumption"))
+	mock.ExpectQuery("SELECT `directive` FROM `php_pool_ini_overrides` WHERE pool_id = \\? AND directive IN \\(\\?,\\?\\) ORDER BY directive").
+		WithArgs("D", "memory_limit", "opcache.memory_consumption").
+		WillReturnRows(sqlmock.NewRows([]string{"directive"}).AddRow("opcache.memory_consumption"))
+	mock.ExpectExec("DELETE FROM `php_pool_ini_overrides` WHERE pool_id = \\? AND directive IN \\(\\?\\)").
+		WithArgs("D", "opcache.memory_consumption").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `php_pool_ini_overrides` SET `pool_id`=\\? WHERE pool_id = \\?").
+		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectExec("DELETE FROM `php_pools` WHERE id = \\? AND user_id = \\? AND id <> \\?").
 		WithArgs("V", "u1", "D").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE `php_pools` SET .* WHERE id = \\?").
@@ -287,10 +301,40 @@ func TestPHPPoolRepository_MergeVersionedIntoDefault(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	require.NoError(t, repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6"))
+	carried, replaced, err := repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6")
+	require.NoError(t, err)
+	require.Equal(t, []string{"memory_limit", "opcache.memory_consumption"}, carried)
+	require.Equal(t, []string{"opcache.memory_consumption"}, replaced)
 	require.Equal(t, "8.6", def.PHPVersion)
 	require.Equal(t, "pending", def.Status)
 	require.Nil(t, def.LastError)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// A versioned pool with no INI overrides merges without touching the default
+// pool's overrides.
+func TestPHPPoolRepository_MergeVersionedIntoDefaultWithoutOverrides(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+	repo := NewPHPPoolRepository(db)
+	def := &models.PHPPool{ID: "D", UserID: "u1", PHPVersion: "8.4", Status: "active"}
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE php_pool_id = \\?").
+		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT `directive` FROM `php_pool_ini_overrides` WHERE pool_id = \\? ORDER BY directive").
+		WithArgs("V").WillReturnRows(sqlmock.NewRows([]string{"directive"}))
+	mock.ExpectExec("DELETE FROM `php_pools` WHERE id = \\? AND user_id = \\? AND id <> \\?").
+		WithArgs("V", "u1", "D").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `php_pools` SET .* WHERE id = \\?").
+		WithArgs(sqlmock.AnyArg(), "8.6", "pending", sqlmock.AnyArg(), "D").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	carried, replaced, err := repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6")
+	require.NoError(t, err)
+	require.Empty(t, carried)
+	require.Empty(t, replaced)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -303,14 +347,20 @@ func TestPHPPoolRepository_MergeVersionedIntoDefaultRejectsAnotherUser(t *testin
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `domains` SET .* WHERE php_pool_id = \\?").
 		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("DELETE FROM `php_pool_ini_overrides` WHERE pool_id = \\?").
-		WithArgs("V").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT `directive` FROM `php_pool_ini_overrides` WHERE pool_id = \\? ORDER BY directive").
+		WithArgs("V").WillReturnRows(sqlmock.NewRows([]string{"directive"}).AddRow("memory_limit"))
+	mock.ExpectQuery("SELECT `directive` FROM `php_pool_ini_overrides` WHERE pool_id = \\? AND directive IN \\(\\?\\) ORDER BY directive").
+		WithArgs("D", "memory_limit").WillReturnRows(sqlmock.NewRows([]string{"directive"}))
+	mock.ExpectExec("UPDATE `php_pool_ini_overrides` SET `pool_id`=\\? WHERE pool_id = \\?").
+		WithArgs("D", "V").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM `php_pools` WHERE id = \\? AND user_id = \\? AND id <> \\?").
 		WithArgs("V", "u1", "D").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()
 
-	err := repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6")
+	carried, replaced, err := repo.MergeVersionedIntoDefault(context.Background(), def, "V", "8.6")
 	require.Error(t, err)
+	require.Nil(t, carried)
+	require.Nil(t, replaced)
 	require.Equal(t, "8.4", def.PHPVersion)
 	require.Equal(t, "active", def.Status)
 	require.NoError(t, mock.ExpectationsWereMet())

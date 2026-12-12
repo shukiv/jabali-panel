@@ -34,8 +34,12 @@ type PHPPoolRepository interface {
 	// (GH #2698).
 	ListDefaultPools(ctx context.Context) ([]models.PHPPool, error)
 	// MergeVersionedIntoDefault rebinds domains and removes one same-user
-	// versioned pool before moving the default row to that version.
-	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error
+	// versioned pool before moving the default row to that version. The
+	// versioned pool's INI overrides move onto the default pool; for a
+	// directive set on both, the versioned pool's row wins. carried lists
+	// every directive moved, replaced the ones that replaced a default-pool
+	// row (both sorted).
+	MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) (carried, replaced []string, err error)
 	ListAll(ctx context.Context, opts ListOptions) ([]models.PHPPool, int64, error)
 	Update(ctx context.Context, p *models.PHPPool) error
 	Delete(ctx context.Context, id string) error
@@ -153,17 +157,37 @@ func (r *phpPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	return r.db.WithContext(ctx).Save(p).Error
 }
 
-func (r *phpPoolRepo) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error {
+func (r *phpPoolRepo) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) (carried, replaced []string, err error) {
 	if def == nil {
-		return errors.New("merge versioned PHP pool: default pool is nil")
+		return nil, nil, errors.New("merge versioned PHP pool: default pool is nil")
 	}
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.Domain{}).Where("php_pool_id = ?", versionedID).
 			UpdateColumn("php_pool_id", def.ID).Error; err != nil {
 			return fmt.Errorf("rebind domains from pool %s: %w", versionedID, err)
 		}
-		if err := tx.Where("pool_id = ?", versionedID).Delete(&models.PHPPoolIniOverride{}).Error; err != nil {
-			return fmt.Errorf("delete ini overrides for pool %s: %w", versionedID, err)
+		// Move the INI overrides before the pool delete: ON DELETE CASCADE
+		// would drop them. The versioned pool's row wins for a directive set
+		// on both; the match runs in SQL to follow the column's collation.
+		if err := tx.Model(&models.PHPPoolIniOverride{}).Where("pool_id = ?", versionedID).
+			Order("directive").Pluck("directive", &carried).Error; err != nil {
+			return fmt.Errorf("list ini overrides for pool %s: %w", versionedID, err)
+		}
+		if len(carried) > 0 {
+			if err := tx.Model(&models.PHPPoolIniOverride{}).Where("pool_id = ? AND directive IN ?", def.ID, carried).
+				Order("directive").Pluck("directive", &replaced).Error; err != nil {
+				return fmt.Errorf("list ini overrides for pool %s: %w", def.ID, err)
+			}
+			if len(replaced) > 0 {
+				if err := tx.Where("pool_id = ? AND directive IN ?", def.ID, replaced).
+					Delete(&models.PHPPoolIniOverride{}).Error; err != nil {
+					return fmt.Errorf("delete replaced ini overrides for pool %s: %w", def.ID, err)
+				}
+			}
+			if err := tx.Model(&models.PHPPoolIniOverride{}).Where("pool_id = ?", versionedID).
+				UpdateColumn("pool_id", def.ID).Error; err != nil {
+				return fmt.Errorf("move ini overrides from pool %s: %w", versionedID, err)
+			}
 		}
 		result := tx.Where("id = ? AND user_id = ? AND id <> ?", versionedID, def.UserID, def.ID).
 			Delete(&models.PHPPool{})
@@ -184,12 +208,12 @@ func (r *phpPoolRepo) MergeVersionedIntoDefault(ctx context.Context, def *models
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("merge versioned PHP pool %s into default %s: %w", versionedID, def.ID, err)
+		return nil, nil, fmt.Errorf("merge versioned PHP pool %s into default %s: %w", versionedID, def.ID, err)
 	}
 	def.PHPVersion = version
 	def.Status = "pending"
 	def.LastError = nil
-	return nil
+	return carried, replaced, nil
 }
 
 func (r *phpPoolRepo) Delete(ctx context.Context, id string) error {

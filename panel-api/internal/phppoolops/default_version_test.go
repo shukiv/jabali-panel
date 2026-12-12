@@ -23,6 +23,9 @@ type dvPools struct {
 	pools    map[string]*models.PHPPool
 	merged   []string
 	mergeErr error
+	listErr  error
+	// carried and replaced are what MergeVersionedIntoDefault reports.
+	carried, replaced []string
 }
 
 func newDVPools(ps ...*models.PHPPool) *dvPools {
@@ -36,6 +39,9 @@ func newDVPools(ps ...*models.PHPPool) *dvPools {
 func (f *dvPools) ListDefaultPools(ctx context.Context) ([]models.PHPPool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var all []models.PHPPool
 	for _, p := range f.pools {
 		all = append(all, *p)
@@ -77,12 +83,12 @@ func (f *dvPools) Update(ctx context.Context, p *models.PHPPool) error {
 	return nil
 }
 
-func (f *dvPools) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) error {
+func (f *dvPools) MergeVersionedIntoDefault(ctx context.Context, def *models.PHPPool, versionedID, version string) ([]string, []string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.merged = append(f.merged, def.ID+":"+versionedID+":"+version)
 	if f.mergeErr != nil {
-		return f.mergeErr
+		return nil, nil, f.mergeErr
 	}
 	delete(f.pools, versionedID)
 	def.PHPVersion = version
@@ -90,7 +96,7 @@ func (f *dvPools) MergeVersionedIntoDefault(ctx context.Context, def *models.PHP
 	def.LastError = nil
 	cp := *def
 	f.pools[def.ID] = &cp
-	return nil
+	return f.carried, f.replaced, nil
 }
 
 func (f *dvPools) get(id string) models.PHPPool {
@@ -169,11 +175,16 @@ func TestMoveDefaultPools_MergesCollisionAndSkipsSuspendedAndNoLinuxAccount(t *t
 	admin.IsAdmin = true
 	noName := &models.User{ID: "u8"}
 	users := dvUsers{"u5": dvUser("u5", "five"), "u6": suspended, "u7": admin, "u8": noName}
+	pools.carried = []string{"memory_limit", "opcache.memory_consumption"}
+	pools.replaced = []string{"opcache.memory_consumption"}
 
 	moved, skipped, err := phppoolops.MoveDefaultPools(context.Background(), pools, users, "8.4", "8.6")
 	require.NoError(t, err)
 	require.Len(t, moved, 1)
 	assert.Equal(t, "p5x", moved[0].MergedPoolID)
+	// The merge's INI override report reaches the moved account (CLI + API).
+	assert.Equal(t, []string{"memory_limit", "opcache.memory_consumption"}, moved[0].CarriedIniOverrides)
+	assert.Equal(t, []string{"opcache.memory_consumption"}, moved[0].ReplacedIniOverrides)
 	assert.Equal(t, []string{"p5:p5x:8.6"}, pools.merged)
 	assert.NotContains(t, pools.pools, "p5x")
 	require.Len(t, skipped, 4)
@@ -245,6 +256,72 @@ func TestCountDefaultPoolsByVersion(t *testing.T) {
 	counts, err := phppoolops.CountDefaultPoolsByVersion(context.Background(), pools)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"8.4": 2, "8.6": 1}, counts)
+}
+
+func TestMoveSource(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "8.3", phppoolops.MoveSource(&models.ServerSettings{DefaultPHPVersion: "8.3"}))
+	assert.Equal(t, phppoolops.FallbackDefaultPHPVersion, phppoolops.MoveSource(&models.ServerSettings{}))
+}
+
+// A move to the version that already is the default has no old default to
+// take accounts from; the hint names the versions the accounts are on and the
+// two steps that move them (GH #2698).
+func TestAlreadyDefaultHint(t *testing.T) {
+	t.Parallel()
+	const first = "8.6 was already the default, so no account was on an old default."
+	cases := []struct {
+		name    string
+		pools   []*models.PHPPool
+		listErr error
+		from    string
+		want    string
+	}{
+		{
+			name:  "version was not the default",
+			pools: []*models.PHPPool{dvPool("a", "u1", "8.4", 1, "active")},
+			from:  "8.4",
+			want:  "",
+		},
+		{
+			name: "one other version",
+			pools: []*models.PHPPool{
+				dvPool("a", "u1", "8.4", 1, "active"), dvPool("b", "u2", "8.4", 1, "active"),
+				dvPool("c", "u3", "8.6", 1, "active"),
+			},
+			from: "8.6",
+			want: first + " To move the accounts on 8.4: run `jabali php version default 8.4`, then `jabali php version default 8.6 --move-existing`.",
+		},
+		{
+			name: "several other versions",
+			pools: []*models.PHPPool{
+				dvPool("a", "u1", "8.4", 1, "active"), dvPool("b", "u2", "8.3", 1, "active"),
+				dvPool("c", "u3", "8.6", 1, "active"), dvPool("d", "u4", "8.4", 1, "active"),
+			},
+			from: "8.6",
+			want: first + " To move the accounts on 8.3 or 8.4: run `jabali php version default <old>` with one of them, then `jabali php version default 8.6 --move-existing`; repeat for each.",
+		},
+		{
+			name:  "every account already on the version",
+			pools: []*models.PHPPool{dvPool("a", "u1", "8.6", 1, "active")},
+			from:  "8.6",
+			want:  first,
+		},
+		{
+			name:    "pool list fails",
+			listErr: errors.New("db down"),
+			from:    "8.6",
+			want:    first + " To move the accounts on <old>: run `jabali php version default <old>`, then `jabali php version default 8.6 --move-existing`.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pools := newDVPools(tc.pools...)
+			pools.listErr = tc.listErr
+			assert.Equal(t, tc.want, phppoolops.AlreadyDefaultHint(context.Background(), pools, tc.from, "8.6"))
+		})
+	}
 }
 
 func TestReadyForDefault(t *testing.T) {
