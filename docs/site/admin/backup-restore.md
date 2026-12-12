@@ -24,6 +24,8 @@ touching the rest of the account.
 
 The agent restores in the same per-stage order the backup ran: files first, databases second, mailboxes third, DNS records last. Each stage is idempotent at the file or row level.
 
+Restored files count toward the account's disk quota: when the account reaches it, the restore stops and its log says so; raise the account's disk quota or free some space, then run the restore again, and the files already restored are kept.
+
 ### SSL certificates
 
 An account backup carries each domain's certificate and private key
