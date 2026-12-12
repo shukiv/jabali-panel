@@ -176,6 +176,20 @@ development box on one of them moves only to a signed release. Signing the
 first release that carries this change moves them once, and from there they
 stream main.
 
+## Amendment (2026-12-12): the development channel follows weekly releases
+
+The development channel now follows the movable `development` tag. The release
+workflow publishes a development release once a week and moves the tag to that
+commit after confirming its assets. A maintainer can dispatch the same workflow
+for an urgent development release. `jabali update` continues checking daily;
+the development release is accepted on its sha256 without the release
+signature, as decided in the 2026-10-23 amendment. Stable signing and
+promotion, and signed security hotfixes, are unchanged.
+
+Push-triggered builds remain enabled during rollout so boxes on older binaries
+receive the tag-following updater. Once those boxes have updated, a follow-up
+removes the push trigger; the weekly schedule and manual dispatch remain.
+
 ## Key ceremony
 
 ```

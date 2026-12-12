@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Captured into a variable, never piped: see test_nginx_server_names_hash_on_update.sh.
 fn() { awk -v name="$1" '$0 ~ "^"name"\\(\\) \\{$" {p=1} p {print} p && /^\}$/ {exit}' install.sh; }
 
-for f in follow_stable_release _stable_tag_commit _installed_release_channel _source_install_commit curl_ipv4_retry \
+for f in follow_stable_release _stable_tag_commit _development_tag_commit _installed_release_channel _source_install_commit curl_ipv4_retry \
          root_git clone_or_update_repo _prebuilt_commit _fetch_release_commit \
          _max_migration_at _live_schema_version _refuse_older_release; do
   src=$(fn "$f")
@@ -173,11 +173,19 @@ grep -q "installing the newest main" "$tmp/follow.err" \
   && echo "ok       ... and says so" || { echo "FAIL     ... without saying so"; fail=1; }
 stable_sh_knows_install_commit
 
-expect "JABALI_RELEASE_CHANNEL=development installs main" \
-  "$(follow JABALI_RELEASE_CHANNEL=development) $(asked)" "continued asked nothing"
+refs "$S refs/tags/development"
+expect "JABALI_RELEASE_CHANNEL=development installs the development tag's commit" \
+  "$(follow JABALI_RELEASE_CHANNEL=development)" \
+  "env JABALI_INSTALL_COMMIT=$S JABALI_RELEASE_CHANNEL=development bash DIR/install.sh --hostname h.example.test"
+refs
+expect "a source install without a development tag falls back to main" \
+  "$(follow JABALI_RELEASE_CHANNEL=development) $(asked)" "continued asked GitHub"
+grep -q "no development release tag yet" "$tmp/follow.err" \
+  && echo "ok       ... and says so" || { echo "FAIL     ... without saying so"; fail=1; }
 FAKE_CHANNEL=development
 expect "a server on the development channel stays on main" "$(follow) $(asked)" "continued asked nothing"
 FAKE_CHANNEL=stable
+refs "$S refs/tags/stable"
 expect "a server on the stable channel follows stable" "$(follow)" "$handover"
 FAKE_CHANNEL=""
 expect "JABALI_REPO_BRANCH is still the branch installed" \

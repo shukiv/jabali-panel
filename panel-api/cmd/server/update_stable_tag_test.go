@@ -89,3 +89,48 @@ func TestClassifyStableTagFetch_DoesNotSwallowUnrelatedErrors(t *testing.T) {
 		t.Error("an error that merely mentions the ref is not the same as the remote not having it")
 	}
 }
+
+func TestResolveDevelopmentTagTarget(t *testing.T) {
+	t.Parallel()
+
+	missing := errors.New("exit status 128")
+	other := errors.New("network unavailable")
+	cases := []struct {
+		name       string
+		fetchErr   error
+		output     string
+		verifyErr  error
+		wantRef    string
+		wantExists bool
+		wantFatal  bool
+	}{
+		{name: "tag on origin", wantRef: "refs/tags/development", wantExists: true},
+		{name: "tag absent", fetchErr: missing, output: "fatal: couldn't find remote ref refs/tags/development", wantRef: "HEAD"},
+		{name: "other fetch failure", fetchErr: other, output: "fatal: unable to access remote", wantFatal: true},
+		{name: "tag does not resolve to a commit", verifyErr: errors.New("not a commit"), wantRef: "HEAD"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verifyCalled := false
+			ref, exists, err := resolveReleaseTagTarget("development", tc.fetchErr, tc.output, func(ref string) error {
+				verifyCalled = true
+				if ref != "refs/tags/development^{commit}" {
+					t.Errorf("verified %q, want development tag commit", ref)
+				}
+				return tc.verifyErr
+			})
+			if (err != nil) != tc.wantFatal {
+				t.Fatalf("error = %v, want fatal=%v", err, tc.wantFatal)
+			}
+			if tc.wantFatal {
+				return
+			}
+			if ref != tc.wantRef || exists != tc.wantExists {
+				t.Errorf("target = (%q, %v), want (%q, %v)", ref, exists, tc.wantRef, tc.wantExists)
+			}
+			if verifyCalled != (tc.fetchErr == nil) {
+				t.Errorf("verify called = %v, want %v", verifyCalled, tc.fetchErr == nil)
+			}
+		})
+	}
+}

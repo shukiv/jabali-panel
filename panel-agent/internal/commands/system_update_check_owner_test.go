@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/panelrepo"
@@ -13,6 +15,50 @@ func withCheckoutOwner(t *testing.T, uid uint32) {
 	prev := panelrepo.OwnerUID
 	panelrepo.OwnerUID = func(string) (uint32, error) { return uid, nil }
 	t.Cleanup(func() { panelrepo.OwnerUID = prev })
+}
+
+func TestSystemUpdateCheck_ChannelTagTarget(t *testing.T) {
+	tests := []struct {
+		name      string
+		channel   string
+		tagExists bool
+		want      string
+	}{
+		{name: "development tag", channel: "development", tagExists: true, want: "refs/tags/development"},
+		{name: "development without tag", channel: "development", want: "HEAD"},
+		{name: "stable tag", channel: "stable", tagExists: true, want: "refs/tags/stable"},
+		{name: "stable without tag", channel: "stable", want: "HEAD"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withCheckoutOwner(t, 0)
+			var calls [][]string
+			prev := execCommandContext
+			execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				calls = append(calls, append([]string{name}, args...))
+				joined := strings.Join(args, " ")
+				if strings.Contains(joined, "refs/tags/") && strings.Contains(joined, "^{commit}") && !tt.tagExists {
+					return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 1")
+				}
+				return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 0")
+			}
+			t.Cleanup(func() { execCommandContext = prev })
+
+			payload, _ := json.Marshal(systemUpdateCheckParams{Channel: tt.channel})
+			if _, err := systemUpdateCheckHandler(context.Background(), payload); err != nil {
+				t.Fatalf("update check: %v", err)
+			}
+			var got string
+			for _, call := range calls {
+				if len(call) >= 2 && call[len(call)-2] == "--count" {
+					got = strings.TrimPrefix(call[len(call)-1], "HEAD..")
+				}
+			}
+			if got != tt.want {
+				t.Errorf("update target = %q, want %q; calls=%v", got, tt.want, calls)
+			}
+		})
+	}
 }
 
 // GH #2467: since #2399 the checkout is root-owned, and git refuses it to the
