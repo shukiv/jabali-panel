@@ -1,0 +1,112 @@
+package fsperm
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+// LinkTree fills dst with a copy of src made of hard links, as cp -al does:
+// every directory is made new in dst with src's owner, mode and times, and
+// every other entry (file, symlink, FIFO, ...) is hard-linked. dst itself
+// gets src's owner, mode and times last. It runs AS ROOT from a
+// tenant-writable src.
+//
+// SECURITY: both trees are walked by file descriptor. Every entry is reached
+// from its held parent by name (Fstatat, Openat with O_NOFOLLOW, Linkat
+// without AT_SYMLINK_FOLLOW), never by path: a symlink is linked as the
+// symlink itself, and a directory swapped for a link while the walk runs is
+// skipped, so nothing outside src is reached and nothing is written outside
+// dst. A tree deeper than linkTreeMaxDepth fails the call: each level holds
+// two descriptors open. The walk stops with ctx's error once ctx is done.
+func LinkTree(ctx context.Context, src, dst *os.File) error {
+	sfd, dfd := int(src.Fd()), int(dst.Fd())
+	if err := walkLink(ctx, sfd, dfd, 0); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(sfd, &st); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	return copyDirAttrs(dfd, &st)
+}
+
+// linkTreeMaxDepth bounds how deep LinkTree goes. A var so tests can lower it.
+var linkTreeMaxDepth = 4096
+
+// walkLink links or makes in dfd every entry of the directory sfd, depth
+// levels below the top.
+func walkLink(ctx context.Context, sfd, dfd, depth int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if depth > linkTreeMaxDepth {
+		return fmt.Errorf("deeper than %d levels", linkTreeMaxDepth)
+	}
+	names, err := readEntryNames(sfd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		var st unix.Stat_t
+		if err := unix.Fstatat(sfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue // vanished — skip
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			if err := unix.Linkat(sfd, name, dfd, name, 0); err != nil {
+				return fmt.Errorf("link %s: %w", name, err)
+			}
+			continue
+		}
+		if beforeDescend != nil {
+			beforeDescend(sfd, name)
+		}
+		cs, oerr := unix.Openat(sfd, name, openFlags, 0)
+		if oerr != nil {
+			continue // no longer a directory: skip, never follow
+		}
+		err := linkDir(ctx, cs, dfd, name, depth+1)
+		unix.Close(cs)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkDir makes name in dfd for the source directory cs and fills it.
+func linkDir(ctx context.Context, cs, dfd int, name string, depth int) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(cs, &st); err != nil {
+		return fmt.Errorf("fstat %s: %w", name, err)
+	}
+	if err := unix.Mkdirat(dfd, name, 0o700); err != nil {
+		return fmt.Errorf("mkdir %s: %w", name, err)
+	}
+	cd, err := unix.Openat(dfd, name, openFlags, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", name, err)
+	}
+	defer unix.Close(cd)
+	if err := walkLink(ctx, cs, cd, depth); err != nil {
+		return err
+	}
+	return copyDirAttrs(cd, &st)
+}
+
+// copyDirAttrs gives the directory fd the owner, mode and times in st.
+func copyDirAttrs(fd int, st *unix.Stat_t) error {
+	if err := unix.Fchown(fd, int(st.Uid), int(st.Gid)); err != nil {
+		return fmt.Errorf("fchown: %w", err)
+	}
+	if err := unix.Fchmod(fd, st.Mode&0o7777); err != nil {
+		return fmt.Errorf("fchmod: %w", err)
+	}
+	tv := []unix.Timeval{unix.NsecToTimeval(st.Atim.Nano()), unix.NsecToTimeval(st.Mtim.Nano())}
+	if err := unix.Futimes(fd, tv); err != nil {
+		return fmt.Errorf("futimes: %w", err)
+	}
+	return nil
+}
