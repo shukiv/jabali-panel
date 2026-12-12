@@ -83,3 +83,33 @@ func TestLayAccountSkeleton_NeverClobbersExisting(t *testing.T) {
 		t.Errorf("existing file clobbered: %q", got)
 	}
 }
+
+func TestWriteSkeletonRefusesParentLinkReplacement(t *testing.T) {
+	home := t.TempDir()
+	docRoot := filepath.Join(home, "public_html")
+	scope := filesafe.NewScopeForTest("u", "alice", home)
+	if _, err := scope.MkdirInScope(docRoot, true, 0o755); err != nil {
+		t.Fatalf("mkdir docroot: %v", err)
+	}
+	outside := t.TempDir()
+	beforeSkeletonCreate = func(parent string) {
+		if err := os.Rename(parent, parent+".saved"); err != nil {
+			t.Fatalf("rename parent: %v", err)
+		}
+		if err := os.Symlink(outside, parent); err != nil {
+			t.Fatalf("replace parent: %v", err)
+		}
+	}
+	t.Cleanup(func() { beforeSkeletonCreate = nil })
+
+	warns := writeSkeleton(scope, docRoot, "alice", os.Getuid(), os.Getgid(), []skeletonFileParam{{
+		RelPath: "assets/index.html",
+		Content: []byte("skeleton"),
+	}})
+	if len(warns) == 0 {
+		t.Fatal("writeSkeleton accepted a parent replaced with a link")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "index.html")); !os.IsNotExist(err) {
+		t.Fatalf("skeleton file appeared outside docroot: %v", err)
+	}
+}

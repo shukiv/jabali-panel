@@ -1883,6 +1883,9 @@ func layAccountSkeleton(scope *filesafe.Scope, docrootCreated bool, docRoot, use
 	return writeSkeleton(scope, docRoot, username, docUID, wwwGID, files)
 }
 
+// beforeSkeletonCreate is a test seam for the boundary after parent creation.
+var beforeSkeletonCreate func(string)
+
 // writeSkeleton lays each skeleton file into the fresh docroot through the
 // symlink-safe scope: re-validate the path (defense in depth — a poisoned DB
 // row must not escape the docroot), create parent dirs chowned <user>:www-data
@@ -1903,15 +1906,14 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			warns = append(warns, fmt.Sprintf("%q escapes docroot", f.RelPath))
 			continue
 		}
-		// No clobber: skip a path that already exists (real content, a re-run).
-		if _, err := os.Lstat(target); err == nil {
-			continue
-		}
 		// Create parent dirs symlink-safely, then chown/setgid every dir on the
 		// chain (idempotent for ones that already existed).
 		if _, err := scope.MkdirInScope(filepath.Dir(target), true, 0o755); err != nil {
 			warns = append(warns, fmt.Sprintf("mkdir for %q: %v", f.RelPath, err))
 			continue
+		}
+		if beforeSkeletonCreate != nil {
+			beforeSkeletonCreate(filepath.Dir(target))
 		}
 		for _, dir := range pathsUnderHome(username, filepath.Dir(target)) {
 			df, derr := scope.OpenDirInScope(dir)
@@ -1923,8 +1925,11 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			_ = df.Close()
 		}
 		mode := sensitiveFileMode(target, 0o644) // a skeleton wp-config.php / .env stays owner-only
-		fh, oerr := scope.Open(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
+		fh, oerr := scope.CreateExclInScope(target, mode)
 		if oerr != nil {
+			if os.IsExist(oerr) {
+				continue // no clobber: real content or a prior run already created it
+			}
 			warns = append(warns, fmt.Sprintf("create %q: %v", f.RelPath, oerr))
 			continue
 		}
@@ -1933,10 +1938,18 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			warns = append(warns, fmt.Sprintf("write %q: %v", f.RelPath, werr))
 			continue
 		}
-		_ = fh.Chmod(mode) // O_CREATE perm is umask-masked; force it
-		_ = fh.Close()
-		if cerr := scope.ChownToUser(target, docUID, wwwGID); cerr != nil {
+		if cerr := fh.Chown(docUID, wwwGID); cerr != nil {
+			_ = fh.Close()
 			warns = append(warns, fmt.Sprintf("chown %q: %v", f.RelPath, cerr))
+			continue
+		}
+		if cerr := fh.Chmod(mode); cerr != nil { // O_CREATE perm is umask-masked; force it
+			_ = fh.Close()
+			warns = append(warns, fmt.Sprintf("chmod %q: %v", f.RelPath, cerr))
+			continue
+		}
+		if cerr := fh.Close(); cerr != nil {
+			warns = append(warns, fmt.Sprintf("close %q: %v", f.RelPath, cerr))
 		}
 	}
 	return warns
