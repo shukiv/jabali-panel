@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"sort"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
@@ -28,6 +29,32 @@ func sensitiveFileMode(pathOrName string, def os.FileMode) os.FileMode {
 		return 0o600
 	}
 	return def
+}
+
+// sensitiveNames lists sensitiveBasenames in a stable order.
+func sensitiveNames() []string {
+	names := make([]string, 0, len(sensitiveBasenames))
+	for n := range sensitiveBasenames {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// chmodFilesFindArgs returns find(1) arguments that chmod every regular file
+// under root to mode, except the secret files (sensitiveBasenames, at any
+// depth), which get 0600 instead. Tree-wide chmod passes use it so they never
+// widen a secret file.
+func chmodFilesFindArgs(root, mode string) []string {
+	args := []string{root, "-type", "f", "("}
+	for i, n := range sensitiveNames() {
+		if i > 0 {
+			args = append(args, "-o")
+		}
+		args = append(args, "-name", n)
+	}
+	return append(args, ")", "-exec", "chmod", "0600", "{}", "+",
+		"-o", "-type", "f", "-exec", "chmod", mode, "{}", "+")
 }
 
 // hardenSensitiveFilesInScope re-tightens the docroot-level wp-config.php / .env

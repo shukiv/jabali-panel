@@ -126,3 +126,34 @@ func TestChmodTree_RootMustBeUnderTheAnchor(t *testing.T) {
 		t.Error("a root outside the anchor was accepted")
 	}
 }
+
+// Files named in ownerOnly get 0600 at any depth in the same walk; other files
+// get fileMode, and a directory with such a name is still a directory.
+func TestChmodTree_OwnerOnlyNames(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "domains", "a.test", "public_html")
+	want := map[string]uint32{
+		filepath.Join(root, "wp-config.php"):        0o600,
+		filepath.Join(root, "sub", "deep", ".env"):  0o600,
+		filepath.Join(root, "index.php"):            0o640,
+		filepath.Join(root, "sub", "app.env"):       0o640,
+		filepath.Join(root, ".env", "notes.txt"):    0o640,
+		filepath.Join(root, "sub", "wp-config.bak"): 0o640,
+	}
+	for f := range want {
+		write(t, f)
+		chmod(t, f, 0o644)
+	}
+
+	if err := ChmodTree(home, root, 0o2750, 0o640, "wp-config.php", ".env"); err != nil {
+		t.Fatal(err)
+	}
+	for f, m := range want {
+		if got := modeOf(t, f); got != m {
+			t.Errorf("%s: mode %o, want %o", f, got, m)
+		}
+	}
+	if got := modeOf(t, filepath.Join(root, ".env")); got != 0o2750 {
+		t.Errorf("directory named .env: mode %o, want 2750", got)
+	}
+}

@@ -298,15 +298,18 @@ func setWPConfigCacheConstants(installPath, socket string, db int, prefix, passw
 	if _, err := f.WriteString(content); err != nil {
 		return err
 	}
-	// Preserve the intended owner/mode (<user>:www-data 0640). The openat2 above
-	// guarantees installPath has no symlink components, so stat'ing it is safe;
-	// fchown/fchmod act on the fd, never a path.
+	// Keep the install's owner and the secret file's owner-only mode (0600, see
+	// sensitiveFileMode). The openat2 above guarantees installPath has no
+	// symlink components, so stat'ing it is safe; fchown/fchmod act on the fd,
+	// never a path.
 	if fi, serr := os.Stat(installPath); serr == nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			_ = f.Chown(int(st.Uid), int(st.Gid))
 		}
 	}
-	_ = f.Chmod(0o640)
+	if err := f.Chmod(sensitiveFileMode(cfgPath, 0o640)); err != nil {
+		return fmt.Errorf("chmod wp-config: %w", err)
+	}
 	return nil // deferred f.Close() flushes
 }
 

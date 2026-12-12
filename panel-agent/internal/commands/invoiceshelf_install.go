@@ -242,7 +242,8 @@ func invoiceshelfInstallHandler(ctx context.Context, params json.RawMessage) (an
 		"CACHE_STORE=file\n" +
 		"QUEUE_CONNECTION=sync\n" +
 		"TRUSTED_PROXIES=*\n"
-	if err := dokuwikiWriteUserFile(ctx, req.OSUser, filepath.Join(installPath, ".env"), env, "0640"); err != nil {
+	// Owner-only: .env holds the app key and DB credentials (sensitiveFileMode).
+	if err := dokuwikiWriteUserFile(ctx, req.OSUser, filepath.Join(installPath, ".env"), env, "0600"); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 

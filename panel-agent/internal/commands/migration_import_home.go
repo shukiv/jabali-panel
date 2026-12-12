@@ -320,9 +320,10 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// Apply group-rx on directories + group-r on files so nginx
 	// (in the www-data group) can traverse + read. Same trick the
 	// install.sh user-create script + reconciler use on fresh
-	// /home/<user>/ trees.
+	// /home/<user>/ trees. Secret files (wp-config.php, .env) get
+	// owner-only 0600 in the same walk instead.
 	_ = execCommandContext(subctx, "find", chownTarget, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
-	_ = execCommandContext(subctx, "find", chownTarget, "-type", "f", "-exec", "chmod", "g+r", "{}", "+").Run()
+	_ = execCommandContext(subctx, "find", chmodFilesFindArgs(chownTarget, "g+r")...).Run()
 
 	return migrationImportHomeResult{
 		BytesCopied: bytesCopied,

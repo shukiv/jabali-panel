@@ -1886,7 +1886,8 @@ func layAccountSkeleton(scope *filesafe.Scope, docrootCreated bool, docRoot, use
 // symlink-safe scope: re-validate the path (defense in depth — a poisoned DB
 // row must not escape the docroot), create parent dirs chowned <user>:www-data
 // + setgid, and write the file with O_EXCL|O_NOFOLLOW so it NEVER clobbers an
-// existing path or follows a planted symlink, then chown <user>:www-data 0644.
+// existing path or follows a planted symlink, then chown <user>:www-data 0644
+// (0600 for a secret file, see sensitiveFileMode).
 // A bad file is collected as a warning; it must not fail the whole
 // domain.create.
 func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwGID int, files []skeletonFileParam) []string {
@@ -1920,7 +1921,8 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			_ = df.Chmod(os.ModeSetgid | 0o750)
 			_ = df.Close()
 		}
-		fh, oerr := scope.Open(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+		mode := sensitiveFileMode(target, 0o644) // a skeleton wp-config.php / .env stays owner-only
+		fh, oerr := scope.Open(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
 		if oerr != nil {
 			warns = append(warns, fmt.Sprintf("create %q: %v", f.RelPath, oerr))
 			continue
@@ -1930,7 +1932,7 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			warns = append(warns, fmt.Sprintf("write %q: %v", f.RelPath, werr))
 			continue
 		}
-		_ = fh.Chmod(0o644) // O_CREATE perm is umask-masked; force 0644
+		_ = fh.Chmod(mode) // O_CREATE perm is umask-masked; force it
 		_ = fh.Close()
 		if cerr := scope.ChownToUser(target, docUID, wwwGID); cerr != nil {
 			warns = append(warns, fmt.Sprintf("chown %q: %v", f.RelPath, cerr))
