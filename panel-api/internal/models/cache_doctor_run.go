@@ -33,14 +33,18 @@ type CacheDoctorRun struct {
 // Results JSON. Every failure carries the install ID + path + detail so an
 // operator can act on the exact site.
 type CacheDoctorItem struct {
-	InstallID string `json:"install_id"`
-	Path      string `json:"path"`
-	Host      string `json:"host,omitempty"`
-	Healthy   bool   `json:"healthy"`
-	Drifted   bool   `json:"drifted"`
-	Repaired  bool   `json:"repaired,omitempty"`
-	Refreshed bool   `json:"refreshed,omitempty"`
-	Error     string `json:"error,omitempty"`
+	InstallID           string   `json:"install_id"`
+	Path                string   `json:"path"`
+	Host                string   `json:"host,omitempty"`
+	Healthy             bool     `json:"healthy"`
+	Drifted             bool     `json:"drifted"`
+	StaleOptions        int      `json:"stale_options"`
+	StaleOptionNames    []string `json:"stale_option_names"`
+	StaleRepaired       bool     `json:"stale_repaired"`
+	StaleOptionsChecked bool     `json:"stale_options_checked"`
+	Repaired            bool     `json:"repaired,omitempty"`
+	Refreshed           bool     `json:"refreshed,omitempty"`
+	Error               string   `json:"error,omitempty"`
 }
 
 // Cache-doctor run kinds.

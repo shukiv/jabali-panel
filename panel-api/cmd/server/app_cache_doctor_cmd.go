@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -41,6 +42,14 @@ var cacheDoctorCacheHealth = func(ctx context.Context, installPath, osUser strin
 	raw, err := sharedAgent.Call(ctx, "wordpress.cache_health", map[string]any{
 		"install_path": installPath,
 		"os_user":      osUser,
+	})
+	return json.RawMessage(raw), err
+}
+var cacheDoctorStaleOptions = func(ctx context.Context, installPath, osUser string, repair bool) (json.RawMessage, error) {
+	raw, err := sharedAgent.Call(ctx, "wordpress.cache_stale_options", map[string]any{
+		"install_path": installPath,
+		"os_user":      osUser,
+		"repair":       repair,
 	})
 	return json.RawMessage(raw), err
 }
@@ -206,12 +215,16 @@ func newAppCacheDoctorCmd() *cobra.Command {
 			}
 
 			type report struct {
-				InstallID string `json:"install_id"`
-				Path      string `json:"path"`
-				Healthy   bool   `json:"healthy"`
-				Detail    string `json:"detail,omitempty"`
-				Repaired  bool   `json:"repaired,omitempty"`
-				RepairErr string `json:"repair_error,omitempty"`
+				InstallID           string   `json:"install_id"`
+				Path                string   `json:"path"`
+				Healthy             bool     `json:"healthy"`
+				Detail              string   `json:"detail,omitempty"`
+				StaleOptions        int      `json:"stale_options"`
+				StaleOptionNames    []string `json:"stale_option_names"`
+				StaleRepaired       bool     `json:"stale_repaired"`
+				StaleOptionsChecked bool     `json:"stale_options_checked"`
+				Repaired            bool     `json:"repaired,omitempty"`
+				RepairErr           string   `json:"repair_error,omitempty"`
 			}
 			var reports []report
 			checked, drifted, repaired, failed := 0, 0, 0, 0
@@ -250,7 +263,7 @@ func newAppCacheDoctorCmd() *cobra.Command {
 					raw, hErr := cacheDoctorCacheHealth(callCtx, installPath, *u.Username)
 					callCancel()
 
-					r := report{InstallID: in.ID, Path: installPath, Healthy: true}
+					r := report{InstallID: in.ID, Path: installPath, Healthy: true, StaleOptionNames: []string{}}
 					if hErr != nil {
 						// Agent transport failure — can't determine health; flag it.
 						r.Healthy = false
@@ -265,6 +278,38 @@ func newAppCacheDoctorCmd() *cobra.Command {
 						r.Detail = hv.Detail
 					}
 
+					staleCtx, staleCancel := context.WithTimeout(ctx, 90*time.Second)
+					staleRaw, staleErr := cacheDoctorStaleOptions(staleCtx, installPath, *u.Username, repair)
+					staleCancel()
+					if staleErr != nil {
+						r.Detail = appendDoctorDetail(r.Detail, "stale-options check failed: "+staleErr.Error())
+					} else {
+						var stale struct {
+							Checked  bool     `json:"checked"`
+							Stale    int      `json:"stale"`
+							Names    []string `json:"names"`
+							Repaired bool     `json:"repaired"`
+							Detail   string   `json:"detail"`
+						}
+						if err := json.Unmarshal(staleRaw, &stale); err != nil {
+							r.Detail = appendDoctorDetail(r.Detail, "stale-options response was invalid")
+						} else {
+							r.StaleOptionsChecked = stale.Checked
+							r.StaleOptions = stale.Stale
+							r.StaleOptionNames = stale.Names
+							if r.StaleOptionNames == nil {
+								r.StaleOptionNames = []string{}
+							}
+							r.StaleRepaired = stale.Repaired
+							if !stale.Checked && stale.Detail != "" {
+								r.Detail = appendDoctorDetail(r.Detail, "stale-options check failed: "+stale.Detail)
+							}
+						}
+					}
+
+					if r.StaleOptions > 0 {
+						r.Healthy = false
+					}
 					if !r.Healthy {
 						drifted++
 						if repair {
@@ -289,10 +334,13 @@ func newAppCacheDoctorCmd() *cobra.Command {
 					})
 				} else {
 					for _, r := range reports {
-						if r.Healthy {
+						if r.Healthy && r.StaleOptions == 0 {
 							continue
 						}
 						line := fmt.Sprintf("DRIFT %s (%s): %s", r.InstallID, r.Path, r.Detail)
+						if r.StaleOptions > 0 {
+							line += fmt.Sprintf(" stale cached options: %d (%s)", r.StaleOptions, strings.Join(r.StaleOptionNames, ", "))
+						}
 						if repair {
 							if r.Repaired {
 								line += "  -> REPAIRED"
@@ -326,9 +374,16 @@ func newAppCacheDoctorCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&repair, "repair", false, "re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)")
+	cmd.Flags().BoolVar(&repair, "repair", false, "clear stale cached options and re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)")
 	cmd.Flags().BoolVar(&migrateACL, "migrate-acl", false, "re-provision every cache-enabled install to a per-install Redis ACL user, then reap orphaned legacy shared users (safe/idempotent)")
 	cmd.Flags().BoolVar(&legacyOnly, "legacy-only", false, "with --migrate-acl, only migrate accounts that still have a legacy shared Redis user")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit a JSON report")
 	return cmd
+}
+
+func appendDoctorDetail(current, next string) string {
+	if current == "" {
+		return next
+	}
+	return current + "; " + next
 }
