@@ -152,7 +152,7 @@ class Jabali_Cache_Object_Cache {
 		}
 		if ( $this->ensure() ) {
 			$this->redis_calls++;
-			if ( ! $this->client->add( $id, $this->serialize( $data ), $this->ttl( $expire ) ) ) {
+			if ( ! $this->client->add( $id, $this->serialize( $data ), $this->ttl( $expire, $group ) ) ) {
 				return false;
 			}
 		}
@@ -176,7 +176,7 @@ class Jabali_Cache_Object_Cache {
 		}
 		if ( $this->ensure() ) {
 			$this->redis_calls++;
-			return $this->client->set( $id, $this->serialize( $data ), $this->ttl( $expire ) );
+			return $this->client->set( $id, $this->serialize( $data ), $this->ttl( $expire, $group ) );
 		}
 		return true; // runtime-only when Redis is unavailable.
 	}
@@ -325,7 +325,7 @@ class Jabali_Cache_Object_Cache {
 			return $out;
 		}
 		// GH #607: pipelined batches instead of a Redis round-trip per key.
-		$ttl   = $this->ttl( $expire );
+		$ttl   = $this->ttl( $expire, $group );
 		$items = array();
 		$keys  = array();
 		$bytes = 0;
@@ -396,7 +396,7 @@ class Jabali_Cache_Object_Cache {
 			return $out;
 		}
 		// GH #607: pipeline the NX writes for candidates not already in runtime.
-		$ttl   = $this->ttl( $expire );
+		$ttl   = $this->ttl( $expire, $group );
 		$items = array();
 		$meta  = array(); // parallel to $items: [origKey, id, value].
 		$bytes = 0;
@@ -776,13 +776,20 @@ class Jabali_Cache_Object_Cache {
 		return isset( $this->non_persistent_groups[ $group ] );
 	}
 
-	private function ttl( $expire ) {
+	private function ttl( $expire, $group = 'default' ) {
 		$expire = (int) $expire;
+		$option_limit = 'options' === $group ? 3600 : 0;
+		if ( $option_limit && $this->maxttl > 0 ) {
+			$option_limit = min( $option_limit, $this->maxttl );
+		}
 		if ( $expire <= 0 ) {
-			return $this->maxttl; // 0 = no expiry (LRU governs).
+			return $option_limit ? $option_limit : $this->maxttl; // 0 = no expiry (LRU governs).
 		}
 		if ( $this->maxttl > 0 && $expire > $this->maxttl ) {
-			return $this->maxttl;
+			$expire = $this->maxttl;
+		}
+		if ( $option_limit && $expire > $option_limit ) {
+			return $option_limit;
 		}
 		return $expire;
 	}
