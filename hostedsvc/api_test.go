@@ -64,6 +64,7 @@ type fakeMailer struct {
 	mu    sync.Mutex
 	codes map[string]string // email -> last code
 	fail  bool
+	sent  int
 }
 
 func (m *fakeMailer) SendCode(email, code string) error {
@@ -76,6 +77,7 @@ func (m *fakeMailer) SendCode(email, code string) error {
 		m.codes = map[string]string{}
 	}
 	m.codes[email] = code
+	m.sent++
 	return nil
 }
 
@@ -272,6 +274,9 @@ func TestEmailLabelCap(t *testing.T) {
 	// per-minute and tested separately); claim from a distinct IP each time.
 	seed := func() {
 		t.Helper()
+		if _, err := a.Store.db.Exec(`DELETE FROM email_code_issue_limits WHERE email = 'cap@example.com'`); err != nil {
+			t.Fatal(err)
+		}
 		if err := a.Store.PutCode("cap@example.com", "111111"); err != nil {
 			t.Fatal(err)
 		}

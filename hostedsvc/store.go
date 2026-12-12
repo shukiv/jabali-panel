@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -16,8 +17,9 @@ import (
 // a lost DB means every issued token is unrecoverable and every fleet cert
 // dies at its next renewal.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db      *sql.DB
+	now     func() time.Time
+	issueMu sync.Mutex
 }
 
 var (
@@ -26,18 +28,21 @@ var (
 	ErrCodeAttempts = errors.New("hostedsvc: too many attempts for this code")
 	// ErrCodeWrong is a live code compared and not matched. It is also an
 	// ErrCodeInvalid.
-	ErrCodeWrong    = fmt.Errorf("%w: wrong code", ErrCodeInvalid)
-	ErrEmailCap     = errors.New("hostedsvc: label cap reached for this email")
-	ErrLabelRevoked = errors.New("hostedsvc: label revoked")
-	ErrRateLimited  = errors.New("hostedsvc: rate limited")
+	ErrCodeWrong          = fmt.Errorf("%w: wrong code", ErrCodeInvalid)
+	ErrCodeSourceAttempts = errors.New("hostedsvc: too many attempts from this source for this code")
+	ErrEmailCap           = errors.New("hostedsvc: label cap reached for this email")
+	ErrLabelRevoked       = errors.New("hostedsvc: label revoked")
+	ErrRateLimited        = errors.New("hostedsvc: rate limited")
 )
 
 const (
-	codeTTL          = 15 * time.Minute
-	codeMaxAttempts  = 8 // 6-digit code + 15 min TTL: cap kills brute force
-	emailLabelCap    = 10
-	registerMinGap   = 60 * time.Second // resend throttle per email
-	reclaimAfterMove = 7 * 24 * time.Hour
+	codeTTL                = 15 * time.Minute
+	codeMaxAttempts        = 8 // 6-digit code + 15 min TTL: cap kills brute force
+	codeSourceMaxAttempts  = 3
+	emailLabelCap          = 10
+	registerMinGap         = 60 * time.Second // resend throttle per email
+	registerEmailHourlyCap = 2
+	reclaimAfterMove       = 7 * 24 * time.Hour
 )
 
 const schema = `
@@ -61,6 +66,17 @@ CREATE TABLE IF NOT EXISTS email_codes (
   attempts   INTEGER NOT NULL DEFAULT 0,
   sent_at    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS email_code_sources (
+  email       TEXT NOT NULL,
+  source_ipv4 TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(email, source_ipv4)
+);
+CREATE TABLE IF NOT EXISTS email_code_issue_limits (
+  email            TEXT PRIMARY KEY,
+  latest_sent_at   INTEGER NOT NULL,
+  previous_sent_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS audit (
   at     INTEGER NOT NULL,
   actor  TEXT NOT NULL,      -- email, label, or "admin"
@@ -74,10 +90,32 @@ func NewStore(db *sql.DB) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	if err := backfillCodeIssueLimits(db); err != nil {
+		return nil, fmt.Errorf("backfill code issue limits: %w", err)
+	}
 	if err := addCheckedInAt(db); err != nil {
 		return nil, fmt.Errorf("migrate checked_in_at: %w", err)
 	}
 	return &Store{db: db, now: time.Now}, nil
+}
+
+func backfillCodeIssueLimits(db *sql.DB) error {
+	if _, err := db.Exec(`WITH ranked AS (
+		SELECT actor AS email, at, ROW_NUMBER() OVER (PARTITION BY actor ORDER BY at DESC, rowid DESC) AS rn
+		FROM audit WHERE action = 'register'
+	), recent AS (
+		SELECT email,
+			MAX(CASE WHEN rn = 1 THEN at END) AS latest_sent_at,
+			MAX(CASE WHEN rn = 2 THEN at END) AS previous_sent_at
+		FROM ranked WHERE rn <= 2 GROUP BY email
+	)
+	INSERT OR IGNORE INTO email_code_issue_limits(email, latest_sent_at, previous_sent_at)
+	SELECT email, latest_sent_at, previous_sent_at FROM recent`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`INSERT OR IGNORE INTO email_code_issue_limits(email, latest_sent_at, previous_sent_at)
+		SELECT email, sent_at, NULL FROM email_codes`)
+	return err
 }
 
 // addCheckedInAt adds labels.checked_in_at to a database created before the
@@ -136,23 +174,70 @@ func NewCode() (string, error) {
 	return fmt.Sprintf("%06d", n), nil
 }
 
-// PutCode stores a fresh code for the email, enforcing the resend throttle.
+// PutCode stores a fresh code for the email, enforcing resend and hourly issuance limits.
 func (s *Store) PutCode(email, code string) error {
+	s.issueMu.Lock()
+	defer s.issueMu.Unlock()
 	now := s.now().Unix()
-	var sentAt int64
-	err := s.db.QueryRow(`SELECT sent_at FROM email_codes WHERE email = ?`, email).Scan(&sentAt)
-	if err == nil && now-sentAt < int64(registerMinGap.Seconds()) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin code issue: %w", err)
+	}
+	defer tx.Rollback()
+	var latest int64
+	var previous sql.NullInt64
+	err = tx.QueryRow(`SELECT latest_sent_at, previous_sent_at FROM email_code_issue_limits WHERE email = ?`, email).Scan(&latest, &previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read code issue history: %w", err)
+	}
+	hasHistory := err == nil
+	if !hasHistory {
+		var sentAt int64
+		err := tx.QueryRow(`SELECT sent_at FROM email_codes WHERE email = ?`, email).Scan(&sentAt)
+		if err == nil {
+			latest = sentAt
+			hasHistory = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read legacy code issue time: %w", err)
+		}
+	}
+	if hasHistory && now-latest < int64(registerMinGap.Seconds()) {
 		return ErrRateLimited
 	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+	cutoff := now - int64(time.Hour.Seconds())
+	recent := 0
+	if hasHistory && latest > cutoff {
+		recent++
 	}
-	_, err = s.db.Exec(`INSERT INTO email_codes(email, code_hash, expires_at, attempts, sent_at)
+	if hasHistory && previous.Valid && previous.Int64 > cutoff {
+		recent++
+	}
+	if recent >= registerEmailHourlyCap {
+		return ErrRateLimited
+	}
+	var prior any
+	if hasHistory {
+		prior = latest
+	}
+	if _, err := tx.Exec(`INSERT INTO email_code_issue_limits(email, latest_sent_at, previous_sent_at) VALUES(?,?,?)
+		ON CONFLICT(email) DO UPDATE SET previous_sent_at = email_code_issue_limits.latest_sent_at,
+		latest_sent_at = excluded.latest_sent_at`, email, now, prior); err != nil {
+		return fmt.Errorf("update code issue history: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO email_codes(email, code_hash, expires_at, attempts, sent_at)
 		VALUES(?,?,?,0,?)
 		ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,
 		  expires_at=excluded.expires_at, attempts=0, sent_at=excluded.sent_at`,
-		email, hashToken(code), now+int64(codeTTL.Seconds()), now)
-	return err
+		email, hashToken(code), now+int64(codeTTL.Seconds()), now); err != nil {
+		return fmt.Errorf("store verification code: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM email_code_sources WHERE email = ?`, email); err != nil {
+		return fmt.Errorf("reset source code attempts: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit code issue: %w", err)
+	}
+	return nil
 }
 
 // ConsumeCode verifies a code for the email. Every try burns an attempt
@@ -162,7 +247,14 @@ func (s *Store) PutCode(email, code string) error {
 // code, so a 6-digit space cannot be brute-forced inside the TTL. A wrong
 // code is ErrCodeWrong, or ErrCodeAttempts on the last try. A matching code
 // is deleted, and only one try can delete it.
-func (s *Store) ConsumeCode(email, code string) error {
+func (s *Store) ConsumeCode(email, sourceIPv4, code string) error {
+	var sourceAttempts int
+	if err := s.db.QueryRow(`SELECT attempts FROM email_code_sources WHERE email = ? AND source_ipv4 = ?`, email, sourceIPv4).Scan(&sourceAttempts); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read source code attempts: %w", err)
+	}
+	if sourceAttempts >= codeSourceMaxAttempts {
+		return ErrCodeSourceAttempts
+	}
 	now := s.now().Unix()
 	var hash string
 	var attempts int64
@@ -176,7 +268,15 @@ func (s *Store) ConsumeCode(email, code string) error {
 		return err
 	}
 	if subtle.ConstantTimeCompare([]byte(hash), []byte(hashToken(code))) != 1 {
+		_, err := s.db.Exec(`INSERT INTO email_code_sources(email, source_ipv4, attempts) VALUES(?,?,1)
+			ON CONFLICT(email, source_ipv4) DO UPDATE SET attempts = attempts + 1`, email, sourceIPv4)
+		if err != nil {
+			return fmt.Errorf("record source code attempt: %w", err)
+		}
 		if attempts >= codeMaxAttempts {
+			if _, err := s.db.Exec(`DELETE FROM email_codes WHERE email = ? AND code_hash = ?`, email, hash); err != nil {
+				return fmt.Errorf("burn exhausted code: %w", err)
+			}
 			return ErrCodeAttempts
 		}
 		return ErrCodeWrong

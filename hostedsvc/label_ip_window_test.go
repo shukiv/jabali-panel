@@ -21,6 +21,9 @@ func TestClaim_IPLabelWindowExcludesReusableClaims(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests || out["error"] != "ip_label_limit" {
 		t.Fatalf("fifth label: HTTP %d %v, want 429 ip_label_limit", w.Code, out)
 	}
+	if _, err := a.Store.db.Exec(`DELETE FROM email_code_issue_limits WHERE email = ?`, "reuse-limit@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.Store.PutCode("reuse-limit@example.com", "222222"); err != nil {
 		t.Fatal(err)
 	}

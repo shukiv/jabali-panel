@@ -31,11 +31,9 @@ type API struct {
 	registerLimiterOnce sync.Once
 	registerLimiter     *ipRateLimiter
 
-	// claimIPLimiter and claimEmailLimiter bound /v1/claim per source
-	// address and per email. Lazily built, like registerLimiter.
+	// claimIPLimiter bounds /v1/claim calls per source address.
 	claimLimitersOnce sync.Once
 	claimIPLimiter    *ipRateLimiter
-	claimEmailLimiter *ipRateLimiter
 }
 
 func (a *API) Routes() http.Handler {
@@ -120,7 +118,7 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Store.PutCode(email, code); err != nil {
 		if errors.Is(err, ErrRateLimited) {
-			writeErr(w, http.StatusTooManyRequests, "rate_limited", "a code was sent recently — wait a minute")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "a code was sent recently or the hourly request limit was reached — try again later")
 			return
 		}
 		a.Log.Error("register: store", "err", err)
@@ -158,19 +156,16 @@ func (a *API) claim(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "bad_source", err.Error())
 		return
 	}
-	ipLimiter, emailLimiter := a.claimRateLimiters()
-	if !ipLimiter.allow(rateKey(ip)) || emailLimiter.full(email) {
+	ipLimiter := a.claimRateLimiter()
+	if !ipLimiter.allow(rateKey(ip)) {
 		a.Log.Warn("claim: hourly cap reached", "ip", ip.String())
 		writeErr(w, http.StatusTooManyRequests, "rate_limited",
 			"too many attempts — try again later")
 		return
 	}
-	if err := a.Store.ConsumeCode(email, req.Code); err != nil {
-		if errors.Is(err, ErrCodeWrong) || errors.Is(err, ErrCodeAttempts) {
-			emailLimiter.hit(email)
-		}
+	if err := a.Store.ConsumeCode(email, ip.String(), req.Code); err != nil {
 		switch {
-		case errors.Is(err, ErrCodeAttempts):
+		case errors.Is(err, ErrCodeAttempts), errors.Is(err, ErrCodeSourceAttempts):
 			writeErr(w, http.StatusTooManyRequests, "code_attempts", "too many wrong codes — request a new one")
 		case errors.Is(err, ErrCodeInvalid):
 			writeErr(w, http.StatusForbidden, "code_invalid", "code wrong or expired")
@@ -238,14 +233,12 @@ func (a *API) registerRateLimiter() *ipRateLimiter {
 	return a.registerLimiter
 }
 
-// claimRateLimiters returns the lazily-built per-IP and per-email limiters
-// for /v1/claim.
-func (a *API) claimRateLimiters() (ip, email *ipRateLimiter) {
+// claimRateLimiter returns the lazily-built per-IP limiter for /v1/claim.
+func (a *API) claimRateLimiter() *ipRateLimiter {
 	a.claimLimitersOnce.Do(func() {
 		a.claimIPLimiter = newIPRateLimiter(claimIPHourlyCap, time.Hour)
-		a.claimEmailLimiter = newIPRateLimiter(claimEmailHourlyCap, time.Hour)
 	})
-	return a.claimIPLimiter, a.claimEmailLimiter
+	return a.claimIPLimiter
 }
 
 // httpErr is a handler-ready error: status + wire code + user-facing message.

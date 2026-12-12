@@ -30,15 +30,11 @@ const registerIPHourlyCap = 10
 // registerIPWindow is the sliding window the cap applies over.
 const registerIPWindow = time.Hour
 
-// POST /v1/claim checks a code. The attempt cap stops guessing one code;
-// these bound the tries one source address makes in an hour, and the wrong
-// codes one email address gets in an hour across all the codes it is sent.
-// Only a wrong code against a live code counts for the email, so an address
-// with no code pending is never held back. A real operator claims once or
-// twice.
+// POST /v1/claim checks a code. The source address is bounded here; wrong
+// code attempts are tracked by the store per (email, source IPv4), with a
+// separate total cap for the active code.
 const (
-	claimIPHourlyCap    = 30
-	claimEmailHourlyCap = 20
+	claimIPHourlyCap = 30
 )
 
 // rateKey is the limiter key for a source address: an IPv4 address as is,
