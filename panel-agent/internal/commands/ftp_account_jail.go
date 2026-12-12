@@ -276,20 +276,17 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	}
 	undo = append(undo, func() { _ = execCommandContext(ctx, "userdel", "-f", p.Username).Run() })
 
-	// 4. ACLs on the JAIL-SIDE mountpoint (never the tenant pathname). The jail
-	// chain is root-owned so the argument cannot be swapped, and the mount has
-	// pinned the inode, so `setfacl -R <jail>/data` recurses over exactly the
-	// intended tree. Grant the sub-uid rwX and keep the tenant-uid rwX (the sub
-	// writes as its own uid; the tenant must still manage those files). Default
-	// ACLs (-d) make new files inherit both. Uppercase X = execute only where
-	// already applicable (dirs / already-exec files). GNU setfacl -R skips
-	// symlinks encountered during recursion by default.
+	// 4. Apply ACLs as the tenant. The bind mount pins the selected inode, and
+	// dropping to the account means no path below that mount is resolved with
+	// root credentials. Existing entries owned by FTP subaccounts already have
+	// the inherited named ACL; setfacl reports EPERM when the tenant cannot
+	// change those entries, while still updating entries the tenant owns. The
+	// root-owned jail chain is traversable (0755); the mounted root is the
+	// tenant-owned selected directory. Start inside that mount as the tenant and
+	// address it as "." so both traversal and ACL work use the account's rights.
 	spec := fmt.Sprintf("u:%d:rwX,u:%d:rwX", p.UID, tenant.UID)
-	if out, err := execCommandContext(ctx, "setfacl", "-R", "-m", spec, mountpoint).CombinedOutput(); err != nil {
-		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl -R %q: %v: %s", mountpoint, err, strings.TrimSpace(string(out)))})
-	}
-	if out, err := execCommandContext(ctx, "setfacl", "-dR", "-m", spec, mountpoint).CombinedOutput(); err != nil {
-		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl -dR %q: %v: %s", mountpoint, err, strings.TrimSpace(string(out)))})
+	if err := setFTPJailACLs(ctx, tenant.Username, mountpoint, spec); err != nil {
+		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("set jail ACLs %q: %v", mountpoint, err)})
 	}
 
 	// 5. Per-uid quota (the split cap). setquota block counts are 1KB units.
@@ -299,6 +296,33 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	}
 
 	return rollback, nil
+}
+
+func setFTPJailACLs(ctx context.Context, username, mountpoint, spec string) error {
+	for _, args := range [][]string{
+		{envBin, "LC_ALL=C", "setfacl", "-R", "-m", spec, "."},
+		{envBin, "LC_ALL=C", "setfacl", "-dR", "-m", spec, "."},
+	} {
+		out, err := runAsUserInDir(ctx, username, mountpoint, args...)
+		if err == nil || ftpACLOnlyPermissionErrors(out) {
+			continue
+		}
+		return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func ftpACLOnlyPermissionErrors(output string) bool {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		return false
+	}
+	for _, line := range lines {
+		if !strings.Contains(line, "Operation not permitted") {
+			return false
+		}
+	}
+	return true
 }
 
 // quotaEnabledOn reports whether user disk quota is active on mount. `quotaon

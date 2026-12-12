@@ -5,10 +5,43 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"syscall"
 	"testing"
 )
+
+func TestSetFTPJailACLsRunsAsAccountAndAllowsPartialOwnedTree(t *testing.T) {
+	prev := execCommandContext
+	var calls [][]string
+	execCommandContext = func(_ context.Context, name string, args ...string) *exec.Cmd {
+		calls = append(calls, append([]string{name}, args...))
+		return exec.Command("sh", "-c", "printf '%s\\n' 'setfacl: entry: Operation not permitted' >&2; exit 1")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	if err := setFTPJailACLs(context.Background(), "tenant", "/jail/data", "u:1000000000:rwX,u:1000:rwX"); err != nil {
+		t.Fatalf("partial ACL updates should be accepted: %v", err)
+	}
+	want := [][]string{
+		{"sudo", "-u", "tenant", "-H", envBin, "-C", "/jail/data", "--", envBin, "LC_ALL=C", "setfacl", "-R", "-m", "u:1000000000:rwX,u:1000:rwX", "."},
+		{"sudo", "-u", "tenant", "-H", envBin, "-C", "/jail/data", "--", envBin, "LC_ALL=C", "setfacl", "-dR", "-m", "u:1000000000:rwX,u:1000:rwX", "."},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("setfacl invocations = %#v, want %#v", calls, want)
+	}
+}
+
+func TestSetFTPJailACLsRejectsOtherPartialErrors(t *testing.T) {
+	prev := execCommandContext
+	execCommandContext = func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.Command("sh", "-c", "printf '%s\\n' 'setfacl: entry: Permission denied' >&2; exit 1")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+	if err := setFTPJailACLs(context.Background(), "tenant", "/jail/data", "u:1000000000:rwX"); err == nil {
+		t.Fatal("non-EPERM setfacl failure was accepted")
+	}
+}
 
 // TestQuotaEnabledOn covers the GH #1053 isolated-create preflight: quota is
 // "on" only when `quotaon -pu` reports it. The command EXIT CODE is ignored on
