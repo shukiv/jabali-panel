@@ -508,7 +508,7 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 		return nil, err
 	}
 	if err := persistDomainSSLShadow(ctx, d.Domains, dom, wantedSSLEnabled); err != nil {
-		return nil, err
+		log.Warn("persist disabled SSL shadow failed; continuing domain create", "domain", dom.Name, "err", err)
 	}
 
 	SyncAppSec(ctx, hooks.AppSecSync, log, "create", dom.Name)
