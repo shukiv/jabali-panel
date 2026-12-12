@@ -18,7 +18,7 @@ func TestRsyncIntoHome_ReceivesAsTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Fields((*cmds)[0])
-	want := []string{"rsync", "-aH", "--delete", "--protect-args", "--rsh=env", "--remote-option=--copy-as=1234:5678", "/staged/", "env:/home/alice/"}
+	want := []string{"rsync", "-aH", "--delete", "--timeout=600", "--protect-args", "--rsh=env", "--remote-option=--copy-as=1234:5678", "/staged/", "env:/home/alice/"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}

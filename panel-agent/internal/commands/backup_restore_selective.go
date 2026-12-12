@@ -29,6 +29,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -381,13 +382,22 @@ func applySelectiveHome(ctx context.Context, stagingRoot, username string, st *b
 		_ = homeOwner.put(dst, uid, gid, wwwDataGID())
 		return "home: " + err.Error()
 	}
-	if err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--whole-file"}, src, dst).Run(); err != nil {
-		_ = homeOwner.put(dst, uid, gid, wwwDataGID())
-		return "home: rsync: " + err.Error()
+	// Files copied before a stop still get the owner and docroot group
+	// fixes below; the stop is what's reported.
+	stopped := ""
+	if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--whole-file"}, src, dst).CombinedOutput(); err != nil {
+		if stopped = copyStopped(ctx, err, out, "restore", "restored"); stopped == "" {
+			stopped = "rsync: " + err.Error()
+		}
+		stopped = "home: " + stopped
 	}
 	err := chownTreeRecursive(dst, dst, uid, gid)
 	if perr := homeOwner.put(dst, uid, gid, wwwDataGID()); perr != nil && err == nil {
 		err = fmt.Errorf("owner and mode of %s: %w", filepath.Clean(dst), perr)
+	}
+	if stopped != "" {
+		_ = restoreDocrootGroup(username)
+		return stopped
 	}
 	if err != nil {
 		return "home: chown: " + err.Error()
@@ -472,6 +482,9 @@ func restoreDomainFiles(ctx context.Context, src, home, domain string, uid, gid 
 	}
 	cmd := rsyncIntoHome(ctx, uid, gid, args, src, dst+"/")
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if msg := copyStopped(ctx, err, out, "restore", "restored"); msg != "" {
+			return errors.New(msg)
+		}
 		return fmt.Errorf("rsync: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if err := chownTreeRecursive(home, dst, uid, gid); err != nil {

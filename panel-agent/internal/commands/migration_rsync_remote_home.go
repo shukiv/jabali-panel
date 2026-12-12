@@ -210,7 +210,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	// side, which receives and writes under dest, switches to the
 	// destination user, so it writes only what that user can write.
 	rsyncArgs := []string{
-		"-aH", "--no-h", "--info=stats2", fmt.Sprintf("--copy-as=%d:%d", uid, ugid),
+		"-aH", "--no-h", "--info=stats2", fmt.Sprintf("--copy-as=%d:%d", uid, ugid), accountCopyTimeout,
 		"--exclude=.lock", "--exclude=.cache",
 		"--exclude=public_html/.well-known/acme-challenge/",
 	}
@@ -231,15 +231,19 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	} else {
 		cmd = execCommandContext(subctx, "rsync", rsyncArgs...)
 	}
-	out, runErr := cmd.CombinedOutput()
+	out, runErr := accountCopyBounds(cmd).CombinedOutput()
+	stopped := copyStopped(subctx, runErr, out, "import", "copied")
 	partialCode := 0
 	if runErr != nil {
 		// 23/24 leave everything else copied: still chown it (otherwise the
 		// tree keeps the source's numeric owners) and report it as partial.
 		partialCode = rsyncPartialExit(runErr)
 		if partialCode == 0 {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-				Message: fmt.Sprintf("rsync failed: %v: %s", runErr, truncate(string(out), 4096))}
+			msg := stopped
+			if msg == "" {
+				msg = fmt.Sprintf("rsync failed: %v: %s", runErr, truncate(string(out), 4096))
+			}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: msg}
 		}
 	}
 	bytesCopied, files := parseRsyncStats(string(out))
@@ -267,6 +271,9 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		res.Partial = true
 		res.ExitCode = partialCode
 		res.Errors = rsyncErrorLines(string(out))
+		if stopped != "" {
+			res.Errors = append([]string{stopped}, res.Errors...)
+		}
 	}
 	return res, nil
 }

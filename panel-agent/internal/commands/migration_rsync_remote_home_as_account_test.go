@@ -15,11 +15,13 @@ import (
 // account, and root's passes over the pulled tree go by file descriptor,
 // never by path.
 
-func TestRsyncRemoteHome_PullsAsTheAccount(t *testing.T) {
-	me := currentUsername(t)
-	uid, gid := accountIDs(t, me)
+// pullFixture sets up a pull into alice's home (the test user's ids) and
+// returns its request and where it lands.
+func pullFixture(t *testing.T) (raw []byte, home, dest string) {
+	t.Helper()
+	uid, gid := accountIDs(t, currentUsername(t))
 	www := gid // stands in for www-data: the test user can chown only to its own groups
-	home := filepath.Join(homesFixture(t), "alice")
+	home = filepath.Join(homesFixture(t), "alice")
 	if err := os.MkdirAll(home, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -41,14 +43,20 @@ func TestRsyncRemoteHome_PullsAsTheAccount(t *testing.T) {
 		return exec.Command("false")
 	}
 	t.Cleanup(func() { execCommand = prevExec })
-	cmds := recordRestoreExec(t)
-	dest := filepath.Join(home, "domains", "a.test", "public_html")
-	raw, _ := json.Marshal(map[string]any{
+	dest = filepath.Join(home, "domains", "a.test", "public_html")
+	raw, _ = json.Marshal(map[string]any{
 		"job_id": job, "host": "src.example.com", "ssh_user": "srcuser",
 		"secret_path": filepath.Join(secrets, job+".env"),
 		"src_account": "srcuser", "src_path": "/home/srcuser/public_html",
 		"dest_path": dest, "dest_user": "alice",
 	})
+	return raw, home, dest
+}
+
+func TestRsyncRemoteHome_PullsAsTheAccount(t *testing.T) {
+	uid, gid := accountIDs(t, currentUsername(t))
+	raw, home, dest := pullFixture(t)
+	cmds := recordRestoreExec(t)
 
 	if _, err := migrationRsyncRemoteHomeHandler(context.Background(), raw); err != nil {
 		t.Fatal(err)

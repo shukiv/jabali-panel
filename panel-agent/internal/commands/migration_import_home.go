@@ -291,10 +291,11 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	cmd := rsyncIntoHome(subctx, uid, gid, args, srcWithSlash, dest)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("rsync failed: %v: %s", err, truncate(string(out), 4096)),
+		msg := copyStopped(subctx, err, out, "import", "copied")
+		if msg == "" {
+			msg = fmt.Sprintf("rsync failed: %v: %s", err, truncate(string(out), 4096))
 		}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: msg}
 	}
 
 	bytesCopied, files := parseRsyncStats(string(out))

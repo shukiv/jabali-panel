@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
@@ -32,11 +34,54 @@ var rsyncReceiverAs = func(uid, gid int) []string {
 // switches it to the account before it opens dst, in the same process (no
 // new exec). --protect-args passes dst over the connection, not through a
 // shell.
+//
+// The copy is bounded (accountCopyBounds): --timeout ends it when no data
+// moves either way for 10 minutes. Run it with CombinedOutput and explain a
+// failure with copyStopped.
 func rsyncIntoHome(ctx context.Context, uid, gid int, flags []string, src, dst string) *exec.Cmd {
-	args := append(append([]string{}, flags...), "--protect-args", "--rsh=env")
+	args := append(append([]string{}, flags...), accountCopyTimeout, "--protect-args", "--rsh=env")
 	args = append(args, rsyncReceiverAs(uid, gid)...)
 	args = append(args, src, "env:"+dst)
-	return execCommandContext(ctx, "rsync", args...)
+	return accountCopyBounds(execCommandContext(ctx, "rsync", args...))
+}
+
+// accountCopyTimeout ends an rsync that moves no data either way for 10
+// minutes (rsync exit 30). The side that keeps running still sends
+// keep-alives, so a copy whose receiving side alone stops is ended by the
+// request's deadline instead.
+const accountCopyTimeout = "--timeout=600"
+
+// accountCopyBounds sets up an rsync whose receiving side runs as the
+// account. That side can outlive a killed rsync and keep its output open, so
+// Wait stops waiting for the output 10 seconds after rsync ends. LC_ALL=C
+// keeps rsync's error text in English, which copyStopped reads.
+func accountCopyBounds(cmd *exec.Cmd) *exec.Cmd {
+	cmd.WaitDelay = 10 * time.Second
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	return cmd
+}
+
+// copyStopped says, in plain words for the admin, why a copy into an
+// account's home stopped: the account's disk quota, or a copy that stopped
+// responding (rsync's --timeout, or the request's deadline). "" for any other
+// failure. what names the operation ("restore", "import"), done the files it
+// leaves ("restored", "copied"). Running it again is safe: rsync skips the
+// files already there and copies the rest.
+func copyStopped(ctx context.Context, err error, out []byte, what, done string) string {
+	if err == nil {
+		return ""
+	}
+	var exit *exec.ExitError
+	switch {
+	case bytes.Contains(out, []byte("Disk quota exceeded")):
+		return fmt.Sprintf("The %s stopped because the account reached its disk quota. "+
+			"Raise the account's disk quota or free some space, then run the %s again; files already %s are kept.",
+			what, what, done)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &exit) && exit.ExitCode() == 30:
+		return fmt.Sprintf("The %s stopped because the copy stopped responding. "+
+			"Run the %s again; files already %s are kept.", what, what, done)
+	}
+	return ""
 }
 
 // readyForAccountCopy makes dir, in the account's home anchor, the account's
