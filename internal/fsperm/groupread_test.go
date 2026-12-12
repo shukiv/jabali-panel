@@ -113,3 +113,27 @@ func TestGroupReadTree_RootMustBeUnderTheAnchor(t *testing.T) {
 		t.Error("a root that is a link was followed")
 	}
 }
+
+// A secret file keeps, or gets, owner-only 0600: the pass never widens it.
+func TestGroupReadTree_OwnerOnlyFilesStayOwnerOnly(t *testing.T) {
+	home := t.TempDir()
+	docroot := filepath.Join(home, "public_html")
+	wpConfig := filepath.Join(docroot, "wp-config.php")
+	env := filepath.Join(docroot, "app", ".env")
+	page := filepath.Join(docroot, "index.php")
+	for path, mode := range map[string]os.FileMode{wpConfig: 0o600, env: 0o644, page: 0o600} {
+		write(t, path)
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := GroupReadTree(home, home, "wp-config.php", ".env"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{wpConfig: 0o600, env: 0o600, page: 0o640} {
+		if got := permOf(t, path); got != want {
+			t.Errorf("%s %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+}

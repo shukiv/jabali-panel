@@ -642,6 +642,9 @@ func applyAccountRestore(
 			// re-normalized below regardless (Gitea #462).
 			// Replace mirrors the backup (files added since are removed);
 			// keep-existing only adds the files that aren't there yet.
+			// The mirror writes as the account, never as root: the home is
+			// the account's, which can change it during the copy
+			// (rsyncIntoHome). --whole-file as a local copy has.
 			copied := true
 			if enf.KeepExisting {
 				if err := addMissingHomeFiles(ctx, src, dst, uid, gid); err != nil {
@@ -650,7 +653,11 @@ func applyAccountRestore(
 					warnings = append(warnings, fmt.Sprintf("home: %v", err))
 					copied = false
 				}
-			} else if err := execCommandContext(ctx, "rsync", "-aH", "--delete", src, dst).Run(); err != nil {
+			} else if err := readyForAccountCopy(dst, dst, uid, gid); err != nil {
+				warnings = append(warnings, fmt.Sprintf("home: %v", err))
+				putHomeBack()
+				continue
+			} else if err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--delete", "--whole-file"}, src, dst).Run(); err != nil {
 				warnings = append(warnings, fmt.Sprintf("home: rsync: %v", err))
 				putHomeBack()
 				continue
@@ -1044,23 +1051,6 @@ func applyAccountRestore(
 	return applied, warnings
 }
 
-// restoreDocrootGroup re-applies the provisioning convention that the
-// blanket uid:gid home chown clobbers: web docroots are group-owned by
-// www-data so nginx workers (www-data) can read them. Mirrors the
-// <user>:www-data chain domain_create lays down — group flipped to
-// www-data (owner preserved via Lchown uid -1) and the setgid bit set
-// on directories so app-created files keep inheriting the www-data
-// group after the restore (matches domain_create's 2750).
-//
-// SECURITY: this runs as root over a tenant-writable tree
-// (/home/<user>/domains is owned by the tenant). It must NEVER follow a
-// symlink, or a tenant who swaps public_html (or a domain dir) for a
-// symlink to /etc, another user's home, etc. could redirect the group
-// flip outside the docroot. So: os.Lstat (not Stat) at every decision
-// point, refuse symlinked/non-dir paths, and chgrp the tree with an
-// Lchown-based walk (filepath.Walk uses Lstat and does not descend into
-// symlinks; Lchown changes the link's own group, never its target) —
-// the same symlink-safe pattern chownTreeRecursive uses below.
 // stripRestoredCacheBlocks removes the panel-managed JABALI_CACHE_* block from
 // every restored wp-config.php under the user's docroots (GH #621), preserving
 // ownership + mode. Best-effort + symlink-safe; a cross-tenant restore would
@@ -1089,52 +1079,81 @@ func stripRestoredCacheBlocks(username string) int {
 	return n
 }
 
+// restoreDocrootGroup re-applies the provisioning convention that the
+// blanket uid:gid home chown clobbers: web docroots are group-owned by
+// www-data so nginx workers (www-data) can read them. Mirrors the
+// <user>:www-data chain domain_create lays down — group flipped to
+// www-data (owner kept) and the setgid bit set on directories so
+// app-created files keep inheriting the www-data group after the restore
+// (matches domain_create's 2750).
+//
+// SECURITY: this runs as root over a tenant-writable tree
+// (/home/<user>/domains is owned by the tenant). It must NEVER follow a
+// symlink, or a tenant who swaps domains/, a domain dir or public_html for
+// a symlink to /etc, another user's home, etc. could redirect the group
+// flip outside the docroot. So nothing here is reached by path: domains/
+// is opened from the home one component at a time with O_NOFOLLOW, each
+// domain and its public_html are opened with O_NOFOLLOW from the open
+// directory above, and every change goes through a descriptor (fsperm
+// walks the docroot the same way). A link in any of those places is
+// skipped, and one swapped in later changes nothing.
 func restoreDocrootGroup(username string) error {
-	grp, err := user.LookupGroup("www-data")
-	if err != nil {
-		return fmt.Errorf("lookup group www-data: %w", err)
+	gid := wwwDataGID()
+	if gid < 0 {
+		return fmt.Errorf("lookup group www-data: not found")
 	}
-	gid, err := strconv.Atoi(grp.Gid)
+	home := filepath.Join(restoreHomeRoot, username)
+	domains, err := fsperm.OpenExistingDirUnder(home, filepath.Join(home, "domains"))
 	if err != nil {
-		return fmt.Errorf("www-data gid %q: %w", grp.Gid, err)
-	}
-
-	domainsDir := "/home/" + username + "/domains"
-	fi, err := os.Lstat(domainsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil // user has no domains → nothing to re-group
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return nil // no domains, or a link or a file in its place: nothing to re-group
 		}
 		return err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return nil // refuse a symlinked / non-dir domains path
-	}
+	defer domains.Close()
 	// domains/ itself must be group www-data (g+x for traversal).
-	if err := os.Lchown(domainsDir, -1, gid); err != nil {
-		return fmt.Errorf("lchown %s: %w", domainsDir, err)
+	if err := unix.Fchown(int(domains.Fd()), -1, gid); err != nil {
+		return fmt.Errorf("chgrp %s: %w", domains.Name(), err)
 	}
-
-	entries, err := os.ReadDir(domainsDir)
+	names, err := domains.Readdirnames(-1)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
-			continue // skip symlinks + non-dir entries
+	for _, name := range names {
+		if regroupRace != nil {
+			regroupRace(name)
 		}
-		domDir := filepath.Join(domainsDir, e.Name())
-		pub := filepath.Join(domDir, "public_html")
-		pfi, lerr := os.Lstat(pub)
-		if lerr != nil || pfi.Mode()&os.ModeSymlink != 0 || !pfi.IsDir() {
-			continue // not a real docroot dir (missing or symlinked)
+		if err := regroupDocroot(domains, name, gid); err != nil {
+			return err
 		}
-		if err := os.Lchown(domDir, -1, gid); err != nil {
-			return fmt.Errorf("lchown %s: %w", domDir, err)
-		}
-		if err := fsperm.GroupSetgidTree(pub, gid); err != nil {
-			return fmt.Errorf("chgrp tree %s: %w", pub, err)
-		}
+	}
+	return nil
+}
+
+// regroupRace, when set, runs between listing domains/ and opening a domain
+// in it. Tests swap entries there, as a racing tenant would.
+var regroupRace func(name string)
+
+// regroupDocroot gives the domain dir name, in the open domains/, group gid
+// and its public_html group gid + setgid throughout. A domain or a
+// public_html that is a link, a file or gone is skipped.
+func regroupDocroot(domains *os.File, name string, gid int) error {
+	dom, err := unix.Openat(int(domains.Fd()), name, keepHomeDirFlags, 0)
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(dom)
+	pfd, err := unix.Openat(dom, "public_html", keepHomeDirFlags, 0)
+	if err != nil {
+		return nil // not a real docroot dir (missing or a link)
+	}
+	pub := os.NewFile(uintptr(pfd), filepath.Join(domains.Name(), name, "public_html"))
+	defer pub.Close()
+	if err := unix.Fchown(dom, -1, gid); err != nil {
+		return fmt.Errorf("chgrp %s: %w", filepath.Join(domains.Name(), name), err)
+	}
+	if err := fsperm.GroupSetgidDir(pub, gid); err != nil {
+		return fmt.Errorf("chgrp tree %s: %w", pub.Name(), err)
 	}
 	return nil
 }

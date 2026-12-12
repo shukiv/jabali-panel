@@ -139,10 +139,14 @@ func (t *migrationSSHTransport) Close() {
 // Not reachable today: every caller builds this from a server-generated
 // genULID() job id. This is the boundary check CONVENTIONS.md asks for
 // regardless of who the caller is, on a root-side arbitrary-file read.
+// migrationSecretsDir is migrationSecretsBaseDir; a var so tests can point
+// it at a temporary directory.
+var migrationSecretsDir = migrationSecretsBaseDir
+
 func validateMigrationSecretPath(secretPath string) (string, *agentwire.AgentError) {
 	cleanSecret := filepath.Clean(secretPath)
 	secretBase := strings.TrimSuffix(filepath.Base(cleanSecret), ".env")
-	if filepath.Dir(cleanSecret) != migrationSecretsBaseDir ||
+	if filepath.Dir(cleanSecret) != migrationSecretsDir ||
 		!strings.HasSuffix(cleanSecret, ".env") ||
 		!migrationJobIDRe.MatchString(secretBase) {
 		return "", &agentwire.AgentError{Code: agentwire.CodeInvalidArgument,

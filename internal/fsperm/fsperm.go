@@ -139,16 +139,23 @@ func GroupSetgidDir(dir *os.File, gid int) error {
 // seen fails its O_NOFOLLOW open and is skipped. A file is changed through
 // its own descriptor (Fchmod), and only when that descriptor is a regular
 // file.
-func GroupReadTree(anchor, root string) error {
+//
+// A regular file whose name is in ownerOnly (e.g. a secret config file) gets
+// 0600 instead, in the same walk, as in ChmodTree: the pass never widens it.
+func GroupReadTree(anchor, root string, ownerOnly ...string) error {
 	fd, err := openUnder(anchor, root)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	return walkGroupRead(fd)
+	names := make(map[string]bool, len(ownerOnly))
+	for _, n := range ownerOnly {
+		names[n] = true
+	}
+	return walkGroupRead(fd, names)
 }
 
-func walkGroupRead(dfd int) error {
+func walkGroupRead(dfd int, ownerOnly map[string]bool) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(dfd, &st); err != nil {
 		return fmt.Errorf("fstat: %w", err)
@@ -180,7 +187,7 @@ func walkGroupRead(dfd int) error {
 			if oerr != nil {
 				continue // raced to a symlink or a file — skip
 			}
-			err = walkGroupRead(cfd)
+			err = walkGroupRead(cfd, ownerOnly)
 			unix.Close(cfd)
 			if err != nil {
 				return err
@@ -196,7 +203,11 @@ func walkGroupRead(dfd int) error {
 		var fst unix.Stat_t
 		err = unix.Fstat(ffd, &fst)
 		if err == nil && fst.Mode&unix.S_IFMT == unix.S_IFREG {
-			err = unix.Fchmod(ffd, fst.Mode&0o7777|0o040)
+			mode := fst.Mode&0o7777 | 0o040
+			if ownerOnly[name] {
+				mode = 0o600
+			}
+			err = unix.Fchmod(ffd, mode)
 		}
 		unix.Close(ffd)
 		if err != nil {

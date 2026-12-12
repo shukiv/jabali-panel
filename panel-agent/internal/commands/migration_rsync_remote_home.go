@@ -19,6 +19,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 type migrationRsyncRemoteHomeParams struct {
@@ -145,7 +146,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	// rsync into and chown -R bob's tree to alice. filesafe.Scope.Resolve
 	// rejects any path outside /home/<dest_user> AND fails closed on a
 	// symlinked component (a swapped parent can't redirect the root write).
-	homeRoot := "/home/" + p.DestUser
+	homeRoot := filepath.Join(restoreHomeRoot, p.DestUser)
 	destScope, scErr := filesafe.NewScope(p.DestUser, p.DestUser, []string{homeRoot})
 	if scErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
@@ -173,6 +174,22 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("mkdir %s: %v", p.DestPath, mkErr)}
 	}
+	uid, ugid, ulkErr := lookupUserIDs(p.DestUser)
+	if ulkErr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
+			Message: fmt.Sprintf("dest_user %q not found: %v", p.DestUser, ulkErr)}
+	}
+	// The local side of the copy writes as the destination user, never as
+	// root (--copy-as below), so the destination must be theirs to write.
+	// Root's passes over it go by file descriptor from the home; resolve it
+	// as Resolve resolved dest_path (a host whose /home is a link).
+	homeAnchor := homeRoot
+	if resolved, err := filepath.EvalSymlinks(homeRoot); err == nil {
+		homeAnchor = resolved
+	}
+	if err := readyForAccountCopy(homeAnchor, p.DestPath, uid, ugid); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
 
 	sshUser := p.SSHUser
 	if sshUser == "" {
@@ -189,8 +206,12 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	sshOpt, sshPass := transport.SSHOpt, transport.SSHPass
 
 	// Build rsync argv. Trailing slash on source = copy contents.
+	// --copy-as: once connected (ssh keeps root's credentials), the local
+	// side, which receives and writes under dest, switches to the
+	// destination user; a link the account swaps into its tree mid-copy
+	// then leads only where the account could write anyway.
 	rsyncArgs := []string{
-		"-aH", "--no-h", "--info=stats2",
+		"-aH", "--no-h", "--info=stats2", fmt.Sprintf("--copy-as=%d:%d", uid, ugid),
 		"--exclude=.lock", "--exclude=.cache",
 		"--exclude=public_html/.well-known/acme-challenge/",
 	}
@@ -225,25 +246,18 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	bytesCopied, files := parseRsyncStats(string(out))
 
 	// Chown to dest user + group=www-data so nginx (in www-data) can
-	// traverse. Same convention migration.import_home applies.
+	// traverse. Same convention migration.import_home applies. Both passes
+	// walk by file descriptor from the home, never by path (fsperm).
 	wwwData, lkErr := lookupGroup("www-data")
 	gid := dontknowGID
 	if lkErr == nil {
 		gid = wwwData
 	}
-	uid, ulkErr := lookupUserUID(p.DestUser)
-	if ulkErr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
-			Message: fmt.Sprintf("dest_user %q not found: %v", p.DestUser, ulkErr)}
-	}
-	chown := execCommandContext(subctx, "chown", "-R",
-		fmt.Sprintf("%d:%d", uid, gid), p.DestPath)
-	if cout, cerr := chown.CombinedOutput(); cerr != nil {
+	if cerr := chownTreeRecursive(homeAnchor, p.DestPath, uid, gid); cerr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-			Message: fmt.Sprintf("chown: %v: %s", cerr, truncate(string(cout), 1024))}
+			Message: fmt.Sprintf("chown: %v", cerr)}
 	}
-	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
-	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "f", "-exec", "chmod", "g+r", "{}", "+").Run()
+	_ = fsperm.GroupReadTree(homeAnchor, p.DestPath, sensitiveNames()...)
 
 	res := migrationRsyncRemoteHomeResult{
 		BytesCopied: bytesCopied,
@@ -277,20 +291,23 @@ func lookupGroup(name string) (int, error) {
 	return gid, nil
 }
 
-func lookupUserUID(name string) (int, error) {
+// lookupUserIDs returns a user's uid and primary gid.
+func lookupUserIDs(name string) (uid, gid int, err error) {
 	out, err := execCommand("getent", "passwd", name).Output()
 	if err != nil {
-		return 0, fmt.Errorf("getent passwd %s: %w", name, err)
+		return 0, 0, fmt.Errorf("getent passwd %s: %w", name, err)
 	}
 	fields := bytes.Split(bytes.TrimSpace(out), []byte(":"))
-	if len(fields) < 3 {
-		return 0, fmt.Errorf("getent passwd %s: malformed", name)
+	if len(fields) < 4 {
+		return 0, 0, fmt.Errorf("getent passwd %s: malformed", name)
 	}
-	var uid int
 	if _, err := fmt.Sscanf(string(fields[2]), "%d", &uid); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return uid, nil
+	if _, err := fmt.Sscanf(string(fields[3]), "%d", &gid); err != nil {
+		return 0, 0, err
+	}
+	return uid, gid, nil
 }
 
 // unused-warning sink — keeps filepath dep when other paths get

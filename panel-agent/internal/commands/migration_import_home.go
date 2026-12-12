@@ -9,7 +9,8 @@
 //
 // Mechanics:
 //   - rsync -aH (preserve perms/links/hardlinks) with delete-after on
-//     the destination so resume after partial failure converges
+//     the destination so resume after partial failure converges; the
+//     receiving side runs as the destination user (rsyncIntoHome)
 //   - chown -R <target>:<target> after rsync (cpmove tarballs preserve
 //     source-side ownership which would point at numeric uids on the
 //     source host)
@@ -39,6 +40,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 const (
@@ -89,6 +91,10 @@ func canonicalizeRootPrefix(path, legacyRoot string) string {
 	}
 	return real + strings.TrimPrefix(path, legacyRoot)
 }
+
+// migrationLookupUser finds the destination user. A var so tests can stand
+// in a user whose home is a temporary directory.
+var migrationLookupUser = user.Lookup
 
 // migrationHomeExcludes is the rsync --exclude pattern set. .ssh/ is
 // excluded because the panel's ssh_keys table is the truth on
@@ -166,7 +172,7 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// Resolve dest user via getent (system-truth). Refuse if the
 	// user has no entry — restore-stage runner is responsible for
 	// CreateUser before calling this.
-	u, err := user.Lookup(p.DestUser)
+	u, err := migrationLookupUser(p.DestUser)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeFailedPrecondition,
@@ -274,10 +280,15 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 		// tarball may have planted.
 		_ = chownTreeRecursive(homeAnchor, dest, uid, gid)
 	}
+	if p.DestSubpath == "" {
+		// The copy writes as the user, never as root (rsyncIntoHome); an
+		// SFTP-only home is root's.
+		if err := readyForAccountCopy(homeAnchor, homeAnchor, uid, gid); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+		}
+	}
 	srcWithSlash := strings.TrimRight(srcAbs, "/") + "/"
-	args = append(args, srcWithSlash, dest)
-
-	cmd := execCommandContext(subctx, "rsync", args...)
+	cmd := rsyncIntoHome(subctx, uid, gid, args, srcWithSlash, dest)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, &agentwire.AgentError{
@@ -297,12 +308,9 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// 403 on every site request (`drwxr-x---` with group=user
 	// excludes www-data). Same convention user.create already
 	// applies to a fresh /home/<user>/.
-	wwwData, lookupErr := user.LookupGroup("www-data")
 	groupID := gid // fallback: keep the user's primary group
-	if lookupErr == nil {
-		if g, perr := strconv.Atoi(wwwData.Gid); perr == nil {
-			groupID = g
-		}
+	if g := wwwDataGID(); g >= 0 {
+		groupID = g
 	}
 	chownTarget := dest
 	if p.DestSubpath == "" {
@@ -321,9 +329,9 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// (in the www-data group) can traverse + read. Same trick the
 	// install.sh user-create script + reconciler use on fresh
 	// /home/<user>/ trees. Secret files (wp-config.php, .env) get
-	// owner-only 0600 in the same walk instead.
-	_ = execCommandContext(subctx, "find", chownTarget, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
-	_ = execCommandContext(subctx, "find", chmodFilesFindArgs(chownTarget, "g+r")...).Run()
+	// owner-only 0600 in the same walk instead. By descriptor, never by
+	// path (fsperm).
+	_ = fsperm.GroupReadTree(homeAnchor, chownTarget, sensitiveNames()...)
 
 	return migrationImportHomeResult{
 		BytesCopied: bytesCopied,
