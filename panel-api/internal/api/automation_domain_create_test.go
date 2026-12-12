@@ -58,6 +58,16 @@ func (r *dcDomains) CreateWithinCap(ctx context.Context, d *models.Domain, maxDo
 	return r.Create(ctx, d)
 }
 
+func (r *dcDomains) UpdateSSLMode(_ context.Context, id, mode string) error {
+	for _, d := range r.created {
+		if d.ID == id {
+			d.SSLMode = mode
+			d.SSLEnabled = models.SSLEnabledForMode(mode)
+		}
+	}
+	return nil
+}
+
 func (r *dcDomains) Create(_ context.Context, d *models.Domain) error {
 	if r.createErr != nil {
 		return r.createErr

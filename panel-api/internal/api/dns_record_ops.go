@@ -29,6 +29,23 @@ func (e *dnsRecordOpError) respondGUI(c *gin.Context) {
 	c.JSON(e.Status, body)
 }
 
+func createDNSRecord(ctx context.Context, records interface {
+	Create(context.Context, *models.DNSRecord) error
+	Update(context.Context, *models.DNSRecord) error
+}, record *models.DNSRecord) error {
+	wantedEnabled := record.IsEnabled
+	if err := records.Create(ctx, record); err != nil {
+		return err
+	}
+	if !wantedEnabled {
+		record.IsEnabled = false
+		if err := records.Update(ctx, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // createDNSRecordOp is the GUI and automation record-create path. The optional
 // idempotent lookup happens after validation and before conflict checking; an
 // existing row never writes or schedules a reconciliation.
@@ -92,7 +109,7 @@ func createDNSRecordOp(ctx context.Context, cfg DNSHandlerConfig, domain *models
 	}
 
 	// Persist record
-	if err := cfg.Records.Create(ctx, record); err != nil {
+	if err := createDNSRecord(ctx, cfg.Records, record); err != nil {
 		return nil, false, &dnsRecordOpError{Status: http.StatusInternalServerError, Code: "internal", Detail: ""}
 	}
 
