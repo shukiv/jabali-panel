@@ -352,7 +352,7 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 	if !item.Drifted {
 		return item
 	}
-	if health.Detail != "" {
+	if healthDrift && health.Detail != "" {
 		item.Error = health.Detail
 	}
 

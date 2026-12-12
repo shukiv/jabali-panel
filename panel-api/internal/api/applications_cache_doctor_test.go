@@ -133,7 +133,7 @@ func TestCacheDoctorSweep_StaleOptionsCountAsDrift(t *testing.T) {
 	ag.callFn = func(_ context.Context, command string, params any) (json.RawMessage, error) {
 		switch command {
 		case "wordpress.cache_health":
-			return json.RawMessage(`{"healthy":true}`), nil
+			return json.RawMessage(`{"healthy":true,"detail":"Success: Cache verified: Redis reachable"}`), nil
 		case "wordpress.cache_stale_options":
 			staleCalled = true
 			staleRepair = params.(map[string]any)["repair"].(bool)
@@ -152,7 +152,7 @@ func TestCacheDoctorSweep_StaleOptionsCountAsDrift(t *testing.T) {
 	if err := json.Unmarshal(got.Results, &items); err != nil || len(items) != 1 {
 		t.Fatalf("results: %v (%d items)", err, len(items))
 	}
-	if !staleCalled || staleRepair || got.Drifted != 1 || items[0].StaleOptions != 2 || !items[0].Drifted {
+	if !staleCalled || staleRepair || got.Drifted != 1 || got.Failed != 0 || items[0].StaleOptions != 2 || !items[0].Drifted || items[0].Error != "" {
 		t.Fatalf("stale check: called=%v repair=%v run=%+v item=%+v", staleCalled, staleRepair, got, items[0])
 	}
 	if len(items[0].StaleOptionNames) != 2 || items[0].StaleOptionNames[0] != "a" || items[0].StaleOptionNames[1] != "b" {
