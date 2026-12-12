@@ -1852,8 +1852,9 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 
 	// #430 interim: self-healing re-tighten of docroot secrets (wp-config.php /
 	// .env) to 0600 every reconcile — backfills existing installs + re-tightens
-	// anything widened via the file manager.
-	hardenSensitiveFilesInScope(p.Username, p.DocRoot)
+	// anything widened via the file manager. wp_subdirs (the panel's subfolder
+	// WordPress installs) adds each install folder's own secret files.
+	hardenSensitiveFilesInScope(p.Username, p.DocRoot, p.WPSubdirs...)
 
 	return domainCreateResponse{
 		Domain:     p.Domain,
