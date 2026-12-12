@@ -138,10 +138,11 @@ func userSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 			autoErr(c, http.StatusNotFound, "not_found", "user not found")
 			return
 		}
-		// Never let automation disable an admin (would lock out the panel).
-		if suspend && u.IsAdmin {
+		// Automation never disables or enables an admin account (ADR-0164
+		// blanket refusal, as for password and delete).
+		if u.IsAdmin {
 			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultDenied)
-			autoErr(c, http.StatusConflict, "conflict", "refusing to disable an admin user")
+			autoErr(c, http.StatusConflict, "conflict", "refusing to "+verbDone(suspend, "disable", "enable")+" an admin user")
 			return
 		}
 		// JAB-281: route through the full User Account Lifecycle transition —
