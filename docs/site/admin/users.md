@@ -32,6 +32,17 @@ Filters: by role, by package, by suspension state, by free-text search across em
   The panel keeps all of this in place while the suspension lasts. Unsuspending undoes exactly what the suspension changed: the enabled cron jobs come back (a job the user had disabled stays disabled), the apps that were running start again, and the database accounts the suspension locked are unlocked. An account locked for any other reason stays locked.
 - **Delete** — destructive; removes domains, databases, mailboxes, OS account, `/home/<user>`, and all related rows.
 
+## Changes to an administrator account
+
+These changes need a sign-in within the last hour:
+
+- setting an administrator's password on **Edit**, or **Reset password** or **Reset 2FA** on an administrator;
+- making an account an administrator, or removing administrator from one;
+- unsuspending or deleting an administrator;
+- creating an administrator.
+
+If you signed in longer ago, the panel asks you to sign in again and brings you back to the page; then make the change again. An API token can't make these changes. The same changes to a hosting customer's account work as before. An administrator can't be suspended. The `jabali user …` commands on the server aren't affected.
+
 ## Create
 
 Top-right **Create User** button opens [Create User](./users-create.md).

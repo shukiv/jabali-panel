@@ -254,6 +254,18 @@ components:
         example `/api/v1/automation/users?email=a%40example.com`). `ts` must be
         within 5 minutes of the server clock (at most 30 seconds ahead), and a
         signature is accepted once. Bodies are capped at 1 MiB.
+  responses:
+    StepUpRequired:
+      description: |
+        This change needs a sign-in within the last hour. On the user routes
+        that applies only to a change to an administrator account, or one
+        that creates an administrator or grants or removes administrator.
+        The `error` field is one of:
+        - `stepup_required`: the browser session signed in longer ago. Sign
+          in again, then repeat the request.
+        - `stepup_unavailable`: the request used an API token or an act-as
+          session, which can't make this change.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
     CronRunNowResult:
       type: object
@@ -4464,96 +4476,96 @@ paths:
       tags: [Files]
       summary: Admin file manager list (GH #1184; whole filesystem, deny-listed)
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
     delete:
       tags: [Files]
       summary: Admin file manager delete
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/write:
     post:
       tags: [Files]
       summary: Admin file manager write file
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/mkdir:
     post:
       tags: [Files]
       summary: Admin file manager mkdir
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/rename:
     post:
       tags: [Files]
       summary: Admin file manager rename
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/chmod:
     post:
       tags: [Files]
       summary: Admin file manager chmod
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/home:
     get:
       tags: [Files]
       summary: Admin file manager home
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/tree:
     get:
       tags: [Files]
       summary: Admin file manager tree
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/download:
     get:
       tags: [Files]
       summary: Admin file manager download
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/preview:
     get:
       tags: [Files]
       summary: Admin file manager preview
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/move:
     post:
       tags: [Files]
       summary: Admin file manager move
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/copy:
     post:
       tags: [Files]
       summary: Admin file manager copy
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/archive:
     post:
       tags: [Files]
       summary: Admin file manager archive
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/extract:
     post:
       tags: [Files]
       summary: Admin file manager extract
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/jobs/{id}:
     get:
@@ -4561,35 +4573,35 @@ paths:
       summary: Admin async file-operation job progress
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/upload:
     post:
       tags: [Files]
       summary: Admin file manager upload
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/upload-chunk:
     post:
       tags: [Files]
       summary: Admin file manager upload chunk
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/upload-chunk-status:
     get:
       tags: [Files]
       summary: Admin file manager upload chunk status
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/files/du:
     get:
       tags: [Files]
       summary: Admin file manager disk usage
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /files:
     delete:
@@ -7865,7 +7877,7 @@ paths:
       tags: [System]
       summary: Reboot the server (admin, recent-auth step-up)
       security: [ { KratosSession: [] } ]
-      responses: { "202": { description: Reboot scheduled } }
+      responses: { "202": { description: Reboot scheduled }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /system/services:
     get:
@@ -7922,7 +7934,7 @@ paths:
       tags: [Terminal]
       summary: Create session
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/terminal/ws/{token}:
     get:
@@ -8102,7 +8114,7 @@ paths:
       summary: Reset 2fa
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/users/{id}/backups:
     get:
@@ -8124,7 +8136,7 @@ paths:
       summary: Reset password
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/users/{id}/slice-status:
     get:
@@ -8148,7 +8160,7 @@ paths:
       summary: Unsuspend users
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /admin/users/{id}/ssh-forwarding:
     get:
@@ -8177,7 +8189,7 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { new_username: { type: string } }, required: [new_username] } } } }
       responses:
         "200": { description: Renamed, content: { application/json: { schema: { type: object, properties: { id: { type: string }, username: { type: string } } } } } }
-        "403": { description: Recent-auth step-up required (JAB-380), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
         "404": { description: User not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "Rename refused — invalid name, a v1 refusal (FTP subaccounts / Python apps / cross-filesystem), or the name is taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
@@ -8247,7 +8259,7 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { new_owner_id: { type: string } }, required: [new_owner_id] } } } }
       responses:
         "200": { description: Reassigned, content: { application/json: { schema: { type: object, properties: { id: { type: string }, user_id: { type: string }, doc_root: { type: string } } } } } }
-        "403": { description: Recent-auth step-up required (JAB-380), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
         "404": { description: Domain or new owner not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "Change refused — new owner is not a tenant, is already the owner, the domain has an app install, or the docroot is outside the owner's home", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: Change-owner not available (app-install repository not wired), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -8268,7 +8280,7 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { new_owner_id: { type: string } }, required: [new_owner_id] } } } }
       responses:
         "200": { description: Reassigned, content: { application/json: { schema: { type: object, properties: { id: { type: string }, user_id: { type: string }, name: { type: string }, renamed_users: { type: array, items: { type: string } } } } } } }
-        "403": { description: Recent-auth step-up required (JAB-380), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
         "404": { description: Database or new owner not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: Database backs an application install — detach it first, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "Change refused — new owner is not a tenant/already the owner, postgres engine, a shared DB user, a name collision, or an off-convention name", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -8307,6 +8319,7 @@ paths:
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
         "422": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
 
   /users/{id}/redis-access:
     get:
@@ -8363,7 +8376,7 @@ paths:
       summary: Delete user
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses: { "204": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
     get:
       tags: [Users]
       summary: Get user
@@ -8377,7 +8390,7 @@ paths:
       summary: Update user
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/StepUpRequired" } }
 
   /users/{id}/limit-overrides:
     delete:
