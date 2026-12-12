@@ -370,9 +370,9 @@ chown root:www-data "$WR"
 chmod 0750 "$WR"`)
 		}},
 		{"git fetch + reset to release channel", func() error {
-			// Release channel (GH #445): "development" tracks origin/main
-			// (historical behavior); "stable" tracks the movable `stable`
-			// tag (a reviewed build promoted via `jabali release promote`).
+			// Release channel (GH #445): both channels follow a movable tag.
+			// `stable` is promoted manually; `development` moves with weekly
+			// development releases (and urgent manual releases).
 			channel, channelErr := releaseChannel()
 			if channelErr != nil {
 				fmt.Printf("  release channel: could not read it (%v) — staying on the current build; the next update retries\n", channelErr)
@@ -383,12 +383,12 @@ chmod 0750 "$WR"`)
 			// file drift (typical cause: operator `sed`/patches a file in
 			// place on the VM to test a fix, then later commits the same
 			// change from a dev box and pushes) is ALWAYS disposable on
-			// update — the authoritative copy is origin/main. Using
-			// `git pull --ff-only` fails loudly in this case and forces the
-			// operator to hand-stash or hand-reset before the update can
-			// proceed; switching to fetch + `reset --hard origin/main`
-			// makes the update self-healing without clobbering anything
-			// the operator would actually want to keep.
+			// update — the authoritative copy is the selected release tag.
+			// Using `git pull --ff-only` fails loudly in this case and forces
+			// the operator to hand-stash or hand-reset before the update can
+			// proceed; fetching and resetting to the selected release makes
+			// the update self-healing without clobbering anything the
+			// operator would actually want to keep.
 			//
 			// Untracked files (node_modules, bin/, .env, .cache/) are
 			// untouched by `reset --hard` — it only rewrites tracked
@@ -416,28 +416,40 @@ chmod 0750 "$WR"`)
 			}
 			resetRef, followStable := updateBaseRef(channel, channelErr)
 			if followStable {
-				// Fetched separately from main: the `stable` tag is absent on
-				// origin until the first promote, so a combined fetch would
-				// hard-fail on a host that has never had one (GH #445).
+				tag := "stable"
+				if channel == "development" {
+					tag = "development"
+				}
+				// Fetched separately because either channel tag may be absent
+				// on origin; an absent tag means stay on the current build.
 				//
 				// "Absent upstream" is the only failure we may ignore, though.
-				// Any other one leaves a possibly-stale LOCAL refs/tags/stable
+				// Any other one leaves a possibly-stale local channel tag
 				// that rev-parse below would happily accept, resetting the
 				// checkout backwards (JAB-210) — so classify, don't discard.
 				fetchOut, fetchErr := gitOut(repoDir, "fetch", "--force", "origin",
-					"+refs/tags/stable:refs/tags/stable")
-				tagOnOrigin, fatal := classifyStableTagFetch(fetchErr, fetchOut)
-				if fatal != nil {
-					return fatal
+					"+refs/tags/"+tag+":refs/tags/"+tag)
+				resolvedRef, tagResolved, resolveErr := resolveReleaseTagTarget(tag, fetchErr, fetchOut, func(ref string) error {
+					return gitRun(repoDir, "rev-parse", "--verify", "--quiet", ref)
+				})
+				if resolveErr != nil {
+					return resolveErr
 				}
-				if tagOnOrigin && gitRun(repoDir, "rev-parse", "--verify", "--quiet",
-					"refs/tags/stable^{commit}") == nil {
-					resetRef = "refs/tags/stable"
-					fmt.Println("  release channel: stable -> tracking the promoted `stable` tag")
+				if tagResolved {
+					resetRef = resolvedRef
+					if tag == "stable" {
+						fmt.Println("  release channel: stable -> tracking the promoted `stable` tag")
+					} else {
+						fmt.Println("  release channel: development -> tracking the `development` release tag")
+					}
 				} else {
-					// No stable build promoted yet: stay on the current
-					// build rather than jumping to main. Conservative by design.
-					fmt.Println("  release channel: stable, but no `stable` release has been promoted yet — staying on the current build (use `jabali release promote` to publish one, or switch to the development channel).")
+					// No release tag is available yet: stay on the current
+					// build rather than jumping to main.
+					if tag == "stable" {
+						fmt.Println("  release channel: stable, but no `stable` release has been promoted yet — staying on the current build (use `jabali release promote` to publish one, or switch to the development channel).")
+					} else {
+						fmt.Println("  release channel: development, but no `development` release is available yet — staying on the current build; the next update retries.")
+					}
 					resetRef = "HEAD"
 				}
 			}

@@ -189,11 +189,13 @@ update.
   vitest + eslint, install.sh phantom-function lint, Playwright E2E. All four must
   be green before merge. CI runs with `-race`, so a parallel test that races the
   mock fails here even when it passes locally without `-race`.
-- **`.github/workflows/release.yml`** runs on every push to `main`: builds the SPA
-  + Go binaries, bundles a `release-<sha>` tarball + sha256, and publishes it as a
-  GitHub Release. `jabali update` downloads that tarball — so **a red release build
-  means no new release publishes and `jabali update` is stuck**. GitHub imposes no
-  release-asset storage quota (unlike Codeberg), so there is no prune step.
+- **`.github/workflows/release.yml`** builds the SPA + Go binaries weekly
+  (Monday 06:00 UTC), or when dispatched manually. It bundles a
+  `release-<sha>` tarball + sha256, publishes it as a GitHub Release, then moves
+  the `development` tag. A red release build means the development channel does
+  not move. GitHub imposes no release-asset storage quota (unlike Codeberg), so
+  there is no prune step. Push builds remain enabled during rollout and will be
+  removed after development boxes run the new binary.
 - **`.github/workflows/nightly.yml`** runs the full suite + `npm audit` daily.
 
 CI runs on GitHub-hosted runners (`ubuntu-latest`); the release builds pin

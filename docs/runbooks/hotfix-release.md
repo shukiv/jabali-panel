@@ -5,6 +5,11 @@ build plus one or more fixes that are already on main. The hotfix gets a
 prebuilt release like any main commit, so stable servers install it in the
 usual time, without building it from source.
 
+An urgent development-channel release is separate: dispatch the main release
+workflow by hand with `gh workflow run release.yml`. It publishes the current
+main commit and advances the `development` tag. The stable hotfix procedure
+below is unchanged.
+
 ## Symptom
 
 A security or data-loss fix is merged to main, and stable servers must not

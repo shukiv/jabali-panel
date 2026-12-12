@@ -92,10 +92,9 @@ func refMaxMigration(gitOut gitOutFunc, ref string) (uint, error) {
 // channel's target resetRef. liveSchema is the database's schema version (0
 // when there is no database to ask, as on a dev checkout).
 //
-//   - On the stable channel, when `stable` is behind the build this server
-//     already runs, it stays on the current build until a newer stable
-//     release is promoted, the same as when no stable release exists yet.
-//     note says so.
+//   - On a tag-following channel, when its tag is behind the build this
+//     server already runs, it stays on the current build until the tag moves
+//     forward. The note says so.
 //   - On any channel, a target whose migrations stop short of the live schema
 //     is refused before the reset, with nothing changed.
 func updateResetTarget(gitOut gitOutFunc, resetRef string, followStable bool, liveSchema uint) (ref, note string, err error) {
@@ -105,10 +104,14 @@ func updateResetTarget(gitOut gitOutFunc, resetRef string, followStable bool, li
 	if followStable {
 		behind, bErr := refBehindHead(gitOut, resetRef)
 		if bErr != nil {
-			return "", "", fmt.Errorf("compare the stable release with the current build: %w", bErr)
+			return "", "", fmt.Errorf("compare the %s release with the current build: %w", releaseTagName(resetRef), bErr)
 		}
 		if behind {
-			return "HEAD", "release channel: stable, but this server already runs a newer build than the `stable` release — staying on the current build until a newer stable release is promoted.", nil
+			tag := releaseTagName(resetRef)
+			if tag == "stable" {
+				return "HEAD", "release channel: stable, but this server already runs a newer build than the `stable` release — staying on the current build until a newer stable release is promoted.", nil
+			}
+			return "HEAD", "release channel: development, but this server already runs a newer build than the `development` release — staying on the current build until the next development release.", nil
 		}
 	}
 	if liveSchema == 0 {
@@ -126,4 +129,11 @@ func updateResetTarget(gitOut gitOutFunc, resetRef string, followStable bool, li
 			resetRef, candidate, liveSchema)
 	}
 	return resetRef, "", nil
+}
+
+func releaseTagName(ref string) string {
+	if strings.HasPrefix(ref, "refs/tags/") {
+		return strings.TrimPrefix(ref, "refs/tags/")
+	}
+	return "stable"
 }

@@ -33,7 +33,7 @@ Each switch and time on the **Automatic Updates** card is saved as soon as you c
 
 **Jabali panel self-update** on this page turns automatic updates on. It is off by default. When it is on, `jabali-autoupdate.timer` runs `jabali update -f` daily at the time you pick (default 04:30).
 
-**Security advisories** is on by default, including on servers installed before the setting existed. When Jabali publishes a security advisory, the server applies its fix within the hour, even with panel self-update off. It installs the patched packages, or it runs `jabali update`. On the stable channel, that update moves the server to the current stable release. On the development channel, it moves the server to main. Turned off, the server only sends the admins the advisory alert with the commands to run.
+**Security advisories** is on by default, including on servers installed before the setting existed. When Jabali publishes a security advisory, the server applies its fix within the hour, even with panel self-update off. It installs the patched packages, or it runs `jabali update`. On the stable channel, that update moves the server to the current stable release. On the development channel, it moves the server to the latest weekly development release, including an urgent development release. Turned off, the server only sends the admins the advisory alert with the commands to run.
 
 ## Why a fixed bug came back
 
@@ -73,7 +73,8 @@ jabali version                 # the commit this box is actually running
 ```
 
 The Updates page (`/jabali-admin/updates`) shows how many commits the box is
-behind its release channel; the same number is available from the admin API at
+behind its release channel; on development, that count is measured up to the
+weekly development release. The same number is available from the admin API at
 `GET /api/v1/admin/updates/state` as `behind_count`. There is no CLI flag for it
 today — `jabali version` plus the panel is the check.
 
@@ -96,14 +97,16 @@ auto-updating needs a deliberate deploy step after every merge that matters, and
 
 - **Stable** moves about once a month. A stable box installs a release only
   when it carries the Jabali release signature.
-- **Development** installs every main release as soon as CI publishes it,
-  checked against its sha256, without the release signature.
+- **Development** follows the `development` tag. It moves to the weekly
+  development release, or to an urgent development release, checked against its
+  sha256 without the release signature. Daily updates still check for a newer
+  release.
 - **Security fixes** reach boxes on both channels within the hour, through a
   signed hotfix release and the signed advisory feed (see below).
 
 A new server installs the current stable release and follows the stable
 channel. Installed with `JABALI_RELEASE_CHANNEL=development`, it installs the
-newest main build and follows the development channel
+commit named by the `development` tag and follows the development channel
 ([Installation](../installation.md)).
 
 Builds from 35d7d468d to ae219af25 (22 and 23 October 2026) require the

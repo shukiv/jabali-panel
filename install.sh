@@ -7181,6 +7181,17 @@ _stable_tag_commit() {
   printf '%s' "$c"
 }
 
+# _development_tag_commit prints the commit the `development` tag names in a
+# ref advertisement. Prefer the peeled line for annotated tags.
+_development_tag_commit() {
+  local c
+  c="$(grep -a -m1 -o -E '[0-9a-f]{40} refs/tags/development\^\{\}$' "$1" | cut -c1-40)" || c=""
+  if [[ -z "$c" ]]; then
+    c="$(grep -a -m1 -o -E '[0-9a-f]{40} refs/tags/development$' "$1" | cut -c1-40)" || c=""
+  fi
+  printf '%s' "$c"
+}
+
 # _installed_release_channel prints this server's release channel, or nothing
 # on a new server.
 _installed_release_channel() {
@@ -7189,14 +7200,11 @@ _installed_release_channel() {
 }
 
 # follow_stable_release: a source install (README's classic `curl …/main/
-# install.sh | bash`, no prebuilt release) installs the stable release, as
-# get.jabali-panel.com does, so a new server doesn't start ahead of the stable
-# channel it follows. It runs the stable release's own install.sh, so the
-# script matches the code it installs, and that one checks the stable commit
-# out (_source_install_commit), refusing to move the server to an older release.
+# install.sh | bash`, no prebuilt release) installs the selected release tag,
+# so a new server starts on the channel it follows. It runs that release's own
+# install.sh, so the script matches the code it installs.
 #
-# The newest $REPO_BRANCH stays the target with JABALI_RELEASE_CHANNEL=
-# development, on a server already on the development channel, with
+# The newest $REPO_BRANCH stays the target on a server already on the development channel, with
 # JABALI_REPO_URL or JABALI_REPO_BRANCH set, and while the stable release's
 # install.sh predates this. An install from get.jabali-panel.com (bootstrap.sh)
 # is left alone: it runs the chosen release's install.sh already.
@@ -7205,9 +7213,9 @@ follow_stable_release() {
   # get.jabali-panel.com already chose a release.
   [[ -n "${JABALI_PREBUILT_BIN:-}${JABALI_RELEASE_MANIFEST:-}" ]] && return 0
   [[ -n "${JABALI_REPO_URL:-}${JABALI_REPO_BRANCH:-}" ]] && return 0
-  case "${JABALI_RELEASE_CHANNEL:-stable}" in
-    stable) ;;
-    development) return 0 ;;
+  local channel="${JABALI_RELEASE_CHANNEL:-stable}"
+  case "$channel" in
+    stable|development) ;;
     *) _die "JABALI_RELEASE_CHANNEL must be stable or development, not '${JABALI_RELEASE_CHANNEL}'" ;;
   esac
   [[ "$(_installed_release_channel)" == "development" ]] && return 0
@@ -7218,20 +7226,37 @@ follow_stable_release() {
   dir="$(mktemp -d)" || _die "could not create a temporary directory"
   curl_ipv4_retry -fsSL --retry 3 -o "$dir/refs" \
     "https://github.com/shukiv/jabali-panel.git/info/refs?service=git-upload-pack" \
-    || _die "could not read the stable release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
-  sha="$(_stable_tag_commit "$dir/refs")"
-  [[ -n "$sha" ]] \
-    || _die "GitHub lists no stable release. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    || {
+      if [[ "$channel" == "development" ]]; then
+        _warn "could not read the development release tag from GitHub; installing the newest $REPO_BRANCH instead"
+        rm -rf "$dir"
+        return 0
+      fi
+      _die "could not read the ${channel} release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    }
+  if [[ "$channel" == "development" ]]; then
+    sha="$(_development_tag_commit "$dir/refs")"
+  else
+    sha="$(_stable_tag_commit "$dir/refs")"
+  fi
+  if [[ -z "$sha" ]]; then
+    if [[ "$channel" == "development" ]]; then
+      _warn "GitHub has no development release tag yet; installing the newest $REPO_BRANCH instead"
+      rm -rf "$dir"
+      return 0
+    fi
+    _die "GitHub lists no stable release. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+  fi
   curl_ipv4_retry -fsSL --retry 3 -o "$dir/install.sh" \
     "https://raw.githubusercontent.com/shukiv/jabali-panel/$sha/install.sh" \
-    || _die "could not download the stable release's install.sh (${sha:0:9})"
+    || _die "could not download the ${channel} release's install.sh (${sha:0:9})"
   if ! grep -q '^_source_install_commit() {$' "$dir/install.sh"; then
-    _warn "the stable release (${sha:0:9}) can't be installed from source; installing the newest $REPO_BRANCH"
+    _warn "the ${channel} release (${sha:0:9}) can't be installed from source; installing the newest $REPO_BRANCH"
     rm -rf "$dir"
     return 0
   fi
-  _log "installing the stable release ${sha:0:9} with its own install.sh"
-  exec env JABALI_INSTALL_COMMIT="$sha" JABALI_RELEASE_CHANNEL=stable \
+  _log "installing the ${channel} release ${sha:0:9} with its own install.sh"
+  exec env JABALI_INSTALL_COMMIT="$sha" JABALI_RELEASE_CHANNEL="$channel" \
     bash "$dir/install.sh" "${_cli_args[@]}"
 }
 
