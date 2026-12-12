@@ -12,7 +12,7 @@ import (
 )
 
 // systemUpdateCheckResponse is the wire shape for system.update_check.
-// "behind_count" = git rev-list --count HEAD..origin/main, so 0 means
+// "behind_count" = git rev-list --count HEAD..<channel target>, so 0 means
 // up-to-date, N>0 means there are N commits to pull.
 type systemUpdateCheckResponse struct {
 	CurrentSHA    string          `json:"current_sha"`
@@ -20,7 +20,7 @@ type systemUpdateCheckResponse struct {
 	BehindCount   int             `json:"behind_count"`
 	Branch        string          `json:"branch"`
 	RecentCommits []commitSummary `json:"recent_commits"`
-	// PendingCommits are the commits in HEAD..origin/main — i.e. what a
+	// PendingCommits are the commits in HEAD..<channel target> — i.e. what a
 	// `jabali update` WOULD bring in, newest first (GH #300). Empty when
 	// up-to-date. Capped to keep the payload bounded on very stale hosts.
 	PendingCommits []commitSummary `json:"pending_commits"`
@@ -58,7 +58,7 @@ func recentCommits(ctx context.Context) []commitSummary {
 	return commits
 }
 
-// pendingCommits returns the commits in HEAD..origin/main — what a
+// pendingCommits returns the commits in HEAD..<channel target> — what a
 // `jabali update` would apply — newest first, as {sha, subject, date}
 // (GH #300). Must be called AFTER `git fetch origin main`. Best-effort:
 // returns nil on any git error. Capped at 50 so a very stale host can't
@@ -111,7 +111,9 @@ func checkoutGit(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // systemUpdateCheckParams carries the operator's release channel (GH #445);
-// empty/"development" = track origin/main, "stable" = track the `stable` tag.
+// empty/"development" = track the `development` tag when present, "stable"
+// = track the `stable` tag. Both channels conservatively target HEAD when the
+// corresponding tag has not been published.
 type systemUpdateCheckParams struct {
 	Channel string `json:"channel"`
 }
@@ -143,26 +145,24 @@ func systemUpdateCheckHandler(ctx context.Context, raw json.RawMessage) (any, er
 		}
 	}
 
-	// Resolve the channel target ref to compare against.
-	// Always fetch main (required). It also keeps RemoteSHA/branch sane.
+	// Resolve the channel target ref to compare against. Always fetch main to
+	// keep the checkout current for the development fallback and branch display.
 	if _, err := checkoutGit(ctx, "fetch", "--quiet", "origin", "main"); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 	target := "origin/main"
+	tag := "development"
 	if p.Channel == "stable" {
-		// Best-effort sync of the movable stable tag — it does NOT exist on
-		// origin until the first `jabali release promote`, and a combined
-		// `fetch main +refs/tags/stable` would hard-fail ("couldn't find
-		// remote ref") and break the whole check (GH #445). Separate + ignore.
-		_, _ = checkoutGit(ctx, "fetch", "--quiet", "--force",
-			"origin", "+refs/tags/stable:refs/tags/stable")
-		if _, terr := checkoutGit(ctx, "rev-parse", "--verify", "--quiet", "refs/tags/stable^{commit}"); terr == nil {
-			target = "refs/tags/stable"
-		} else {
-			// No stable build promoted yet: nothing to move to. Compare HEAD
-			// to itself -> behind 0 -> "up to date" (conservative).
-			target = "HEAD"
-		}
+		tag = "stable"
+	}
+	// Best-effort sync of the movable channel tag. It may not exist until the
+	// first weekly development build or stable promotion; a missing tag must
+	// not break the update check.
+	_, _ = checkoutGit(ctx, "fetch", "--quiet", "--force",
+		"origin", "+refs/tags/"+tag+":refs/tags/"+tag)
+	target = "HEAD"
+	if _, terr := checkoutGit(ctx, "rev-parse", "--verify", "--quiet", "refs/tags/"+tag+"^{commit}"); terr == nil {
+		target = "refs/tags/" + tag
 	}
 	remote, err := checkoutGit(ctx, "rev-parse", target)
 	if err != nil {

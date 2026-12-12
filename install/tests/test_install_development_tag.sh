@@ -45,3 +45,19 @@ export JABALI_RELEASE_CHANNEL
 follow_stable_release
 expect "missing development tag falls back to main install" "$(cat "$tmp/warn")" \
   "GitHub has no development release tag yet; installing the newest main instead"
+
+curl_ipv4_retry() { return 22; }
+: >"$tmp/warn"
+follow_stable_release
+expect "failed refs read warns and falls back on development" "$(cat "$tmp/warn")" \
+  "could not read the development release tag from GitHub; installing the newest main instead"
+
+JABALI_RELEASE_CHANNEL=stable
+export JABALI_RELEASE_CHANNEL
+_die() { printf '%s\n' "$*" >"$tmp/die"; exit 99; }
+if (follow_stable_release); then
+  echo "FAIL stable refs read failure did not stop installation"
+  exit 1
+fi
+expect "failed refs read keeps the stable error" "$(cat "$tmp/die")" \
+  "could not read the stable release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"

@@ -73,7 +73,8 @@ jabali version                 # the commit this box is actually running
 ```
 
 The Updates page (`/jabali-admin/updates`) shows how many commits the box is
-behind its release channel; the same number is available from the admin API at
+behind its release channel; on development, that count is measured up to the
+weekly development release. The same number is available from the admin API at
 `GET /api/v1/admin/updates/state` as `behind_count`. There is no CLI flag for it
 today — `jabali version` plus the panel is the check.
 

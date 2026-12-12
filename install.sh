@@ -7226,7 +7226,14 @@ follow_stable_release() {
   dir="$(mktemp -d)" || _die "could not create a temporary directory"
   curl_ipv4_retry -fsSL --retry 3 -o "$dir/refs" \
     "https://github.com/shukiv/jabali-panel.git/info/refs?service=git-upload-pack" \
-    || _die "could not read the ${channel} release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    || {
+      if [[ "$channel" == "development" ]]; then
+        _warn "could not read the development release tag from GitHub; installing the newest $REPO_BRANCH instead"
+        rm -rf "$dir"
+        return 0
+      fi
+      _die "could not read the ${channel} release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    }
   if [[ "$channel" == "development" ]]; then
     sha="$(_development_tag_commit "$dir/refs")"
   else
