@@ -50,6 +50,7 @@ func newDomainCmd() *cobra.Command {
 	cmd.AddCommand(domainDirectoryPrivacySubcommands()...)
 	// GH #1816 / ADR-0170 ownership proof (domain_ownership_cmd.go).
 	cmd.AddCommand(newDomainOwnershipCmd())
+	cmd.AddCommand(newDomainCacheCmd())
 	return cmd
 }
 

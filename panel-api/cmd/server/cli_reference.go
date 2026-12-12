@@ -38,6 +38,9 @@ func writeCLICommand(b *strings.Builder, cmd *cobra.Command) {
 	if s := strings.TrimSpace(cmd.Short); s != "" {
 		fmt.Fprintf(b, "%s\n\n", s)
 	}
+	if example := strings.TrimSpace(cmd.Example); example != "" {
+		fmt.Fprintf(b, "**Example:**\n\n```\n%s\n```\n\n", example)
+	}
 	if cmd.Runnable() {
 		fmt.Fprintf(b, "```\n%s\n```\n\n", strings.TrimSpace(cmd.UseLine()))
 	}

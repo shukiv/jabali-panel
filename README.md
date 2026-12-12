@@ -416,13 +416,13 @@ jabali docker            disable|enable|enable-tenant|status
 jabali docker-app        backup-create|backups|catalog|delete|edit|env|exec|
                          install|list|logs|maintenance|patch|rebuild|restart|
                          restore|start|status|stop|update
-jabali domain            bandwidth|bot-exclusion|browse|catchall|chown|create|
-                         delete|dir-privacy|disable|disclaimer|email-disable|
-                         email-dkim-rotate|email-enable|enable|fix-perms|
-                         htaccess-preview|ip-acl|list|mta-sts|ownership|
-                         php-dedicated|php-limits|php-settings|php-version|
-                         proxy-port|prune-orphans|set|show|skip-auto-san|whois|
-                         xmlrpc
+jabali domain            bandwidth|bot-exclusion|browse|cache|catchall|chown|
+                         create|delete|dir-privacy|disable|disclaimer|
+                         email-disable|email-dkim-rotate|email-enable|enable|
+                         fix-perms|htaccess-preview|ip-acl|list|mta-sts|
+                         ownership|php-dedicated|php-limits|php-settings|
+                         php-version|proxy-port|prune-orphans|set|show|
+                         skip-auto-san|whois|xmlrpc
 jabali dr                feed|pair|promote|status|unfeed|unpair
 jabali files             archive|chmod|copy|delete|download|extract|list|mkdir|
                          move|read|rename|stat|upload|write

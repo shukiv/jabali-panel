@@ -2059,6 +2059,33 @@ List a path under the domain's docroot (as the domain owner)
 jabali domain browse <domain-name|domain-id> [relative-path]
 ```
 
+#### `jabali domain cache`
+
+Page cache
+
+```
+jabali domain cache
+```
+
+##### `jabali domain cache purge`
+
+Purge a domain's page cache
+
+**Example:**
+
+```
+jabali domain cache purge example.test
+jabali domain cache purge example.test --path /about
+```
+
+```
+jabali domain cache purge <domain-name|domain-id> [flags]
+```
+
+**Flags:**
+
+- `--path` — URL path to purge (repeat for multiple paths) (default `[]`)
+
 #### `jabali domain catchall`
 
 Manage per-domain catch-all routing
