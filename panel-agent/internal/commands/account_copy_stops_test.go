@@ -279,3 +279,16 @@ func TestRsyncIntoHome_IsBounded(t *testing.T) {
 		t.Errorf("env %q, want LC_ALL=C", cmd.Env)
 	}
 }
+
+// An uploaded restore reports warnings only: a failed stage's explanation
+// becomes one.
+func TestFailedStageWarnings(t *testing.T) {
+	got := failedStageWarnings([]backupRestoreStage{
+		{Name: "db", Status: backup.StageStatusOK},
+		{Name: "home", Status: backup.StageStatusFailed, Error: restoreQuotaStop},
+		{Name: "mail", Status: backup.StageStatusSkipped},
+	})
+	if want := []string{"home: " + restoreQuotaStop}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

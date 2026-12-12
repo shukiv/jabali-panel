@@ -302,6 +302,23 @@ func restoreReplyForPrint(raw json.RawMessage) []byte {
 	return pretty
 }
 
+// restoreReplyStage is one stage of an agent backup.restore reply.
+type restoreReplyStage struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+// printFailedRestoreStages prints each failed stage of a restore with its
+// error, such as a home copy that stopped on the account's disk quota.
+func printFailedRestoreStages(w io.Writer, stages []restoreReplyStage) {
+	for _, s := range stages {
+		if s.Status == "failed" {
+			fmt.Fprintf(w, "  restore stage failed: %s: %s\n", s.Name, s.Error)
+		}
+	}
+}
+
 func handleRestoreReply(w io.Writer, raw json.RawMessage, apply bool,
 	applyMeta func(json.RawMessage), ensureUser func(accountRestoreUserBlock) error) {
 	var resp struct {

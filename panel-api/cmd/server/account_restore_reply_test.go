@@ -103,3 +103,20 @@ func TestRestoreReplyForPrint_LeavesOutTheMetadata(t *testing.T) {
 		t.Fatalf("reply without metadata: %s", got)
 	}
 }
+
+// A failed stage of a restore reply, such as a home copy stopped on the disk
+// quota, is printed with its explanation; other stages are not.
+func TestPrintFailedRestoreStages(t *testing.T) {
+	var resp struct {
+		Stages []restoreReplyStage `json:"stages"`
+	}
+	raw := `{"stages":[{"name":"db","status":"ok"},{"name":"home","status":"failed","error":"The restore stopped because the account reached its disk quota."}]}`
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	printFailedRestoreStages(&buf, resp.Stages)
+	if got, want := buf.String(), "  restore stage failed: home: The restore stopped because the account reached its disk quota.\n"; got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+}
