@@ -14,6 +14,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // GH #1145 / JAB-252 + JAB-253 — TRUE (separate-uid) isolation for an FTP/SFTP
@@ -241,13 +242,11 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	if oerr != nil {
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("confined open of selected dir %q: %v", p.HomePath, oerr)})
 	}
+	defer srcFd.Close()
 	srcMagic := fmt.Sprintf("/proc/self/fd/%d", srcFd.Fd())
 	if err := syscall.Mount(srcMagic, mountpoint, "", syscall.MS_BIND, ""); err != nil {
-		srcFd.Close()
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("bind-mount selected dir -> %q: %v", mountpoint, err)})
 	}
-	// The mount holds its own ref to the inode; the fd is no longer needed.
-	srcFd.Close()
 
 	// 3. Own-uid user (NO --non-unique), own primary group, nologin, GECOS
 	// marker. --no-create-home: the jail already exists.
@@ -276,16 +275,10 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	}
 	undo = append(undo, func() { _ = execCommandContext(ctx, "userdel", "-f", p.Username).Run() })
 
-	// 4. Apply ACLs as the tenant. The bind mount pins the selected inode, and
-	// dropping to the account means no path below that mount is resolved with
-	// root credentials. Existing entries owned by FTP subaccounts already have
-	// the inherited named ACL; setfacl reports EPERM when the tenant cannot
-	// change those entries, while still updating entries the tenant owns. The
-	// root-owned jail chain is traversable (0755); the mounted root is the
-	// tenant-owned selected directory. Start inside that mount as the tenant and
-	// address it as "." so both traversal and ACL work use the account's rights.
+	// 4. Apply ACLs by descriptor. The selected directory stays pinned by srcFd,
+	// and PinTree passes pinned entries to setfacl through /proc/self/fd operands.
 	spec := fmt.Sprintf("u:%d:rwX,u:%d:rwX", p.UID, tenant.UID)
-	if err := setFTPJailACLs(ctx, tenant.Username, mountpoint, spec); err != nil {
+	if err := setFTPJailACLs(ctx, srcFd, tenant, p, spec); err != nil {
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("set jail ACLs %q: %v", mountpoint, err)})
 	}
 
@@ -298,31 +291,77 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	return rollback, nil
 }
 
-func setFTPJailACLs(ctx context.Context, username, mountpoint, spec string) error {
-	for _, args := range [][]string{
-		{envBin, "LC_ALL=C", "setfacl", "-R", "-m", spec, "."},
-		{envBin, "LC_ALL=C", "setfacl", "-dR", "-m", spec, "."},
-	} {
-		out, err := runAsUserInDir(ctx, username, mountpoint, args...)
-		if err == nil || ftpACLOnlyPermissionErrors(out) {
-			continue
-		}
-		return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out))
+var ftpACLBatchSize = 256
+
+func ftpJailACLKeepUID(tenant *ftpTenant, p ftpAccountCreateParams) (func(uint32) bool, error) {
+	passwd, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return nil, fmt.Errorf("read passwd: %w", err)
 	}
-	return nil
+	return ftpJailACLKeepUIDs(string(passwd), tenant, p), nil
 }
 
-func ftpACLOnlyPermissionErrors(output string) bool {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) == 0 || lines[0] == "" {
-		return false
-	}
-	for _, line := range lines {
-		if !strings.Contains(line, "Operation not permitted") {
-			return false
+func ftpJailACLKeepUIDs(passwd string, tenant *ftpTenant, p ftpAccountCreateParams) func(uint32) bool {
+	kept := map[uint32]struct{}{uint32(tenant.UID): {}, p.UID: {}}
+	for _, line := range strings.Split(passwd, "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) < 6 {
+			continue
+		}
+		uid, err := strconv.ParseUint(parts[2], 10, 32)
+		if err != nil || uid < ftpSubaccountUIDMin {
+			continue
+		}
+		if ftpAliasOwnedBy(parts[4], int(uid), tenant) {
+			kept[uint32(uid)] = struct{}{}
 		}
 	}
-	return true
+	return func(uid uint32) bool {
+		_, ok := kept[uid]
+		return ok
+	}
+}
+
+func setFTPJailACLs(ctx context.Context, root *os.File, tenant *ftpTenant, p ftpAccountCreateParams, spec string) error {
+	keep, err := ftpJailACLKeepUID(tenant, p)
+	if err != nil {
+		return err
+	}
+	return fsperm.PinTree(ctx, root, keep, ftpACLBatchSize, func(entries []fsperm.PinnedEntry) error {
+		files := make([]*os.File, len(entries))
+		args := []string{"LC_ALL=C", "setfacl", "-m", spec}
+		for i, entry := range entries {
+			files[i] = entry.File
+			args = append(args, fmt.Sprintf("/proc/self/fd/%d", 3+i))
+		}
+		if err := runFTPSetfacl(ctx, files, args); err != nil {
+			return err
+		}
+
+		dirs := make([]*os.File, 0, len(entries))
+		defaultArgs := []string{"LC_ALL=C", "setfacl", "-d", "-m", spec}
+		for _, entry := range entries {
+			if !entry.Dir {
+				continue
+			}
+			defaultArgs = append(defaultArgs, fmt.Sprintf("/proc/self/fd/%d", 3+len(dirs)))
+			dirs = append(dirs, entry.File)
+		}
+		if len(dirs) == 0 {
+			return nil
+		}
+		return runFTPSetfacl(ctx, dirs, defaultArgs)
+	})
+}
+
+func runFTPSetfacl(ctx context.Context, files []*os.File, args []string) error {
+	cmd := execCommandContext(ctx, envBin, args...)
+	cmd.ExtraFiles = files
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("setfacl %s: %w: %s", strings.Join(args[1:], " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // quotaEnabledOn reports whether user disk quota is active on mount. `quotaon
