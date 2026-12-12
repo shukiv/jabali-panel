@@ -12,6 +12,8 @@ Security → AppArmor. Per-profile status surface for the AppArmor profiles the 
 | `jabali-fpm-app` | `usr.local.libexec.jabali.fpm-exec` | Each site's PHP-FPM workers. |
 | `jabali-sendmail` | `usr.local.libexec.jabali.jabali-sendmail` | The PHP `mail()` shim. |
 
+The PHP-FPM profile can write its own temporary and JSON request files in `/run/jabali-wp-purge/` so WordPress can ask the nginx cache watcher to purge pages. It cannot read or list that shared spool.
+
 The agent and Kratos run without a profile; their systemd units sandbox them. A new profile is loaded in `complain` mode first; see [Automatic enforce](#automatic-enforce). `jabali update` keeps the mode each profile is in.
 
 ## States
