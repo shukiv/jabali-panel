@@ -1,9 +1,11 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,33 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
+
+func TestStaleOptionsLogsRepairWithoutValues(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	previousRunner := runStaleOptionsWP
+	runStaleOptionsWP = func(context.Context, string, string, ...string) (string, error) {
+		return `{"ext":true,"stale":2,"names":["active_plugins","home"],"repaired":true,"value":"SENSITIVE_OPTION_VALUE"}`, nil
+	}
+	t.Cleanup(func() { runStaleOptionsWP = previousRunner })
+
+	_, err := wordpressCacheStaleOptionsHandler(context.Background(), json.RawMessage(`{"os_user":"tenant","install_path":"/site","repair":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := logs.String()
+	for _, expected := range []string{"wp stale options repaired", "os_user=tenant", "install_path=/site", "stale=2", "active_plugins", "home"} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("log %q does not contain %q", output, expected)
+		}
+	}
+	if strings.Contains(output, "SENSITIVE_OPTION_VALUE") {
+		t.Fatalf("log leaked an option value: %s", output)
+	}
+}
 
 func TestStaleOptionsParamsValidation(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"os_user":"u"}`, `{"install_path":"/site"}`} {

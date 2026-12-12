@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"strings"
 	"time"
@@ -303,6 +304,18 @@ func newAppCacheDoctorCmd() *cobra.Command {
 							r.StaleRepaired = stale.Repaired
 							if !stale.Checked && stale.Detail != "" {
 								r.Detail = appendDoctorDetail(r.Detail, "stale-options check failed: "+stale.Detail)
+							}
+							if stale.Stale > 0 {
+								msg := "wp stale options found"
+								if stale.Repaired {
+									msg = "wp stale options repaired"
+								}
+								attrs := []any{"install_id", in.ID}
+								if dom.Name != "" {
+									attrs = append(attrs, "host", dom.Name)
+								}
+								attrs = append(attrs, "stale", stale.Stale, "names", r.StaleOptionNames, "repaired", stale.Repaired)
+								slog.InfoContext(ctx, msg, attrs...)
 							}
 						}
 					}

@@ -332,6 +332,16 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 			if stale.Stale > 0 {
 				item.Drifted = true
 				item.Healthy = false
+				msg := "wp stale options found"
+				if stale.Repaired {
+					msg = "wp stale options repaired"
+				}
+				attrs := []any{"install_id", item.InstallID}
+				if item.Host != "" {
+					attrs = append(attrs, "host", item.Host)
+				}
+				attrs = append(attrs, "stale", stale.Stale, "names", item.StaleOptionNames, "repaired", stale.Repaired)
+				slog.InfoContext(ctx, msg, attrs...)
 			}
 		}
 	}

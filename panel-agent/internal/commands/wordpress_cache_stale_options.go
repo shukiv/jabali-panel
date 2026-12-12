@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -71,6 +72,18 @@ func wordpressCacheStaleOptionsHandler(ctx context.Context, raw json.RawMessage)
 	result.Checked = true
 	if result.Names == nil {
 		result.Names = []string{}
+	}
+	if result.Stale > 0 {
+		msg := "wp stale options found"
+		if result.Repaired {
+			msg = "wp stale options repaired"
+		}
+		slog.InfoContext(ctx, msg,
+			"os_user", p.OSUser,
+			"install_path", p.InstallPath,
+			"stale", result.Stale,
+			"names", result.Names,
+		)
 	}
 	return result, nil
 }
