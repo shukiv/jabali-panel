@@ -206,15 +206,28 @@ type Label struct {
 // CreateLabel inserts a new label bound to a verified email, enforcing the
 // per-email cap. Returns ErrEmailCap when the cap is hit.
 func (s *Store) CreateLabel(label, ipv4, email, tokenHash string) error {
+	cutoff := s.now().Add(-labelReissueHold).Unix()
+	// Remove a stale revoked row before inserting a fresh row for its name.
+	// The old token hash disappears with the row and cannot authorize actions.
+	if _, err := s.db.Exec(`DELETE FROM labels WHERE label = ? AND revoked_at IS NOT NULL AND revoked_at < ?`, label, cutoff); err != nil {
+		return fmt.Errorf("remove expired label reservation: %w", err)
+	}
 	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM labels WHERE email = ? AND revoked_at IS NULL`,
-		email).Scan(&n); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM labels WHERE email = ? AND (revoked_at IS NULL OR revoked_at >= ?)`,
+		email, cutoff).Scan(&n); err != nil {
 		return err
 	}
 	if n >= emailLabelCap {
 		return ErrEmailCap
 	}
 	now := s.now().Unix()
+	var ipLabels int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM labels WHERE ipv4 = ? AND created_at >= ?`, ipv4, now-int64(newLabelsIPWindow.Seconds())).Scan(&ipLabels); err != nil {
+		return err
+	}
+	if ipLabels >= newLabelsPerIP30Days {
+		return ErrIPLabelCap
+	}
 	_, err := s.db.Exec(`INSERT INTO labels(label, ipv4, email, token_hash, created_at, last_seen)
 		VALUES(?,?,?,?,?,?)`, label, ipv4, email, tokenHash, now, now)
 	if err != nil {
@@ -276,11 +289,12 @@ func (s *Store) ReissueToken(label, email, tokenHash string) error {
 	return nil
 }
 
-// LabelExists reports whether a label row exists (revoked rows count: a
-// revoked label's name is burned, never reissued to someone else).
+// LabelExists reports whether a label row exists. Revoked names remain reserved
+// until labelReissueHold has elapsed.
 func (s *Store) LabelExists(label string) (bool, error) {
 	var one int
-	err := s.db.QueryRow(`SELECT 1 FROM labels WHERE label = ?`, label).Scan(&one)
+	err := s.db.QueryRow(`SELECT 1 FROM labels WHERE label = ? AND
+		(revoked_at IS NULL OR revoked_at >= ?)`, label, s.now().Add(-labelReissueHold).Unix()).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

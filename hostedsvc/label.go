@@ -66,6 +66,9 @@ func LabelFromIP(ip net.IP) (string, error) {
 // boxes share one public IP (NAT): "1-2-3-4" → "1-2-3-4-b", "1-2-3-4-c", …
 // n starts at 1 for the first fallback.
 func CollisionLabel(base string, n int) string {
+	if n < 1 || n > 25 {
+		return ""
+	}
 	return fmt.Sprintf("%s-%c", base, 'a'+n)
 }
 

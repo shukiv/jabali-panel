@@ -300,7 +300,7 @@ func (a *API) reserveLabel(base, ipv4, email string) (label, rawToken string, re
 		if !exists {
 			break
 		}
-		if n > 26 {
+		if n > 25 {
 			return "", "", false, &httpErr{http.StatusConflict, "label_space_exhausted", "too many hosts behind this IP"}
 		}
 		label = CollisionLabel(base, n)
@@ -309,6 +309,9 @@ func (a *API) reserveLabel(base, ipv4, email string) (label, rawToken string, re
 	if err := a.Store.CreateLabel(label, ipv4, email, hash); err != nil {
 		if errors.Is(err, ErrEmailCap) {
 			return "", "", false, &httpErr{http.StatusForbidden, "email_cap", "this email already holds the maximum number of hostnames"}
+		}
+		if errors.Is(err, ErrIPLabelCap) {
+			return "", "", false, &httpErr{http.StatusTooManyRequests, "ip_label_limit", "this address has created the maximum number of hostnames in the last 30 days"}
 		}
 		a.Log.Error("claim: create", "err", err)
 		return "", "", false, &httpErr{http.StatusInternalServerError, "internal", "try again later"}
