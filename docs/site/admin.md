@@ -18,6 +18,7 @@ Lives at `/jabali-admin`. Top-level pages:
 | Resource Limits | (per-user under Users → Edit) | POSIX quota + cgroup v2 slice + nginx `limit_req` per user. |
 | PHP | `/jabali-admin/php-pools` | Installed PHP versions, per-version FPM tuning, server-wide extension manager. |
 | Applications | `/jabali-admin/applications` | App registry (WP + 14 others); per-app version pin and global enable. |
+| Cache | `/jabali-admin/cache` | Cache performance overview and fleet cache-doctor history; detects stale WordPress options and clears them during repair. See [Cache](admin/cache.md). |
 | Logs | `/jabali-admin/logs` | Tail panel / agent / nginx / Stalwart / Kratos / Bulwark / PowerDNS / CrowdSec. |
 | Audit | `/jabali-admin/audit` | Append-only audit log (every privileged mutation). |
 | Server Settings | `/jabali-admin/settings` | Panel hostname; primary mail domain; default IP pool; DB admin sections; notifications channels; AppSec policy; updates source. |

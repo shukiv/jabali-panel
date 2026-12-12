@@ -216,7 +216,7 @@ func SweepCacheDoctor(ctx context.Context, cfg ApplicationHandlerConfig, run *mo
 // refreshes the plugin. Never returns an error — every outcome is recorded on
 // the item so one bad install doesn't abort the sweep.
 func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.ApplicationInstall, kind, actorUserID string) models.CacheDoctorItem {
-	item := models.CacheDoctorItem{InstallID: in.ID}
+	item := models.CacheDoctorItem{InstallID: in.ID, StaleOptionNames: []string{}}
 
 	dom, dErr := h.cfg.Domains.FindByID(ctx, in.DomainID)
 	if dErr != nil || dom == nil || dom.DocRoot == "" {
@@ -261,15 +261,16 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 	cancel()
 	if hErr != nil {
 		item.Error = hErr.Error()
-		return item
 	}
 	var health struct {
 		Healthy bool   `json:"healthy"`
 		Detail  string `json:"detail"`
 	}
-	_ = json.Unmarshal(raw, &health)
-	item.Healthy = health.Healthy
-	item.Drifted = in.CacheEnabled && !health.Healthy
+	if hErr == nil {
+		_ = json.Unmarshal(raw, &health)
+		item.Healthy = health.Healthy
+		item.Drifted = in.CacheEnabled && !health.Healthy
+	}
 
 	// JAB-201: configuration being right and caching working are different
 	// claims. The health check above verifies the first — plugin active, drop-in
@@ -282,7 +283,7 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 	// So when the configuration looks healthy, ask nginx whether caching is
 	// actually happening, and if it is not, say WHY — the cause is what the
 	// operator can act on.
-	if in.CacheEnabled && health.Healthy {
+	if in.CacheEnabled && hErr == nil && health.Healthy {
 		probeCtx, pcancel := context.WithTimeout(ctx, cacheDoctorInstallCallTimeout)
 		res, perr := cacheprobe.Probe(probeCtx, dom.Name)
 		pcancel()
@@ -297,6 +298,51 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 			item.Drifted = true
 			item.Healthy = false
 			item.Error = "configuration is correct but nothing is being cached — " + res.Reason
+		}
+	}
+
+	staleCtx, staleCancel := context.WithTimeout(ctx, cacheDoctorInstallCallTimeout)
+	staleRaw, staleErr := h.cfg.Agent.Call(staleCtx, "wordpress.cache_stale_options", map[string]any{
+		"os_user": osUser, "install_path": installPath, "repair": kind == models.CacheDoctorKindRepair,
+	})
+	staleCancel()
+	if staleErr != nil {
+		item.Error = appendDoctorItemError(item.Error, "stale-options check failed: "+staleErr.Error())
+	} else {
+		var stale struct {
+			Checked  bool     `json:"checked"`
+			Stale    int      `json:"stale"`
+			Names    []string `json:"names"`
+			Repaired bool     `json:"repaired"`
+			Detail   string   `json:"detail"`
+		}
+		if err := json.Unmarshal(staleRaw, &stale); err != nil {
+			item.Error = appendDoctorItemError(item.Error, "stale-options response was invalid")
+		} else {
+			item.StaleOptionsChecked = stale.Checked
+			item.StaleOptions = stale.Stale
+			item.StaleOptionNames = stale.Names
+			if item.StaleOptionNames == nil {
+				item.StaleOptionNames = []string{}
+			}
+			item.StaleRepaired = stale.Repaired
+			if !stale.Checked && stale.Detail != "" {
+				item.Error = appendDoctorItemError(item.Error, "stale-options check failed: "+stale.Detail)
+			}
+			if stale.Stale > 0 {
+				item.Drifted = true
+				item.Healthy = false
+				msg := "wp stale options found"
+				if stale.Repaired {
+					msg = "wp stale options repaired"
+				}
+				attrs := []any{"install_id", item.InstallID}
+				if item.Host != "" {
+					attrs = append(attrs, "host", item.Host)
+				}
+				attrs = append(attrs, "stale", stale.Stale, "names", item.StaleOptionNames, "repaired", stale.Repaired)
+				slog.InfoContext(ctx, msg, attrs...)
+			}
 		}
 	}
 
@@ -318,6 +364,13 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 		item.Error = "" // repaired — clear the drift detail
 	}
 	return item
+}
+
+func appendDoctorItemError(current, next string) string {
+	if current == "" {
+		return next
+	}
+	return current + "; " + next
 }
 
 func (h *wordPressHandler) failCacheDoctorRun(ctx context.Context, run *models.CacheDoctorRun, msg string) {
