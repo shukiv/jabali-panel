@@ -385,7 +385,7 @@ func applySelectiveHome(ctx context.Context, stagingRoot, username string, st *b
 	// Files copied before a stop still get the owner and docroot group
 	// fixes below; the stop is what's reported.
 	stopped := ""
-	if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--whole-file"}, src, dst).CombinedOutput(); err != nil {
+	if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--whole-file"}, src, dst); err != nil {
 		if stopped = copyStopped(ctx, err, out, "restore", "restored"); stopped == "" {
 			stopped = "rsync: " + err.Error()
 		}
@@ -480,8 +480,7 @@ func restoreDomainFiles(ctx context.Context, src, home, domain string, uid, gid 
 	if deleteExtra {
 		args = append(args, "--delete")
 	}
-	cmd := rsyncIntoHome(ctx, uid, gid, args, src, dst+"/")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := rsyncIntoHome(ctx, uid, gid, args, src, dst+"/"); err != nil {
 		if msg := copyStopped(ctx, err, out, "restore", "restored"); msg != "" {
 			return errors.New(msg)
 		}

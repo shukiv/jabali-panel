@@ -288,8 +288,7 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 		}
 	}
 	srcWithSlash := strings.TrimRight(srcAbs, "/") + "/"
-	cmd := rsyncIntoHome(subctx, uid, gid, args, srcWithSlash, dest)
-	out, err := cmd.CombinedOutput()
+	out, err := rsyncIntoHome(subctx, uid, gid, args, srcWithSlash, dest)
 	if err != nil {
 		msg := copyStopped(subctx, err, out, "import", "copied")
 		if msg == "" {

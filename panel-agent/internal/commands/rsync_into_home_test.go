@@ -14,7 +14,7 @@ import (
 // The receiving side is asked to switch to the account, on its side only.
 func TestRsyncIntoHome_ReceivesAsTheAccount(t *testing.T) {
 	cmds := recordRestoreExec(t)
-	if err := rsyncIntoHome(context.Background(), 1234, 5678, []string{"-aH", "--delete"}, "/staged/", "/home/alice/").Run(); err != nil {
+	if _, err := rsyncIntoHome(context.Background(), 1234, 5678, []string{"-aH", "--delete"}, "/staged/", "/home/alice/"); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Fields((*cmds)[0])
@@ -73,7 +73,7 @@ func TestRsyncIntoHome_MirrorsWithoutWritingThroughALink(t *testing.T) {
 	if err := readyForAccountCopy(home, home, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatal(err)
 	}
-	out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), []string{"-aH", "--delete", "--whole-file"}, src, home+"/").CombinedOutput()
+	out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), []string{"-aH", "--delete", "--whole-file"}, src, home+"/")
 	if err != nil {
 		t.Fatalf("rsync: %v: %s", err, out)
 	}

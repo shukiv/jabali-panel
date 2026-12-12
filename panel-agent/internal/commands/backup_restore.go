@@ -656,7 +656,7 @@ func applyAccountRestore(
 				warnings = append(warnings, fmt.Sprintf("home: %v", err))
 				putHomeBack()
 				continue
-			} else if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--delete", "--whole-file"}, src, dst).CombinedOutput(); err != nil {
+			} else if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--delete", "--whole-file"}, src, dst); err != nil {
 				// Files copied before the stop still get the owner and
 				// docroot group fixes below.
 				msg := copyStopped(ctx, err, out, "restore", "restored")

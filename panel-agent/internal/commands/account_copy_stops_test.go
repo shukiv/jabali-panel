@@ -179,7 +179,7 @@ func TestRsyncIntoHome_EndsWhenTheReceivingSideHoldsTheOutput(t *testing.T) {
 	t.Cleanup(func() { execCommandContext = prev })
 
 	start := time.Now()
-	out, err := rsyncIntoHome(context.Background(), 1, 1, []string{"-aH"}, "/staged/", "/home/alice/").CombinedOutput()
+	out, err := rsyncIntoHome(context.Background(), 1, 1, []string{"-aH"}, "/staged/", "/home/alice/")
 	if took := time.Since(start); took > 20*time.Second {
 		t.Fatalf("the copy took %v to end", took)
 	}
@@ -220,7 +220,7 @@ func TestRsyncIntoHome_RunAgainFinishesAStoppedCopy(t *testing.T) {
 					return exec.CommandContext(ctx, "sh", append([]string{"-c", `trap '' XFSZ; ulimit -f 8; exec "$0" "$@"`, name}, args...)...)
 				}
 			}
-			out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput()
+			out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/")
 			if err == nil {
 				t.Fatalf("the first copy did not stop: %s", out)
 			}
@@ -237,7 +237,7 @@ func TestRsyncIntoHome_RunAgainFinishesAStoppedCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput(); err != nil {
+			if out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/"); err != nil {
 				t.Fatalf("run again: %v: %s", err, out)
 			}
 			var got []string
@@ -256,8 +256,17 @@ func TestRsyncIntoHome_RunAgainFinishesAStoppedCopy(t *testing.T) {
 }
 
 func TestRsyncIntoHome_IsBounded(t *testing.T) {
-	recordRestoreExec(t)
-	cmd := rsyncIntoHome(context.Background(), 1, 1, []string{"-aH"}, "/staged/", "/home/alice/")
+	var cmd *exec.Cmd
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		cmd = exec.CommandContext(ctx, "true")
+		return cmd
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	if _, err := rsyncIntoHome(context.Background(), 1, 1, []string{"-aH"}, "/staged/", "/home/alice/"); err != nil {
+		t.Fatal(err)
+	}
 	if cmd.WaitDelay <= 0 {
 		t.Error("no bound on waiting for the receiving side's output")
 	}

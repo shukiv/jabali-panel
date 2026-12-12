@@ -222,16 +222,18 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		rsyncArgs = append(rsyncArgs, "--exclude="+e)
 	}
 	rsyncArgs = remoteRsyncTail(rsyncArgs, rsyncPathOpt, sshOpt, sshUser+"@"+p.Host, p.SrcPath, p.DestPath)
-	var cmd *exec.Cmd
-	if sshPass != "" {
-		// sshpass-prefixed invocation. -e reads SSHPASS from env so the
-		// password never lands in ps argv.
-		cmd = execCommandContext(subctx, "sshpass", append([]string{"-e", "rsync"}, rsyncArgs...)...)
-		cmd.Env = append(os.Environ(), "SSHPASS="+sshPass)
-	} else {
-		cmd = execCommandContext(subctx, "rsync", rsyncArgs...)
-	}
-	out, runErr := accountCopyBounds(cmd).CombinedOutput()
+	// The local rsync itself becomes the account (--copy-as), so the stop
+	// watch looks at the started process as well as what runs under it.
+	out, runErr := runAccountCopy(subctx, func(ctx context.Context) *exec.Cmd {
+		if sshPass != "" {
+			// sshpass-prefixed invocation. -e reads SSHPASS from env so the
+			// password never lands in ps argv.
+			cmd := execCommandContext(ctx, "sshpass", append([]string{"-e", "rsync"}, rsyncArgs...)...)
+			cmd.Env = append(os.Environ(), "SSHPASS="+sshPass)
+			return cmd
+		}
+		return execCommandContext(ctx, "rsync", rsyncArgs...)
+	})
 	stopped := copyStopped(subctx, runErr, out, "import", "copied")
 	partialCode := 0
 	if runErr != nil {
