@@ -41,7 +41,7 @@ func staleOptionsPHP(repair bool) (string, error) {
 	script := strings.TrimSpace(string(code))
 	script = strings.TrimPrefix(script, "<?php")
 	if repair {
-		return "$jabali_repair = true;\n" + strings.TrimSpace(script), nil
+		return "if (true) { $jabali_repair = true; }\n" + strings.TrimSpace(script), nil
 	}
 	return strings.TrimSpace(script), nil
 }

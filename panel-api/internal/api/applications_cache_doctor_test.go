@@ -160,6 +160,43 @@ func TestCacheDoctorSweep_StaleOptionsCountAsDrift(t *testing.T) {
 	}
 }
 
+func TestCacheDoctorRepair_StaleOnlyDoesNotReprovision(t *testing.T) {
+	ag := &mockAgent{}
+	var staleRepair bool
+	ag.callFn = func(_ context.Context, command string, params any) (json.RawMessage, error) {
+		switch command {
+		case "wordpress.cache_health":
+			return json.RawMessage(`{"healthy":true,"detail":"ok"}`), nil
+		case "wordpress.cache_stale_options":
+			staleRepair = params.(map[string]any)["repair"].(bool)
+			return json.RawMessage(`{"checked":true,"ext":true,"stale":1,"names":["a"],"repaired":true}`), nil
+		default:
+			return json.RawMessage(`{}`), nil
+		}
+	}
+	h, runs, wpRepo := doctorTestHandler(t, ag)
+	seedDoctorCacheInstall(wpRepo, "inst-stale-repair")
+	setCalls := 0
+	previousSet := cacheDoctorSetApplicationCache
+	cacheDoctorSetApplicationCache = func(context.Context, ApplicationHandlerConfig, string, bool, bool, string) error {
+		setCalls++
+		return nil
+	}
+	t.Cleanup(func() { cacheDoctorSetApplicationCache = previousSet })
+
+	run := &models.CacheDoctorRun{ID: "run-stale-repair", Kind: models.CacheDoctorKindRepair, State: models.CacheDoctorStateQueued}
+	_ = runs.Create(context.Background(), run)
+	h.runCacheDoctorSweep(run.ID, models.CacheDoctorKindRepair, "admin1")
+	got, _ := runs.Get(context.Background(), run.ID)
+	var items []models.CacheDoctorItem
+	if err := json.Unmarshal(got.Results, &items); err != nil || len(items) != 1 {
+		t.Fatalf("results: %v (%d items)", err, len(items))
+	}
+	if !staleRepair || setCalls != 0 || got.Repaired != 1 || !items[0].Repaired || !items[0].StaleRepaired {
+		t.Fatalf("stale-only repair: agent repair=%v SetApplicationCache calls=%d run=%+v item=%+v", staleRepair, setCalls, got, items[0])
+	}
+}
+
 func TestCacheDoctorSweep_RefreshUpdatesPlugin(t *testing.T) {
 	ag := &mockAgent{}
 	var refreshCalls int
