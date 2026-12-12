@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -213,21 +212,25 @@ func copyStopped(ctx context.Context, err error, out []byte, what, done string) 
 
 // readyForAccountCopy makes dir, in the account's home anchor, the account's
 // to write before rsyncIntoHome copies into it. A missing home is created
-// (its parent is root's). dir and everything under it get owner uid, walked
-// by file descriptor (fsperm.ChownTree); groups and modes stay. An SFTP-only
+// by file descriptor in its parent, root's. dir and everything under it get
+// owner uid, walked by file descriptor (fsperm.ChownTree); groups and modes
+// stay. An SFTP-only
 // home is root's, and the copy replaces whatever is in the tree; the chown
 // pass after the copy makes all of it the account's anyway.
 func readyForAccountCopy(anchor, dir string, uid, gid int) error {
 	anchor, dir = filepath.Clean(anchor), filepath.Clean(dir)
 	if dir == anchor {
-		if _, err := os.Lstat(anchor); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Mkdir(anchor, 0o700); err != nil {
-				return fmt.Errorf("mkdir %s: %w", anchor, err)
-			}
-			if err := os.Lchown(anchor, uid, gid); err != nil {
-				return fmt.Errorf("chown %s: %w", anchor, err)
-			}
+		// Opened, or made the account's when missing, by file descriptor
+		// in the home's parent (root's), never by path.
+		parent, err := filepath.EvalSymlinks(filepath.Dir(anchor))
+		if err != nil {
+			return fmt.Errorf("folder of %s: %w", anchor, err)
 		}
+		f, err := fsperm.OpenDirUnder(parent, filepath.Join(parent, filepath.Base(anchor)), 0o700, uid, gid)
+		if err != nil {
+			return fmt.Errorf("home %s: %w", anchor, err)
+		}
+		f.Close()
 	}
 	if err := fsperm.ChownTree(anchor, dir, uid, -1); err != nil {
 		return fmt.Errorf("give %s to the account: %w", dir, err)
