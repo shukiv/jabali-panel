@@ -108,6 +108,10 @@ func (h *userHandler) unsuspend(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+	// Unsuspending an admin account requires a recent interactive sign-in.
+	if user.IsAdmin && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
 
 	res, err := userops.Unsuspend(ctx, h.suspendDeps(), user)
 	if err != nil {

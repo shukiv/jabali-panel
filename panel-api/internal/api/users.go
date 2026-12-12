@@ -458,12 +458,12 @@ func (h *userHandler) update(c *gin.Context) {
 		}
 	}
 
-	// Granting admin, or setting an admin account's password (the caller's
-	// own included), requires a recent interactive sign-in. Checked before
-	// anything is written.
-	grantsAdmin := req.IsAdmin != nil && *req.IsAdmin && !existing.IsAdmin
+	// Granting or removing admin, or setting an admin account's password (the
+	// caller's own included), requires a recent interactive sign-in. Checked
+	// before anything is written.
+	changesAdmin := req.IsAdmin != nil && *req.IsAdmin != existing.IsAdmin
 	setsAdminPassword := req.Password != nil && *req.Password != "" && existing.IsAdmin
-	if (grantsAdmin || setsAdminPassword) && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+	if (changesAdmin || setsAdminPassword) && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
 		return
 	}
 
@@ -612,6 +612,10 @@ func (h *userHandler) delete(c *gin.Context) {
 		}
 		if n <= 1 {
 			c.JSON(http.StatusConflict, gin.H{"error": "cannot_delete_last_admin"})
+			return
+		}
+		// Deleting an admin account requires a recent interactive sign-in.
+		if !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
 			return
 		}
 	}

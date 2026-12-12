@@ -2,9 +2,9 @@ package api_test
 
 // Changes to an admin account, and changes that grant admin, require a recent
 // interactive sign-in: a password change, a password reset, a two-factor
-// reset, setting is_admin, and creating an admin. An API token cannot make
-// them; a session that signed in recently can. The same changes to a
-// non-admin account keep working with a token.
+// reset, granting or removing admin, unsuspending, deleting, and creating an
+// admin. An API token cannot make them; a session that signed in recently
+// can. The same changes to a non-admin account keep working with a token.
 
 import (
 	"context"
@@ -60,12 +60,14 @@ var (
 // stepUpAction is one privileged account change: apply sends the request,
 // changed reports whether the change reached the account. noKratos leaves the
 // Kratos client unset, so a create does not call out to an identity provider.
+// suspended seeds the target as suspended.
 type stepUpAction struct {
-	name     string
-	okCode   int
-	noKratos bool
-	apply    func(t *testing.T, r *gin.Engine, targetID string) *httptest.ResponseRecorder
-	changed  func(t *testing.T, repo *memUserRepo, targetID string, kratosPatches int32) bool
+	name      string
+	okCode    int
+	noKratos  bool
+	suspended bool
+	apply     func(t *testing.T, r *gin.Engine, targetID string) *httptest.ResponseRecorder
+	changed   func(t *testing.T, repo *memUserRepo, targetID string, kratosPatches int32) bool
 }
 
 func kratosPatched(_ *testing.T, _ *memUserRepo, _ string, patches int32) bool { return patches > 0 }
@@ -121,6 +123,68 @@ var (
 	}
 )
 
+var (
+	actRemoveAdmin = stepUpAction{
+		name: "remove admin", okCode: http.StatusOK,
+		apply: func(t *testing.T, r *gin.Engine, id string) *httptest.ResponseRecorder {
+			return doJSON(t, r, http.MethodPatch, "/api/v1/users/"+id, map[string]any{"is_admin": false})
+		},
+		changed: func(t *testing.T, repo *memUserRepo, id string, _ int32) bool {
+			u, err := repo.FindByID(context.Background(), id)
+			require.NoError(t, err)
+			return !u.IsAdmin
+		},
+	}
+	actSuspend = stepUpAction{
+		name: "suspend", okCode: http.StatusOK,
+		apply: func(t *testing.T, r *gin.Engine, id string) *httptest.ResponseRecorder {
+			return doJSON(t, r, http.MethodPost, "/api/v1/admin/users/"+id+"/suspend", nil)
+		},
+		changed: func(t *testing.T, repo *memUserRepo, id string, _ int32) bool {
+			u, err := repo.FindByID(context.Background(), id)
+			require.NoError(t, err)
+			return u.Suspended
+		},
+	}
+	actUnsuspend = stepUpAction{
+		name: "unsuspend", okCode: http.StatusOK, suspended: true,
+		apply: func(t *testing.T, r *gin.Engine, id string) *httptest.ResponseRecorder {
+			return doJSON(t, r, http.MethodPost, "/api/v1/admin/users/"+id+"/unsuspend", nil)
+		},
+		changed: func(t *testing.T, repo *memUserRepo, id string, _ int32) bool {
+			u, err := repo.FindByID(context.Background(), id)
+			require.NoError(t, err)
+			return !u.Suspended
+		},
+	}
+	actDelete = stepUpAction{
+		name: "delete", okCode: http.StatusNoContent,
+		apply: func(t *testing.T, r *gin.Engine, id string) *httptest.ResponseRecorder {
+			return doJSON(t, r, http.MethodDelete, "/api/v1/users/"+id, nil)
+		},
+		changed: func(t *testing.T, repo *memUserRepo, id string, _ int32) bool {
+			_, err := repo.FindByID(context.Background(), id)
+			if errors.Is(err, repository.ErrNotFound) {
+				return true
+			}
+			require.NoError(t, err)
+			return false
+		},
+	}
+)
+
+// stepUpRepo keeps the suspended flag, which memUserRepo.SetSuspended drops.
+type stepUpRepo struct{ *memUserRepo }
+
+func (r stepUpRepo) SetSuspended(_ context.Context, id string, suspended bool, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if u, ok := r.byID[id]; ok {
+		u.Suspended = suspended
+	}
+	return nil
+}
+
 // stepUpSetup seeds the calling admin, a second admin (so nothing trips the
 // last-admin guard) and the target, and builds the users router for caller.
 func stepUpSetup(t *testing.T, caller stepUpCaller, action stepUpAction, targetAdmin bool) (*gin.Engine, *memUserRepo, string, *int32) {
@@ -131,13 +195,14 @@ func stepUpSetup(t *testing.T, caller stepUpCaller, action stepUpAction, targetA
 	repo.seed(makeUser(t, "other-admin@example.com", true, "adminpassword"))
 	target := makeUser(t, "target@example.com", targetAdmin, "targetpassword")
 	target.KratosIdentityID = ptr("kid-target")
+	target.Suspended = action.suspended
 	repo.seed(target)
 	srv, patches := stepUpKratos(t)
 	kratosURL := srv.URL
 	if action.noKratos {
 		kratosURL = ""
 	}
-	return buildRouterWithKratos(repo, kratosURL, caller.claims(admin.ID)), repo, target.ID, patches
+	return buildRouterWithKratos(stepUpRepo{repo}, kratosURL, caller.claims(admin.ID)), repo, target.ID, patches
 }
 
 func TestAdminAccountChanges_RequireRecentSignIn(t *testing.T) {
@@ -151,6 +216,9 @@ func TestAdminAccountChanges_RequireRecentSignIn(t *testing.T) {
 		{actTwoFactorReset, true},
 		{actGrantAdmin, false},
 		{actCreateAdmin, false},
+		{actRemoveAdmin, true},
+		{actUnsuspend, true},
+		{actDelete, true},
 	}
 	for _, tc := range cases {
 		for _, refused := range []struct {
@@ -181,7 +249,7 @@ func TestAdminAccountChanges_RequireRecentSignIn(t *testing.T) {
 // API token may make them.
 func TestNonAdminAccountChanges_TokenStillAllowed(t *testing.T) {
 	t.Parallel()
-	for _, action := range []stepUpAction{actPasswordChange, actPasswordReset, actTwoFactorReset} {
+	for _, action := range []stepUpAction{actPasswordChange, actPasswordReset, actTwoFactorReset, actSuspend, actUnsuspend, actDelete} {
 		t.Run(action.name, func(t *testing.T) {
 			r, repo, targetID, patches := stepUpSetup(t, stepUpToken, action, false)
 			rec := action.apply(t, r, targetID)
@@ -208,4 +276,19 @@ func TestNonAdminAccountChanges_TokenStillAllowed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Renamed", u.NameFirst)
 	})
+}
+
+// Suspending an admin stays refused for every caller, a recent session
+// included: admins are the only way to lift a suspension.
+func TestAdminSuspend_RefusedForEveryCaller(t *testing.T) {
+	t.Parallel()
+	for _, caller := range []stepUpCaller{stepUpToken, stepUpStaleSession, stepUpRecentSession} {
+		t.Run(caller.name, func(t *testing.T) {
+			r, repo, targetID, _ := stepUpSetup(t, caller, actSuspend, true)
+			rec := actSuspend.apply(t, r, targetID)
+			require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "cannot_suspend_admin")
+			assert.False(t, actSuspend.changed(t, repo, targetID, 0))
+		})
+	}
 }
