@@ -12,8 +12,9 @@ import (
 // mta_sts_reconcile_test. Only FindByDomainID is exercised; the rest
 // satisfy the interface with zero-value returns.
 type fakeSSLCertRepo struct {
-	byDomain map[string]*models.SSLCertificate
-	revoked  map[string]bool
+	createCalls int
+	byDomain    map[string]*models.SSLCertificate
+	revoked     map[string]bool
 	// JAB-235: records SetIssueMethod calls (cert id → method)
 	issueMethods map[string]string
 	// JAB-224 ssl_resurrect
@@ -34,7 +35,10 @@ func newFakeSSLCertRepo() *fakeSSLCertRepo {
 	}
 }
 
-func (f *fakeSSLCertRepo) Create(context.Context, *models.SSLCertificate) error { return nil }
+func (f *fakeSSLCertRepo) Create(context.Context, *models.SSLCertificate) error {
+	f.createCalls++
+	return nil
+}
 func (f *fakeSSLCertRepo) FindByDomainID(_ context.Context, domainID string) (*models.SSLCertificate, error) {
 	c, ok := f.byDomain[domainID]
 	if !ok {

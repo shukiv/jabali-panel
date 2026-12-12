@@ -395,6 +395,17 @@ func TestAutomationDNSHappyPaths(t *testing.T) {
 		}
 		f.assertAudit(t, "POST", id, models.AuditResultOK)
 	})
+	t.Run("POST disabled", func(t *testing.T) {
+		f := newAutomationDNSFixture()
+		body := `{"name":"new-off","type":"TXT","content":"value","is_enabled":false}`
+		w := f.request("POST", automationDNSPath, body, billingTok("write:*"))
+		resp := dnsResponse(t, w, 201, "created")
+		record := resp["record"].(map[string]any)
+		id := record["id"].(string)
+		if record["is_enabled"] != false || f.records.records[id] == nil || f.records.records[id].IsEnabled || f.records.creates != 1 || f.records.updates != 1 {
+			t.Fatalf("disabled create did not persist and return false: %v", resp)
+		}
+	})
 	t.Run("PATCH", func(t *testing.T) {
 		f := newAutomationDNSFixture()
 		managedBy := "bootstrap"

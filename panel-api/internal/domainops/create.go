@@ -3,6 +3,7 @@ package domainops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -204,6 +205,7 @@ type CreateDomainStore interface {
 	PreviewDomainLister
 	DomainCreator
 	SharedCertSetter
+	UpdateSSLMode(context.Context, string, string) error
 }
 
 // CreateDeps are Create's collaborators. Domains and Users are required. A nil
@@ -271,6 +273,19 @@ type CreateResult struct {
 	// the owner must publish the challenge record, or an admin approve it,
 	// before the domain goes live. The adapter tells the caller so.
 	OwnershipPending bool
+}
+
+func persistDomainSSLShadow(ctx context.Context, domains interface {
+	UpdateSSLMode(context.Context, string, string) error
+}, domain *models.Domain, wantedEnabled bool) error {
+	if wantedEnabled {
+		return nil
+	}
+	domain.SSLEnabled = false
+	if err := domains.UpdateSSLMode(ctx, domain.ID, domain.SSLMode); err != nil {
+		return fmt.Errorf("persist disabled SSL shadow: %w", err)
+	}
+	return nil
 }
 
 // NameCheckDeps are the stores the create-time name guards read. A nil store
@@ -488,7 +503,11 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 	// PersistDomain releases the reverse-proxy port on any insert failure, and
 	// re-checks the domain cap under a lock on the owner (the check above can
 	// race another create for the last slot).
+	wantedSSLEnabled := dom.SSLEnabled
 	if err := PersistDomain(ctx, d.Domains, d.Ports, dom, domainLimit); err != nil {
+		return nil, err
+	}
+	if err := persistDomainSSLShadow(ctx, d.Domains, dom, wantedSSLEnabled); err != nil {
 		return nil, err
 	}
 

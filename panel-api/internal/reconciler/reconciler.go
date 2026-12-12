@@ -4266,7 +4266,7 @@ func (r *Reconciler) sslRevokeForDomain(ctx context.Context, domain *models.Doma
 // Called during domain create to ensure the cert is available before the HTTP response.
 // Never errors out — failures are logged; the cert state is already in the database.
 func (r *Reconciler) ReconcileSSLInline(ctx context.Context, domain *models.Domain) {
-	if r.sslCerts == nil || !domain.SSLEnabled {
+	if r.sslCerts == nil || !domain.SSLEnabled || domain.SSLMode == models.SSLModeNone {
 		return // SSL feature not wired or not enabled — skip
 	}
 

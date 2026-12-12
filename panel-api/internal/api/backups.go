@@ -3251,12 +3251,13 @@ func (h *meBackupHandler) restoreDNSRecords(ctx context.Context, manifestSnap st
 		}
 		n := 0
 		for _, rec := range d.DNSRecords {
-			if cerr := h.cfg.DNSRecords.Create(ctx, &models.DNSRecord{
+			record := &models.DNSRecord{
 				ID: ids.NewULID(), ZoneID: zone.ID,
 				Name: rec.Name, Type: rec.Type, Content: rec.Content,
 				TTL: rec.TTL, Priority: rec.Priority,
 				Managed: false, IsEnabled: rec.IsEnabled,
-			}); cerr == nil {
+			}
+			if cerr := createDNSRecord(ctx, h.cfg.DNSRecords, record); cerr == nil {
 				n++
 			}
 		}

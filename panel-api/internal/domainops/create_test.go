@@ -87,6 +87,16 @@ func (s *createStore) SetSharedCertificate(_ context.Context, id string, certID 
 	return nil
 }
 
+func (s *createStore) UpdateSSLMode(_ context.Context, id string, mode string) error {
+	for _, d := range s.created {
+		if d.ID == id {
+			d.SSLMode = mode
+			d.SSLEnabled = models.SSLEnabledForMode(mode)
+		}
+	}
+	return nil
+}
+
 type createOwners map[string]*models.User
 
 func (o createOwners) FindByID(_ context.Context, id string) (*models.User, error) {
