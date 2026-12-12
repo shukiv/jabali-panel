@@ -46,9 +46,7 @@ func rsyncIntoHome(ctx context.Context, uid, gid int, flags []string, src, dst s
 }
 
 // accountCopyTimeout ends an rsync that moves no data either way for 10
-// minutes (rsync exit 30). The side that keeps running still sends
-// keep-alives, so a copy whose receiving side alone stops is ended by the
-// request's deadline instead.
+// minutes (rsync exit 30); the request's deadline bounds the rest.
 const accountCopyTimeout = "--timeout=600"
 
 // accountCopyBounds sets up an rsync whose receiving side runs as the

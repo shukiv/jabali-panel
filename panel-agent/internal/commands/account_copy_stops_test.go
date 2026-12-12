@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,8 +169,8 @@ func TestRsyncRemoteHome_StopsAreExplained(t *testing.T) {
 	}
 }
 
-// rsync can end while the account's receiving side, stopped, still holds its
-// output open; the copy ends anyway, explained.
+// rsync can end while its receiving side still holds the output open; the
+// copy ends anyway, explained.
 func TestRsyncIntoHome_EndsWhenTheReceivingSideHoldsTheOutput(t *testing.T) {
 	prev := execCommandContext
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
@@ -186,48 +188,70 @@ func TestRsyncIntoHome_EndsWhenTheReceivingSideHoldsTheOutput(t *testing.T) {
 	}
 }
 
-// What a stopped copy leaves (some files copied, the mirror's deletions not
-// made) is finished by running the same copy again.
+// What a stopped copy leaves is finished by running the same copy again:
+// one stopped by a file it can't read (sender side: the rest is copied, the
+// mirror's deletions are not made), and one stopped by a file it can't write
+// (receiving side, as a full disk quota stops it: rsync removes its
+// unfinished temporary file and exits).
 func TestRsyncIntoHome_RunAgainFinishesAStoppedCopy(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file of mode 000")
 	}
-	realRsync(t)
-	src := filepath.Join(t.TempDir(), "staged") + "/"
-	mustWrite(t, filepath.Join(src, "a.txt"), "a")
-	mustWrite(t, filepath.Join(src, "sub", "b.txt"), "bbbb")
-	home := t.TempDir()
-	mustWrite(t, filepath.Join(home, "extra.txt"), "added since")
-	flags := []string{"-aH", "--delete", "--whole-file"}
+	for _, stop := range []string{"unreadable", "unwritable"} {
+		t.Run(stop, func(t *testing.T) {
+			realRsync(t)
+			src := filepath.Join(t.TempDir(), "staged") + "/"
+			mustWrite(t, filepath.Join(src, "a.txt"), "a")
+			mustWrite(t, filepath.Join(src, "big.bin"), strings.Repeat("x", 64<<10))
+			mustWrite(t, filepath.Join(src, "sub", "b.txt"), "bbbb")
+			home := t.TempDir()
+			mustWrite(t, filepath.Join(home, "extra.txt"), "added since")
+			flags := []string{"-aH", "--delete", "--whole-file"}
 
-	// sub/b.txt can't be read: the copy stops short of it.
-	blocked := filepath.Join(src, "sub", "b.txt")
-	if err := os.Chmod(blocked, 0); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput(); err == nil {
-		t.Fatalf("the first copy did not stop: %s", out)
-	}
-	if _, err := os.Lstat(filepath.Join(home, "sub", "b.txt")); err == nil {
-		t.Fatal("the stopped copy wrote the file it couldn't read")
-	}
+			blocked := filepath.Join(src, "sub", "b.txt")
+			run := execCommandContext
+			if stop == "unreadable" {
+				if err := os.Chmod(blocked, 0); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// No file over a few KiB can be written: big.bin's write fails.
+				execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					return exec.CommandContext(ctx, "sh", append([]string{"-c", `trap '' XFSZ; ulimit -f 8; exec "$0" "$@"`, name}, args...)...)
+				}
+			}
+			out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput()
+			if err == nil {
+				t.Fatalf("the first copy did not stop: %s", out)
+			}
+			execCommandContext = run
+			if stop == "unwritable" {
+				if _, err := os.Lstat(filepath.Join(home, "big.bin")); err == nil {
+					t.Error("the stopped copy left a partial big.bin")
+				}
+				if left, _ := filepath.Glob(filepath.Join(home, ".big.bin.*")); len(left) > 0 {
+					t.Errorf("the stopped copy left its temporary file %q", left)
+				}
+			}
+			if err := os.Chmod(blocked, 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	if err := os.Chmod(blocked, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput(); err != nil {
-		t.Fatalf("run again: %v: %s", err, out)
-	}
-	var got []string
-	_ = filepath.Walk(home, func(p string, fi os.FileInfo, err error) error {
-		if err == nil && !fi.IsDir() {
-			rel, _ := filepath.Rel(home, p)
-			got = append(got, rel+"="+drRead(t, p))
-		}
-		return nil
-	})
-	if want := []string{"a.txt=a", "sub/b.txt=bbbb"}; !slices.Equal(got, want) {
-		t.Errorf("home holds %q after running again, want %q", got, want)
+			if out, err := rsyncIntoHome(context.Background(), os.Getuid(), os.Getgid(), flags, src, home+"/").CombinedOutput(); err != nil {
+				t.Fatalf("run again: %v: %s", err, out)
+			}
+			var got []string
+			_ = filepath.Walk(home, func(p string, fi os.FileInfo, err error) error {
+				if err == nil && !fi.IsDir() {
+					rel, _ := filepath.Rel(home, p)
+					got = append(got, fmt.Sprintf("%s=%d", rel, fi.Size()))
+				}
+				return nil
+			})
+			if want := []string{"a.txt=1", fmt.Sprintf("big.bin=%d", 64<<10), "sub/b.txt=4"}; !slices.Equal(got, want) {
+				t.Errorf("home holds %q after running again, want %q (first run: %s)", got, want, out)
+			}
+		})
 	}
 }
 

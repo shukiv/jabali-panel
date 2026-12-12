@@ -67,6 +67,9 @@ func TestRsyncRemoteHome_PullsAsTheAccount(t *testing.T) {
 			if !strings.Contains(c, fmt.Sprintf(" --copy-as=%d:%d ", uid, gid)) {
 				t.Errorf("the pull does not write as the account %d:%d: %q", uid, gid, c)
 			}
+			if !strings.Contains(c, " --timeout=600 ") {
+				t.Errorf("the pull has no --timeout=600: %q", c)
+			}
 			pulled = true
 			continue
 		}
