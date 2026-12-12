@@ -432,7 +432,15 @@ func (h *backupHandler) runFullRestore(containerPath, marker string, req fullRes
 		// A full server restore replaces each account's data, as before
 		// keep-existing, and leaves the rows it already has (GH #1993). It
 		// runs no preflight, so it leaves nothing out.
+		// One restore into an account at a time: an account with another
+		// restore queued or running is left out, and said so.
+		accountDone, herr := holdUploadRestore(ctx, h.cfg.Jobs, target.ID)
+		if herr != nil {
+			packed = append(packed, u.Username+": "+herr.Error()+" — skipped; restore this account again when it ends")
+			continue
+		}
 		res, rerr := h.restoreUploadedAccount(ctx, u.InnerPath, u.Username, target.ID, nil, uploadReplaceData, userCreated, restoreSkips{certificates: true}, nil)
+		accountDone()
 		if rerr != nil {
 			line := u.Username + ": " + rerr.Error()
 			if userCreated {
