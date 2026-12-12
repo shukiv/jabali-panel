@@ -99,8 +99,9 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   /run/php/** rw,
 
   # WordPress posts cache-purge requests for the root-owned nginx watcher.
-  # Owner-scoped files only; tenant PHP cannot read or list the shared spool.
-  owner /run/jabali-wp-purge/jc*.tmp w,
+  # `k` permits PHP's LOCK_EX write; `r` permits AppArmor's rename-source check.
+  # Both rules are owner-only; tenants cannot list the spool or touch other tenants' files.
+  owner /run/jabali-wp-purge/jc*.tmp rwk,
   owner /run/jabali-wp-purge/jc*.json w,
 
   # The pool's OPcache file cache (an admin turns it on per pool):

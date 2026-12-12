@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 profile=install/apparmor/usr.local.libexec.jabali.fpm-exec
 rules=(
-  '  owner /run/jabali-wp-purge/jc*.tmp w,'
+  '  owner /run/jabali-wp-purge/jc*.tmp rwk,'
   '  owner /run/jabali-wp-purge/jc*.json w,'
 )
 
@@ -18,6 +18,10 @@ done
 spool_rule_count=$(grep -Fc '/run/jabali-wp-purge/' "$profile" || true)
 if [[ "$spool_rule_count" -ne 2 ]]; then
   echo "FAIL: profile has $spool_rule_count purge spool rules, want exactly 2"
+  exit 1
+fi
+if grep -nE '/run/jabali-wp-purge/[[:space:]]+r|/run/jabali-wp-purge/\{,\*\*\}' "$profile"; then
+  echo "FAIL: profile grants access to the purge spool directory"
   exit 1
 fi
 
