@@ -4,7 +4,8 @@ Each entry is one move of the `stable` tag. Servers on the stable channel
 install the commit `stable` points at, at their next automatic update (daily,
 04:30). `stable` moves once a month, on the 1st, and in between only for a
 hotfix ([runbook](docs/runbooks/hotfix-release.md)). Servers on the
-development channel follow main and get each change as it merges.
+development channel follow the weekly development release; urgent fixes can be
+released manually.
 
 An entry lists every change merged since the previous entry, oldest first,
 and the migrations it adds. "Changing rows" names the migrations that update,

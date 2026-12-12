@@ -49,9 +49,8 @@ func parseReleaseChannel(v string) (string, error) {
 //
 //   - an unreadable channel: "HEAD", the current build. Moving anywhere would
 //     be a guess, and guessing "main" on a stable host ships unreviewed code;
-//   - "development": "origin/main";
-//   - "stable": followStable=true, and the caller resolves the `stable` tag
-//     (staying on HEAD when none has been promoted yet).
+//   - "development" and "stable": followStable=true, and the caller resolves
+//     the corresponding tag (staying on HEAD when the tag is absent).
 func updateBaseRef(channel string, channelErr error) (ref string, followStable bool) {
 	if channelErr != nil {
 		return "HEAD", false
@@ -59,5 +58,5 @@ func updateBaseRef(channel string, channelErr error) (ref string, followStable b
 	if channel == "stable" {
 		return "", true
 	}
-	return "origin/main", false
+	return "", true
 }

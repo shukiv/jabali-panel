@@ -18,8 +18,8 @@ func TestUpdateBaseRef_UnreadableChannelStaysOnCurrentBuild(t *testing.T) {
 }
 
 func TestUpdateBaseRef_Channels(t *testing.T) {
-	if ref, follow := updateBaseRef("development", nil); ref != "origin/main" || follow {
-		t.Errorf("development = (%q, %v), want (\"origin/main\", false)", ref, follow)
+	if ref, follow := updateBaseRef("development", nil); ref != "" || !follow {
+		t.Errorf("development = (%q, %v), want (empty ref, true)", ref, follow)
 	}
 	if _, follow := updateBaseRef("stable", nil); !follow {
 		t.Error("stable must follow the `stable` tag")

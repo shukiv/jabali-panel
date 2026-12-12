@@ -99,6 +99,25 @@ func TestUpdateResetTarget_StableAheadOrEqualIsFollowed(t *testing.T) {
 	}
 }
 
+func TestUpdateResetTarget_DevelopmentTagBehindHeadStaysOnCurrentBuild(t *testing.T) {
+	_, gitOut := channelRepo(t)
+	checkout(t, gitOut, "b")
+	if out, err := gitOut("tag", "development", "a"); err != nil {
+		t.Fatalf("tag development: %v: %s", err, out)
+	}
+
+	ref, note, err := updateResetTarget(gitOut, "refs/tags/development", true, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "HEAD" {
+		t.Fatalf("ref = %q, want HEAD (stay on current build)", ref)
+	}
+	if !strings.Contains(note, "newer build than the `development` release") {
+		t.Errorf("note = %q, want a development-specific explanation", note)
+	}
+}
+
 // A target whose migrations stop short of the live schema is refused before
 // the reset, on any channel, even when it is not simply behind HEAD (a
 // diverged stable, or main on the development channel).

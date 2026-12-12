@@ -18,6 +18,11 @@
 name: Release
 
 on:
+  schedule:
+    - cron: "0 6 * * 1"
+  # Keep push builds for one week so existing development boxes receive this
+  # updater before the dev channel switches to weekly releases. Remove it after
+  # that rollout window; urgent releases can still be dispatched manually.
   push:
     branches: [main]
   workflow_dispatch:
@@ -169,3 +174,36 @@ jobs:
             echo "${names}" | grep -qx "${name}" || { echo "MISSING asset: ${name}"; exit 1; }
           done
           echo "==> both assets confirmed for ${TAG}"
+
+      # Move the development channel only after this main commit's release is
+      # published and its assets are confirmed. Hotfix releases use a separate
+      # workflow and never move this tag.
+      - name: Move development tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          FULL_SHA: ${{ steps.build.outputs.full_sha }}
+        run: |
+          set -euo pipefail
+          API="https://api.github.com"
+          hdr=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          status="$(curl -sS -o "$response" -w '%{http_code}' "${hdr[@]}" \
+            "${API}/repos/${REPO}/git/ref/tags/development")"
+          if [[ "$status" == "200" ]]; then
+            status="$(curl -sS -o "$response" -w '%{http_code}' "${hdr[@]}" \
+              -X PATCH "${API}/repos/${REPO}/git/refs/tags/development" \
+              -d "{\"sha\":\"${FULL_SHA}\",\"force\":true}")"
+            [[ "$status" == "200" ]] || { cat "$response"; echo "development tag update failed (status=${status})"; exit 1; }
+          elif [[ "$status" == "404" ]]; then
+            status="$(curl -sS -o "$response" -w '%{http_code}' "${hdr[@]}" \
+              -X POST "${API}/repos/${REPO}/git/refs" \
+              -d "{\"ref\":\"refs/tags/development\",\"sha\":\"${FULL_SHA}\"}")"
+            [[ "$status" == "201" ]] || { cat "$response"; echo "development tag creation failed (status=${status})"; exit 1; }
+          else
+            cat "$response"
+            echo "could not inspect development tag (status=${status})"
+            exit 1
+          fi
+          echo "development tag now points to ${FULL_SHA}"

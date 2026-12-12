@@ -26,11 +26,26 @@ import (
 // So: "no such ref" is expected, anything else aborts the update before a
 // single binary is touched.
 func classifyStableTagFetch(err error, output string) (exists bool, fatal error) {
+	return classifyReleaseTagFetch("stable", err, output)
+}
+
+func classifyReleaseTagFetch(tag string, err error, output string) (exists bool, fatal error) {
 	if err == nil {
 		return true, nil
 	}
 	if isMissingRemoteRef(output) {
 		return false, nil
+	}
+	if tag != "stable" {
+		return false, fmt.Errorf(
+			"fetching the `%s` tag from origin failed: %w\n"+
+				"  Refusing to fall back to this host's local copy of refs/tags/%s: it can be older\n"+
+				"  than the development release, and resetting to it would install a binary older than the\n"+
+				"  one running now. Fix the fetch (network, credentials, or `git config --global\n"+
+				"  --add safe.directory <repo>` for a root-run update on a non-root checkout) and\n"+
+				"  re-run `jabali update`.\n"+
+				"  git said:\n%s",
+			tag, err, tag, indentLines(strings.TrimSpace(output), "    "))
 	}
 	return false, fmt.Errorf(
 		"fetching the `stable` tag from origin failed: %w\n"+
@@ -41,6 +56,18 @@ func classifyStableTagFetch(err error, output string) (exists bool, fatal error)
 			"  re-run `jabali update` — or switch this host to the development channel.\n"+
 			"  git said:\n%s",
 		err, indentLines(strings.TrimSpace(output), "    "))
+}
+
+func resolveReleaseTagTarget(tag string, fetchErr error, output string, verifyCommit func(string) error) (string, bool, error) {
+	exists, err := classifyReleaseTagFetch(tag, fetchErr, output)
+	if err != nil {
+		return "", false, err
+	}
+	ref := "refs/tags/" + tag
+	if !exists || verifyCommit(ref+"^{commit}") != nil {
+		return "HEAD", false, nil
+	}
+	return ref, true, nil
 }
 
 // isMissingRemoteRef reports whether git's output says the ref simply is not
