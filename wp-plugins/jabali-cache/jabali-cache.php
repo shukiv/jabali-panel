@@ -284,7 +284,7 @@ function jabali_cache_heal_stale_option( $value, $option, $old_value ) {
 		return $value;
 	}
 	$db_value = $wpdb->get_var( $sql );
-	if ( maybe_serialize( $value ) === $db_value ) {
+	if ( null !== $db_value && (string) maybe_serialize( $value ) === (string) $db_value ) {
 		wp_cache_delete( 'alloptions', 'options' );
 		wp_cache_delete( $option, 'options' );
 		wp_cache_delete( 'notoptions', 'options' );

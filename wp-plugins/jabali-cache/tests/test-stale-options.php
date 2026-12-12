@@ -77,6 +77,21 @@ jc_assert( $value === '4.4.3' && $GLOBALS['jc_deleted'] === $expected, 'matching
 jc_assert( count( $db->queries ) === 1 && strpos( $db->queries[0], 'SELECT option_value FROM wp_options WHERE option_name =' ) === 0, 'stale option check uses one prepared database query' );
 
 $GLOBALS['jc_deleted'] = array();
+$db->value = '5';
+$value = $filter( 5, 'numeric_option', 4 );
+jc_assert( $value === 5 && $GLOBALS['jc_deleted'] === array( array( 'alloptions', 'options' ), array( 'numeric_option', 'options' ), array( 'notoptions', 'options' ) ), 'integer option heals when the database stores its string form' );
+
+$GLOBALS['jc_deleted'] = array();
+$db->value = '1';
+$value = $filter( true, 'boolean_option', false );
+jc_assert( $value === true && $GLOBALS['jc_deleted'] === array( array( 'alloptions', 'options' ), array( 'boolean_option', 'options' ), array( 'notoptions', 'options' ) ), 'boolean true heals when the database stores 1' );
+
+$GLOBALS['jc_deleted'] = array();
+$db->value = null;
+$value = $filter( '', 'missing_option', 'stale' );
+jc_assert( $value === '' && $GLOBALS['jc_deleted'] === array(), 'missing database row does not heal an empty string option' );
+
+$GLOBALS['jc_deleted'] = array();
 $db->value = '4.4.2';
 $value = $filter( '4.4.3', 'elementor_version', '4.4.1' );
 jc_assert( $value === '4.4.3' && $GLOBALS['jc_deleted'] === array(), 'database value mismatch leaves caches untouched' );
