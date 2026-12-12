@@ -839,14 +839,30 @@ paths:
             text/plain:
               schema: { type: string, example: "good 1.2.3.4\n" }
         "400":
-          description: "Malformed hostname or IP. Body: `notfqdn`."
+          description: "Malformed hostname or IP (body `notfqdn`), or the new value fails the panel's record checks (body `nohost`)."
           content: { text/plain: { schema: { type: string, example: "notfqdn\n" } } }
         "401":
           description: "Missing or invalid Basic auth. Body: `badauth`."
           content: { text/plain: { schema: { type: string, example: "badauth\n" } } }
+        "403":
+          description: |
+            Refused. Body is one of:
+            - `abuse` — the account is suspended
+            - `badauth` — the token lacks the `ddns` or `write:dns` scope
+            - `nohost` — the token is limited to other records, or the record type isn't allowed for your account
+          content: { text/plain: { schema: { type: string, example: "abuse\n" } } }
         "404":
           description: "Hostname doesn't resolve to a record you own. Body: `nohost`."
           content: { text/plain: { schema: { type: string, example: "nohost\n" } } }
+        "409":
+          description: "The panel doesn't publish this domain's DNS (hosted elsewhere, or the zone is off), or the change conflicts with another record. Body: `nohost`."
+          content: { text/plain: { schema: { type: string, example: "nohost\n" } } }
+        "500":
+          description: "Server error. Body: `911`. Try later."
+          content: { text/plain: { schema: { type: string, example: "911\n" } } }
+        "503":
+          description: "DNS is turned off on this server, or it is a standby. Body: `911`. Try later."
+          content: { text/plain: { schema: { type: string, example: "911\n" } } }
     post:
       tags: [DDNS]
       summary: DynDNS v2 — same as GET (some routers POST)
