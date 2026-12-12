@@ -1,12 +1,18 @@
 package fsperm
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func openDir(t *testing.T, p string) *os.File {
@@ -124,5 +130,71 @@ func TestLinkTree_StopsWhenTheContextIsDone(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dst, "index.php")); err == nil {
 		t.Error("linked after the context was done")
+	}
+}
+
+// lxattr reads the extended attribute name of path; nil when it has none.
+func lxattr(t *testing.T, path, name string) []byte {
+	t.Helper()
+	n, err := unix.Lgetxattr(path, name, nil)
+	if errors.Is(err, unix.ENODATA) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("getxattr %s %s: %v", path, name, err)
+	}
+	buf := make([]byte, n)
+	if n, err = unix.Lgetxattr(path, name, buf); err != nil {
+		t.Fatalf("getxattr %s %s: %v", path, name, err)
+	}
+	return buf[:n]
+}
+
+// A directory's access and default ACLs are copied, as cp -al did, and a
+// directory whose source has none ends with none, even when it inherited a
+// default ACL from its new parent.
+func TestLinkTree_CopiesDirectoryACLs(t *testing.T) {
+	setfacl, err := exec.LookPath("setfacl")
+	if err != nil {
+		t.Skip("setfacl is not installed")
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	withACL, plain := filepath.Join(src, "uploads"), filepath.Join(src, "plain")
+	for _, d := range []string{withACL, plain} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uid := strconv.Itoa(os.Getuid())
+	if out, err := exec.Command(setfacl, "-m", "u:"+uid+":r-x,d:u:"+uid+":rwx", withACL).CombinedOutput(); err != nil {
+		t.Skipf("ACLs are not available here: %v: %s", err, out)
+	}
+	// dst's top folder has a default ACL, as one inherited from its parent;
+	// src's top folder has none.
+	if out, err := exec.Command(setfacl, "-d", "-m", "u:"+uid+":rwx", dst).CombinedOutput(); err != nil {
+		t.Fatalf("setfacl: %v: %s", err, out)
+	}
+
+	if err := LinkTree(context.Background(), openDir(t, src), openDir(t, dst)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range aclNames {
+		want, got := lxattr(t, withACL, name), lxattr(t, filepath.Join(dst, "uploads"), name)
+		if len(want) == 0 || !bytes.Equal(got, want) {
+			t.Errorf("uploads %s: got %x, want %x", name, got, want)
+		}
+		for _, d := range []string{filepath.Join(dst, "plain"), dst} {
+			if got := lxattr(t, d, name); got != nil {
+				t.Errorf("%s keeps %s %x; its source has none", d, name, got)
+			}
+		}
+	}
+	for _, p := range [][2]string{{withACL, filepath.Join(dst, "uploads")}, {plain, filepath.Join(dst, "plain")}} {
+		sfi, _ := os.Lstat(p[0])
+		dfi, _ := os.Lstat(p[1])
+		if sfi.Mode() != dfi.Mode() {
+			t.Errorf("%s mode %v, want %v", p[1], dfi.Mode(), sfi.Mode())
+		}
 	}
 }

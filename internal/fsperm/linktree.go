@@ -2,6 +2,7 @@ package fsperm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -9,9 +10,10 @@ import (
 )
 
 // LinkTree fills dst with a copy of src made of hard links, as cp -al does:
-// every directory is made new in dst with src's owner, mode and times, and
-// every other entry (file, symlink, FIFO, ...) is hard-linked. dst itself
-// gets src's owner, mode and times last. It runs AS ROOT from a
+// every directory is made new in dst with src's owner, mode, POSIX ACLs
+// (access and default) and times, and every other entry (file, symlink,
+// FIFO, ...) is hard-linked. dst itself gets src's owner, mode, ACLs and times
+// last. Other extended attributes are not copied. It runs AS ROOT from a
 // tenant-writable src.
 //
 // SECURITY: both trees are walked by file descriptor. Every entry is reached
@@ -30,7 +32,7 @@ func LinkTree(ctx context.Context, src, dst *os.File) error {
 	if err := unix.Fstat(sfd, &st); err != nil {
 		return fmt.Errorf("fstat: %w", err)
 	}
-	return copyDirAttrs(dfd, &st)
+	return copyDirAttrs(sfd, dfd, &st)
 }
 
 // linkTreeMaxDepth bounds how deep LinkTree goes. A var so tests can lower it.
@@ -93,13 +95,19 @@ func linkDir(ctx context.Context, cs, dfd int, name string, depth int) error {
 	if err := walkLink(ctx, cs, cd, depth); err != nil {
 		return err
 	}
-	return copyDirAttrs(cd, &st)
+	return copyDirAttrs(cs, cd, &st)
 }
 
-// copyDirAttrs gives the directory fd the owner, mode and times in st.
-func copyDirAttrs(fd int, st *unix.Stat_t) error {
+// copyDirAttrs gives the directory fd the owner, mode and times in st, the
+// source directory sfd's, and sfd's POSIX ACLs.
+func copyDirAttrs(sfd, fd int, st *unix.Stat_t) error {
 	if err := unix.Fchown(fd, int(st.Uid), int(st.Gid)); err != nil {
 		return fmt.Errorf("fchown: %w", err)
+	}
+	// ACLs before the mode, so the mode ends as src's: setting or removing
+	// an access ACL rewrites the group bits.
+	if err := copyACLs(sfd, fd); err != nil {
+		return err
 	}
 	if err := unix.Fchmod(fd, st.Mode&0o7777); err != nil {
 		return fmt.Errorf("fchmod: %w", err)
@@ -109,4 +117,53 @@ func copyDirAttrs(fd int, st *unix.Stat_t) error {
 		return fmt.Errorf("futimes: %w", err)
 	}
 	return nil
+}
+
+// aclNames are the extended attributes that hold a directory's POSIX ACLs.
+var aclNames = []string{"system.posix_acl_access", "system.posix_acl_default"}
+
+// copyACLs makes the directory fd's POSIX ACLs (access and default) those of
+// the directory sfd, by descriptor: each one sfd has is set on fd, and one
+// sfd has not is removed from fd (a new directory inherits its parent's
+// default ACL). A filesystem without ACLs is skipped.
+func copyACLs(sfd, fd int) error {
+	for _, name := range aclNames {
+		val, err := fgetxattr(sfd, name)
+		switch {
+		case errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):
+			return nil
+		case errors.Is(err, unix.ENODATA):
+			if rErr := unix.Fremovexattr(fd, name); rErr != nil && !errors.Is(rErr, unix.ENODATA) &&
+				!errors.Is(rErr, unix.ENOTSUP) && !errors.Is(rErr, unix.EOPNOTSUPP) {
+				return fmt.Errorf("remove %s: %w", name, rErr)
+			}
+		case err != nil:
+			return fmt.Errorf("read %s: %w", name, err)
+		default:
+			if sErr := unix.Fsetxattr(fd, name, val, 0); sErr != nil &&
+				!errors.Is(sErr, unix.ENOTSUP) && !errors.Is(sErr, unix.EOPNOTSUPP) {
+				return fmt.Errorf("set %s: %w", name, sErr)
+			}
+		}
+	}
+	return nil
+}
+
+// fgetxattr reads the extended attribute name of fd, whatever its size.
+func fgetxattr(fd int, name string) ([]byte, error) {
+	for {
+		n, err := unix.Fgetxattr(fd, name, nil)
+		if err != nil {
+			return nil, err
+		}
+		buf := make([]byte, n)
+		n, err = unix.Fgetxattr(fd, name, buf)
+		if errors.Is(err, unix.ERANGE) {
+			continue // it grew since the size was read
+		}
+		if err != nil {
+			return nil, err
+		}
+		return buf[:n], nil
+	}
 }
