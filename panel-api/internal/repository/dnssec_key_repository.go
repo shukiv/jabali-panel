@@ -69,8 +69,23 @@ func (r *dnssecKeyRepo) ReplaceAll(ctx context.Context, domainID string, keys []
 		for i := range keys {
 			keys[i].DomainID = domainID
 		}
+		active := make([]bool, len(keys))
+		for i := range keys {
+			active[i] = keys[i].Active
+		}
 		if err := tx.Create(&keys).Error; err != nil {
 			return translate(err)
+		}
+		for i, enabled := range active {
+			if enabled {
+				continue
+			}
+			if err := tx.Model(&models.DomainDNSSECKey{}).
+				Where("domain_id = ? AND key_tag = ?", domainID, keys[i].KeyTag).
+				UpdateColumn("active", false).Error; err != nil {
+				return translate(err)
+			}
+			keys[i].Active = false
 		}
 		return nil
 	})

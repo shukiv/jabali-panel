@@ -26,6 +26,7 @@ type limitFakeJobs struct {
 	retained []models.BackupJob
 	deleted  []string
 	created  int
+	pending  bool
 }
 
 func (f *limitFakeJobs) CountRetainedForUser(context.Context, string) (int64, error) {
@@ -66,7 +67,15 @@ func (f *limitFakeJobs) Delete(_ context.Context, id string) error {
 }
 
 func (f *limitFakeJobs) HasPendingForTarget(context.Context, string, string, string) (bool, error) {
-	return false, nil
+	return f.pending, nil
+}
+
+func (f *limitFakeJobs) OldestAccountBackupForUser(context.Context, string) (*models.BackupJob, error) {
+	if len(f.retained) == 0 {
+		return nil, repository.ErrNotFound
+	}
+	j := f.retained[0]
+	return &j, nil
 }
 
 func (f *limitFakeJobs) Create(context.Context, *models.BackupJob) error { f.created++; return nil }
@@ -178,5 +187,46 @@ func TestEnqueueAccountBackup_AtLimit_LeavesOtherSchedulesAlone(t *testing.T) {
 	}
 	if len(jobs.deleted) != 1 || jobs.deleted[0] != "d1" {
 		t.Errorf("deleted %v, want this schedule's oldest [d1], not another schedule's", jobs.deleted)
+	}
+}
+
+func TestEnqueueAccountBackup_AtLimitPending_PruneDoesNotForget(t *testing.T) {
+	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "other"), scheduled("d2", "s1")}, pending: true}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	prunePlan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+	if s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1"}, &models.User{ID: "u1"}, prunePlan, limitDest, "run1") {
+		t.Fatal("pending target must not enqueue another job")
+	}
+	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("pending target must not prune or enqueue; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	}
+}
+
+func TestEnqueueAccountBackup_AtLimit_PrunesBeforeCreating(t *testing.T) {
+	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "other"), scheduled("d2", "s1")}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	prunePlan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+	if !s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1"}, &models.User{ID: "u1"}, prunePlan, limitDest, "run1") {
+		t.Fatal("without pending work, the run should prune and queue")
+	}
+	if jobs.created != 1 || len(jobs.deleted) != 1 || len(ag.forgets) != 1 {
+		t.Errorf("want one prune followed by one queued job; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	}
+}
+
+func TestEnqueueAccountBackup_AtLimitPending_KeepRuleDoesNotDropOldest(t *testing.T) {
+	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "s1"), scheduled("d2", "s1")}, pending: true}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+
+	if s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1", KeepDaily: intp(2)}, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
+		t.Fatal("pending target must not enqueue another job")
+	}
+	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("pending target must not drop or enqueue; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
 	}
 }

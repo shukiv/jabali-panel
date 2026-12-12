@@ -2065,29 +2065,6 @@ func (h *meBackupHandler) create(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backups_not_included", "detail": "your hosting plan does not include self-service backups"})
 			return
 		}
-		// Retention cap. On a count error, fail closed (deny) rather than risk
-		// letting a tenant exceed max_backups. RETAINED backups only —
-		// failed/cancelled attempts and restores never consume the cap
-		// (GH #1045: counting every row ever locked tenants out of both
-		// manual and scheduled backups once early failures piled up).
-		total, terr := h.cfg.Jobs.CountRetainedForUser(c.Request.Context(), user.ID)
-		if terr != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable", "detail": "backup count cannot be resolved right now"})
-			return
-		}
-		if total >= int64(pkg.MaxBackups) {
-			// Retention policy (GH #454): the admin picks reject (default, safe) or
-			// prune. Prune auto-forgets the tenant's OLDEST OWNED backup(s) to make
-			// room; if it can't free enough (e.g. only running jobs remain) it falls
-			// back to reject. Either way, the tenant + admins are notified.
-			if pkg.BackupRetentionPrunes() && h.pruneOldestOwned(c.Request.Context(), user, int(pkg.MaxBackups)) {
-				h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
-			} else {
-				h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
-				c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
-				return
-			}
-		}
 	}
 	var req createBackupRequest // content/folders/compression + optional destination_id
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -2126,12 +2103,39 @@ func (h *meBackupHandler) create(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "destination_not_allowed", "detail": fmt.Sprintf("your hosting plan does not allow the %q backup destination", destKind)})
 		return
 	}
+	// Take the submit slot before checking the retention cap. A refused or
+	// already-pending request must not prune an existing restore point.
 	release, ok := claimBackupSubmit(c, h.cfg.Jobs, h.cfg.logErr, user.ID, models.BackupJobKindAccountBackup,
 		"backup_in_progress", "a backup of your account is already queued or running")
 	if !ok {
 		return
 	}
 	defer release()
+	if !user.IsAdmin {
+		// Retention cap. On a count error, fail closed (deny) rather than risk
+		// letting a tenant exceed max_backups. RETAINED backups only —
+		// failed/cancelled attempts and restores never consume the cap
+		// (GH #1045: counting every row ever locked tenants out of both
+		// manual and scheduled backups once early failures piled up).
+		total, terr := h.cfg.Jobs.CountRetainedForUser(c.Request.Context(), user.ID)
+		if terr != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable", "detail": "backup count cannot be resolved right now"})
+			return
+		}
+		if total >= int64(pkg.MaxBackups) {
+			// Retention policy (GH #454): the admin picks reject (default, safe) or
+			// prune. Prune auto-forgets the tenant's OLDEST OWNED backup(s) to make
+			// room; if it can't free enough (e.g. only running jobs remain) it falls
+			// back to reject. Either way, the tenant + admins are notified.
+			if pkg.BackupRetentionPrunes() && h.pruneOldestOwned(c.Request.Context(), user, int(pkg.MaxBackups)) {
+				h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
+			} else {
+				h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
+				c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
+				return
+			}
+		}
+	}
 	job := &models.BackupJob{
 		ID:        ids.NewULID(),
 		UserID:    user.ID,
@@ -3251,12 +3255,13 @@ func (h *meBackupHandler) restoreDNSRecords(ctx context.Context, manifestSnap st
 		}
 		n := 0
 		for _, rec := range d.DNSRecords {
-			if cerr := h.cfg.DNSRecords.Create(ctx, &models.DNSRecord{
+			record := &models.DNSRecord{
 				ID: ids.NewULID(), ZoneID: zone.ID,
 				Name: rec.Name, Type: rec.Type, Content: rec.Content,
 				TTL: rec.TTL, Priority: rec.Priority,
 				Managed: false, IsEnabled: rec.IsEnabled,
-			}); cerr == nil {
+			}
+			if cerr := createDNSRecord(ctx, h.cfg.DNSRecords, record); cerr == nil {
 				n++
 			}
 		}

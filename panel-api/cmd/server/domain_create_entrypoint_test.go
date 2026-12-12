@@ -52,6 +52,15 @@ func (s *cliCreateStore) Create(_ context.Context, d *models.Domain) error {
 func (s *cliCreateStore) SetSharedCertificate(context.Context, string, *string, string) error {
 	return nil
 }
+func (s *cliCreateStore) UpdateSSLMode(_ context.Context, id, mode string) error {
+	for _, d := range s.created {
+		if d.ID == id {
+			d.SSLMode = mode
+			d.SSLEnabled = models.SSLEnabledForMode(mode)
+		}
+	}
+	return nil
+}
 
 type cliCreateOwners map[string]*models.User
 

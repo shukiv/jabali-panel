@@ -117,3 +117,11 @@ func TestDockerAppPort_FalseFlagsPersistOnCreate(t *testing.T) {
 	require.Equal(t, "false", insertedValue(t, sql, "reverse_proxy"), "reverse_proxy=false must be written")
 	require.Equal(t, "false", insertedValue(t, sql, "enabled"), "enabled=false must be written")
 }
+
+func TestMailOutboundPolicy_FalseIsInserted(t *testing.T) {
+	db := newToSQLDB(t)
+	sql := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		return tx.Create(&models.MailOutboundPolicy{ID: "p1", Scope: models.OutboundScopeGlobal, Enabled: false})
+	})
+	require.Equal(t, "false", insertedValue(t, sql, "enabled"), "explicitly disabled mail throttle policy must not inherit the DB default")
+}
