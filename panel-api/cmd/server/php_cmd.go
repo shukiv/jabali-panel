@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -94,36 +96,62 @@ func newPHPVersionDefaultCmd() *cobra.Command {
 				Pools:    repository.NewPHPPoolRepository(sharedDB),
 				Users:    repository.NewUserRepository(sharedDB),
 			}
+			from := phppoolops.MoveSource(settings) // SetServerDefault overwrites the saved default
 			moved, skipped, err := phppoolops.SetServerDefault(ctx, deps, settings, version, moveExisting)
 			if err != nil {
 				return err
 			}
 			cliAuditOK(ctx, "php.default_set", "php_version", version, nil)
+			note := ""
+			if moveExisting {
+				note = phppoolops.AlreadyDefaultHint(ctx, deps.Pools, from, version)
+			}
 			if jsonOutput {
 				out := map[string]any{"default_version": version}
 				if moveExisting {
 					out["moved"] = moved
 					out["skipped"] = skipped
 				}
+				if note != "" {
+					out["note"] = note
+				}
 				return printJSON(out)
 			}
 			fmt.Printf("Default PHP is now %s for new accounts.\n", version)
 			if moveExisting {
-				fmt.Printf("Moved %d account(s) to PHP %s.\n", len(moved), version)
-				for _, account := range moved {
-					if account.MergedPoolID != "" {
-						fmt.Printf("  %s: merged its separate PHP %s pool\n", account.Username, version)
-					}
-				}
-				for _, sk := range skipped {
-					fmt.Printf("Skipped %s (%s): %s\n", sk.Username, sk.UserID, sk.Reason)
-				}
+				writeDefaultMoveReport(os.Stdout, version, moved, skipped, note)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&moveExisting, "move-existing", false, "also switch every account whose default pool is on the old default to this version")
 	return cmd
+}
+
+// writeDefaultMoveReport prints the result of `jabali php version default
+// --move-existing`: the accounts moved, the INI overrides a merged pool
+// brought along, the accounts skipped, and note (AlreadyDefaultHint) if set.
+func writeDefaultMoveReport(w io.Writer, version string, moved []phppoolops.MovedAccount, skipped []phppoolops.SkippedAccount, note string) {
+	fmt.Fprintf(w, "Moved %d account(s) to PHP %s.\n", len(moved), version)
+	for _, account := range moved {
+		if account.MergedPoolID == "" {
+			continue
+		}
+		fmt.Fprintf(w, "  %s: merged its separate PHP %s pool\n", account.Username, version)
+		if len(account.CarriedIniOverrides) > 0 {
+			fmt.Fprintf(w, "    carried %d INI override(s) from the PHP %s pool", len(account.CarriedIniOverrides), version)
+			if len(account.ReplacedIniOverrides) > 0 {
+				fmt.Fprintf(w, "; replaced: %s", strings.Join(account.ReplacedIniOverrides, ", "))
+			}
+			fmt.Fprintln(w)
+		}
+	}
+	for _, sk := range skipped {
+		fmt.Fprintf(w, "Skipped %s (%s): %s\n", sk.Username, sk.UserID, sk.Reason)
+	}
+	if note != "" {
+		fmt.Fprintln(w, note)
+	}
 }
 
 func newPHPVersionListCmd() *cobra.Command {

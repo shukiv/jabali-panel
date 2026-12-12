@@ -34,6 +34,8 @@ type mockPHPPoolRepo struct {
 	// reads the pool — the goroutine mutates pool.Status directly, so reading
 	// mid-flight is a -race.
 	updated chan string
+	// mergeCarried and mergeReplaced are what MergeVersionedIntoDefault reports.
+	mergeCarried, mergeReplaced []string
 }
 
 func newMockPHPPoolRepo() *mockPHPPoolRepo {
@@ -161,18 +163,18 @@ func (m *mockPHPPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	return nil
 }
 
-func (m *mockPHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) error {
+func (m *mockPHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) ([]string, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p, ok := m.pools[versionedID]; !ok || p.UserID != def.UserID || p.ID == def.ID {
-		return errors.New("versioned pool missing or belongs to another user")
+		return nil, nil, errors.New("versioned pool missing or belongs to another user")
 	}
 	delete(m.pools, versionedID)
 	def.PHPVersion = version
 	def.Status = "pending"
 	def.LastError = nil
 	m.pools[def.ID] = def
-	return nil
+	return m.mergeCarried, m.mergeReplaced, nil
 }
 
 func (m *mockPHPPoolRepo) Delete(ctx context.Context, id string) error {

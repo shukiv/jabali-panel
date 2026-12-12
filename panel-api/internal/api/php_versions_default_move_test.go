@@ -120,17 +120,22 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 	f.addPool("p3", "u3", "8.4", base, "active") // collides with p3x
 	f.addPool("p3x", "u3", "8.6", base.Add(time.Second), "active")
 	f.addPool("p4", "u4", "8.5", base, "active") // default not on 8.4
+	f.pools.mergeCarried = []string{"memory_limit", "opcache.memory_consumption"}
+	f.pools.mergeReplaced = []string{"opcache.memory_consumption"}
 
 	rec := f.post(t, `{"move_existing": true}`, true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var resp struct {
 		DefaultVersion string `json:"default_version"`
+		Note           string `json:"note"`
 		Moved          []struct {
-			UserID       string `json:"user_id"`
-			Username     string `json:"username"`
-			PoolID       string `json:"pool_id"`
-			MergedPoolID string `json:"merged_pool_id"`
+			UserID               string   `json:"user_id"`
+			Username             string   `json:"username"`
+			PoolID               string   `json:"pool_id"`
+			MergedPoolID         string   `json:"merged_pool_id"`
+			CarriedIniOverrides  []string `json:"carried_ini_overrides"`
+			ReplacedIniOverrides []string `json:"replaced_ini_overrides"`
 		} `json:"moved"`
 		Skipped []struct {
 			UserID      string `json:"user_id"`
@@ -146,6 +151,10 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 	assert.Equal(t, "p1", resp.Moved[0].PoolID)
 	assert.Equal(t, "u3", resp.Moved[1].UserID)
 	assert.Equal(t, "p3x", resp.Moved[1].MergedPoolID)
+	assert.Equal(t, []string{"memory_limit", "opcache.memory_consumption"}, resp.Moved[1].CarriedIniOverrides)
+	assert.Equal(t, []string{"opcache.memory_consumption"}, resp.Moved[1].ReplacedIniOverrides)
+	assert.Empty(t, resp.Moved[0].CarriedIniOverrides, "an account with no merge reports no INI overrides")
+	assert.Empty(t, resp.Note, "a move from an old default needs no note")
 	assert.NotContains(t, f.pools.pools, "p3x")
 	require.Len(t, resp.Skipped, 1)
 	reasons := map[string]string{}
@@ -166,6 +175,28 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 	assert.Equal(t, "pending", f.pools.pools["p3"].Status)
 	assert.Equal(t, "8.5", f.pools.pools["p4"].PHPVersion)
 	assert.Equal(t, "8.6", f.settings.s.DefaultPHPVersion)
+}
+
+// Moving to the version that already is the default finds no account on an
+// old default; the response says so and names where the accounts are.
+func TestSetDefaultPHP_MoveToCurrentDefaultExplains(t *testing.T) {
+	t.Parallel()
+	f := newDefaultMoveFixture(t)
+	f.settings.s.DefaultPHPVersion = "8.6"
+	f.addPool("p1", "u1", "8.4", time.Unix(1, 0), "active")
+	f.users.users["u1"] = dmUser("u1", "one")
+
+	rec := f.post(t, `{"move_existing": true}`, true)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		Moved []json.RawMessage `json:"moved"`
+		Note  string            `json:"note"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Empty(t, resp.Moved)
+	assert.Equal(t, "8.6 was already the default, so no account was on an old default. "+
+		"To move the accounts on 8.4: run `jabali php version default 8.4`, then `jabali php version default 8.6 --move-existing`.", resp.Note)
+	assert.Equal(t, "8.4", f.pools.pools["p1"].PHPVersion)
 }
 
 func TestSetDefaultPHP_RejectsBadBodyBeforeChanging(t *testing.T) {
