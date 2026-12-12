@@ -93,6 +93,18 @@ func (l *ipRateLimiter) full(key string) bool {
 	return len(l.hits[key]) >= l.cap
 }
 
+// retryAfterSeconds reports when the oldest hit for key leaves the window.
+func (l *ipRateLimiter) retryAfterSeconds(key string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.prune()
+	hits := l.hits[key]
+	if len(hits) < l.cap {
+		return 1
+	}
+	return retryAfterSeconds(hits[0].Add(l.win).Sub(now))
+}
+
 // hit counts one hit for key.
 func (l *ipRateLimiter) hit(key string) {
 	l.mu.Lock()

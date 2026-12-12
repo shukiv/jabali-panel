@@ -45,6 +45,20 @@ const (
 	reclaimAfterMove       = 7 * 24 * time.Hour
 )
 
+type rateLimitError struct {
+	retryAfterSeconds int
+}
+
+func (e *rateLimitError) Error() string { return ErrRateLimited.Error() }
+func (e *rateLimitError) Unwrap() error { return ErrRateLimited }
+
+func retryAfterSeconds(d time.Duration) int {
+	if d <= 0 {
+		return 1
+	}
+	return int((d + time.Second - 1) / time.Second)
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
   label      TEXT PRIMARY KEY,
@@ -201,8 +215,12 @@ func (s *Store) PutCode(email, code string) error {
 			return fmt.Errorf("read legacy code issue time: %w", err)
 		}
 	}
-	if hasHistory && now-latest < int64(registerMinGap.Seconds()) {
-		return ErrRateLimited
+	var retryAfter int64
+	if hasHistory {
+		gapWait := int64(registerMinGap.Seconds()) - (now - latest)
+		if gapWait > retryAfter {
+			retryAfter = gapWait
+		}
 	}
 	cutoff := now - int64(time.Hour.Seconds())
 	recent := 0
@@ -213,7 +231,13 @@ func (s *Store) PutCode(email, code string) error {
 		recent++
 	}
 	if recent >= registerEmailHourlyCap {
-		return ErrRateLimited
+		hourWait := int64(time.Hour.Seconds()) - (now - previous.Int64)
+		if hourWait > retryAfter {
+			retryAfter = hourWait
+		}
+	}
+	if retryAfter > 0 {
+		return &rateLimitError{retryAfterSeconds: int(retryAfter)}
 	}
 	var prior any
 	if hasHistory {

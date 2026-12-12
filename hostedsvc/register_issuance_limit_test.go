@@ -54,6 +54,9 @@ func TestRegister_EmailHourlyIssuanceCapBoundsWrongGuesses(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests || out["error"] != "rate_limited" {
 		t.Fatalf("third code request: HTTP %d %v, want 429 rate_limited", w.Code, out)
 	}
+	if out["retry_after"] != float64(3478) {
+		t.Fatalf("third code request retry_after = %v, want 3478 seconds", out["retry_after"])
+	}
 	if mailer.sent != 2 {
 		t.Fatalf("refused code request sent mail, count = %d", mailer.sent)
 	}

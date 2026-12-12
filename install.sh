@@ -1823,13 +1823,20 @@ jh_free_hostname_flow() {
     [[ "$email" =~ $email_re ]] && break
     echo "  please enter a valid email address" > /dev/tty 2>/dev/null || true
   done
-  local resp jcode attempt
+  local resp jcode attempt retry_after retry_minutes
   for attempt in 1 2; do
     resp="$(jh_post /v1/register "{\"email\":\"${email}\"}")"
     jcode="${resp##*$'\n'}"; body="${resp%$'\n'*}"
     case "$jcode" in
       200) break ;;
-      429) echo "  a code was just sent — wait a minute and re-run" >&2; return 1 ;;
+      429)
+        retry_after="$(jh_field "$body" retry_after)"
+        [[ "$retry_after" =~ ^[0-9]+$ ]] || retry_after=60
+        (( retry_after > 0 )) || retry_after=60
+        retry_minutes=$(((retry_after + 59) / 60))
+        echo "  too many code requests — try again in ${retry_minutes} minutes" >&2
+        return 1
+        ;;
       000|5*) [[ $attempt == 1 ]] && { sleep 3; continue; }
              echo "  hostname service unreachable ($jcode) — using a manual hostname" >&2; return 1 ;;
       *)   echo "  could not send a code ($(jh_field "$body" error)) — using a manual hostname" >&2; return 1 ;;

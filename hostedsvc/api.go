@@ -107,8 +107,7 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	// code or touching the store so a bulk sender does no work here.
 	if ip := ClientIP(r); ip != nil && !a.registerRateLimiter().allow(rateKey(ip)) {
 		a.Log.Warn("register: per-IP cap reached", "ip", ip.String())
-		writeErr(w, http.StatusTooManyRequests, "rate_limited",
-			"too many registrations from this address — try again later")
+		writeRateLimited(w, "too many registrations from this address", a.registerRateLimiter().retryAfterSeconds(rateKey(ip)))
 		return
 	}
 	code, err := NewCode()
@@ -118,7 +117,12 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Store.PutCode(email, code); err != nil {
 		if errors.Is(err, ErrRateLimited) {
-			writeErr(w, http.StatusTooManyRequests, "rate_limited", "a code was sent recently or the hourly request limit was reached — try again later")
+			var limitErr *rateLimitError
+			retryAfter := 60
+			if errors.As(err, &limitErr) {
+				retryAfter = limitErr.retryAfterSeconds
+			}
+			writeRateLimited(w, "too many code requests for this email", retryAfter)
 			return
 		}
 		a.Log.Error("register: store", "err", err)
@@ -132,6 +136,14 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Store.Audit(email, "register", "code sent")
 	writeJSON(w, http.StatusOK, RegisterResponse{Ok: true})
+}
+
+func writeRateLimited(w http.ResponseWriter, message string, retryAfter int) {
+	writeJSON(w, http.StatusTooManyRequests, ErrorResponse{
+		Error:      "rate_limited",
+		Message:    message,
+		RetryAfter: retryAfter,
+	})
 }
 
 // claim: verify the code, derive the label from the OBSERVED source IP,
