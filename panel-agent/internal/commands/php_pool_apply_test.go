@@ -365,6 +365,35 @@ func TestPoolApplySlugRejectsBadSlug(t *testing.T) {
 	}
 }
 
+func TestPHPPoolApplyMissingHomeFailsBeforeWriting(t *testing.T) {
+	fs := newPHPPoolApplyTestFS(t)
+	fs.setTemplate(t, "[{{.PoolName}}]\nuser = {{.User}}\n")
+	if err := os.Remove(filepath.Join(userLogsHomeRoot, "alice")); err != nil {
+		t.Fatalf("remove test home: %v", err)
+	}
+
+	_, err := fs.apply(t, "8.4", "alice", false)
+	agentErr, ok := err.(*agentwire.AgentError)
+	if !ok {
+		t.Fatalf("apply error = %v, want AgentError", err)
+	}
+	if agentErr.Code != agentwire.CodeHomeMissing {
+		t.Fatalf("apply error code = %q, want %q", agentErr.Code, agentwire.CodeHomeMissing)
+	}
+	if agentErr.Message != "the account home folder is missing; reprovision the user" {
+		t.Fatalf("apply error message = %q", agentErr.Message)
+	}
+	if _, statErr := os.Lstat(fs.poolPath("8.4", "alice")); !os.IsNotExist(statErr) {
+		t.Fatalf("pool config stat error = %v, want no config written", statErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(fs.root, "pins", "alice")); !os.IsNotExist(statErr) {
+		t.Fatalf("version pin stat error = %v, want no pin written", statErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(userLogsHomeRoot, "alice")); !os.IsNotExist(statErr) {
+		t.Fatalf("home stat error = %v, want missing home left untouched", statErr)
+	}
+}
+
 // TestPoolHelpersSlugKeyed verifies the per-master FPM config, version pin,
 // and systemd drop-in are all keyed by the SLUG, not the username — so a
 // versioned pool writes its own parallel set of files and never clobbers the
@@ -585,6 +614,9 @@ func newPHPPoolApplyTestFS(t *testing.T) *phpPoolApplyTestFS {
 	phpEtcRoot = phpRoot
 	poolApplyLockDir = filepath.Join(root, "run")
 	userLogsHomeRoot = filepath.Join(root, "home")
+	if err := os.MkdirAll(filepath.Join(userLogsHomeRoot, "alice"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	phpFPMBinaryPath = func(string) string {
 		path := filepath.Join(root, "php-fpm")
 		if err := os.WriteFile(path, []byte("test binary placeholder"), 0755); err != nil {

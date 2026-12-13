@@ -463,6 +463,32 @@ func ensureVersionedFPMDropin(ctx context.Context, slug, username string) error 
 // a temp dir.
 var userLogsHomeRoot = "/home"
 
+func checkUserHomeExists(username string) *agentwire.AgentError {
+	home := filepath.Join(userLogsHomeRoot, username)
+	info, err := os.Lstat(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &agentwire.AgentError{
+			Code:    agentwire.CodeHomeMissing,
+			Message: "the account home folder is missing; reprovision the user",
+		}
+	}
+	if err != nil {
+		return &agentwire.AgentError{
+			Code:    agentwire.CodeInternal,
+			Message: fmt.Sprintf("failed to inspect account home: %v", err),
+		}
+	}
+	// Lstat deliberately rejects a symlink at the home path instead of
+	// following it; pool application must never create tenant files elsewhere.
+	if !info.IsDir() {
+		return &agentwire.AgentError{
+			Code:    agentwire.CodeFailedPrecondition,
+			Message: "the account home folder is not a directory",
+		}
+	}
+	return nil
+}
+
 // ensureUserLogsDir makes /home/<user>/logs (0750, tenant-owned) if missing and
 // returns it (GH #1332 item 12). The per-user FPM master runs AS the tenant, so
 // its slow log must live somewhere the tenant can write; this also sets up the
@@ -553,7 +579,6 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: "invalid username format",
 		}
 	}
-
 	// Validate php_version format and check directory exists.
 	if !phpVersionRegex.MatchString(p.PHPVersion) {
 		return nil, &agentwire.AgentError{
@@ -669,6 +694,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Code:    agentwire.CodeFailedPrecondition,
 			Message: fmt.Sprintf("php-fpm binary for %s not installed (%s missing) — install php%s-fpm", p.PHPVersion, fpmBinary, p.PHPVersion),
 		}
+	}
+	if err := checkUserHomeExists(p.Username); err != nil {
+		return nil, err
 	}
 
 	// Acquire per-slug flock to serialize pool-apply operations. Keying on the

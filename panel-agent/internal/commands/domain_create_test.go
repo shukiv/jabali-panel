@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -120,6 +122,25 @@ func TestDomainCreateHandler_ValidDomains(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDomainCreateHandler_MissingTenantHomeFails(t *testing.T) {
+	username := "pvtest" + strconv.FormatInt(time.Now().UnixNano()%1_000_000_000, 10)
+	params, err := json.Marshal(domainCreateParams{
+		Username:   username,
+		Domain:     "example.test",
+		DocRoot:    "/home/" + username + "/domains/example.test/public_html",
+		PHPVersion: "8.3",
+	})
+	require.NoError(t, err)
+
+	_, err = domainCreateHandler(context.Background(), params)
+	require.Error(t, err)
+	var agentErr *agentwire.AgentError
+	require.ErrorAs(t, err, &agentErr)
+	assert.Equal(t, agentwire.CodeInternal, agentErr.Code)
+	assert.Contains(t, agentErr.Message, "mkdir failed:")
+	assert.Contains(t, strings.ToLower(agentErr.Message), "no such file")
 }
 
 func TestDomainCreateHandler_InvalidUsername(t *testing.T) {

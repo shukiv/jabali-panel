@@ -2,7 +2,7 @@
 // version, see every user's pool on it, edit the raw pm.* via the existing
 // PHPPoolEdit route. L3 (admin, uncapped). /php-pools is admin-only (PR #34).
 import { useTranslation } from "react-i18next";
-import { Alert, Select, Space, Spin, Table, Tag, Typography } from "antd";
+import { Alert, Select, Space, Spin, Table, Tag, Tooltip, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -16,6 +16,7 @@ type Pool = {
   pm_max_children: number;
   performance_mode: string;
   status: string;
+  last_error?: string | null;
 };
 
 export const FPMPoolsTab = () => {
@@ -60,7 +61,13 @@ export const FPMPoolsTab = () => {
           {
             title: "Status",
             dataIndex: "status",
-            render: (s: string) => <Tag color={s === "active" ? "green" : s === "error" ? "red" : "default"}>{s}</Tag>,
+            render: (_: string, r: Pool) => (
+              <Tooltip title={r.last_error || undefined}>
+                <Tag color={r.status === "active" ? "green" : r.status === "error" ? "red" : "default"}>
+                  {r.status}
+                </Tag>
+              </Tooltip>
+            ),
           },
           {
             title: "",

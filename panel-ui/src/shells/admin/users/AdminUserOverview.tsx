@@ -46,6 +46,7 @@ import { useServerCapabilities } from "../../../hooks/useServerCapabilities";
 import { appManagerNavLabel } from "../../../nav";
 import { UserLimitsCard } from "./UserLimitsCard";
 import { AdminSSHForwardingCard } from "./AdminSSHForwardingCard";
+import { UserReprovisionAction } from "./UserReprovisionAction";
 
 type AdminUser = {
   id: string;
@@ -184,13 +185,16 @@ export function AdminUserOverview() {
           </Typography.Paragraph>
         </div>
         {!user.is_admin && (
-          <Button
-            icon={<LoginOutlined />}
-            loading={impersonating}
-            onClick={() => openAsUser("/jabali-panel")}
-          >
-            Log in as user
-          </Button>
+          <Space>
+            <UserReprovisionAction userId={id} userLabel={ownerLabel(user)} />
+            <Button
+              icon={<LoginOutlined />}
+              loading={impersonating}
+              onClick={() => openAsUser("/jabali-panel")}
+            >
+              Log in as user
+            </Button>
+          </Space>
         )}
       </Space>
 
