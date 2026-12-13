@@ -88,6 +88,11 @@ grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL ok:
 if grep -q '"jmapPrincipalGet":true' "$tmp/updates"; then echo "FAIL 1.2.2: Principal/get must stay enabled"; fail=1; fi
 grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL 1.2.2: Principal/getAvailability not disabled"; fail=1; }
 
+rc=$(run ok 2.0.0)
+[[ "$rc" == 0 ]] || { echo "FAIL 2.0.0: rc $rc"; fail=1; }
+if grep -q '"jmapPrincipalGet":true' "$tmp/updates"; then echo "FAIL 2.0.0: Principal/get must stay enabled"; fail=1; fi
+grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL 2.0.0: Principal/getAvailability not disabled"; fail=1; }
+
 rc=$(run ok 0.16.27)
 [[ "$rc" == 0 ]] || { echo "FAIL 0.16.27: rc $rc"; fail=1; }
 grep -q '"jmapPrincipalGet":true' "$tmp/updates" || { echo "FAIL 0.16.27: Principal/get not disabled"; fail=1; }

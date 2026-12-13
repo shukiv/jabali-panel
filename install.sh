@@ -16229,9 +16229,9 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
   local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"jmapPrincipalGetAvailability":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
   local version
   version="$("${JABALI_STALWART_BIN:-/usr/local/bin/stalwart}" --version 2>&1 | grep -oP '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-  # 1.x filters Principal/get; 0.x leaks it. Treat an unreadable or unknown
+  # 1.x and later filter Principal/get; 0.x leaks it. Treat an unreadable or unknown
   # version as 0.x so the account list remains protected.
-  if [[ "$version" != 1.* ]]; then
+  if [[ ! "$version" =~ ^[1-9][0-9]*\. ]]; then
     base+=',"jmapPrincipalGet":true'
   fi
   local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
