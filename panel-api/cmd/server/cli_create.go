@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
@@ -120,6 +122,9 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 	if err != nil {
 		return nil, "", err
 	}
+	if effectiveUsername != nil && accountguard.IsReservedAccount(*effectiveUsername) {
+		return nil, "", fmt.Errorf("username %q is a reserved server account; choose another username", *effectiveUsername)
+	}
 
 	users := userRepo()
 
@@ -143,8 +148,9 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 
 	// M20: atomic Kratos identity. Compensating delete on failure so retries
 	// don't hit a unique-email conflict from a ghost panel row.
+	var k *kratosclient.Client
 	if sharedCfg.Auth.Kratos.PublicURL != "" {
-		k := kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
+		k = kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 		traits := kratosclient.AdminTraits{Email: u.Email, IsAdmin: u.IsAdmin}
 		if u.Username != nil {
 			traits.Username = *u.Username
@@ -189,6 +195,18 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 			"password": in.Password,
 		})
 		if err != nil {
+			var agentErr *agentwire.AgentError
+			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
+				if k != nil && u.KratosIdentityID != nil {
+					if rollbackErr := k.DeleteIdentity(ctx, *u.KratosIdentityID); rollbackErr != nil {
+						slog.Error("cli create: OS account exists AND Kratos rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
+					}
+				}
+				if rollbackErr := users.Delete(ctx, u.ID); rollbackErr != nil {
+					slog.Error("cli create: OS account exists AND panel rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
+				}
+				return nil, "", fmt.Errorf("an account named %s already exists on this server; choose another username", *effectiveUsername)
+			}
 			warning = "user saved but OS provisioning failed: " + err.Error()
 		} else {
 			// JAB-277 / JAB-33 parity: persist the provisioned OS UID so

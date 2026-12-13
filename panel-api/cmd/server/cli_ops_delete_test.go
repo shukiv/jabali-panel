@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // TestCLIUserDelete_RoutesThroughCascade pins the JAB-278 fix. The operator CLI
@@ -32,6 +34,17 @@ func TestCLIUserDelete_RoutesThroughCascade(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("CLI delete deps missing %q — the cascade needs it for full teardown (JAB-278)", want)
 		}
+	}
+}
+
+func TestUserDeleteSuccessMessageReportsKeptServerAccount(t *testing.T) {
+	target := &models.User{ID: "u1", Email: "alice@example.com"}
+	got := userDeleteSuccessMessage(target, true)
+	if !strings.Contains(got, "server account left in place (not created by the panel)") {
+		t.Fatalf("message=%q, want accurate left-in-place notice", got)
+	}
+	if strings.Contains(got, "OS account removed") || strings.Contains(got, "/home +") {
+		t.Fatalf("message=%q falsely claims OS account or home removal", got)
 	}
 }
 

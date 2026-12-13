@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
@@ -146,6 +148,7 @@ var (
 	ErrInvalidUsername = errors.New("userops: invalid username")
 	ErrInvalidPackage  = errors.New("userops: invalid package id")
 	ErrUsernameTaken   = errors.New("userops: username already exists")
+	ErrOSAccountExists = errors.New("userops: OS account already exists")
 	ErrEmailTaken      = errors.New("userops: email already exists")
 	ErrKratosFailed    = errors.New("userops: kratos identity create failed")
 	ErrInternal        = errors.New("userops: internal error")
@@ -199,6 +202,9 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 	}
 	if *effectiveUsername == "" || !usernameRe.MatchString(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
+	}
+	if accountguard.IsReservedAccount(*effectiveUsername) {
+		return nil, fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, *effectiveUsername)
 	}
 
 	// Package validation — when supplied + Packages wired.
@@ -302,6 +308,11 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			"password": in.Password,
 		})
 		if err != nil {
+			var agentErr *agentwire.AgentError
+			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
+				rollbackCreate(ctx, d, u, "OS account already exists", agentErr)
+				return nil, fmt.Errorf("%w: %s", ErrOSAccountExists, *effectiveUsername)
+			}
 			if d.Log != nil {
 				d.Log.Warn("user agent provisioning failed",
 					"user_id", u.ID, "email", u.Email, "err", err)
@@ -339,6 +350,19 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		}
 	}
 	return res, nil
+}
+
+// rollbackCreate removes the row and its newly-created Kratos identity after
+// an OS account collision. The OS account is left untouched.
+func rollbackCreate(ctx context.Context, d Deps, u *models.User, reason string, cause error) {
+	if d.KratosClient != nil && u.KratosIdentityID != nil && *u.KratosIdentityID != "" {
+		if err := d.KratosClient.DeleteIdentity(ctx, *u.KratosIdentityID); err != nil && d.Log != nil {
+			d.Log.Error("user create failed and Kratos rollback failed", "user_id", u.ID, "identity_id", *u.KratosIdentityID, "reason", reason, "cause", cause, "rollback_err", err)
+		}
+	}
+	if err := d.Users.Delete(ctx, u.ID); err != nil && d.Log != nil {
+		d.Log.Error("user create failed and panel rollback failed", "user_id", u.ID, "reason", reason, "cause", cause, "rollback_err", err)
+	}
 }
 
 // mapInsertErr translates a Users.Create error into the right

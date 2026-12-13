@@ -139,7 +139,7 @@ func TestUserDelete_DestroysStalwartAccounts(t *testing.T) {
 	})
 
 	rec := doJSON(t, r, http.MethodDelete, "/api/v1/users/"+victim.ID, nil)
-	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 
 	// The whole domain's Stalwart accounts must be purged (by domain, not
 	// per panel row — so orphans without a row are caught too). JAB-236
@@ -156,6 +156,7 @@ func TestUserDelete_DestroysStalwartAccounts(t *testing.T) {
 	t.Errorf("expected mail.domain.purge_accounts for victim.example.com; calls=%v", ag.calls)
 }
 
-
 // ListByDomainIDs added for the JAB-374 batch interface method.
-func (m *udMailboxRepo) ListByDomainIDs(context.Context, []string) ([]models.Mailbox, error) { return nil, nil }
+func (m *udMailboxRepo) ListByDomainIDs(context.Context, []string) ([]models.Mailbox, error) {
+	return nil, nil
+}

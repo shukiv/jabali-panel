@@ -368,6 +368,8 @@ func userOpsRESTError(c *gin.Context, log *slog.Logger, err error) {
 		passwordTooLong(c)
 	case errors.Is(err, userops.ErrUsernameTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": "username_taken"})
+	case errors.Is(err, userops.ErrOSAccountExists):
+		c.JSON(http.StatusConflict, gin.H{"error": "os_account_exists", "detail": fmt.Sprintf("an account named %s already exists on this server; choose another username", strings.TrimPrefix(err.Error(), userops.ErrOSAccountExists.Error()+": "))})
 	case errors.Is(err, userops.ErrEmailTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": "email_taken"})
 	case errors.Is(err, userops.ErrKratosFailed):
@@ -638,6 +640,14 @@ func (h *userHandler) delete(c *gin.Context) {
 		return
 	}
 
+	if target.Username != nil && *target.Username != "" && target.LinuxUID == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"deleted":                  target.ID,
+			"os_account_left_in_place": true,
+			"warning":                  "server account left in place (not created by the panel)",
+		})
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 
@@ -726,14 +736,7 @@ func (h *userHandler) reprovision(c *gin.Context) {
 		"password": req.Password,
 	})
 	if agentErr != nil {
-		// If the OS user already exists, steer the admin to the
-		// password-sync path instead — useradd would just fail.
-		var ae *agent.AgentError
-		if errors.As(agentErr, &ae) && ae.Code == agent.CodeAlreadyExists {
-			c.JSON(http.StatusConflict, gin.H{
-				"error":  "os_user_exists",
-				"detail": "OS user already exists — use PATCH /users/:id { password } to sync the password only",
-			})
+		if writeReprovisionAgentError(c, agentErr) {
 			return
 		}
 		slog.Warn("reprovision agent call failed",
@@ -777,6 +780,18 @@ func (h *userHandler) reprovision(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, user)
+}
+
+func writeReprovisionAgentError(c *gin.Context, err error) bool {
+	var ae *agent.AgentError
+	if errors.As(err, &ae) && ae.Code == agent.CodeAlreadyExists {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":  "os_account_exists",
+			"detail": "a server account with this name already exists and was not created by the panel",
+		})
+		return true
+	}
+	return false
 }
 
 // ---------- helpers ----------

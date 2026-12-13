@@ -5926,6 +5926,14 @@ Strip TOTP, security keys and recovery codes from a user (CLI escape hatch when 
 jabali user 2fa-reset <email|username|user-id>
 ```
 
+#### `jabali user check-os-accounts`
+
+Check panel users against their server accounts without changing anything
+
+```
+jabali user check-os-accounts
+```
+
 #### `jabali user create`
 
 Create a new user (direct DB + Kratos; bypasses HTTP auth)
@@ -5946,7 +5954,7 @@ jabali user create [username] [flags]
 
 #### `jabali user delete`
 
-Delete a user — destructive: domains, databases, mailboxes, OS account, /home, all related rows.
+Delete a user — removes owned data and any server account created by the panel.
 
 ```
 jabali user delete <email|username|user-id> [flags]

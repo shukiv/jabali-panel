@@ -473,8 +473,9 @@ jabali system            diagnostic|info|process|resolver|restore|services|
                          ssh-keys
 jabali ufw               default|disable|enable|migrate-ip-bans|rule|status
 jabali update            apt-refresh
-jabali user              2fa-reset|create|delete|list|password|rename|
-                         reprovision|ssh-forwarding|suspend|unsuspend
+jabali user              2fa-reset|check-os-accounts|create|delete|list|
+                         password|rename|reprovision|ssh-forwarding|suspend|
+                         unsuspend
 jabali user-token        list|mint|revoke
 jabali version           # Print Jabali version, commit, and runtime info
 ```

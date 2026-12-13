@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -16,6 +17,12 @@ import (
 type createUsers struct {
 	repository.UserRepository
 	created *models.User
+	deleted string
+}
+
+func (f *createUsers) Delete(_ context.Context, id string) error {
+	f.deleted = id
+	return nil
 }
 
 func (f *createUsers) Create(_ context.Context, u *models.User) error {
@@ -38,6 +45,15 @@ func (a *syncAgent) Call(_ context.Context, method string, _ any) (json.RawMessa
 	defer a.mu.Unlock()
 	a.methods = append(a.methods, method)
 	return json.RawMessage(`{}`), nil
+}
+
+type existingOSAgent struct{ *syncAgent }
+
+func (a *existingOSAgent) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if method == "user.create" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: "already exists"}
+	}
+	return a.syncAgent.Call(ctx, method, params)
 }
 
 func (a *syncAgent) called(method string) bool {
@@ -113,5 +129,28 @@ func TestCreate_TenantStillGetsALinuxAccount(t *testing.T) {
 	}
 	if !agent.called("user.create") {
 		t.Fatal("a tenant must get its Linux account")
+	}
+}
+
+func TestCreate_ExistingOSAccountRollsBackPanelRow(t *testing.T) {
+	name := "shop"
+	users := &createUsers{}
+	agent := &existingOSAgent{syncAgent: &syncAgent{}}
+	_, err := Create(context.Background(), createDeps(users, agent), CreateInput{
+		Email: "shop@example.com", Password: "Str0ng-pass", Username: &name,
+	})
+	if !errors.Is(err, ErrOSAccountExists) || users.deleted != users.created.ID {
+		t.Fatalf("err=%v, deleted=%q, want OS collision and rollback", err, users.deleted)
+	}
+}
+
+func TestCreate_ReservedAccountRejectedBeforeInsert(t *testing.T) {
+	name := "redis"
+	users := &createUsers{}
+	_, err := Create(context.Background(), createDeps(users, nil), CreateInput{
+		Email: "redis@example.com", Password: "Str0ng-pass", Username: &name,
+	})
+	if !errors.Is(err, ErrInvalidUsername) || users.created != nil {
+		t.Fatalf("err=%v, stored=%+v, want rejection before insert", err, users.created)
 	}
 }

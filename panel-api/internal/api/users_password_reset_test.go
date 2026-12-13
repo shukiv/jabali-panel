@@ -88,8 +88,10 @@ func pwResetTenant(t *testing.T, repo *memUserRepo) (adminID string, tenantID st
 	repo.seed(admin)
 	tenant := makeUser(t, "alice@example.com", false, "old-password-123")
 	username, kid := "alice", "kid-1"
+	uid := uint32(1001)
 	tenant.Username = &username
 	tenant.KratosIdentityID = &kid
+	tenant.LinuxUID = &uid
 	repo.seed(tenant)
 	return admin.ID, tenant.ID
 }
@@ -117,6 +119,7 @@ func TestResetPassword_SetsTheLinuxPasswordAndTheStoredHash(t *testing.T) {
 	require.Equal(t, []string{"user.password"}, ag.cmds, "the Linux account gets the new password")
 	assert.Equal(t, "alice", ag.calls[0]["username"])
 	assert.Equal(t, out.Password, ag.calls[0]["password"])
+	assert.Equal(t, uint32(1001), ag.calls[0]["expected_uid"])
 
 	stored, err := repo.FindByID(context.Background(), tenantID)
 	require.NoError(t, err)

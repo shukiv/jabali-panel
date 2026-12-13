@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
@@ -27,6 +28,7 @@ func TestUserOpsRESTError_LogsOnlyUnmappedErrors(t *testing.T) {
 	}{
 		{"unmapped", fmt.Errorf("%w: Error 1048: Column 'username' cannot be null", userops.ErrInternal), http.StatusInternalServerError, true},
 		{"username taken", fmt.Errorf("%w: ops", userops.ErrUsernameTaken), http.StatusConflict, false},
+		{"OS account exists", fmt.Errorf("%w: s6victim", userops.ErrOSAccountExists), http.StatusConflict, false},
 		{"invalid username", userops.ErrInvalidUsername, http.StatusBadRequest, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,6 +49,9 @@ func TestUserOpsRESTError_LogsOnlyUnmappedErrors(t *testing.T) {
 			if !tc.logged && buf.Len() != 0 {
 				t.Fatalf("a mapped error must not be logged: %q", buf.String())
 			}
+			if tc.name == "OS account exists" && w.Body.String() != `{"detail":"an account named s6victim already exists on this server; choose another username","error":"os_account_exists"}` {
+				t.Fatalf("body = %s, want clear OS account collision", w.Body.String())
+			}
 		})
 	}
 	// A nil logger never panics.
@@ -56,5 +61,18 @@ func TestUserOpsRESTError_LogsOnlyUnmappedErrors(t *testing.T) {
 	userOpsRESTError(c, nil, errors.New("boom"))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("nil logger: status = %d", w.Code)
+	}
+}
+
+func TestReprovisionExistingOSAccountReturnsConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/users/u1/reprovision", nil)
+	if !writeReprovisionAgentError(c, &agent.AgentError{Code: agent.CodeAlreadyExists}) {
+		t.Fatal("already_exists was not handled")
+	}
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"error":"os_account_exists"`) || !strings.Contains(w.Body.String(), "a server account with this name already exists and was not created by the panel") {
+		t.Fatalf("response %d %s does not describe an existing OS account", w.Code, w.Body.String())
 	}
 }

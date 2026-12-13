@@ -75,7 +75,7 @@ func TestUserDelete_DropsMysqladminShadow(t *testing.T) {
 	})
 
 	rec := doJSON(t, r, http.MethodDelete, "/api/v1/users/"+victim.ID, nil)
-	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 
 	require.True(t, ag.dropped("victim_mysqladmin"),
 		"user delete must drop the <osuser>_mysqladmin shadow account")
