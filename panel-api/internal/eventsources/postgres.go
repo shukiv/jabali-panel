@@ -62,7 +62,7 @@ func pollPostgres(ctx context.Context, d Deps) {
 		if shouldFire(ctx, d, "postgres.service_down", "postgresql", postgresCoolOff) {
 			publishPostgres(ctx, d, "postgres.service_down", "error",
 				"PostgreSQL service down",
-				"postgresql.service is enabled but not running. Connection attempts will fail.")
+				"postgresql.service is enabled but not running. Connection attempts will fail. (postgresql)")
 		}
 		return // no point checking the rest if service is down
 	}
@@ -75,7 +75,7 @@ func pollPostgres(ctx context.Context, d Deps) {
 				publishPostgres(ctx, d, "postgres.disk_high", "warning",
 					fmt.Sprintf("PostgreSQL data dir at %.0f%% full", pct),
 					fmt.Sprintf("%s usage %.1f%% of %d bytes — autovacuum + WAL retention may be at risk.",
-						postgresDataDir, pct, total))
+						postgresDataDir, pct, total)+" ("+postgresDataDir+")")
 			}
 		}
 	}
@@ -87,7 +87,7 @@ func pollPostgres(ctx context.Context, d Deps) {
 			if shouldFire(ctx, d, "postgres.connections_exhausted", "global", postgresCoolOff) {
 				publishPostgres(ctx, d, "postgres.connections_exhausted", "error",
 					fmt.Sprintf("PostgreSQL connections at %d/%d", active, max),
-					"Active connection count above 90% of max_connections. New clients will be refused.")
+					"Active connection count above 90% of max_connections. New clients will be refused. (global)")
 			}
 		}
 	}

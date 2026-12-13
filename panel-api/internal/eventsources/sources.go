@@ -13,7 +13,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
@@ -171,27 +174,49 @@ func shouldFire(ctx context.Context, d Deps, eventKind, dedupeTag string, cooldo
 	}
 	for _, row := range rows {
 		// Dedupe key is stashed in the body for now — ADR-0056 doesn't
-		// have a dedicated column. Matching on substring is cheap and
-		// good enough: if the body doesn't contain the tag, it's a
-		// different incident and should fire again.
-		if dedupeTag == "" || contains(row.Body, dedupeTag) {
+		// have a dedicated column. Match the complete tag so a shorter
+		// key cannot suppress a different incident with a longer key.
+		if dedupeTag == "" || containsDedupeTag(row.Body, dedupeTag) {
 			return false
 		}
 	}
 	return true
 }
 
-// contains is strings.Contains without the strings import in the hot
-// path — trivial inline to keep imports lean.
-func contains(haystack, needle string) bool {
-	n := len(needle)
-	if n == 0 {
-		return true
+// containsDedupeTag matches a tag only when its surrounding characters
+// delimit a complete token. The delimiters cover the body formats used
+// by event sources: (tag), dedupe=tag, and whitespace-separated fields.
+func containsDedupeTag(body, tag string) bool {
+	if tag == "" {
+		return false
 	}
-	for i := 0; i+n <= len(haystack); i++ {
-		if haystack[i:i+n] == needle {
+	for from := 0; from < len(body); {
+		relative := strings.Index(body[from:], tag)
+		if relative < 0 {
+			return false
+		}
+		start := from + relative
+		end := start + len(tag)
+		if dedupeTagBoundaryBefore(body, start) && dedupeTagBoundaryAfter(body, end) {
 			return true
 		}
+		from = start + 1
 	}
 	return false
+}
+
+func dedupeTagBoundaryBefore(body string, index int) bool {
+	if index == 0 {
+		return true
+	}
+	previous, _ := utf8.DecodeLastRuneInString(body[:index])
+	return previous == '(' || previous == '=' || unicode.IsSpace(previous)
+}
+
+func dedupeTagBoundaryAfter(body string, index int) bool {
+	if index == len(body) {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(body[index:])
+	return next == ')' || unicode.IsSpace(next)
 }

@@ -4,9 +4,9 @@
 // row via SnuffleupagusRepository.InsertIncident, and emits one M14
 // envelope per batch (summary line; per-incident is too noisy for a
 // rule-violation pipeline). Severity scales with action:
-//   * block        → warning
-//   * simulated_block → info
-//   * log          → info
+//   - block        → warning
+//   - simulated_block → info
+//   - log          → info
 package eventsources
 
 import (
@@ -165,7 +165,7 @@ func snuffleupagusIngestPass(ctx context.Context, d Deps, since time.Time) (time
 	severity := "warning"
 	title := fmt.Sprintf("Snuffleupagus %d incident(s): %d blocked / %d simulated / %d logged",
 		len(fetched.Incidents), blockCount, simCount, logCount)
-	body := snuffleupagusBatchBody(fetched.Incidents)
+	body := snuffleupagusBatchBody(fetched.Incidents) + " (" + dedupe + ")"
 	if _, err := d.Queue.Publish(ctx, notifications.Envelope{
 		EventKind: "snuffleupagus.incident.detected",
 		Severity:  severity,

@@ -128,8 +128,8 @@ func fireBwQuotaEvent(ctx context.Context, d Deps, userID string, used, quota ui
 		UserID:    userID,
 		Title:     fmt.Sprintf("Bandwidth at %.0f%% of quota", pct),
 		Body: fmt.Sprintf(
-			"User has used %d MB of %d MB this month (%.1f%%). Domains owned by this user are still serving traffic; the panel does not auto-suspend on quota for v1.",
-			used/1024/1024, quota/1024/1024, pct),
+			"User has used %d MB of %d MB this month (%.1f%%). Domains owned by this user are still serving traffic; the panel does not auto-suspend on quota for v1. (%s)",
+			used/1024/1024, quota/1024/1024, pct, tag),
 		Deeplink: "/jabali-admin/users/" + userID,
 	})
 	if err != nil {
