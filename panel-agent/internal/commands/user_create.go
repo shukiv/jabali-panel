@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userCreateParams is the input shape for user.create.
@@ -71,6 +72,9 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 			Code:    agentwire.CodeAlreadyExists,
 			Message: fmt.Sprintf("user %q already exists", p.Username),
 		}
+	}
+	if accountguard.IsReservedAccount(p.Username) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("cannot create reserved server account %q", p.Username)}
 	}
 
 	// Create user with home directory.

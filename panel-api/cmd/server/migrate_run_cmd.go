@@ -356,11 +356,12 @@ failed stage. Already-done stages are skipped.`,
 				// keys, so a compromised/weak SOURCE SSH password is not silently
 				// valid on the new host.
 				preserveCreds := preserveSourceState || migrationPlanPreserve(job).Credentials
-				if meta != nil && meta.PasswordHash != "" && sharedAgent != nil && preserveCreds {
+				if meta != nil && meta.PasswordHash != "" && sharedAgent != nil && preserveCreds && user.LinuxUID != nil {
 					hashCtx, hashCancel := context.WithTimeout(ctx, 10*time.Second)
 					if _, perr := sharedAgent.Call(hashCtx, "user.password", map[string]any{
 						"username":      *user.Username,
 						"password_hash": meta.PasswordHash,
+						"expected_uid":  *user.LinuxUID,
 					}); perr != nil {
 						fmt.Fprintf(cmd.ErrOrStderr(),
 							"warning: source shadow-hash restore failed: %v\n", perr)
@@ -368,6 +369,8 @@ failed stage. Already-done stages are skipped.`,
 						fmt.Printf("  → source Linux shadow hash restored on /etc/shadow (SSH/SFTP password unchanged from source)\n")
 					}
 					hashCancel()
+				} else if meta != nil && meta.PasswordHash != "" && sharedAgent != nil && preserveCreds {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: source shadow-hash restore skipped; OS account UID is not recorded as created by the panel\n")
 				}
 				// Stamp migration_jobs.target_user_id so the
 				// validate stage's acceptExistingUserID gate

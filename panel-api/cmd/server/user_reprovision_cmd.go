@@ -102,7 +102,7 @@ Password: --password <pwd> | --password-stdin | (omitted → auto-generate + pri
 			if aerr != nil {
 				var ae *agent.AgentError
 				if errors.As(aerr, &ae) && ae.Code == agent.CodeAlreadyExists {
-					return fmt.Errorf("OS user %q already exists — sync the password only with `jabali user password %s` instead of reprovisioning", username, target.ID)
+					return fmt.Errorf("a server account with this name already exists and was not created by the panel: %s", username)
 				}
 				return fmt.Errorf("agent user.create failed: %w", aerr)
 			}

@@ -161,8 +161,8 @@ func TestUserDelete_ProceedsWhenDropsSucceed(t *testing.T) {
 		DatabaseUsers: &oneDatabaseUserRepo{username: "victim_shop"},
 	}, admin.ID, victim.ID)
 
-	require.Equal(t, http.StatusNoContent, code,
-		"the abort must not fire when every host-side drop succeeded")
+	require.Equal(t, http.StatusOK, code,
+		"the delete should report that the panel row was removed while the unverified server account was left in place")
 
 	_, err := repo.FindByID(context.Background(), victim.ID)
 	require.Error(t, err, "the user row should be gone on the success path")

@@ -16,9 +16,10 @@ import (
 // working on the destination without the operator handing the
 // plaintext to the customer again.
 type userPasswordParams struct {
-	Username     string `json:"username"`
-	Password     string `json:"password,omitempty"`
-	PasswordHash string `json:"password_hash,omitempty"`
+	Username     string  `json:"username"`
+	Password     string  `json:"password,omitempty"`
+	PasswordHash string  `json:"password_hash,omitempty"`
+	ExpectedUID  *uint32 `json:"expected_uid"`
 }
 
 // userPasswordResponse is the output shape for user.password.
@@ -51,21 +52,8 @@ func userPasswordHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	// Check if user is protected.
-	if protectedUsers[p.Username] {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodePermissionDenied,
-			Message: fmt.Sprintf("cannot change password for protected user %q", p.Username),
-		}
-	}
-
-	// Check if user exists.
-	checkCmd := execCommandContext(ctx, "id", p.Username)
-	if err := checkCmd.Run(); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeNotFound,
-			Message: fmt.Sprintf("user %q does not exist", p.Username),
-		}
+	if _, err := verifyOwnedUser(ctx, p.Username, p.ExpectedUID); err != nil {
+		return nil, err
 	}
 
 	// Choose chpasswd mode. PasswordHash takes precedence — operator

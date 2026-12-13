@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +12,8 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
+
+func uint32Ptr(v uint32) *uint32 { return &v }
 
 func TestUserDeleteHandler_InvalidUsername(t *testing.T) {
 	requireHostMutationAllowed(t)
@@ -30,8 +34,9 @@ func TestUserDeleteHandler_InvalidUsername(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			params := userDeleteParams{
-				Username:   tt.username,
-				RemoveHome: false,
+				Username:    tt.username,
+				RemoveHome:  false,
+				ExpectedUID: uint32Ptr(1001),
 			}
 			paramsJSON, _ := json.Marshal(params)
 
@@ -43,6 +48,36 @@ func TestUserDeleteHandler_InvalidUsername(t *testing.T) {
 			assert.Equal(t, agentwire.CodeInvalidArgument, aerr.Code)
 		})
 	}
+}
+
+func TestVerifyOwnedUserRejectsUIDMismatchSystemUIDAndReservedName(t *testing.T) {
+	oldLookup, oldPath := currentOwnedUID, loginDefsPath
+	defs := filepath.Join(t.TempDir(), "login.defs")
+	require.NoError(t, os.WriteFile(defs, []byte("UID_MIN 1000\n"), 0600))
+	loginDefsPath = defs
+	t.Cleanup(func() { currentOwnedUID, loginDefsPath = oldLookup, oldPath })
+
+	currentOwnedUID = func(context.Context, string) (uint32, error) { return 1002, nil }
+	expected := uint32(1001)
+	_, err := verifyOwnedUser(context.Background(), "alice", &expected)
+	var aerr *agentwire.AgentError
+	require.ErrorAs(t, err, &aerr)
+	assert.Equal(t, agentwire.CodePermissionDenied, aerr.Code)
+
+	currentOwnedUID = func(context.Context, string) (uint32, error) { return 999, nil }
+	expected = 999
+	_, err = verifyOwnedUser(context.Background(), "alice", &expected)
+	require.ErrorAs(t, err, &aerr)
+	assert.Equal(t, agentwire.CodePermissionDenied, aerr.Code)
+	assert.Contains(t, aerr.Message, "below UID_MIN")
+
+	lookupCalled := false
+	currentOwnedUID = func(context.Context, string) (uint32, error) { lookupCalled = true; return 1001, nil }
+	expected = 1001
+	_, err = verifyOwnedUser(context.Background(), "redis", &expected)
+	require.ErrorAs(t, err, &aerr)
+	assert.Equal(t, agentwire.CodePermissionDenied, aerr.Code)
+	assert.False(t, lookupCalled, "reserved names are rejected before account lookup or teardown")
 }
 
 func TestUserDeleteHandler_ProtectedUsers(t *testing.T) {
@@ -57,8 +92,9 @@ func TestUserDeleteHandler_ProtectedUsers(t *testing.T) {
 	for _, username := range tests {
 		t.Run(username, func(t *testing.T) {
 			params := userDeleteParams{
-				Username:   username,
-				RemoveHome: false,
+				Username:    username,
+				RemoveHome:  false,
+				ExpectedUID: uint32Ptr(1001),
 			}
 			paramsJSON, _ := json.Marshal(params)
 

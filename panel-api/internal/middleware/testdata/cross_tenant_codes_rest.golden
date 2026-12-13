@@ -9,7 +9,7 @@ DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/inbox  A=200   B=200   admin=200 
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required  admin=422 endpoint required
-DELETE /api/v1/users/:id  A=403 forbidden  B=403 forbidden  admin=204 
+DELETE /api/v1/users/:id  A=403 forbidden  B=403 forbidden  admin=200 
 DELETE /api/v1/users/:id/limit-overrides  A=403 forbidden  B=403 forbidden  admin=204 
 GET /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=200 

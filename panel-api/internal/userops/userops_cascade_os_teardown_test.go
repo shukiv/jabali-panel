@@ -1,9 +1,12 @@
 package userops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -74,6 +77,17 @@ type osTeardownUsers struct {
 	deleted string
 }
 
+func (u *osTeardownUsers) Update(_ context.Context, user *models.User) error { return nil }
+
+type inspectOwnershipAgent struct{ response string }
+
+func (a inspectOwnershipAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
+	if method != "user.inspect" {
+		return json.RawMessage(`{}`), nil
+	}
+	return json.RawMessage(a.response), nil
+}
+
 func (u *osTeardownUsers) Delete(_ context.Context, id string) error {
 	u.deleted = id
 	u.log.add("row")
@@ -81,7 +95,8 @@ func (u *osTeardownUsers) Delete(_ context.Context, id string) error {
 }
 
 func osTarget() *models.User {
-	return &models.User{ID: "u1", Username: strptr("alice")}
+	uid := uint32(1001)
+	return &models.User{ID: "u1", Username: strptr("alice"), LinuxUID: &uid}
 }
 
 // A short-lived caller (the CLI) sets SyncOSTeardown: the OS account is gone
@@ -100,6 +115,50 @@ func TestDeleteCascade_SyncOSTeardown_RemovesTheAccountBeforeReturning(t *testin
 	got := log.snapshot()
 	if len(got) != 2 || got[0] != "user.delete" || got[1] != "row" {
 		t.Fatalf("steps = %v, want [user.delete row]: the OS account must be removed before the row, and before returning", got)
+	}
+}
+
+func TestDeleteCascade_NoRecordedUID_LeavesOSAccountAndDeletesRow(t *testing.T) {
+	log := &osTeardownLog{}
+	ag := &osTeardownAgent{log: log}
+	users := &osTeardownUsers{log: log}
+	target := &models.User{ID: "u1", Username: strptr("alice")}
+	if err := DeleteCascade(context.Background(), Deps{Users: users, Agent: ag}, DeleteDeps{SyncOSTeardown: true}, target, "cli"); err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	if log.has("user.delete") || users.deleted != "u1" {
+		t.Fatalf("steps=%v deleted=%q, want row removed without user.delete", log.snapshot(), users.deleted)
+	}
+}
+
+func TestDeleteCascade_AuditReportsOSAccountLeftInPlace(t *testing.T) {
+	var logOutput bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logOutput, nil))
+	users := &osTeardownUsers{log: &osTeardownLog{}}
+	target := &models.User{ID: "u1", Username: strptr("alice")}
+
+	if err := DeleteCascade(context.Background(), Deps{Users: users, Log: logger}, DeleteDeps{SyncOSTeardown: true}, target, "cli"); err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	got := logOutput.String()
+	if !strings.Contains(got, `event=user_deleted`) || !strings.Contains(got, `os_account_left_in_place=true`) {
+		t.Fatalf("audit does not accurately report account disposition: %s", got)
+	}
+}
+
+func TestBackfillLinuxUID_OnlyRecordsPanelMadeTenantAccount(t *testing.T) {
+	uid := uint32(1007)
+	user := &models.User{ID: "u1", Username: strptr("alice")}
+	users := &osTeardownUsers{}
+	BackfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
+	if user.LinuxUID == nil || *user.LinuxUID != uid {
+		t.Fatalf("linux_uid=%v, want %d", user.LinuxUID, uid)
+	}
+
+	user.LinuxUID = nil
+	BackfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/var/lib/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
+	if user.LinuxUID != nil {
+		t.Fatalf("linux_uid=%v, want nil for non-panel home", user.LinuxUID)
 	}
 }
 

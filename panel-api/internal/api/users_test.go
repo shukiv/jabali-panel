@@ -162,7 +162,9 @@ func (m *memUserRepo) Update(_ context.Context, u *models.User) error {
 	return nil
 }
 
-func (m *memUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error { return nil }
+func (m *memUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error {
+	return nil
+}
 
 func (m *memUserRepo) UpdateCLIPHPVersion(context.Context, string, *string) error { return nil }
 
@@ -1085,6 +1087,21 @@ func TestUsers_Delete_RemovesKratosIdentity(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t, "/admin/identities/"+idid, deletedPath,
 		"user delete must DELETE the Kratos identity so recreate doesn't collide")
+}
+
+func TestUsers_Delete_ReportsServerAccountLeftInPlace(t *testing.T) {
+	repo := newMemUserRepo()
+	admin := makeUser(t, "admin@example.com", true, "adminpassword")
+	target := makeUser(t, "alice@example.com", false, "password01")
+	username := "alice"
+	target.Username = &username
+	repo.seed(admin)
+	repo.seed(target)
+
+	r := buildRouterWithKratos(repo, "", &auth.AccessClaims{UserID: admin.ID, IsAdmin: true})
+	rec := doJSON(t, r, http.MethodDelete, "/api/v1/users/"+target.ID, nil)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"deleted":"`+target.ID+`","os_account_left_in_place":true,"warning":"server account left in place (not created by the panel)"}`, rec.Body.String())
 }
 
 // TestUsers_Create_NoEmail_OK pins GH#176: email is optional now that usernames
