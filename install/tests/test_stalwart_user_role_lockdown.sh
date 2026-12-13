@@ -66,11 +66,17 @@ case "$1" in
 esac
 CLI
 chmod +x "$tmp/cli"
-export JABALI_STALWART_CLI="$tmp/cli" FAKE_DIR="$tmp"
+cat >"$tmp/stalwart" <<'STALWART'
+#!/usr/bin/env bash
+[[ "${FAKE_VERSION:-}" == unreadable ]] && exit 1
+printf '%s\n' "${FAKE_VERSION:-1.2.2}"
+STALWART
+chmod +x "$tmp/stalwart"
+export JABALI_STALWART_CLI="$tmp/cli" JABALI_STALWART_BIN="$tmp/stalwart" FAKE_DIR="$tmp"
 
-run() { # <mode> -> rc; resets the record
+run() { # <mode> [version] -> rc; resets the record
   : >"$tmp/updates"; : >"$tmp/log"
-  FAKE_MODE="$1" converge_stalwart_user_role_lockdown 8446 tok && echo 0 || echo $?
+  FAKE_MODE="$1" FAKE_VERSION="${2:-1.2.2}" converge_stalwart_user_role_lockdown 8446 tok && echo 0 || echo $?
 }
 
 rc=$(run ok)
@@ -78,12 +84,32 @@ rc=$(run ok)
 [[ $(wc -l <"$tmp/updates") == 1 ]] || { echo "FAIL ok: want 1 update, got $(wc -l <"$tmp/updates")"; fail=1; }
 grep -q '^b .*"sysPasskeyCreate":true' "$tmp/updates" || { echo "FAIL ok: passkeys not disabled on role b"; cat "$tmp/updates"; fail=1; }
 grep -q '"jmapPrincipalQuery":true.*"sysApiKeyDestroy":true' "$tmp/updates" || { echo "FAIL ok: base set missing"; fail=1; }
+grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL ok: base set does not disable Principal/getAvailability"; fail=1; }
+if grep -q '"jmapPrincipalGet":true' "$tmp/updates"; then echo "FAIL 1.2.2: Principal/get must stay enabled"; fail=1; fi
+grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL 1.2.2: Principal/getAvailability not disabled"; fail=1; }
+
+rc=$(run ok 0.16.27)
+[[ "$rc" == 0 ]] || { echo "FAIL 0.16.27: rc $rc"; fail=1; }
+grep -q '"jmapPrincipalGet":true' "$tmp/updates" || { echo "FAIL 0.16.27: Principal/get not disabled"; fail=1; }
+grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL 0.16.27: Principal/getAvailability not disabled"; fail=1; }
+
+rc=$(run ok unreadable)
+[[ "$rc" == 0 ]] || { echo "FAIL unreadable version: rc $rc"; fail=1; }
+grep -q '"jmapPrincipalGet":true' "$tmp/updates" || { echo "FAIL unreadable version: Principal/get not disabled"; fail=1; }
+grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL unreadable version: Principal/getAvailability not disabled"; fail=1; }
 
 rc=$(run old)
 [[ "$rc" == 0 ]] || { echo "FAIL old: rc $rc"; fail=1; }
 [[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL old: want full then base (2 updates), got $(wc -l <"$tmp/updates")"; fail=1; }
 tail -1 "$tmp/updates" | grep -q sysPasskey && { echo "FAIL old: fallback still names passkeys"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"sysApiKeyCreate":true' || { echo "FAIL old: fallback lost the API-key lockdown"; fail=1; }
+tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGetAvailability":true' || { echo "FAIL old: fallback lost Principal/getAvailability lockdown"; fail=1; }
+if tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGet":true'; then echo "FAIL old 1.2.2: fallback disables Principal/get"; fail=1; fi
+
+rc=$(run old 0.16.27)
+[[ "$rc" == 0 ]] || { echo "FAIL old 0.16.27: rc $rc"; fail=1; }
+tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGet":true' || { echo "FAIL old 0.16.27: fallback lost Principal/get lockdown"; fail=1; }
+tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGetAvailability":true' || { echo "FAIL old 0.16.27: fallback lost Principal/getAvailability lockdown"; fail=1; }
 
 rc=$(run down)
 [[ "$rc" == 1 ]] || { echo "FAIL down: rc $rc, want 1"; fail=1; }
