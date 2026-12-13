@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +14,8 @@ import (
 
 // sshAuthorizedKeysDeleteParams is the input shape for ssh.authorized_keys.delete.
 type sshAuthorizedKeysDeleteParams struct {
-	Username string `json:"username"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
 // sshAuthorizedKeysDeleteResponse is the output shape for ssh.authorized_keys.delete.
@@ -34,12 +34,15 @@ func sshAuthorizedKeysDeleteHandler(ctx context.Context, params json.RawMessage)
 	}
 
 	// Validate username and resolve user's homedir
-	u, err := user.Lookup(p.Username)
+	u, err := lookupAuthorizedKeysUser(p.Username)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("user %q not found: %v", p.Username, err),
 		}
+	}
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	// All .ssh ops are escape-proof via a home-rooted scope (Gitea #467).

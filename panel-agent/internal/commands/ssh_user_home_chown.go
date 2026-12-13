@@ -26,8 +26,9 @@ import (
 // at target. Safe to call from the reconciler every sweep.
 
 type sshUserHomeChownParams struct {
-	Username string `json:"username"`
-	Mode     string `json:"mode"` // "sftp" or "ssh"
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
+	Mode        string  `json:"mode"` // "sftp" or "ssh"
 }
 
 type sshUserHomeChownResponse struct {
@@ -47,6 +48,7 @@ func sshUserHomeChownHandler(ctx context.Context, params json.RawMessage) (any, 
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
+
 	if p.Username == "" {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -58,6 +60,9 @@ func sshUserHomeChownHandler(ctx context.Context, params json.RawMessage) (any, 
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("mode must be 'sftp' or 'ssh', got %q", p.Mode),
 		}
+	}
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	u, err := user.Lookup(p.Username)

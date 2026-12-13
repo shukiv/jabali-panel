@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpsync"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -440,5 +441,26 @@ func TestReconcileFtpAccounts_RecreatesIsolatedWithParams(t *testing.T) {
 	}
 	if fmt.Sprint(p["uid"]) != "1000000001" {
 		t.Fatalf("recreate must reuse the stored uid 1000000001, got %v", p["uid"])
+	}
+}
+
+func TestReconcileFtpTenantHomeChownPassesRecordedUID(t *testing.T) {
+	ag := &fakeAgent{resultByMethod: map[string]json.RawMessage{
+		"ftpaccount.list": hostListResult(t, []agentFtpListEntry{{Username: "shop_sftp", FTPAccess: true}}),
+	}}
+	row := models.FtpAccount{ID: "a1", UserID: "u1", Username: "shop_sftp", HomePath: "/home/shop/site", FTPAccess: true, SFTPAccess: true, IsEnabled: true}
+	r := ftpTestReconciler(t, ag, []models.FtpAccount{row}, map[string]string{"u1": "shop"})
+	uid := uint32(1001)
+	r.users.(*ftpUsersRepo).byID["u1"].LinuxUID = &uid
+	if !r.reconcileFtpTenant(context.Background(), "shop", []models.FtpAccount{row}, ftpsync.Eligibility{Eligible: true, Cap: 10}, &uid) {
+		t.Fatal("reconcileFtpTenant returned false")
+	}
+	calls := ftpCallsByMethod(ag)
+	if len(calls["ssh.user.home_chown"]) != 1 {
+		t.Fatalf("home_chown calls = %d, want 1", len(calls["ssh.user.home_chown"]))
+	}
+	params := calls["ssh.user.home_chown"][0].params.(map[string]any)
+	if got := params["expected_uid"]; got != uid {
+		t.Fatalf("expected_uid = %v, want %d", got, uid)
 	}
 }

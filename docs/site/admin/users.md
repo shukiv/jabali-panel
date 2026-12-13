@@ -50,7 +50,7 @@ jabali user delete <email>
 
 Direct-DB path; bypasses the HTTP layer, runs from the panel host.
 
-Deleting a user removes its Kratos identity and panel row. The panel removes the Linux account only when its UID is recorded as created by the panel; otherwise the server account stays in place. A username that already exists as a server account is refused during user creation. To clear an identity orphaned by an older build (a delete that left the identity behind, so recreate failed with "username taken"):
+Deleting a user removes its Kratos identity and panel row. The panel removes the Linux account only when its UID is recorded as created by the panel; otherwise the server account stays in place. A username that already exists as a server account is refused during user creation. SSH/SFTP sync also skips server accounts the panel did not create. To clear an identity orphaned by an older build (a delete that left the identity behind, so recreate failed with "username taken"):
 
 ```bash
 jabali admin purge-orphan-identities                       # dry-run, lists orphans

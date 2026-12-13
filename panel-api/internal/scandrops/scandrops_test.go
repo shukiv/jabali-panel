@@ -143,6 +143,15 @@ func (f fakeUsers) FindByID(_ context.Context, id string) (*models.User, error) 
 	return nil, repository.ErrNotFound
 }
 
+func (f fakeUsers) FindByUsername(_ context.Context, username string) (*models.User, error) {
+	for _, u := range f.users {
+		if u.Username != nil && *u.Username == username {
+			return u, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
 type fakePackages map[string]*models.HostingPackage
 
 func (f fakePackages) FindByID(_ context.Context, id string) (*models.HostingPackage, error) {

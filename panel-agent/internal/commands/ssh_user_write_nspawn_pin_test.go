@@ -20,6 +20,7 @@ func pinDir(t *testing.T) string {
 // A panel username may contain `_`. The handler validated it with the image
 // rule ([a-z0-9-]+) and refused such users, so they never got a pin.
 func TestWriteNspawnPin_AcceptsAnUnderscoreUsername(t *testing.T) {
+	setTenantGuardUID(t, 1001)
 	dir := pinDir(t)
 	raw, _ := json.Marshal(sshUserWriteNspawnPinParams{Username: "sr_a_891", Image: "debian-13"})
 	if _, err := sshUserWriteNspawnPinHandler(context.Background(), raw); err != nil {
@@ -48,6 +49,7 @@ func TestWriteNspawnPin_RefusesNamesThatAreNotAccounts(t *testing.T) {
 
 // An empty image removes the pin.
 func TestWriteNspawnPin_EmptyImageRemovesThePin(t *testing.T) {
+	setTenantGuardUID(t, 1001)
 	dir := pinDir(t)
 	raw, _ := json.Marshal(sshUserWriteNspawnPinParams{Username: "sr_a_891", Image: "debian-13"})
 	if _, err := sshUserWriteNspawnPinHandler(context.Background(), raw); err != nil {

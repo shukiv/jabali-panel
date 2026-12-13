@@ -13,8 +13,9 @@ import (
 
 // sshAuthorizedKeysWriteParams is the input shape for ssh.authorized_keys.write.
 type sshAuthorizedKeysWriteParams struct {
-	Username string   `json:"username"`
-	Keys     []string `json:"keys"`
+	Username    string   `json:"username"`
+	ExpectedUID *uint32  `json:"expected_uid,omitempty"`
+	Keys        []string `json:"keys"`
 }
 
 // sshAuthorizedKeysWriteResponse is the output shape for ssh.authorized_keys.write.
@@ -23,6 +24,8 @@ type sshAuthorizedKeysWriteResponse struct {
 	KeyCount int    `json:"key_count"`
 	Written  bool   `json:"written"`
 }
+
+var lookupAuthorizedKeysUser = user.Lookup
 
 func sshAuthorizedKeysWriteHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p sshAuthorizedKeysWriteParams
@@ -34,12 +37,15 @@ func sshAuthorizedKeysWriteHandler(ctx context.Context, params json.RawMessage) 
 	}
 
 	// Validate username and resolve user's homedir
-	u, err := user.Lookup(p.Username)
+	u, err := lookupAuthorizedKeysUser(p.Username)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("user %q not found: %v", p.Username, err),
 		}
+	}
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	// Every .ssh/authorized_keys op runs through a filesafe scope rooted at

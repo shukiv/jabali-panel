@@ -12,7 +12,8 @@ import (
 
 // sshUserJoinSFTPGroupParams is the input shape for ssh.user.join_sftp_group.
 type sshUserJoinSFTPGroupParams struct {
-	Username string `json:"username"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
 // sshUserJoinSFTPGroupResponse is the output shape for ssh.user.join_sftp_group.
@@ -31,6 +32,10 @@ func sshUserJoinSFTPGroupHandler(ctx context.Context, params json.RawMessage) (a
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	// Never let a uid-0 / root account join jabali-sftp. sshd's

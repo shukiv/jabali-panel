@@ -28,6 +28,9 @@ func (f *fakeSuspendUsers) SetSuspended(_ context.Context, id string, v bool, re
 func (f *fakeSuspendUsers) SetSSHForwardingEnabled(_ context.Context, _ string, _ bool) error {
 	return nil
 }
+func (f *fakeSuspendUsers) FindByUsername(context.Context, string) (*models.User, error) {
+	return nil, nil
+}
 
 type fakeSuspendDomains struct {
 	repository.DomainRepository

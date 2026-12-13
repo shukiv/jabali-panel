@@ -34,11 +34,15 @@ func (f *homeModePkgRepo) FindByID(context.Context, string) (*models.HostingPack
 }
 
 func homeModeCalls(t *testing.T, ftpRows []models.FtpAccount) map[string][]fakeCall {
+	return homeModeCallsWithUID(t, ftpRows, nil)
+}
+
+func homeModeCallsWithUID(t *testing.T, ftpRows []models.FtpAccount, uid *uint32) map[string][]fakeCall {
 	t.Helper()
 	uname := "shop"
 	pkgID := "pkg1"
 	users := &ftpUsersRepo{byID: map[string]*models.User{
-		"u1": {ID: "u1", Username: &uname, PackageID: &pkgID},
+		"u1": {ID: "u1", Username: &uname, PackageID: &pkgID, LinuxUID: uid},
 	}}
 	agent := &fakeAgent{resultByMethod: map[string]json.RawMessage{}}
 	r := New(nil, users, agent, slog.Default(), Config{})
@@ -50,6 +54,39 @@ func homeModeCalls(t *testing.T, ftpRows []models.FtpAccount) map[string][]fakeC
 		t.Fatalf("reconcile: %v", err)
 	}
 	return ftpCallsByMethod(agent)
+}
+
+func TestSSHKeysPassesRecordedUIDToEveryPerUserVerb(t *testing.T) {
+	uid := uint32(1001)
+	calls := homeModeCallsWithUID(t, nil, &uid)
+	for method, methodCalls := range calls {
+		if len(methodCalls) != 1 {
+			continue
+		}
+		if method == "user.inspect" {
+			t.Fatalf("unexpected backfill for recorded UID")
+		}
+		params, ok := methodCalls[0].params.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s params type = %T", method, methodCalls[0].params)
+		}
+		if got := params["expected_uid"]; got != uid {
+			t.Errorf("%s expected_uid = %v, want %d", method, got, uid)
+		}
+	}
+}
+
+func TestSSHKeysOmitsUIDWhenBackfillFails(t *testing.T) {
+	calls := homeModeCalls(t, nil)
+	for method, methodCalls := range calls {
+		for _, call := range methodCalls {
+			if params, ok := call.params.(map[string]interface{}); ok {
+				if _, exists := params["expected_uid"]; exists {
+					t.Errorf("%s unexpectedly includes expected_uid: %#v", method, params)
+				}
+			}
+		}
+	}
 }
 
 func TestSSHKeysHomeMode_FtpSubaccountForcesSftpLayout(t *testing.T) {

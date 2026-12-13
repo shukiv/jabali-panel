@@ -132,3 +132,7 @@ type userRepoForReapTest struct {
 func (u *userRepoForReapTest) FindByID(_ context.Context, _ string) (*models.User, error) {
 	return nil, nil
 }
+
+func (u *userRepoForReapTest) FindByUsername(context.Context, string) (*models.User, error) {
+	return nil, nil
+}

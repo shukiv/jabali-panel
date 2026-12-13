@@ -25,8 +25,9 @@ var nspawnImageRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 var nspawnPinDir = "/etc/jabali/users"
 
 type sshUserWriteNspawnPinParams struct {
-	Username string `json:"username"`
-	Image    string `json:"image"` // empty string → remove pin file
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
+	Image       string  `json:"image"` // empty string → remove pin file
 }
 
 type sshUserWriteNspawnPinResponse struct {
@@ -45,6 +46,7 @@ func sshUserWriteNspawnPinHandler(ctx context.Context, params json.RawMessage) (
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
+
 	// The account-name rule (user.create), not the image rule: panel
 	// usernames may contain `_`, and refusing them left those users without
 	// a pin. It admits no `/` or `.`, so the name is safe as a path element.
@@ -59,6 +61,9 @@ func sshUserWriteNspawnPinHandler(ctx context.Context, params json.RawMessage) (
 			Code:    agentwire.CodeInvalidArgument,
 			Message: "image must match [a-z0-9-]+",
 		}
+	}
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	dir := filepath.Join(nspawnPinDir, p.Username)

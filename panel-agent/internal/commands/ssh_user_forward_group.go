@@ -24,7 +24,8 @@ import (
 const forwardGroupName = "jabali-ssh-forward"
 
 type sshUserForwardGroupParams struct {
-	Username string `json:"username"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
 type sshUserForwardGroupResponse struct {
@@ -39,6 +40,10 @@ func sshUserJoinForwardGroupHandler(ctx context.Context, params json.RawMessage)
 	var p sshUserForwardGroupParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("failed to parse params: %v", err)}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 	isMember, gErr := isUserInGroup(ctx, p.Username, forwardGroupName)
 	if gErr != nil {
@@ -60,6 +65,10 @@ func sshUserLeaveForwardGroupHandler(ctx context.Context, params json.RawMessage
 	var p sshUserForwardGroupParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("failed to parse params: %v", err)}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 	isMember, gErr := isUserInGroup(ctx, p.Username, forwardGroupName)
 	if gErr != nil {

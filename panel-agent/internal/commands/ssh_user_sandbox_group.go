@@ -20,7 +20,8 @@ import (
 const sandboxGroupName = "jabali-ssh-sandbox"
 
 type sshUserSandboxGroupParams struct {
-	Username string `json:"username"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
 type sshUserSandboxGroupResponse struct {
@@ -38,6 +39,10 @@ func sshUserJoinSandboxGroupHandler(ctx context.Context, params json.RawMessage)
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 	isMember, gErr := isUserInGroup(ctx, p.Username, sandboxGroupName)
 	if gErr != nil {
@@ -65,6 +70,10 @@ func sshUserLeaveSandboxGroupHandler(ctx context.Context, params json.RawMessage
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 	isMember, gErr := isUserInGroup(ctx, p.Username, sandboxGroupName)
 	if gErr != nil {
