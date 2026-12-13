@@ -31,6 +31,14 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-13 — hotfix: `519c020b2`
+
+`stable` moved from `6d8c5ddbf` to `519c020b2`: 1 change.
+
+No migrations.
+
+- `519c020b2` Users: only manage server accounts the panel created ([#2769](https://github.com/shukiv/jabali-panel/pull/2769), copied from `5acab7f33`)
+
 ## 2026-12-11 — hotfix: `6d8c5ddbf`
 
 `stable` moved from `dd8cfa342` to `6d8c5ddbf`: 3 changes.
