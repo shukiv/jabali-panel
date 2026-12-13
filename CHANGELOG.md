@@ -31,6 +31,14 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-13 — hotfix: `792dc8102`
+
+`stable` moved from `519c020b2` to `792dc8102`: 1 change.
+
+No migrations.
+
+- `792dc8102` Mail: mailbox users can't read other accounts' free/busy ([#2771](https://github.com/shukiv/jabali-panel/pull/2771), copied from `33a00347f`)
+
 ## 2026-12-13 — hotfix: `519c020b2`
 
 `stable` moved from `6d8c5ddbf` to `519c020b2`: 1 change.
