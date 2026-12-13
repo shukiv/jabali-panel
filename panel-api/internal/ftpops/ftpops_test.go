@@ -177,6 +177,8 @@ func paramKeys(params any) string {
 
 type fakeUsers struct{ repository.UserRepository }
 
+func (fakeUsers) FindByUsername(context.Context, string) (*models.User, error) { return nil, nil }
+
 const (
 	setAccessOp = "agent:ftpaccount.set_access[enabled,ftp_access,tenant_username,username,webdav_access]"
 	deleteOp    = "agent:ftpaccount.delete[tenant_username,username]"

@@ -2,7 +2,9 @@ package ftpsync
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -33,15 +35,23 @@ func SyncFtpHostAccess(
 	if ag == nil || ftpRepo == nil || userRepo == nil || tenantUsername == "" {
 		return
 	}
-
-	// Home chroot flip; agent will retry on the next reconcile tick if this fails.
-	if _, err := ag.Call(ctx, "ssh.user.home_chown", map[string]any{
-		"username": tenantUsername,
-		"mode":     "sftp",
-	}); err != nil && log != nil {
-		log.Warn("ftp: home chroot flip failed (reconciler will retry)", "tenant", tenantUsername, "err", err)
+	owner, _ := userRepo.FindByUsername(ctx, tenantUsername)
+	params := map[string]any{"username": tenantUsername, "mode": "sftp"}
+	if owner != nil && owner.LinuxUID != nil {
+		params["expected_uid"] = *owner.LinuxUID
 	}
-
+	if _, err := ag.Call(ctx, "ssh.user.home_chown", params); err != nil {
+		var ae *agent.AgentError
+		if errors.As(err, &ae) && ae.Code == agent.CodeFailedPrecondition && strings.Contains(ae.Message, "tenant account verification failed:") {
+			if log != nil {
+				log.Warn("ftp: tenant account refused by agent; skipping host sync", "username", tenantUsername, "reason", ae.Message)
+			}
+			return
+		}
+		if log != nil {
+			log.Warn("ftp: home chroot flip failed (reconciler will retry)", "tenant", tenantUsername, "err", err)
+		}
+	}
 	// Stamp the generation BEFORE reading the snapshot. The agent's stale-drop
 	// gate is only sound if stamp order precedes read order: a sync that can
 	// override a revocation carries a higher generation, so it was stamped after

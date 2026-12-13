@@ -119,6 +119,7 @@ func (r *Reconciler) reconcileFtpAccounts(ctx context.Context) {
 	// identity (deleted user mid-flight, admin rows) with a warning —
 	// they cannot converge and must not kill the pass.
 	tenantByUserID := map[string]string{}
+	uidByTenant := map[string]*uint32{}
 	rowsByTenant := map[string][]models.FtpAccount{}
 	eligByTenant := map[string]ftpsync.Eligibility{}
 	for _, a := range rows {
@@ -132,6 +133,7 @@ func (r *Reconciler) reconcileFtpAccounts(ctx context.Context) {
 			}
 			uname = *u.Username
 			tenantByUserID[a.UserID] = uname
+			uidByTenant[uname] = u.LinuxUID
 			eligByTenant[uname] = ftpsync.OwnerEligibility(ctx, r.packages, u)
 		}
 		if uname == "" {
@@ -148,7 +150,7 @@ func (r *Reconciler) reconcileFtpAccounts(ctx context.Context) {
 
 	converged := true
 	for tenant, accts := range rowsByTenant {
-		if !r.reconcileFtpTenant(ctx, tenant, accts, eligByTenant[tenant]) {
+		if !r.reconcileFtpTenant(ctx, tenant, accts, eligByTenant[tenant], uidByTenant[tenant]) {
 			converged = false
 		}
 	}
@@ -237,7 +239,7 @@ func (r *Reconciler) sweepStrayFtpAliases(ctx context.Context, rows []models.Ftp
 // reconcileFtpTenant diffs one tenant's desired rows against the host's
 // passwd view and repairs drift. Returns false when any repair failed
 // (keeps the hash gate open so the next tick retries).
-func (r *Reconciler) reconcileFtpTenant(ctx context.Context, tenant string, accts []models.FtpAccount, elig ftpsync.Eligibility) bool {
+func (r *Reconciler) reconcileFtpTenant(ctx context.Context, tenant string, accts []models.FtpAccount, elig ftpsync.Eligibility, expectedUID *uint32) bool {
 	// JAB-254/258: owner eligibility overrides each row's own IsEnabled —
 	// a suspended owner or a package that dropped the feature locks every
 	// alias; an over-cap downgrade locks the newest excess.
@@ -364,10 +366,16 @@ func (r *Reconciler) reconcileFtpTenant(ctx context.Context, tenant string, acct
 	// this tenant has at least one SFTP-enabled subaccount.
 	for _, a := range accts {
 		if eff[a.Username] && a.SFTPAccess {
-			if _, err := r.agent.Call(ctx, "ssh.user.home_chown", map[string]any{
-				"username": tenant,
-				"mode":     "sftp",
-			}); err != nil {
+			params := map[string]any{"username": tenant, "mode": "sftp"}
+			if expectedUID != nil {
+				params["expected_uid"] = *expectedUID
+			}
+			if _, err := r.agent.Call(ctx, "ssh.user.home_chown", params); err != nil {
+				if isTenantAccountRefusal(err) {
+					r.log.WarnContext(ctx, "ftp: tenant account refused by agent; skipping home sync",
+						"username", tenant, "reason", err.Error())
+					return true
+				}
 				r.log.Warn("ftp: tenant home chroot-perms flip failed", "tenant", tenant, "err", err)
 				ok = false
 			}

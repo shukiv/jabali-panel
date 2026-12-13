@@ -146,6 +146,14 @@ type usersMap struct {
 }
 
 func (u *usersMap) FindByID(_ context.Context, id string) (*models.User, error) { return u.m[id], nil }
+func (u *usersMap) FindByUsername(_ context.Context, username string) (*models.User, error) {
+	for _, user := range u.m {
+		if user.Username != nil && *user.Username == username {
+			return user, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
 
 func schedTestPkg(cap uint32) *models.HostingPackage {
 	return &models.HostingPackage{

@@ -16,7 +16,8 @@ import (
 // reconciler when the user's hosting package has ssh_enabled=true.
 
 type sshUserLeaveSFTPGroupParams struct {
-	Username string `json:"username"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
 type sshUserLeaveSFTPGroupResponse struct {
@@ -32,6 +33,10 @@ func sshUserLeaveSFTPGroupHandler(ctx context.Context, params json.RawMessage) (
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
+	}
+
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	isMember, err := isUserInGroup(ctx, p.Username, sftpGroupName)

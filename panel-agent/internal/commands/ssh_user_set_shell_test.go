@@ -27,8 +27,8 @@ func TestSSHUserSetShellHandler_RefusesProtectedUsers(t *testing.T) {
 			t.Fatalf("user %q: expected refusal, got nil", u)
 		}
 		ae, ok := err.(*agentwire.AgentError)
-		if !ok || ae.Code != agentwire.CodePermissionDenied {
-			t.Fatalf("user %q: want PermissionDenied AgentError, got %v", u, err)
+		if !ok || ae.Code != agentwire.CodeFailedPrecondition {
+			t.Fatalf("user %q: want FailedPrecondition AgentError, got %v", u, err)
 		}
 	}
 }
@@ -97,7 +97,7 @@ func TestSSHUserSetShellHandler_RefusesSystemAccounts(t *testing.T) {
 			t.Logf("no %s account here: %v", u, err)
 			continue
 		}
-		wantSetShellRefusal(t, u, sshTenantShell, agentwire.CodePermissionDenied)
+		wantSetShellRefusal(t, u, sshTenantShell, agentwire.CodeFailedPrecondition)
 		checked++
 	}
 	if checked == 0 {
@@ -135,6 +135,7 @@ func TestSSHShellAccount(t *testing.T) {
 
 // A hosting user still gets the wrapper.
 func TestSSHUserSetShellHandler_SetsTheWrapperForATenant(t *testing.T) {
+	setTenantGuardUID(t, 1001)
 	tenant := &user.User{Username: "alice", Uid: "1001", Gid: "1001", HomeDir: "/home/alice"}
 	prev := lookupShellUser
 	lookupShellUser = func(name string) (*user.User, error) {

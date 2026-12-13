@@ -36,8 +36,9 @@ const sshTenantShell = "/usr/local/bin/jabali-ssh-shell"
 var lookupShellUser = user.Lookup
 
 type sshUserSetShellParams struct {
-	Username string `json:"username"`
-	Shell    string `json:"shell"`
+	Username    string  `json:"username"`
+	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
+	Shell       string  `json:"shell"`
 }
 
 type sshUserSetShellResponse struct {
@@ -55,6 +56,7 @@ func sshUserSetShellHandler(ctx context.Context, params json.RawMessage) (any, e
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
+
 	if p.Username == "" {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -72,6 +74,9 @@ func sshUserSetShellHandler(ctx context.Context, params json.RawMessage) (any, e
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("shell must be %s", sshTenantShell),
 		}
+	}
+	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
+		return nil, aerr
 	}
 
 	// GH #658: never chsh a protected system account (root, the service

@@ -4,13 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // sshKeysReDispatchInterval forces a re-dispatch even when the hash
@@ -41,11 +45,12 @@ func desiredSSHKeysHash(keys []string) string {
 // This was the next per-tick chatter source after PR #61: even with the keys
 // op gated, 3 users x 5 unconditional IPCs/tick = 15 agent round-trips/min for
 // no diff. Self-heals on the next interval to catch drift (manual chsh, gpasswd).
-func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin string, keys []string) string {
+func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin string, keys []string, linuxUID *uint32) string {
 	sorted := append([]string(nil), keys...)
 	sort.Strings(sorted)
 	parts := []string{
 		"u=" + username,
+		"uid=" + linuxUIDHashValue(linuxUID),
 		"ssh=" + strconv.FormatBool(sshEnabled),
 		// GH #1229: the forward-group converge below is one of the gated
 		// IPCs, so its input must be in the hash — otherwise flipping the
@@ -57,6 +62,29 @@ func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return hex.EncodeToString(sum[:])
+}
+
+func linuxUIDHashValue(uid *uint32) string {
+	if uid == nil {
+		return ""
+	}
+	return strconv.FormatUint(uint64(*uid), 10)
+}
+
+func tenantSSHParams(user *models.User, extra map[string]any) map[string]any {
+	params := map[string]any{"username": *user.Username}
+	if user.LinuxUID != nil {
+		params["expected_uid"] = *user.LinuxUID
+	}
+	for key, value := range extra {
+		params[key] = value
+	}
+	return params
+}
+
+func isTenantAccountRefusal(err error) bool {
+	var ae *agent.AgentError
+	return errors.As(err, &ae) && ae.Code == agent.CodeFailedPrecondition && strings.Contains(ae.Message, "tenant account verification failed:")
 }
 
 // ReconcileSSHKeysForUser syncs the user's SSH keys to authorized_keys.
@@ -77,6 +105,9 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 	if user.Username == nil || *user.Username == "" || user.IsAdmin {
 		r.log.DebugContext(ctx, "reconcile ssh keys: skip (no username)", "user_id", userID)
 		return nil
+	}
+	if user.LinuxUID == nil {
+		userops.BackfillLinuxUID(ctx, userops.Deps{Users: r.users, Agent: r.agent, Log: r.log}, user)
 	}
 
 	// Compute the full per-user state we'll dispatch (sshEnabled,
@@ -119,7 +150,7 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 		pinPreview = ""
 	}
 
-	fullHash := desiredSSHFullHash(*user.Username, sshEnabled, user.SSHForwardingEnabled, pinPreview, desiredLines)
+	fullHash := desiredSSHFullHash(*user.Username, sshEnabled, user.SSHForwardingEnabled, pinPreview, desiredLines, user.LinuxUID)
 
 	// Combined-hash gate (JAB-369 ledger). When everything matches AND this
 	// process applied it within PhaseSSHKeys.AuditInterval, skip ALL six agent
@@ -135,15 +166,27 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 			r.phaseFailed(ctx, PhaseSSHKeys)
 		}
 	}()
+	refused := func(err error) bool {
+		if !isTenantAccountRefusal(err) {
+			return false
+		}
+		var ae *agent.AgentError
+		_ = errors.As(err, &ae)
+		r.log.WarnContext(ctx, "reconcile ssh keys: tenant account refused by agent; skipping user",
+			"user_id", userID, "username", *user.Username, "reason", ae.Message)
+		r.phaseApplied(ctx, PhaseSSHKeys, userID, fullHash, time.Now(), d)
+		applied = true
+		return true
+	}
 
 	// M13: ensure the wrapper is the user's login shell. Defense-in-depth
 	// for SFTP users (ForceCommand internal-sftp wins) and the actual
 	// sandbox entry point for SSH-shell users. Idempotent — agent skips
 	// chsh when current shell matches.
-	if _, err := r.agent.Call(ctx, "ssh.user.set_shell", map[string]interface{}{
-		"username": *user.Username,
-		"shell":    "/usr/local/bin/jabali-ssh-shell",
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, "ssh.user.set_shell", tenantSSHParams(user, map[string]any{"shell": "/usr/local/bin/jabali-ssh-shell"})); err != nil {
+		if refused(err) {
+			return nil
+		}
 		// Don't fail the whole reconcile on shell-set failure — older
 		// hosts may not have the wrapper installed yet (jabali update
 		// pending). Log and continue so SFTP/auth keys still flow.
@@ -186,15 +229,16 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 			}
 		}
 	}
-	if _, err := r.agent.Call(ctx, "ssh.user.home_chown", map[string]interface{}{
-		"username": *user.Username,
-		"mode":     homeMode,
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, "ssh.user.home_chown", tenantSSHParams(user, map[string]any{"mode": homeMode})); err != nil {
+		if refused(err) {
+			return nil
+		}
 		return fmt.Errorf("ssh.user.home_chown: %w", err)
 	}
-	if _, err := r.agent.Call(ctx, groupMethod, map[string]interface{}{
-		"username": *user.Username,
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, groupMethod, tenantSSHParams(user, nil)); err != nil {
+		if refused(err) {
+			return nil
+		}
 		return fmt.Errorf("%s: %w", groupMethod, err)
 	}
 
@@ -205,9 +249,10 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 	if sshEnabled {
 		sandboxGroupMethod = "ssh.user.join_sandbox_group"
 	}
-	if _, err := r.agent.Call(ctx, sandboxGroupMethod, map[string]interface{}{
-		"username": *user.Username,
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, sandboxGroupMethod, tenantSSHParams(user, nil)); err != nil {
+		if refused(err) {
+			return nil
+		}
 		// Non-fatal: bubblewrap mode (default) doesn't require this
 		// group, and the wrapper falls through to nologin if nspawn
 		// can't sudo. Log and continue.
@@ -225,9 +270,10 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 	if sshEnabled && user.SSHForwardingEnabled {
 		forwardGroupMethod = "ssh.user.join_forward_group"
 	}
-	if _, err := r.agent.Call(ctx, forwardGroupMethod, map[string]interface{}{
-		"username": *user.Username,
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, forwardGroupMethod, tenantSSHParams(user, nil)); err != nil {
+		if refused(err) {
+			return nil
+		}
 		// Non-fatal, like the sandbox group: an older host without the
 		// forward group (jabali update pending) just stays in the lockdown.
 		r.log.WarnContext(ctx, "reconcile ssh keys: forward group failed",
@@ -236,10 +282,10 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 
 	// M13 nspawn pin (pre-computed as pinPreview above; reuse so the
 	// hash and the agent call agree on the exact value).
-	if _, err := r.agent.Call(ctx, "ssh.user.write_nspawn_pin", map[string]interface{}{
-		"username": *user.Username,
-		"image":    pinPreview,
-	}); err != nil {
+	if _, err := r.agent.Call(ctx, "ssh.user.write_nspawn_pin", tenantSSHParams(user, map[string]any{"image": pinPreview})); err != nil {
+		if refused(err) {
+			return nil
+		}
 		r.log.WarnContext(ctx, "reconcile ssh keys: write_nspawn_pin failed",
 			"user_id", userID, "username", *user.Username, "error", err)
 	}
@@ -247,10 +293,10 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 	keys := keysEarly // alias to original name so the rest of the fn unchanged
 
 	if len(keys) > 0 {
-		if _, err := r.agent.Call(ctx, "ssh.authorized_keys.write", map[string]interface{}{
-			"username": *user.Username,
-			"keys":     desiredLines,
-		}); err != nil {
+		if _, err := r.agent.Call(ctx, "ssh.authorized_keys.write", tenantSSHParams(user, map[string]any{"keys": desiredLines})); err != nil {
+			if refused(err) {
+				return nil
+			}
 			return fmt.Errorf("write authorized_keys: %w", err)
 		}
 		// Demoted to Debug: this fires every reconcile tick (~60s) for
@@ -260,9 +306,10 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 		r.log.DebugContext(ctx, "reconcile ssh keys: wrote authorized_keys",
 			"user_id", userID, "username", *user.Username, "key_count", len(keys))
 	} else {
-		if _, err := r.agent.Call(ctx, "ssh.authorized_keys.delete", map[string]interface{}{
-			"username": *user.Username,
-		}); err != nil {
+		if _, err := r.agent.Call(ctx, "ssh.authorized_keys.delete", tenantSSHParams(user, nil)); err != nil {
+			if refused(err) {
+				return nil
+			}
 			return fmt.Errorf("delete authorized_keys: %w", err)
 		}
 		// Demoted to Debug AND reworded. Agent ssh.authorized_keys.delete
