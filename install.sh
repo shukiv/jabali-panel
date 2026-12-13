@@ -15925,11 +15925,14 @@ stalwart_cache_sizes_mb() {
 # Per-domain isolation via Stalwart tenants is Enterprise-only; on the OSS
 # edition the lever is to disable the enumeration permissions on the User role.
 # disabledPermissions takes precedence over enabled/inherited perms, so this
-# fails closed. Get + GetAvailability stay enabled (they require a known
-# principal id and so can't enumerate) to preserve self-account reads and
-# free/busy lookups. Trade-off: in-webmail sharing-by-search stops working,
-# since Bulwark resolves share targets through the same query — accepted,
-# because cross-tenant enumeration is a data-isolation leak.
+# fails closed. Principal ids are short sequential strings, so they can be
+# guessed. Stalwart 1.x filters Principal/get to the caller's own and visible
+# principals, and Bulwark needs it for shared-account owner names; keep it
+# enabled there. Stalwart 0.16 lets Principal/get expose every account, so
+# disable it there. Principal/getAvailability does not get the same filtering
+# and exposes other accounts' free/busy across domains, so disable it on every
+# version. Bulwark resolves principals through Principal/query first, so it
+# loses nothing it still had for free/busy.
 #
 # The same patch disables API keys (sysApiKey*) and passkeys (sysPasskey*,
 # Stalwart 1.1+). Stalwart checks both itself, not against the panel's
@@ -15970,7 +15973,14 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
   fi
   # Object-of-bools is how Stalwart serializes a set<Permission> (see
   # `stalwart-cli get x:Role <id> --json`); an array is rejected.
-  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"jmapPrincipalGetAvailability":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local version
+  version="$("${JABALI_STALWART_BIN:-/usr/local/bin/stalwart}" --version 2>&1 | grep -oP '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  # 1.x and later filter Principal/get; 0.x leaks it. Treat an unreadable or unknown
+  # version as 0.x so the account list remains protected.
+  if [[ ! "$version" =~ ^[1-9][0-9]*\. ]]; then
+    base+=',"jmapPrincipalGet":true'
+  fi
   local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
   local out
   if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
