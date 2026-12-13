@@ -4,7 +4,7 @@ Reached from **Users → Create User**. Single-form wizard that provisions every
 
 ## Required fields
 
-- **Username** — the login identifier (you sign in with the username, not the email). Lowercase, alphanumeric plus `-` and `_`, 3–32 characters. Becomes the Linux account name, the PHP pool name, and the SFTP login. An admin needs a username too, because it is how they sign in, but gets no Linux account, PHP pool or SFTP login.
+- **Username** — the login identifier (you sign in with the username, not the email). Lowercase, alphanumeric plus `-` and `_`, 3–32 characters. Becomes the Linux account name, the PHP pool name, and the SFTP login. System and service names (`root`, `www-data`, `mysql`, …) are refused. An admin needs a username too, because it is how they sign in, but gets no Linux account, PHP pool or SFTP login.
 - **Role** — `user` (hosting customer) or `admin` (full operator access).
 - **Package** — selected from [Hosting Packages](./hosting-packages.md). Determines quotas and limits.
 - **Primary domain** — the first hosted domain for this user. Created in the same transaction.
@@ -32,7 +32,8 @@ Most steps complete within five seconds; PHP pool and nginx vhost converge on th
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| "Username already in use" | A previous user with the same name was deleted but `/home/<name>` was not removed. | `trash /home/<name>` and retry, or pick another name. |
+| "A server account with this name already exists and was not created by the panel." | A server account with that name exists that the panel didn't create. | Pick another username. |
+| "Username already in use" | Another panel user already has that username. | Pick another username. |
 | "Primary domain already exists" | Another user already owns the domain. | Delete the existing domain first or pick another. |
 | Quota cannot be set | Filesystem mounted without `usrquota` / `grpquota` options. | See [troubleshooting](../troubleshooting.md). |
 
