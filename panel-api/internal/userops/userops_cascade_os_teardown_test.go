@@ -132,13 +132,13 @@ func TestBackfillLinuxUID_OnlyRecordsPanelMadeTenantAccount(t *testing.T) {
 	uid := uint32(1007)
 	user := &models.User{ID: "u1", Username: strptr("alice")}
 	users := &osTeardownUsers{}
-	backfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
+	BackfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
 	if user.LinuxUID == nil || *user.LinuxUID != uid {
 		t.Fatalf("linux_uid=%v, want %d", user.LinuxUID, uid)
 	}
 
 	user.LinuxUID = nil
-	backfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/var/lib/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
+	BackfillLinuxUID(context.Background(), Deps{Users: users, Agent: inspectOwnershipAgent{response: `{"uid":1007,"home":"/var/lib/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`}}, user)
 	if user.LinuxUID != nil {
 		t.Fatalf("linux_uid=%v, want nil for non-panel home", user.LinuxUID)
 	}

@@ -111,6 +111,9 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 		return fmt.Errorf("%w: %w", ErrKratosSetPassword, err)
 	}
 	kcancel()
+	if !user.IsAdmin && user.Username != nil && *user.Username != "" && user.LinuxUID == nil && d.Agent != nil {
+		BackfillLinuxUID(ctx, d, user)
+	}
 	if !user.IsAdmin && user.Username != nil && *user.Username != "" && user.LinuxUID == nil {
 		logWarn(d, "OS password sync skipped: account not recorded as created by the panel", "user_id", user.ID, "username", *user.Username)
 	}
@@ -262,8 +265,10 @@ func removeOSAccount(ctx context.Context, a AgentCaller, username string, uid ui
 	return err
 }
 
-func backfillLinuxUID(ctx context.Context, d Deps, user *models.User) {
-	if user.Username == nil || *user.Username == "" {
+// BackfillLinuxUID records an existing UID only after the agent confirms the
+// account has the panel's home, tenant-range UID, and login shell.
+func BackfillLinuxUID(ctx context.Context, d Deps, user *models.User) {
+	if d.Agent == nil || d.Users == nil || user == nil || user.LinuxUID != nil || user.Username == nil || *user.Username == "" {
 		return
 	}
 	name := *user.Username
@@ -392,7 +397,7 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		username = *target.Username
 	}
 	if target.LinuxUID == nil && username != "" && !target.IsAdmin && d.Agent != nil {
-		backfillLinuxUID(ctx, d, target)
+		BackfillLinuxUID(ctx, d, target)
 	}
 
 	// JAB-265: reap the tenant's FTP/SFTP subaccounts BEFORE the OS user is

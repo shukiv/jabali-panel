@@ -1,13 +1,62 @@
 package userops
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
+
+type passwordOwnershipAgent struct {
+	inspect string
+	calls   []string
+	params  []any
+}
+
+func (a *passwordOwnershipAgent) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
+	a.calls = append(a.calls, method)
+	a.params = append(a.params, params)
+	if method == "user.inspect" {
+		return json.RawMessage(a.inspect), nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+type passwordOwnershipUsers struct {
+	repository.UserRepository
+	updates int
+}
+
+func (u *passwordOwnershipUsers) Update(context.Context, *models.User) error {
+	u.updates++
+	return nil
+}
+
+func passwordOwnershipDeps(t *testing.T, inspect string) (Deps, *passwordOwnershipAgent, *passwordOwnershipUsers, *bytes.Buffer) {
+	t.Helper()
+	agent := &passwordOwnershipAgent{inspect: inspect}
+	users := &passwordOwnershipUsers{}
+	var logBuf bytes.Buffer
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+	return Deps{
+		Users: users, Agent: agent, BcryptCost: 4,
+		KratosClient: kratosclient.NewClient(server.URL, server.URL),
+		Log:          slog.New(slog.NewTextHandler(&logBuf, nil)),
+	}, agent, users, &logBuf
+}
 
 func TestCheckPasswordLength(t *testing.T) {
 	for _, tc := range []struct {
@@ -60,5 +109,56 @@ func TestRotatePassword_PasswordOverBcryptLimitIsRefused(t *testing.T) {
 	err = RotatePassword(context.Background(), deps, user, strings.Repeat("a", 72))
 	if !errors.Is(err, ErrKratosUnavailable) {
 		t.Fatalf("72-byte password: err = %v, want ErrKratosUnavailable (hashed, then no Kratos)", err)
+	}
+}
+
+func TestRotatePassword_BackfillsVerifiedUIDBeforeOSSync(t *testing.T) {
+	deps, agent, users, _ := passwordOwnershipDeps(t, `{"uid":1010,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`)
+	kid, username := "kratos-id", "alice"
+	user := &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid}
+	if err := RotatePassword(context.Background(), deps, user, "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if user.LinuxUID == nil || *user.LinuxUID != 1010 {
+		t.Fatalf("linux_uid=%v, want 1010", user.LinuxUID)
+	}
+	if len(agent.calls) != 2 || agent.calls[0] != "user.inspect" || agent.calls[1] != "user.password" {
+		t.Fatalf("agent calls=%v, want inspect then password", agent.calls)
+	}
+	passwordParams, ok := agent.params[1].(map[string]any)
+	if !ok || passwordParams["expected_uid"] != uint32(1010) {
+		t.Fatalf("user.password params=%v, want expected_uid=1010", agent.params[1])
+	}
+	if users.updates < 2 {
+		t.Fatalf("user row updates=%d, want UID backfill and password hash writes", users.updates)
+	}
+}
+
+func TestRotatePassword_UnverifiedAccountSkipsOSSyncWithWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		inspect string
+	}{
+		{"other home", `{"uid":1010,"home":"/var/lib/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`},
+		{"other shell", `{"uid":1010,"home":"/home/alice","shell":"/bin/bash","uid_min":1000}`},
+		{"system UID", `{"uid":999,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, agent, _, logBuf := passwordOwnershipDeps(t, tc.inspect)
+			kid, username := "kratos-id", "alice"
+			user := &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid}
+			if err := RotatePassword(context.Background(), deps, user, "new-password-123"); err != nil {
+				t.Fatalf("RotatePassword: %v", err)
+			}
+			if len(agent.calls) != 1 || agent.calls[0] != "user.inspect" {
+				t.Fatalf("agent calls=%v, want inspect only", agent.calls)
+			}
+			if user.LinuxUID != nil {
+				t.Fatalf("linux_uid=%v, want nil for unverified account", user.LinuxUID)
+			}
+			if !strings.Contains(logBuf.String(), "OS password sync skipped") {
+				t.Fatalf("missing OS sync warning: %s", logBuf.String())
+			}
+		})
 	}
 }

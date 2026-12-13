@@ -477,6 +477,9 @@ func newUserPasswordCmd() *cobra.Command {
 			// chage all see the new password too. The agent's user.password
 			// command runs `chpasswd <user>:<pass>` as root.
 			if !target.IsAdmin && target.Username != nil && *target.Username != "" {
+				if target.LinuxUID == nil && sharedAgent != nil {
+					userops.BackfillLinuxUID(ctx, userops.Deps{Users: userRepo(), Agent: sharedAgent}, target)
+				}
 				if target.LinuxUID == nil {
 					fmt.Fprintln(os.Stderr, "warning: OS password sync skipped; account is not recorded as created by the panel")
 				} else if sharedAgent != nil {
