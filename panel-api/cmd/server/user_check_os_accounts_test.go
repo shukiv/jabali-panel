@@ -16,6 +16,7 @@ func TestOSAccountIssue(t *testing.T) {
 		{"uid mismatch", &recorded, 1002, 1000, "/home/alice", "/usr/local/bin/jabali-ssh-shell", "uid_mismatch"},
 		{"system uid", &recorded, 999, 1000, "/home/alice", "/usr/local/bin/jabali-ssh-shell", "system_uid"},
 		{"wrong home", &recorded, 1001, 1000, "/var/lib/alice", "/usr/local/bin/jabali-ssh-shell", "not_panel_made"},
+		{"wrong home system uid", &recorded, 0, 1000, "/var/lib/alice", "/usr/local/bin/jabali-ssh-shell", "not_panel_made"},
 		{"wrong shell", &recorded, 1001, 1000, "/home/alice", "/bin/bash", "not_panel_made"},
 	}
 	for _, tt := range tests {

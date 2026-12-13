@@ -121,12 +121,12 @@ func newUserCheckOSAccountsCmd() *cobra.Command {
 
 func osAccountIssue(recorded *uint32, current, uidMin uint32, home, shell, username string) string {
 	switch {
+	case home != "/home/"+username || shell != "/usr/local/bin/jabali-ssh-shell":
+		return "not_panel_made"
 	case current < uidMin:
 		return "system_uid"
 	case recorded != nil && *recorded != current:
 		return "uid_mismatch"
-	case home != "/home/"+username || shell != "/usr/local/bin/jabali-ssh-shell":
-		return "not_panel_made"
 	case recorded == nil:
 		return "uid_not_recorded"
 	default:
