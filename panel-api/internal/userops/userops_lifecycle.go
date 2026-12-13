@@ -10,6 +10,7 @@ package userops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -110,11 +111,15 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 		return fmt.Errorf("%w: %w", ErrKratosSetPassword, err)
 	}
 	kcancel()
-	if !user.IsAdmin && user.Username != nil && *user.Username != "" && d.Agent != nil {
+	if !user.IsAdmin && user.Username != nil && *user.Username != "" && user.LinuxUID == nil {
+		logWarn(d, "OS password sync skipped: account not recorded as created by the panel", "user_id", user.ID, "username", *user.Username)
+	}
+	if !user.IsAdmin && user.Username != nil && *user.Username != "" && user.LinuxUID != nil && d.Agent != nil {
 		actx, acancel := context.WithTimeout(ctx, 10*time.Second)
 		_, agentErr := d.Agent.Call(actx, "user.password", map[string]any{
-			"username": *user.Username,
-			"password": password,
+			"username":     *user.Username,
+			"password":     password,
+			"expected_uid": *user.LinuxUID,
 		})
 		acancel()
 		if agentErr != nil {
@@ -238,11 +243,12 @@ const (
 // removeOSAccount runs the agent's user.delete for username and then asks
 // the malware monitor to drop the home's watches. An account that does not
 // exist counts as removed.
-func removeOSAccount(ctx context.Context, a AgentCaller, username string, timeout time.Duration) error {
+func removeOSAccount(ctx context.Context, a AgentCaller, username string, uid uint32, timeout time.Duration) error {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	_, err := a.Call(tctx, "user.delete", map[string]any{
-		"username":    username,
-		"remove_home": true,
+		"username":     username,
+		"remove_home":  true,
+		"expected_uid": uid,
 	})
 	cancel()
 	var ae *agentwire.AgentError
@@ -254,6 +260,43 @@ func removeOSAccount(ctx context.Context, a AgentCaller, username string, timeou
 	defer rcancel()
 	_, _ = a.Call(rctx, "security.malware.monitor.reload", map[string]any{})
 	return err
+}
+
+func backfillLinuxUID(ctx context.Context, d Deps, user *models.User) {
+	if user.Username == nil || *user.Username == "" {
+		return
+	}
+	name := *user.Username
+	inspectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	raw, err := d.Agent.Call(inspectCtx, "user.inspect", map[string]string{"username": name})
+	cancel()
+	if err != nil {
+		logWarn(d, "OS account left in place: could not verify panel ownership", "user_id", user.ID, "username", name, "err", err)
+		return
+	}
+	var info struct {
+		UID    uint32 `json:"uid"`
+		Home   string `json:"home"`
+		Shell  string `json:"shell"`
+		UIDMin uint32 `json:"uid_min"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		logWarn(d, "OS account left in place: invalid ownership response", "user_id", user.ID, "username", name, "err", err)
+		return
+	}
+	if info.Home != "/home/"+name || info.Shell != "/usr/local/bin/jabali-ssh-shell" || info.UID < info.UIDMin || info.UID == 0 {
+		logWarn(d, "OS account left in place: account does not match panel provisioning", "user_id", user.ID, "username", name, "uid", info.UID, "uid_min", info.UIDMin, "home", info.Home, "shell", info.Shell)
+		return
+	}
+	user.LinuxUID = &info.UID
+	if err := d.Users.Update(ctx, user); err != nil {
+		user.LinuxUID = nil
+		logWarn(d, "OS account left in place: could not save verified UID", "user_id", user.ID, "username", name, "err", err)
+		return
+	}
+	if d.Log != nil {
+		d.Log.Info("backfilled verified Linux UID", "user_id", user.ID, "username", name, "uid", info.UID)
+	}
 }
 
 // reapTenantFtpAccounts tears down every FTP/SFTP subaccount a tenant owns as
@@ -347,6 +390,9 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	var username string
 	if target.Username != nil {
 		username = *target.Username
+	}
+	if target.LinuxUID == nil && username != "" && !target.IsAdmin && d.Agent != nil {
+		backfillLinuxUID(ctx, d, target)
 	}
 
 	// JAB-265: reap the tenant's FTP/SFTP subaccounts BEFORE the OS user is
@@ -589,8 +635,14 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	// cascade follows. With SyncOSTeardown it runs here, before the row
 	// delete, so a failure keeps the row as the handle to run the delete
 	// again. The caller's deadline is dropped: the teardown has its own.
-	if dd.SyncOSTeardown && d.Agent != nil && username != "" {
-		if err := removeOSAccount(context.WithoutCancel(ctx), d.Agent, username, osTeardownSyncTimeout); err != nil {
+	if username != "" && target.LinuxUID == nil {
+		logWarn(d, "OS account left in place: not created by the panel", "user_id", id, "username", username)
+		if d.Log != nil {
+			d.Log.Info("audit", "event", "os_account_left_in_place", "reason", "not created by the panel", "user_id", id, "username", username)
+		}
+	}
+	if dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
+		if err := removeOSAccount(context.WithoutCancel(ctx), d.Agent, username, *target.LinuxUID, osTeardownSyncTimeout); err != nil {
 			logError(d, "cascade delete: OS account teardown failed — user row kept",
 				"user_id", id, "username", username, "err", err)
 			return &OSTeardownError{Username: username, Err: err}
@@ -602,10 +654,11 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	}
 
 	// Default: fire-and-forget after the row delete (see SyncOSTeardown).
-	if !dd.SyncOSTeardown && d.Agent != nil && username != "" {
+	if !dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
 		agentRef := d.Agent
+		uid := *target.LinuxUID
 		go func() {
-			if err := removeOSAccount(context.Background(), agentRef, username, osTeardownBackgroundTimeout); err != nil {
+			if err := removeOSAccount(context.Background(), agentRef, username, uid, osTeardownBackgroundTimeout); err != nil {
 				logWarn(d, "user agent teardown failed", "user_id", id, "username", username, "err", err)
 			}
 		}()

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -28,6 +30,7 @@ func newUserCmd() *cobra.Command {
 	}
 	cmd.AddCommand(
 		newUserListCmd(),
+		newUserCheckOSAccountsCmd(),
 		newUserCreateCmd(),
 		newUserRenameCmd(),
 		newUserDeleteCmd(),
@@ -39,6 +42,96 @@ func newUserCmd() *cobra.Command {
 		newUserSSHForwardingCmd(),
 	)
 	return cmd
+}
+
+func newUserCheckOSAccountsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "check-os-accounts",
+		Short: "Check panel users against their server accounts without changing anything",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if sharedAgent == nil {
+				return fmt.Errorf("agent client unavailable")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+			defer cancel()
+			users, err := listUsersDirect(ctx)
+			if err != nil {
+				return err
+			}
+			type finding struct {
+				Username string  `json:"username"`
+				UID      *uint32 `json:"linux_uid,omitempty"`
+				Current  *uint32 `json:"current_uid,omitempty"`
+				Issue    string  `json:"issue"`
+			}
+			findings := make([]finding, 0)
+			for _, user := range users {
+				if user.IsAdmin || user.Username == nil || *user.Username == "" {
+					continue
+				}
+				username := *user.Username
+				raw, callErr := sharedAgent.Call(ctx, "user.inspect", map[string]string{"username": username})
+				if callErr != nil {
+					var ae *agent.AgentError
+					if errors.As(callErr, &ae) && ae.Code == agent.CodeNotFound {
+						findings = append(findings, finding{Username: username, UID: user.LinuxUID, Issue: "missing_os_account"})
+						continue
+					}
+					return fmt.Errorf("inspect OS account %q: %w", username, callErr)
+				}
+				var info struct {
+					UID    uint32 `json:"uid"`
+					Home   string `json:"home"`
+					Shell  string `json:"shell"`
+					UIDMin uint32 `json:"uid_min"`
+				}
+				if err := json.Unmarshal(raw, &info); err != nil {
+					return fmt.Errorf("decode OS account %q: %w", username, err)
+				}
+				issue := osAccountIssue(user.LinuxUID, info.UID, info.UIDMin, info.Home, info.Shell, username)
+				if issue != "" {
+					current := info.UID
+					findings = append(findings, finding{Username: username, UID: user.LinuxUID, Current: &current, Issue: issue})
+				}
+			}
+			if jsonOutput {
+				return printJSON(map[string]any{"findings": findings, "total": len(findings)})
+			}
+			if len(findings) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "All panel user OS accounts match their recorded ownership.")
+				return nil
+			}
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "USERNAME\tRECORDED UID\tCURRENT UID\tISSUE")
+			for _, item := range findings {
+				recorded, current := "—", "—"
+				if item.UID != nil {
+					recorded = fmt.Sprint(*item.UID)
+				}
+				if item.Current != nil {
+					current = fmt.Sprint(*item.Current)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", item.Username, recorded, current, item.Issue)
+			}
+			return w.Flush()
+		},
+	}
+}
+
+func osAccountIssue(recorded *uint32, current, uidMin uint32, home, shell, username string) string {
+	switch {
+	case current < uidMin:
+		return "system_uid"
+	case recorded != nil && *recorded != current:
+		return "uid_mismatch"
+	case home != "/home/"+username || shell != "/usr/local/bin/jabali-ssh-shell":
+		return "not_panel_made"
+	case recorded == nil:
+		return "uid_not_recorded"
+	default:
+		return ""
+	}
 }
 
 // ---- list ----
@@ -384,10 +477,13 @@ func newUserPasswordCmd() *cobra.Command {
 			// chage all see the new password too. The agent's user.password
 			// command runs `chpasswd <user>:<pass>` as root.
 			if !target.IsAdmin && target.Username != nil && *target.Username != "" {
-				if sharedAgent != nil {
+				if target.LinuxUID == nil {
+					fmt.Fprintln(os.Stderr, "warning: OS password sync skipped; account is not recorded as created by the panel")
+				} else if sharedAgent != nil {
 					if _, agentErr := sharedAgent.Call(ctx, "user.password", map[string]any{
-						"username": *target.Username,
-						"password": newPwd,
+						"username":     *target.Username,
+						"password":     newPwd,
+						"expected_uid": *target.LinuxUID,
 					}); agentErr != nil {
 						fmt.Fprintln(os.Stderr, "warning: kratos updated but OS password sync failed:", agentErr)
 					}

@@ -9,15 +9,19 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userDeleteParams is the input shape for user.delete.
 type userDeleteParams struct {
-	Username   string `json:"username"`
-	RemoveHome bool   `json:"remove_home"`
+	Username    string  `json:"username"`
+	RemoveHome  bool    `json:"remove_home"`
+	ExpectedUID *uint32 `json:"expected_uid"`
 }
 
 // userDeleteResponse is the output shape for user.delete.
@@ -53,21 +57,9 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
-	// Check if user is protected.
-	if protectedUsers[p.Username] {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodePermissionDenied,
-			Message: fmt.Sprintf("cannot delete protected user %q", p.Username),
-		}
-	}
-
-	// Check if user exists.
-	checkCmd := execCommandContext(ctx, "id", p.Username)
-	if err := checkCmd.Run(); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeNotFound,
-			Message: fmt.Sprintf("user %q does not exist", p.Username),
-		}
+	// Check policy before reading the account or performing any teardown.
+	if _, err := verifyOwnedUser(ctx, p.Username, p.ExpectedUID); err != nil {
+		return nil, err
 	}
 
 	// GH #686: tear down the user's FPM pool(s) before removing the account so
@@ -158,6 +150,54 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		RemovedHome:    p.RemoveHome,
 		SliceLeftovers: sliceLeftovers,
 	}, nil
+}
+
+var loginDefsPath = "/etc/login.defs"
+
+func verifyOwnedUser(ctx context.Context, username string, expected *uint32) (uint32, error) {
+	if expected == nil || *expected == 0 {
+		return 0, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "expected_uid is required"}
+	}
+	if protectedUsers[username] || accountguard.IsReservedAccount(username) {
+		return 0, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("cannot modify reserved or protected user %q", username)}
+	}
+	uid, err := currentOwnedUID(ctx, username)
+	if err != nil {
+		return 0, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: fmt.Sprintf("user %q does not exist", username)}
+	}
+	uidMin := readUIDMin()
+	if uid != *expected {
+		return 0, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("user %q has UID %d, expected UID %d; account left untouched", username, uid, *expected)}
+	}
+	if uid < uidMin {
+		return 0, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("user %q has system UID %d below UID_MIN %d; account left untouched", username, uid, uidMin)}
+	}
+	return uid, nil
+}
+
+var currentOwnedUID = func(ctx context.Context, username string) (uint32, error) {
+	uidOutput, err := execCommandContext(ctx, "id", "-u", username).Output()
+	if err != nil {
+		return 0, err
+	}
+	uid, err := strconv.ParseUint(strings.TrimSpace(string(uidOutput)), 10, 32)
+	return uint32(uid), err
+}
+
+func readUIDMin() uint32 {
+	data, err := os.ReadFile(loginDefsPath)
+	if err != nil {
+		return 1000
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(strings.SplitN(line, "#", 2)[0])
+		if len(fields) == 2 && fields[0] == "UID_MIN" {
+			if n, err := strconv.ParseUint(fields[1], 10, 32); err == nil {
+				return uint32(n)
+			}
+		}
+	}
+	return 1000
 }
 
 // userdelAttempts is how many times runUserdel runs userdel while the account
