@@ -180,6 +180,8 @@ function humanizeErrorCode(code: string): string {
     admin_cannot_host: "Admins can't host domains — create a regular user first",
     os_user_exists:
       "A server account with this name already exists and was not created by the panel. Choose a different username.",
+    os_account_exists:
+      "A server account with this name already exists and was not created by the panel. Choose a different username.",
     admin_has_no_os_account: "This user is an admin and has no OS account",
     cannot_delete_self: "You can't delete your own account",
     cannot_delete_last_admin: "Can't delete the last admin",
