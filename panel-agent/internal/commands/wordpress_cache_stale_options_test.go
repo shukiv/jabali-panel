@@ -61,7 +61,7 @@ func TestStaleOptionsRepairPrefixAndOutputHandling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.HasPrefix(plain, "$jabali_repair") || !strings.HasPrefix(repair, "$jabali_repair = true;\n") {
+	if strings.HasPrefix(plain, "$") || strings.HasPrefix(repair, "$") || strings.Contains(plain, "${") || strings.Contains(repair, "${") {
 		t.Fatalf("unexpected repair prefix: plain=%q repair=%q", plain[:min(40, len(plain))], repair[:min(60, len(repair))])
 	}
 
@@ -75,13 +75,13 @@ func TestStaleOptionsRepairPrefixAndOutputHandling(t *testing.T) {
 	if _, err := wordpressCacheStaleOptionsHandler(context.Background(), json.RawMessage(`{"os_user":"u","install_path":"/site"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if strings.HasPrefix(seenCode, "$jabali_repair") {
+	if strings.HasPrefix(seenCode, "$") {
 		t.Fatal("non-repair request selected repair PHP")
 	}
 	if _, err := wordpressCacheStaleOptionsHandler(context.Background(), json.RawMessage(`{"os_user":"u","install_path":"/site","repair":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(seenCode, "$jabali_repair = true;") {
+	if !strings.HasPrefix(seenCode, "if (true) { $jabali_repair = true; }") {
 		t.Fatal("repair request did not select repair PHP")
 	}
 
@@ -104,6 +104,35 @@ func TestStaleOptionsRepairPrefixAndOutputHandling(t *testing.T) {
 	result, ok := got.(map[string]any)
 	if err != nil || !ok || result["checked"] != false || result["detail"] != "wp failed" {
 		t.Fatalf("wp failure = %#v, %v; want unchecked result with detail", got, err)
+	}
+}
+
+func TestRunWPAsTenantOutRejectsUnsafeEvalCode(t *testing.T) {
+	for _, code := range []string{"$flag = true;", "if (${FLAG}) {}"} {
+		_, err := runWPAsTenantOut(context.Background(), "tenant", "/site", "eval", code)
+		if err == nil || !strings.Contains(err.Error(), "unsafe for systemd-run argv expansion") {
+			t.Errorf("code %q: error = %v, want clear argv-expansion rejection", code, err)
+		}
+	}
+}
+
+func TestStaleOptionsRepairCodeIsSingleSafeSystemdArgvElement(t *testing.T) {
+	code, err := staleOptionsPHP(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := buildSystemdRunCmd(context.Background(), "tenant", "wp", "eval", code, "--skip-plugins", "--skip-themes", "--path=/site")
+	idx := -1
+	for i, arg := range cmd.Args {
+		if arg == code {
+			if idx != -1 {
+				t.Fatal("repair PHP appears multiple times in systemd-run argv")
+			}
+			idx = i
+		}
+	}
+	if idx < 0 || strings.HasPrefix(cmd.Args[idx], "$") || strings.Contains(cmd.Args[idx], "${") {
+		t.Fatalf("repair PHP is not one safe systemd-run argv element: %q", cmd.Args)
 	}
 }
 
@@ -150,6 +179,11 @@ $wpdb = new StubDB();
 		{name: "no external cache", setup: "$ext = false;", stale: 0},
 		{name: "nothing cached", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'1','autoload'=>'yes'), array('option_name'=>'b','option_value'=>'2','autoload'=>'yes')); $cache = array('alloptions' => false);", stale: 0},
 		{name: "equal", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'v','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>'v'));", stale: 0},
+		{name: "cached true scalar", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'1','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>true));", stale: 0},
+		{name: "cached false scalar", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>false));", stale: 0},
+		{name: "cached integer scalar", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'5','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>5));", stale: 0},
+		{name: "cached array matches serialized database value", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'a:1:{i:0;s:1:\"x\";}','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>array('x')));", stale: 0},
+		{name: "differing strings", setup: "$dbRows = array(array('option_name'=>'a','option_value'=>'b','autoload'=>'yes')); $cache = array('alloptions'=>array('a'=>'a'));", stale: 1, names: "a"},
 		{name: "differing value", setup: "$dbRows = array(array('option_name'=>'secret','option_value'=>'DB_SECRET','autoload'=>'yes')); $cache = array('alloptions'=>array('secret'=>'OLD_SECRET'));", stale: 1, names: "secret", value: "OLD_SECRET"},
 		{name: "stale array option", setup: "$dbRows = array(array('option_name'=>'active_plugins','option_value'=>'a:1:{i:0;s:3:\"old\";}','autoload'=>'yes')); $cache = array('alloptions'=>array('active_plugins'=>array('new')));", stale: 1, names: "active_plugins", checkValueSQL: true},
 		{name: "serialized object value does not fatal", setup: "$object = (object) array('x'=>1); $serialized = serialize($object); $dbRows = array(array('option_name'=>'object_opt','option_value'=>$serialized,'autoload'=>'yes')); $cache = array('alloptions'=>array('object_opt'=>$object));", stale: 0, checkValueSQL: true},

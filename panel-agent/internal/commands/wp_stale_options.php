@@ -36,7 +36,17 @@ foreach ((array) $rows as $row) {
 $stale = array();
 foreach ($cached as $name => $value) {
     $name = (string) $name;
-    $cached_value = is_string($value) ? $value : maybe_serialize($value);
+    if (is_string($value)) {
+        $cached_value = $value;
+    } elseif (is_array($value) || is_object($value)) {
+        $cached_value = maybe_serialize($value);
+    } elseif ($value === true) {
+        $cached_value = '1';
+    } elseif ($value === false || $value === null) {
+        $cached_value = '';
+    } else {
+        $cached_value = (string) $value;
+    }
     if (!array_key_exists($name, $autoloaded) || $cached_value !== $autoloaded[$name]) {
         $stale[$name] = true;
     }
