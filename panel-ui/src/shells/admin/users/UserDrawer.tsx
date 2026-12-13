@@ -6,7 +6,7 @@
 //
 // Validation rules mirror the server's so the form rejects early.
 // Password on edit is optional — blank means "keep current".
-import { Button, Drawer, Form, Grid, Input, Modal, Select, Space, Spin, Switch, Typography } from "antd";
+import { Button, Drawer, Form, Grid, Input, Select, Space, Spin, Switch, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { userLabel } from "./userLabel";
 import { adminLinks } from "../../../components/admin/entityLinks";
@@ -110,7 +110,7 @@ export function UserDrawer({ open, onClose, editingId }: UserDrawerProps) {
       } else {
         const created = await create.mutateAsync(values);
         if (created.provision_warning) {
-          Modal.warning({
+          feedback.modal.warning({
             title: "User created with a provisioning warning",
             content: (
               <>

@@ -9,7 +9,16 @@ vi.mock("../../../hooks/useQueries", () => ({
   useUpdateMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("../../../hooks/useSelectQuery", () => ({ useSelectQuery: () => ({ options: [], isLoading: false }) }));
-vi.mock("../../../lib/feedback", () => ({ feedback: { message: { success: vi.fn(), error: vi.fn() } } }));
+vi.mock("../../../lib/feedback", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../lib/feedback")>();
+  return {
+    ...actual,
+    feedback: {
+      ...actual.feedback,
+      message: { success: vi.fn(), error: vi.fn() },
+    },
+  };
+});
 
 import { UserDrawer } from "./UserDrawer";
 
