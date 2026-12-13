@@ -92,10 +92,21 @@ func TestUserRole_DisablesAPIKeys(t *testing.T) {
 func TestUserRole_KeepsThePrincipalEnumerationLockdown(t *testing.T) {
 	got := userRoleDisabledPermissions(t)
 	for _, p := range []string{"jmapPrincipalQuery", "jmapPrincipalQueryChanges", "jmapPrincipalChanges",
+		"jmapPrincipalGetAvailability",
 		"davPrincipalList", "davPrincipalMatch", "davPrincipalSearch", "davPrincipalSearchPropSet"} {
 		if !got[p] {
 			t.Errorf("User role does not disable %s", p)
 		}
+	}
+}
+
+func TestUserRole_PrincipalGetIsVersionGated(t *testing.T) {
+	base := userRolePermSet(t, shRoleBaseRe)
+	if !base["jmapPrincipalGetAvailability"] {
+		t.Error("base set does not disable jmapPrincipalGetAvailability")
+	}
+	if base["jmapPrincipalGet"] {
+		t.Error("base set disables jmapPrincipalGet, which is only needed on Stalwart 0.x")
 	}
 }
 
