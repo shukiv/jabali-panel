@@ -32,9 +32,9 @@ Most steps complete within five seconds; PHP pool and nginx vhost converge on th
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| "A server account with this name already exists and was not created by the panel." | A server account with that name exists that the panel didn't create. | Pick another username. |
-| "Username already in use" | Another panel user already has that username. | Pick another username. |
-| "Primary domain already exists" | Another user already owns the domain. | Delete the existing domain first or pick another. |
+| "an account named <name> already exists on this server; choose another username" | A server account with that name exists that the panel didn't create. | Pick another username. |
+| "username taken" | Another panel user already has that username. | Pick another username. |
+| "That domain is already taken" | Another user already owns the domain. | Delete the existing domain first or pick another. |
 | Quota cannot be set | Filesystem mounted without `usrquota` / `grpquota` options. | See [troubleshooting](../troubleshooting.md). |
 
 ## CLI
