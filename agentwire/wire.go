@@ -63,6 +63,7 @@ const (
 	CodeInvalidArgument  = "invalid_argument"
 	CodeNotFound         = "not_found"
 	CodeAlreadyExists    = "already_exists"
+	CodeHomeMissing      = "home_missing"
 	CodePermissionDenied = "permission_denied"
 	CodeUnavailable      = "unavailable"
 	// CodeUpstreamUnavailable: the agent itself is fine but an external

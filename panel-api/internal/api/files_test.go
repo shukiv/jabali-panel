@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -112,6 +113,15 @@ func TestFilesList_HappyPath(t *testing.T) {
 	}
 	if agent.callCount != 1 {
 		t.Fatalf("agent calls: got %d want 1", agent.callCount)
+	}
+}
+
+func TestAgentErrorCode_HomeMissing(t *testing.T) {
+	if got := agentErrorCode(errors.New("agent: not_found: home_missing: user home folder does not exist")); got != "home_missing" {
+		t.Fatalf("agentErrorCode() = %q, want home_missing", got)
+	}
+	if got := agentErrorStatus(errors.New("agent: not_found: home_missing: user home folder does not exist")); got != http.StatusNotFound {
+		t.Fatalf("agentErrorStatus() = %d, want %d", got, http.StatusNotFound)
 	}
 }
 

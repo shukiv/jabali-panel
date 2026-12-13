@@ -178,7 +178,8 @@ function humanizeErrorCode(code: string): string {
     domain_already_exists: "That domain is already taken",
     domain_quota_exceeded: "Your plan doesn't allow more domains",
     admin_cannot_host: "Admins can't host domains — create a regular user first",
-    os_user_exists: "A Linux user with that name already exists",
+    os_user_exists:
+      "A server account with this name already exists and was not created by the panel. Choose a different username.",
     admin_has_no_os_account: "This user is an admin and has no OS account",
     cannot_delete_self: "You can't delete your own account",
     cannot_delete_last_admin: "Can't delete the last admin",
@@ -193,6 +194,11 @@ function humanizeErrorCode(code: string): string {
     internal: "Something went wrong on the server",
     agent_error:
       "The server's host agent failed — details are in the server logs (journalctl -u jabali-panel / -u jabali-agent)",
+    home_missing:
+      "This account's home folder is missing on the server. An administrator can recreate it with Reprovision on the user's page.",
+    agent_unavailable: "The server agent is unavailable — try again shortly",
+    cannot_derive_username: "This user has no server username and cannot be reprovisioned",
+    password_too_long: "The password is too long for the server account",
     upload_unreachable:
       "The server could not reach the report upload service (enclosed.jabali-panel.com) — check outbound HTTPS/DNS from the server, then retry",
     agent_timeout: "The operation timed out on the server — try again shortly",

@@ -39,6 +39,10 @@ type filesListResponse struct {
 }
 
 func filesListHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	return filesListHandlerWithScope(ctx, params, fileScopeFor)
+}
+
+func filesListHandlerWithScope(ctx context.Context, params json.RawMessage, scopeFor func(context.Context, string, string, bool) (*filesafe.Scope, error)) (any, error) {
 	var p filesListParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{
@@ -62,14 +66,16 @@ func filesListHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 
 	// Create filesafe scope with user's home directory
-	scope, err := fileScopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
+	scope, err := scopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to create scope: %v", err),
 		}
 	}
-
+	if !p.AdminRoot && len(scope.OwnedDocroots) == 0 {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to inspect home: user scope has no owned docroots"}
+	}
 	// String-gate the path; the listing is escape-proof — the directory is
 	// opened under openat2 RESOLVE_BENEATH and every entry is fstatat'd against
 	// that fd with AT_SYMLINK_NOFOLLOW, so neither the dir nor any entry can be
@@ -79,6 +85,15 @@ func filesListHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("path validation failed: %v", err),
+		}
+	}
+	if !p.AdminRoot {
+		home, err := scope.ExistsInScope(scope.OwnedDocroots[0])
+		if err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to inspect home: %v", err)}
+		}
+		if home == nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: "home_missing: user home folder does not exist"}
 		}
 	}
 

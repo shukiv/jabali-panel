@@ -5,6 +5,7 @@
 ## What you can do
 
 - **Browse** anywhere inside your home directory (`/home/<your-username>`). The manager refuses to navigate above the root; symlinks pointing outside are not followed.
+- If the home folder is missing, the page says so and directs you to ask an administrator to use **Reprovision** on your user page.
 - **Upload** by drag-and-drop. Multiple files at once; chunked transfer for large files. Per-file size is capped by your package's `upload_max_filesize` (the same limit your PHP scripts see).
 - **Download** a single file, or select multiple to download as a zip.
 - **Create** new files and directories.

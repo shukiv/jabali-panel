@@ -450,6 +450,8 @@ func agentErrorStatus(err error) int {
 		return http.StatusBadRequest
 	case strings.Contains(msg, "already_exists"):
 		return http.StatusConflict
+	case strings.Contains(msg, "home_missing"):
+		return http.StatusNotFound
 	case strings.Contains(msg, "no such file"),
 		strings.Contains(msg, "not_found"):
 		return http.StatusNotFound
@@ -473,6 +475,8 @@ func agentErrorCode(err error) string {
 		return "disk_full"
 	case strings.Contains(msg, "already_exists"):
 		return "already_exists"
+	case strings.Contains(msg, "home_missing"):
+		return "home_missing"
 	// JAB-367: surface the admin FM write-allow-list codes distinctly (was
 	// "agent_error") so the SPA renders the right message AND the agent path
 	// matches the API-side pre-check's envelope for the same violation.

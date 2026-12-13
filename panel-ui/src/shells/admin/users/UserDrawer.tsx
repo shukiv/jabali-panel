@@ -6,9 +6,10 @@
 //
 // Validation rules mirror the server's so the form rejects early.
 // Password on edit is optional — blank means "keep current".
-import { Button, Drawer, Form, Grid, Input, Select, Space, Spin, Switch } from "antd";
+import { Button, Drawer, Form, Grid, Input, Modal, Select, Space, Spin, Switch, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { userLabel } from "./userLabel";
+import { adminLinks } from "../../../components/admin/entityLinks";
 import { useEffect } from "react";
 
 import { CheckOutlined, CloseOutlined } from "@icons";
@@ -41,7 +42,7 @@ type UserRecord = UserFormInput & {
   id: string;
 };
 
-type UserCreated = { id: string };
+type UserCreated = { id: string; provision_warning?: string };
 
 export interface UserDrawerProps {
   open: boolean;
@@ -107,8 +108,23 @@ export function UserDrawer({ open, onClose, editingId }: UserDrawerProps) {
         await update.mutateAsync({ id: editingId, input: payload });
         feedback.message.success("User updated");
       } else {
-        await create.mutateAsync(values);
-        feedback.message.success("User created");
+        const created = await create.mutateAsync(values);
+        if (created.provision_warning) {
+          Modal.warning({
+            title: "User created with a provisioning warning",
+            content: (
+              <>
+                <p>The account was saved, but its server account and home folder were not created.</p>
+                <Typography.Paragraph type="secondary">{created.provision_warning}</Typography.Paragraph>
+                <p>
+                  Open the user's page and use Reprovision to create them: <a href={adminLinks.user(created.id)}>Reprovision user</a>.
+                </p>
+              </>
+            ),
+          });
+        } else {
+          feedback.message.success("User created");
+        }
       }
       onClose();
     } catch (err) {
