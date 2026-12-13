@@ -5,7 +5,7 @@
 // the Redis ACL user/keyspace drifts, or the socket is unreachable. This sweeps
 // every cache-enabled install, asks the agent to run `wp jabali-cache verify`
 // (which exercises the whole stack as the tenant), and reports the drifted
-// ones. With --repair it re-runs the panel's idempotent SetApplicationCache —
+// ones. With --repair it clears stale option cache entries and re-runs the panel's idempotent SetApplicationCache for health drift —
 // the exact enable path — to re-stamp constants, re-provision the ACL, and
 // re-verify. Operator-run (manual or a systemd timer); no reconciler hot-loop.
 package main
@@ -278,6 +278,7 @@ func newAppCacheDoctorCmd() *cobra.Command {
 						r.Healthy = hv.Healthy
 						r.Detail = hv.Detail
 					}
+					healthDrift := !r.Healthy
 
 					staleCtx, staleCancel := context.WithTimeout(ctx, 90*time.Second)
 					staleRaw, staleErr := cacheDoctorStaleOptions(staleCtx, installPath, *u.Username, repair)
@@ -326,8 +327,12 @@ func newAppCacheDoctorCmd() *cobra.Command {
 					if !r.Healthy {
 						drifted++
 						if repair {
-							rErr := api.SetApplicationCache(ctx, repairCfg, in.ID, true, true, "")
-							if rErr != nil {
+							if !healthDrift {
+								r.Repaired = r.StaleRepaired
+								if r.Repaired {
+									repaired++
+								}
+							} else if rErr := cacheDoctorSetApplicationCache(ctx, repairCfg, in.ID, true, true, ""); rErr != nil {
 								r.RepairErr = rErr.Error()
 								failed++
 							} else {

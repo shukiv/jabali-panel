@@ -377,6 +377,12 @@ func runWPAsTenant(ctx context.Context, osUser, installPath string, args ...stri
 }
 
 func runWPAsTenantOut(ctx context.Context, osUser, installPath string, args ...string) (string, error) {
+	if len(args) > 1 && args[0] == "eval" {
+		code := args[1]
+		if strings.HasPrefix(code, "$") || strings.Contains(code, "${") {
+			return "", fmt.Errorf("refusing wp eval code unsafe for systemd-run argv expansion")
+		}
+	}
 	full := append([]string{"wp"}, args...)
 	full = append(full, "--path="+installPath)
 	cmd := buildSystemdRunCmd(ctx, osUser, full...)

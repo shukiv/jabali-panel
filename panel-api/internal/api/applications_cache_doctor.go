@@ -27,6 +27,8 @@ import (
 // install can't stall the whole sweep.
 const cacheDoctorInstallCallTimeout = 90 * time.Second
 
+var cacheDoctorSetApplicationCache = SetApplicationCache
+
 // cacheDoctorSweepTimeout bounds the whole background sweep.
 const cacheDoctorSweepTimeout = 30 * time.Minute
 
@@ -300,6 +302,7 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 			item.Error = "configuration is correct but nothing is being cached — " + res.Reason
 		}
 	}
+	healthDrift := item.Drifted
 
 	staleCtx, staleCancel := context.WithTimeout(ctx, cacheDoctorInstallCallTimeout)
 	staleRaw, staleErr := h.cfg.Agent.Call(staleCtx, "wordpress.cache_stale_options", map[string]any{
@@ -349,14 +352,21 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 	if !item.Drifted {
 		return item
 	}
-	if health.Detail != "" {
+	if healthDrift && health.Detail != "" {
 		item.Error = health.Detail
 	}
 
 	if kind == models.CacheDoctorKindRepair {
+		if !healthDrift {
+			item.Repaired = item.StaleRepaired
+			if item.Repaired {
+				item.Error = ""
+			}
+			return item
+		}
 		// Re-run the idempotent enable path — re-stamps constants, re-provisions
 		// the ACL, re-verifies. Same call the CLI cache-doctor --repair makes.
-		if rErr := SetApplicationCache(ctx, h.cfg, in.ID, true, true, actorUserID); rErr != nil {
+		if rErr := cacheDoctorSetApplicationCache(ctx, h.cfg, in.ID, true, true, actorUserID); rErr != nil {
 			item.Error = "repair failed: " + rErr.Error()
 			return item
 		}
