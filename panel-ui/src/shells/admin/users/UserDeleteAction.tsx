@@ -1,7 +1,7 @@
 // UserDeleteAction — controlled destructive confirmation modal.
-// There is no longer a "preserve files" mode; deleting a user always
-// removes everything they own (domains, databases, mailboxes, cron
-// jobs, OS account, /home, related rows). Parent (UserList RowActions)
+// There is no longer a "preserve files" mode; deleting a user removes
+// everything they own, with OS account and /home removal limited to
+// accounts created by the panel. Parent (UserList RowActions)
 // drives `open` via its dropdown menu.
 import { useState } from "react";
 import { Button, Modal } from "antd";
@@ -36,9 +36,15 @@ export const UserDeleteAction = ({
   const handleDelete = async () => {
     setIsLoading(true);
     try {
-      await apiClient.delete(`/users/${encodeURIComponent(recordItemId)}`);
+      const { data } = await apiClient.delete(`/users/${encodeURIComponent(recordItemId)}`);
 
-      feedback.message.success(`User "${userLabel}" and all related data deleted`);
+      if (data?.os_account_left_in_place) {
+        feedback.message.success(
+          `User "${userLabel}" deleted; server account left in place (not created by the panel)`,
+        );
+      } else {
+        feedback.message.success(`User "${userLabel}" and all related data deleted`);
+      }
 
       // Invalidate every ["list", "users", *] variant so admin tabs
       // and the parent badge counters all refetch after a delete.
@@ -87,7 +93,7 @@ export const UserDeleteAction = ({
         <li>All mailboxes, forwarders, and Stalwart mail accounts</li>
         <li>All cron jobs, applications, SSH keys</li>
         <li>
-          The OS account <code>{osAccount}</code> and <code>/home/{osAccount}</code>
+          The server account <code>{osAccount}</code> and <code>/home/{osAccount}</code>, if created by the panel
         </li>
         <li>The Kratos identity (login record)</li>
       </ul>

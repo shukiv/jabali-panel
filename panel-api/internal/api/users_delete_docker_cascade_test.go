@@ -95,7 +95,7 @@ func TestUserDelete_TearsDownDockerApps(t *testing.T) {
 	})
 
 	rec := doJSON(t, r, http.MethodDelete, "/api/v1/users/"+victim.ID, nil)
-	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 
 	if !ag.calledDelete("memos-victim-notes") {
 		t.Errorf("expected docker_app.delete for memos-victim-notes; got slugs=%v", ag.slugs())

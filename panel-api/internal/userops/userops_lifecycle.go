@@ -674,7 +674,8 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 			"event", "user_deleted",
 			"actor_id", actor,
 			"target_id", id,
-			"target_email", target.Email)
+			"target_email", target.Email,
+			"os_account_left_in_place", username != "" && target.LinuxUID == nil)
 	}
 	return nil
 }

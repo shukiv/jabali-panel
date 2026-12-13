@@ -1,9 +1,12 @@
 package userops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -125,6 +128,21 @@ func TestDeleteCascade_NoRecordedUID_LeavesOSAccountAndDeletesRow(t *testing.T) 
 	}
 	if log.has("user.delete") || users.deleted != "u1" {
 		t.Fatalf("steps=%v deleted=%q, want row removed without user.delete", log.snapshot(), users.deleted)
+	}
+}
+
+func TestDeleteCascade_AuditReportsOSAccountLeftInPlace(t *testing.T) {
+	var logOutput bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logOutput, nil))
+	users := &osTeardownUsers{log: &osTeardownLog{}}
+	target := &models.User{ID: "u1", Username: strptr("alice")}
+
+	if err := DeleteCascade(context.Background(), Deps{Users: users, Log: logger}, DeleteDeps{SyncOSTeardown: true}, target, "cli"); err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	got := logOutput.String()
+	if !strings.Contains(got, `event=user_deleted`) || !strings.Contains(got, `os_account_left_in_place=true`) {
+		t.Fatalf("audit does not accurately report account disposition: %s", got)
 	}
 }
 

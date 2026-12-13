@@ -646,6 +646,14 @@ func (h *userHandler) delete(c *gin.Context) {
 		return
 	}
 
+	if target.Username != nil && *target.Username != "" && target.LinuxUID == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"deleted":                  target.ID,
+			"os_account_left_in_place": true,
+			"warning":                  "server account left in place (not created by the panel)",
+		})
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 

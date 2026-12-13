@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -37,6 +38,7 @@ func TestCLITree_NoDuplicateSiblingNames(t *testing.T) {
 // false-positive on the legitimately inline-initialising commands).
 func TestCLITree_StatefulCommandsHavePreRunE(t *testing.T) {
 	paths := [][]string{
+		{"user", "check-os-accounts"},
 		{"user", "suspend"},
 		{"user", "unsuspend"},
 		{"session", "list"},
@@ -59,6 +61,10 @@ func TestCLITree_StatefulCommandsHavePreRunE(t *testing.T) {
 		if cmd.PreRunE == nil {
 			t.Errorf("command %q has no PreRunE — it will run on nil shared state (JAB-272)", strings.Join(p, " "))
 		}
+	}
+	check, _, err := root.Find([]string{"user", "check-os-accounts"})
+	if err == nil && check.PreRunE != nil && reflect.ValueOf(check.PreRunE).Pointer() != reflect.ValueOf(requireDBAndAgent).Pointer() {
+		t.Fatal("user check-os-accounts must use requireDBAndAgent to initialize the shared agent client")
 	}
 }
 

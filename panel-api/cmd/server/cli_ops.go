@@ -52,32 +52,32 @@ func listUsersDirect(ctx context.Context) ([]models.User, error) {
 // The purgeHome param is kept on the signature for source-compat but is
 // always treated as true. Caller is responsible for the "don't delete
 // yourself" check (CLI runs as root, no authenticated caller).
-func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) error {
+func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool, error) {
 	if err := initConfig(); err != nil {
-		return err
+		return false, err
 	}
 	if err := initDB(); err != nil {
-		return err
+		return false, err
 	}
 	if err := initAgent(); err != nil {
-		return err
+		return false, err
 	}
 
 	users := userRepo()
 	target, err := users.FindByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return fmt.Errorf("user %q not found", userID)
+			return false, fmt.Errorf("user %q not found", userID)
 		}
-		return fmt.Errorf("lookup user: %w", err)
+		return false, fmt.Errorf("lookup user: %w", err)
 	}
 	if target.IsAdmin {
 		n, err := users.CountAdmins(ctx)
 		if err != nil {
-			return fmt.Errorf("count admins: %w", err)
+			return false, fmt.Errorf("count admins: %w", err)
 		}
 		if n <= 1 {
-			return fmt.Errorf("refusing to delete the last admin (would lock out the panel)")
+			return false, fmt.Errorf("refusing to delete the last admin (would lock out the panel)")
 		}
 	}
 
@@ -88,7 +88,7 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) error 
 	// cache-ACL revocation, PostgreSQL role handling, and port-allocation
 	// release, and it dropped the panel row even when a MariaDB drop failed —
 	// leaving invisible orphans. The cascade owns the whole ordered teardown
-	// (domains → MariaDB → docker(blocking) → kratos → redis → row → OS+home).
+	// (domains → MariaDB → docker(blocking) → kratos → redis → row → verified OS+home).
 	var caller userops.AgentCaller
 	if sharedAgent != nil {
 		caller = sharedAgent
@@ -111,26 +111,26 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) error 
 	}
 	deleteDeps := cliDeleteDeps()
 	// purgeHome is always true for `jabali user delete` (destructive by
-	// contract); DeleteCascade removes the home + OS account unconditionally.
+	// contract); DeleteCascade removes the home + OS account only when ownership is recorded or verified.
 	_ = purgeHome
 	if err := userops.DeleteCascade(ctx, deps, deleteDeps, target, "cli"); err != nil {
 		var dte *userops.DockerTeardownError
 		if errors.As(err, &dte) {
-			return fmt.Errorf("refusing to delete %s: Docker app teardown failed for %s — resolve on the host and retry",
+			return false, fmt.Errorf("refusing to delete %s: Docker app teardown failed for %s — resolve on the host and retry",
 				userID, strings.Join(dte.Slugs, ", "))
 		}
 		var dbe *userops.DBCleanupError
 		if errors.As(err, &dbe) {
-			return fmt.Errorf("account KEPT: MariaDB object(s) %v could not be dropped — deleting now would orphan them; retry once the agent is healthy",
+			return false, fmt.Errorf("account KEPT: MariaDB object(s) %v could not be dropped — deleting now would orphan them; retry once the agent is healthy",
 				dbe.Objects)
 		}
 		var ote *userops.OSTeardownError
 		if errors.As(err, &ote) {
-			return fmt.Errorf("user row KEPT: %v — fix that on the host, then run `jabali user delete %s` again", ote, userID)
+			return false, fmt.Errorf("user row KEPT: %v — fix that on the host, then run `jabali user delete %s` again", ote, userID)
 		}
-		return err
+		return false, err
 	}
-	return nil
+	return target.Username != nil && *target.Username != "" && target.LinuxUID == nil, nil
 }
 
 // cliDeleteDeps are the cascade collaborators for `jabali user delete`.

@@ -46,9 +46,10 @@ func newUserCmd() *cobra.Command {
 
 func newUserCheckOSAccountsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "check-os-accounts",
-		Short: "Check panel users against their server accounts without changing anything",
-		Args:  cobra.NoArgs,
+		Use:     "check-os-accounts",
+		Short:   "Check panel users against their server accounts without changing anything",
+		Args:    cobra.NoArgs,
+		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if sharedAgent == nil {
 				return fmt.Errorf("agent client unavailable")
@@ -279,7 +280,7 @@ func newUserDeleteCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "delete <email|username|user-id>",
-		Short: "Delete a user — destructive: domains, databases, mailboxes, OS account, /home, all related rows.",
+		Short: "Delete a user — removes owned data and any server account created by the panel.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			lookup := strings.TrimSpace(args[0])
@@ -304,21 +305,26 @@ func newUserDeleteCmd() *cobra.Command {
 
 			if !force {
 				home := "/home/" + strOr(target.Username, "<no-home>")
-				msg := fmt.Sprintf("Delete user %s (%s)? This will permanently remove %s, all owned domains, databases, mailboxes, cron jobs, and the OS account.",
+				msg := fmt.Sprintf("Delete user %s (%s)? This will permanently remove %s, all owned domains, databases, mailboxes, and cron jobs. The server account and home are removed only if created by the panel.",
 					target.ID, target.Email, home)
 				if err := confirmOrAbort(cmd, os.Stdin, msg, "--force"); err != nil {
 					return err
 				}
 			}
 
-			if err := deleteUserDirect(ctx, userID, true); err != nil {
+			osAccountLeftInPlace, err := deleteUserDirect(ctx, userID, true)
+			if err != nil {
 				return err
 			}
 
 			if jsonOutput {
-				return printJSON(map[string]string{"deleted": userID})
+				out := map[string]any{"deleted": userID, "os_account_left_in_place": osAccountLeftInPlace}
+				if osAccountLeftInPlace {
+					out["warning"] = "server account left in place (not created by the panel)"
+				}
+				return printJSON(out)
 			}
-			fmt.Printf("Deleted user %s (%s) — /home + DB + mail + OS account removed.\n", target.ID, target.Email)
+			fmt.Println(userDeleteSuccessMessage(target, osAccountLeftInPlace))
 			return nil
 		},
 	}
@@ -326,6 +332,16 @@ func newUserDeleteCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false, "skip confirmation prompt")
 
 	return cmd
+}
+
+func userDeleteSuccessMessage(target *models.User, osAccountLeftInPlace bool) string {
+	if osAccountLeftInPlace {
+		return fmt.Sprintf("Deleted user %s (%s) — panel data removed; server account left in place (not created by the panel).", target.ID, target.Email)
+	}
+	if target.Username == nil || *target.Username == "" {
+		return fmt.Sprintf("Deleted user %s (%s) — panel data removed.", target.ID, target.Email)
+	}
+	return fmt.Sprintf("Deleted user %s (%s) — /home + DB + mail + OS account removed.", target.ID, target.Email)
 }
 
 // ---- password ----
