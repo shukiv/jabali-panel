@@ -73,7 +73,7 @@ func fireNginxConfigInvalid(ctx context.Context, d Deps, detail string) {
 		Title:     "nginx config invalid — reloads rejected",
 		Body: "`nginx -t` is failing on the host: every reload is rejected and " +
 			"nginx is serving a stale config (wrong/expired cert, sites down). " +
-			"Self-heal: `sudo jabali repair --auto` (nginx-config-invalid). " +
+			"Self-heal: `sudo jabali repair --auto` (nginx-config-invalid). (nginx-t) " +
 			"Detail: " + detail,
 		Deeplink: "/admin/server-status",
 	})
