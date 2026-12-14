@@ -104,11 +104,11 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 		if !reseller.IsReseller || reseller.IsAdmin {
 			return ErrResellerNotEligible
 		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&customer, "id = ?", userID).Error; err != nil {
+			return translate(err)
+		}
 		if resellerID == userID {
 			return ErrCustomerSelf
-		}
-		if err := tx.First(&customer, "id = ?", userID).Error; err != nil {
-			return translate(err)
 		}
 		if customer.IsAdmin {
 			return ErrCustomerAdmin
@@ -132,7 +132,20 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 		if allowed == 0 {
 			return ErrPackageNotAllowed
 		}
-		return checkAllocation(tx, resellerID, *customer.PackageID, "")
+		if err := checkAllocation(tx, resellerID, *customer.PackageID, ""); err != nil {
+			return err
+		}
+		res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+			"parent_user_id": resellerID,
+			"updated_at":     time.Now().UTC(),
+		})
+		if res.Error != nil {
+			return translate(res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return ErrNotFound
+		}
+		return nil
 	})
 }
 
@@ -144,8 +157,27 @@ func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, pa
 		if err := tx.First(&customer, "id = ?", userID).Error; err != nil {
 			return translate(err)
 		}
+		initialParent := customer.ParentUserID
+		var reseller models.User
+		if initialParent != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", *initialParent).Error; err != nil {
+				return translate(err)
+			}
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&customer, "id = ?", userID).Error; err != nil {
+			return translate(err)
+		}
+		if !sameParent(initialParent, customer.ParentUserID) {
+			if customer.ParentUserID != nil {
+				return ErrCustomerOtherParent
+			}
+			// The customer was detached while this request waited for the
+			// reseller lock. Its package now belongs to the ordinary user
+			// update path, but we already hold the row lock, so write it here.
+			return updateCustomerPackage(tx, userID, packageID)
+		}
 		if customer.ParentUserID == nil {
-			return nil
+			return updateCustomerPackage(tx, userID, packageID)
 		}
 		if customer.IsAdmin {
 			return ErrCustomerAdmin
@@ -153,17 +185,13 @@ func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, pa
 		if customer.IsReseller {
 			return ErrCustomerReseller
 		}
-		resellerID := *customer.ParentUserID
-		var reseller models.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
-			return translate(err)
-		}
 		if !reseller.IsReseller || reseller.IsAdmin {
 			return ErrResellerNotEligible
 		}
 		if packageID == nil || *packageID == "" {
 			return ErrCustomerNeedsPackage
 		}
+		resellerID := *initialParent
 		var allowed int64
 		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *packageID).Count(&allowed).Error; err != nil {
 			return err
@@ -181,8 +209,29 @@ func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, pa
 		if old == *packageID {
 			return nil
 		}
-		return tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{"package_id": packageID, "updated_at": time.Now().UTC()}).Error
+		return updateCustomerPackage(tx, userID, packageID)
 	})
+}
+
+func sameParent(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func updateCustomerPackage(tx *gorm.DB, userID string, packageID *string) error {
+	res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"package_id": packageID,
+		"updated_at": time.Now().UTC(),
+	})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func checkAllocation(tx *gorm.DB, resellerID, newPackageID, excludedUserID string) error {

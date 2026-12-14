@@ -247,3 +247,96 @@ func TestUserRepository_Update_NeverWritesResellerColumns(t *testing.T) {
 	require.NoError(t, repository.NewUserRepository(gdb).Update(context.Background(), u))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestSetCustomerPackageWritesWhenCustomerWasDetached(t *testing.T) {
+	gdb, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\?").
+		WithArgs("customer", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
+			AddRow("customer", nil, false, false, "old-package"))
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? AND `users`\\.`id` = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("customer", "customer", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
+			AddRow("customer", nil, false, false, "old-package"))
+	mock.ExpectExec("UPDATE `users` SET `package_id`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs("new-package", sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	err := repository.NewResellerRepository(gdb).SetCustomerPackage(context.Background(), "customer", packagePtr("new-package"))
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestAttachCustomerLocksAndSetsParentInTransaction(t *testing.T) {
+	gdb, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("reseller", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow("reseller", true, false))
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("customer", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
+			AddRow("customer", nil, false, false, "package"))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `reseller_packages` WHERE reseller_id = \\? AND package_id = \\?").
+		WithArgs("reseller", "package").
+		WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(1))
+	mock.ExpectQuery("SELECT \\* FROM `reseller_quotas` WHERE reseller_id = \\? LIMIT \\?").
+		WithArgs("reseller", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"reseller_id", "max_accounts", "max_disk_mb", "max_bandwidth_mb"}).AddRow("reseller", 1, 100, 200))
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY `hosting_packages`\\.`id` LIMIT \\?").
+		WithArgs("package", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "disk_quota_mb", "bandwidth_quota_mb"}).AddRow("package", 100, 200))
+	mock.ExpectQuery("(?s)SELECT COUNT\\(\\*\\) AS accounts.*FROM users AS c.*").
+		WithArgs("reseller").
+		WillReturnRows(sqlmock.NewRows([]string{"accounts", "disk", "bandwidth"}).AddRow(0, 0, 0))
+	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs("reseller", sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	err := repository.NewResellerRepository(gdb).AttachCustomer(context.Background(), "reseller", "customer")
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestAttachCustomerPersistsParentInTransaction(t *testing.T) {
+	gdb, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("reseller", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow("reseller", true, false))
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\?( FOR UPDATE)?").
+		WithArgs("customer", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
+			AddRow("customer", nil, false, false, "package"))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `reseller_packages` WHERE reseller_id = \\? AND package_id = \\?").
+		WithArgs("reseller", "package").
+		WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(1))
+	mock.ExpectQuery("SELECT \\* FROM `reseller_quotas` WHERE reseller_id = \\? LIMIT \\?").
+		WithArgs("reseller", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"reseller_id", "max_accounts", "max_disk_mb", "max_bandwidth_mb"}).AddRow("reseller", 1, 100, 200))
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY `hosting_packages`\\.`id` LIMIT \\?").
+		WithArgs("package", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "disk_quota_mb", "bandwidth_quota_mb"}).AddRow("package", 100, 200))
+	mock.ExpectQuery("(?s)SELECT COUNT\\(\\*\\) AS accounts.*FROM users AS c.*").
+		WithArgs("reseller").
+		WillReturnRows(sqlmock.NewRows([]string{"accounts", "disk", "bandwidth"}).AddRow(0, 0, 0))
+	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs("reseller", sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	err := repository.NewResellerRepository(gdb).AttachCustomer(context.Background(), "reseller", "customer")
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func packagePtr(s string) *string { return &s }
