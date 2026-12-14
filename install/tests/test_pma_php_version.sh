@@ -40,6 +40,7 @@ expect_version() {
 }
 
 expect_version configured_85 8.5 '8.5' '' '8.5'
+expect_version prefers_84_when_installed 8.4 '8.4 8.5' '' '8.4 8.5'
 expect_version configured_last 8.4 '8.3 8.4' '' '8.3 8.4'
 expect_version valid_pin 8.3 '8.3 8.4' '8.3' '8.4'
 expect_version stale_pin_falls_back 8.5 '8.5' '8.4' '8.4'

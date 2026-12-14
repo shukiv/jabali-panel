@@ -3220,8 +3220,10 @@ install_python_apps_runtime() {
 
 install_php() {
   _log "configuring PHP/FPM (packages installed in base batch; this runs per-version post-install config)"
-  # Default install is PHP 8.4 — phpMyAdmin 5.2.x cannot run on PHP 8.5
-  # (GH#111), and the panel's dedicated pma FPM pool reuses this default.
+  # The pma pool prefers PHP 8.4 when installed; otherwise it runs on the
+  # selected version. The GH#111 DI patch covers PHP 8.4+, and on 8.5 the
+  # container resolves the same services as on 8.4.
+  # Default install is PHP 8.4.
   # Sury supports 7.4–8.5; set JABALI_PHP_VERSIONS to install additional
   # versions side-by-side, e.g. JABALI_PHP_VERSIONS="7.4 8.2 8.4" bash install.sh
   local php_versions="${JABALI_PHP_VERSIONS:-8.4}"
@@ -9600,9 +9602,9 @@ DROPINEOF
 }
 
 # _pma_php_version [sbin-dir] [pin-file] — choose an installed PHP-FPM
-# version for the phpMyAdmin pool. Keep a working pin, otherwise prefer the
-# configured primary version (the last JABALI_PHP_VERSIONS entry), then the
-# highest installed PHP-FPM minor.
+# version for the phpMyAdmin pool. Keep a working pin, otherwise prefer 8.4
+# when installed, then the configured primary version (the last
+# JABALI_PHP_VERSIONS entry), then the highest installed PHP-FPM minor.
 _pma_php_version() {
   local sbin_dir="${1:-/usr/sbin}"
   local pin_file="${2:-/etc/jabali-panel/user-phpver/pma}"
@@ -9614,6 +9616,11 @@ _pma_php_version() {
       printf '%s\n' "$pin"
       return 0
     fi
+  fi
+
+  if [[ -x "${sbin_dir}/php-fpm8.4" ]]; then
+    printf '8.4\n'
+    return 0
   fi
 
   php_versions="${JABALI_PHP_VERSIONS:-8.4}"
