@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -323,5 +325,47 @@ func TestWordPressClone_ValidRequest(t *testing.T) {
 	}
 	if req.DstSiteURL != "https://dst.com" {
 		t.Errorf("expected dst_site_url=https://dst.com, got %s", req.DstSiteURL)
+	}
+}
+
+func TestWordPressClone_ExcludeArgs(t *testing.T) {
+	args := wordpressCloneRsyncArgs([]string{"blog", "shop"}, "/src/", "/dst/")
+	want := []string{"rsync", "-a", "--delete", "--exclude=/blog/", "--exclude=/shop/", "/src/", "/dst/"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("rsync args = %#v, want %#v", args, want)
+	}
+	for _, arg := range args {
+		if arg == "--delete-excluded" {
+			t.Fatal("rsync args unexpectedly contain --delete-excluded")
+		}
+	}
+}
+
+func TestWordPressClone_RejectsBadExcludes(t *testing.T) {
+	bad := [][]string{{"../x"}, {"a/../b"}, {"*"}, {"a[b"}, {"/abs"}, {"x/"}, {""}, {strings.Repeat("a", 256)}}
+	tooMany := make([]string, 33)
+	for i := range tooMany {
+		tooMany[i] = "x"
+	}
+	bad = append(bad, tooMany)
+	for _, excludes := range bad {
+		if err := validateCloneExcludes(excludes); err == nil {
+			t.Errorf("validateCloneExcludes(%q) succeeded", excludes)
+		}
+		params, _ := json.Marshal(map[string]any{"exclude_subdirectories": excludes})
+		_, err := wordpressCloneHandler(context.Background(), params)
+		var agentErr *agentwire.AgentError
+		if !isAgentError(err, &agentErr) || agentErr.Code != agentwire.CodeInvalidArgument {
+			t.Errorf("handler excludes %q error = %v, want invalid_argument", excludes, err)
+		}
+	}
+}
+
+func TestWordPressClone_SourceNestedDocrootValidation(t *testing.T) {
+	if err := validateDocrootPath("u", "/home/u/domains/example.com/public_html/blog"); err != nil {
+		t.Fatalf("nested source docroot rejected: %v", err)
+	}
+	if err := validateDocrootPath("u", "/home/u/domains/../x"); err == nil {
+		t.Fatal("traversal source docroot accepted")
 	}
 }

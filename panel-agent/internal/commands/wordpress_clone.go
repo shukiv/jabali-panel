@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -14,18 +15,46 @@ import (
 
 // wordpressCloneReq is the input shape for wordpress.clone.
 type wordpressCloneReq struct {
-	OSUser         string `json:"os_user"`           // domain owner (e.g. "shuki")
-	SrcDocroot     string `json:"src_docroot"`       // source docroot
-	DstDocroot     string `json:"dst_docroot"`       // destination docroot
-	SrcDBName      string `json:"src_db_name"`       // source database name
-	DstDBName      string `json:"dst_db_name"`       // destination database name
-	DstDBUser      string `json:"dst_db_user"`       // destination database user
-	DstDBPassword  string `json:"dst_db_password"`   // destination database password
-	DstDBHost      string `json:"dst_db_host"`       // destination database host
-	SrcSiteURL     string `json:"src_site_url"`      // source site URL (e.g., https://example.com)
-	DstSiteURL     string `json:"dst_site_url"`      // destination site URL
-	UseWWW         bool   `json:"use_www"`           // prepend www. to domain in siteurl
-	DstSubdirectory string `json:"dst_subdirectory"` // destination subdirectory (optional)
+	OSUser                string   `json:"os_user"`          // domain owner (e.g. "shuki")
+	SrcDocroot            string   `json:"src_docroot"`      // source docroot
+	DstDocroot            string   `json:"dst_docroot"`      // destination docroot
+	SrcDBName             string   `json:"src_db_name"`      // source database name
+	DstDBName             string   `json:"dst_db_name"`      // destination database name
+	DstDBUser             string   `json:"dst_db_user"`      // destination database user
+	DstDBPassword         string   `json:"dst_db_password"`  // destination database password
+	DstDBHost             string   `json:"dst_db_host"`      // destination database host
+	SrcSiteURL            string   `json:"src_site_url"`     // source site URL (e.g., https://example.com)
+	DstSiteURL            string   `json:"dst_site_url"`     // destination site URL
+	UseWWW                bool     `json:"use_www"`          // prepend www. to domain in siteurl
+	DstSubdirectory       string   `json:"dst_subdirectory"` // destination subdirectory (optional)
+	ExcludeSubdirectories []string `json:"exclude_subdirectories"`
+}
+
+var cloneExcludeSegmentRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func validateCloneExcludes(entries []string) error {
+	if len(entries) > 32 {
+		return fmt.Errorf("exclude_subdirectories has more than 32 entries")
+	}
+	for _, entry := range entries {
+		if entry == "" || len(entry) > 255 || strings.HasPrefix(entry, "/") || strings.HasSuffix(entry, "/") {
+			return fmt.Errorf("invalid exclude_subdirectories entry %q", entry)
+		}
+		for _, segment := range strings.Split(entry, "/") {
+			if segment == "." || segment == ".." || !cloneExcludeSegmentRE.MatchString(segment) {
+				return fmt.Errorf("invalid exclude_subdirectories entry %q", entry)
+			}
+		}
+	}
+	return nil
+}
+
+func wordpressCloneRsyncArgs(excludes []string, src, dst string) []string {
+	args := []string{"rsync", "-a", "--delete"}
+	for _, entry := range excludes {
+		args = append(args, "--exclude=/"+entry+"/")
+	}
+	return append(args, src, dst)
 }
 
 // wordpressCloneResp is the output shape for wordpress.clone.
@@ -47,6 +76,9 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
+	}
+	if err := validateCloneExcludes(req.ExcludeSubdirectories); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
 	}
 
 	// Validate required fields
@@ -125,7 +157,6 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 		}
 	}
 
-
 	// Compute dstInstallPath: dst_docroot + optional subdirectory
 	dstInstallPath := req.DstDocroot
 	if req.DstSubdirectory != "" {
@@ -153,7 +184,7 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 
 	rsyncCmd := buildSystemdRunCmd(ctx,
 		req.OSUser,
-		"rsync", "-a", "--delete", rsyncSrc, rsyncDst,
+		wordpressCloneRsyncArgs(req.ExcludeSubdirectories, rsyncSrc, rsyncDst)...,
 	)
 	if err := rsyncCmd.Run(); err != nil {
 		return nil, &agentwire.AgentError{
