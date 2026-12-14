@@ -3,8 +3,11 @@ package authztest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,9 +37,11 @@ func (a recordingAgent) Call(_ context.Context, cmd string, params any) (json.Ra
 }
 
 var (
-	redisOnce sync.Once
-	redisSrv  *miniredis.Miniredis
-	redisErr  error
+	redisOnce  sync.Once
+	redisSrv   *miniredis.Miniredis
+	redisErr   error
+	kratosOnce sync.Once
+	kratosSrv  *httptest.Server
 )
 
 // NewRouter builds the panel's router on a fresh World: the generated
@@ -57,6 +62,21 @@ type WorldOptions struct {
 // behavior enabled for the caller.
 func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 	gin.SetMode(gin.TestMode)
+	kratosOnce.Do(func() {
+		kratosSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/sessions/whoami") {
+				http.NotFound(w, r)
+				return
+			}
+			cookie, err := r.Cookie("ory_kratos_session")
+			if err != nil {
+				http.Error(w, `{"error":"missing session"}`, http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"active":true,"identity":{"id":%q,"traits":{"email":"%s@example.test"}}}`, cookie.Value, cookie.Value)
+		}))
+	})
 	w := &World{
 		VerifiedDomains:  options.VerifiedDomains,
 		BWebPushEndpoint: options.BWebPushEndpoint,
@@ -66,14 +86,18 @@ func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 		return nil, nil, err
 	}
 	cfg := config.Defaults()
-	cfg.Auth.Kratos.PublicURL = "http://127.0.0.1:4433"
-	cfg.Auth.Kratos.AdminURL = "http://127.0.0.1:4434"
+	cfg.Auth.Kratos.PublicURL = kratosSrv.URL
+	cfg.Auth.Kratos.AdminURL = kratosSrv.URL
 	flagPath := filepath.Join(os.TempDir(), "jabali-authztest-docker-tenant-enabled")
 	if err := os.WriteFile(flagPath, nil, 0o644); err != nil {
 		return nil, nil, err
 	}
 	deps.DockerTenantFlagPath = flagPath
-	return app.NewWithDeps(cfg, deps), w, nil
+	oldRoutePrinter := gin.DebugPrintRouteFunc
+	gin.DebugPrintRouteFunc = func(string, http.HandlerFunc) {}
+	router := app.NewWithDeps(cfg, deps)
+	gin.DebugPrintRouteFunc = oldRoutePrinter
+	return router, w, nil
 }
 
 func buildDeps(w *World) (app.Deps, error) {

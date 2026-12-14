@@ -93,11 +93,12 @@ func ResolveImpersonation(
 			return
 		}
 		ginctx.SetClaims(c, &auth.AccessClaims{
-			UserID:         target.ID,
-			Email:          target.Email,
-			IsAdmin:        false,
-			Source:         real.Source,
-			ImpersonatedBy: real.UserID,
+			UserID:              target.ID,
+			Email:               target.Email,
+			IsAdmin:             false,
+			Source:              real.Source,
+			ImpersonatedBy:      real.UserID,
+			ImpersonatorIsAdmin: real.IsAdmin,
 		})
 		c.Next()
 	}
