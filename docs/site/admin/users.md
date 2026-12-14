@@ -22,7 +22,7 @@ Filters: by role, by package, by suspension state, by free-text search across em
 ## Actions per row
 
 - **Edit** — opens [Edit User](./users-edit.md).
-- **Reset password** — generates a new password (shown once) and sets it for the panel login, the account's SSH and SFTP, and the stored password, the same way as a password set on **Edit**. If the server account can't be updated, the new password still works for the panel, and the dialog says SSH and SFTP keep the old one; reset again to retry.
+- **Reset password** — generates a new password (shown once) and sets it for the panel login, the account's SSH and SFTP, and the stored password, the same way as a password set on **Edit**. SSH and SFTP change only for a server account the panel created. If the server account can't be updated, the new password still works for the panel, and the dialog says SSH and SFTP keep the old one; reset again to retry.
 - **Reprovision** — on a user's page, creates the server account and home folder again using a new password. If a server account with that name already exists, reprovision stops with `os_account_exists` and the panel does not take the account over. A warning after user creation means the panel account was saved but server account setup failed; the warning includes the failure reason and links to this action.
 - PHP pool reconciliation requires the user's home folder. If the pool is marked **error** with a missing-home message, use **Reprovision** to restore the home before the next pool apply.
 - **Reset 2FA** — strips TOTP, security keys and recovery codes; the user keeps their password and passkeys, and can re-enrol on next login.
@@ -32,7 +32,7 @@ Filters: by role, by package, by suspension state, by free-text search across em
   - **Databases** — every MariaDB and PostgreSQL account of the user's refuses new logins, and its open connections are closed. So do the accounts phpMyAdmin and Adminer sign the user in with: an open phpMyAdmin or Adminer session stops working, and neither opens for the user until the suspension is lifted. An account created for the user during the suspension is locked too. An account that another user also uses is left unlocked, so that user isn't locked out.
 
   The panel keeps all of this in place while the suspension lasts. Unsuspending undoes exactly what the suspension changed: the enabled cron jobs come back (a job the user had disabled stays disabled), the apps that were running start again, and the database accounts the suspension locked are unlocked. An account locked for any other reason stays locked.
-- **Delete** — destructive; removes domains, databases, mailboxes, OS account, `/home/<user>`, and all related rows.
+- **Delete** — destructive; removes domains, databases, mailboxes and all related rows. The server account and `/home/<user>` are removed only when the panel created that account; otherwise they stay in place, and the panel says so.
 
 ## Create
 
