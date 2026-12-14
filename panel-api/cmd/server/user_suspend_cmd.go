@@ -30,6 +30,7 @@ func cliSuspendDeps() userops.Deps {
 	}
 	d := userops.Deps{
 		Users:        userRepo(),
+		Resellers:    repository.NewResellerRepository(sharedDB),
 		Domains:      domainRepoFromDB(),
 		DockerApps:   dockerAppRepoFromDB(),
 		KratosClient: kc,
@@ -96,10 +97,11 @@ func newUserSuspendCmd() *cobra.Command {
 			}
 			if res.AlreadySuspended {
 				fmt.Printf("user %s is already suspended\n", id)
+				cliPrintWarnings(res.CustomerErrors...)
 				return nil
 			}
 			fmt.Printf("suspended user %s (domains disabled: %d)\n", id, res.DomainsDisabled)
-			cliPrintWarnings(res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning)
+			cliPrintWarnings(append([]string{res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning}, res.CustomerErrors...)...)
 			return nil
 		},
 	}
@@ -132,10 +134,11 @@ func newUserUnsuspendCmd() *cobra.Command {
 			}
 			if res.AlreadyActive {
 				fmt.Printf("user %s is already active\n", id)
+				cliPrintWarnings(res.CustomerErrors...)
 				return nil
 			}
 			fmt.Printf("unsuspended user %s (domains enabled: %d)\n", id, res.DomainsEnabled)
-			cliPrintWarnings(res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning)
+			cliPrintWarnings(append([]string{res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning}, res.CustomerErrors...)...)
 			return nil
 		},
 	}

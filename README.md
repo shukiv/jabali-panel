@@ -458,6 +458,7 @@ jabali python-app        create|delete|env|frameworks|list|logs|node-version|
                          rebuild|restart|start|stop
 jabali release           promote
 jabali repair            # Detect and fix known deployment-host issues
+jabali reseller          attach|detach|list|make|packages|quota|show|unmake
 jabali retention-sweep   # Prune expired rows from unbounded log/report tables
 jabali secrets           rotate
 jabali security          feed-check

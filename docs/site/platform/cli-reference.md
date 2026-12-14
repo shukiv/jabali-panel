@@ -5202,6 +5202,68 @@ jabali repair [flags]
 - `--uploads-dir` — Fix only: /var/lib/jabali-uploads missing or wrong perms
 - `--yes` — Skip interactive confirmation for destructive repairs
 
+### `jabali reseller`
+
+Manage reseller accounts and allocations
+
+```
+jabali reseller
+```
+
+#### `jabali reseller attach`
+
+```
+jabali reseller attach <reseller> <username>...
+```
+
+#### `jabali reseller detach`
+
+```
+jabali reseller detach <username>...
+```
+
+#### `jabali reseller list`
+
+```
+jabali reseller list
+```
+
+#### `jabali reseller make`
+
+```
+jabali reseller make <username>
+```
+
+#### `jabali reseller packages`
+
+```
+jabali reseller packages <reseller> <package-name-or-id>...
+```
+
+#### `jabali reseller quota`
+
+```
+jabali reseller quota <reseller> --accounts N --disk-mb N --bandwidth-mb N [flags]
+```
+
+**Flags:**
+
+- `--accounts` — maximum customer accounts (default `0`)
+- `--bandwidth-mb` — maximum allocated monthly bandwidth in MB (default `0`)
+- `--disk-mb` — maximum allocated disk in MB (default `0`)
+
+#### `jabali reseller show`
+
+```
+jabali reseller show <reseller>
+```
+
+#### `jabali reseller unmake`
+
+```
+jabali reseller unmake <username>
+```
+
 ### `jabali retention-sweep`
 
 Prune expired rows from unbounded log/report tables

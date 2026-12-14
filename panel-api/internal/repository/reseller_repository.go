@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -18,10 +19,29 @@ var ErrResellerIDRequired = errors.New("repository: reseller id is required")
 // ErrPackageIDRequired is returned by SetAllowedPackages for an empty package id.
 var ErrPackageIDRequired = errors.New("repository: package id is required")
 
+var (
+	ErrResellerNotEligible  = errors.New("repository: account is not an eligible reseller")
+	ErrResellerCustomer     = errors.New("repository: account is a reseller customer")
+	ErrCustomerAdmin        = errors.New("repository: customer is an admin")
+	ErrCustomerReseller     = errors.New("repository: customer is a reseller")
+	ErrCustomerSelf         = errors.New("repository: reseller cannot be its own customer")
+	ErrCustomerOtherParent  = errors.New("repository: customer already belongs to another reseller")
+	ErrCustomerNeedsPackage = errors.New("repository: customer needs a package")
+	ErrPackageNotAllowed    = errors.New("repository: package is not allowed by reseller")
+	ErrQuotaAccounts        = errors.New("repository: reseller account quota exceeded")
+	ErrQuotaDisk            = errors.New("repository: reseller disk quota exceeded")
+	ErrQuotaBandwidth       = errors.New("repository: reseller bandwidth quota exceeded")
+	ErrPackageUnlimited     = errors.New("repository: package has an unlimited reseller resource")
+)
+
 // ResellerRepository reads and writes reseller lite data (migration 000364):
 // a reseller's totals, the packages it may give its customers, and which
 // accounts are its customers.
 type ResellerRepository interface {
+	SetIsReseller(ctx context.Context, id string, enabled bool) error
+	SetParent(ctx context.Context, id string, parentID *string) error
+	AttachCustomer(ctx context.Context, resellerID, userID string) error
+	SetCustomerPackage(ctx context.Context, userID string, packageID *string) error
 	// GetQuota returns the reseller's totals. No row = a zero quota (nothing
 	// allowed) and a nil error.
 	GetQuota(ctx context.Context, resellerID string) (models.ResellerQuota, error)
@@ -49,6 +69,209 @@ type resellerRepo struct{ db *gorm.DB }
 
 // NewResellerRepository returns a ResellerRepository backed by the given GORM handle.
 func NewResellerRepository(db *gorm.DB) ResellerRepository { return &resellerRepo{db: db} }
+
+func (r *resellerRepo) SetIsReseller(ctx context.Context, id string, enabled bool) error {
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"is_reseller": enabled, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *resellerRepo) SetParent(ctx context.Context, id string, parentID *string) error {
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AttachCustomer serializes quota allocation on the reseller row. Every
+// check and the parent write share the transaction, so concurrent attaches
+// cannot both consume the same remaining quota.
+func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reseller, customer models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
+			return translate(err)
+		}
+		if !reseller.IsReseller || reseller.IsAdmin {
+			return ErrResellerNotEligible
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&customer, "id = ?", userID).Error; err != nil {
+			return translate(err)
+		}
+		if resellerID == userID {
+			return ErrCustomerSelf
+		}
+		if customer.IsAdmin {
+			return ErrCustomerAdmin
+		}
+		if customer.IsReseller {
+			return ErrCustomerReseller
+		}
+		if customer.ParentUserID != nil {
+			if *customer.ParentUserID == resellerID {
+				return nil
+			}
+			return ErrCustomerOtherParent
+		}
+		if customer.PackageID == nil || *customer.PackageID == "" {
+			return ErrCustomerNeedsPackage
+		}
+		var allowed int64
+		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *customer.PackageID).Count(&allowed).Error; err != nil {
+			return err
+		}
+		if allowed == 0 {
+			return ErrPackageNotAllowed
+		}
+		if err := checkAllocation(tx, resellerID, *customer.PackageID, ""); err != nil {
+			return err
+		}
+		res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+			"parent_user_id": resellerID,
+			"updated_at":     time.Now().UTC(),
+		})
+		if res.Error != nil {
+			return translate(res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// SetCustomerPackage applies an allowed-package and allocated-total check
+// while holding the same reseller lock used by AttachCustomer.
+func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, packageID *string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var customer models.User
+		if err := tx.First(&customer, "id = ?", userID).Error; err != nil {
+			return translate(err)
+		}
+		initialParent := customer.ParentUserID
+		var reseller models.User
+		if initialParent != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", *initialParent).Error; err != nil {
+				return translate(err)
+			}
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&customer, "id = ?", userID).Error; err != nil {
+			return translate(err)
+		}
+		if !sameParent(initialParent, customer.ParentUserID) {
+			if customer.ParentUserID != nil {
+				return ErrCustomerOtherParent
+			}
+			// The customer was detached while this request waited for the
+			// reseller lock. Its package now belongs to the ordinary user
+			// update path, but we already hold the row lock, so write it here.
+			return updateCustomerPackage(tx, userID, packageID)
+		}
+		if customer.ParentUserID == nil {
+			return updateCustomerPackage(tx, userID, packageID)
+		}
+		if customer.IsAdmin {
+			return ErrCustomerAdmin
+		}
+		if customer.IsReseller {
+			return ErrCustomerReseller
+		}
+		if !reseller.IsReseller || reseller.IsAdmin {
+			return ErrResellerNotEligible
+		}
+		if packageID == nil || *packageID == "" {
+			return ErrCustomerNeedsPackage
+		}
+		resellerID := *initialParent
+		var allowed int64
+		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *packageID).Count(&allowed).Error; err != nil {
+			return err
+		}
+		if allowed == 0 {
+			return ErrPackageNotAllowed
+		}
+		old := ""
+		if customer.PackageID != nil {
+			old = *customer.PackageID
+		}
+		if err := checkAllocation(tx, resellerID, *packageID, userID); err != nil {
+			return err
+		}
+		if old == *packageID {
+			return nil
+		}
+		return updateCustomerPackage(tx, userID, packageID)
+	})
+}
+
+func sameParent(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func updateCustomerPackage(tx *gorm.DB, userID string, packageID *string) error {
+	res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"package_id": packageID,
+		"updated_at": time.Now().UTC(),
+	})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func checkAllocation(tx *gorm.DB, resellerID, newPackageID, excludedUserID string) error {
+	var q models.ResellerQuota
+	if err := tx.Where("reseller_id = ?", resellerID).Take(&q).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrQuotaAccounts
+		}
+		return err
+	}
+	var pkg models.HostingPackage
+	if err := tx.First(&pkg, "id = ?", newPackageID).Error; err != nil {
+		return translate(err)
+	}
+	if pkg.DiskQuotaMB == 0 || pkg.BandwidthQuotaMB == 0 {
+		return ErrPackageUnlimited
+	}
+	var current struct {
+		Accounts  int64
+		Disk      uint64
+		Bandwidth uint64
+	}
+	query := tx.Table("users AS c").Select("COUNT(*) AS accounts, COALESCE(SUM(p.disk_quota_mb),0) AS disk, COALESCE(SUM(p.bandwidth_quota_mb),0) AS bandwidth").Joins("JOIN hosting_packages AS p ON p.id = c.package_id").Where("c.parent_user_id = ? AND c.is_admin = 0 AND c.is_reseller = 0", resellerID)
+	if excludedUserID != "" {
+		query = query.Where("c.id <> ?", excludedUserID)
+	}
+	if err := query.Scan(&current).Error; err != nil {
+		return err
+	}
+	if uint64(current.Accounts)+1 > uint64(q.MaxAccounts) {
+		return ErrQuotaAccounts
+	}
+	if current.Disk+uint64(pkg.DiskQuotaMB) > q.MaxDiskMB {
+		return ErrQuotaDisk
+	}
+	if current.Bandwidth+uint64(pkg.BandwidthQuotaMB) > q.MaxBandwidthMB {
+		return ErrQuotaBandwidth
+	}
+	return nil
+}
 
 func (r *resellerRepo) GetQuota(ctx context.Context, resellerID string) (models.ResellerQuota, error) {
 	zero := models.ResellerQuota{ResellerID: resellerID}

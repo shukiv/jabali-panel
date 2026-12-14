@@ -162,6 +162,29 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 	if d.Users == nil {
 		return ErrDeps
 	}
+	if user.ParentUserID != nil {
+		if d.Resellers == nil {
+			return ErrDeps
+		}
+		parent, err := d.Users.FindByID(ctx, *user.ParentUserID)
+		if err != nil {
+			return fmt.Errorf("load reseller for customer %q: %w", usernameOf(user), err)
+		}
+		if packageID != nil && *packageID != "" {
+			if err := ValidatePackage(ctx, d, *packageID); err != nil {
+				return err
+			}
+		}
+		if err := d.Resellers.SetCustomerPackage(ctx, user.ID, packageID); err != nil {
+			if errors.Is(err, repository.ErrQuotaAccounts) || errors.Is(err, repository.ErrQuotaDisk) || errors.Is(err, repository.ErrQuotaBandwidth) {
+				return fmt.Errorf("%w: set package for customer %q of reseller %q: %v", ErrResellerQuotaExceeded, usernameOf(user), usernameOf(parent), err)
+			}
+			if errors.Is(err, repository.ErrPackageUnlimited) {
+				return fmt.Errorf("%w: set package for customer %q of reseller %q: %v", ErrResellerPackageUnlimited, usernameOf(user), usernameOf(parent), err)
+			}
+			return fmt.Errorf("set package for customer %q of reseller %q: %w", usernameOf(user), usernameOf(parent), err)
+		}
+	}
 	prev := ""
 	if user.PackageID != nil {
 		prev = *user.PackageID
@@ -176,8 +199,10 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 	} else {
 		user.PackageID = nil
 	}
-	if err := d.Users.Update(ctx, user); err != nil {
-		return fmt.Errorf("%w: persist package: %v", ErrInternal, err)
+	if user.ParentUserID == nil {
+		if err := d.Users.Update(ctx, user); err != nil {
+			return fmt.Errorf("%w: persist package: %v", ErrInternal, err)
+		}
 	}
 	if next != prev && rec != nil {
 		go func() {
@@ -334,6 +359,15 @@ func reapTenantFtpAccounts(ctx context.Context, d Deps, dd DeleteDeps, userID, u
 func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.User, actor string) error {
 	if d.Users == nil {
 		return ErrDeps
+	}
+	if target != nil && target.IsReseller && d.Resellers != nil {
+		count, err := d.Resellers.CountCustomers(ctx, target.ID)
+		if err != nil {
+			return fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
+		}
+		if count > 0 {
+			return fmt.Errorf("%w: %s still has %d customer(s)", ErrResellerHasCustomers, usernameOf(target), count)
+		}
 	}
 	id := target.ID
 

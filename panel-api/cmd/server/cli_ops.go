@@ -101,6 +101,7 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 		AppSecSync:      cliAppSecSync,
 		Users:           users,
 		Packages:        repository.NewPackageRepository(sharedDB),
+		Resellers:       repository.NewResellerRepository(sharedDB),
 		Domains:         domainRepoFromDB(),
 		DockerApps:      repository.NewDockerAppRepository(sharedDB),
 		DomainTeardowns: repository.NewDomainTeardownRepository(sharedDB),
@@ -114,6 +115,9 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 	// contract); DeleteCascade removes the home + OS account only when ownership is recorded or verified.
 	_ = purgeHome
 	if err := userops.DeleteCascade(ctx, deps, deleteDeps, target, "cli"); err != nil {
+		if errors.Is(err, userops.ErrResellerHasCustomers) {
+			return false, fmt.Errorf("refusing to delete reseller %s while it has customers; detach them with `jabali reseller detach <username>` first", strOr(target.Username, userID))
+		}
 		var dte *userops.DockerTeardownError
 		if errors.As(err, &dte) {
 			return false, fmt.Errorf("refusing to delete %s: Docker app teardown failed for %s — resolve on the host and retry",

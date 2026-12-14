@@ -149,16 +149,25 @@ func newUserListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			labels := userResellerLabels(ctx, users)
 
 			if jsonOutput {
+				rows := make([]map[string]any, 0, len(users))
+				for i := range users {
+					b, _ := json.Marshal(&users[i])
+					row := map[string]any{}
+					_ = json.Unmarshal(b, &row)
+					row["reseller"] = labels[users[i].ID]
+					rows = append(rows, row)
+				}
 				return printJSON(map[string]interface{}{
-					"users": users,
+					"users": rows,
 					"total": len(users),
 				})
 			}
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tEMAIL\tUSERNAME\tNAME\tROLE\tKRATOS\tCREATED")
+			fmt.Fprintln(w, "ID\tEMAIL\tUSERNAME\tNAME\tROLE\tRESELLER\tKRATOS\tCREATED")
 			for _, u := range users {
 				role := "user"
 				if u.IsAdmin {
@@ -176,12 +185,30 @@ func newUserListCmd() *cobra.Command {
 				if u.KratosIdentityID != nil && *u.KratosIdentityID != "" {
 					kratos = "✓"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					u.ID, u.Email, username, name, role, kratos, u.CreatedAt.Format(time.DateOnly))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					u.ID, u.Email, username, name, role, labels[u.ID], kratos, u.CreatedAt.Format(time.DateOnly))
 			}
 			return w.Flush()
 		},
 	}
+}
+
+func userResellerLabels(ctx context.Context, users []models.User) map[string]string {
+	labels := make(map[string]string, len(users))
+	repo := userRepo()
+	for i := range users {
+		u := &users[i]
+		switch {
+		case u.IsReseller:
+			labels[u.ID] = "reseller"
+		case u.ParentUserID != nil:
+			parent, err := repo.FindByID(ctx, *u.ParentUserID)
+			if err == nil && parent.Username != nil {
+				labels[u.ID] = "customer of " + *parent.Username
+			}
+		}
+	}
+	return labels
 }
 
 // ---- create ----

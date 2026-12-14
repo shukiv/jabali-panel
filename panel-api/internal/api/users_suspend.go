@@ -24,6 +24,7 @@ type suspendRequest struct {
 func (h *userHandler) suspendDeps() userops.Deps {
 	return userops.Deps{
 		Users:        h.cfg.Repo,
+		Resellers:    h.cfg.Resellers,
 		Domains:      h.cfg.Domains,
 		DockerApps:   h.cfg.DockerApps,
 		Agent:        h.cfg.Agent,
@@ -74,7 +75,11 @@ func (h *userHandler) suspend(c *gin.Context) {
 		return
 	}
 	if res.AlreadySuspended {
-		c.JSON(http.StatusOK, gin.H{"ok": true, "already_suspended": true, "domains_disabled": int64(0)})
+		resp := gin.H{"ok": true, "already_suspended": true, "domains_disabled": int64(0)}
+		if len(res.CustomerErrors) > 0 {
+			resp["customer_errors"] = res.CustomerErrors
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 
@@ -90,6 +95,9 @@ func (h *userHandler) suspend(c *gin.Context) {
 	}
 	if res.MailWarning != "" {
 		resp["mail_warning"] = res.MailWarning
+	}
+	if len(res.CustomerErrors) > 0 {
+		resp["customer_errors"] = res.CustomerErrors
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -115,7 +123,11 @@ func (h *userHandler) unsuspend(c *gin.Context) {
 		return
 	}
 	if res.AlreadyActive {
-		c.JSON(http.StatusOK, gin.H{"ok": true, "already_active": true, "domains_enabled": int64(0)})
+		resp := gin.H{"ok": true, "already_active": true, "domains_enabled": int64(0)}
+		if len(res.CustomerErrors) > 0 {
+			resp["customer_errors"] = res.CustomerErrors
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 
@@ -131,6 +143,9 @@ func (h *userHandler) unsuspend(c *gin.Context) {
 	}
 	if res.MailWarning != "" {
 		resp["mail_warning"] = res.MailWarning
+	}
+	if len(res.CustomerErrors) > 0 {
+		resp["customer_errors"] = res.CustomerErrors
 	}
 	c.JSON(http.StatusOK, resp)
 }

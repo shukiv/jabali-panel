@@ -49,6 +49,7 @@ type Deps struct {
 	AppSecSync func(ctx context.Context, name string) error
 	Users      repository.UserRepository
 	Packages   repository.PackageRepository
+	Resellers  repository.ResellerRepository
 	Domains    repository.DomainRepository
 	DockerApps repository.DockerAppRepository
 	// DomainTeardowns persists the JAB-236 tombstones that make domain

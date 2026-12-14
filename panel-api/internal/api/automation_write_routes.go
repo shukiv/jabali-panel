@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -160,10 +161,12 @@ func userSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 			res, err := userops.Suspend(ctx, billingUserOpsDeps(cfg), u, reason)
 			opErr = err
 			warnings = lifecycleWarnings(res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning)
+			warnings = addCustomerLifecycleErrors(warnings, res.CustomerErrors)
 		} else {
 			res, err := userops.Unsuspend(ctx, billingUserOpsDeps(cfg), u)
 			opErr = err
 			warnings = lifecycleWarnings(res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning)
+			warnings = addCustomerLifecycleErrors(warnings, res.CustomerErrors)
 		}
 		if opErr != nil {
 			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultError)
@@ -180,6 +183,17 @@ func userSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 		// the orchestration — the userops result is the single source.
 		autoOKWarnings(c, "user "+id+" "+verbDone(suspend, "disabled", "enabled"), warnings)
 	}
+}
+
+func addCustomerLifecycleErrors(warnings map[string]string, customerErrors []string) map[string]string {
+	if len(customerErrors) == 0 {
+		return warnings
+	}
+	if warnings == nil {
+		warnings = map[string]string{}
+	}
+	warnings["customers"] = strings.Join(customerErrors, "; ")
+	return warnings
 }
 
 func domainSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
