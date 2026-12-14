@@ -22,6 +22,8 @@ func TestValidateReverseProxyPort(t *testing.T) {
 		8443:  "system service", // panel
 		5432:  "system service", // postgres
 		3306:  "system service", // mariadb
+		6060:  "system service", // crowdsec metrics/pprof
+		6092:  "system service", // crowdsec pprof (1.8.3+)
 		8080:  "system service", // stalwart admin
 		7422:  "system service", // crowdsec appsec
 		18181: "system service", // stalwart — explicit, not pool-coincidence
