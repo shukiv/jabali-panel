@@ -94,7 +94,7 @@ func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 	}
 	deps.DockerTenantFlagPath = flagPath
 	oldRoutePrinter := gin.DebugPrintRouteFunc
-	gin.DebugPrintRouteFunc = func(string, http.HandlerFunc) {}
+	gin.DebugPrintRouteFunc = func(string, string, string, int) {}
 	router := app.NewWithDeps(cfg, deps)
 	gin.DebugPrintRouteFunc = oldRoutePrinter
 	return router, w, nil
