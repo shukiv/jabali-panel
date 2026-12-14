@@ -71,6 +71,7 @@ type UserHandlerConfig struct {
 	// DomainTeardowns persists the JAB-236 tombstones that make the
 	// cascade's domain teardown durable across panel restarts.
 	DomainTeardowns repository.DomainTeardownRepository
+	UserTeardowns   repository.UserTeardownRepository
 	// Reconciler is the reconciler surface the user handlers dispatch to: the
 	// limits reconcile after an admin package change (via userops.SetPackage,
 	// which it satisfies) and the SSH-key reconcile after a forwarding toggle.
@@ -616,6 +617,7 @@ func (h *userHandler) delete(c *gin.Context) {
 		DatabaseUsers: h.cfg.DatabaseUsers,
 		FtpAccounts:   h.cfg.FtpAccounts,
 		PythonApps:    h.cfg.PythonApps,
+		CronJobs:      h.cfg.CronJobs,
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
 		},
@@ -645,6 +647,11 @@ func (h *userHandler) delete(c *gin.Context) {
 				"detail": "the MariaDB database(s)/user(s) listed could not be dropped, so the account was kept; " +
 					"deleting it now would leave them on the host with no panel row to reach them. Retry the delete once the agent is healthy.",
 			})
+			return
+		}
+		var cce *userops.CronCleanupError
+		if errors.As(err, &cce) {
+			c.JSON(http.StatusConflict, gin.H{"error": "cron_cleanup_failed", "job_ids": cce.JobIDs, "detail": "root cron jobs could not be removed, so the account was kept; retry once the agent is healthy"})
 			return
 		}
 		h.translateErr(c, err)
@@ -677,6 +684,7 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		Domains:         h.cfg.Domains,
 		DockerApps:      h.cfg.DockerApps,
 		DomainTeardowns: h.cfg.DomainTeardowns,
+		UserTeardowns:   h.cfg.UserTeardowns,
 		PortAllocations: h.cfg.PortAllocations,
 		Agent:           h.cfg.Agent,
 		KratosClient:    h.cfg.KratosClient,

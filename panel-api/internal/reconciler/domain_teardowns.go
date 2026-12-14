@@ -28,6 +28,12 @@ func (r *Reconciler) WithDomainTeardowns(repo repository.DomainTeardownRepositor
 	return r
 }
 
+// WithUserTeardowns wires the durable OS-account deletion queue.
+func (r *Reconciler) WithUserTeardowns(repo repository.UserTeardownRepository) *Reconciler {
+	r.userTeardowns = repo
+	return r
+}
+
 // processDomainTeardowns drives pending tombstones and returns the set of
 // names still pending (the orphan sweep skips those — they are being
 // handled, not orphaned).

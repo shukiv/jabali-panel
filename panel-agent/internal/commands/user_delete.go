@@ -61,6 +61,9 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if _, err := verifyOwnedUser(ctx, p.Username, p.ExpectedUID); err != nil {
 		return nil, err
 	}
+	if err := execCommandContext(ctx, "usermod", "--lock", "--expiredate", "1", p.Username).Run(); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("lock user account: %v", err)}
+	}
 
 	// GH #686: tear down the user's FPM pool(s) before removing the account so
 	// no orphaned version-pin file / jabali-fpm@<user> master is left behind (a

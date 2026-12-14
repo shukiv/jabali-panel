@@ -105,12 +105,14 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 		Domains:         domainRepoFromDB(),
 		DockerApps:      repository.NewDockerAppRepository(sharedDB),
 		DomainTeardowns: repository.NewDomainTeardownRepository(sharedDB),
+		UserTeardowns:   repository.NewUserTeardownRepository(sharedDB),
 		PortAllocations: repository.NewPortAllocationRepository(sharedDB),
 		Agent:           caller,
 		KratosClient:    kc,
 		Log:             slog.Default(),
 	}
 	deleteDeps := cliDeleteDeps()
+	deleteDeps.CronJobs = repository.NewCronJobRepository(sharedDB)
 	// purgeHome is always true for `jabali user delete` (destructive by
 	// contract); DeleteCascade removes the home + OS account only when ownership is recorded or verified.
 	_ = purgeHome
@@ -127,6 +129,10 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 		if errors.As(err, &dbe) {
 			return false, fmt.Errorf("account KEPT: MariaDB object(s) %v could not be dropped — deleting now would orphan them; retry once the agent is healthy",
 				dbe.Objects)
+		}
+		var cce *userops.CronCleanupError
+		if errors.As(err, &cce) {
+			return false, fmt.Errorf("account KEPT: root cron job(s) %v could not be removed; retry once the agent is healthy", cce.JobIDs)
 		}
 		var ote *userops.OSTeardownError
 		if errors.As(err, &ote) {

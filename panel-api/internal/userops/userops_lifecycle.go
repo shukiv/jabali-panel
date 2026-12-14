@@ -69,6 +69,23 @@ type DBCleanupError struct {
 	Objects []string
 }
 
+// CronCleanupError reports root cron timers that could not be removed. The
+// user row remains available for a retry.
+type CronCleanupError struct {
+	JobIDs []string
+	Err    error
+}
+
+func (e *CronCleanupError) Error() string {
+	msg := "userops: root cron cleanup failed for " + strings.Join(e.JobIDs, ", ")
+	if e.Err != nil {
+		return msg + ": " + e.Err.Error()
+	}
+	return msg
+}
+
+func (e *CronCleanupError) Unwrap() error { return e.Err }
+
 func (e *DBCleanupError) Error() string {
 	return "userops: host-side database engine drop failed for " + strings.Join(e.Objects, ", ")
 }
@@ -218,6 +235,7 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 // beyond Deps. All optional — nil skips that stage best-effort, exactly
 // like the pre-extraction handler's nil checks.
 type DeleteDeps struct {
+	CronJobs      repository.CronJobRepository
 	Databases     repository.DatabaseRepository
 	DatabaseUsers repository.DatabaseUserRepository
 	// FtpAccounts reaps the tenant's FTP/SFTP subaccounts on delete (JAB-265):
@@ -261,7 +279,6 @@ func (e *OSTeardownError) Error() string {
 func (e *OSTeardownError) Unwrap() error { return e.Err }
 
 const (
-	osTeardownBackgroundTimeout = 30 * time.Second
 	// A synchronous teardown removes the whole home before returning; give a
 	// large one time to finish instead of reporting a failure the agent then
 	// completes anyway.
@@ -271,7 +288,10 @@ const (
 // removeOSAccount runs the agent's user.delete for username and then asks
 // the malware monitor to drop the home's watches. An account that does not
 // exist counts as removed.
-func removeOSAccount(ctx context.Context, a AgentCaller, username string, uid uint32, timeout time.Duration) error {
+// RemoveOSAccount removes a panel-owned OS account and re-evaluates malware
+// monitor watches after the attempt. It is shared by the delete path and the
+// reconciler's durable retry worker.
+func RemoveOSAccount(ctx context.Context, a AgentCaller, username string, uid uint32, timeout time.Duration) error {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	_, err := a.Call(tctx, "user.delete", map[string]any{
 		"username":     username,
@@ -429,6 +449,35 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	var username string
 	if target.Username != nil {
 		username = *target.Username
+	}
+	// Root jobs use system units and outlive the admin's database row unless
+	// explicitly removed while the row is still the retry handle.
+	if target.IsAdmin && dd.CronJobs == nil {
+		return &CronCleanupError{JobIDs: []string{"list"}}
+	}
+	if target.IsAdmin && dd.CronJobs != nil {
+		jobs, err := dd.CronJobs.ListByUserID(ctx, id)
+		if err != nil {
+			return &CronCleanupError{JobIDs: []string{"list"}, Err: fmt.Errorf("list user's cron jobs: %w", err)}
+		}
+		var failed []string
+		for _, job := range jobs {
+			if job.RunAsRoot {
+				if d.Agent == nil {
+					failed = append(failed, job.ID)
+					continue
+				}
+				cronCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				_, err := d.Agent.Call(cronCtx, "cron.remove", map[string]any{"user_id": id, "username": "root", "job_id": job.ID, "run_as_root": true})
+				cancel()
+				if err != nil {
+					failed = append(failed, job.ID)
+				}
+			}
+		}
+		if len(failed) > 0 {
+			return &CronCleanupError{JobIDs: failed}
+		}
 	}
 	if target.LinuxUID == nil && username != "" && !target.IsAdmin && d.Agent != nil {
 		BackfillLinuxUID(ctx, d, target)
@@ -681,14 +730,21 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		}
 	}
 	if dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
-		if err := removeOSAccount(context.WithoutCancel(ctx), d.Agent, username, *target.LinuxUID, osTeardownSyncTimeout); err != nil {
+		if err := RemoveOSAccount(context.WithoutCancel(ctx), d.Agent, username, *target.LinuxUID, osTeardownSyncTimeout); err != nil {
 			logError(d, "cascade delete: OS account teardown failed — user row kept",
 				"user_id", id, "username", username, "err", err)
 			return &OSTeardownError{Username: username, Err: err}
 		}
 	}
 
-	if err := d.Users.Delete(ctx, id); err != nil {
+	if !dd.SyncOSTeardown && username != "" && target.LinuxUID != nil {
+		if d.UserTeardowns == nil {
+			return fmt.Errorf("%w: user teardown repository is not wired", ErrInternal)
+		}
+		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID); err != nil {
+			return fmt.Errorf("%w: delete user row and queue OS teardown: %v", ErrInternal, err)
+		}
+	} else if err := d.Users.Delete(ctx, id); err != nil {
 		return fmt.Errorf("%w: delete user row: %v", ErrInternal, err)
 	}
 
@@ -696,10 +752,19 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	if !dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
 		agentRef := d.Agent
 		uid := *target.LinuxUID
+		repo := d.UserTeardowns
 		go func() {
-			if err := removeOSAccount(context.Background(), agentRef, username, uid, osTeardownBackgroundTimeout); err != nil {
-				logWarn(d, "user agent teardown failed", "user_id", id, "username", username, "err", err)
+			err := RemoveOSAccount(context.Background(), agentRef, username, uid, osTeardownSyncTimeout)
+			if err == nil {
+				if derr := repo.Delete(context.Background(), username); derr != nil {
+					logWarn(d, "user teardown tombstone delete failed", "username", username, "err", derr)
+				}
+				return
 			}
+			if merr := repo.MarkAttempt(context.Background(), username, err.Error()); merr != nil {
+				logWarn(d, "user teardown attempt record failed", "username", username, "err", merr)
+			}
+			logWarn(d, "user agent teardown failed", "user_id", id, "username", username, "err", err)
 		}()
 	}
 

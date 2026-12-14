@@ -50,15 +50,19 @@ func (l *osTeardownLog) snapshot() []string {
 // still running when the cascade returns), with err; every other verb succeeds
 // at once. A finished user.delete is logged as "user.delete".
 type osTeardownAgent struct {
-	log   *osTeardownLog
-	delay time.Duration
-	err   error
-	block chan struct{} // when set, user.delete waits for it
+	log     *osTeardownLog
+	delay   time.Duration
+	err     error
+	block   chan struct{} // when set, user.delete waits for it
+	timeout time.Duration
 }
 
 func (a *osTeardownAgent) Call(ctx context.Context, method string, _ any) (json.RawMessage, error) {
 	if method != "user.delete" {
 		return json.RawMessage(`{}`), nil
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		a.timeout = time.Until(deadline)
 	}
 	if a.block != nil {
 		<-a.block
@@ -81,6 +85,35 @@ func (u *osTeardownUsers) Update(_ context.Context, user *models.User) error { r
 
 type inspectOwnershipAgent struct{ response string }
 
+type rootCronCleanupAgent struct {
+	log    *osTeardownLog
+	failID string
+}
+
+func (a *rootCronCleanupAgent) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
+	if method == "cron.remove" {
+		p := params.(map[string]any)
+		id := p["job_id"].(string)
+		a.log.add("cron:" + id)
+		if id == a.failID {
+			return nil, errors.New("remove failed")
+		}
+	}
+	if method == "user.delete" {
+		a.log.add("user.delete")
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+type rootCronCleanupRepo struct {
+	repository.CronJobRepository
+	jobs []*models.CronJob
+}
+
+func (r *rootCronCleanupRepo) ListByUserID(context.Context, string) ([]*models.CronJob, error) {
+	return r.jobs, nil
+}
+
 func (a inspectOwnershipAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
 	if method != "user.inspect" {
 		return json.RawMessage(`{}`), nil
@@ -94,9 +127,71 @@ func (u *osTeardownUsers) Delete(_ context.Context, id string) error {
 	return nil
 }
 
+type fakeUserTeardowns struct {
+	mu         sync.Mutex
+	log        *osTeardownLog
+	deleted    []string
+	attemptErr string
+	deleteErr  error
+}
+
+func (f *fakeUserTeardowns) DeleteUserAndEnsure(_ context.Context, id, username string, _ uint32) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	f.log.add("row")
+	return nil
+}
+func (f *fakeUserTeardowns) List(context.Context) ([]models.UserTeardown, error) { return nil, nil }
+func (f *fakeUserTeardowns) Delete(_ context.Context, username string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, username)
+	return nil
+}
+func (f *fakeUserTeardowns) MarkAttempt(_ context.Context, _, err string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attemptErr = err
+	return nil
+}
+func (f *fakeUserTeardowns) deletedNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deleted...)
+}
+
 func osTarget() *models.User {
 	uid := uint32(1001)
 	return &models.User{ID: "u1", Username: strptr("alice"), LinuxUID: &uid}
+}
+
+func TestDeleteCascadeRemovesAllAdminRootJobsBeforeRowAndAbortsOnFailure(t *testing.T) {
+	for _, fail := range []string{"", "job2"} {
+		t.Run("failure="+fail, func(t *testing.T) {
+			log := &osTeardownLog{}
+			target := osTarget()
+			target.IsAdmin = true
+			ag := &rootCronCleanupAgent{log: log, failID: fail}
+			users := &osTeardownUsers{log: log}
+			dd := DeleteDeps{CronJobs: &rootCronCleanupRepo{jobs: []*models.CronJob{{ID: "job1", RunAsRoot: true}, {ID: "job2", RunAsRoot: true}}}, SyncOSTeardown: true}
+			err := DeleteCascade(context.Background(), Deps{Users: users, Agent: ag}, dd, target, "test")
+			steps := log.snapshot()
+			if fail != "" {
+				var ce *CronCleanupError
+				if !errors.As(err, &ce) || users.deleted != "" {
+					t.Fatalf("err=%v deleted=%q steps=%v", err, users.deleted, steps)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(steps) < 3 || steps[0] != "cron:job1" || steps[1] != "cron:job2" || steps[len(steps)-1] != "row" {
+				t.Fatalf("steps=%v", steps)
+			}
+		})
+	}
 }
 
 // A short-lived caller (the CLI) sets SyncOSTeardown: the OS account is gone
@@ -204,7 +299,7 @@ func TestDeleteCascade_DefaultOSTeardownRunsInTheBackground(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- DeleteCascade(context.Background(), Deps{Users: users, Agent: ag}, DeleteDeps{}, osTarget(), "api")
+		done <- DeleteCascade(context.Background(), Deps{Users: users, Agent: ag, UserTeardowns: &fakeUserTeardowns{log: log}}, DeleteDeps{}, osTarget(), "api")
 	}()
 	select {
 	case err := <-done:
@@ -214,7 +309,7 @@ func TestDeleteCascade_DefaultOSTeardownRunsInTheBackground(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the default cascade waited for user.delete; the REST delete must not block on the OS teardown")
 	}
-	if users.deleted != "u1" {
+	if !log.has("row") {
 		t.Fatal("row not deleted")
 	}
 	close(ag.block)
@@ -224,5 +319,39 @@ func TestDeleteCascade_DefaultOSTeardownRunsInTheBackground(t *testing.T) {
 			t.Fatal("background OS teardown never ran")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDeleteCascade_AsyncTeardownQueuesAtomicallyAndDeletesTombstoneOnSuccess(t *testing.T) {
+	log := &osTeardownLog{}
+	ag := &osTeardownAgent{log: log}
+	tombs := &fakeUserTeardowns{log: log}
+	err := DeleteCascade(context.Background(), Deps{Users: &osTeardownUsers{log: log}, Agent: ag, UserTeardowns: tombs}, DeleteDeps{}, osTarget(), "api")
+	if err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(tombs.deletedNames()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := tombs.deletedNames(); len(got) != 1 || got[0] != "alice" {
+		t.Fatalf("tombstones deleted=%v", got)
+	}
+	if ag.timeout < 9*time.Minute {
+		t.Fatalf("teardown timeout %s, want 10 minutes", ag.timeout)
+	}
+}
+
+func TestDeleteCascade_AsyncTeardownTransactionFailureDoesNotStartAgent(t *testing.T) {
+	log := &osTeardownLog{}
+	ag := &osTeardownAgent{log: log}
+	tombs := &fakeUserTeardowns{log: log, deleteErr: errors.New("commit failed")}
+	err := DeleteCascade(context.Background(), Deps{Users: &osTeardownUsers{log: log}, Agent: ag, UserTeardowns: tombs}, DeleteDeps{}, osTarget(), "api")
+	if err == nil {
+		t.Fatal("expected atomic delete failure")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if log.has("user.delete") {
+		t.Fatal("agent teardown ran after transaction failed")
 	}
 }

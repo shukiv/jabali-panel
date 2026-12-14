@@ -140,6 +140,7 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 		orphans += n
 	}
 	orphans += r.sweepCronOrphans(ctx, byUser)
+	orphans += r.sweepRootCronOrphans(ctx, jobs)
 
 	// Demote to Debug when nothing changed — this fires every tick
 	// (~60s) and was the dominant remaining log noise after the
@@ -152,6 +153,59 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 		r.log.Info("reconcile: cron jobs pass complete",
 			"applied", applied, "removed", removed, "orphans_removed", orphans)
 	}
+}
+
+func (r *Reconciler) sweepRootCronOrphans(ctx context.Context, jobs []*models.CronJob) int {
+	if last := r.rootCronOrphanSweepAt.Load(); last != 0 && time.Since(time.Unix(0, last)) < cronOrphanSweepEvery {
+		return 0
+	}
+	onDisk, err := r.cronListRootOnDisk(ctx)
+	if err != nil {
+		r.log.Warn("reconcile: root cron orphan sweep: agent cron.list failed", "err", err)
+		return 0
+	}
+	keep := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		keep[job.ID] = true
+	}
+	removed := 0
+	failed := false
+	for id := range onDisk {
+		if keep[id] {
+			continue
+		}
+		if err := r.cronRemoveOne(ctx, "", "root", id, true); err != nil {
+			r.log.Warn("reconcile: failed to remove orphan root cron timer", "job_id", id, "err", err)
+			failed = true
+			continue
+		}
+		r.log.Info("reconcile: removed orphan root cron timer", "job_id", id)
+		removed++
+	}
+	if !failed {
+		r.rootCronOrphanSweepAt.Store(time.Now().UnixNano())
+	}
+	return removed
+}
+
+func (r *Reconciler) cronListRootOnDisk(ctx context.Context) (map[string]struct{}, error) {
+	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := r.agent.Call(agentCtx, "cron.list", map[string]any{"scope": "root"})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		UnitFiles []string `json:"unit_files"`
+	}
+	if err := json.Unmarshal(result, &resp); err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{}, len(resp.UnitFiles))
+	for _, id := range resp.UnitFiles {
+		set[id] = struct{}{}
+	}
+	return set, nil
 }
 
 // cronOrphanSweepEvery is how often the reconciler sweeps the cron units of

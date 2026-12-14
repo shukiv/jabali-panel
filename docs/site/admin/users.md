@@ -32,7 +32,7 @@ Filters: by role, by package, by suspension state, by free-text search across em
   - **Databases** — every MariaDB and PostgreSQL account of the user's refuses new logins, and its open connections are closed. So do the accounts phpMyAdmin and Adminer sign the user in with: an open phpMyAdmin or Adminer session stops working, and neither opens for the user until the suspension is lifted. An account created for the user during the suspension is locked too. An account that another user also uses is left unlocked, so that user isn't locked out.
 
   The panel keeps all of this in place while the suspension lasts. Unsuspending undoes exactly what the suspension changed: the enabled cron jobs come back (a job the user had disabled stays disabled), the apps that were running start again, and the database accounts the suspension locked are unlocked. An account locked for any other reason stays locked.
-- **Delete** — destructive; removes domains, databases, mailboxes and all related rows. The server account and `/home/<user>` are removed only when the panel created that account; otherwise they stay in place, and the panel says so.
+- **Delete** — destructive; removes domains, databases, mailboxes and all related rows. The server account and `/home/<user>` are removed only when the panel created that account; otherwise they stay in place, and the panel says so. Removal of a large home continues in the background and retries until complete. When the deleted account is an admin, the root cron jobs it created are removed with it.
 
 ## Create
 

@@ -78,8 +78,11 @@ type Reconciler struct {
 	dns01State
 
 	// JAB-236 durable domain deletion — see domain_teardowns.go.
-	domainTeardowns repository.DomainTeardownRepository
-	lastOrphanKey   string
+	domainTeardowns       repository.DomainTeardownRepository
+	userTeardowns         repository.UserTeardownRepository
+	userTeardownRunning   atomic.Bool
+	rootCronOrphanSweepAt atomic.Int64
+	lastOrphanKey         string
 
 	// dockerAppOrphanSeen holds the Docker app proxy vhosts the orphan sweep
 	// found with no Docker-app domain row, by domain name (see
@@ -1491,6 +1494,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	r.reconcileMailCertificates(ctx)
 	r.reconcileBotChallengeExempt(ctx)
 
+	r.processUserTeardowns(ctx)
 	r.reconcileCronJobs(ctx)
 	// Reconcile cron jobs: apply enabled jobs, remove disabled jobs, cleanup orphans.
 

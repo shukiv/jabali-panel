@@ -19,7 +19,10 @@ import (
 type cronListParams struct {
 	UserID   string `json:"user_id"`
 	Username string `json:"username"`
+	Scope    string `json:"scope"`
 }
+
+var rootCronUnitsDir = "/etc/systemd/system"
 
 // cronListResponse represents the output from cron.list.
 type cronListResponse struct {
@@ -36,6 +39,25 @@ func cronListHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
+	if p.Scope == "root" {
+		entries, err := os.ReadDir(rootCronUnitsDir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to read root cron units: %v", err)}
+		}
+		ids := make([]string, 0)
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				if id := cronTimerJobID(entry.Name()); id != "" {
+					ids = append(ids, id)
+				}
+			}
+		}
+		sort.Strings(ids)
+		return &cronListResponse{UnitFiles: ids}, nil
+	}
+	if p.Scope != "" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "unsupported cron.list scope"}
+	}
 	// Validate inputs
 	if p.Username == "" {
 		return nil, &agentwire.AgentError{

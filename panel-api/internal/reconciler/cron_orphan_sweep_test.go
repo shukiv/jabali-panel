@@ -24,8 +24,9 @@ import (
 // fakeCronRepo returns listed from ListAll (the pass's snapshot) while
 // FindByID sees byID (the database now).
 type fakeCronRepo struct {
-	listed []*models.CronJob
-	byID   map[string]*models.CronJob
+	listed     []*models.CronJob
+	byID       map[string]*models.CronJob
+	listAllErr error
 	// errID makes FindByID fail for that id.
 	errID string
 }
@@ -43,8 +44,10 @@ func (f *fakeCronRepo) FindByID(_ context.Context, id string) (*models.CronJob, 
 func (f *fakeCronRepo) ListByUserID(context.Context, string) ([]*models.CronJob, error) {
 	return nil, nil
 }
-func (f *fakeCronRepo) ListAll(context.Context) ([]*models.CronJob, error) { return f.listed, nil }
-func (f *fakeCronRepo) Update(context.Context, *models.CronJob) error      { return nil }
+func (f *fakeCronRepo) ListAll(context.Context) ([]*models.CronJob, error) {
+	return f.listed, f.listAllErr
+}
+func (f *fakeCronRepo) Update(context.Context, *models.CronJob) error { return nil }
 func (f *fakeCronRepo) UpdateStatus(context.Context, string, time.Time, int, string) error {
 	return nil
 }
@@ -53,12 +56,14 @@ func (f *fakeCronRepo) Delete(context.Context, string) error { return nil }
 // cronDiskAgent holds each account's cron timers on disk and records what the
 // reconciler lists and removes.
 type cronDiskAgent struct {
-	mu        sync.Mutex
-	onDisk    map[string][]string
-	listFail  map[string]bool
-	applyFail map[string]bool
-	listed    []string
-	removed   []string
+	mu           sync.Mutex
+	onDisk       map[string][]string
+	listFail     map[string]bool
+	rootListFail bool
+	rootOnDisk   []string
+	applyFail    map[string]bool
+	listed       []string
+	removed      []string
 }
 
 func (a *cronDiskAgent) Call(_ context.Context, method string, params interface{}) (json.RawMessage, error) {
@@ -72,6 +77,13 @@ func (a *cronDiskAgent) Call(_ context.Context, method string, params interface{
 			return nil, fmt.Errorf("apply refused")
 		}
 	case "cron.list":
+		if p["scope"] == "root" {
+			a.listed = append(a.listed, "$root")
+			if a.rootListFail {
+				return nil, fmt.Errorf("root agent down")
+			}
+			return json.Marshal(map[string][]string{"unit_files": a.rootOnDisk})
+		}
 		a.listed = append(a.listed, username)
 		if a.listFail[username] {
 			return nil, fmt.Errorf("agent down")
@@ -80,6 +92,16 @@ func (a *cronDiskAgent) Call(_ context.Context, method string, params interface{
 	case "cron.remove":
 		jobID, _ := p["job_id"].(string)
 		a.removed = append(a.removed, username+"/"+jobID)
+		if p["run_as_root"] == true {
+			var kept []string
+			for _, id := range a.rootOnDisk {
+				if id != jobID {
+					kept = append(kept, id)
+				}
+			}
+			a.rootOnDisk = kept
+			break
+		}
 		var kept []string
 		for _, id := range a.onDisk[username] {
 			if id != jobID {
@@ -89,6 +111,37 @@ func (a *cronDiskAgent) Call(_ context.Context, method string, params interface{
 		a.onDisk[username] = kept
 	}
 	return nil, nil
+}
+
+func TestCronSweep_RemovesOrphanRootTimersAndKeepsRows(t *testing.T) {
+	orphan, owned := "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FBW"
+	cron := &fakeCronRepo{listed: []*models.CronJob{{ID: owned, UserID: "admin", RunAsRoot: true}}, byID: map[string]*models.CronJob{owned: {ID: owned}}}
+	ag := &cronDiskAgent{onDisk: map[string][]string{}, rootOnDisk: []string{orphan, owned}}
+	r := newCronSweepReconciler(ag, cron)
+	r.reconcileCronJobs(context.Background())
+	if got := ag.removedSorted(); fmt.Sprint(got) != fmt.Sprint([]string{"root/" + orphan}) {
+		t.Fatalf("removed %v", got)
+	}
+}
+
+func TestCronSweep_DoesNotListOrRemoveRootWhenListAllFails(t *testing.T) {
+	cron := &fakeCronRepo{listAllErr: fmt.Errorf("db down")}
+	ag := &cronDiskAgent{rootOnDisk: []string{"01ARZ3NDEKTSV4RRFFQ69G5FAV"}}
+	r := newCronSweepReconciler(ag, cron)
+	r.reconcileCronJobs(context.Background())
+	if ag.listedCount("$root") != 0 || len(ag.removedSorted()) != 0 {
+		t.Fatalf("root sweep ran after ListAll failure: listed=%v removed=%v", ag.listed, ag.removed)
+	}
+}
+
+func TestCronSweep_DoesNotRemoveRootWhenRootListFails(t *testing.T) {
+	cron := &fakeCronRepo{byID: map[string]*models.CronJob{}}
+	ag := &cronDiskAgent{rootListFail: true, rootOnDisk: []string{"01ARZ3NDEKTSV4RRFFQ69G5FAV"}}
+	r := newCronSweepReconciler(ag, cron)
+	r.reconcileCronJobs(context.Background())
+	if len(ag.removedSorted()) != 0 {
+		t.Fatalf("removed root timers after failed list: %v", ag.removed)
+	}
 }
 
 func (a *cronDiskAgent) listedCount(username string) int {
