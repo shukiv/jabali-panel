@@ -43,6 +43,7 @@ WordPress supports clone-to-another-domain from the Applications page:
 3. The agent rsyncs files, dumps and restores the DB into a new DB row, runs `wp search-replace` on the source URL → destination URL, writes a fresh magic SSO file.
 
 The clone preserves themes, plugins, and content. Salts are regenerated so the cloned site does not share login cookies with the source.
+Cloning copies only that app's folder; other apps on both domains stay as they are.
 
 ## Checking files
 

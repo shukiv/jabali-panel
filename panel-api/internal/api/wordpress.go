@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -1330,6 +1332,7 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 		setStatus("failed", &errMsg, nil)
 		return
 	}
+	// Clone preserves the source install's subdirectory, so dstSubdirectory identifies it here.
 
 	// Look up source database
 	var srcDBName string
@@ -1346,6 +1349,37 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 		setStatus("failed", &errMsg, nil)
 		return
 	}
+
+	installs, err := cfg.ApplicationInstalls.ListByDomainIDs(ctx, []string{sourceDomainID, destDomainID})
+	if err != nil {
+		errMsg := truncateError(fmt.Sprintf("failed to list application installs for clone excludes: %v", err), 1024)
+		setStatus("failed", &errMsg, nil)
+		return
+	}
+	excludes := map[string]struct{}{}
+	for _, install := range installs {
+		if install.ID == sourceInstall.ID || install.Subdirectory == dstSubdirectory {
+			continue
+		}
+		if dstSubdirectory == "" {
+			if install.Subdirectory != "" {
+				excludes[install.Subdirectory] = struct{}{}
+			}
+		} else if strings.HasPrefix(install.Subdirectory, dstSubdirectory+"/") {
+			excludes[strings.TrimPrefix(install.Subdirectory, dstSubdirectory+"/")] = struct{}{}
+		}
+	}
+	// Admin-defined docroots may overlap another domain's docroot inside this transfer root.
+	for _, nestedRoot := range []string{sourceDomain.DocRoot, destDomain.DocRoot} {
+		if rel, relErr := filepath.Rel(appInstallPath(sourceDomain.DocRoot, dstSubdirectory), nestedRoot); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel) {
+			excludes[filepath.ToSlash(rel)] = struct{}{}
+		}
+	}
+	excludeSubdirectories := make([]string, 0, len(excludes))
+	for entry := range excludes {
+		excludeSubdirectories = append(excludeSubdirectories, entry)
+	}
+	sort.Strings(excludeSubdirectories)
 
 	// Construct site URLs
 	srcSiteURL := fmt.Sprintf("https://%s", sourceDomain.Name)
@@ -1389,19 +1423,20 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 
 	// M19: dispatched through app.clone with all required low-level parameters
 	agentResp, err := cfg.Agent.Call(ctx, "app.clone", map[string]any{
-		"app_type":         "wordpress",
-		"os_user":          osUser,
-		"src_docroot":      sourceDomain.DocRoot,
-		"dst_docroot":      destDomain.DocRoot,
-		"src_db_name":      srcDBName,
-		"dst_db_name":      destDatabase.Name,
-		"dst_db_user":      destDatabaseUser.Username,
-		"dst_db_password":  plainPassword,
-		"dst_db_host":      "localhost", // socket via localhost, mirrors install (GH #599)
-		"src_site_url":     srcSiteURL,
-		"dst_site_url":     dstSiteURL,
-		"use_www":          useWWW,
-		"dst_subdirectory": dstSubdirectory,
+		"app_type":               "wordpress",
+		"os_user":                osUser,
+		"src_docroot":            appInstallPath(sourceDomain.DocRoot, sourceInstall.Subdirectory),
+		"dst_docroot":            destDomain.DocRoot,
+		"src_db_name":            srcDBName,
+		"dst_db_name":            destDatabase.Name,
+		"dst_db_user":            destDatabaseUser.Username,
+		"dst_db_password":        plainPassword,
+		"dst_db_host":            "localhost", // socket via localhost, mirrors install (GH #599)
+		"src_site_url":           srcSiteURL,
+		"dst_site_url":           dstSiteURL,
+		"use_www":                useWWW,
+		"dst_subdirectory":       dstSubdirectory,
+		"exclude_subdirectories": excludeSubdirectories,
 	})
 	if err != nil {
 		errMsg := truncateError(fmt.Sprintf("agent clone failed: %v", err), 1024)
