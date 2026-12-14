@@ -445,4 +445,25 @@ func (w *World) fillStruct(v reflect.Value, owner, id string) {
 	if f := v.FieldByName("IsAdmin"); f.IsValid() && f.Kind() == reflect.Bool && f.CanSet() {
 		f.SetBool(v.FieldByName("ID").IsValid() && v.FieldByName("ID").String() == Admin)
 	}
+	if t.Name() == "User" {
+		idField := v.FieldByName("ID")
+		if idField.IsValid() && idField.Kind() == reflect.String {
+			userID := idField.String()
+			if f := v.FieldByName("IsReseller"); f.IsValid() && f.Kind() == reflect.Bool && f.CanSet() {
+				f.SetBool(userID == Reseller1 || userID == Reseller2)
+			}
+			var parentID string
+			switch userID {
+			case Customer1:
+				parentID = Reseller1
+			case Customer2:
+				parentID = Reseller2
+			}
+			if parentID != "" {
+				if f := v.FieldByName("ParentUserID"); f.IsValid() && f.CanSet() && f.Kind() == reflect.Pointer {
+					f.Set(reflect.ValueOf(&parentID))
+				}
+			}
+		}
+	}
 }
