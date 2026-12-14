@@ -71,6 +71,7 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 		AppSecSync:      cfg.AppSecSync,
 		Users:           cfg.Users,
 		Packages:        cfg.Packages,
+		Resellers:       cfg.Resellers,
 		Domains:         cfg.Domains,
 		DockerApps:      cfg.DockerApps,
 		DomainTeardowns: cfg.DomainTeardowns,
@@ -576,6 +577,10 @@ func userDeleteHandler(cfg AutomationConfig) gin.HandlerFunc {
 		}
 		if err := userops.DeleteCascade(ctx, billingUserOpsDeps(cfg), billingDeleteDeps(cfg), u, "automation:"+tok.ID); err != nil {
 			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultError)
+			if errors.Is(err, userops.ErrResellerHasCustomers) {
+				autoErr(c, http.StatusConflict, "reseller_has_customers", err.Error())
+				return
+			}
 			var dte *userops.DockerTeardownError
 			if errors.As(err, &dte) {
 				autoErr(c, http.StatusConflict, "conflict",

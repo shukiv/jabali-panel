@@ -18,6 +18,8 @@ type fakeSuspendUsers struct {
 	lastSetVal      bool
 	lastSetReason   string
 	setSuspendCalls int
+	byID            map[string]*models.User
+	markers         map[string]bool
 }
 
 func (f *fakeSuspendUsers) SetSuspended(_ context.Context, id string, v bool, reason string) error {
@@ -30,6 +32,28 @@ func (f *fakeSuspendUsers) SetSSHForwardingEnabled(_ context.Context, _ string, 
 }
 func (f *fakeSuspendUsers) FindByUsername(context.Context, string) (*models.User, error) {
 	return nil, nil
+}
+func (f *fakeSuspendUsers) FindByID(_ context.Context, id string) (*models.User, error) {
+	if u := f.byID[id]; u != nil {
+		return u, nil
+	}
+	return nil, repository.ErrNotFound
+}
+func (f *fakeSuspendUsers) SetSuspendedWithReseller(_ context.Context, id string, value bool) error {
+	if f.markers == nil {
+		f.markers = map[string]bool{}
+	}
+	f.markers[id] = value
+	return nil
+}
+
+type fakeResellerCustomerIDs struct {
+	repository.ResellerRepository
+	ids []string
+}
+
+func (f fakeResellerCustomerIDs) CustomerIDs(context.Context, string) ([]string, error) {
+	return f.ids, nil
 }
 
 type fakeSuspendDomains struct {
@@ -239,5 +263,39 @@ func TestSuspend_FlushesMailLoginsAndReportsAFailure(t *testing.T) {
 	}
 	if !strings.Contains(res2.MailWarning, "mail_login_cache_flush_skipped") {
 		t.Fatalf("MailWarning = %q, want the skipped flush without an agent", res2.MailWarning)
+	}
+}
+
+func TestResellerSuspendTouchesOnlyPreviouslyActiveCustomers(t *testing.T) {
+	active := &models.User{ID: "child-1", Username: strptr("web1")}
+	already := &models.User{ID: "child-2", Username: strptr("web2"), Suspended: true}
+	users := &fakeSuspendUsers{byID: map[string]*models.User{"child-1": active, "child-2": already}}
+	d := Deps{Users: users, Resellers: fakeResellerCustomerIDs{ids: []string{"child-1", "child-2"}}}
+	errs := suspendResellerCustomers(context.Background(), d, &models.User{ID: "reseller-id", Username: strptr("zipora")}, "billing")
+	if len(errs) != 0 {
+		t.Fatalf("customer errors = %v", errs)
+	}
+	if users.setSuspendCalls != 1 || users.lastSetID != "child-1" || !users.lastSetVal {
+		t.Fatalf("suspend calls = %+v", users)
+	}
+	if !users.markers["child-1"] || users.markers["child-2"] {
+		t.Fatalf("suspension markers = %v", users.markers)
+	}
+}
+
+func TestResellerUnsuspendLiftsOnlyFlaggedCustomers(t *testing.T) {
+	flagged := &models.User{ID: "child-1", Username: strptr("web1"), Suspended: true, SuspendedWithReseller: true}
+	manual := &models.User{ID: "child-2", Username: strptr("web2"), Suspended: true}
+	users := &fakeSuspendUsers{byID: map[string]*models.User{"child-1": flagged, "child-2": manual}, markers: map[string]bool{"child-1": true}}
+	d := Deps{Users: users, Resellers: fakeResellerCustomerIDs{ids: []string{"child-1", "child-2"}}}
+	errs := unsuspendResellerCustomers(context.Background(), d, &models.User{ID: "reseller-id", Username: strptr("zipora")})
+	if len(errs) != 0 {
+		t.Fatalf("customer errors = %v", errs)
+	}
+	if users.setSuspendCalls != 1 || users.lastSetID != "child-1" || users.lastSetVal {
+		t.Fatalf("unsuspend calls = %+v", users)
+	}
+	if users.markers["child-1"] {
+		t.Fatalf("reseller marker was not cleared: %v", users.markers)
 	}
 }

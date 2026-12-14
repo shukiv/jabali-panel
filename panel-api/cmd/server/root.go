@@ -111,6 +111,7 @@ func newRootCmd() *cobra.Command {
 		newServeCmd(),
 		newVersionCmd(),
 		newUserCmd(),
+		newResellerCmd(),
 		newSessionCmd(),
 		newPackageCmd(),
 		newDomainCmd(),

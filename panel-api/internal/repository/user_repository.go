@@ -392,11 +392,23 @@ func (r *userRepo) SetSuspended(ctx context.Context, id string, suspended bool, 
 	} else {
 		patch["suspended_at"] = gorm.Expr("NULL")
 		patch["suspend_reason"] = ""
+		patch["suspended_with_reseller"] = false
 	}
 	res := r.db.WithContext(ctx).
 		Model(&models.User{}).
 		Where("id = ?", id).
 		Updates(patch)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *userRepo) SetSuspendedWithReseller(ctx context.Context, id string, suspended bool) error {
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Update("suspended_with_reseller", suspended)
 	if res.Error != nil {
 		return translate(res.Error)
 	}

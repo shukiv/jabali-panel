@@ -614,6 +614,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// userops write path with the GUI handlers; usage reads stay
 				// snapshot/bw_daily-only (never the agent).
 				Packages:         deps.Packages,
+				Resellers:        repository.NewResellerRepository(deps.DB),
 				Databases:        deps.Databases,
 				DatabaseUsers:    deps.DatabaseUsers,
 				FtpAccounts:      deps.FtpAccounts,
@@ -878,6 +879,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				Mailboxes:       deps.Mailboxes,
 				Packages:        deps.Packages,
+				Resellers:       repository.NewResellerRepository(deps.DB),
 				Reconciler:      deps.Reconciler,
 				Log:             deps.Log,
 				Redis:           deps.Redis,

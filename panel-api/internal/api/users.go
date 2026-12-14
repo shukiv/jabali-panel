@@ -64,6 +64,7 @@ type UserHandlerConfig struct {
 	DockerApps repository.DockerAppRepository
 	Mailboxes  repository.MailboxRepository
 	Packages   repository.PackageRepository
+	Resellers  repository.ResellerRepository
 	// PortAllocations frees a domain's reverse-proxy loopback port (GH #1175)
 	// during the account-delete cascade. Optional.
 	PortAllocations repository.PortAllocationRepository
@@ -620,6 +621,10 @@ func (h *userHandler) delete(c *gin.Context) {
 		},
 	}, target, claims.UserID)
 	if err != nil {
+		if errors.Is(err, userops.ErrResellerHasCustomers) {
+			c.JSON(http.StatusConflict, gin.H{"error": "reseller_has_customers", "detail": err.Error()})
+			return
+		}
 		var dte *userops.DockerTeardownError
 		if errors.As(err, &dte) {
 			c.JSON(http.StatusConflict, gin.H{
@@ -668,6 +673,7 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		AppSecSync:      h.cfg.AppSecSync,
 		Users:           h.cfg.Repo,
 		Packages:        h.cfg.Packages,
+		Resellers:       h.cfg.Resellers,
 		Domains:         h.cfg.Domains,
 		DockerApps:      h.cfg.DockerApps,
 		DomainTeardowns: h.cfg.DomainTeardowns,

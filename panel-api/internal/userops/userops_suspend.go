@@ -25,6 +25,7 @@ type SuspendResult struct {
 	DomainWarning    string
 	OSWarning        string
 	MailWarning      string
+	CustomerErrors   []string
 }
 
 type UnsuspendResult struct {
@@ -34,6 +35,7 @@ type UnsuspendResult struct {
 	DomainWarning  string
 	OSWarning      string
 	MailWarning    string
+	CustomerErrors []string
 }
 
 // flushMailLogins clears Stalwart's HTTP login cache after a suspension
@@ -93,6 +95,9 @@ func Suspend(ctx context.Context, d Deps, user *models.User, reason string) (Sus
 	}
 	if user.Suspended {
 		res.AlreadySuspended = true
+		if user.IsReseller {
+			res.CustomerErrors = suspendResellerCustomers(ctx, d, user, reason)
+		}
 		return res, nil
 	}
 
@@ -168,7 +173,84 @@ func Suspend(ctx context.Context, d Deps, user *models.User, reason string) (Sus
 		}
 		res.MailWarning = credWarning
 	}
+	if user.IsReseller {
+		res.CustomerErrors = suspendResellerCustomers(ctx, d, user, reason)
+	}
 	return res, nil
+}
+
+type resellerSuspendMarker interface {
+	SetSuspendedWithReseller(context.Context, string, bool) error
+}
+
+func suspendResellerCustomers(ctx context.Context, d Deps, reseller *models.User, reason string) []string {
+	if d.Resellers == nil {
+		return []string{"customer cascade unavailable: reseller repository is not wired"}
+	}
+	ids, err := d.Resellers.CustomerIDs(ctx, reseller.ID)
+	if err != nil {
+		return []string{"list reseller customers: " + err.Error()}
+	}
+	marker, ok := d.Users.(resellerSuspendMarker)
+	var failures []string
+	for _, id := range ids {
+		customer, err := d.Users.FindByID(ctx, id)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("customer %s: load failed: %v", id, err))
+			continue
+		}
+		if customer.Suspended {
+			continue
+		}
+		if _, err := Suspend(ctx, d, customer, reason); err != nil {
+			failures = append(failures, fmt.Sprintf("customer %s: suspend failed: %v", usernameOf(customer), err))
+			continue
+		}
+		if !ok {
+			failures = append(failures, fmt.Sprintf("customer %s: suspension marker repository unavailable", usernameOf(customer)))
+			continue
+		}
+		if err := marker.SetSuspendedWithReseller(ctx, customer.ID, true); err != nil {
+			failures = append(failures, fmt.Sprintf("customer %s: save reseller suspension marker failed: %v", usernameOf(customer), err))
+		}
+	}
+	return failures
+}
+
+func unsuspendResellerCustomers(ctx context.Context, d Deps, reseller *models.User) []string {
+	if d.Resellers == nil {
+		return []string{"customer cascade unavailable: reseller repository is not wired"}
+	}
+	ids, err := d.Resellers.CustomerIDs(ctx, reseller.ID)
+	if err != nil {
+		return []string{"list reseller customers: " + err.Error()}
+	}
+	marker, ok := d.Users.(resellerSuspendMarker)
+	var failures []string
+	for _, id := range ids {
+		customer, err := d.Users.FindByID(ctx, id)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("customer %s: load failed: %v", id, err))
+			continue
+		}
+		if !customer.SuspendedWithReseller {
+			continue
+		}
+		if customer.Suspended {
+			if _, err := Unsuspend(ctx, d, customer); err != nil {
+				failures = append(failures, fmt.Sprintf("customer %s: unsuspend failed: %v", usernameOf(customer), err))
+				continue
+			}
+		}
+		if !ok {
+			failures = append(failures, fmt.Sprintf("customer %s: suspension marker repository unavailable", usernameOf(customer)))
+			continue
+		}
+		if err := marker.SetSuspendedWithReseller(ctx, customer.ID, false); err != nil {
+			failures = append(failures, fmt.Sprintf("customer %s: clear reseller suspension marker failed: %v", usernameOf(customer), err))
+		}
+	}
+	return failures
 }
 
 // sweepMailCredentials removes the mail server's app passwords and API keys
@@ -205,6 +287,9 @@ func Unsuspend(ctx context.Context, d Deps, user *models.User) (UnsuspendResult,
 	}
 	if !user.Suspended {
 		res.AlreadyActive = true
+		if user.IsReseller {
+			res.CustomerErrors = unsuspendResellerCustomers(ctx, d, user)
+		}
 		return res, nil
 	}
 
@@ -241,6 +326,9 @@ func Unsuspend(ctx context.Context, d Deps, user *models.User) (UnsuspendResult,
 	}
 
 	res.MailWarning = flushMailLogins(ctx, d)
+	if user.IsReseller {
+		res.CustomerErrors = unsuspendResellerCustomers(ctx, d, user)
+	}
 	return res, nil
 }
 

@@ -81,6 +81,7 @@ type AutomationConfig struct {
 	// ADR-0164 billing endpoints (JAB-190). All optional — nil drops the
 	// matching route, and GET /capabilities only advertises what mounted.
 	Packages      repository.PackageRepository
+	Resellers     repository.ResellerRepository
 	Databases     repository.DatabaseRepository
 	DatabaseUsers repository.DatabaseUserRepository
 	// FtpAccounts is reaped on the automation delete-cascade (JAB-265).
