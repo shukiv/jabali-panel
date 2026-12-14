@@ -296,7 +296,8 @@ is picked up on the next reconciler pass, within a minute.
   checked against an allow-list on the API, not just the UI, so a crafted request
   can't write outside the permitted paths.
 - **CrowdSec pprof/metrics locked down** — tenant-uid processes are
-  blocked from CrowdSec's unauthenticated `:6060` pprof / metrics endpoint.
+  blocked from CrowdSec's unauthenticated `:6060` pprof / metrics endpoint and
+  the `:6092` pprof endpoint served by CrowdSec 1.8.3 and later.
 - **Package disk quota on tenant database storage** — a tenant's DB
   storage counts against the hosting-package disk quota, so databases can't be
   used to bypass the account quota.

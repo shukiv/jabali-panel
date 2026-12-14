@@ -1,15 +1,16 @@
 # Managed by jabali install.sh (JAB-368) — do not edit.
 #
 # CrowdSec's prometheus listener on 127.0.0.1:6060 is UNAUTHENTICATED and, on
-# `level: full`, also serves Go /debug/pprof (heap/goroutine dumps → info leak;
-# CPU profiling → mild local DoS) alongside /metrics. The listener cannot be
-# disabled — `cscli metrics` (the panel's CrowdSec metrics source) requires it —
-# so instead we make it unreachable from tenant code.
+# `level: full`, also serves Go /debug/pprof alongside /metrics. CrowdSec 1.8.3
+# and later also serves Go pprof on 127.0.0.1:6092, even when no `pprof:` key is
+# configured. The 6060 listener cannot be disabled — `cscli metrics` (the
+# panel's CrowdSec metrics source) requires it — so these ports are blocked from
+# tenant code instead.
 #
 # JAB-352 blocked the SSH *forwarding* path to loopback services, but a tenant's
 # own app code (per-user PHP-FPM workers, CGI) or an interactive tenant shell
 # (the ssh-shell shares the net namespace) can open a loopback socket to
-# 127.0.0.1:6060 directly — a vector independent of SSH forwarding.
+# 127.0.0.1:6060 or :6092 directly — a vector independent of SSH forwarding.
 #
 # Match on skuid, NOT cgroup: tenant PHP-FPM runs under system.slice
 # (jabali-fpm@<user>.service) and tenant shells under user.slice — neither is in
@@ -27,14 +28,15 @@
 # app connection from an SSH-forwarded one (both run as the tenant uid), so it can
 # only block ports a tenant app never needs. The set below is exactly that:
 # sensitive control/admin/diagnostic loopback services that no tenant workload
-# uses — CrowdSec (6060 pprof/metrics, 7422, 8081 LAPI), Stalwart admin/internal
+# uses — CrowdSec (6060 pprof/metrics, 6092 pprof on CrowdSec 1.8.3+, 7422,
+# 8081 LAPI), Stalwart admin/internal
 # (8446, 18181), the pdns authoritative backend (5300), the panel itself (8443),
 # the mailhook (8462), and CUPS (631). The tenant-facing data services a hosted
 # app legitimately reaches over loopback — MariaDB 3306, PostgreSQL 5432, the DNS
 # recursor 53, Redis — are DELIBERATELY absent, so their DSNs keep working. With
 # these dropped for tenant uids, enabling forwarding for the opt-in group can never
 # tunnel into a sensitive service.
-define jabali_blocked_loopback_ports = { 631, 5300, 6060, 7422, 8081, 8443, 8446, 8462, 18181 }
+define jabali_blocked_loopback_ports = { 631, 5300, 6060, 6092, 7422, 8081, 8443, 8446, 8462, 18181 }
 add table inet jabali_diag_isolation
 flush table inet jabali_diag_isolation
 add chain inet jabali_diag_isolation output { type filter hook output priority filter; policy accept; }
