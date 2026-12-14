@@ -107,12 +107,12 @@ func TestResolveImpersonation_NonAdminHeader_Ignored(t *testing.T) {
 }
 
 func TestResolveImpersonation_ValidGrant_Overrides(t *testing.T) {
-	target := &models.User{ID: "user9", Email: "u9@x", IsAdmin: false}
+	target := &models.User{ID: "user9", Email: "u9@x", IsAdmin: false, IsReseller: true}
 	code, got := run(t, adminClaims(), validGrant(), usersWith(target), "/api/v1/domains", "grant1")
 	if code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", code)
 	}
-	if got.UserID != "user9" || got.IsAdmin != false || got.ImpersonatedBy != "admin1" {
+	if got.UserID != "user9" || got.IsAdmin != false || got.IsReseller || got.ImpersonatedBy != "admin1" || !got.ImpersonatorIsAdmin {
 		t.Fatalf("override wrong: %+v", got)
 	}
 }

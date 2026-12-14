@@ -292,7 +292,7 @@ func TestDomainOpcacheReset_AnotherUsersDomainIsRefused(t *testing.T) {
 func TestDomainOpcacheReset_AdminMayResetEvenWhenTheOwnersPackageMayNot(t *testing.T) {
 	for name, claims := range map[string]auth.AccessClaims{
 		"admin":                {UserID: "admin1", IsAdmin: true},
-		"admin acting as user": {UserID: "u1", ImpersonatedBy: "admin1"},
+		"admin acting as user": {UserID: "u1", ImpersonatedBy: "admin1", ImpersonatorIsAdmin: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyNowFixture(t)

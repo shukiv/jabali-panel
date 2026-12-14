@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
@@ -10,7 +11,7 @@ func TestDecisions(t *testing.T) {
 	admin := Caller{UserID: "adm", IsAdmin: true}
 	alice := Caller{UserID: "alice"}
 	nobody := Caller{}
-	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm"})
+	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm", ImpersonatorIsAdmin: true})
 
 	for _, tc := range []struct {
 		name   string
@@ -26,6 +27,8 @@ func TestDecisions(t *testing.T) {
 		{"no identity", nobody, "bob", false},
 		{"act-as decides for the target", actAs, "alice", true},
 		{"act-as is not admin", actAs, "bob", false},
+		{"reseller can act on own account only", Caller{UserID: "reseller", IsReseller: true}, "reseller", true},
+		{"reseller cannot act on its own customer's account", Caller{UserID: "reseller", IsReseller: true}, "01J-CUSTOMER-OF-RESELLER", false},
 	} {
 		if got := CanActOnUser(tc.c, tc.target); got != tc.want {
 			t.Errorf("CanActOnUser %s = %v, want %v", tc.name, got, tc.want)
@@ -37,7 +40,7 @@ func TestDecisions(t *testing.T) {
 }
 
 func TestCanManageServer(t *testing.T) {
-	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm"})
+	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm", ImpersonatorIsAdmin: true})
 	for _, tc := range []struct {
 		name string
 		c    Caller
@@ -55,7 +58,6 @@ func TestCanManageServer(t *testing.T) {
 }
 
 func TestCanBypassTenantPHPPolicy(t *testing.T) {
-	actAs := FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm"})
 	for _, tc := range []struct {
 		name string
 		c    Caller
@@ -63,7 +65,8 @@ func TestCanBypassTenantPHPPolicy(t *testing.T) {
 	}{
 		{"admin", Caller{UserID: "adm", IsAdmin: true}, true},
 		{"tenant", Caller{UserID: "alice"}, false},
-		{"act-as", actAs, true},
+		{"admin act-as", FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "adm", ImpersonatorIsAdmin: true}), true},
+		{"non-admin act-as", FromClaims(&auth.AccessClaims{UserID: "alice", ImpersonatedBy: "reseller"}), false},
 		{"zero-value Caller", Caller{}, false},
 	} {
 		if got := CanBypassTenantPHPPolicy(tc.c); got != tc.want {
@@ -73,15 +76,23 @@ func TestCanBypassTenantPHPPolicy(t *testing.T) {
 }
 
 func TestListScope(t *testing.T) {
-	if s := ListScope(Caller{UserID: "adm", IsAdmin: true}); !s.All || !s.Includes("anyone") {
-		t.Errorf("admin scope = %+v", s)
-	}
-	s := ListScope(Caller{UserID: "alice"})
-	if s.All || !s.Includes("alice") || s.Includes("bob") || s.Includes("") {
-		t.Errorf("tenant scope = %+v", s)
-	}
-	if s := ListScope(Caller{}); s.All || len(s.UserIDs) != 0 || s.Includes("") {
-		t.Errorf("no-identity scope = %+v", s)
+	for _, tc := range []struct {
+		name       string
+		caller     Caller
+		own, other string
+		all        bool
+	}{
+		{"admin", Caller{UserID: "adm", IsAdmin: true}, "alice", "bob", true},
+		{"tenant", Caller{UserID: "alice"}, "alice", "bob", false},
+		{"reseller has only its own account", Caller{UserID: "reseller", IsReseller: true}, "reseller", "customer-of-reseller", false},
+		{"no identity", Caller{}, "", "bob", false},
+	} {
+		s := ListScope(tc.caller)
+		unexpectedOther := s.Includes(tc.other) && !tc.all
+		missingOwn := tc.own != "" && !s.Includes(tc.own)
+		if s.All != tc.all || missingOwn || unexpectedOther || (!tc.all && s.Includes("")) {
+			t.Errorf("%s scope = %+v", tc.name, s)
+		}
 	}
 }
 
@@ -89,8 +100,22 @@ func TestFromClaims(t *testing.T) {
 	if c := FromClaims(nil); c != (Caller{}) {
 		t.Errorf("nil claims = %+v", c)
 	}
-	c := FromClaims(&auth.AccessClaims{UserID: "u", IsAdmin: true, ImpersonatedBy: "a", Source: auth.SourceUserAPIToken})
-	if c.UserID != "u" || !c.IsAdmin || c.ImpersonatedBy != "a" || c.Source != auth.SourceUserAPIToken {
+	c := FromClaims(&auth.AccessClaims{UserID: "u", IsAdmin: true, IsReseller: true, ImpersonatedBy: "a", ImpersonatorIsAdmin: true, Source: auth.SourceUserAPIToken})
+	if c.UserID != "u" || !c.IsAdmin || !c.IsReseller || c.ImpersonatedBy != "a" || !c.ImpersonatorIsAdmin || c.Source != auth.SourceUserAPIToken {
 		t.Errorf("FromClaims = %+v", c)
+	}
+}
+
+func TestResellerRoutesAreUsersRoutes(t *testing.T) {
+	for route, allowed := range ResellerRoutes {
+		if !allowed {
+			t.Errorf("ResellerRoutes[%q] = false; remove disabled entries", route)
+		}
+		if strings.HasPrefix(route, "/api/v1/automation/") {
+			t.Errorf("ResellerRoutes contains Automation route %q", route)
+		}
+		if class, ok := RouteClasses[route]; !ok || class != Users {
+			t.Errorf("ResellerRoutes key %q has class %v, present=%v; want a Users RouteClasses key", route, class, ok)
+		}
 	}
 }

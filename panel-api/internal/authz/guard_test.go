@@ -17,6 +17,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,97 @@ func TestGuard_NoInlineAdminDecisions(t *testing.T) {
 	}
 	for file, n := range got {
 		t.Errorf("%s reads AccessClaims.IsAdmin %d time(s): ask authz (CanActOnUser, CanActOnResource, ListScope, CanManageServer) instead", file, n)
+	}
+}
+
+func TestGuard_ResellerClaimWriters(t *testing.T) {
+	root := filepath.Clean("../..")
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		base := filepath.Base(path)
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CompositeLit:
+				if compositeTypeName(n.Type) != "AccessClaims" {
+					return true
+				}
+				for _, elt := range n.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					key, ok := kv.Key.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					switch key.Name {
+					case "IsReseller":
+						if base != "auth_kratos.go" {
+							t.Errorf("IsReseller claim is assigned in %s; only auth_kratos.go may set it", path)
+						}
+					case "ImpersonatorIsAdmin", "ImpersonatedBy":
+						if base != "impersonation.go" {
+							t.Errorf("%s claim is assigned in %s; only impersonation.go may set it", key.Name, path)
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				for _, lhs := range n.Lhs {
+					if isResellerRoutesWrite(lhs) && base != "routes.go" && !strings.HasSuffix(base, "_test.go") {
+						t.Errorf("ResellerRoutes is assigned/indexed for write in %s; only routes.go and tests may write it", path)
+					}
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func compositeTypeName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		return e.Sel.Name
+	case *ast.StarExpr:
+		return compositeTypeName(e.X)
+	default:
+		return ""
+	}
+}
+
+func isResellerRoutesWrite(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name == "ResellerRoutes"
+	case *ast.IndexExpr:
+		id, ok := e.X.(*ast.Ident)
+		return ok && id.Name == "ResellerRoutes"
+	case *ast.IndexListExpr:
+		id, ok := e.X.(*ast.Ident)
+		return ok && id.Name == "ResellerRoutes"
+	default:
+		return false
 	}
 }
 

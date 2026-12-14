@@ -20,15 +20,19 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// The three accounts. Every id of B's starts with BPrefix, and every string
+// Tenant and reseller fixture accounts. Every id of B's starts with BPrefix, and every string
 // of a row B owns starts with Marker, so a leak is a substring search. The
 // marker is plain lowercase letters, so it stays a valid user or host name.
 const (
-	UserA   = "01JAAAAAAAAAAAAAAAAAAAAAAA"
-	UserB   = "01JBBBBBBBBBBBBBBBBBBBBBBB"
-	Admin   = "01JCCCCCCCCCCCCCCCCCCCCCCC"
-	BPrefix = "01JB"
-	Marker  = "bsecret"
+	UserA     = "01JAAAAAAAAAAAAAAAAAAAAAAA"
+	UserB     = "01JBBBBBBBBBBBBBBBBBBBBBBB"
+	Admin     = "01JCCCCCCCCCCCCCCCCCCCCCCC"
+	BPrefix   = "01JB"
+	Marker    = "bsecret"
+	Reseller1 = "01JDDDDDDDDDDDDDDDDDDDDD"
+	Customer1 = "01JEEEEEEEEEEEEEEEEEEEEE" // Customer1 belongs to Reseller1 in the harness fixtures.
+	Reseller2 = "01JFFFFFFFFFFFFFFFFFFFFF"
+	Customer2 = "01JGGGGGGGGGGGGGGGGGGGGG" // Customer2 belongs to Reseller2 in the harness fixtures.
 
 	// MissingPrefix starts an id that names no row: a lookup of it finds
 	// nothing, as the real repository would for an id that does not exist.
@@ -82,7 +86,7 @@ func (w *World) newID(owner string) string {
 	w.seq++
 	n := w.seq
 	w.mu.Unlock()
-	prefix := "01JD" // nobody's
+	prefix := "01JH" // nobody's
 	switch owner {
 	case UserA:
 		prefix = "01JA"
@@ -90,6 +94,14 @@ func (w *World) newID(owner string) string {
 		prefix = BPrefix
 	case Admin:
 		prefix = "01JC"
+	case Reseller1:
+		prefix = "01JD"
+	case Customer1:
+		prefix = "01JE"
+	case Reseller2:
+		prefix = "01JF"
+	case Customer2:
+		prefix = "01JG"
 	}
 	return fmt.Sprintf("%s%022d", prefix, n)
 }
@@ -101,6 +113,10 @@ func domainOf(owner string) string {
 		return "01JAAAAAAAAAAAAAAAAAAAAA0D"
 	case Admin:
 		return "01JCCCCCCCCCCCCCCCCCCCCC0D"
+	case Customer1:
+		return "01JEEEEEEEEEEEEEEEEEEE0D"
+	case Customer2:
+		return "01JGGGGGGGGGGGGGGGGGGGG0D"
 	}
 	return "01JBBBBBBBBBBBBBBBBBBBBB0D"
 }
@@ -128,7 +144,7 @@ func IsReader(method string) bool {
 var overrides = map[string]func(w *World, args []any, results []any){
 	"UserAPITokenRepository.FindByHash": func(_ *World, args []any, results []any) {
 		hash, _ := args[1].(string)
-		for _, u := range []string{UserA, UserB, Admin} {
+		for _, u := range []string{UserA, UserB, Admin, Reseller1, Reseller2} {
 			if middleware.HashUserAPIToken(Token(u)) == hash {
 				*results[0].(**models.UserAPIToken) = &models.UserAPIToken{ID: "tok" + u, UserID: u, CreatedAt: time.Now()}
 				return
@@ -137,6 +153,11 @@ var overrides = map[string]func(w *World, args []any, results []any){
 		*results[1].(*error) = repository.ErrNotFound
 	},
 	"UserAPITokenRepository.BumpLastUsed": func(*World, []any, []any) {},
+	"UserRepository.FindByKratosIdentityID": func(_ *World, args []any, results []any) {
+		identityID, _ := args[1].(string)
+		id := strings.TrimPrefix(identityID, "kratos-")
+		*results[0].(**models.User) = &models.User{ID: id, IsReseller: id == Reseller1 || id == Reseller2}
+	},
 }
 
 // call is what every generated fake method does.
@@ -204,6 +225,14 @@ func ownerOf(s string) string {
 		return UserB
 	case strings.HasPrefix(s, "01JC"):
 		return Admin
+	case strings.HasPrefix(s, "01JD"):
+		return Reseller1
+	case strings.HasPrefix(s, "01JE"):
+		return Customer1
+	case strings.HasPrefix(s, "01JF"):
+		return Reseller2
+	case strings.HasPrefix(s, "01JG"):
+		return Customer2
 	}
 	return ""
 }
@@ -237,12 +266,22 @@ func ownerAndID(names []string, args []any) (owner, id string, mixed bool) {
 	switch {
 	case seen[UserA] && seen[UserB]:
 		return UserA, id, true
+	case seen[Customer1] && seen[Customer2]:
+		return Customer1, id, true
 	case seen[UserA]:
 		owner = UserA
 	case seen[UserB]:
 		owner = UserB
 	case seen[Admin]:
 		owner = Admin
+	case seen[Customer1]:
+		owner = Customer1
+	case seen[Customer2]:
+		owner = Customer2
+	case seen[Reseller1]:
+		owner = Reseller1
+	case seen[Reseller2]:
+		owner = Reseller2
 	}
 	return owner, id, false
 }
@@ -330,6 +369,10 @@ func valueFor(owner, field string) string {
 		p = Marker
 	case Admin:
 		p = "cadm"
+	case Customer1:
+		p = "cust1"
+	case Customer2:
+		p = "cust2"
 	}
 	switch field {
 	case "Name", "Domain", "DomainName", "Hostname", "FQDN", "Host":
@@ -401,5 +444,26 @@ func (w *World) fillStruct(v reflect.Value, owner, id string) {
 	}
 	if f := v.FieldByName("IsAdmin"); f.IsValid() && f.Kind() == reflect.Bool && f.CanSet() {
 		f.SetBool(v.FieldByName("ID").IsValid() && v.FieldByName("ID").String() == Admin)
+	}
+	if t.Name() == "User" {
+		idField := v.FieldByName("ID")
+		if idField.IsValid() && idField.Kind() == reflect.String {
+			userID := idField.String()
+			if f := v.FieldByName("IsReseller"); f.IsValid() && f.Kind() == reflect.Bool && f.CanSet() {
+				f.SetBool(userID == Reseller1 || userID == Reseller2)
+			}
+			var parentID string
+			switch userID {
+			case Customer1:
+				parentID = Reseller1
+			case Customer2:
+				parentID = Reseller2
+			}
+			if parentID != "" {
+				if f := v.FieldByName("ParentUserID"); f.IsValid() && f.CanSet() && f.Kind() == reflect.Pointer {
+					f.Set(reflect.ValueOf(&parentID))
+				}
+			}
+		}
 	}
 }

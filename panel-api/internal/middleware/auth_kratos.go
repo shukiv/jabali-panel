@@ -105,9 +105,10 @@ func RequireKratosSession(kratosClient *kratosclient.Client, users repository.Us
 		// cached, so an admin demotion takes effect on the next request
 		// regardless of Kratos-side propagation.
 		claims := &auth.AccessClaims{
-			UserID:  panelUser.ID,
-			Email:   panelUser.Email,
-			IsAdmin: panelUser.IsAdmin,
+			UserID:     panelUser.ID,
+			Email:      panelUser.Email,
+			IsAdmin:    panelUser.IsAdmin,
+			IsReseller: panelUser.IsReseller && !panelUser.IsAdmin,
 			// JAB-380: carry the session's last-authenticated time + assurance
 			// level so recent-auth gates (root File Manager / Root Terminal)
 			// can require a fresh login. Source stays SourceKratos (zero value).

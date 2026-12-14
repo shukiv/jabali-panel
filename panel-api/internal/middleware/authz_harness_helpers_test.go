@@ -12,9 +12,11 @@ package middleware_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +35,13 @@ type harnessResult struct {
 	Body   string
 	Calls  []authztest.Call
 	Denied bool // RequireAdmin refused it
+}
+
+var harnessRequestIP atomic.Uint64
+
+func setHarnessRemoteAddr(req *http.Request) {
+	n := harnessRequestIP.Add(1)
+	req.RemoteAddr = fmt.Sprintf("192.0.%d.%d:1234", (n>>8)&0xff, n&0xff)
 }
 
 // harnessRoutes are the router's /api/v1 routes, sorted.
@@ -55,18 +64,48 @@ func harnessRoutes(t *testing.T) []harnessRoute {
 // harnessPath fills each path parameter with one of B's ids (B's own user
 // id right after "users").
 func harnessPath(path string) string {
+	return harnessPathFor(path, authztest.UserB, authztest.BPrefix)
+}
+
+func harnessPathFor(path, userID, prefix string) string {
 	parts := strings.Split(path, "/")
 	n := 0
 	for i, p := range parts {
 		if strings.HasPrefix(p, ":") || strings.HasPrefix(p, "*") {
 			n++
-			parts[i] = fmt.Sprintf("%s%022d", authztest.BPrefix, 900+n)
+			parts[i] = fmt.Sprintf("%s%022d", prefix, 900+n)
 			if i > 0 && parts[i-1] == "users" {
-				parts[i] = authztest.UserB
+				parts[i] = userID
 			}
 		}
 	}
 	return strings.Join(parts, "/")
+}
+
+func harnessDoSessionPath(t *testing.T, method, path, userID string) harnessResult {
+	t.Helper()
+	r, w, err := authztest.NewRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return harnessDoSessionPathOnRouter(t, r, w, method, path, userID)
+}
+
+func harnessDoSessionPathOnRouter(t *testing.T, r *gin.Engine, w *authztest.World, method, path, userID string) harnessResult {
+	t.Helper()
+	var res harnessResult
+	defer middleware.SetRequireAdminDeniedHook(func(*gin.Context) { res.Denied = true })()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(method, path, strings.NewReader("{}")).WithContext(ctx)
+	setHarnessRemoteAddr(req)
+	req.AddCookie(&http.Cookie{Name: "ory_kratos_session", Value: "kratos-" + userID})
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	res.Code, res.Body, res.Calls = rec.Code, rec.Body.String(), w.Calls()
+	return res
 }
 
 // harnessDoPath sends one request as user on a fresh router, with an empty
@@ -77,11 +116,17 @@ func harnessDoPath(t *testing.T, method, path, user string) harnessResult {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return harnessDoPathOnRouter(t, r, w, method, path, user)
+}
+
+func harnessDoPathOnRouter(t *testing.T, r *gin.Engine, w *authztest.World, method, path, user string) harnessResult {
+	t.Helper()
 	var res harnessResult
 	defer middleware.SetRequireAdminDeniedHook(func(*gin.Context) { res.Denied = true })()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req := httptest.NewRequest(method, path, strings.NewReader("{}")).WithContext(ctx)
+	setHarnessRemoteAddr(req)
 	req.Header.Set("Authorization", "Bearer "+authztest.Token(user))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

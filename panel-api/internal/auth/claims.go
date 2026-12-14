@@ -9,18 +9,23 @@ import "time"
 // ownership/admin checks.
 //
 // The struct predates M20 — it used to embed jwt.RegisteredClaims because
-// we minted our own JWTs. After M20 removed the legacy JWT surface the only
-// fields anyone actually reads are UserID, Email, IsAdmin, so those are the
-// only fields that live here now.
+// we minted our own JWTs. Its fields now capture the identity, role, and
+// authentication details used by request authorization and audit paths.
 type AccessClaims struct {
 	UserID  string
 	Email   string
 	IsAdmin bool
+	// IsReseller is set only for a non-admin Kratos session. API tokens and
+	// act-as claims never inherit reseller authority.
+	IsReseller bool
 	// ImpersonatedBy is the real admin's user id when this request is an
 	// act-as override (ADR-0128): UserID/Email/IsAdmin describe the TARGET
 	// user the admin is operating as, while ImpersonatedBy stays the admin
 	// so the audit trail records the real actor. Empty on normal requests.
 	ImpersonatedBy string
+	// ImpersonatorIsAdmin records the real session's role for the narrow
+	// policy exception that depends on who started an act-as session.
+	ImpersonatorIsAdmin bool
 	// Source identifies which middleware authenticated this request.
 	// Empty defaults to SourceKratos (the historical browser-cookie
 	// path) for backwards compatibility — old middleware that pre-

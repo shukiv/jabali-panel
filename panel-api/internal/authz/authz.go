@@ -16,10 +16,12 @@ import "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 
 // Caller is who a request acts as.
 type Caller struct {
-	UserID         string
-	IsAdmin        bool
-	ImpersonatedBy string
-	Source         auth.AuthSource
+	UserID              string
+	IsAdmin             bool
+	IsReseller          bool
+	ImpersonatedBy      string
+	ImpersonatorIsAdmin bool
+	Source              auth.AuthSource
 }
 
 // FromClaims builds the caller from a request's claims. Nil claims give a
@@ -28,7 +30,14 @@ func FromClaims(cl *auth.AccessClaims) Caller {
 	if cl == nil {
 		return Caller{}
 	}
-	return Caller{UserID: cl.UserID, IsAdmin: cl.IsAdmin, ImpersonatedBy: cl.ImpersonatedBy, Source: cl.Source}
+	return Caller{
+		UserID:              cl.UserID,
+		IsAdmin:             cl.IsAdmin,
+		IsReseller:          cl.IsReseller,
+		ImpersonatedBy:      cl.ImpersonatedBy,
+		ImpersonatorIsAdmin: cl.ImpersonatorIsAdmin,
+		Source:              cl.Source,
+	}
 }
 
 // CanActOnUser reports whether the caller may manage the account userID
@@ -58,15 +67,13 @@ func CanManageServer(c Caller) bool {
 // policy"). An admin has no separate page for a domain's PHP settings and
 // opens the owner's page through act-as. Ownership is still checked apart.
 //
-// SECURITY: an act-as session counts only because today only an admin can
-// start one (ResolveImpersonation checks that the real session is an
-// admin's), so ImpersonatedBy != "" means an admin started it. When a
-// reseller, or anyone who is not an admin, can start act-as, this MUST
-// check the impersonator's role instead. Otherwise a reseller acting as its
-// customer bypasses the server's PHP policy. It is deliberately not built
-// on CanManageServer, which stays false during act-as.
+// SECURITY: ImpersonatedBy != "" no longer proves that an admin started the
+// session once L3 lets resellers log in as customers. Check the recorded
+// impersonator role so a reseller acting as its customer cannot bypass the
+// server's PHP policy. This is deliberately not built on CanManageServer,
+// which stays false during act-as.
 func CanBypassTenantPHPPolicy(c Caller) bool {
-	return c.IsAdmin || c.ImpersonatedBy != ""
+	return c.IsAdmin || (c.ImpersonatedBy != "" && c.ImpersonatorIsAdmin)
 }
 
 func isCaller(c Caller, userID string) bool {
@@ -83,6 +90,7 @@ type Scope struct {
 
 // ListScope is what the caller's lists may show: everything for an admin,
 // the caller's own rows otherwise, nothing for a caller with no identity.
+// A reseller gets its own rows only (never All) until L2.
 func ListScope(c Caller) Scope {
 	switch {
 	case c.IsAdmin:

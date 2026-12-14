@@ -58,7 +58,7 @@ func newPHPPolicyFixture(t *testing.T, policy string) *phpPolicyFixture {
 		if *f.admin {
 			ginctx.SetClaims(c, &auth.AccessClaims{UserID: "admin1", IsAdmin: true})
 		} else {
-			ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1", ImpersonatedBy: *f.impersonatedBy})
+			ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1", ImpersonatedBy: *f.impersonatedBy, ImpersonatorIsAdmin: *f.impersonatedBy != ""})
 		}
 		c.Next()
 	})

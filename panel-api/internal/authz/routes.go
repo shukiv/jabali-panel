@@ -493,3 +493,7 @@ var RouteClasses = map[string]Class{
 	"PUT /api/v1/system/resolvers":                                      Server,
 	"PUT /api/v1/users/:id/limit-overrides":                             Users,
 }
+
+// ResellerRoutes is the allowlist of Users-class routes a reseller will get.
+// L2 fills it route by route alongside each route's customer checks and tests.
+var ResellerRoutes = map[string]bool{}

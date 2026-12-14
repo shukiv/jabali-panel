@@ -25,6 +25,7 @@ import (
 // loud test failure rather than a silent default.
 type fakeUsersRepo struct {
 	byKratosID map[string]*models.User
+	byID       map[string]*models.User
 }
 
 func (f *fakeUsersRepo) FindByKratosIdentityID(_ context.Context, kratosID string) (*models.User, error) {
@@ -40,8 +41,11 @@ func (f *fakeUsersRepo) FindByKratosIdentityID(_ context.Context, kratosID strin
 func (f *fakeUsersRepo) Create(context.Context, *models.User) error {
 	panic("Create not expected from middleware")
 }
-func (f *fakeUsersRepo) FindByID(context.Context, string) (*models.User, error) {
-	panic("FindByID not expected from middleware")
+func (f *fakeUsersRepo) FindByID(_ context.Context, id string) (*models.User, error) {
+	if u, ok := f.byID[id]; ok {
+		return u, nil
+	}
+	return nil, repository.ErrNotFound
 }
 func (f *fakeUsersRepo) FindByEmail(context.Context, string) (*models.User, error) {
 	panic("FindByEmail not expected from middleware")
@@ -59,7 +63,9 @@ func (f *fakeUsersRepo) Update(context.Context, *models.User) error {
 	panic("Update not expected from middleware")
 }
 
-func (f *fakeUsersRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error { return nil }
+func (f *fakeUsersRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error {
+	return nil
+}
 
 func (f *fakeUsersRepo) UpdateCLIPHPVersion(context.Context, string, *string) error { return nil }
 func (f *fakeUsersRepo) LinkKratosIdentity(context.Context, string, string) error {
@@ -101,9 +107,10 @@ func kratosProbe(client *kratosclient.Client, users repository.UserRepository) *
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"user_id":  cl.UserID,
-			"email":    cl.Email,
-			"is_admin": cl.IsAdmin,
+			"user_id":     cl.UserID,
+			"email":       cl.Email,
+			"is_admin":    cl.IsAdmin,
+			"is_reseller": cl.IsReseller,
 		})
 	})
 	return r
@@ -129,8 +136,9 @@ func fakeKratos(t *testing.T, status int, body string) *httptest.Server {
 // seededRepo returns a fakeUsersRepo pre-seeded with users indexed by their
 // Kratos identity ID.
 func seededRepo(users ...*models.User) repository.UserRepository {
-	f := &fakeUsersRepo{byKratosID: map[string]*models.User{}}
+	f := &fakeUsersRepo{byKratosID: map[string]*models.User{}, byID: map[string]*models.User{}}
 	for _, u := range users {
+		f.byID[u.ID] = u
 		if u.KratosIdentityID != nil {
 			f.byKratosID[*u.KratosIdentityID] = u
 		}
@@ -177,6 +185,23 @@ func TestRequireKratosSession_ValidCookie_ResolvesToPanelUser(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "kratos-uuid-01")
 }
 
+func TestRequireKratosSession_ResellerRowSetsClaim(t *testing.T) {
+	t.Parallel()
+	srv := fakeKratos(t, http.StatusOK, `{"active":true,"identity":{"id":"kratos-reseller","traits":{"email":"reseller@example.test"}}}`)
+	defer srv.Close()
+	repo := seededRepo(&models.User{
+		ID: "01PANEL-RESELLER", Email: "reseller@example.test", IsReseller: true,
+		KratosIdentityID: ptrString("kratos-reseller"),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.AddCookie(&http.Cookie{Name: "ory_kratos_session", Value: "valid"})
+	rec := httptest.NewRecorder()
+	kratosProbe(kratosclient.NewClient(srv.URL, srv.URL), repo).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"is_reseller":true`)
+}
+
 func TestRequireKratosSession_PanelIsAdminOverridesKratosTrait(t *testing.T) {
 	t.Parallel()
 	// Kratos trait says is_admin=true but the panel row says false — the panel
@@ -198,6 +223,7 @@ func TestRequireKratosSession_PanelIsAdminOverridesKratosTrait(t *testing.T) {
 		ID:               "01PANEL-ULID-DEMOTED",
 		Email:            "alice@x",
 		IsAdmin:          false,
+		IsReseller:       true,
 		KratosIdentityID: ptrString("kratos-uuid-02"),
 	})
 
@@ -209,6 +235,25 @@ func TestRequireKratosSession_PanelIsAdminOverridesKratosTrait(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"is_admin":false`)
+	assert.Contains(t, rec.Body.String(), `"is_reseller":true`)
+}
+
+func TestRequireKratosSession_AdminResellerRowDoesNotSetResellerClaim(t *testing.T) {
+	t.Parallel()
+	srv := fakeKratos(t, http.StatusOK, `{"active":true,"identity":{"id":"kratos-admin-reseller","traits":{"email":"admin@example.test"}}}`)
+	defer srv.Close()
+	repo := seededRepo(&models.User{
+		ID: "01PANEL-ADMIN", Email: "admin@example.test", IsAdmin: true, IsReseller: true,
+		KratosIdentityID: ptrString("kratos-admin-reseller"),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.AddCookie(&http.Cookie{Name: "ory_kratos_session", Value: "valid"})
+	rec := httptest.NewRecorder()
+	kratosProbe(kratosclient.NewClient(srv.URL, srv.URL), repo).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"is_admin":true`)
+	assert.Contains(t, rec.Body.String(), `"is_reseller":false`)
 }
 
 func TestRequireKratosSession_IdentityNotLinked_ReturnsUnauthorized(t *testing.T) {
