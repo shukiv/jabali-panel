@@ -1356,6 +1356,13 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 		setStatus("failed", &errMsg, nil)
 		return
 	}
+	// An empty limit intentionally loads every domain owned by this user.
+	ownerDomains, _, err := cfg.Domains.ListByUserID(ctx, destDomain.UserID, repository.ListOptions{})
+	if err != nil {
+		errMsg := truncateError(fmt.Sprintf("failed to list domains for clone excludes: %v", err), 1024)
+		setStatus("failed", &errMsg, nil)
+		return
+	}
 	excludes := map[string]struct{}{}
 	for _, install := range installs {
 		if install.ID == sourceInstall.ID || install.Subdirectory == dstSubdirectory {
@@ -1369,10 +1376,18 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 			excludes[strings.TrimPrefix(install.Subdirectory, dstSubdirectory+"/")] = struct{}{}
 		}
 	}
-	// Admin-defined docroots may overlap another domain's docroot inside this transfer root.
-	for _, nestedRoot := range []string{sourceDomain.DocRoot, destDomain.DocRoot} {
-		if rel, relErr := filepath.Rel(appInstallPath(sourceDomain.DocRoot, dstSubdirectory), nestedRoot); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel) {
-			excludes[filepath.ToSlash(rel)] = struct{}{}
+	// Admin-defined docroots can overlap any domain's transfer root, not only
+	// the source and destination domain roots.
+	sourceTransferRoot := appInstallPath(sourceDomain.DocRoot, sourceInstall.Subdirectory)
+	destTransferRoot := appInstallPath(destDomain.DocRoot, dstSubdirectory)
+	for _, domain := range ownerDomains {
+		if filepath.Clean(domain.DocRoot) == filepath.Clean(sourceTransferRoot) || filepath.Clean(domain.DocRoot) == filepath.Clean(destTransferRoot) {
+			continue
+		}
+		for _, root := range []string{sourceTransferRoot, destTransferRoot} {
+			if rel, relErr := filepath.Rel(root, domain.DocRoot); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+				excludes[filepath.ToSlash(rel)] = struct{}{}
+			}
 		}
 	}
 	excludeSubdirectories := make([]string, 0, len(excludes))
