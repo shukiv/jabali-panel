@@ -39,6 +39,7 @@ var jabaliInfraPorts = map[int]bool{
 	5300:  true, // PowerDNS authoritative
 	5432:  true, // PostgreSQL
 	6060:  true, // CrowdSec metrics/pprof
+	6092:  true, // CrowdSec pprof (1.8.3+)
 	6379:  true, // Redis (unix-socket-only today; defensive)
 	7422:  true, // CrowdSec AppSec
 	8022:  true, // SSH (alternate)

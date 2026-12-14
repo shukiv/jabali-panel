@@ -11235,8 +11235,9 @@ install_crowdsec() {
   # heal runs after every apt/dpkg operation.
   install_crowdsec_bouncer_apt_heal_hook
 
-  # JAB-368: block tenant-uid access to the unauthenticated prometheus/pprof
-  # listener (127.0.0.1:6060). provision_new_software is jabali-update-only, so
+  # JAB-368: block tenant-uid access to CrowdSec's unauthenticated diagnostics
+  # listeners (127.0.0.1:6060 and :6092 on CrowdSec 1.8.3+).
+  # provision_new_software is jabali-update-only, so
   # the fresh-install path calls it here too (idempotent).
   ensure_crowdsec_diag_isolation
 }
@@ -18633,10 +18634,10 @@ ensure_crowdsec_bouncer_poll_frequency() {
 
 # ensure_crowdsec_diag_isolation — JAB-368. CrowdSec's prometheus listener on
 # 127.0.0.1:6060 is UNAUTHENTICATED and (on level: full) serves Go /debug/pprof
-# alongside /metrics. It cannot be disabled — `cscli metrics` (the panel's
-# CrowdSec metrics source) requires it — so we make it unreachable from tenant
-# code instead. JAB-352 blocked the SSH-forwarding path; this closes the
-# independent direct-loopback path from a tenant's own PHP-FPM/CGI/shell.
+# alongside /metrics. CrowdSec >= 1.8.3 also serves pprof on 127.0.0.1:6092, even
+# without a `pprof:` config entry. The listeners are blocked from tenant code.
+# JAB-352 blocked the SSH-forwarding path; this closes the independent
+# direct-loopback path from a tenant's own PHP-FPM/CGI/shell.
 #
 # The nft ruleset matches on skuid >= 1000 (jabali's login UID_MIN): every tenant
 # execution context runs as a real user, while root (cscli) and system services
@@ -18672,7 +18673,7 @@ ensure_crowdsec_diag_isolation() {
   # The add/flush idiom in the file makes a re-apply replace the rules rather
   # than append duplicates; nft -f is a single transaction.
   if nft -f "$dst" 2>/dev/null; then
-    [[ $changed -eq 1 ]] && _ok "crowdsec :6060 diagnostics blocked from tenant code (JAB-368)"
+    [[ $changed -eq 1 ]] && _ok "crowdsec diagnostics blocked from tenant code (JAB-368)"
   else
     _warn "could not apply crowdsec diag-isolation nft rules now — will retry at boot (JAB-368)"
   fi
@@ -19515,8 +19516,8 @@ EOF
     ensure_crowdsec_bouncer_poll_frequency
   fi
 
-  # JAB-368: block tenant-uid access to CrowdSec's unauthenticated
-  # prometheus/pprof listener (127.0.0.1:6060) at the packet layer.
+  # JAB-368: block tenant-uid access to CrowdSec's unauthenticated diagnostics
+  # listeners (127.0.0.1:6060 and :6092 on CrowdSec 1.8.3+) at the packet layer.
   if declare -f ensure_crowdsec_diag_isolation >/dev/null 2>&1; then
     ensure_crowdsec_diag_isolation
   fi
