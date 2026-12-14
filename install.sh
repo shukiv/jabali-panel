@@ -8343,6 +8343,7 @@ seed_admin_env() {
   local _marker="/etc/jabali/.admin-seeded"
   if grep -q '^JABALI_BOOTSTRAP_ADMIN_EMAIL=' "$ENV_FILE" 2>/dev/null \
      || [[ -f "$_marker" ]]; then
+    JABALI_ADMIN_SEED_SKIPPED=1
     _ok "panel admin already seeded — skipping (re-run / update is a no-op)"
     mkdir -p "$(dirname "$_marker")" 2>/dev/null || true
     : > "$_marker" 2>/dev/null || true
@@ -8481,6 +8482,24 @@ for u in users:
         print("tenant", u.get("username") or u.get("email"))
         break
 ' "$tenant_email"
+}
+
+# _bootstrap_admin_username — print the current admin's login name without
+# reading or exposing any bootstrap secret.
+_bootstrap_admin_username() {
+  local cli users
+  cli="$(command -v jabali || echo /usr/local/bin/jabali)"
+  users="$("$cli" --json user list 2>/dev/null)" || return 1
+  printf '%s' "$users" | python3 -c '
+import json, sys
+users = json.load(sys.stdin).get("users") or []
+for user in users:
+    if user.get("is_admin"):
+        username = (user.get("username") or "").strip()
+        if username:
+            print(username)
+            break
+'
 }
 
 # scrub_bootstrap_passwords — remove the one-time bootstrap passwords from
@@ -9410,7 +9429,7 @@ install_phpmyadmin_fpm_pool() {
 
   local pma_user="www-data"
   local pma_pool="pma"
-  local pma_phpver="8.4"
+  local pma_phpver
   local pma_root="/opt/phpmyadmin/current"
 
   # GH #217: phpMyAdmin is optional and its CDN is flaky. If it is not
@@ -9428,16 +9447,21 @@ install_phpmyadmin_fpm_pool() {
     return 0
   fi
 
+  pma_phpver="$(_pma_php_version)" || _die "could not select a PHP-FPM version for phpMyAdmin; check JABALI_PHP_VERSIONS"
+  [[ "$pma_phpver" =~ ^[0-9]+\.[0-9]+$ ]] || _die "invalid PHP-FPM version selected for phpMyAdmin; check JABALI_PHP_VERSIONS"
+
   # Create version pin for pma pool
   _log "pinning PHP version for pma pool"
-  mkdir -p /etc/jabali-panel/user-phpver
+  install -d -m 0755 -o root -g root /etc/jabali-panel/user-phpver
   echo "$pma_phpver" > /etc/jabali-panel/user-phpver/pma
   chmod 0644 /etc/jabali-panel/user-phpver/pma
   _ok "PHP version pinned: $pma_phpver"
 
-  # Create pool directory for FPM config
-  mkdir -p /etc/php/${pma_phpver}/fpm/pool.d
-  chmod 0755 /etc/php/${pma_phpver}/fpm/pool.d
+  # Fix permissions on every owned level, including directories left behind
+  # at 0700 by an earlier run under a restrictive umask.
+  install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}"
+  install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm"
+  install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm/pool.d"
 
   # Write pool config: jabali-pma.conf
   _log "writing pool config for jabali-pma"
@@ -9494,10 +9518,7 @@ POOLEOF
   _ok "pool config written"
 
   # Remove any stale jabali-pma pool left in a different PHP version's
-  # pool.d (e.g. an 8.5 pool from before the phpMyAdmin PHP pin moved to
-  # 8.4). phpMyAdmin 5.2.x cannot run on PHP 8.5 (GH#111); a leftover pool
-  # would let the FPM master keep serving the wrong version after the pin
-  # changes. Keep only the pinned version's pool.
+  # pool.d so only the version selected above serves phpMyAdmin.
   local _stale_pool
   for _stale_pool in /etc/php/*/fpm/pool.d/jabali-pma.conf; do
     [[ -e "$_stale_pool" ]] || continue
@@ -9576,6 +9597,48 @@ DROPINEOF
   fi
 
   _ok "phpMyAdmin FPM pool (jabali-pma) installed and running"
+}
+
+# _pma_php_version [sbin-dir] [pin-file] — choose an installed PHP-FPM
+# version for the phpMyAdmin pool. Keep a working pin, otherwise prefer the
+# configured primary version (the last JABALI_PHP_VERSIONS entry), then the
+# highest installed PHP-FPM minor.
+_pma_php_version() {
+  local sbin_dir="${1:-/usr/sbin}"
+  local pin_file="${2:-/etc/jabali-panel/user-phpver/pma}"
+  local pin="" php_versions primary candidate path
+
+  if [[ -r "$pin_file" ]]; then
+    IFS= read -r pin < "$pin_file" || true
+    if [[ "$pin" =~ ^[0-9]+\.[0-9]+$ && -x "${sbin_dir}/php-fpm${pin}" ]]; then
+      printf '%s\n' "$pin"
+      return 0
+    fi
+  fi
+
+  php_versions="${JABALI_PHP_VERSIONS:-8.4}"
+  primary="$(echo "$php_versions" | awk '{print $NF}')"
+  if [[ "$primary" =~ ^[0-9]+\.[0-9]+$ && -x "${sbin_dir}/php-fpm${primary}" ]]; then
+    printf '%s\n' "$primary"
+    return 0
+  fi
+
+  candidate=""
+  for path in "${sbin_dir}"/php-fpm[0-9]*.[0-9]*; do
+    [[ -x "$path" ]] || continue
+    path="${path##*/php-fpm}"
+    [[ "$path" =~ ^[0-9]+\.[0-9]+$ ]] || continue
+    if [[ -z "$candidate" ]] || [[ "$(printf '%s\n%s\n' "$candidate" "$path" | sort -V | tail -n 1)" == "$path" ]]; then
+      candidate="$path"
+    fi
+  done
+  if [[ -n "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+
+  _die "no installed PHP-FPM version found; check JABALI_PHP_VERSIONS (currently: ${JABALI_PHP_VERSIONS:-8.4})"
+  return 1
 }
 
 # ---------- step 6.4: Adminer SSO bridge -------------------------------------
@@ -19268,12 +19331,12 @@ provision_new_software() {
   # ("ServiceNotFoundException: config", panel showing 8.4 not installed).
   # Converge them here (idempotent) so updates reach existing hosts.
   if declare -f install_phpmyadmin >/dev/null 2>&1; then
-    # Ensure the configured PHP versions AND the phpMyAdmin pool version
-    # (8.4) are actually installed before the configure/patch steps run
-    # (_install_php_version + the pma pool _die if the binary is absent).
+    # Ensure the configured PHP versions are installed before the
+    # configure/patch steps run. The pma pool selects an installed version
+    # from the existing pin or this configured set.
     # Extension list mirrors install_base_packages — keep in sync.
     local _pv
-    for _pv in $(printf '%s\n' ${JABALI_PHP_VERSIONS:-8.4} 8.4 | sort -u); do
+    for _pv in $(printf '%s\n' ${JABALI_PHP_VERSIONS:-8.4} | sort -u); do
       command -v "php${_pv}" >/dev/null 2>&1 && continue
       _log "provision: php${_pv} missing — installing fpm/cli + extensions"
       local _pkgs=("php${_pv}-fpm" "php${_pv}-cli") _e
@@ -20213,6 +20276,16 @@ main() {
     echo "    browser will warn about the self-signed fallback."
     echo "============================================================"
     echo ""
+  elif [[ "${JABALI_ADMIN_SEED_SKIPPED:-}" == 1 ]] \
+       && [[ -z "${JABALI_BOOTSTRAP_ADMIN_PASSWORD:-}" ]] \
+       && ! grep -q '^JABALI_BOOTSTRAP_ADMIN_PASSWORD=.' "${ENV_FILE:-/dev/null}" 2>/dev/null; then
+    if grep -qx 'admin' < <(_bootstrap_accounts_present 2>/dev/null) 2>/dev/null; then
+      local admin_username
+      admin_username="$(_bootstrap_admin_username 2>/dev/null)" || admin_username=""
+      if [[ -n "$admin_username" ]]; then
+        echo "The panel admin was created in an earlier run. Set its password with: jabali user password ${admin_username}"
+      fi
+    fi
   fi
   # The banner above was the one place the passwords were needed; panel.env
   # held them only for the panel's first boot, which has created the accounts.

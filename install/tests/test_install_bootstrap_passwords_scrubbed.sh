@@ -18,7 +18,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 src=""
-for fn in _bootstrap_accounts_present scrub_bootstrap_passwords; do
+for fn in _bootstrap_accounts_present _bootstrap_admin_username scrub_bootstrap_passwords; do
   body=$(awk -v f="$fn() {" '$0 == f, /^\}$/' "$INSTALL_SH")
   if [[ -z "$body" ]]; then
     echo "FAIL: $fn not defined in $INSTALL_SH"
@@ -66,6 +66,9 @@ run_scrub() {
     printf '_ok() { echo "ok: $*"; }\n_log() { :; }\n_warn() { :; }\n'
     printf '%s\n' "$src"
     printf 'scrub_bootstrap_passwords\necho scrub-returned\n'
+    if [[ "${3:-}" == 1 ]]; then
+      printf 'if _bootstrap_admin_username >/dev/null; then echo "admin-username: $(_bootstrap_admin_username)"; fi\n'
+    fi
   } >"$tmp/run.sh"
   bash "$tmp/run.sh" >"$tmp/out" 2>&1
 }
@@ -85,7 +88,7 @@ BOTH='{"total":2,"users":[{"id":"1","email":"renamed@host.example","username":"a
 NONE='{"total":0,"users":[]}'
 
 # 1. An admin exists, the tenant does not: only the admin password goes.
-run_scrub "$ADMIN_ONLY"
+run_scrub "$ADMIN_ONLY" "$ENV_BODY" 1
 expect "admin exists: scrub returned" returned
 expect "admin exists: admin password removed" eval '! has JABALI_BOOTSTRAP_ADMIN_PASSWORD='
 expect "admin exists: tenant password kept (no such user yet)" has JABALI_BOOTSTRAP_TENANT_PASSWORD=
@@ -94,6 +97,7 @@ expect "admin exists: other settings kept" has DATABASE_URL=dsn-placeholder
 expect "admin exists: mode kept" mode_kept
 expect "admin exists: no temp file left" no_temp_left
 expect "admin exists: says how to set a new password" grep -q 'jabali user password' "$tmp/out"
+expect "admin username helper reads the existing login name" grep -q '^admin-username: admin$' "$tmp/out"
 expect "admin exists: only the password line removed" \
   eval '[[ "$(diff "$tmp/panel.env.before" "$tmp/panel.env" | grep -c "^[<>]")" == 1 ]]'
 
@@ -138,6 +142,10 @@ if [[ -z "$scrub_line" || -z "$banner_line" || "$scrub_line" -le "$banner_line" 
 fi
 if ! awk '$0 == "provision_new_software() {", /^\}$/' "$INSTALL_SH" | grep -q '^ *scrub_bootstrap_passwords\b'; then
   echo "FAIL: provision_new_software must call scrub_bootstrap_passwords"
+  fail=1
+fi
+if ! grep -q 'The panel admin was created in an earlier run. Set its password with: jabali user password ' "$INSTALL_SH"; then
+  echo "FAIL: final summary must show how to set the password when a seeded admin has no bootstrap password"
   fail=1
 fi
 
