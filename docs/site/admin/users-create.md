@@ -28,7 +28,7 @@ Most steps complete within five seconds; the PHP pool converges on the next reco
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| "an account named <name> already exists on this server; choose another username" | A server account with that name exists that the panel didn't create. | Pick another username. |
+| "an account named `<name>` already exists on this server; choose another username" | A server account with that name exists that the panel didn't create. | Pick another username. |
 | "username taken" | Another panel user already has that username. | Pick another username. |
 | Quota cannot be set | Filesystem mounted without `usrquota` / `grpquota` options. | See [troubleshooting](../troubleshooting.md). |
 
