@@ -31,6 +31,14 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-14 — hotfix: `387c0ea4e`
+
+`stable` moved from `792dc8102` to `387c0ea4e`: 1 change.
+
+No migrations.
+
+- `387c0ea4e` Hardening: CrowdSec's local diagnostics ports stay closed to site code ([#2778](https://github.com/shukiv/jabali-panel/pull/2778), copied from `26a46a9d4`)
+
 ## 2026-12-13 — hotfix: `792dc8102`
 
 `stable` moved from `519c020b2` to `792dc8102`: 1 change.
