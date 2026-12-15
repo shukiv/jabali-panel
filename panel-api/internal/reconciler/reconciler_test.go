@@ -176,7 +176,10 @@ func (f *fakeDomainRepo) UpdateCacheQueryAllowlist(_ context.Context, _, _ strin
 	return nil
 }
 
-func (f *fakeDomainRepo) BulkSetEnabledByUserID(_ context.Context, _ string, _ bool) (int64, error) {
+func (f *fakeDomainRepo) SuspendByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+func (f *fakeDomainRepo) UnsuspendByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
 

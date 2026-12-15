@@ -327,6 +327,9 @@ type Domain struct {
 	// when usage drops back below the warn threshold.
 	IsQuotaSuspended bool `gorm:"column:is_quota_suspended;type:tinyint(1);not null;default:0;index:idx_domains_quota_suspended" json:"is_quota_suspended"`
 
+	// AccountSuspended marks domains disabled by the account suspension flow.
+	AccountSuspended bool `gorm:"column:account_suspended;not null;default:0" json:"account_suspended"`
+
 	// NginxCustomDirectives holds operator-provided nginx config snippets
 	// injected into the server block. Validated before save — dangerous
 	// directives (proxy_pass, lua_*) are rejected.

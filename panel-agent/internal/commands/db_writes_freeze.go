@@ -111,6 +111,30 @@ func dbWritesSetHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	return dbWritesRestore(ctx, p.DBName, snapPath)
 }
 
+// db.writes.frozen returns schema names with a persisted write-freeze snapshot.
+// Names come from directory entries, are checked against the database-name
+// grammar, and are never accepted as input to a SQL statement here.
+func dbWritesFrozenHandler(_ context.Context, _ json.RawMessage) (any, error) {
+	entries, err := os.ReadDir(dbFreezeSnapshotDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return map[string][]string{"schemas": []string{}}, nil
+		}
+		return nil, dbwInternal("list snapshot dir: " + err.Error())
+	}
+	schemas := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if dbBackupNameRegex.MatchString(name) {
+			schemas = append(schemas, name)
+		}
+	}
+	return map[string][]string{"schemas": schemas}, nil
+}
+
 func dbWritesFreeze(ctx context.Context, dbName, snapPath string) (any, error) {
 	alreadyFrozen := false
 	if _, err := os.Stat(snapPath); err == nil {
@@ -274,4 +298,5 @@ func dbwUnavailable(msg string) *agentwire.AgentError {
 
 func init() {
 	Default.Register("db.writes.set", dbWritesSetHandler)
+	Default.Register("db.writes.frozen", dbWritesFrozenHandler)
 }

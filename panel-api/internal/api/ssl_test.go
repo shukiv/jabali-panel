@@ -159,7 +159,10 @@ func (m *MockDomainRepository) FindByIDs(context.Context, []string) ([]models.Do
 	return nil, nil
 }
 
-func (m *MockDomainRepository) BulkSetEnabledByUserID(_ context.Context, _ string, _ bool) (int64, error) {
+func (m *MockDomainRepository) SuspendByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+func (m *MockDomainRepository) UnsuspendByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
 func (m *MockDomainRepository) Update(ctx context.Context, domain *models.Domain) error {

@@ -3,6 +3,7 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 
@@ -22,10 +23,55 @@ func (f *dbqUsersRepo) List(context.Context, repository.ListOptions) ([]models.U
 type dbqPkgRepo struct {
 	repository.PackageRepository
 	pkg *models.HostingPackage
+	err error
 }
 
 func (f *dbqPkgRepo) FindByID(context.Context, string) (*models.HostingPackage, error) {
-	return f.pkg, nil
+	return f.pkg, f.err
+}
+
+func TestDBQuota_UncappedUserRestoresFrozenDatabases(t *testing.T) {
+	pid := "p1"
+	tests := []struct {
+		name string
+		user models.User
+		pkg  *models.HostingPackage
+		err  error
+	}{
+		{name: "no package", user: models.User{ID: "u1"}},
+		{name: "zero quota", user: models.User{ID: "u1", PackageID: &pid}, pkg: &models.HostingPackage{DiskQuotaMB: 0}},
+		{name: "missing package", user: models.User{ID: "u1", PackageID: &pid}, err: repository.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ag := &fakeAgent{}
+			r := dbqReconciler(t, ag, 100<<20)
+			ag.resultByMethod["db.writes.frozen"] = json.RawMessage(`{"schemas":["tenant_db"]}`)
+			ag.resultByMethod["db.writes.set"] = json.RawMessage(`{"db_name":"tenant_db","frozen":false,"changed":true}`)
+			r.packages = &dbqPkgRepo{pkg: tt.pkg, err: tt.err}
+			r.users = &dbqUsersRepo{rows: []models.User{tt.user}}
+			r.reconcileDBQuotaEnforce(context.Background())
+			if n := dbFreezeCalls(ag, false); n != 1 {
+				t.Fatalf("uncapped restore calls = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestDBQuota_PackageLookupErrorDoesNotRestoreOrFreeze(t *testing.T) {
+	ag := &fakeAgent{resultByMethod: map[string]json.RawMessage{
+		"db.usage.by_schema": json.RawMessage(`{"schemas":[{"schema":"tenant_db","bytes":157286400}]}`),
+		"db.writes.frozen":   json.RawMessage(`{"schemas":["tenant_db"]}`),
+	}}
+	pid := "p1"
+	r := dbqReconciler(t, ag, 150<<20)
+	ag.resultByMethod["db.writes.frozen"] = json.RawMessage(`{"schemas":["tenant_db"]}`)
+	r.packages = &dbqPkgRepo{err: errors.New("database unavailable")}
+	r.users = &dbqUsersRepo{rows: []models.User{{ID: "u1", PackageID: &pid}}}
+	r.reconcileDBQuotaEnforce(context.Background())
+	if n := dbFreezeCalls(ag, false) + dbFreezeCalls(ag, true); n != 0 {
+		t.Fatalf("package lookup failure caused writes.set calls = %d, want 0", n)
+	}
 }
 
 type dbqDBRepo struct {
@@ -51,7 +97,8 @@ func dbqReconciler(t *testing.T, ag *fakeAgent, usedBytes int64) *Reconciler {
 	ag.resultByMethod = map[string]json.RawMessage{
 		"db.usage.by_schema": json.RawMessage(
 			`{"schemas":[{"schema":"tenant_db","bytes":` + jsonInt(usedBytes) + `}]}`),
-		"db.writes.set": json.RawMessage(`{"db_name":"tenant_db","frozen":true,"changed":true}`),
+		"db.writes.frozen": json.RawMessage(`{"schemas":[]}`),
+		"db.writes.set":    json.RawMessage(`{"db_name":"tenant_db","frozen":true,"changed":true}`),
 	}
 	r := New(nil, &dbqUsersRepo{rows: []models.User{{ID: "u1", PackageID: &pid}}}, ag, slog.Default(), Config{})
 	r.WithPackages(&dbqPkgRepo{pkg: &models.HostingPackage{ID: "p1", DiskQuotaMB: 100}})
@@ -145,8 +192,8 @@ func TestDBQuota_HysteresisHoldsState(t *testing.T) {
 	ag := &fakeAgent{}
 	r := dbqReconciler(t, ag, 95<<20) // 95% — never frozen, never restored
 	r.reconcileDBQuotaEnforce(context.Background())
-	if len(ag.calls) != 1 { // only the usage query
-		t.Fatalf("agent calls at 95%% = %v, want usage query only", ag.calls)
+	if len(ag.calls) != 2 || dbqCalls(ag, "db.writes.set") != 0 {
+		t.Fatalf("agent calls at 95%% = %v, want usage and snapshot queries only", ag.calls)
 	}
 	// Frozen tenant at 95%: stays frozen (no restore below-100 flap).
 	ag2 := &fakeAgent{}
@@ -168,12 +215,13 @@ func TestDBQuota_PostgresExcluded(t *testing.T) {
 	pid := "p1"
 	ag.resultByMethod = map[string]json.RawMessage{
 		"db.usage.by_schema": json.RawMessage(`{"schemas":[]}`),
+		"db.writes.frozen":   json.RawMessage(`{"schemas":[]}`),
 	}
 	r := New(nil, &dbqUsersRepo{rows: []models.User{{ID: "u1", PackageID: &pid}}}, ag, slog.Default(), Config{})
 	r.WithPackages(&dbqPkgRepo{pkg: &models.HostingPackage{ID: "p1", DiskQuotaMB: 100}})
 	r.WithDBQuotaEnforce(&dbqDBRepo{rows: []models.Database{{ID: "d1", UserID: "u1", Name: "pg_db", Engine: "postgres"}}})
 	r.reconcileDBQuotaEnforce(context.Background())
-	if len(ag.calls) != 1 {
+	if len(ag.calls) != 2 || dbqCalls(ag, "db.writes.set") != 0 {
 		t.Fatalf("pg-only tenant caused grant traffic: %v", ag.calls)
 	}
 }

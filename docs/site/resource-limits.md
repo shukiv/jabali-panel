@@ -131,6 +131,9 @@ A domain the admin disabled by hand is not touched: the panel does not mark it
 as suspended for bandwidth, and does not enable it when usage drops. Admin
 accounts and accounts without a package are never suspended.
 
-To lift a suspension early, raise the account's limit (edit the package, or
-move the account to a bigger one). The domains come back within the hour,
-once usage is at or under 80% of the new limit.
+To lift a suspension early, raise the account's limit (edit the package, move
+the account to a bigger one, or move it to an unlimited package). Quota-suspended
+domains come back within the hour once usage is at or under 80% of the new
+limit. Turning **Bandwidth Quota Auto-Suspend** off also restores quota-suspended
+domains within the hour. Domains on accounts suspended by an administrator stay
+off until that account is unsuspended.

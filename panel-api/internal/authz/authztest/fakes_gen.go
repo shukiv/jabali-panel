@@ -1263,8 +1263,13 @@ func (f *fakeDomainRepository) AttachDockerApp(a0 context.Context, a1 string, a2
 	return
 }
 
-func (f *fakeDomainRepository) BulkSetEnabledByUserID(a0 context.Context, a1 string, a2 bool) (r0 int64, r1 error) {
-	f.w.call("DomainRepository", "BulkSetEnabledByUserID", []string{"ctx", "userID", "enabled"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeDomainRepository) SuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "SuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeDomainRepository) UnsuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "UnsuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
 }
 

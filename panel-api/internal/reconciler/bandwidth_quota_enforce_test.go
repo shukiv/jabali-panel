@@ -101,3 +101,47 @@ func TestBandwidthQuota_BetweenWarnAndLimitHolds(t *testing.T) {
 		t.Fatalf("at 90%%: site enabled=%v quota_suspended=%v, want it still suspended", s.IsEnabled, s.IsQuotaSuspended)
 	}
 }
+
+func TestBandwidthQuota_UncappedUserRestores(t *testing.T) {
+	r, doms := bwqReconciler(&bwqDaily{bytes: 500 << 20})
+	r.users = &dbqUsersRepo{rows: []models.User{{ID: "u1"}}}
+	doms.rows["site"].IsEnabled = false
+	doms.rows["site"].IsQuotaSuspended = true
+	r.bwqSweep(context.Background())
+	if d := doms.rows["site"]; !d.IsEnabled || d.IsQuotaSuspended {
+		t.Fatalf("uncapped domain state = enabled:%v quota:%v, want true/false", d.IsEnabled, d.IsQuotaSuspended)
+	}
+}
+
+func TestBandwidthQuota_ToggleOffRestoresWithoutSuspending(t *testing.T) {
+	r, doms := bwqReconciler(&bwqDaily{bytes: 500 << 20})
+	r.serverSettings = &fakeSettingsRepo{srv: &models.ServerSettings{BandwidthQuotaEnforceEnabled: false}}
+	r.bwDaily = nil
+	r.packages = nil
+	doms.rows["site"].IsEnabled = false
+	doms.rows["site"].IsQuotaSuspended = true
+	doms.rows["enabled"] = &models.Domain{ID: "enabled", UserID: "u1", Name: "enabled.example", IsEnabled: true}
+	r.bwqSweep(context.Background())
+	if d := doms.rows["site"]; !d.IsEnabled || d.IsQuotaSuspended {
+		t.Fatalf("toggle-off domain state = enabled:%v quota:%v, want true/false", d.IsEnabled, d.IsQuotaSuspended)
+	}
+	for _, d := range doms.rows {
+		if d.IsQuotaSuspended {
+			t.Fatal("toggle off left or created a quota suspension")
+		}
+	}
+	if d := doms.rows["enabled"]; !d.IsEnabled {
+		t.Fatal("toggle off suspended an enabled domain")
+	}
+}
+
+func TestBandwidthQuota_SuspendedAccountSkipped(t *testing.T) {
+	r, doms := bwqReconciler(&bwqDaily{bytes: 0})
+	r.users = &dbqUsersRepo{rows: []models.User{{ID: "u1", Suspended: true}}}
+	doms.rows["site"].IsEnabled = false
+	doms.rows["site"].IsQuotaSuspended = true
+	r.bwqSweep(context.Background())
+	if d := doms.rows["site"]; d.IsEnabled || !d.IsQuotaSuspended {
+		t.Fatalf("suspended account domain state = enabled:%v quota:%v, want false/true", d.IsEnabled, d.IsQuotaSuspended)
+	}
+}

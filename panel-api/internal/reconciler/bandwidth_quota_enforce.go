@@ -18,6 +18,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -36,14 +37,16 @@ const (
 )
 
 // reconcileBandwidthQuotaEnforce is the per-tick suspension loop.
-// Cheap noop when the toggle is off OR any required dep is nil.
+// The pass also converges existing quota suspensions when enforcement is off.
 func (r *Reconciler) reconcileBandwidthQuotaEnforce(ctx context.Context) {
-	if r.serverSettings == nil || r.users == nil || r.domains == nil ||
-		r.bwDaily == nil || r.packages == nil {
+	if r.serverSettings == nil || r.users == nil || r.domains == nil {
 		return
 	}
 	srv, err := r.settingsGet(ctx)
-	if err != nil || srv == nil || !srv.BandwidthQuotaEnforceEnabled {
+	if err != nil || srv == nil {
+		return
+	}
+	if srv.BandwidthQuotaEnforceEnabled && (r.bwDaily == nil || r.packages == nil) {
 		return
 	}
 
@@ -69,23 +72,65 @@ func (r *Reconciler) reconcileBandwidthQuotaEnforce(ctx context.Context) {
 
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	pkgByID := make(map[string]*models.HostingPackage)
+	type packageResult struct {
+		pkg      *models.HostingPackage
+		uncapped bool
+		invalid  bool
+	}
+	pkgByID := make(map[string]packageResult)
 
 	for _, u := range users {
-		if u.IsAdmin || u.PackageID == nil || *u.PackageID == "" {
+		if u.IsAdmin || u.Suspended {
 			continue
 		}
-		// Package rows are a small static table and many users share one, so
-		// resolve each distinct id once per pass instead of once per user.
-		pkg, ok := pkgByID[*u.PackageID]
-		if !ok {
-			p, perr := r.packages.FindByID(ctx, *u.PackageID)
-			if perr != nil || p == nil {
-				pkgByID[*u.PackageID] = nil
-				continue
+		if !srv.BandwidthQuotaEnforceEnabled {
+			userDomains, _, err := r.domains.ListByUserID(ctx, u.ID, repository.ListOptions{Limit: 10000})
+			if err == nil {
+				r.unsuspendUserDomains(ctx, u.ID, userDomains, 0, 0)
 			}
-			pkgByID[*u.PackageID] = p
-			pkg = p
+			continue
+		}
+		uncapped := u.PackageID == nil || *u.PackageID == ""
+		var pkg *models.HostingPackage
+		if !uncapped {
+			result, ok := pkgByID[*u.PackageID]
+			if !ok {
+				p, perr := r.packages.FindByID(ctx, *u.PackageID)
+				if perr != nil {
+					if errors.Is(perr, repository.ErrNotFound) {
+						uncapped = true
+						pkgByID[*u.PackageID] = packageResult{uncapped: true}
+					} else {
+						pkgByID[*u.PackageID] = packageResult{invalid: true}
+						if srv.BandwidthQuotaEnforceEnabled {
+							continue
+						}
+					}
+				} else if p == nil {
+					pkgByID[*u.PackageID] = packageResult{invalid: true}
+					if srv.BandwidthQuotaEnforceEnabled {
+						continue
+					}
+				} else {
+					pkgByID[*u.PackageID] = packageResult{pkg: p}
+					pkg = p
+				}
+			} else if result.invalid {
+				if srv.BandwidthQuotaEnforceEnabled {
+					continue
+				}
+			} else if result.uncapped {
+				uncapped = true
+			} else {
+				pkg = result.pkg
+			}
+		}
+		if uncapped || (pkg != nil && pkg.BandwidthQuotaMB <= 0) {
+			userDomains, _, err := r.domains.ListByUserID(ctx, u.ID, repository.ListOptions{Limit: 10000})
+			if err == nil {
+				r.unsuspendUserDomains(ctx, u.ID, userDomains, 0, 0)
+			}
+			continue
 		}
 		if pkg == nil || pkg.BandwidthQuotaMB == 0 {
 			continue
