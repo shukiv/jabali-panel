@@ -1,23 +1,5 @@
 # Security
 
-## Rotating the SSO key
-
-The SSO key at the configured key path (normally `/etc/jabali-panel/sso.key`)
-seals credentials in the panel database. Run `jabali sso rotate-key --dry-run`
-to check that every registered value can be opened. For rotation, stop
-`jabali-panel`, run `jabali sso rotate-key --new-key <path>` or
-`jabali sso rotate-key --generate`, then start the service after the command
-reports that it installed the new key. The command saves the previous key as
-`<keypath>.pre-rotate-<UTC timestamp>`.
-
-Database backups made before rotation still contain values sealed with the old
-key. Retain the matching `.pre-rotate-*` key for as long as those backups are
-kept; restoring one requires that old key.
-
-If the command reports `DATABASE ROTATION COMMITTED but key installation failed`,
-or the run was interrupted after the database step, install `<keypath>.new`
-(mode 0600, same owner) as the key before starting the panel.
-
 Layered. CrowdSec is the IP-trust source; UFW handles the port baseline; AppSec WAF replaces ModSecurity; Snuffleupagus + AppArmor harden the application layer; AIDE watches the host; per-user egress firewall stops compromised tenants from being usable for outbound abuse.
 
 ## CrowdSec — single source of IP-trust
@@ -366,6 +348,24 @@ is picked up on the next reconciler pass, within a minute.
 ## CrowdSec test-IP card
 
 `/jabali-admin/security` → CrowdSec Test IP — paste any IPv4/IPv6, see whether CrowdSec would block / captcha / allow it right now, with the matching decision row.
+
+## Rotating the SSO key
+
+The SSO key at the configured key path (normally `/etc/jabali-panel/sso.key`)
+seals credentials in the panel database. Run `jabali sso rotate-key --dry-run`
+to check that every registered value can be opened. For rotation, stop
+`jabali-panel`, run `jabali sso rotate-key --new-key <path>` or
+`jabali sso rotate-key --generate`, then start the service after the command
+reports that it installed the new key. The command saves the previous key as
+`<keypath>.pre-rotate-<UTC timestamp>`.
+
+Database backups made before rotation still contain values sealed with the old
+key. Retain the matching `.pre-rotate-*` key for as long as those backups are
+kept; restoring one requires that old key.
+
+If the command reports `DATABASE ROTATION COMMITTED but key installation failed`,
+or the run was interrupted after the database step, install `<keypath>.new`
+(mode 0600, same owner) as the key before starting the panel.
 
 ## Audit log
 

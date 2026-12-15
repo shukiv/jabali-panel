@@ -25,7 +25,7 @@ Under **Security → Egress (per-user)**, **Edit policy** on a user's row sets t
 - **Protocol**, TCP or UDP.
 - **Comment** (optional).
 
-Each rule is namespaced per-user; no rule from one user can affect another.
+Each rule is namespaced per-user; no rule from one user can affect another. At most 50 extra destinations can be set for one user. Link-local IPv4 (`169.254.0.0/16`) and IPv6 (`fe80::/10`) are always blocked, regardless of the user's policy.
 
 ## Implementation
 
@@ -39,6 +39,7 @@ The setup was live-verified with the drop counter incrementing on a blocked port
 ## Per-page surface
 
 - **Per-user table** — each user's egress state, drops at the last check, drops in the last 24 h, and an **Edit policy** button.
+- **Pending requests** — requests tenants submitted from the panel for outbound destinations. Admins see the queue under **Security → Egress (per-user)** and can approve or deny each request.
 
 ## Learning mode, the drops list and alerts
 
