@@ -225,6 +225,7 @@ var RouteClasses = map[string]Class{
 	"GET /api/v1/admin/uploaded-backups/:id":                            Server, // grey: tenants' backups and restores, run server-wide
 	"GET /api/v1/admin/uploaded-backups/:id/preflight":                  Server, // grey: tenants' backups and restores, run server-wide
 	"GET /api/v1/admin/users/:id/backups":                               Users,
+	"GET /api/v1/admin/users/:id/reseller":                              Server,
 	"GET /api/v1/admin/users/:id/egress":                                Users,
 	"GET /api/v1/admin/users/:id/egress/drop-events":                    Users,
 	"GET /api/v1/admin/users/:id/egress/drops-24h":                      Users,
@@ -422,11 +423,15 @@ var RouteClasses = map[string]Class{
 	"POST /api/v1/admin/uploaded-backups/:id/restore":                   Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/users/:id/2fa/reset":                            Users,
 	"POST /api/v1/admin/users/:id/backups":                              Users,
+	"POST /api/v1/admin/users/:id/reseller":                             Server,
+	"POST /api/v1/admin/users/:id/reseller/customers":                   Server,
 	"POST /api/v1/admin/users/:id/password/reset":                       Users,
 	"POST /api/v1/admin/users/:id/rename":                               Users,
 	"POST /api/v1/admin/users/:id/ssh-forwarding":                       Users,
 	"POST /api/v1/admin/users/:id/suspend":                              Users,
 	"POST /api/v1/admin/users/:id/unsuspend":                            Users,
+	"DELETE /api/v1/admin/users/:id/reseller":                           Server,
+	"DELETE /api/v1/admin/users/:id/reseller/customers/:customer_id":    Server,
 	"POST /api/v1/admin/web-templates":                                  Server,
 	"POST /api/v1/automation/backups":                                   Users,
 	"POST /api/v1/automation/cache/purge":                               Server,
@@ -483,6 +488,8 @@ var RouteClasses = map[string]Class{
 	"PUT /api/v1/admin/settings/website-mail":                           Server,
 	"PUT /api/v1/admin/updates/autoupdate":                              Server,
 	"PUT /api/v1/admin/users/:id/egress":                                Users,
+	"PUT /api/v1/admin/users/:id/reseller/quota":                        Server,
+	"PUT /api/v1/admin/users/:id/reseller/packages":                     Server,
 	"PUT /api/v1/admin/web-templates/:id":                               Server,
 	"PUT /api/v1/automation/users/:id/package":                          Users,
 	"PUT /api/v1/domains/:id/waf-mode":                                  Users,

@@ -228,7 +228,9 @@ type listUsersResponse struct {
 // JSON fields, so the shape is the old user object with an extra `resources`.
 type userListRow struct {
 	models.User
-	Resources repository.UserResourceStats `json:"resources"`
+	Resources      repository.UserResourceStats `json:"resources"`
+	IsReseller     bool                         `json:"is_reseller"`
+	ParentUsername *string                      `json:"parent_username"`
 }
 
 // ---------- handlers ----------
@@ -282,9 +284,30 @@ func (h *userHandler) list(c *gin.Context) {
 		}
 	}
 
+	parentIDs := make([]string, 0, len(users))
+	for i := range users {
+		if users[i].ParentUserID != nil {
+			parentIDs = append(parentIDs, *users[i].ParentUserID)
+		}
+	}
+	parentNames := map[string]*string{}
+	if len(parentIDs) > 0 {
+		parents, parentErr := h.cfg.Repo.FindByIDs(c.Request.Context(), parentIDs)
+		if parentErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		for i := range parents {
+			parentNames[parents[i].ID] = parents[i].Username
+		}
+	}
 	rows := make([]userListRow, len(users))
 	for i := range users {
-		rows[i] = userListRow{User: users[i], Resources: stats[users[i].ID]}
+		row := userListRow{User: users[i], Resources: stats[users[i].ID], IsReseller: users[i].IsReseller}
+		if users[i].ParentUserID != nil {
+			row.ParentUsername = parentNames[*users[i].ParentUserID]
+		}
+		rows[i] = row
 	}
 	c.JSON(http.StatusOK, listUsersResponse{
 		Data:     rows,

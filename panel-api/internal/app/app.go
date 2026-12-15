@@ -893,6 +893,14 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// Suspend removes the user's mail app passwords at once.
 				MailCredentials: deps.MailCredentials,
 			})
+			if deps.DB != nil && deps.Packages != nil {
+				resellers := repository.NewResellerRepository(deps.DB)
+				api.RegisterAdminResellerRoutes(v1, api.AdminResellerHandlerConfig{
+					Users: deps.Users, Resellers: resellers, Reads: repository.NewResellerReadRepository(deps.DB),
+					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
+					KratosClient: deps.KratosClient,
+				})
+			}
 		}
 		if deps.Packages != nil {
 			api.RegisterPackageRoutes(v1, api.PackageHandlerConfig{

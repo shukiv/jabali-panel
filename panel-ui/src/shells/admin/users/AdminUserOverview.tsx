@@ -46,6 +46,7 @@ import { useServerCapabilities } from "../../../hooks/useServerCapabilities";
 import { appManagerNavLabel } from "../../../nav";
 import { UserLimitsCard } from "./UserLimitsCard";
 import { AdminSSHForwardingCard } from "./AdminSSHForwardingCard";
+import { AdminResellerCard } from "./AdminResellerCard";
 import { UserReprovisionAction } from "./UserReprovisionAction";
 
 type AdminUser = {
@@ -246,6 +247,12 @@ export function AdminUserOverview() {
       {!user.is_admin && (
         <div style={{ marginTop: 24 }}>
           <AdminSSHForwardingCard userId={id} />
+        </div>
+      )}
+
+      {!user.is_admin && (
+        <div style={{ marginTop: 24 }}>
+          <AdminResellerCard userId={id} />
         </div>
       )}
 

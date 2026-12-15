@@ -45,6 +45,8 @@ type User = {
   name_first: string;
   name_last: string;
   is_admin: boolean;
+  is_reseller?: boolean;
+  parent_username?: string | null;
   suspended?: boolean;
   suspended_at?: string | null;
   suspend_reason?: string;
@@ -305,9 +307,15 @@ function UsersShellTable({
         sorter
         defaultSortOrder="ascend"
         render={(v: string | null | undefined, record: User) => (
-          <Link to={adminLinks.user(record.id)} style={{ fontFamily: "monospace" }}>
-            {v || record.id.substring(0, 8)}
-          </Link>
+          <Space direction="vertical" size={0}>
+            <Space size={4}>
+              <Link to={adminLinks.user(record.id)} style={{ fontFamily: "monospace" }}>
+                {v || record.id.substring(0, 8)}
+              </Link>
+              {record.is_reseller && <Tag color="blue">Reseller</Tag>}
+            </Space>
+            {record.parent_username && <Typography.Text type="secondary">→ {record.parent_username}</Typography.Text>}
+          </Space>
         )}
       />
       <Table.Column<User>

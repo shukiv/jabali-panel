@@ -8126,6 +8126,63 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
 
+  /admin/users/{id}/reseller:
+    get:
+      tags: [Users]
+      summary: Get reseller management state for a user
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses: { "200": { description: "Reseller state with quota, allocation, packages, and customers" } }
+    post:
+      tags: [Users]
+      summary: Make a user a reseller (recent-auth step-up required)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses: { "200": { description: Updated reseller state }, "403": { description: Recent-auth step-up required } }
+    delete:
+      tags: [Users]
+      summary: Remove a user's reseller role
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses: { "200": { description: Updated user state }, "409": { description: Reseller still has customers } }
+
+  /admin/users/{id}/reseller/quota:
+    put:
+      tags: [Users]
+      summary: Replace a reseller's account, disk and bandwidth quota
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { max_accounts: { type: integer }, max_disk_mb: { type: integer }, max_bandwidth_mb: { type: integer } }, required: [max_accounts, max_disk_mb, max_bandwidth_mb] } } } }
+      responses: { "200": { description: Updated reseller state }, "422": { description: Invalid quota or account is not a reseller } }
+
+  /admin/users/{id}/reseller/packages:
+    put:
+      tags: [Users]
+      summary: Replace the packages a reseller may assign
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { package_ids: { type: array, maxItems: 100, items: { type: string, minLength: 26, maxLength: 26 } } }, required: [package_ids] } } } }
+      responses: { "200": { description: Updated reseller state }, "422": { description: Invalid package list } }
+
+  /admin/users/{id}/reseller/customers:
+    post:
+      tags: [Users]
+      summary: Attach an account to a reseller (recent-auth step-up required)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { user_id: { type: string, minLength: 26, maxLength: 26 } }, required: [user_id] } } } }
+      responses: { "200": { description: Updated reseller state }, "403": { description: Recent-auth step-up required }, "422": { description: Account cannot be attached } }
+
+  /admin/users/{id}/reseller/customers/{customer_id}:
+    delete:
+      tags: [Users]
+      summary: Detach an account from its reseller
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: customer_id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } }
+      responses: { "200": { description: Updated reseller state }, "404": { description: Account is not attached to this reseller } }
+
   /admin/users/{id}/unsuspend:
     post:
       tags: [Users]
