@@ -12,6 +12,32 @@ import (
 type ResellerReadRepository interface {
 	Allocated(ctx context.Context, resellerID string) (models.ResellerAllocation, error)
 	ListCustomers(ctx context.Context, resellerID string) ([]models.ResellerCustomer, error)
+	ListCustomersPage(ctx context.Context, resellerID, search string, offset, limit int) ([]models.User, int64, error)
+}
+
+func (r *resellerRepo) ListCustomersPage(ctx context.Context, resellerID, search string, offset, limit int) ([]models.User, int64, error) {
+	baseQuery := func() *gorm.DB {
+		query := r.db.WithContext(ctx).Table("users AS c").
+			Joins("JOIN users AS r ON r.id = c.parent_user_id").
+			Where("c.parent_user_id = ? AND c.is_admin = 0 AND c.is_reseller = 0 AND r.is_reseller = 1 AND r.is_admin = 0", resellerID)
+		if search != "" {
+			pattern := "%" + likeEscape(search) + "%"
+			query = query.Where("(c.username LIKE ? ESCAPE '\\\\' OR c.email LIKE ? ESCAPE '\\\\')", pattern, pattern)
+		}
+		return query
+	}
+	var total int64
+	if err := baseQuery().Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var users []models.User
+	if err := baseQuery().Select("c.*").Order("c.username ASC, c.id ASC").Offset(offset).Limit(limit).Find(&users).Error; err != nil {
+		return nil, 0, err
+	}
+	if users == nil {
+		users = []models.User{}
+	}
+	return users, total, nil
 }
 
 // NewResellerReadRepository returns the reseller-specific admin read queries.

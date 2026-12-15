@@ -92,5 +92,42 @@ func TestCrossTenantCodes_Apps(t *testing.T) {
 }
 
 func TestCrossTenantCodes_Rest(t *testing.T) {
-	crossTenantCodes(t, "rest", "/api/v1/logs", "/api/v1/notifications", "/api/v1/users", "/api/v1/admin/users", "/api/v1/me")
+	crossTenantCodes(t, "rest", "/api/v1/logs", "/api/v1/notifications", "/api/v1/users", "/api/v1/admin/users", "/api/v1/me", "/api/v1/reseller")
+}
+
+func TestResellerRoutesRespectCustomerOwnership(t *testing.T) {
+	r, w, err := authztest.NewRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range harnessRoutes(t) {
+		if !underAny(rt.Path, []string{"/api/v1/reseller"}) {
+			continue
+		}
+		for _, actor := range []string{authztest.UserA, authztest.Admin} {
+			got := harnessDoPathOnRouter(t, r, w, rt.Method, harnessPath(rt.Path), actor)
+			if got.Code != 403 || errorCode(got.Body) != "forbidden" {
+				t.Errorf("%s as %s: got %d %s, want 403 forbidden", rt, actor, got.Code, got.Body)
+			}
+		}
+		if strings.Contains(rt.Path, ":id") {
+			foreign := strings.ReplaceAll(rt.Path, ":id", authztest.Customer2)
+			missing := strings.ReplaceAll(rt.Path, ":id", "01JZ0000000000000000000001")
+			gotForeign := harnessDoSessionPathOnRouter(t, r, w, rt.Method, foreign, authztest.Reseller1)
+			gotMissing := harnessDoSessionPathOnRouter(t, r, w, rt.Method, missing, authztest.Reseller1)
+			if gotForeign.Code != 404 || gotForeign.Body != gotMissing.Body {
+				t.Errorf("%s with another reseller's customer: got %d %q, missing got %d %q", rt, gotForeign.Code, gotForeign.Body, gotMissing.Code, gotMissing.Body)
+			}
+			own := strings.ReplaceAll(rt.Path, ":id", authztest.Customer1)
+			gotOwn := harnessDoSessionPathOnRouter(t, r, w, rt.Method, own, authztest.Reseller1)
+			if gotOwn.Code == 403 || gotOwn.Code == 404 {
+				t.Errorf("%s with owned customer: got %d %q", rt, gotOwn.Code, gotOwn.Body)
+			}
+		} else {
+			got := harnessDoSessionPathOnRouter(t, r, w, rt.Method, harnessPath(rt.Path), authztest.Reseller1)
+			if got.Code == 403 || got.Code == 404 {
+				t.Errorf("%s as reseller: got %d %q", rt, got.Code, got.Body)
+			}
+		}
+	}
 }

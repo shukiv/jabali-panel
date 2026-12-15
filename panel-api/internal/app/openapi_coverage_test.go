@@ -124,6 +124,8 @@ func fullDeps() Deps {
 		Snuffleupagus: repository.NewSnuffleupagusRepository(db),
 		DomainTeardowns: repository.NewDomainTeardownRepository(db),
 		UserTeardowns: repository.NewUserTeardownRepository(db),
+		Resellers: repository.NewResellerRepository(db),
+		ResellerReads: repository.NewResellerReadRepository(db),
 		SharedCerts: repository.NewSharedCertificateRepository(db),
 		WebDomainAliases: repository.NewWebDomainAliasRepository(db),
 		MailHostSwitchover: repository.NewMailHostnameSwitchoverRepository(db),

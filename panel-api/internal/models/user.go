@@ -47,6 +47,7 @@ type User struct {
 	IsReseller            bool    `gorm:"type:tinyint(1);not null;default:0" json:"-"`
 	ParentUserID          *string `gorm:"type:char(26)"                      json:"-"`
 	SuspendedWithReseller bool    `gorm:"column:suspended_with_reseller;type:tinyint(1);not null;default:0" json:"-"`
+	SuspendedByReseller   bool    `gorm:"column:suspended_by_reseller;type:tinyint(1);not null;default:0" json:"-"`
 
 	// PackageID links to hosting_packages. NULL for admin-only accounts.
 	PackageID *string `gorm:"type:char(26)" json:"package_id,omitempty"`

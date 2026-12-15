@@ -635,16 +635,7 @@ func (h *userHandler) delete(c *gin.Context) {
 	// domains (+Stalwart purge, reconciler teardown) → MariaDB schemas +
 	// users + mysqladmin shadow → docker apps (blocking on failure, Gitea
 	// #532) → Kratos identity → Redis cache ACLs → users row → OS teardown.
-	err = userops.DeleteCascade(c.Request.Context(), h.userOpsDeps(), userops.DeleteDeps{
-		Databases:     h.cfg.Databases,
-		DatabaseUsers: h.cfg.DatabaseUsers,
-		FtpAccounts:   h.cfg.FtpAccounts,
-		PythonApps:    h.cfg.PythonApps,
-		CronJobs:      h.cfg.CronJobs,
-		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
-			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
-		},
-	}, target, claims.UserID)
+	err = userops.DeleteCascade(c.Request.Context(), h.userOpsDeps(), h.userDeleteDeps(), target, claims.UserID)
 	if err != nil {
 		if errors.Is(err, userops.ErrResellerHasCustomers) {
 			c.JSON(http.StatusConflict, gin.H{"error": "reseller_has_customers", "detail": err.Error()})
@@ -713,6 +704,16 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		KratosClient:    h.cfg.KratosClient,
 		BcryptCost:      h.cfg.BcryptCost,
 		Log:             log,
+	}
+}
+
+func (h *userHandler) userDeleteDeps() userops.DeleteDeps {
+	return userops.DeleteDeps{
+		Databases: h.cfg.Databases, DatabaseUsers: h.cfg.DatabaseUsers,
+		FtpAccounts: h.cfg.FtpAccounts, PythonApps: h.cfg.PythonApps, CronJobs: h.cfg.CronJobs,
+		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
+			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
+		},
 	}
 }
 

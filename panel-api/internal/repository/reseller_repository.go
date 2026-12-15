@@ -32,6 +32,7 @@ var (
 	ErrQuotaDisk            = errors.New("repository: reseller disk quota exceeded")
 	ErrQuotaBandwidth       = errors.New("repository: reseller bandwidth quota exceeded")
 	ErrPackageUnlimited     = errors.New("repository: package has an unlimited reseller resource")
+	ErrResellerSuspended    = errors.New("repository: reseller is suspended")
 )
 
 // ResellerRepository reads and writes reseller lite data (migration 000364):
@@ -41,6 +42,8 @@ type ResellerRepository interface {
 	SetIsReseller(ctx context.Context, id string, enabled bool) error
 	SetParent(ctx context.Context, id string, parentID *string) error
 	AttachCustomer(ctx context.Context, resellerID, userID string) error
+	CreateCustomer(ctx context.Context, resellerID string, u *models.User) error
+	SetCustomerSuspendedByReseller(ctx context.Context, userID string, suspended bool) error
 	SetCustomerPackage(ctx context.Context, userID string, packageID *string) error
 	// GetQuota returns the reseller's totals. No row = a zero quota (nothing
 	// allowed) and a nil error.
@@ -65,6 +68,61 @@ type ResellerRepository interface {
 	CountCustomers(ctx context.Context, resellerID string) (int64, error)
 }
 
+// CreateCustomer locks the reseller while validating and inserting the
+// allocated customer, so parallel creates cannot exceed quota.
+func (r *resellerRepo) CreateCustomer(ctx context.Context, resellerID string, u *models.User) error {
+	if resellerID == "" || u == nil {
+		return ErrResellerIDRequired
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reseller models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
+			return translate(err)
+		}
+		if !reseller.IsReseller || reseller.IsAdmin {
+			return ErrResellerNotEligible
+		}
+		if reseller.Suspended {
+			return ErrResellerSuspended
+		}
+		if u.IsAdmin {
+			return ErrCustomerAdmin
+		}
+		if u.IsReseller {
+			return ErrCustomerReseller
+		}
+		if u.PackageID == nil || *u.PackageID == "" {
+			return ErrCustomerNeedsPackage
+		}
+		var allowed int64
+		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *u.PackageID).Count(&allowed).Error; err != nil {
+			return err
+		}
+		if allowed == 0 {
+			return ErrPackageNotAllowed
+		}
+		if err := checkAllocation(tx, resellerID, *u.PackageID, ""); err != nil {
+			return err
+		}
+		u.ParentUserID = &resellerID
+		return tx.Create(u).Error
+	})
+}
+
+func (r *resellerRepo) SetCustomerSuspendedByReseller(ctx context.Context, userID string, suspended bool) error {
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"suspended_by_reseller": suspended,
+		"updated_at":            time.Now().UTC(),
+	})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 type resellerRepo struct{ db *gorm.DB }
 
 // NewResellerRepository returns a ResellerRepository backed by the given GORM handle.
@@ -82,7 +140,7 @@ func (r *resellerRepo) SetIsReseller(ctx context.Context, id string, enabled boo
 }
 
 func (r *resellerRepo) SetParent(ctx context.Context, id string, parentID *string) error {
-	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "suspended_with_reseller": false, "updated_at": time.Now().UTC()})
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "suspended_with_reseller": false, "suspended_by_reseller": false, "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return translate(res.Error)
 	}
@@ -138,6 +196,7 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 		res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
 			"parent_user_id":          resellerID,
 			"suspended_with_reseller": false,
+			"suspended_by_reseller":   false,
 			"updated_at":              time.Now().UTC(),
 		})
 		if res.Error != nil {

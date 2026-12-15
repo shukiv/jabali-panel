@@ -7,6 +7,7 @@ DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule
 DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
+DELETE /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
 GET /api/v1/docker-apps/catalog/:slug/icon  A=404 not_found  B=404 not_found
 GET /api/v1/files  A=400 path_required  B=400 path_required
@@ -33,9 +34,13 @@ GET /api/v1/me/redis-access/keys  A=500 internal  B=500 internal
 GET /api/v1/me/ui-prefs  A=500 internal  B=500 internal
 GET /api/v1/migrations/:id  A=404 not_found  B=404 not_found
 GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet seeded  B=503 VAPID keypair not yet seeded
+GET /api/v1/reseller/customers  A=403 forbidden  B=403 forbidden
+GET /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
+GET /api/v1/reseller/overview  A=403 forbidden  B=403 forbidden
 PATCH /api/v1/database-user-grants/:id  A=400 invalid_grant  B=400 invalid_grant
 PATCH /api/v1/domains/:id/php-settings  A=404 domain_not_found  B=403 php_setting_not_permitted
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
+PATCH /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request
@@ -82,6 +87,11 @@ POST /api/v1/migrations/:id/verify  A=404 not_found  B=404 not_found
 POST /api/v1/migrations/wordpress  A=400 unsupported_kind  B=400 unsupported_kind
 POST /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
 POST /api/v1/python-apps  A=400 invalid_request  B=400 invalid_request
+POST /api/v1/reseller/customers  A=403 forbidden  B=403 forbidden
+POST /api/v1/reseller/customers/:id/2fa/reset  A=403 forbidden  B=403 forbidden
+POST /api/v1/reseller/customers/:id/password/reset  A=403 forbidden  B=403 forbidden
+POST /api/v1/reseller/customers/:id/suspend  A=403 forbidden  B=403 forbidden
+POST /api/v1/reseller/customers/:id/unsuspend  A=403 forbidden  B=403 forbidden
 POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body
 POST /api/v1/sso/adminer  A=403 forbidden  B=403 forbidden
 POST /api/v1/sso/phpmyadmin  A=403 forbidden  B=403 forbidden
@@ -92,3 +102,4 @@ PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 
 PUT /api/v1/me/cloudflare-token  A=400 invalid_token  B=400 invalid_token
 PUT /api/v1/me/php-performance-mode  A=400 invalid_body  B=400 invalid_body
 PUT /api/v1/me/ui-prefs/:key  A=500 internal  B=500 internal
+PUT /api/v1/reseller/customers/:id/package  A=403 forbidden  B=403 forbidden

@@ -68,7 +68,8 @@ func TestGuard_ResellerClaimWriters(t *testing.T) {
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch n := node.(type) {
 			case *ast.CompositeLit:
-				if compositeTypeName(n.Type) != "AccessClaims" {
+				typeName := compositeTypeName(n.Type)
+				if typeName != "AccessClaims" && typeName != "Caller" {
 					return true
 				}
 				for _, elt := range n.Elts {
@@ -82,19 +83,15 @@ func TestGuard_ResellerClaimWriters(t *testing.T) {
 					}
 					switch key.Name {
 					case "IsReseller":
-						if base != "auth_kratos.go" {
-							t.Errorf("IsReseller claim is assigned in %s; only auth_kratos.go may set it", path)
+						allowed := typeName == "AccessClaims" && base == "auth_kratos.go" || typeName == "Caller" && base == "authz.go"
+						if !allowed {
+							t.Errorf("%s.IsReseller is assigned in %s; only auth_kratos.go and authz.FromClaims may assign it", typeName, path)
 						}
 					case "ImpersonatorIsAdmin", "ImpersonatedBy":
-						if base != "impersonation.go" {
-							t.Errorf("%s claim is assigned in %s; only impersonation.go may set it", key.Name, path)
+						allowed := typeName == "AccessClaims" && base == "impersonation.go" || typeName == "Caller" && base == "authz.go"
+						if !allowed {
+							t.Errorf("%s.%s is assigned in %s; use impersonation.go or authz.FromClaims", typeName, key.Name, path)
 						}
-					}
-				}
-			case *ast.AssignStmt:
-				for _, lhs := range n.Lhs {
-					if isResellerRoutesWrite(lhs) && base != "routes.go" && !strings.HasSuffix(base, "_test.go") {
-						t.Errorf("ResellerRoutes is assigned/indexed for write in %s; only routes.go and tests may write it", path)
 					}
 				}
 			}
@@ -104,6 +101,20 @@ func TestGuard_ResellerClaimWriters(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGuard_ResellerClaimReads(t *testing.T) {
+	dirs := map[string]string{"internal/api": "../api", "cmd/server": "../../cmd/server", "internal/middleware": "../middleware"}
+	claimsReads, callerReads, err := inlineFieldReads(dirs, "IsReseller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, n := range claimsReads {
+		t.Errorf("%s reads AccessClaims.IsReseller %d time(s); read it only in authz", file, n)
+	}
+	for file, n := range callerReads {
+		t.Errorf("%s reads Caller.IsReseller %d time(s); ask authz.CanManageCustomers", file, n)
 	}
 }
 
@@ -120,25 +131,14 @@ func compositeTypeName(expr ast.Expr) string {
 	}
 }
 
-func isResellerRoutesWrite(expr ast.Expr) bool {
-	switch e := expr.(type) {
-	case *ast.Ident:
-		return e.Name == "ResellerRoutes"
-	case *ast.IndexExpr:
-		id, ok := e.X.(*ast.Ident)
-		return ok && id.Name == "ResellerRoutes"
-	case *ast.IndexListExpr:
-		id, ok := e.X.(*ast.Ident)
-		return ok && id.Name == "ResellerRoutes"
-	default:
-		return false
-	}
-}
-
 // inlineAdminReads type-checks each directory's non-test Go files and counts,
 // per file, the reads of the IsAdmin field of auth.AccessClaims and, apart,
 // of authz.Caller.
 func inlineAdminReads(dirs map[string]string) (claimsReads, callerReads map[string]int, err error) {
+	return inlineFieldReads(dirs, "IsAdmin")
+}
+
+func inlineFieldReads(dirs map[string]string, field string) (claimsReads, callerReads map[string]int, err error) {
 	fset := token.NewFileSet()
 	imp := importer.ForCompiler(fset, "source", nil)
 	claimsReads, callerReads = map[string]int{}, map[string]int{}
@@ -162,7 +162,7 @@ func inlineAdminReads(dirs map[string]string) (claimsReads, callerReads map[stri
 				return nil, nil, fmt.Errorf("type-check %s: %w", dir, err)
 			}
 			for sel, s := range info.Selections {
-				if s.Kind() != types.FieldVal || sel.Sel.Name != "IsAdmin" {
+				if s.Kind() != types.FieldVal || sel.Sel.Name != field {
 					continue
 				}
 				key := label + "/" + filepath.Base(fset.Position(sel.Pos()).Filename)

@@ -137,6 +137,7 @@ type CreateInput struct {
 	NameLast      string
 	IsAdmin       bool
 	PackageID     *string
+	ResellerID    string
 	SkipProvision bool
 }
 
@@ -160,6 +161,7 @@ var (
 	ErrEmailTaken      = errors.New("userops: email already exists")
 	ErrKratosFailed    = errors.New("userops: kratos identity create failed")
 	ErrInternal        = errors.New("userops: internal error")
+	ErrIdentityExists  = errors.New("userops: identity already exists")
 )
 
 var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -184,6 +186,9 @@ var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) {
 	if d.Users == nil || d.BcryptCost == 0 {
 		return nil, ErrDeps
+	}
+	if in.ResellerID != "" && (in.IsAdmin || in.PackageID == nil || *in.PackageID == "") {
+		return nil, ErrInvalidPackage
 	}
 	// M54/GH#176: username is the login identifier; email is optional contact.
 	// Require a password + a resolvable username (validated below). An empty
@@ -240,8 +245,28 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		IsAdmin:      in.IsAdmin,
 		PackageID:    in.PackageID,
 	}
-	if err := d.Users.Create(ctx, u); err != nil {
-		return nil, mapInsertErr(err, effectiveUsername)
+	var insertErr error
+	if in.ResellerID != "" {
+		if d.Resellers == nil {
+			return nil, ErrDeps
+		}
+		insertErr = d.Resellers.CreateCustomer(ctx, in.ResellerID, u)
+	} else {
+		insertErr = d.Users.Create(ctx, u)
+	}
+	if insertErr != nil {
+		mapped := mapInsertErr(insertErr, effectiveUsername)
+		if in.ResellerID != "" {
+			switch {
+			case errors.Is(insertErr, repository.ErrPackageNotAllowed):
+				return nil, fmt.Errorf("%w: create customer %q for reseller %s: %v", ErrPackageNotAllowed, *effectiveUsername, in.ResellerID, insertErr)
+			case errors.Is(insertErr, repository.ErrQuotaAccounts), errors.Is(insertErr, repository.ErrQuotaDisk), errors.Is(insertErr, repository.ErrQuotaBandwidth):
+				return nil, fmt.Errorf("%w: create customer %q for reseller %s: %v", ErrResellerQuotaExceeded, *effectiveUsername, in.ResellerID, insertErr)
+			case errors.Is(insertErr, repository.ErrPackageUnlimited):
+				return nil, fmt.Errorf("%w: create customer %q for reseller %s: %v", ErrResellerPackageUnlimited, *effectiveUsername, in.ResellerID, insertErr)
+			}
+		}
+		return nil, mapped
 	}
 
 	// Kratos atomic — when KratosClient wired. Rollback panel row
@@ -268,16 +293,20 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		// and setting its password would hand that account over. Either
 		// failure fails the create and rolls back like any Kratos failure.
 		if errors.Is(kErr, kratosclient.ErrIdentityExisted) && identityID != "" {
-			kErr = nil
-			if owner, oErr := d.Users.FindByKratosIdentityID(ctx, identityID); oErr == nil && owner != nil {
-				kErr = fmt.Errorf("a sign-in identity with this email belongs to another account (%s)", owner.ID)
-			} else if oErr != nil && !errors.Is(oErr, repository.ErrNotFound) {
-				kErr = fmt.Errorf("check the existing identity's account: %w", oErr)
-			} else if pwErr := d.KratosClient.SetPassword(ctx, identityID, u.PasswordHash); pwErr != nil {
-				kErr = fmt.Errorf("set the existing identity's password: %w", pwErr)
-			} else if d.Log != nil {
-				d.Log.Warn("kratos identity already existed; reused with the new password",
-					"user_id", u.ID, "email", u.Email, "kratos_id", identityID)
+			if in.ResellerID != "" {
+				kErr = ErrIdentityExists
+			} else {
+				kErr = nil
+				if owner, oErr := d.Users.FindByKratosIdentityID(ctx, identityID); oErr == nil && owner != nil {
+					kErr = fmt.Errorf("a sign-in identity with this email belongs to another account (%s)", owner.ID)
+				} else if oErr != nil && !errors.Is(oErr, repository.ErrNotFound) {
+					kErr = fmt.Errorf("check the existing identity's account: %w", oErr)
+				} else if pwErr := d.KratosClient.SetPassword(ctx, identityID, u.PasswordHash); pwErr != nil {
+					kErr = fmt.Errorf("set the existing identity's password: %w", pwErr)
+				} else if d.Log != nil {
+					d.Log.Warn("kratos identity already existed; reused with the new password",
+						"user_id", u.ID, "email", u.Email, "kratos_id", identityID)
+				}
 			}
 		}
 		if kErr != nil {
@@ -285,6 +314,9 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 				d.Log.Error("kratos create failed AND panel rollback failed — orphan row",
 					"user_id", u.ID, "email", u.Email,
 					"kratos_err", kErr, "rollback_err", delErr)
+			}
+			if errors.Is(kErr, ErrIdentityExists) {
+				return nil, ErrIdentityExists
 			}
 			return nil, fmt.Errorf("%w: %v", ErrKratosFailed, kErr)
 		}

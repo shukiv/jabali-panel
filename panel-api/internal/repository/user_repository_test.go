@@ -42,6 +42,7 @@ func TestUserRepository_Create(t *testing.T) {
 			false,            // is_reseller (migration 000364)
 			nil,              // parent_user_id
 			false,            // suspended_with_reseller (migration 000366)
+			false,            // suspended_by_reseller (migration 000369)
 			nil,              // package_id
 			nil,              // linux_uid
 			nil,              // mysqladmin_username (SSO shadow, ADR-0022)
@@ -125,6 +126,7 @@ func TestUserRepository_SetSuspended_True(t *testing.T) {
 			"non-payment",    // suspend_reason
 			sqlmock.AnyArg(), // suspended (true)
 			sqlmock.AnyArg(), // suspended_at (ptr to now)
+			sqlmock.AnyArg(), // suspended_by_reseller (cleared for admin ownership)
 			sqlmock.AnyArg(), // updated_at
 			"01HRCWR7CKMCBEDF2PYQ7G0D2J",
 		).
@@ -149,6 +151,7 @@ func TestUserRepository_SetSuspended_False_ClearsFields(t *testing.T) {
 			sqlmock.AnyArg(), // suspend_reason ('')
 			sqlmock.AnyArg(), // suspended (false)
 			sqlmock.AnyArg(), // suspended_with_reseller (cleared)
+			sqlmock.AnyArg(), // suspended_by_reseller (cleared)
 			sqlmock.AnyArg(), // updated_at — suspended_at = NULL renders inline
 			"01HRCWR7CKMCBEDF2PYQ7G0D2J",
 		).

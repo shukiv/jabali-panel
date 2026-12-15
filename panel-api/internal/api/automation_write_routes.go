@@ -160,6 +160,9 @@ func userSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 		if suspend {
 			res, err := userops.Suspend(ctx, billingUserOpsDeps(cfg), u, reason)
 			opErr = err
+			if opErr == nil && res.AlreadySuspended && cfg.Resellers != nil {
+				opErr = cfg.Resellers.SetCustomerSuspendedByReseller(ctx, u.ID, false)
+			}
 			warnings = lifecycleWarnings(res.KratosWarning, res.DomainWarning, res.OSWarning, res.MailWarning)
 			warnings = addCustomerLifecycleErrors(warnings, res.CustomerErrors)
 		} else {

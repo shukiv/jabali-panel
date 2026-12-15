@@ -3,6 +3,7 @@ package userops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,21 @@ func (f *adoptUsers) LinkKratosIdentity(_ context.Context, _ string, identityID 
 }
 func (f *adoptUsers) Delete(context.Context, string) error {
 	f.deleted = true
+	return nil
+}
+
+type resellerCreateFake struct {
+	repository.ResellerRepository
+	created *models.User
+	err     error
+}
+
+func (f *resellerCreateFake) CreateCustomer(_ context.Context, resellerID string, u *models.User) error {
+	if f.err != nil {
+		return f.err
+	}
+	u.ParentUserID = &resellerID
+	f.created = u
 	return nil
 }
 
@@ -136,5 +152,58 @@ func TestCreate_IdentityLinkedToAnotherAccountIsNotTouched(t *testing.T) {
 	}
 	if !users.deleted || users.linked != "" {
 		t.Fatalf("deleted=%v linked=%q, want the panel row rolled back and nothing linked", users.deleted, users.linked)
+	}
+}
+
+func TestCreate_ResellerRefusesExistingIdentityWithoutChangingIt(t *testing.T) {
+	k := &fakeKratosAdmin{patches: map[string]string{}}
+	srv := httptest.NewServer(k)
+	t.Cleanup(srv.Close)
+	users := &adoptUsers{}
+	resellers := &resellerCreateFake{}
+	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, BcryptCost: 4, KratosClient: kratosclient.NewClient(srv.URL, srv.URL)}, CreateInput{
+		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: "01ARZ3NDEKTSV4RRFFQ69G5FAA",
+	})
+	if !errors.Is(err, ErrIdentityExists) {
+		t.Fatalf("err=%v, want ErrIdentityExists", err)
+	}
+	if !users.deleted || users.linked != "" || len(k.patches) != 0 {
+		t.Fatalf("deleted=%v linked=%q patched=%v; must roll back without touching identity", users.deleted, users.linked, k.patches)
+	}
+	if resellers.created == nil || resellers.created.ParentUserID == nil || *resellers.created.ParentUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAA" {
+		t.Fatalf("customer row not created with reseller parent: %+v", resellers.created)
+	}
+}
+
+func TestCreate_ResellerCreatesCustomerAndProvisions(t *testing.T) {
+	users := &adoptUsers{}
+	resellers := &resellerCreateFake{}
+	agent := &syncAgent{}
+	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	resellerID := "01ARZ3NDEKTSV4RRFFQ69G5FAA"
+	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, Agent: agent, BcryptCost: 4}, CreateInput{
+		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: resellerID,
+	})
+	if err != nil {
+		t.Fatalf("create reseller customer: %v", err)
+	}
+	if resellers.created == nil || resellers.created.ParentUserID == nil || *resellers.created.ParentUserID != resellerID {
+		t.Fatalf("created customer=%+v", resellers.created)
+	}
+	if !agent.called("user.create") {
+		t.Fatal("reseller customer creation must run normal OS provisioning")
+	}
+}
+
+func TestCreate_ResellerDuplicateUsernameMapsLikeUserCreate(t *testing.T) {
+	users := &adoptUsers{}
+	resellers := &resellerCreateFake{err: errors.New("Error 1062 (23000): Duplicate entry 'carol' for key 'users.username'")}
+	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, BcryptCost: 4}, CreateInput{
+		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: "01ARZ3NDEKTSV4RRFFQ69G5FAA",
+	})
+	if !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("duplicate reseller username err=%v, want ErrUsernameTaken", err)
 	}
 }
