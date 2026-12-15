@@ -54,4 +54,22 @@ describe("EditDrawer updates", () => {
     renderDrawer();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
+
+  it("sends an empty CPU limit when the admin clears the limit", async () => {
+    const { baseElement } = renderDrawer();
+    await screen.findByPlaceholderText("0.5");
+    const drawers = baseElement.querySelectorAll(".ant-drawer");
+    const drawer = drawers[drawers.length - 1];
+    const cpu = drawer?.querySelector<HTMLInputElement>('input[placeholder="0.5"]');
+    if (!drawer || !cpu) throw new Error("Expected the edit drawer CPU field");
+    const save = drawer.querySelector<HTMLButtonElement>("button.ant-btn-primary");
+    if (!save) throw new Error("Expected the edit drawer Save button");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.change(cpu, { target: { value: "2" } });
+    fireEvent.change(cpu, { target: { value: "" } });
+    expect(cpu).toHaveValue("");
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patchApp).toHaveBeenCalledTimes(1));
+    expect(api.patchApp.mock.calls[0][1]).toMatchObject({ cpu_limit: "" });
+  });
 });
