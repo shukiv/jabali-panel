@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey/sealed"
 	"github.com/DATA-DOG/go-sqlmock"
@@ -83,6 +84,109 @@ func TestRotateKeyStagesThenInstalls(t *testing.T) {
 	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
 		t.Errorf("recovery key remains after success: %v", err)
 	}
+}
+
+func TestRotateRejectsDifferentCurrentKeyBeforeDBOrWrites(t *testing.T) {
+	dir := t.TempDir()
+	configured := filepath.Join(dir, "configured.key")
+	other := filepath.Join(dir, "other.key")
+	newPath := filepath.Join(dir, "next.key")
+	var old, otherKey, next ssokey.Key
+	old[0], otherKey[0], next[0] = 1, 2, 3
+	for path, key := range map[string]ssokey.Key{configured: old, other: otherKey, newPath: next} {
+		if err := os.WriteFile(path, key[:], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, mock, closeDB := rotateMockDB(t)
+	defer closeDB()
+	setRotationGlobals(t, configured, db)
+	cmd := newSSORotateKeyCmd()
+	if err := cmd.Flags().Set("current-key", other); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Flags().Set("new-key", newPath); err != nil {
+		t.Fatal(err)
+	}
+	err := runSSORotateKey(cmd, nil)
+	want := "the panel reads its SSO key from " + configured + "; omit --current-key or point it at that file"
+	if err == nil || err.Error() != want {
+		t.Fatalf("rotation error = %v, want %q", err, want)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("database was accessed before rejecting the key path: %v", err)
+	}
+	for _, pattern := range []string{configured + ".new", configured + ".pre-rotate-*", other + ".new", other + ".pre-rotate-*"} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) != 0 {
+			t.Errorf("unexpected staged key files for %q: %v", pattern, matches)
+		}
+	}
+}
+
+func TestRotateAllowsCurrentKeySymlinkAndInstallsAtConfiguredPath(t *testing.T) {
+	dir := t.TempDir()
+	configured := filepath.Join(dir, "configured.key")
+	alias := filepath.Join(dir, "current-alias.key")
+	newPath := filepath.Join(dir, "next.key")
+	var old, next ssokey.Key
+	old[0], next[0] = 4, 5
+	if err := os.WriteFile(configured, old[:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(configured, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, next[:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, mock, closeDB := rotateMockDB(t)
+	defer closeDB()
+	setRotationGlobals(t, configured, db)
+	mock.ExpectBegin()
+	for _, entry := range sealed.Registry {
+		mock.ExpectQuery("SELECT .* FROM .* WHERE " + regexp.QuoteMeta(entry.Column) + " IS NOT NULL").
+			WillReturnRows(sqlmock.NewRows([]string{entry.IDColumn, entry.Column}))
+	}
+	mock.ExpectCommit()
+	cmd := newSSORotateKeyCmd()
+	if err := cmd.Flags().Set("current-key", alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Flags().Set("new-key", newPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSSORotateKey(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(next[:]) {
+		t.Fatal("new key was not installed at the configured key path")
+	}
+	if _, err := os.Stat(configured + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("staged key remains: %v", err)
+	}
+	if _, err := os.Stat(alias); err != nil {
+		t.Fatalf("current-key symlink was replaced or removed: %v", err)
+	}
+}
+
+func setRotationGlobals(t *testing.T, configuredPath string, db *gorm.DB) {
+	t.Helper()
+	previousCfg, previousDB, previousActive := sharedCfg, sharedDB, rotateServiceActive
+	sharedCfg = &config.Config{SSO: config.SSOConfig{KeyPath: configuredPath}}
+	sharedDB = db
+	rotateServiceActive = func() bool { return false }
+	t.Cleanup(func() { sharedCfg, sharedDB, rotateServiceActive = previousCfg, previousDB, previousActive })
 }
 
 func TestRotationRecoveryWriteFailureDoesNotTouchDB(t *testing.T) {

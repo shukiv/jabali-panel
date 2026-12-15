@@ -105,64 +105,34 @@ systemctl status jabali-panel jabali-agent mariadb nginx
 
 ## 3. phpMyAdmin SSO key rotation
 
-**Purpose:** Rotate the AES-256-GCM key used to encrypt database-user passwords stored in shadow MySQL accounts. This is a sensitive operation and requires careful sequencing.
+**Purpose:** Rotate every panel-database value sealed with the SSO key. The configured key path defaults to `/etc/jabali-panel/sso.key`; the key is 32 raw bytes.
 
-**Prerequisites:**
-- Panel is running normally (`systemctl status jabali-panel`)
-- Reconciler is healthy
-- Generate new key: `openssl rand 32 | base64 > /tmp/new_key.txt`
+**Procedure:**
 
-**Procedure (7 steps):**
-
-1. **Generate new key file**
+1. Stop the panel so it and its reconciler cannot write values with the old key:
    ```bash
-   openssl rand 32 | base64 > /tmp/new_sso_key.txt
+   systemctl stop jabali-panel
    ```
-   Save this path; you'll use it in steps 4 and 6.
-
-2. **Pause reconciler**
+2. Check every sealed database value with the configured key:
    ```bash
-   jabali-panel admin reconciler pause --token YOUR_ADMIN_JWT
+   jabali sso rotate-key --dry-run
    ```
-   This prevents concurrent writes to `mysql_shadow_users` while rotating.
-
-3. **Wait for in-flight operations to drain**
+3. Rotate with a file containing exactly 32 raw bytes, or ask the command to generate the new key:
    ```bash
-   sleep 5
+   head -c 32 /dev/urandom > /root/new-sso-key
+   jabali sso rotate-key --new-key /root/new-sso-key
+   # Alternatively:
+   jabali sso rotate-key --generate
    ```
-
-4. **Execute key rotation transaction**
+   The command stages `<keypath>.new` and `<keypath>.pre-rotate-<UTC timestamp>`, rotates all registered columns in one transaction, then installs the new key at the configured key path.
+4. Start the panel after the command reports that it installed the new key:
    ```bash
-   jabali-panel sso rotate-key \
-     --current-key /etc/jabali/sso_key.txt \
-     --new-key /tmp/new_sso_key.txt
-   ```
-   This decrypts all shadow-account passwords with the old key and re-encrypts them with the new key in a single transaction. If any password decrypt fails, the transaction is aborted and no rows are updated.
-
-5. **Swap key files** (atomic)
-   ```bash
-   # Verify the new key file is readable
-   test -r /tmp/new_sso_key.txt
-   
-   # Move it into place (replaces old key)
-   mv /tmp/new_sso_key.txt /etc/jabali/sso_key.txt
+   systemctl start jabali-panel
    ```
 
-6. **Reload key without dropping connections** (SIGHUP)
-   ```bash
-   systemctl kill -s SIGHUP jabali-panel
-   ```
-   The panel-api process reloads the key from disk without restarting, preserving existing HTTP/WebSocket connections.
+Keep the `.pre-rotate-*` key for as long as pre-rotation database backups are retained; those backups contain values sealed with the old key.
 
-7. **Resume reconciler**
-   ```bash
-   jabali-panel admin reconciler resume --token YOUR_ADMIN_JWT
-   ```
-
-**Rollback (if rotate-key fails):**
-- Resume reconciler: `jabali-panel admin reconciler resume --token YOUR_ADMIN_JWT`
-- The old key in `/etc/jabali/sso_key.txt` remains unchanged; no rows were updated.
-- Delete the new key: `rm /tmp/new_sso_key.txt`
+**Rollback and recovery:** A failure before the database rotation changes nothing in the database. If the command reports `DATABASE ROTATION COMMITTED but key installation failed`, or the run was interrupted after the database step, install `<keypath>.new` (mode 0600, same owner) as the key before starting the panel. Do not start the panel until the configured key path contains the new key.
 
 **Verification after rotation:**
 ```bash
@@ -313,9 +283,9 @@ rsync -avz --delete --chown=jabali:jabali --rsync-path='sudo rsync' \
    ```sql
    SELECT User, Host FROM mysql.user WHERE User LIKE '%mysqladmin%';
    ```
-2. Check sso_key.txt is readable:
+2. Check the configured SSO key is readable (normally `/etc/jabali-panel/sso.key`):
    ```bash
-   test -r /etc/jabali/sso_key.txt && echo "Key readable" || echo "Key not readable"
+   test -r /etc/jabali-panel/sso.key && echo "Key readable" || echo "Key not readable"
    ```
 3. Check token table for stale tokens:
    ```sql
@@ -474,7 +444,8 @@ cat /etc/systemd/resolved.conf.d/jabali.conf 2>/dev/null || echo "no drop-in"
 
 ### SSO commands
 
-- `jabali-panel sso rotate-key --current-key /path/to/old --new-key /path/to/new` — rotate encryption key
+- `jabali sso rotate-key --dry-run` — check all SSO-sealed database values
+- `jabali sso rotate-key --new-key /path/to/32-raw-bytes` or `jabali sso rotate-key --generate` — rotate the SSO key
 - `jabali-panel sso prune-tokens --max-age 7d` — manually purge expired tokens (normally automatic every 5 min)
 
 ### Health check

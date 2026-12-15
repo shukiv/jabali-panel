@@ -14,6 +14,10 @@ Database backups made before rotation still contain values sealed with the old
 key. Retain the matching `.pre-rotate-*` key for as long as those backups are
 kept; restoring one requires that old key.
 
+If the command reports `DATABASE ROTATION COMMITTED but key installation failed`,
+or the run was interrupted after the database step, install `<keypath>.new`
+(mode 0600, same owner) as the key before starting the panel.
+
 Layered. CrowdSec is the IP-trust source; UFW handles the port baseline; AppSec WAF replaces ModSecurity; Snuffleupagus + AppArmor harden the application layer; AIDE watches the host; per-user egress firewall stops compromised tenants from being usable for outbound abuse.
 
 ## CrowdSec — single source of IP-trust

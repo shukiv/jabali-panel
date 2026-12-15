@@ -67,16 +67,21 @@ func runSSORotateKey(cmd *cobra.Command, args []string) error {
 	if err := initConfig(); err != nil {
 		return err
 	}
-	currentKeyPath, _ := cmd.Flags().GetString("current-key")
+	currentKeyOverride, _ := cmd.Flags().GetString("current-key")
+	currentKeyPath := currentKeyOverride
 	if currentKeyPath == "" {
 		currentKeyPath = sharedCfg.SSO.KeyPath
 	}
+	configuredKeyPath := sharedCfg.SSO.KeyPath
 	newKeyPath, _ := cmd.Flags().GetString("new-key")
 	generate, _ := cmd.Flags().GetBool("generate")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	allowRunning, _ := cmd.Flags().GetBool("allow-running")
 	if (newKeyPath != "" && generate) || (!dryRun && newKeyPath == "" && !generate) {
 		return errors.New("specify exactly one of --new-key or --generate (dry-run needs neither)")
+	}
+	if err := validateRotationKeyPath(configuredKeyPath, currentKeyOverride, dryRun); err != nil {
+		return err
 	}
 	currentKey, err := ssokey.Load(currentKeyPath)
 	if err != nil {
@@ -107,12 +112,30 @@ func runSSORotateKey(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("load new key: %w", err)
 		}
 	}
-	counts, backup, err := rotateSSOKeyAndInstall(cmd.Context(), sharedDB, currentKeyPath, &currentKey, &next)
+	counts, backup, err := rotateSSOKeyAndInstall(cmd.Context(), sharedDB, configuredKeyPath, &currentKey, &next)
 	if err != nil {
 		return err
 	}
 	printSealedCounts(counts)
-	fmt.Fprintf(cmd.OutOrStdout(), "Installed new key at %s; saved old key at %s. Next: systemctl start jabali-panel\n", currentKeyPath, backup)
+	fmt.Fprintf(cmd.OutOrStdout(), "Installed new key at %s; saved old key at %s. Next: systemctl start jabali-panel\n", configuredKeyPath, backup)
+	return nil
+}
+
+func validateRotationKeyPath(configuredPath, currentOverride string, dryRun bool) error {
+	if dryRun || currentOverride == "" {
+		return nil
+	}
+	configuredInfo, err := os.Stat(configuredPath)
+	if err != nil {
+		return fmt.Errorf("stat configured SSO key %s: %w", configuredPath, err)
+	}
+	currentInfo, err := os.Stat(currentOverride)
+	if err != nil {
+		return fmt.Errorf("stat current SSO key %s: %w", currentOverride, err)
+	}
+	if !os.SameFile(configuredInfo, currentInfo) {
+		return fmt.Errorf("the panel reads its SSO key from %s; omit --current-key or point it at that file", configuredPath)
+	}
 	return nil
 }
 
