@@ -23,9 +23,10 @@ import (
 )
 
 type ResellerCustomerHandlerConfig struct {
-	Users UserHandlerConfig
-	Reads repository.ResellerReadRepository
-	Usage *UserLimitsHandlerConfig
+	Users  UserHandlerConfig
+	Reads  repository.ResellerReadRepository
+	Usage  *UserLimitsHandlerConfig
+	Grants repository.ImpersonationGrantRepository
 }
 
 func RegisterResellerCustomerRoutes(g *gin.RouterGroup, cfg ResellerCustomerHandlerConfig) {
@@ -39,6 +40,14 @@ func RegisterResellerCustomerRoutes(g *gin.RouterGroup, cfg ResellerCustomerHand
 	// Admins acting as a reseller are refused in v1; their impersonated claims
 	// do not carry IsReseller and this group always uses RequireReseller.
 	r := g.Group("/reseller", middleware.RequireReseller())
+	if cfg.Grants != nil {
+		if cfg.Users.StrictRateLimit != nil {
+			r.POST("/customers/:id/login-as", cfg.Users.StrictRateLimit, h.loginAs)
+		} else {
+			r.POST("/customers/:id/login-as", h.loginAs)
+		}
+		r.DELETE("/impersonation/:id", h.endImpersonation)
+	}
 	r.GET("/overview", h.overview)
 	r.GET("/customers", h.list)
 	if cfg.Users.StrictRateLimit != nil {
@@ -456,6 +465,66 @@ func (h *resellerCustomerHandler) respondCustomer(c *gin.Context, u *models.User
 	c.JSON(200, customerRow(u, name))
 }
 
+func (h *resellerCustomerHandler) loginAs(c *gin.Context) {
+	reseller, target, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	if target.IsAdmin || target.IsReseller {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		return
+	}
+	if target.Suspended {
+		c.JSON(http.StatusConflict, gin.H{"error": "customer_suspended", "message": "Unsuspend the account first."})
+		return
+	}
+	grant := &models.ImpersonationGrant{
+		ID: ids.NewULID(), AdminUserID: reseller.ID, TargetUserID: target.ID,
+		ExpiresAt: time.Now().UTC().Add(impersonationGrantTTL),
+	}
+	if err := h.cfg.Grants.Create(c.Request.Context(), grant); err != nil {
+		resellerInternal(c)
+		return
+	}
+	h.audit(c, reseller, target, "login_as")
+	c.JSON(http.StatusCreated, toGrantResponse(grant, target.Email, derefStr(target.Username)))
+}
+
+func (h *resellerCustomerHandler) endImpersonation(c *gin.Context) {
+	id := c.Param("id")
+	if !ids.IsValidULID(id) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	reseller, ok := h.reseller(c)
+	if !ok {
+		return
+	}
+	grant, err := h.cfg.Grants.FindActive(c.Request.Context(), id, time.Now().UTC())
+	if errors.Is(err, repository.ErrNotFound) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		resellerInternal(c)
+		return
+	}
+	if grant == nil || grant.AdminUserID != reseller.ID {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	target := &models.User{ID: grant.TargetUserID}
+	if found, findErr := h.cfg.Users.Repo.FindByID(c.Request.Context(), grant.TargetUserID); findErr == nil && found != nil {
+		target = found
+	}
+	if err := h.cfg.Grants.End(c.Request.Context(), id, time.Now().UTC()); err != nil {
+		resellerInternal(c)
+		return
+	}
+	h.audit(c, reseller, target, "login_as_end")
+	c.Status(http.StatusNoContent)
+}
+
 func (h *resellerCustomerHandler) audit(c *gin.Context, reseller, customer *models.User, action string) {
 	if h.cfg.Users.AuditEvents == nil {
 		return
@@ -465,7 +534,7 @@ func (h *resellerCustomerHandler) audit(c *gin.Context, reseller, customer *mode
 	actorName := name(reseller)
 	customerName := name(customer)
 	meta, _ := json.Marshal(map[string]string{"reseller_username": actorName, "customer_username": customerName})
-	ev := &models.AuditEvent{ID: ids.NewULID(), TS: time.Now().UTC(), ActorUserID: &actor, ActorKind: models.AuditActorUser, SubjectUserID: &subject, Action: "reseller.customer." + action, TargetType: "user", TargetID: customer.ID, Result: models.AuditResultOK, Meta: meta}
+	ev := &models.AuditEvent{ID: ids.NewULID(), TS: time.Now().UTC(), ActorUserID: &actor, ActorKind: models.AuditActorReseller, SubjectUserID: &subject, Action: "reseller.customer." + action, TargetType: "user", TargetID: customer.ID, Result: models.AuditResultOK, Meta: meta}
 	if ip := c.ClientIP(); ip != "" {
 		ev.SourceIP = &ip
 	}

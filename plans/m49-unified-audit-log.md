@@ -78,7 +78,7 @@ security-sensitive actions, with **two scoped views over one store**:
 ## 4. Wave / step plan (8 steps, inline)
 
 0. Migration `audit_events` (id ULID, ts, actor_user_id NULL,
-   actor_kind[user|admin|automation|system|cli], subject_user_id NULL
+   actor_kind[user|admin|reseller|automation|system|cli], subject_user_id NULL
    (idx `(subject_user_id, ts)`), action, target_type, target_id,
    result[ok|denied|error], source_ip, request_id, prev_hash,
    row_hash, meta JSON). Fold-in plan for `db_admin_audit`

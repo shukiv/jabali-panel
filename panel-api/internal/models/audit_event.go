@@ -17,6 +17,7 @@ const (
 	AuditActorUser       = "user"
 	AuditActorAdmin      = "admin"
 	AuditActorAutomation = "automation"
+	AuditActorReseller   = "reseller"
 	AuditActorSystem     = "system"
 	AuditActorCLI        = "cli"
 )
@@ -37,15 +38,15 @@ const (
 // NULL subject is structurally invisible to that scope (safe-fail,
 // never cross-tenant-leaked) — see AuditEventRepository.ListBySubject.
 type AuditEvent struct {
-	ID            string          `gorm:"type:char(26);primaryKey" json:"id"`            // ULID
-	TS            time.Time       `gorm:"type:datetime(6);not null" json:"ts"`           // event time (only timestamp; append-only)
-	ActorUserID   *string         `gorm:"type:char(26)" json:"actor_user_id,omitempty"`  // users.id of who acted; NULL for system/automation/cli
-	ActorKind     string          `gorm:"type:varchar(16);not null" json:"actor_kind"`   // user|admin|automation|system|cli
+	ID            string          `gorm:"type:char(26);primaryKey" json:"id"`             // ULID
+	TS            time.Time       `gorm:"type:datetime(6);not null" json:"ts"`            // event time (only timestamp; append-only)
+	ActorUserID   *string         `gorm:"type:char(26)" json:"actor_user_id,omitempty"`   // users.id of who acted; NULL for system/automation/cli
+	ActorKind     string          `gorm:"type:varchar(16);not null" json:"actor_kind"`    // user|admin|reseller|automation|system|cli
 	SubjectUserID *string         `gorm:"type:char(26)" json:"subject_user_id,omitempty"` // whose account/resource; NULL = not user-scoped
-	Action        string          `gorm:"type:varchar(128);not null" json:"action"`      // method+route template OR domain action; NEVER bodies
-	TargetType    string          `gorm:"type:varchar(32);not null" json:"target_type"`  // 'domain'|'database'|'user'|'token'|...
-	TargetID      string          `gorm:"type:varchar(255);not null" json:"target_id"`   // id/name; NEVER secrets
-	Result        string          `gorm:"type:varchar(16);not null" json:"result"`       // ok|denied|error
+	Action        string          `gorm:"type:varchar(128);not null" json:"action"`       // method+route template OR domain action; NEVER bodies
+	TargetType    string          `gorm:"type:varchar(32);not null" json:"target_type"`   // 'domain'|'database'|'user'|'token'|...
+	TargetID      string          `gorm:"type:varchar(255);not null" json:"target_id"`    // id/name; NEVER secrets
+	Result        string          `gorm:"type:varchar(16);not null" json:"result"`        // ok|denied|error
 	SourceIP      *string         `gorm:"type:varchar(45)" json:"source_ip,omitempty"`
 	RequestID     *string         `gorm:"type:varchar(64)" json:"request_id,omitempty"`
 	PrevHash      *string         `gorm:"type:char(64)" json:"prev_hash,omitempty"` // NULL = pre-chain (folded/historical/fallback-pending)

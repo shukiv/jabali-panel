@@ -60,11 +60,15 @@ func AuditRecord(rec audit.Recorder) gin.HandlerFunc {
 		var actorUserID, actorKind, impersonatedTarget string
 		if cl := ginctx.Claims(c); cl != nil {
 			if cl.ImpersonatedBy != "" {
-				// Act-as override (ADR-0128): the REAL admin is the
+				// Act-as override (ADR-0128): the real grantor is the
 				// accountable actor; the target user is the subject. Never
 				// attribute an impersonated action to the target.
 				actorUserID = cl.ImpersonatedBy
-				actorKind = models.AuditActorAdmin
+				if cl.ImpersonatorIsAdmin {
+					actorKind = models.AuditActorAdmin
+				} else {
+					actorKind = models.AuditActorReseller
+				}
 				impersonatedTarget = cl.UserID
 			} else {
 				actorUserID = cl.UserID

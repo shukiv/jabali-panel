@@ -9553,6 +9553,35 @@ paths:
       responses:
         "204": { description: Customer deleted }
         "409": { description: Customer suspended by administrator }
+  /reseller/customers/{id}/login-as:
+    post:
+      tags: [Reseller Customers]
+      summary: Create a time-limited grant to log in as a customer
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      responses:
+        "201":
+          description: Created impersonation grant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, target_user_id, target_email, target_username, expires_at]
+                properties:
+                  id: { type: string, format: ulid }
+                  target_user_id: { type: string, format: ulid }
+                  target_email: { type: string }
+                  target_username: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "403": { description: Caller is not an active reseller }
+        "404": { description: Customer not found or not owned by caller }
+        "409": { description: Customer is suspended; unsuspend the account first }
+  /reseller/impersonation/{id}:
+    delete:
+      tags: [Reseller Customers]
+      summary: End an active customer impersonation grant
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
+      responses:
+        "204": { description: Grant ended or absent }
   /reseller/customers/{id}/package:
     put:
       parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]

@@ -119,6 +119,17 @@ This is a deliberate, audited **carve-out around ADR-0034**: Kratos remains
 the sole *authenticator*; impersonation is an *authorization* overlay for
 an already-authenticated admin, fully logged and reversible.
 
+### Resellers (L3)
+
+A reseller may create a 60-minute grant only for one of its active
+customers. The shared `admin_user_id` column stores the grantor id (admin or
+reseller). Every request rechecks grant ownership, customer status and
+reseller ownership; an invalid reseller grant returns
+`impersonation_invalid`. Reseller act-as builds ordinary tenant claims with
+`ImpersonatorIsAdmin=false`, so it cannot manage customers, use admin or
+step-up routes, or bypass the tenant PHP policy. Audit records retain the
+reseller as actor and the customer as subject, with actor kind `reseller`.
+
 ## Alternatives Considered
 
 - **Kratos session swap / admin-minted session** — still one cookie per
