@@ -52,6 +52,7 @@ type Deps struct {
 	// DomainTeardowns persists the JAB-236 tombstones for durable domain
 	// deletion (REST + billing cascade + reconciler retry sweep).
 	DomainTeardowns     repository.DomainTeardownRepository
+	UserTeardowns       repository.UserTeardownRepository
 	Databases           repository.DatabaseRepository
 	DatabaseUsers       repository.DatabaseUserRepository
 	DatabaseUserGrants  repository.DatabaseUserGrantRepository
@@ -624,6 +625,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				KratosClient:     deps.KratosClient,
 				LimitsReconciler: automationLimitsReconciler(deps.Reconciler),
 				DomainTeardowns:  deps.DomainTeardowns,
+				UserTeardowns:    deps.UserTeardowns,
 				PortAllocations:  repository.NewPortAllocationRepository(deps.DB),
 				DiskSnapshots:    repository.NewDiskUsageSnapshotRepository(deps.DB),
 				BWDaily:          deps.BWDaily,
@@ -876,6 +878,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				DockerApps:      deps.DockerApps,
 				CronJobs:        deps.CronJobs,
 				DomainTeardowns: deps.DomainTeardowns,
+				UserTeardowns:   deps.UserTeardowns,
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				Mailboxes:       deps.Mailboxes,
 				Packages:        deps.Packages,

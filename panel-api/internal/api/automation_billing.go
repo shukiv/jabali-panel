@@ -75,6 +75,7 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 		Domains:         cfg.Domains,
 		DockerApps:      cfg.DockerApps,
 		DomainTeardowns: cfg.DomainTeardowns,
+		UserTeardowns:   cfg.UserTeardowns,
 		PortAllocations: cfg.PortAllocations,
 		Agent:           cfg.Agent,
 		KratosClient:    cfg.KratosClient,
@@ -96,6 +97,7 @@ func billingDeleteDeps(cfg AutomationConfig) userops.DeleteDeps {
 		DatabaseUsers: cfg.DatabaseUsers,
 		FtpAccounts:   cfg.FtpAccounts,
 		PythonApps:    cfg.PythonApps,
+		CronJobs:      cfg.CronJobs,
 	}
 	if cfg.Redis != nil {
 		rdb := cfg.Redis
@@ -585,6 +587,16 @@ func userDeleteHandler(cfg AutomationConfig) gin.HandlerFunc {
 			if errors.As(err, &dte) {
 				autoErr(c, http.StatusConflict, "conflict",
 					"refusing to delete user: Docker app teardown failed for "+strings.Join(dte.Slugs, ", ")+" — resolve on the host and retry")
+				return
+			}
+			var cce *userops.CronCleanupError
+			if errors.As(err, &cce) {
+				autoErr(c, http.StatusConflict, "conflict", "root cron cleanup failed for jobs "+strings.Join(cce.JobIDs, ", ")+"; retry once the agent is healthy")
+				return
+			}
+			var dbe *userops.DBCleanupError
+			if errors.As(err, &dbe) {
+				autoErr(c, http.StatusConflict, "conflict", "database cleanup failed for objects "+strings.Join(dbe.Objects, ", ")+"; retry once the agent is healthy")
 				return
 			}
 			autoErr(c, http.StatusBadGateway, "internal", "delete failed")

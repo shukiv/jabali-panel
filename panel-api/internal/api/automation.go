@@ -95,6 +95,7 @@ type AutomationConfig struct {
 	// DomainTeardowns persists the JAB-236 tombstones for durable
 	// domain teardown on the billing delete cascade.
 	DomainTeardowns repository.DomainTeardownRepository
+	UserTeardowns   repository.UserTeardownRepository
 	// PortAllocations frees a domain's reverse-proxy loopback port (GH #1175)
 	// during the billing-cancel delete cascade. Optional.
 	PortAllocations repository.PortAllocationRepository

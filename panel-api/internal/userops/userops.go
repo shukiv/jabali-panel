@@ -56,6 +56,7 @@ type Deps struct {
 	// deletion durable. Optional: nil keeps the pre-tombstone behaviour
 	// (teardown attempted once, not retried).
 	DomainTeardowns repository.DomainTeardownRepository
+	UserTeardowns   repository.UserTeardownRepository
 	// PortAllocations releases a domain's shared loopback-port reservation
 	// (GH #1175 reverse proxy) when the row is deleted. Optional: nil skips
 	// the release (a domain with no allocation is a no-op regardless). Handed

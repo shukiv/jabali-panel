@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+func TestCronListRootScopeOnlyReturnsJabaliULIDTimers(t *testing.T) {
+	root := t.TempDir()
+	prev := rootCronUnitsDir
+	rootCronUnitsDir = root
+	t.Cleanup(func() { rootCronUnitsDir = prev })
+	valid := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	for _, name := range []string{"jabali-cron-" + valid + ".timer", "jabali-cron-not-a-ulid.timer", "ssh.timer", "jabali-cron-" + valid + ".service"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params, _ := json.Marshal(map[string]string{"scope": "root"})
+	got, err := cronListHandler(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := got.(*cronListResponse)
+	if len(resp.UnitFiles) != 1 || resp.UnitFiles[0] != valid {
+		t.Fatalf("unit_files=%v, want [%s]", resp.UnitFiles, valid)
+	}
+}
+
 func TestCronListMissingUsername(t *testing.T) {
 	params, _ := json.Marshal(map[string]interface{}{
 		"user_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -29,7 +51,7 @@ func TestCronListEmptyDirectory(t *testing.T) {
 	// Note: This test can't directly patch the unitsDir path without refactoring.
 	// For now, we test that a missing directory returns empty list.
 	params2, _ := json.Marshal(map[string]interface{}{
-		"user_id":   "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		"user_id":  "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		"username": "nonexistent-user-12345",
 	})
 

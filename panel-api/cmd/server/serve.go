@@ -303,6 +303,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		deps.DNSTemplates = dnsTemplateRepo // GH #1627
 		deps.WebTemplates = webTemplateRepo // GH #1624 Phase 3
 		deps.DomainTeardowns = repository.NewDomainTeardownRepository(sharedDB)
+		deps.UserTeardowns = repository.NewUserTeardownRepository(sharedDB)
 		deps.SSO = ssoService
 		// M37 Phase 4: Adminer SSO bridge — engine-aware mint + PG shadow.
 		deps.AdminerSSO = sso.NewAdminerService(ssoService, adminerSSOTokenRepo)
@@ -472,6 +473,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		deps.UserCloudflareTokens = userCFTokens
 		// JAB-236 — retry engine for durable domain deletion.
 		rec.WithDomainTeardowns(deps.DomainTeardowns)
+		rec.WithUserTeardowns(deps.UserTeardowns)
 		deps.ManagedIPs = managedIPRepo
 		deps.Reconciler = rec
 		deps.DNSZones = dnsZoneRepo
