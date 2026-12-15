@@ -1,209 +1,259 @@
 package main
 
 import (
-	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
-	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
 
-	"github.com/spf13/cobra"
-	"gorm.io/gorm"
-
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey/sealed"
+	"github.com/spf13/cobra"
 )
 
-// newSSOCmd creates the 'jabali sso' subcommand group.
+var rotateServiceActive = func() bool {
+	return exec.Command("systemctl", "is-active", "--quiet", "jabali-panel.service").Run() == nil
+}
+
 func newSSOCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "sso",
-		Short: "SSO (Single Sign-On) management commands",
-		Long:  "Manage phpMyAdmin SSO key rotation and token cleanup.",
-	}
-
-	cmd.AddCommand(newSSORotateKeyCmd())
-	cmd.AddCommand(newSSOPruneTokensCmd())
-
+	cmd := &cobra.Command{Use: "sso", Short: "SSO (Single Sign-On) management commands", Long: "Manage SSO key rotation and token cleanup."}
+	cmd.AddCommand(newSSORotateKeyCmd(), newSSOPruneTokensCmd())
 	return cmd
 }
 
-// newSSORotateKeyCmd creates the 'jabali sso rotate-key' subcommand.
 func newSSORotateKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "rotate-key",
-		Short: "Rotate the SSO encryption key",
-		Long: `Rotate the AES-256-GCM key used to encrypt database-user passwords.
+		Use: "rotate-key", Short: "Rotate the SSO encryption key",
+		Long: `Rotate every database value sealed with the SSO key.
 
-This command:
-1. Loads the current key and the new key from disk
-2. Opens a database transaction
-3. Decrypts all shadow-account passwords with the current key
-4. Re-encrypts each password with the new key
-5. Updates the database
-6. Commits the transaction (or rolls back on any error)
+Stop the panel, rotate the database and key, then start the panel:
+  systemctl stop jabali-panel
+  head -c 32 /dev/urandom > /root/new-sso-key
+  jabali sso rotate-key --new-key /root/new-sso-key
+  systemctl start jabali-panel
 
-If successful, the database is updated but the filesystem key file is NOT
-changed — you must manually swap the key files and reload the service.
-
-Example:
-  openssl rand 32 | base64 > /tmp/new_sso_key.txt
-  jabali sso rotate-key \
-    --current-key /etc/jabali/sso_key.txt \
-    --new-key /tmp/new_sso_key.txt
-  mv /tmp/new_sso_key.txt /etc/jabali/sso_key.txt
-  systemctl kill -s SIGHUP jabali-panel
+The key is 32 raw bytes. Alternatively, use --generate to create one in
+memory. --dry-run checks that every sealed value opens with the current key.
+The configured key path defaults to /etc/jabali-panel/sso.key.
+DB backups made before rotation contain values sealed with the old key; keep
+the .pre-rotate-* key file as long as those backups are kept.
 `,
+		Args: cobra.NoArgs,
 		RunE: runSSORotateKey,
 	}
-
-	cmd.Flags().String("current-key", "/etc/jabali/sso_key.txt", "path to current encryption key")
-	cmd.Flags().String("new-key", "", "path to new encryption key (required)")
-	cmd.MarkFlagRequired("new-key")
-
+	cmd.Flags().String("current-key", "", "path to current key (defaults to the configured SSO key path)")
+	cmd.Flags().String("new-key", "", "path to a new 32-byte raw key")
+	cmd.Flags().Bool("generate", false, "generate a new 32-byte key")
+	cmd.Flags().Bool("dry-run", false, "check all sealed values without writing")
+	cmd.Flags().Bool("allow-running", false, "allow service-active check to be bypassed (tests only)")
+	_ = cmd.Flags().MarkHidden("allow-running")
 	return cmd
 }
 
-// runSSORotateKey executes the key rotation transaction.
 func runSSORotateKey(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-
-	// Load config
 	if err := initConfig(); err != nil {
 		return err
 	}
-
-	// Load database
-	if err := initDB(); err != nil {
+	currentKeyPath, _ := cmd.Flags().GetString("current-key")
+	if currentKeyPath == "" {
+		currentKeyPath = sharedCfg.SSO.KeyPath
+	}
+	newKeyPath, _ := cmd.Flags().GetString("new-key")
+	generate, _ := cmd.Flags().GetBool("generate")
+	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	allowRunning, _ := cmd.Flags().GetBool("allow-running")
+	if (newKeyPath != "" && generate) || (!dryRun && newKeyPath == "" && !generate) {
+		return errors.New("specify exactly one of --new-key or --generate (dry-run needs neither)")
+	}
+	if err := checkRotationService(allowRunning); err != nil {
 		return err
 	}
-
-	currentKeyPath, _ := cmd.Flags().GetString("current-key")
-	newKeyPath, _ := cmd.Flags().GetString("new-key")
-
-	// Load keys
 	currentKey, err := ssokey.Load(currentKeyPath)
 	if err != nil {
 		return fmt.Errorf("load current key: %w", err)
 	}
-
-	newKey, err := ssokey.Load(newKeyPath)
-	if err != nil {
-		return fmt.Errorf("load new key: %w", err)
-	}
-
-	userRepo := repository.NewUserRepository(sharedDB)
-
-	// Execute rotation in a transaction
-	count, err := rotateSSOKeys(ctx, sharedLog, sharedDB, userRepo, &currentKey, &newKey)
-	if err != nil {
-		return fmt.Errorf("rotate keys: %w", err)
-	}
-
-	fmt.Printf("Successfully rotated %d shadow-account password(s)\n", count)
-	return nil
-}
-
-// rotateSSOKeys decrypts all shadow-account passwords with currentKey and
-// re-encrypts them with newKey in a single transaction.
-func rotateSSOKeys(
-	ctx context.Context,
-	log *slog.Logger,
-	gdb *gorm.DB,
-	userRepo repository.UserRepository,
-	currentKey, newKey *ssokey.Key,
-) (int, error) {
-	// Begin transaction
-	tx := gdb.WithContext(ctx).Begin()
-	if tx.Error != nil {
-		return 0, fmt.Errorf("begin transaction: %w", tx.Error)
-	}
-
-	// Fetch all users with encrypted passwords
-	var users []models.User
-	if err := tx.Where("mysqladmin_password_enc IS NOT NULL").Find(&users).Error; err != nil {
-		tx.Rollback()
-		return 0, fmt.Errorf("fetch users: %w", err)
-	}
-
-	// Rotate each password
-	updated := 0
-	for _, user := range users {
-		if user.MysqladminPasswordEnc == nil {
-			continue
-		}
-
-		// Decrypt with current key
-		plaintextBytes, err := currentKey.Open(user.MysqladminPasswordEnc)
-		if err != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("decrypt password for user %q: %w", user.ID, err)
-		}
-
-		// Re-encrypt with new key
-		newEnc, err := newKey.Seal(plaintextBytes)
-		if err != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("encrypt password for user %q: %w", user.ID, err)
-		}
-
-		// Update user
-		if err := tx.Model(&user).Update("mysqladmin_password_enc", newEnc).Error; err != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("update user %q: %w", user.ID, err)
-		}
-
-		updated++
-	}
-
-	// Commit
-	if err := tx.Commit().Error; err != nil {
-		return 0, fmt.Errorf("commit transaction: %w", err)
-	}
-
-	log.InfoContext(ctx, "sso key rotation completed", "users_updated", updated)
-	return updated, nil
-}
-
-// newSSOPruneTokensCmd creates the 'jabali sso prune-tokens' subcommand.
-func newSSOPruneTokensCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "prune-tokens",
-		Short: "Manually purge expired SSO tokens",
-		Long: `Purge expired phpMyAdmin SSO tokens from the database.
-
-Normally, the reconciler automatically calls PurgeExpired() every 5 minutes
-during the nightly maintenance window. This command forces an immediate purge
-if needed.
-
-Example:
-  jabali sso prune-tokens
-`,
-		RunE: runSSOPruneTokens,
-	}
-
-	return cmd
-}
-
-// runSSOPruneTokens executes the token prune.
-func runSSOPruneTokens(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-
-	// Load config
-	if err := initConfig(); err != nil {
-		return err
-	}
-
-	// Load database
 	if err := initDB(); err != nil {
 		return err
 	}
+	if dryRun {
+		counts, err := sealed.DryRun(cmd.Context(), sharedDB, &currentKey)
+		if err != nil {
+			return err
+		}
+		printSealedCounts(counts)
+		return nil
+	}
+	var next ssokey.Key
+	if generate {
+		if _, err := rand.Read(next[:]); err != nil {
+			return fmt.Errorf("generate new key: %w", err)
+		}
+	} else {
+		next, err = ssokey.Load(newKeyPath)
+		if err != nil {
+			return fmt.Errorf("load new key: %w", err)
+		}
+	}
+	counts, err := sealed.Rotate(cmd.Context(), sharedDB, &currentKey, &next)
+	if err != nil {
+		return fmt.Errorf("rotate sealed values: %w", err)
+	}
+	printSealedCounts(counts)
+	backup, err := installRotatedKey(currentKeyPath, next)
+	if err != nil {
+		return fmt.Errorf("DATABASE ROTATION COMMITTED but key installation failed; old key backup is %s; new key recovery file is %s.new; recovery: install %s.new at %s before starting jabali-panel: %w", backup, currentKeyPath, currentKeyPath, currentKeyPath, err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Installed new key at %s; saved old key at %s. Next: systemctl start jabali-panel\n", currentKeyPath, backup)
+	return nil
+}
 
+func checkRotationService(allowRunning bool) error {
+	if !allowRunning && rotateServiceActive() {
+		return errors.New("stop jabali-panel first: systemctl stop jabali-panel")
+	}
+	return nil
+}
+
+func printSealedCounts(counts map[string]int) {
+	for _, entry := range sealed.Registry {
+		fmt.Printf("%s.%s: %d\n", entry.Table, entry.Column, counts[entry.Table+"."+entry.Column])
+	}
+}
+
+func installRotatedKey(path string, key ssokey.Key) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat current key: %w", err)
+	}
+	stamp := time.Now().UTC().Format("20060102T150405Z")
+	backup := path + ".pre-rotate-" + stamp
+	if err := writeRecoveryKey(path+".new", key[:], info); err != nil {
+		return backup, fmt.Errorf("write recovery key: %w", err)
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return backup, fmt.Errorf("read current key: %w", err)
+	}
+	if err := writePrivateFile(backup, old, info); err != nil {
+		return backup, fmt.Errorf("write old-key backup: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".sso-key-rotate-*")
+	if err != nil {
+		return backup, fmt.Errorf("create key temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return backup, fmt.Errorf("chmod key temp file: %w", err)
+	}
+	if err := tmp.Chown(fileUID(info), fileGID(info)); err != nil {
+		tmp.Close()
+		return backup, fmt.Errorf("chown key temp file: %w", err)
+	}
+	if _, err := tmp.Write(key[:]); err != nil {
+		tmp.Close()
+		return backup, fmt.Errorf("write key temp file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return backup, fmt.Errorf("sync key temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return backup, fmt.Errorf("close key temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return backup, fmt.Errorf("replace key file: %w", err)
+	}
+	_ = os.Remove(path + ".new")
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return backup, fmt.Errorf("open key directory: %w", err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return backup, fmt.Errorf("sync key directory: %w", err)
+	}
+	return backup, nil
+}
+
+func writeRecoveryKey(path string, data []byte, info os.FileInfo) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".sso-key-recovery-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chown(fileUID(info), fileGID(info)); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func writePrivateFile(path string, data []byte, info os.FileInfo) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chown(fileUID(info), fileGID(info)); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func fileUID(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Uid) }
+func fileGID(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Gid) }
+
+func newSSOPruneTokensCmd() *cobra.Command {
+	return &cobra.Command{Use: "prune-tokens", Short: "Manually purge expired SSO tokens", Long: "Purge expired phpMyAdmin SSO tokens from the database.", RunE: runSSOPruneTokens}
+}
+
+func runSSOPruneTokens(cmd *cobra.Command, args []string) error {
+	if err := initConfig(); err != nil {
+		return err
+	}
+	if err := initDB(); err != nil {
+		return err
+	}
 	tokenRepo := repository.NewPhpMyAdminSSOTokenRepository(sharedDB)
-	count, err := tokenRepo.PurgeExpired(ctx)
+	count, err := tokenRepo.PurgeExpired(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("purge expired tokens: %w", err)
 	}
-
 	fmt.Printf("Purged %d expired token(s)\n", count)
 	return nil
 }

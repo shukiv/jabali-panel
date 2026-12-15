@@ -40,11 +40,11 @@ func newUpdateCmd() *cobra.Command {
 		Use:   "update",
 		Short: "Pull latest code, rebuild, migrate, and restart services",
 		Long: `Performs a self-update:
-  1. git fetch + hard-reset to origin/main. Local tracked-file drift is
-     discarded (the VM is a deployment target — origin is authoritative);
-     untracked files like node_modules, .env, bin/, .cache/ are preserved.
-     Any discarded drift is printed as a diffstat so it's visible; recover
-     via git reflog if needed.
+  1. Fetch origin/main and reset to the configured release channel: the
+     stable or development release tag when available. If the channel or
+     its release tag cannot be read, stay on the current build. Tracked-file
+     drift is discarded; untracked files like node_modules, .env, bin/,
+     .cache/ are preserved. Discarded drift is printed as a diffstat.
   2. If HEAD differs from /var/lib/jabali-panel/last-built-sha: npm ci,
      vite build, go build (panel-api + panel-agent), install new binaries,
      run pending migrations, restart services — then write HEAD back to
@@ -77,7 +77,7 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().BoolP("force", "f", false,
 		"Run the full rebuild/restart cycle even when git pull found no new commits")
 	cmd.Flags().Bool("from-source", false,
-		"Build binaries on this host instead of downloading the release tarball from Gitea Releases. Default is to download the tarball (90s update vs 5-10min source build). Use --from-source when offline, on a private fork, or to test uncommitted changes.")
+		"Build binaries on this host instead of downloading the release tarball for the update channel (GitHub Releases). Default is to download the tarball (90s update vs 5-10min source build). Use --from-source when offline, on a private fork, or to test uncommitted changes.")
 	// GH #1224: `jabali update apt-refresh` pushes the Updates Center state now
 	// (called by the apt-daily-upgrade ExecStartPost). A real subcommand routes
 	// here; the parent's NoArgs still rejects a mistyped positional, so this never
@@ -153,8 +153,9 @@ func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	force, _ := cmd.Flags().GetBool("force")
 	fromSource, _ := cmd.Flags().GetBool("from-source")
 	// Set to true by the release-tarball step when binaries were
-	// downloaded + installed from Gitea Releases. Each downstream
-	// build step (npm ci, vite, go build, install binaries) skips
+	// downloaded + installed from the release tarball for the update channel
+	// (GitHub Releases). Each downstream build step (npm ci, vite, go build,
+	// install binaries) skips
 	// itself when this is set. Source-build is the fallback when
 	// fromSource=true, no release published yet, or release fetch
 	// failed.

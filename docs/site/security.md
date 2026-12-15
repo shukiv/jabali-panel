@@ -1,5 +1,19 @@
 # Security
 
+## Rotating the SSO key
+
+The SSO key at the configured key path (normally `/etc/jabali-panel/sso.key`)
+seals credentials in the panel database. Run `jabali sso rotate-key --dry-run`
+to check that every registered value can be opened. For rotation, stop
+`jabali-panel`, run `jabali sso rotate-key --new-key <path>` or
+`jabali sso rotate-key --generate`, then start the service after the command
+reports that it installed the new key. The command saves the previous key as
+`<keypath>.pre-rotate-<UTC timestamp>`.
+
+Database backups made before rotation still contain values sealed with the old
+key. Retain the matching `.pre-rotate-*` key for as long as those backups are
+kept; restoring one requires that old key.
+
 Layered. CrowdSec is the IP-trust source; UFW handles the port baseline; AppSec WAF replaces ModSecurity; Snuffleupagus + AppArmor harden the application layer; AIDE watches the host; per-user egress firewall stops compromised tenants from being usable for outbound abuse.
 
 ## CrowdSec — single source of IP-trust
