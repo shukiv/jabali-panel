@@ -27,7 +27,7 @@ If outbound `:53/udp` is blocked (some labs), set `JABALI_DNS_FORWARDER=<a-reach
 curl -fsSL https://get.jabali-panel.com | bash
 ```
 
-It installs the current stable release, and the server then follows the stable channel (see [Server Updates](./admin/server-updates.md#release-channels-and-signatures)). To install the newest build from main instead, and have the server follow the development channel, set `JABALI_RELEASE_CHANNEL=development`:
+It installs the current stable release, and the server then follows the stable channel (see [Server Updates](./admin/server-updates.md#release-channels-and-signatures)). To install the current development release and have the server follow the development channel, set `JABALI_RELEASE_CHANNEL=development`. If GitHub has no development tag yet, its tag reference cannot be read, or the tagged installer cannot install from source, the installer falls back to the newest build from main:
 
 ```bash
 curl -fsSL https://get.jabali-panel.com | JABALI_RELEASE_CHANNEL=development bash

@@ -32,13 +32,11 @@ Server Settings → General → **Panel Hostname**. Pick the FQDN you want for t
 
 ## 4. Create your first hosted user
 
-Users → **Create User**. Pick a username, email, package (or "default"), and primary domain. The system creates:
+Users → **Create User**. Enter a username and password (at least 10 characters); the form also has an optional email and name, an admin toggle (off by default), and an optional hosting package. Add the user's first domain afterwards under **Domains**. Creating the user sets up:
 
 - A Linux account (login disabled — SFTP only).
 - A per-user PHP-FPM pool socket.
-- An nginx vhost for the primary domain.
 - A home directory under `/home/<user>` with quota.
-- Mail account + DKIM keys (if the domain runs mail).
 
 ## 5. Issue SSL for the domain
 

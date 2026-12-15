@@ -4,7 +4,7 @@ MariaDB and PostgreSQL, per-user databases and DB-users, with SSO into phpMyAdmi
 
 ## Engines
 
-- **MariaDB 11.x** — primary, installed by default. It listens on `127.0.0.1:3306` only, so no remote host can reach it. Local clients use the Unix socket.
+- **MariaDB** — primary, installed by default from the OS packages (`mariadb-server` and `mariadb-client`). Debian 13 ships MariaDB 11.8; existing Ubuntu 24.04 servers use the Ubuntu 10.11 package series. It listens on `127.0.0.1:3306` only, so no remote host can reach it. Local clients use the Unix socket.
 - **PostgreSQL** — installed alongside, off by default. Per-user DBs create on demand.
 
 (Both are connected to the panel itself via Unix socket; the panel DB connection string is `unix:///run/mysqld/mysqld.sock`.)
