@@ -252,7 +252,7 @@ describe("CustomersPage", () => {
     );
   });
   it("keeps the one-time password out of query cache and removes it when closed", async () => {
-    request.mockResolvedValue({ data: { password: "one-time-secret" } });
+    post.mockResolvedValue({ data: { password: "one-time-secret" } });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -273,9 +273,15 @@ describe("CustomersPage", () => {
       ) as HTMLButtonElement,
     );
     expect(await screen.findByText("one-time-secret")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith(
+      "/reseller/customers/active/password/reset",
+    );
     expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(
       "one-time-secret",
     );
+    expect(
+      JSON.stringify(client.getMutationCache().getAll().map((m) => m.state)),
+    ).not.toContain("one-time-secret");
     fireEvent.click(
       document.querySelector(".ant-modal-footer button") as HTMLButtonElement,
     );

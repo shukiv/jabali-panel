@@ -198,11 +198,27 @@ export function useResellerCustomerActions(t: TFunction) {
         { id, method: "post", path: "/2fa/reset" },
         "customers.reset_2fa_success",
       ),
-    resetPassword: (id: string) =>
-      runAction<{ password: string }>(
-        { id, method: "post", path: "/password/reset" },
-        "customers.password_reset",
-      ),
+    resetPassword: async (id: string): Promise<{ password: string } | undefined> => {
+      try {
+        const { data } = await apiClient.post<{ password: string }>(
+          `/${RESELLER_CUSTOMERS}/${id}/password/reset`,
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["list", RESELLER_CUSTOMERS],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["one", RESELLER_CUSTOMERS, id],
+          }),
+          queryClient.invalidateQueries({ queryKey: RESELLER_OVERVIEW_KEY }),
+        ]);
+        message.success(t("customers.password_reset"));
+        return data;
+      } catch (err) {
+        message.error(resellerCustomerErrorMessage(err, t));
+        return undefined;
+      }
+    },
     remove,
     invalidateOverview,
   };
