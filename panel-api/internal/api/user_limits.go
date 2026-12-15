@@ -142,22 +142,35 @@ type diskUsedView struct {
 }
 
 func (h *userLimitsHandler) usage(c *gin.Context) {
-	userID := c.Param("id")
-	user, err := h.cfg.Users.FindByID(c.Request.Context(), userID)
+	resp, status, code, detail := h.usageForUser(c.Request.Context(), c.Param("id"))
+	if status != http.StatusOK {
+		body := gin.H{"error": code}
+		if detail != "" {
+			body["detail"] = detail
+		}
+		c.JSON(status, body)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// usageForUser computes the usage view independently of HTTP so multiple
+// authenticated routes can expose the same limits and live usage payload.
+// On errors it returns the status and API error fields used by the public
+// user usage route.
+func (h *userLimitsHandler) usageForUser(ctx context.Context, userID string) (usageResponse, int, string, string) {
+	user, err := h.cfg.Users.FindByID(ctx, userID)
 	if err != nil {
 		if isNotFound(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
-			return
+			return usageResponse{}, http.StatusNotFound, "not_found", ""
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
+		return usageResponse{}, http.StatusInternalServerError, "internal", ""
 	}
 	if user.Username == nil || *user.Username == "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "no_linux_account", "detail": "user has no linux account"})
-		return
+		return usageResponse{}, http.StatusConflict, "no_linux_account", "user has no linux account"
 	}
 
-	effective, pkgView, override := h.resolveEffective(c.Request.Context(), user)
+	effective, pkgView, override := h.resolveEffective(ctx, user)
 
 	resp := usageResponse{
 		UserID:    userID,
@@ -180,9 +193,9 @@ func (h *userLimitsHandler) usage(c *gin.Context) {
 		if cached, ok := usageReportCacheGet(cacheKey); ok {
 			resp.Current = cached
 		} else {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+			agentCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			raw, err := h.cfg.Agent.Call(ctx, "user.limits.report", map[string]any{
+			raw, err := h.cfg.Agent.Call(agentCtx, "user.limits.report", map[string]any{
 				"username":    *user.Username,
 				"quota_mount": h.cfg.QuotaMount,
 			})
@@ -202,7 +215,7 @@ func (h *userLimitsHandler) usage(c *gin.Context) {
 	// is its own clock. Best-effort: any miss leaves `disk_used` nil and the
 	// client falls back to the quota figure (GH #1439).
 	if h.cfg.DiskSnapshots != nil {
-		if snap, serr := h.cfg.DiskSnapshots.Get(c.Request.Context(), userID); serr == nil && snap != nil {
+		if snap, serr := h.cfg.DiskSnapshots.Get(ctx, userID); serr == nil && snap != nil {
 			var du diskUsageResponse
 			if json.Unmarshal([]byte(snap.Payload), &du) == nil {
 				ca := snap.ComputedAt
@@ -214,7 +227,7 @@ func (h *userLimitsHandler) usage(c *gin.Context) {
 			}
 		}
 	}
-	c.JSON(http.StatusOK, resp)
+	return resp, http.StatusOK, "", ""
 }
 
 // measureDisk asks the agent for a usage report WITH the on-demand disk

@@ -214,3 +214,52 @@ func TestResellerCreateCustomerRejectsInvalidAllocation(t *testing.T) {
 		})
 	}
 }
+
+func TestResellerListCustomersPageMariaDB(t *testing.T) {
+	gdb := resellerTestDB(t)
+	ctx := context.Background()
+	r1 := seedAccount(t, gdb, "pageowner1", false, true, nil)
+	r2 := seedAccount(t, gdb, "pageowner2", false, true, nil)
+	for _, username := range []string{"alpha", "percent%", "under_"} {
+		seedAccount(t, gdb, username, false, false, &r1)
+	}
+	seedAccount(t, gdb, "other%", false, false, &r2)
+
+	reads := repository.NewResellerReadRepository(gdb)
+	rows, total, err := reads.ListCustomersPage(ctx, r1, "", 0, 20)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Equal(t, []string{"alpha", "percent%", "under_"}, resellerUsernames(rows))
+
+	page, pageTotal, err := reads.ListCustomersPage(ctx, r1, "", 1, 2)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, pageTotal)
+	require.Equal(t, []string{"percent%", "under_"}, resellerUsernames(page))
+
+	percent, percentTotal, err := reads.ListCustomersPage(ctx, r1, "%", 0, 20)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, percentTotal)
+	require.Equal(t, []string{"percent%"}, resellerUsernames(percent))
+
+	underscore, underscoreTotal, err := reads.ListCustomersPage(ctx, r1, "_", 0, 20)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, underscoreTotal)
+	require.Equal(t, []string{"under_"}, resellerUsernames(underscore))
+
+	other, otherTotal, err := reads.ListCustomersPage(ctx, r1, "other%", 0, 20)
+	require.NoError(t, err)
+	require.Zero(t, otherTotal)
+	require.Empty(t, other)
+}
+
+func resellerUsernames(users []models.User) []string {
+	names := make([]string, 0, len(users))
+	for _, user := range users {
+		if user.Username == nil {
+			names = append(names, "")
+		} else {
+			names = append(names, *user.Username)
+		}
+	}
+	return names
+}

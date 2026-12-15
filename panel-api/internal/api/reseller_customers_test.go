@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -30,6 +31,10 @@ func (f *resellerCreateRouteUsers) Create(_ context.Context, u *models.User) err
 }
 func (f *resellerCreateRouteUsers) Delete(_ context.Context, id string) error {
 	delete(f.users, id)
+	return nil
+}
+func (f *resellerCreateRouteUsers) Update(_ context.Context, u *models.User) error {
+	f.users[u.ID] = u
 	return nil
 }
 func (f *resellerCreateRouteUsers) SetSuspended(_ context.Context, id string, suspended bool, _ string) error {
@@ -70,6 +75,48 @@ func (f *resellerCreateRouteCore) SetCustomerSuspendedByReseller(_ context.Conte
 	}
 	u.SuspendedByReseller = suspended
 	return nil
+}
+func (f *resellerCreateRouteCore) AttachCustomer(_ context.Context, resellerID, userID string) error {
+	u := f.users[userID]
+	if u == nil {
+		return repository.ErrNotFound
+	}
+	u.ParentUserID = &resellerID
+	return nil
+}
+func (f *resellerCreateRouteCore) SetCustomerPackage(_ context.Context, userID string, packageID *string) error {
+	u := f.users[userID]
+	if u == nil || u.ParentUserID == nil {
+		return repository.ErrNotFound
+	}
+	u.PackageID = packageID
+	return nil
+}
+
+type resellerAttachedReadsFake struct{ users map[string]*models.User }
+
+func (f resellerAttachedReadsFake) Allocated(context.Context, string) (models.ResellerAllocation, error) {
+	return models.ResellerAllocation{}, nil
+}
+func (f resellerAttachedReadsFake) ListCustomers(context.Context, string) ([]models.ResellerCustomer, error) {
+	return nil, nil
+}
+func (f resellerAttachedReadsFake) ListCustomersPage(_ context.Context, resellerID, _ string, offset, limit int) ([]models.User, int64, error) {
+	rows := make([]models.User, 0)
+	for _, user := range f.users {
+		if user.ParentUserID != nil && *user.ParentUserID == resellerID && !user.IsAdmin && !user.IsReseller {
+			rows = append(rows, *user)
+		}
+	}
+	total := int64(len(rows))
+	if offset >= len(rows) {
+		return []models.User{}, total, nil
+	}
+	rows = rows[offset:]
+	if limit < len(rows) {
+		rows = rows[:limit]
+	}
+	return rows, total, nil
 }
 
 type resellerCreateRouteAgent struct {
@@ -134,6 +181,57 @@ func TestResellerCustomerCreateWritesParentAndProvisions(t *testing.T) {
 	}
 	if !agent.called("user.create") {
 		t.Fatal("normal OS provisioning was not called")
+	}
+}
+
+func TestResellerCustomerCreateValidatesPasswordAndNameRunes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, password, first, last, want string
+	}{
+		{name: "short password", password: "short", want: "invalid_password"},
+		{name: "long first name", password: "valid-password", first: strings.Repeat("é", 101), want: "invalid_name"},
+		{name: "long last name", password: "valid-password", last: strings.Repeat("é", 101), want: "invalid_name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{}}
+			r, _, packageID := resellerCreateRoute(t, core, &resellerCreateRouteAgent{})
+			body, err := json.Marshal(map[string]string{"email": "alice@example.test", "username": "alice", "password": tc.password, "name_first": tc.first, "name_last": tc.last, "package_id": packageID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers", strings.NewReader(string(body))))
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"error":"`+tc.want+`"`) {
+				t.Fatalf("status=%d body=%s, want %s", rec.Code, rec.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestResellerCustomerPatchValidatesNameRunes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	name := "alice"
+	for _, tc := range []struct {
+		field string
+	}{
+		{field: "name_first"},
+		{field: "name_last"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			customer := &models.User{ID: customerID, Username: &name}
+			r, _, _ := resellerCustomerActionRoute(t, customer, auth.AccessClaims{})
+			body, err := json.Marshal(map[string]string{tc.field: strings.Repeat("é", 101)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/v1/reseller/customers/"+customerID, strings.NewReader(string(body))))
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"error":"invalid_name"`) {
+				t.Fatalf("status=%d body=%s, want invalid_name", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
@@ -244,6 +342,157 @@ func TestResellerDeleteRequiresRecentInteractiveAuthAndRejectsAdminSuspension(t 
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/customers/"+customerID, nil))
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error":"suspended_by_admin"`) {
 		t.Fatalf("admin-suspended delete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func resellerCustomerDetailRoute(t *testing.T, customer *models.User) (*gin.Engine, string) {
+	t.Helper()
+	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	resellerName := "reseller"
+	users := &resellerCreateRouteUsers{resellerUsersTestFake: resellerUsersTestFake{users: map[string]*models.User{
+		resellerID:  {ID: resellerID, Username: &resellerName, IsReseller: true},
+		customer.ID: customer,
+	}}}
+	parentID := resellerID
+	customer.ParentUserID = &parentID
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{users: users.users}}
+	packages := resellerPackagesTestFake{}
+	usageCfg := UserLimitsHandlerConfig{
+		Users:          users,
+		Packages:       packages,
+		LimitOverrides: &ulOverrideRepo{},
+		Agent:          ulFakeAgent{raw: `{"username":"detail-route-user","disk":{"used_kb":19}}`},
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		claims := &auth.AccessClaims{UserID: resellerID}
+		if strings.HasPrefix(c.Request.URL.Path, "/api/v1/users/") {
+			claims.IsAdmin = true
+		} else {
+			claims.IsReseller = true
+		}
+		ginctx.SetClaims(c, claims)
+		c.Next()
+	})
+	v1 := r.Group("/api/v1")
+	RegisterResellerCustomerRoutes(v1, ResellerCustomerHandlerConfig{
+		Users: UserHandlerConfig{Repo: users, Resellers: core, Packages: packages, BcryptCost: 4},
+		Reads: resellerReadsTestFake{}, Usage: &usageCfg,
+	})
+	RegisterUserLimitsRoutes(v1, usageCfg)
+	return r, customer.ID
+}
+
+func TestResellerCustomerDetailIncludesSameUsageAsUserRoute(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	name := "detail-route-user"
+	r, id := resellerCustomerDetailRoute(t, &models.User{ID: customerID, Username: &name})
+	detailRec := httptest.NewRecorder()
+	r.ServeHTTP(detailRec, httptest.NewRequest(http.MethodGet, "/api/v1/reseller/customers/"+id, nil))
+	if detailRec.Code != http.StatusOK {
+		t.Fatalf("detail status=%d body=%s", detailRec.Code, detailRec.Body.String())
+	}
+	var detail struct {
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Usage) == 0 {
+		t.Fatalf("owned customer detail has no usage object: %s", detailRec.Body.String())
+	}
+	usageRec := httptest.NewRecorder()
+	r.ServeHTTP(usageRec, httptest.NewRequest(http.MethodGet, "/api/v1/users/"+id+"/usage", nil))
+	if usageRec.Code != http.StatusOK {
+		t.Fatalf("user usage status=%d body=%s", usageRec.Code, usageRec.Body.String())
+	}
+	if !bytes.Equal(bytes.TrimSpace(detail.Usage), bytes.TrimSpace(usageRec.Body.Bytes())) {
+		t.Fatalf("nested usage differs from user usage route: nested=%s direct=%s", detail.Usage, usageRec.Body.Bytes())
+	}
+}
+
+func TestResellerCustomerDetailOmitsUsageForNoLinuxAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	r, id := resellerCustomerDetailRoute(t, &models.User{ID: customerID})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/reseller/customers/"+id, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var detail map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := detail["usage"]; ok || bytes.Contains(rec.Body.Bytes(), []byte("no_linux_account")) {
+		t.Fatalf("no-linux account detail must omit usage and its error object: %s", rec.Body.String())
+	}
+}
+
+func TestResellerRoutesManageImportedThenAttachedCustomer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	const oldPackageID = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	const newPackageID = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+	resellerName, customerName := "reseller", "imported-user"
+	oldPackage := oldPackageID
+	users := &resellerCreateRouteUsers{resellerUsersTestFake: resellerUsersTestFake{users: map[string]*models.User{
+		resellerID: {ID: resellerID, Username: &resellerName, IsReseller: true},
+		customerID: {ID: customerID, Username: &customerName, PackageID: &oldPackage}, // restore-style row: existing account/package, no parent
+	}}}
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{users: users.users, packages: []string{oldPackageID, newPackageID}}}
+	packages := resellerPackagesTestFake{packages: map[string]*models.HostingPackage{
+		oldPackageID: {ID: oldPackageID, Name: "Imported"},
+		newPackageID: {ID: newPackageID, Name: "Allowed"},
+	}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: resellerID, IsReseller: true})
+		c.Next()
+	})
+	RegisterResellerCustomerRoutes(r.Group("/api/v1"), ResellerCustomerHandlerConfig{
+		Users: UserHandlerConfig{Repo: users, Resellers: core, Packages: packages, BcryptCost: 4},
+		Reads: resellerAttachedReadsFake{users: users.users},
+	})
+	// This is the admin attach operation applied to a pre-existing imported row.
+	if users.users[customerID].ParentUserID != nil {
+		t.Fatal("restore-style account unexpectedly has a parent before attach")
+	}
+	if err := core.AttachCustomer(context.Background(), resellerID, customerID); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		var requestBody interface{ Read([]byte) (int, error) }
+		if body != "" {
+			requestBody = strings.NewReader(body)
+		}
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, requestBody))
+		return rec
+	}
+	list := call(http.MethodGet, "/api/v1/reseller/customers", "")
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), customerID) {
+		t.Fatalf("list status=%d body=%s", list.Code, list.Body.String())
+	}
+	detail := call(http.MethodGet, "/api/v1/reseller/customers/"+customerID, "")
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), `"package_id":"`+oldPackageID+`"`) {
+		t.Fatalf("detail status=%d body=%s", detail.Code, detail.Body.String())
+	}
+	changed := call(http.MethodPut, "/api/v1/reseller/customers/"+customerID+"/package", `{"package_id":"`+newPackageID+`"}`)
+	if changed.Code != http.StatusOK || users.users[customerID].PackageID == nil || *users.users[customerID].PackageID != newPackageID {
+		t.Fatalf("package status=%d body=%s package=%v", changed.Code, changed.Body.String(), users.users[customerID].PackageID)
+	}
+	suspended := call(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/suspend", "{}")
+	if suspended.Code != http.StatusOK || !users.users[customerID].Suspended || !users.users[customerID].SuspendedByReseller {
+		t.Fatalf("suspend status=%d body=%s user=%+v", suspended.Code, suspended.Body.String(), users.users[customerID])
+	}
+	unsuspended := call(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/unsuspend", "")
+	if unsuspended.Code != http.StatusOK || users.users[customerID].Suspended || users.users[customerID].SuspendedByReseller {
+		t.Fatalf("unsuspend status=%d body=%s user=%+v", unsuspended.Code, unsuspended.Body.String(), users.users[customerID])
 	}
 }
 

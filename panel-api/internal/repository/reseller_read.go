@@ -17,19 +17,22 @@ type ResellerReadRepository interface {
 }
 
 func (r *resellerRepo) ListCustomersPage(ctx context.Context, resellerID, search string, offset, limit int) ([]models.User, int64, error) {
-	query := r.db.WithContext(ctx).Table("users AS c").Select("c.*").
-		Joins("JOIN users AS r ON r.id = c.parent_user_id").
-		Where("c.parent_user_id = ? AND c.is_admin = 0 AND c.is_reseller = 0 AND r.is_reseller = 1 AND r.is_admin = 0", resellerID)
-	if search != "" {
-		search = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)
-		query = query.Where("(c.username LIKE ? ESCAPE '\\' OR c.email LIKE ? ESCAPE '\\')", "%"+search+"%", "%"+search+"%")
+	baseQuery := func() *gorm.DB {
+		query := r.db.WithContext(ctx).Table("users AS c").
+			Joins("JOIN users AS r ON r.id = c.parent_user_id").
+			Where("c.parent_user_id = ? AND c.is_admin = 0 AND c.is_reseller = 0 AND r.is_reseller = 1 AND r.is_admin = 0", resellerID)
+		if search != "" {
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)
+			query = query.Where("(c.username LIKE ? ESCAPE '\\' OR c.email LIKE ? ESCAPE '\\')", "%"+escaped+"%", "%"+escaped+"%")
+		}
+		return query
 	}
 	var total int64
-	if err := query.Count(&total).Error; err != nil {
+	if err := baseQuery().Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var users []models.User
-	if err := query.Order("c.username ASC, c.id ASC").Offset(offset).Limit(limit).Find(&users).Error; err != nil {
+	if err := baseQuery().Select("c.*").Order("c.username ASC, c.id ASC").Offset(offset).Limit(limit).Find(&users).Error; err != nil {
 		return nil, 0, err
 	}
 	if users == nil {

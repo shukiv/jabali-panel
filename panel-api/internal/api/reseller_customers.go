@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"net/mail"
 	"strconv"
 	"strings"
@@ -228,7 +227,15 @@ func (h *resellerCustomerHandler) create(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_request"})
 		return
 	}
-	if req.Email == "" || req.Password == "" || !ids.IsValidULID(req.PackageID) {
+	if utf8.RuneCountInString(req.Password) < 10 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_password"})
+		return
+	}
+	if utf8.RuneCountInString(req.NameFirst) > 100 || utf8.RuneCountInString(req.NameLast) > 100 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_name"})
+		return
+	}
+	if req.Email == "" || !ids.IsValidULID(req.PackageID) {
 		c.JSON(422, gin.H{"error": "invalid_customer"})
 		return
 	}
@@ -262,6 +269,10 @@ func (h *resellerCustomerHandler) update(c *gin.Context) {
 	var req resellerUpdateCustomerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": "invalid_request"})
+		return
+	}
+	if req.NameFirst != nil && utf8.RuneCountInString(*req.NameFirst) > 100 || req.NameLast != nil && utf8.RuneCountInString(*req.NameLast) > 100 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_name"})
 		return
 	}
 	if req.NameFirst != nil {
@@ -415,20 +426,24 @@ func (h *resellerCustomerHandler) detail(c *gin.Context) {
 		c.JSON(200, row)
 		return
 	}
-	recorder := httptest.NewRecorder()
-	usageCtx, _ := gin.CreateTestContext(recorder)
-	usageCtx.Request = c.Request
-	usageCtx.Params = gin.Params{{Key: "id", Value: u.ID}}
-	(&userLimitsHandler{cfg: *h.cfg.Usage}).usage(usageCtx)
-	var usage json.RawMessage
-	if json.Unmarshal(recorder.Body.Bytes(), &usage) != nil {
+	usage, status, code, detail := (&userLimitsHandler{cfg: *h.cfg.Usage}).usageForUser(c.Request.Context(), u.ID)
+	if status == http.StatusConflict && code == "no_linux_account" {
 		c.JSON(200, row)
+		return
+	}
+	if status != http.StatusOK {
+		body := gin.H{"error": code}
+		if detail != "" {
+			body["detail"] = detail
+		}
+		c.JSON(status, body)
 		return
 	}
 	rowJSON, _ := json.Marshal(row)
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(rowJSON, &result)
-	result["usage"] = usage
+	usageJSON, _ := json.Marshal(usage)
+	result["usage"] = usageJSON
 	c.JSON(200, result)
 }
 func (h *resellerCustomerHandler) respondCustomer(c *gin.Context, u *models.User) {
