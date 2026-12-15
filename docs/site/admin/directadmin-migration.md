@@ -44,7 +44,7 @@ Identical to the [cPanel pipeline](./cpanel-migration.md): upload, analyze, rest
 
 - **Modsecurity rules** — DirectAdmin's per-user Modsec rules are not migrated (Modsec is removed; see [Removed Features](../removed-features.md)). Equivalent protection is provided by [AppSec](./appsec.md) at the server level.
 - **CSF allowlists** — not migrated; carry over manually into [CrowdSec Allowlists](./crowdsec-allowlists.md).
-- **DirectAdmin Reseller** — Jabali has no reseller construct; reseller-owned accounts migrate as individual users.
+- **DirectAdmin Reseller** — reseller-owned accounts migrate as individual users. To put them back under a reseller, make that account a reseller and attach them (see [Resellers](./users.md#resellers)).
 
 ## Per-user migration vs full-server
 
