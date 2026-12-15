@@ -4,7 +4,7 @@
 // reverse_proxy). Backend gates port + domain edits on `status =
 // stopped` and re-renders the compose + re-dispatches the agent.
 import { useTranslation } from "react-i18next";
-import { Alert, App, Divider, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Typography } from "antd";
+import { Alert, App, Button, Divider, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
@@ -54,6 +54,7 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
   }, [hostCPUs, watchedCPU]);
   const [ports, setPorts] = useState<PortRow[]>([]);
   const [seededPorts, setSeededPorts] = useState<PortRow[]>([]);
+  const [seeded, setSeeded] = useState(false);
 
   const catalogQ = useQuery({ queryKey: ["docker-apps-catalog", "with-retired"], queryFn: () => listCatalog(true) });
   const entry: CatalogEntry | undefined = useMemo(
@@ -67,6 +68,7 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
   });
 
   useEffect(() => {
+    setSeeded(false);
     if (!app || !entry) return;
     form.setFieldsValue({
       update_mode: (app.update_mode as "manual" | "auto") ?? "manual",
@@ -92,11 +94,12 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
       });
     setPorts(nextPorts);
     setSeededPorts(nextPorts);
+    setSeeded(true);
   }, [app, entry, form]);
 
   const patch = useMutation({
     mutationFn: async (values: FormValues) => {
-      if (!app) return;
+      if (!app || !seeded) return;
       const currentPorts = ports.map(({ container_port: _cp, protocol: _proto, ...rest }) => rest);
       const originalPorts = seededPorts.map(({ container_port: _cp, protocol: _proto, ...rest }) => rest);
       const domain = values.domain ?? "";
@@ -233,7 +236,7 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
       footer={
         <Space style={{ width: "100%", justifyContent: "flex-end" }}>
           <a onClick={onClose}>Cancel</a>
-          <a onClick={() => form.submit()}>Save</a>
+          <Button type="primary" onClick={() => form.submit()} disabled={!seeded} loading={patch.isPending}>Save</Button>
         </Space>
       }
     >

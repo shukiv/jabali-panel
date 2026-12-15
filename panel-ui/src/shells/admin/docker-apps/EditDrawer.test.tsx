@@ -48,4 +48,10 @@ describe("EditDrawer updates", () => {
     expect(api.patchApp.mock.calls[0][1]).not.toHaveProperty("domain");
     expect(api.patchApp.mock.calls[0][1]).not.toHaveProperty("ports");
   });
+
+  it("keeps Save disabled until the catalog has seeded the drawer", () => {
+    api.listCatalog.mockReturnValue(new Promise(() => {}));
+    renderDrawer();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
 });
