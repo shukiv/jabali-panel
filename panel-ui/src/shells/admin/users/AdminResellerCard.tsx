@@ -43,6 +43,7 @@ export function AdminResellerCard({ userId }: { userId: string }) {
     } catch (error) { setLoadError(errorText(error)); }
   };
   const eligible = useMemo(() => choices.filter((u) => !u.is_admin && !u.is_reseller && !u.parent_username), [choices]);
+  const notifyError = (error: unknown) => feedback.message.error(errorText(error));
   const doAttach = async () => {
     const rows: typeof results = [];
     for (const id of selected) {
@@ -53,12 +54,11 @@ export function AdminResellerCard({ userId }: { userId: string }) {
     setResults(rows);
     setSelected([]);
   };
-  const detachButton = (id: string) => <Popconfirm title={t("adminuseroverview.reseller.detach_confirm")} onConfirm={() => actions.detach.mutate(id)}><Button danger size="small">{t("adminuseroverview.reseller.detach")}</Button></Popconfirm>;
+  const detachButton = (id: string) => <Popconfirm title={t("adminuseroverview.reseller.detach_confirm")} onConfirm={() => actions.detach.mutate(id, { onError: notifyError })}><Button danger size="small">{t("adminuseroverview.reseller.detach")}</Button></Popconfirm>;
 
   if (query.isLoading) return <Card size="small" title={t("adminuseroverview.reseller.title")}>Loading…</Card>;
   if (query.isError || !query.data) return <Card size="small" title={t("adminuseroverview.reseller.title")}><Alert type="error" message={errorText(query.error)} /></Card>;
   const state = query.data;
-  const notifyError = (error: unknown) => feedback.message.error(errorText(error));
   return <Card size="small" title={t("adminuseroverview.reseller.title")}>
     {state.parent ? <Space><Typography.Text>{t("adminuseroverview.reseller.customer_of")} </Typography.Text><Link to={`/jabali-admin/users/${state.parent.id}`}>{state.parent.username || state.parent.id}</Link>{detachButton(userId)}</Space> : !state.is_reseller ? <Popconfirm title={t("adminuseroverview.reseller.make_confirm")} onConfirm={() => actions.make.mutate(undefined, { onError: notifyError })}><Button loading={actions.make.isPending}>{t("adminuseroverview.reseller.make")}</Button></Popconfirm> : <Space orientation="vertical" style={{ width: "100%" }} size="large">
       <Space wrap align="end">{(["max_accounts", "max_disk_mb", "max_bandwidth_mb"] as const).map((key, i) => { const labels = ["Accounts", "Disk (MB)", "Bandwidth (MB)"]; const used = [state.allocated.accounts, state.allocated.disk_mb, state.allocated.bandwidth_mb][i]; const maximum = [state.quota.max_accounts, state.quota.max_disk_mb, state.quota.max_bandwidth_mb][i]; return <Space key={key} orientation="vertical"><Typography.Text>{labels[i]}</Typography.Text><InputNumber min={0} value={quota[i] ?? state.quota[key]} onChange={(v) => setQuota((old) => { const n: [number | undefined,number | undefined,number | undefined] = [...old]; n[i] = v ?? 0; return n; })} /><Typography.Text type="secondary">{used} of {maximum} used</Typography.Text></Space>; })}<Button onClick={() => actions.quota.mutate({ max_accounts: quota[0] ?? state.quota.max_accounts, max_disk_mb: quota[1] ?? state.quota.max_disk_mb, max_bandwidth_mb: quota[2] ?? state.quota.max_bandwidth_mb }, { onError: notifyError })}>{t("adminuseroverview.reseller.save")}</Button></Space>

@@ -2,9 +2,13 @@ import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router";
 
 vi.mock("../../../apiClient", () => ({ apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+vi.mock("../../../lib/feedback", () => ({ feedback: { message: { error: vi.fn() } } }));
 import { apiClient } from "../../../apiClient";
+import { feedback } from "../../../lib/feedback";
+import type { AdminReseller } from "../../../hooks/useAdminReseller";
 import { AdminResellerCard } from "./AdminResellerCard";
 
 const mocked = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn>; put: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
@@ -13,13 +17,13 @@ const reseller = { ...plain, is_reseller: true, quota: { max_accounts: 5, max_di
 
 afterEach(() => { cleanup(); mocked.get.mockReset(); mocked.post.mockReset(); mocked.put.mockReset(); mocked.delete.mockReset(); });
 
-function renderCard(state: typeof plain | typeof reseller) {
+function renderCard(state: AdminReseller) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mocked.get.mockImplementation((url: string) => Promise.resolve({ data: url === "/packages" ? { data: [] } : url === "/users" ? { data: [
     { id: "01J5USER0000000000000000002", username: "customer", is_admin: false, is_reseller: false, parent_username: null },
     { id: "01J5USER0000000000000000003", username: "customer2", is_admin: false, is_reseller: false, parent_username: null },
   ], total: 2 } : state }));
-  return render(<QueryClientProvider client={qc}><App><AdminResellerCard userId="01J5USER0000000000000000001" /></App></QueryClientProvider>);
+  return render(<MemoryRouter><QueryClientProvider client={qc}><App><AdminResellerCard userId="01J5USER0000000000000000001" /></App></QueryClientProvider></MemoryRouter>);
 }
 
 describe("AdminResellerCard", () => {
@@ -55,5 +59,17 @@ describe("AdminResellerCard", () => {
     expect(await screen.findByText("customer: quota reached")).toBeInTheDocument();
     expect(mocked.post).toHaveBeenCalledWith("/admin/users/01J5USER0000000000000000001/reseller/customers", { user_id: "01J5USER0000000000000000003" });
     expect(await screen.findByText("customer2: Attached")).toBeInTheDocument();
+  });
+
+  it("shows a feedback error when detaching a customer fails", async () => {
+    const customerState = { ...plain, parent: { id: "01J5USER0000000000000000009", username: "reseller" } };
+    mocked.delete.mockRejectedValue({ response: { status: 409, data: { error: "not_found", detail: "x" } } });
+    renderCard(customerState);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
+    fireEvent.click(await screen.findByRole("button", { name: "OK" }));
+
+    await waitFor(() => expect(mocked.delete).toHaveBeenCalledWith("/admin/users/01J5USER0000000000000000009/reseller/customers/01J5USER0000000000000000001"));
+    await waitFor(() => expect(feedback.message.error).toHaveBeenCalledWith("x"));
   });
 });
