@@ -6,7 +6,6 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { message } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { rows, get, post, request, del, auth } = vi.hoisted(() => ({
@@ -22,6 +21,9 @@ vi.mock("../../../apiClient", () => ({
   getApiErrorMessage: () => "Request failed",
 }));
 vi.mock("../../../auth/AuthContext", () => ({ useAuth: () => auth }));
+vi.mock("../../../lib/feedback", () => ({
+  feedback: { message: { success: vi.fn(), error: vi.fn() } },
+}));
 vi.mock("../../../hooks/useTableURL", () => ({
   useTableURL: () => ({
     items: rows,
@@ -32,6 +34,7 @@ vi.mock("../../../hooks/useTableURL", () => ({
   }),
 }));
 import { CustomersPage } from "./CustomersPage";
+import { feedback } from "../../../lib/feedback";
 
 const record = (id: string, options: Record<string, unknown> = {}) => ({
   id,
@@ -198,9 +201,7 @@ describe("CustomersPage", () => {
   });
 
   it("shows a message when a suspend action fails", async () => {
-    const errorMessage = vi
-      .spyOn(message, "error")
-      .mockImplementation(() => "" as never);
+    const errorMessage = vi.mocked(feedback.message.error);
     request.mockRejectedValue({
       response: {
         status: 409,
@@ -223,7 +224,6 @@ describe("CustomersPage", () => {
       ) as HTMLButtonElement,
     );
     await waitFor(() => expect(errorMessage).toHaveBeenCalled());
-    errorMessage.mockRestore();
   });
 
   it("requires the delete Popconfirm before issuing DELETE", async () => {

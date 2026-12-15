@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer, Form, Grid, Input, message } from "antd";
+import { Button, Drawer, Form, Grid, Input } from "antd";
 
 import { useUpdateMutation } from "../../../hooks/useQueries";
+import { feedback } from "../../../lib/feedback";
 import {
   RESELLER_CUSTOMERS,
   resellerCustomerErrorMessage,
@@ -40,11 +41,11 @@ export function CustomerNamesDrawer({
       const input = await form.validateFields();
       await update.mutateAsync({ id: customer.id, input });
       await onUpdated();
-      message.success(t("customers.names_updated"));
+      feedback.message.success(t("customers.names_updated"));
       onClose();
     } catch (err) {
       if (err && typeof err === "object" && "errorFields" in err) return;
-      message.error(resellerCustomerErrorMessage(err, t));
+      feedback.message.error(resellerCustomerErrorMessage(err, t));
     }
   };
 

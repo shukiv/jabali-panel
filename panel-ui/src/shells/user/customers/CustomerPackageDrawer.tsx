@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer, Form, Grid, Select, message } from "antd";
+import { Button, Drawer, Form, Grid, Select } from "antd";
 
+import { feedback } from "../../../lib/feedback";
 import {
   useResellerCustomerActions,
   type CustomerPackage,
@@ -37,7 +38,7 @@ export function CustomerPackageDrawer({
       );
       if (changed !== undefined) onClose();
     } catch {
-      message.error(t("customers.package_required"));
+      feedback.message.error(t("customers.package_required"));
     }
   };
 

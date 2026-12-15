@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { message } from "antd";
 import type { TFunction } from "i18next";
 
 import { apiClient, getApiErrorMessage } from "../apiClient";
+import { feedback } from "../lib/feedback";
 import { useDeleteMutation, useGetQuery } from "./useQueries";
 
 export const RESELLER_CUSTOMERS = "reseller/customers";
@@ -149,10 +149,10 @@ export function useResellerCustomerActions(t: TFunction) {
   ): Promise<T | undefined> => {
     try {
       const result = (await action.mutateAsync(request)) as T;
-      message.success(t(successKey));
+      feedback.message.success(t(successKey));
       return result;
     } catch (err) {
-      message.error(resellerCustomerErrorMessage(err, t));
+      feedback.message.error(resellerCustomerErrorMessage(err, t));
       return undefined;
     }
   };
@@ -161,10 +161,10 @@ export function useResellerCustomerActions(t: TFunction) {
     try {
       await deletion.mutateAsync({ id });
       await queryClient.invalidateQueries({ queryKey: RESELLER_OVERVIEW_KEY });
-      message.success(t("customers.deleted"));
+      feedback.message.success(t("customers.deleted"));
       return true;
     } catch (err) {
-      message.error(resellerCustomerErrorMessage(err, t));
+      feedback.message.error(resellerCustomerErrorMessage(err, t));
       return false;
     }
   };
@@ -212,10 +212,10 @@ export function useResellerCustomerActions(t: TFunction) {
           }),
           queryClient.invalidateQueries({ queryKey: RESELLER_OVERVIEW_KEY }),
         ]);
-        message.success(t("customers.password_reset"));
+        feedback.message.success(t("customers.password_reset"));
         return data;
       } catch (err) {
-        message.error(resellerCustomerErrorMessage(err, t));
+        feedback.message.error(resellerCustomerErrorMessage(err, t));
         return undefined;
       }
     },

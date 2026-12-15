@@ -14,7 +14,6 @@ import {
   Tag,
   Tooltip,
   Typography,
-  message,
 } from "antd";
 import {
   DeleteOutlined,
@@ -32,6 +31,7 @@ import { CollapsibleAlert } from "../../../components/CollapsibleAlert";
 import { RowActionButton } from "../../../components/RowActionButton";
 import { SearchableTableStringQ } from "../../../components/SearchableTable";
 import { Timestamp } from "../../../components/Timestamp";
+import { feedback } from "../../../lib/feedback";
 import {
   useResellerCustomerActions,
   useResellerOverview,
@@ -99,10 +99,10 @@ export function CustomersPage() {
   const logInAs = async (customer: ResellerCustomer) => {
     try {
       await startCustomerImpersonation(customer.id);
-      message.success(t("customers.impersonation_started"));
+      feedback.message.success(t("customers.impersonation_started"));
       window.location.assign("/jabali-panel/dashboard");
     } catch (err) {
-      message.error(resellerCustomerErrorMessage(err, t));
+      feedback.message.error(resellerCustomerErrorMessage(err, t));
     }
   };
 

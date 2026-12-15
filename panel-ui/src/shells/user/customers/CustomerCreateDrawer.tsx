@@ -9,11 +9,11 @@ import {
   Input,
   Select,
   Space,
-  message,
 } from "antd";
 import { CopyOutlined } from "@icons";
 
 import { useCreateMutation } from "../../../hooks/useQueries";
+import { feedback } from "../../../lib/feedback";
 import {
   RESELLER_CUSTOMERS,
   type CreateCustomerInput,
@@ -63,9 +63,9 @@ export function CustomerCreateDrawer({
     if (!password) return;
     try {
       await navigator.clipboard.writeText(password);
-      message.success(t("customers.copied"));
+      feedback.message.success(t("customers.copied"));
     } catch {
-      message.error(t("customers.action_failed"));
+      feedback.message.error(t("customers.action_failed"));
     }
   };
 
@@ -82,13 +82,13 @@ export function CustomerCreateDrawer({
     try {
       await create.mutateAsync(body);
       await onCreated();
-      message.success(t("customers.created"));
+      feedback.message.success(t("customers.created"));
       form.resetFields();
       onClose();
     } catch (err) {
       const detail = resellerCustomerErrorMessage(err, t);
       setError(detail);
-      message.error(detail);
+      feedback.message.error(detail);
     }
   };
 
