@@ -5858,14 +5858,26 @@ jabali sso prune-tokens
 
 Rotate the SSO encryption key
 
+**Example:**
+
+```
+systemctl stop jabali-panel
+head -c 32 /dev/urandom > /root/new-sso-key
+jabali sso rotate-key --new-key /root/new-sso-key
+systemctl start jabali-panel
+# Keep the .pre-rotate-* key while pre-rotation DB backups are retained.
+```
+
 ```
 jabali sso rotate-key [flags]
 ```
 
 **Flags:**
 
-- `--current-key` — path to current encryption key (default `/etc/jabali/sso_key.txt`)
-- `--new-key` — path to new encryption key (required)
+- `--current-key` — path to current key (defaults to the configured SSO key path)
+- `--dry-run` — check all sealed values without writing
+- `--generate` — generate a new 32-byte key
+- `--new-key` — path to a new 32-byte raw key
 
 ### `jabali sso-reap`
 
@@ -6131,7 +6143,7 @@ jabali update [flags]
 **Flags:**
 
 - `--force` — Run the full rebuild/restart cycle even when git pull found no new commits
-- `--from-source` — Build binaries on this host instead of downloading the release tarball from Gitea Releases. Default is to download the tarball (90s update vs 5-10min source build). Use --from-source when offline, on a private fork, or to test uncommitted changes.
+- `--from-source` — Build binaries on this host instead of downloading the release tarball for the update channel (GitHub Releases). Default is to download the tarball (90s update vs 5-10min source build). Use --from-source when offline, on a private fork, or to test uncommitted changes.
 
 #### `jabali update apt-refresh`
 
