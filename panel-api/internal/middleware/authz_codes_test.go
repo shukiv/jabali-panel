@@ -110,7 +110,7 @@ func TestResellerRoutesRespectCustomerOwnership(t *testing.T) {
 				t.Errorf("%s as %s: got %d %s, want 403 forbidden", rt, actor, got.Code, got.Body)
 			}
 		}
-		if strings.Contains(rt.Path, ":id") {
+		if strings.Contains(rt.Path, ":id") && rt.Path != "/api/v1/reseller/impersonation/:id" {
 			foreign := strings.ReplaceAll(rt.Path, ":id", authztest.Customer2)
 			missing := strings.ReplaceAll(rt.Path, ":id", "01JZ0000000000000000000001")
 			gotForeign := harnessDoSessionPathOnRouter(t, r, w, rt.Method, foreign, authztest.Reseller1)

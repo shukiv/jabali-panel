@@ -17,7 +17,7 @@ import (
 
 type fakeRec struct{ ch chan *models.AuditEvent }
 
-func newFakeRec() *fakeRec { return &fakeRec{ch: make(chan *models.AuditEvent, 8)} }
+func newFakeRec() *fakeRec                     { return &fakeRec{ch: make(chan *models.AuditEvent, 8)} }
 func (f *fakeRec) Record(e *models.AuditEvent) { f.ch <- e }
 
 func (f *fakeRec) recorded(t *testing.T) *models.AuditEvent {
@@ -120,7 +120,7 @@ func TestAudit_NilRecorderIsPassThrough(t *testing.T) {
 func TestAudit_Impersonation_ActorIsAdminSubjectIsTarget(t *testing.T) {
 	rec := newFakeRec()
 	r := newRouter(rec, &auth.AccessClaims{
-		UserID: "user9", IsAdmin: false, ImpersonatedBy: "admin1",
+		UserID: "user9", IsAdmin: false, ImpersonatedBy: "admin1", ImpersonatorIsAdmin: true,
 	})
 	do(r, http.MethodPost, "/api/v1/users")
 	e := rec.recorded(t)
@@ -129,4 +129,18 @@ func TestAudit_Impersonation_ActorIsAdminSubjectIsTarget(t *testing.T) {
 	require.Equal(t, "admin1", *e.ActorUserID, "actor is the real admin, not the target")
 	require.NotNil(t, e.SubjectUserID)
 	require.Equal(t, "user9", *e.SubjectUserID, "subject is the impersonated target")
+}
+
+func TestAudit_ResellerImpersonation_ActorIsResellerSubjectIsTarget(t *testing.T) {
+	rec := newFakeRec()
+	r := newRouter(rec, &auth.AccessClaims{
+		UserID: "customer1", IsAdmin: false, ImpersonatedBy: "reseller1", ImpersonatorIsAdmin: false,
+	})
+	do(r, http.MethodPost, "/api/v1/users")
+	e := rec.recorded(t)
+	require.Equal(t, models.AuditActorReseller, e.ActorKind)
+	require.NotNil(t, e.ActorUserID)
+	require.Equal(t, "reseller1", *e.ActorUserID)
+	require.NotNil(t, e.SubjectUserID)
+	require.Equal(t, "customer1", *e.SubjectUserID)
 }

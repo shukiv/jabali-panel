@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -24,19 +25,17 @@ type userByID interface {
 	FindByID(ctx context.Context, id string) (*models.User, error)
 }
 
-// ResolveImpersonation applies an admin "act-as" override (ADR-0128). It is
+// ResolveImpersonation applies an admin or reseller "act-as" override (ADR-0128). It is
 // mounted AFTER RequireKratosSession and is a no-op unless the
 // X-Jabali-Act-As header is present.
 //
-// Security (see ADR-0128): the override acts ONLY when the *real* Kratos-cookie
-// claims are admin AND the grant belongs to that admin AND the target exists
-// AND is non-admin. On success it replaces the effective claims with the
-// target user's (IsAdmin=false, scoped to the target), keeping ImpersonatedBy
-// = the real admin so the audit trail records the real actor. A non-admin (or
-// unauthenticated) request that carries the header is ignored — it grants
-// nothing, so the caller simply gets their own data. An admin whose grant is
-// invalid/expired/not-theirs gets 403 impersonation_invalid so the SPA drops
-// back to the admin view instead of silently acting as admin.
+// Security (see ADR-0128): admins retain their original checks. A real reseller
+// may use only its own active grant for an existing, active, non-admin,
+// non-reseller customer whose ParentUserID still matches the reseller. On
+// success it replaces the effective claims with the target user's ordinary
+// tenant claims and records the grantor in ImpersonatedBy. Other callers that
+// carry the header are ignored. A grant-capable caller with an invalid grant
+// gets 403 impersonation_invalid rather than silently continuing as itself.
 func ResolveImpersonation(
 	grants repository.ImpersonationGrantRepository,
 	users userByID,
@@ -46,10 +45,10 @@ func ResolveImpersonation(
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return func(c *gin.Context) {
-		// The impersonation-management endpoints must always run as the
-		// REAL admin (so an admin can create/list/exit grants even while an
-		// X-Jabali-Act-As header is set) — never override claims for them.
-		if strings.HasPrefix(c.Request.URL.Path, "/api/v1/admin/impersonation") {
+		// Grant-management endpoints always run as the real caller so either
+		// an admin or reseller can exit while an X-Jabali-Act-As header is set.
+		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/api/v1/admin/impersonation") || strings.HasPrefix(path, "/api/v1/reseller/impersonation") {
 			c.Next()
 			return
 		}
@@ -67,9 +66,10 @@ func ResolveImpersonation(
 			return
 		}
 		real := ginctx.Claims(c)
-		if real == nil || !real.IsAdmin {
-			// Only a real admin can impersonate. Ignore the header silently —
-			// a tenant who sends it still gets exactly their own scope.
+		realReseller := real != nil && authz.CanManageCustomers(authz.FromClaims(real))
+		if real == nil || (!real.IsAdmin && !realReseller) {
+			// Only a real admin or reseller can impersonate. Ignore the header
+			// silently for a tenant; they still get exactly their own scope.
 			c.Next()
 			return
 		}
@@ -89,6 +89,10 @@ func ResolveImpersonation(
 		if err != nil || target == nil || target.IsAdmin {
 			// Target gone or (defensively) an admin — never act as another
 			// admin. Refuse rather than fall back to admin scope.
+			fail()
+			return
+		}
+		if realReseller && (target.IsReseller || target.Suspended || target.ParentUserID == nil || *target.ParentUserID != real.UserID) {
 			fail()
 			return
 		}

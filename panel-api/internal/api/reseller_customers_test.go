@@ -124,6 +124,83 @@ type resellerCreateRouteAgent struct {
 	calls []string
 }
 
+type resellerGrantFake struct {
+	created *models.ImpersonationGrant
+	active  map[string]*models.ImpersonationGrant
+	ended   []string
+}
+
+type resellerAuditFake struct {
+	repository.AuditEventRepository
+	rows []*models.AuditEvent
+}
+
+func (f *resellerAuditFake) Create(_ context.Context, e *models.AuditEvent) error {
+	f.rows = append(f.rows, e)
+	return nil
+}
+
+func (f *resellerGrantFake) Create(_ context.Context, g *models.ImpersonationGrant) error {
+	f.created = g
+	if f.active == nil {
+		f.active = map[string]*models.ImpersonationGrant{}
+	}
+	f.active[g.ID] = g
+	return nil
+}
+func (f *resellerGrantFake) FindActive(_ context.Context, id string, now time.Time) (*models.ImpersonationGrant, error) {
+	if g := f.active[id]; g != nil && g.EndedAt == nil && (g.ExpiresAt.IsZero() || g.ExpiresAt.After(now)) {
+		return g, nil
+	}
+	return nil, repository.ErrNotFound
+}
+func (f *resellerGrantFake) End(_ context.Context, id string, ended time.Time) error {
+	f.ended = append(f.ended, id)
+	if g := f.active[id]; g != nil {
+		g.EndedAt = &ended
+	}
+	return nil
+}
+func (*resellerGrantFake) ListActiveByAdmin(context.Context, string, time.Time) ([]models.ImpersonationGrant, error) {
+	return nil, nil
+}
+func (*resellerGrantFake) ReapExpired(context.Context, time.Time) (int64, error) { return 0, nil }
+func (*resellerGrantFake) ListAllActive(context.Context, time.Time) ([]models.ImpersonationGrant, error) {
+	return nil, nil
+}
+
+func resellerImpersonationRoute(t *testing.T, customer *models.User, claims auth.AccessClaims, grants *resellerGrantFake, auditEvents ...repository.AuditEventRepository) *gin.Engine {
+	return resellerImpersonationRouteWithSuspension(t, customer, claims, grants, false, auditEvents...)
+}
+
+func resellerImpersonationRouteWithSuspension(t *testing.T, customer *models.User, claims auth.AccessClaims, grants *resellerGrantFake, resellerSuspended bool, auditEvents ...repository.AuditEventRepository) *gin.Engine {
+	t.Helper()
+	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	resellerName := "reseller"
+	if claims.UserID == "" {
+		claims.UserID = resellerID
+	}
+	claims.IsReseller = true
+	users := &resellerCreateRouteUsers{resellerUsersTestFake: resellerUsersTestFake{users: map[string]*models.User{
+		resellerID:  {ID: resellerID, Username: &resellerName, IsReseller: true, Suspended: resellerSuspended},
+		customer.ID: customer,
+	}}}
+	parent := resellerID
+	customer.ParentUserID = &parent
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{users: users.users}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { ginctx.SetClaims(c, &claims); c.Next() })
+	userCfg := UserHandlerConfig{Repo: users, Resellers: core, Packages: resellerPackagesTestFake{}}
+	if len(auditEvents) > 0 {
+		userCfg.AuditEvents = auditEvents[0]
+	}
+	RegisterResellerCustomerRoutes(r.Group("/api/v1"), ResellerCustomerHandlerConfig{
+		Users: userCfg,
+		Reads: resellerReadsTestFake{}, Grants: grants,
+	})
+	return r
+}
+
 func (a *resellerCreateRouteAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -181,6 +258,165 @@ func TestResellerCustomerCreateWritesParentAndProvisions(t *testing.T) {
 	}
 	if !agent.called("user.create") {
 		t.Fatal("normal OS provisioning was not called")
+	}
+}
+
+func TestResellerLoginAsOwnActiveCustomerCreatesGrant(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	username := "alice"
+	customer := &models.User{ID: customerID, Username: &username, Email: "alice@example.test"}
+	grants := &resellerGrantFake{}
+	r := resellerImpersonationRoute(t, customer, auth.AccessClaims{}, grants)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
+	if rec.Code != http.StatusCreated || grants.created == nil || grants.created.AdminUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || grants.created.TargetUserID != customerID {
+		t.Fatalf("status=%d body=%s grant=%+v", rec.Code, rec.Body.String(), grants.created)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"id", "target_user_id", "target_email", "target_username", "expires_at"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("response missing %q: %s", key, rec.Body.String())
+		}
+	}
+}
+
+func TestResellerLoginAsAndEndWriteResellerAuditEvents(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	grants := &resellerGrantFake{}
+	auditEvents := &resellerAuditFake{}
+	r := resellerImpersonationRoute(t, &models.User{ID: customerID}, auth.AccessClaims{}, grants, auditEvents)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
+	if rec.Code != http.StatusCreated || len(auditEvents.rows) != 1 {
+		t.Fatalf("login-as status=%d audit=%+v", rec.Code, auditEvents.rows)
+	}
+	started := auditEvents.rows[0]
+	if started.Action != "reseller.customer.login_as" || started.ActorKind != models.AuditActorReseller || started.ActorUserID == nil || *started.ActorUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || started.SubjectUserID == nil || *started.SubjectUserID != customerID {
+		t.Fatalf("unexpected start audit row: %+v", started)
+	}
+	grants.active["other"] = &models.ImpersonationGrant{ID: "other", AdminUserID: "reseller2", TargetUserID: customerID}
+	for _, id := range []string{"other", "unknown"} {
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+id, nil))
+		if rec.Code != http.StatusNoContent || len(auditEvents.rows) != 1 {
+			t.Fatalf("non-owned/absent grant %q: status=%d audit=%d", id, rec.Code, len(auditEvents.rows))
+		}
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+grants.created.ID, nil))
+	if rec.Code != http.StatusNoContent || len(auditEvents.rows) != 2 {
+		t.Fatalf("end status=%d audit=%+v", rec.Code, auditEvents.rows)
+	}
+	ended := auditEvents.rows[1]
+	if ended.Action != "reseller.customer.login_as_end" || ended.ActorKind != models.AuditActorReseller || ended.ActorUserID == nil || *ended.ActorUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || ended.SubjectUserID == nil || *ended.SubjectUserID != customerID {
+		t.Fatalf("unexpected end audit row: %+v", ended)
+	}
+}
+
+func TestResellerLoginAsHidesForeignAndMissingCustomers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	customer := &models.User{ID: customerID}
+	r := resellerImpersonationRoute(t, customer, auth.AccessClaims{}, &resellerGrantFake{})
+	call := func(id string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+id+"/login-as", nil))
+		return rec
+	}
+	foreign := call("01ARZ3NDEKTSV4RRFFQ69G5FAX")
+	missing := call("01ARZ3NDEKTSV4RRFFQ69G5FAY")
+	if foreign.Code != http.StatusNotFound || missing.Code != foreign.Code || foreign.Body.String() != missing.Body.String() || !strings.Contains(foreign.Body.String(), `"error":"not_found"`) {
+		t.Fatalf("foreign=%d %q missing=%d %q", foreign.Code, foreign.Body.String(), missing.Code, missing.Body.String())
+	}
+}
+
+func TestResellerLoginAsHidesAdminAndResellerTargets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, target := range []*models.User{
+		{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAW", IsAdmin: true},
+		{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAX", IsReseller: true},
+	} {
+		grants := &resellerGrantFake{}
+		r := resellerImpersonationRoute(t, target, auth.AccessClaims{}, grants)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+target.ID+"/login-as", nil))
+		if rec.Code != http.StatusNotFound || grants.created != nil {
+			t.Errorf("target admin=%v reseller=%v: status=%d body=%s", target.IsAdmin, target.IsReseller, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestResellerLoginAsRejectsSuspendedCustomerAndActAsClaims(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	grants := &resellerGrantFake{}
+	r := resellerImpersonationRoute(t, &models.User{ID: customerID, Suspended: true}, auth.AccessClaims{}, grants)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error":"customer_suspended"`) || grants.created != nil {
+		t.Fatalf("status=%d body=%s grant=%+v", rec.Code, rec.Body.String(), grants.created)
+	}
+	acting := auth.AccessClaims{UserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", ImpersonatedBy: "admin1"}
+	r = resellerImpersonationRoute(t, &models.User{ID: customerID}, acting, grants)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("acting session status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestResellerLoginAsSuspendedCallerChecksCustomerIDFirst(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	r := resellerImpersonationRouteWithSuspension(t, &models.User{ID: customerID}, auth.AccessClaims{}, &resellerGrantFake{}, true)
+	call := func(id string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+id+"/login-as", nil))
+		return rec
+	}
+	if got := call("bad-id"); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `"error":"not_found"`) {
+		t.Fatalf("invalid id status=%d body=%s", got.Code, got.Body.String())
+	}
+	foreign := call("01ARZ3NDEKTSV4RRFFQ69G5FAX")
+	missing := call("01ARZ3NDEKTSV4RRFFQ69G5FAY")
+	if foreign.Code != http.StatusNotFound || foreign.Body.String() != missing.Body.String() {
+		t.Fatalf("foreign id status/body=%d/%q, missing=%d/%q", foreign.Code, foreign.Body.String(), missing.Code, missing.Body.String())
+	}
+	if got := call(customerID); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), `"error":"reseller_suspended"`) {
+		t.Fatalf("owned customer status=%d body=%s", got.Code, got.Body.String())
+	}
+}
+
+func TestResellerEndImpersonationIsPrivateAndIdempotent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	grants := &resellerGrantFake{active: map[string]*models.ImpersonationGrant{
+		"own":     {ID: "own", AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID},
+		"other":   {ID: "other", AdminUserID: "reseller2", TargetUserID: customerID},
+		"expired": {ID: "expired", AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID, ExpiresAt: time.Now().Add(-time.Minute)},
+	}}
+	r := resellerImpersonationRoute(t, &models.User{ID: customerID}, auth.AccessClaims{}, grants)
+	call := func(id string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+id, nil))
+		return rec
+	}
+	if got := call("own"); got.Code != http.StatusNoContent || len(grants.ended) != 1 || grants.ended[0] != "own" {
+		t.Fatalf("own end status=%d ended=%v", got.Code, grants.ended)
+	}
+	if got := call("other"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+		t.Fatalf("other end status=%d ended=%v", got.Code, grants.ended)
+	}
+	if got := call("expired"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+		t.Fatalf("expired end status=%d ended=%v", got.Code, grants.ended)
+	}
+	if got := call("unknown"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+		t.Fatalf("unknown end status=%d ended=%v", got.Code, grants.ended)
 	}
 }
 

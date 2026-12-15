@@ -501,5 +501,6 @@ var RouteClasses = map[string]Class{
 	"PUT /api/v1/users/:id/limit-overrides":                             Users,
 }
 
-// Resellers get no admin or Users-class route; their routes are
-// /api/v1/reseller/* (api/reseller_customers.go), gated by authz.CanManageCustomers.
+// Resellers get no admin or Users-class route. L2b/L3 routes under
+// /api/v1/reseller/* (including customer login-as and grant exit) are gated
+// by middleware.RequireReseller, which asks authz.CanManageCustomers.

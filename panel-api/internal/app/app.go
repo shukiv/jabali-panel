@@ -915,6 +915,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
 				api.RegisterResellerCustomerRoutes(v1, api.ResellerCustomerHandlerConfig{
 					Users: userCfg, Reads: resellerReads, Usage: resellerUsage,
+					Grants: repository.NewImpersonationGrantRepository(deps.DB),
 				})
 			}
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
