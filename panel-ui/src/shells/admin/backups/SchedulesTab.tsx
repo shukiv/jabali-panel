@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { extractApiError } from "../../../apiErrors";
 import { Timestamp } from "../../../components/Timestamp";
 import {
@@ -663,11 +664,11 @@ export function SchedulesTab() {
         apiClient.get<{ data: BackupDestinationOption[] }>(
           "/admin/backup-destinations",
         ),
-        apiClient.get<{ data: User[] }>("/users?page_size=500"),
+        fetchAllPages<User>("/users"),
       ]);
       setRows(s.data.data ?? []);
       setDestinations(d.data.data ?? []);
-      setUsers(u.data.data ?? []);
+      setUsers(u);
     } catch (err) {
       feedback.message.error(extractApiError(err, "Load failed"));
     } finally {

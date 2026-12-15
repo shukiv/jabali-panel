@@ -25,6 +25,7 @@ import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { humanBytes } from "../../../utils/bytes";
 
 type DraftJob = {
@@ -147,9 +148,9 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
       setAcctDetails((m) => ({ ...m, [login]: { error: err?.detail ?? err?.error ?? "check failed" } }));
     }
   };
-  const usersQuery = useQuery<{ data: { id: string; username: string }[] }>({
+  const usersQuery = useQuery<{ id: string; username: string }[]>({
     queryKey: ["wizard", "users"],
-    queryFn: async () => (await apiClient.get<{ data: { id: string; username: string }[] }>("/users?page_size=500")).data,
+    queryFn: () => fetchAllPages<{ id: string; username: string }>("/users"),
     enabled: open,
   });
 
@@ -654,7 +655,7 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
                         onChange={(v) => setAccountTargets((m) => ({ ...m, [a.login]: v }))}
                         options={[
                           { label: "→ Create new user", value: "" },
-                          ...(usersQuery.data?.data ?? []).map((u) => ({
+                          ...(usersQuery.data ?? []).map((u) => ({
                             label: `→ Map to ${u.username}`,
                             value: u.id,
                           })),

@@ -10,7 +10,8 @@ import { App, Button, Divider, Drawer, Form, Grid, Input, Radio, Select, Space, 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { apiClient, createCronJob, updateCronJob } from "../../../apiClient";
+import { createCronJob, updateCronJob } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { CRON_SCHEDULE_OPTIONS } from "../../../utils/cronSchedule";
 import { CronCommandHelp } from "../../../components/cron/CronCommandHelp";
 import { cronErrorHeadline, type CronErrorData } from "../../../components/cron/cronErrorHeadline";
@@ -56,10 +57,7 @@ export const AdminCreateCronModal = ({ open, onClose, onSuccess, initial }: Prop
   const usersQ = useQuery({
     queryKey: ["admin-cron-target-users"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{ data: TargetUser[] }>(
-        "/users?page_size=500",
-      );
-      return data.data || [];
+      return fetchAllPages<TargetUser>("/users");
     },
     enabled: open && !isEditing,
   });
