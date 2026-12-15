@@ -364,12 +364,13 @@ func TestCRSPluginBefore_WordPressBuilderExclusions(t *testing.T) {
 	// GH #594: the upstream WordPress CRS-exclusion plugin is activated, which
 	// covers admin-ajax/builder false positives (incl. 942151) comprehensively.
 	mustContain(t, out, "tx.wordpress-rule-exclusions-plugin_enabled=1", "WP exclusion plugin activated")
-	// GH #594: SQLi-on-ARGS is dropped for Elementor saves so 942151 (+942150/
-	// 180/200/…) can't ban owners — broad on elementor/post.php, but on
-	// admin-ajax ONLY for action=^elementor (chained), so unauthenticated
-	// wp_ajax_nopriv_* handlers keep full SQLi-args inspection.
+	// Elementor admin-ajax drops are limited to the approved CRS IDs on the
+	// actions field and exact privileged POST action.
+	mustContain(t, out, `id:9599400,phase:2,pass,nolog,chain`, "field-scoped Elementor rule present")
+	mustContain(t, out, `ctl:ruleRemoveTargetById=942151;ARGS:actions`, "SQLi ID scoped to actions")
+	mustContain(t, out, `ctl:ruleRemoveTargetById=941310;ARGS:description`, "Hebrew description ID scoped to description")
 	mustNotContain(t, out, `id:9599210`, "JAB-227: no-op-only rule removed, must not be resurrected")
-	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-sqli", "JAB-227: dead construct must not return")
+	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-sqli", "tag-wide removal must not return")
 	// admin-ajax phase-1 rule must NOT carry the broad tag drop (only narrow ById).
 	mustContain(t, out, `^/wp-admin/admin-ajax\.php" "id:9599201,phase:1,pass,nolog,chain"`+"\n    "+TraversalGuard+`,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"`, "admin-ajax phase-1 keeps only narrow ById drops")
 	// Surgical, not blanket: no path-allow, no remediation override.
@@ -379,14 +380,15 @@ func TestCRSPluginBefore_WordPressBuilderExclusions(t *testing.T) {
 // JAB-193 / JAB-227: the Code Snippets exclusion (9599220) is GONE.
 //
 // It expressed "stand down rce + php-injection on this authenticated REST save"
-// entirely through ctl:ruleRemoveTargetByTag, which is a silent no-op in the
-// Coraza engine CrowdSec ships. It never worked. Converting it would mean
+// entirely through ctl:ruleRemoveTargetByTag. The August 2026 test found this
+// construct ineffective on the then-tested CrowdSec version; why that differed
+// from 1.8.2/1.8.3 is unknown. Converting it would mean
 // dropping ~27 rules (attack-rce + attack-injection-php at PL1) on that path — a
 // far bigger hole than the false positive it was fixing, and exactly what the
 // WAF-hole guard in crs_plugin_test.go exists to forbid.
 //
-// So that FP is unaddressed again, deliberately and visibly, rather than papered
-// over by a directive that reads like protection and provides none. Reopen with
+// So that FP remains unaddressed rather than papered over by a directive that
+// does not have supporting current-version evidence. Reopen with
 // per-rule evidence: which single rules actually fire on that endpoint.
 func TestCRSPluginBefore_CodeSnippetsExclusionRemoved(t *testing.T) {
 	out := CRSPluginBefore()
