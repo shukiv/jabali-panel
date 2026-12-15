@@ -442,7 +442,11 @@ func renderEgress(users []EgressUser, defaults EgressDefaults, apps []LoopbackAp
 // match), and failOpen — the non-off users skipped because they have neither
 // a slice nor a matchable uid. It walks users in the renderer's order with
 // the renderer's duplicate-uid rule, so the counts cannot drift from the file.
-func egressCoverage(users []EgressUser, existsFn func(slicePath string) bool) (emitted, skipped int, failOpen []string) {
+func egressCoverage(users []EgressUser, existsFn func(slicePath string) bool, absentAccounts ...map[string]bool) (emitted, skipped int, failOpen []string) {
+	absent := map[string]bool{}
+	if len(absentAccounts) > 0 && absentAccounts[0] != nil {
+		absent = absentAccounts[0]
+	}
 	sorted := make([]EgressUser, len(users))
 	copy(sorted, users)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Username < sorted[j].Username })
@@ -458,7 +462,9 @@ func egressCoverage(users []EgressUser, existsFn func(slicePath string) bool) (e
 		}
 		if !uidOK && !existsFn(SlicePathFor(u.Username)) {
 			skipped++
-			failOpen = append(failOpen, u.Username)
+			if !absent[u.Username] {
+				failOpen = append(failOpen, u.Username)
+			}
 			continue
 		}
 		emitted++
