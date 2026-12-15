@@ -5858,6 +5858,16 @@ jabali sso prune-tokens
 
 Rotate the SSO encryption key
 
+**Example:**
+
+```
+systemctl stop jabali-panel
+head -c 32 /dev/urandom > /root/new-sso-key
+jabali sso rotate-key --new-key /root/new-sso-key
+systemctl start jabali-panel
+# Keep the .pre-rotate-* key while pre-rotation DB backups are retained.
+```
+
 ```
 jabali sso rotate-key [flags]
 ```
@@ -5868,21 +5878,6 @@ jabali sso rotate-key [flags]
 - `--dry-run` — check all sealed values without writing
 - `--generate` — generate a new 32-byte key
 - `--new-key` — path to a new 32-byte raw key
-
-Stop the service before rotation and start it after the command completes:
-
-```sh
-systemctl stop jabali-panel
-head -c 32 /dev/urandom > /root/new-sso-key
-jabali sso rotate-key --new-key /root/new-sso-key
-systemctl start jabali-panel
-```
-
-The command also accepts `--generate`. `--dry-run` decrypts all registered
-values and prints per-column counts without writing. The old key is saved as
-`<keypath>.pre-rotate-<UTC timestamp>`. Pre-rotation database backups still
-need that old key, so retain the matching key file for as long as those backups
-are kept.
 
 ### `jabali sso-reap`
 

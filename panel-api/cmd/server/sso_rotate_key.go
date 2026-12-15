@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey/sealed"
 	"github.com/spf13/cobra"
+	"gorm.io/gorm"
 )
 
 var rotateServiceActive = func() bool {
@@ -29,6 +32,11 @@ func newSSOCmd() *cobra.Command {
 func newSSORotateKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "rotate-key", Short: "Rotate the SSO encryption key",
+		Example: `systemctl stop jabali-panel
+head -c 32 /dev/urandom > /root/new-sso-key
+jabali sso rotate-key --new-key /root/new-sso-key
+systemctl start jabali-panel
+# Keep the .pre-rotate-* key while pre-rotation DB backups are retained.`,
 		Long: `Rotate every database value sealed with the SSO key.
 
 Stop the panel, rotate the database and key, then start the panel:
@@ -70,9 +78,6 @@ func runSSORotateKey(cmd *cobra.Command, args []string) error {
 	if (newKeyPath != "" && generate) || (!dryRun && newKeyPath == "" && !generate) {
 		return errors.New("specify exactly one of --new-key or --generate (dry-run needs neither)")
 	}
-	if err := checkRotationService(allowRunning); err != nil {
-		return err
-	}
 	currentKey, err := ssokey.Load(currentKeyPath)
 	if err != nil {
 		return fmt.Errorf("load current key: %w", err)
@@ -88,6 +93,9 @@ func runSSORotateKey(cmd *cobra.Command, args []string) error {
 		printSealedCounts(counts)
 		return nil
 	}
+	if err := checkRotationServiceForMode(false, allowRunning); err != nil {
+		return err
+	}
 	var next ssokey.Key
 	if generate {
 		if _, err := rand.Read(next[:]); err != nil {
@@ -99,15 +107,11 @@ func runSSORotateKey(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("load new key: %w", err)
 		}
 	}
-	counts, err := sealed.Rotate(cmd.Context(), sharedDB, &currentKey, &next)
+	counts, backup, err := rotateSSOKeyAndInstall(cmd.Context(), sharedDB, currentKeyPath, &currentKey, &next)
 	if err != nil {
-		return fmt.Errorf("rotate sealed values: %w", err)
+		return err
 	}
 	printSealedCounts(counts)
-	backup, err := installRotatedKey(currentKeyPath, next)
-	if err != nil {
-		return fmt.Errorf("DATABASE ROTATION COMMITTED but key installation failed; old key backup is %s; new key recovery file is %s.new; recovery: install %s.new at %s before starting jabali-panel: %w", backup, currentKeyPath, currentKeyPath, currentKeyPath, err)
-	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Installed new key at %s; saved old key at %s. Next: systemctl start jabali-panel\n", currentKeyPath, backup)
 	return nil
 }
@@ -119,67 +123,84 @@ func checkRotationService(allowRunning bool) error {
 	return nil
 }
 
+func checkRotationServiceForMode(dryRun, allowRunning bool) error {
+	if dryRun {
+		return nil
+	}
+	return checkRotationService(allowRunning)
+}
+
+func rotateSSOKeyAndInstall(ctx context.Context, db *gorm.DB, keyPath string, oldKey, newKey *ssokey.Key) (map[string]int, string, error) {
+	backup, info, err := stageRotationKeyFiles(keyPath, newKey)
+	if err != nil {
+		return nil, backup, fmt.Errorf("stage rotation keys: %w", err)
+	}
+	counts, err := sealed.Rotate(ctx, db, oldKey, newKey)
+	if err != nil {
+		_ = os.Remove(keyPath + ".new")
+		return nil, backup, fmt.Errorf("rotate sealed values: %w", err)
+	}
+	if err := installStagedKey(keyPath, info, newKey); err != nil {
+		owner := strconv.Itoa(fileUID(info))
+		return nil, backup, fmt.Errorf("DATABASE ROTATION COMMITTED but key installation failed; recovery key is %s.new; recovery: install -m 0600 -o %s %s.new %s before starting jabali-panel: %w", keyPath, owner, keyPath, keyPath, err)
+	}
+	return counts, backup, nil
+}
+
 func printSealedCounts(counts map[string]int) {
 	for _, entry := range sealed.Registry {
 		fmt.Printf("%s.%s: %d\n", entry.Table, entry.Column, counts[entry.Table+"."+entry.Column])
 	}
 }
 
-func installRotatedKey(path string, key ssokey.Key) (string, error) {
+var writeRecoveryKeyFile = writeRecoveryKey
+
+func stageRotationKeyFiles(path string, key *ssokey.Key) (string, os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("stat current key: %w", err)
+		return "", nil, fmt.Errorf("stat current key: %w", err)
 	}
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	backup := path + ".pre-rotate-" + stamp
-	if err := writeRecoveryKey(path+".new", key[:], info); err != nil {
-		return backup, fmt.Errorf("write recovery key: %w", err)
+	if err := writeRecoveryKeyFile(path+".new", key[:], info); err != nil {
+		return backup, info, fmt.Errorf("write recovery key %s.new: %w", path, err)
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {
-		return backup, fmt.Errorf("read current key: %w", err)
+		_ = os.Remove(path + ".new")
+		return backup, info, fmt.Errorf("read current key: %w", err)
 	}
 	if err := writePrivateFile(backup, old, info); err != nil {
-		return backup, fmt.Errorf("write old-key backup: %w", err)
+		_ = os.Remove(path + ".new")
+		_ = os.Remove(backup)
+		return backup, info, fmt.Errorf("write old-key backup %s: %w", backup, err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".sso-key-rotate-*")
+	if err := syncKeyDirectory(filepath.Dir(path)); err != nil {
+		_ = os.Remove(path + ".new")
+		return backup, info, fmt.Errorf("sync staged key directory: %w", err)
+	}
+	return backup, info, nil
+}
+
+func installStagedKey(path string, info os.FileInfo, key *ssokey.Key) error {
+	staged := path + ".new"
+	if err := os.Rename(staged, path); err != nil {
+		return fmt.Errorf("rename staged key: %w", err)
+	}
+	if err := syncKeyDirectory(filepath.Dir(path)); err != nil {
+		_ = writeRecoveryKeyFile(staged, key[:], info)
+		return fmt.Errorf("sync key directory after install: %w", err)
+	}
+	return nil
+}
+
+func syncKeyDirectory(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
-		return backup, fmt.Errorf("create key temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return backup, fmt.Errorf("chmod key temp file: %w", err)
-	}
-	if err := tmp.Chown(fileUID(info), fileGID(info)); err != nil {
-		tmp.Close()
-		return backup, fmt.Errorf("chown key temp file: %w", err)
-	}
-	if _, err := tmp.Write(key[:]); err != nil {
-		tmp.Close()
-		return backup, fmt.Errorf("write key temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return backup, fmt.Errorf("sync key temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return backup, fmt.Errorf("close key temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return backup, fmt.Errorf("replace key file: %w", err)
-	}
-	_ = os.Remove(path + ".new")
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return backup, fmt.Errorf("open key directory: %w", err)
+		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
-		return backup, fmt.Errorf("sync key directory: %w", err)
-	}
-	return backup, nil
+	return dir.Sync()
 }
 
 func writeRecoveryKey(path string, data []byte, info os.FileInfo) error {
