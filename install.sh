@@ -6074,6 +6074,10 @@ install_panel_primary_domain() {
   _log "ensuring panel-primary domain row for $JABALI_SRV_HOSTNAME"
   if "$BIN_PATH" panel-primary ensure --hostname "$JABALI_SRV_HOSTNAME"; then
     _ok "panel-primary domain ensured for $JABALI_SRV_HOSTNAME"
+    # The Stalwart apply step runs before this row is created on a fresh
+    # install. Retry the settings convergence now; if the reconciler has not
+    # registered its x:Domain yet, the next update retries it.
+    converge_stalwart_system_settings || true
   else
     # Non-fatal — the CLI may defer when no admin user exists yet. That
     # message is already logged by the CLI. On next install.sh run (e.g.
@@ -6083,6 +6087,84 @@ install_panel_primary_domain() {
     # a valid path.
     _warn "panel-primary ensure reported non-success; review output above"
   fi
+}
+
+# converge_stalwart_system_settings — repair invalid Stalwart defaults once
+# the panel-primary domain exists in both the panel database and Stalwart.
+# Valid administrator values are preserved. The two required fields must be
+# updated together because Stalwart validates the whole singleton on update.
+converge_stalwart_system_settings() {
+  local jmap_port="${1:-8446}"
+  local admin_token="${2:-}"
+  local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  local token_file="${JABALI_STALWART_TOKEN_FILE:-/etc/jabali-panel/stalwart-admin.token}"
+  [[ -x "$cli" ]] || return 0
+  if [[ -z "$admin_token" ]]; then
+    [[ -f "$token_file" ]] || return 0
+    admin_token="$(cat "$token_file" 2>/dev/null || true)"
+  fi
+  if [[ -z "$admin_token" ]]; then
+    _warn "Stalwart admin token file is empty — skipping SystemSettings convergence"
+    return 1
+  fi
+
+  local primary_hostname
+  primary_hostname="$(mariadb -N -B jabali_panel -e \
+    "SELECT name FROM domains WHERE is_panel_primary = 1 LIMIT 1" 2>/dev/null || true)"
+  if [[ -z "$primary_hostname" ]]; then
+    _log "panel-primary mail domain is not available yet — skipping Stalwart SystemSettings convergence"
+    return 0
+  fi
+
+  local mail_hostname domains_json domain_id settings_json default_hostname default_domain_id
+  mail_hostname="$(_panel_mail_hostname "$primary_hostname")"
+  if ! domains_json="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
+    "$cli" query x:Domain --json 2>&1)"; then
+    _warn "Stalwart x:Domain query failed: $domains_json"
+    return 1
+  fi
+  domain_id="$(printf '%s\n' "$domains_json" | python3 -c 'import json,sys
+want=sys.argv[1]
+for line in sys.stdin:
+    try: row=json.loads(line)
+    except Exception: continue
+    if row.get("name") == want:
+        print(row.get("id", "")); break' "$primary_hostname" 2>/dev/null || true)"
+  if [[ -z "$domain_id" ]]; then
+    _log "Stalwart x:Domain for panel-primary hostname '$primary_hostname' is not available yet"
+    return 0
+  fi
+
+  settings_json="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
+    "$cli" get x:SystemSettings --json 2>&1)" || {
+    _warn "could not read Stalwart SystemSettings: $settings_json"
+    return 1
+  }
+  default_hostname="$(printf '%s\n' "$settings_json" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("defaultHostname") or "")
+except Exception: print("")' 2>/dev/null)"
+  default_domain_id="$(printf '%s\n' "$settings_json" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("defaultDomainId") or "")
+except Exception: print("")' 2>/dev/null)"
+  if [[ -n "$default_hostname" ]] \
+    && printf '%s\n' "$domains_json" | python3 -c 'import json,sys
+want=sys.argv[1]
+for line in sys.stdin:
+    try: row=json.loads(line)
+    except Exception: continue
+    if row.get("id") == want: raise SystemExit(0)
+raise SystemExit(1)' "$default_domain_id" 2>/dev/null; then
+    return 0
+  fi
+
+  local patch_json update_out
+  patch_json="$(python3 -c 'import json,sys; print(json.dumps({"defaultHostname":sys.argv[1],"defaultDomainId":sys.argv[2]}))' "$mail_hostname" "$domain_id")"
+  if ! update_out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
+    "$cli" update x:SystemSettings --json "$patch_json" 2>&1)"; then
+    _warn "Stalwart SystemSettings update failed: $update_out"
+    return 1
+  fi
+  _ok "Stalwart SystemSettings defaults set for panel-primary domain '$primary_hostname'"
 }
 
 # Minimal SQL string escaper: replaces ' with '' and strips backslashes
@@ -16683,6 +16765,10 @@ _install_stalwart_apply_plan() {
   # them directly here on every install/update run, regardless of
   # skip_apply, so the live config tracks the template.
   converge_stalwart_directory_queries "$jmap_port" "$admin_token" || true
+  # Stalwart validates SystemSettings as a whole, so the hostname and domain
+  # id repair must be conditional and sent in one update. On a fresh install
+  # the primary domain is created later; install_panel_primary_domain retries.
+  converge_stalwart_system_settings "$jmap_port" "$admin_token" || true
   # Domains whose mail is off or hosted elsewhere: their mail goes to their
   # MX. Needs the restart at the end of this function.
   converge_stalwart_mail_elsewhere "$jmap_port" "$admin_token" || true

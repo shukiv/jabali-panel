@@ -13,6 +13,10 @@ Mail is an optional module (Server Settings → Modules). It needs the DNS modul
 - Autoconfig / autodiscover: Apple `mobileconfig`, Thunderbird `autoconfig.xml`, Outlook `autodiscover.xml` (see [platform/mail-autoconfig.md](./platform/mail-autoconfig.md)).
 - Calendars + contacts: the mail vhost serves CalDAV / CardDAV and `/.well-known/caldav|carddav`, and the `_caldavs._tcp` / `_carddavs._tcp` SRV records point clients at it, so mail apps find a mailbox's calendars and contacts on their own. The panel no longer shows per-mailbox DAV URLs; an external-DNS domain gets the two SRV records in its mail DNS record list.
 
+## Stalwart's default certificate
+
+Mail clients that connect without SNI receive Stalwart's default certificate. An administrator can set it with `stalwart-cli update x:SystemSettings --json '{"defaultHostname":"<mail-hostname>","defaultDomainId":"<domain-id>","defaultCertificateId":"<certificate-id>"}'`. When a certificate is renewed, Jabali moves this setting to the replacement before removing the old certificate.
+
 ## Mailbox password page
 
 A mailbox's user can change its password without a panel login at `https://mail.<domain>/mailbox-password`, on every domain with webmail on (a custom mail hostname serves it too). The same page answers at `https://<panel-hostname>/mailbox-password`, which also suits a domain with webmail off. They enter the address, the current password and the new one twice. The new password follows the panel's rule: at least 8 characters, at most 72 bytes.

@@ -80,11 +80,9 @@ if [[ "$ready" != "1" ]]; then
   exit 0
 fi
 
-# Delete every prior Certificate serving ANY name the new cert covers so
-# the next create carries the fresh PEM (renewals must REPLACE, not
-# duplicate — two certs with the same SAN make Stalwart's SNI pick
-# ambiguous, and re-creating under the same name key hits a
-# primaryKeyViolation that silently keeps the OLD content).
+# Find every prior Certificate serving ANY name the new cert covers.
+# Keep these until the new certificate is created and any default reference
+# has been moved: Stalwart refuses to delete its default certificate.
 #
 # `stalwart-cli query x:Certificate --json` emits ONE JSON object per
 # line (NDJSON), each shaped:
@@ -116,6 +114,7 @@ cert_names_json="$(
       | tail -n +2 | tr ',' '\n' | sed -n 's/^[[:space:]]*DNS:[[:space:]]*//p'
   } | tr '[:upper:]' '[:lower:]' | sed '/^[[:space:]]*$/d' | jq -Rsc 'split("\n") | map(select(length > 0)) | unique'
 )"
+prior_ids=()
 if [[ "$cert_names_json" != "[]" && -n "$cert_names_json" ]]; then
   mapfile -t prior_ids < <(
     STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
@@ -124,11 +123,6 @@ if [[ "$cert_names_json" != "[]" && -n "$cert_names_json" ]]; then
           'select(any((.subjectAlternativeNames // {}) | keys[] | ascii_downcase; IN($names[])))
            | .id' 2>/dev/null || true
   )
-  for prior_id in "${prior_ids[@]}"; do
-    [[ -n "$prior_id" ]] || continue
-    STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
-      "$STW_CLI" delete x:Certificate --ids "$prior_id" >/dev/null 2>&1 || true
-  done
 fi
 
 # Build the create plan with JSON-escaped PEM. jq -Rs reads stdin raw +
@@ -156,7 +150,10 @@ trap 'rm -f "$plan_file"' EXIT
 # (feedback_schema_enumerate_kinds_not_names.md) — schema property
 # KINDS matter, and inner field names are NOT uniform across
 # tagged-enum variants of the same @type.
-jq -nc --arg name "$CERT_NAME" --argjson cert "$cert_pem_json" --argjson key "$key_pem_json" \
+# Use a fresh object key so Stalwart can accept the new certificate while the
+# current one is still present and may still be the default.
+create_name="${CERT_NAME}-$(date +%s)-$$"
+jq -nc --arg name "$create_name" --argjson cert "$cert_pem_json" --argjson key "$key_pem_json" \
   '{"@type":"create","object":"x:Certificate","value":{($name):{
       "certificate":{"@type":"Text","value":$cert},
       "privateKey":{"@type":"Text","secret":$key}
@@ -166,13 +163,61 @@ jq -nc --arg name "$CERT_NAME" --argjson cert "$cert_pem_json" --argjson key "$k
 push_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
   "$STW_CLI" apply --continue-on-error --stdin <"$plan_file" 2>&1)"
 push_rc=$?
-# Treat a re-push of the same certificate name as success (Certificate.name
-# is the primary key; primaryKeyViolation == cert already exists). Anything
-# else (auth, parse, RocksDB) is a real failure — surface it.
-if (( push_rc != 0 )) && ! printf '%s\n' "$push_out" | grep -q 'primaryKeyViolation'; then
+# A failed create means there is no new certificate to move the default to;
+# preserve every prior entry and return the CLI's failure status.
+if (( push_rc != 0 )); then
   log "stalwart-cli apply failed — Stalwart will keep serving the previous cert"
   printf '%s\n' "$push_out" | head -5 >&2
-  exit 0
+  exit "$push_rc"
 fi
+
+# If one of the certificates being replaced is Stalwart's default, move the
+# singleton reference first. This update may fail on hosts whose existing
+# SystemSettings singleton is invalid; surface the CLI error and preserve the
+# old default certificate in that case.
+if ((${#prior_ids[@]} > 0)); then
+  # Resolve the newly-created certificate id by subtracting the ids observed
+  # before apply from the matching SAN entries afterward.
+  new_id="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
+    "$STW_CLI" query x:Certificate --json 2>/dev/null \
+    | jq -r --argjson names "$cert_names_json" --argjson prior "$(printf '%s\n' "${prior_ids[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" \
+        'select(any((.subjectAlternativeNames // {}) | keys[] | ascii_downcase; IN($names[])))
+         | .id | select(. as $id | ($prior | index($id) | not))' 2>/dev/null \
+    | head -1 || true)"
+  if [[ -z "$new_id" ]]; then
+    log "could not resolve the newly-created certificate id — leaving prior certificates in place"
+    exit 1
+  fi
+
+  settings_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
+    "$STW_CLI" get x:SystemSettings --json 2>&1)" || {
+    settings_rc=$?
+    log "could not read Stalwart SystemSettings:"
+    printf '%s\n' "$settings_out" >&2
+    exit "$settings_rc"
+  }
+  default_id="$(printf '%s\n' "$settings_out" | jq -r '.defaultCertificateId // empty' 2>/dev/null || true)"
+  for prior_id in "${prior_ids[@]}"; do
+    [[ "$prior_id" == "$default_id" ]] || continue
+    settings_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
+      "$STW_CLI" update x:SystemSettings --json "$(jq -cn --arg id "$new_id" '{defaultCertificateId:$id}')" 2>&1)" || {
+      settings_rc=$?
+      log "could not move Stalwart's default certificate to '$new_id':"
+      printf '%s\n' "$settings_out" >&2
+      exit "$settings_rc"
+    }
+    break
+  done
+fi
+
+# Delete old entries only after the replacement exists and the default has
+# moved. A failed cleanup is non-fatal, but the Stalwart error is preserved.
+for prior_id in "${prior_ids[@]:-}"; do
+  [[ -n "$prior_id" ]] || continue
+  delete_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
+    "$STW_CLI" delete x:Certificate --ids "$prior_id" 2>&1)" || {
+    log "could not delete old certificate $prior_id: $delete_out"
+  }
+done
 
 log "pushed Stalwart Certificate '$CERT_NAME' from $CERT_PATH ($(stat -c %Y "$CERT_PATH" | xargs -I{} date -d @{} -Iseconds))"

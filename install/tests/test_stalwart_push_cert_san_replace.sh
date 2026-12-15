@@ -27,14 +27,21 @@ fail=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# The stub CLI: `query` prints $STUB_REGISTRY, `delete --ids X` and `apply`
-# append to $STUB_LOG.
+# The stub CLI: query prints the pre-apply registry, then the registry with
+# the new certificate id after apply. Deletes and apply append to $STUB_LOG.
 cat >"$tmp/stalwart-cli" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  query)  cat "$STUB_REGISTRY" ;;
+  query)
+    n=0
+    [[ -f "$STUB_QUERY_COUNT" ]] && n=$(cat "$STUB_QUERY_COUNT")
+    n=$((n + 1))
+    printf '%s\n' "$n" >"$STUB_QUERY_COUNT"
+    if ((n <= 2)); then cat "$STUB_REGISTRY"; else cat "$STUB_AFTER_REGISTRY"; fi
+    ;;
   delete) shift 2; [[ "$1" == "--ids" ]] && echo "delete $2" >>"$STUB_LOG" ;;
   apply)  cat >/dev/null; echo "apply" >>"$STUB_LOG" ;;
+  get)    printf '{"defaultCertificateId":"other"}\n' ;;
 esac
 exit 0
 STUB
@@ -72,7 +79,17 @@ printf '%s\n' "$registry" >"$tmp/registry.ndjson"
 # run CERT_BASENAME — push $tmp/CERT_BASENAME.{crt,key}; prints the stub log
 run() {
   : >"$tmp/log"
-  STUB_REGISTRY="$tmp/registry.ndjson" STUB_LOG="$tmp/log" \
+  rm -f "$tmp/query-count"
+  local case_name="$1"
+  local after="$tmp/after-${case_name}.ndjson"
+  case "$case_name" in
+    switch) printf '%s\n' "$registry" '{"subjectAlternativeNames":{"mx.example.net":true,"mail.panel.example.com":true},"id":"new-switch"}' >"$after" ;;
+    renew|nosan|upper) printf '%s\n' "$registry" '{"subjectAlternativeNames":{"mail.panel.example.com":true},"id":"new-panel"}' >"$after" ;;
+    tenant) printf '%s\n' "$registry" '{"subjectAlternativeNames":{"autoconfig.tenant.com":true,"autodiscover.tenant.com":true,"mail.tenant.com":true},"id":"new-tenant"}' >"$after" ;;
+    fresh) printf '%s\n' '{"subjectAlternativeNames":{"mail.new.example.org":true},"id":"new-fresh"}' >"$after" ;;
+  esac
+  STUB_REGISTRY="$tmp/registry.ndjson" STUB_AFTER_REGISTRY="$after" \
+  STUB_QUERY_COUNT="$tmp/query-count" STUB_LOG="$tmp/log" \
   JABALI_STALWART_CERT_PATH="$tmp/$1.crt" JABALI_STALWART_KEY_PATH="$tmp/$1.key" \
     bash "$tmp/push-cert.sh" 2>/dev/null || true
   cat "$tmp/log"
@@ -89,8 +106,8 @@ expect() {
     echo "FAIL: $desc: deleted [${got% }], want [${want% }]"
     fail=1
   fi
-  if [[ "$(tail -n 1 <<<"$log")" != "apply" ]]; then
-    echo "FAIL: $desc: the create was not applied after the deletes"
+  if [[ "$(head -n 1 <<<"$log")" != "apply" ]]; then
+    echo "FAIL: $desc: the create was not applied before cleanup"
     fail=1
   fi
 }
