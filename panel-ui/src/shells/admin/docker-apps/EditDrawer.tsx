@@ -102,9 +102,9 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
       const domain = values.domain ?? "";
       const body = {
         update_mode: values.update_mode,
-        cpu_limit: values.cpu_limit || undefined,
-        memory_limit: values.memory_limit || undefined,
-        pids_limit: values.pids_limit ?? undefined,
+        ...(values.cpu_limit !== (app.cpu_limit ?? "") ? { cpu_limit: values.cpu_limit ?? "" } : {}),
+        ...(values.memory_limit !== (app.memory_limit ?? "") ? { memory_limit: values.memory_limit ?? "" } : {}),
+        ...(values.pids_limit !== (app.pids_limit ?? undefined) ? { pids_limit: values.pids_limit ?? 0 } : {}),
         ...(domain !== (app.domain ?? "") || JSON.stringify(currentPorts) !== JSON.stringify(originalPorts)
           ? { domain, ports: currentPorts }
           : {}),
