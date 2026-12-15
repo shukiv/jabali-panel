@@ -5,11 +5,17 @@
 // clearly distinguishable in dark mode while scrolling.
 import { useEffect, useRef } from "react";
 import { Alert, Button } from "antd";
+import { useTranslation } from "react-i18next";
 
-import { getActAs, stopImpersonation } from "../impersonation";
+import { getActAs, stopImpersonation, type ActAsState } from "../impersonation";
 import { ClampedText } from "./ClampedText";
 
+export function impersonationExitPath(kind: ActAsState["kind"]): string {
+  return kind === "reseller" ? "/jabali-panel/customers" : "/jabali-admin/users";
+}
+
 export function ImpersonationBanner() {
+  const { t } = useTranslation();
   const actAs = getActAs();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -39,7 +45,7 @@ export function ImpersonationBanner() {
 
   const exit = async () => {
     await stopImpersonation();
-    window.location.assign("/jabali-admin/users");
+    window.location.assign(impersonationExitPath(actAs?.kind ?? "admin"));
   };
 
   return (
@@ -53,12 +59,12 @@ export function ImpersonationBanner() {
         style={{ background: "#fa8c16", borderBottom: "1px solid #ffc53d" }}
         message={
           <ClampedText lines={2} style={{ color: "#1f1300", fontWeight: 600 }}>
-            {`Viewing as ${actAs.username || actAs.id} — acting on this user's behalf. Every action is logged.`}
+            {t("impersonation.banner", { username: actAs.username || actAs.id })}
           </ClampedText>
         }
         action={
           <Button size="small" danger onClick={exit}>
-            Exit
+            {t("impersonation.exit")}
           </Button>
         }
       />

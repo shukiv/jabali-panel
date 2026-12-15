@@ -87,6 +87,7 @@ const ServerSettingsPage = lazy(() => import("./shells/admin/settings/ServerSett
 const AdminTerminal = lazy(() => import("./shells/admin/terminal/AdminTerminal").then((m) => ({ default: m.AdminTerminal })));
 const MyProfile = lazy(() => import("./shells/user/MyProfile").then((m) => ({ default: m.MyProfile })));
 const UserDashboard = lazy(() => import("./shells/user/UserDashboard").then((m) => ({ default: m.UserDashboard })));
+const CustomerRoute = lazy(() => import("./shells/user/customers/CustomerRoute").then((m) => ({ default: m.CustomerRoute })));
 const FileManagerPage = lazy(() => import("./shells/user/files/FileManagerPage").then((m) => ({ default: m.FileManagerPage })));
 const AdminFileManagerPage = lazy(() => import("./shells/admin/files/AdminFileManagerPage").then((m) => ({ default: m.AdminFileManagerPage })));
 const UserDomainList = lazy(() => import("./shells/user/domains/UserDomainList").then((m) => ({ default: m.UserDomainList })));
@@ -138,6 +139,7 @@ function KratosSettingsRedirect() {
   const target = isAdmin ? "/jabali-admin/profile" : "/jabali-panel/profile";
   return <Navigate to={`${target}${search}`} replace />;
 }
+
 
 
 const BrandingTitleApplier = () => {
@@ -375,6 +377,7 @@ const ThemedApp = () => {
           >
             <Route index element={<IndexRedirect to="dashboard" />} />
             <Route path="dashboard" element={<UserDashboard />} />
+            <Route path="customers" element={<CustomerRoute />} />
             {/* Profile stays reachable via the header dropdown — no
                 longer a sidebar entry as of the dashboard addition. */}
             <Route path="profile" element={<MyProfile />} />

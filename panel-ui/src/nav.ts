@@ -279,6 +279,13 @@ export const adminNav: NavItem[] = [
 
 export const userNav: NavItem[] = [
   {
+    key: "customers",
+    label: "nav.user.customers",
+    description: "nav.user.customers_desc",
+    icon: navIcon(TeamOutlined),
+    path: "/jabali-panel/customers",
+  },
+  {
     key: "dashboard",
     label: "nav.user.dashboard",
     icon: navIcon(HomeOutlined),
@@ -426,6 +433,12 @@ export type NavGroup = {
 
 export const userNavGroups: NavGroup[] = [
   {
+    key: "reseller",
+    label: "nav.user.group.reseller",
+    collapsible: false,
+    itemKeys: ["customers"],
+  },
+  {
     key: "hosting",
     label: "nav.user.group.hosting",
     collapsible: false,
@@ -452,6 +465,10 @@ export const userNavGroups: NavGroup[] = [
     itemKeys: ["ssh-keys", "api-tokens", "notifications", "php-settings"],
   },
 ];
+
+export function userNavForAuth(canManageCustomers: boolean): NavItem[] {
+  return canManageCustomers ? userNav : userNav.filter((item) => item.key !== "customers");
+}
 
 /** The label of the Application Manager's entry (key "python-apps"), which
  * names the runtimes that are on (ADR-0175: Python and Node.js apps share

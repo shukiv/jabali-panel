@@ -16,7 +16,7 @@ import { JabaliHeader } from "../components/JabaliHeader";
 import { JabaliTitle } from "../components/JabaliTitle";
 import { useTranslation } from "react-i18next";
 
-import { appManagerNavLabel, navGroupForKey, selectedNavKey, userNav, type NavItem } from "../nav";
+import { appManagerNavLabel, navGroupForKey, selectedNavKey, userNavForAuth, type NavItem } from "../nav";
 import { buildUserSidebarItems } from "./userSidebarItems";
 import { BreadcrumbProvider } from "../components/admin/BreadcrumbContext";
 import { RouteBreadcrumb } from "../components/admin/RouteBreadcrumb";
@@ -25,6 +25,7 @@ import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { useNavCounts, navCountForKey } from "../hooks/useNavCounts";
 import { navLabelWithBadge } from "./navBadge";
 import { QuickStartModal } from "./user/QuickStartModal";
+import { useAuth } from "../auth/AuthContext";
 
 const { Sider, Content } = Layout;
 
@@ -39,6 +40,7 @@ export function UserLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { mode } = useThemeMode();
+  const { canManageCustomers } = useAuth();
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   // screens.lg is undefined on the first render before AntD measures the
@@ -57,7 +59,7 @@ export function UserLayout() {
   // nav.label holds an i18n key (see src/locales/en/common.json).
   const { t } = useTranslation();
   const appsLabel = appManagerNavLabel(!!caps?.python_apps_enabled, !!caps?.node_apps_enabled);
-  const navForCaps = userNav.map((n) => (n.key === "python-apps" ? { ...n, label: appsLabel } : n));
+  const navForCaps = userNavForAuth(canManageCustomers).map((n) => (n.key === "python-apps" ? { ...n, label: appsLabel } : n));
   const visibleNav = navForCaps.filter((n) => {
     if (n.key === "python-apps") return !!caps?.python_apps_enabled || !!caps?.node_apps_enabled;
     if (n.key === "docker-apps") return !!caps?.docker_apps_user_enabled;

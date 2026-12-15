@@ -190,9 +190,10 @@ func meHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"id":       claims.UserID,
-		"email":    claims.Email,
-		"is_admin": authz.CanManageServer(authz.FromClaims(claims)),
+		"id":                   claims.UserID,
+		"email":                claims.Email,
+		"is_admin":             authz.CanManageServer(authz.FromClaims(claims)),
+		"can_manage_customers": authz.CanManageCustomers(authz.FromClaims(claims)),
 	})
 }
 
@@ -209,9 +210,10 @@ func meHandlerWithConfig(cfg MeHandlerConfig) gin.HandlerFunc {
 			return
 		}
 		resp := gin.H{
-			"id":       claims.UserID,
-			"email":    claims.Email,
-			"is_admin": authz.CanManageServer(authz.FromClaims(claims)),
+			"id":                   claims.UserID,
+			"email":                claims.Email,
+			"is_admin":             authz.CanManageServer(authz.FromClaims(claims)),
+			"can_manage_customers": authz.CanManageCustomers(authz.FromClaims(claims)),
 		}
 		// Surface the file-manager upload ceiling so the uploader can
 		// reject oversize files client-side with an accurate message

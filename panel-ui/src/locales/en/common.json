@@ -82,8 +82,11 @@
         "hosting": "Hosting",
         "services": "Services",
         "tools": "Tools",
-        "account": "Account"
-      }
+        "account": "Account",
+        "reseller": "Reseller"
+      },
+      "customers": "Customers",
+      "customers_desc": "Create and manage your customer accounts"
     }
   },
   "login": {
@@ -2147,5 +2150,81 @@
     "running": "running",
     "not_running": "not running",
     "save": "Save dedicated PHP master"
+  },
+  "customers": {
+    "title": "Customers",
+    "create": "Create customer",
+    "create_title": "Create customer",
+    "detail_title": "Customer details",
+    "search": "Search customers",
+    "load_error": "Could not load reseller overview",
+    "username": "Username",
+    "email": "Email",
+    "package": "Package",
+    "status": {
+      "active": "Active",
+      "by_you": "Suspended by you",
+      "by_admin": "Suspended by the administrator",
+      "with_reseller": "Suspended with your account"
+    },
+    "created": "Created",
+    "actions": "Actions",
+    "active": "Active",
+    "plan": {
+      "title": "Your plan",
+      "description": "Totals count the resources allocated by each customer’s package, not live usage. You can’t assign a package if it would take any total over your limit.",
+      "accounts": "Accounts allocated",
+      "disk": "Disk allocated (MB)",
+      "bandwidth": "Bandwidth allocated (MB)",
+      "allowed_packages": "Allowed packages"
+    },
+    "edit_names": "Edit names",
+    "change_package": "Change package",
+    "reset_password": "Reset password",
+    "reset_password_confirm": "Reset the password for {{name}}?",
+    "reset_2fa": "Reset 2FA",
+    "reset_2fa_confirm": "Reset 2FA for {{name}}?",
+    "reset_2fa_success": "2FA reset",
+    "suspend": "Suspend",
+    "suspend_confirm": "Suspend {{name}}?",
+    "unsuspend": "Unsuspend",
+    "unsuspend_confirm": "Unsuspend {{name}}?",
+    "delete": "Delete",
+    "delete_confirm": "Delete {{name}}?",
+    "deleted": "Customer deleted",
+    "admin_suspension_tooltip": "Only the server administrator can lift this suspension",
+    "login_as": "Log in as",
+    "create_error": "Could not create customer: {{detail}}",
+    "username_invalid": "Use 1–32 lowercase letters, digits, underscores, or hyphens; start with a letter or underscore.",
+    "password": "Password",
+    "generate": "Generate",
+    "copy_password": "Copy password",
+    "first_name": "First name",
+    "last_name": "Last name",
+    "package_required": "Choose a package",
+    "copied": "Copied",
+    "temporary_password_title": "Temporary password",
+    "password_once": "It won’t be shown again. Copy it now and share it securely.",
+    "usage": {
+      "disk": "Disk used",
+      "bandwidth": "Bandwidth used"
+    },
+    "errors": {
+      "package_not_allowed": "That package is not available to you.",
+      "reseller_quota_exceeded": "This would exceed your {{detail}} limit.",
+      "email_in_use": "That email is already in use.",
+      "customer_needs_package": "Choose a package for this customer.",
+      "reseller_suspended": "Your reseller account is suspended.",
+      "suspended_by_admin": "Only the server administrator can change this account.",
+      "username_taken": "That username is already in use.",
+      "email_taken": "That email is already in use.",
+      "customer_suspended": "Suspended customers can’t be entered."
+    },
+    "action_failed": "The action could not be completed.",
+    "name": "Name"
+  },
+  "impersonation": {
+    "banner": "Viewing as {{username}} — acting on this user’s behalf. Every action is logged.",
+    "exit": "Exit"
   }
 }
