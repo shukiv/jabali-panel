@@ -169,6 +169,13 @@ function normalizeError(err: AxiosError): AxiosError {
   return wrapped;
 }
 
+/** Return the same human-readable message the response interceptor exposes. */
+export function getApiErrorMessage(err: unknown): string {
+  if (axios.isAxiosError(err)) return normalizeError(err).message;
+  if (err instanceof Error && err.message) return err.message;
+  return "Request failed";
+}
+
 /**
  * Human-friendly messages for common backend error codes.
  * Falls back to the code with underscores replaced by spaces if not found.

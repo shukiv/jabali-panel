@@ -31,6 +31,7 @@ export type MeUser = {
   id: string;
   email: string;
   isAdmin: boolean;
+  canManageCustomers?: boolean;
   fullName?: string;
   username?: string;
 };
@@ -39,6 +40,7 @@ type MeResponse = {
   id: string;
   email: string;
   is_admin: boolean;
+  can_manage_customers?: boolean;
   /** GH #2164: the panel's clock (Server Settings timezone + date format). */
   timezone?: string;
   date_format?: string;
@@ -49,6 +51,7 @@ type MeResponse = {
 type AuthState = {
   user: MeUser | null;
   isAdmin: boolean;
+  canManageCustomers: boolean;
   isLoading: boolean;
   refresh: () => Promise<void>;
   logout: () => Promise<string | null>;
@@ -68,6 +71,7 @@ async function fetchMe(): Promise<MeUser | null> {
       id: data.id,
       email: data.email ?? "",
       isAdmin: data.is_admin === true,
+      canManageCustomers: data.can_manage_customers === true,
       fullName: data.full_name,
       username: data.username,
     };
@@ -120,6 +124,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       user: data ?? null,
       isAdmin: data?.isAdmin === true,
+      canManageCustomers: data?.canManageCustomers === true,
       isLoading,
       refresh,
       logout,

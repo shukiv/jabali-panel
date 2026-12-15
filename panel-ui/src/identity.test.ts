@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "./apiClient";
 import { clearIdentity, getIdentity } from "./identity";
 
-type MeResponse = { id: string; email: string; is_admin: boolean };
+type MeResponse = {
+  id: string;
+  email: string;
+  is_admin: boolean;
+  can_manage_customers?: boolean;
+};
 
 function meResponse(id: string, email: string, isAdmin: boolean): MeResponse {
   return { id, email, is_admin: isAdmin };
@@ -34,6 +39,7 @@ describe("identity", () => {
       id: "01K...",
       email: "a@b.c",
       isAdmin: true,
+      canManageCustomers: false,
     });
     expect(b).toBe(a);
     expect(spy).toHaveBeenCalledTimes(1);
@@ -53,6 +59,7 @@ describe("identity", () => {
       id: "x",
       email: "e",
       isAdmin: false,
+      canManageCustomers: false,
     });
     expect(a).toBe(b);
     expect(b).toBe(c);
@@ -79,6 +86,14 @@ describe("identity", () => {
     });
     const me = await getIdentity();
     expect(me?.isAdmin).toBe(false);
+  });
+
+  it("reads can_manage_customers from /me", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValue({
+      data: { ...meResponse("x", "e@x", false), can_manage_customers: true },
+    });
+    const me = await getIdentity();
+    expect(me?.canManageCustomers).toBe(true);
   });
 
   it("refetches after clearIdentity()", async () => {

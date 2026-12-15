@@ -11,12 +11,15 @@ import { clearIdentity } from "./identity";
 
 export const ACT_AS_KEY = "jabali_act_as";
 
-export type ActAsState = { id: string; username: string };
+export type ActAsState = { id: string; username: string; kind: "admin" | "reseller" };
 
 export function getActAs(): ActAsState | null {
   try {
     const raw = sessionStorage.getItem(ACT_AS_KEY);
-    return raw ? (JSON.parse(raw) as ActAsState) : null;
+    if (!raw) return null;
+    const state = JSON.parse(raw) as Partial<ActAsState>;
+    if (typeof state.id !== "string" || typeof state.username !== "string") return null;
+    return { id: state.id, username: state.username, kind: state.kind === "reseller" ? "reseller" : "admin" };
   } catch {
     return null;
   }
@@ -34,10 +37,21 @@ export async function startImpersonation(userId: string): Promise<ActAsState> {
     id: string;
     target_username: string;
   }>("/admin/impersonation", { user_id: userId });
-  const state: ActAsState = { id: data.id, username: data.target_username };
+  const state: ActAsState = { id: data.id, username: data.target_username, kind: "admin" };
   setActAs(state);
   // Codeberg #4: drop the cached /me so RequireAdmin re-resolves against the
   // now-effective (tenant, act-as header) identity instead of the stale admin.
+  clearIdentity();
+  return state;
+}
+
+export async function startCustomerImpersonation(customerId: string): Promise<ActAsState> {
+  if (getActAs()) await stopImpersonation();
+  const { data } = await apiClient.post<{ id: string; target_username: string }>(
+    `/reseller/customers/${customerId}/login-as`,
+  );
+  const state: ActAsState = { id: data.id, username: data.target_username, kind: "reseller" };
+  setActAs(state);
   clearIdentity();
   return state;
 }
@@ -52,7 +66,7 @@ export async function stopImpersonation(): Promise<void> {
   clearIdentity();
   if (s) {
     try {
-      await apiClient.delete(`/admin/impersonation/${s.id}`);
+      await apiClient.delete(`${s.kind === "reseller" ? "/reseller" : "/admin"}/impersonation/${s.id}`);
     } catch {
       // idempotent — grant may already be expired/gone
     }

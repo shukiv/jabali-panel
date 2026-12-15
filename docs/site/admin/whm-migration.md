@@ -23,7 +23,7 @@ The WHM ingest:
 3. For each user, runs the [cPanel pipeline](./cpanel-migration.md) with the chosen target package.
 4. Reports per-user success / failure plus a server-wide summary.
 
-Resellers are flattened: each reseller-owned account becomes a panel user with no parent-child relationship (the panel has no reseller construct).
+Resellers are flattened: each reseller-owned account becomes a panel user with no parent. To restore the relationship, make the reseller's account a reseller, give each account one of its allowed packages, and attach it (see [Resellers](./users.md#resellers)).
 
 ## Operator workflow
 

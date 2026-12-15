@@ -5384,9 +5384,18 @@ paths:
         The signed-in user. Also carries the panel's clock for the SPA (GH #2164):
         timezone (IANA name of the Server Settings timezone, else the OS zone,
         else UTC) and date_format (the dayjs pattern the admin picked). Every
-        timestamp in the API itself stays UTC ISO 8601.
+        timestamp in the API itself stays UTC ISO 8601. can_manage_customers
+        is true only for reseller claims that may manage customer accounts.
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200":
+          description: Identity and capability flags for the signed-in user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  can_manage_customers: { type: boolean, description: "True only for a non-impersonated reseller." }
 
   /me/activity:
     get:

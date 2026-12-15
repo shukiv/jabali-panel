@@ -29,7 +29,7 @@ For server-wide migration, produce a separate cpmove per account or feed a WHM-l
 
 ## What is not migrated
 
-- WHMCS / Reseller-only configuration (Jabali has no reseller construct).
+- WHMCS and reseller-level settings. Reseller-owned accounts migrate as ordinary accounts; to put them back under a reseller, see [Resellers](./users.md#resellers).
 - cPanel "Backup Manager" snapshots (use the new panel's [Backups](./backups.md) going forward).
 - Spamassassin per-mailbox rules (Stalwart handles spam scoring server-side).
 - Apache `.htaccess` files referencing modules nginx does not have (mod_rewrite is supported via the nginx vhost template; mod_php directives are dropped).

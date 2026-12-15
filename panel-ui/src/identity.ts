@@ -22,6 +22,7 @@ export type Identity = {
   id: string;
   email: string;
   isAdmin: boolean;
+  canManageCustomers?: boolean;
   username?: string;
   fullName?: string;
   nameFirst?: string;
@@ -38,6 +39,7 @@ type MeResponse = {
   id: string;
   email: string;
   is_admin: boolean;
+  can_manage_customers?: boolean;
   username?: string;
   full_name?: string;
   name_first?: string;
@@ -76,6 +78,7 @@ export async function getIdentity(): Promise<Identity | null> {
         id: data.id,
         email: data.email ?? "",
         isAdmin: data.is_admin === true,
+        canManageCustomers: data.can_manage_customers === true,
         username: data.username,
         fullName: data.full_name,
         nameFirst: data.name_first,

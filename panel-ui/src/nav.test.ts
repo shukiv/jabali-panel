@@ -6,6 +6,7 @@ import {
   selectedNavKey,
   userNav,
   userNavGroups,
+  userNavForAuth,
 } from "./nav";
 
 // ADR-0175: one Application Manager entry, named for the runtimes that are on.
@@ -79,5 +80,12 @@ describe("userNavGroups", () => {
     expect(navGroupForKey("domains")?.key).toBe("hosting");
     // Dashboard has no group.
     expect(navGroupForKey("dashboard")).toBeUndefined();
+  });
+});
+
+describe("reseller customer navigation", () => {
+  it("hides Customers from non-resellers and shows it to resellers", () => {
+    expect(userNavForAuth(false).some((item) => item.key === "customers")).toBe(false);
+    expect(userNavForAuth(true).some((item) => item.key === "customers")).toBe(true);
   });
 });
