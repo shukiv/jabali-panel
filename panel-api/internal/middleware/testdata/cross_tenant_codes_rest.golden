@@ -1,3 +1,5 @@
+DELETE /api/v1/admin/users/:id/reseller  A=403 forbidden  B=403 forbidden  admin=422 not_reseller
+DELETE /api/v1/admin/users/:id/reseller/customers/:customer_id  A=403 forbidden  B=403 forbidden  admin=404 customer_not_found
 DELETE /api/v1/logs/access/:stream_key  A=404 stream not found  B=204   admin=204 
 DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found  admin=404 schedule_not_found
@@ -15,6 +17,7 @@ GET /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=200
 GET /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress/drop-events  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress/drops-24h  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/reseller  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/slice-status  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/ssh-forwarding  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/logs/stream/:stream_key  A=400 invalid stream key  B=400 invalid stream key  admin=400 invalid stream key
@@ -74,6 +77,8 @@ POST /api/v1/admin/users/:id/2fa/reset  A=403 forbidden  B=403 forbidden  admin=
 POST /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=201 
 POST /api/v1/admin/users/:id/password/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
 POST /api/v1/admin/users/:id/rename  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/users/:id/reseller  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+POST /api/v1/admin/users/:id/reseller/customers  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/users/:id/ssh-forwarding  A=403 forbidden  B=403 forbidden  admin=200 
 POST /api/v1/admin/users/:id/suspend  A=403 forbidden  B=403 forbidden  admin=200 
 POST /api/v1/admin/users/:id/unsuspend  A=403 forbidden  B=403 forbidden  admin=200 
@@ -106,6 +111,8 @@ POST /api/v1/users/:id/redis-access/keys/delete  A=403 forbidden  B=403 forbidde
 POST /api/v1/users/:id/reprovision  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
 POST /api/v1/users/:id/usage/measure-disk  A=403 forbidden  B=200   admin=200 
 PUT /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=400 invalid_body
+PUT /api/v1/admin/users/:id/reseller/packages  A=403 forbidden  B=403 forbidden  admin=422 not_reseller
+PUT /api/v1/admin/users/:id/reseller/quota  A=403 forbidden  B=403 forbidden  admin=422 not_reseller
 PUT /api/v1/me/backup-schedule  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
 PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
 PUT /api/v1/me/backups/exclusions  A=200   B=200   admin=200 
