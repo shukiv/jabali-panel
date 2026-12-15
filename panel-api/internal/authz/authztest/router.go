@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/alicebob/miniredis/v2"
@@ -25,7 +26,9 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/app"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // recordingAgent answers every command with {} and records it.
@@ -74,7 +77,7 @@ func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"active":true,"identity":{"id":%q,"traits":{"email":"%s@example.test"}}}`, cookie.Value, cookie.Value)
+			_, _ = fmt.Fprintf(w, `{"active":true,"authenticated_at":%q,"identity":{"id":%q,"traits":{"email":"%s@example.test"}}}`, time.Now().UTC().Format(time.RFC3339Nano), cookie.Value, cookie.Value)
 		}))
 	})
 	w := &World{
@@ -145,11 +148,50 @@ func buildDeps(w *World) (app.Deps, error) {
 		}
 	}
 	deps.QuotaMount = "/home"
+	deps.Resellers = resellerHarnessRepo{World: w}
+	deps.ResellerReads = resellerHarnessReads{World: w}
 	// A real reconciler, never started: Schedule only marks a key dirty (a
 	// zero one panics in a handler's goroutine, outside gin's recovery).
 	deps.Reconciler = reconciler.New(deps.Domains, deps.Users, recordingAgent{w}, deps.Log, reconciler.Config{})
 	wireReconciler(deps.Reconciler, fakes, recordingAgent{w}, deps.Log)
 	return deps, nil
+}
+
+// The reseller routes are mounted against these fixture repositories so the
+// authorization sweep reaches their ownership checks without SQL state.
+type resellerHarnessRepo struct {
+	repository.ResellerRepository
+	World *World
+}
+
+func (r resellerHarnessRepo) IsCustomerOf(_ context.Context, resellerID, userID string) (bool, error) {
+	return (resellerID == Reseller1 && userID == Customer1) || (resellerID == Reseller2 && userID == Customer2), nil
+}
+func (resellerHarnessRepo) GetQuota(context.Context, string) (models.ResellerQuota, error) {
+	return models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 1000, MaxBandwidthMB: 1000}, nil
+}
+func (resellerHarnessRepo) AllowedPackages(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (resellerHarnessRepo) SetCustomerPackage(context.Context, string, *string) error { return nil }
+func (resellerHarnessRepo) SetCustomerSuspendedByReseller(context.Context, string, bool) error {
+	return nil
+}
+func (resellerHarnessRepo) CreateCustomer(context.Context, string, *models.User) error { return nil }
+
+type resellerHarnessReads struct {
+	repository.ResellerReadRepository
+	World *World
+}
+
+func (resellerHarnessReads) Allocated(context.Context, string) (models.ResellerAllocation, error) {
+	return models.ResellerAllocation{}, nil
+}
+func (resellerHarnessReads) ListCustomers(context.Context, string) ([]models.ResellerCustomer, error) {
+	return []models.ResellerCustomer{}, nil
+}
+func (resellerHarnessReads) ListCustomersPage(context.Context, string, string, int, int) ([]models.User, int64, error) {
+	return []models.User{}, 0, nil
 }
 
 // wireReconciler calls each With* method of the reconciler whose arguments

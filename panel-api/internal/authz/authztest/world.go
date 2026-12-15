@@ -30,9 +30,9 @@ const (
 	BPrefix   = "01JB"
 	Marker    = "bsecret"
 	Reseller1 = "01JDDDDDDDDDDDDDDDDDDDDD"
-	Customer1 = "01JEEEEEEEEEEEEEEEEEEEEE" // Customer1 belongs to Reseller1 in the harness fixtures.
+	Customer1 = "01JEEEEEEEEEEEEEEEEEEEEEEE" // Customer1 belongs to Reseller1 in the harness fixtures.
 	Reseller2 = "01JFFFFFFFFFFFFFFFFFFFFF"
-	Customer2 = "01JGGGGGGGGGGGGGGGGGGGGG" // Customer2 belongs to Reseller2 in the harness fixtures.
+	Customer2 = "01JGGGGGGGGGGGGGGGGGGGGGGG" // Customer2 belongs to Reseller2 in the harness fixtures.
 
 	// MissingPrefix starts an id that names no row: a lookup of it finds
 	// nothing, as the real repository would for an id that does not exist.

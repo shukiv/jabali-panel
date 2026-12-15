@@ -75,6 +75,14 @@ func (h *userHandler) suspend(c *gin.Context) {
 		return
 	}
 	if res.AlreadySuspended {
+		// Any admin suspend takes ownership, even when another actor had
+		// already suspended this account.
+		if h.cfg.Resellers != nil {
+			if err := h.cfg.Resellers.SetCustomerSuspendedByReseller(ctx, user.ID, false); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+				return
+			}
+		}
 		resp := gin.H{"ok": true, "already_suspended": true, "domains_disabled": int64(0)}
 		if len(res.CustomerErrors) > 0 {
 			resp["customer_errors"] = res.CustomerErrors

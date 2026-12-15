@@ -91,11 +91,17 @@ func newUserSuspendCmd() *cobra.Command {
 				return fmt.Errorf("refusing to suspend admin user %q — demote first via the admin panel", id)
 			}
 
-			res, err := userops.Suspend(ctx, cliSuspendDeps(), u, reason)
+			deps := cliSuspendDeps()
+			res, err := userops.Suspend(ctx, deps, u, reason)
 			if err != nil {
 				return err
 			}
 			if res.AlreadySuspended {
+				if deps.Resellers != nil {
+					if err := deps.Resellers.SetCustomerSuspendedByReseller(ctx, u.ID, false); err != nil {
+						return fmt.Errorf("clear reseller suspension owner: %w", err)
+					}
+				}
 				fmt.Printf("user %s is already suspended\n", id)
 				cliPrintWarnings(res.CustomerErrors...)
 				return nil

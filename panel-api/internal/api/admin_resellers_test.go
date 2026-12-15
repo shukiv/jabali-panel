@@ -173,6 +173,9 @@ func (f resellerReadsTestFake) Allocated(context.Context, string) (models.Resell
 func (f resellerReadsTestFake) ListCustomers(context.Context, string) ([]models.ResellerCustomer, error) {
 	return f.customers, nil
 }
+func (f resellerReadsTestFake) ListCustomersPage(context.Context, string, string, int, int) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
 
 func TestAdminResellerStateShapes(t *testing.T) {
 	username := "reseller"

@@ -226,6 +226,9 @@ tags:
     description: Scheduled jobs Jabali installs on the server (Admin → Cron Jobs → System jobs). Admin only.
   - name: Updates
     description: Admin self-update + diagnostics.
+  - name: Reseller Customers
+    description: Customer accounts managed by the authenticated reseller.
+
 
 # ---------------------------------------------------------------- security ---
 components:
@@ -9481,3 +9484,128 @@ paths:
         "403": { description: "No session, a cross-origin request, or admin cannot open another user's database" }
         "404": { description: "not_found (missing or owned by another account)" }
         "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }
+
+  /reseller/overview:
+    get:
+      tags: [Reseller Customers]
+      summary: Get reseller quota and allocated totals
+      responses:
+        "200": { description: "Quota, allocated totals, and allowed packages" }
+        "403": { description: Caller is not an active reseller }
+  /reseller/customers:
+    get:
+      tags: [Reseller Customers]
+      summary: List reseller customers
+      parameters:
+        - { in: query, name: search, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1 } }
+        - { in: query, name: page_size, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200": { description: Paginated customer rows }
+        "403": { description: Caller is not an active reseller }
+    post:
+      tags: [Reseller Customers]
+      summary: Create a customer account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, package_id]
+              properties:
+                email: { type: string, format: email }
+                username: { type: string }
+                password: { type: string }
+                name_first: { type: string }
+                name_last: { type: string }
+                package_id: { type: string, minLength: 26, maxLength: 26 }
+      responses:
+        "201": { description: Created customer row }
+        "422": { description: Validation or quota failure }
+  /reseller/customers/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } }
+    get:
+      tags: [Reseller Customers]
+      summary: Get a customer account and usage
+      responses:
+        "200": { description: Customer row and usage }
+        "404": { description: Customer not found }
+    patch:
+      tags: [Reseller Customers]
+      summary: Update customer names
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name_first: { type: string }
+                name_last: { type: string }
+      responses:
+        "200": { description: Updated customer row }
+        "404": { description: Customer not found }
+    delete:
+      tags: [Reseller Customers]
+      summary: Delete a customer account
+      responses:
+        "204": { description: Customer deleted }
+        "409": { description: Customer suspended by administrator }
+  /reseller/customers/{id}/package:
+    put:
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      tags: [Reseller Customers]
+      summary: Change a customer's package
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package_id]
+              properties:
+                package_id: { type: string, minLength: 26, maxLength: 26 }
+      responses:
+        "200": { description: Updated customer row }
+        "422": { description: Package or quota failure }
+  /reseller/customers/{id}/password/reset:
+    post:
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      tags: [Reseller Customers]
+      summary: Reset a customer's password
+      responses:
+        "200": { description: "Temporary password, returned once" }
+        "404": { description: Customer not found }
+  /reseller/customers/{id}/2fa/reset:
+    post:
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      tags: [Reseller Customers]
+      summary: Reset customer multi-factor credentials
+      responses:
+        "200": { description: Reset complete }
+        "404": { description: Customer not found }
+  /reseller/customers/{id}/suspend:
+    post:
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      tags: [Reseller Customers]
+      summary: Suspend a customer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 255 }
+      responses:
+        "200": { description: Suspension state }
+        "422": { description: Invalid reason }
+  /reseller/customers/{id}/unsuspend:
+    post:
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } } ]
+      tags: [Reseller Customers]
+      summary: Unsuspend a customer suspended by this reseller
+      responses:
+        "200": { description: Unsuspended }
+        "409": { description: Customer suspended by administrator }

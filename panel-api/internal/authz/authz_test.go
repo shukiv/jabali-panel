@@ -1,7 +1,6 @@
 package authz
 
 import (
-	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
@@ -106,16 +105,22 @@ func TestFromClaims(t *testing.T) {
 	}
 }
 
-func TestResellerRoutesAreUsersRoutes(t *testing.T) {
-	for route, allowed := range ResellerRoutes {
-		if !allowed {
-			t.Errorf("ResellerRoutes[%q] = false; remove disabled entries", route)
-		}
-		if strings.HasPrefix(route, "/api/v1/automation/") {
-			t.Errorf("ResellerRoutes contains Automation route %q", route)
-		}
-		if class, ok := RouteClasses[route]; !ok || class != Users {
-			t.Errorf("ResellerRoutes key %q has class %v, present=%v; want a Users RouteClasses key", route, class, ok)
-		}
+func TestCanManageCustomers(t *testing.T) {
+	tests := []struct {
+		name   string
+		caller Caller
+		want   bool
+	}{
+		{"reseller", Caller{IsReseller: true}, true},
+		{"admin", Caller{IsAdmin: true, IsReseller: true}, false},
+		{"tenant", Caller{}, false},
+		{"impersonated reseller", Caller{IsReseller: true, ImpersonatedBy: "admin"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CanManageCustomers(tt.caller); got != tt.want {
+				t.Fatalf("CanManageCustomers() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

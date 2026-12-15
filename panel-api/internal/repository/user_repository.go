@@ -389,10 +389,12 @@ func (r *userRepo) SetSuspended(ctx context.Context, id string, suspended bool, 
 		now := time.Now().UTC()
 		patch["suspended_at"] = &now
 		patch["suspend_reason"] = reason
+		patch["suspended_by_reseller"] = false
 	} else {
 		patch["suspended_at"] = gorm.Expr("NULL")
 		patch["suspend_reason"] = ""
 		patch["suspended_with_reseller"] = false
+		patch["suspended_by_reseller"] = false
 	}
 	res := r.db.WithContext(ctx).
 		Model(&models.User{}).

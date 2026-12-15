@@ -61,6 +61,12 @@ func CanManageServer(c Caller) bool {
 	return c.IsAdmin
 }
 
+// CanManageCustomers reports whether an authenticated reseller may manage
+// customer accounts. Impersonated requests never inherit reseller authority.
+func CanManageCustomers(c Caller) bool {
+	return c.IsReseller && !c.IsAdmin && c.ImpersonatedBy == ""
+}
+
 // CanBypassTenantPHPPolicy reports whether the caller may set a domain's
 // PHP directives free of the owner's package PHP settings policy: an admin,
 // or an act-as session (ADR-0128, "Exception: per-domain PHP settings

@@ -295,8 +295,8 @@ func TestAttachCustomerLocksAndSetsParentInTransaction(t *testing.T) {
 	mock.ExpectQuery("(?s)SELECT COUNT\\(\\*\\) AS accounts.*FROM users AS c.*").
 		WithArgs("reseller").
 		WillReturnRows(sqlmock.NewRows([]string{"accounts", "disk", "bandwidth"}).AddRow(0, 0, 0))
-	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
-		WithArgs("reseller", false, sqlmock.AnyArg(), "customer").
+	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs("reseller", false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
@@ -329,8 +329,8 @@ func TestAttachCustomerPersistsParentInTransaction(t *testing.T) {
 	mock.ExpectQuery("(?s)SELECT COUNT\\(\\*\\) AS accounts.*FROM users AS c.*").
 		WithArgs("reseller").
 		WillReturnRows(sqlmock.NewRows([]string{"accounts", "disk", "bandwidth"}).AddRow(0, 0, 0))
-	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
-		WithArgs("reseller", false, sqlmock.AnyArg(), "customer").
+	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs("reseller", false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
@@ -343,8 +343,8 @@ func TestSetParentClearsResellerSuspensionMarker(t *testing.T) {
 	gdb, mock, raw := newMockDB(t)
 	defer raw.Close()
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
-		WithArgs(nil, false, sqlmock.AnyArg(), "customer").
+	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs(nil, false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	err := repository.NewResellerRepository(gdb).SetParent(context.Background(), "customer", nil)

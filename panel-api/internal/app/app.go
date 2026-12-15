@@ -45,10 +45,12 @@ import (
 // argument list short. Anything a handler family needs — Kratos client,
 // repositories — plugs in here.
 type Deps struct {
-	KratosClient *kratosclient.Client
-	Users        repository.UserRepository
-	Packages     repository.PackageRepository
-	Domains      repository.DomainRepository
+	KratosClient  *kratosclient.Client
+	Users         repository.UserRepository
+	Packages      repository.PackageRepository
+	Resellers     repository.ResellerRepository
+	ResellerReads repository.ResellerReadRepository
+	Domains       repository.DomainRepository
 	// DomainTeardowns persists the JAB-236 tombstones for durable domain
 	// deletion (REST + billing cascade + reconciler retry sweep).
 	DomainTeardowns     repository.DomainTeardownRepository
@@ -859,8 +861,24 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			})
 		}
 
+		var resellerUsage *api.UserLimitsHandlerConfig
 		if deps.Users != nil {
-			api.RegisterUserRoutes(v1, api.UserHandlerConfig{
+			resellerRepo := deps.Resellers
+			if resellerRepo == nil && deps.DB != nil {
+				resellerRepo = repository.NewResellerRepository(deps.DB)
+			}
+			resellerReads := deps.ResellerReads
+			if resellerReads == nil && deps.DB != nil {
+				resellerReads = repository.NewResellerReadRepository(deps.DB)
+			}
+			if deps.LimitOverrides != nil {
+				resellerUsage = &api.UserLimitsHandlerConfig{
+					Users: deps.Users, Packages: deps.Packages, LimitOverrides: deps.LimitOverrides,
+					Agent: deps.Agent, QuotaMount: deps.QuotaMount,
+					DiskSnapshots: repository.NewDiskUsageSnapshotRepository(deps.DB),
+				}
+			}
+			userCfg := api.UserHandlerConfig{
 				AppSecSync:      appsecops.HostSync(wafDeps),
 				Repo:            deps.Users,
 				Agent:           deps.Agent,
@@ -882,7 +900,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				Mailboxes:       deps.Mailboxes,
 				Packages:        deps.Packages,
-				Resellers:       repository.NewResellerRepository(deps.DB),
+				Resellers:       resellerRepo,
 				Reconciler:      deps.Reconciler,
 				Log:             deps.Log,
 				Redis:           deps.Redis,
@@ -892,11 +910,16 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				KratosClient: deps.KratosClient,
 				// Suspend removes the user's mail app passwords at once.
 				MailCredentials: deps.MailCredentials,
-			})
-			if deps.DB != nil && deps.Packages != nil {
-				resellers := repository.NewResellerRepository(deps.DB)
+			}
+			api.RegisterUserRoutes(v1, userCfg)
+			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
+				api.RegisterResellerCustomerRoutes(v1, api.ResellerCustomerHandlerConfig{
+					Users: userCfg, Reads: resellerReads, Usage: resellerUsage,
+				})
+			}
+			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
 				api.RegisterAdminResellerRoutes(v1, api.AdminResellerHandlerConfig{
-					Users: deps.Users, Resellers: resellers, Reads: repository.NewResellerReadRepository(deps.DB),
+					Users: deps.Users, Resellers: resellerRepo, Reads: resellerReads,
 					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
 					KratosClient: deps.KratosClient,
 				})
@@ -914,16 +937,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// present — a pre-M18 deployment with no LimitOverrides repo
 		// simply won't expose the endpoints.
 		if deps.Users != nil && deps.Packages != nil && deps.LimitOverrides != nil {
-			api.RegisterUserLimitsRoutes(v1, api.UserLimitsHandlerConfig{
-				Users:          deps.Users,
-				Packages:       deps.Packages,
-				LimitOverrides: deps.LimitOverrides,
-				Agent:          deps.Agent,
-				QuotaMount:     deps.QuotaMount,
-				// Lets the dashboard usage card prefer the Disk Usage page's
-				// `du` figure over the POSIX quota for the disk metric (GH #1439).
-				DiskSnapshots: repository.NewDiskUsageSnapshotRepository(deps.DB),
-			})
+			api.RegisterUserLimitsRoutes(v1, *resellerUsage)
 		}
 		if deps.Domains != nil {
 			api.RegisterDomainRoutes(v1, api.DomainHandlerConfig{

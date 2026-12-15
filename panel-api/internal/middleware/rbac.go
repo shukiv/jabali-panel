@@ -31,6 +31,23 @@ func RequireAdmin() gin.HandlerFunc {
 	}
 }
 
+// RequireReseller returns a middleware that admits only a non-impersonated
+// reseller caller. It must follow RequireAuth, like RequireAdmin.
+func RequireReseller() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims := ginctx.Claims(c)
+		if claims == nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
+			return
+		}
+		if !authz.CanManageCustomers(authz.FromClaims(claims)) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			return
+		}
+		c.Next()
+	}
+}
+
 // requireAdminDenied is called for each request RequireAdmin refuses to a
 // non-admin. Only this package's tests set it (export_test.go), to learn
 // which routes are admin-only (ADR "central authorization"); it is nil in

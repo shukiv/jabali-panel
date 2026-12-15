@@ -4,6 +4,7 @@ package db_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -128,4 +129,88 @@ func TestResellerAttachConcurrentAccountQuota(t *testing.T) {
 	n, err := resellers.CountCustomers(ctx, resellerID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
+}
+
+func TestResellerCreateCustomerAtomicQuota(t *testing.T) {
+	gdb := resellerTestDB(t)
+	ctx := context.Background()
+	resellerID := seedAccount(t, gdb, "createowner", false, true, nil)
+	packageID := seedPackage(t, gdb, "create-package")
+	require.NoError(t, gdb.Model(&models.HostingPackage{}).Where("id = ?", packageID).Updates(map[string]any{"disk_quota_mb": uint32(100), "bandwidth_quota_mb": uint32(200)}).Error)
+	resellers := repository.NewResellerRepository(gdb)
+	require.NoError(t, resellers.SetQuota(ctx, models.ResellerQuota{ResellerID: resellerID, MaxAccounts: 1, MaxDiskMB: 100, MaxBandwidthMB: 200}))
+	require.NoError(t, resellers.SetAllowedPackages(ctx, resellerID, []string{packageID}))
+
+	users := []models.User{}
+	for _, username := range []string{"createone", "createtwo"} {
+		name := username
+		users = append(users, models.User{ID: ids.NewULID(), Email: username + "@example.com", Username: &name, PasswordHash: "x", PackageID: &packageID})
+	}
+	var wg sync.WaitGroup
+	results := make(chan error, len(users))
+	for i := range users {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); results <- resellers.CreateCustomer(ctx, resellerID, &users[i]) }(i)
+	}
+	wg.Wait()
+	close(results)
+	succeeded := 0
+	for err := range results {
+		if err == nil {
+			succeeded++
+		}
+	}
+	require.Equal(t, 1, succeeded, "the reseller row lock must serialize creates against allocated quota")
+	count, err := resellers.CountCustomers(ctx, resellerID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	for _, u := range users {
+		if u.ParentUserID == nil {
+			continue
+		}
+		created, findErr := repository.NewUserRepository(gdb).FindByID(ctx, u.ID)
+		require.NoError(t, findErr)
+		require.Equal(t, resellerID, *created.ParentUserID)
+		require.Equal(t, packageID, *created.PackageID)
+	}
+}
+
+func TestResellerCreateCustomerRejectsInvalidAllocation(t *testing.T) {
+	gdb := resellerTestDB(t)
+	ctx := context.Background()
+	resellers := repository.NewResellerRepository(gdb)
+	type setup struct {
+		name            string
+		quota           models.ResellerQuota
+		disk, bandwidth uint32
+		suspended       bool
+		allowed         bool
+		want            error
+	}
+	cases := []setup{
+		{name: "package not allowed", quota: models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 1000, MaxBandwidthMB: 1000}, disk: 100, bandwidth: 200, want: repository.ErrPackageNotAllowed},
+		{name: "account quota", quota: models.ResellerQuota{MaxAccounts: 0, MaxDiskMB: 1000, MaxBandwidthMB: 1000}, disk: 100, bandwidth: 200, allowed: true, want: repository.ErrQuotaAccounts},
+		{name: "disk quota", quota: models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 99, MaxBandwidthMB: 1000}, disk: 100, bandwidth: 200, allowed: true, want: repository.ErrQuotaDisk},
+		{name: "bandwidth quota", quota: models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 1000, MaxBandwidthMB: 199}, disk: 100, bandwidth: 200, allowed: true, want: repository.ErrQuotaBandwidth},
+		{name: "unlimited package", quota: models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 1000, MaxBandwidthMB: 1000}, disk: 0, bandwidth: 200, allowed: true, want: repository.ErrPackageUnlimited},
+		{name: "suspended reseller", quota: models.ResellerQuota{MaxAccounts: 10, MaxDiskMB: 1000, MaxBandwidthMB: 1000}, disk: 100, bandwidth: 200, allowed: true, suspended: true, want: repository.ErrResellerSuspended},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resellerID := seedAccount(t, gdb, fmt.Sprintf("createinvalidr%d", i), false, true, nil)
+			packageID := seedPackage(t, gdb, fmt.Sprintf("createinvalidp%d", i))
+			require.NoError(t, gdb.Model(&models.HostingPackage{}).Where("id = ?", packageID).Updates(map[string]any{"disk_quota_mb": tc.disk, "bandwidth_quota_mb": tc.bandwidth}).Error)
+			tc.quota.ResellerID = resellerID
+			require.NoError(t, resellers.SetQuota(ctx, tc.quota))
+			if tc.allowed {
+				require.NoError(t, resellers.SetAllowedPackages(ctx, resellerID, []string{packageID}))
+			}
+			if tc.suspended {
+				require.NoError(t, gdb.Model(&models.User{}).Where("id = ?", resellerID).Update("suspended", true).Error)
+			}
+			username := fmt.Sprintf("createinvalidc%d", i)
+			err := resellers.CreateCustomer(ctx, resellerID, &models.User{ID: ids.NewULID(), Email: username + "@example.com", Username: &username, PasswordHash: "x", PackageID: &packageID})
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }
