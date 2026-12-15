@@ -86,12 +86,44 @@ func (f fakeParentReseller) AttachCustomer(_ context.Context, resellerID, id str
 
 type fakeSuspendDomains struct {
 	repository.DomainRepository
-	affected int64
-	lastEn   bool
+	affected      int64
+	lastSuspend   bool
+	lastUnsuspend bool
+	rows          []models.Domain
 }
 
-func (f *fakeSuspendDomains) BulkSetEnabledByUserID(_ context.Context, _ string, enabled bool) (int64, error) {
-	f.lastEn = enabled
+func (f *fakeSuspendDomains) SuspendByUserID(_ context.Context, userID string) (int64, error) {
+	f.lastSuspend = true
+	count := int64(0)
+	for i := range f.rows {
+		if f.rows[i].UserID == userID && f.rows[i].IsEnabled {
+			f.rows[i].IsEnabled = false
+			f.rows[i].AccountSuspended = true
+			count++
+		}
+	}
+	if len(f.rows) > 0 {
+		return count, nil
+	}
+	return f.affected, nil
+}
+
+func (f *fakeSuspendDomains) UnsuspendByUserID(_ context.Context, userID string) (int64, error) {
+	f.lastUnsuspend = true
+	count := int64(0)
+	for i := range f.rows {
+		if f.rows[i].UserID != userID || !f.rows[i].AccountSuspended {
+			continue
+		}
+		if !f.rows[i].IsQuotaSuspended {
+			f.rows[i].IsEnabled = true
+			count++
+		}
+		f.rows[i].AccountSuspended = false
+	}
+	if len(f.rows) > 0 {
+		return count, nil
+	}
 	return f.affected, nil
 }
 
@@ -125,8 +157,8 @@ func TestSuspend_FullCascade(t *testing.T) {
 	if users.setSuspendCalls != 1 || !users.lastSetVal || users.lastSetReason != "spam" {
 		t.Errorf("SetSuspended not called with (true,'spam'): calls=%d val=%v reason=%q", users.setSuspendCalls, users.lastSetVal, users.lastSetReason)
 	}
-	if res.DomainsDisabled != 3 || doms.lastEn {
-		t.Errorf("domains: disabled=%d lastEnabled=%v, want 3 + false", res.DomainsDisabled, doms.lastEn)
+	if res.DomainsDisabled != 3 || !doms.lastSuspend {
+		t.Errorf("domains: disabled=%d suspendCalled=%v, want 3 + call", res.DomainsDisabled, doms.lastSuspend)
 	}
 	// OS cascade fired for the linux user.
 	// JAB-254: suspension now also locks the tenant's FTP/SFTP aliases.
@@ -183,11 +215,37 @@ func TestUnsuspend_ReversesCascade(t *testing.T) {
 	if users.setSuspendCalls != 1 || users.lastSetVal {
 		t.Errorf("SetSuspended not called with false: calls=%d val=%v", users.setSuspendCalls, users.lastSetVal)
 	}
-	if res.DomainsEnabled != 2 || !doms.lastEn {
-		t.Errorf("domains: enabled=%d lastEnabled=%v, want 2 + true", res.DomainsEnabled, doms.lastEn)
+	if res.DomainsEnabled != 2 || !doms.lastUnsuspend {
+		t.Errorf("domains: enabled=%d unsuspendCalled=%v, want 2 + call", res.DomainsEnabled, doms.lastUnsuspend)
 	}
 	if len(ag.calls) != 2 || ag.calls[0].method != "user.unsuspend" || ag.calls[1].method != "mail.auth_cache.flush" {
 		t.Errorf("agent calls = %+v, want user.unsuspend then mail.auth_cache.flush", ag.calls)
+	}
+}
+
+func TestSuspendUnsuspendPreservesDomainDisableReasons(t *testing.T) {
+	users := &fakeSuspendUsers{}
+	doms := &fakeSuspendDomains{rows: []models.Domain{
+		{ID: "normal", UserID: "u1", IsEnabled: true},
+		{ID: "manual", UserID: "u1", IsEnabled: false},
+		{ID: "quota", UserID: "u1", IsEnabled: false, IsQuotaSuspended: true},
+	}}
+	u := &models.User{ID: "u1"}
+	if _, err := Suspend(context.Background(), Deps{Users: users, Domains: doms}, u, "test"); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	u.Suspended = true
+	if _, err := Unsuspend(context.Background(), Deps{Users: users, Domains: doms}, u); err != nil {
+		t.Fatalf("Unsuspend: %v", err)
+	}
+	if d := doms.rows[0]; !d.IsEnabled || d.AccountSuspended {
+		t.Fatalf("normal domain = enabled:%v account_suspended:%v, want true/false", d.IsEnabled, d.AccountSuspended)
+	}
+	if d := doms.rows[1]; d.IsEnabled || d.AccountSuspended {
+		t.Fatalf("manual domain = enabled:%v account_suspended:%v, want false/false", d.IsEnabled, d.AccountSuspended)
+	}
+	if d := doms.rows[2]; d.IsEnabled || d.AccountSuspended || !d.IsQuotaSuspended {
+		t.Fatalf("quota domain = enabled:%v account_suspended:%v quota:%v, want false/false/true", d.IsEnabled, d.AccountSuspended, d.IsQuotaSuspended)
 	}
 }
 

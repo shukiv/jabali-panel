@@ -120,8 +120,8 @@ func Suspend(ctx context.Context, d Deps, user *models.User, reason string) (Sus
 	}
 
 	if d.Domains != nil {
-		if n, err := d.Domains.BulkSetEnabledByUserID(ctx, user.ID, false); err != nil {
-			res.DomainWarning = "domain_bulk_disable_failed: " + err.Error()
+		if n, err := d.Domains.SuspendByUserID(ctx, user.ID); err != nil {
+			res.DomainWarning = "domain_suspend_failed: " + err.Error()
 		} else {
 			res.DomainsDisabled = n
 		}
@@ -312,8 +312,8 @@ func Unsuspend(ctx context.Context, d Deps, user *models.User) (UnsuspendResult,
 	}
 
 	if d.Domains != nil {
-		if n, err := d.Domains.BulkSetEnabledByUserID(ctx, user.ID, true); err != nil {
-			res.DomainWarning = "domain_bulk_enable_failed: " + err.Error()
+		if n, err := d.Domains.UnsuspendByUserID(ctx, user.ID); err != nil {
+			res.DomainWarning = "domain_unsuspend_failed: " + err.Error()
 		} else {
 			res.DomainsEnabled = n
 		}

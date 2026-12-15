@@ -65,7 +65,10 @@ func (m *mockDomainRepo) Rename(_ context.Context, id, newName, newDocRoot strin
 	return nil
 }
 
-func (m *mockDomainRepo) BulkSetEnabledByUserID(_ context.Context, _ string, _ bool) (int64, error) {
+func (m *mockDomainRepo) SuspendByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+func (m *mockDomainRepo) UnsuspendByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
 

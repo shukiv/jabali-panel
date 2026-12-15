@@ -72,12 +72,12 @@ type DomainRepository interface {
 	// files). Keeping it a distinct method means no other edit path can rename a
 	// row without that orchestration.
 	Rename(ctx context.Context, id, newName, newDocRoot string) error
-	// BulkSetEnabledByUserID flips domains.is_enabled for every row
-	// owned by the user. Returns the count of changed rows. Used by
-	// the admin user-suspend handler so a single API call takes every
-	// site offline. Reconciler picks up the flip on the next tick and
-	// removes (or restores) the nginx sites-enabled symlinks.
-	BulkSetEnabledByUserID(ctx context.Context, userID string, enabled bool) (int64, error)
+	// SuspendByUserID disables enabled domains and marks only those rows as
+	// disabled by account suspension.
+	SuspendByUserID(ctx context.Context, userID string) (int64, error)
+	// UnsuspendByUserID restores marked domains unless bandwidth suspension
+	// still owns their disabled state, then clears the account marker on all rows.
+	UnsuspendByUserID(ctx context.Context, userID string) (int64, error)
 	Delete(ctx context.Context, id string) error
 	CountByUserID(ctx context.Context, userID string) (int64, error)
 	// CreateWithinCap inserts d only while its owner has fewer than maxDomains
@@ -677,18 +677,44 @@ func (r *domainRepo) Transaction(ctx context.Context, fn func(DomainRepository) 
 	})
 }
 
-func (r *domainRepo) BulkSetEnabledByUserID(ctx context.Context, userID string, enabled bool) (int64, error) {
+func (r *domainRepo) SuspendByUserID(ctx context.Context, userID string) (int64, error) {
 	res := r.db.WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("user_id = ?", userID).
+		Where("user_id = ? AND is_enabled = ?", userID, true).
 		Updates(map[string]any{
-			"is_enabled": enabled,
-			"updated_at": time.Now().UTC(),
+			"is_enabled":        false,
+			"account_suspended": true,
+			"updated_at":        time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return 0, translate(res.Error)
 	}
 	return res.RowsAffected, nil
+}
+
+func (r *domainRepo) UnsuspendByUserID(ctx context.Context, userID string) (int64, error) {
+	tx := r.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return 0, translate(tx.Error)
+	}
+	enabled := tx.Model(&models.Domain{}).
+		Where("user_id = ? AND account_suspended = ? AND is_quota_suspended = ?", userID, true, false).
+		Updates(map[string]any{"is_enabled": true, "account_suspended": false, "updated_at": time.Now().UTC()})
+	if enabled.Error != nil {
+		_ = tx.Rollback().Error
+		return 0, translate(enabled.Error)
+	}
+	cleared := tx.Model(&models.Domain{}).
+		Where("user_id = ? AND account_suspended = ?", userID, true).
+		Updates(map[string]any{"account_suspended": false, "updated_at": time.Now().UTC()})
+	if cleared.Error != nil {
+		_ = tx.Rollback().Error
+		return 0, translate(cleared.Error)
+	}
+	if err := tx.Commit().Error; err != nil {
+		return 0, translate(err)
+	}
+	return enabled.RowsAffected, nil
 }
 
 func (r *domainRepo) Delete(ctx context.Context, id string) error {

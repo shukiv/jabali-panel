@@ -110,6 +110,30 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 	}
 }
 
+func TestDBWrites_FrozenListsValidatedSnapshotNames(t *testing.T) {
+	dir := dbwEnv(t, &fakeMySQL{})
+	for _, name := range []string{"tenant_db.json", "bad;name.json", "nested"} {
+		path := filepath.Join(dir, name)
+		if name == "nested" {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := dbWritesFrozenHandler(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("dbWritesFrozenHandler: %v", err)
+	}
+	resp := got.(map[string][]string)
+	if !slices.Equal(resp["schemas"], []string{"tenant_db"}) {
+		t.Fatalf("frozen schemas = %v, want [tenant_db]", resp["schemas"])
+	}
+}
+
 func TestDBWrites_SecondFreezeDoesNotResnapshot(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees:   []string{"'alice'@'localhost'"},

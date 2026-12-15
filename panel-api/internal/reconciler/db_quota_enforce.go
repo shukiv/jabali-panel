@@ -33,6 +33,7 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -74,7 +75,8 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 	r.dbQuotaEnforceLastRun = time.Now()
 	r.dbQuotaEnforceMu.Unlock()
 
-	// One agent call for every schema size on the host.
+	// One agent call lists both schema sizes and persistent freeze snapshots;
+	// uncapped users can then restore only databases that were actually frozen.
 	raw, err := r.agent.Call(ctx, "db.usage.by_schema", map[string]any{})
 	if err != nil {
 		r.log.Warn("db_quota_enforce: usage query failed", "err", err)
@@ -95,33 +97,90 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 		bySchema[s.Schema] = s.Bytes
 	}
 
+	frozenSchemas := make(map[string]struct{})
+	frozenRaw, ferr := r.agent.Call(ctx, "db.writes.frozen", map[string]any{})
+	if ferr != nil {
+		r.log.Warn("db_quota_enforce: frozen schema query failed", "err", ferr)
+	} else {
+		var frozen struct {
+			Schemas []string `json:"schemas"`
+		}
+		if err := json.Unmarshal(frozenRaw, &frozen); err != nil {
+			r.log.Warn("db_quota_enforce: frozen schema decode failed", "err", err)
+		} else {
+			for _, schema := range frozen.Schemas {
+				frozenSchemas[schema] = struct{}{}
+			}
+		}
+	}
+
 	users, _, err := r.users.List(ctx, repository.ListOptions{Limit: 10000})
 	if err != nil {
 		r.log.Warn("db_quota_enforce: list users failed", "err", err)
 		return
 	}
-	pkgByID := make(map[string]*models.HostingPackage)
+	type packageResult struct {
+		pkg      *models.HostingPackage
+		uncapped bool
+		invalid  bool
+	}
+	pkgByID := make(map[string]packageResult)
 
 	for i := range users {
 		u := &users[i]
-		if u.IsAdmin || u.PackageID == nil || *u.PackageID == "" {
+		if u.IsAdmin {
 			continue
 		}
-		pkg, ok := pkgByID[*u.PackageID]
-		if !ok {
-			p, perr := r.packages.FindByID(ctx, *u.PackageID)
-			if perr != nil || p == nil {
-				pkgByID[*u.PackageID] = nil
+		var pkg *models.HostingPackage
+		uncapped := u.PackageID == nil || *u.PackageID == ""
+		if !uncapped {
+			result, ok := pkgByID[*u.PackageID]
+			if !ok {
+				p, perr := r.packages.FindByID(ctx, *u.PackageID)
+				if perr != nil {
+					if errors.Is(perr, repository.ErrNotFound) {
+						uncapped = true
+						pkgByID[*u.PackageID] = packageResult{uncapped: true}
+					} else {
+						pkgByID[*u.PackageID] = packageResult{invalid: true}
+						continue
+					}
+				} else if p == nil {
+					pkgByID[*u.PackageID] = packageResult{invalid: true}
+					continue
+				} else {
+					pkgByID[*u.PackageID] = packageResult{pkg: p}
+					pkg = p
+				}
+			} else if result.invalid {
 				continue
+			} else if result.uncapped {
+				uncapped = true
+			} else {
+				pkg = result.pkg
 			}
-			pkgByID[*u.PackageID] = p
-			pkg = p
-		}
-		if pkg == nil || pkg.DiskQuotaMB <= 0 {
-			continue
 		}
 		dbs, _, derr := r.databases.ListByUserID(ctx, u.ID, repository.ListOptions{Limit: 1000})
 		if derr != nil || len(dbs) == 0 {
+			continue
+		}
+		if uncapped || pkg.DiskQuotaMB <= 0 {
+			var frozenDBs []models.Database
+			for _, d := range dbs {
+				if d.Engine != "" && d.Engine != "mariadb" {
+					continue
+				}
+				if _, frozen := frozenSchemas[d.Name]; frozen {
+					frozenDBs = append(frozenDBs, d)
+				}
+			}
+			if len(frozenDBs) > 0 {
+				var total int64
+				for _, d := range frozenDBs {
+					total += bySchema[d.Name]
+				}
+				r.applyDBQuotaState(ctx, u.ID, frozenDBs, true, total, 0)
+			}
 			continue
 		}
 		var total int64
@@ -185,9 +244,11 @@ func (r *Reconciler) applyDBQuotaState(ctx context.Context, userID string, dbs [
 	}
 	if writable {
 		r.log.Info("db_quota_enforce: writes restored", "user_id", userID, "bytes", total)
-		r.publishDBQuotaTransition(ctx, userID, total, quotaBytes,
-			"db.quota.restored", "info", "Database writes restored",
-			"Database usage dropped below 90% of the package disk quota; write privileges were restored.")
+		if quotaBytes > 0 {
+			r.publishDBQuotaTransition(ctx, userID, total, quotaBytes,
+				"db.quota.restored", "info", "Database writes restored",
+				"Database usage dropped below 90% of the package disk quota; write privileges were restored.")
+		}
 	} else {
 		r.log.Warn("db_quota_enforce: writes frozen at quota", "user_id", userID, "bytes", total, "quota", quotaBytes)
 		r.publishDBQuotaTransition(ctx, userID, total, quotaBytes,
