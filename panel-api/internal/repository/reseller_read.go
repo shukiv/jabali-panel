@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -22,8 +21,8 @@ func (r *resellerRepo) ListCustomersPage(ctx context.Context, resellerID, search
 			Joins("JOIN users AS r ON r.id = c.parent_user_id").
 			Where("c.parent_user_id = ? AND c.is_admin = 0 AND c.is_reseller = 0 AND r.is_reseller = 1 AND r.is_admin = 0", resellerID)
 		if search != "" {
-			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)
-			query = query.Where("(c.username LIKE ? ESCAPE '\\' OR c.email LIKE ? ESCAPE '\\')", "%"+escaped+"%", "%"+escaped+"%")
+			pattern := "%" + likeEscape(search) + "%"
+			query = query.Where("(c.username LIKE ? ESCAPE '\\\\' OR c.email LIKE ? ESCAPE '\\\\')", pattern, pattern)
 		}
 		return query
 	}
