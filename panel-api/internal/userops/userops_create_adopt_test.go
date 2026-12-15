@@ -45,9 +45,13 @@ func (f *adoptUsers) Delete(context.Context, string) error {
 type resellerCreateFake struct {
 	repository.ResellerRepository
 	created *models.User
+	err     error
 }
 
 func (f *resellerCreateFake) CreateCustomer(_ context.Context, resellerID string, u *models.User) error {
+	if f.err != nil {
+		return f.err
+	}
 	u.ParentUserID = &resellerID
 	f.created = u
 	return nil
@@ -189,5 +193,17 @@ func TestCreate_ResellerCreatesCustomerAndProvisions(t *testing.T) {
 	}
 	if !agent.called("user.create") {
 		t.Fatal("reseller customer creation must run normal OS provisioning")
+	}
+}
+
+func TestCreate_ResellerDuplicateUsernameMapsLikeUserCreate(t *testing.T) {
+	users := &adoptUsers{}
+	resellers := &resellerCreateFake{err: errors.New("Error 1062 (23000): Duplicate entry 'carol' for key 'users.username'")}
+	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, BcryptCost: 4}, CreateInput{
+		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: "01ARZ3NDEKTSV4RRFFQ69G5FAA",
+	})
+	if !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("duplicate reseller username err=%v, want ErrUsernameTaken", err)
 	}
 }
