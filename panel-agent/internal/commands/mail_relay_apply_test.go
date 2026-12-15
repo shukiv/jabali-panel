@@ -24,6 +24,8 @@ type mailRelayFixture struct {
 	startOK  bool     // whether "enable --now" brings the socket up
 	ln       net.Listener
 	failOut  string
+	enabled  bool
+	active   bool
 }
 
 func setupMailRelay(t *testing.T) *mailRelayFixture {
@@ -83,16 +85,54 @@ func setupMailRelay(t *testing.T) *mailRelayFixture {
 		if f.failOut != "" {
 			return []byte(f.failOut), errors.New("exit status 1")
 		}
+		if args[0] == "is-enabled" {
+			if f.enabled {
+				return []byte("enabled\n"), nil
+			}
+			return []byte("disabled\n"), errors.New("exit status 1")
+		}
+		if args[0] == "is-active" {
+			if f.active {
+				return nil, nil
+			}
+			return nil, errors.New("exit status 3")
+		}
 		if args[0] == "enable" && f.startOK && f.ln == nil {
+			f.enabled, f.active = true, true
 			ln, err := net.Listen("unix", mailRelaySocketPath)
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.ln = ln
 		}
+		if args[0] == "disable" {
+			f.enabled, f.active = false, false
+		}
 		return nil, nil
 	}
 	return f
+}
+
+func TestMailRelayApply_LocalSkipsInactiveDisabledUnit(t *testing.T) {
+	f := setupMailRelay(t)
+	runSystemctl = func(_ context.Context, args ...string) ([]byte, error) {
+		f.calls = append(f.calls, strings.Join(args, " "))
+		if args[0] == "is-enabled" {
+			return []byte("disabled\n"), errors.New("exit status 1")
+		}
+		if args[0] == "is-active" {
+			return nil, errors.New("exit status 3")
+		}
+		return nil, nil
+	}
+	if _, err := callMailRelay(t, map[string]any{"mode": "local"}); err != nil {
+		t.Fatalf("apply local: %v", err)
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "disable ") {
+			t.Fatalf("disabled inactive relay was disabled again: %q", f.calls)
+		}
+	}
 }
 
 // The relay account as install.sh creates it: a local system user with its
@@ -172,8 +212,8 @@ func TestMailRelayApply_SmarthostWritesSendersStartsRelayThenSwitches(t *testing
 		t.Errorf("config mode = %v, want 0640 (it holds the password)", fi.Mode().Perm())
 	}
 
-	if strings.Join(f.calls, "|") != "enable --now jabali-mailrelay.service" {
-		t.Errorf("systemctl calls = %q", f.calls)
+	if !containsString(f.calls, "enable --now jabali-mailrelay.service") {
+		t.Errorf("systemctl did not enable the relay: %q", f.calls)
 	}
 	if f.modeSeen[0] == "smarthost\n" {
 		t.Error("the shim pointed at the relay before it was started")
@@ -215,8 +255,8 @@ func TestMailRelayApply_LocalSwitchesFirstThenStopsAndDeletesThePassword(t *test
 	if !resp.Changed || resp.Mode != "local" {
 		t.Errorf("response = %+v", resp)
 	}
-	if strings.Join(f.calls, "|") != "disable --now jabali-mailrelay.service" {
-		t.Errorf("systemctl calls = %q", f.calls)
+	if !containsString(f.calls, "disable --now jabali-mailrelay.service") {
+		t.Errorf("systemctl did not disable the enabled relay: %q", f.calls)
 	}
 	if f.modeSeen[0] != "local\n" {
 		t.Errorf("mode when the relay stopped = %q: sites would have sent into a stopped relay", f.modeSeen[0])

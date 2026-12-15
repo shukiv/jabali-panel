@@ -94,3 +94,57 @@ func TestCompanionUnits_ExcludeRecursor(t *testing.T) {
 		}
 	}
 }
+
+func TestRunServiceActionEnableSkipsOnlyEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  bool
+	}{{"enabled", false}, {"disabled", true}, {"static", true}} {
+		t.Run(tc.state, func(t *testing.T) {
+			calls := captureSystemctl(t, "not-found")
+			systemctlRunner = func(_ context.Context, args ...string) (string, error) {
+				*calls = append(*calls, args)
+				if args[0] == "show" {
+					return "loaded", nil
+				}
+				if args[0] == "is-enabled" {
+					return tc.state, nil
+				}
+				if args[0] == "is-active" {
+					return "active", nil
+				}
+				return "", nil
+			}
+			_, err := runServiceAction(context.Background(), "enable", "nginx")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, verbCall(*calls, "enable") != nil)
+		})
+	}
+}
+
+func TestRunServiceActionDisableSkipsOnlyDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  bool
+	}{{"disabled", false}, {"enabled", true}, {"static", true}} {
+		t.Run(tc.state, func(t *testing.T) {
+			calls := captureSystemctl(t, "not-found")
+			systemctlRunner = func(_ context.Context, args ...string) (string, error) {
+				*calls = append(*calls, args)
+				if args[0] == "show" {
+					return "loaded", nil
+				}
+				if args[0] == "is-enabled" {
+					return tc.state, nil
+				}
+				if args[0] == "is-active" {
+					return "inactive", nil
+				}
+				return "", nil
+			}
+			_, err := runServiceAction(context.Background(), "disable", "nginx")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, verbCall(*calls, "disable") != nil)
+		})
+	}
+}

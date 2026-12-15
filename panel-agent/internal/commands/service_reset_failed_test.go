@@ -85,7 +85,7 @@ func TestServiceDisable_ResetsFailedState(t *testing.T) {
 			case "show":
 				return "loaded", nil
 			case "is-enabled":
-				return "disabled", nil
+				return "enabled", nil
 			case "is-active":
 				if strings.HasSuffix(args[len(args)-1], ".socket") {
 					return "inactive", errors.New("exit status 3")
