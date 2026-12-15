@@ -18,6 +18,7 @@ import { DomainEnvVarsCard } from "./DomainEnvVarsCard";
 import { PHPExtensionsCard } from "./PHPExtensionsCard";
 import { PHPXdebugCard } from "./PHPXdebugCard";
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { getIdentity, type Identity } from "../../../identity";
 import { DomainPHPSettingsPanel } from "../../../components/domains/DomainPHPSettingsPanel";
 import { CollapsibleAlert } from "../../../components/CollapsibleAlert";
@@ -64,10 +65,7 @@ export function UserPHPSettingsPage() {
       setMe(identity);
 
       try {
-        const resp = await apiClient.get<{ data: Domain[]; total: number }>(
-          "/domains",
-        );
-        setDomains(resp.data?.data ?? []);
+        setDomains(await fetchAllPages<Domain>("/domains"));
       } catch {
         feedback.message.error("Failed to load domains");
       }

@@ -43,7 +43,7 @@ export const EnvSection = ({ appId, active }: Props) => {
       message.success("Environment saved — container recreated");
       setEdits({});
       void qc.invalidateQueries({ queryKey: ["docker-app-env", appId] });
-      void qc.invalidateQueries({ queryKey: ["admin-docker-apps"] });
+      void qc.invalidateQueries({ queryKey: ["docker-apps-installed"] });
     },
     onError: (e: unknown) =>
       message.error(`Save failed: ${(e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? e}`),
@@ -55,7 +55,7 @@ export const EnvSection = ({ appId, active }: Props) => {
       message.success(`Regenerated ${res.key}`);
       setRevealed((s) => ({ ...s, [res.key]: true }));
       void qc.invalidateQueries({ queryKey: ["docker-app-env", appId] });
-      void qc.invalidateQueries({ queryKey: ["admin-docker-apps"] });
+      void qc.invalidateQueries({ queryKey: ["docker-apps-installed"] });
     },
     onError: (e: unknown) =>
       message.error(`Regenerate failed: ${(e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? e}`),

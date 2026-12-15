@@ -435,6 +435,7 @@
     "value": "Valor"
   },
   "adminsecurityegress": {
+    "failed_to_load_egress_policy": "Failed to load egress policy",
     "actions": "Ações",
     "comment": "Comentário",
     "port": "Porta",

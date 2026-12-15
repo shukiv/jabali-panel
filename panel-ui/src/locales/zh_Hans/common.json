@@ -432,6 +432,7 @@
     "value": "值"
   },
   "adminsecurityegress": {
+    "failed_to_load_egress_policy": "Failed to load egress policy",
     "actions": "操作",
     "comment": "注释",
     "port": "端口",

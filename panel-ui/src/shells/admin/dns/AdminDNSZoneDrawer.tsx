@@ -10,7 +10,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button, Drawer, Form, Grid, Input, Select, Space } from "antd";
 
-import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { feedback } from "../../../lib/feedback";
 import { useCreateMutation } from "../../../hooks/useQueries";
 import { useServerCapabilities } from "../../../hooks/useServerCapabilities";
@@ -47,10 +47,7 @@ export const AdminDNSZoneDrawer = ({ open, onClose }: AdminDNSZoneDrawerProps) =
   const usersQ = useQuery({
     queryKey: ["admin-users-for-dns-zone-create"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{
-        data?: { id: string; email: string; username?: string }[];
-      }>("/users?page_size=500&is_admin=false");
-      return data.data ?? [];
+      return fetchAllPages<{ id: string; email: string; username?: string }>("/users", { is_admin: "false" });
     },
     enabled: open,
   });

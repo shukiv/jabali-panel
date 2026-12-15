@@ -24,6 +24,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "../apiClient";
 import { logoutBrowser } from "../kratos";
+import { stopImpersonation } from "../impersonation";
 import { setPanelClock } from "../utils/datetime";
 
 export type MeUser = {
@@ -100,6 +101,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // navigate to). Best-effort — a stale cookie or an unreachable Kratos
     // shouldn't block client-side cleanup.
     let logoutURL: string | null = null;
+    await stopImpersonation();
     try {
       logoutURL = await logoutBrowser();
     } catch {

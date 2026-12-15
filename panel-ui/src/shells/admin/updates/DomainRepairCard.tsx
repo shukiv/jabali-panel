@@ -20,6 +20,7 @@ import {
 import { FolderOutlined, ToolOutlined, ReloadOutlined } from "@icons";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 
 const { Text } = Typography;
 
@@ -60,10 +61,8 @@ export function DomainRepairCard() {
   const users = useQuery({
     queryKey: ["admin", "users", "for-fixperms"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{ data: AdminUserLite[] }>("/users", {
-        params: { page_size: 500 },
-      });
-      return (data.data ?? []).filter((u) => !!u.username);
+      const users = await fetchAllPages<AdminUserLite>("/users");
+      return users.filter((u) => !!u.username);
     },
   });
 

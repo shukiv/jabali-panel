@@ -17,6 +17,7 @@ import {
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { feedback } from "../../../lib/feedback";
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 
 type Domain = { id: string; name: string };
 type EnvVar = { key: string; value: string };
@@ -61,8 +62,7 @@ export function DomainEnvVarsCard({ domainId, bare = false }: { domainId?: strin
     if (fixedDomain) return;
     (async () => {
       try {
-        const resp = await apiClient.get<{ data: Domain[] }>("/domains");
-        setDomains(resp.data?.data ?? []);
+        setDomains(await fetchAllPages<Domain>("/domains"));
       } catch {
         feedback.message.error("Failed to load domains");
       }

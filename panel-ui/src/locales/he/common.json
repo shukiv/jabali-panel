@@ -450,6 +450,7 @@
     "value": "ערך"
   },
   "adminsecurityegress": {
+    "failed_to_load_egress_policy": "Failed to load egress policy",
     "actions": "פעולות",
     "comment": "הערה",
     "port": "פורט",

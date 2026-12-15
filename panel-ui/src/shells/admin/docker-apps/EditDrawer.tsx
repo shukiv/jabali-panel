@@ -4,11 +4,11 @@
 // reverse_proxy). Backend gates port + domain edits on `status =
 // stopped` and re-renders the compose + re-dispatches the agent.
 import { useTranslation } from "react-i18next";
-import { Alert, App, Divider, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Typography } from "antd";
+import { Alert, App, Button, Divider, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 
 import { useServerStatus } from "../../../hooks/useServerStatus";
 import { listCatalog, patchApp } from "./api";
@@ -53,6 +53,8 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
     return `Capped to ${hostCPUs} on this host — only ${hostCPUs} core${hostCPUs === 1 ? "" : "s"} available.`;
   }, [hostCPUs, watchedCPU]);
   const [ports, setPorts] = useState<PortRow[]>([]);
+  const [seededPorts, setSeededPorts] = useState<PortRow[]>([]);
+  const [seeded, setSeeded] = useState(false);
 
   const catalogQ = useQuery({ queryKey: ["docker-apps-catalog", "with-retired"], queryFn: () => listCatalog(true) });
   const entry: CatalogEntry | undefined = useMemo(
@@ -62,15 +64,11 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
 
   const domainsQ = useQuery({
     queryKey: ["admin-domains-for-docker-app"],
-    queryFn: async () => {
-      const { data } = await apiClient.get<{ data?: { id: string; name: string }[] }>(
-        "/domains?pageSize=500",
-      );
-      return data.data ?? [];
-    },
+    queryFn: () => fetchAllPages<{ id: string; name: string }>("/domains"),
   });
 
   useEffect(() => {
+    setSeeded(false);
     if (!app || !entry) return;
     form.setFieldsValue({
       update_mode: (app.update_mode as "manual" | "auto") ?? "manual",
@@ -82,8 +80,7 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
     // Seed ports from the catalog universe, hydrated with the
     // current install's bindings.
     const byName = new Map(app.ports.map((p) => [p.port_name, p]));
-    setPorts(
-      entry.ports.map((p) => {
+    const nextPorts = entry.ports.map((p) => {
         const cur = byName.get(p.name);
         return {
           name: p.name,
@@ -94,21 +91,28 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
           container_port: p.container_port,
           protocol: p.protocol,
         };
-      }),
-    );
+      });
+    setPorts(nextPorts);
+    setSeededPorts(nextPorts);
+    setSeeded(true);
   }, [app, entry, form]);
 
   const patch = useMutation({
     mutationFn: async (values: FormValues) => {
-      if (!app) return;
-      await patchApp(app.id, {
+      if (!app || !seeded) return;
+      const currentPorts = ports.map(({ container_port: _cp, protocol: _proto, ...rest }) => rest);
+      const originalPorts = seededPorts.map(({ container_port: _cp, protocol: _proto, ...rest }) => rest);
+      const domain = values.domain ?? "";
+      const body = {
         update_mode: values.update_mode,
-        cpu_limit: values.cpu_limit || undefined,
-        memory_limit: values.memory_limit || undefined,
-        pids_limit: values.pids_limit ?? undefined,
-        domain: values.domain ?? "",
-        ports: ports.map(({ container_port: _cp, protocol: _proto, ...rest }) => rest),
-      });
+        ...(values.cpu_limit !== (app.cpu_limit ?? "") ? { cpu_limit: values.cpu_limit ?? "" } : {}),
+        ...(values.memory_limit !== (app.memory_limit ?? "") ? { memory_limit: values.memory_limit ?? "" } : {}),
+        ...(values.pids_limit !== (app.pids_limit ?? undefined) ? { pids_limit: values.pids_limit ?? 0 } : {}),
+        ...(domain !== (app.domain ?? "") || JSON.stringify(currentPorts) !== JSON.stringify(originalPorts)
+          ? { domain, ports: currentPorts }
+          : {}),
+      };
+      await patchApp(app.id, body);
     },
     onSuccess: () => {
       message.success("Saved");
@@ -232,7 +236,7 @@ export const EditDrawer = ({ open, app, onClose }: Props) => {
       footer={
         <Space style={{ width: "100%", justifyContent: "flex-end" }}>
           <a onClick={onClose}>Cancel</a>
-          <a onClick={() => form.submit()}>Save</a>
+          <Button type="primary" onClick={() => form.submit()} disabled={!seeded} loading={patch.isPending}>Save</Button>
         </Space>
       }
     >

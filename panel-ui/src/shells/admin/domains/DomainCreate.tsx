@@ -9,6 +9,7 @@ import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { useNavigate } from "react-router";
 
 import { useCreateMutation } from "../../../hooks/useQueries";
@@ -61,10 +62,7 @@ export const DomainCreate = () => {
   const usersQ = useQuery({
     queryKey: ["admin-users-for-domain-create"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{ data?: { id: string; email: string; username?: string }[] }>(
-        "/users?page_size=500&is_admin=false",
-      );
-      return data.data ?? [];
+      return fetchAllPages<{ id: string; email: string; username?: string }>("/users", { is_admin: "false" });
     },
   });
 

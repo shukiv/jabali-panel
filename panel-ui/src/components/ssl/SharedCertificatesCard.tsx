@@ -8,6 +8,7 @@ import type { UploadFile } from "antd";
 import { DeleteOutlined, PlusOutlined, SafetyCertificateOutlined, UploadOutlined } from "@icons";
 
 import { apiClient } from "../../apiClient";
+import { fetchAllPages } from "../../lib/fetchAllPages";
 import { shortDate } from "../../utils/datetime";
 
 // SharedCertificatesCard — admin surface for JAB-170 shared wildcard/multi-SAN
@@ -92,8 +93,7 @@ export const SharedCertificatesCard = ({ embedded = false }: { embedded?: boolea
     queryKey: ["shared-cert-acme-domains"],
     enabled: acmeOpen,
     queryFn: async () => {
-      const res = await apiClient.get("/domains?page_size=500");
-      return (res.data?.data ?? []) as DomainOption[];
+      return fetchAllPages<DomainOption>("/domains");
     },
   });
 

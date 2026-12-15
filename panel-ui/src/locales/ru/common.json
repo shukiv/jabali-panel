@@ -1114,6 +1114,7 @@
     "why_reason": "Почему (причина)"
   },
   "adminsecurityegress": {
+    "failed_to_load_egress_policy": "Failed to load egress policy",
     "actions": "Действия",
     "cidr": "CIDR",
     "comment": "Комментарий",

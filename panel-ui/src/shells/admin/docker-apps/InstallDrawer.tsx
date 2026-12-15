@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 
 import { useServerStatus } from "../../../hooks/useServerStatus";
 import { installApp } from "./api";
@@ -41,12 +42,7 @@ export const InstallDrawer = ({ open, entry, onClose, onInstalled }: Props) => {
   });
   const domainsQ = useQuery({
     queryKey: ["admin-domains-for-docker-app"],
-    queryFn: async () => {
-      const { data } = await apiClient.get<{ data?: { id: string; name: string }[] }>(
-        "/domains?pageSize=500",
-      );
-      return data.data ?? [];
-    },
+    queryFn: () => fetchAllPages<{ id: string; name: string }>("/domains"),
   });
   const [form] = Form.useForm();
   const watchedDomain = Form.useWatch<string | undefined>("domain", form);
