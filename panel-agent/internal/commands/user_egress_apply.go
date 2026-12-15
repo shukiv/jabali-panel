@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -33,6 +34,23 @@ const nftEgressFilePath = "/etc/nftables.d/jabali-per-user-egress.nft"
 const nftEgressBootFilePath = "/etc/nftables.d/jabali-per-user-egress-boot.nft"
 const nftEgressTableName = "jabali_per_user"
 const cgroupRoot = "/sys/fs/cgroup"
+
+var lookupEgressUser = osuser.Lookup
+
+// lookupEgressUID distinguishes a missing host account from a failed lookup.
+// A missing account cannot own processes on this host and is not fail-open.
+func lookupEgressUID(username string) (uid int, absent bool) {
+	ou, err := lookupEgressUser(username)
+	if err != nil {
+		var unknown osuser.UnknownUserError
+		return 0, errors.As(err, &unknown)
+	}
+	n, err := strconv.Atoi(ou.Uid)
+	if err != nil {
+		return 0, false
+	}
+	return n, false
+}
 
 // userEgressApplyParams is the agent-call payload carrying the full
 // snapshot of every user's policy. The reconciler sends the entire
@@ -144,6 +162,7 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	}
 	defs.FTPPassive = vsftpdPassiveRange(egressVsftpdConf)
 	users := make([]EgressUser, 0, len(p.Users))
+	absentAccounts := make(map[string]bool)
 	for _, u := range p.Users {
 		extras := make([]EgressExtra, 0, len(u.AllowedExtra))
 		for _, e := range u.AllowedExtra {
@@ -153,11 +172,9 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 			})
 		}
 		// GH #708: resolve the uid for the missing-slice UID-enforcement fallback.
-		uid := 0
-		if ou, lerr := osuser.Lookup(u.Username); lerr == nil {
-			if n, aerr := strconv.Atoi(ou.Uid); aerr == nil {
-				uid = n
-			}
+		uid, absent := lookupEgressUID(u.Username)
+		if absent {
+			absentAccounts[u.Username] = true
 		}
 		users = append(users, EgressUser{
 			Username: u.Username, State: u.State, UID: uid, AllowedExtra: extras,
@@ -172,11 +189,8 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	// them in the response and warn so the operator re-creates the slice (or
 	// the reconciler retries) instead of the tenant silently escaping egress
 	// control. egressCoverage applies the renderer's own predicate.
-	usersEmitted, usersSkipped, failOpen := egressCoverage(users, defaultSliceExists)
-	if len(failOpen) > 0 {
-		slog.WarnContext(ctx, "egress fail-open: enforced users skipped, slice missing on host",
-			"users", failOpen, "detail", "no cgroup slice AND no resolvable uid — NOT egress-controlled until the slice exists")
-	}
+	usersEmitted, usersSkipped, failOpen := egressCoverage(users, defaultSliceExists, absentAccounts)
+	logEgressFailOpen(ctx, failOpen)
 
 	// An owner that does not resolve to a uid keeps its port protected, with
 	// no account allowed to open it. A Python app's port also gets the owner's
@@ -269,6 +283,13 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	}
 	resp.Applied = true
 	return resp, nil
+}
+
+func logEgressFailOpen(ctx context.Context, failOpen []string) {
+	if len(failOpen) > 0 {
+		slog.WarnContext(ctx, "egress fail-open: enforced users skipped, slice missing on host",
+			"users", failOpen, "detail", "no cgroup slice AND no resolvable uid — NOT egress-controlled until the slice exists")
+	}
 }
 
 // userEgressReadCountersParams is empty — the agent always returns

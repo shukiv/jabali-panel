@@ -139,11 +139,29 @@ func runServiceAction(ctx context.Context, verb, name string) (any, error) {
 			units = append(units, c)
 		}
 	}
-	args := append([]string{verb}, units...)
-	if out, err := systemctlRunner(ctx, args...); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("systemctl %s %s failed: %s", verb, strings.Join(units, " "), strings.TrimSpace(out)),
+	actionUnits := make([]string, 0, len(units))
+	if verb == "enable" || verb == "disable" {
+		for _, unit := range units {
+			state, _ := systemctlRunner(ctx, "is-enabled", unit)
+			state = strings.TrimSpace(state)
+			if verb == "enable" && state == "enabled" {
+				continue
+			}
+			if verb == "disable" && (state == "disabled" || state == "not-found") {
+				continue
+			}
+			actionUnits = append(actionUnits, unit)
+		}
+	} else {
+		actionUnits = units
+	}
+	if len(actionUnits) > 0 {
+		args := append([]string{verb}, actionUnits...)
+		if out, err := systemctlRunner(ctx, args...); err != nil {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("systemctl %s %s failed: %s", verb, strings.Join(actionUnits, " "), strings.TrimSpace(out)),
+			}
 		}
 	}
 	// A unit that crashed stays "failed" after disable and keeps alerting

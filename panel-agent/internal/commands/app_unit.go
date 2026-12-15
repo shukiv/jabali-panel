@@ -130,7 +130,9 @@ func applyAppUnit(ctx context.Context, appID, envPath, envContent, unitContent s
 	if unitChanged {
 		_ = execCommandContext(ctx, "systemctl", "daemon-reload").Run()
 	}
-	_ = execCommandContext(ctx, "systemctl", "enable", "--quiet", unit).Run()
+	if enabled, _ := execCommandContext(ctx, "systemctl", "is-enabled", unit).Output(); strings.TrimSpace(string(enabled)) != "enabled" {
+		_ = execCommandContext(ctx, "systemctl", "enable", "--quiet", unit).Run()
+	}
 	if needsRestart {
 		if out, err := execCommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
 			return pythonAppApplyResult{}, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("restart %s: %v: %s%s", unit, err, strings.TrimSpace(string(out)), tasksLimitSuffix(ctx, unit))}

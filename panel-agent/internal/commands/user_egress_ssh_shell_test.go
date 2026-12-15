@@ -1,10 +1,63 @@
 package commands
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
+	"os/user"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestEgressCoverageIgnoresAbsentAccountsButReportsOtherLookupFailures(t *testing.T) {
+	oldLookup := lookupEgressUser
+	t.Cleanup(func() { lookupEgressUser = oldLookup })
+	lookupEgressUser = func(name string) (*user.User, error) {
+		switch name {
+		case "absent":
+			return nil, user.UnknownUserError(name)
+		case "lookup-error":
+			return nil, errors.New("lookup service unavailable")
+		default:
+			return &user.User{Username: name, Uid: "1001"}, nil
+		}
+	}
+	uid, absent := lookupEgressUID("absent")
+	if uid != 0 || !absent {
+		t.Fatalf("absent lookup = uid %d, absent %t", uid, absent)
+	}
+	uid, absent = lookupEgressUID("lookup-error")
+	if uid != 0 || absent {
+		t.Fatalf("other lookup failure = uid %d, absent %t", uid, absent)
+	}
+	uid, absent = lookupEgressUID("present")
+	if uid != 1001 || absent {
+		t.Fatalf("present lookup = uid %d, absent %t", uid, absent)
+	}
+
+	users := []EgressUser{
+		{Username: "absent", State: "enforced"},
+		{Username: "lookup-error", State: "enforced"},
+		{Username: "present", State: "enforced", UID: uid},
+	}
+	emitted, skipped, failOpen := egressCoverage(users, noneExist, map[string]bool{"absent": true})
+	if emitted != 1 || skipped != 2 || len(failOpen) != 1 || failOpen[0] != "lookup-error" {
+		t.Fatalf("coverage = emitted %d, skipped %d, failOpen %v", emitted, skipped, failOpen)
+	}
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	logEgressFailOpen(t.Context(), nil)
+	if strings.Contains(logs.String(), "egress fail-open") {
+		t.Fatalf("absent account produced warning: %s", logs.String())
+	}
+	logEgressFailOpen(t.Context(), failOpen)
+	if !strings.Contains(logs.String(), "egress fail-open") {
+		t.Fatalf("other lookup failure did not produce warning: %s", logs.String())
+	}
+}
 
 // An SSH login is placed by logind in user.slice/user-<uid>.slice/
 // session-N.scope, not in the tenant's jabali-user-<user>.slice (seen on a

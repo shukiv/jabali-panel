@@ -161,14 +161,24 @@ func systemAutoupdateApplyHandler(ctx context.Context, raw json.RawMessage) (any
 	}, nil
 }
 
-// writeIfChanged writes content to path only when the current bytes differ.
-// Returns whether a write happened.
+// writeIfChanged writes systemd-readable config at 0644, repairing legacy
+// files with the same bytes but private permissions without reporting a
+// content change (and therefore without forcing daemon-reload).
 func writeIfChanged(path, content string) (bool, error) {
 	if cur, err := os.ReadFile(path); err == nil && string(cur) == content {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return false, fmt.Errorf("stat %s: %w", path, statErr)
+		}
+		if info.Mode().Perm() != 0o644 {
+			if err := os.Chmod(path, 0o644); err != nil {
+				return false, fmt.Errorf("chmod %s: %w", path, err)
+			}
+		}
 		return false, nil
 	}
-	if err := atomicWrite(path, content); err != nil {
-		return false, err
+	if err := writeFileAtomically(path, []byte(content), 0o644); err != nil {
+		return false, fmt.Errorf("write %s: %w", path, err)
 	}
 	return true, nil
 }

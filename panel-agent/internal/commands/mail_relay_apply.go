@@ -94,8 +94,14 @@ func mailRelayApplyLocal(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if out, err := runSystemctl(ctx, "disable", "--now", mailRelayUnit); err != nil && !mailRelayUnitMissing(out) {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "stop the mail relay: " + systemctlDetail(out)}
+	enabledOut, _ := runSystemctl(ctx, "is-enabled", mailRelayUnit)
+	if !mailRelayUnitMissing(enabledOut) {
+		_, activeErr := runSystemctl(ctx, "is-active", "--quiet", mailRelayUnit)
+		if strings.TrimSpace(string(enabledOut)) == "enabled" || activeErr == nil {
+			if out, err := runSystemctl(ctx, "disable", "--now", mailRelayUnit); err != nil && !mailRelayUnitMissing(out) {
+				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "stop the mail relay: " + systemctlDetail(out)}
+			}
+		}
 	}
 	switch err := os.Remove(mailRelayConfigPath); {
 	case err == nil:
@@ -164,8 +170,12 @@ func mailRelayApplySmarthost(ctx context.Context, p mailRelayApplyParams) (any, 
 		changed = true
 	}
 
-	if out, err := runSystemctl(ctx, "enable", "--now", mailRelayUnit); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "start the mail relay: " + systemctlDetail(out)}
+	enabledOut, _ := runSystemctl(ctx, "is-enabled", mailRelayUnit)
+	_, activeErr := runSystemctl(ctx, "is-active", "--quiet", mailRelayUnit)
+	if strings.TrimSpace(string(enabledOut)) != "enabled" || activeErr != nil {
+		if out, err := runSystemctl(ctx, "enable", "--now", mailRelayUnit); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "start the mail relay: " + systemctlDetail(out)}
+		}
 	}
 	if err := mailRelayWaitSocket(ctx); err != nil {
 		return nil, err
