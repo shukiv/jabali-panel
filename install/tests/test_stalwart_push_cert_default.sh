@@ -54,6 +54,8 @@ sed -e "s|^STW_CLI=.*|STW_CLI=\"$tmp/stalwart-cli\"|" \
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
   -subj '/CN=mail.example.test' -addext 'subjectAltName=DNS:mail.example.test' \
   -keyout "$tmp/mail.key" -out "$tmp/mail.crt" 2>/dev/null
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+  -subj '/' -keyout "$tmp/nameless.key" -out "$tmp/nameless.crt" 2>/dev/null
 
 old='{"subjectAlternativeNames":{"mail.example.test":true},"id":"old-cert"}'
 new='{"subjectAlternativeNames":{"mail.example.test":true},"id":"new-cert"}'
@@ -61,12 +63,13 @@ printf '%s\n' "$old" >"$tmp/before"
 printf '%s\n%s\n' "$old" "$new" >"$tmp/after"
 
 run_case() {
+  local cert_name="${1:-mail}"
   : >"$tmp/log"
   rm -f "$tmp/query-count"
   STUB_BEFORE="$tmp/before" STUB_AFTER="$tmp/after" STUB_LOG="$tmp/log" \
   STUB_QUERY_COUNT="$tmp/query-count" STUB_DEFAULT_ID="${STUB_DEFAULT_ID:-}" \
   STUB_UPDATE_FAIL="${STUB_UPDATE_FAIL:-0}" STUB_DELETE_FAIL_ID="${STUB_DELETE_FAIL_ID:-}" \
-  JABALI_STALWART_CERT_PATH="$tmp/mail.crt" JABALI_STALWART_KEY_PATH="$tmp/mail.key" \
+  JABALI_STALWART_CERT_PATH="$tmp/$cert_name.crt" JABALI_STALWART_KEY_PATH="$tmp/$cert_name.key" \
     bash "$tmp/push-cert.sh" >"$tmp/stdout" 2>"$tmp/stderr"
 }
 
@@ -105,5 +108,13 @@ printf '%s\n' "$new" >"$tmp/after"
 STUB_DEFAULT_ID=''
 if ! run_case; then fail 'first certificate push returned non-zero'; fi
 ! grep -Fq 'settings' "$tmp/log" || fail 'SystemSettings was accessed without prior certificates'
+
+# (e) A certificate with no CN or DNS SANs has no prior ids; it must not
+# trip set -u while checking the empty prior-id array or access settings.
+: >"$tmp/before"
+: >"$tmp/after"
+STUB_DEFAULT_ID=''
+if ! run_case nameless; then fail "certificate with no names returned non-zero: $(cat "$tmp/stderr")"; fi
+! grep -Fq 'settings' "$tmp/log" || fail 'SystemSettings was accessed for a certificate with no names'
 
 echo 'OK: push-cert moves the default before replacement cleanup and handles failures safely'

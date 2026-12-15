@@ -6097,11 +6097,14 @@ converge_stalwart_system_settings() {
   local jmap_port="${1:-8446}"
   local admin_token="${2:-}"
   local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  local token_file="${JABALI_STALWART_TOKEN_FILE:-/etc/jabali-panel/stalwart-admin.token}"
+  [[ -x "$cli" ]] || return 0
   if [[ -z "$admin_token" ]]; then
-    admin_token="$(cat /etc/jabali-panel/stalwart-admin.token 2>/dev/null || true)"
+    [[ -f "$token_file" ]] || return 0
+    admin_token="$(cat "$token_file" 2>/dev/null || true)"
   fi
   if [[ -z "$admin_token" ]]; then
-    _warn "Stalwart admin token missing — skipping SystemSettings convergence"
+    _warn "Stalwart admin token file is empty — skipping SystemSettings convergence"
     return 1
   fi
 
@@ -6109,14 +6112,17 @@ converge_stalwart_system_settings() {
   primary_hostname="$(mariadb -N -B jabali_panel -e \
     "SELECT name FROM domains WHERE is_panel_primary = 1 LIMIT 1" 2>/dev/null || true)"
   if [[ -z "$primary_hostname" ]]; then
-    _warn "panel-primary mail domain is not available — skipping Stalwart SystemSettings convergence"
-    return 1
+    _log "panel-primary mail domain is not available yet — skipping Stalwart SystemSettings convergence"
+    return 0
   fi
 
   local mail_hostname domains_json domain_id settings_json default_hostname default_domain_id
   mail_hostname="$(_panel_mail_hostname "$primary_hostname")"
-  domains_json="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
-    "$cli" query x:Domain --json 2>/dev/null || true)"
+  if ! domains_json="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
+    "$cli" query x:Domain --json 2>&1)"; then
+    _warn "Stalwart x:Domain query failed: $domains_json"
+    return 1
+  fi
   domain_id="$(printf '%s\n' "$domains_json" | python3 -c 'import json,sys
 want=sys.argv[1]
 for line in sys.stdin:
@@ -6125,13 +6131,13 @@ for line in sys.stdin:
     if row.get("name") == want:
         print(row.get("id", "")); break' "$primary_hostname" 2>/dev/null || true)"
   if [[ -z "$domain_id" ]]; then
-    _warn "Stalwart x:Domain for panel-primary hostname '$primary_hostname' is not available yet"
-    return 1
+    _log "Stalwart x:Domain for panel-primary hostname '$primary_hostname' is not available yet"
+    return 0
   fi
 
   settings_json="$(STALWART_URL="http://127.0.0.1:${jmap_port}" STALWART_USER="admin" STALWART_PASSWORD="$admin_token" \
-    "$cli" get x:SystemSettings --json 2>/dev/null)" || {
-    _warn "could not read Stalwart SystemSettings"
+    "$cli" get x:SystemSettings --json 2>&1)" || {
+    _warn "could not read Stalwart SystemSettings: $settings_json"
     return 1
   }
   default_hostname="$(printf '%s\n' "$settings_json" | python3 -c 'import json,sys

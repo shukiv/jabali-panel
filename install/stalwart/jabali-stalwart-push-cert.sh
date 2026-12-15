@@ -114,8 +114,8 @@ cert_names_json="$(
       | tail -n +2 | tr ',' '\n' | sed -n 's/^[[:space:]]*DNS:[[:space:]]*//p'
   } | tr '[:upper:]' '[:lower:]' | sed '/^[[:space:]]*$/d' | jq -Rsc 'split("\n") | map(select(length > 0)) | unique'
 )"
+prior_ids=()
 if [[ "$cert_names_json" != "[]" && -n "$cert_names_json" ]]; then
-  prior_ids=()
   mapfile -t prior_ids < <(
     STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
       "$STW_CLI" query x:Certificate --json 2>/dev/null \
@@ -171,24 +171,24 @@ if (( push_rc != 0 )); then
   exit "$push_rc"
 fi
 
-# Resolve the newly-created certificate id by subtracting the ids observed
-# before apply from the matching SAN entries afterward.
-new_id="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
-  "$STW_CLI" query x:Certificate --json 2>/dev/null \
-  | jq -r --argjson names "$cert_names_json" --argjson prior "$(printf '%s\n' "${prior_ids[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0))')" \
-      'select(any((.subjectAlternativeNames // {}) | keys[] | ascii_downcase; IN($names[])))
-       | .id | select(. as $id | ($prior | index($id) | not))' 2>/dev/null \
-  | head -1 || true)"
-if [[ -z "$new_id" ]]; then
-  log "could not resolve the newly-created certificate id — leaving prior certificates in place"
-  exit 1
-fi
-
 # If one of the certificates being replaced is Stalwart's default, move the
 # singleton reference first. This update may fail on hosts whose existing
 # SystemSettings singleton is invalid; surface the CLI error and preserve the
 # old default certificate in that case.
 if ((${#prior_ids[@]} > 0)); then
+  # Resolve the newly-created certificate id by subtracting the ids observed
+  # before apply from the matching SAN entries afterward.
+  new_id="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
+    "$STW_CLI" query x:Certificate --json 2>/dev/null \
+    | jq -r --argjson names "$cert_names_json" --argjson prior "$(printf '%s\n' "${prior_ids[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" \
+        'select(any((.subjectAlternativeNames // {}) | keys[] | ascii_downcase; IN($names[])))
+         | .id | select(. as $id | ($prior | index($id) | not))' 2>/dev/null \
+    | head -1 || true)"
+  if [[ -z "$new_id" ]]; then
+    log "could not resolve the newly-created certificate id — leaving prior certificates in place"
+    exit 1
+  fi
+
   settings_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
     "$STW_CLI" get x:SystemSettings --json 2>&1)" || {
     settings_rc=$?
