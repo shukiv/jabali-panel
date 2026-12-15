@@ -21,7 +21,13 @@ import (
 
 type resellerCreateRouteUsers struct {
 	resellerUsersTestFake
-	created *models.User
+	created       *models.User
+	findByIDCalls int
+}
+
+func (f *resellerCreateRouteUsers) FindByID(ctx context.Context, id string) (*models.User, error) {
+	f.findByIDCalls++
+	return f.resellerUsersTestFake.FindByID(ctx, id)
 }
 
 func (f *resellerCreateRouteUsers) Create(_ context.Context, u *models.User) error {
@@ -128,6 +134,7 @@ type resellerGrantFake struct {
 	created *models.ImpersonationGrant
 	active  map[string]*models.ImpersonationGrant
 	ended   []string
+	finds   int
 }
 
 type resellerAuditFake struct {
@@ -149,6 +156,7 @@ func (f *resellerGrantFake) Create(_ context.Context, g *models.ImpersonationGra
 	return nil
 }
 func (f *resellerGrantFake) FindActive(_ context.Context, id string, now time.Time) (*models.ImpersonationGrant, error) {
+	f.finds++
 	if g := f.active[id]; g != nil && g.EndedAt == nil && (g.ExpiresAt.IsZero() || g.ExpiresAt.After(now)) {
 		return g, nil
 	}
@@ -174,6 +182,11 @@ func resellerImpersonationRoute(t *testing.T, customer *models.User, claims auth
 }
 
 func resellerImpersonationRouteWithSuspension(t *testing.T, customer *models.User, claims auth.AccessClaims, grants *resellerGrantFake, resellerSuspended bool, auditEvents ...repository.AuditEventRepository) *gin.Engine {
+	r, _ := resellerImpersonationRouteWithSuspensionAndUsers(t, customer, claims, grants, resellerSuspended, auditEvents...)
+	return r
+}
+
+func resellerImpersonationRouteWithSuspensionAndUsers(t *testing.T, customer *models.User, claims auth.AccessClaims, grants *resellerGrantFake, resellerSuspended bool, auditEvents ...repository.AuditEventRepository) (*gin.Engine, *resellerCreateRouteUsers) {
 	t.Helper()
 	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	resellerName := "reseller"
@@ -198,7 +211,7 @@ func resellerImpersonationRouteWithSuspension(t *testing.T, customer *models.Use
 		Users: userCfg,
 		Reads: resellerReadsTestFake{}, Grants: grants,
 	})
-	return r
+	return r, users
 }
 
 func (a *resellerCreateRouteAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
@@ -287,9 +300,10 @@ func TestResellerLoginAsOwnActiveCustomerCreatesGrant(t *testing.T) {
 func TestResellerLoginAsAndEndWriteResellerAuditEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	username := "alice"
 	grants := &resellerGrantFake{}
 	auditEvents := &resellerAuditFake{}
-	r := resellerImpersonationRoute(t, &models.User{ID: customerID}, auth.AccessClaims{}, grants, auditEvents)
+	r := resellerImpersonationRoute(t, &models.User{ID: customerID, Username: &username}, auth.AccessClaims{}, grants, auditEvents)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
 	if rec.Code != http.StatusCreated || len(auditEvents.rows) != 1 {
@@ -299,8 +313,9 @@ func TestResellerLoginAsAndEndWriteResellerAuditEvents(t *testing.T) {
 	if started.Action != "reseller.customer.login_as" || started.ActorKind != models.AuditActorReseller || started.ActorUserID == nil || *started.ActorUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || started.SubjectUserID == nil || *started.SubjectUserID != customerID {
 		t.Fatalf("unexpected start audit row: %+v", started)
 	}
-	grants.active["other"] = &models.ImpersonationGrant{ID: "other", AdminUserID: "reseller2", TargetUserID: customerID}
-	for _, id := range []string{"other", "unknown"} {
+	const otherGrantID = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+	grants.active[otherGrantID] = &models.ImpersonationGrant{ID: otherGrantID, AdminUserID: "reseller2", TargetUserID: customerID}
+	for _, id := range []string{otherGrantID, "01ARZ3NDEKTSV4RRFFQ69G5FAZ"} {
 		rec = httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+id, nil))
 		if rec.Code != http.StatusNoContent || len(auditEvents.rows) != 1 {
@@ -315,6 +330,24 @@ func TestResellerLoginAsAndEndWriteResellerAuditEvents(t *testing.T) {
 	ended := auditEvents.rows[1]
 	if ended.Action != "reseller.customer.login_as_end" || ended.ActorKind != models.AuditActorReseller || ended.ActorUserID == nil || *ended.ActorUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || ended.SubjectUserID == nil || *ended.SubjectUserID != customerID {
 		t.Fatalf("unexpected end audit row: %+v", ended)
+	}
+	var meta map[string]string
+	if err := json.Unmarshal(ended.Meta, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta["reseller_username"] != "reseller" || meta["customer_username"] != username {
+		t.Fatalf("end audit usernames are missing: %v", meta)
+	}
+	const missingGrantID = "01ARZ3NDEKTSV4RRFFQ69G5FBB"
+	const missingTargetID = "01ARZ3NDEKTSV4RRFFQ69G5FBC"
+	grants.active[missingGrantID] = &models.ImpersonationGrant{ID: missingGrantID, AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: missingTargetID}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+missingGrantID, nil))
+	if rec.Code != http.StatusNoContent || len(grants.ended) != 2 || grants.ended[1] != missingGrantID || len(auditEvents.rows) != 3 {
+		t.Fatalf("missing target end status=%d ended=%v audits=%d", rec.Code, grants.ended, len(auditEvents.rows))
+	}
+	if got := auditEvents.rows[2].SubjectUserID; got == nil || *got != missingTargetID {
+		t.Fatalf("missing target audit subject=%v, want %s", got, missingTargetID)
 	}
 }
 
@@ -370,52 +403,49 @@ func TestResellerLoginAsRejectsSuspendedCustomerAndActAsClaims(t *testing.T) {
 	}
 }
 
-func TestResellerLoginAsSuspendedCallerChecksCustomerIDFirst(t *testing.T) {
+func TestResellerLoginAsRejectsSuspendedReseller(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	r := resellerImpersonationRouteWithSuspension(t, &models.User{ID: customerID}, auth.AccessClaims{}, &resellerGrantFake{}, true)
-	call := func(id string) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+id+"/login-as", nil))
-		return rec
-	}
-	if got := call("bad-id"); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `"error":"not_found"`) {
-		t.Fatalf("invalid id status=%d body=%s", got.Code, got.Body.String())
-	}
-	foreign := call("01ARZ3NDEKTSV4RRFFQ69G5FAX")
-	missing := call("01ARZ3NDEKTSV4RRFFQ69G5FAY")
-	if foreign.Code != http.StatusNotFound || foreign.Body.String() != missing.Body.String() {
-		t.Fatalf("foreign id status/body=%d/%q, missing=%d/%q", foreign.Code, foreign.Body.String(), missing.Code, missing.Body.String())
-	}
-	if got := call(customerID); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), `"error":"reseller_suspended"`) {
-		t.Fatalf("owned customer status=%d body=%s", got.Code, got.Body.String())
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/login-as", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"error":"reseller_suspended"`) {
+		t.Fatalf("owned customer status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestResellerEndImpersonationIsPrivateAndIdempotent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	const ownGrantID = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	const otherGrantID = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+	const expiredGrantID = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
 	grants := &resellerGrantFake{active: map[string]*models.ImpersonationGrant{
-		"own":     {ID: "own", AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID},
-		"other":   {ID: "other", AdminUserID: "reseller2", TargetUserID: customerID},
-		"expired": {ID: "expired", AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID, ExpiresAt: time.Now().Add(-time.Minute)},
+		ownGrantID:     {ID: ownGrantID, AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID},
+		otherGrantID:   {ID: otherGrantID, AdminUserID: "reseller2", TargetUserID: customerID},
+		expiredGrantID: {ID: expiredGrantID, AdminUserID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", TargetUserID: customerID, ExpiresAt: time.Now().Add(-time.Minute)},
 	}}
-	r := resellerImpersonationRoute(t, &models.User{ID: customerID}, auth.AccessClaims{}, grants)
+	r, users := resellerImpersonationRouteWithSuspensionAndUsers(t, &models.User{ID: customerID}, auth.AccessClaims{}, grants, false)
 	call := func(id string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/reseller/impersonation/"+id, nil))
 		return rec
 	}
-	if got := call("own"); got.Code != http.StatusNoContent || len(grants.ended) != 1 || grants.ended[0] != "own" {
+	findsBeforeMalformed := grants.finds
+	lookupsBeforeMalformed := users.findByIDCalls
+	if got := call("bad-id"); got.Code != http.StatusNoContent || grants.finds != findsBeforeMalformed || users.findByIDCalls != lookupsBeforeMalformed {
+		t.Fatalf("malformed grant id status=%d grant lookups=%d user lookups=%d", got.Code, grants.finds-findsBeforeMalformed, users.findByIDCalls-lookupsBeforeMalformed)
+	}
+	if got := call(ownGrantID); got.Code != http.StatusNoContent || len(grants.ended) != 1 || grants.ended[0] != ownGrantID {
 		t.Fatalf("own end status=%d ended=%v", got.Code, grants.ended)
 	}
-	if got := call("other"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+	if got := call(otherGrantID); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
 		t.Fatalf("other end status=%d ended=%v", got.Code, grants.ended)
 	}
-	if got := call("expired"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+	if got := call(expiredGrantID); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
 		t.Fatalf("expired end status=%d ended=%v", got.Code, grants.ended)
 	}
-	if got := call("unknown"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
+	if got := call("01ARZ3NDEKTSV4RRFFQ69G5FBA"); got.Code != http.StatusNoContent || len(grants.ended) != 1 {
 		t.Fatalf("unknown end status=%d ended=%v", got.Code, grants.ended)
 	}
 }

@@ -466,45 +466,8 @@ func (h *resellerCustomerHandler) respondCustomer(c *gin.Context, u *models.User
 }
 
 func (h *resellerCustomerHandler) loginAs(c *gin.Context) {
-	id := c.Param("id")
-	if !ids.IsValidULID(id) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
-		return
-	}
-	claims := ginctx.Claims(c)
-	if claims == nil || !authz.CanManageCustomers(authz.FromClaims(claims)) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-		return
-	}
-	reseller, err := h.cfg.Users.Repo.FindByID(c.Request.Context(), claims.UserID)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		resellerInternal(c)
-		return
-	}
-	if err != nil || reseller == nil || !reseller.IsReseller || reseller.IsAdmin {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-		return
-	}
-	owned, err := h.cfg.Users.Resellers.IsCustomerOf(c.Request.Context(), reseller.ID, id)
-	if err != nil {
-		resellerInternal(c)
-		return
-	}
-	if !owned {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
-		return
-	}
-	if reseller.Suspended {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "reseller_suspended"})
-		return
-	}
-	target, err := h.cfg.Users.Repo.FindByID(c.Request.Context(), id)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		resellerInternal(c)
-		return
-	}
-	if err != nil || target == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+	reseller, target, ok := h.customer(c)
+	if !ok {
 		return
 	}
 	if target.IsAdmin || target.IsReseller {
@@ -528,8 +491,15 @@ func (h *resellerCustomerHandler) loginAs(c *gin.Context) {
 }
 
 func (h *resellerCustomerHandler) endImpersonation(c *gin.Context) {
-	claims := ginctx.Claims(c)
 	id := c.Param("id")
+	if !ids.IsValidULID(id) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	reseller, ok := h.reseller(c)
+	if !ok {
+		return
+	}
 	grant, err := h.cfg.Grants.FindActive(c.Request.Context(), id, time.Now().UTC())
 	if errors.Is(err, repository.ErrNotFound) {
 		c.Status(http.StatusNoContent)
@@ -539,15 +509,19 @@ func (h *resellerCustomerHandler) endImpersonation(c *gin.Context) {
 		resellerInternal(c)
 		return
 	}
-	if grant == nil || grant.AdminUserID != claims.UserID {
+	if grant == nil || grant.AdminUserID != reseller.ID {
 		c.Status(http.StatusNoContent)
 		return
+	}
+	target := &models.User{ID: grant.TargetUserID}
+	if found, findErr := h.cfg.Users.Repo.FindByID(c.Request.Context(), grant.TargetUserID); findErr == nil && found != nil {
+		target = found
 	}
 	if err := h.cfg.Grants.End(c.Request.Context(), id, time.Now().UTC()); err != nil {
 		resellerInternal(c)
 		return
 	}
-	h.audit(c, &models.User{ID: claims.UserID}, &models.User{ID: grant.TargetUserID}, "login_as_end")
+	h.audit(c, reseller, target, "login_as_end")
 	c.Status(http.StatusNoContent)
 }
 

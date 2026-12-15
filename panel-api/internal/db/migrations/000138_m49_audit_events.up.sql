@@ -25,7 +25,7 @@ CREATE TABLE audit_events (
   id              CHAR(26)     NOT NULL PRIMARY KEY,                  -- ULID
   ts              DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6), -- event time (the only timestamp; append-only)
   actor_user_id   CHAR(26)     NULL,                                  -- users.id of who acted; NULL for system/automation/cli
-  actor_kind      VARCHAR(16)  NOT NULL,                              -- 'user' | 'admin' | 'reseller' | 'automation' | 'system' | 'cli'
+  actor_kind      VARCHAR(16)  NOT NULL,                              -- 'user' | 'admin' | 'automation' | 'system' | 'cli'
   subject_user_id CHAR(26)     NULL,                                  -- whose account/resource; NULL = not user-scoped (invisible to /me/activity = safe-fail)
   action          VARCHAR(128) NOT NULL,                              -- normalized method+route template OR domain action; NEVER request bodies
   target_type     VARCHAR(32)  NOT NULL DEFAULT '',                   -- 'domain' | 'database' | 'user' | 'token' | ...
