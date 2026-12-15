@@ -136,6 +136,15 @@ export function useOneQuery<T>({
   });
 }
 
+/** Get a single resource by id. Alias for useOneQuery for newer call sites. */
+export function useGetQuery<T>(args: {
+  resource: string;
+  id: string | undefined;
+  enabled?: boolean;
+}): UseQueryResult<T> {
+  return useOneQuery<T>(args);
+}
+
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------

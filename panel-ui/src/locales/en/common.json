@@ -2167,7 +2167,7 @@
       "by_admin": "Suspended by the administrator",
       "with_reseller": "Suspended with your account"
     },
-    "created": "Created",
+    "created": "Customer created",
     "actions": "Actions",
     "active": "Active",
     "plan": {
@@ -2221,7 +2221,13 @@
       "customer_suspended": "Suspended customers can’t be entered."
     },
     "action_failed": "The action could not be completed.",
-    "name": "Name"
+    "name": "Name",
+    "package_changed": "Package changed",
+    "suspended": "Customer suspended",
+    "unsuspended": "Customer unsuspended",
+    "password_reset": "Password reset",
+    "names_updated": "Customer name updated",
+    "impersonation_started": "You are now acting as this customer"
   },
   "impersonation": {
     "banner": "Viewing as {{username}} — acting on this user’s behalf. Every action is logged.",
