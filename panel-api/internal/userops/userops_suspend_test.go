@@ -20,6 +20,7 @@ type fakeSuspendUsers struct {
 	setSuspendCalls int
 	byID            map[string]*models.User
 	markers         map[string]bool
+	markerErr       error
 }
 
 func (f *fakeSuspendUsers) SetSuspended(_ context.Context, id string, v bool, reason string) error {
@@ -40,10 +41,16 @@ func (f *fakeSuspendUsers) FindByID(_ context.Context, id string) (*models.User,
 	return nil, repository.ErrNotFound
 }
 func (f *fakeSuspendUsers) SetSuspendedWithReseller(_ context.Context, id string, value bool) error {
+	if f.markerErr != nil {
+		return f.markerErr
+	}
 	if f.markers == nil {
 		f.markers = map[string]bool{}
 	}
 	f.markers[id] = value
+	if u := f.byID[id]; u != nil {
+		u.SuspendedWithReseller = value
+	}
 	return nil
 }
 
@@ -54,6 +61,27 @@ type fakeResellerCustomerIDs struct {
 
 func (f fakeResellerCustomerIDs) CustomerIDs(context.Context, string) ([]string, error) {
 	return f.ids, nil
+}
+
+type fakeParentReseller struct {
+	fakeResellerCustomerIDs
+	users *fakeSuspendUsers
+}
+
+func (f fakeParentReseller) SetParent(_ context.Context, id string, parent *string) error {
+	if u := f.users.byID[id]; u != nil {
+		u.ParentUserID, u.SuspendedWithReseller = parent, false
+	}
+	if f.users.markers != nil {
+		f.users.markers[id] = false
+	}
+	return nil
+}
+func (f fakeParentReseller) AttachCustomer(_ context.Context, resellerID, id string) error {
+	if u := f.users.byID[id]; u != nil {
+		u.ParentUserID = &resellerID
+	}
+	return nil
 }
 
 type fakeSuspendDomains struct {
@@ -297,5 +325,55 @@ func TestResellerUnsuspendLiftsOnlyFlaggedCustomers(t *testing.T) {
 	}
 	if users.markers["child-1"] {
 		t.Fatalf("reseller marker was not cleared: %v", users.markers)
+	}
+}
+
+func TestSuspendAlreadySuspendedClearsResellerMarker(t *testing.T) {
+	customer := &models.User{ID: "child", Suspended: true, SuspendedWithReseller: true}
+	users := &fakeSuspendUsers{byID: map[string]*models.User{"child": customer}, markers: map[string]bool{"child": true}}
+	res, err := Suspend(context.Background(), Deps{Users: users}, customer, "abuse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.AlreadySuspended {
+		t.Fatal("want AlreadySuspended")
+	}
+	if customer.SuspendedWithReseller || users.markers[customer.ID] {
+		t.Fatal("reseller marker was not cleared")
+	}
+	d := Deps{Users: users, Resellers: fakeResellerCustomerIDs{ids: []string{"child"}}}
+	if errs := unsuspendResellerCustomers(context.Background(), d, &models.User{ID: "r1"}); len(errs) != 0 {
+		t.Fatalf("unsuspend errors: %v", errs)
+	}
+	if !customer.Suspended || users.setSuspendCalls != 0 {
+		t.Fatal("customer was lifted by reseller unsuspend")
+	}
+}
+
+func TestSuspendAlreadySuspendedMarkerClearFailureIsError(t *testing.T) {
+	failure := errors.New("marker unavailable")
+	users := &fakeSuspendUsers{markerErr: failure}
+	_, err := Suspend(context.Background(), Deps{Users: users}, &models.User{ID: "child", Suspended: true, SuspendedWithReseller: true}, "abuse")
+	if !errors.Is(err, failure) {
+		t.Fatalf("Suspend error = %v, want wrapped marker failure", err)
+	}
+}
+
+func TestDetachClearsResellerMarker(t *testing.T) {
+	parent := "r1"
+	customer := &models.User{ID: "child", Suspended: true, SuspendedWithReseller: true, ParentUserID: &parent}
+	users := &fakeSuspendUsers{byID: map[string]*models.User{"child": customer}, markers: map[string]bool{"child": true}}
+	resellers := &fakeParentReseller{fakeResellerCustomerIDs: fakeResellerCustomerIDs{ids: []string{"child"}}, users: users}
+	if err := DetachCustomer(context.Background(), Deps{Users: users, Resellers: resellers}, customer); err != nil {
+		t.Fatal(err)
+	}
+	if err := AttachCustomer(context.Background(), Deps{Resellers: resellers}, &models.User{ID: "r2"}, customer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Unsuspend(context.Background(), Deps{Users: users, Resellers: resellers}, &models.User{ID: "r2", IsReseller: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !customer.Suspended || users.setSuspendCalls != 0 {
+		t.Fatal("customer was lifted by new reseller unsuspend")
 	}
 }

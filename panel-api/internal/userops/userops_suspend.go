@@ -95,6 +95,16 @@ func Suspend(ctx context.Context, d Deps, user *models.User, reason string) (Sus
 	}
 	if user.Suspended {
 		res.AlreadySuspended = true
+		if user.SuspendedWithReseller {
+			// Only direct calls reach this path; the reseller cascade skips suspended customers.
+			marker, ok := d.Users.(resellerSuspendMarker)
+			if !ok {
+				return res, errors.New("userops.Suspend: reseller suspension marker repository unavailable")
+			}
+			if err := marker.SetSuspendedWithReseller(ctx, user.ID, false); err != nil {
+				return res, fmt.Errorf("clear reseller suspension marker: %w", err)
+			}
+		}
 		if user.IsReseller {
 			res.CustomerErrors = suspendResellerCustomers(ctx, d, user, reason)
 		}

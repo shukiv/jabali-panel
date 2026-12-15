@@ -82,7 +82,7 @@ func (r *resellerRepo) SetIsReseller(ctx context.Context, id string, enabled boo
 }
 
 func (r *resellerRepo) SetParent(ctx context.Context, id string, parentID *string) error {
-	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "updated_at": time.Now().UTC()})
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "suspended_with_reseller": false, "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return translate(res.Error)
 	}
@@ -136,8 +136,9 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 			return err
 		}
 		res := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
-			"parent_user_id": resellerID,
-			"updated_at":     time.Now().UTC(),
+			"parent_user_id":          resellerID,
+			"suspended_with_reseller": false,
+			"updated_at":              time.Now().UTC(),
 		})
 		if res.Error != nil {
 			return translate(res.Error)
