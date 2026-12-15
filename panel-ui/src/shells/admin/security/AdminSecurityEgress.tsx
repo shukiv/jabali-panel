@@ -4,7 +4,7 @@
 //
 // Backed by panel-api/internal/api/user_egress.go.
 import { useTranslation } from "react-i18next";
-import { Button, Card, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Table, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { CheckOutlined, CloseOutlined } from "@icons";
 import { RowActions } from "../../../components/RowActions";
@@ -350,6 +350,10 @@ const UserEgressDrawer = ({ open, userID, onClose }: UserEgressDrawerProps) => {
   const [form] = Form.useForm<FormValues>();
 
   useEffect(() => {
+    form.resetFields();
+  }, [userID, form]);
+
+  useEffect(() => {
     if (policy.data) {
       form.setFieldsValue({
         state: policy.data.state,
@@ -385,6 +389,8 @@ const UserEgressDrawer = ({ open, userID, onClose }: UserEgressDrawerProps) => {
     >
       {policy.isLoading ? (
         <Typography.Text>Loading...</Typography.Text>
+      ) : policy.isError ? (
+        <Alert type="error" showIcon message="Failed to load egress policy" />
       ) : (
         <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}>
           <Form.Item label={t("adminsecurityegress.state")} name="state" rules={[{ required: true }]}>
