@@ -36,6 +36,9 @@ foreach ((array) $rows as $row) {
 $stale = array();
 foreach ($cached as $name => $value) {
     $name = (string) $name;
+    if (strpos($name, 'action_scheduler_lock_') === 0) {
+        continue;
+    }
     if (is_string($value)) {
         $cached_value = $value;
     } elseif (is_array($value) || is_object($value)) {
@@ -52,6 +55,9 @@ foreach ($cached as $name => $value) {
     }
 }
 foreach ($autoloaded as $name => $_value) {
+    if (strpos($name, 'action_scheduler_lock_') === 0) {
+        continue;
+    }
     if (!array_key_exists($name, $cached)) {
         $stale[$name] = true;
     }
@@ -59,7 +65,9 @@ foreach ($autoloaded as $name => $_value) {
 
 $notoptions = wp_cache_get('notoptions', 'options');
 if (is_array($notoptions)) {
-    $notoption_names = array_values(array_unique(array_map('strval', array_keys($notoptions))));
+    $notoption_names = array_values(array_unique(array_filter(array_map('strval', array_keys($notoptions)), function ($name) {
+        return strpos($name, 'action_scheduler_lock_') !== 0;
+    })));
     foreach (array_chunk($notoption_names, 500) as $name_chunk) {
         $placeholders = implode(',', array_fill(0, count($name_chunk), '%s'));
         $query = $wpdb->prepare(
