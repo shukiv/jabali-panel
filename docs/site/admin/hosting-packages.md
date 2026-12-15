@@ -1,5 +1,7 @@
 # Hosting Packages
 
+Packages with unlimited disk or bandwidth cannot be offered by resellers.
+
 `/jabali-admin/packages`. A **Package** is a bundle of quotas and limits assigned to a user.
 
 ## Fields

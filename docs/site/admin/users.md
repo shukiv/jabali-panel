@@ -59,6 +59,16 @@ jabali admin purge-orphan-identities                       # dry-run, lists orph
 jabali admin purge-orphan-identities --username <name> --apply
 ```
 
+## Resellers
+
+On a user's overview, **Make reseller** grants a hosting account the ability to manage customer accounts. Set account, disk and bandwidth totals there; allocated values show the current customers' use. Attach and package changes check these totals before they are saved, so a reseller cannot oversell its allocation. Packages with unlimited disk or bandwidth cannot be offered to reseller customers.
+
+Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place.
+
+Suspending a reseller suspends its customers as well. A reseller with customers cannot be deleted or have its reseller role removed; detach its customers first.
+
+The equivalent CLI operations are available through `jabali reseller show`, `make`, `unmake`, `quota`, `packages`, `attach`, and `detach`.
+
 ## Audit
 
 Every action above writes an audit row: actor user, subject user, action, result. See [Audit Log](./audit-log.md).

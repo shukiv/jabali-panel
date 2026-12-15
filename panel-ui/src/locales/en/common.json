@@ -1530,6 +1530,22 @@
       "disabled_toast": "SSH forwarding disabled — the user is back in the default lockdown.",
       "load_error": "Could not load SSH forwarding status.",
       "save_error": "Could not update SSH forwarding."
+    },
+    "reseller": {
+      "title": "Reseller management",
+      "customer_of": "Customer of",
+      "make": "Make reseller",
+      "make_confirm": "This lets the account have customer accounts. Continue?",
+      "unmake": "Remove reseller role",
+      "unmake_confirm": "Remove this reseller role?",
+      "has_customers": "Detach all customers before removing this role.",
+      "detach": "Detach",
+      "detach_confirm": "Detach this account from its reseller?",
+      "save": "Save",
+      "allowed_packages": "Allowed packages",
+      "unlimited_disabled": "An unlimited package can't be given to a reseller's customers.",
+      "attach_accounts": "Attach accounts",
+      "attach": "Attach selected accounts"
     }
   },
   "userreset2faaction": {
