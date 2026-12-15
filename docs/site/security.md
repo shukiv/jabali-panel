@@ -169,6 +169,14 @@ or the bot-detection challenge.
     injection (934…) rule, the exclusion is saved but the CLI, the API and
     the card warn: anyone who adds the cookie gets past that rule. Allowlist
     the editors' IP addresses instead (`jabali crowdsec allowlists add`).
+- **WordPress editor saves** have built-in, field-scoped exclusions. An
+  Elementor `elementor_ajax` POST with `save_builder` excludes its `actions`
+  field from the listed CRS XSS, RCE, PHP, Node, protocol and SQLi rule IDs. A
+  privileged `editedtag` POST excludes its `description` field from CRS 941310.
+  These field-scoped exclusions leave every other
+  argument and CRS ID inspected. CrowdSec virtual patches remain active, and
+  SQLi stays active except for the listed Elementor IDs on `actions`. Operators
+  no longer need to allowlist editor IPs for these saves.
 - A row tagged with an app name is managed for that app's install:
   - **Flarum**: rule 920450 on the forum's API path. Removing it
     works, but the next change to that forum or `jabali appsec flarum-sync`

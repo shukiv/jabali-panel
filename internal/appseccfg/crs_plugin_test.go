@@ -1,8 +1,10 @@
 package appseccfg
 
-import "strings"
-
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 // CRSPluginBefore must stay SURGICAL: every rule drop is scoped to a narrow
 // path. A broadening to a path-allow would silently open a WAF hole.
@@ -15,9 +17,9 @@ func TestCRSPluginBefore_Surgical(t *testing.T) {
 		// every checkout. Target-scoped drop on wc-ajax endpoints only.
 		`SecRule REQUEST_URI "@contains wc-ajax="`,
 		`id:9599300`,
-		// Was two target-scoped drops; both were silent no-ops in Coraza, so the
-		// checkout FP was never actually fixed. ruleRemoveById is the only form
-		// that works, and "wc-ajax=" is narrow enough to contain it.
+		// These target-scoped drops were removed after the August 2026 test found
+		// them ineffective on the then-tested CrowdSec version. The reason the
+		// August result differed from 1.8.2/1.8.3 is unknown.
 		`ctl:ruleRemoveById=933120`,
 		// DokuWiki sprintdoc icons (GH #1641): svg.php?svg=format-list-* matches
 		// the "Format-List" cmdlet in windows-powershell-commands.data → 932120
@@ -106,35 +108,106 @@ func TestCRSPluginBefore_Surgical(t *testing.T) {
 	}
 }
 
-// Only ctl:ruleRemoveById has any effect in CrowdSec's Coraza engine. The
-// target-scoped and tag-scoped forms parse, pass `crowdsec -t`, load without
-// error, and then silently do nothing — proven 2026-08-04 by A/B on a
-// single-rule payload (/probe?c=' OR 1=1 -> 942100) from a non-allowlisted
-// source, changing only the construct: ruleRemoveTargetById left it blocked
-// (403), ruleRemoveById let it through (404).
-//
-// Four exclusions shipped for months as placebos because the tests asserted the
-// directive was PRESENT rather than that it WORKED. This guard cannot prove an
-// exclusion works — only a live box can — but it stops the dead forms being
-// reintroduced in the rules themselves.
-func TestCRSPluginBefore_NoDeadRemovalConstructsInRules(t *testing.T) {
-	for _, line := range strings.Split(CRSPluginBefore(), "\n") {
+func TestCRSPluginBefore_FieldScopedDrops(t *testing.T) {
+	if err := validateFieldScopedDrops(CRSPluginBefore()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCRSPluginBefore_FieldScopedDropMutationsFailGuard(t *testing.T) {
+	body := CRSPluginBefore()
+	mutations := []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"drop exact action count", `SecRule &ARGS:action "@eq 1" "chain"`, `SecRule &ARGS:action "@eq 0" "chain"`},
+		{"use combined action instead of POST", `SecRule ARGS_POST:action "@streq elementor_ajax" "chain"`, `SecRule ARGS:action "@streq elementor_ajax" "chain"`},
+		{"drop GET actions guard", "    SecRule &ARGS_GET:actions \"@eq 0\" \"chain\"\n", ""},
+		{"drop traversal guard", "SecRule REQUEST_URI \"@rx ^(?:/[^/?#]+)*/wp-admin/admin-ajax\\.php(?:[?#]|$)\" \"id:9599400,phase:2,pass,nolog,chain\"\n    SecRule REQUEST_URI \"!@rx (?:^|/)\\.\\.(?:[/;?#]|$)\" \"t:none,t:urlDecodeUni,t:urlDecodeUni,chain\"\n", "SecRule REQUEST_URI \"@rx ^(?:/[^/?#]+)*/wp-admin/admin-ajax\\.php(?:[?#]|$)\" \"id:9599400,phase:2,pass,nolog,chain\"\n"},
+		{"add unapproved SQLi rule", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetById=942100;ARGS:actions`},
+		{"add ID outside constants", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetById=942171;ARGS:actions`},
+		{"bare ARGS target", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetById=942170;ARGS`},
+		{"tag drop", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:actions`},
+		{"whole-request drop", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveById=942170`},
+	}
+	for _, mutation := range mutations {
+		t.Run(mutation.name, func(t *testing.T) {
+			if !strings.Contains(body, mutation.from) {
+				t.Fatalf("mutation source not found: %q", mutation.from)
+			}
+			mutated := strings.Replace(body, mutation.from, mutation.to, 1)
+			if err := validateFieldScopedDrops(mutated); err == nil {
+				t.Fatal("guard accepted mutation")
+			}
+		})
+	}
+}
+
+func validateFieldScopedDrops(body string) error {
+	fields := strings.Fields(elementorSaveFieldIDs + " " + elementorSaveSQLiIDs)
+	controls := make([]string, 0, len(fields))
+	for _, id := range fields {
+		controls = append(controls, "ctl:ruleRemoveTargetById="+id+";ARGS:actions")
+	}
+	elementorChain := strings.Join([]string{
+		`SecRule REQUEST_URI "@rx ^(?:/[^/?#]+)*/wp-admin/admin-ajax\.php(?:[?#]|$)" "id:9599400,phase:2,pass,nolog,chain"`,
+		`    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"`,
+		`    SecRule &ARGS:action "@eq 1" "chain"`,
+		`    SecRule &ARGS_NAMES:/^action\[/ "@eq 0" "chain"`,
+		`    SecRule ARGS_POST:action "@streq elementor_ajax" "chain"`,
+		`    SecRule &ARGS_GET:actions "@eq 0" "chain"`,
+		`    SecRule ARGS_POST:actions "@contains \"save_builder\"" "` + strings.Join(controls, ",") + `"`,
+	}, "\n")
+	termChain := strings.Join([]string{
+		`SecRule REQUEST_URI "@rx ^(?:/[^/?#]+)*/wp-admin/edit-tags\.php(?:[?#]|$)" "id:9599401,phase:2,pass,nolog,chain"`,
+		`    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"`,
+		`    SecRule &ARGS:action "@eq 1" "chain"`,
+		`    SecRule &ARGS_NAMES:/^action\[/ "@eq 0" "chain"`,
+		`    SecRule ARGS_POST:action "@streq editedtag" "chain"`,
+		`    SecRule &ARGS_GET:description "@eq 0" "chain"`,
+		`    SecRule ARGS_POST:description "@rx .+" "ctl:ruleRemoveTargetById=941310;ARGS:description"`,
+	}, "\n")
+	if got := chainForID(body, "9599400"); got != elementorChain {
+		return fmt.Errorf("Elementor chain differs from approved shape: %q", got)
+	}
+	if got := chainForID(body, "9599401"); got != termChain {
+		return fmt.Errorf("term-edit chain differs from approved shape: %q", got)
+	}
+	if got, want := strings.Count(body, "ctl:ruleRemoveTargetById="), len(fields)+1; got != want {
+		return fmt.Errorf("found %d target removals, want exactly %d", got, want)
+	}
+	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "SecRule") && !strings.HasPrefix(trimmed, "SecAction") {
-			continue // comments may (and do) discuss the dead forms on purpose
+			continue
 		}
-		for _, dead := range []string{
-			"ctl:ruleRemoveTargetById",
-			"ctl:ruleRemoveTargetByTag",
-			"SecRuleUpdateTargetById",
-			"SecRuleUpdateTargetByTag",
-		} {
-			if strings.Contains(line, dead) {
-				t.Errorf("%s is a SILENT NO-OP in Coraza — the rule will read correctly and "+
-					"do nothing. Use ctl:ruleRemoveById and narrow the MATCH instead: %q", dead, line)
+		for _, banned := range []string{"ctl:ruleRemoveTargetByTag", "SecRuleUpdateTargetById", "SecRuleUpdateTargetByTag"} {
+			if strings.Contains(line, banned) {
+				return fmt.Errorf("banned removal construct %s in %q", banned, line)
 			}
 		}
+		if strings.Contains(line, "ctl:ruleRemoveTargetById") &&
+			(!strings.Contains(line, ";ARGS:") || strings.Contains(line, ";ARGS,") || strings.Contains(line, ";ARGS_POST") || strings.Contains(line, ";ARGS:/")) {
+			return fmt.Errorf("target removal must use literal ;ARGS:<field> key: %q", line)
+		}
 	}
+	return nil
+}
+
+func chainForID(body, id string) string {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "SecRule ") || !strings.Contains(line, "id:"+id+",") {
+			continue
+		}
+		chain := []string{line}
+		for j := i + 1; j < len(lines) && strings.HasPrefix(lines[j], "    SecRule "); j++ {
+			chain = append(chain, lines[j])
+		}
+		return strings.Join(chain, "\n")
+	}
+	return ""
 }
 
 // A built-in applies to every site on every server. Whether a site's editors

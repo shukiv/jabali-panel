@@ -240,28 +240,28 @@ const CRSPluginBeforePath = "/var/lib/crowdsec/data/crs-plugins/jabali/jabali-be
 // self-contained ctl:ruleRemoveById in phase 1, with no cross-file dependency.
 const CRSPluginOperatorBeforePath = "/var/lib/crowdsec/data/crs-plugins/jabali/jabali-operator-before.conf"
 
+// Elementor save rule IDs are intentionally limited to the observed XSS,
+// RCE, PHP, Node and protocol false positives. SQLi IDs are separately listed
+// because they are approved only for the actions field of Elementor saves.
+const elementorSaveFieldIDs = "941100 941110 941130 941160 941170 941180 941190 941270 941310 941370 941390 932125 932130 932140 932230 932235 932260 933160 933210 934100 934101 920540"
+const elementorSaveSQLiIDs = "942170 942230 942151"
+
 // CRSPluginBefore returns the body of the jabali CRS "before" plugin —
 // targeted CrowdSec AppSec / CRS false-positive exclusions that must run
 // before the detection + anomaly-scoring rules.
 //
 // Jabali CRS-plugin SecRule id range: 9,599,000–9,599,999.
 //
-// Keep every exclusion as NARROW as the evidence. The construct that would
-// express that best — ctl:ruleRemoveTargetById=<rule>;ARGS:<arg>, dropping one
-// rule's inspection of ONE argument — is a SILENT NO-OP in CrowdSec's Coraza
-// engine. So is ruleRemoveTargetByTag, and so is SecRuleUpdateTargetByTag. All
-// three parse, pass `crowdsec -t`, load without error, and do nothing. Proven
-// 2026-08-04 by A/B on a single-rule payload with only the construct changed:
-// ruleRemoveTargetById left the request blocked (403), ruleRemoveById let it
-// through (404).
-//
-// ctl:ruleRemoveById is the only removal that works, and it drops the rule for
-// the WHOLE matched request. Narrowness therefore has to come from the MATCH:
-// scope the URI tightly. (ctl: does propagate from a chain — verified.) No
-// built-in depends on a request cookie; a site that needs a rule off for its
-// editors gets a per-site exclusion. A path-allow remains banned.
+// Keep every exclusion as narrow as the evidence. On 2026-12-14, A/B tests on
+// CrowdSec 1.8.2 and 1.8.3 with CRS 4.0 confirmed that chained phase:2
+// ctl:ruleRemoveTargetById=<rule>;ARGS:<field> works, and other arguments stay
+// inspected. An August 2026 test on an older, unspecified CrowdSec version
+// found these constructs ineffective; the reason for the different result is
+// unknown. Tag removals and bare ;ARGS keys remain banned because they are
+// broader than the field-scoped exclusions used here. A path-allow remains
+// banned.
 func CRSPluginBefore() string {
-	return `# Managed by jabali — CRS "before" exclusion plugin.
+	body := `# Managed by jabali — CRS "before" exclusion plugin.
 # DO NOT hand-edit. Written by ` + "`jabali appsec render-config`" + `.
 # Loaded by crowdsecurity/crs via the crs-plugins/*/*-before.conf glob,
 # BEFORE REQUEST-933 (PHP injection) + REQUEST-949 (anomaly blocking).
@@ -276,36 +276,16 @@ func CRSPluginBefore() string {
 # standard WP endpoints. This file sorts before wordpress/ in the
 # crs-plugins/*/*-before.conf glob, so the flag is set before that plugin's
 # self-strip check runs. Respects ADR-0147's "surgical, no blanket bypass".
-# NOTE (GH #594): the plugin does NOT remove 942151 on admin-ajax, and its
-# attack-sqli tag drop is scoped to specific NAMED args (post_title, url, …).
-# Elementor saves post their payload under actions/data JSON blobs, so 942151
-# ("SQL function name", PL1/CRITICAL → +5 = anomaly threshold → bans alone)
-# still fires. The explicit attack-sqli;ARGS drop on the builder rules below is
-# what WOULD neutralize the SQLi family on builder ARGS — except that the
-# attack-sqli tag drop was ctl:ruleRemoveTargetByTag, a silent no-op, and has
-# been removed (JAB-227). That FP class is currently covered only by the
-# upstream plugin above plus the three working ruleRemoveById drops.
+# NOTE (GH #594): Elementor saves put widget HTML/CSS/JS in the actions field,
+# where the upstream WordPress exclusions do not cover every observed false
+# positive. The field-scoped rules below remove only the observed CRS rule IDs
+# from that field when the privileged Elementor save action is present.
 SecAction "id:9599000,phase:1,nolog,pass,setvar:tx.wordpress-rule-exclusions-plugin_enabled=1"
 #
-# !! REMOVED, NOT CONVERTED — JAB-227 !!
-# 9599210 (Elementor SQLi on admin-ajax) and 9599220 (Code Snippets rce +
-# php-injection) expressed their whole effect through
-# ctl:ruleRemoveTargetByTag=<family>;ARGS, which is a SILENT NO-OP in Coraza.
-# They never worked, so they are deleted rather than converted: the working
-# construct drops a rule for the entire request, so saying "exclude the SQLi
-# family from these ARGS" would mean dropping ~19 rules (attack-sqli PL1) or
-# ~27 (attack-rce + attack-injection-php PL1) on those endpoints — a far bigger
-# hole than the false positive, and exactly what crs_plugin_test.go forbids.
-# The same tag drop was also stripped from 9599200/9599202.
-#
-# Consequence, stated plainly: those two false-positive classes are UNADDRESSED
-# again. They were never actually addressed; the directives only looked like it.
-# The ruleRemoveById drops that remain (911100/942550/932370) DO work and are
-# what really fixed GH #404, and the upstream crs-exclusion-plugin-wordpress
-# enabled just above covers much of the same ground.
-#
-# To fix properly: measure which INDIVIDUAL rules still fire on those endpoints
-# and drop those by ID, or get ruleRemoveTargetByTag supported upstream.
+# Earlier broad tag removals (JAB-227) were removed rather than converted.
+# Elementor false positives are now handled by the exact, field-scoped CRS ID
+# list below; tag-wide removals remain prohibited. The Code Snippets false
+# positive remains unaddressed pending evidence for a comparably narrow rule.
 #
 # Allow text/plain as a request Content-Type (arizot-e.com incident,
 # 2026-08-02). CRS 920420 blocks any CT outside tx.allowed_request_content_type
@@ -349,29 +329,40 @@ SecAction "id:9599001,phase:1,nolog,pass,setvar:'tx.allowed_request_content_type
 # (surgical, not a path-allow). Replaces the rejected on_match
 # blanket-allow exemption (ADR-0147 revised).
 #
-# PLUS the whole attack-sqli family on ARGS (GH #594): builder JSON
-# (actions/data blobs) is full of SQL-ish tokens (if(/char/concat/left(/…)
-# that trip 942151 + 942150/180/200/… — dropping them by ID is endless
-# whack-a-mole, so drop the attack-sqli TAG on ARGS instead. SCOPING matters:
-#  - /wp-json/elementor/ + /wp-admin/post.php are all-Elementor / cap+nonce
-#    editor paths — broad attack-sqli;ARGS drop is fine.
-#  - admin-ajax.php is NOT (it also serves UNAUTHENTICATED wp_ajax_nopriv_*
-#    handlers — jet_ajax_search, cx_search_posts, … — that route untrusted
-#    args into queries). A broad drop there removes SQLi-args coverage from a
-#    live unauthenticated surface. So on admin-ajax keep the narrow ById drops
-#    broad, and drop attack-sqli;ARGS ONLY when the action is Elementor's
-#    (this was chained phase:2 rule 9599210, now removed — ARGS:action is
-#    jabali-before loads before CRS, so the ctl disables the 942 ARGS target
-#    before those rules evaluate). elementor_ajax / elementor_save_builder both
-#    match ^elementor. Every other admin-ajax handler (incl. nopriv) keeps full
-#    SQLi-args inspection. Still surgical, ADR-0147-consistent: only attack-sqli,
-#    only ARGS; BODY/headers/cookies + every non-SQLi family stay active.
+# Elementor and term-editor false positives (2026-12-14). The Elementor
+# exception is keyed to the exact privileged POST action and actions field;
+# editedtag is keyed to the exact privileged POST action and description field.
+# These field-scoped drops leave every CRS rule on every other argument
+# inspected. SQLi remains on except the explicitly listed IDs on Elementor's
+# actions field, and CrowdSec virtual-patch rules remain active. No cookie gate
+# is needed because WordPress's privileged handlers enforce capability and
+# nonce checks. Residual risk: contributor+
+# stored XSS inside Elementor's actions JSON is no longer caught by these CRS
+# IDs. This lets operators stop allowlisting editor IP addresses for these saves.
 SecRule REQUEST_URI "@rx ^/wp-json/elementor/"       "id:9599200,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
 SecRule REQUEST_URI "@rx ^/wp-admin/post\.php"       "id:9599202,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
 SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php" "id:9599201,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
+# Elementor save: remove only evidenced rule IDs from the actions field of the
+# exact POST action, with no GET action/actions ambiguity or array action.
+SecRule REQUEST_URI "@rx ^(?:/[^/?#]+)*/wp-admin/admin-ajax\.php(?:[?#]|$)" "id:9599400,phase:2,pass,nolog,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS:action "@eq 1" "chain"
+    SecRule &ARGS_NAMES:/^action\[/ "@eq 0" "chain"
+    SecRule ARGS_POST:action "@streq elementor_ajax" "chain"
+    SecRule &ARGS_GET:actions "@eq 0" "chain"
+    SecRule ARGS_POST:actions "@contains \"save_builder\"" "__ELEMENTOR_SAVE_CTL__"
+# Hebrew editedtag description can trip 941310. Keep other fields and actions
+# fully inspected; require the exact privileged POST action.
+SecRule REQUEST_URI "@rx ^(?:/[^/?#]+)*/wp-admin/edit-tags\.php(?:[?#]|$)" "id:9599401,phase:2,pass,nolog,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS:action "@eq 1" "chain"
+    SecRule &ARGS_NAMES:/^action\[/ "@eq 0" "chain"
+    SecRule ARGS_POST:action "@streq editedtag" "chain"
+    SecRule &ARGS_GET:description "@eq 0" "chain"
+    SecRule ARGS_POST:description "@rx .+" "ctl:ruleRemoveTargetById=941310;ARGS:description"
 #
 # Code Snippets plugin (JAB-193). POST /wp-json/code-snippets/v1/snippets/<id>
 # saves a PHP snippet, so the JSON body legitimately IS PHP source — <?php,
@@ -428,6 +419,16 @@ SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,ctl:rule
 SecRule REQUEST_URI "@rx ^(/[^/?]+)?/lib/tpl/sprintdoc/svg\.php" "id:9599310,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932120"
 `
+	return strings.Replace(body, "__ELEMENTOR_SAVE_CTL__", elementorSaveTargetControls(), 1)
+}
+
+func elementorSaveTargetControls() string {
+	ids := strings.Fields(elementorSaveFieldIDs + " " + elementorSaveSQLiIDs)
+	controls := make([]string, 0, len(ids))
+	for _, id := range ids {
+		controls = append(controls, "ctl:ruleRemoveTargetById="+id+";ARGS:actions")
+	}
+	return strings.Join(controls, ",")
 }
 
 // CRSPluginAfterPath is the jabali-owned CRS "after" plugin file.
