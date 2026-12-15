@@ -390,7 +390,7 @@ const UserEgressDrawer = ({ open, userID, onClose }: UserEgressDrawerProps) => {
       {policy.isLoading ? (
         <Typography.Text>Loading...</Typography.Text>
       ) : policy.isError ? (
-        <Alert type="error" showIcon message="Failed to load egress policy" />
+        <Alert type="error" showIcon message={t("adminsecurityegress.failed_to_load_egress_policy")} />
       ) : (
         <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}>
           <Form.Item label={t("adminsecurityegress.state")} name="state" rules={[{ required: true }]}>

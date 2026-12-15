@@ -458,7 +458,7 @@ export const DNSRecordsPanel = ({ domainId }: DNSRecordsPanelProps) => {
     setDeletingRecordId(recordId);
     try {
       await apiClient.delete(`/dns/records/${recordId}`);
-        setRecords((current) => current.filter((r) => r.id !== recordId));
+      setRecords((current) => current.filter((r) => r.id !== recordId));
       open?.({
         type: "success",
         message: "Record deleted",
