@@ -14,7 +14,7 @@ import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { AppstoreOutlined } from "@icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
-import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { useTabParam } from "../../../hooks/useTabParam";
 
 import type { CatalogEntry, InstalledApp } from "../../admin/docker-apps/types";
@@ -194,10 +194,7 @@ const InstallModal = ({
   const domainsQuery = useQuery({
     queryKey: ["user-domains-min"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{ data: { id: string; name: string }[] }>("/domains", {
-        params: { page: 1, page_size: 100 },
-      });
-      return data.data ?? [];
+      return fetchAllPages<{ id: string; name: string }>("/domains");
     },
   });
   const install = useMutation({

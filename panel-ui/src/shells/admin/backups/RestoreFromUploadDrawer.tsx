@@ -43,7 +43,8 @@ import {
   type UploadedBackupRestoreResult,
   type UploadedBackupRetention,
 } from "../../../apiClient";
-import { useListQuery } from "../../../hooks/useQueries";
+import { useQuery } from "@tanstack/react-query";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { extractApiError } from "../../../apiErrors";
 import { RestoreProgressView } from "./RestoreProgressView";
 import { RestorePreflightView } from "./RestorePreflightView";
@@ -108,7 +109,10 @@ export function RestoreFromUploadDrawer({ open, onClose, ownerMode, uploaded, on
   // is still running.
   const [preflight, setPreflight] = useState<RestorePreflight | null>(null);
   const [checking, setChecking] = useState(false);
-  const { items: packages } = useListQuery<{ id: string; name: string }>({ resource: "packages" });
+  const { data: packages } = useQuery({
+    queryKey: ["packages", "restore-upload"],
+    queryFn: () => fetchAllPages<{ id: string; name: string }>("/packages"),
+  });
 
   const reset = () => {
     setFile(null);

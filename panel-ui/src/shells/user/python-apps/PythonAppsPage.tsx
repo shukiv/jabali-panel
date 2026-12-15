@@ -25,7 +25,7 @@ import { PythonAppEnvDrawer } from "./PythonAppEnvDrawer";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { apiClient } from "../../../apiClient";
+import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { CatalogCard, CatalogGrid, CategoryFilter } from "../../../components/catalog";
 import { useServerCapabilities } from "../../../hooks/useServerCapabilities";
 import { appManagerNavLabel } from "../../../nav";
@@ -128,8 +128,7 @@ export function PythonAppsPage() {
   const domains = useQuery({
     queryKey: ["domains", "for-pyapps"],
     queryFn: async () => {
-      const { data } = await apiClient.get<{ data: DomainRow[] }>("/domains");
-      return data.data ?? [];
+      return fetchAllPages<DomainRow>("/domains");
     },
   });
   const domainName = useMemo(() => {
