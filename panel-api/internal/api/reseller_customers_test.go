@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -12,7 +14,126 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
+
+type resellerCreateRouteUsers struct {
+	resellerUsersTestFake
+	created *models.User
+}
+
+func (f *resellerCreateRouteUsers) Create(_ context.Context, u *models.User) error {
+	f.created = u
+	f.users[u.ID] = u
+	return nil
+}
+func (f *resellerCreateRouteUsers) Delete(_ context.Context, id string) error {
+	delete(f.users, id)
+	return nil
+}
+
+type resellerCreateRouteCore struct {
+	*resellerCoreTestFake
+	createErr error
+	created   *models.User
+}
+
+func (f *resellerCreateRouteCore) CreateCustomer(_ context.Context, resellerID string, u *models.User) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
+	u.ParentUserID = &resellerID
+	f.created = u
+	f.users[u.ID] = u
+	return nil
+}
+
+type resellerCreateRouteAgent struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (a *resellerCreateRouteAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, method)
+	return json.RawMessage(`{}`), nil
+}
+
+func (a *resellerCreateRouteAgent) called(want string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, method := range a.calls {
+		if method == want {
+			return true
+		}
+	}
+	return false
+}
+
+func resellerCreateRoute(t *testing.T, core *resellerCreateRouteCore, agent *resellerCreateRouteAgent) (*gin.Engine, *resellerCreateRouteUsers, string) {
+	t.Helper()
+	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const packageID = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	resellerName := "reseller"
+	users := &resellerCreateRouteUsers{resellerUsersTestFake: resellerUsersTestFake{users: map[string]*models.User{resellerID: {ID: resellerID, Username: &resellerName, IsReseller: true}}}}
+	core.users = users.users
+	packages := resellerPackagesTestFake{packages: map[string]*models.HostingPackage{packageID: {ID: packageID, Name: "Small"}}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: resellerID, IsReseller: true})
+		c.Next()
+	})
+	RegisterResellerCustomerRoutes(r.Group("/api/v1"), ResellerCustomerHandlerConfig{
+		Users: UserHandlerConfig{Repo: users, Resellers: core, Packages: packages, BcryptCost: 4, Agent: agent},
+		Reads: resellerReadsTestFake{},
+	})
+	return r, users, packageID
+}
+
+func TestResellerCustomerCreateWritesParentAndProvisions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{}}
+	agent := &resellerCreateRouteAgent{}
+	r, users, packageID := resellerCreateRoute(t, core, agent)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers", strings.NewReader(`{"email":"alice@example.test","username":"alice","password":"valid-password","package_id":"`+packageID+`","is_admin":true,"parent_user_id":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}`))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if core.created == nil || core.created.IsAdmin || core.created.ParentUserID == nil || *core.created.ParentUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("created row must be a non-admin child of the caller: %+v", core.created)
+	}
+	if users.created != nil {
+		t.Fatal("reseller create must use CreateCustomer instead of Users.Create")
+	}
+	if !agent.called("user.create") {
+		t.Fatal("normal OS provisioning was not called")
+	}
+}
+
+func TestResellerCustomerCreateMapsPackageAndQuotaErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, code string
+		err        error
+	}{
+		{name: "not allowed", code: "package_not_allowed", err: repository.ErrPackageNotAllowed},
+		{name: "quota", code: "reseller_quota_exceeded", err: repository.ErrQuotaDisk},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{}, createErr: tc.err}
+			r, _, packageID := resellerCreateRoute(t, core, &resellerCreateRouteAgent{})
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers", strings.NewReader(`{"email":"alice@example.test","username":"alice","password":"valid-password","package_id":"`+packageID+`"}`))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"error":"`+tc.code+`"`) {
+				t.Fatalf("status=%d body=%s, want error %s", rec.Code, rec.Body.String(), tc.code)
+			}
+		})
+	}
+}
 
 func TestResellerCustomerCreateDTOIgnoresPrivilegeFields(t *testing.T) {
 	var req resellerCreateCustomerRequest

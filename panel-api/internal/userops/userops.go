@@ -258,6 +258,8 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		mapped := mapInsertErr(insertErr, effectiveUsername)
 		if in.ResellerID != "" {
 			switch {
+			case errors.Is(insertErr, repository.ErrPackageNotAllowed):
+				return nil, fmt.Errorf("%w: create customer %q for reseller %s: %v", ErrPackageNotAllowed, *effectiveUsername, in.ResellerID, insertErr)
 			case errors.Is(insertErr, repository.ErrQuotaAccounts), errors.Is(insertErr, repository.ErrQuotaDisk), errors.Is(insertErr, repository.ErrQuotaBandwidth):
 				return nil, fmt.Errorf("%w: create customer %q for reseller %s: %v", ErrResellerQuotaExceeded, *effectiveUsername, in.ResellerID, insertErr)
 			case errors.Is(insertErr, repository.ErrPackageUnlimited):
