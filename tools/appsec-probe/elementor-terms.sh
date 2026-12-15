@@ -59,7 +59,8 @@ save_actions=$(printf '%s' "$save_json" | python3 -c 'import json, sys, urllib.p
 save_body="action=elementor_ajax&actions=$save_actions"
 no_save_actions=$(printf '%s' "$save_json" | python3 -c 'import json, sys, urllib.parse; print(urllib.parse.quote(json.dumps({"widget":{"html":sys.stdin.read()}}), safe=""))')
 
-terms='description=שלום־עולם%20¾%20%E2%80%94%20טקסט&name=מחלקה&action=editedtag&tag_ID=1'
+dagesh_text=$(printf '%s' 'ספר בּ/ת־שמח לחג' | python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read(), safe=""))')
+terms="action=editedtag&tag_ID=1&description=$dagesh_text&name=category"
 
 run_probe() {
   local number=$1 name=$2 expect=$3 uri=$4 body=${5-}
@@ -110,12 +111,17 @@ probe 8 'action array' blocked '/wp-admin/admin-ajax.php' "action%5B%5D=elemento
 probe 9 'GET actions argument' blocked "/wp-admin/admin-ajax.php?actions=$save_actions" 'action=elementor_ajax&actions=%7B%22save_builder%22%3A%7B%7D%7D'
 probe 10 'actions without save_builder' blocked '/wp-admin/admin-ajax.php' "action=elementor_ajax&actions=$no_save_actions"
 probe 11 'same payload on admin-post.php' blocked '/wp-admin/admin-post.php' "$save_body"
-probe 12 'editedtag Hebrew description' allowed '/wp-admin/edit-tags.php' "$terms"
+probe 12 'editedtag dagesh description' allowed '/wp-admin/edit-tags.php' "$terms"
 probe 13 'editedtag with XSS description' blocked '/wp-admin/edit-tags.php' 'action=editedtag&tag_ID=1&description=%3Cscript%3Ealert(1)%3C%2Fscript%3E&name=category'
 probe 14 'editedtag plus XSS name' blocked '/wp-admin/edit-tags.php' 'action=editedtag&tag_ID=1&description=%D7%A9%D7%9C%D7%95%D7%9D&name=%3Cscript%3Ealert(1)%3C%2Fscript%3E'
+probe 15 'dagesh text in name' blocked '/wp-admin/edit-tags.php' "action=editedtag&tag_ID=1&description=x&name=$dagesh_text"
+probe 16 'dagesh description, other action' blocked '/wp-admin/edit-tags.php' "action=add-tag&tag_ID=1&name=category&description=$dagesh_text"
+probe 17 'subdirectory install save' allowed '/blog/wp-admin/admin-ajax.php' "$save_body"
+probe 18 'admin-ajax.php/extra' blocked '/wp-admin/admin-ajax.php/extra' "$save_body"
+probe 19 'admin-ajax.phpx' blocked '/wp-admin/admin-ajax.phpx' "$save_body"
 
 if (( failures > 0 )); then
   echo "$failures probe(s) failed" >&2
   exit 1
 fi
-echo 'All 14 AppSec probes passed.'
+echo 'All 19 AppSec probes passed.'
