@@ -31,6 +31,134 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-15 — early cut: `c895b9d48`
+
+`stable` moved from `387c0ea4e` to `c895b9d48`: 109 changes.
+
+Migrations 000357–000369 (13). Changing rows: 000365, 000368.
+
+Moved early, on Shuki's word, to ship Reseller lite before the January cut. It carries everything merged to main since the December cut. Already on stable from earlier hotfixes: #2721 (`dd8cfa342`), #2740, #2741 and #2726 (`6d8c5ddbf`), #2769 (`519c020b2`), #2771 (`792dc8102`) and #2778 (`387c0ea4e`).
+
+On the first update with it:
+- 000365 turns `ssl_enabled` off for domains created with SSL mode "none"; 000368 marks the domains an account suspension disabled.
+- Every site gets its own PHP-FPM pool: pools are re-rendered and reloaded once, letting running requests finish.
+- Cache-enabled WordPress sites move off the legacy shared Redis user.
+- Docker apps' published ports follow UFW.
+- nginx turns on post-quantum TLS (X25519MLKEM768) and refuses `.php` files under WordPress uploads and Drupal files.
+- maldet loads signature-base and the admin YARA rules; PHP Defense scans uploads with YARA-X.
+- Stalwart's default certificate moves to the renewed one.
+- Another account's id answers 404 instead of 403 on 134 tenant routes.
+
+- `bf3181743` Changelog: the December stable cut (b086e6e7a) ([#2674](https://github.com/shukiv/jabali-panel/pull/2674))
+- `6048f42ed` ITFlow: nginx keeps the paths ITFlow's .htaccess files protect ([#2675](https://github.com/shukiv/jabali-panel/pull/2675))
+- `d43fcbf13` ITFlow 26.12.3 ([#2676](https://github.com/shukiv/jabali-panel/pull/2676))
+- `1f3a4eea2` Update: stop the false "jabali-sendmail build failed" warning on every update ([#2677](https://github.com/shukiv/jabali-panel/pull/2677))
+- `8132e7f8b` CLI: `jabali db sso` prints a working URL and clean --json ([#2678](https://github.com/shukiv/jabali-panel/pull/2678))
+- `33c9b1d1b` Apps: Flarum and OpenEMR refuse the subdirectory "root" ([#2679](https://github.com/shukiv/jabali-panel/pull/2679))
+- `3b2b950da` PHP: a pool reload lets running requests finish (up to 10 s) ([#2681](https://github.com/shukiv/jabali-panel/pull/2681))
+- `88370faa9` PHP: each site gets its own pool, so one busy site can't take the account's workers ([#2682](https://github.com/shukiv/jabali-panel/pull/2682))
+- `eea89e888` PHP: admins can set the PHP workers per site, per package and per domain ([#2683](https://github.com/shukiv/jabali-panel/pull/2683))
+- `d3e233841` PHP: admins can give a site its own PHP master with a CPU cap ([#2684](https://github.com/shukiv/jabali-panel/pull/2684))
+- `5df4977c7` Cron: a PHP script may sit anywhere in the account's home, not only a docroot (GH #2685) ([#2686](https://github.com/shukiv/jabali-panel/pull/2686))
+- `924ac3805` Files: Ctrl/⌘- and Shift-click select rows, and the drop target lights up (GH #2669) ([#2687](https://github.com/shukiv/jabali-panel/pull/2687))
+- `087cbbf1b` PHP pools: a deleted or web-off site's pool section leaves at once (GH #2680) ([#2688](https://github.com/shukiv/jabali-panel/pull/2688))
+- `795793c0f` Nginx: post-quantum TLS (X25519MLKEM768) on by default, with an admin switch (GH #2689) ([#2690](https://github.com/shukiv/jabali-panel/pull/2690))
+- `8753031f5` Install: a fresh install runs on Debian 13 only; Ubuntu 24.04 is no longer supported ([#2691](https://github.com/shukiv/jabali-panel/pull/2691))
+- `650392cb6` CrowdSec: Stalwart 1.2 mail login failures are parsed again, so brute force is banned ([#2693](https://github.com/shukiv/jabali-panel/pull/2693))
+- `6b5e37128` Mail: Stalwart sees the client's real address behind nginx, so mail login failures are throttled and banned ([#2695](https://github.com/shukiv/jabali-panel/pull/2695))
+- `59989f59d` CrowdSec: remove the hand-installed Stalwart 1.2 hotfix parser once the real one has the fix ([#2694](https://github.com/shukiv/jabali-panel/pull/2694))
+- `dd1f85580` Mail: server-wide Exchange switch for Outlook and phones (GH #2692) ([#2696](https://github.com/shukiv/jabali-panel/pull/2696))
+- `7c99db1ef` PHP: changing the default version can also switch existing accounts (GH #2698) ([#2699](https://github.com/shukiv/jabali-panel/pull/2699))
+- `93e3cece1` Domains: an admin can switch one domain's WAF to detection-only (GH #2640, GH #2697) ([#2700](https://github.com/shukiv/jabali-panel/pull/2700))
+- `dbccccb87` Users: a suspension also stops the account's cron jobs, database logins and apps ([#2702](https://github.com/shukiv/jabali-panel/pull/2702))
+- `ea3be4436` Node.js apps: choose Node.js 22, 24 or 26 per app; extra versions admin-installed and kept patched ([#2703](https://github.com/shukiv/jabali-panel/pull/2703))
+- `908c21c07` Authorization: one place decides who may act on an account, every admin route classed, and a cross-tenant route test (reseller slice 0, part 1) ([#2704](https://github.com/shukiv/jabali-panel/pull/2704))
+- `dee42f682` Users: deleting a user removes its app units, and the orphan sweep runs with app runtimes off ([#2705](https://github.com/shukiv/jabali-panel/pull/2705))
+- `f58ce8178` Authorization: domain, DNS and SSL handlers ask authz, and a pin test records their answers (reseller slice 0, part 2) ([#2706](https://github.com/shukiv/jabali-panel/pull/2706))
+- `bcac2763b` Security: CrowdSec top IPs lose their rank numbers, and the alerts chart fills its card ([#2707](https://github.com/shukiv/jabali-panel/pull/2707))
+- `103dc5d7b` Authorization: database handlers ask authz (reseller slice 0, part 3) ([#2708](https://github.com/shukiv/jabali-panel/pull/2708))
+- `66db31337` Authorization: mail handlers ask authz (reseller slice 0, part 4) ([#2709](https://github.com/shukiv/jabali-panel/pull/2709))
+- `cbc57f60b` Authorization: file, cron, terminal and shared-resource handlers ask authz (reseller slice 0, part 5) ([#2710](https://github.com/shukiv/jabali-panel/pull/2710))
+- `9e45ceb76` Authorization: app, Docker, Python, git, Composer and PHP handlers ask authz (reseller slice 0, part 6) ([#2711](https://github.com/shukiv/jabali-panel/pull/2711))
+- `7ea435ced` Authorization: log, notification, user and /me handlers ask authz (reseller slice 0, part 7) ([#2712](https://github.com/shukiv/jabali-panel/pull/2712))
+- `590f242cf` Authorization: no inline admin check is left, and the PHP policy exception gets its own question (reseller slice 0, part 8) ([#2713](https://github.com/shukiv/jabali-panel/pull/2713))
+- `54641a8ba` Authorization: another account's id gets the same answer as a missing one (403 → 404 on 134 tenant routes) ([#2714](https://github.com/shukiv/jabali-panel/pull/2714))
+- `8e74e9534` Security: the daily malware scan runs in the foreground and reports its result (GH #2715) ([#2716](https://github.com/shukiv/jabali-panel/pull/2716))
+- `268c0fdaa` Updates: the Updates page can start an update again after the first one (GH #2717) ([#2718](https://github.com/shukiv/jabali-panel/pull/2718))
+- `74ea391a1` PHP: moving accounts to the new default also merges an account's separate pool on that version (GH #2698) ([#2719](https://github.com/shukiv/jabali-panel/pull/2719))
+- `23e0763b4` Authorization: another account's ids in a body, query or child path answer like missing ones ([#2720](https://github.com/shukiv/jabali-panel/pull/2720))
+- `24ca90b90` Page cache: the cookie gate regex can no longer backtrack into a 500 ([#2721](https://github.com/shukiv/jabali-panel/pull/2721))
+- `4781903eb` Tests: AppSec block fixtures use a recent time, not a fixed date ([#2726](https://github.com/shukiv/jabali-panel/pull/2726))
+- `94df835e7` PHP: applying a pool never leaves the account without its pool file ([#2725](https://github.com/shukiv/jabali-panel/pull/2725))
+- `98ba00916` Merge hotfix/cookie-gate-atomic into main's history ([#2722](https://github.com/shukiv/jabali-panel/pull/2722))
+- `b0fbbd687` Changelog: the December 8 hotfix ([#2723](https://github.com/shukiv/jabali-panel/pull/2723))
+- `897d3d3de` PHP: the Versions page shows the version the server's own php command uses ([#2724](https://github.com/shukiv/jabali-panel/pull/2724))
+- `504d2583b` Cache: updates move sites off the legacy shared Redis user ([#2727](https://github.com/shukiv/jabali-panel/pull/2727))
+- `74f49110c` Cache: the hourly repair sweep also moves sites off the legacy shared Redis user ([#2728](https://github.com/shukiv/jabali-panel/pull/2728))
+- `f0346a64b` CI: E2E no longer queues behind other PRs, and the authorization sweeps run beside the race suite ([#2730](https://github.com/shukiv/jabali-panel/pull/2730))
+- `9b83690c6` Docs: the daily malware scan, per-site Redis users, 404 for other accounts' ids, file selection and graceful pool reloads ([#2731](https://github.com/shukiv/jabali-panel/pull/2731))
+- `962960eea` Docker: published ports follow UFW ([#2732](https://github.com/shukiv/jabali-panel/pull/2732))
+- `6f3ad94fb` Docs: egress UI, MariaDB on 127.0.0.1, PHP versions and nginx source match the code ([#2733](https://github.com/shukiv/jabali-panel/pull/2733))
+- `28bee85ff` Malware: maldet now loads signature-base and the admin YARA rules ([#2734](https://github.com/shukiv/jabali-panel/pull/2734))
+- `5bcb6d624` nginx: a .php under WordPress uploads or Drupal files is refused, never run ([#2735](https://github.com/shukiv/jabali-panel/pull/2735))
+- `f9fea40af` PHP Defense: scan every file uploaded to PHP with YARA-X ([#2736](https://github.com/shukiv/jabali-panel/pull/2736))
+- `d7844d599` WordPress: check core and plugin files against WordPress.org's checksums ([#2737](https://github.com/shukiv/jabali-panel/pull/2737))
+- `78a52f4a4` WordPress file check: a translated version.php matches in English fallback ([#2738](https://github.com/shukiv/jabali-panel/pull/2738))
+- `56948443a` jabali-cache svn-deploy.sh: WordPress.org password from Bitwarden, never a silent exit ([#2739](https://github.com/shukiv/jabali-panel/pull/2739))
+- `3ab044d80` jabali-cache: sites get only the plugin's release files ([#2740](https://github.com/shukiv/jabali-panel/pull/2740))
+- `63e6da126` jabali-cache: purge a site's page cache once its plugin dev files are gone ([#2741](https://github.com/shukiv/jabali-panel/pull/2741))
+- `6bf0837d9` PHP Defense: the upload scan runs in every mode, Off included ([#2742](https://github.com/shukiv/jabali-panel/pull/2742))
+- `78f0c4254` PHP Defense: the simulation notice says the upload scan still blocks ([#2743](https://github.com/shukiv/jabali-panel/pull/2743))
+- `af2a4b4ba` jabali-cache: the WordPress.org channel also reports removed dev files ([#2744](https://github.com/shukiv/jabali-panel/pull/2744))
+- `fba0b2e96` CI: the Go test job gets its own build cache instead of the migrations gate's small one ([#2745](https://github.com/shukiv/jabali-panel/pull/2745))
+- `88b72221b` Merge pull request #2746 from shukiv/merge-hotfix-cache-plugin-ship-only
+- `23fd14a02` CHANGELOG: hotfix 6d8c5ddbf (jabali-cache ships only its release files) ([#2747](https://github.com/shukiv/jabali-panel/pull/2747))
+- `3fb4f3b92` PHP pools: OPcache file cache per pool (admin opt-in) ([#2748](https://github.com/shukiv/jabali-panel/pull/2748))
+- `c8c9cf76c` Reseller lite L1a: schema, models and repository (nothing reads them yet) ([#2750](https://github.com/shukiv/jabali-panel/pull/2750))
+- `f5b7a32f0` Install: a fresh install no longer dies on the YARA build helper, and gets the steps it skipped ([#2751](https://github.com/shukiv/jabali-panel/pull/2751))
+- `7d211871a` PHP pools: refuse an INI override the agent would refuse; restarts don't trip the start limit (GH #2698) ([#2752](https://github.com/shukiv/jabali-panel/pull/2752))
+- `ca1dd8634` Turning a module off clears its failed services and stops their alerts; down-service reminders back off (GH #2749) ([#2754](https://github.com/shukiv/jabali-panel/pull/2754))
+- `8c5d6f588` Install: no false "install.sh died" banner from the CrowdSec self-whitelist query ([#2755](https://github.com/shukiv/jabali-panel/pull/2755))
+- `3bcaef943` Docs: Services page alerts skip units of a module that is off; Disable clears a failed state (GH #2749) ([#2756](https://github.com/shukiv/jabali-panel/pull/2756))
+- `a7603879a` Security: a daily malware scan that finds malware no longer marks its unit failed ([#2757](https://github.com/shukiv/jabali-panel/pull/2757))
+- `98f857094` Security: a per-user malware scan that finds malware finishes as done, not failed ([#2758](https://github.com/shukiv/jabali-panel/pull/2758))
+- `83006f6fe` PHP: merging a separate pool into the default keeps its INI overrides; the move says when the version is already the default (GH #2698) ([#2760](https://github.com/shukiv/jabali-panel/pull/2760))
+- `b96f97bb3` Malware: switch off a signature with known false positives on wp-config.php ([#2761](https://github.com/shukiv/jabali-panel/pull/2761))
+- `ffd795221` WordPress cache: purge after Elementor and update changes, heal stale cached options, and let PHP-FPM send purges under AppArmor ([#2763](https://github.com/shukiv/jabali-panel/pull/2763))
+- `5554c0ef8` Backups: a refused or skipped backup no longer removes an old one first ([#2762](https://github.com/shukiv/jabali-panel/pull/2762))
+- `8d135ff2d` Domains, DNS records, mail throttles: a value created as off stays off ([#2764](https://github.com/shukiv/jabali-panel/pull/2764))
+- `4ab1d208e` Cache doctor: find and clear stale cached WordPress options ([#2765](https://github.com/shukiv/jabali-panel/pull/2765))
+- `7ca397f77` Updates: the development channel follows a weekly development release ([#2766](https://github.com/shukiv/jabali-panel/pull/2766))
+- `1dffcd67a` Cache doctor: stale option repair runs, no false positive on plain values ([#2767](https://github.com/shukiv/jabali-panel/pull/2767))
+- `fd229c161` fix: notification dedupe matches the whole tag ([#2768](https://github.com/shukiv/jabali-panel/pull/2768))
+- `5acab7f33` Users: only manage server accounts the panel created ([#2769](https://github.com/shukiv/jabali-panel/pull/2769))
+- `889268e03` Users and Files: show when a server account or home folder is missing, and let admins reprovision it ([#2770](https://github.com/shukiv/jabali-panel/pull/2770))
+- `f62389ff3` fix: guard per-user ssh and ftp verbs by tenant uid ([#2772](https://github.com/shukiv/jabali-panel/pull/2772))
+- `33a00347f` Mail: mailbox users can't read other accounts' free/busy ([#2771](https://github.com/shukiv/jabali-panel/pull/2771))
+- `67b48b5a8` Merge pull request #2773 from shukiv/merge-hotfix-user-os-account
+- `43d6b94e8` Changelog: stable hotfix 519c020b2 ([#2774](https://github.com/shukiv/jabali-panel/pull/2774))
+- `75b5f6674` Merge pull request #2775 from shukiv/merge-hotfix-mail-principal-lookup
+- `d481e51e5` Changelog: stable hotfix 792dc8102 ([#2776](https://github.com/shukiv/jabali-panel/pull/2776))
+- `26a46a9d4` Hardening: CrowdSec's local diagnostics ports stay closed to site code ([#2778](https://github.com/shukiv/jabali-panel/pull/2778))
+- `f678edafc` Docs: Users pages match how server accounts are managed ([#2777](https://github.com/shukiv/jabali-panel/pull/2777))
+- `b6d438f18` Apps: cloning copies only that app's folder and leaves other apps in place ([#2779](https://github.com/shukiv/jabali-panel/pull/2779))
+- `9c8567209` Reseller lite L1b: carry the reseller role in claims without granting access ([#2780](https://github.com/shukiv/jabali-panel/pull/2780))
+- `3324f46bb` Merge pull request #2781 from shukiv/merge-hotfix-crowdsec-diag-port
+- `304384982` Changelog: stable hotfix 387c0ea4e ([#2782](https://github.com/shukiv/jabali-panel/pull/2782))
+- `58874330c` Reseller lite L2a: admin CLI, attach with allocated totals, suspend cascade ([#2785](https://github.com/shukiv/jabali-panel/pull/2785))
+- `b31625110` Users: deleting an account always finishes on the server, and an admin's root cron jobs go with it ([#2786](https://github.com/shukiv/jabali-panel/pull/2786))
+- `37365cf80` Installer: phpMyAdmin runs on an installed PHP version, so a selection without 8.4 installs (GH #2783) ([#2787](https://github.com/shukiv/jabali-panel/pull/2787), copied from `de120c116`)
+- `b19adfe01` Mail: Stalwart's default certificate moves to the renewed one, and its settings are valid from install (GH #2784) ([#2788](https://github.com/shukiv/jabali-panel/pull/2788), copied from `266e3cd33`)
+- `f8ba08ef6` Agent: no needless systemd reloads, auto-update units 0644, and two noisy log lines quieted ([#2789](https://github.com/shukiv/jabali-panel/pull/2789), copied from `0cba7d022`)
+- `153387b1e` fix: preserve deliberate reseller customer suspensions ([#2790](https://github.com/shukiv/jabali-panel/pull/2790), copied from `f1ca0b315`)
+- `59685af08` Reseller lite: the admin manages resellers in the panel (L2c) ([#2791](https://github.com/shukiv/jabali-panel/pull/2791), copied from `3f786bf69`)
+- `8b7270aa0` Quota enforcement restores uncapped accounts ([#2792](https://github.com/shukiv/jabali-panel/pull/2792))
+- `baf2fa409` SSO key rotation re-seals every sealed value and installs the key safely ([#2793](https://github.com/shukiv/jabali-panel/pull/2793))
+- `ab0ad29f5` UI: complete pickers, safe Docker app edits, egress drawer and logout fixes ([#2794](https://github.com/shukiv/jabali-panel/pull/2794))
+- `bceb08436` Reseller lite: resellers manage their own customers (L2b, API) ([#2795](https://github.com/shukiv/jabali-panel/pull/2795))
+- `d0250d961` Reseller lite: a reseller can log in as its own customers (L3, API) ([#2796](https://github.com/shukiv/jabali-panel/pull/2796))
+- `c895b9d48` Reseller lite: the Customers page in the tenant panel (L4) ([#2797](https://github.com/shukiv/jabali-panel/pull/2797))
+
 ## 2026-12-14 — hotfix: `387c0ea4e`
 
 `stable` moved from `792dc8102` to `387c0ea4e`: 1 change.
