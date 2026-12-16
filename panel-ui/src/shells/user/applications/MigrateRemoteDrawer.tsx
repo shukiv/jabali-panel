@@ -366,7 +366,7 @@ export function MigrateRemoteDrawer({ open, onClose, onSuccess }: Props) {
                       type="warning"
                       showIcon
                       message="Source plugin is outdated"
-                      description={`The jabali-migrator plugin on the source is ${verify.plugin_version}. Update it to 0.1.2+ or the database export will fail. Then re-check.`}
+                      description={`The jabali-migrator plugin on the source is ${verify.plugin_version}. Update it to 0.1.3+ so Jabali can verify the database export completed. Then re-check.`}
                     />
                   )}
                 </Space>

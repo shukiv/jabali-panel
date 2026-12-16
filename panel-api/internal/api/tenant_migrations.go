@@ -451,7 +451,7 @@ func (h *tenantMigrationsHandler) verify(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"ok": true, "kind": "plugin",
 			"plugin_version": ping.Version,
-			"needs_update":   ping.Version < "0.1.2", // db-export pure-PHP fallback landed in 0.1.2
+			"needs_update":   wordpressplugin.PluginVersionBefore(ping.Version, "0.1.3"), // DB completion marker verification landed in 0.1.3
 			"siteurl":        facts.SiteURL, "wp_version": facts.WPVersion,
 			"file_count": facts.FileCount, "db_bytes": facts.DBBytes,
 		})

@@ -13,11 +13,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,6 +137,14 @@ func (c *Client) Manifest(ctx context.Context) (*Facts, error) {
 
 // ExportDatabase streams /db-export into dstSQL (local staging).
 func (c *Client) ExportDatabase(ctx context.Context, dstSQL string) error {
+	ping, err := c.PingInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("db-export plugin version: %w", err)
+	}
+	legacy := PluginVersionBefore(ping.Version, "0.1.3")
+	if legacy {
+		log.Printf("warning: db-export integrity was not verified; source jabali-migrator plugin %q predates 0.1.3", ping.Version)
+	}
 	if err := os.MkdirAll(filepath.Dir(dstSQL), 0o750); err != nil {
 		return err
 	}
@@ -153,7 +163,91 @@ func (c *Client) ExportDatabase(ctx context.Context, dstSQL string) error {
 	if _, err := io.Copy(c.budget.Writer(out, filepath.Dir(dstSQL)), resp.Body); err != nil {
 		return fmt.Errorf("db-export copy: %w", err)
 	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("db-export close: %w", err)
+	}
+	complete, failed, err := dbExportTail(dstSQL)
+	if err != nil {
+		return fmt.Errorf("db-export verify: %w", err)
+	}
+	if failed {
+		return fmt.Errorf("db-export incomplete: the source's mysqldump failed")
+	}
+	if !complete && !legacy {
+		return fmt.Errorf("db-export incomplete: the source's export failed or was cut off")
+	}
 	return nil
+}
+
+const dbExportCompleteMarker = "-- jabali-migrator: export complete"
+
+// PluginVersionBefore returns true only when a parseable version is older than
+// the marker-supporting release. Missing or malformed versions fail closed.
+func PluginVersionBefore(version, minimum string) bool {
+	version = strings.TrimPrefix(version, "v")
+	minimum = strings.TrimPrefix(minimum, "v")
+	parse := func(s string) ([]int, bool) {
+		parts := strings.Split(s, ".")
+		if len(parts) != 3 {
+			return nil, false
+		}
+		values := make([]int, len(parts))
+		for i, part := range parts {
+			value, err := strconv.Atoi(part)
+			if err != nil || value < 0 {
+				return nil, false
+			}
+			values[i] = value
+		}
+		return values, true
+	}
+	got, ok := parse(version)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return got[i] < want[i]
+		}
+	}
+	return false
+}
+
+// dbExportTail inspects only the final 4 KiB and reports whether the last
+// non-empty line is the completion marker or an explicit failure marker.
+func dbExportTail(filename string) (complete, failed bool, err error) {
+	f, err := os.Open(filename)
+	if err != nil {
+		return false, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, false, err
+	}
+	size := info.Size()
+	if size > 4096 {
+		if _, err := f.Seek(size-4096, io.SeekStart); err != nil {
+			return false, false, err
+		}
+	}
+	tail, err := io.ReadAll(f)
+	if err != nil {
+		return false, false, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(tail)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		return line == dbExportCompleteMarker, strings.HasPrefix(line, "-- jabali-migrator: export FAILED (mysqldump exit "), nil
+	}
+	return false, false, nil
 }
 
 type filesManifest struct {

@@ -3,7 +3,7 @@
  * Plugin Name:       Jabali Migrator
  * Plugin URI:        https://jabali-panel.com/
  * Description:       Migrate this WordPress site into a Jabali panel — no SSH. Generates a one-time token; the Jabali panel PULLS the database + files over an authenticated REST API. Pairs with the Jabali panel's WordPress-plugin migration flow (GH #648).
- * Version:           0.1.2
+ * Version:           0.1.3
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            Jabali
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'JABALI_MIGRATOR_VERSION', '0.1.2' );
+define( 'JABALI_MIGRATOR_VERSION', '0.1.3' );
 define( 'JABALI_MIGRATOR_NS', 'jabali-migrator/v1' );
 define( 'JABALI_MIGRATOR_TOKEN_OPTION', 'jabali_migrator_token_hash' );
 
@@ -190,24 +190,99 @@ function jabali_migrator_db_export() {
 	}
 	$args[] = DB_NAME;
 
-	// Stream stdout straight to the client; unlink the cnf once running.
-	nocache_headers();
-	header( 'Content-Type: application/sql; charset=utf-8' );
-	header( 'Content-Disposition: attachment; filename="jabali-migrator-db.sql"' );
-
+	// Start the process before sending headers, so an immediate empty failure
+	// can still be returned as a REST error instead of a successful empty file.
 	$descriptors = array( 1 => array( 'pipe', 'w' ), 2 => array( 'pipe', 'w' ) );
 	$proc = proc_open( jabali_migrator_argv_to_cmd( $args ), $descriptors, $pipes );
 	@unlink( $cnf );
 	if ( ! is_resource( $proc ) ) {
 		return new WP_Error( 'jabali_dump_spawn', 'Could not start mysqldump.', array( 'status' => 500 ) );
 	}
-	while ( ! feof( $pipes[1] ) ) {
-		echo fread( $pipes[1], 65536 );
-		flush();
+	stream_set_blocking( $pipes[1], false );
+	stream_set_blocking( $pipes[2], false );
+	$stderr = '';
+	$first  = '';
+	$stdout_open = true;
+	$stderr_open = true;
+	while ( '' === $first && $stdout_open ) {
+		$read = array();
+		if ( $stdout_open ) { $read[] = $pipes[1]; }
+		if ( $stderr_open ) { $read[] = $pipes[2]; }
+		if ( empty( $read ) ) { break; }
+		$write = null;
+		$except = null;
+		if ( false === stream_select( $read, $write, $except, null ) ) {
+			break;
+		}
+		foreach ( $read as $ready ) {
+			$data = fread( $ready, 65536 );
+			if ( $ready === $pipes[1] ) {
+				if ( false !== $data && '' !== $data ) { $first = $data; }
+				if ( feof( $pipes[1] ) ) { $stdout_open = false; }
+			} else {
+				if ( false !== $data && '' !== $data && strlen( $stderr ) < 500 ) {
+					$stderr .= substr( $data, 0, 500 - strlen( $stderr ) );
+				}
+				if ( feof( $pipes[2] ) ) { $stderr_open = false; }
+			}
+		}
 	}
-	fclose( $pipes[1] );
-	fclose( $pipes[2] );
-	proc_close( $proc );
+	if ( '' === $first && ! $stdout_open ) {
+		fclose( $pipes[1] );
+		while ( $stderr_open ) {
+			$data = fread( $pipes[2], 65536 );
+			if ( false !== $data && '' !== $data && strlen( $stderr ) < 500 ) {
+				$stderr .= substr( $data, 0, 500 - strlen( $stderr ) );
+			}
+			if ( feof( $pipes[2] ) ) { $stderr_open = false; }
+		}
+		fclose( $pipes[2] );
+		$exit_code = proc_close( $proc );
+		if ( 0 !== $exit_code ) {
+			$message = 'mysqldump failed with exit ' . $exit_code;
+			if ( '' !== $stderr ) { $message .= ': ' . $stderr; }
+			return new WP_Error( 'jabali_dump_failed', $message, array( 'status' => 500 ) );
+		}
+		nocache_headers();
+		header( 'Content-Type: application/sql; charset=utf-8' );
+		header( 'Content-Disposition: attachment; filename="jabali-migrator-db.sql"' );
+		echo "-- jabali-migrator: export complete\n";
+		exit;
+	}
+
+	nocache_headers();
+	header( 'Content-Type: application/sql; charset=utf-8' );
+	header( 'Content-Disposition: attachment; filename="jabali-migrator-db.sql"' );
+	echo $first;
+	flush();
+	while ( $stdout_open || $stderr_open ) {
+		$read = array();
+		if ( $stdout_open ) { $read[] = $pipes[1]; }
+		if ( $stderr_open ) { $read[] = $pipes[2]; }
+		$write = null;
+		$except = null;
+		if ( empty( $read ) || false === stream_select( $read, $write, $except, null ) ) { break; }
+		foreach ( $read as $ready ) {
+			$data = fread( $ready, 65536 );
+			if ( $ready === $pipes[1] ) {
+				if ( false !== $data && '' !== $data ) { echo $data; flush(); }
+				if ( feof( $pipes[1] ) ) { $stdout_open = false; fclose( $pipes[1] ); }
+			} else {
+				if ( false !== $data && '' !== $data && strlen( $stderr ) < 500 ) {
+					$stderr .= substr( $data, 0, 500 - strlen( $stderr ) );
+				}
+				if ( feof( $pipes[2] ) ) { $stderr_open = false; fclose( $pipes[2] ); }
+			}
+		}
+	}
+	if ( is_resource( $pipes[1] ) ) { fclose( $pipes[1] ); }
+	if ( is_resource( $pipes[2] ) ) { fclose( $pipes[2] ); }
+	$exit_code = proc_close( $proc );
+	if ( 0 === $exit_code ) {
+		echo "\n-- jabali-migrator: export complete\n";
+	} else {
+		echo "\n-- jabali-migrator: export FAILED (mysqldump exit " . (int) $exit_code . ")\n";
+	}
 	exit; // raw stream — bypass the REST JSON envelope.
 }
 
@@ -308,7 +383,7 @@ function jabali_migrator_php_export() {
 			foreach ( $rows as $row ) {
 				$vals = array();
 				foreach ( $row as $v ) {
-					$vals[] = is_null( $v ) ? 'NULL' : "'" . $wpdb->_real_escape( $v ) . "'";
+					$vals[] = jabali_migrator_sql_value( $v );
 				}
 				echo "INSERT INTO `" . $table . "` VALUES (" . implode( ',', $vals ) . ");\n";
 			}
@@ -320,6 +395,20 @@ function jabali_migrator_php_export() {
 		} while ( count( $rows ) === $chunk );
 	}
 	echo "\nSET FOREIGN_KEY_CHECKS=1;\n";
+	echo "-- jabali-migrator: export complete\n";
+}
+
+/** Escape one SQL value without leaving WordPress's percent placeholders. */
+function jabali_migrator_sql_value( $value ) {
+	if ( is_null( $value ) ) {
+		return 'NULL';
+	}
+	global $wpdb;
+	$escaped = $wpdb->_real_escape( $value );
+	if ( method_exists( $wpdb, 'remove_placeholder_escape' ) ) {
+		$escaped = $wpdb->remove_placeholder_escape( $escaped );
+	}
+	return "'" . $escaped . "'";
 }
 
 

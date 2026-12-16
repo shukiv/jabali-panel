@@ -249,7 +249,7 @@ function TestConnection({
               {res.domains != null ? ` · ${res.domains} domains` : ""}
               {res.databases != null ? ` · ${res.databases} DBs` : ""}
               {res.bytes != null ? ` · ${(Number(res.bytes) / 1073741824).toFixed(2)} GB` : ""}
-              {res.needs_update ? " · ⚠ source plugin outdated (update to 0.1.2+)" : ""}
+              {res.needs_update ? " · ⚠ source plugin outdated (update to 0.1.3+)" : ""}
             </span>
           }
         />
