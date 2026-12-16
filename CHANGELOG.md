@@ -31,6 +31,14 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-16 — hotfix: `952453ee2`
+
+`stable` moved from `c895b9d48` to `952453ee2`: 1 change.
+
+No migrations.
+
+- `952453ee2` Migration: a home import never deletes files already in the account ([#2802](https://github.com/shukiv/jabali-panel/pull/2802), copied from `aa2b2d3f9`)
+
 ## 2026-12-15 — early cut: `c895b9d48`
 
 `stable` moved from `387c0ea4e` to `c895b9d48`: 109 changes.
