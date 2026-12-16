@@ -37,6 +37,8 @@ own read-only CLI, then rebuilds destination-side).
 - Email accounts: cPanel uses Dovecot+Exim, Jabali uses Stalwart. Passwords reset to a generated value (printed in the migration report) — operator must communicate the new passwords to mailbox owners, or set "force first-login password reset" so users self-serve.
 - DKIM keys: imported.
 - DNSSEC: not migrated automatically (key formats differ); re-enable per-domain in Jabali.
+- Several archives from one source account can be restored into different accounts; each target account gets its own job, and re-running one resumes only that account's job.
+- The archive's internal folder order does not matter.
 
 ### DirectAdmin
 

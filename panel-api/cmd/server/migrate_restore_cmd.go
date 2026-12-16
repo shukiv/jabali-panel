@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -89,6 +91,44 @@ func stageTarball(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+func pickReusableJob(jobs []models.MigrationJob, targetID string, userExists func(string) bool) (*models.MigrationJob, bool) {
+	if targetID != "" {
+		for i := range jobs {
+			if jobs[i].TargetUserID != nil && *jobs[i].TargetUserID == targetID {
+				return &jobs[i], true
+			}
+		}
+	}
+	for i := range jobs {
+		if jobs[i].TargetUserID == nil || *jobs[i].TargetUserID == "" {
+			return &jobs[i], true
+		}
+	}
+	for i := range jobs {
+		if jobs[i].TargetUserID != nil && *jobs[i].TargetUserID != "" && !userExists(*jobs[i].TargetUserID) {
+			return &jobs[i], true
+		}
+	}
+	return nil, false
+}
+
+func describeJobsWithTargets(ctx context.Context, jobs []models.MigrationJob, users repository.UserRepository) string {
+	parts := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		target := "unbound"
+		if job.TargetUserID != nil && *job.TargetUserID != "" {
+			target = *job.TargetUserID
+			if user, err := users.FindByID(ctx, target); err == nil && user.Username != nil {
+				target = *user.Username
+			} else if errors.Is(err, repository.ErrNotFound) {
+				target += " (deleted)"
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s→%s", job.ID, target))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // newMigrateRestoreCmd is the one-shot offline restore: create the
@@ -197,8 +237,42 @@ same command to resume a failed job.`,
 			}
 
 			jobsRepo := repository.NewMigrationJobRepository(sharedDB)
+			usersRepo := repository.NewUserRepository(sharedDB)
+			effectiveTargetUser := targetUser
+			if effectiveTargetUser == "" {
+				effectiveTargetUser = su // matches newMigrateImportCmd's default
+			}
+			var targetUserID string
+			if target, lookupErr := usersRepo.FindByUsername(ctx, effectiveTargetUser); lookupErr == nil && target != nil {
+				targetUserID = target.ID
+			} else if lookupErr != nil && !errors.Is(lookupErr, repository.ErrNotFound) {
+				return fmt.Errorf("look up target username %q: %w", effectiveTargetUser, lookupErr)
+			}
+			activeJobs, err := jobsRepo.ListActiveBySource(ctx, kind, sourceHost, su)
+			if err != nil {
+				return fmt.Errorf("list active migration jobs: %w", err)
+			}
+			userExists := make(map[string]bool)
+			for _, active := range activeJobs {
+				if active.TargetUserID == nil || *active.TargetUserID == "" {
+					continue
+				}
+				id := *active.TargetUserID
+				if _, checked := userExists[id]; checked {
+					continue
+				}
+				if _, lookupErr := usersRepo.FindByID(ctx, id); lookupErr == nil {
+					userExists[id] = true
+				} else if errors.Is(lookupErr, repository.ErrNotFound) {
+					userExists[id] = false
+				} else {
+					return fmt.Errorf("look up migration target user %s: %w", id, lookupErr)
+				}
+			}
+			existingJobs := append([]models.MigrationJob(nil), activeJobs...)
+			ex, _ := pickReusableJob(activeJobs, targetUserID, func(id string) bool { return userExists[id] })
 			var jobID string
-			if ex, _ := jobsRepo.FindBySource(ctx, kind, sourceHost, su); ex != nil {
+			if ex != nil {
 				jobID = ex.ID
 				if retryFromScratch {
 					// Full retry: wipe stage rows + reset the job to pending so
@@ -223,6 +297,9 @@ same command to resume a failed job.`,
 						ex.ID, ex.State, kind, su)
 				}
 			} else {
+				if len(existingJobs) > 0 {
+					fmt.Printf("  → creating a separate job for target %q; existing source jobs: %s\n", effectiveTargetUser, describeJobsWithTargets(ctx, existingJobs, usersRepo))
+				}
 				row := &models.MigrationJob{
 					ID:         ids.NewULID(),
 					SourceKind: kind,

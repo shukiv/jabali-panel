@@ -141,8 +141,8 @@ func ParseTarball(tarballPath, extractDir string) (*ParsedTarball, error) {
 	tr := tar.NewReader(gz)
 	out := &ParsedTarball{ExtractDir: extractDir}
 
-	// wrapperPrefix is the leading component(s) before `cp/`,
-	// detected on the first cp/-containing entry. Some cPanel
+	// wrapperPrefix is the leading component(s) before the shallowest `cp/`
+	// occurrence. Some cPanel
 	// backup tooling (operator wrapping a cpmove inside a dated
 	// snapshot dir; older WHM scheduled-backup runs) emits
 	// `<wrapper>/cp/<user>/...` instead of canonical
@@ -151,7 +151,9 @@ func ParseTarball(tarballPath, extractDir string) (*ParsedTarball, error) {
 	// regardless of wrapper depth. Real-world example surfaced in
 	// QA: backup-1.22.2026_18-11-23_<user>/cp/<user>/...
 	wrapperPrefix := ""
-	wrapperDetected := false
+	shallowestCPIndex := -1
+	type classifyEntry struct{ path, dest string }
+	var classifyEntries []classifyEntry
 	budget := NewExtractBudget()
 
 	for {
@@ -173,35 +175,19 @@ func ParseTarball(tarballPath, extractDir string) (*ParsedTarball, error) {
 			continue
 		}
 
-		// Detect wrapper prefix on first entry containing a `cp/`
-		// segment. canonicalRel is the path the classifier sees +
-		// SourceUser detection uses; on canonical tarballs it
-		// equals `clean`; on wrapped tarballs it strips the
-		// wrapper. Extraction still uses `clean` so disk layout
-		// preserves the original tar structure.
-		if !wrapperDetected {
-			parts := strings.Split(clean, string(filepath.Separator))
-			for i := 0; i+1 < len(parts); i++ {
-				if parts[i] == "cp" {
-					wrapperPrefix = strings.Join(parts[:i], string(filepath.Separator))
-					if wrapperPrefix != "" {
-						wrapperPrefix += string(filepath.Separator)
-					}
-					wrapperDetected = true
-					break
+		// The full-backup account file can come after all areas, and homedir
+		// content can itself contain a deeper cp/ directory. Keep the
+		// shallowest cp/<x> occurrence; ties preserve the first archive entry.
+		parts := strings.Split(clean, string(filepath.Separator))
+		for i := 0; i+1 < len(parts); i++ {
+			if parts[i] == "cp" && (shallowestCPIndex < 0 || i < shallowestCPIndex) {
+				shallowestCPIndex = i
+				wrapperPrefix = strings.Join(parts[:i], string(filepath.Separator))
+				if wrapperPrefix != "" {
+					wrapperPrefix += string(filepath.Separator)
 				}
-			}
-		}
-		canonicalRel := clean
-		if wrapperPrefix != "" {
-			canonicalRel = strings.TrimPrefix(clean, wrapperPrefix)
-		}
-
-		// Glean source user from canonical `cp/<user>/...` entry.
-		if out.SourceUser == "" {
-			parts := strings.Split(canonicalRel, string(filepath.Separator))
-			if len(parts) >= 2 && parts[0] == "cp" {
-				out.SourceUser = parts[1]
+				out.SourceUser = parts[i+1]
+				break
 			}
 		}
 
@@ -234,13 +220,11 @@ func ParseTarball(tarballPath, extractDir string) (*ParsedTarball, error) {
 			if err := w.Close(); err != nil {
 				return nil, fmt.Errorf("close %s: %w", dest, err)
 			}
-			// classify uses canonicalRel (wrapper-stripped) so the
-			// switch on parts[0]=="cp" matches when the tar
-			// nests cp/ inside a wrapper dir. dest stays the
-			// on-disk path (preserves wrapper layout) so the
-			// per-area writers operate on the actual extracted
-			// files.
-			classify(out, canonicalRel, dest)
+			// Record only paths that could produce importable areas. Classification
+			// waits until the full archive establishes the shallowest cp/ prefix.
+			if couldClassify(parts) {
+				classifyEntries = append(classifyEntries, classifyEntry{path: clean, dest: dest})
+			}
 		case tar.TypeSymlink, tar.TypeLink:
 			// cPanel tarballs occasionally hard-link inside the
 			// homedir (legitimate). Skip both link types in v1 —
@@ -257,6 +241,13 @@ func ParseTarball(tarballPath, extractDir string) (*ParsedTarball, error) {
 
 	if out.SourceUser == "" {
 		return nil, errors.New("ParseTarball: no cp/<user>/ top-level — not a cpmove tarball?")
+	}
+	for _, entry := range classifyEntries {
+		canonicalRel := entry.path
+		if wrapperPrefix != "" {
+			canonicalRel = strings.TrimPrefix(canonicalRel, wrapperPrefix)
+		}
+		classify(out, canonicalRel, entry.dest)
 	}
 	// HomeDir lookup respects the detected wrapper prefix + the
 	// two cPanel layouts: pkgacct cpmove (cp/<user>/homedir/) and
@@ -375,6 +366,19 @@ func classify(p *ParsedTarball, path, abs string) {
 			p.SSHAuthorized = append(p.SSHAuthorized, abs)
 		}
 	}
+}
+
+func couldClassify(parts []string) bool {
+	for i, part := range parts {
+		switch part {
+		case "mysql", "psql", "postgres", "dnszones", "cron":
+			return true
+		}
+		if part == ".ssh" && i+1 < len(parts) && parts[i+1] == "authorized_keys" {
+			return true
+		}
+	}
+	return false
 }
 
 // isFullBackupAreaTop reports whether `top` is one of the area dir
