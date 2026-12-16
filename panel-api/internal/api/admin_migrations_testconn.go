@@ -109,7 +109,7 @@ func (h *adminMigrationsHandler) testConnection(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "kind": "wordpress_plugin", "panel": "WordPress",
-			"version": ping.Version, "needs_update": ping.Version < "0.1.2",
+			"version": ping.Version, "needs_update": wordpressplugin.PluginVersionBefore(ping.Version, "0.1.3"),
 			"siteurl": facts.SiteURL, "wp_version": facts.WPVersion,
 			"domains": 1, "databases": 1, "bytes": facts.DBBytes + facts.FileBytes})
 		return
