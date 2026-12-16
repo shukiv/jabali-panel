@@ -1640,14 +1640,7 @@ func cpanelRestoreCallback(
 				if err != nil {
 					return bytes, warnings, fmt.Errorf("home_split: %w", err)
 				}
-				var fallback bool
-				for _, sk := range hsRes.Skipped {
-					if strings.HasPrefix(sk, "home_split_skip:no_userdata_yaml") {
-						fallback = true
-						break
-					}
-				}
-				if fallback || hsRes.DomainsCopied == 0 {
+				if homeSplitNeedsLegacyFallback(hsRes) {
 					homeRes, err := cpanel.ImportHome(ctx, restoreAgent, p.parsed, job.ID, p.targetUsername)
 					if err != nil {
 						return bytes, warnings, fmt.Errorf("home: %w", err)
@@ -1655,6 +1648,7 @@ func cpanelRestoreCallback(
 					bytes += homeRes.BytesCopied
 					warnings = append(warnings, fmt.Sprintf("home: bytes=%d files=%d (legacy full-homedir mode)", homeRes.BytesCopied, homeRes.Files))
 					warnings = append(warnings, homeRes.Skipped...)
+					warnings = append(warnings, hsRes.Skipped...)
 				} else {
 					bytes += hsRes.BytesCopied
 					warnings = append(warnings, fmt.Sprintf("home: bytes=%d files=%d domains=%d (per-domain split)", hsRes.BytesCopied, hsRes.Files, hsRes.DomainsCopied))
@@ -2360,6 +2354,18 @@ func cpanelAnalyzeCallback(jobsRepo repository.MigrationJobRepository) migrate.S
 // osStat is a thin wrapper for testability — swappable in tests
 // without monkey-patching os.Stat. Production path is os.Stat.
 func osStat(name string) (os.FileInfo, error) { return os.Stat(name) }
+
+func homeSplitNeedsLegacyFallback(res *cpanel.HomeSplitResult) bool {
+	if res == nil {
+		return false
+	}
+	for _, skipped := range res.Skipped {
+		if strings.HasPrefix(skipped, "home_split_skip:no_userdata_yaml") {
+			return true
+		}
+	}
+	return false
+}
 
 // jsonMarshal returns a JSON encoding of v. Returns "" on error so
 // the caller can decide whether to surface that as a non-fatal

@@ -22,7 +22,7 @@
 //      shorter exclude list is correct.
 //   4. Dispatch agent.migration.import_home per domain with
 //      DestSubpath="domains/<name>/public_html" + ExtraExcludes.
-//   5. Final pass: rsync the rest of homedir minus public_html
+//   5. Final pass: additively copy the rest of homedir minus public_html
 //      (mail/, .htpasswd/, application_backups/, etc/, …).
 
 package cpanel

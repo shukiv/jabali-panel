@@ -46,9 +46,8 @@ func nativeHomeFixture(t *testing.T) *cpanel.ParsedTarball {
 	}
 }
 
-// Each docroot is copied on its own, into its own subpath, so the agent copies
-// it without --delete-after; then the rest of the home, with every public_html
-// left out of that whole-home copy.
+// Each docroot is copied on its own, into its own subpath; then the rest of the
+// home, with every public_html left out of that additive whole-home copy.
 func TestImportNativeHome(t *testing.T) {
 	parsed := nativeHomeFixture(t)
 	a := &recordingAgent{}
