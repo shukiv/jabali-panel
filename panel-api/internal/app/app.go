@@ -638,8 +638,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
-					AppSec:  wafDeps,
-					Domains: deps.Domains,
+					AppSec:          wafDeps,
+					Domains:         deps.Domains,
+					DomainTeardowns: deps.DomainTeardowns,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
 					DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
@@ -1535,20 +1536,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				restoreScheduler = deps.Reconciler
 			}
 			api.RegisterBackupRoutes(v1, api.BackupHandlerConfig{
-				Agent:          deps.Agent,
-				Jobs:           deps.BackupJobs,
-				Destinations:   deps.BackupDestinations,
-				Users:          deps.Users,
-				Packages:       deps.Packages, // GH #1408 create-from-manifest
-				Databases:      deps.Databases,
-				DatabaseUsers:  deps.DatabaseUsers,
-				DatabaseGrants: deps.DatabaseUserGrants,
-				Domains:        deps.Domains,
-				Mailboxes:      deps.Mailboxes,
-				AppInstalls:    deps.WordPressInstalls,
-				DockerApps:     deps.DockerApps,
-				DNSZones:       deps.DNSZones,
-				DNSRecords:     deps.DNSRecords,
+				Agent:           deps.Agent,
+				Jobs:            deps.BackupJobs,
+				Destinations:    deps.BackupDestinations,
+				Users:           deps.Users,
+				Packages:        deps.Packages, // GH #1408 create-from-manifest
+				Databases:       deps.Databases,
+				DatabaseUsers:   deps.DatabaseUsers,
+				DatabaseGrants:  deps.DatabaseUserGrants,
+				Domains:         deps.Domains,
+				DomainTeardowns: deps.DomainTeardowns,
+				Mailboxes:       deps.Mailboxes,
+				AppInstalls:     deps.WordPressInstalls,
+				DockerApps:      deps.DockerApps,
+				DNSZones:        deps.DNSZones,
+				DNSRecords:      deps.DNSRecords,
 				// JAB-312: the schema-v2 metadata repos were never wired into the
 				// admin backup handler, so buildAccountMetadata skipped these
 				// sections in manual backups AND the restore finalizer had no

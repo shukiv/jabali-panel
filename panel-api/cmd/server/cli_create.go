@@ -308,6 +308,7 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 		Aliases:      repository.NewWebDomainAliasRepository(sharedDB),
 		Packages:     packageRepoFromDB(),
 		Settings:     serverSettingsRepoFromDB(),
+		Teardowns:    repository.NewDomainTeardownRepository(sharedDB),
 		DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
 		SharedCerts:  sharedCertRepoFromDB(),
 		Ports:        repository.NewPortAllocationRepository(sharedDB),
@@ -432,6 +433,10 @@ func cliCreateError(err error, in cliDomainInput, owner *models.User) error {
 	case errors.Is(err, domainops.ErrAliasLookup):
 		// Fail closed: a lookup error aborts the create, never proceeds.
 		return fmt.Errorf("verify domain name against existing aliases: %w", err)
+	case errors.Is(err, domainops.ErrTeardownPending):
+		return errors.New(domainops.TeardownPendingMessage)
+	case errors.Is(err, domainops.ErrTeardownLookup):
+		return fmt.Errorf("verify whether the previous domain has finished removing: %w", err)
 	case errors.As(err, &aliasHit):
 		return fmt.Errorf("the name %q is already used as an alias of another domain", aliasHit.Hostname)
 	case errors.Is(err, domainops.ErrOwnerLookup):

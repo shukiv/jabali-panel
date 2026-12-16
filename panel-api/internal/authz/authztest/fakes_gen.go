@@ -1560,6 +1560,11 @@ func (f *fakeDomainTeardownRepository) Ensure(a0 context.Context, a1 string) (r0
 	return
 }
 
+func (f *fakeDomainTeardownRepository) Get(a0 context.Context, a1 string) (r0 *models.DomainTeardown, r1 error) {
+	f.w.call("DomainTeardownRepository", "Get", []string{"ctx", "domainName"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeDomainTeardownRepository) List(a0 context.Context) (r0 []models.DomainTeardown, r1 error) {
 	f.w.call("DomainTeardownRepository", "List", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return

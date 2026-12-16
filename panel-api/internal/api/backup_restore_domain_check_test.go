@@ -120,6 +120,18 @@ func TestRestoreDomainCheck_CleanRowPassesUnchanged(t *testing.T) {
 	}
 }
 
+type rdcTeardowns struct{ row *models.DomainTeardown }
+
+func (f rdcTeardowns) Get(context.Context, string) (*models.DomainTeardown, error) { return f.row, nil }
+
+func TestRestoreDomainCheck_RefusesPendingTeardownName(t *testing.T) {
+	check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcSettings{}, nil, RestoreFromOwnBackup,
+		rdcTeardowns{row: &models.DomainTeardown{DomainName: "site.org"}})
+	if _, err := check(context.Background(), rdcRow("site.org"), "alice"); !errors.Is(err, domainops.ErrTeardownPending) {
+		t.Fatalf("restore check error = %v, want ErrTeardownPending", err)
+	}
+}
+
 func intp(i int) *int { return &i }
 
 func TestRestoreDomainCheck_KeepsValidPHPLimits(t *testing.T) {

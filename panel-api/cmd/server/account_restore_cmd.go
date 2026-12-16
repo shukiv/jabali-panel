@@ -80,7 +80,8 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: api.RestoreDomainCheck(repository.NewDomainRepository(sharedDB),
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB),
-			repository.NewDomainRepository(sharedDB), api.RestoreFromOwnBackup),
+			repository.NewDomainRepository(sharedDB), api.RestoreFromOwnBackup,
+			repository.NewDomainTeardownRepository(sharedDB)),
 		// A restored mailbox's address comes off Stalwart's registry first.
 		MailAddresses: mailaddrowner.Releaser{Registry: stalwartadmin.NewClient()},
 		// The CLI restores from this server's own backup destinations, so the

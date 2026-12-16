@@ -84,6 +84,16 @@ func (m *memTeardownRepo) Ensure(_ context.Context, name string) error {
 	return nil
 }
 
+func (m *memTeardownRepo) Get(_ context.Context, name string) (*models.DomainTeardown, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if row := m.rows[name]; row != nil {
+		copy := *row
+		return &copy, nil
+	}
+	return nil, nil
+}
+
 func (m *memTeardownRepo) List(_ context.Context) ([]models.DomainTeardown, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
