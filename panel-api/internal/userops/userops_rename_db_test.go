@@ -9,6 +9,7 @@ package userops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,23 +62,38 @@ func (r *rdbDatabases) UpdateName(_ context.Context, id, name string) error {
 		r.renamed = map[string]string{}
 	}
 	r.renamed[id] = name
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].Name = name
+		}
+	}
 	return nil
 }
 
 type rdbDBUsers struct {
 	repository.DatabaseUserRepository
-	rows    []models.DatabaseUser
-	renamed map[string]string
+	rows        []models.DatabaseUser
+	renamed     map[string]string
+	failUpdates int
 }
 
 func (r *rdbDBUsers) ListByUserID(context.Context, string, repository.ListOptions) ([]models.DatabaseUser, int64, error) {
 	return r.rows, int64(len(r.rows)), nil
 }
 func (r *rdbDBUsers) UpdateUsername(_ context.Context, id, username string) error {
+	if r.failUpdates > 0 {
+		r.failUpdates--
+		return errors.New("persist interrupted")
+	}
 	if r.renamed == nil {
 		r.renamed = map[string]string{}
 	}
 	r.renamed[id] = username
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].Username = username
+		}
+	}
 	return nil
 }
 

@@ -41,13 +41,14 @@ type RenameDeps struct {
 //
 // v1 REFUSES a rename when the tenant has FTP/SFTP subaccounts (their jails are
 // bind-mounted under the home) or Python apps (app-root paths + services) — those
-// need move handling a later version will add. Shadow DB roles and tenant database
-// names deliberately keep their old-username prefix: the panel keys them by
-// user_id, so they keep working; MariaDB has no RENAME DATABASE.
+// need move handling a later version will add. MariaDB databases, DB users, and
+// shadow roles are re-prefixed; MariaDB has no RENAME DATABASE, so the agent
+// moves base tables to the new database name.
 //
-// Idempotent + abort-with-resume: the OS account is renamed first, then the DB.
-// A failure after the agent step leaves the box ahead of the DB; re-running the
-// command recovers (the agent no-ops, the DB steps retry).
+// Idempotent + abort-with-resume: the OS account, docroots, and DB artifacts
+// are renamed before the panel username is persisted. A failure before that
+// persistence leaves the old username available for the same command to resume;
+// the agent no-ops and completed docroot / DB steps are safe to repeat.
 func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User, newName string) error {
 	if target == nil {
 		return fmt.Errorf("rename: nil target user")
@@ -107,13 +108,10 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 		return fmt.Errorf("rename: agent user.rename failed: %w", err)
 	}
 
-	// --- Repoint the DB (box already renamed past this line) ---
-	if err := d.Users.UpdateUsername(ctx, target.ID, newName); err != nil {
-		return fmt.Errorf("rename: persist new username (box already renamed to %q — re-run to resync the DB): %w", newName, err)
-	}
+	// --- Rewrite paths and MariaDB artifacts before persisting the panel name ---
 	if d.Domains != nil {
 		if _, err := d.Domains.RewriteDocRootPrefix(ctx, target.ID, "/home/"+old, "/home/"+newName); err != nil {
-			return fmt.Errorf("rename: rewrite docroots (re-run to resume): %w", err)
+			return fmt.Errorf("rename: rewrite docroots (run the same rename again to finish): %w", err)
 		}
 	}
 	if d.KratosClient != nil && target.KratosIdentityID != nil && *target.KratosIdentityID != "" {
@@ -124,10 +122,14 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 
 	// --- GH #1238: re-prefix the tenant's DBs / DB users / shadow roles so a
 	// reused old username can't inherit them. Fatal-on-error so a partial move
-	// resumes on re-run (every step is idempotent). ---
+	// resumes when the same rename is run again (every step is idempotent). ---
 	if err := renameUserDBArtifacts(ctx, d, rd, target, old, newName); err != nil {
 		return err
 	}
+	if err := d.Users.UpdateUsername(ctx, target.ID, newName); err != nil {
+		return fmt.Errorf("rename: persist new username (the account, docroots, and databases are already renamed; run the same rename again to finish): %w", err)
+	}
+	target.Username = &newName
 
 	// --- Reconcile owned domains so vhosts re-render under the new path/pool ---
 	if rd.Reconciler != nil && d.Domains != nil {
@@ -138,6 +140,5 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 		}
 	}
 
-	target.Username = &newName
 	return nil
 }
