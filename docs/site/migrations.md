@@ -58,6 +58,7 @@ jabali migrate restore --directadmin --file /path/user.<reseller>.<user>.tar.zst
 - Resume, `--retry-from-scratch`, the disk preflight and the `degraded` result
   work as for Hestia below. A resumed restore copies each docroot again
   without deleting what the site wrote there since.
+- A restore copies the archive's home into the account without deleting anything already there, so a re-import with a partial archive (for example mail only) leaves the sites in place.
 - **Carried:**
   - the home directory;
   - every domain's `public_html` and `public_ftp`;
@@ -114,6 +115,7 @@ jabali migrate restore --hestiacp --file /path/<user>.<ts>.tar --source-user <us
 - A low-disk host **aborts before** staging or creating the user (disk preflight).
 - Re-run the same command to **resume**; add `--retry-from-scratch` (alias `--fresh`)
   to wipe the job and re-run the whole pipeline (recreates a deleted target user).
+- A restore copies the archive's home into the account without deleting anything already there, so a re-import with a partial archive (for example mail only) leaves the sites in place.
 - A restore that leaves a site returning **5xx** (a crashing app) ends `degraded`,
   not `done`; a transient `0` during nginx/FPM convergence does not degrade it.
 

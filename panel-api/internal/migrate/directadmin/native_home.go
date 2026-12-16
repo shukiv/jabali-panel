@@ -22,10 +22,9 @@ type NativeHomeResult struct {
 }
 
 // restOfHomeExcludes leaves every docroot out of the final pass, at any depth,
-// and keeps that pass (it runs with --delete-after) off what the panel itself
-// writes in the home: the PHP shims in .jabali/ and the PHP-FPM error log in
-// logs/. A DirectAdmin home has neither; its logs are under domains/<dom>/logs,
-// which the parser drops.
+// and keeps that additive copy off what the panel itself writes in the home:
+// the PHP shims in .jabali/ and the PHP-FPM error log in logs/. A DirectAdmin
+// home has neither; its logs are under domains/<dom>/logs, which the parser drops.
 var restOfHomeExcludes = []string{"public_html", "public_html/", "public_html/**", "/.jabali/", "/logs/"}
 
 // ImportNativeHome copies a parsed DirectAdmin backup's home (ParseNativeBackup
