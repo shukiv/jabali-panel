@@ -204,11 +204,9 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// which parseRsyncStats can't parse as int → byte count
 	// silently zeros (QA flagged: 752 MB restored, manifest
 	// reported bytes=0).
-	// --delete-after with a constrained scope would wipe content the
-	// previous per-domain rsync wrote. Drop --delete-after when a
-	// DestSubpath is supplied (per-domain mode) so multiple calls
-	// accumulate cleanly without trashing each other's output.
-	rsyncFlags := "-aH"
+	// This copy is additive: it never deletes anything already in the target
+	// home. Re-imports copy files again, while --partial/--append-verify resume
+	// interrupted files without needing mirror semantics.
 	// --partial keeps a partially-transferred file on interruption (instead
 	// of discarding it); --append-verify resumes that file from where it
 	// stopped and then checksums the whole result. So a transfer that dies
@@ -217,19 +215,7 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// is a static cpmove snapshot during the window, and append-verify's
 	// full-file checksum self-corrects a bad/truncated partial (mismatch ->
 	// rsync re-sends the file).
-	args := []string{rsyncFlags, "--partial", "--append-verify", "--no-h", "--info=stats2"}
-	if p.DestSubpath == "" {
-		args = append(args, "--delete-after")
-	}
-	for _, ex := range migrationHomeExcludes {
-		args = append(args, "--exclude="+ex)
-	}
-	for _, ex := range p.ExtraExcludes {
-		if strings.TrimSpace(ex) == "" {
-			continue
-		}
-		args = append(args, "--exclude="+ex)
-	}
+	args := migrationImportHomeRsyncArgs(p)
 	// Bind + symlink-safe resolve the destination to the dest user's own
 	// home (Gitea #468). os.MkdirAll + chown -R against a string path would
 	// follow a symlinked home component and redirect the root write/own
@@ -329,6 +315,19 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 		Files:       files,
 		DestPath:    u.HomeDir,
 	}, nil
+}
+
+func migrationImportHomeRsyncArgs(p migrationImportHomeParams) []string {
+	args := []string{"-aH", "--partial", "--append-verify", "--no-h", "--info=stats2"}
+	for _, ex := range migrationHomeExcludes {
+		args = append(args, "--exclude="+ex)
+	}
+	for _, ex := range p.ExtraExcludes {
+		if strings.TrimSpace(ex) != "" {
+			args = append(args, "--exclude="+ex)
+		}
+	}
+	return args
 }
 
 // parseRsyncStats pulls byte + file counts from `rsync --info=stats2`
