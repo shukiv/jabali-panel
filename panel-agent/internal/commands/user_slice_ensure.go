@@ -73,6 +73,15 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
+	userLock, err := acquireUserLifecycleLock(p.Username, false)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("user lifecycle lock failed: %v", err)}
+	}
+	defer userLock.Close()
+	if !osUserExists(p.Username) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("user %s does not exist", p.Username)}
+	}
+
 	// Resolve uid via id -u
 	testMutex.Lock()
 	runCmdFn := runCmd

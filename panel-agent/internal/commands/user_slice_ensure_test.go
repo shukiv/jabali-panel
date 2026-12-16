@@ -15,6 +15,18 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
+func setupUserSliceEnsureLifecycle(t *testing.T, usernames ...string) {
+	t.Helper()
+	oldExists, oldLockDir := osUserExists, poolApplyLockDir
+	allowed := make(map[string]bool, len(usernames))
+	for _, username := range usernames {
+		allowed[username] = true
+	}
+	osUserExists = func(username string) bool { return allowed[username] }
+	poolApplyLockDir = t.TempDir()
+	t.Cleanup(func() { osUserExists, poolApplyLockDir = oldExists, oldLockDir })
+}
+
 func TestUserSliceEnsure_InvalidUsername(t *testing.T) {
 	requireHostMutationAllowed(t)
 	t.Parallel()
@@ -71,6 +83,7 @@ func TestUserSliceEnsure_ValidUsernames(t *testing.T) {
 
 func TestUserSliceEnsure_UserNotFound(t *testing.T) {
 	requireHostMutationAllowed(t)
+	setupUserSliceEnsureLifecycle(t, "nonexistent")
 	// Note: no t.Parallel() due to global mock state
 
 	// Mock runCmd to simulate user not existing
@@ -106,6 +119,7 @@ func TestUserSliceEnsure_UserNotFound(t *testing.T) {
 
 func TestUserSliceEnsure_HappyPath_FilesWritten(t *testing.T) {
 	requireHostMutationAllowed(t)
+	setupUserSliceEnsureLifecycle(t, "testuser")
 	// Note: no t.Parallel() due to global mock state
 
 	tmpdir := t.TempDir()
@@ -169,6 +183,7 @@ func TestUserSliceEnsure_HappyPath_FilesWritten(t *testing.T) {
 
 func TestUserSliceEnsure_ShortCircuit_FilesMatch(t *testing.T) {
 	requireHostMutationAllowed(t)
+	setupUserSliceEnsureLifecycle(t, "testuser2")
 	// Note: no t.Parallel() due to global mock state
 
 	tmpdir := t.TempDir()
@@ -250,6 +265,7 @@ func TestUserSliceEnsure_InvalidParams(t *testing.T) {
 
 func TestUserSliceEnsure_ReloadFailure(t *testing.T) {
 	requireHostMutationAllowed(t)
+	setupUserSliceEnsureLifecycle(t, "testuser")
 	// Note: no t.Parallel() due to global mock state
 
 	tmpdir := t.TempDir()

@@ -14,12 +14,15 @@ import (
 func setupUserDeleteLockTest(t *testing.T, lockFails bool) *[]string {
 	t.Helper()
 	prevExec, prevRun, prevRoot, prevLookup, prevDefs := execCommandContext, runCmd, systemdRoot, currentOwnedUID, loginDefsPath
-	prevPhpver, prevRules, prevEtc := userPhpverDir, phpDefensePoolRulesDir, phpEtcRoot
+	prevPhpver, prevRules, prevEtc, prevLocks := userPhpverDir, phpDefensePoolRulesDir, phpEtcRoot, poolApplyLockDir
 	cmds := []string{}
 	root := t.TempDir()
 	t.Setenv("JABALI_FPM_CONFIG_ROOT", root)
 	t.Setenv("JABALI_SYSTEMD_ROOT", root)
+	t.Setenv("JABALI_PHP_RUN_ROOT", root+"/runtime")
+	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "1")
 	userPhpverDir, phpDefensePoolRulesDir, phpEtcRoot = root, root, root
+	poolApplyLockDir = root
 	loginDefsPath = root + "/login.defs"
 	currentOwnedUID = func(context.Context, string) (uint32, error) { return 1001, nil }
 	systemdRoot = func() string { return root }
@@ -34,6 +37,7 @@ func setupUserDeleteLockTest(t *testing.T, lockFails bool) *[]string {
 	t.Cleanup(func() {
 		execCommandContext, runCmd, systemdRoot, currentOwnedUID, loginDefsPath = prevExec, prevRun, prevRoot, prevLookup, prevDefs
 		userPhpverDir, phpDefensePoolRulesDir, phpEtcRoot = prevPhpver, prevRules, prevEtc
+		poolApplyLockDir = prevLocks
 	})
 	return &cmds
 }

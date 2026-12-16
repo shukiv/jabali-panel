@@ -90,6 +90,14 @@ func TestPoolTemplateErrorLogFallback(t *testing.T) {
 }
 
 func TestEnsureUserLogsDir(t *testing.T) {
+	oldLookup := lookupOSUser
+	lookupOSUser = func(username string) (*user.User, error) {
+		if username == "alice" {
+			return &user.User{Username: username, Uid: "1000", Gid: "1000"}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	t.Cleanup(func() { lookupOSUser = oldLookup })
 	setHome := func(t *testing.T) string {
 		t.Helper()
 		home := t.TempDir()
