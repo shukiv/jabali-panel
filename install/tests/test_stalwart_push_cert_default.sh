@@ -22,6 +22,10 @@ case "$1 $2" in
   "apply --continue-on-error")
     cat >/dev/null
     echo "apply" >>"$STUB_LOG"
+    if [[ "${STUB_APPLY_FAIL:-0}" == 1 ]]; then
+      echo 'fake-apply-error: quota' >&2
+      exit 3
+    fi
     ;;
   "get x:SystemSettings")
     echo "get-settings" >>"$STUB_LOG"
@@ -69,6 +73,7 @@ run_case() {
   STUB_BEFORE="$tmp/before" STUB_AFTER="$tmp/after" STUB_LOG="$tmp/log" \
   STUB_QUERY_COUNT="$tmp/query-count" STUB_DEFAULT_ID="${STUB_DEFAULT_ID:-}" \
   STUB_UPDATE_FAIL="${STUB_UPDATE_FAIL:-0}" STUB_DELETE_FAIL_ID="${STUB_DELETE_FAIL_ID:-}" \
+  STUB_APPLY_FAIL="${STUB_APPLY_FAIL:-0}" \
   JABALI_STALWART_CERT_PATH="$tmp/$cert_name.crt" JABALI_STALWART_KEY_PATH="$tmp/$cert_name.key" \
     bash "$tmp/push-cert.sh" >"$tmp/stdout" 2>"$tmp/stderr"
 }
@@ -101,7 +106,20 @@ grep -Fq 'invalidProperties | invalid singleton' "$tmp/stderr" || fail 'Stalwart
 ! grep -Fq 'delete old-cert' "$tmp/log" || fail 'default certificate was deleted after the failed update'
 unset STUB_UPDATE_FAIL
 
-# (d) With no matching prior certificate, SystemSettings is not read or updated.
+# (d) A failed create prints Stalwart's error, preserves prior certificates,
+# and returns the CLI status without attempting cleanup.
+STUB_DEFAULT_ID=old-cert
+STUB_APPLY_FAIL=1
+if run_case; then fail 'failed certificate create returned zero'; else
+  apply_rc=$?
+fi
+[[ "$apply_rc" -eq 3 ]] || fail "failed certificate create returned $apply_rc, want 3"
+grep -Fq 'stalwart-cli apply failed' "$tmp/stderr" || fail 'create failure log line missing'
+grep -Fq 'fake-apply-error: quota' "$tmp/stderr" || fail 'Stalwart create error was not printed'
+! grep -Fq 'delete ' "$tmp/log" || fail 'prior certificate was deleted after failed create'
+unset STUB_APPLY_FAIL
+
+# (e) With no matching prior certificate, SystemSettings is not read or updated.
 : >"$tmp/before"
 : >"$tmp/after"
 printf '%s\n' "$new" >"$tmp/after"
@@ -109,7 +127,7 @@ STUB_DEFAULT_ID=''
 if ! run_case; then fail 'first certificate push returned non-zero'; fi
 ! grep -Fq 'settings' "$tmp/log" || fail 'SystemSettings was accessed without prior certificates'
 
-# (e) A certificate with no CN or DNS SANs has no prior ids; it must not
+# (f) A certificate with no CN or DNS SANs has no prior ids; it must not
 # trip set -u while checking the empty prior-id array or access settings.
 : >"$tmp/before"
 : >"$tmp/after"

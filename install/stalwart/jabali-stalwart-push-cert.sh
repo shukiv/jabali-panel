@@ -160,9 +160,9 @@ jq -nc --arg name "$create_name" --argjson cert "$cert_pem_json" --argjson key "
    }}}' \
   >"$plan_file"
 
+push_rc=0
 push_out="$(STALWART_URL="$STW_URL" STALWART_USER="$admin_user" STALWART_PASSWORD="$admin_pass" \
-  "$STW_CLI" apply --continue-on-error --stdin <"$plan_file" 2>&1)"
-push_rc=$?
+  "$STW_CLI" apply --continue-on-error --stdin <"$plan_file" 2>&1)" || push_rc=$?
 # A failed create means there is no new certificate to move the default to;
 # preserve every prior entry and return the CLI's failure status.
 if (( push_rc != 0 )); then
