@@ -57,8 +57,23 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
-	// Check policy before reading the account or performing any teardown.
+	// Serialize the complete teardown against all per-user provisioning. Pool
+	// applies hold this lock shared; deletion holds it exclusive through home
+	// removal (including every failure/early-return path).
+	userLock, err := acquireUserLifecycleLock(p.Username, true)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("user lifecycle lock failed: %v", err)}
+	}
+	defer userLock.Close()
+
+	// Check policy before performing teardown. If the account is already gone,
+	// only reap the jabali-owned PHP artifacts; never run userdel or remove its
+	// former home on this path.
 	if _, err := verifyOwnedUser(ctx, p.Username, p.ExpectedUID); err != nil {
+		var ae *agentwire.AgentError
+		if errors.As(err, &ae) && ae.Code == agentwire.CodeNotFound {
+			reapUserFPMPools(ctx, p.Username)
+		}
 		return nil, err
 	}
 	if err := execCommandContext(ctx, "usermod", "--lock", "--expiredate", "1", p.Username).Run(); err != nil {
@@ -209,12 +224,10 @@ const userdelAttempts = 3
 
 var userdelRetryWait = time.Second
 
-// runUserdel runs userdel for username and returns its stderr. Between the
-// pool reap in userDeleteHandler and userdel, the panel's reconciler can start
-// the user's PHP pool again: the user's row is still there and the pool's
-// socket is gone (JAB-388). userdel then exits 8, "user ... is currently used
-// by process". The account is being removed, so its pools are stopped and its
-// processes ended again, and userdel runs again.
+// runUserdel runs userdel for username and returns its stderr. The exclusive
+// user lifecycle lock held by userDeleteHandler prevents the panel reconciler
+// from starting this user's PHP pools between the initial reap and userdel
+// (JAB-388). Retries still handle unrelated processes using the account.
 func runUserdel(ctx context.Context, username string, removeHome bool) (*bytes.Buffer, error) {
 	args := []string{username}
 	if removeHome {

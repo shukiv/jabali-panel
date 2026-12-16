@@ -3,7 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -377,10 +379,10 @@ func TestPHPPoolApplyMissingHomeFailsBeforeWriting(t *testing.T) {
 	if !ok {
 		t.Fatalf("apply error = %v, want AgentError", err)
 	}
-	if agentErr.Code != agentwire.CodeHomeMissing {
-		t.Fatalf("apply error code = %q, want %q", agentErr.Code, agentwire.CodeHomeMissing)
+	if agentErr.Code != agentwire.CodeFailedPrecondition {
+		t.Fatalf("apply error code = %q, want %q", agentErr.Code, agentwire.CodeFailedPrecondition)
 	}
-	if agentErr.Message != "the account home folder is missing; reprovision the user" {
+	if agentErr.Message != "user alice does not exist" {
 		t.Fatalf("apply error message = %q", agentErr.Message)
 	}
 	if _, statErr := os.Lstat(fs.poolPath("8.4", "alice")); !os.IsNotExist(statErr) {
@@ -611,10 +613,22 @@ func newPHPPoolApplyTestFS(t *testing.T) *phpPoolApplyTestFS {
 	oldLockDir := poolApplyLockDir
 	oldBinaryPath := phpFPMBinaryPath
 	oldLogsRoot := userLogsHomeRoot
+	oldLookup, oldExists, oldCLIHome := lookupOSUser, osUserExists, userCLIPHPHomeRoot
 	phpEtcRoot = phpRoot
 	poolApplyLockDir = filepath.Join(root, "run")
 	userLogsHomeRoot = filepath.Join(root, "home")
+	userCLIPHPHomeRoot = filepath.Join(root, "cli-home")
+	lookupOSUser = func(username string) (*user.User, error) {
+		if username != "alice" {
+			return nil, fmt.Errorf("missing test user %s", username)
+		}
+		return &user.User{Username: username, Uid: "0", Gid: "0"}, nil
+	}
+	osUserExists = func(username string) bool { return username == "alice" }
 	if err := os.MkdirAll(filepath.Join(userLogsHomeRoot, "alice"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(userCLIPHPHomeRoot, "alice"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	phpFPMBinaryPath = func(string) string {
@@ -629,6 +643,7 @@ func newPHPPoolApplyTestFS(t *testing.T) *phpPoolApplyTestFS {
 		poolApplyLockDir = oldLockDir
 		phpFPMBinaryPath = oldBinaryPath
 		userLogsHomeRoot = oldLogsRoot
+		lookupOSUser, osUserExists, userCLIPHPHomeRoot = oldLookup, oldExists, oldCLIHome
 	})
 	t.Setenv("JABALI_PHP_POOL_CONFIG_DIR", filepath.Join(phpRoot, "8.4", "fpm", "pool.d"))
 	t.Setenv("JABALI_PHP_VER_PIN_ROOT", filepath.Join(root, "pins"))

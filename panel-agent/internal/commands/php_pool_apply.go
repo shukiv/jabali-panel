@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -503,6 +502,10 @@ func ensureUserLogsDir(username string) (string, error) {
 	if !phpPoolUsernameRegex.MatchString(username) {
 		return "", fmt.Errorf("invalid username %q", username)
 	}
+	u, err := lookupOSUser(username)
+	if err != nil {
+		return "", nil
+	}
 	dir := filepath.Join(userLogsHomeRoot, username, "logs")
 	if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
@@ -514,11 +517,9 @@ func ensureUserLogsDir(username string) (string, error) {
 	if !fi.IsDir() {
 		return "", fmt.Errorf("%s is not a directory", dir)
 	}
-	if u, err := user.Lookup(username); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		_ = os.Lchown(dir, uid, gid)
-	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	_ = os.Lchown(dir, uid, gid)
 	return dir, nil
 }
 
@@ -695,9 +696,11 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: fmt.Sprintf("php-fpm binary for %s not installed (%s missing) — install php%s-fpm", p.PHPVersion, fpmBinary, p.PHPVersion),
 		}
 	}
-	if err := checkUserHomeExists(p.Username); err != nil {
-		return nil, err
+	userLock, err := acquireUserLifecycleLock(p.Username, false)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("user lifecycle lock failed: %v", err)}
 	}
+	defer userLock.Close()
 
 	// Acquire per-slug flock to serialize pool-apply operations. Keying on the
 	// slug (not the user) lets the default pool and a versioned pool for the
@@ -710,6 +713,18 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 	defer lockFile.Close()
+
+	// Recheck account and home only after both locks. A delete holds the user
+	// lock through removal, so a queued apply cannot recreate artifacts.
+	if !osUserExists(p.Username) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("user %s does not exist", p.Username)}
+	}
+	if err := checkUserHomeExists(p.Username); err != nil {
+		if err.Code == agentwire.CodeHomeMissing {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("user %s does not exist", p.Username)}
+		}
+		return nil, err
+	}
 
 	// Read old version before making changes.
 	oldVersion, err := readVersionPinFile(slug)

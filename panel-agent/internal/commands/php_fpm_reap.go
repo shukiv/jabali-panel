@@ -90,7 +90,7 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	removePoolRuntimeDir(slug)
 
 	// pool.d confs across all installed PHP versions.
-	if matches, err := filepath.Glob(fmt.Sprintf("/etc/php/*/fpm/pool.d/jabali-%s.conf", slug)); err == nil {
+	if matches, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", fmt.Sprintf("jabali-%s.conf", slug))); err == nil {
 		for _, path := range matches {
 			_ = os.Remove(path)
 		}
@@ -177,9 +177,13 @@ type phpPoolReapOrphansResponse struct {
 // var so tests can stub it. Used as a hard safety belt: even with a wrong
 // keep-list, a pool whose OS user still exists is never reaped.
 var osUserExists = func(username string) bool {
-	_, err := user.Lookup(username)
+	_, err := lookupOSUser(username)
 	return err == nil
 }
+
+// lookupOSUser is shared by lifecycle guards and best-effort per-user writers;
+// tests override it to model accounts that are missing during teardown.
+var lookupOSUser = user.Lookup
 
 // maxReapPerCall bounds agent work per reap pass, mirroring the reconciler's
 // 50-item policy elsewhere.

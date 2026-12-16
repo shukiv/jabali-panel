@@ -36,8 +36,10 @@ import (
 )
 
 // userCLIPHPBinDir returns the per-user wrapper bin dir for a username.
+var userCLIPHPHomeRoot = "/home"
+
 func userCLIPHPBinDir(username string) string {
-	return filepath.Join("/home", username, ".jabali", "bin")
+	return filepath.Join(userCLIPHPHomeRoot, username, ".jabali", "bin")
 }
 
 // isRootOwned reports whether the stat info belongs to uid 0.
@@ -115,6 +117,9 @@ func ensureUserCLIPHP(username, version string) error {
 	if !phpPoolUsernameRegex.MatchString(username) {
 		return fmt.Errorf("ensureUserCLIPHP: invalid username %q", username)
 	}
+	if _, err := lookupOSUser(username); err != nil {
+		return nil
+	}
 	// GH #256: an explicit user CLI choice (set via the panel) overrides the
 	// pool-derived version for the bare `php`. Resolution: choice file >
 	// passed pool version > the user-phpver pin file. The versioned phpX.Y
@@ -139,7 +144,7 @@ func ensureUserCLIPHP(username, version string) error {
 		}
 	}
 
-	home := filepath.Join("/home", username)
+	home := filepath.Join(userCLIPHPHomeRoot, username)
 	hfi, err := os.Lstat(home)
 	if err != nil {
 		return nil // no home (system/service account) → nothing to wire

@@ -2,6 +2,7 @@ package commands
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,6 +49,14 @@ func TestReplaceCLISymlink(t *testing.T) {
 // TestEnsureUserCLIPHP_Validation — bad input is rejected before any
 // filesystem mutation; the symlink target must be a real php<v> binary.
 func TestEnsureUserCLIPHP_Validation(t *testing.T) {
+	oldLookup := lookupOSUser
+	lookupOSUser = func(username string) (*user.User, error) {
+		if username == "alice" {
+			return &user.User{Username: username, Uid: "1001", Gid: "1001"}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	t.Cleanup(func() { lookupOSUser = oldLookup })
 	cases := []struct{ user, version string }{
 		{"bad user", "8.4"},      // space → invalid username
 		{"alice", "8"},           // not X.Y
