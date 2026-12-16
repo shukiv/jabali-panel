@@ -15,6 +15,7 @@ package phppoolops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -583,12 +584,54 @@ func AddPoolDisableFunctions(params map[string]any, pkg *models.HostingPackage) 
 // user's default pool, and a versioned pool is based on it.
 var ErrNoUserPool = errors.New("user has no PHP pool yet")
 
+var ErrPHPVersionsUnavailable = errors.New("php versions unavailable")
+var ErrPHPVersionNotInstalled = errors.New("php version not installed")
+
+// PHPVersionNotInstalledError reports a requested version and the versions the
+// agent says are installed.
+type PHPVersionNotInstalledError struct {
+	Version   string
+	Available []string
+}
+
+func (e *PHPVersionNotInstalledError) Error() string {
+	return fmt.Sprintf("PHP %s is not installed", e.Version)
+}
+
+func (e *PHPVersionNotInstalledError) Unwrap() error { return ErrPHPVersionNotInstalled }
+
+// CheckInstalledVersion is the fail-closed write-path check shared by every
+// adapter that can bind a domain to a non-default pool version. Reads may use
+// installedPHPVersionSet's fail-open behavior instead.
+func CheckInstalledVersion(ctx context.Context, ag agent.AgentInterface, version string) ([]string, error) {
+	if ag == nil {
+		return nil, ErrPHPVersionsUnavailable
+	}
+	raw, err := ag.Call(ctx, "php.version.list", nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: list installed PHP versions: %w", ErrPHPVersionsUnavailable, err)
+	}
+	var response struct {
+		Versions []string `json:"versions"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil || len(response.Versions) == 0 {
+		return nil, ErrPHPVersionsUnavailable
+	}
+	for _, installed := range response.Versions {
+		if installed == version {
+			return response.Versions, nil
+		}
+	}
+	return response.Versions, &PHPVersionNotInstalledError{Version: version, Available: response.Versions}
+}
+
 // PoolForVersion is userID's pool for phpVersion (GH #329). The user's default
 // pool (the earliest) serves its own version; another version gets the user's
 // versioned pool, created pending from the default's tuning (JAB-344) when
-// there is none. created reports that. The caller validates phpVersion: it
-// becomes part of the pool's slug and socket.
-func PoolForVersion(ctx context.Context, pools interface {
+// there is none. created reports that. Callers validate phpVersion's format;
+// this also verifies non-default versions against the agent before lookup or
+// creation because the version becomes part of the pool's slug and socket.
+func PoolForVersion(ctx context.Context, ag agent.AgentInterface, pools interface {
 	ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error)
 	FindByUserAndVersion(ctx context.Context, userID, phpVersion string) (*models.PHPPool, error)
 	Create(ctx context.Context, p *models.PHPPool) error
@@ -603,6 +646,9 @@ func PoolForVersion(ctx context.Context, pools interface {
 	def := &list[0]
 	if phpVersion == def.PHPVersion {
 		return def, false, nil
+	}
+	if _, err := CheckInstalledVersion(ctx, ag, phpVersion); err != nil {
+		return nil, false, err
 	}
 	existing, err := pools.FindByUserAndVersion(ctx, userID, phpVersion)
 	if err == nil {

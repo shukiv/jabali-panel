@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -206,6 +207,10 @@ func (m *mockPHPPoolRepo) get(id string) (models.PHPPool, bool) {
 }
 
 func setupBindRouter(t *testing.T, claims auth.AccessClaims) (*gin.Engine, *mockDomainRepo, *mockPHPPoolRepo) {
+	return setupBindRouterWithAgent(t, claims, agent.NewMockClient().On("php.version.list", map[string]any{"versions": []string{"8.1", "8.3"}}))
+}
+
+func setupBindRouterWithAgent(t *testing.T, claims auth.AccessClaims, ag agent.AgentInterface) (*gin.Engine, *mockDomainRepo, *mockPHPPoolRepo) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -219,8 +224,61 @@ func setupBindRouter(t *testing.T, claims auth.AccessClaims) (*gin.Engine, *mock
 	RegisterDomainPHPPoolRoutes(r.Group("/api/v1"), DomainPHPPoolHandlerConfig{
 		Domains:  domains,
 		PHPPools: pools,
+		Agent:    ag,
 	})
 	return r, domains, pools
+}
+
+func TestBindDomainPHPPool_ByPHPVersion_UninstalledDoesNotCreatePool(t *testing.T) {
+	ag := agent.NewMockClient().On("php.version.list", map[string]any{"versions": []string{"8.3", "8.1"}})
+	r, domains, pools := setupBindRouterWithAgent(t, auth.AccessClaims{UserID: "u1"}, ag)
+	domains.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"})
+	pools.Create(context.Background(), &models.PHPPool{ID: "p1", UserID: "u1", PHPVersion: "8.3", Status: "active"})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/domains/d1/php-pool", bytes.NewBufferString(`{"php_version":"9.9"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || w.Body.String() != `{"available":["8.3","8.1"],"detail":"PHP 9.9 is not installed","error":"php_version_not_installed"}` {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if len(pools.pools) != 1 || domains.domains["d1"].PHPPoolID != nil {
+		t.Fatalf("uninstalled version changed pools or domain binding: pools=%d domain=%+v", len(pools.pools), domains.domains["d1"].PHPPoolID)
+	}
+}
+
+func TestBindDomainPHPPool_ByPHPVersion_AgentUnavailableDoesNotCreatePool(t *testing.T) {
+	ag := agent.NewMockClient().OnError("php.version.list", errors.New("agent unavailable"))
+	r, domains, pools := setupBindRouterWithAgent(t, auth.AccessClaims{UserID: "u1"}, ag)
+	domains.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"})
+	pools.Create(context.Background(), &models.PHPPool{ID: "p1", UserID: "u1", PHPVersion: "8.3", Status: "active"})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/domains/d1/php-pool", bytes.NewBufferString(`{"php_version":"8.1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != `{"error":"php_versions_unavailable"}` {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if len(pools.pools) != 1 || domains.domains["d1"].PHPPoolID != nil {
+		t.Fatalf("unavailable versions changed pools or domain binding: pools=%d domain=%+v", len(pools.pools), domains.domains["d1"].PHPPoolID)
+	}
+}
+
+func TestBindDomainPHPPool_ByPHPVersion_ExistingUninstalledPoolIsNotBound(t *testing.T) {
+	ag := agent.NewMockClient().On("php.version.list", map[string]any{"versions": []string{"8.3"}})
+	r, domains, pools := setupBindRouterWithAgent(t, auth.AccessClaims{UserID: "u1"}, ag)
+	domains.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"})
+	pools.Create(context.Background(), &models.PHPPool{ID: "p1", UserID: "u1", PHPVersion: "8.3", Status: "active"})
+	pools.Create(context.Background(), &models.PHPPool{ID: "p2", UserID: "u1", PHPVersion: "8.1", Status: "error"})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/domains/d1/php-pool", bytes.NewBufferString(`{"php_version":"8.1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || w.Body.String() != `{"available":["8.3"],"detail":"PHP 8.1 is not installed","error":"php_version_not_installed"}` {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if domains.domains["d1"].PHPPoolID != nil || len(pools.pools) != 2 {
+		t.Fatalf("existing uninstalled pool was bound or changed: pools=%d domain=%+v", len(pools.pools), domains.domains["d1"].PHPPoolID)
+	}
 }
 
 func TestBindDomainPHPPool_ByPoolID(t *testing.T) {
@@ -342,7 +400,8 @@ func TestBindDomainPHPPool_ByPHPVersion_NonDefault_CreatesVersionedPool(t *testi
 func TestBindDomainPHPPool_ByPHPVersion_Default_BindsDefaultPool(t *testing.T) {
 	// GH #329: requesting the user's DEFAULT version binds to the existing
 	// default pool — no new pool is created.
-	r, domains, pools := setupBindRouter(t, auth.AccessClaims{UserID: "u1"})
+	ag := agent.NewMockClient().On("php.version.list", map[string]any{"versions": []string{"8.3"}})
+	r, domains, pools := setupBindRouterWithAgent(t, auth.AccessClaims{UserID: "u1"}, ag)
 	domains.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"})
 	pools.Create(context.Background(), &models.PHPPool{ID: "p1", UserID: "u1", PHPVersion: "8.3", Status: "active"})
 
@@ -360,6 +419,9 @@ func TestBindDomainPHPPool_ByPHPVersion_Default_BindsDefaultPool(t *testing.T) {
 	}
 	if len(pools.pools) != 1 {
 		t.Fatalf("no new pool should be created for the default version, have %d", len(pools.pools))
+	}
+	if len(ag.Calls()) != 0 {
+		t.Fatalf("default version should not query installed versions, got agent calls %+v", ag.Calls())
 	}
 }
 

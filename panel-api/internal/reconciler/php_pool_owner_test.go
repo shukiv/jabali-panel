@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -15,7 +16,8 @@ import (
 func newPoolOwnerReconciler(domain *models.Domain, pools map[string]*models.PHPPool) (*Reconciler, *fakeDomainRepo, *fakePHPPoolRepo) {
 	doms := &fakeDomainRepo{domains: map[string]*models.Domain{domain.ID: domain}}
 	pp := &fakePHPPoolRepo{pools: pools}
-	return &Reconciler{domains: doms, phpPools: pp, log: slog.Default()}, doms, pp
+	ag := agent.NewMockClient().On("php.version.list", map[string]any{"versions": []string{"8.2", "8.3"}})
+	return &Reconciler{domains: doms, phpPools: pp, agent: ag, log: slog.Default()}, doms, pp
 }
 
 func poolOwnerFixture() map[string]*models.PHPPool {

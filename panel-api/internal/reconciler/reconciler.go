@@ -2567,7 +2567,7 @@ func (r *Reconciler) rebindForeignPHPPool(ctx context.Context, domain *models.Do
 	if err != nil || bound == nil || bound.UserID == domain.UserID {
 		return
 	}
-	pool, created, err := phppoolops.PoolForVersion(poolCtx, r.phpPools, domain.UserID, bound.PHPVersion)
+	pool, created, err := phppoolops.PoolForVersion(poolCtx, r.agent, r.phpPools, domain.UserID, bound.PHPVersion)
 	if err != nil {
 		if !errors.Is(err, phppoolops.ErrNoUserPool) {
 			r.log.Warn("ensure domain PHP binding: no pool of the owner's to move the domain to",

@@ -104,6 +104,7 @@ The older version must still be installed and running for the first step.
 ## Per-domain version
 
 Each Domain row has a `php_pool_id` foreign key into `php_pools`. The vhost `fastcgi_pass` line is rendered from that pool's socket path. Change the version per-domain via Domains → Edit → PHP Version. One-click apps with their own nginx rules (subdirectory installs, osTicket, OpenEMR, InvoiceShelf, Flarum, Nextcloud) pass PHP to the same pool, and follow the domain when its version changes.
+Only installed PHP versions can be picked; when a version is unavailable, the error names the installed versions.
 
 ### PHP 8.6
 
