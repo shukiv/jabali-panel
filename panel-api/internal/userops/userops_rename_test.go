@@ -18,6 +18,7 @@ type renameUsers struct {
 	existing     map[string]*models.User // by username, for FindByUsername
 	renamedTo    string
 	renameCalled bool
+	storedName   string
 }
 
 func (f *renameUsers) FindByUsername(_ context.Context, u string) (*models.User, error) {
@@ -29,6 +30,7 @@ func (f *renameUsers) FindByUsername(_ context.Context, u string) (*models.User,
 func (f *renameUsers) UpdateUsername(_ context.Context, _ string, username string) error {
 	f.renameCalled = true
 	f.renamedTo = username
+	f.storedName = username
 	return nil
 }
 
@@ -45,6 +47,23 @@ func (f *renameDomains) RewriteDocRootPrefix(_ context.Context, _ string, oldP, 
 }
 func (f *renameDomains) ListByUserID(_ context.Context, _ string, _ repository.ListOptions) ([]models.Domain, int64, error) {
 	return nil, 0, nil
+}
+
+type failOnceRenameDomains struct {
+	renameDomains
+	fail bool
+	path string
+}
+
+func (f *failOnceRenameDomains) RewriteDocRootPrefix(ctx context.Context, userID, oldP, newP string) (int64, error) {
+	f.rewriteCalled = true
+	f.rewroteFrom, f.rewroteTo = oldP, newP
+	if f.fail {
+		f.fail = false
+		return 0, errors.New("rewrite interrupted")
+	}
+	f.path = newP
+	return 1, nil
 }
 
 type renameAgent struct {
@@ -175,6 +194,69 @@ func TestRenameUser_AgentFailureStopsBeforeDB(t *testing.T) {
 	}
 	if users.renameCalled {
 		t.Error("DB username must NOT be updated when the agent rename failed")
+	}
+}
+
+func TestRenameUser_DocrootFailureCanResume(t *testing.T) {
+	users := &renameUsers{existing: map[string]*models.User{}, storedName: "alice"}
+	doms := &failOnceRenameDomains{fail: true}
+	d := Deps{Users: users, Domains: doms, Agent: &renameAgent{}}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+	target := baseTarget()
+
+	if err := RenameUser(context.Background(), d, rd, target, "bob"); err == nil {
+		t.Fatal("expected first docroot rewrite to fail")
+	}
+	// A second command invocation reloads the target from the panel row.
+	retryTarget := baseTarget()
+	retryTarget.Username = &users.storedName
+	if err := RenameUser(context.Background(), d, rd, retryTarget, "bob"); err != nil {
+		t.Fatalf("resume rename: %v", err)
+	}
+	if users.storedName != "bob" || doms.path != "/home/bob" {
+		t.Fatalf("resume incomplete: stored username=%q docroot=%q", users.storedName, doms.path)
+	}
+}
+
+func TestRenameUser_DBArtifactFailureCanResume(t *testing.T) {
+	users := &renameUsers{existing: map[string]*models.User{}, storedName: "alice"}
+	doms := &renameDomains{}
+	agent := &rdbAgent{}
+	dbs := &rdbDatabases{rows: []models.Database{{ID: "db1", UserID: "u1", Name: "alice_wp", Engine: "mariadb"}}}
+	dus := &rdbDBUsers{rows: []models.DatabaseUser{{ID: "du1", UserID: "u1", Username: "alice_app", Engine: "mariadb"}}, failUpdates: 1}
+	grants := &rdbGrants{rows: []models.DatabaseUserGrant{{ID: "g1", DatabaseID: "db1", DatabaseUserID: "du1", Privileges: "ALL"}}}
+	d := Deps{Users: users, Domains: doms, Agent: agent}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}, Databases: dbs, DatabaseUsers: dus, DBUserGrants: grants}
+	target := baseTarget()
+
+	if err := RenameUser(context.Background(), d, rd, target, "bob"); err == nil {
+		t.Fatal("expected first database-user persist to fail")
+	}
+	// Reload the row as a fresh command invocation would; it must still be old.
+	retryTarget := baseTarget()
+	retryTarget.Username = &users.storedName
+	if err := RenameUser(context.Background(), d, rd, retryTarget, "bob"); err != nil {
+		t.Fatalf("resume rename: %v", err)
+	}
+	if users.storedName != "bob" || dbs.rows[0].Name != "bob_wp" || dus.rows[0].Username != "bob_app" {
+		t.Fatalf("resume left old prefix: username=%q database=%q db-user=%q", users.storedName, dbs.rows[0].Name, dus.rows[0].Username)
+	}
+	if c := agent.first("db_user.revoke"); c == nil || c.params["db_name"] != "alice_wp" || c.params["db_user_name"] != "bob_app" {
+		t.Fatalf("resume did not revoke the stale old-prefix grant: %+v", c)
+	}
+}
+
+func TestRenameUser_FailureBeforePersistKeepsStoredUsername(t *testing.T) {
+	users := &renameUsers{existing: map[string]*models.User{}, storedName: "alice"}
+	doms := &failOnceRenameDomains{fail: true}
+	d := Deps{Users: users, Domains: doms, Agent: &renameAgent{}}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+
+	if err := RenameUser(context.Background(), d, rd, baseTarget(), "bob"); err == nil {
+		t.Fatal("expected docroot rewrite to fail")
+	}
+	if users.storedName != "alice" {
+		t.Fatalf("username persisted before docroot rewrite completed: %q", users.storedName)
 	}
 }
 

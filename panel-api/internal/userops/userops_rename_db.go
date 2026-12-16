@@ -8,11 +8,9 @@ package userops
 // (RENAME USER carries their grants — still on the OLD db names), then re-point
 // the per-DB grants onto the new names and REVOKE the stale ones, then the
 // mysqladmin/pgadmin shadow roles (rename + drop the old database grants). Each
-// step skips work already done (rename verbs are idempotent), but note the
-// caller renames the OS account + panel username BEFORE this runs, so a failure
-// here leaves a partially re-prefixed tenant whose panel name is already the new
-// one — recovery is manual (the CLI can't be re-invoked with the old name). The
-// steps are ordered + logged so an operator can finish it by hand.
+// step skips work already done (rename verbs are idempotent). The caller runs
+// this before persisting the panel username, so a failure leaves the panel row
+// on the old name and the same rename command can safely resume the move.
 //
 // This MOVES tenant data and BREAKS app configs (the DB name + user change) —
 // the caller warns the operator. v1 covers MariaDB base-table DBs + Postgres;
@@ -28,7 +26,8 @@ import (
 )
 
 // renameUserDBArtifacts is best-effort-fatal: any error aborts the rename so a
-// re-run resumes (the OS account is already renamed by the caller at this point).
+// run of the same rename resumes (the OS account is already renamed by the caller
+// at this point, while the panel username remains old until this completes).
 // It no-ops cleanly when the DB repos aren't wired (dev/test paths).
 func renameUserDBArtifacts(ctx context.Context, d Deps, rd RenameDeps, target *models.User, oldName, newName string) error {
 	if d.Agent == nil || rd.Databases == nil || rd.DatabaseUsers == nil || rd.DBUserGrants == nil {
@@ -54,7 +53,14 @@ func renameUserDBArtifacts(ctx context.Context, d Deps, rd RenameDeps, target *m
 	for i := range dbs {
 		db := &dbs[i]
 		nn := reprefix(db.Name)
-		dbByID[db.ID] = dbInfo{oldName: db.Name, newName: nn, engine: db.Engine}
+		oldDBName := db.Name
+		if nn == db.Name && strings.HasPrefix(db.Name, newPrefix) {
+			// The row may already have been persisted by an earlier attempt that
+			// stopped before grant cleanup. Reconstruct the old name so that retry
+			// still revokes the grant RENAME USER carried across on that database.
+			oldDBName = oldPrefix + strings.TrimPrefix(db.Name, newPrefix)
+		}
+		dbByID[db.ID] = dbInfo{oldName: oldDBName, newName: nn, engine: db.Engine}
 		if nn == db.Name || db.Engine != "mariadb" { // PG refused in preflight
 			continue
 		}
@@ -62,7 +68,7 @@ func renameUserDBArtifacts(ctx context.Context, d Deps, rd RenameDeps, target *m
 			return fmt.Errorf("rename: move database %q → %q: %w", db.Name, nn, err)
 		}
 		if err := rd.Databases.UpdateName(ctx, db.ID, nn); err != nil {
-			return fmt.Errorf("rename: persist database name (agent moved it — re-run to resync): %w", err)
+			return fmt.Errorf("rename: persist database name (agent moved it; run the same rename again to finish): %w", err)
 		}
 	}
 
@@ -87,7 +93,7 @@ func renameUserDBArtifacts(ctx context.Context, d Deps, rd RenameDeps, target *m
 			return fmt.Errorf("rename: rename database user %q → %q: %w", du.Username, nn, err)
 		}
 		if err := rd.DatabaseUsers.UpdateUsername(ctx, du.ID, nn); err != nil {
-			return fmt.Errorf("rename: persist database-user name (re-run to resync): %w", err)
+			return fmt.Errorf("rename: persist database-user name (run the same rename again to finish): %w", err)
 		}
 	}
 
@@ -136,7 +142,7 @@ func renameUserDBArtifacts(ctx context.Context, d Deps, rd RenameDeps, target *m
 			return fmt.Errorf("rename: mysqladmin shadow role: %w", err)
 		}
 		if err := d.Users.UpdateShadowDBUsernames(ctx, target.ID, &nn, nil); err != nil {
-			return fmt.Errorf("rename: persist shadow-role name (re-run to resync): %w", err)
+			return fmt.Errorf("rename: persist shadow-role name (run the same rename again to finish): %w", err)
 		}
 	}
 	return nil
