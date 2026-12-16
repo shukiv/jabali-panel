@@ -205,7 +205,10 @@ function jabali_migrator_db_export() {
 	$stdout_open = true;
 	$stderr_open = true;
 	while ( '' === $first && $stdout_open ) {
-		$read = array( $pipes[1], $pipes[2] );
+		$read = array();
+		if ( $stdout_open ) { $read[] = $pipes[1]; }
+		if ( $stderr_open ) { $read[] = $pipes[2]; }
+		if ( empty( $read ) ) { break; }
 		$write = null;
 		$except = null;
 		if ( false === stream_select( $read, $write, $except, null ) ) {
