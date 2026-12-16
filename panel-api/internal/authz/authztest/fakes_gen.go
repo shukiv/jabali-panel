@@ -72,6 +72,8 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.PanelCertificateRepository]():          &fakePanelCertificateRepository{w},
 		reflect.TypeFor[repository.PhpMyAdminSSOTokenRepository]():        &fakePhpMyAdminSSOTokenRepository{w},
 		reflect.TypeFor[repository.PythonAppRepository]():                 &fakePythonAppRepository{w},
+		reflect.TypeFor[repository.ResellerReadRepository]():              &fakeResellerReadRepository{w},
+		reflect.TypeFor[repository.ResellerRepository]():                  &fakeResellerRepository{w},
 		reflect.TypeFor[repository.SSHKeyRepository]():                    &fakeSSHKeyRepository{w},
 		reflect.TypeFor[repository.SSLCertificateRepository]():            &fakeSSLCertificateRepository{w},
 		reflect.TypeFor[repository.ServerSettingsRepository]():            &fakeServerSettingsRepository{w},
@@ -92,6 +94,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.UserLimitOverrideRepository]():         &fakeUserLimitOverrideRepository{w},
 		reflect.TypeFor[repository.UserNotificationRouteRepository]():     &fakeUserNotificationRouteRepository{w},
 		reflect.TypeFor[repository.UserRepository]():                      &fakeUserRepository{w},
+		reflect.TypeFor[repository.UserTeardownRepository]():              &fakeUserTeardownRepository{w},
 		reflect.TypeFor[repository.WebDomainAliasRepository]():            &fakeWebDomainAliasRepository{w},
 		reflect.TypeFor[repository.WebPushSubscriptionRepository]():       &fakeWebPushSubscriptionRepository{w},
 		reflect.TypeFor[repository.WebTemplateRepository]():               &fakeWebTemplateRepository{w},
@@ -1263,16 +1266,6 @@ func (f *fakeDomainRepository) AttachDockerApp(a0 context.Context, a1 string, a2
 	return
 }
 
-func (f *fakeDomainRepository) SuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
-	f.w.call("DomainRepository", "SuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
-	return
-}
-
-func (f *fakeDomainRepository) UnsuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
-	f.w.call("DomainRepository", "UnsuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
-	return
-}
-
 func (f *fakeDomainRepository) ComputeSSLState(a0 *models.Domain, a1 *models.SSLCertificate) (r0 string) {
 	f.w.call("DomainRepository", "ComputeSSLState", []string{"domain", "cert"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1423,6 +1416,11 @@ func (f *fakeDomainRepository) SetWafDetect(a0 context.Context, a1 string, a2 bo
 	return
 }
 
+func (f *fakeDomainRepository) SuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "SuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeDomainRepository) Transaction(a0 context.Context, a1 func(repository.DomainRepository) error) (r0 error) {
 	f.w.call("DomainRepository", "Transaction", []string{"ctx", "fn"}, []any{a0, a1}, []any{&r0})
 	return
@@ -1430,6 +1428,11 @@ func (f *fakeDomainRepository) Transaction(a0 context.Context, a1 func(repositor
 
 func (f *fakeDomainRepository) TransferOwner(a0 context.Context, a1 string, a2 string, a3 string) (r0 error) {
 	f.w.call("DomainRepository", "TransferOwner", []string{"ctx", "domainID", "newUserID", "newDocRoot"}, []any{a0, a1, a2, a3}, []any{&r0})
+	return
+}
+
+func (f *fakeDomainRepository) UnsuspendByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "UnsuspendByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
 }
 
@@ -2550,6 +2553,11 @@ func (f *fakeMigrationJobRepository) List(a0 context.Context, a1 int, a2 int) (r
 	return
 }
 
+func (f *fakeMigrationJobRepository) ListActiveBySource(a0 context.Context, a1 string, a2 string, a3 string) (r0 []models.MigrationJob, r1 error) {
+	f.w.call("MigrationJobRepository", "ListActiveBySource", []string{"ctx", "sourceKind", "sourceHost", "sourceUser"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeMigrationJobRepository) ListByBatch(a0 context.Context, a1 string) (r0 []models.MigrationJob, r1 error) {
 	f.w.call("MigrationJobRepository", "ListByBatch", []string{"ctx", "batchID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -3086,6 +3094,94 @@ func (f *fakePythonAppRepository) Update(a0 context.Context, a1 *models.PythonAp
 
 func (f *fakePythonAppRepository) UpdateStatus(a0 context.Context, a1 string, a2 string, a3 *string) (r0 error) {
 	f.w.call("PythonAppRepository", "UpdateStatus", []string{"ctx", "id", "status", "lastError"}, []any{a0, a1, a2, a3}, []any{&r0})
+	return
+}
+
+type fakeResellerReadRepository struct{ w *World }
+
+var _ repository.ResellerReadRepository = (*fakeResellerReadRepository)(nil)
+
+func (f *fakeResellerReadRepository) Allocated(a0 context.Context, a1 string) (r0 models.ResellerAllocation, r1 error) {
+	f.w.call("ResellerReadRepository", "Allocated", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerReadRepository) ListCustomers(a0 context.Context, a1 string) (r0 []models.ResellerCustomer, r1 error) {
+	f.w.call("ResellerReadRepository", "ListCustomers", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerReadRepository) ListCustomersPage(a0 context.Context, a1 string, a2 string, a3 int, a4 int) (r0 []models.User, r1 int64, r2 error) {
+	f.w.call("ResellerReadRepository", "ListCustomersPage", []string{"ctx", "resellerID", "search", "offset", "limit"}, []any{a0, a1, a2, a3, a4}, []any{&r0, &r1, &r2})
+	return
+}
+
+type fakeResellerRepository struct{ w *World }
+
+var _ repository.ResellerRepository = (*fakeResellerRepository)(nil)
+
+func (f *fakeResellerRepository) AllowedPackages(a0 context.Context, a1 string) (r0 []string, r1 error) {
+	f.w.call("ResellerRepository", "AllowedPackages", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerRepository) AttachCustomer(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("ResellerRepository", "AttachCustomer", []string{"ctx", "resellerID", "userID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) CountCustomers(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("ResellerRepository", "CountCustomers", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerRepository) CreateCustomer(a0 context.Context, a1 string, a2 *models.User) (r0 error) {
+	f.w.call("ResellerRepository", "CreateCustomer", []string{"ctx", "resellerID", "u"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) CustomerIDs(a0 context.Context, a1 string) (r0 []string, r1 error) {
+	f.w.call("ResellerRepository", "CustomerIDs", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerRepository) GetQuota(a0 context.Context, a1 string) (r0 models.ResellerQuota, r1 error) {
+	f.w.call("ResellerRepository", "GetQuota", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerRepository) IsCustomerOf(a0 context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	f.w.call("ResellerRepository", "IsCustomerOf", []string{"ctx", "resellerID", "userID"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerRepository) SetAllowedPackages(a0 context.Context, a1 string, a2 []string) (r0 error) {
+	f.w.call("ResellerRepository", "SetAllowedPackages", []string{"ctx", "resellerID", "ids"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) SetCustomerPackage(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("ResellerRepository", "SetCustomerPackage", []string{"ctx", "userID", "packageID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) SetCustomerSuspendedByReseller(a0 context.Context, a1 string, a2 bool) (r0 error) {
+	f.w.call("ResellerRepository", "SetCustomerSuspendedByReseller", []string{"ctx", "userID", "suspended"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) SetIsReseller(a0 context.Context, a1 string, a2 bool) (r0 error) {
+	f.w.call("ResellerRepository", "SetIsReseller", []string{"ctx", "id", "enabled"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) SetParent(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("ResellerRepository", "SetParent", []string{"ctx", "id", "parentID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) SetQuota(a0 context.Context, a1 models.ResellerQuota) (r0 error) {
+	f.w.call("ResellerRepository", "SetQuota", []string{"ctx", "q"}, []any{a0, a1}, []any{&r0})
 	return
 }
 
@@ -3966,6 +4062,30 @@ func (f *fakeUserRepository) UpdateShadowDBUsernames(a0 context.Context, a1 stri
 
 func (f *fakeUserRepository) UpdateUsername(a0 context.Context, a1 string, a2 string) (r0 error) {
 	f.w.call("UserRepository", "UpdateUsername", []string{"ctx", "id", "username"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+type fakeUserTeardownRepository struct{ w *World }
+
+var _ repository.UserTeardownRepository = (*fakeUserTeardownRepository)(nil)
+
+func (f *fakeUserTeardownRepository) Delete(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("UserTeardownRepository", "Delete", []string{"ctx", "username"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeUserTeardownRepository) DeleteUserAndEnsure(a0 context.Context, a1 string, a2 string, a3 uint32) (r0 error) {
+	f.w.call("UserTeardownRepository", "DeleteUserAndEnsure", []string{"ctx", "userID", "username", "uid"}, []any{a0, a1, a2, a3}, []any{&r0})
+	return
+}
+
+func (f *fakeUserTeardownRepository) List(a0 context.Context) (r0 []models.UserTeardown, r1 error) {
+	f.w.call("UserTeardownRepository", "List", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeUserTeardownRepository) MarkAttempt(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("UserTeardownRepository", "MarkAttempt", []string{"ctx", "username", "lastError"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 

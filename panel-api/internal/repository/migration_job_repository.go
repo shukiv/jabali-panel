@@ -24,6 +24,9 @@ type MigrationJobRepository interface {
 	// FindBySource looks up the resume target. Returns ErrNotFound
 	// when no prior attempt exists for this tuple.
 	FindBySource(ctx context.Context, sourceKind, sourceHost, sourceUser string) (*models.MigrationJob, error)
+	// ListActiveBySource returns all actively-owned jobs for this source,
+	// newest first. Unlike FindBySource, callers can choose among targets.
+	ListActiveBySource(ctx context.Context, sourceKind, sourceHost, sourceUser string) ([]models.MigrationJob, error)
 	List(ctx context.Context, page, pageSize int) ([]models.MigrationJob, int64, error)
 	UpdateState(ctx context.Context, id, state string, lastError *string) error
 	// AdmitLaunch is the transactional tenant-migration launch gate
@@ -127,6 +130,25 @@ func (r *migrationJobRepo) FindBySource(ctx context.Context, sourceKind, sourceH
 		return nil, err
 	}
 	return &row, nil
+}
+
+func (r *migrationJobRepo) ListActiveBySource(ctx context.Context, sourceKind, sourceHost, sourceUser string) ([]models.MigrationJob, error) {
+	var rows []models.MigrationJob
+	err := r.db.WithContext(ctx).
+		Where("source_kind = ? AND source_host = ? AND source_user = ? AND state NOT IN ?",
+			sourceKind, sourceHost, sourceUser,
+			[]string{
+				models.MigrationStateDraft,
+				models.MigrationStateDone,
+				models.MigrationStateFailed,
+				models.MigrationStateCancelled,
+			}).
+		Order("created_at DESC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 func (r *migrationJobRepo) List(ctx context.Context, page, pageSize int) ([]models.MigrationJob, int64, error) {
