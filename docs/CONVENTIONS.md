@@ -212,10 +212,10 @@ func init() {
 
 ### Framework stack (ADR-0037)
 
-- **React 19.3.1** + **Vite 6** + **TypeScript strict**
-- **AntD 6.7.2** for every primitive — never hand-roll a button/modal. Use the AntD documentation for component APIs and demos; don't guess prop shapes.
+- **React 19** + **Vite 6** + **TypeScript strict**
+- **AntD 6** for every primitive — never hand-roll a button/modal. Use the AntD documentation for component APIs and demos; don't guess prop shapes.
 - **TanStack Query v5** for server state (no Redux, no Zustand)
-- **react-router 7.18.7** — route tree in `App.tsx`
+- **react-router 7** — route tree in `App.tsx`
 - **lucide-react** icons via the `@icons` shim — **never import from `@ant-design/icons`**
 
 ### Icon shim
