@@ -408,8 +408,7 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		for {
 			owned, _, err := d.Domains.ListByUserID(ctx, id, repository.ListOptions{Limit: batchSize})
 			if err != nil {
-				logWarn(d, "cascade delete: list user domains failed", "user_id", id, "err", err)
-				break
+				return fmt.Errorf("%w: list user domains: %v", ErrInternal, err)
 			}
 			if len(owned) == 0 {
 				break
@@ -507,7 +506,8 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		for {
 			dbs, _, dbErr := dd.Databases.ListByUserID(ctx, id, repository.ListOptions{Limit: batchSize})
 			if dbErr != nil {
-				logWarn(d, "cascade delete: list user databases failed", "user_id", id, "err", dbErr)
+				undropped = append(undropped, "databases (list failed)")
+				logError(d, "cascade delete: list user databases failed — aborting so the row stays addressable", "user_id", id, "err", dbErr)
 				break
 			}
 			if len(dbs) == 0 {
@@ -547,7 +547,8 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		for {
 			dbus, _, duErr := dd.DatabaseUsers.ListByUserID(ctx, id, repository.ListOptions{Limit: batchSize})
 			if duErr != nil {
-				logWarn(d, "cascade delete: list user database_users failed", "user_id", id, "err", duErr)
+				undropped = append(undropped, "database users (list failed)")
+				logError(d, "cascade delete: list user database_users failed — aborting so the row stays addressable", "user_id", id, "err", duErr)
 				break
 			}
 			if len(dbus) == 0 {
@@ -665,7 +666,8 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	if d.DockerApps != nil && d.Agent != nil {
 		apps, derr := d.DockerApps.ListByUserID(ctx, id)
 		if derr != nil {
-			logWarn(d, "cascade delete: list user docker apps failed", "user_id", id, "err", derr)
+			logError(d, "cascade delete: list user docker apps failed", "user_id", id, "err", derr)
+			return &DockerTeardownError{Slugs: []string{"list"}}
 		}
 		var teardownFailed []string
 		for _, app := range apps {

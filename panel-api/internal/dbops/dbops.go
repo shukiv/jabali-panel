@@ -417,9 +417,9 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*models.Database, erro
 //
 //	Phase 0 — refuse (zero mutation): load the row, refuse with ErrAttached
 //	  if an application install still backs it, then load its grants.
-//	Phase 1 — host: revoke each grant on the engine (best effort, matching
-//	  the pre-JAB-275 REST handler), then drop the schema on the engine the
-//	  row was created with. Any drop failure returns ErrAgentFailed with the
+//	Phase 1 — host: load each grant's user and revoke MariaDB grants before
+//	  dropping the schema on the engine the row was created with. Any revoke
+//	  or drop failure returns ErrAgentFailed with the
 //	  database row and all management metadata still intact, so the row stays
 //	  the addressable handle and a retry is safe (db.drop / db.postgres.drop_db
 //	  are DROP ... IF EXISTS, idempotent on a name that is already gone).
@@ -463,21 +463,25 @@ func Delete(ctx context.Context, d Deps, in DeleteInput) error {
 	defer cancel()
 	for _, g := range grants {
 		u, uErr := d.DatabaseUsers.FindByID(ctx, g.DatabaseUserID)
-		if uErr != nil || u == nil || u.Username == "" {
+		if errors.Is(uErr, repository.ErrNotFound) || (uErr == nil && (u == nil || u.Username == "")) {
 			continue
 		}
-		// db_user.revoke is load-bearing: MariaDB DROP DATABASE does NOT drop
-		// the privileges granted on that database (they persist in mysql.db),
-		// so the revoke is the only thing that cleans them. It is best effort
-		// only in that a failure must not strand the drop — the database row
-		// stays the retryable handle, and a re-run re-revokes (revoke is
-		// idempotent). A failure is logged, never swallowed.
+		if uErr != nil {
+			return fmt.Errorf("%w: load database user %s: %v", ErrInternal, g.DatabaseUserID, uErr)
+		}
+		// MariaDB DROP DATABASE does not remove grants from mysql.db, so a
+		// failed revoke must abort before the drop. The database row remains
+		// the retryable handle; db_user.revoke treats an already absent grant
+		// as success. PostgreSQL drops the database's privileges with its
+		// schema, and the MariaDB revoke command cannot reach that engine.
+		if row.Engine == "postgres" {
+			continue
+		}
 		if _, rErr := d.Agent.Call(agentCtx, "db_user.revoke", map[string]any{
 			"db_name":      row.Name,
 			"db_user_name": u.Username,
 		}); rErr != nil {
-			logWarn(d, "dbops.Delete: grant revoke failed (best-effort; database row retained for retry)",
-				"db", row.Name, "db_user", u.Username, "err", rErr)
+			return fmt.Errorf("%w: %v", ErrAgentFailed, rErr)
 		}
 	}
 	if err := DropDatabaseHost(agentCtx, d.Agent, row.Engine, row.Name); err != nil {

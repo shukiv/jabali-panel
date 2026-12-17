@@ -62,13 +62,75 @@ func (r *recGrants) Delete(_ context.Context, id string) error {
 type recUsers struct {
 	repository.DatabaseUserRepository
 	byID map[string]*models.DatabaseUser
+	err  error
 }
 
 func (r *recUsers) FindByID(_ context.Context, id string) (*models.DatabaseUser, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	if u, ok := r.byID[id]; ok {
 		return u, nil
 	}
 	return nil, repository.ErrNotFound
+}
+
+func TestDelete_RevokeFailureRetainsDatabaseAndGrantMetadata(t *testing.T) {
+	ag := &recAgent{failOn: "db_user.revoke"}
+	dbs := &recDatabases{row: mariaRow()}
+	grants := &recGrants{grants: []models.DatabaseUserGrant{{ID: "g1", DatabaseUserID: "du1"}}}
+	users := &recUsers{byID: map[string]*models.DatabaseUser{"du1": {ID: "du1", Username: "alice_app"}}}
+
+	err := Delete(context.Background(), depsFor(ag, dbs, grants, users, &recInstalls{}), DeleteInput{ID: "db1"})
+	if !errors.Is(err, ErrAgentFailed) {
+		t.Fatalf("want ErrAgentFailed for revoke failure, got %v", err)
+	}
+	if len(ag.calls) != 1 || ag.calls[0] != "db_user.revoke" || len(grants.deleted) != 0 || len(dbs.deleted) != 0 {
+		t.Fatalf("revoke failure did not abort before drop/metadata delete: calls=%v grants=%v dbs=%v", ag.calls, grants.deleted, dbs.deleted)
+	}
+}
+
+func TestDelete_PostgresSkipsMariaDBRevoke(t *testing.T) {
+	ag := &recAgent{}
+	dbs := &recDatabases{row: &models.Database{ID: "db1", Name: "alice_pg", Engine: "postgres"}}
+	grants := &recGrants{grants: []models.DatabaseUserGrant{{ID: "g1", DatabaseUserID: "du1"}}}
+	users := &recUsers{byID: map[string]*models.DatabaseUser{"du1": {ID: "du1", Username: "alice_app"}}}
+
+	if err := Delete(context.Background(), depsFor(ag, dbs, grants, users, &recInstalls{}), DeleteInput{ID: "db1"}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	want := []string{"db.postgres.drop_db"}
+	if len(ag.calls) != len(want) || ag.calls[0] != want[0] || len(grants.deleted) != 1 || len(dbs.deleted) != 1 {
+		t.Fatalf("postgres delete transcript/metadata: calls=%v grants=%v dbs=%v", ag.calls, grants.deleted, dbs.deleted)
+	}
+}
+
+func TestDelete_DatabaseUserLookupFailureAbortsBeforeAgentCall(t *testing.T) {
+	lookupErr := errors.New("lookup unavailable")
+	ag := &recAgent{}
+	dbs := &recDatabases{row: mariaRow()}
+	grants := &recGrants{grants: []models.DatabaseUserGrant{{ID: "g1", DatabaseUserID: "du1"}}}
+	users := &recUsers{err: lookupErr}
+
+	err := Delete(context.Background(), depsFor(ag, dbs, grants, users, &recInstalls{}), DeleteInput{ID: "db1"})
+	if !errors.Is(err, ErrInternal) || err == nil {
+		t.Fatalf("want wrapped ErrInternal, got %v", err)
+	}
+	if len(ag.calls) != 0 || len(grants.deleted) != 0 || len(dbs.deleted) != 0 {
+		t.Fatalf("lookup failure was not zero-mutation: calls=%v grants=%v dbs=%v", ag.calls, grants.deleted, dbs.deleted)
+	}
+}
+
+func TestDelete_NotFoundDatabaseUserSkipsRevokeAndCompletes(t *testing.T) {
+	ag := &recAgent{}
+	dbs := &recDatabases{row: mariaRow()}
+	grants := &recGrants{grants: []models.DatabaseUserGrant{{ID: "g1", DatabaseUserID: "missing"}}}
+	if err := Delete(context.Background(), depsFor(ag, dbs, grants, &recUsers{}, &recInstalls{}), DeleteInput{ID: "db1"}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(ag.calls) != 1 || ag.calls[0] != "db.drop" || len(grants.deleted) != 1 || len(dbs.deleted) != 1 {
+		t.Fatalf("not-found user should skip revoke then complete: calls=%v grants=%v dbs=%v", ag.calls, grants.deleted, dbs.deleted)
+	}
 }
 
 type recInstalls struct {
