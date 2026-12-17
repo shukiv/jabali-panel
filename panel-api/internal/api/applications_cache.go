@@ -326,7 +326,10 @@ func (h *wordPressHandler) setCacheCore(ctx context.Context, installID string, e
 			slog.WarnContext(ctx, "cache: count siblings on domain", "err", sErr, "domain_id", domain.ID)
 			desiredDomainCache = domain.CacheEnabled
 		} else if siblings > 0 {
-			desiredDomainCache = true // a sibling still wants the page cache
+			// Keep an already-disabled domain disabled. This matters when the
+			// domain-level off cascade disables siblings one by one: an earlier
+			// sibling must not turn the domain back on while later ones remain.
+			desiredDomainCache = domain.CacheEnabled
 		}
 	}
 	// Gitea #420: scope the page cache to this install's path, so enabling cache

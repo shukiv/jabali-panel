@@ -1231,6 +1231,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			Agent:      deps.Agent,
 			Domains:    deps.Domains,
 			Reconciler: deps.Reconciler,
+			Applications: api.ApplicationHandlerConfig{
+				ApplicationInstalls: deps.WordPressInstalls,
+				Domains:             deps.Domains,
+				Users:               deps.Users,
+				Agent:               deps.Agent,
+				Reconciler:          deps.Reconciler,
+			},
 		})
 		// Per-domain SAN auto-add opt-out (M50 SSL ergonomics).
 		api.RegisterDomainSkipAutoSANRoutes(v1, api.DomainSkipAutoSANConfig{

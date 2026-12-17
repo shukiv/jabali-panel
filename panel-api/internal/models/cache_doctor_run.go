@@ -34,6 +34,8 @@ type CacheDoctorRun struct {
 // operator can act on the exact site.
 type CacheDoctorItem struct {
 	InstallID           string   `json:"install_id"`
+	Skipped             bool     `json:"skipped,omitempty"`
+	SkipReason          string   `json:"skip_reason,omitempty"`
 	Path                string   `json:"path"`
 	Host                string   `json:"host,omitempty"`
 	Healthy             bool     `json:"healthy"`

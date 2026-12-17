@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -54,6 +55,7 @@ func (m *memDoctorRunRepo) CountActive(_ context.Context) (int64, error) {
 func doctorTestHandler(t *testing.T, ag *mockAgent) (*wordPressHandler, *memDoctorRunRepo, *mockWordPressInstallRepo) {
 	t.Helper()
 	wpRepo, domainRepo, userRepo := wpUserAndDomain()
+	domainRepo.domains["domain1"].CacheEnabled = true
 	runs := newMemDoctorRunRepo()
 	h := &wordPressHandler{cfg: ApplicationHandlerConfig{
 		ApplicationInstalls: wpRepo,
@@ -102,6 +104,61 @@ func TestCacheDoctorSweep_DetectsDrift(t *testing.T) {
 	}
 	if !items[0].Drifted || items[0].InstallID != "inst1" {
 		t.Errorf("item wrong: %+v", items[0])
+	}
+}
+
+func TestCacheDoctorRepair_SkipsInstallWhenDomainCacheOff(t *testing.T) {
+	ag := &mockAgent{}
+	h, runs, wpRepo := doctorTestHandler(t, ag)
+	seedDoctorCacheInstall(wpRepo, "inst-off")
+	h.cfg.Domains.(*mockDomainRepo).domains["domain1"].CacheEnabled = false
+	run := &models.CacheDoctorRun{ID: "run-off", Kind: models.CacheDoctorKindRepair, State: models.CacheDoctorStateQueued}
+	_ = runs.Create(context.Background(), run)
+	if err := SweepCacheDoctor(context.Background(), h.cfg, run, "admin1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runs.Get(context.Background(), "run-off")
+	if ag.callCount != 0 || got.Checked != 0 || got.Total != 0 || got.Drifted != 0 || got.Failed != 0 {
+		t.Fatalf("off-domain run made calls or counted work: calls=%d run=%+v", ag.callCount, got)
+	}
+	var items []models.CacheDoctorItem
+	if err := json.Unmarshal(got.Results, &items); err != nil || len(items) != 1 {
+		t.Fatalf("results: %v (%d items)", err, len(items))
+	}
+	if !items[0].Skipped || items[0].SkipReason != "domain page cache is off" || items[0].Drifted || items[0].Error != "" {
+		t.Fatalf("item = %+v", items[0])
+	}
+}
+
+type failingDoctorDomainRepo struct {
+	*mockDomainRepo
+	err error
+}
+
+func (m *failingDoctorDomainRepo) FindByID(context.Context, string) (*models.Domain, error) {
+	return nil, m.err
+}
+
+func TestCacheDoctorRepair_SkipsInstallWhenDomainLookupFails(t *testing.T) {
+	ag := &mockAgent{}
+	h, runs, wpRepo := doctorTestHandler(t, ag)
+	seedDoctorCacheInstall(wpRepo, "inst-domain-error")
+	h.cfg.Domains = &failingDoctorDomainRepo{mockDomainRepo: h.cfg.Domains.(*mockDomainRepo), err: errors.New("db unavailable")}
+	run := &models.CacheDoctorRun{ID: "run-domain-error", Kind: models.CacheDoctorKindRepair, State: models.CacheDoctorStateQueued}
+	_ = runs.Create(context.Background(), run)
+	if err := SweepCacheDoctor(context.Background(), h.cfg, run, "admin1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runs.Get(context.Background(), "run-domain-error")
+	if ag.callCount != 0 || got.Checked != 0 || got.Total != 0 || got.Drifted != 0 || got.Failed != 0 {
+		t.Fatalf("lookup-error run made calls or counted work: calls=%d run=%+v", ag.callCount, got)
+	}
+	var items []models.CacheDoctorItem
+	if err := json.Unmarshal(got.Results, &items); err != nil || len(items) != 1 {
+		t.Fatalf("results: %v (%d items)", err, len(items))
+	}
+	if !items[0].Skipped || items[0].SkipReason != "domain lookup failed" || items[0].Error != "" {
+		t.Fatalf("item = %+v", items[0])
 	}
 }
 

@@ -247,6 +247,7 @@ func newDomainSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			cacheWasEnabled := d.CacheEnabled
 			// JAB-318: apply the SAME field validation the HTTP PATCH handler
 			// enforces (parity) BEFORE persisting. The general Update allowlist
 			// carries nginx_custom_directives / redirect_all_to / redirect_all_type /
@@ -400,6 +401,25 @@ func newDomainSetCmd() *cobra.Command {
 					fmt.Fprintf(cmd.OutOrStdout(), "Added the www CNAME to the %s zone.\n", d.Name)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "www.%s goes into the certificate at the next certificate pass (within the hour) once it resolves to this server.\n", d.Name)
+			}
+			if cmd.Flags().Changed("cache") && cacheWasEnabled && !d.CacheEnabled {
+				if err := initAgent(); err != nil {
+					return fmt.Errorf("initialize agent for WordPress cache disable: %w", err)
+				}
+				appCfg, err := buildAppDeps()
+				if err != nil {
+					return err
+				}
+				disabled, failed, err := api.DisableDomainApplicationCaches(ctx, appCfg, d.ID)
+				if err != nil {
+					return fmt.Errorf("disable WordPress caches for domain: %w", err)
+				}
+				for _, id := range disabled {
+					fmt.Fprintf(cmd.OutOrStdout(), "Disabled WordPress cache for install %s.\n", id)
+				}
+				for _, failure := range failed {
+					fmt.Fprintf(cmd.OutOrStdout(), "Failed to disable WordPress cache for install %s: %s\n", failure.ID, failure.Error)
+				}
 			}
 			return nil
 		},
