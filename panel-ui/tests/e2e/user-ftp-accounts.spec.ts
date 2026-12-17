@@ -182,7 +182,7 @@ test("create drawer submits the tenant-prefixed body and never echoes the passwo
   await expect(page.getByText("shop_deploy")).toBeVisible();
 });
 
-test("delete flows through Popconfirm and files-stay copy", async ({ page }) => {
+test("delete goes through the row menu and shows the files-stay copy", async ({ page }) => {
   await mockApi(page, { session: null, users: [user] });
   const { deleted } = await setupFtpMocks(page, {
     accountsEnabled: true,
@@ -193,7 +193,8 @@ test("delete flows through Popconfirm and files-stay copy", async ({ page }) => 
   await overrideMeWithUsername(page);
 
   await page.goto("/jabali-panel/ftp-accounts");
-  await page.getByRole("button", { name: /Delete/ }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: /Delete/ }).click();
   await expect(page.getByText(/files stay in place/)).toBeVisible();
   await page.getByRole("button", { name: "OK" }).click();
 
