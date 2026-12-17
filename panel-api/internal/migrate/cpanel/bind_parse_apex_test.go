@@ -22,6 +22,7 @@ func (f *fakeDNSZoneRepo) FindByName(_ context.Context, name string) (*models.DN
 }
 func (f *fakeDNSZoneRepo) Create(context.Context, *models.DNSZone) error             { return nil }
 func (f *fakeDNSZoneRepo) Update(context.Context, *models.DNSZone) error             { return nil }
+func (f *fakeDNSZoneRepo) UpdateSerial(context.Context, string, int64) error         { return nil }
 func (f *fakeDNSZoneRepo) Delete(context.Context, string) error                      { return nil }
 func (f *fakeDNSZoneRepo) FindByID(context.Context, string) (*models.DNSZone, error) { return nil, nil }
 func (f *fakeDNSZoneRepo) FindByDomainID(context.Context, string) (*models.DNSZone, error) {
@@ -301,9 +302,10 @@ func TestTTLOrDefault(t *testing.T) {
 func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, string) (int64, error) {
 	return 0, nil
 }
-func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
+func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
-
 // ListByZoneIDs added for the JAB-374 batch interface method.
-func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) { return nil, nil }
+func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
+	return nil, nil
+}

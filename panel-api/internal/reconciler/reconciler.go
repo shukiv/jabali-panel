@@ -3500,7 +3500,9 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	// Bump the serial only when we are actually pushing changed content —
 	// a serial that moves every tick is what made this unconvergeable.
 	zone.Serial = now.Unix()
-	_ = r.dnsZones.Update(ctx, zone)
+	if err := r.dnsZones.UpdateSerial(ctx, zone.ID, zone.Serial); err != nil {
+		r.log.Error("dns zone serial update failed", "zone", zone.Name, "err", err)
+	}
 
 	// GH #1459: PowerDNS's domains.name column is latin1; the agent
 	// connects charset=utf8mb4, so a raw-IDN zone name would fail the

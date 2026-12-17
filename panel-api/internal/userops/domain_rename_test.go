@@ -191,6 +191,15 @@ func (z *drDNSZones) Update(_ context.Context, zone *models.DNSZone) error {
 	return nil
 }
 
+func (z *drDNSZones) UpdateSerial(_ context.Context, id string, serial int64) error {
+	zone, err := z.FindByID(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	zone.Serial = serial
+	return nil
+}
+
 type drSSLCerts struct {
 	repository.SSLCertificateRepository
 	rec      *drRecorder

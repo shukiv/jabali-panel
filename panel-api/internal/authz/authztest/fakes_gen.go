@@ -853,6 +853,11 @@ func (f *fakeDNSZoneRepository) Update(a0 context.Context, a1 *models.DNSZone) (
 	return
 }
 
+func (f *fakeDNSZoneRepository) UpdateSerial(a0 context.Context, a1 string, a2 int64) (r0 error) {
+	f.w.call("DNSZoneRepository", "UpdateSerial", []string{"ctx", "id", "serial"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
 type fakeDatabaseRepository struct{ w *World }
 
 var _ repository.DatabaseRepository = (*fakeDatabaseRepository)(nil)
