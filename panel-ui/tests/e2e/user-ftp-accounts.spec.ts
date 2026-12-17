@@ -195,7 +195,7 @@ test("delete goes through the row menu and shows the files-stay copy", async ({ 
   await page.goto("/jabali-panel/ftp-accounts");
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: /Delete/ }).click();
-  await expect(page.getByText(/files stay in place/)).toBeVisible();
+  await expect(page.locator(".ant-modal-confirm-title")).toContainText(/files stay in place/);
   await page.getByRole("button", { name: "OK" }).click();
 
   await expect.poll(() => deleted.length).toBe(1);
