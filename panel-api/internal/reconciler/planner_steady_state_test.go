@@ -95,6 +95,23 @@ func secondTickWrites(t *testing.T, r *Reconciler, ag *fakeAgent) map[string]int
 	if _, err := r.Run(ctx, RunNormal); err != nil {
 		t.Fatalf("first tick: %v", err)
 	}
+	// convergeFtpDisabled runs ftp.disable in a detached goroutine.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ag.mu.Lock()
+		foundFTPDisable := false
+		for _, c := range ag.calls {
+			if c.method == "ftp.disable" {
+				foundFTPDisable = true
+				break
+			}
+		}
+		ag.mu.Unlock()
+		if foundFTPDisable {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	ag.mu.Lock()
 	first := len(ag.calls)
 	ag.mu.Unlock()
