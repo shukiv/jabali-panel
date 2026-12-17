@@ -36,6 +36,13 @@ type recordingAgent struct{ w *World }
 
 func (a recordingAgent) Call(_ context.Context, cmd string, params any) (json.RawMessage, error) {
 	a.w.record(Call{Kind: "agent", Name: cmd, Args: argsJSON([]any{params})})
+	if cmd == "php.version.list" && a.w.PHPVersions != nil {
+		response, err := json.Marshal(map[string][]string{"versions": a.w.PHPVersions})
+		if err != nil {
+			return nil, fmt.Errorf("encode PHP versions: %w", err)
+		}
+		return response, nil
+	}
 	return json.RawMessage(`{}`), nil
 }
 
@@ -59,6 +66,7 @@ func NewRouter() (*gin.Engine, *World, error) {
 type WorldOptions struct {
 	VerifiedDomains  bool
 	BWebPushEndpoint string
+	PHPVersions      []string
 }
 
 // NewRouterWithOptions builds the panel's router with explicit fake-world
@@ -83,6 +91,7 @@ func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 	w := &World{
 		VerifiedDomains:  options.VerifiedDomains,
 		BWebPushEndpoint: options.BWebPushEndpoint,
+		PHPVersions:      options.PHPVersions,
 	}
 	deps, err := buildDeps(w)
 	if err != nil {

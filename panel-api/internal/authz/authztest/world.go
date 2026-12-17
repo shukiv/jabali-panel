@@ -66,6 +66,7 @@ type World struct {
 	seq              int
 	VerifiedDomains  bool
 	BWebPushEndpoint string
+	PHPVersions      []string
 }
 
 // Calls returns the calls so far.
