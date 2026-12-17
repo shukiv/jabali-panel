@@ -6,13 +6,11 @@ import {
   Button,
   Card,
   Col,
-  Popconfirm,
   Progress,
   Row,
   Space,
   Table,
   Tag,
-  Tooltip,
   Typography,
 } from "antd";
 import {
@@ -28,7 +26,7 @@ import {
 } from "@icons";
 
 import { CollapsibleAlert } from "../../../components/CollapsibleAlert";
-import { RowActionButton } from "../../../components/RowActionButton";
+import { RowActions } from "../../../components/RowActions";
 import { SearchableTableStringQ } from "../../../components/SearchableTable";
 import { Timestamp } from "../../../components/Timestamp";
 import { feedback } from "../../../lib/feedback";
@@ -134,89 +132,74 @@ export function CustomersPage() {
     const accountName = customer.username || customer.email;
 
     return (
-      <Space wrap size={4}>
-        <RowActionButton
-          icon={<EditOutlined />}
-          onClick={() => openNames(customer)}
-        >
-          {t("customers.edit_names")}
-        </RowActionButton>
-        <RowActionButton
-          icon={<UserOutlined />}
-          onClick={() => setPackageTarget(customer)}
-        >
-          {t("customers.change_package")}
-        </RowActionButton>
-        <Popconfirm
-          title={t("customers.reset_password_confirm", { name: accountName })}
-          onConfirm={() => resetPassword(customer)}
-        >
-          <RowActionButton icon={<KeyOutlined />}>
-            {t("customers.reset_password")}
-          </RowActionButton>
-        </Popconfirm>
-        <Popconfirm
-          title={t("customers.reset_2fa_confirm", { name: accountName })}
-          onConfirm={() => actions.resetTwoFactor(customer.id)}
-        >
-          <RowActionButton icon={<SafetyOutlined />}>
-            {t("customers.reset_2fa")}
-          </RowActionButton>
-        </Popconfirm>
-        {customer.suspended_by_reseller ? (
-          <Popconfirm
-            title={t("customers.unsuspend_confirm", { name: accountName })}
-            onConfirm={() => actions.unsuspend(customer.id)}
-          >
-            <RowActionButton icon={<PoweroffOutlined />}>
-              {t("customers.unsuspend")}
-            </RowActionButton>
-          </Popconfirm>
-        ) : adminSuspended ? (
-          <Tooltip title={tooltip}>
-            <span>
-              <RowActionButton disabled icon={<PoweroffOutlined />}>
-                {t("customers.unsuspend")}
-              </RowActionButton>
-            </span>
-          </Tooltip>
-        ) : !customer.suspended_with_reseller ? (
-          <Popconfirm
-            title={t("customers.suspend_confirm", { name: accountName })}
-            onConfirm={() => actions.suspend(customer.id)}
-          >
-            <RowActionButton icon={<PoweroffOutlined />}>
-              {t("customers.suspend")}
-            </RowActionButton>
-          </Popconfirm>
-        ) : null}
-        <Tooltip title={adminSuspended ? tooltip : undefined}>
-          <span>
-            {adminSuspended ? (
-              <RowActionButton danger disabled icon={<DeleteOutlined />}>
-                {t("customers.delete")}
-              </RowActionButton>
-            ) : (
-              <Popconfirm
-                title={t("customers.delete_confirm", { name: accountName })}
-                onConfirm={() => confirmDelete(customer)}
-              >
-                <RowActionButton danger icon={<DeleteOutlined />}>
-                  {t("customers.delete")}
-                </RowActionButton>
-              </Popconfirm>
-            )}
-          </span>
-        </Tooltip>
-        {!customer.suspended && (
-          <RowActionButton
-            icon={<LoginOutlined />}
-            onClick={() => void logInAs(customer)}
-          >
-            {t("customers.login_as")}
-          </RowActionButton>
-        )}
-      </Space>
+      <RowActions
+        actions={[
+          {
+            key: "login-as",
+            label: t("customers.login_as"),
+            icon: <LoginOutlined />,
+            onClick: () => void logInAs(customer),
+            hidden: customer.suspended,
+          },
+          {
+            key: "unsuspend",
+            label: t("customers.unsuspend"),
+            icon: <PoweroffOutlined />,
+            onClick: () => actions.unsuspend(customer.id),
+            hidden:
+              !customer.suspended || customer.suspended_with_reseller ||
+              (!customer.suspended_by_reseller && !adminSuspended),
+            disabled: adminSuspended,
+            tooltip: adminSuspended ? tooltip : undefined,
+            confirm: adminSuspended
+              ? undefined
+              : { title: t("customers.unsuspend_confirm", { name: accountName }) },
+          },
+          {
+            key: "edit-names",
+            label: t("customers.edit_names"),
+            icon: <EditOutlined />,
+            onClick: () => openNames(customer),
+          },
+          {
+            key: "change-package",
+            label: t("customers.change_package"),
+            icon: <UserOutlined />,
+            onClick: () => setPackageTarget(customer),
+          },
+          {
+            key: "reset-password",
+            label: t("customers.reset_password"),
+            icon: <KeyOutlined />,
+            onClick: () => void resetPassword(customer),
+            confirm: { title: t("customers.reset_password_confirm", { name: accountName }) },
+          },
+          {
+            key: "reset-2fa",
+            label: t("customers.reset_2fa"),
+            icon: <SafetyOutlined />,
+            onClick: () => actions.resetTwoFactor(customer.id),
+            confirm: { title: t("customers.reset_2fa_confirm", { name: accountName }) },
+          },
+          {
+            key: "suspend",
+            label: t("customers.suspend"),
+            icon: <PoweroffOutlined />,
+            onClick: () => actions.suspend(customer.id),
+            hidden: customer.suspended || customer.suspended_with_reseller,
+            confirm: { title: t("customers.suspend_confirm", { name: accountName }) },
+          },
+          {
+            key: "delete",
+            label: t("customers.delete"),
+            icon: <DeleteOutlined />,
+            onClick: () => confirmDelete(customer),
+            danger: true,
+            disabled: adminSuspended,
+            confirm: { title: t("customers.delete_confirm", { name: accountName }) },
+          },
+        ]}
+      />
     );
   };
 
@@ -315,13 +298,13 @@ export function CustomersPage() {
           render={(name: string) => name || "—"}
         />
         <Table.Column
-          title={t("customers.status")}
+          title={t("customers.status_column")}
           render={(_value: unknown, customer: ResellerCustomer) =>
             customerStatus(customer, t)
           }
         />
         <Table.Column
-          title={t("customers.created")}
+          title={t("users.col.created")}
           dataIndex="created_at"
           render={(created: string) => <Timestamp value={created} />}
         />

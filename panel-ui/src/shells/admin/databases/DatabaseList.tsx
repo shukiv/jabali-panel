@@ -5,11 +5,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Card, Space, Table, Tag, Typography } from "antd";
 import { useNavigate } from "react-router";
-import { DatabaseOutlined, PlusOutlined } from "@icons";
+import { DatabaseOutlined, EditOutlined, PlusOutlined, DeleteOutlined } from "@icons";
+import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { sorterToParams } from "../../../utils/tableSorter";
 
 import { columnSearchProps } from "../../../components/columnSearch";
-import { RowDeleteButton } from "../../../components/RowDeleteButton";
+import { RowActions } from "../../../components/RowActions";
 import { SearchableTableStringQ } from "../../../components/SearchableTable";
 import { EmptyWithCTA } from "../../../components/EmptyWithCTA";
 import { useDeleteMutation } from "../../../hooks/useQueries";
@@ -144,17 +145,33 @@ export const DatabaseList = () => {
             title={t("databaselist.actions")}
             dataIndex="actions"
             render={(_, r) => (
-              <Space>
-                <Button size="small" onClick={() => setChownTarget(r)}>
-                  {t("databaselist.change_owner")}
-                </Button>
-                <RowDeleteButton
-                  confirmTitle={`Delete database "${r.name}"?`}
-                  onConfirm={async () => {
-                    await deleteMutation.mutateAsync({ id: r.id });
-                  }}
-                />
-              </Space>
+              <RowActions
+                actions={[
+                  {
+                    key: "change-owner",
+                    label: t("databaselist.change_owner"),
+                    icon: <EditOutlined />,
+                    onClick: () => setChownTarget(r),
+                  },
+                  {
+                    key: "delete",
+                    label: t("users.actions.delete"),
+                    icon: <DeleteOutlined />,
+                    danger: true,
+                    onClick: () =>
+                      deleteMutation.mutate(
+                        { id: r.id },
+                        {
+                          onError: (err: unknown) =>
+                            feedback.message.error(
+                              err instanceof Error ? err.message : "Delete failed",
+                            ),
+                        },
+                      ),
+                    confirm: { title: `Delete database "${r.name}"?`, okText: t("users.actions.delete") },
+                  },
+                ]}
+              />
             )}
           />
         </SearchableTableStringQ>

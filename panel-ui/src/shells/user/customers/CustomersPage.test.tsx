@@ -22,7 +22,10 @@ vi.mock("../../../apiClient", () => ({
 }));
 vi.mock("../../../auth/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../../../lib/feedback", () => ({
-  feedback: { message: { success: vi.fn(), error: vi.fn() } },
+  feedback: {
+    message: { success: vi.fn(), error: vi.fn() },
+    modal: { confirm: vi.fn() },
+  },
 }));
 vi.mock("../../../hooks/useTableURL", () => ({
   useTableURL: () => ({
@@ -60,6 +63,16 @@ function mount() {
       <CustomersPage />
     </QueryClientProvider>,
   );
+}
+
+function openRowActions(row: HTMLElement) {
+  fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+}
+
+async function confirmLatestAction() {
+  const confirm = vi.mocked(feedback.modal.confirm);
+  const options = confirm.mock.calls.at(-1)?.[0] as { onOk?: () => unknown };
+  await options.onOk?.();
 }
 
 async function fillCreateForm() {
@@ -122,7 +135,7 @@ describe("CustomersPage", () => {
         : {},
     }));
   });
-  it("renders all four suspension states and disables unsuspend for an administrator suspension", async () => {
+  it("shows one main action and a menu, with state-specific first actions and headers", async () => {
     mount();
     expect(await screen.findByText("Suspended by you")).toBeInTheDocument();
     expect(
@@ -133,9 +146,33 @@ describe("CustomersPage", () => {
     const adminRow = screen.getByRole("row", {
       name: /administrator@example\.test/,
     });
+    const activeRow = screen.getByRole("row", { name: /active@example\.test/ });
+    const activeActionsCell = within(activeRow).getAllByRole("cell").at(-1)!;
+    expect(within(activeActionsCell).getAllByRole("button")).toHaveLength(2);
+    expect(within(activeRow).getByRole("button", { name: "Log in as" })).toBeInTheDocument();
+    openRowActions(activeRow);
+    expect(await screen.findByRole("menuitem", { name: "Edit names" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Change package" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Reset password" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Reset 2FA" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Suspend" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
+    fireEvent.click(within(activeActionsCell).getByRole("button", { name: "More actions" }));
+
+    const resellerRow = screen.getByRole("row", { name: /reseller@example\.test/ });
+    const resellerActionsCell = within(resellerRow).getAllByRole("cell").at(-1)!;
+    expect(within(resellerActionsCell).getAllByRole("button")[0]).toHaveTextContent("Unsuspend");
+    const disabledUnsuspend = within(adminRow).getByRole("button", { name: "Unsuspend" });
+    expect(disabledUnsuspend).toBeDisabled();
+    openRowActions(adminRow);
     expect(
-      within(adminRow).getByRole("button", { name: /Unsuspend/i }),
-    ).toBeDisabled();
+      screen.getAllByRole("menuitem", { name: "Delete" }).some(
+        (item) => item.getAttribute("aria-disabled") === "true",
+      ),
+    ).toBe(true);
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Created" })).toBeInTheDocument();
+    expect(screen.queryByText(/returned an object instead of string/i)).not.toBeInTheDocument();
   });
   it("creates customers with exactly the accepted request fields", async () => {
     post.mockResolvedValue({ data: record("new-customer") });
@@ -216,17 +253,14 @@ describe("CustomersPage", () => {
     const row = await screen.findByRole("row", {
       name: /active@example\.test/,
     });
-    fireEvent.click(within(row).getByRole("button", { name: "Suspend" }));
-    expect(await screen.findByText("Suspend active?")).toBeInTheDocument();
-    fireEvent.click(
-      document.querySelector(
-        ".ant-popover .ant-btn-primary",
-      ) as HTMLButtonElement,
-    );
+    openRowActions(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Suspend" }));
+    expect(feedback.modal.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Suspend active?" }));
+    await confirmLatestAction();
     await waitFor(() => expect(errorMessage).toHaveBeenCalled());
   });
 
-  it("requires the delete Popconfirm before issuing DELETE", async () => {
+  it("requires delete confirmation before issuing DELETE", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -238,15 +272,11 @@ describe("CustomersPage", () => {
     const row = await screen.findByRole("row", {
       name: /active@example\.test/,
     });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    openRowActions(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(request).not.toHaveBeenCalled();
-    const confirm = await screen.findByText("Delete active?");
-    expect(confirm).toBeInTheDocument();
-    fireEvent.click(
-      document.querySelector(
-        ".ant-popconfirm .ant-btn-primary",
-      ) as HTMLButtonElement,
-    );
+    expect(feedback.modal.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Delete active?" }));
+    await confirmLatestAction();
     await waitFor(() =>
       expect(del).toHaveBeenCalledWith("/reseller/customers/active"),
     );
@@ -264,14 +294,12 @@ describe("CustomersPage", () => {
     const row = await screen.findByRole("row", {
       name: /active@example\.test/,
     });
-    fireEvent.click(
-      within(row).getByRole("button", { name: "Reset password" }),
+    openRowActions(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    expect(feedback.modal.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Reset the password for active?" }),
     );
-    fireEvent.click(
-      document.querySelector(
-        ".ant-popconfirm .ant-btn-primary",
-      ) as HTMLButtonElement,
-    );
+    await confirmLatestAction();
     expect(await screen.findByText("one-time-secret")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith(
       "/reseller/customers/active/password/reset",
