@@ -316,6 +316,24 @@ func initDB() error {
 	return nil
 }
 
+// closeSharedDB closes the shared panel database after a CLI command finishes.
+func closeSharedDB() error {
+	if sharedDB == nil {
+		return nil
+	}
+	gdb := sharedDB
+	sharedDB = nil
+
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return fmt.Errorf("get shared database connection: %w", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		return fmt.Errorf("close shared database connection: %w", err)
+	}
+	return nil
+}
+
 // setPanelClock sets the panel clock from Server Settings (GH #2164), so the
 // server and every CLI command read backup crons in the same zone the panel
 // shows times in. An unreadable row leaves the OS zone, then UTC.

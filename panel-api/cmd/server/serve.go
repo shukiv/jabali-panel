@@ -1471,6 +1471,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 				}
 			}
 			if err := srv.Shutdown(shutdownCtx); err != nil {
+				if closeErr := closeSharedDB(); closeErr != nil {
+					log.Warn("database shutdown error", "err", closeErr)
+				}
 				return err
 			}
 			// Wait for the dispatcher's drain to finish (or the grace
@@ -1483,6 +1486,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 				}
 			}
 			log.Info("jabali-panel stopped")
+			if err := closeSharedDB(); err != nil {
+				log.Warn("database shutdown error", "err", err)
+			}
 			return nil
 		}
 	}
