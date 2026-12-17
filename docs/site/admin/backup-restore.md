@@ -220,7 +220,6 @@ System restores are typically performed on a freshly-bootstrapped panel host. Se
 
 The config snapshot holds `/etc/jabali-panel` and the pictures uploaded in the panel: the panel's logos (`/var/lib/jabali-panel/branding`) and each domain's webmail branding pictures (`/var/lib/jabali-panel/webmail-branding`). The restore puts each of the two directories back as the backup holds it. A system backup made before the pictures were included holds only `/etc/jabali-panel`; after restoring one, upload the logos and webmail branding pictures again.
 
-Round-trip restore was live-verified on 192.168.100.150.
 
 ### Accounts the restored panel database doesn't have
 

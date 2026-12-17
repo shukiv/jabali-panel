@@ -23,7 +23,6 @@ Running each update as a `systemd-run --transient --unit=jabali-update-<timestam
 - The operator can close and reopen the page; the live log reattaches.
 - A failed update leaves a named unit (`jabali-update-2026-05-27-…`) that `journalctl -u <unit>` retains for the operator to inspect afterwards.
 
-The transient-unit pattern was live-verified on 192.168.100.150.
 
 ## Automatic updates
 

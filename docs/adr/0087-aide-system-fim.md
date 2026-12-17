@@ -181,7 +181,7 @@ those scenarios.
 
 ### Live verification (target after merge)
 
-On 192.168.100.150:
+On a test server:
 1. `dpkg -l aide | grep installed` returns the package.
 2. `systemctl is-active jabali-aide-check.timer` = active.
 3. After initial init: `/var/lib/aide/aide.db` exists, root:root 0600.

@@ -160,7 +160,7 @@ event-stream integrator pulls the malware stack back toward the
 
 ### Live verification
 
-End-to-end on 192.168.100.150 (target after M39 ship):
+End-to-end on a test server (target after M39 ship):
 - `auditctl -l | grep jabali_susp_exec | wc -l` = 11.
 - Real-user shell spawn produces a `key="jabali_susp_exec"` line
   with `auid=<user-uid>`.

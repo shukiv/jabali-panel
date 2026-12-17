@@ -55,8 +55,7 @@ The implementation lives in
 
 ## Required sieve extensions
 
-All confirmed to compile on Stalwart v1.0.0 (2026-04-23 on VM
-192.168.100.150): `envelope`, `variables`, `mime`, `foreverypart`,
+All confirmed to compile on Stalwart v1.0.0 (2026-04-23 on a test server): `envelope`, `variables`, `mime`, `foreverypart`,
 `extracttext`, `replace`.
 
 ## Spike A result

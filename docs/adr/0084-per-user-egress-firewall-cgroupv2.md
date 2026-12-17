@@ -1,7 +1,6 @@
 # ADR-0084 — Per-user PHP-FPM egress firewall via nftables + cgroupv2 socket match (M34)
 
-**Status:** ACCEPTED — live end-to-end smoke 2026-05-07 on
-192.168.100.150 (Debian 13 / kernel 6.12.74 / nftables 1.1.3).
+**Status:** ACCEPTED — live end-to-end smoke 2026-05-07 on a test server (Debian 13 / kernel 6.12.74 / nftables 1.1.3).
 Inserted `user_egress_policies(state=enforced)` for an existing
 PHP-FPM-bound user, reconciler tick (≤60s) populated the
 `cgroup_to_chain` vmap and rendered the per-user enforced chain.
@@ -158,7 +157,7 @@ unchanged.
 
 ## Live evidence
 
-VM 192.168.100.150 (Debian 13, kernel 6.12.74, nftables 1.1.3) — 2026-04-29:
+A test server (Debian 13, kernel 6.12.74, nftables 1.1.3) — 2026-04-29:
 
 1. **Slice topology probe.** `systemctl list-units 'user-*.slice'` confirms
    numeric `user-<UID>.slice` at level 2 of /sys/fs/cgroup. Real PHP-FPM

@@ -16,7 +16,7 @@
 
 ## Why superseded
 
-This design shipped on 2026-04-21 in 11 steps. End-to-end verification on test VM `192.168.100.150` the same day exposed five separate connectivity / lifecycle gaps in one validation session, all caused by the same root pattern: the design requires a **persistent panel-side WordPress plugin** and an **HTTPS callback from WP back to the panel**.
+This design shipped on 2026-04-21 in 11 steps. End-to-end verification the same day exposed five separate connectivity / lifecycle gaps in one validation session, all caused by the same root pattern: the design requires a **persistent panel-side WordPress plugin** and an **HTTPS callback from WP back to the panel**.
 
 The five gaps: (1) the mu-plugin's "did sed run?" guard contained the literal placeholder strings sed targets — the install-time global sed mutated the guard into a self-comparison that always evaluated true → silent no-op on every request; (2) `panel-api/cmd/server/update.go` doesn't sync the canonical mu-plugin into `/usr/local/lib/jabali/wp-mu-plugins/`, so `jabali update` rebuilds binaries but never deploys the plugin source; (3) `installMagicLinkMUPlugin` only runs during a fresh `wp install`, leaving every pre-M22 WordPress install without the plugin; (4) nginx's default vhost on `:443` returns 444 for any path it doesn't explicitly route, so the WP plugin's `POST /applications/.../magic-link/validate` request is silently dropped; (5) the panel's self-signed cert isn't in the OS CA bundle, so `wp_remote_post sslverify=true` fails with `X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN`.
 

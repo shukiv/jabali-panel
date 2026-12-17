@@ -261,7 +261,7 @@ Documented as the gap that motivated M40.
 
 ### Live verification (target after merge)
 
-On 192.168.100.150:
+On a test server:
 1. `aa-status | grep jabali-` lists 4+ profiles in complain mode on
    first install, preserved mode on upgrade.
 2. Synthetic deny: `aa-exec -p jabali-panel -- cat /etc/shadow`

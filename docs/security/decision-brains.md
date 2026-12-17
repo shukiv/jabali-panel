@@ -1,13 +1,13 @@
 # Decision-brain inventory (M43 Step 1)
 
-**Status:** generated 2026-05-03 from live VM `192.168.100.150` + repo source.
+**Status:** generated 2026-05-03 from a live system + repo source.
 **Purpose:** surface every spot inbound HTTP / TCP can be denied, so the M43 Authority Hierarchy has a real diff target.
 
 This document is read-only audit. It does NOT mandate changes — Steps 4–6 of M43 are the consolidation work. This file gets the truth on paper first.
 
 ## Summary table
 
-| Brain | Current scope | Source-of-truth file(s) | Live count on `192.168.100.150` |
+| Brain | Current scope | Source-of-truth file(s) | Live count |
 |---|---|---|---|
 | **CrowdSec scenarios** | log-driven IP scoring across nginx access/error, sshd auth, php-fpm errors, apparmor denies | `/etc/crowdsec/scenarios/`, `/etc/crowdsec/acquis.yaml`, hub collections (linux, sshd, nginx, base-http-scenarios, http-cve, wordpress, whitelist-good-actors) | **17 scenario files** active (after `cscli scenarios list`) |
 | **CrowdSec AppSec** | inline request inspection, geoblock + virtual-patching + generic OWASP-CRS-style | `/etc/crowdsec/appsec-configs/jabali-appsec.yaml`, `/etc/crowdsec/appsec-rules/*` | listening on **127.0.0.1:7422**, ruleset `base-config + vpatch-* + generic-*` |
@@ -59,7 +59,7 @@ Five log surfaces. M43 Step 2 collapses these into one M14 event source `securit
 
 ## What M43 changes (preview)
 
-- Step 4 ⇒ migrate any UFW IP rules to CrowdSec decisions, leave UFW with port rules only. **On `192.168.100.150` today: zero UFW IP rules to migrate.** Migration is a no-op on this host but the CLI ships for hosts with a long IP-deny history.
+- Step 4 ⇒ migrate any UFW IP rules to CrowdSec decisions, leave UFW with port rules only. **On the current host today: zero UFW IP rules to migrate.** Migration is a no-op on this host but the CLI ships for hosts with a long IP-deny history.
 - Step 5 ⇒ reframe nginx `limit_req` as anti-noise pre-filter. Rate-limit zones still emitted per-vhost when admin sets `rate_limit_rps` (no behavior change), but UI copy + comments shift from "security" to "anti-noise / scraping damping".
 - Step 6 ⇒ Security UFW tab renamed to "Ports". UI never accepts `from <IP>` (was already true; this just makes it explicit in copy).
 
