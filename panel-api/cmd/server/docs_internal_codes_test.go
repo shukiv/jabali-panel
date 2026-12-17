@@ -38,6 +38,41 @@ func TestDocsSiteHasNoInternalCodes(t *testing.T) {
 	}
 }
 
+func TestDocsHaveNoLabHost(t *testing.T) {
+	const docsDir = "../../../docs"
+	var problems []string
+	err := filepath.WalkDir(docsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		rel, _ := filepath.Rel(docsDir, path)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		lineNo := 0
+		for sc.Scan() {
+			lineNo++
+			if strings.Contains(sc.Text(), "192.168.100.") {
+				problems = append(problems, rel+":"+strconv.Itoa(lineNo)+": contains lab host address")
+			}
+		}
+		return sc.Err()
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", docsDir, err)
+	}
+	if len(problems) > 0 {
+		t.Errorf("lab host address in docs:\n  %s", strings.Join(problems, "\n  "))
+	}
+}
+
 // findDocsInternalCodes returns "file:line: code" for every internal code in
 // the published markdown under dir.
 func findDocsInternalCodes(dir string) ([]string, error) {

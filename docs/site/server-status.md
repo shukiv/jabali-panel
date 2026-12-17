@@ -26,9 +26,7 @@ Each service row has Start, Restart, Reload, Stop, Enable at boot and Disable at
 
 Polling at 5 s + errgroup aggregation kept the implementation simple and the page reliable behind every reverse-proxy / corporate-firewall combination we hit. WebSocket was considered, rejected for now (the page doesn't need ms-scale updates).
 
-## Live-verified
-
-Smoke test passed on 192.168.100.150. The card surface is the system's vitals view of record.
+The card surface is the system's vitals view of record.
 
 ## Related
 

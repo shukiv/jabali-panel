@@ -125,7 +125,6 @@ Both engines support **Restore from file** on the per-database row (see
   scoped role, built in a throwaway staging database and swapped onto the real
   name only on success, so a bad upload never wipes the live database.
 
-Round-trip is live-verified on the test fleet.
 
 ## Full Server backup / restore
 

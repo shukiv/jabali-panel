@@ -51,4 +51,4 @@ Three design questions had real forks; the operator chose:
 
 ## Verification
 
-`go build ./...`, `go vet`, package tests (agent commands, api, repository, reconciler, services) green; `tsc -b` + `vite build` clean. Live smoke on 192.168.100.150 pending: security badge against a real `*-security` package, schedule writes `20auto-upgrades` + the timer drop-in, a run produces a history row that the reconciler finishes, changelog empty-state.
+`go build ./...`, `go vet`, package tests (agent commands, api, repository, reconciler, services) green; `tsc -b` + `vite build` clean. Live smoke on a test server pending: security badge against a real `*-security` package, schedule writes `20auto-upgrades` + the timer drop-in, a run produces a history row that the reconciler finishes, changelog empty-state.

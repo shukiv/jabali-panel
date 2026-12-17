@@ -40,10 +40,6 @@ The panel refuses Stop and Disable on the units that serve the panel itself (jab
 
 The page polls at 5 seconds via a single endpoint that returns the aggregated state JSON. WebSocket was considered and rejected: polling works behind every reverse-proxy and corporate-firewall combination tested, and the page does not require millisecond-scale updates.
 
-## Live-verified
-
-The page surface was live-verified on 192.168.100.150 as the system's primary vitals view.
-
 ## Related
 
 - [Services](./services.md) — the watched units and what each button does.

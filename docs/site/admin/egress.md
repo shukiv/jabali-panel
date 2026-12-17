@@ -34,7 +34,6 @@ Each rule is namespaced per-user; no rule from one user can affect another. At m
 - A vmap maps `cgroupv2-id → ruleset` for O(1) classification.
 - The reconciler converges the ruleset on each tick.
 
-The setup was live-verified with the drop counter incrementing on a blocked port and `:443` continuing to work.
 
 ## Per-page surface
 

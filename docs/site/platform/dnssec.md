@@ -60,7 +60,3 @@ KSK rotation requires re-publishing the DS at the parent registrar.
 
 - **CDS / CDNSKEY automation** (RFC 7344) — parent registrar must support it. Not currently published by Jabali; on the roadmap.
 - **Algorithm rollover** automation.
-
-## Live verification
-
-End-to-end DNSSEC signing was live-verified on 192.168.100.150 (2026-04-25) — zone signed, DS published at the test registrar, `dig +dnssec` returned `ad`.

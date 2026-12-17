@@ -21,7 +21,6 @@ Updates from the panel UI fire as **transient systemd units** (`systemd-run --tr
 - You can watch the live log from a fresh page load even if the browser disconnected.
 - `journalctl -u jabali-update-<timestamp>` is the audit trail.
 
-The transient-unit survival was live-verified on 192.168.100.150.
 
 ## CLI
 

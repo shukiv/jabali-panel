@@ -185,7 +185,7 @@ Migrate accounts from cPanel, WHM, DirectAdmin, and other hosting panels.
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ [cPanel Icon]  cPanel Server                                │
-│ From: root@192.168.100.168                                    │
+│ From: root@192.0.2.168                                    │
 │ To: laundryshco                                             │
 │                                                             │
 │ [████████████████████░░░░░░░░░░] 65%                        │
@@ -376,7 +376,7 @@ Review the details below and click Start Migration
 │  🏢 WHM (Full Server)                                       │
 │                                                             │
 │  Server                                                     │
-│  root@192.168.100.168:2087                                  │
+│  root@192.0.2.168:2087                                  │
 │                                                             │
 │  Accounts to Migrate                                        │
 │  2 accounts selected (2.06 GB total)                        │
@@ -396,7 +396,7 @@ Review the details below and click Start Migration
 
 ```
 [Icon] Migration: laundryshco                          [Running]
-From: root@192.168.100.168 (cPanel)
+From: root@192.0.2.168 (cPanel)
 To: laundryshco
 Started: 2 hours ago  •  Size: 752 MB
 

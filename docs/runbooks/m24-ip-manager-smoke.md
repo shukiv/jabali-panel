@@ -15,11 +15,11 @@ VM with at least two routable IPv4 addresses.
 ```
 ssh root@<vm>
 ip -4 addr show | grep -E '^\s+inet'
-# Note the two addresses, e.g. 192.168.100.150 and 192.168.100.151.
+# Note the two addresses, e.g. 192.0.2.150 and 192.0.2.151.
 ```
 
 Admin shell → IP Addresses → Add IPv4
-- Address: 192.168.100.151
+- Address: 192.0.2.151
 - Family: ipv4
 - Enabled: yes
 
@@ -29,24 +29,24 @@ Expect:
   starts true (or stays unbound if you left it false).
 
 ```
-ip -4 addr show | grep 192.168.100.151
-# expect: inet 192.168.100.151/<prefix> scope global secondary <dev>
+ip -4 addr show | grep 192.0.2.151
+# expect: inet 192.0.2.151/<prefix> scope global secondary <dev>
 ```
 
 ## Bind a domain to the secondary IP
 
 Admin shell → Domains → pick existing → Edit → Listen IP →
-192.168.100.151 → Save.
+192.0.2.151 → Save.
 
 Expect:
 - `domains.listen_ip_id` updated.
-- Reconciler renders the vhost with `listen 192.168.100.151:443
+- Reconciler renders the vhost with `listen 192.0.2.151:443
   ssl;` instead of `listen 0.0.0.0:443 ssl;`.
 - nginx reload succeeds.
 
 ```
 ssh root@<vm> "grep -nH 'listen ' /etc/nginx/sites-enabled/<domain>.conf"
-# expect: listen 192.168.100.151:443 ssl;
+# expect: listen 192.0.2.151:443 ssl;
 ```
 
 ## Apex DNS auto-update
@@ -61,21 +61,21 @@ sudo -u jabali pdnsutil list-zone <domain> | grep -E '^\s*<domain>\.'
 
 Simulate a netplan glitch:
 ```
-ssh root@<vm> "ip -4 addr del 192.168.100.151/<prefix> dev <iface>"
+ssh root@<vm> "ip -4 addr del 192.0.2.151/<prefix> dev <iface>"
 sleep 70   # wait for next ReconcileManagedIPs pass
-ip -4 addr show | grep 192.168.100.151
+ip -4 addr show | grep 192.0.2.151
 # expect: re-bound
 ```
 
 Reconciler logs (`journalctl -u jabali-panel`) should show:
 ```
-managed-ips: rebind kernel address ... ip=192.168.100.151
+managed-ips: rebind kernel address ... ip=192.0.2.151
 ```
 
 ## Cleanup
 
 Admin shell → Domains → revert listen IP to "default" → Save.
-Admin shell → IP Addresses → delete 192.168.100.151 row.
+Admin shell → IP Addresses → delete 192.0.2.151 row.
 Reconciler unbinds the kernel address on next pass (or `ip addr del`
 manually if `is_bound=false` was the only state change).
 
