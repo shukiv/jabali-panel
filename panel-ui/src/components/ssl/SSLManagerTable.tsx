@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useMemo, useState, type JSX } from "react";
 import { Link } from "react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Dropdown, Input, Table, Tag, Button, Empty, Space, Tooltip, Typography, Modal, Descriptions } from "antd";
+import { Input, Table, Tag, Button, Empty, Space, Tooltip, Typography, Modal, Descriptions } from "antd";
 import { feedback } from "../../lib/feedback"; // GH #970: themed toasts
 import {
   ReloadOutlined,
@@ -11,13 +11,13 @@ import {
   WarningOutlined,
   RedoOutlined,
   ExclamationCircleOutlined,
-  MoreOutlined,
   SafetyCertificateOutlined,
 } from "@icons";
 import { SSLCertViewModal } from "./SSLCertViewModal";
 import { apiClient } from "../../apiClient";
 import { columnSearchProps } from "../columnSearch";
 import { RowActionButton } from "../RowActionButton";
+import { RowActions } from "../RowActions";
 import { expiryFraction, matchesFilter, modeTag, type SSLFilter } from "./sslHealth";
 import { PANEL_SSL_TAB } from "./panelCertStatus";
 import { shortDate, shortDateTime } from "../../utils/datetime";
@@ -528,66 +528,54 @@ export const SSLManagerTable = ({
         // One labeled, state-appropriate primary action per row; the rest
         // live in the ⋯ overflow (Certificate console). Renew stays primary
         // for issued rows, Retry now for retryable failures.
-        const menuItems = [
+        const actions = [
+          ...(adminActions && record.status === "issued"
+            ? [{
+                key: "renew",
+                label: t("sslmanagertable.renew_certificate"),
+                icon: <ReloadOutlined />,
+                tooltip: t("sslmanagertable.renew_certificate"),
+                loading: renewMutation.isPending,
+                onClick: () => renewMutation.mutate(record.domain_id),
+              }]
+            : []),
+          ...(isRetryable
+            ? [{
+                key: "retry-now",
+                label: t("sslmanagertable.retry_now"),
+                icon: <RedoOutlined />,
+                tooltip: t("sslmanagertable.force_acme_retry_now"),
+                loading: retryMutation.isPending,
+                onClick: () => retryMutation.mutate(record.domain_id),
+              }]
+            : []),
           // GH #1355: view the issued cert (only issued rows have one on disk).
           ...(record.status === "issued"
-            ? [{ key: "view", icon: <SafetyCertificateOutlined />, label: "View certificate" }]
+            ? [{ key: "view", label: t("sslmanagertable.view_certificate"), icon: <SafetyCertificateOutlined />, onClick: () => setViewRow(record) }]
             : []),
           ...(record.status === "issued"
-            ? [{ key: "revoke", danger: true, icon: <DeleteOutlined />, label: t("sslmanagertable.revoke_certificate") }]
+            ? [{
+                key: "revoke",
+                label: t("sslmanagertable.revoke_certificate"),
+                icon: <DeleteOutlined />,
+                danger: true,
+                onClick: () => revokeMutation.mutate(record.domain_id),
+                confirm: {
+                  title: t("sslmanagertable.revoke_certificate"),
+                  description: t("sslmanagertable.are_you_sure_you_want_to_revoke_this_certifi"),
+                  okText: t("sslmanagertable.yes"),
+                },
+              }]
             : []),
           ...(canRetry && record.status === "pending_acme_retry" && !isRetryable
-            ? [{ key: "retry", icon: <RedoOutlined />, label: "Force retry now" }]
+            ? [{ key: "retry", label: t("sslmanagertable.force_retry_now"), icon: <RedoOutlined />, onClick: () => retryMutation.mutate(record.domain_id) }]
             : []),
           ...(record.last_error && record.status !== "issued"
-            ? [{ key: "error", icon: <ExclamationCircleOutlined />, label: t("sslmanagertable.show_last_error") }]
+            ? [{ key: "error", label: t("sslmanagertable.show_last_error"), icon: <ExclamationCircleOutlined />, onClick: () => setErrorRow(record) }]
             : []),
         ];
-        const onMenuClick = ({ key }: { key: string }) => {
-          if (key === "retry") retryMutation.mutate(record.domain_id);
-          else if (key === "view") setViewRow(record);
-          else if (key === "error") setErrorRow(record);
-          else if (key === "revoke") {
-            feedback.modal.confirm({
-              title: t("sslmanagertable.revoke_certificate"),
-              content: t("sslmanagertable.are_you_sure_you_want_to_revoke_this_certifi"),
-              okText: t("sslmanagertable.yes"),
-              okButtonProps: { danger: true },
-              cancelText: "No",
-              onOk: () => revokeMutation.mutate(record.domain_id),
-            });
-          }
-        };
         return (
-          <Space>
-            {adminActions && record.status === "issued" && (
-              <Tooltip title={t("sslmanagertable.renew_certificate")}>
-                <RowActionButton
-                  icon={<ReloadOutlined />}
-                  loading={renewMutation.isPending}
-                  onClick={() => renewMutation.mutate(record.domain_id)}
-                >
-                  Renew
-                </RowActionButton>
-              </Tooltip>
-            )}
-            {isRetryable && (
-              <Tooltip title={t("sslmanagertable.force_acme_retry_now")}>
-                <RowActionButton
-                  icon={<RedoOutlined />}
-                  loading={retryMutation.isPending}
-                  onClick={() => retryMutation.mutate(record.domain_id)}
-                >
-                  Retry now
-                </RowActionButton>
-              </Tooltip>
-            )}
-            {menuItems.length > 0 && (
-              <Dropdown menu={{ items: menuItems, onClick: onMenuClick }} placement="bottomRight">
-                <RowActionButton color="default" icon={<MoreOutlined />} aria-label={`More actions for ${record.domain_name}`} />
-              </Dropdown>
-            )}
-          </Space>
+          <RowActions actions={actions} />
         );
       },
     },

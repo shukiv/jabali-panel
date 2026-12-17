@@ -5,6 +5,7 @@
 // whose owner the admin knows but cannot prove it by DNS (nameservers that
 // already point here, a registrar that cannot add TXT records).
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Alert, Card, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -16,6 +17,7 @@ import { shortDateTime } from "../../../utils/datetime";
 import { useSetBreadcrumbs } from "../../../components/admin/BreadcrumbContext";
 import { adminLinks } from "../../../components/admin/entityLinks";
 import { RowActionButton } from "../../../components/RowActionButton";
+import { RowActions } from "../../../components/RowActions";
 import { OWNERSHIP_RESULT_TEXT, type OwnershipView } from "../../../components/domains/ownership";
 import { Timestamp } from "../../../components/Timestamp";
 
@@ -64,6 +66,7 @@ const ownerCell = (userID: string, username?: string) =>
   userID ? <Link to={adminLinks.user(userID)}>{username || userID.substring(0, 8)}</Link> : "—";
 
 export const DomainOwnershipPage = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -216,34 +219,33 @@ export const DomainOwnershipPage = () => {
             <Table.Column<PendingDomain>
               title="Actions"
               render={(_, row) => (
-                <Space>
-                  <RowActionButton
-                    icon={<ReloadOutlined />}
-                    loading={busy === `verify-${row.id}`}
-                    onClick={() => verify(`verify-${row.id}`, `/domains/${row.id}/ownership/verify`, row.name)}
-                  >
-                    Check now
-                  </RowActionButton>
-                  <RowActionButton
-                    icon={<CheckOutlined />}
-                    loading={busy === `approve-${row.id}`}
-                    onClick={() =>
-                      feedback.modal.confirm({
+                <RowActions
+                  actions={[
+                    {
+                      key: "check",
+                      label: t("domainownershippage.check_now"),
+                      icon: <ReloadOutlined />,
+                      loading: busy === `verify-${row.id}`,
+                      onClick: () => verify(`verify-${row.id}`, `/domains/${row.id}/ownership/verify`, row.name),
+                    },
+                    {
+                      key: "approve",
+                      label: t("domainownershippage.approve"),
+                      icon: <CheckOutlined />,
+                      loading: busy === `approve-${row.id}`,
+                      onClick: () => run(
+                        `approve-${row.id}`,
+                        `/admin/domain-ownership/domains/${row.id}/approve`,
+                        `${row.name} approved. It is published within a minute.`,
+                      ),
+                      confirm: {
                         title: `Approve ${row.name} without a DNS proof?`,
-                        content: "Approve only when you know who owns this name. It is published at once.",
-                        okText: "Approve",
-                        onOk: () =>
-                          run(
-                            `approve-${row.id}`,
-                            `/admin/domain-ownership/domains/${row.id}/approve`,
-                            `${row.name} approved. It is published within a minute.`,
-                          ),
-                      })
-                    }
-                  >
-                    Approve
-                  </RowActionButton>
-                </Space>
+                        description: "Approve only when you know who owns this name. It is published at once.",
+                        okText: t("domainownershippage.approve"),
+                      },
+                    },
+                  ]}
+                />
               )}
             />
           </Table>
@@ -278,40 +280,37 @@ export const DomainOwnershipPage = () => {
             <Table.Column<PendingAlias>
               title="Actions"
               render={(_, row) => (
-                <Space>
-                  <RowActionButton
-                    icon={<ReloadOutlined />}
-                    loading={busy === `verify-${row.id}`}
-                    onClick={() =>
-                      verify(
+                <RowActions
+                  actions={[
+                    {
+                      key: "check",
+                      label: t("domainownershippage.check_now"),
+                      icon: <ReloadOutlined />,
+                      loading: busy === `verify-${row.id}`,
+                      onClick: () => verify(
                         `verify-${row.id}`,
                         `/domains/${row.domain_id}/aliases/${row.id}/ownership/verify`,
                         row.hostname,
-                      )
-                    }
-                  >
-                    Check now
-                  </RowActionButton>
-                  <RowActionButton
-                    icon={<CheckOutlined />}
-                    loading={busy === `approve-${row.id}`}
-                    onClick={() =>
-                      feedback.modal.confirm({
+                      ),
+                    },
+                    {
+                      key: "approve",
+                      label: t("domainownershippage.approve"),
+                      icon: <CheckOutlined />,
+                      loading: busy === `approve-${row.id}`,
+                      onClick: () => run(
+                        `approve-${row.id}`,
+                        `/admin/domain-ownership/aliases/${row.id}/approve`,
+                        `${row.hostname} approved.`,
+                      ),
+                      confirm: {
                         title: `Approve ${row.hostname} without a DNS proof?`,
-                        content: "Approve only when you know who owns this name.",
-                        okText: "Approve",
-                        onOk: () =>
-                          run(
-                            `approve-${row.id}`,
-                            `/admin/domain-ownership/aliases/${row.id}/approve`,
-                            `${row.hostname} approved.`,
-                          ),
-                      })
-                    }
-                  >
-                    Approve
-                  </RowActionButton>
-                </Space>
+                        description: "Approve only when you know who owns this name.",
+                        okText: t("domainownershippage.approve"),
+                      },
+                    },
+                  ]}
+                />
               )}
             />
           </Table>

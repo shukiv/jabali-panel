@@ -141,7 +141,8 @@ describe("DomainAliasesPanel (GH #1625)", () => {
   it("gives an admin Approve on an unverified alias and Revoke on a verified one", async () => {
     renderPanel(true);
     const unverified = await row("shop.brandy.io");
-    fireEvent.click(within(unverified).getByRole("button", { name: /Approve/ }));
+    fireEvent.click(within(unverified).getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Approve/ }));
     expect(modal.confirm).toHaveBeenCalledTimes(1);
     await modal.confirm.mock.calls[0][0].onOk();
     expect(api.post).toHaveBeenCalledWith("/admin/domain-ownership/aliases/a1/approve");

@@ -2071,6 +2071,9 @@
     "ownership_pending": "Ownership pending",
     "panel_cert_managed_in_panel_ssl": "Panel cert — managed in SSL Manager → Panel SSL",
     "renew_certificate": "Renew certificate",
+    "retry_now": "Retry now",
+    "view_certificate": "View certificate",
+    "force_retry_now": "Force retry now",
     "retry_count": "Retry count",
     "revoke_certificate": "Revoke Certificate",
     "self_signed_ownership_pending": "Waiting for proof of ownership: Let's Encrypt is not asked for a certificate until the domain is verified. Until then it uses a self-signed placeholder, and the site answers only on its preview URL.",
@@ -2079,6 +2082,16 @@
     "show_last_error": "Show last error",
     "status": "Status",
     "yes": "Yes"
+  },
+  "domainownershippage": {
+    "check_now": "Check now",
+    "approve": "Approve"
+  },
+  "domainaliasespanel": {
+    "verify_now": "Verify now",
+    "approve": "Approve",
+    "revoke": "Revoke",
+    "remove": "Remove"
   },
   "settings": {
     "admin_email": "Admin email",
@@ -2161,6 +2174,7 @@
     "username": "Username",
     "email": "Email",
     "package": "Package",
+    "status_column": "Status",
     "status": {
       "active": "Active",
       "by_you": "Suspended by you",

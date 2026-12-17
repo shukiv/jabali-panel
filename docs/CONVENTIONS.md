@@ -325,6 +325,7 @@ const deleteMutation = useDeleteMutation({ resource: "admin/xxx" });
 
 ### Row action buttons (Tables → "Actions" column)
 
+- A row with more than one action uses `<RowActions>` (`src/components/RowActions.tsx`): the most important action is the button and the other actions go in the "…" menu; destructive menu actions pass `confirm`.
 - Use `<RowActionButton icon={...}>Label</RowActionButton>` from `src/components/RowActionButton.tsx` for non-destructive row actions (Edit, View, DNS, Open in PMA, Clone, …). Filled style, default `color="primary"`. Icon required.
 - Use `<RowDeleteButton ... />` (or `<RowActionButton danger icon={<DeleteOutlined/>}>Delete</RowActionButton>` inside a Popconfirm for compound flows) for destructive actions. Filled style, `color="danger"`.
 - DO NOT use `type="text"` or `type="link"` for row actions. They render visually inconsistent across light/dark themes, blend into the row background, and produced the M-period of "are these clickable?" UX bugs.

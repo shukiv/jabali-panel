@@ -11,7 +11,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Popover,
   Space,
   Switch,
@@ -28,7 +27,7 @@ import {
   CloudServerOutlined,
   LinkOutlined,
 } from "@icons";
-import { RowActionButton } from "../../../components/RowActionButton";
+import { RowActions } from "../../../components/RowActions";
 import { PasswordInput } from "../../../components/PasswordInput";
 import { StandardDrawerFooter } from "../../../components/StandardActionFooter";
 import {
@@ -307,28 +306,30 @@ export const UserFtpAccountsPage = () => {
             key="actions"
             title={t("ftpaccounts.actions")}
             render={(_, row) => (
-              <Space>
-                <RowActionButton
-                  icon={<KeyOutlined />}
-                  onClick={() => setPwTarget(row)}
-                >
-                  {t("ftpaccounts.password")}
-                </RowActionButton>
-                <RowActionButton
-                  icon={<CloudServerOutlined />}
-                  onClick={() => handleToggle(row, { is_enabled: !row.is_enabled })}
-                >
-                  {row.is_enabled ? t("ftpaccounts.disable") : t("ftpaccounts.enable")}
-                </RowActionButton>
-                <Popconfirm
-                  title={t("ftpaccounts.delete_confirm", { name: row.username })}
-                  onConfirm={() => handleDelete(row)}
-                >
-                  <RowActionButton danger icon={<DeleteOutlined />}>
-                    {t("ftpaccounts.delete")}
-                  </RowActionButton>
-                </Popconfirm>
-              </Space>
+              <RowActions
+                actions={[
+                  {
+                    key: "password",
+                    label: t("ftpaccounts.password"),
+                    icon: <KeyOutlined />,
+                    onClick: () => setPwTarget(row),
+                  },
+                  {
+                    key: "toggle",
+                    label: row.is_enabled ? t("ftpaccounts.disable") : t("ftpaccounts.enable"),
+                    icon: <CloudServerOutlined />,
+                    onClick: () => handleToggle(row, { is_enabled: !row.is_enabled }),
+                  },
+                  {
+                    key: "delete",
+                    label: t("ftpaccounts.delete"),
+                    icon: <DeleteOutlined />,
+                    danger: true,
+                    onClick: () => handleDelete(row),
+                    confirm: { title: t("ftpaccounts.delete_confirm", { name: row.username }) },
+                  },
+                ]}
+              />
             )}
           />
         </Table>

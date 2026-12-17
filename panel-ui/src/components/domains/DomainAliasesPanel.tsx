@@ -14,7 +14,8 @@
 // Telling a tenant to fix an A record while the TXT record is what's missing
 // would send them the wrong way.
 import { useState } from "react";
-import { Button, Form, Input, Popconfirm, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { useTranslation } from "react-i18next";
+import { Button, Form, Input, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { CheckOutlined, CloseOutlined, PlusOutlined, ReloadOutlined } from "@icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -23,8 +24,7 @@ import { extractApiError } from "../../apiErrors";
 import { feedback } from "../../lib/feedback";
 import { shortDateTime } from "../../utils/datetime";
 import { CollapsibleAlert } from "../CollapsibleAlert";
-import { RowActionButton } from "../RowActionButton";
-import { RowDeleteButton } from "../RowDeleteButton";
+import { RowActions } from "../RowActions";
 import type { Domain } from "./types";
 import { OWNERSHIP_METHOD_TEXT, OWNERSHIP_RESULT_TEXT, type OwnershipView } from "./ownership";
 
@@ -109,6 +109,7 @@ type Props = {
 };
 
 export const DomainAliasesPanel = ({ domain, admin = false }: Props) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [form] = Form.useForm<{ hostname: string }>();
   const [adding, setAdding] = useState(false);
@@ -254,52 +255,60 @@ export const DomainAliasesPanel = ({ domain, admin = false }: Props) => {
         <Table.Column<DomainAlias>
           title="Actions"
           render={(_, a) => (
-            <Space wrap>
-              {!aliasVerified(a) ? (
-                <RowActionButton
-                  icon={<ReloadOutlined />}
-                  loading={busy === `verify-${a.id}`}
-                  onClick={() => void verify(a)}
-                >
-                  Verify now
-                </RowActionButton>
-              ) : null}
-              {admin && !aliasVerified(a) ? (
-                <RowActionButton
-                  icon={<CheckOutlined />}
-                  loading={busy === `approve-${a.id}`}
-                  onClick={() =>
-                    feedback.modal.confirm({
-                      title: `Approve ${a.hostname} without a DNS proof?`,
-                      content: "Approve only when you know who owns this name.",
-                      okText: "Approve",
-                      onOk: () => adminAction(a, "approve"),
-                    })
-                  }
-                >
-                  Approve
-                </RowActionButton>
-              ) : null}
-              {admin && aliasVerified(a) ? (
-                <Popconfirm
-                  title={`Revoke the verification of ${a.hostname}?`}
-                  description="It stops being served until its owner proves the name again."
-                  okText="Revoke"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => adminAction(a, "revoke")}
-                >
-                  <RowActionButton danger icon={<CloseOutlined />} loading={busy === `revoke-${a.id}`}>
-                    Revoke
-                  </RowActionButton>
-                </Popconfirm>
-              ) : null}
-              <RowDeleteButton
-                confirmTitle={`Remove the alias ${a.hostname}?`}
-                successMessage={`${a.hostname} removed`}
-                onConfirm={() => remove(a)}
-                onError={(err) => feedback.message.error(`Could not remove the alias: ${extractApiError(err)}`)}
-              />
-            </Space>
+            <RowActions
+              actions={[
+                {
+                  key: "verify",
+                  label: t("domainaliasespanel.verify_now"),
+                  icon: <ReloadOutlined />,
+                  loading: busy === `verify-${a.id}`,
+                  onClick: () => void verify(a),
+                  hidden: aliasVerified(a),
+                },
+                {
+                  key: "approve",
+                  label: t("domainaliasespanel.approve"),
+                  icon: <CheckOutlined />,
+                  loading: busy === `approve-${a.id}`,
+                  onClick: () => adminAction(a, "approve"),
+                  hidden: !admin || aliasVerified(a),
+                  confirm: {
+                    title: `Approve ${a.hostname} without a DNS proof?`,
+                    description: "Approve only when you know who owns this name.",
+                    okText: t("domainaliasespanel.approve"),
+                  },
+                },
+                {
+                  key: "revoke",
+                  label: t("domainaliasespanel.revoke"),
+                  icon: <CloseOutlined />,
+                  danger: true,
+                  loading: busy === `revoke-${a.id}`,
+                  onClick: () => adminAction(a, "revoke"),
+                  hidden: !admin || !aliasVerified(a),
+                  confirm: {
+                    title: `Revoke the verification of ${a.hostname}?`,
+                    description: "It stops being served until its owner proves the name again.",
+                    okText: t("domainaliasespanel.revoke"),
+                  },
+                },
+                {
+                  key: "remove",
+                  label: t("domainaliasespanel.remove"),
+                  icon: <CloseOutlined />,
+                  danger: true,
+                  onClick: async () => {
+                    try {
+                      await remove(a);
+                      feedback.message.success(`${a.hostname} removed`);
+                    } catch (err) {
+                      feedback.message.error(`Could not remove the alias: ${extractApiError(err)}`);
+                    }
+                  },
+                  confirm: { title: `Remove the alias ${a.hostname}?`, okText: t("domainaliasespanel.remove") },
+                },
+              ]}
+            />
           )}
         />
       </Table>
