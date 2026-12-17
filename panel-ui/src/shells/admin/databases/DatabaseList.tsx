@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Card, Space, Table, Tag, Typography } from "antd";
 import { useNavigate } from "react-router";
 import { DatabaseOutlined, EditOutlined, PlusOutlined, DeleteOutlined } from "@icons";
+import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { sorterToParams } from "../../../utils/tableSorter";
 
 import { columnSearchProps } from "../../../components/columnSearch";
@@ -154,11 +155,20 @@ export const DatabaseList = () => {
                   },
                   {
                     key: "delete",
-                    label: t("databaselist.delete"),
+                    label: t("users.actions.delete"),
                     icon: <DeleteOutlined />,
                     danger: true,
-                    onClick: () => { void deleteMutation.mutateAsync({ id: r.id }); },
-                    confirm: { title: `Delete database "${r.name}"?`, okText: t("databaselist.delete") },
+                    onClick: () =>
+                      deleteMutation.mutate(
+                        { id: r.id },
+                        {
+                          onError: (err: unknown) =>
+                            feedback.message.error(
+                              err instanceof Error ? err.message : "Delete failed",
+                            ),
+                        },
+                      ),
+                    confirm: { title: `Delete database "${r.name}"?`, okText: t("users.actions.delete") },
                   },
                 ]}
               />
