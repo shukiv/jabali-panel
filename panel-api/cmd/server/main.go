@@ -24,12 +24,11 @@ var rootCmdFactory = newRootCmd
 func runCLI() int {
 	err := rootCmdFactory().Execute()
 	closeErr := closeSharedDB()
+	if closeErr != nil {
+		fmt.Fprintln(os.Stderr, "warning: closing the database connection:", closeErr)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		return 1
-	}
-	if closeErr != nil {
-		fmt.Fprintln(os.Stderr, "Error:", closeErr)
 		return 1
 	}
 	return 0

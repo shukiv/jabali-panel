@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -62,6 +65,60 @@ func TestRunClosesSharedDB(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRunCLISuccessWithCloseErrorWarnsAndSucceeds(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	mock.ExpectClose().WillReturnError(errors.New("connection already closed"))
+	gdb, err := gorm.Open(mysql.New(mysql.Config{
+		Conn:                      raw,
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	previousDB := sharedDB
+	previousFactory := rootCmdFactory
+	previousStderr := os.Stderr
+	sharedDB = gdb
+	rootCmdFactory = func() *cobra.Command {
+		cmd := &cobra.Command{Use: "test", RunE: func(*cobra.Command, []string) error { return nil }}
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		return cmd
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = writer
+	t.Cleanup(func() {
+		os.Stderr = previousStderr
+		sharedDB = previousDB
+		rootCmdFactory = previousFactory
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+
+	if code := runCLI(); code != 0 {
+		t.Fatalf("runCLI() = %d, want 0", code)
+	}
+	_ = writer.Close()
+	var stderr bytes.Buffer
+	if _, err := io.Copy(&stderr, reader); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(stderr.String()), "warning: closing the database connection: close shared database connection: connection already closed"; got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

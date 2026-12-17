@@ -307,7 +307,6 @@ func newAppInstallCmd() *cobra.Command {
 			}
 			fmt.Printf("\nFinal status: %s\n", final.Status)
 			if final.LastError != "" {
-				fmt.Printf("Error: %s\n", final.LastError)
 				return fmt.Errorf("app install failed: %s", final.LastError)
 			}
 			return nil
