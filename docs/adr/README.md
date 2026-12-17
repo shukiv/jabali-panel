@@ -128,6 +128,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [0115](0115-stalwart-bruteforce-crowdsec-parser.md) | Mail bruteforce via CrowdSec parser + Stalwart tracer | Proposed |
 | [0116](0116-m48-docker-app-marketplace.md) | M48 Docker App Marketplace | Proposed |
 | [0117](0117-m6.6-per-domain-mail-tls.md) | M6.6 per-domain mail TLS | Accepted |
+| [0117](0117-m49-user-level-docker-apps.md) | ADR-0117: M49 User-Level Docker Apps — Architectural Decisions | Accepted |
 | [0118](0118-m53-updates-center.md) | M53 Updates Center | Accepted |
 | [0119](0119-m54-username-login.md) | M54 username-only login (hard cutover) | Accepted |
 | [0120](0120-mail-provider-dns-templates.md) | Mail-provider DNS templates | Proposed |
@@ -164,6 +165,16 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [0159](0159-per-user-notification-channels.md) | Per-user notification channels + routing (JAB-171) | Accepted |
 | [0160](0160-build-tag-demo-mode.md) | Build-tag-gated demo mode on main (JAB-159) | Accepted |
 | [0161](0161-ioncube-loader-server-wide.md) | ionCube Loader — server-wide per PHP version, composed into PHP Extensions | Accepted |
+| [0162](0162-release-signing.md) | ADR-0162 — Release artifact signing and the update trust root | Accepted |
+| [0163](0163-certbot-owns-certificate-renewal.md) | ADR-0163 — certbot owns certificate renewal; the panel observes | Accepted |
+| [0164](0164-billing-automation-endpoints.md) | ADR-0164 — Billing automation endpoints (account lifecycle over the Automation API) | Accepted |
+| [0165](0165-automation-login-token-recovery-link.md) | ADR-0165 — Automation login-token SSO via Kratos admin recovery links | Accepted |
+| [0166](0166-country-ban-exemption.md) | ADR-0166 — Country ban exemption via LAPI AllowList + GeoIP parser whitelist | Accepted |
+| [0167](0167-ftps-resource-limits-daemon-bounded.md) | ADR-0167 — FTPS resource limits are vsftpd-daemon-bounded, not per-tenant cgroup | Accepted |
+| [0168](0168-dedicated-authoritative-dns-cluster.md) | ADR-0168: Dedicated authoritative DNS cluster (central authoritative store + API push) | Proposed |
+| [0169](0169-tenant-nginx-directives-unified-config.md) | ADR-0169: Tenant nginx directives + one config model (builder as source of truth) | Proposed |
+| [0170](0170-domain-ownership-proof.md) | ADR-0170: Domain ownership proof before a tenant domain goes live | Accepted |
+| [0171](0171-mail-domain-directory.md) | ADR-0171: A read-only directory address book per mail domain | Accepted |
 | [0172](0172-system-jobs-catalog.md) | System jobs come from a fixed catalog; no disable from the list (GH #1686) | Accepted |
 | [0173](0173-wp-cache-generation-flush.md) | WP cache flushes bump a generation counter | Accepted |
 | [0174](0174-website-mail-smarthost-relay.md) | Website mail through the operator's smarthost (GH #2056) | Accepted |

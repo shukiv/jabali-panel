@@ -4,22 +4,20 @@ A complete catalogue of what Jabali Panel does, how the pieces fit together, and
 which code owns each capability. Use this as a map when onboarding, scoping new
 features, or deciding where existing logic already lives.
 
-> **Sources of truth.** This blueprint reflects what's shipped on `main` as of
-> 2026-04-20 (M16 Wave E). Architecture rules and conventions live in `docs/adr/`. Cross-repo
-> coordination with sibling projects lives in `~/projects/jabali-shared/CONTEXT.md`.
+> **Sources of truth.** This blueprint reflects the project state as of
+> 2026-12-17. Architecture decisions are indexed in `docs/adr/README.md`; database migrations live in `panel-api/internal/db/migrations/`.
 
 ---
 
 ## 1. What Jabali Panel is
 
-Jabali Panel is a web hosting control panel for Linux servers, built with a
-**React + Refine + Ant Design** frontend and a **Go (Gin)** backend. It runs on
-a single Debian/Ubuntu host and manages domains, users, hosting packages, DNS,
-and (planned) email, databases, PHP pools, WordPress, and SSL certificates.
+Jabali Panel is a web hosting control panel for Debian 13 servers, built with a
+**React + Ant Design + TanStack Query** frontend and a **Go (Gin)** backend. It manages domains, users, hosting packages, DNS, email, databases, PHP pools, applications, and SSL certificates.
 
 The Go backend (`panel-api/`) speaks to a privileged Go agent (`panel-agent/`)
 over a Unix socket at `/run/jabali/agent.sock` (NDJSON protocol). The backend
-serves the React SPA on port `8443` and exposes a REST API. A reconciler
+listens on `/run/jabali-panel/api.sock`; nginx serves the panel over HTTPS on
+port `8443` and proxies requests to that socket. A reconciler
 goroutine converges database state to agent operations (domains, DNS zones,
 services). The database is the single source of truth.
 
@@ -27,71 +25,52 @@ services). The database is the single source of truth.
 
 - **panel-api/** — Go HTTP server (Gin) + WebSocket hub + reconciler + agent RPC client
 - **panel-agent/** — Go binary running as root; executes privileged commands from panel-api
-- **panel-ui/** — React SPA (Refine + Ant Design + TanStack Query)
+- **panel-ui/** — React SPA (Ant Design + TanStack Query; 14 locale directories under `src/locales/`)
 - **install.sh** — single install path; bootstraps database, panel-api, panel-agent, PowerDNS, nginx
-- **docs/adr/** — architectural decision records justifying Go agent, DB-as-truth, one-write-path, etc.
+- **docs/adr/** — architecture decision records; use `docs/adr/README.md` to find them.
 
 ### Two personas, two route namespaces
 
-| Role    | URL mount        | Audience                     | JWT claim |
-|---------|------------------|------------------------------|-----------|
-| `admin` | `/jabali-admin/` | Server operator              | `is_admin=true` |
-| `user`  | `/jabali-panel/` | Hosting users (per-domain)   | `is_admin=false` |
+| Role    | URL mount        | Audience                   |
+|---------|------------------|----------------------------|
+| `admin` | `/jabali-admin/` | Server operator            |
+| `user`  | `/jabali-panel/` | Hosting users              |
 
-Both authenticate via `/api/v1/auth/login` (JWT access + refresh tokens). User
-records are never elevated via public API — `is_admin` is only set directly in
-the database.
+Browser requests authenticate with the Ory Kratos session cookie. Panel API
+requests are checked through Kratos session middleware.
 
 ---
 
-## 2. Architecture (locked-in)
+## 2. Architecture
 
-Reference the ADRs for rationale; this section locks in the decisions:
-
-1. **Go agent** — NDJSON over Unix socket, root-only, executes privileged ops.
-   No PHP agent. Ever. (ADR #0001-go-agent-over-ndjson-unix-socket.md)
-
-2. **Database is source of truth** — one flow: `Database → Generator → Config files → service reload`.
-   Never describe nginx.conf, pdns.conf, etc. as truth. (ADR #0002-database-source-of-truth.md)
-
-3. **One write path = the API** — admin actions, CLI commands, manager integrations
-   all go through panel-api handlers. No direct DB writes from CLI/agent. (ADR #0003-one-write-path-the-api.md)
-
-4. **Reconciler pattern** — in-process goroutine inside panel-api converges
-   DB state to agent operations. No separate worker service. (ADR #0004-reconciler-driven-convergence.md)
-
-5. **English-only UI** — no Refine i18n provider, no translation files.
-   (ADR #0007-english-only-no-i18n.md)
-
-6. **Sibling repos out-of-scope** — jabali-manager, jabali-security, jabali-isolator,
-   jabali-tunnel, Bulwark webmail live in separate repos. (ADR #0008-sibling-repos-out-of-scope.md)
-
-7. **Nginx file-per-vhost** — each domain has its own `/etc/nginx/sites-available/<domain>.conf`,
-   regenerated from DB by reconciler + `jabali nginx regenerate --force` CLI. (ADR #0009-nginx-file-per-vhost.md)
-
-8. **PANEL_PORT 8443** — panel listens on `0.0.0.0:8443` (configurable via `JABALI_PANEL_ADDR`).
-   User sites on nginx port `443`. (ADR #0014-panel-port-8443-user-443.md)
-
-9. **PowerDNS with MySQL backend** — separate `jabali_pdns` database, zone/record CRUD via REST API.
-   (ADR #0011-powerdns-mysql-backend.md)
+- **Backend and agent:** `panel-api/` is the Go HTTP server. It communicates with the privileged Go daemon in `panel-agent/` over a Unix socket using NDJSON.
+- **Panel listener:** panel-api uses `/run/jabali-panel/api.sock` on installed systems. nginx terminates HTTPS on port `8443` and proxies to that socket.
+- **Browser authentication:** Ory Kratos session cookies are validated by panel-api; the panel does not issue JWTs.
+- **Authorization:** shared route classes and authorization helpers live in `panel-api/internal/authz/` (ADR-0183).
+- **Reconciliation:** panel-api runs a reconciler goroutine that converges persisted state with agent operations (ADR-0004).
+- **UI:** React, Ant Design, and TanStack Query; translations are under `panel-ui/src/locales/`.
 
 ### Architecture diagram
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Browser (React SPA: Refine + Ant Design + TanStack Query)   │
+│  Browser (React SPA: Ant Design + TanStack Query)            │
 │   ├── Admin routes: /jabali-admin/*                          │
 │   └── User routes: /jabali-panel/*                           │
 └──────────────────────────────────────────────────────────────┘
-                 │ HTTPS :8443 (JWT in Authorization header)
+                 │ HTTPS :8443 (Ory Kratos session cookie)
+                 ▼
+┌──────────────────────────────────────────────────────────────┐
+│  nginx HTTPS :8443 → panel-api Unix socket                   │
+└──────────────────────────────────────────────────────────────┘
+                 │ HTTP over /run/jabali-panel/api.sock
                  ▼
 ┌──────────────────────────────────────────────────────────────┐
 │  Go backend (Gin router) - panel-api/                        │
 │   ├── /api/v1/*       — REST API (users, domains, dns, etc.) │
 │   ├── /ws/*           — WebSocket hub (logs, stats, tasks)   │
-│   ├── /reconciler/*   — admin reconcile trigger endpoints    │
-│   ├── static          — compiled React build (/)             │
-│   └── [Reconciler goroutine running in background]           │
+│   ├── /reconcile/*    — admin reconcile trigger endpoints    │
+│   └── Reconciler goroutine running in background             │
 └──────────────────────────────────────────────────────────────┘
                  │ every privileged op
                  ▼
@@ -103,25 +82,17 @@ Reference the ADRs for rationale; this section locks in the decisions:
                  ▼
 ┌──────────────────────────────────────────────────────────────┐
 │  bin/jabali-agent (Go, root, panel-agent/)                   │
-│   Handler registry: 14 commands (domain.*, dns.*, user.*,    │
-│   nginx, service.*, system.*) with argument sanitization     │
+│   Registered privileged command handlers                    │
 └──────────────────────────────────────────────────────────────┘
                  │ exec + shell escaping
                  ▼
 ┌──────────────────────────────────────────────────────────────┐
-│  System services: nginx, php-fpm, mariadb, postgresql,       │
-│  stalwart-mail (planned), powerdns, certbot, goaccess,       │
-│  redis, (optional) jabali-security, jabali-isolator          │
+│  Services managed by the panel include nginx, PHP-FPM,      │
+│  MariaDB, PostgreSQL, Stalwart, PowerDNS, Certbot, Redis     │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Golden rules:**
-
-1. React frontend never touches shell or protected files; all privileged ops flow API → agent.
-2. Agent socket never exposed over network.
-3. All agent command arguments use safe escaping.
-4. Go API enforces JWT auth + RBAC middleware on every route.
-5. React SPA holds no secrets (tokens stored in memory/sessionStorage only).
+**Request flow:** Browser → nginx → panel-api → panel-agent for privileged operations. The panel-api to panel-agent connection uses a Unix socket.
 
 ---
 
@@ -129,18 +100,19 @@ Reference the ADRs for rationale; this section locks in the decisions:
 
 | Path | Purpose |
 |------|---------|
-| `panel-api/` | Go HTTP server (Gin), database models (GORM), reconciler, agent RPC client, WebSocket hub, API handlers |
-| `panel-agent/` | Go binary running as root via systemd socket activation; command handler registry (14 commands) |
-| `panel-ui/` | React SPA (Refine + Ant Design + TanStack Query); admin + user shells and pages |
-| `install.sh` | Single supported install path; prompts + idempotency, bootstraps all services |
-| `docs/adr/` | 14 architectural decision records explaining locked-in choices |
-| `Makefile` | Build targets: `make server`, `make agent`, `make ui`, `make install` |
-| `go.mod` / `go.sum` | Go dependencies |
-| `package.json` | Node dependencies (React build) |
-
----
+| `panel-api/` | Go HTTP server, API handlers, configuration, database models, migrations, and reconciler |
+| `panel-agent/` | Go daemon and privileged command handlers |
+| `panel-ui/` | React SPA, locale resources, and UI tests |
+| `install.sh` | Fresh-install and update entry point; fresh installs are gated to Debian 13 |
+| `install/nginx/` | nginx virtual-host templates, including the panel HTTPS vhost |
+| `.github/workflows/` | GitHub Actions workflows |
+| `docs/adr/` | Architecture Decision Records; see `docs/adr/README.md` for the index |
+| `panel-api/internal/db/migrations/` | Database migration files |
+| `docs/` | Project documentation, ADRs, runbooks, and this blueprint |
 
 ## 4. What's shipped (as of 2026-04-16)
+
+Historical snapshot: this section describes the project as of 2026-04-16. For current behaviour see docs/site/ and docs/adr/.
 
 Organized by domain. All paths verified; all commits available via `git log`.
 
@@ -275,7 +247,7 @@ binary install, panel-agent binary + systemd socket activation, PowerDNS MySQL b
 setup (merges local-address + local-ipv6 into pdns.conf), nginx reload, idempotency
 guards (checks for existing config files before overwriting).
 
-- **Files:** `/home/shuki/projects/jabali2/install.sh` (single entry point)
+- **Files:** `install.sh` (repository root; single entry point)
 - **Evidence:** Commits `f8b02a5`, `98e9bb6`, `4a8487c`, `7490b4f`, `113f639`, `177bc3a`
 
 ### 4.9 Database schema (GORM migrations)
@@ -423,11 +395,11 @@ addons, but this blueprint covers only panel-local code:
 - **jabali-tunnel** — WSS sidecar for manager↔node encrypted tunnel (separate repo)
 - **Bulwark webmail** — separate Next.js app (separate repo)
 
-See `~/projects/jabali-shared/CONTEXT.md` for cross-repo coordination.
-
 ---
 
 ## 6. Milestone roadmap
+
+Historical snapshot: this section describes the project as of 2026-05-09. For current behaviour see docs/site/ and docs/adr/.
 
 Milestones describe locked-in delivery order. Status: Shipped, In-flight, or Planned.
 
@@ -1173,136 +1145,55 @@ Both deferred together because skip-networking breaks Kratos otherwise. Step 6 s
 **New design (ADR-0040):** Self-deleting `jabali-sso-<43chars>.php` file written per login to the WP webroot — the Installatron / Softaculous pattern that has run at scale for ~15 years. Filename embeds a 256-bit `crypto/rand` nonce (the filename **is** the capability — no HMAC, no signing key, no DB row). Single-use via `flock(LOCK_EX|LOCK_NB)` + `unlink(__FILE__)`. TTL via systemd reaper sweeping every 30s. Wire contract `{url, expires_in}` preserved — only the URL shape changes from `?jabali_admin_login=<token>` to `/jabali-sso-<nonce>.php`. Eliminates the entire 5-item M22 follow-up list (placeholder guard fix, update.go sync, reconciler ensure, nginx proxy, OS CA trust) — none apply once there's no panel-side WP code or callback.
 
 **Depends on:** M16R (OIDC rollback already landed).
-**Related:** ADR-0038 (M16 rollback), ADR-0039 (M22 magic-link — superseded), ADR-0040 (M22 sso-file design + threat model), `plans/m22-rework-sso-file.md` (8-step rework blueprint, opus-reviewed).
+**Related:** ADR-0038 (M16 rollback), ADR-0039 (M22 magic-link — superseded), ADR-0040 (M22 sso-file design + threat model), `plans/m22-rework-sso-file.md` (8-step rework blueprint).
 
 ---
 
 ## 7. Configuration
 
-### Environment variables (`.env`)
+The installer gives `jabali-panel.service` an EnvironmentFile. Its base values are `PANEL_ADDR`, `PANEL_ENV`, and `JWT_SECRET`; it adds `DATABASE_URL` during database setup and may add `TLS_CERT` and `TLS_KEY`. `panel-api/internal/config/config.go` reads the supported environment overrides and TOML fields; the JWT secret is not used by the current Kratos session authentication.
 
-```bash
-DATABASE_URL=mysql://root:password@127.0.0.1:3306/jabali_panel
-AGENT_SOCKET=/run/jabali/agent.sock
-AGENT_TIMEOUT=5s
-PANEL_ADDR=0.0.0.0:8443
-KRATOS_PUBLIC_URL=http://127.0.0.1:4433
-KRATOS_ADMIN_URL=http://127.0.0.1:4434
-RECONCILER_INTERVAL=30s
-```
+For installed systems, the panel-api address is a Unix socket. nginx terminates HTTPS on port `8443` and proxies to `/run/jabali-panel/api.sock`. The built-in development default in `config.go` is `127.0.0.1:8443`.
 
-### Config file (`config.toml` or via env)
-
-```toml
-[panel]
-port = 8443
-addr = "0.0.0.0:8443"
-
-[auth.kratos]
-public_url = "http://127.0.0.1:4433"   # panel proxies /.ory/* here
-admin_url  = "http://127.0.0.1:4434"   # loopback-only, never exposed
-
-[agent]
-socket = "/run/jabali/agent.sock"
-timeout = "5s"
-
-[reconciler]
-interval = "30s"
-enabled = true
-
-[database]
-url = "mysql://..."
-```
-
-See `config.example.toml` for the full annotated shape (including `[cors]`).
+The server identity, database, Kratos, agent, CORS, ACME, SSO, WordPress, Redis, and other configuration structures are defined in `panel-api/internal/config/config.go`. The installed service unit's EnvironmentFile is declared in `install.sh`.
 
 ### Server settings (DB-backed)
 
-All read/write via `/api/v1/system/settings`:
-- `hostname` — server's FQDN
-- `ns1` — primary nameserver IP (for DNS SOA)
-- `ns2` — secondary nameserver IP
-- `public_ipv4` — auto-detected public IPv4
-- `public_ipv6` — auto-detected public IPv6
-
----
+The system settings API stores server identity and nameserver values, including hostname, nameserver names and addresses, and public IPv4/IPv6 values.
 
 ## 8. Security posture
 
-**Key principles** (see `~/.claude/rules/security.md` for global standards):
+**Current authentication and authorization:**
 
-1. **No hardcoded secrets** — all via environment variables or config files (not in code)
-2. **Input validation** — every user input validated at API boundaries
-3. **SQL injection prevention** — GORM parameterized queries throughout
-4. **Authentication** — Ory Kratos session cookies are the only credential. Kratos stores passwords with bcrypt cost-12 (argon2id rehash disabled). Panel-api validates every request via `/sessions/whoami` and never signs tokens.
-5. **Authorization** — RBAC middleware (RequireAdmin, RequireOwner) on protected routes. DB is authoritative for `is_admin`; Kratos identity traits are advisory only.
-6. **Agent argument sanitization** — all agent command arguments escaped before passing to shell
-7. **Rate limiting** — per-IP on auth endpoints, per-token on automation API (planned M15)
-8. **Error messages** — never leak sensitive data (database names, file paths, internal IPs)
+1. Browser authentication uses the Ory Kratos session cookie; panel-api validates sessions through Kratos. The panel does not issue JWTs.
+2. Route authorization is defined in `panel-api/internal/authz/`, with route classes and shared authorization helpers (ADR-0183).
+3. The panel-api agent client communicates with panel-agent over a Unix socket.
 
-See ADRs for architectural security decisions:
-- ADR #0001 (agent socket never over network)
-- ADR #0002 (DB is truth, not config files)
-- ADR #0003 (one write path = API only)
+See `docs/adr/README.md` for the ADR index.
 
 ---
 
 ## 9. Testing
 
-**Go backend:**
-- Unit tests: `go test ./...` (GORM models, auth, reconciler)
-- Integration tests: sqlite in-memory DB for agent mocks
-- Coverage: `go test -cover ./...` (target 80%+)
-- Linter: `golangci-lint run`
+**Go backend:** Go tests and vet run in GitHub Actions.
 
-**React frontend:**
-- Unit tests: Vitest (component logic, hooks)
-- E2E tests: Playwright (user flows: login, domain create, DNS records)
-- Build: `npm run build`
+**React frontend:** The repository includes Vitest unit tests, Playwright end-to-end tests, and a production build.
 
-**CI/CD:**
-- **Gitea Actions** pipeline at `.gitea/workflows/ci.yml` runs on every push +
-  PR to `main`. Three parallel jobs on a self-hosted `act_runner` (host-mode,
-  no Docker): `Go tests + vet` (runs `make vet` + `make test -race`),
-  `panel-ui unit tests (vitest)`, and `Playwright E2E` (builds SPA, installs
-  Chromium, runs `@playwright/test --project=chromium`).
-- Concurrency group `ci-${{ github.ref }}` with `cancel-in-progress: true`
-  auto-cancels stale runs on rapid pushes so the runner queue stays shallow.
-- **Branch protection on `main`** (loose): PR merges blocked until all 3 CI
-  checks green, direct-push whitelisted for `shukivaknin` only, force-push
-  disabled, admin merge override enabled as escape hatch for genuinely-broken
-  CI. Configured via `POST /repos/:owner/:repo/branch_protections`.
-- Pre-commit hook `/.claude/hooks/block-agent-commit-main.sh` blocks direct
-  `git commit` on `main` to prevent parallel-session stomping — workflow is
-  branch + merge, enforced locally before the server-side protection kicks in.
+**GitHub Actions:** The main CI workflow is `.github/workflows/ci.yml`; scheduled checks are in `.github/workflows/nightly.yml`; migration validation is in `.github/workflows/migrations-gate.yml`. Release workflows are `.github/workflows/release.yml` and `.github/workflows/release-hotfix.yml`. Development follows a feature branch → pull request → CI → squash merge flow.
 
 ---
 
 ## 10. Where to add new features
 
-Use this table to navigate the codebase when adding a new capability:
-
-| Capability | Database | Agent Command | API Handler | UI Page | CLI Subcommand |
-|------------|----------|---|---|---|---|
-| New entity (e.g., SSL certs) | Migration `000NNN_*.sql` | `ssl.issue`, `ssl.revoke` | `panel-api/internal/api/ssl.go` | `panel-ui/src/shells/SslPage.tsx` | `jabali ssl` (future) |
-| New system config | `server_settings` table | `system.set_*` | `/api/v1/system/settings` | `ServerSettingsPage` | `jabali config` (future) |
-| New service integration | New table + relations | `service.start`, `service.stop` | `/api/v1/services/{name}` | `ServicesPage` (planned) | `jabali service` (future) |
-| New reconciler concern | Domain/zone/record FK | `domain.configure`, etc. | Auto-triggered via `/api/v1/reconcile/*` | — | — |
-
-**Pattern for new entity:**
-
-1. Create migration: `panel-api/internal/db/migrations/000NNN_*.sql`
-2. Create GORM model: `panel-api/internal/models/*.go`
-3. Create repository: `panel-api/internal/repository/*.go`
-4. Create API handler: `panel-api/internal/api/myentity.go` (CRUD routes)
-5. Register routes in Gin: `panel-api/internal/server/routes.go`
-6. Create agent command (if needed): `panel-agent/internal/commands/myentity_*.go`
-7. Register command in agent: `panel-agent/internal/commands/registry.go`
-8. Create UI page/component: `panel-ui/src/shells/MyEntityPage.tsx`
-9. Add Refine resource: `panel-ui/src/resources/` (if CRUD via REST)
-10. Add WebSocket broadcast (if real-time updates needed): `panel-api/internal/websocket/hub.go`
-
----
+| Concern | Location |
+|---------|----------|
+| HTTP API and route mounting | `panel-api/internal/api/` and `panel-api/internal/app/` |
+| Authorization | `panel-api/internal/authz/` |
+| Database models and migrations | `panel-api/internal/models/` and `panel-api/internal/db/migrations/` |
+| Agent commands | `panel-agent/internal/commands/` |
+| UI routes and screens | `panel-ui/src/` |
+| nginx and systemd templates | `install/nginx/` and `install/systemd/` |
+| Architecture decisions | `docs/adr/README.md` and linked ADR files |
 
 ## 11. Changelog
 
@@ -1330,7 +1221,7 @@ Use this table to navigate the codebase when adding a new capability:
 | M18: Per-user resource limits | 2026-04-19 | Waves A-G on `main` (`caebe7b` → `aaa6bd0`); ADR-0032; runbook at `plans/m18-resource-limits-runbook.md`; host validation complete 2026-04-21 (4 bugs fixed incl. rate-limit zone ordering in `45a0ea6`) |
 | M19: Applications Framework (all 8 steps) | 2026-04-19 | `m19/*` branch stack `733d6b8` → MediaWiki commit; ADR-0033; runbook at `docs/runbooks/applications.md`; DokuWiki + MediaWiki SHA-256 tarball pins captured 2026-04-21 |
 | M20: Kratos identity migration (all 9 steps + legacy removal) | 2026-04-20 | ADR-0034; runbook at `plans/m20-kratos-runbook.md`; Waves A–E on `main`; legacy JWT stack + M5c panel-side 2FA + `kratos-migrate` tool all deleted in the same batch — no dual-mode, no rollback flag |
-| Infra: Gitea CI + branch protection | 2026-04-20 | `.gitea/workflows/ci.yml` (3 parallel jobs), self-hosted `act_runner` in host-mode (no Docker/Podman), loose branch protection on `main`. Also fixed pre-existing data race in `TestApplications_CreateWordPress_HappyPath` (`applications_service.go`) that CI's `-race` flag caught. Commits `b181c74` (workflow), `5d1f9a7` (race fix). |
+| Infra: Gitea CI + branch protection | 2026-04-20 | `.gitea/workflows/ci.yml` (3 parallel jobs), self-hosted CI runner in host-mode (no Docker/Podman), loose branch protection on `main`. Also fixed pre-existing data race in `TestApplications_CreateWordPress_HappyPath` (`applications_service.go`) that CI's `-race` flag caught. Commits `b181c74` (workflow), `5d1f9a7` (race fix). |
 | M21: Drop Refine (all 5 waves) | 2026-04-21 | ADR-0037; blueprint at `plans/m21-drop-refine.md`; Waves A–E on `m21/drop-refine`; 4 `@refinedev/*` packages removed; production JS −606 kB (−27.6%) / gzip −193 kB; `@ant-design/icons` promoted to direct dep; `useTableURL` + `useQueries` + `AuthContext` now power every list/form/whoami call |
 | M24: IP address manager (all 10 steps) | 2026-04-22 | ADR-0049; blueprint at `plans/m24-ip-manager.md`; runbook at `plans/m24-ip-manager-runbook.md`; Waves A–E on `main` (`0948a9a` → `7a8a1ff`); migrations 000057 + 000058 (MariaDB 11.4+ reserved-word fix in `7a8a1ff`); agent commands `ip.list`/`ip.bind`/`ip.unbind`; reconciler converges per-domain nginx listen + DNS apex A/AAAA every tick; admin UI `/jabali-admin/ips` + per-domain picker on DomainEdit; host-validation is operator follow-up |
 | M25: Localhost backend hardening via Unix sockets (all 8 steps) | 2026-04-23 | ADR-0050; blueprint at `plans/m25-unix-sockets.md`; runbook at `plans/m25-unix-sockets-runbook.md`; Waves A–D on `m25/unix-sockets` branch; new `jabali-sockets` group + `verify_socket_perms`/`verify_no_all_interface_binds` helpers; Kratos admin+public on `/run/jabali-kratos/*.sock`; panel-api on `/run/jabali-panel/api.sock` + nginx TLS terminator on :8443; Bulwark on `/run/jabali-bulwark/bulwark.sock` via custom `server-unix.js`; Stalwart admin-http pinned `127.0.0.1:8080` + ephemeral `:35181` → pinned `127.0.0.1:18181`; LLMNR drop-in disable. **M25.1 deferred:** MariaDB `skip-networking` + Kratos DSN flip (both gated on live-VM verification) |
@@ -1354,7 +1245,7 @@ Use this table to navigate the codebase when adding a new capability:
 
 | M13.1: Per-domain bandwidth tracking via goaccess | 2026-05-09 | Closes the "bandwidth daily sync from nginx access logs" cherry-pick from the old PHP-era blueprint. Reuses M13's existing goaccess install — no new deps, no chart-library bloat. Migration 000115 (bw_daily(domain_id, day, bytes_total, requests_total) — composite PK, ON DELETE CASCADE). panel-agent `bandwidth.scan_day` runs goaccess against `/var/log/nginx/<domain>-access.log.1` (yesterday's rotated log; logrotate's delaycompress keeps it uncompressed for the first day) → emits per-domain `{bytes_total, requests_total, day}`. panel-api `StartBandwidthTicker` fires every 24h (+60s warm-up) → upserts. BWDailyRepository: SumForDomain, SumByDomainForUser, SumByDomainIDs (batch), SumPerDayForDomain. New endpoint `GET /domains/:id/bandwidth` returns 30d totals + daily series. UI: `BW (30d)` Table.Column on admin DomainList + user UserDomainList (denormalized via `bytes_30d` field on list response, single batch SumByDomainIDs per page). New `<Sparkline>` (inline-SVG, no third-party dep) + `<DomainBandwidthCard>` (mounted on admin DomainEdit). New `humanBytes` shared util. Quota events: `bandwidth.quota.warn` at ≥80%, `bandwidth.quota.crit` at ≥100% of `BandwidthQuotaMB`; per-user dedupe with 6h cooldown. **Deferred:** auto-suspend on quota crit (needs UX for suspended user + grace period). |
 
-| M40: AppArmor profiles ALL PARKED (Amendment 2026-05-09) | 2026-05-09 | ADR-0086 amended. Live audit on mx via `aa-exec -p <profile> -- /test_connect <socket>` exposed two structural problems: (1) AA 4.x on Debian 13 returns EACCES on every Unix-socket `connect()` made by an in-profile process regardless of `unix (...)` rules / `network unix stream` / abstractions/mysql / explicit path rules — disabling the profile lifts the block, (2) three of four non-agent profiles (panel-api, kratos, stalwart-mail) had `profile <name> flags=(complain) {` declarations WITHOUT a binary path, so they never auto-attached. Profiles were either anti-features (jabali-agent — broke `dns.zone.upsert`) or cosmetic. All 5 profile files renamed to `*.disabled`; new `cleanup_apparmor_legacy()` aa-disables + removes the live `/etc/apparmor.d/usr.local.bin.jabali-*` files on every install + `jabali update` tick + restarts each daemon (jabali-agent / jabali-panel / jabali-webmail / jabali-kratos / jabali-stalwart). System-daemon AA profiles (mariadb/redis/pdns_*) from `apparmor-profiles-extra` continue to load + complain-mode; flip-mature CLI works for those. M40.1 blueprinted at `plans/m40-1-apparmor-rewrite.md` for the eventual re-author. |
+| M40: AppArmor profiles ALL PARKED (Amendment 2026-05-09) | 2026-05-09 | ADR-0086 amended. Live audit on a production server via `aa-exec -p <profile> -- /test_connect <socket>` exposed two structural problems: (1) AA 4.x on Debian 13 returns EACCES on every Unix-socket `connect()` made by an in-profile process regardless of `unix (...)` rules / `network unix stream` / abstractions/mysql / explicit path rules — disabling the profile lifts the block, (2) three of four non-agent profiles (panel-api, kratos, stalwart-mail) had `profile <name> flags=(complain) {` declarations WITHOUT a binary path, so they never auto-attached. Profiles were either anti-features (jabali-agent — broke `dns.zone.upsert`) or cosmetic. All 5 profile files renamed to `*.disabled`; new `cleanup_apparmor_legacy()` aa-disables + removes the live `/etc/apparmor.d/usr.local.bin.jabali-*` files on every install + `jabali update` tick + restarts each daemon (jabali-agent / jabali-panel / jabali-webmail / jabali-kratos / jabali-stalwart). System-daemon AA profiles (mariadb/redis/pdns_*) from `apparmor-profiles-extra` continue to load + complain-mode; flip-mature CLI works for those. M40.1 blueprinted at `plans/m40-1-apparmor-rewrite.md` for the eventual re-author. |
 
 ---
 
@@ -1364,7 +1255,7 @@ Use this table to navigate the codebase when adding a new capability:
 
 | M37: PostgreSQL parity (phase 1) SHIPPED | 2026-05-09 (formal close) | ADR-0091; blueprint at `plans/m37-postgresql-parity.md`; runbook at `plans/m37-postgresql-parity-runbook.md`. Wave A: engine column on Database Users + Quick Database Setup engine picker + Adminer SSO (mariadb + postgres) + EngineTag with brand colors. Wave B: backup integration via `pg_dump -Fc` per-database stage in `backup_databases.go` + restore via `pg_restore --clean --if-exists --no-owner` in `backup_restore.go`. Wave C: per-user PG roles + grants engine dispatch (`db.postgres.create_role` + `db.postgres.grant`); event source `postgres.go` polls service_down / disk_high / connections_exhausted at 2-min tick; `service_list.go` includes `postgresql` in BaseAllowedServices for Server Status visibility; install.sh `install_postgres()` brings up the cluster gated by `server_settings.postgres_enabled`. Wave D: Adminer pg via TCP loopback (not unix-socket peer; M25 socket-mode wouldn't work for php-fpm Adminer pool); php-pgsql + adminer included in install. **Default-off** until operator flips `server_settings.postgres_enabled=true`. **Acknowledged limitations** (per ADR-0091 + runbook §7): no PG replication; no per-table grants; pgAdmin4 not shipped (phpPgAdmin via Adminer SSO is the UI); no PostGIS auto-install; no MariaDB→PG migration tooling (operator-driven via mysqldump --compatible=postgres). |
 | M35: Migration importers (Wave A complete + Wave B/C scaffolds) | 2026-05-09 | ADR-0094 ACCEPTED; blueprint at `plans/m35-migration-importers.md`; runbook deferred to Step 9. Schema migrations 000120-122 (`migration_jobs` UNIQUE on (source_host, source_user, source_kind), `migration_stages` FK CASCADE for resume, `server_settings.migrations_{enabled,concurrent_per_source,imap_concurrent_folders}` default off). install.sh provisions `/var/lib/jabali-migrations` 0750 root:jabali. Wire surface at `panel-api/internal/migrate/`: `discover.go` Discoverer interface (Connect/ListAccounts/DescribeAccount/Close, SecretRef path→env-file with SSH_PASSWORD or SSH_PRIVATE_KEY zero'd post-auth); `manifest.go` AccountManifest SchemaVersion=1 covering Domains/Mailboxes/Databases/DNSZones/Cron/SSH/Apps/Warnings; `stage.go` analyze/fix_perms/validate/restore + jobTransitions enforcing legal next-states; `validate.go` 3 conflict kinds (target_user_exists, domain_taken, username_invalid) + projections; `registry.go` per-source factory map (panic on duplicate registration). cPanel importer at `panel-api/internal/migrate/cpanel/`: SSH+UAPI Discoverer w/ Principal probe (Admin via whmapi1 / User via UAPI), 5 area builders (DomainInfo::list_domains / Email::list_pops / Mysql::list_databases [+ Postgresql probe → postgres_unsupported warnings per ADR-0094 §5] / Cron::list_cron / SSH::listkeys), Pkgacct (90-min timeout) + PullFile (SSH cat-stream, no sftp dep), ParseTarball (path-escape + 100GiB-per-entry size cap + symlink/device skip), ImportSSHKeys (fingerprint dedup, sshkeys.ParseAndFingerprint reuse), ImportCron (cronvalidate-gated, Enabled=false safety so reconciler never schedules until operator reviews), ImportDatabases (idempotent collision-skip, db.create + db.restore + drop-on-fail cleanup). **Wave A SHIPPED end-to-end** for cPanel + WHM-pkgacct: 6/6 area writers (ImportSSHKeys + ImportCron + ImportDatabases + ImportDNS BIND parser + ImportHome rsync agent cmd + ImportMailboxes JMAP push via Email/import in `a5d2dc25`); Restore-stage Runner with IsValidJobTransition gate; `jabali migrate import` CLI with auto-create-user via internal/userops; admin REST list/get/stages/cancel/create + admin SPA list page + per-job detail page (Steps timeline + manifest panel) + new-migration drawer; `/etc/jabali-panel/migration-secrets/` provisioned + analyze stage callback wired. **Wave B Step 5 (Hestia)** + **Wave A Step 4 (DA)** Discoverer scaffolds shipped — Connect + ListAccounts + DescribeAccount-with-warning; per-area builders pending live source fixtures. **Wave C Step 7 (IMAP-only)** stub Discoverer registers source-kind + errors with operator-facing imapsync direction; agent.command `migration.imapsync` deferred to follow-up. Default-off until `server_settings.migrations_enabled` flips. |
-| M41: Operator CLI extensions (`jabali db/cron/ssh-key`) | 2026-05-09 (refactor closed `0a8fd3c3`) | Closes the bootstrap-script gap — `~/jabali-test-bootstrap.sh` no longer ends with a "TODO via UI (no CLI yet)" list. `jabali ssh-key` (list/add/delete) shipped earlier; `jabali cron` (list/add/update/delete/run-now) shipped earlier; `jabali db` (list/create/delete) shipped today (`02142581`). Validation logic mirrored from REST handlers verbatim — name regex `^[a-z][a-z0-9_]{0,30}$`, package quota check via MaxDatabases, ExistsByUserAndName collision on prefixed name, engine gate (mariadb default; postgres requires `server_settings.postgres_enabled=true`), agent dispatch (`db.create`/`db.drop` for mariadb, `db.postgres.create_db`/`db.postgres.drop_db` for postgres). ~~**Drift risk:** REST + CLI logic duplicated~~ **CLOSED 2026-05-09 (`0a8fd3c3`):** `panel-api/internal/dbops/` extracted (Create + Delete + Deps wiring + typed sentinel errors). REST handler at `internal/api/databases.go` + cobra cmd at `cmd/server/db_cmd.go` are now thin wrappers — both call `dbops.Create` / `dbops.Delete`. Pipeline preserved exactly: validate → load user → prefix → quota → collision → engine gate → agent dispatch → row insert. Errors are typed `errors.Is` sentinels (`ErrUserNotFound`, `ErrPostgresOff`, `ErrNameTaken`, etc.); REST translates to HTTP status, CLI translates to user-readable strings. ADR-0083 still target — write once `internal/cronops/` + `internal/sshkeyops/` follow the same shape. |
+| M41: Operator CLI extensions (`jabali db/cron/ssh-key`) | 2026-05-09 (refactor closed `0a8fd3c3`) | Closes the bootstrap-script gap — the bootstrap script no longer ends with a "TODO via UI (no CLI yet)" list. `jabali ssh-key` (list/add/delete) shipped earlier; `jabali cron` (list/add/update/delete/run-now) shipped earlier; `jabali db` (list/create/delete) shipped today (`02142581`). Validation logic mirrored from REST handlers verbatim — name regex `^[a-z][a-z0-9_]{0,30}$`, package quota check via MaxDatabases, ExistsByUserAndName collision on prefixed name, engine gate (mariadb default; postgres requires `server_settings.postgres_enabled=true`), agent dispatch (`db.create`/`db.drop` for mariadb, `db.postgres.create_db`/`db.postgres.drop_db` for postgres). ~~**Drift risk:** REST + CLI logic duplicated~~ **CLOSED 2026-05-09 (`0a8fd3c3`):** `panel-api/internal/dbops/` extracted (Create + Delete + Deps wiring + typed sentinel errors). REST handler at `internal/api/databases.go` + cobra cmd at `cmd/server/db_cmd.go` are now thin wrappers — both call `dbops.Create` / `dbops.Delete`. Pipeline preserved exactly: validate → load user → prefix → quota → collision → engine gate → agent dispatch → row insert. Errors are typed `errors.Is` sentinels (`ErrUserNotFound`, `ErrPostgresOff`, `ErrNameTaken`, etc.); REST translates to HTTP status, CLI translates to user-readable strings. ADR-0083 still target — write once `internal/cronops/` + `internal/sshkeyops/` follow the same shape. |
 | M36: Per-domain IP allow/deny ACLs | 2026-05-09 | Migration 000119 (`domain_ip_acls`: ULID PK, `domain_id` FK CASCADE, `cidr` VARCHAR(64), `action` ENUM-via-VARCHAR `allow|deny`, `priority` INT default 0, `comment` VARCHAR(200), idx on `(domain_id, priority)`). Repository orders by `priority ASC, created_at ASC`. REST `/api/v1/domains/:id/acls` (list / create / delete) — admin reads+writes any, users only own; cross-tenant returns 404 (parity with domain 404). Server-side validation via `net.ParseCIDR`; bare IP auto-suffixed `/32` or `/128`; action whitelist `{allow, deny}`. Reconciler `WithDomainIPACLs` setter populates an optional `ip_acls: [{cidr, action}]` array on `domain.create` agent dispatch (3s timeout, omitted when zero rules). panel-agent `domain_create.go` extends `domainCreateParams` + `vhostData` with `IPACLDirectives string`; `buildIPACLDirectives` writes a "M36 per-domain ACLs (priority order)" comment block followed by `    {action} {cidr};` lines into the nginx server block between `{{.IndexDirective}}` and `location /`. Defensive `validACLCIDR` whitelist gates digit/dot/colon/hex/slash chars only — invalid rules are silently dropped at template time (already validated at REST). UI: `IP Allow / Deny` section on admin Domain Edit between Listen IPs and Email — Table (priority, action tag green/red, monospace CIDR, comment, delete popconfirm) + inline add Form (CIDR, action select, priority InputNumber, comment) + alert explaining nginx top-down evaluation + final-`0.0.0.0/0` `deny` allowlist switch pattern. Hooks at `panel-ui/src/hooks/useDomainIPACL.ts` (useDomainIPACLs / useCreateDomainIPACL / useDeleteDomainIPACL) with per-domain queryKey invalidation. User-shell ACL UI deferred until user-side Domain Edit page exists. |
 | M44 + M13.1 + M40 cleanup follow-ups | 2026-05-09 | Smaller deltas not big enough for their own row: `agent.fs.stat` (privileged path-only stat — wires WP probe + WP health endpoint, replaces the always-false stub); `humanBytes` dedupe (3 local copies → src/utils/bytes); WordPress probe sort+filter moved to repo (`ListReadyByUpdatedAtAsc`); WS log-stream same-origin enforcement (closes the `CheckOrigin: return true` TODO). Plus the QA round 3 mock-Kratos-settings fixture so MyProfile spec doesn't race the auto-redirect. |
 | M46: Database server admin ops (Server Settings ▸ Databases tab) | 2026-05-16 | ADRs 0097-0100; blueprint `plans/m46-database-server-admin-ops.md`; runbook `plans/m46-database-server-admin-ops-runbook.md`; branch `m46/database-server-admin-ops`. Six cPanel/WHM-parity ops, both engines, in the existing Databases tab. (1) Root/superuser password ALONGSIDE socket/peer auth (ADR-0097, Option A) — MariaDB `IDENTIFIED VIA unix_socket OR mysql_native_password` (Context7-verified, socket-first) + SHOW-CREATE-USER/socket-probe guards + revert-on-fail so install.sh:1660 invariant holds; pg `ALTER ROLE postgres` peer untouched; reveal-once; secret files root:jabali 0640 tmp+rename. (2) Per-DB-user pw already shipped — informational note only. (3) Curated reconciler-converged config tuner (ADR-0098) — `internal/dbtuning` allowlist (8 maria + 7 pg keys, kind/range validated, NO raw editor), maria managed drop-in validate→backup→swap→probe→rollback→B7 unrecoverable marker+critical M14, pg ALTER SYSTEM; DB source of truth, pending-gated converger (no pg restart storm). (4) Admin all-DBs SSO (ADR-0099) — agent `db.pma_admin.ensure` (jabali_pma_admin ALL PRIVILEGES; honest root-equivalent), `POST /admin/databases/sso/{phpmyadmin,adminer}` RequireAdmin+same-origin+single-use token+scope=admin audit; validate seam is an early `__M46_ADMIN_ALL__` sentinel branch BEFORE the per-user shadow load so per-user SSO is byte-unchanged. (5) Maintenance (ADR-0100) — InnoDB-honest (NOT "repair"): mysqlcheck --optimize --analyze / vacuumdb+reindexdb; db_admin_jobs durable + 409 one-per-engine + detached run. (6) Processes — information_schema.PROCESSLIST/pg_stat_activity + KILL/pg_terminate_backend, list envelope, audited (no M14, noisy). Migration 000135 (db_tuning_settings/db_admin_jobs/db_admin_audit, schema-only). internal/dbtuning + agent-cmd arg-validation tests green under -race. **Live-VM smoke pending** on a test server: root-pw socket-survival, config rollback, admin SSO both engines + per-user-SSO regression check, maintenance, kill. |
@@ -1376,8 +1267,16 @@ Use this table to navigate the codebase when adding a new capability:
 | M54: Username-only login (hard cutover) | 2026-06-10 | ADR-0119; blueprint `plans/m54-username-login.md`; runbook `plans/m54-username-login-runbook.md`; PR #322 (`m54/cutover`). Atomic cutover to **username** login: Kratos canonical v2 schema + `UpdateUsernameTrait` + `relabel-identifiers` CLI; admin password-reset endpoint **replaces** self-service recovery; bootstrap username + rebuild temp-password; `jabali user create --username` (email now optional); username-login UI. |
 | M55: Python framework marketplace (JAB-164) | 2026-07-19 | ADR-0131 addendum; migration 000229 (`python_apps.framework` + `scaffolded_at`). One-click framework installs on the ADR-0131 runtime: `install/py-frameworks/<slug>/framework.yaml` (+ `template/` or `patch.py`) catalog (Flask, FastAPI, Django, Starlette, Litestar, Quart, Dash, Bottle, Django Channels, Wagtail); loaded by `pyframeworks.LoadDir`. CLI `python-app create --framework` + `python-app frameworks`; `POST /python-apps {framework}` + `GET /python-apps/frameworks`. Reconciler runs a one-shot `app.python.scaffold` before first apply: venv + pinned deps + starter (`django-admin`/`wagtail start` or template files) + settings hardening (generic `config/settings.py` patch, or per-entry `patch.py` for Wagtail's settings package + Channels' `ProtocolTypeRouter`) + `migrate`/`collectstatic`, all AS THE TENANT; `SECRET_KEY` minted with stdlib `secrets` to the app env, never source; scaffold writes via `sudo -u <tenant> tee` (symlink-TOCTOU-safe). Django static served by an admin-only nginx `static_alias` rule (alias constrained under `/home/`). Marketplace **Catalog** tab on the Python Apps page + vendored brand icons. Box-verified create->serve->delete for every framework on testserver + .86 (WSGI at sub-paths; ASGI clean at root, `--root-path` caveat at sub-paths). PRs #509/#510/#511/#512/#513 + `feat/jab164-wagtail-channels`. |
 
-| JAB-190: Billing automation endpoints (WHMCS/Blesta/WiseCP) | 2026-08-08 | ADR-0164; blueprint `plans/billing-automation-endpoints.md`. Account lifecycle on the M44/JAB-140 Automation API for the `jabali-integration` billing modules: `POST/DELETE /automation/users` (delete = first `delete:*` verb per the ADR-0157 reservation, `confirm:true` + `dry_run` preview, admin targets refused), `POST …/password`, `PUT …/package`, snapshot-only usage reads (`GET …/usage`, bulk `GET /automation/usage`), `GET /automation/packages` (new `read:packages` scope), `?email=/?username=` user lookup filters. GUI password/package/delete-cascade logic extracted to `userops` (`RotatePassword`/`SetPackage`/`DeleteCascade`) so REST + automation share one write path. Login-token SSO shipped as ADR-0165: `POST …/login-token` mints a single-use Kratos admin recovery link (`users.login_token` capability) — no bespoke session machinery. Live-verified on mx (branch build deploy → 15/15 lifecycle + 6/6 SSO smoke checks through the shared PHP client, box rolled back after). On branch `feat-billing-automation`, pending dispatcher merge. |
+| JAB-190: Billing automation endpoints (WHMCS/Blesta/WiseCP) | 2026-08-08 | ADR-0164; blueprint `plans/billing-automation-endpoints.md`. Account lifecycle on the M44/JAB-140 Automation API for the `jabali-integration` billing modules: `POST/DELETE /automation/users` (delete = first `delete:*` verb per the ADR-0157 reservation, `confirm:true` + `dry_run` preview, admin targets refused), `POST …/password`, `PUT …/package`, snapshot-only usage reads (`GET …/usage`, bulk `GET /automation/usage`), `GET /automation/packages` (new `read:packages` scope), `?email=/?username=` user lookup filters. GUI password/package/delete-cascade logic extracted to `userops` (`RotatePassword`/`SetPackage`/`DeleteCascade`) so REST + automation share one write path. Login-token SSO shipped as ADR-0165: `POST …/login-token` mints a single-use Kratos admin recovery link (`users.login_token` capability) — no bespoke session machinery. Live-verified on a production server (branch build deploy → 15/15 lifecycle + 6/6 SSO smoke checks through the shared PHP client, then rolled back). On branch `feat-billing-automation`, pending dispatcher merge. |
 
 ---
 
-**Last updated:** 2026-08-08 (JAB-190 billing automation endpoints added)
+| Central authorization package | 2026-12-08 | ADR-0183; `panel-api/internal/authz/` contains shared authorization helpers and route classes. |
+| Signed release channels | 2026-08-02 | ADR-0162; stable releases and hotfix releases use signed artifacts, while the development channel follows its documented release flow. |
+| Dedicated per-site PHP-FPM pools | 2026-12-03 | `panel-api/internal/phppoolops/dedicated.go` and `panel-agent/internal/commands/php_pool_dedicated.go` implement dedicated PHP-FPM masters for selected sites. |
+| OPcache file cache setting | 2026-12-17 | `panel-api/internal/phppoolops/phppoolops.go` validates the `opcache.file_cache` pool setting. |
+| Reseller accounts | 2026-12-11 | Migration `panel-api/internal/db/migrations/000364_reseller_lite.up.sql` creates reseller account schema. |
+| Source repository moved to GitHub | 2026-12-17 | `docs/CONTRIBUTING.md` identifies GitHub as the source of truth for CI, pull requests, installs, and release tarballs. |
+| Fresh installs support Debian 13 | 2026-12-17 | `install.sh` limits fresh-install OS validation to Debian 13. |
+
+**Last updated:** 2026-12-17 (current-state sections refreshed; ADR index completed)
