@@ -77,8 +77,7 @@ a link with **no token in the URL** (the 6-digit code is a separate response
 field designed for out-of-band email delivery), and the SPA had **no `/recovery`
 route** — the catch-all bounced the visitor to `/login`, unauthenticated. The
 one-click `link` strategy that would embed a token is disabled in `kratos.yml`.
-Verified broken in a clean browser on a test browser session (see jabali-integration
-HANDOFF §6).
+Verified broken in a clean browser.
 
 **Decision (Option B — keep the code strategy, add a redeem page):**
 

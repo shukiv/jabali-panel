@@ -185,8 +185,8 @@ Migrate accounts from cPanel, WHM, DirectAdmin, and other hosting panels.
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ [cPanel Icon]  cPanel Server                                │
-│ From: root@192.0.2.168                                    │
-│ To: laundryshco                                             │
+│ From: root@192.0.2.168                                      │
+│ To: exampleuser                                             │
 │                                                             │
 │ [████████████████████░░░░░░░░░░] 65%                        │
 │ Restoring data...  •  752 MB  •  2 hours ago                │
@@ -318,7 +318,7 @@ Upload the .tar.gz file exported from cPanel
 │                                                             │
 └─────────────────────────────────────────────────────────────┘
 
-Uploaded: cpmove-laundryshco.tar.gz (752 MB) ✓
+Uploaded: cpmove-exampleuser.tar.gz (752 MB) ✓
 ```
 
 #### Step 3: Select Items
@@ -376,7 +376,7 @@ Review the details below and click Start Migration
 │  🏢 WHM (Full Server)                                       │
 │                                                             │
 │  Server                                                     │
-│  root@192.0.2.168:2087                                  │
+│  root@192.0.2.168:2087                                      │
 │                                                             │
 │  Accounts to Migrate                                        │
 │  2 accounts selected (2.06 GB total)                        │
@@ -395,9 +395,9 @@ Review the details below and click Start Migration
 ### 4.3 Migration Detail Page
 
 ```
-[Icon] Migration: laundryshco                          [Running]
+[Icon] Migration: exampleuser                          [Running]
 From: root@192.0.2.168 (cPanel)
-To: laundryshco
+To: exampleuser
 Started: 2 hours ago  •  Size: 752 MB
 
 Progress Timeline:
