@@ -1,6 +1,6 @@
 # Jabali Conventions
 
-Repo-wide patterns every worktree (main, wt-a, wt-b, wt-c) and agent follows. These are descriptive: they codify what the codebase already does so new features slot in without bikeshedding. Deviations need an ADR.
+Repo-wide patterns every contributor follows. These are descriptive: they codify what the codebase already does so new features slot in without bikeshedding. Deviations need an ADR.
 
 If this file and a matching ADR disagree, the ADR wins — but open a PR to fix this file.
 
@@ -12,7 +12,7 @@ Security hardening is never sacrificed to make a feature work. If a sandbox, dro
 
 Concrete rules every contributor follows:
 
-- **Do not remove `PrivateTmp=`, `ProtectSystem=`, `ProtectKernelTunables=`, `NoNewPrivileges=`, `CapabilityBoundingSet=`, `AmbientCapabilities=`, or any other systemd hardening already present on a unit** to unblock a feature. If a command inside the service can't reach a path that's sandboxed (most often `/tmp` via `PrivateTmp=yes`), move the staging location outside the sandbox — e.g., `/var/lib/jabali-agent-staging/` for agent-side tarballs — rather than dropping the isolation.
+- **Do not remove `PrivateTmp=`, `ProtectSystem=`, `ProtectKernelTunables=`, `NoNewPrivileges=`, `CapabilityBoundingSet=`, `AmbientCapabilities=`, or any other systemd hardening already present on a unit** to unblock a feature. The `jabali-panel` unit has `PrivateTmp=true`; preserve it. The `jabali-agent` unit deliberately leaves `PrivateTmp`, `ProtectKernel*`, and `ProtectControlGroups` off because those settings break its D-Bus authentication with systemd. Agent app installers stage upstream tarballs in `/var/lib/jabali-agent-staging/` so the `systemd-run --uid` extraction command can read the files written by the installer (`panel-agent/internal/commands/staging_tmp.go`).
 - **Do not widen a file's mode (0755 on a dir that should be 0700, `chmod a+r` on root-owned state) to let a handler work.** Re-evaluate who should own it and use the privilege-drop path (e.g. `systemd-run --uid=<user>`) with appropriately-scoped paths.
 - **Do not add `-k`/`--insecure` to curl, `InsecureSkipVerify: true` to Go HTTP clients, or disable a firewall rule** "just to test". Production code ships with the production defaults.
 - **Do not bypass install.sh's validator hard-fails** (`recursor.conf` loopback-only check, `pdns` bind addresses, UFW post-install SSH rule, etc.). If a validator fails legitimately, fix the *config* — the validator exists because we've been burnt by that configuration drifting.
@@ -22,7 +22,7 @@ When a hardening setting legitimately has to go, it requires:
 2. A matching comment at the edit site pointing at that ADR,
 3. Reviewer sign-off.
 
-Scar story behind this rule: M11/agent-install workflow first "fixed" Drupal/Joomla tarball-extract failures by dropping `PrivateTmp=yes` from `jabali-agent.service`. That trivially opens the agent to `/tmp` symlink races from tenant users. The correct fix was to stage tarballs outside `/tmp` (see `panel-agent/internal/commands/staging_tmp.go`) and keep `PrivateTmp=yes`. Always pick the longer path over the unsafe shortcut.
+The agent unit's D-Bus requirements and the panel unit's existing hardening are distinct: preserve hardening already present on a unit, and stage agent-install tarballs where the transient extraction command can read them.
 
 ---
 
@@ -33,7 +33,7 @@ panel-api/            Go + Gin HTTP server, reads/writes MariaDB via GORM
   cmd/server/         cobra-based entry (serve.go wires Deps into app.NewWithDeps)
   internal/api/       Gin route families, one file per resource
   internal/app/       app.NewWithDeps (Deps{} + route mount)
-  internal/config/    Viper + toml, defaults in config.Defaults()
+  internal/config/    BurntSushi/toml, defaults in config.Defaults()
   internal/db/        migrations/ + GORM open helper
   internal/eventsources/  in-process goroutines producing M14 envelopes
   internal/ginctx/    request-scoped Claims + RequestID helpers
@@ -73,6 +73,8 @@ docs/
 
 ### Route family pattern
 
+Every admin-only route and Automation API route must have a `Server` or `Users` class in `authz.RouteClasses`. `TestRouteClasses` rejects missing and stale entries. Handlers must not inspect `IsAdmin` inline: `TestGuard_NoInlineAdminDecisions` enforces use of `authz.CanActOnUser`, `authz.CanActOnResource`, `authz.ListScope`, or `authz.CanManageServer` for authorization decisions (ADR-0183). Add each new route to the OpenAPI spec; `TestOpenAPICoverage` is a ratchet that pins the undocumented-route gap, so new undocumented routes fail.
+
 One file per resource under `panel-api/internal/api/<resource>.go` exporting `RegisterXxxRoutes(g *gin.RouterGroup, cfg XxxHandlerConfig)`.
 
 ```go
@@ -99,7 +101,7 @@ func RegisterXxxRoutes(g *gin.RouterGroup, cfg XxxHandlerConfig) {
 - Required deps: panic at boot (programmer error, not a 500).
 - Optional deps: check `nil` at handler time, degrade gracefully.
 - Mount from `app.go` — add the call inside `NewWithDeps` guarded by the specific dep being present.
-- Admin-only routes: `middleware.RequireAdmin()` on the sub-group.
+- Admin-only routes: `middleware.RequireAdmin()` on the sub-group, and class the route in `authz.RouteClasses`.
 - Localhost-only (agent → panel-api): `middleware.RequireLocalhost()` on the sub-group, register **off `r` (root)** not `v1` so `RequireKratosSession` doesn't block the agent.
 
 ### List response envelope
@@ -115,7 +117,7 @@ Every paginated list returns:
 }
 ```
 
-**Not** `{items,total}`. See `feedback_verify_wire_contract` — this was a real drift in M21. Panel-ui's `useListQuery` reads `.data`.
+**Not** `{items,total}`. Panel-ui's `useListQuery` reads the response's `data` field.
 
 A list read from a Redis SCAN (the tenant key browser, GH #2165) has no page or total: Redis can't count without scanning everything. It returns `{data, next_cursor}`, with `next_cursor` `""` at the end, and the UI pages with `useInfiniteQuery`.
 
@@ -171,8 +173,7 @@ if err != nil {
 - `go test -race ./panel-api/...` must be clean.
 - Table-driven tests where the input varies.
 - Prefer narrow interfaces that fakes can implement with 3–5 methods (see `eventsources.SSLCertLister`) over implementing the full repo interface in tests.
-- Integration tests use miniredis for Redis, sqlmock for DB. No real services in CI.
-- TMPDIR on this box is small — set `TMPDIR=/home/shuki/tmp-go` when running large test matrices.
+- Integration tests use miniredis for Redis and sqlmock for DB. The migrations CI job also starts MariaDB 11.4 and applies the migration chain against it.
 
 ---
 
@@ -203,7 +204,7 @@ func init() {
 - `Default.Register` in `init()` — no centralised switch statement.
 - Wire contract lives in `agentwire/` — both panel-api and panel-agent depend on it.
 - Return `*agentwire.AgentError` (typed) for known failure modes; any other error is mapped to `CodeInternal`.
-- Agent never opens outbound HTTPS to third parties. HTTPS goes through panel-api (ADR-0050); agent calls panel-api over `/run/jabali-panel/api.sock`.
+- The agent calls panel-api over `/run/jabali-panel/api.sock` for panel operations and some commands make outbound HTTPS requests directly, such as app installers downloading upstream release archives (`panel-agent/internal/commands/nextcloud_install.go`).
 
 ---
 
@@ -211,10 +212,10 @@ func init() {
 
 ### Framework stack (ADR-0037)
 
-- **React 18** + **Vite 6** + **TypeScript strict**
-- **AntD 5** for every primitive — never hand-roll a button/modal. For authoritative component API + live demos use the `antd` skill or `mcp__antd__*` tools (`antd_doc`, `antd_demo`, `antd_list`, `antd_token`, `antd_semantic`, `antd_changelog`). Don't guess prop shapes from memory — AntD 5.x changes fast.
+- **React 19.3.1** + **Vite 6** + **TypeScript strict**
+- **AntD 6.7.2** for every primitive — never hand-roll a button/modal. Use the AntD documentation for component APIs and demos; don't guess prop shapes.
 - **TanStack Query v5** for server state (no Redux, no Zustand)
-- **react-router v6** — route tree in `App.tsx`
+- **react-router 7.18.7** — route tree in `App.tsx`
 - **lucide-react** icons via the `@icons` shim — **never import from `@ant-design/icons`**
 
 ### Icon shim
@@ -226,7 +227,7 @@ import { BellOutlined, EditOutlined, PlusOutlined } from "@icons";
 ```
 
 - Names match AntD's old `*Outlined` form so existing code reads the same.
-- Strokes are lucide's default weight (1 — see `shim()`).
+- Strokes use `strokeWidth={1.5}` in `shim()`.
 - Adding a new icon: import the lucide component in `icons/index.tsx`, wrap with `shim()`, export as `XxxOutlined`.
 - Adding the lucide component also requires adding it to the import list at the top of `icons/index.tsx` — the shim file has a flat list, not path imports.
 
@@ -236,7 +237,7 @@ New admin page:
 
 1. Create `panel-ui/src/shells/admin/<resource>/<ResourceList>.tsx`.
 2. Import + mount in `App.tsx` under `<Route path="/jabali-admin">`.
-3. Add entry to `adminNav` in `src/nav.ts` — `{key, label, icon: navIcon(XxxOutlined), path}`.
+3. Add entry to `adminNav` in `src/nav.ts` — `{key, label, icon: navIcon(XxxOutlined), path}`; navigation labels are i18n keys such as `nav.admin.dashboard`.
 4. The sidebar and drawer pick it up automatically via `AdminLayout.tsx`.
 
 Same 4 steps for user shell routes under `<Route path="/jabali-panel">` + `userNav`.
@@ -335,8 +336,8 @@ All CRUD flows through `src/hooks/useQueries.ts`:
 
 | Hook | Purpose |
 |---|---|
-| `useListQuery<T>({resource, params})` | GET list; returns `{data, total, page, pageSize, isLoading}` |
-| `useGetQuery<T>({resource, id})` | GET one |
+| `useListQuery<T>({resource, params?, enabled?})` | GET list; returns query state plus `items` and `total` |
+| `useOneQuery<T>({resource, id, enabled?})` | GET one |
 | `useCreateMutation<T>({resource})` | POST |
 | `useUpdateMutation<T>({resource})` | PATCH |
 | `useDeleteMutation({resource})` | DELETE |
@@ -357,7 +358,7 @@ Every timestamp a person reads goes through the panel clock (GH #2164): the Serv
 - Every admin/user table: `scroll={{ x: "max-content" }}`.
 - AdminLayout swaps Sider → Drawer below lg breakpoint automatically.
 - `Grid.useBreakpoint()` inside components that need finer control.
-- Test mobile/tablet in Playwright before merging framework bumps (M23 lesson: `feedback_framework_bump_needs_e2e`).
+- Test mobile/tablet in Playwright before merging framework bumps.
 
 ### Responsive Drawer width
 
@@ -383,8 +384,8 @@ Every timestamp a person reads goes through the panel clock (GH #2164): the Serv
 | Web Push | VAPID via SherClockHolmes/webpush-go; keys on `server_settings`; subscriptions per-browser | ADR-0057 |
 | Mobile/tablet | Sider → Drawer <lg; `scroll={{ x: "max-content" }}` on every table | ADR-0046 |
 | Icons | lucide-react via `@icons` shim — no `@ant-design/icons` imports | — |
-| Commits | Conventional format (`feat:`, `fix:`, …); no `Co-Authored-By`; NEVER push from an agent worktree | CONTRIBUTING.md + CLAUDE.md |
-| Git flow | Feature branch off latest `origin/main`; rebase before final report; dispatcher is the only entity that pushes | CLAUDE.md |
+| Commits | Conventional format (`feat:`, `fix:`, …); no `Co-Authored-By` | CONTRIBUTING.md |
+| Git flow | Feature branch → pull request → CI → squash merge | CONTRIBUTING.md |
 | Automation API auth | HMAC-SHA256 over `METHOD || PATH || ts || sha256(BODY)`, 5-min skew window, scope-checked per route via `RequireScope` | ADR-0093 / `middleware/automation_hmac.go` |
 | Per-row denormalized stats | List handler does ONE batch lookup (e.g. `BWDaily.SumByDomainIDs`) and writes the result onto each list-row struct field. Avoid N+1 fetches and per-row `useQuery` calls. | M13.1 `domains.go` list path |
 | AppArmor profiles | Author against AA 4.x rules verified by `make aa-smoke` (per-profile `aa-exec` + socket dial probe). Never ship a profile that hasn't passed the harness. | ADR-0086 amendment / `tools/aa-smoke/` |
@@ -393,12 +394,12 @@ Every timestamp a person reads goes through the panel clock (GH #2164): the Serv
 
 ## When adding a new milestone / large feature
 
-1. **Blueprint first**: write `plans/m<N>-<slug>.md` with 5-9 steps; each step gets a branch name + dispatchable context brief.
+1. **Plan first**: write `plans/<issue>-<slug>.md`.
 2. **ADRs**: open `docs/adr/00XX-<slug>.md` for any decision future maintainers will second-guess.
-3. **Opus-review** the plan before executing (existing pattern — see `project_plan_m14_notifications`).
-4. **Memory**: write `project_plan_<slug>.md` before work starts, `project_<slug>_shipped.md` after merge. Link both from `MEMORY.md`.
+3. Review the plan before executing.
+4. Keep the plan current as the work progresses.
 5. **BLUEPRINT update**: flip status in the milestone table + the prose block at the top of the milestone's section.
-6. **Runbook**: if operator actions are non-obvious, add `plans/<slug>-runbook.md`.
+6. **Runbook**: if operator actions are non-obvious, add it under `docs/runbooks/`.
 
 ---
 
@@ -406,22 +407,22 @@ Every timestamp a person reads goes through the panel clock (GH #2164): the Serv
 
 These have bitten us. Don't repeat:
 
-| Don't | Because | Memory link |
+| Don't | Because | Source |
 |---|---|---|
 | Import from `@ant-design/icons` | We use lucide via `@icons` shim — M21 swap | — |
-| Use `{items, total}` envelope | Handler emits `{data, total, page, page_size}`; UI will silently render empty | `feedback_verify_wire_contract` |
-| Seed data from migrations referencing app-populated tables | Migration 000057 broke fresh installs | `feedback_migration_data_seed_ordering` |
-| Add `--legacy-peer-deps` to npm flows | Produces a lockfile `npm ci` rejects in prod | `feedback_no_legacy_peer_deps_with_overrides` |
+| Use `{items, total}` envelope | Handler emits `{data, total, page, page_size}`; UI will silently render empty | — |
+| Seed data from migrations referencing app-populated tables | Migration 000057 broke fresh installs | — |
+| Add `--legacy-peer-deps` to npm flows | Produces a lockfile `npm ci` rejects in prod | — |
 | Skip `scroll={{ x: "max-content" }}` on a Table | Mobile truncation; M23 regression | — |
 | Use `@icons` and inline `@ant-design/icons` in the same file | Import confusion; every icon goes through the shim | — |
 | Register an internal route off `v1` | `RequireKratosSession` blocks the agent; internal routes mount off root `r` | M14 Step 4 |
-| Dispatch sub-agents for well-specified work | Drift from plan contracts; rework cost > just doing it | `feedback_never_agents` |
+| Dispatch sub-agents for well-specified work | Drift from plan contracts; rework cost > just doing it | — |
 | Format a timestamp with `toLocaleString()` / `dayjs(ts).format()` | Shows the viewer's browser zone and locale, so an admin and a tenant read different times for the same event | GH #2164 |
 | Use a bare `<Navigate>` as an index route's element | It fires once, on mount. A second navigation to the same route (sign-in navigates to the shell root twice) leaves it mounted with the same target, so it never fires again and the page stays blank. Use `IndexRedirect`, which is keyed on the location; `IndexRedirect.test.tsx` checks App.tsx | blank dashboard after sign-in |
-| Commit to `main` from a feature worktree | Dispatcher is the only pushing entity; agents must branch | CLAUDE.md |
-| Skip the pre-merge rebase | Phantom "N ahead" reports + merge conflicts surface at push time | `feedback_fetch_rebase_before_deploy` |
-| Hand-roll a SQL query string | GORM parameters only; any `WHERE ... = '" + id + "'"` fails code review | security.md |
-| Hand an agent-written file to panel-api via a `/tmp` path | `jabali-panel` runs `PrivateTmp=yes` → the agent's `/tmp` file is invisible to it (`os.Open` ENOENT). Stage in a shared `/var/lib/jabali-*` dir (e.g. `/var/lib/jabali-uploads`) that's in panel-api's ReadWritePaths + AppArmor | `feedback_agent_panel_file_handoff_not_tmp` (GH #756) |
+| Commit directly to `main` | Use the feature branch → pull request → CI → squash merge flow | — |
+| Skip the pre-merge rebase | Merge conflicts can surface during integration | — |
+| Hand-roll a SQL query string | GORM parameters only; any `WHERE ... = '" + id + "'"` fails code review | — |
+| Hand an agent-written file to panel-api via a `/tmp` path | `jabali-panel` has `PrivateTmp=true`; a file staged by another service in its `/tmp` namespace is not available there. Use a shared path available to both services, with the required service permissions | GH #756 |
 | Wrap a typed error with `%v` when a caller needs `errors.As` | `fmt.Errorf("%w: %v", ErrSentinel, typedErr)` keeps `errors.Is(ErrSentinel)` working but severs `typedErr` from the chain, so `errors.As` fails silently — a structured `Code`/detail the API meant to surface is dropped and the client gets the opaque wrapped string. Use multi-`%w` (`"%w: %w"`, Go 1.20+) when both must survive | GH #1686 (cronops validation codes) |
 | Answer a failed check of a remote (a connection test, a probe, an SSH connect) with 502 or 504 | Cloudflare replaces an origin's 502 or 504 with its own error page, so behind it the admin sees "invalid or incomplete response" instead of the `detail` that says what to fix. Answer 422 with the same body when a check of an outside service failed (destination test, migration connect, channel test), or 500 when the panel's own change failed and the body says why or what state it left. An agent failure with a message answers 500 (`translateAgentError`; a timeout stays 504). A 502/504 body may hold only a literal `error` code (`respondAgentErr`); `TestBadGatewayBodiesCarryOnlyACode` enforces it, including a 502/504 kept in a variable | GH #2077 |
 
@@ -431,5 +432,5 @@ These have bitten us. Don't repeat:
 
 - ADR index: `docs/adr/README.md`
 - Milestone status: `docs/BLUEPRINT.md` (table at the bottom)
-- Runbooks: `docs/runbooks/` + `plans/<milestone>-runbook.md`
-- Per-worktree context: `CLAUDE.md` at repo root
+- Runbooks: `docs/runbooks/`
+- Contributor context: `CLAUDE.md` at repo root
