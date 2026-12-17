@@ -384,7 +384,7 @@ Every timestamp a person reads goes through the panel clock (GH #2164): the Serv
 | Web Push | VAPID via SherClockHolmes/webpush-go; keys on `server_settings`; subscriptions per-browser | ADR-0057 |
 | Mobile/tablet | Sider → Drawer <lg; `scroll={{ x: "max-content" }}` on every table | ADR-0046 |
 | Icons | lucide-react via `@icons` shim — no `@ant-design/icons` imports | — |
-| Commits | Conventional format (`feat:`, `fix:`, …); no `Co-Authored-By` | CONTRIBUTING.md |
+| Commits | PR title becomes squash-merge subject: `<Area>: <plain sentence saying what changes for the user>`; add `(GH #N)` for issue work; no `Co-Authored-By` trailers | CONTRIBUTING.md |
 | Git flow | Feature branch → pull request → CI → squash merge | CONTRIBUTING.md |
 | Automation API auth | HMAC-SHA256 over `METHOD || PATH || ts || sha256(BODY)`, 5-min skew window, scope-checked per route via `RequireScope` | ADR-0093 / `middleware/automation_hmac.go` |
 | Per-row denormalized stats | List handler does ONE batch lookup (e.g. `BWDaily.SumByDomainIDs`) and writes the result onto each list-row struct field. Avoid N+1 fetches and per-row `useQuery` calls. | M13.1 `domains.go` list path |
