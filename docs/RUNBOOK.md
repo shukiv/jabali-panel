@@ -104,9 +104,9 @@ systemctl restart jabali-agent
 journalctl -u jabali-agent -f
 ```
 
-The `jabali-panel` unit requires `jabali-agent`. Stopping or restarting
-`jabali-agent` also stops `jabali-panel`; start the panel after the agent is
-active.
+The `jabali-panel` unit requires `jabali-agent` and `redis-server`. Stopping
+either one also stops `jabali-panel`, so start the panel again afterwards;
+restarting either one restarts `jabali-panel` too.
 
 Panel-api reads its environment from `/etc/jabali/panel.env` through the
 unit's `EnvironmentFile=` setting. Its health endpoint is available through
