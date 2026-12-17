@@ -8,8 +8,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -86,8 +88,17 @@ func newDomainPHPVersionSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pool, _, err := phppoolops.PoolForVersion(ctx, sharedAgent, repository.NewPHPPoolRepository(sharedDB), dom.UserID, version)
+			pool, _, err := phppoolops.PoolForInstalledVersion(ctx, sharedAgent, repository.NewPHPPoolRepository(sharedDB), dom.UserID, version)
 			if err != nil {
+				if errors.Is(err, phppoolops.ErrPHPVersionNotInstalled) {
+					var notInstalled *phppoolops.PHPVersionNotInstalledError
+					if errors.As(err, &notInstalled) {
+						return fmt.Errorf("PHP %s is not installed (installed: %s)", notInstalled.Version, strings.Join(notInstalled.Available, ", "))
+					}
+				}
+				if errors.Is(err, phppoolops.ErrNoUserPool) {
+					return fmt.Errorf("user has no PHP pool yet; run a reconcile first")
+				}
 				return err
 			}
 

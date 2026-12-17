@@ -625,17 +625,30 @@ func CheckInstalledVersion(ctx context.Context, ag agent.AgentInterface, version
 	return response.Versions, &PHPVersionNotInstalledError{Version: version, Available: response.Versions}
 }
 
-// PoolForVersion is userID's pool for phpVersion (GH #329). The user's default
-// pool (the earliest) serves its own version; another version gets the user's
-// versioned pool, created pending from the default's tuning (JAB-344) when
-// there is none. created reports that. Callers validate phpVersion's format;
-// this also verifies non-default versions against the agent before lookup or
-// creation because the version becomes part of the pool's slug and socket.
-func PoolForVersion(ctx context.Context, ag agent.AgentInterface, pools interface {
+type phpPoolStore interface {
 	ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error)
 	FindByUserAndVersion(ctx context.Context, userID, phpVersion string) (*models.PHPPool, error)
 	Create(ctx context.Context, p *models.PHPPool) error
-}, userID, phpVersion string) (pool *models.PHPPool, created bool, err error) {
+}
+
+// PoolForVersion is userID's pool for phpVersion without consulting the agent.
+// It is used by reconciliation, which must be able to move a domain out of
+// another account's pool even when the installed-version check is unavailable.
+func PoolForVersion(ctx context.Context, pools phpPoolStore, userID, phpVersion string) (*models.PHPPool, bool, error) {
+	return poolForVersion(ctx, pools, userID, phpVersion, nil)
+}
+
+// PoolForInstalledVersion validates non-default PHP versions with the agent
+// before looking up or creating a versioned pool. The default pool needs no
+// agent call because its version is already represented by the user's pool.
+func PoolForInstalledVersion(ctx context.Context, ag agent.AgentInterface, pools phpPoolStore, userID, phpVersion string) (*models.PHPPool, bool, error) {
+	return poolForVersion(ctx, pools, userID, phpVersion, func(ctx context.Context, version string) error {
+		_, err := CheckInstalledVersion(ctx, ag, version)
+		return err
+	})
+}
+
+func poolForVersion(ctx context.Context, pools phpPoolStore, userID, phpVersion string, check func(context.Context, string) error) (pool *models.PHPPool, created bool, err error) {
 	list, err := pools.ListByUserID(ctx, userID)
 	if err != nil {
 		return nil, false, fmt.Errorf("list pools: %w", err)
@@ -647,8 +660,10 @@ func PoolForVersion(ctx context.Context, ag agent.AgentInterface, pools interfac
 	if phpVersion == def.PHPVersion {
 		return def, false, nil
 	}
-	if _, err := CheckInstalledVersion(ctx, ag, phpVersion); err != nil {
-		return nil, false, err
+	if check != nil {
+		if err := check(ctx, phpVersion); err != nil {
+			return nil, false, err
+		}
 	}
 	existing, err := pools.FindByUserAndVersion(ctx, userID, phpVersion)
 	if err == nil {

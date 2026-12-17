@@ -144,7 +144,7 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 		}
 		var resolveErr error
 		var created bool
-		pool, created, resolveErr = phppoolops.PoolForVersion(ctx, h.cfg.Agent, h.cfg.PHPPools, dom.UserID, req.PHPVersion)
+		pool, created, resolveErr = phppoolops.PoolForInstalledVersion(ctx, h.cfg.Agent, h.cfg.PHPPools, dom.UserID, req.PHPVersion)
 		switch {
 		case errors.Is(resolveErr, phppoolops.ErrNoUserPool):
 			c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found_for_user"})
@@ -162,8 +162,18 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 				})
 				return
 			}
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":  "php_version_not_installed",
+				"detail": resolveErr.Error(),
+			})
+			return
 		case resolveErr != nil:
 			slog.ErrorContext(ctx, "bind php-pool: resolve version", "error", resolveErr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if pool == nil {
+			slog.ErrorContext(ctx, "bind php-pool: version resolver returned no pool")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 			return
 		}
