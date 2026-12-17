@@ -1170,7 +1170,7 @@ The system settings API stores server identity and nameserver values, including 
 - Use GORM parameterized queries only; never build SQL by concatenating strings.
 - Escape and validate agent command arguments before using them in a shell.
 - Keep error messages from exposing database names, file paths, or internal addresses.
-- Authentication endpoint rate limiting is enforced for login and recovery submissions in `panel-api/internal/app/kratos_proxy.go:78` and `panel-api/internal/middleware/ratelimit.go:160`.
+- Login and recovery submissions are rate-limited per client IP before they reach Kratos (`RateLimiter.KratosFlows` in `panel-api/internal/middleware/ratelimit.go`, applied to the `/.ory` proxy in `panel-api/internal/app/kratos_proxy.go`).
 
 **Current authentication and authorization:**
 
@@ -1281,7 +1281,7 @@ See `docs/adr/README.md` for the ADR index.
 ---
 
 | Central authorization package | 2026-12-06 | ADR-0183; `panel-api/internal/authz/` contains shared authorization helpers and route classes. |
-| Signed release channels | 2026-08-02 | ADR-0162; stable releases and hotfix releases use signed artifacts, while development releases follow the weekly `development` tag on sha256 without a release signature. |
+| Signed release channels | 2026-08-02 | ADR-0162; stable and hotfix releases install only with the Jabali release signature; development releases (weekly, or urgent) are checked against their sha256 and carry no release signature. |
 | Dedicated per-site PHP-FPM pools | 2026-12-03 | `panel-api/internal/phppoolops/dedicated.go` and `panel-agent/internal/commands/php_pool_dedicated.go` implement dedicated PHP-FPM masters for selected sites. |
 | OPcache file cache setting | 2026-12-11 | `panel-api/internal/phppoolops/phppoolops.go` validates the `opcache.file_cache` pool setting. |
 | Reseller accounts | 2026-12-11 | Migration `panel-api/internal/db/migrations/000364_reseller_lite.up.sql` creates reseller account schema. |
