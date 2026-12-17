@@ -390,6 +390,13 @@ func (m *mockDNSZoneRepo) Update(ctx context.Context, z *models.DNSZone) error {
 	return nil
 }
 
+func (m *mockDNSZoneRepo) UpdateSerial(_ context.Context, id string, serial int64) error {
+	if z, ok := m.zones[id]; ok {
+		z.Serial = serial
+	}
+	return nil
+}
+
 func (m *mockDNSZoneRepo) Delete(ctx context.Context, id string) error {
 	delete(m.zones, id)
 	return nil

@@ -16,6 +16,7 @@ import (
 type DNSZoneRepository interface {
 	Create(ctx context.Context, z *models.DNSZone) error
 	Update(ctx context.Context, z *models.DNSZone) error
+	UpdateSerial(ctx context.Context, id string, serial int64) error
 	Delete(ctx context.Context, id string) error
 	FindByID(ctx context.Context, id string) (*models.DNSZone, error)
 	FindByName(ctx context.Context, name string) (*models.DNSZone, error)
@@ -73,6 +74,10 @@ func (r *dnsZoneRepo) Create(ctx context.Context, z *models.DNSZone) error {
 
 func (r *dnsZoneRepo) Update(ctx context.Context, z *models.DNSZone) error {
 	return r.db.WithContext(ctx).Save(z).Error
+}
+
+func (r *dnsZoneRepo) UpdateSerial(ctx context.Context, id string, serial int64) error {
+	return r.db.WithContext(ctx).Model(&models.DNSZone{}).Where("id = ?", id).UpdateColumn("serial", serial).Error
 }
 
 func (r *dnsZoneRepo) SetPushResult(ctx context.Context, id string, pushedAt *time.Time, pushErr string) error {

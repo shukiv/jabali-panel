@@ -456,6 +456,28 @@ type fakeDNSZoneRepo struct {
 	zones map[string]*models.DNSZone
 
 	pushResultWrites int // SetPushResult calls (GH #2377)
+	serialUpdates    []struct {
+		id     string
+		serial int64
+	}
+	serialUpdateErr error
+	zoneUpdates     int
+}
+
+func (f *fakeDNSZoneRepo) UpdateSerial(_ context.Context, id string, serial int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.serialUpdates = append(f.serialUpdates, struct {
+		id     string
+		serial int64
+	}{id: id, serial: serial})
+	if f.serialUpdateErr != nil {
+		return f.serialUpdateErr
+	}
+	if z, ok := f.zones[id]; ok {
+		z.Serial = serial
+	}
+	return nil
 }
 
 func (f *fakeDNSZoneRepo) SetPushResult(_ context.Context, id string, pushedAt *time.Time, pushErr string) error {
@@ -556,6 +578,7 @@ func (f *fakeDNSZoneRepo) ListAll(ctx context.Context) ([]models.DNSZone, error)
 func (f *fakeDNSZoneRepo) Update(ctx context.Context, zone *models.DNSZone) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.zoneUpdates++
 	f.zones[zone.ID] = zone
 	return nil
 }
@@ -1648,7 +1671,10 @@ func TestReconcile_BootstrapsAndPushesZone(t *testing.T) {
 	agent := &fakeAgent{}
 	domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
 	userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
-	dnsZoneRepo := &fakeDNSZoneRepo{zones: make(map[string]*models.DNSZone)}
+	dnsZoneRepo := &fakeDNSZoneRepo{
+		zones:           make(map[string]*models.DNSZone),
+		serialUpdateErr: errors.New("serial write unavailable"),
+	}
 	dnsRecordRepo := &fakeDNSRecordRepo{records: make(map[string]*models.DNSRecord)}
 	serverSettingsRepo := &fakeServerSettingsRepo{
 		settings: &models.ServerSettings{
@@ -1711,11 +1737,15 @@ func TestReconcile_BootstrapsAndPushesZone(t *testing.T) {
 
 	require.True(t, domainCreateFound, "domain.create should have been called")
 	require.True(t, dnsZoneUpsertFound, "dns.zone.upsert should have been called")
+	require.Len(t, dnsZoneRepo.serialUpdates, 1)
+	require.Positive(t, dnsZoneRepo.serialUpdates[0].serial)
+	require.Zero(t, dnsZoneRepo.zoneUpdates, "serial update must not call full-row Update")
 
 	// Verify that a DNS zone was created in the zone repo
 	zone, err := dnsZoneRepo.FindByDomainID(ctx, domain.ID)
 	require.NoError(t, err)
 	require.NotNil(t, zone)
+	require.Equal(t, zone.ID, dnsZoneRepo.serialUpdates[0].id)
 	require.Equal(t, domain.Name, zone.Name)
 	require.Equal(t, domain.ID, zone.DomainID)
 	require.True(t, zone.IsEnabled)
