@@ -9,6 +9,7 @@ This is the table of contents for the tenant-facing documentation.
 - [Request Password Reset](./password-reset-request.md) and [Reset Password](./password-reset-confirm.md).
 - [Dashboard](./dashboard.md) — the page you land on after login.
 - [Profile](./profile.md) — name, password, 2FA, notifications, backup, usage.
+- [API Tokens](./api-tokens.md) — create and manage personal API tokens.
 - [Customers (resellers)](./customers.md) — manage accounts created under your reseller account.
 
 ## Domains and DNS

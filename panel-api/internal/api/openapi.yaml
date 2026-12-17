@@ -720,13 +720,40 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/UserAPITokenCreate" }
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, example: "office router DDNS", maxLength: 100 }
+                full_access:
+                  type: boolean
+                  default: false
+                  description: "Set true to request full access. Cannot be combined with scopes."
+                expires_in_seconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 31536000
+                  description: "Optional. Omit for an infinite-lifetime API key. Capped at 1 year."
+                scopes:
+                  type: array
+                  items: { type: string }
+                  description: "One or more scopes. Required unless full_access is true."
       responses:
         "201":
           description: Token created — secret in response, copy it now
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UserAPITokenMintResponse" }
+        "400":
+          description: Missing scopes, full_access combined with scopes, or unknown scope
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [scopes_required, full_access_with_scopes, invalid_scope] }
+                  message: { type: string }
         "422": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /me/api-tokens/{id}:
