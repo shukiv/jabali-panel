@@ -230,6 +230,7 @@ import { BellOutlined, EditOutlined, PlusOutlined } from "@icons";
 - Strokes use `strokeWidth={1.5}` in `shim()`.
 - Adding a new icon: import the lucide component in `icons/index.tsx`, wrap with `shim()`, export as `XxxOutlined`.
 - Adding the lucide component also requires adding it to the import list at the top of `icons/index.tsx` — the shim file has a flat list, not path imports.
+- ESLint enforces this rule with `no-restricted-imports`.
 
 ### Admin shell route
 

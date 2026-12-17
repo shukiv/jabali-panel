@@ -25,7 +25,7 @@ import {
   CloseCircleFilled,
   CloseOutlined,
   InboxOutlined,
-} from "@ant-design/icons";
+} from "@icons";
 import { Button, Checkbox, Drawer, List, Modal, Progress, Space, Typography, Upload } from "antd";
 import type { UploadProps } from "antd";
 import { AxiosError } from "axios";

@@ -11,7 +11,7 @@
 // DomainInventory already importing shells/DomainRedirectsButton — the domain
 // inventory module and the applications module are peers, not layered.
 import { Button, Space, Tag, Tooltip, Typography } from "antd";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined } from "@icons";
 import { Link } from "react-router";
 import type { DomainApplicationSummary } from "./types";
 import { ApplicationStatusTag } from "../applications/ApplicationStatusTag";

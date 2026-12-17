@@ -14,7 +14,7 @@ import {
   Spin,
   theme,
 } from "antd";
-import { ReloadOutlined, FileTextOutlined } from "@ant-design/icons";
+import { ReloadOutlined, FileTextOutlined } from "@icons";
 import dayjs, { Dayjs } from "dayjs";
 import { useListQuery } from "../../../hooks/useQueries";
 import { apiClient } from "../../../apiClient";

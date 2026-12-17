@@ -15,7 +15,7 @@ import {
   FileTextOutlined,
   WarningOutlined,
   DashboardOutlined,
-} from "@ant-design/icons";
+} from "@icons";
 import { RowActions } from "../RowActions";
 import {
   type LogType,

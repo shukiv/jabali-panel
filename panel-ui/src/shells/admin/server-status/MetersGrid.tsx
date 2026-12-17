@@ -4,7 +4,7 @@
 // the Masonry layout as individual children so they flow with every
 // other card on the page rather than monopolising a full row.
 import { Card, Progress, Space, Tooltip, Typography } from "antd";
-import { ApiOutlined, DatabaseOutlined } from "@ant-design/icons";
+import { ApiOutlined, DatabaseOutlined } from "@icons";
 
 import type { CPUSlice, HostSlice } from "../../../hooks/useServerStatus";
 import { usageColor } from "./usage";

@@ -1,6 +1,6 @@
 import { Card, Space, Table, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
-import { GlobalOutlined } from "@ant-design/icons";
+import { GlobalOutlined } from "@icons";
 
 import type { NetworkInterface } from "../../../hooks/useServerStatus";
 

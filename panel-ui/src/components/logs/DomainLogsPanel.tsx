@@ -17,7 +17,7 @@ import {
   DashboardOutlined,
   FileTextOutlined,
   WarningOutlined,
-} from "@ant-design/icons";
+} from "@icons";
 import { LogStreamModal } from "../LogStreamModal";
 import { LOG_STREAM_LABELS, type LogType } from "./domainLogStreams";
 import { useDomainLogStreams } from "./useDomainLogStreams";

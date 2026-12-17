@@ -6,7 +6,7 @@
 // page's card frames the tab, so the table sits in it directly (GH #2251).
 import { useState } from "react";
 import { Button, Space } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import { ReloadOutlined } from "@icons";
 import { useQuery } from "@tanstack/react-query";
 import { fetchAllPages } from "../../../lib/fetchAllPages";
 import { LogStreamModal } from "../../../components/LogStreamModal";

@@ -30,6 +30,23 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@ant-design/icons",
+              message: "Use the @icons shim (src/icons/index.tsx)",
+            },
+          ],
+          patterns: [
+            {
+              group: ["@ant-design/icons/*"],
+              message: "Use the @icons shim (src/icons/index.tsx)",
+            },
+          ],
+        },
+      ],
       // react-refresh: warn only — exporting constants alongside components is
       // common in this codebase and not a runtime bug.
       "react-refresh/only-export-components": [

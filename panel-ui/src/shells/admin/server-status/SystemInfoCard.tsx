@@ -6,7 +6,7 @@
 // (interfaces). Source data lives in envelope.host + envelope.network.
 import { Card, Space, Table, Tag, Typography } from "antd";
 
-import { CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from "@icons";
 
 import { RebootServerButton } from "./RebootServerButton";
 
