@@ -6,6 +6,8 @@ Tracking file for non-blocking bugs that have been investigated but deferred. Ne
 
 ## Open
 
+None.
+
 ## Closed
 
 ### KI-2 — GH #429: Plesk migration pull-source dials port 22 despite a custom SSH port
