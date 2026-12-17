@@ -34,6 +34,8 @@ Filters: by role, by package, by suspension state, by free-text search across em
   The panel keeps all of this in place while the suspension lasts. Unsuspending restores the domains disabled by the account suspension, the enabled cron jobs, apps that were running, and database accounts the suspension locked. A domain an admin had already disabled stays off, and a domain suspended for bandwidth stays off until its quota allows it to return. A job the user had disabled stays disabled, and a database account locked for any other reason stays locked.
 - **Delete** — destructive; removes domains, databases, mailboxes and all related rows. The server account and `/home/<user>` are removed only when the panel created that account; otherwise they stay in place, and the panel says so. Removal of a large home continues in the background and retries until complete. When the deleted account is an admin, the root cron jobs it created are removed with it.
 
+  If the panel cannot list the account's domains, databases, database users or Docker apps, deletion stops and the account stays in place. Fix the cause and run **Delete** again to finish. A failed database cleanup returns `db_cleanup_failed` with an `objects` list naming what could not be cleaned up (for example, `databases (list failed)`). A failed Docker app listing or teardown returns `docker_teardown_failed`.
+
 ## Create
 
 Top-right **Create User** button opens [Create User](./users-create.md).

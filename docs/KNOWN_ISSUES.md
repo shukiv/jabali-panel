@@ -6,27 +6,29 @@ Tracking file for non-blocking bugs that have been investigated but deferred. Ne
 
 ## Open
 
+None.
+
+## Closed
+
 ### KI-2 — GH #429: Plesk migration pull-source dials port 22 despite a custom SSH port
+
+Closed 2026-08-08 in `31a7823cf`.
 
 **Opened:** 2026-07-31
 **Severity:** MEDIUM (blocks Plesk migration on non-22 sources; workaround exists).
-**Status:** believed to be build/data staleness, not a live code bug — awaiting reporter's `jabali version`.
+**Status:** no code defect was found. The regression test `panel-api/internal/repository/migration_job_source_port_test.go` guards port persistence.
 
-Reporter (lxsdevcode) reports the wizard connects + discovers on a custom port (`840x`) but `jabali migrate pull-source` then dials `22` (`plesk.Connect: tcp dial <ip>:22 i/o timeout`).
+A user reported the wizard connects + discovers on a custom port (`840x`) but `jabali migrate pull-source` then dials `22` (`plesk.Connect: tcp dial <ip>:22 i/o timeout`).
 
 Code traced end-to-end and is correct on `main`/`stable` (7085d502): the wizard persists `source_port` on the job row at create (`admin_migrations.go` create handler) AND via the Connection-step PATCH (`PatchDraft`, gated on `state='draft'`); `srcSSHPort(job)` / `pullPlesk` read it back, falling back to `22` only when unset; there is **no code path that resets `source_port`**. The dedicated-port fix landed in #444 (2026-07-15) + #463 (2026-07-18).
 
-So a `pull-source` dialing `22` implies `job.SourcePort==0` — i.e. a build that predates #463, or a job row created before updating (updating the binary does not rewrite existing job rows). Reply asked the reporter to confirm `jabali version` and to create a **fresh** job.
+So a `pull-source` dialing `22` implies `job.SourcePort==0` — i.e. a build that predates #463, or a job row created before updating (updating the binary does not rewrite existing job rows). The reporter was asked to confirm `jabali version` and to create a **fresh** job.
 
 Related: **GH #787** — the reporter opened their own PR (`patch-2`) adding `net.SplitHostPort(host)` to `plesk/discover.go` so a `host:port` string overrides `d.Port`. This is a symptom-level workaround for `d.Port==0`; recommend not merging (redundant vs the `source_port` field, breaks IPv6). Decision pending.
 
-**Next step:** if a freshly-created job on a confirmed-updated box still dials 22, this becomes a real bug — reproduce the wizard create→PATCH→pull flow and inspect `source_port` in the DB at each step. A `source_port` persistence regression test would guard the path.
+**Resolution:** The `source_port` persistence regression test landed in commit `31a7823cf`; no code defect was found. The upstream issue was closed on 2026-08-08.
 
 ---
-
----
-
-## Closed
 
 ### KI-1 — Login.test.tsx: 4 failing tests (`useThemeMode must be used inside ThemeModeProvider`)
 
@@ -35,7 +37,7 @@ Closed 2026-05-16 in `3db12b7e` (`fix(test): wrap LoginPage test in ThemeModePro
 **Opened:** 2026-04-23
 **Severity:** LOW (pre-existing on `origin/main` before M24 shipped, no production impact — tests are wrong, app works).
 **Scope:** `panel-ui/src/pages/Login.test.tsx` — 4 of 4 tests fail.
-**Discovered by:** wt-a's M24 ship-day smoke (2026-04-22) — noted as pre-existing and non-blocking; M24 merged on that basis.
+**Discovered by:** a ship-day smoke (2026-04-22) — noted as pre-existing and non-blocking; the release merged on that basis.
 
 **Failure signature (all 4 tests):**
 

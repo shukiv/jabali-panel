@@ -33,6 +33,7 @@ own read-only CLI, then rebuilds destination-side).
 
 ### cPanel
 
+- A restore copies the archive's home into the account without deleting anything already there, so a re-import with a partial archive (for example mail only) leaves the sites in place.
 - MySQL users: each restored database gets its own user, `<user>_<database>`, with a new password, and WordPress, Joomla, Drupal, Magento and ITFlow configs are pointed at it. With **Carry over source passwords** (`--preserve-source-state`), the source's MySQL users are recreated with their original password hash, so app configs keep their credentials.
 - Email accounts: cPanel uses Dovecot+Exim, Jabali uses Stalwart. Passwords reset to a generated value (printed in the migration report) — operator must communicate the new passwords to mailbox owners, or set "force first-login password reset" so users self-serve.
 - DKIM keys: imported.

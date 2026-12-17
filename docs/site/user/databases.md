@@ -173,7 +173,7 @@ Database content is included in `account_full` backups. For a single database, u
 
 ## Deleting a database
 
-Per-row **Delete**. Destructive. The DB user remains (it may own other databases); delete the user separately under [Database Users](./db-users.md) when no databases reference it.
+Per-row **Delete**. Destructive. The DB user remains (it may own other databases); delete the user separately under [Database Users](./db-users.md) when no databases reference it. If revoking a MariaDB database user's grant fails, the database is not dropped and stays listed; fix the cause and run **Delete** again.
 
 ## CLI
 
