@@ -14,16 +14,24 @@ emergencies); for one feature at a time start there.
 | [`runbooks/applications.md`](runbooks/applications.md) | Adding a new app to the M19 Applications registry. |
 | [`runbooks/backup-format.md`](runbooks/backup-format.md) | M30 backup wire format reference (ADR-0075). |
 | [`runbooks/dns-secondary-nameserver.md`](runbooks/dns-secondary-nameserver.md) | Configuring secondary nameservers for managed zones. |
+| [`runbooks/dr-standby.md`](runbooks/dr-standby.md) | Disaster-recovery standby and manual promotion. |
+| [`runbooks/ftp-accounts.md`](runbooks/ftp-accounts.md) | Tenant FTP and SFTP accounts. |
+| [`runbooks/hotfix-release.md`](runbooks/hotfix-release.md) | Releasing a hotfix to stable servers. |
+| [`runbooks/kratos-identity-attributes.md`](runbooks/kratos-identity-attributes.md) | Kratos identity attributes managed by the panel and users. |
 | [`runbooks/m23-responsive.md`](runbooks/m23-responsive.md) | Responsive UI breakpoints + scroll-table contract (M23). |
 | [`runbooks/m24-ip-manager-smoke.md`](runbooks/m24-ip-manager-smoke.md) | M24 IP Manager — smoke validation on a multi-IP VM. |
 | [`runbooks/m30-cloud-destinations-smoke.md`](runbooks/m30-cloud-destinations-smoke.md) | M30 cloud backup destinations smoke (S3 / B2 / SFTP). |
 | [`runbooks/m35-migration-importer.md`](runbooks/m35-migration-importer.md) | M35 cPanel/DirectAdmin/Hestia/WHM account migration importer. |
 | [`runbooks/m49-audit-log.md`](runbooks/m49-audit-log.md) | M49 unified append-only audit log — operate / verify / retain (ADR-0106). |
+| [`runbooks/nginx-layer.md`](runbooks/nginx-layer.md) | Nginx architecture and operations. |
 | [`runbooks/panel-ssl.md`](runbooks/panel-ssl.md) | M32 Let's Encrypt cert for the panel hostname (ADR-0066). |
 | [`runbooks/per-user-slices.md`](runbooks/per-user-slices.md) | Per-user PHP-FPM slice + cgroups layout. |
 | [`runbooks/php-extensions.md`](runbooks/php-extensions.md) | M9.6 PHP extension management (ADR-0031). |
 | [`runbooks/php-fpm-pools.md`](runbooks/php-fpm-pools.md) | M9 PHP-FPM pool manager (ADR-0023). |
+| [`runbooks/security-advisory.md`](runbooks/security-advisory.md) | Security advisory feed operations. |
 | [`runbooks/server-status.md`](runbooks/server-status.md) | M31 server-status aggregator (ADR-0065). |
+| [`runbooks/stalwart-1.0-migration.md`](runbooks/stalwart-1.0-migration.md) | Stalwart 0.16 to 1.0 data migration. |
+| [`runbooks/stalwart-sieve-delivery-verify.md`](runbooks/stalwart-sieve-delivery-verify.md) | Verify Stalwart Sieve delivery behavior. |
 <!-- /AUTO-GENERATED -->
 
 ---
@@ -35,13 +43,14 @@ emergencies); for one feature at a time start there.
 **Backup:**
 ```bash
 # Full database dump with timestamp
-mysqldump -u root -p jabali_panel > /var/backups/jabali_panel_$(date +%Y%m%d_%H%M%S).sql
+mysqldump -u root -p --databases jabali_panel jabali_kratos jabali_pdns \
+  > /var/backups/jabali_panel_$(date +%Y%m%d_%H%M%S).sql
 ```
 
 **Restore:**
 ```bash
 # Restore from backup file
-mysql -u root -p jabali_panel < /var/backups/jabali_panel_20260418_120000.sql
+mysql -u root -p < /var/backups/jabali_panel_20260418_120000.sql
 ```
 
 ### Migration recovery (`schema_migrations` dirty)
@@ -95,10 +104,23 @@ systemctl restart jabali-agent
 journalctl -u jabali-agent -f
 ```
 
+The `jabali-panel` unit requires `jabali-agent` and `redis-server`. Stopping
+either one also stops `jabali-panel`, so start the panel again afterwards;
+restarting either one restarts `jabali-panel` too.
+
+Panel-api reads its environment from `/etc/jabali/panel.env` through the
+unit's `EnvironmentFile=` setting. Its health endpoint is available through
+nginx on port 8443 and directly on the Unix socket:
+
+```bash
+curl -fsS https://panel.example.com:8443/health
+curl --unix-socket /run/jabali-panel/api.sock http://panel/health
+```
+
 ### Check all services
 
 ```bash
-systemctl status jabali-panel jabali-agent mariadb nginx
+systemctl status jabali-panel jabali-agent jabali-kratos mariadb nginx
 ```
 
 ---
@@ -134,43 +156,13 @@ Keep the `.pre-rotate-*` key for as long as pre-rotation database backups are re
 
 **Rollback and recovery:** A failure before the database rotation changes nothing in the database. If the command reports `DATABASE ROTATION COMMITTED but key installation failed`, or the run was interrupted after the database step, install `<keypath>.new` (mode 0600, same owner) as the key before starting the panel. Do not start the panel until the configured key path contains the new key.
 
-**Verification after rotation:**
-```bash
-# Verify phpMyAdmin SSO still works: POST to /api/v1/sso/phpmyadmin
-curl -X POST \
-  -H "Authorization: Bearer $JWT" \
-  -H "Content-Type: application/json" \
-  -d '{"database_id":"<database_ulid>"}' \
-  https://panel.example.com/api/v1/sso/phpmyadmin
-
-# If response is {"redirect_url":"/phpmyadmin/sso.php?token=..."}, key rotation succeeded.
-```
+**Verification after rotation:** Sign in to the panel and open phpMyAdmin
+for one database. A successful redirect to phpMyAdmin confirms SSO works
+with the rotated key.
 
 ---
 
-## 4. Reconciler control (pause/resume)
-
-Use these commands to halt or resume the in-process reconciler loop (domain sync, DNS zone generation, PHP pool application, and SSO token cleanup).
-
-**Pause reconciler** (e.g., during maintenance):
-```bash
-jabali-panel admin reconciler pause --token YOUR_ADMIN_JWT
-```
-
-**Resume reconciler:**
-```bash
-jabali-panel admin reconciler resume --token YOUR_ADMIN_JWT
-```
-
-**Check pause status:**
-```bash
-# Look at logs; paused state is reported in reconciliation attempts:
-journalctl -u jabali-panel | grep "reconciler paused"
-```
-
----
-
-## 5. Database-user account revocation
+## 4. Database-user account revocation
 
 If a database user's shadow MySQL account must be revoked (e.g., user deleted, password compromised):
 
@@ -179,81 +171,51 @@ If a database user's shadow MySQL account must be revoked (e.g., user deleted, p
 mysql -u root -p
 
 # Drop the shadow account for user 'alice'
-DROP USER 'alice_mysqladmin'@'127.0.0.1';
-DROP USER 'alice_mysqladmin'@'localhost';
+DROP USER IF EXISTS 'alice_mysqladmin'@'localhost';
 FLUSH PRIVILEGES;
 
 # Verify removal
 SELECT User, Host FROM mysql.user WHERE User LIKE '%mysqladmin%';
 ```
 
-Next time that user requests SSO access, the panel will attempt to re-create their shadow account via `EnsureShadow()` in the `sso.Service`.
+If the MariaDB account is dropped while the panel user row still records its
+shadow-account username, `EnsureShadow()` returns early and does not recreate
+the account.
 
 ---
 
-## 6. Upgrades
+## 5. Upgrades
 
 ### Standard upgrade (`jabali update`)
 
-The release path is the in-tree `jabali update` CLI subcommand. It runs as
-root, pulls `origin/main` in `/opt/jabali2`, rebuilds the Go binaries +
-the React bundle (as the `jabali` user), syncs assets, runs DB migrations,
-and restarts services. Idempotent — safe to re-run if a step fails.
+`jabali update` runs as root and updates the installation in
+`/opt/jabali-panel` to the configured release channel. By default it
+downloads the channel's release tarball; `--from-source` builds the binaries
+on the host. The stable channel requires a signed release. The update runs
+pending database migrations and restarts services. The React UI is embedded
+in the panel-api binary.
 
 ```bash
 ssh root@<host>
 jabali update
+# To build from source on this host:
+jabali update --from-source
 ```
 
-Expected output ends with `✓ Update complete.` and exits 0. Service
-state after:
+Check service state and health after the update:
 
 ```bash
-systemctl is-active jabali-panel jabali-agent   # both → "active"
-curl -k https://localhost/health                # {"status":"ok"}
+systemctl is-active jabali-panel jabali-agent jabali-kratos
+curl -fsS https://panel.example.com:8443/health
 ```
 
-If it fails, the most common causes:
-
-| Error | Cause | Fix |
-|-------|-------|-----|
-| `EACCES: permission denied, unlink '/opt/jabali-panel/panel-ui/dist/.gitkeep'` | A previous out-of-band rsync wrote `dist/` as root; vite running as `jabali` can't clear it | `chown -R jabali:jabali /opt/jabali-panel/panel-ui/dist` |
-| `Dirty database version N` | Prior migration crashed mid-way | See §1 → Migration recovery |
-| `golangci-lint` / `tsc` errors after pull | Upstream regression on `main` | Roll back: `git -C /opt/jabali2 reset --hard <previous-sha>` then `jabali update` |
-
-### Hot binary patch (between releases)
-
-For a quick fix that hasn't hit `main` yet — common during incident
-response. Build off-host, scp in, atomic-swap, restart:
-
-```bash
-# On dev machine
-make build
-scp bin/jabali     root@<host>:/usr/local/bin/jabali-panel.new
-scp bin/jabali-agent root@<host>:/usr/local/bin/jabali-agent.new
-
-# On the host
-mv /usr/local/bin/jabali-panel.new /usr/local/bin/jabali-panel
-mv /usr/local/bin/jabali-agent.new /usr/local/bin/jabali-agent
-chmod 0755 /usr/local/bin/jabali-panel /usr/local/bin/jabali-agent
-systemctl restart jabali-panel jabali-agent
-```
-
-UI bundle:
-
-```bash
-cd panel-ui && npm run build
-rsync -avz --delete --chown=jabali:jabali --rsync-path='sudo rsync' \
-    panel-ui/dist/ root@<host>:/opt/jabali-panel/panel-ui/dist/
-```
-
-> **Important:** any hot-patched binary is overwritten by the next
-> `jabali update` (which rebuilds from `origin/main`). Land the fix on
-> `main` before the next planned upgrade or it'll silently regress.
+If a migration fails after a binary swap, `jabali update` attempts to restore
+the pre-update binaries. For a fix between releases, follow the
+[hotfix release runbook](runbooks/hotfix-release.md).
 
 ---
 
-## 7. Emergency procedures
+## 6. Emergency procedures
 
 ### Panel-api is crashing (error loop)
 
@@ -262,7 +224,8 @@ rsync -avz --delete --chown=jabali:jabali --rsync-path='sudo rsync' \
    - Invalid `DATABASE_URL` — verify in `systemctl show -p Environment jabali-panel`
    - Corrupted database — restore backup
    - Disk full — `df -h /var/log /var/lib/mysql`
-3. If unrecoverable, roll back to previous release (see tarball upgrade, step 3 restore).
+3. If the update failed during migration, inspect the update output for the
+   binary rollback result, then use §5 for the next update action.
 
 ### Panel-agent is not responding
 
@@ -275,7 +238,7 @@ rsync -avz --delete --chown=jabali:jabali --rsync-path='sudo rsync' \
 
 1. Check active connections: `SHOW PROCESSLIST;`
 2. Kill long-running query: `KILL <connection_id>;`
-3. If reconciler is stuck, pause it: `jabali-panel admin reconciler pause --token YOUR_ADMIN_JWT`
+3. If the reconciler is stuck, inspect its logs: `journalctl -u jabali-panel -n 100`.
 
 ### phpMyAdmin SSO not working
 
@@ -291,15 +254,17 @@ rsync -avz --delete --chown=jabali:jabali --rsync-path='sudo rsync' \
    ```sql
    SELECT COUNT(*) FROM phpmyadmin_sso_tokens WHERE expires_at < NOW();
    ```
-   If many, the nightly prune may be delayed; manually trigger:
+   If needed, manually purge expired tokens:
    ```bash
-   jabali-panel sso prune-tokens  # if available
+   jabali sso prune-tokens
    ```
+   The panel also provides `POST /api/v1/admin/sso/prune-tokens`; it requires
+   an admin session.
 4. Check logs: `journalctl -u jabali-panel | grep sso_phpmyadmin`
 
 ---
 
-## 8. SSL certificate lifecycle
+## 7. SSL certificate lifecycle
 
 Every domain with `ssl_enabled=1` (the default on creation) gets a
 certificate, always. The reconciler enforces:
@@ -309,10 +274,10 @@ certificate, always. The reconciler enforces:
    `server_settings.admin_email` not yet set) — generate a self-signed
    cert in `/etc/ssl/jabali-selfsigned/<domain>/` so HTTPS keeps
    working. The vhost serves whichever cert exists on disk.
-3. **Retry ACME every 3 hours** flat — no exponential backoff, no
-   max-retry cap. The cert row sits at status `pending_acme_retry`
-   with `next_retry_at` set; the SSL ticker (1 min) picks it up at the
-   scheduled time.
+3. **Retry ACME with backoff:** waits are 5 minutes, 15 minutes, 45
+   minutes, then 2 hours, followed by 3 hours for later attempts. At 20
+   failures the certificate becomes `failed`; the SSL retry ticker picks
+   up due `pending_acme_retry` rows.
 4. **On ACME success** — status flips to `issued`, the LE cert
    replaces the self-signed in the vhost on the next reconciler tick.
 
@@ -330,13 +295,20 @@ WHERE  d.name = '<domain>'\G
 
 | `c.status` | What it means |
 |------------|---------------|
-| `pending` | Row created, ticker hasn't picked it up yet (≤1 min). |
-| `pending_acme_retry` | One or more ACME attempts have failed; self-signed cert is on disk and serving; will retry at `next_retry_at`. |
-| `issued` | Let's Encrypt succeeded; renewal handled by the renewal ticker. |
-| `failed` | Operator-only state (set via SQL); no further automatic retries. Reset to `pending` to re-engage the loop. |
-| `revoked` | `ssl_enabled` was flipped off; cert files cleared, vhost will drop the 443 server block on next reconciler tick. |
+| `pending` | Waiting for issuance or an operator-requested retry. |
+| `issuing` | An ACME issuance is in progress. |
+| `issued` | ACME issuance succeeded. |
+| `renewing` | An ACME renewal is in progress. |
+| `self_signed` | A self-signed certificate is installed while ACME is retried. |
+| `pending_acme_retry` | ACME failed and a retry is scheduled for `next_retry_at`. |
+| `failed` | Issuance failed or exhausted its retry budget; the SSL UI's Retry action can start another attempt. |
+| `custom` | An operator-supplied certificate is installed. |
+| `revoked` | SSL was disabled and the certificate was revoked. |
 
-### Force a retry now (don't wait 3h)
+The hourly `ssl_resurrect` pass re-arms exhausted certificates for
+SSL-enabled domains after an hour, allowing two more attempts per pass.
+
+### Force a retry now
 
 ```sql
 UPDATE ssl_certificates
@@ -345,7 +317,7 @@ SET    status = 'pending', retry_count = 0,
 WHERE  domain_id = '<ULID>';
 ```
 
-Next SSL ticker tick (≤60s) will attempt ACME.
+The next SSL retry ticker pass will attempt ACME.
 
 ### "HTTPS is 403 but `/jabali-healthcheck.php` works"
 
@@ -360,15 +332,19 @@ fired yet) or `failed` (manual recovery needed — see above).
 
 The panel's **Server Settings → DNS → DNS Resolvers** card writes a
 drop-in at `/etc/systemd/resolved.conf.d/jabali.conf` and restarts
-`systemd-resolved`. The installer deliberately does **not** touch DNS;
-the host keeps whatever resolver was in place until an admin opts in.
+`systemd-resolved`. During installation, Jabali may seed that file with
+upstream resolvers when none are configured or migrate resolvers from the
+existing `/etc/resolv.conf`. When the PowerDNS recursor is installed,
+`install.sh` also writes `zz-jabali-recursor.conf` to route resolver queries
+through `127.0.0.1`.
 
 ### Where the state lives
 
 - **Panel-managed:** `/etc/systemd/resolved.conf.d/jabali.conf` —
   written atomically (`*.tmp` + rename) by the `system.resolver.set`
   agent command. Contains `[Resolve]` + `DNS=` + optional `Domains=`.
-- **Source of truth:** on-disk file. The DB does not store resolvers.
+- **Source of truth:** on-disk file. The DB does not store resolvers. The
+  installer may initially seed this file as described above.
 - **GET handler** reports `source: "drop-in"` when the file exists,
   `"none"` otherwise (the UI then shows the form empty).
 - **SET handler** is a single transaction: validate → write drop-in →
@@ -417,8 +393,8 @@ cat /etc/systemd/resolved.conf.d/jabali.conf 2>/dev/null || echo "no drop-in"
 
 **Admin saved resolvers but host still resolves via the old server**
 - Check `/etc/resolv.conf`: if it's a plain file (not a symlink to
-  `stub-resolv.conf`), the OS ignores `systemd-resolved` entirely.
-  The installer leaves this untouched by policy. To cut over:
+  `stub-resolv.conf`), it does not use the `systemd-resolved` stub. To
+  point it at the stub:
   ```bash
   ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
   ```
@@ -437,18 +413,15 @@ cat /etc/systemd/resolved.conf.d/jabali.conf 2>/dev/null || echo "no drop-in"
 
 ## Appendix: CLI command reference
 
-### Admin commands
-
-- `jabali-panel admin reconciler pause --token JWT` — pause reconciler
-- `jabali-panel admin reconciler resume --token JWT` — resume reconciler
-
 ### SSO commands
 
 - `jabali sso rotate-key --dry-run` — check all SSO-sealed database values
 - `jabali sso rotate-key --new-key /path/to/32-raw-bytes` or `jabali sso rotate-key --generate` — rotate the SSO key
-- `jabali-panel sso prune-tokens --max-age 7d` — manually purge expired tokens (normally automatic every 5 min)
+- `jabali sso prune-tokens` — manually purge expired tokens (normally automatic every 5 minutes)
+- `POST /api/v1/admin/sso/prune-tokens` — admin-session endpoint to purge expired tokens
 
 ### Health check
 
-- `curl https://panel.example.com/health` — returns `{"status":"ok"}` if healthy
+- `curl https://panel.example.com:8443/health` — returns `{"status":"ok"}` if healthy
+- `curl --unix-socket /run/jabali-panel/api.sock http://panel/health` — checks panel-api directly
 
