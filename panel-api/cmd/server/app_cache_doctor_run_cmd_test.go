@@ -47,8 +47,8 @@ func (r *doctorRunRuns) Update(_ context.Context, run *models.CacheDoctorRun) er
 
 type doctorRunDomains struct{ repository.DomainRepository }
 
-func (doctorRunDomains) FindByID(context.Context, string) (*models.Domain, error) {
-	return nil, repository.ErrNotFound
+func (doctorRunDomains) FindByID(_ context.Context, id string) (*models.Domain, error) {
+	return &models.Domain{ID: id, CacheEnabled: true}, nil
 }
 
 func doctorRunConfig(rows ...models.ApplicationInstall) (api.ApplicationHandlerConfig, *doctorRunRuns) {

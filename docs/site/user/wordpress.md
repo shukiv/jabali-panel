@@ -69,6 +69,8 @@ Per-row **Delete**. Asks twice. Removes the install directory, drops the DB and 
 - **Page cache** — per-install nginx FastCGI page cache toggle. Anonymous pages served from cache; logged-in / authenticated requests always bypass. Reduces TTFB under load.
 - **Jabali Cache plugin** — object + page-cache drop-ins, and **auto-purges** the page cache when you publish/update content.
 
+Turning a domain's page cache off also turns off the WordPress cache (`jabali-cache`) on its sites. The hourly cache check leaves sites with the page cache off alone.
+
 ## What is *not* shipped
 
 - **Third-party Redis object-cache plugin** — not needed: Jabali Cache already provides the Redis object cache (phpredis-backed). Do not add a separate redis-cache plugin.

@@ -27,6 +27,9 @@ type DomainCacheHandlerConfig struct {
 	Agent      agent.AgentInterface
 	Domains    repository.DomainRepository
 	Reconciler DNSScheduler
+	// Applications carries the dependencies for the shared WordPress cache
+	// disable path used when this domain's page cache is switched off.
+	Applications ApplicationHandlerConfig
 }
 
 // RegisterDomainCacheRoutes mounts the cache endpoints (ADR-0108).
@@ -49,7 +52,43 @@ type cacheResponse struct {
 	TTLSeconds int    `json:"ttl_seconds"`
 	// QueryAllowlist (migration 000230): param names that get their own cache
 	// entry. Empty/omitted = off. Always a JSON array (never null) for the SPA.
-	QueryAllowlist []string `json:"cache_query_allowlist"`
+	QueryAllowlist []string                `json:"cache_query_allowlist"`
+	AppsDisabled   []string                `json:"apps_disabled,omitempty"`
+	AppsFailed     []DomainCacheAppFailure `json:"apps_failed,omitempty"`
+}
+
+// DomainCacheAppFailure reports one install that could not be disabled during
+// a domain cache-off cascade.
+type DomainCacheAppFailure struct {
+	ID    string `json:"id"`
+	Error string `json:"error"`
+}
+
+// disableDomainApplicationCaches uses the same application-level cache toggle
+// as `app cache --disable`, so plugin, drop-in, and install state stay aligned.
+func DisableDomainApplicationCaches(ctx context.Context, cfg ApplicationHandlerConfig, domainID string) ([]string, []DomainCacheAppFailure, error) {
+	if cfg.ApplicationInstalls == nil {
+		return nil, nil, nil
+	}
+	installs, err := cfg.ApplicationInstalls.ListCacheEnabledByDomainID(ctx, domainID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list cache-enabled installs: %w", err)
+	}
+	disabled := make([]string, 0, len(installs))
+	failed := make([]DomainCacheAppFailure, 0)
+	dependenciesReady := cfg.Agent != nil && cfg.Domains != nil && cfg.Users != nil
+	for i := range installs {
+		if !dependenciesReady {
+			failed = append(failed, DomainCacheAppFailure{ID: installs[i].ID, Error: "WordPress cache disable dependencies unavailable"})
+			continue
+		}
+		if err := SetApplicationCache(ctx, cfg, installs[i].ID, false, true, ""); err != nil {
+			failed = append(failed, DomainCacheAppFailure{ID: installs[i].ID, Error: err.Error()})
+			continue
+		}
+		disabled = append(disabled, installs[i].ID)
+	}
+	return disabled, failed, nil
 }
 
 type cacheUpdateRequest struct {
@@ -113,9 +152,23 @@ func (h *domainCacheHandler) update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
 	}
+	domainWasEnabled := dom.CacheEnabled
 	if err := h.cfg.Domains.UpdateCacheEnabled(ctx, dom.ID, req.Enabled); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed", "details": err.Error()})
 		return
+	}
+	var appsDisabled []string
+	var appsFailed []DomainCacheAppFailure
+	if !req.Enabled && domainWasEnabled {
+		var err error
+		appsDisabled, appsFailed, err = DisableDomainApplicationCaches(ctx, h.cfg.Applications, dom.ID)
+		if err != nil {
+			if h.cfg.Reconciler != nil {
+				h.cfg.Reconciler.Schedule(dom.ID)
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "apps_disable_failed", "details": err.Error()})
+			return
+		}
 	}
 	ttl := dom.CacheTTLSeconds
 	if req.TTLSeconds != nil {
@@ -162,7 +215,7 @@ func (h *domainCacheHandler) update(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, cacheResponse{
 		DomainID: dom.ID, DomainName: dom.Name, Enabled: req.Enabled, TTLSeconds: ttl,
-		QueryAllowlist: allowNames,
+		QueryAllowlist: allowNames, AppsDisabled: appsDisabled, AppsFailed: appsFailed,
 	})
 }
 

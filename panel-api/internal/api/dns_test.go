@@ -286,6 +286,9 @@ func (m *mockDomainRepo) SetRateLimits(ctx context.Context, id string, rps, conn
 }
 
 func (m *mockDomainRepo) UpdateCacheEnabled(ctx context.Context, id string, enabled bool) error {
+	if d, ok := m.domains[id]; ok {
+		d.CacheEnabled = enabled
+	}
 	return nil
 }
 

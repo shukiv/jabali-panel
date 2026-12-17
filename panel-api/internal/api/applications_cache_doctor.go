@@ -181,9 +181,16 @@ func SweepCacheDoctor(ctx context.Context, cfg ApplicationHandlerConfig, run *mo
 		if ctx.Err() != nil {
 			break
 		}
-		run.Total++
 		item := h.doctorOneInstall(ctx, &installs[i], kind, actorUserID)
 		items = append(items, item)
+		if item.Skipped {
+			if raw, mErr := json.Marshal(items); mErr == nil {
+				run.Results = raw
+			}
+			_ = cfg.CacheDoctorRuns.Update(ctx, run)
+			continue
+		}
+		run.Total++
 
 		run.Checked++
 		if item.Drifted {
@@ -221,7 +228,17 @@ func (h *wordPressHandler) doctorOneInstall(ctx context.Context, in *models.Appl
 	item := models.CacheDoctorItem{InstallID: in.ID, StaleOptionNames: []string{}}
 
 	dom, dErr := h.cfg.Domains.FindByID(ctx, in.DomainID)
-	if dErr != nil || dom == nil || dom.DocRoot == "" {
+	if dErr != nil || dom == nil {
+		item.Skipped = true
+		item.SkipReason = "domain lookup failed"
+		return item
+	}
+	if !dom.CacheEnabled {
+		item.Skipped = true
+		item.SkipReason = "domain page cache is off"
+		return item
+	}
+	if dom.DocRoot == "" {
 		item.Error = "domain/docroot unresolved"
 		return item
 	}
