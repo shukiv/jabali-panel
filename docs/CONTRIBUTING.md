@@ -150,10 +150,12 @@ Before requesting review:
 
 ## Commit style
 
-Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
-`chore:`, `perf:`, `ci:`). Scope optional but useful: `feat(api): …`,
-`fix(ui): …`, `docs(blueprint): …`. Body explains *why*, not *what* — the
-diff shows the what.
+The PR title becomes the commit subject when the PR is squash-merged. Write it
+as `<Area>: <plain sentence saying what changes for the user>`, and add
+`(GH #N)` when the change fixes or implements an issue. For example:
+`Docs: RUNBOOK matches today's services, update path, SSL retries and DNS setup`
+or `CLI: commands close their database connection before exiting (GH #2809)`.
+Do not add `Co-Authored-By` trailers.
 
 **Never** `git push --force` on `main`. The codebase is shared with other
 agents; always `git fetch && git pull --rebase` before pushing.
@@ -171,8 +173,8 @@ Two trackers, by audience:
   where users file bugs + feature requests (`#<n>`). Answered/fixed there; a
   commit referencing `GH #<n>` links back.
 
-Reference the tracker id in the commit + PR (`feat(x): … (JAB-75)` /
-`fix(y): … (GH #346)`) so the work is traceable both ways.
+Reference the tracker id in the PR title when relevant (`<Area>: … (GH #346)`)
+so the work is traceable both ways.
 
 ### Source of truth: GitHub
 
