@@ -114,7 +114,7 @@ func TestCacheToggle_DisablingDomainDisablesWordPressInstalls(t *testing.T) {
 	seedDomainCacheApps(t, wps)
 	response := putDomainCacheOff(t, r)
 	assert.Equal(t, false, response["enabled"])
-	assert.Equal(t, []any{"app1", "app2"}, response["apps_disabled"])
+	assert.ElementsMatch(t, []any{"app1", "app2"}, response["apps_disabled"]) // mock repo iterates a map
 	assert.Empty(t, response["apps_failed"])
 	assert.False(t, dr.domains["dom1"].CacheEnabled)
 	assert.False(t, wps.GetByIDUnsafe("app1").CacheEnabled)
