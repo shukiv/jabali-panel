@@ -70,8 +70,11 @@ func (a *applyAgent) Call(_ context.Context, cmd string, p any) (json.RawMessage
 	defer a.mu.Unlock()
 	m, _ := p.(map[string]any)
 	a.calls = append(a.calls, applyAgentCall{cmd: cmd, params: m})
-	if a.fail != nil {
+	if a.fail != nil && cmd == "php.pool.apply" {
 		return nil, a.fail
+	}
+	if cmd == "php.version.list" {
+		return json.RawMessage(`{"versions":["8.3","8.4"]}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }

@@ -11,12 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -77,7 +77,7 @@ func newDomainPHPVersionSetCmd() *cobra.Command {
 		Use:     "set <domain-name-or-id> --version X.Y",
 		Short:   "Bind a domain to a PHP version (find-or-create the pool; reconciler converges)",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: requireDB,
+		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 			defer cancel()
@@ -88,37 +88,18 @@ func newDomainPHPVersionSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pools := repository.NewPHPPoolRepository(sharedDB)
-			list, err := pools.ListByUserID(ctx, dom.UserID)
+			pool, _, err := phppoolops.PoolForInstalledVersion(ctx, sharedAgent, repository.NewPHPPoolRepository(sharedDB), dom.UserID, version)
 			if err != nil {
-				return fmt.Errorf("list pools: %w", err)
-			}
-			if len(list) == 0 {
-				return fmt.Errorf("user has no PHP pool yet; run a reconcile first")
-			}
-			defaultPool := &list[0] // earliest = default (slug == username)
-
-			var pool *models.PHPPool
-			switch {
-			case version == defaultPool.PHPVersion:
-				pool = defaultPool
-			default:
-				existing, ferr := pools.FindByUserAndVersion(ctx, dom.UserID, version)
-				if ferr == nil {
-					pool = existing
-				} else if errors.Is(ferr, repository.ErrNotFound) {
-					// JAB-344: clone the COMPLETE tuning model via the shared
-					// constructor. The CLI used to copy only pm_mode / max_children
-					// / idle_timeout, silently resetting spare-servers, max-requests,
-					// request-terminate-timeout, and performance_mode — so a CLI
-					// version switch changed capacity/timeout behavior vs HTTP.
-					pool = models.NewVersionedPHPPool(ids.NewULID(), version, defaultPool)
-					if err := pools.Create(ctx, pool); err != nil {
-						return fmt.Errorf("create pool: %w", err)
+				if errors.Is(err, phppoolops.ErrPHPVersionNotInstalled) {
+					var notInstalled *phppoolops.PHPVersionNotInstalledError
+					if errors.As(err, &notInstalled) {
+						return fmt.Errorf("PHP %s is not installed (installed: %s)", notInstalled.Version, strings.Join(notInstalled.Available, ", "))
 					}
-				} else {
-					return fmt.Errorf("lookup pool: %w", ferr)
 				}
+				if errors.Is(err, phppoolops.ErrNoUserPool) {
+					return fmt.Errorf("user has no PHP pool yet; run a reconcile first")
+				}
+				return err
 			}
 
 			if err := domainRepoFromDB().SetPHPPoolID(ctx, dom.ID, &pool.ID); err != nil {

@@ -41,6 +41,7 @@ func TestCrossTenantExistenceBody(t *testing.T) {
 	worldOptions := authztest.WorldOptions{
 		VerifiedDomains:  true,
 		BWebPushEndpoint: authztest.TenantBWebPushEndpoint,
+		PHPVersions:      []string{"8.3"},
 	}
 	a := func(n string) string { return "01JA" + strings.Repeat("0", 21) + n }
 	x := "{X}"

@@ -10,7 +10,6 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -143,47 +142,43 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_php_version"})
 			return
 		}
-		pools, lerr := h.cfg.PHPPools.ListByUserID(ctx, dom.UserID)
-		if lerr != nil {
-			slog.ErrorContext(ctx, "bind php-pool: list user pools", "error", lerr)
+		var resolveErr error
+		var created bool
+		pool, created, resolveErr = phppoolops.PoolForInstalledVersion(ctx, h.cfg.Agent, h.cfg.PHPPools, dom.UserID, req.PHPVersion)
+		switch {
+		case errors.Is(resolveErr, phppoolops.ErrNoUserPool):
+			c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found_for_user"})
+			return
+		case errors.Is(resolveErr, phppoolops.ErrPHPVersionsUnavailable):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "php_versions_unavailable"})
+			return
+		case errors.Is(resolveErr, phppoolops.ErrPHPVersionNotInstalled):
+			var notInstalled *phppoolops.PHPVersionNotInstalledError
+			if errors.As(resolveErr, &notInstalled) {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":     "php_version_not_installed",
+					"detail":    notInstalled.Error(),
+					"available": notInstalled.Available,
+				})
+				return
+			}
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":  "php_version_not_installed",
+				"detail": resolveErr.Error(),
+			})
+			return
+		case resolveErr != nil:
+			slog.ErrorContext(ctx, "bind php-pool: resolve version", "error", resolveErr)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 			return
 		}
-		if len(pools) == 0 {
-			// The reconciler provisions every user's default pool; until it
-			// exists there is nothing to base a versioned pool on.
-			c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found_for_user"})
+		if pool == nil {
+			slog.ErrorContext(ctx, "bind php-pool: version resolver returned no pool")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 			return
 		}
-		defaultPool := &pools[0] // earliest created = default (slug == username)
-		switch {
-		case req.PHPVersion == defaultPool.PHPVersion:
-			// The user's default version — bind to the default pool itself
-			// (keeps the legacy per-user socket; nothing to create).
-			pool = defaultPool
-		default:
-			existing, ferr := h.cfg.PHPPools.FindByUserAndVersion(ctx, dom.UserID, req.PHPVersion)
-			if ferr == nil {
-				pool = existing
-			} else if errors.Is(ferr, repository.ErrNotFound) {
-				// Create the versioned pool (pending). The reconciler applies
-				// it with the versioned slug/socket and regenerates this
-				// domain's vhost within a tick. pm_* copied from the default.
-				// JAB-344: clone the COMPLETE tuning model (incl. performance_mode)
-				// via the shared constructor so HTTP and CLI produce identical
-				// versioned pools.
-				pool = models.NewVersionedPHPPool(ids.NewULID(), req.PHPVersion, defaultPool)
-				if err := h.cfg.PHPPools.Create(ctx, pool); err != nil {
-					slog.ErrorContext(ctx, "bind php-pool: create versioned pool", "error", err, "php_version", req.PHPVersion)
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-					return
-				}
-				slog.InfoContext(ctx, "php_pool.versioned_created", "user_id", dom.UserID, "pool_id", pool.ID, "php_version", req.PHPVersion)
-			} else {
-				slog.ErrorContext(ctx, "bind php-pool: lookup versioned pool", "error", ferr)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-				return
-			}
+		if created {
+			slog.InfoContext(ctx, "php_pool.versioned_created", "user_id", dom.UserID, "pool_id", pool.ID, "php_version", req.PHPVersion)
 		}
 	}
 

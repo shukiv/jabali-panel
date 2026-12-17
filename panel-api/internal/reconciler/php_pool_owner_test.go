@@ -2,10 +2,12 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -90,5 +92,19 @@ func TestEnsureDomainPHPBinding_OwnerWithoutPoolWaits(t *testing.T) {
 	}
 	if len(pp.pools) != 3 {
 		t.Errorf("%d pools, want 3: a versioned pool needs the owner's default", len(pp.pools))
+	}
+}
+
+func TestRebindForeignPHPPool_DoesNotDependOnAgent(t *testing.T) {
+	domain := &models.Domain{ID: "d1", Name: "site.example", UserID: "bob", PHPPoolID: strp("alice-8.2")}
+	pools := poolOwnerFixture()
+	pools["bob-8.2"] = &models.PHPPool{ID: "bob-8.2", UserID: "bob", PHPVersion: "8.2", Status: "active"}
+	r, doms, _ := newPoolOwnerReconciler(domain, pools)
+	r.agent = agent.NewMockClient().OnError("php.version.list", errors.New("agent unavailable"))
+
+	r.rebindForeignPHPPool(context.Background(), domain)
+
+	if got := doms.domains["d1"].PHPPoolID; got == nil || *got != "bob-8.2" {
+		t.Fatalf("binding = %v, want bob-8.2 despite agent failure", got)
 	}
 }
