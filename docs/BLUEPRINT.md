@@ -1163,6 +1163,15 @@ The system settings API stores server identity and nameserver values, including 
 
 ## 8. Security posture
 
+**Contributor rules:**
+
+- Do not hardcode secrets; read them from environment variables or configuration files.
+- Validate every user input at API boundaries.
+- Use GORM parameterized queries only; never build SQL by concatenating strings.
+- Escape and validate agent command arguments before using them in a shell.
+- Keep error messages from exposing database names, file paths, or internal addresses.
+- Authentication endpoint rate limiting is enforced for login and recovery submissions in `panel-api/internal/app/kratos_proxy.go:78` and `panel-api/internal/middleware/ratelimit.go:160`.
+
 **Current authentication and authorization:**
 
 1. Browser authentication uses the Ory Kratos session cookie; panel-api validates sessions through Kratos. The panel does not issue JWTs.
@@ -1271,12 +1280,12 @@ See `docs/adr/README.md` for the ADR index.
 
 ---
 
-| Central authorization package | 2026-12-08 | ADR-0183; `panel-api/internal/authz/` contains shared authorization helpers and route classes. |
-| Signed release channels | 2026-08-02 | ADR-0162; stable releases and hotfix releases use signed artifacts, while the development channel follows its documented release flow. |
+| Central authorization package | 2026-12-06 | ADR-0183; `panel-api/internal/authz/` contains shared authorization helpers and route classes. |
+| Signed release channels | 2026-08-02 | ADR-0162; stable releases and hotfix releases use signed artifacts, while development releases follow the weekly `development` tag on sha256 without a release signature. |
 | Dedicated per-site PHP-FPM pools | 2026-12-03 | `panel-api/internal/phppoolops/dedicated.go` and `panel-agent/internal/commands/php_pool_dedicated.go` implement dedicated PHP-FPM masters for selected sites. |
-| OPcache file cache setting | 2026-12-17 | `panel-api/internal/phppoolops/phppoolops.go` validates the `opcache.file_cache` pool setting. |
+| OPcache file cache setting | 2026-12-11 | `panel-api/internal/phppoolops/phppoolops.go` validates the `opcache.file_cache` pool setting. |
 | Reseller accounts | 2026-12-11 | Migration `panel-api/internal/db/migrations/000364_reseller_lite.up.sql` creates reseller account schema. |
-| Source repository moved to GitHub | 2026-12-17 | `docs/CONTRIBUTING.md` identifies GitHub as the source of truth for CI, pull requests, installs, and release tarballs. |
-| Fresh installs support Debian 13 | 2026-12-17 | `install.sh` limits fresh-install OS validation to Debian 13. |
+| Source repository moved to GitHub | 2026-07-11 | `docs/CONTRIBUTING.md` identifies GitHub as the source of truth for CI, pull requests, installs, and release tarballs. |
+| Fresh installs support Debian 13 | 2026-12-04 | `install.sh` limits fresh-install OS validation to Debian 13. |
 
 **Last updated:** 2026-12-17 (current-state sections refreshed; ADR index completed)
