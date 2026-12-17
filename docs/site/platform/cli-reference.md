@@ -6304,14 +6304,15 @@ jabali user-token list <user-email|username|id>
 Mint a new API token for a user (secret shown once)
 
 ```
-jabali user-token mint <user-email|username|id> --name <name> [--scope read:dns ...] [flags]
+jabali user-token mint <user-email|username|id> --name <name> (--full | --scope <scope>...) [flags]
 ```
 
 **Flags:**
 
 - `--expires-in` — token lifetime (e.g. 720h); 0 = no expiry; max 8760h (default `0s`)
+- `--full` — grant full owner access
 - `--name` — token name (required)
-- `--scope` — scope to grant (repeatable; empty = full owner access) (default `[]`)
+- `--scope` — scope to grant (repeatable; required unless --full is set) (default `[]`)
 
 #### `jabali user-token revoke`
 

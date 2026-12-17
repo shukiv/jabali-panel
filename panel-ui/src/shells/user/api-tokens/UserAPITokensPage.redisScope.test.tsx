@@ -42,6 +42,21 @@ async function openCustom() {
 }
 
 describe("API token Redis permissions (GH #2003, #2165)", () => {
+  it("requests full access explicitly", async () => {
+    render(
+      <App>
+        <UserAPITokensPage />
+      </App>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /new token/i }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "all access" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^create$/i }));
+    await waitFor(() =>
+      expect(mocked.post).toHaveBeenCalledWith("/me/api-tokens", { name: "all access", full_access: true }),
+    );
+  });
+
   it("mints write:redis from Delete keys", async () => {
     const { dialog, row } = await openCustom();
     expect(within(row).queryByLabelText("Read")).toBeNull();

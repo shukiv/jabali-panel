@@ -1,7 +1,7 @@
 // User API Tokens — list / mint / revoke for the signed-in tenant.
 //
 // Wire path:   GET    /api/v1/me/api-tokens
-//              POST   /api/v1/me/api-tokens     {name, expires_in_seconds?, scopes?}
+//              POST   /api/v1/me/api-tokens     {name, full_access?, expires_in_seconds?, scopes?}
 //                       → {token: {…}, secret: "jat_…"}  (plaintext shown ONCE)
 //              DELETE /api/v1/me/api-tokens/:id
 //
@@ -16,8 +16,8 @@ import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Popconf
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import type { ColumnsType } from "antd/es/table";
 
-// GH #245 / ADR-0144: per-area permissions. Empty scopes = full access (the
-// historical default). AREAS mirrors the panel-api scope vocabulary.
+// GH #245 / ADR-0144: per-area permissions. Full access is now requested
+// explicitly. AREAS mirrors the panel-api scope vocabulary.
 // `actions` overrides the default Read + Write checkboxes for an area that has
 // only some of them, or other names for them (GH #2003, #2165: Redis read lists
 // key names, write deletes keys; nothing reveals the Redis password).
@@ -175,7 +175,7 @@ export function UserAPITokensPage(): JSX.Element {
   const onCreate = async () => {
     try {
       const values = await createForm.validateFields();
-      const body: { name: string; expires_in_seconds?: number; scopes?: string[] } = {
+      const body: { name: string; full_access?: boolean; expires_in_seconds?: number; scopes?: string[] } = {
         name: values.name,
       };
       if (values.expires_in_seconds && values.expires_in_seconds > 0) {
@@ -193,6 +193,8 @@ export function UserAPITokensPage(): JSX.Element {
           return;
         }
         body.scopes = scopes;
+      } else {
+        body.full_access = true;
       }
       const resp = await apiClient.post<CreateResponse>("/me/api-tokens", body);
       setSecret({ secret: resp.data.secret, name: resp.data.token.name });

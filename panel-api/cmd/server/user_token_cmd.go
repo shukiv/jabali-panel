@@ -89,13 +89,15 @@ func newUserTokenListCmd() *cobra.Command {
 func newUserTokenMintCmd() *cobra.Command {
 	var name string
 	var scopes []string
+	var fullAccess bool
 	var expiresIn time.Duration
 	cmd := &cobra.Command{
-		Use:   "mint <user-email|username|id> --name <name> [--scope read:dns ...]",
+		Use:   "mint <user-email|username|id> --name <name> (--full | --scope <scope>...)",
 		Short: "Mint a new API token for a user (secret shown once)",
 		Long: "Mint a per-user API token. The plaintext secret is printed ONCE and " +
-			"never recoverable. An empty scope set = full owner privileges (same as " +
-			"the panel UI); pass --scope to narrow. Expiry is capped at 1 year.",
+			"never recoverable. Choose --full for full owner privileges, or pass one " +
+			"or more --scope flags to limit access. Expiry is capped at 1 year. " +
+			"Tokens created before this change keep working with their existing access.",
 		Args:    cobra.ExactArgs(1),
 		PreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -105,13 +107,13 @@ func newUserTokenMintCmd() *cobra.Command {
 			if name == "" || len(name) > 100 {
 				return fmt.Errorf("--name is required, max 100 chars")
 			}
-			u, err := resolveUser(ctx, args[0])
+			scopeSet, err := userTokenScopes(scopes, fullAccess)
 			if err != nil {
 				return err
 			}
-			scopeSet := models.UserAPIScopes(scopes)
-			if bad, ok := api.ValidateUserScopes(scopeSet); !ok {
-				return fmt.Errorf("unknown scope: %s", bad)
+			u, err := resolveUser(ctx, args[0])
+			if err != nil {
+				return err
 			}
 			var expiresAt *time.Time
 			if expiresIn > 0 {
@@ -151,9 +153,24 @@ func newUserTokenMintCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "token name (required)")
-	cmd.Flags().StringArrayVar(&scopes, "scope", nil, "scope to grant (repeatable; empty = full owner access)")
+	cmd.Flags().BoolVar(&fullAccess, "full", false, "grant full owner access")
+	cmd.Flags().StringArrayVar(&scopes, "scope", nil, "scope to grant (repeatable; required unless --full is set)")
 	cmd.Flags().DurationVar(&expiresIn, "expires-in", 0, "token lifetime (e.g. 720h); 0 = no expiry; max 8760h")
 	return cmd
+}
+
+func userTokenScopes(scopes []string, fullAccess bool) (models.UserAPIScopes, error) {
+	if fullAccess && len(scopes) > 0 {
+		return nil, fmt.Errorf("choose either --full or --scope, not both")
+	}
+	if !fullAccess && len(scopes) == 0 {
+		return nil, fmt.Errorf("choose --full for a full-access token, or one or more --scope")
+	}
+	scopeSet := models.UserAPIScopes(scopes)
+	if bad, ok := api.ValidateUserScopes(scopeSet); !ok {
+		return nil, fmt.Errorf("unknown scope: %s", bad)
+	}
+	return scopeSet, nil
 }
 
 func newUserTokenRevokeCmd() *cobra.Command {

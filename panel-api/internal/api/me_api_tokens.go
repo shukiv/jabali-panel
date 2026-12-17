@@ -92,7 +92,8 @@ func (h *meAPITokensHandler) list(c *gin.Context) {
 }
 
 type createTokenRequest struct {
-	Name string `json:"name"`
+	Name       string `json:"name"`
+	FullAccess bool   `json:"full_access,omitempty"`
 	// ExpiresIn is an optional lifetime in seconds. Omit / 0 for an
 	// infinite-lifetime API key the user rotates manually. Capped
 	// at one year so a typo doesn't produce a never-rotated token.
@@ -124,6 +125,21 @@ func (h *meAPITokensHandler) create(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{
 			"error":   "invalid_name",
 			"message": "name is required, max 100 chars",
+		})
+		return
+	}
+
+	if req.FullAccess && len(req.Scopes) > 0 {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+			"error":   "full_access_with_scopes",
+			"message": "choose either full_access or a list of scopes, not both",
+		})
+		return
+	}
+	if !req.FullAccess && len(req.Scopes) == 0 {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+			"error":   "scopes_required",
+			"message": "choose at least one scope, or set full_access to true for a full-access token",
 		})
 		return
 	}
