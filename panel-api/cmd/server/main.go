@@ -14,8 +14,23 @@ import (
 const defaultConfigPath = "/etc/jabali/config.toml"
 
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+	if code := runCLI(); code != 0 {
+		os.Exit(code)
 	}
+}
+
+var rootCmdFactory = newRootCmd
+
+func runCLI() int {
+	err := rootCmdFactory().Execute()
+	closeErr := closeSharedDB()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	if closeErr != nil {
+		fmt.Fprintln(os.Stderr, "Error:", closeErr)
+		return 1
+	}
+	return 0
 }
