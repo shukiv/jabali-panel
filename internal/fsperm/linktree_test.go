@@ -198,3 +198,43 @@ func TestLinkTree_CopiesDirectoryACLs(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkTree_CopiesLargeDirectoryACL(t *testing.T) {
+	setfacl, err := exec.LookPath("setfacl")
+	if err != nil {
+		t.Skip("setfacl is not installed")
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	withACL := filepath.Join(src, "many-users")
+	if err := os.Mkdir(withACL, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]string, 200)
+	for i := range entries {
+		entries[i] = "u:" + strconv.Itoa(1000001+i) + ":r-x"
+	}
+	if out, err := exec.Command(setfacl, "-m", strings.Join(entries, ","), withACL).CombinedOutput(); err != nil {
+		t.Skipf("ACLs are not available here: %v: %s", err, out)
+	}
+
+	if err := LinkTree(context.Background(), openDir(t, src), openDir(t, dst)); err != nil {
+		t.Fatal(err)
+	}
+
+	copy := filepath.Join(dst, "many-users")
+	wantACL, gotACL := lxattr(t, withACL, "system.posix_acl_access"), lxattr(t, copy, "system.posix_acl_access")
+	if len(wantACL) == 0 || !bytes.Equal(gotACL, wantACL) {
+		t.Errorf("access ACL: got %x, want %x", gotACL, wantACL)
+	}
+	sfi, err := os.Lstat(withACL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dfi, err := os.Lstat(copy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sfi.Mode() != dfi.Mode() {
+		t.Errorf("mode: got %v, want %v", dfi.Mode(), sfi.Mode())
+	}
+}

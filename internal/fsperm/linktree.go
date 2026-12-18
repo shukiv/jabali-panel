@@ -149,21 +149,13 @@ func copyACLs(sfd, fd int) error {
 	return nil
 }
 
-// fgetxattr reads the extended attribute name of fd, whatever its size.
+// fgetxattr reads an extended attribute up to Linux's XATTR_SIZE_MAX.
 func fgetxattr(fd int, name string) ([]byte, error) {
-	for {
-		n, err := unix.Fgetxattr(fd, name, nil)
-		if err != nil {
-			return nil, err
-		}
-		buf := make([]byte, n)
-		n, err = unix.Fgetxattr(fd, name, buf)
-		if errors.Is(err, unix.ERANGE) {
-			continue // it grew since the size was read
-		}
-		if err != nil {
-			return nil, err
-		}
-		return buf[:n], nil
+	const xattrSizeMax = 64 * 1024 // Linux XATTR_SIZE_MAX bounds one xattr value.
+	buf := make([]byte, xattrSizeMax)
+	n, err := unix.Fgetxattr(fd, name, buf)
+	if err != nil {
+		return nil, err
 	}
+	return buf[:n], nil
 }
