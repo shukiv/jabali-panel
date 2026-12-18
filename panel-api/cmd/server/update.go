@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
@@ -34,6 +35,63 @@ const (
 	// for the self-heal rationale (why we don't compare pre==post).
 	lastBuiltSHAPath = "/var/lib/jabali-panel/last-built-sha"
 )
+
+var (
+	binDirFchown = unix.Fchown
+	binDirFchmod = unix.Fchmod
+)
+
+func prepareRootBinDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("lstat %s: %w", dir, err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			return fmt.Errorf("remove non-directory %s: %w", dir, err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+	}
+
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	dirFile := os.NewFile(uintptr(fd), dir)
+	defer dirFile.Close()
+	if err := binDirFchown(fd, 0, 0); err != nil {
+		return fmt.Errorf("set owner on %s: %w", dir, err)
+	}
+	if err := binDirFchmod(fd, 0o755); err != nil {
+		return fmt.Errorf("set mode on %s: %w", dir, err)
+	}
+
+	entries, err := dirFile.ReadDir(-1)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		var stat unix.Stat_t
+		if err := unix.Fstatat(fd, entry.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return fmt.Errorf("inspect %s/%s: %w", dir, entry.Name(), err)
+		}
+		if stat.Mode&unix.S_IFMT == unix.S_IFDIR {
+			return fmt.Errorf("unexpected directory in bin/: %s", entry.Name())
+		}
+	}
+	for _, entry := range entries {
+		if err := unix.Unlinkat(fd, entry.Name(), 0); err != nil {
+			return fmt.Errorf("remove %s/%s: %w", dir, entry.Name(), err)
+		}
+	}
+	return nil
+}
 
 func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -1360,6 +1418,9 @@ fi
 			if installedFromRelease {
 				fmt.Println("  (skipped: binaries from release tarball)")
 				return nil
+			}
+			if err := prepareRootBinDir(filepath.Join(repoDir, "bin")); err != nil {
+				return fmt.Errorf("prepare bin/: %w", err)
 			}
 			// Both Go binaries are independent: same go module + cache,
 			// no shared output. Run concurrently — on a 2-vCPU VPS this

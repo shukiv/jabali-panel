@@ -7543,7 +7543,9 @@ build_backend() {
   fi
   btime="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$REPO_DIR/bin"
+  # bin/ is root's like the rest of the repo; root stages and installs binaries from it.
+  install -d -m 0755 -o root -g root "$REPO_DIR/bin"
+  rm -f -- "$REPO_DIR"/bin/*.new
   local tmp_panel="$REPO_DIR/bin/jabali-panel.new"
   local tmp_agent="$REPO_DIR/bin/jabali-agent.new"
   local tmp_sshshell="$REPO_DIR/bin/jabali-ssh-shell.new"
