@@ -283,7 +283,7 @@ export const DomainMailboxesSection = ({
                 <RowActions
                   actions={[
                     { key: "webmail", label: "Open webmail", icon: <MailOutlined />, loading: webmail.isLaunching(row.id), onClick: () => webmail.launch(row.id) },
-                    { key: "rotate", label: "Rotate password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotate(row) },
+                    { key: "rotate", label: "Change password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotate(row) },
                     {
                       key: "delete",
                       label: "Remove",

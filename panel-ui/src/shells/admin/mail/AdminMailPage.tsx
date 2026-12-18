@@ -243,7 +243,7 @@ export function AdminMailPage() {
                 actions={[
                   { key: "webmail", label: "Open webmail", icon: <MailOutlined />, loading: webmail.isLaunching(row.id), onClick: () => webmail.launch(row.id) },
                   { key: "edit", label: "Edit mailbox", icon: <EditOutlined />, onClick: () => setEditTarget(row) },
-                  { key: "rotate", label: "Rotate password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: t("adminmailpage.mailbox_password") }) },
+                  { key: "rotate", label: "Change password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: t("adminmailpage.mailbox_password") }) },
                   {
                     key: "delete",
                     label: "Delete",

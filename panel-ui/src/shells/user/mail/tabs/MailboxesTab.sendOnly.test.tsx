@@ -8,6 +8,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailboxesTab } from "./MailboxesTab";
+import i18n from "../../../../i18n";
 
 vi.mock("../../../../apiClient", () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -68,7 +69,7 @@ describe("MailboxesTab — accounts on a domain whose mail is hosted elsewhere",
     expect(within(sendRow).queryByRole("button", { name: /Webmail/ })).toBeNull();
 
     fireEvent.click(within(sendRow).getByRole("button", { name: "More actions" }));
-    await screen.findByRole("menuitem", { name: /Rotate password/ });
+    await screen.findByRole("menuitem", { name: /Change password/ });
     expect(screen.queryByRole("menuitem", { name: /Automatic replies/ })).toBeNull();
   });
 
@@ -79,5 +80,20 @@ describe("MailboxesTab — accounts on a domain whose mail is hosted elsewhere",
 
     fireEvent.click(within(hereRow).getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: /Automatic replies/ })).toBeInTheDocument();
+  });
+});
+
+describe("MailboxesTab Hebrew row actions", () => {
+  it("shows the password action in Hebrew", async () => {
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage("he");
+    try {
+      renderTab();
+      const row = await rowOf("alice@example.com");
+      fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+      expect(await screen.findByRole("menuitem", { name: "החלפת סיסמה" })).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
   });
 });

@@ -15,6 +15,7 @@
 // is surfaced through a single tested path no matter which surface produced it.
 
 import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Progress, Tag, Tooltip } from "antd";
 
 import { useMintMailboxSSO, useRotateMailboxPassword } from "../../hooks/useMailboxes";
@@ -154,10 +155,8 @@ export interface MailboxReveal {
   title: string;
 }
 
-// TODO(i18n): the success/error toast strings below are hardcoded English,
-// matching the (already-untranslated) strings this replaced across the three
-// surfaces. A future i18n sweep should route them through `t(...)`.
 export function useMailboxPasswordReset() {
+  const { t } = useTranslation();
   const rotateMutation = useRotateMailboxPassword();
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [reveal, setReveal] = useState<MailboxReveal | null>(null);
@@ -179,24 +178,24 @@ export function useMailboxPasswordReset() {
           setReveal({
             email: args.email,
             password: resp.password,
-            title: args.title ?? "New mailbox password",
+            title: args.title ?? t("mailboxes.actions.new_password"),
           });
         } else {
           // Custom password accepted — nothing to reveal.
-          feedback.message.success("Password rotated");
+          feedback.message.success(t("mailboxes.actions.password_changed"));
         }
         return true;
       } catch (err) {
         feedback.message.error(
           (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
-            "Failed to rotate password",
+            t("mailboxes.actions.failed_to_change_password"),
         );
         return false;
       } finally {
         setRotatingId(null);
       }
     },
-    [rotateMutation],
+    [rotateMutation, t],
   );
 
   return {

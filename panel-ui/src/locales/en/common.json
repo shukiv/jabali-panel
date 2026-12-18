@@ -1939,6 +1939,25 @@
     "delivery_trail": "Delivery trail",
     "no_delivery_trail_found": "No delivery trail found"
   },
+  "mailboxes": {
+    "actions": {
+      "title": "Actions",
+      "webmail": "Webmail",
+      "open_webmail": "Open webmail for this mailbox",
+      "edit": "Edit",
+      "change_password": "Change password",
+      "new_password": "New mailbox password",
+      "automatic_replies": "Automatic replies",
+      "remove": "Remove",
+      "delete_title": "Delete {{email}}?",
+      "delete_description": "All mail in this mailbox will be removed. This cannot be undone.",
+      "delete": "Delete",
+      "mailbox_deleted": "Mailbox deleted",
+      "failed_to_delete": "Failed to delete",
+      "password_changed": "Password changed",
+      "failed_to_change_password": "Failed to change password"
+    }
+  },
   "mailboxestab": {
     "automatic_replies_active": "Automatic replies active",
     "leave_blank_to_auto_generate_auto_generated": "Leave blank to auto-generate. Auto-generated passwords are shown exactly once.",
