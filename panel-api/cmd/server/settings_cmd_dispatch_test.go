@@ -215,16 +215,15 @@ func TestApplySideEffects_DockerTenantDisableNoRevert(t *testing.T) {
 	require.Empty(t, repo.upserts, "disable failure must not revert")
 }
 
-// TestApplySideEffects_UnsettableModulesSkippedByCLI: dns/mail/quota/security
-// still have no CLI setters. Even if before/after differ on those flags, the
-// CLI dispatches nothing for them.
-func TestApplySideEffects_UnsettableModulesSkippedByCLI(t *testing.T) {
+// TestApplySideEffects_NonFTPModulesSkippedByCLI: dns/mail/quota/security stay
+// REST-only, so changes to those flags must not dispatch from the CLI.
+func TestApplySideEffects_NonFTPModulesSkippedByCLI(t *testing.T) {
 	calls := stubSettingsDispatch(t, nil)
 	before := models.ServerSettings{DNSEnabled: true, MailEnabled: true, QuotaEnabled: true, SecurityEnabled: true}
-	after := before
+	after := models.ServerSettings{}
 	err := applySettingsSideEffects(context.Background(), applyCmd(), nil, &after, before)
 	require.NoError(t, err)
-	require.Empty(t, *calls, "unsettable modules must not dispatch from the CLI")
+	require.Empty(t, *calls, "non-FTP module transitions must not dispatch from the CLI")
 }
 
 // A hostname change through `jabali settings set hostname=` applies the same

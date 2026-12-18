@@ -39,8 +39,8 @@ type ModuleEffect struct {
 // non-nil Call is dispatched by the adapter under its own policy (REST detached
 // best-effort, CLI synchronous). The module never dispatches.
 //
-// CLI adapters consume {Postgres, Docker, DockerTenant, Python}, plus any
-// generic module or FTPReapply transition for which they expose setters.
+// The CLI consumes {Postgres, Docker, DockerTenant, Python}, the ftp entry of
+// Modules, and FTPReapply. dns/mail/quota/security remain REST-only.
 type ModulePlan struct {
 	Postgres     Effect
 	Docker       Effect // Docker marketplace engine

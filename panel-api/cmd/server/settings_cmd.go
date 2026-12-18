@@ -225,9 +225,8 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 	// with the REST PATCH. The CLI dispatches the subset it has setters for —
 	// postgres, docker marketplace, tenant docker, python — synchronously (unlike
 	// REST's best-effort goroutines) so the operator sees each result inline; the
-	// execution policy stays this adapter's. The generic module loop and FTP
-	// config-reapply are consumed here too; dns/mail/quota/security still have no
-	// CLI setters and remain no-ops (like nginx cache in JAB-290).
+	// execution policy stays this adapter's. The CLI consumes the ftp entry of
+	// the generic module loop and FTPReapply; dns/mail/quota/security stay REST-only.
 	plan := settingsops.ModuleEffects(&before, s)
 
 	if call := plan.Postgres.Call; call != nil {
@@ -291,6 +290,10 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 		return nil
 	}
 	for _, module := range plan.Modules {
+		// REST checks through the agent that DNS is installed and running before mail enable; CLI skips non-FTP transitions until setters add those checks.
+		if module.Key != "ftp" {
+			continue
+		}
 		if err := applyModuleCall(module.Key, module.Call); err != nil {
 			return err
 		}
