@@ -14,7 +14,7 @@
 ## Actions
 
 - **Create** — opens the create wizard. Pick the local part, the domain, the quota (within your package's per-mailbox cap), and either supply a password or let the panel generate one (shown once on the success page).
-- **Change password** — generates a new strong password and shows it once; copy it then. To set a password of your choice, ask your admin (the API and `jabali mailbox passwd --password` accept one).
+- **Change password** — generates a new strong password and shows it once; copy it then. A mailbox's user can also pick their own password, with the current one, on the [mailbox password page](../mail.md#mailbox-password-page).
 
 A password you supply needs at least 8 characters and at most 72 bytes. The API and the `jabali mailbox` commands refuse anything else (`422 weak_password`). The panel stores a bcrypt hash of it, plus an encrypted copy used only for one-click webmail sign-in.
 
