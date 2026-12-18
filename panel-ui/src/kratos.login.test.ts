@@ -8,7 +8,14 @@
 import axios from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { initLoginFlow, kratosClient, SessionNotLinkedError } from "./kratos";
+import {
+  initLoginFlow,
+  kratosClient,
+  kratosURL,
+  SessionNotLinkedError,
+  submitLoginFlow,
+  type KratosFlow,
+} from "./kratos";
 
 const alreadyLoggedIn = {
   response: { status: 400, data: { error: { id: "session_already_available" } } },
@@ -71,5 +78,32 @@ describe("initLoginFlow with a session the panel can't use", () => {
     await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(assign.mock.calls[0][0]).toBe("/.ory/self-service/login/browser?aal=aal2&return_to=x");
     expect(me).not.toHaveBeenCalled();
+  });
+});
+
+describe("Kratos URLs", () => {
+  it("moves absolute Kratos URLs to the browser origin and preserves non-URLs", () => {
+    expect(kratosURL("https://panel.example.com:8443/login?flow=1#x")).toBe(`${window.location.origin}/login?flow=1#x`);
+    expect(kratosURL("/.ory/login?flow=1")).toBe("/.ory/login?flow=1");
+    expect(kratosURL("not a url")).toBe("not a url");
+  });
+  it("posts an absolute flow action on the browser origin", async () => {
+    const post = vi
+      .spyOn(kratosClient, "post")
+      .mockResolvedValue({ data: { session: { id: "s" } } });
+    const flow = {
+      id: "f",
+      type: "browser",
+      expires_at: "",
+      issued_at: "",
+      request_url: "",
+      ui: {
+        action: "https://panel.example.com:8443/.ory/self-service/login?flow=f",
+        method: "POST",
+        nodes: [],
+      },
+    } as KratosFlow;
+    await submitLoginFlow(flow, { method: "password" });
+    expect(post).toHaveBeenCalledWith(`${window.location.origin}/.ory/self-service/login?flow=f`, { method:"password" });
   });
 });

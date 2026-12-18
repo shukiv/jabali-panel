@@ -273,17 +273,18 @@ func TestServerSettingsPatch_PartialUpdate(t *testing.T) {
 	t.Parallel()
 
 	existing := &models.ServerSettings{
-		ID:              1,
-		Hostname:        "old.example.com",
-		PublicIPv4:      "192.0.2.1",
-		PublicIPv6:      "2001:db8::1",
-		NS1Name:         "ns1.example.com",
-		NS1IPv4:         "192.0.2.1",
-		NS2Name:         "ns2.example.com",
-		NS2IPv4:         "192.0.2.2",
-		AdminEmail:      "admin@example.com",
-		SSHPort:         22,
-		SSHPasswordAuth: false,
+		ID:                  1,
+		Hostname:            "old.example.com",
+		PanelExtraHostnames: "alias.example.org",
+		PublicIPv4:          "192.0.2.1",
+		PublicIPv6:          "2001:db8::1",
+		NS1Name:             "ns1.example.com",
+		NS1IPv4:             "192.0.2.1",
+		NS2Name:             "ns2.example.com",
+		NS2IPv4:             "192.0.2.2",
+		AdminEmail:          "admin@example.com",
+		SSHPort:             22,
+		SSHPasswordAuth:     false,
 	}
 
 	mockRepo := &mockServerSettingsRepo{}
@@ -311,6 +312,7 @@ func TestServerSettingsPatch_PartialUpdate(t *testing.T) {
 	// Other fields should remain unchanged
 	assert.Equal(t, existing.PublicIPv4, respBody.PublicIPv4)
 	assert.Equal(t, existing.AdminEmail, respBody.AdminEmail)
+	assert.Equal(t, "alias.example.org", respBody.PanelExtraHostnames)
 }
 
 func TestServerSettingsPatch_InvalidHostname(t *testing.T) {

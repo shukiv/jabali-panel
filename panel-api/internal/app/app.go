@@ -527,7 +527,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 	if cfg.Auth.Kratos.PublicURL != "" {
 		deps.KratosClient = kratosclient.NewClient(cfg.Auth.Kratos.PublicURL, cfg.Auth.Kratos.AdminURL)
 
-		if err := RegisterKratosProxy(r, cfg.Auth.Kratos.PublicURL, rl, deps.Log); err != nil {
+		if err := RegisterKratosProxy(r, cfg.Auth.Kratos.PublicURL, rl, deps.Log, deps.ServerSettings); err != nil {
 			deps.Log.Error("registering Kratos reverse proxy failed; login will be broken",
 				"err", err, "public_url", cfg.Auth.Kratos.PublicURL)
 		}

@@ -10,6 +10,7 @@ import {
   flowHasPasskeyLogin,
   flowHasWebauthn2faLogin,
   flowHasWebauthnEnrol,
+  PasskeyWrongHostError,
   passkeyEnrolFields,
   passkeyLoginFields,
   webauthn2faLoginFields,
@@ -319,5 +320,54 @@ describe("webauthn 2FA (security keys, AAL2)", () => {
     expect(body.id).toBe("wk-new");
     expect(body.response.attestationObject).toBe(bufferEncode(u8(1)));
     expect(await webauthnEnrolFields(nodeFlow("webauthn", "other", "{}"), "x")).toBeNull();
+  });
+});
+
+describe("relying-party hostname", () => {
+  const realLocation = window.location;
+  afterEach(() =>
+    Object.defineProperty(window, "location", { configurable: true, value: realLocation }),
+  );
+  it("rejects a different hostname before calling the browser API", async () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { hostname: "alias.example.org" },
+    });
+    const get = vi.fn();
+    Object.defineProperty(navigator, "credentials", { configurable: true, value: { get } });
+    const flow = loginFlow("AQID");
+    flow.ui.nodes[0].attributes.value = JSON.stringify({ publicKey: { challenge: "AQID", rpId: "panel.example.com" } });
+    await expect(passkeyLoginFields(flow)).rejects.toBeInstanceOf(PasskeyWrongHostError);
+    expect(get).not.toHaveBeenCalled();
+  });
+  it("rejects a different creation rp id before calling the browser API", async () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { hostname: "alias.example.org" },
+    });
+    const create = vi.fn();
+    Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
+    const flow = enrolFlow({
+      publicKey: {
+        challenge: "AQID",
+        rp: { id: "panel.example.com" },
+        user: { id: "AQID", name: "a", displayName: "A" },
+      },
+    });
+    await expect(passkeyEnrolFields(flow)).rejects.toBeInstanceOf(PasskeyWrongHostError);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each(["panel.example.com", "login.panel.example.com"])("allows %s", async (hostname) => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { hostname },
+    });
+    const get = vi.fn().mockResolvedValue(null);
+    Object.defineProperty(navigator, "credentials", { configurable: true, value: { get } });
+    const flow = loginFlow("AQID");
+    flow.ui.nodes[0].attributes.value = JSON.stringify({ publicKey: { challenge: "AQID", rpId: "panel.example.com" } });
+    await expect(passkeyLoginFields(flow)).rejects.not.toBeInstanceOf(PasskeyWrongHostError);
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });

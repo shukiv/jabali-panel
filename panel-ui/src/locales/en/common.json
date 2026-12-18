@@ -109,7 +109,8 @@
     "passkeyError": "Passkey sign-in was cancelled or failed. Try again, or use your password.",
     "orDivider": "or",
     "webauthnSignIn": "Use your security key",
-    "webauthnError": "Security-key sign-in was cancelled or failed. Try again."
+    "webauthnError": "Security-key sign-in was cancelled or failed. Try again.",
+    "passkeyWrongHost": "Passkeys work only at {{host}}. Here, sign in with your password and authenticator code, or open the panel at {{host}}."
   },
   "menu": {
     "profile": "Profile",
@@ -1573,7 +1574,8 @@
     "security": "Security",
     "security_settings_unavailable_while_acting_a": "Security settings unavailable while acting as another user",
     "user_id": "User ID",
-    "username": "Username"
+    "username": "Username",
+    "passkeyWrongHost": "Passkeys can be added only at {{host}}."
   },
   "myprofilebackupcard": {
     "destination": "Destination"

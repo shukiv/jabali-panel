@@ -52,3 +52,11 @@ Hostnames under reserved TLDs (`.local`, `.localhost`, `.test`, `.example`, `.in
 ## Audit
 
 Each change writes a structured audit row with the old and new hostnames.
+
+## Extra hostnames (proxy or tunnel)
+
+An extra hostname lets people reach the panel through a proxy or tunnel under another name. Set it with `jabali settings set panel_extra_hostnames=panel.example.org`. Separate multiple names with commas; at most five are allowed. Set the value to empty to turn the feature off.
+
+The panel certificate covers only the main hostname. Serve an extra hostname through a proxy or tunnel that terminates TLS and passes the original `Host` header through to `https://127.0.0.1:8443`. Password and authenticator-code sign-in and the rest of the panel work on the extra hostname. Changes take effect within about five seconds and do not require a restart.
+
+Passkeys work only on the main hostname. A user whose only second factor is a passkey must sign in on the main hostname. Password-reset and verification links in email continue to point at the main hostname. Login rate limits count per client address; if the proxy does not pass the visitor's address, all users of the extra hostname share one limit.

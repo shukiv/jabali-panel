@@ -198,3 +198,16 @@ func TestSettableKeys_MailExchange(t *testing.T) {
 		t.Fatal("an unknown value was accepted")
 	}
 }
+
+func TestPanelExtraHostnamesSetting(t *testing.T) {
+	s := &models.ServerSettings{Hostname: "panel.example.com"}
+	if err := settableKeys["panel_extra_hostnames"].apply(s, " Alias.Example.org.,alias.example.org "); err != nil {
+		t.Fatal(err)
+	}
+	if s.PanelExtraHostnames != "alias.example.org" {
+		t.Fatalf("got %q", s.PanelExtraHostnames)
+	}
+	if err := settableKeys["panel_extra_hostnames"].apply(s, "panel.example.com"); err == nil {
+		t.Fatal("expected invalid hostname error")
+	}
+}

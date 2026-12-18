@@ -480,6 +480,17 @@ var settableKeys = map[string]settingDef{
 			return nil
 		},
 	},
+	"panel_extra_hostnames": settingDef{
+		help: "extra hostnames that serve the panel through a proxy or tunnel, comma-separated; empty turns it off",
+		apply: func(s *models.ServerSettings, raw string) error {
+			v, err := settingsops.NormalizePanelExtraHostnames(raw, s.Hostname)
+			if err != nil {
+				return err
+			}
+			s.PanelExtraHostnames = v
+			return nil
+		},
+	},
 	"default_package": settingDef{
 		help: "hosting package (name or ID) a migration gives a user it creates without a target package; empty = none",
 		apply: func(s *models.ServerSettings, raw string) error {

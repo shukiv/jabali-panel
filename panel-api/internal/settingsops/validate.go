@@ -27,6 +27,11 @@ func Validate(s *models.ServerSettings) error {
 	if s.Hostname != "" && !isValidHostname(s.Hostname) {
 		return fmt.Errorf("invalid hostname")
 	}
+	if s.PanelExtraHostnames != "" {
+		if _, err := NormalizePanelExtraHostnames(s.PanelExtraHostnames, s.Hostname); err != nil {
+			return fmt.Errorf("panel_extra_hostnames: %w", err)
+		}
+	}
 	// GH #836: preview base must be a bare hostname (the wildcard label
 	// is implied; NormalizePreviewBase already stripped "*." and case).
 	if s.PreviewBase != "" && !isValidHostname(s.PreviewBase) {
