@@ -27,7 +27,7 @@ The DB user is created in the engine via the agent.
 
 ## Changing a DB user's password
 
-Per-row **Change password**. Generates a new password (shown once) or accepts a supplied one. Existing connections using the old password remain authenticated until they disconnect; new connection attempts must use the new password.
+Per-row **Rotate** (key icon). It generates a new strong password and shows it once; you can't choose the password. Existing connections using the old password remain authenticated until they disconnect; new connection attempts must use the new password.
 
 After changing a DB user's password, update every application config that references it. Forgetting one application means the app starts failing on its next DB connect.
 

@@ -6,7 +6,7 @@ Mail is an optional module (Server Settings → Modules). It needs the DNS modul
 
 ## Per-mailbox
 
-- Authentication: per-mailbox password, bcrypt-hashed in the panel's database. Stalwart reads it through a read-only SQL directory, so the password is changed in the panel: **Rotate password** on the mailbox (Mail → a domain → Mailboxes), by the account owner or an admin, or by the mailbox's user on the [mailbox password page](#mailbox-password-page). Webmail's password change is refused.
+- Authentication: per-mailbox password, bcrypt-hashed in the panel's database. Stalwart reads it through a read-only SQL directory, so the password is changed in the panel: **Change password** on the mailbox (Mail → a domain → Mailboxes), by the account owner or an admin, or by the mailbox's user on the [mailbox password page](#mailbox-password-page). Webmail's password change is refused.
 - Quota: per-mailbox MiB, enforced by Stalwart.
 - Webmail: **Bulwark** at `https://mail.<domain>/`. Its sign-in page asks for the address and password only: it always signs in to this server, so it has no JMAP server field. One-click SSO from a mailbox (Mail Domains → a domain → Accounts) uses the self-deleting `jabali-sso-*.php` file (not the earlier magic-link/mu-plugin approach, which failed).
 - IMAP / SMTP submission: `imap.<panel-hostname>:993` (TLS), `smtp.<panel-hostname>:465` (TLS) or `:587` (STARTTLS).
