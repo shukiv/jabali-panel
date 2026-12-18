@@ -15,6 +15,8 @@ example). For them, turn on **Also serve the API on port 443** on this page. It
 serves only the signed `/api/v1/automation/` routes on `:443`; everything else
 stays on `:8443`.
 
+From the command line: `jabali settings set automation_api_public_enabled=true` (or `false`); the panel applies it within a minute.
+
 ## Minting a token
 
 Click **Create token**, give it a name, pick its scopes, and click **Generate**.
