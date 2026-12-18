@@ -17,6 +17,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -129,6 +130,7 @@ func (h *adminAutoTokensHandler) create(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "name_taken", "detail": "An automation token with this name already exists. Revoked tokens keep their name, so choose another name."})
 			return
 		}
+		slog.Error("admin automation tokens: create failed", "token_id", tok.ID, "err", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
