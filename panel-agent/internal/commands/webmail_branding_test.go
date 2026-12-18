@@ -8,7 +8,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // systemdUnquote reads a double-quoted EnvironmentFile value the way systemd
@@ -278,4 +280,41 @@ func TestBrandingLogoURL_DescriptorHandoffs(t *testing.T) {
 			t.Fatalf("destination contents = %q", copied)
 		}
 	})
+}
+
+func TestBrandingLogoURL_SkipsFIFO(t *testing.T) {
+	tmp := t.TempDir()
+	panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+	if err := os.MkdirAll(panelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(publicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(panelDir, "light.svg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(publicDir, "jabali-mail-light.svg"), []byte("default"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origPanel, origPublic := panelBrandingDir, webmailPublicBranding
+	panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+	t.Cleanup(func() { panelBrandingDir, webmailPublicBranding = origPanel, origPublic })
+
+	result := make(chan string, 1)
+	go func() { result <- brandingLogoURL(context.Background(), "light") }()
+	select {
+	case got := <-result:
+		if got != "/branding/jabali-mail-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("brandingLogoURL blocked opening FIFO")
+	}
+	if _, err := os.Lstat(filepath.Join(publicDir, "jabali-brand-light.svg")); !os.IsNotExist(err) {
+		t.Fatalf("operator logo was written; Lstat error = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(publicDir, "jabali-brand-light.png")); !os.IsNotExist(err) {
+		t.Fatalf("operator logo was written; Lstat error = %v", err)
+	}
 }

@@ -80,7 +80,7 @@ func TestDBPgBackup_IgnoresRequestedPathAndCreatesScopedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := result.(dbPgBackupResponse)
-	if response.Path == link || !regexp.MustCompile(`^jabali-db-backup-[0-9a-f]{24}\.sql$`).MatchString(filepath.Base(response.Path)) {
+	if response.Path == link || !regexp.MustCompile(`^jabali-pgdb-backup-[0-9a-f]{24}\.sql$`).MatchString(filepath.Base(response.Path)) {
 		t.Fatalf("response path = %q", response.Path)
 	}
 	after, err := os.Stat(outside)

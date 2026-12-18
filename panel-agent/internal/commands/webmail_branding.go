@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
@@ -236,7 +237,8 @@ func brandingLogoURL(ctx context.Context, variant string) string {
 	// Operator logo: /var/lib/jabali-panel/branding/{variant}.{svg,png}
 	for _, ext := range []string{".svg", ".png"} {
 		srcName := variant + ext
-		f, openErr := srcScope.OpenInScope(filepath.Join(panelBrandingDir, srcName), os.O_RDONLY, 0)
+		// Nonblocking open lets the regular-file check skip a FIFO without hanging.
+		f, openErr := srcScope.OpenInScope(filepath.Join(panelBrandingDir, srcName), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if openErr == nil {
 			info, statErr := f.Stat()
 			if statErr != nil || !info.Mode().IsRegular() {

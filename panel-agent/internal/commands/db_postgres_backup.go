@@ -76,7 +76,7 @@ func dbPgBackupHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if _, err := rand.Read(buf); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to generate backup path"}
 	}
-	name := fmt.Sprintf("jabali-db-backup-%s.sql", hex.EncodeToString(buf))
+	name := fmt.Sprintf("jabali-pgdb-backup-%s.sql", hex.EncodeToString(buf))
 	backupPath := dbBackupStagingDir + "/" + name
 
 	// JAB-244 admission: shared dump slots (per-db cap 1, host-wide 2) keyed
