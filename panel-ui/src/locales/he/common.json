@@ -645,6 +645,25 @@
     "remove": "הסרה",
     "type": "סוג"
   },
+  "mailboxes": {
+    "actions": {
+      "title": "פעולות",
+      "webmail": "דואר בדפדפן",
+      "open_webmail": "פתיחת הדואר בדפדפן עבור תיבה זו",
+      "edit": "עריכה",
+      "change_password": "החלפת סיסמה",
+      "new_password": "סיסמה חדשה לתיבת הדואר",
+      "automatic_replies": "מענה אוטומטי",
+      "remove": "הסרה",
+      "delete_title": "למחוק את {{email}}?",
+      "delete_description": "כל הדואר בתיבה זו יימחק. לא ניתן לבטל פעולה זו.",
+      "delete": "מחיקה",
+      "mailbox_deleted": "תיבת הדואר נמחקה",
+      "failed_to_delete": "המחיקה נכשלה",
+      "password_changed": "הסיסמה הוחלפה",
+      "failed_to_change_password": "החלפת הסיסמה נכשלה"
+    }
+  },
   "mailboxestab": {
     "new_password": "סיסמה חדשה",
     "no_mailboxes_yet": "אין עדיין תיבות דואר",

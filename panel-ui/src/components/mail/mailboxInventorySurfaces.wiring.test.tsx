@@ -27,7 +27,7 @@ const tenantSrc = readFileSync(
 
 describe("AdminMailPage password rotate wiring", () => {
   it("rotates on one click via the shared hook (no reset form modal)", () => {
-    expect(adminSrc).toContain('label: "Rotate password"');
+    expect(adminSrc).toContain('label: "Change password"');
     expect(adminSrc).toContain("rotatePassword({ id: row.id, email: row.email");
   });
 
@@ -40,7 +40,7 @@ describe("AdminMailPage password rotate wiring", () => {
 
 describe("MailboxesTab (tenant) rotate + delete wiring", () => {
   it("rotates on one click via the shared hook (no reset form modal)", () => {
-    expect(tenantSrc).toContain('label: "Rotate password"');
+    expect(tenantSrc).toContain('label: t("mailboxes.actions.change_password")');
     expect(tenantSrc).toContain("rotatePassword({ id: row.id, email: row.email");
     expect(tenantSrc).not.toContain("PasswordInput");
   });
@@ -49,7 +49,7 @@ describe("MailboxesTab (tenant) rotate + delete wiring", () => {
     // Retired: the copied `feedback.modal.confirm({ ... onOk })` delete flow.
     expect(tenantSrc).not.toContain("feedback.modal.confirm");
     // Present: the same declarative `confirm:` prop the other two surfaces use.
-    expect(tenantSrc).toContain('okText: "Delete" }');
+    expect(tenantSrc).toContain('okText: t("mailboxes.actions.delete")');
     expect(tenantSrc).toContain("confirm: {");
   });
 });

@@ -2,7 +2,7 @@
 //
 // Lists mailboxes from all user domains in a single table. Extracted from
 // the original UserMailboxesPage. Merges results from per-domain list queries
-// client-side and provides password rotation, SSO mint, and delete actions.
+// client-side and provides password changes, SSO mint, and delete actions.
 import { useTranslation } from "react-i18next";
 import { useMemo, useState } from "react";
 import { Button, Empty, Skeleton, Space, Tag, Tooltip, Typography } from "antd";
@@ -359,26 +359,26 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
             render: (disabled: boolean) => renderMailboxStatus(disabled),
           },
           {
-            title: "Actions",
+            title: t("mailboxes.actions.title"),
             width: 120,
             render: (_, row) => (
               <RowActions
                 actions={[
                   {
                     key: "webmail",
-                    label: "Webmail",
+                    label: t("mailboxes.actions.webmail"),
                     icon: <MailOutlined />,
-                    tooltip: "Open webmail for this mailbox",
+                    tooltip: t("mailboxes.actions.open_webmail"),
                     hidden: elsewhereDomainIds.has(row.domain_id),
                     loading: webmail.isLaunching(row.id),
                     onClick: () => webmail.launch(row.id),
                   },
-                  { key: "edit", label: "Edit", icon: <EditOutlined />, onClick: () => setEditTarget(row) },
-                  { key: "resetpw", label: "Rotate password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: "New mailbox password" }) },
-                  { key: "autoreply", label: "Automatic replies", icon: <ClockCircleOutlined />, hidden: elsewhereDomainIds.has(row.domain_id), onClick: () => setArTarget(row) },
+                  { key: "edit", label: t("mailboxes.actions.edit"), icon: <EditOutlined />, onClick: () => setEditTarget(row) },
+                  { key: "resetpw", label: t("mailboxes.actions.change_password"), icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: t("mailboxes.actions.new_password") }) },
+                  { key: "autoreply", label: t("mailboxes.actions.automatic_replies"), icon: <ClockCircleOutlined />, hidden: elsewhereDomainIds.has(row.domain_id), onClick: () => setArTarget(row) },
                   {
                     key: "remove",
-                    label: "Remove",
+                    label: t("mailboxes.actions.remove"),
                     icon: <DeleteOutlined />,
                     danger: true,
                     // Shared RowActions confirm modal (the other two inventories
@@ -386,15 +386,15 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
                     onClick: async () => {
                       try {
                         await deleteMutation.mutateAsync({ id: row.id, domainId: row.domain_id });
-                        feedback.message.success("Mailbox deleted");
+                        feedback.message.success(t("mailboxes.actions.mailbox_deleted"));
                       } catch (err) {
                         const msg =
                           (err as { response?: { data?: { detail?: string } } })?.response?.data
-                            ?.detail ?? "Failed to delete";
+                            ?.detail ?? t("mailboxes.actions.failed_to_delete");
                         feedback.message.error(msg);
                       }
                     },
-                    confirm: { title: `Delete ${row.email}?`, description: "All mail in this mailbox will be removed. This cannot be undone.", okText: "Delete" },
+                    confirm: { title: t("mailboxes.actions.delete_title", { email: row.email }), description: t("mailboxes.actions.delete_description"), okText: t("mailboxes.actions.delete") },
                   },
                 ]}
               />
