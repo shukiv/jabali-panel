@@ -107,7 +107,7 @@ Docketed in the post-merge follow-up list. If an operator files a complaint that
 ## Security posture
 
 - Delete-protect enforced at two layers: repository (typed `ErrCannotDeletePanelPrimary`) and API (HTTP 403 with `panel_primary_protected` code). Operator CANNOT accidentally delete via the UI or a normal API call. A malicious operator with direct DB access can still bypass via raw SQL — that's a higher-privilege attack surface than M6.4 is scoped to defend.
-- DKIM private key at `/etc/jabali-panel/dkim/<hostname>.key` is `0600 jabali:jabali` per M6 convention. No change in M6.4.
+- DKIM private key at `/etc/jabali-panel/dkim/<hostname>.key` is `0600 root:root` per M6 convention. No change in M6.4.
 - The self-signed cert's new `mail.<hostname>` SAN doesn't expand attack surface — same cert, same key, one more hostname it vouches for.
 - Cert regeneration triggers a panel-api process restart (Go HTTP servers don't SIGHUP-reload their cert). Restart window is ~100ms. Cert rotation during install is the only scheduled trigger.
 
