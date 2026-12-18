@@ -44,7 +44,7 @@ export function bufferEncode(value: ArrayBuffer | null | undefined): string {
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-// Is WebAuthn usable in this browser at all?
+// A passkey is bound to its rp.id, so a ceremony on another hostname can only fail.
 export class PasskeyWrongHostError extends Error {
   constructor(public readonly rpId: string) {
     super(`Passkeys work only at ${rpId}`);
@@ -52,6 +52,7 @@ export class PasskeyWrongHostError extends Error {
   }
 }
 
+// Reject passkey ceremonies on hostnames outside the relying party's scope.
 function ensureRelyingPartyHost(rpId: string | undefined): void {
   if (!rpId) return;
   const hostname = window.location.hostname.toLowerCase();
@@ -61,6 +62,7 @@ function ensureRelyingPartyHost(rpId: string | undefined): void {
   }
 }
 
+// Is WebAuthn usable in this browser at all?
 export function webauthnSupported(): boolean {
   return typeof window !== "undefined" && !!window.PublicKeyCredential;
 }
