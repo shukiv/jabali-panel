@@ -1,7 +1,9 @@
 package commands
 
 // migration_pull_mail_shadow.go — copy a cPanel account's mail password files
-// from the migration source into the job's staging dir.
+// from the migration source into the job's staging dir. The copy and sweep run
+// in root's own staging; the result is placed into the job dir and handed over
+// by descriptor.
 //
 // cPanel keeps each mailbox's password hash in <home>/etc/<domain>/shadow
 // (`local:hash:…`). The panel's import reads them to keep a mailbox's source
@@ -11,15 +13,14 @@ package commands
 //
 // Everything about the copy is fixed here, not by the caller:
 //   - source: <src_home>/etc/, where src_home is /home[N]/<src_account>;
-//   - destination: <staging>/<job_id>/mail-shadow/, created 0700, files 0600,
-//     handed to the job dir's owner (the panel) once the copy is swept;
+//   - copy and sweep: root's own staging; the result is placed in
+//     <staging>/<job_id>/mail-shadow/ and handed to the job dir's owner by
+//     descriptor, with the directory created 0700 and files 0600;
 //   - filters: one level of directories, and in them only files named
 //     `shadow`, at most 1 MiB. No -l/-L/-D: a symlink or device on the source
 //     is skipped, never followed or recreated.
 //   - a root login runs the source side as the account (sourceRsyncAsOwner),
-//     so the copy reads only what the account itself can read. If <home>/etc
-//     were a symlink to /, a root-side read would copy the source's
-//     /etc/shadow; as the account it cannot.
+//     so the copy reads only what the account itself can read.
 //
 // The reply carries counts and directory names only, never file content.
 
@@ -28,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +80,11 @@ const (
 // A var so tests can point it at a temp dir.
 var mailShadowStagingRoot = migrationStagingRoot
 
+// Test seams for the root-only copy staging.
+var mailShadowRestoreStagingRoot = restoreStagingRoot
+var mailShadowEnsureRestoreStaging = ensureRestoreStaging
+var mailShadowLoadTransport = loadMigrationSSHTransport
+
 // mailShadowSrcHomeRe is the shape of a cPanel account home: /home, /home2,
 // /home3 … followed by the account name.
 var mailShadowSrcHomeRe = regexp.MustCompile(`^/home[0-9]*/[^/]+$`)
@@ -97,19 +104,32 @@ func migrationPullMailShadowHandler(ctx context.Context, raw json.RawMessage) (a
 		return nil, aerr
 	}
 
-	destDir, aerr := prepareMailShadowDir(p.JobID)
+	jobFd, destFd, aerr := prepareMailShadowDir(p.JobID)
 	if aerr != nil {
 		return nil, aerr
 	}
-	// A failed copy leaves nothing behind.
+	defer unix.Close(jobFd)
+	defer unix.Close(destFd)
+	privDir := ""
 	done := false
 	defer func() {
+		if privDir != "" {
+			_ = os.RemoveAll(privDir)
+		}
 		if !done {
-			_ = os.RemoveAll(destDir)
+			_ = clearMailShadowDir(destFd)
+			_ = unix.Unlinkat(jobFd, mailShadowDirName, unix.AT_REMOVEDIR)
 		}
 	}()
+	if err := mailShadowEnsureRestoreStaging(); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore staging: " + err.Error()}
+	}
+	privDir, err := os.MkdirTemp(mailShadowRestoreStagingRoot(), "mail-shadow-"+p.JobID+"-*")
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "make private mail-shadow staging: " + err.Error()}
+	}
 
-	transport, aerr := loadMigrationSSHTransport(ctx, secretPath, p.Host, p.Port, p.ExpectedHostKey)
+	transport, aerr := mailShadowLoadTransport(ctx, secretPath, p.Host, p.Port, p.ExpectedHostKey)
 	if aerr != nil {
 		return nil, aerr
 	}
@@ -120,7 +140,7 @@ func migrationPullMailShadowHandler(ctx context.Context, raw json.RawMessage) (a
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: rpErr}
 	}
 	srcEtc := srcHome + "/etc"
-	args := mailShadowRsyncArgs(rsyncPathOpt, transport.SSHOpt, sshUser+"@"+p.Host, srcEtc, destDir)
+	args := mailShadowRsyncArgs(rsyncPathOpt, transport.SSHOpt, sshUser+"@"+p.Host, srcEtc, privDir)
 
 	subctx, cancel := context.WithTimeout(ctx, mailShadowTimeout)
 	defer cancel()
@@ -140,11 +160,14 @@ func migrationPullMailShadowHandler(ctx context.Context, raw json.RawMessage) (a
 		}
 	}
 
-	res, sErr := sweepMailShadowDir(destDir)
+	res, sErr := sweepMailShadowDir(privDir)
 	if sErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "sweep " + mailShadowDirName + ": " + sErr.Error()}
 	}
-	if cErr := handMailShadowToJobOwner(p.JobID); cErr != nil {
+	if cErr := copyMailShadowInto(privDir, destFd); cErr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "copy into " + mailShadowDirName + ": " + cErr.Error()}
+	}
+	if cErr := handMailShadowToJobOwner(jobFd, destFd); cErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: "hand " + mailShadowDirName + " to the job dir's owner: " + cErr.Error()}
 	}
@@ -226,24 +249,24 @@ func validMailShadowHost(h string) bool {
 // The job dir must already exist as a real directory. An earlier run's
 // mail-shadow dir is removed first so no stale hash survives; a mail-shadow
 // that is a symlink or anything but a directory is refused.
-func prepareMailShadowDir(jobID string) (string, *agentwire.AgentError) {
+func prepareMailShadowDir(jobID string) (int, int, *agentwire.AgentError) {
 	root := canonicalizeRootPrefix(mailShadowStagingRoot, migrationStagingRoot)
 	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	rootFd, err := unix.Open(root, dirFlags, 0)
 	if err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
 			Message: fmt.Sprintf("staging root %s: %v", root, err)}
 	}
 	defer unix.Close(rootFd)
 	jobFd, err := unix.Openat(rootFd, jobID, dirFlags, 0)
 	if err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
 			Message: fmt.Sprintf("job staging dir %s/%s missing or not a directory: %v", root, jobID, err)}
 	}
-	defer unix.Close(jobFd)
 	// Refuse before anything is copied: the files go to this dir's owner.
 	if _, _, err := mailShadowJobOwner(rootFd, jobFd); err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: err.Error()}
+		unix.Close(jobFd)
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: err.Error()}
 	}
 
 	dest := filepath.Join(root, jobID, mailShadowDirName)
@@ -251,33 +274,50 @@ func prepareMailShadowDir(jobID string) (string, *agentwire.AgentError) {
 	switch err := unix.Fstatat(jobFd, mailShadowDirName, &st, unix.AT_SYMLINK_NOFOLLOW); {
 	case err == nil:
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-			return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
+			unix.Close(jobFd)
+			return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
 				Message: fmt.Sprintf("refusing: %s exists and is not a directory", dest)}
 		}
-		if rmErr := os.RemoveAll(dest); rmErr != nil {
-			return "", &agentwire.AgentError{Code: agentwire.CodeInternal,
-				Message: fmt.Sprintf("remove earlier %s: %v", dest, rmErr)}
+		oldFd, openErr := unix.Openat(jobFd, mailShadowDirName, dirFlags, 0)
+		if openErr != nil {
+			unix.Close(jobFd)
+			return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("open earlier %s: %v", dest, openErr)}
+		}
+		if rmErr := clearMailShadowDir(oldFd); rmErr != nil {
+			unix.Close(oldFd)
+			unix.Close(jobFd)
+			return -1, -1, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("remove earlier %s: %v", dest, rmErr)}
+		}
+		unix.Close(oldFd)
+		if err := unix.Unlinkat(jobFd, mailShadowDirName, unix.AT_REMOVEDIR); err != nil {
+			unix.Close(jobFd)
+			return -1, -1, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("remove earlier %s: %v", dest, err)}
 		}
 	case !errors.Is(err, unix.ENOENT):
-		return "", &agentwire.AgentError{Code: agentwire.CodeInternal,
+		unix.Close(jobFd)
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("stat %s: %v", dest, err)}
 	}
 	if err := unix.Mkdirat(jobFd, mailShadowDirName, 0o700); err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeInternal,
+		unix.Close(jobFd)
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("mkdir %s: %v", dest, err)}
 	}
 	// umask-proof: the dir holds password hashes.
 	dfd, err := unix.Openat(jobFd, mailShadowDirName, dirFlags, 0)
 	if err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeInternal,
+		unix.Close(jobFd)
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("open %s: %v", dest, err)}
 	}
-	defer unix.Close(dfd)
 	if err := unix.Fchmod(dfd, 0o700); err != nil {
-		return "", &agentwire.AgentError{Code: agentwire.CodeInternal,
+		unix.Close(dfd)
+		_ = unix.Unlinkat(jobFd, mailShadowDirName, unix.AT_REMOVEDIR)
+		unix.Close(jobFd)
+		return -1, -1, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("chmod %s: %v", dest, err)}
 	}
-	return dest, nil
+	return jobFd, dfd, nil
 }
 
 // mailShadowFchownat is unix.Fchownat; a var so tests can see the calls.
@@ -285,6 +325,145 @@ var mailShadowFchownat = unix.Fchownat
 
 // mailShadowFstat is unix.Fstat; a var so tests can report another owner.
 var mailShadowFstat = unix.Fstat
+
+func mailShadowNames(fd int) ([]string, error) {
+	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	d := os.NewFile(uintptr(dup), "mail-shadow")
+	if d == nil {
+		unix.Close(dup)
+		return nil, errors.New("invalid directory descriptor")
+	}
+	defer d.Close()
+	return d.Readdirnames(-1)
+}
+
+// clearMailShadowDir removes the one-level tree the copy creates. Unexpected
+// entries are refused so a stale tree with deeper content stays in place.
+func clearMailShadowDir(fd int) error {
+	names, err := mailShadowNames(fd)
+	if err != nil {
+		return err
+	}
+	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	// Validate the full tree before removing any of it.
+	for _, name := range names {
+		if !singleMailShadowName(name) {
+			return fmt.Errorf("refusing entry %q", name)
+		}
+		domFd, err := unix.Openat(fd, name, dirFlags, 0)
+		if err != nil {
+			return fmt.Errorf("open domain %s: %w", name, err)
+		}
+		children, err := mailShadowNames(domFd)
+		if err == nil {
+			for _, child := range children {
+				if child != "shadow" {
+					err = fmt.Errorf("refusing deeper entry %s/%s", name, child)
+					break
+				}
+				var st unix.Stat_t
+				if err = unix.Fstatat(domFd, child, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+					break
+				}
+				if st.Mode&unix.S_IFMT != unix.S_IFREG {
+					err = fmt.Errorf("refusing non-file %s/%s", name, child)
+					break
+				}
+			}
+		}
+		unix.Close(domFd)
+		if err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		domFd, err := unix.Openat(fd, name, dirFlags, 0)
+		if err != nil {
+			return fmt.Errorf("open domain %s: %w", name, err)
+		}
+		if err := unix.Unlinkat(domFd, "shadow", 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			unix.Close(domFd)
+			return err
+		}
+		unix.Close(domFd)
+		if err := unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func singleMailShadowName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
+}
+
+// copyMailShadowInto copies the swept one-level tree into the held directory
+// descriptor. Destination entries are created exclusively with private modes.
+func copyMailShadowInto(privDir string, dfd int) error {
+	entries, err := os.ReadDir(privDir)
+	if err != nil {
+		return fmt.Errorf("read private staging: %w", err)
+	}
+	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	for _, entry := range entries {
+		name := entry.Name()
+		if !singleMailShadowName(name) || !entry.IsDir() {
+			continue
+		}
+		if err := unix.Mkdirat(dfd, name, 0o700); err != nil {
+			return fmt.Errorf("make domain %s: %w", name, err)
+		}
+		domFd, err := unix.Openat(dfd, name, dirFlags, 0)
+		if err != nil {
+			return fmt.Errorf("open domain %s: %w", name, err)
+		}
+		err = copyMailShadowFile(filepath.Join(privDir, name, "shadow"), domFd)
+		unix.Close(domFd)
+		if err != nil {
+			return fmt.Errorf("copy domain %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func copyMailShadowFile(src string, domFd int) error {
+	in, err := unix.Open(src, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open source shadow: %w", err)
+	}
+	out, err := unix.Openat(domFd, "shadow", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		unix.Close(in)
+		return fmt.Errorf("create destination shadow: %w", err)
+	}
+	file := os.NewFile(uintptr(out), "shadow")
+	source := os.NewFile(uintptr(in), "source shadow")
+	_, copyErr := io.CopyN(file, source, mailShadowMaxBytes+1)
+	closeSourceErr := source.Close()
+	if closeSourceErr != nil {
+		_ = file.Close()
+		return fmt.Errorf("close source shadow: %w", closeSourceErr)
+	}
+	if copyErr != nil && !errors.Is(copyErr, io.EOF) {
+		_ = file.Close()
+		return fmt.Errorf("copy shadow: %w", copyErr)
+	}
+	if copyErr == nil {
+		_ = file.Close()
+		return fmt.Errorf("shadow exceeds %d bytes", mailShadowMaxBytes)
+	}
+	if err := unix.Fchmod(out, 0o600); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("chmod shadow: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close shadow: %w", err)
+	}
+	return nil
+}
 
 // mailShadowJobOwner returns the uid/gid the copied files are handed to: the
 // owner of the job dir, accepted only when it is root or the owner of the
@@ -311,7 +490,7 @@ func mailShadowJobOwner(rootFd, jobFd int) (int, int, error) {
 // call the tree is root's 0700, so nothing else can have changed it; every
 // chown is AT_SYMLINK_NOFOLLOW relative to a directory fd opened O_NOFOLLOW,
 // and the mail-shadow dir itself goes last.
-func handMailShadowToJobOwner(jobID string) error {
+func handMailShadowToJobOwner(jobFd, dfd int) error {
 	root := canonicalizeRootPrefix(mailShadowStagingRoot, migrationStagingRoot)
 	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	rootFd, err := unix.Open(root, dirFlags, 0)
@@ -319,27 +498,19 @@ func handMailShadowToJobOwner(jobID string) error {
 		return fmt.Errorf("staging root: %w", err)
 	}
 	defer unix.Close(rootFd)
-	jobFd, err := unix.Openat(rootFd, jobID, dirFlags, 0)
-	if err != nil {
-		return fmt.Errorf("job dir: %w", err)
-	}
-	defer unix.Close(jobFd)
 	uid, gid, err := mailShadowJobOwner(rootFd, jobFd)
 	if err != nil {
 		return err
 	}
 
-	dfd, err := unix.Openat(jobFd, mailShadowDirName, dirFlags, 0)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", mailShadowDirName, err)
-	}
-	d := os.NewFile(uintptr(dfd), mailShadowDirName)
-	defer d.Close()
-	names, err := d.Readdirnames(-1)
+	names, err := mailShadowNames(dfd)
 	if err != nil {
 		return fmt.Errorf("list %s: %w", mailShadowDirName, err)
 	}
 	for _, name := range names {
+		if !singleMailShadowName(name) {
+			return fmt.Errorf("invalid domain name %q", name)
+		}
 		domFd, err := unix.Openat(dfd, name, dirFlags, 0)
 		if err != nil {
 			return fmt.Errorf("open %s: %w", name, err)
@@ -353,7 +524,7 @@ func handMailShadowToJobOwner(jobID string) error {
 			return fmt.Errorf("chown %s: %w", name, cerr)
 		}
 	}
-	if err := mailShadowFchownat(jobFd, mailShadowDirName, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := mailShadowFchownat(dfd, ".", uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return fmt.Errorf("chown %s: %w", mailShadowDirName, err)
 	}
 	return nil
