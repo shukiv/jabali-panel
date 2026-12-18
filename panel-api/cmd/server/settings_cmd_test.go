@@ -222,6 +222,28 @@ func TestSettableKeys_MailExchange(t *testing.T) {
 	}
 }
 
+func TestSettableKeys_AutomationAPIPublicEnabled(t *testing.T) {
+	def, ok := settableKeys["automation_api_public_enabled"]
+	if !ok {
+		t.Fatal("automation_api_public_enabled missing from settableKeys")
+	}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{{"true", true}, {"false", false}, {"on", true}, {"off", false}} {
+		s := &models.ServerSettings{ID: 1, SSHPort: 22}
+		if err := def.apply(s, tc.raw); err != nil {
+			t.Fatalf("apply %q: %v", tc.raw, err)
+		}
+		if s.AutomationApiPublicEnabled != tc.want {
+			t.Fatalf("%q: AutomationApiPublicEnabled = %v, want %v", tc.raw, s.AutomationApiPublicEnabled, tc.want)
+		}
+	}
+	if err := def.apply(&models.ServerSettings{}, "maybe"); err == nil {
+		t.Fatal("non-bool value was accepted")
+	}
+}
+
 func TestPanelExtraHostnamesSetting(t *testing.T) {
 	s := &models.ServerSettings{Hostname: "panel.example.com"}
 	if err := settableKeys["panel_extra_hostnames"].apply(s, " Alias.Example.org.,alias.example.org "); err != nil {
