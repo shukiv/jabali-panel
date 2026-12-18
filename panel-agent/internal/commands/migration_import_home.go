@@ -62,13 +62,14 @@ var migrationStagingRoots = []string{
 // compat-symlink ROOT prefix of a staging path to its real target
 // (/var/lib/jabali/migrations, GH #327), leaving the remainder untouched.
 //
-// filesafe opens files with openat2 RESOLVE_BENEATH, which refuses to traverse
-// ANY symlink component — so a path whose root prefix is the compat symlink
-// fails every open with ENOTDIR ("not a directory"), silently importing nothing
-// (GH #530). We resolve ONLY the known system-owned root symlink; the tenant-
-// extractable remainder is passed through verbatim so RESOLVE_BENEATH still
-// governs every component of it atomically — a symlink planted in the staged
-// tree is still rejected, and the anti-traversal protection stays intact.
+// Restore dumps use OpenInScope with openat2 RESOLVE_BENEATH, which refuses to
+// traverse any symlink component. A path whose root prefix is the compat
+// symlink therefore fails to open until this function rewrites that prefix.
+// Without the rewrite, openat2 may return ENOTDIR ("not a directory"), causing
+// restore to load nothing (GH #530). We resolve ONLY the known system-owned
+// root symlink; the tenant-extractable remainder is passed through verbatim so
+// OpenInScope governs every component of it atomically — a symlink planted in
+// the staged tree is still rejected, preserving the anti-traversal protection.
 // No-op when the path isn't under the legacy root, or the root isn't a symlink.
 func canonicalizeStagingRootPrefix(path string) string {
 	return canonicalizeRootPrefix(path, migrationStagingRoot)
@@ -78,7 +79,7 @@ func canonicalizeStagingRootPrefix(path string) string {
 // legacyRoot (a system-owned path) and swaps it for the head of `path`,
 // preserving the remainder byte-for-byte. It never calls EvalSymlinks on the
 // remainder, so a symlink there survives into the returned path and is left for
-// the caller's RESOLVE_BENEATH open to reject.
+// the caller's OpenInScope call to reject.
 func canonicalizeRootPrefix(path, legacyRoot string) string {
 	if path != legacyRoot && !strings.HasPrefix(path, legacyRoot+"/") {
 		return path

@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -77,10 +78,9 @@ func dbRestoreHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
-	// Validate + open the restore file under an allowed directory using a
-	// symlink-safe scope (Gitea #501). Raw string-prefix checks let a planted
-	// symlink / .. component escape; filesafe resolves symlinks, verifies the
-	// real path stays beneath an allowed root, and opens with O_NOFOLLOW.
+	// Validate + open the restore file under an allowed directory using an
+	// openat2 RESOLVE_BENEATH scope (Gitea #501). This prevents a planted parent
+	// symlink or .. component from escaping the allowed root.
 	//   /var/lib/jabali/restore/    — interactive restores
 	//   /var/lib/jabali-migrations/ — migration importer
 	restoreScope, scErr := filesafe.NewScope("system", "system", []string{
@@ -90,12 +90,12 @@ func dbRestoreHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("scope: %v", scErr)}
 	}
 	// GH #530: rewrite ONLY the /var/lib/jabali-migrations compat-symlink root
-	// prefix (GH #327) so filesafe's openat2 RESOLVE_BENEATH — which won't
+	// prefix (GH #327) so OpenInScope's openat2 RESOLVE_BENEATH — which won't
 	// traverse a symlink — doesn't ENOTDIR on the .sql open (which would
 	// silently restore nothing). The tenant-extractable remainder is left
 	// verbatim, so RESOLVE_BENEATH still rejects any symlink planted in it.
 	p.Path = canonicalizeStagingRootPrefix(p.Path)
-	f, err := restoreScope.Open(p.Path, os.O_RDONLY, 0)
+	f, err := openRestoreDump(restoreScope, p.Path)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -144,6 +144,24 @@ func dbRestoreHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	_ = restoreScope.RemoveInScope(p.Path, false)
 
 	return dbRestoreResponse{OK: true}, nil
+}
+
+func openRestoreDump(scope *filesafe.Scope, path string) (*os.File, error) {
+	p := canonicalizeStagingRootPrefix(path)
+	f, err := scope.OpenInScope(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("stat restore dump: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("restore dump is not a regular file")
+	}
+	return f, nil
 }
 
 func init() {
