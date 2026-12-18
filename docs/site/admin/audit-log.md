@@ -16,6 +16,8 @@ Every action that changes state writes one row. Each row contains:
 - **Diff** — for field-level changes, the old and new values, with secret values redacted.
 - **Request ID** — correlates with panel-api / agent journal lines.
 
+Server-settings changes list the names of settings that changed; on/off switches include their new state. Other setting values are never stored in the audit log.
+
 ## Filters
 
 - Time range (last hour, 24 h, 7 d, custom).

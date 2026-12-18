@@ -16,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -27,6 +28,34 @@ type mockServerSettingsRepo struct {
 	getResult *models.ServerSettings
 	getErr    error
 	upsertErr error
+}
+
+type serverSettingsAuditRecorder struct{ event *models.AuditEvent }
+
+func (r *serverSettingsAuditRecorder) Record(event *models.AuditEvent) { r.event = event }
+
+func TestServerSettingsPatch_AuditMetadataListsChangedSwitch(t *testing.T) {
+	repo := &mockServerSettingsRepo{getResult: &models.ServerSettings{ID: 1, SSHPort: 22}}
+	recorder := &serverSettingsAuditRecorder{}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.AuditRecord(recorder))
+	v1 := r.Group("/api/v1")
+	v1.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: "test-admin", IsAdmin: true})
+		c.Next()
+	})
+	RegisterServerSettingsRoutes(v1, ServerSettingsHandlerConfig{Repo: repo, Agent: agent.NewMockClient(), Log: slog.Default()})
+	request := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings", bytes.NewBufferString(`{"automation_api_public_enabled":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	r.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.NotNil(t, recorder.event)
+	var meta map[string]any
+	require.NoError(t, json.Unmarshal(recorder.event.Meta, &meta))
+	require.Equal(t, []any{"automation_api_public_enabled"}, meta["fields"])
+	require.Equal(t, map[string]any{"automation_api_public_enabled": true}, meta["switches"])
 }
 
 func (m *mockServerSettingsRepo) Get(ctx context.Context) (*models.ServerSettings, error) {
