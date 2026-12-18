@@ -1,11 +1,34 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/settingsops"
 )
+
+func TestSettingsSetAuditMetaIncludesChangedSwitch(t *testing.T) {
+	before := &models.ServerSettings{}
+	after := &models.ServerSettings{AutomationApiPublicEnabled: true}
+	meta := settingsChangeAuditMeta(before, after)
+	if meta == nil {
+		t.Fatal("expected audit metadata for a changed setting")
+	}
+	fields, ok := meta["fields"].([]string)
+	if !ok || len(fields) != 1 || fields[0] != "automation_api_public_enabled" {
+		t.Fatalf("fields = %#v", meta["fields"])
+	}
+	switches, ok := meta["switches"].(map[string]bool)
+	if !ok || switches["automation_api_public_enabled"] != true {
+		t.Fatalf("switches = %#v", meta["switches"])
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil || strings.Contains(string(raw), "true") == false {
+		t.Fatalf("unexpected audit meta %s (err=%v)", raw, err)
+	}
+}
 
 // TestSettingsRegistryApply covers Gitea #539 criterion #4: unknown keys and
 // invalid values are rejected; valid values apply and flag nginx side effects.

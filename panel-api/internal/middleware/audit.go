@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"strings"
@@ -111,12 +112,18 @@ func AuditRecord(rec audit.Recorder) gin.HandlerFunc {
 			}
 		}
 
-		rec.Record(audit.APIMutation(
+		event := audit.APIMutation(
 			actorUserID, actorKind, subject,
 			c.Request.Method+" "+route,
 			targetType, targetID, result,
 			clientIP(c), ginctx.RequestID(c),
-		))
+		)
+		if meta := ginctx.AuditMeta(c); len(meta) > 0 {
+			if raw, err := json.Marshal(meta); err == nil {
+				event.Meta = raw
+			}
+		}
+		rec.Record(event)
 	}
 }
 

@@ -1234,6 +1234,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 
 	h.cfg.Log.Info("event=audit kind=server_settings_updated actor_id=" + claims.UserID)
+	if fields, switches := settingsops.ChangedFields(&before, current); len(fields) > 0 {
+		ginctx.SetAuditMeta(c, map[string]any{"fields": fields, "switches": switches})
+	}
 	// GH #243: apply the Stalwart WebAdmin reverse-proxy SYNCHRONOUSLY when the
 	// toggle or allowlist changed. Stalwart itself stays loopback-pinned; the
 	// gate is TLS + the IP allowlist + Stalwart's own admin login (ADR-0142).

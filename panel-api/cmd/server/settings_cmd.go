@@ -149,6 +149,7 @@ func runSettingsSet(cmd *cobra.Command, args []string) error {
 	if err := settingsops.CheckModuleDependencies(&before, s); err != nil {
 		return err
 	}
+	auditMeta := settingsChangeAuditMeta(&before, s)
 
 	if err := repo.Upsert(ctx, s); err != nil {
 		return fmt.Errorf("persist settings: %w", err)
@@ -158,11 +159,11 @@ func runSettingsSet(cmd *cobra.Command, args []string) error {
 	// is updated but the host apply failed — report it explicitly (no silent
 	// drift) and exit non-zero.
 	if applyErr := applySettingsSideEffects(ctx, cmd, repo, s, before); applyErr != nil {
-		cliAuditErr(ctx, "server_settings.update", "server_settings", "1", nil)
+		cliAuditErrMeta(ctx, "server_settings.update", "server_settings", "1", nil, auditMeta)
 		return applyErr
 	}
 
-	cliAuditOK(ctx, "server_settings.update", "server_settings", "1", nil)
+	cliAuditOKMeta(ctx, "server_settings.update", "server_settings", "1", nil, auditMeta)
 	for _, note := range addressChangeNotes(ctx, before, *s) {
 		fmt.Fprintln(cmd.ErrOrStderr(), note)
 	}
@@ -171,6 +172,14 @@ func runSettingsSet(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Settings updated.")
 	return nil
+}
+
+func settingsChangeAuditMeta(before, after *models.ServerSettings) map[string]any {
+	fields, switches := settingsops.ChangedFields(before, after)
+	if len(fields) == 0 {
+		return nil
+	}
+	return map[string]any{"fields": fields, "switches": switches}
 }
 
 // applySettingsSideEffects dispatches the agent calls the REST PATCH would,

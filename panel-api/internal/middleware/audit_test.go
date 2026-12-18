@@ -53,9 +53,28 @@ func newRouter(rec *fakeRec, claims *auth.AccessClaims) *gin.Engine {
 	v1.GET("/users", func(c *gin.Context) { c.String(200, "ok") })
 	v1.POST("/users", func(c *gin.Context) { c.String(201, "ok") })
 	v1.PATCH("/users/:id", func(c *gin.Context) { c.String(200, "ok") })
+	v1.PATCH("/settings", func(c *gin.Context) {
+		ginctx.SetAuditMeta(c, map[string]any{"fields": []string{"automation_api_public_enabled"}, "switches": map[string]bool{"automation_api_public_enabled": true}})
+		c.String(200, "ok")
+	})
 	v1.DELETE("/users/:id", func(c *gin.Context) { c.Status(403) })
 	v1.POST("/me/ssh-keys", func(c *gin.Context) { c.String(200, "ok") })
 	return r
+}
+
+func TestAuditMetaIsRecordedOnlyWhenSet(t *testing.T) {
+	t.Run("metadata set", func(t *testing.T) {
+		rec := newFakeRec()
+		do(newRouter(rec, nil), http.MethodPatch, "/api/v1/settings")
+		e := rec.recorded(t)
+		require.JSONEq(t, `{"fields":["automation_api_public_enabled"],"switches":{"automation_api_public_enabled":true}}`, string(e.Meta))
+	})
+
+	t.Run("metadata absent", func(t *testing.T) {
+		rec := newFakeRec()
+		do(newRouter(rec, nil), http.MethodPatch, "/api/v1/users/1")
+		require.Nil(t, rec.recorded(t).Meta)
+	})
 }
 
 func do(r *gin.Engine, method, path string) {

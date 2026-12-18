@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
@@ -24,8 +25,18 @@ import (
 // target is the resource id/name (NEVER a secret). subjectUserID is the owner
 // of the affected resource when known (nil for server-scoped actions).
 func cliAudit(ctx context.Context, action, targetType, target, result string, subjectUserID *string) {
+	cliAuditMeta(ctx, action, targetType, target, result, subjectUserID, nil)
+}
+
+func cliAuditMeta(ctx context.Context, action, targetType, target, result string, subjectUserID *string, meta map[string]any) {
 	if sharedDB == nil {
 		return
+	}
+	var rawMeta json.RawMessage
+	if len(meta) > 0 {
+		if b, err := json.Marshal(meta); err == nil {
+			rawMeta = b
+		}
 	}
 	repo := repository.NewAuditEventRepository(sharedDB)
 	_ = repo.Create(ctx, &models.AuditEvent{
@@ -38,6 +49,7 @@ func cliAudit(ctx context.Context, action, targetType, target, result string, su
 		TargetType:    targetType,
 		TargetID:      target,
 		Result:        result,
+		Meta:          rawMeta,
 	})
 }
 
@@ -86,4 +98,12 @@ func cliAuditOK(ctx context.Context, action, targetType, target string, subjectU
 
 func cliAuditErr(ctx context.Context, action, targetType, target string, subjectUserID *string) {
 	cliAudit(ctx, action, targetType, target, models.AuditResultError, subjectUserID)
+}
+
+func cliAuditOKMeta(ctx context.Context, action, targetType, target string, subjectUserID *string, meta map[string]any) {
+	cliAuditMeta(ctx, action, targetType, target, models.AuditResultOK, subjectUserID, meta)
+}
+
+func cliAuditErrMeta(ctx context.Context, action, targetType, target string, subjectUserID *string, meta map[string]any) {
+	cliAuditMeta(ctx, action, targetType, target, models.AuditResultError, subjectUserID, meta)
 }

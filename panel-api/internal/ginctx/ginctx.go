@@ -16,6 +16,7 @@ import (
 const (
 	KeyRequestID = "request_id"
 	KeyClaims    = "access_claims"
+	keyAuditMeta = "audit_meta"
 )
 
 // SetRequestID stores id on the context.
@@ -42,4 +43,18 @@ func Claims(c *gin.Context) *auth.AccessClaims {
 		return cl
 	}
 	return nil
+}
+
+// SetAuditMeta attaches secret-safe structured metadata to the generic audit
+// event recorded after this request completes.
+func SetAuditMeta(c *gin.Context, meta map[string]any) { c.Set(keyAuditMeta, meta) }
+
+// AuditMeta returns metadata attached to the request, or nil when absent.
+func AuditMeta(c *gin.Context) map[string]any {
+	v, exists := c.Get(keyAuditMeta)
+	if !exists {
+		return nil
+	}
+	meta, _ := v.(map[string]any)
+	return meta
 }
