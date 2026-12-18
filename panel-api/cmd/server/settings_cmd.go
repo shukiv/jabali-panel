@@ -105,8 +105,12 @@ func newSettingsSetCmd() *cobra.Command {
 }
 
 func runSettingsSet(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
 	repo := repository.NewServerSettingsRepository(sharedDB)
+	return runSettingsSetWithRepo(cmd, args, repo)
+}
+
+func runSettingsSetWithRepo(cmd *cobra.Command, args []string, repo repository.ServerSettingsRepository) error {
+	ctx := cmd.Context()
 
 	loadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	s, err := repo.Get(loadCtx)
@@ -221,10 +225,9 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 	// with the REST PATCH. The CLI dispatches the subset it has setters for —
 	// postgres, docker marketplace, tenant docker, python — synchronously (unlike
 	// REST's best-effort goroutines) so the operator sees each result inline; the
-	// execution policy stays this adapter's. The dns/mail/quota/security/ftp module
-	// loop and FTP config-reapply are REST-only: there are no CLI setters for those
-	// flags, so those effects are always no-ops here (like nginx cache in JAB-290).
-	// The module still owns them; the CLI simply does not consume them.
+	// execution policy stays this adapter's. The generic module loop and FTP
+	// config-reapply are consumed here too; dns/mail/quota/security still have no
+	// CLI setters and remain no-ops (like nginx cache in JAB-290).
 	plan := settingsops.ModuleEffects(&before, s)
 
 	if call := plan.Postgres.Call; call != nil {
@@ -265,6 +268,35 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
 			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
 		}
+	}
+
+	applyModuleCall := func(key string, call *settingsops.AgentCall) error {
+		if call == nil {
+			return nil
+		}
+		switch {
+		case key == "ftp" && call.Method == "system.module.install":
+			fmt.Fprintln(out, "Installing the FTP server (system.module.install) — this may take a few minutes…")
+		case key == "ftp" && call.Method == "ftp.disable":
+			fmt.Fprintln(out, "Turning the FTP server off (ftp.disable)…")
+		default:
+			fmt.Fprintf(out, "Applying %s module change (%s)…\n", key, call.Method)
+		}
+		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
+			if call.Method == "ftp.disable" {
+				return fmt.Errorf("DB updated, but %s failed (the panel retries the shutdown on its next pass): %w", call.Method, err)
+			}
+			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
+		}
+		return nil
+	}
+	for _, module := range plan.Modules {
+		if err := applyModuleCall(module.Key, module.Call); err != nil {
+			return err
+		}
+	}
+	if err := applyModuleCall("ftp", plan.FTPReapply.Call); err != nil {
+		return err
 	}
 
 	// Exchange: Stalwart's switch, the same call as the REST PATCH. The mail
@@ -524,6 +556,7 @@ var settableKeys = map[string]settingDef{
 	"mail_exchange":                 boolKey("Exchange protocols (MAPI over HTTP, EWS, ActiveSync) on every mail.<domain>, on/off", func(s *models.ServerSettings, b bool) { s.MailExchangeEnabled = b }),
 	"node_apps_enabled":             boolKey("enable/disable Node.js apps (DB flag; Node.js 22 is already installed)", func(s *models.ServerSettings, b bool) { s.NodeAppsEnabled = b }),
 	"automation_api_public_enabled": boolKey("also serve the signed Automation API (/api/v1/automation/) on :443; the reconciler writes the nginx include within a minute", func(s *models.ServerSettings, b bool) { s.AutomationApiPublicEnabled = b }),
+	"ftp_enabled":                   boolKey("turn the FTP server (vsftpd, FTPS) on or off; off shuts it down hard and the panel keeps it closed", func(s *models.ServerSettings, b bool) { s.FTPEnabled = b }),
 	"tenant_domain_options_enabled": boolKey("expose per-domain options to tenants (DB flag)", func(s *models.ServerSettings, b bool) { s.TenantDomainOptionsEnabled = b }),
 	// Ask Jabali support chat (#2146): the panel CSP allows the chat's origin
 	// while either switch is on (agent nginx.panel_csp.apply).

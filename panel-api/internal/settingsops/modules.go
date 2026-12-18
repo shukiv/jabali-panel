@@ -22,8 +22,8 @@ const (
 
 // loopModuleKeys is the generic optional-module set driven by the agent's
 // system.module.* verbs, in REST dispatch order. FTP is in the set but takes a
-// fail-closed disable verb (see moduleLoopEffect). These flags are REST-only in
-// practice (the CLI exposes no setters for them), like nginx cache in JAB-290.
+// fail-closed disable verb (see moduleLoopEffect). FTP also has a CLI setter;
+// dns/mail/quota/security remain REST-only, like nginx cache in JAB-290.
 var loopModuleKeys = []string{"dns", "mail", "quota", "security", "ftp"}
 
 // ModuleEffect pairs an optional-module key with its computed transition Effect.
@@ -39,8 +39,8 @@ type ModuleEffect struct {
 // non-nil Call is dispatched by the adapter under its own policy (REST detached
 // best-effort, CLI synchronous). The module never dispatches.
 //
-// CLI adapters consume only {Postgres, Docker, DockerTenant, Python} — the
-// transitions they have setters for. Modules and FTPReapply are REST-only.
+// CLI adapters consume {Postgres, Docker, DockerTenant, Python}, plus any
+// generic module or FTPReapply transition for which they expose setters.
 type ModulePlan struct {
 	Postgres     Effect
 	Docker       Effect // Docker marketplace engine

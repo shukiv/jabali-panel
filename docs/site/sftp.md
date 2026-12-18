@@ -144,7 +144,7 @@ Or with `lftp`, FileZilla, Cyberduck — anything that speaks SFTP.
 
 ## What about FTP?
 
-FTP is an opt-in module for FTP/SFTP subaccounts (see above): off until an administrator turns on the FTP server. When on, it serves FTPS (explicit TLS on port 21, with the panel hostname's certificate) and refuses logins and transfers without TLS, unless the administrator explicitly allows plaintext. SFTP needs none of it.
+FTP is an opt-in module for FTP/SFTP subaccounts (see above): off until an administrator turns on the FTP server. From the command line, use `jabali settings set ftp_enabled=true` (or `false`); turning it off shuts the FTP server down at once. When on, it serves FTPS (explicit TLS on port 21, with the panel hostname's certificate) and refuses logins and transfers without TLS, unless the administrator explicitly allows plaintext. SFTP needs none of it.
 
 ## What about root SSH?
 

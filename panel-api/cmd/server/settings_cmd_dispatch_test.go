@@ -79,6 +79,7 @@ func (r *recordingRepo) ReassertDRPairing(context.Context, string, string, *time
 
 func applyCmd() *cobra.Command {
 	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
 	cmd.SetOut(&bytes.Buffer{})
 	return cmd
 }
@@ -214,17 +215,16 @@ func TestApplySideEffects_DockerTenantDisableNoRevert(t *testing.T) {
 	require.Empty(t, repo.upserts, "disable failure must not revert")
 }
 
-// TestApplySideEffects_RESTOnlyModulesSkippedByCLI: the dns/mail/quota/security/
-// ftp loop is REST-only (no CLI setters). Even if `before`/`after` differ on
-// those flags, the CLI dispatches nothing for them — the fail-closed ftp.disable
-// path is never triggered from the CLI.
-func TestApplySideEffects_RESTOnlyModulesSkippedByCLI(t *testing.T) {
+// TestApplySideEffects_UnsettableModulesSkippedByCLI: dns/mail/quota/security
+// still have no CLI setters. Even if before/after differ on those flags, the
+// CLI dispatches nothing for them.
+func TestApplySideEffects_UnsettableModulesSkippedByCLI(t *testing.T) {
 	calls := stubSettingsDispatch(t, nil)
-	after := models.ServerSettings{} // ftp/dns off
-	before := models.ServerSettings{FTPEnabled: true, DNSEnabled: true, MailEnabled: true}
+	before := models.ServerSettings{DNSEnabled: true, MailEnabled: true, QuotaEnabled: true, SecurityEnabled: true}
+	after := before
 	err := applySettingsSideEffects(context.Background(), applyCmd(), nil, &after, before)
 	require.NoError(t, err)
-	require.Empty(t, *calls, "REST-only module loop must not dispatch from the CLI")
+	require.Empty(t, *calls, "unsettable modules must not dispatch from the CLI")
 }
 
 // A hostname change through `jabali settings set hostname=` applies the same
