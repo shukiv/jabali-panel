@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 )
 
@@ -70,32 +71,13 @@ func dbPgBackupHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
-	backupPath := p.Path
-	if backupPath == "" {
-		buf := make([]byte, 12)
-		if _, err := rand.Read(buf); err != nil {
-			return nil, &agentwire.AgentError{
-				Code:    agentwire.CodeInternal,
-				Message: "failed to generate backup path",
-			}
-		}
-		backupPath = fmt.Sprintf("%s/jabali-pgdb-backup-%s.sql", dbBackupStagingDir, hex.EncodeToString(buf))
+	// The path field remains accepted for older callers, but is ignored.
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to generate backup path"}
 	}
-
-	// Confine the output to the staging dir and reject traversal — identical to
-	// db.backup, since panel-api reads back exactly this path.
-	if !strings.HasPrefix(backupPath, dbBackupStagingDir+"/") {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInvalidArgument,
-			Message: "backup path must be under " + dbBackupStagingDir + "/",
-		}
-	}
-	if strings.Contains(backupPath, "..") {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInvalidArgument,
-			Message: "backup path contains invalid characters",
-		}
-	}
+	name := fmt.Sprintf("jabali-db-backup-%s.sql", hex.EncodeToString(buf))
+	backupPath := dbBackupStagingDir + "/" + name
 
 	// JAB-244 admission: shared dump slots (per-db cap 1, host-wide 2) keyed
 	// "pg:<db>" — the same key db.postgres.dump uses, so the two backup paths
@@ -123,14 +105,17 @@ func dbPgBackupHandler(ctx context.Context, params json.RawMessage) (any, error)
 	}
 
 	// Root opens the output fd; pg_dump (as postgres) writes to it via Stdout.
-	f, err := os.Create(backupPath)
+	scope, err := filesafe.NewScope("system", "system", []string{dbBackupStagingDir})
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to open backup staging scope"}
+	}
+	f, err := scope.CreateExclInScope(backupPath, 0600)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to create backup file",
 		}
 	}
-	defer f.Close()
 
 	cmd := execCommandContext(ctx, "sudo", "-u", "postgres", "pg_dump",
 		"--no-owner", "--no-privileges", "-Fp", p.DBName)
@@ -141,7 +126,8 @@ func dbPgBackupHandler(ctx context.Context, params json.RawMessage) (any, error)
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		_ = os.Remove(backupPath)
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to backup database: " + strings.TrimSpace(stderr.String()),
@@ -150,23 +136,29 @@ func dbPgBackupHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Hand the dump to the panel service user so panel-api can stream + unlink it
 	// (GH #1045). See reownBackupForPanel in db_backup.go.
-	if err := reownBackupForPanel(backupPath); err != nil {
-		_ = os.Remove(backupPath)
+	if err := reownBackupForPanel(f); err != nil {
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to finalize backup file",
 		}
 	}
 
-	info, err := os.Stat(backupPath)
+	info, err := f.Stat()
 	if err != nil {
-		_ = os.Remove(backupPath)
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to stat backup file",
 		}
 	}
 
+	if err := f.Close(); err != nil {
+		_ = scope.RemoveInScope(backupPath, false)
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to close backup file"}
+	}
 	return dbPgBackupResponse{
 		Path:      backupPath,
 		SizeBytes: info.Size(),

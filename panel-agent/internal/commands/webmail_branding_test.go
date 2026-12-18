@@ -3,7 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -178,4 +180,102 @@ func TestWebmailBrandingApply_RestartsOnlyOnChange(t *testing.T) {
 	if _, err := webmailBrandingApplyHandler(context.Background(), raw); err == nil {
 		t.Fatal("invalid params were applied")
 	}
+}
+
+func TestBrandingLogoURL_DescriptorHandoffs(t *testing.T) {
+	t.Run("source link falls back to default", func(t *testing.T) {
+		tmp := t.TempDir()
+		panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+		if err := os.MkdirAll(panelDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(publicDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(tmp, "outside.svg")
+		if err := os.WriteFile(outside, []byte("SECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(panelDir, "light.svg")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(publicDir, "jabali-mail-light.svg"), []byte("default"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		origPanel, origPublic := panelBrandingDir, webmailPublicBranding
+		panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+		t.Cleanup(func() { panelBrandingDir, webmailPublicBranding = origPanel, origPublic })
+		if got := brandingLogoURL(context.Background(), "light"); got != "/branding/jabali-mail-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+		entries, err := os.ReadDir(publicDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			b, err := os.ReadFile(filepath.Join(publicDir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), "SECRET") {
+				t.Fatalf("destination %q contains source link contents", entry.Name())
+			}
+		}
+	})
+
+	t.Run("destination link is replaced and copied file has mode 0644", func(t *testing.T) {
+		tmp := t.TempDir()
+		panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+		if err := os.MkdirAll(panelDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(publicDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		logo := []byte("<svg>logo</svg>")
+		if err := os.WriteFile(filepath.Join(panelDir, "light.svg"), logo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(tmp, "outside.svg")
+		if err := os.WriteFile(outside, []byte("KEEP"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(publicDir, "jabali-brand-light.svg")
+		if err := os.Symlink(outside, dst); err != nil {
+			t.Fatal(err)
+		}
+		origPanel, origPublic, origLookup := panelBrandingDir, webmailPublicBranding, webmailBrandingLookupUser
+		panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+		webmailBrandingLookupUser = func() (*user.User, error) { return nil, errors.New("no account") }
+		t.Cleanup(func() {
+			panelBrandingDir, webmailPublicBranding, webmailBrandingLookupUser = origPanel, origPublic, origLookup
+		})
+		if got := brandingLogoURL(context.Background(), "light"); got != "/branding/jabali-brand-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+		outsideBytes, err := os.ReadFile(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(outsideBytes) != "KEEP" {
+			t.Fatalf("outside contents = %q", outsideBytes)
+		}
+		info, err := os.Lstat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Fatalf("destination mode = %v, want regular file", info.Mode())
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("destination mode = %o", info.Mode().Perm())
+		}
+		copied, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(copied) != string(logo) {
+			t.Fatalf("destination contents = %q", copied)
+		}
+	})
 }
