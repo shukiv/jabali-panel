@@ -514,6 +514,7 @@ var settableKeys = map[string]settingDef{
 	"python_apps_enabled":           boolKey("enable/disable Python apps (installs the runtime on enable)", func(s *models.ServerSettings, b bool) { s.PythonAppsEnabled = b }),
 	"mail_exchange":                 boolKey("Exchange protocols (MAPI over HTTP, EWS, ActiveSync) on every mail.<domain>, on/off", func(s *models.ServerSettings, b bool) { s.MailExchangeEnabled = b }),
 	"node_apps_enabled":             boolKey("enable/disable Node.js apps (DB flag; Node.js 22 is already installed)", func(s *models.ServerSettings, b bool) { s.NodeAppsEnabled = b }),
+	"automation_api_public_enabled": boolKey("also serve the signed Automation API (/api/v1/automation/) on :443; the reconciler writes the nginx include within a minute", func(s *models.ServerSettings, b bool) { s.AutomationApiPublicEnabled = b }),
 	"tenant_domain_options_enabled": boolKey("expose per-domain options to tenants (DB flag)", func(s *models.ServerSettings, b bool) { s.TenantDomainOptionsEnabled = b }),
 	// Ask Jabali support chat (#2146): the panel CSP allows the chat's origin
 	// while either switch is on (agent nginx.panel_csp.apply).
