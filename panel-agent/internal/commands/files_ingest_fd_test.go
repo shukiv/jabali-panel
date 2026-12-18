@@ -127,6 +127,22 @@ func TestIngestRejectsHardlinkFIFOAndWrongPeer(t *testing.T) {
 			t.Fatal("accepted source owned by a different peer")
 		}
 	})
+	t.Run("missing peer", func(t *testing.T) {
+		_, staging, home := ingestFixture(t, false)
+		src := tmpUploadPrefix + "no-peer"
+		if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := callIngest(context.Background(), src, filepath.Join(home, "dest"), false); err == nil {
+			t.Fatal("accepted source without peer identity")
+		}
+		if _, err := os.Lstat(src); !os.IsNotExist(err) {
+			t.Fatalf("staged source still exists: %v", err)
+		}
+		if entries, err := os.ReadDir(staging); err != nil || len(entries) != 0 {
+			t.Fatalf("staging entries = %v, err %v", entries, err)
+		}
+	})
 }
 
 func TestIngestRenameAndCopyHappyPaths(t *testing.T) {

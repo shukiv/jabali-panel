@@ -143,7 +143,8 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 	uid, gid := ingestOwnerIDs(ctx, p.Username, p.AdminRoot)
 
 	// Try rename first — same filesystem, atomic. The destination parent is an
-	// openat2 fd; the source is the trusted staging file (renameat AT_FDCWD).
+	// openat2 fd. The source was opened and checked by descriptor above, and
+	// finalizeIngest confirms the renamed file is that same inode.
 	if err := renameIngestIntoScope(scope, p.TmpPath, dst); err == nil {
 		size, cerr := finalizeIngest(scope, dst, uid, gid, dev, ino)
 		if cerr != nil {

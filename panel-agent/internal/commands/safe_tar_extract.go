@@ -175,23 +175,40 @@ func safeExtractPlainTar(srcPath, destRoot string) (int64, error) {
 	if !filepath.IsAbs(destRoot) || destRoot != filepath.Clean(destRoot) {
 		return 0, fmt.Errorf("destRoot must be an absolute clean path")
 	}
-	f, err := os.Open(srcPath)
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
-	return extractTarStream(f, destRoot)
+	return safeExtractPlainTarFrom(f, destRoot)
+}
+
+// safeExtractPlainTarFrom extracts an untrusted plain tar from an already-open
+// reader. extractTarStream only joins validated relative member paths to
+// destRoot; it does not resolve destRoot through the filesystem.
+func safeExtractPlainTarFrom(r io.Reader, destRoot string) (int64, error) {
+	if !filepath.IsAbs(destRoot) || destRoot != filepath.Clean(destRoot) {
+		return 0, fmt.Errorf("destRoot must be an absolute clean path")
+	}
+	return extractTarStream(r, destRoot)
 }
 
 // readFileFromPlainTar returns the bytes of a named member (e.g. "manifest.json")
 // from a plain tar, read-only, or an error if it's absent. Bounded to 8 MiB.
 func readFileFromPlainTar(srcPath, name string) ([]byte, error) {
-	f, err := os.Open(srcPath)
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	tr := tar.NewReader(f)
+	return readFileFromPlainTarReader(f, name)
+}
+
+func readFileFromPlainTarReader(r io.ReadSeeker, name string) ([]byte, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek container: %w", err)
+	}
+	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
