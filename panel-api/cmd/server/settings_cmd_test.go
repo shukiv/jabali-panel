@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -254,5 +258,128 @@ func TestPanelExtraHostnamesSetting(t *testing.T) {
 	}
 	if err := settableKeys["panel_extra_hostnames"].apply(s, "panel.example.com"); err == nil {
 		t.Fatal("expected invalid hostname error")
+	}
+}
+
+func TestSettingsFTPEnabled(t *testing.T) {
+	def, ok := settableKeys["ftp_enabled"]
+	if !ok {
+		t.Fatal("ftp_enabled missing from settableKeys")
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "enable", raw: "true", want: true},
+		{name: "disable", raw: "false", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &models.ServerSettings{}
+			if err := def.apply(s, tc.raw); err != nil {
+				t.Fatal(err)
+			}
+			if s.FTPEnabled != tc.want {
+				t.Fatalf("FTPEnabled = %v, want %v", s.FTPEnabled, tc.want)
+			}
+		})
+	}
+}
+
+func TestSettingsKeysListsFTPEnabled(t *testing.T) {
+	cmd := newSettingsKeysCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ftp_enabled\t") {
+		t.Fatalf("settings keys omitted ftp_enabled: %s", out.String())
+	}
+}
+
+func TestApplySettingsSideEffectsFTP(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		before     bool
+		after      bool
+		wantMethod string
+		wantParams map[string]any
+	}{
+		{name: "enable", after: true, wantMethod: "system.module.install", wantParams: map[string]any{"key": "ftp"}},
+		{name: "disable", before: true, wantMethod: "ftp.disable", wantParams: map[string]any{}},
+		{name: "unchanged", before: true, after: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := stubSettingsDispatch(t, nil)
+			before := models.ServerSettings{FTPEnabled: tc.before}
+			after := models.ServerSettings{FTPEnabled: tc.after}
+			err := applySettingsSideEffects(context.Background(), applyCmd(), nil, &after, before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantMethod == "" {
+				if len(*calls) != 0 {
+					t.Fatalf("unexpected calls: %+v", *calls)
+				}
+				return
+			}
+			if len(*calls) != 1 {
+				t.Fatalf("calls = %+v, want one %s", *calls, tc.wantMethod)
+			}
+			if (*calls)[0].Method != tc.wantMethod || !reflect.DeepEqual((*calls)[0].Params, tc.wantParams) {
+				t.Fatalf("call = %+v, want %s with %v", (*calls)[0], tc.wantMethod, tc.wantParams)
+			}
+		})
+	}
+
+	t.Run("disable failure reports DB remains updated", func(t *testing.T) {
+		stubSettingsDispatch(t, errors.New("agent unavailable"))
+		after := models.ServerSettings{FTPEnabled: false}
+		err := applySettingsSideEffects(context.Background(), applyCmd(), nil, &after, models.ServerSettings{FTPEnabled: true})
+		if err == nil || !strings.Contains(err.Error(), "DB updated, but ftp.disable failed") || !strings.Contains(err.Error(), "panel retries the shutdown on its next pass") {
+			t.Fatalf("error = %v", err)
+		}
+		if after.FTPEnabled {
+			t.Fatal("failed shutdown reverted the requested DB value")
+		}
+	})
+
+	t.Run("FTP config reapply is consumed", func(t *testing.T) {
+		calls := stubSettingsDispatch(t, nil)
+		before := models.ServerSettings{FTPEnabled: true}
+		after := models.ServerSettings{FTPEnabled: true, FTPAllowPlaintext: true}
+		if err := applySettingsSideEffects(context.Background(), applyCmd(), nil, &after, before); err != nil {
+			t.Fatal(err)
+		}
+		if len(*calls) != 1 || (*calls)[0].Method != "system.module.install" || !reflect.DeepEqual((*calls)[0].Params, map[string]any{"key": "ftp"}) {
+			t.Fatalf("calls = %+v", *calls)
+		}
+	})
+}
+
+func TestRunSettingsSetFTPEnabledPersistsBeforeDispatch(t *testing.T) {
+	repo := &recordingRepo{current: &models.ServerSettings{SSHPort: 22}}
+	calls := stubSettingsDispatch(t, nil)
+	cmd := applyCmd()
+	if err := runSettingsSetWithRepo(cmd, []string{"ftp_enabled=true"}, repo); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.current.FTPEnabled {
+		t.Fatal("persisted settings row has FTPEnabled false")
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "system.module.install" {
+		t.Fatalf("calls = %+v", *calls)
+	}
+
+	repo = &recordingRepo{current: &models.ServerSettings{SSHPort: 22, FTPEnabled: true}}
+	calls = stubSettingsDispatch(t, errors.New("agent unavailable"))
+	err := runSettingsSetWithRepo(cmd, []string{"ftp_enabled=false"}, repo)
+	if err == nil || !strings.Contains(err.Error(), "DB updated, but ftp.disable failed") {
+		t.Fatalf("error = %v", err)
+	}
+	if repo.current.FTPEnabled {
+		t.Fatal("failed shutdown reverted the persisted operator setting")
 	}
 }
