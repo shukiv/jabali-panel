@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"time"
 
@@ -124,7 +125,11 @@ func (h *adminAutoTokensHandler) create(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 	if err := h.cfg.Repo.Create(ctx, tok); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create token: " + err.Error()})
+		if errors.Is(err, repository.ErrConflict) {
+			c.JSON(http.StatusConflict, gin.H{"error": "name_taken", "detail": "An automation token with this name already exists. Revoked tokens keep their name, so choose another name."})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
 	// GORM omits the zero-value writes_enabled (it has a DB default of 1), so a

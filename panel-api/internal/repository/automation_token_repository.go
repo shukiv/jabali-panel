@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -35,7 +37,19 @@ func (r *automationTokenRepo) Create(ctx context.Context, t *models.AutomationTo
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = time.Now().UTC()
 	}
-	return r.db.WithContext(ctx).Create(t).Error
+	err := r.db.WithContext(ctx).Create(t).Error
+	if err == nil {
+		return nil
+	}
+	var my *mysql.MySQLError
+	duplicate := errors.As(err, &my) && my.Number == 1062
+	if !duplicate && strings.Contains(err.Error(), "Duplicate entry") {
+		duplicate = true
+	}
+	if duplicate && strings.Contains(err.Error(), "uq_automation_tokens_name") {
+		return ErrConflict
+	}
+	return err
 }
 
 func (r *automationTokenRepo) List(ctx context.Context) ([]models.AutomationToken, error) {

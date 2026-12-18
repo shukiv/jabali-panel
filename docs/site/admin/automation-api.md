@@ -31,6 +31,8 @@ jabali automation-token list
 jabali automation-token revoke billing
 ```
 
+A revoked token keeps its name, so a new token needs a different name.
+
 ## Scopes
 
 Grant only what the caller needs. A read scope never implies a write scope, and
