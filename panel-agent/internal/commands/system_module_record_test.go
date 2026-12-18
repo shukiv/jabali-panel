@@ -87,6 +87,18 @@ func TestSummarizeModuleInstallFailure(t *testing.T) {
 	}
 }
 
+func TestModuleInstallStateDirIsUnderRootState(t *testing.T) {
+	rootStateDir := filepath.Join(string(filepath.Separator), "var", "lib", "jabali")
+	panelStateDir := filepath.Join(string(filepath.Separator), "var", "lib", "jabali-panel")
+
+	if !strings.HasPrefix(moduleInstallStateDir, rootStateDir+string(filepath.Separator)) {
+		t.Errorf("moduleInstallStateDir = %q, want it under %q", moduleInstallStateDir, rootStateDir)
+	}
+	if strings.HasPrefix(moduleInstallStateDir, panelStateDir+string(filepath.Separator)) {
+		t.Errorf("moduleInstallStateDir = %q, want it outside %q", moduleInstallStateDir, panelStateDir)
+	}
+}
+
 // fakeInstall points the module install at a temp install.sh and a temp record
 // dir, and makes `systemd-run` print out and exit with rc.
 func fakeInstall(t *testing.T, out string, rc int) string {
