@@ -45,6 +45,22 @@ export function bufferEncode(value: ArrayBuffer | null | undefined): string {
 }
 
 // Is WebAuthn usable in this browser at all?
+export class PasskeyWrongHostError extends Error {
+  constructor(public readonly rpId: string) {
+    super(`Passkeys work only at ${rpId}`);
+    this.name = "PasskeyWrongHostError";
+  }
+}
+
+function ensureRelyingPartyHost(rpId: string | undefined): void {
+  if (!rpId) return;
+  const hostname = window.location.hostname.toLowerCase();
+  const relyingParty = rpId.toLowerCase();
+  if (hostname !== relyingParty && !hostname.endsWith(`.${relyingParty}`)) {
+    throw new PasskeyWrongHostError(rpId);
+  }
+}
+
 export function webauthnSupported(): boolean {
   return typeof window !== "undefined" && !!window.PublicKeyCredential;
 }
@@ -71,6 +87,8 @@ type PublicKeyOptions = {
       allowCredentials?: Array<{ id: unknown; type: string; transports?: string[] }>;
       excludeCredentials?: Array<{ id: unknown; type: string; transports?: string[] }>;
       user?: { id: unknown; name: string; displayName: string };
+      rpId?: string;
+      rp?: { id?: string; name?: string };
     };
 };
 
@@ -83,6 +101,7 @@ function decodeId<T extends { id: unknown }>(c: T): T {
 // into the exact JSON string Kratos's *_login fields expect.
 async function runGetCeremony(rawOptions: string): Promise<string> {
   const opt = JSON.parse(rawOptions) as PublicKeyOptions;
+  ensureRelyingPartyHost(opt.publicKey.rpId);
   opt.publicKey.challenge = bufferDecode(String(opt.publicKey.challenge)) as BufferSource;
   if (opt.publicKey.allowCredentials) {
     opt.publicKey.allowCredentials = opt.publicKey.allowCredentials.map(decodeId);
@@ -110,6 +129,7 @@ async function runGetCeremony(rawOptions: string): Promise<string> {
 // and encodes the attestation into the JSON Kratos's *_register fields expect.
 async function runCreateCeremony(rawOptions: string): Promise<string> {
   const opt = JSON.parse(rawOptions) as PublicKeyOptions;
+  ensureRelyingPartyHost(opt.publicKey.rp?.id);
   if (opt.publicKey.user) {
     opt.publicKey.user = { ...opt.publicKey.user, id: bufferDecode(String(opt.publicKey.user.id)) };
   }

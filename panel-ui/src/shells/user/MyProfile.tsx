@@ -15,7 +15,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { getIdentity, type Identity } from "../../identity";
 import { getActAs } from "../../impersonation";
-import { passkeyEnrolFields, webauthnEnrolFields, webauthnSupported } from "../../webauthn";
+import { PasskeyWrongHostError, passkeyEnrolFields, webauthnEnrolFields, webauthnSupported } from "../../webauthn";
 import {
   csrfToken,
   flowMessages,
@@ -328,6 +328,7 @@ function PasskeySettingsCard({
   flow: KratosFlow;
   onSubmit: (values: Record<string, unknown>) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   // Each registered passkey surfaces a submit node named "passkey_remove"
   // whose value is that credential's id.
@@ -343,8 +344,12 @@ function PasskeySettingsCard({
       if (!fields) return;
       await onSubmit(fields);
       feedback.message.success("Passkey added");
-    } catch {
-      feedback.message.error("Passkey registration was cancelled or failed. Please try again.");
+    } catch (err) {
+      const message =
+        err instanceof PasskeyWrongHostError
+          ? t("myprofile.passkeyWrongHost", "Passkeys can be added only at {{host}}.", { host: err.rpId })
+          : "Passkey registration was cancelled or failed. Please try again.";
+      feedback.message.error(message);
     } finally {
       setBusy(false);
     }
@@ -415,6 +420,7 @@ function WebauthnSettingsCard({
   flow: KratosFlow;
   onSubmit: (values: Record<string, unknown>) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const removals = renderableFields(flow, "webauthn").filter(
@@ -431,8 +437,12 @@ function WebauthnSettingsCard({
       await onSubmit(fields);
       setName("");
       feedback.message.success("Security key added");
-    } catch {
-      feedback.message.error("Security-key registration was cancelled or failed. Please try again.");
+    } catch (err) {
+      const message =
+        err instanceof PasskeyWrongHostError
+          ? t("myprofile.passkeyWrongHost", "Passkeys can be added only at {{host}}.", { host: err.rpId })
+          : "Security-key registration was cancelled or failed. Please try again.";
+      feedback.message.error(message);
     } finally {
       setBusy(false);
     }

@@ -9,6 +9,16 @@ import axios, { type AxiosError } from "axios";
 
 const KRATOS_BASE = "/.ory";
 
+export function kratosURL(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return window.location.origin + parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch { /* Relative paths and non-URL strings stay unchanged. */ }
+  return url;
+}
+
 export const kratosClient = axios.create({
   baseURL: KRATOS_BASE,
   withCredentials: true,
@@ -138,7 +148,7 @@ export async function initLoginFlow(): Promise<KratosFlow> {
       const target =
         ax.response?.data?.redirect_browser_to ??
         "/.ory/self-service/login/browser?aal=aal2";
-      window.location.assign(target);
+      window.location.assign(kratosURL(target));
       // The current page is being torn down; throw a sentinel so the
       // caller's await never resolves (UI shows the spinner).
       return new Promise<KratosFlow>(() => {});
@@ -176,7 +186,7 @@ export async function submitLoginFlow(
   body: Record<string, string | number | boolean>,
 ): Promise<KratosSubmitResult> {
   try {
-    const resp = await kratosClient.post<KratosFlow | KratosSuccess>(flow.ui.action, body);
+    const resp = await kratosClient.post<KratosFlow | KratosSuccess>(kratosURL(flow.ui.action), body);
     // Success response contains a `session` object — if present, we're in.
     const data = resp.data as Partial<KratosSuccess> & Partial<KratosFlow>;
     if (data.session) {
@@ -219,7 +229,7 @@ export async function submitLoginFlow(
     if (ax.response?.status === 422) {
       const redirect = ax.response.data?.redirect_browser_to;
       if (redirect) {
-        return { kind: "redirect", url: redirect };
+        return { kind: "redirect", url: kratosURL(redirect) };
       }
     }
     return { kind: "error", message: humanizeKratosError(ax) };
@@ -280,7 +290,7 @@ export async function logoutBrowser(): Promise<string> {
   // configured return URL (/login). An XHR GET did not reliably clear the
   // cookie, so the session survived and /login bounced it straight back in.
   // logout_url already carries the token as a query param.
-  return resp.data.logout_url;
+  return kratosURL(resp.data.logout_url);
 }
 
 /**
@@ -347,7 +357,7 @@ export async function initSettingsFlow(): Promise<SettingsInitResult> {
       const target =
         ax.response?.data?.redirect_browser_to ??
         "/.ory/self-service/settings/browser";
-      window.location.assign(target);
+      window.location.assign(kratosURL(target));
       return new Promise<SettingsInitResult>(() => {});
     }
     return { kind: "error", message: humanizeKratosError(ax) };
@@ -370,7 +380,7 @@ export async function submitSettingsFlow(
   body: Record<string, string | number | boolean>,
 ): Promise<KratosSubmitResult> {
   try {
-    const resp = await kratosClient.post<KratosFlow>(flow.ui.action, body);
+    const resp = await kratosClient.post<KratosFlow>(kratosURL(flow.ui.action), body);
     if (resp.data?.ui) {
       return { kind: "continue", flow: resp.data };
     }

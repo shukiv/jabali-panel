@@ -5476,6 +5476,9 @@ List the settable keys for `settings set`
 jabali settings keys
 ```
 
+
+`panel_extra_hostnames` — up to five comma-separated extra panel hostnames served through a proxy or tunnel; empty disables the setting.
+
 #### `jabali settings mail-hostname`
 
 Show the panel mail hostname, or request, cancel or follow a change

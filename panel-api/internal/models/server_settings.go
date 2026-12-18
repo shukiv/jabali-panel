@@ -12,6 +12,8 @@ import (
 type ServerSettings struct {
 	ID       uint8  `gorm:"primaryKey;default:1"                json:"id"`
 	Hostname string `gorm:"type:varchar(253);not null;default:''" json:"hostname"`
+	// PanelExtraHostnames (migration 000370) lists proxy or tunnel hostnames for the panel.
+	PanelExtraHostnames string `gorm:"type:varchar(1024);not null;default:''" json:"panel_extra_hostnames"`
 	// PreviewBase (GH #836, migration 000244) overrides the derived
 	// preview-URL base. Empty = preview.<hostname>. Set a custom domain
 	// (preview.example.com) or a magic-DNS base (203-0-113-7.sslip.io)

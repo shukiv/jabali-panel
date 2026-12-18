@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"io"
 	"net"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"github.com/gin-gonic/gin"
 )
 
@@ -32,7 +36,7 @@ func TestRegisterKratosProxy_StripsPrefixAndForwards(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	if err := RegisterKratosProxy(r, upstream.URL, testKratosRL(), nil); err != nil {
+	if err := RegisterKratosProxy(r, upstream.URL, testKratosRL(), nil, nil); err != nil {
 		t.Fatalf("RegisterKratosProxy: %v", err)
 	}
 
@@ -89,7 +93,7 @@ func TestRegisterKratosProxy_RejectsBadURL(t *testing.T) {
 	r := gin.New()
 	// url.Parse is lenient — truly malformed URLs (control chars in host)
 	// trip it. Use that to confirm the error path returns rather than panics.
-	err := RegisterKratosProxy(r, "http://\x00bad", testKratosRL(), nil)
+	err := RegisterKratosProxy(r, "http://\x00bad", testKratosRL(), nil, nil)
 	if err == nil {
 		t.Fatal("expected error for malformed upstream URL, got nil")
 	}
@@ -123,7 +127,7 @@ func TestRegisterKratosProxy_UnixSocketUpstream(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	if err := RegisterKratosProxy(r, "unix:"+sockPath, testKratosRL(), nil); err != nil {
+	if err := RegisterKratosProxy(r, "unix:"+sockPath, testKratosRL(), nil, nil); err != nil {
 		t.Fatalf("RegisterKratosProxy: %v", err)
 	}
 
@@ -148,4 +152,129 @@ func TestRegisterKratosProxy_UnixSocketUpstream(t *testing.T) {
 // pass through KratosFlows (which only gates POST login/recovery).
 func testKratosRL() *middleware.RateLimiter {
 	return middleware.NewRateLimiter(middleware.RateLimiterConfig{KratosRate: 1000, KratosBurst: 1000})
+}
+
+type kratosProxySettingsRepo struct {
+	repository.ServerSettingsRepository
+	settings *models.ServerSettings
+	err      error
+	reads    int
+}
+
+func (r *kratosProxySettingsRepo) Get(context.Context) (*models.ServerSettings, error) {
+	r.reads++
+	return r.settings, r.err
+}
+
+func TestRegisterKratosProxy_RewritesListedHostLocations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct{ host, location, want string }{
+		{"alias.example.org", "https://panel.example.com:8443/login?flow=1", "https://alias.example.org/login?flow=1"},
+		{"alias.example.org:8443", "https://panel.example.com:8443/login?flow=1", "https://alias.example.org:8443/login?flow=1"},
+		{"ALIAS.Example.org", "https://panel.example.com:8443/login?flow=1", "https://alias.example.org/login?flow=1"},
+		{"other.example.net", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+		{"panel.example.com:8443", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+		{"alias.example.org", "https://evil.example/x", "https://evil.example/x"},
+		{"alias.example.org", "/login?flow=1", "/login?flow=1"},
+		{"alias.example.org:", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+		{"alias.example.org:abc", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+		{"alias.example.org:70000", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+		{"alias.example.org:1:2", "https://panel.example.com:8443/login?flow=1", "https://panel.example.com:8443/login?flow=1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.host+tc.location, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", tc.location)
+				w.WriteHeader(http.StatusSeeOther)
+			}))
+			defer upstream.Close()
+			repo := &kratosProxySettingsRepo{settings: &models.ServerSettings{Hostname: "panel.example.com", PanelExtraHostnames: "alias.example.org"}}
+			r := gin.New()
+			if err := RegisterKratosProxy(r, upstream.URL, testKratosRL(), nil, repo); err != nil {
+				t.Fatal(err)
+			}
+			front := httptest.NewServer(r)
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			browserReq, err := http.NewRequest(http.MethodGet, front.URL+"/.ory/login", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			browserReq.Host = tc.host
+			resp, err := client.Do(browserReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			defer front.Close()
+			if got := resp.Header.Get("Location"); got != tc.want {
+				t.Fatalf("Location=%q want %q", got, tc.want)
+			}
+			if tc.host == "alias.example.org" && tc.location == "https://panel.example.com:8443/login?flow=1" && !strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Host") {
+				t.Fatal("rewritten response missing Vary: Host")
+			}
+		})
+	}
+}
+
+func TestRegisterKratosProxy_SettingsErrorOrNilDoesNotRewrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, repo := range []*kratosProxySettingsRepo{nil, {err: errors.New("settings unavailable")}} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "https://panel.example.com:8443/login")
+			w.WriteHeader(http.StatusSeeOther)
+		}))
+		r := gin.New()
+		var settings repository.ServerSettingsRepository
+		if repo != nil {
+			settings = repo
+		}
+		if err := RegisterKratosProxy(r, upstream.URL, testKratosRL(), nil, settings); err != nil {
+			t.Fatal(err)
+		}
+		front := httptest.NewServer(r)
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		browserReq, err := http.NewRequest(http.MethodGet, front.URL+"/.ory/login", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browserReq.Host = "alias.example.org"
+		resp, err := client.Do(browserReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		front.Close()
+		upstream.Close()
+		if got := resp.Header.Get("Location"); got != "https://panel.example.com:8443/login" {
+			t.Fatalf("Location=%q", got)
+		}
+	}
+}
+
+func TestRegisterKratosProxy_CachesSettingsReads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer upstream.Close()
+	repo := &kratosProxySettingsRepo{settings: &models.ServerSettings{Hostname: "panel.example.com", PanelExtraHostnames: "alias.example.org"}}
+	r := gin.New()
+	if err := RegisterKratosProxy(r, upstream.URL, testKratosRL(), nil, repo); err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(r)
+	defer front.Close()
+	for i := 0; i < 2; i++ {
+		browserReq, err := http.NewRequest(http.MethodGet, front.URL+"/.ory/login", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browserReq.Host = "alias.example.org"
+		resp, err := front.Client().Do(browserReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if repo.reads != 1 {
+		t.Fatalf("settings reads=%d, want 1", repo.reads)
+	}
 }

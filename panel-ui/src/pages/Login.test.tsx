@@ -43,7 +43,7 @@ function passwordFlow(): kratos.KratosFlow {
     issued_at: new Date().toISOString(),
     request_url: "http://localhost/.ory/self-service/login/browser",
     ui: {
-      action: "http://localhost/.ory/self-service/login?flow=flow-aal1",
+      action: "https://panel.example.com:8443/.ory/self-service/login?flow=flow-aal1",
       method: "POST",
       nodes: [
         {
@@ -92,7 +92,7 @@ function totpFlow(): kratos.KratosFlow {
     issued_at: new Date().toISOString(),
     request_url: "http://localhost/.ory/self-service/login/browser",
     ui: {
-      action: "http://localhost/.ory/self-service/login?flow=flow-aal2",
+      action: "https://panel.example.com:8443/.ory/self-service/login?flow=flow-aal2",
       method: "POST",
       nodes: [
         {

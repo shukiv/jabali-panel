@@ -60,6 +60,7 @@ import {
   passkeyLoginFields,
   webauthn2faLoginFields,
   webauthnSupported,
+  PasskeyWrongHostError,
 } from "../webauthn";
 import { logoURL, useBranding } from "../hooks/useBranding";
 import { loginHostHint } from "./loginHostHint";
@@ -269,8 +270,16 @@ export const LoginPage = () => {
       const fields = await passkeyLoginFields(flow);
       if (!fields) return;
       await onFinish("passkey", fields);
-    } catch {
-      showFlowError(t("login.passkeyError", "Passkey sign-in was cancelled or failed. Try again, or use your password."));
+    } catch (err) {
+      const message =
+        err instanceof PasskeyWrongHostError
+          ? t(
+              "login.passkeyWrongHost",
+              "Passkeys work only at {{host}}. Here, sign in with your password and authenticator code, or open the panel at {{host}}.",
+              { host: err.rpId },
+            )
+          : t("login.passkeyError", "Passkey sign-in was cancelled or failed. Try again, or use your password.");
+      showFlowError(message);
     } finally {
       setPasskeyBusy(false);
     }
@@ -287,8 +296,16 @@ export const LoginPage = () => {
       const fields = await webauthn2faLoginFields(flow);
       if (!fields) return;
       await onFinish("webauthn", fields);
-    } catch {
-      showFlowError(t("login.webauthnError", "Security-key sign-in was cancelled or failed. Try again."));
+    } catch (err) {
+      const message =
+        err instanceof PasskeyWrongHostError
+          ? t(
+              "login.passkeyWrongHost",
+              "Passkeys work only at {{host}}. Here, sign in with your password and authenticator code, or open the panel at {{host}}.",
+              { host: err.rpId },
+            )
+          : t("login.webauthnError", "Security-key sign-in was cancelled or failed. Try again.");
+      showFlowError(message);
     } finally {
       setPasskeyBusy(false);
     }
