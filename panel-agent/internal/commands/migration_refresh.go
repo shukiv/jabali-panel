@@ -252,6 +252,10 @@ type refreshFilesParams struct {
 	OSUser  string `json:"os_user"`
 }
 
+// Test hook for swapping a staged source after the scope has resolved and
+// opened it, but before rsync starts.
+var migrationRefreshBeforeCopy = func() {}
+
 // migration.refresh_files (Wave C) — DESTRUCTIVE mirror of the staged source
 // onto the dest docroot with --delete, EXCLUDING jabali-managed files so the
 // dest DB creds + Redis/PHP integration survive. Re-applies <user>:www-data.
@@ -268,11 +272,16 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	src, _, err := refreshStaged(p.Source, "source")
+	src, srcScope, err := refreshStaged(p.Source, "source")
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	if fi, sErr := os.Lstat(src); sErr != nil || !fi.IsDir() {
+	srcDir, err := srcScope.OpenDirInScope(src)
+	if err != nil {
+		return nil, csInvalidArg("source dir does not exist: " + err.Error())
+	}
+	defer srcDir.Close()
+	if fi, sErr := srcDir.Stat(); sErr != nil || !fi.IsDir() {
 		return nil, csInvalidArg("source dir does not exist")
 	}
 	args := []string{"-rlptD", "--delete"}
@@ -298,7 +307,8 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if cErr := refreshChownTree(t.anchor, docroot, t.uid, -1); cErr != nil {
 		return nil, csInternal("give the docroot to the account", cErr)
 	}
-	if out, rErr := rsyncIntoHome(ctx, t.uid, t.gid, args, src+"/", docroot+"/"); rErr != nil {
+	migrationRefreshBeforeCopy()
+	if out, rErr := rsyncIntoHomeFromDir(ctx, t.uid, t.gid, args, srcDir, docroot+"/"); rErr != nil {
 		if msg := copyStopped(ctx, rErr, out, "refresh", "copied"); msg != "" {
 			return nil, csInternal("rsync mirror", errors.New(msg))
 		}

@@ -60,6 +60,10 @@ var migrationStagingRoots = []string{
 	"/var/lib/jabali/migrations",
 }
 
+// Test hook for swapping a staged source after the scope has resolved and
+// opened it, but before rsync starts.
+var migrationImportBeforeCopy = func() {}
+
 // canonicalizeStagingRootPrefix rewrites ONLY the /var/lib/jabali-migrations
 // compat-symlink ROOT prefix of a staging path to its real target
 // (/var/lib/jabali/migrations, GH #327), leaving the remainder untouched.
@@ -167,6 +171,17 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("src_dir must resolve under %s: %v", strings.Join(migrationStagingRoots, " or "), err),
 		}
+	}
+	srcDir, err := srcScope.OpenDirInScope(srcAbs)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "src_dir must be an openable directory: " + err.Error()}
+	}
+	defer srcDir.Close()
+	if fi, statErr := srcDir.Stat(); statErr != nil || !fi.IsDir() {
+		if statErr != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "src_dir must be a directory: " + statErr.Error()}
+		}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "src_dir must be a directory"}
 	}
 
 	// Resolve dest user via getent (system-truth). Refuse if the
@@ -287,8 +302,8 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 		}
 	}
-	srcWithSlash := strings.TrimRight(srcAbs, "/") + "/"
-	out, err := rsyncIntoHome(subctx, uid, gid, args, srcWithSlash, dest)
+	migrationImportBeforeCopy()
+	out, err := rsyncIntoHomeFromDir(subctx, uid, gid, args, srcDir, dest)
 	if err != nil {
 		msg := copyStopped(subctx, err, out, "import", "copied")
 		if msg == "" {

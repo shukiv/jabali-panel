@@ -94,6 +94,70 @@ func TestRsyncIntoHome_MirrorsWithoutWritingThroughALink(t *testing.T) {
 	}
 }
 
+func TestRsyncIntoHomeFromDir_UsesHeldDirectory(t *testing.T) {
+	realRsync(t)
+	parent := t.TempDir()
+	src := filepath.Join(parent, "source")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(src, "a"), "OK")
+	held, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := os.Rename(src, src+"-held"); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "a"), "SECRET")
+	if err := os.Symlink(outside, src); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotArgs []string
+	actualExec := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		gotArgs = append([]string{name}, args...)
+		return actualExec(ctx, name, args...)
+	}
+	t.Cleanup(func() { execCommandContext = actualExec })
+	dst := filepath.Join(t.TempDir(), "home")
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := rsyncIntoHomeFromDir(context.Background(), os.Getuid(), os.Getgid(), []string{"-a"}, held, dst+"/")
+	if err != nil {
+		t.Fatalf("rsync: %v: %s", err, out)
+	}
+	if len(gotArgs) < 2 || gotArgs[len(gotArgs)-2] != "/proc/self/fd/3/" {
+		t.Fatalf("source operand in argv %q, want /proc/self/fd/3/", gotArgs)
+	}
+	if got := drRead(t, filepath.Join(dst, "a")); got != "OK" {
+		t.Errorf("copied source = %q, want held directory contents", got)
+	}
+	var copied strings.Builder
+	if err := filepath.WalkDir(dst, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err == nil {
+			copied.Write(data)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(copied.String(), "SECRET") {
+		t.Error("copied content from the replacement link")
+	}
+}
+
 func TestReadyForAccountCopy(t *testing.T) {
 	// A missing home is created, the account's, 0700 until the copy gives
 	// it the backup's mode.

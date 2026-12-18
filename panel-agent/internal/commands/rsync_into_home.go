@@ -38,11 +38,29 @@ var rsyncReceiverAs = func(uid, gid int) []string {
 //
 // The copy is bounded (runAccountCopy). Explain a failure with copyStopped.
 func rsyncIntoHome(ctx context.Context, uid, gid int, flags []string, src, dst string) ([]byte, error) {
+	return rsyncIntoHomeWithSource(ctx, uid, gid, flags, src, dst, nil)
+}
+
+// rsyncIntoHomeFromDir copies from a staged source directory held open from
+// its staging scope. The local sending side reads through this held directory
+// by descriptor, rather than resolving the staging path again.
+func rsyncIntoHomeFromDir(ctx context.Context, uid, gid int, flags []string, srcDir *os.File, dst string) ([]byte, error) {
+	if srcDir == nil {
+		return nil, errors.New("staged source directory is nil")
+	}
+	return rsyncIntoHomeWithSource(ctx, uid, gid, flags, "/proc/self/fd/3/", dst, srcDir)
+}
+
+func rsyncIntoHomeWithSource(ctx context.Context, uid, gid int, flags []string, src, dst string, srcDir *os.File) ([]byte, error) {
 	args := append(append([]string{}, flags...), accountCopyTimeout, "--protect-args", "--rsh=env")
 	args = append(args, rsyncReceiverAs(uid, gid)...)
 	args = append(args, src, "env:"+dst)
 	return runAccountCopy(ctx, func(ctx context.Context) *exec.Cmd {
-		return execCommandContext(ctx, "rsync", args...)
+		cmd := execCommandContext(ctx, "rsync", args...)
+		if srcDir != nil {
+			cmd.ExtraFiles = []*os.File{srcDir}
+		}
+		return cmd
 	})
 }
 

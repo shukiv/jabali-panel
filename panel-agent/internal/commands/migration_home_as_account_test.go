@@ -76,6 +76,34 @@ func TestMigrationImportHome_RealCopy(t *testing.T) {
 	}
 }
 
+func TestMigrationImportHome_HoldsStagedSourceOpen(t *testing.T) {
+	realRsync(t)
+	src, home, _, _ := migrationImportFixture(t)
+	original := filepath.Join(filepath.Dir(src), "homedir-held")
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "SECRET"), "SECRET")
+	prevHook := migrationImportBeforeCopy
+	migrationImportBeforeCopy = func() {
+		if err := os.Rename(src, original); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { migrationImportBeforeCopy = prevHook })
+	raw, _ := json.Marshal(map[string]any{"job_id": "job1", "src_dir": src, "dest_user": "alice"})
+	if _, err := migrationImportHomeHandler(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if got := drRead(t, filepath.Join(home, "public_html", "index.php")); got != "<?php" {
+		t.Errorf("original staged file = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "SECRET")); err == nil {
+		t.Error("replacement link content was copied into the home")
+	}
+}
+
 // The import's group-read pass leaves a secret file owner-only.
 func TestMigrationImportHome_SecretFileStaysOwnerOnly(t *testing.T) {
 	realRsync(t)

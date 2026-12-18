@@ -176,7 +176,7 @@ func TestMigrationRefreshFiles_StaysInTheTenantsHomeAndTheStaging(t *testing.T) 
 	// docroot, which is hers before and after.
 	if len(b.calls) != 1 || !strings.HasPrefix(b.calls[0], "rsync ") ||
 		!strings.Contains(b.calls[0], " --remote-option=--copy-as=1001:1001 ") ||
-		!strings.HasSuffix(b.calls[0], " "+files+"/ env:"+b.aliceDoc+"/") {
+		!strings.HasSuffix(b.calls[0], " /proc/self/fd/3/ env:"+b.aliceDoc+"/") {
 		t.Fatalf("calls %q", b.calls)
 	}
 	if want := filepath.Join(b.homes, "alice") + " " + b.aliceDoc + " 1001"; len(b.chowns) != 2 || b.chowns[0] != want || b.chowns[1] != want {
@@ -207,6 +207,34 @@ func TestMigrationRefreshFiles_KeepsTheDocrootMode(t *testing.T) {
 	fi, _ = os.Stat(b.aliceDoc)
 	if fi.Mode().Perm() != 0o750 || fi.Mode()&os.ModeSetgid == 0 {
 		t.Fatalf("docroot mode %v, want 2750", fi.Mode())
+	}
+}
+
+func TestMigrationRefreshFiles_HoldsStagedSourceOpen(t *testing.T) {
+	b := newRefreshBox(t)
+	realRsync(t)
+	src := filepath.Join(b.jobs, "files")
+	held := filepath.Join(b.jobs, "files-held")
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "SECRET"), "SECRET")
+	prevHook := migrationRefreshBeforeCopy
+	migrationRefreshBeforeCopy = func() {
+		if err := os.Rename(src, held); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { migrationRefreshBeforeCopy = prevHook })
+	if err := b.call(t, migrationRefreshFilesHandler, map[string]string{"source": src, "docroot": b.aliceDoc, "os_user": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := drRead(t, filepath.Join(b.aliceDoc, "index.html")); got != "staged" {
+		t.Errorf("original staged file = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(b.aliceDoc, "SECRET")); err == nil {
+		t.Error("replacement link content was copied into the docroot")
 	}
 }
 
