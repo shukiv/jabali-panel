@@ -23,7 +23,8 @@ func ChangedFields(before, after *models.ServerSettings) (fields []string, switc
 	typeOf := bv.Type()
 	for i := 0; i < typeOf.NumField(); i++ {
 		f := typeOf.Field(i)
-		if f.Name == "ID" || f.Name == "CreatedAt" || f.Name == "UpdatedAt" {
+		// Interface() panics on unexported fields; a future one must not break every settings save.
+		if !f.IsExported() || f.Name == "ID" || f.Name == "CreatedAt" || f.Name == "UpdatedAt" {
 			continue
 		}
 		gormTag := f.Tag.Get("gorm")
