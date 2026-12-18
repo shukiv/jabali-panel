@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -118,6 +119,29 @@ func withPrivateMailShadowStaging(t *testing.T) string {
 		mailShadowRestoreStagingRoot, mailShadowEnsureRestoreStaging, mailShadowLoadTransport = oldRoot, oldEnsure, oldLoad
 	})
 	return root
+}
+
+func TestEvictStaleMailShadowStages(t *testing.T) {
+	root := withPrivateMailShadowStaging(t)
+	old := filepath.Join(root, "mail-shadow-old-job")
+	fresh := filepath.Join(root, "mail-shadow-new-job")
+	for _, dir := range []string{old, fresh} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	evictStaleMailShadowStages()
+	if _, err := os.Lstat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale stage still exists (err=%v)", err)
+	}
+	if fi, err := os.Lstat(fresh); err != nil || !fi.IsDir() {
+		t.Fatalf("fresh stage missing or not a directory: info=%v err=%v", fi, err)
+	}
 }
 
 func installMailShadowRsyncStub(t *testing.T, swap bool, outside string, fail bool) {

@@ -74,6 +74,7 @@ const (
 	mailShadowDirName  = "mail-shadow"
 	mailShadowMaxBytes = 1 << 20
 	mailShadowTimeout  = 10 * time.Minute
+	mailShadowStageTTL = 1 * time.Hour
 )
 
 // mailShadowStagingRoot is where the panel stages a job (<root>/<job_id>).
@@ -124,6 +125,7 @@ func migrationPullMailShadowHandler(ctx context.Context, raw json.RawMessage) (a
 	if err := mailShadowEnsureRestoreStaging(); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore staging: " + err.Error()}
 	}
+	evictStaleMailShadowStages()
 	privDir, err := os.MkdirTemp(mailShadowRestoreStagingRoot(), "mail-shadow-"+p.JobID+"-*")
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "make private mail-shadow staging: " + err.Error()}
@@ -179,6 +181,18 @@ func migrationPullMailShadowHandler(ctx context.Context, raw json.RawMessage) (a
 	}
 	done = true
 	return res, nil
+}
+
+// evictStaleMailShadowStages removes leftover private mail-shadow copies after
+// interrupted pulls. These directories contain source password hashes.
+func evictStaleMailShadowStages() {
+	cutoff := time.Now().Add(-mailShadowStageTTL)
+	matches, _ := filepath.Glob(filepath.Join(mailShadowRestoreStagingRoot(), "mail-shadow-*"))
+	for _, match := range matches {
+		if fi, err := os.Lstat(match); err == nil && fi.IsDir() && fi.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(match)
+		}
+	}
 }
 
 // validateMailShadowParams checks every caller-supplied field and returns the
