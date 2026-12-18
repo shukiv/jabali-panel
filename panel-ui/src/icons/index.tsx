@@ -37,6 +37,7 @@ import {
   Database,
   Download,
   EthernetPort,
+  Eraser,
   ExternalLink,
   Eye,
   EyeOff,
@@ -257,7 +258,7 @@ export const PlayCircleOutlined = shim(PlayCircle);
 export const CheckCircleFilled = shim(CheckCircle2);
 export const CloseCircleFilled = shim(CircleX);
 export const PauseOutlined = shim(Pause);
-export const ClearOutlined = shim(Trash2);
+export const ClearOutlined = shim(Eraser);
 export const DashboardOutlined = shim(LayoutDashboard);
 
 // --- Arrows ---
