@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef } from "react";
 import { Modal, Typography, Button, Space, Spin, theme } from "antd";
-import { PauseOutlined, PlayCircleOutlined, ClearOutlined } from "@ant-design/icons";
+import { PauseOutlined, PlayCircleOutlined, ClearOutlined } from "@icons";
 import { buildGoAccessHttpUrl } from "../utils/logStream";
 import { useLogStream } from "./logs/useLogStream";
 import type { LogType } from "./logs/domainLogStreams";

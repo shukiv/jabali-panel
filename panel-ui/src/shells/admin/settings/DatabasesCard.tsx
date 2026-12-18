@@ -19,7 +19,7 @@ import {
   DownloadOutlined,
   ExclamationCircleOutlined,
   ReloadOutlined,
-} from "@ant-design/icons";
+} from "@icons";
 import { Alert, Button, Card, Skeleton, Space, Switch, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import { useEffect, useState } from "react";

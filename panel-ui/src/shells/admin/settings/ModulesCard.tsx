@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Space, Spin, Switch, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
-import { ReloadOutlined } from "@ant-design/icons";
+import { ReloadOutlined } from "@icons";
 
 import { apiClient } from "../../../apiClient";
 

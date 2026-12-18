@@ -37,6 +37,7 @@ import {
   Database,
   Download,
   EthernetPort,
+  Eraser,
   ExternalLink,
   Eye,
   EyeOff,
@@ -65,7 +66,9 @@ import {
   Bell,
   Key,
   LayoutGrid,
+  LayoutDashboard,
   LayoutPanelLeft,
+  List,
   LifeBuoy,
   Link as LinkIcon,
   Loader2,
@@ -79,6 +82,7 @@ import {
   Move,
   PackageOpen,
   Palette,
+  Pause,
   PauseCircle,
   Pencil,
   PlayCircle,
@@ -217,6 +221,7 @@ export const SyncOutlined = shim(RotateCw);
 export const RotateCcwOutlined = shim(RotateCcw);
 export const RedoOutlined = shim(Redo2);
 export const ApiOutlined = shim(Plug);
+export const UnorderedListOutlined = shim(List);
 export const BookOutlined = shim(Book);
 export const BugOutlined = shim(Bug);
 export const LifeBuoyOutlined = shim(LifeBuoy);
@@ -250,6 +255,11 @@ export const LoadingOutlined = shim(Loader2, { spin: true });
 export const InboxOutlined = shim(Inbox);
 export const PauseCircleOutlined = shim(PauseCircle);
 export const PlayCircleOutlined = shim(PlayCircle);
+export const CheckCircleFilled = shim(CheckCircle2);
+export const CloseCircleFilled = shim(CircleX);
+export const PauseOutlined = shim(Pause);
+export const ClearOutlined = shim(Eraser);
+export const DashboardOutlined = shim(LayoutDashboard);
 
 // --- Arrows ---
 export const DownOutlined = shim(ChevronDown);

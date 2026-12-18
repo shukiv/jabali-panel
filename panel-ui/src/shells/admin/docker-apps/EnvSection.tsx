@@ -5,7 +5,7 @@
 // action independent of the ports/limits Save above it.
 import { useTranslation } from "react-i18next";
 import { App, Button, Input, Popconfirm, Space, Table, Tooltip, Typography } from "antd";
-import { CopyOutlined, EyeInvisibleOutlined, EyeOutlined, ReloadOutlined } from "@ant-design/icons";
+import { CopyOutlined, EyeInvisibleOutlined, EyeOutlined, ReloadOutlined } from "@icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 

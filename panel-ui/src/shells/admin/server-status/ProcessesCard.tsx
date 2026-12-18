@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CloseOutlined, ThunderboltOutlined } from "@icons";
 import { RowActions } from "../../../components/RowActions";
-import { UnorderedListOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined } from "@icons";
 
 import { apiClient } from "../../../apiClient";
 import type { ProcessesSlice, ProcessTop } from "../../../hooks/useServerStatus";

@@ -1,5 +1,5 @@
 import { Card, Progress, Table, Tag } from "antd";
-import { HddOutlined } from "@ant-design/icons";
+import { HddOutlined } from "@icons";
 
 import { humanBytes } from "../../../utils/bytes";
 import type { Partition } from "../../../hooks/useServerStatus";

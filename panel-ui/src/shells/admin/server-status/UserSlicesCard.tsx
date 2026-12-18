@@ -4,7 +4,7 @@
 // pids.current read directly. memory.max returning "max" (no limit)
 // renders as "—".
 import { Card, Table, Tag, Typography } from "antd";
-import { UserOutlined } from "@ant-design/icons";
+import { UserOutlined } from "@icons";
 
 import { humanBytes } from "../../../utils/bytes";
 import type { UserSliceMetric, UserSlicesSlice } from "../../../hooks/useServerStatus";

@@ -14,7 +14,7 @@ import {
   Spin,
   Typography,
 } from "antd";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined } from "@icons";
 import { feedback } from "../../../lib/feedback";
 import { apiClient } from "../../../apiClient";
 import { fetchAllPages } from "../../../lib/fetchAllPages";
