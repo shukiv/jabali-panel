@@ -9326,6 +9326,7 @@ paths:
                 writes_enabled: { type: boolean, default: true, description: Master switch for the token's write scopes. }
       responses:
         "201": { description: "{ id, name, scopes, created_at, secret }" }
+        "409": { description: "name_taken: another token, active or revoked, already uses this name" }
         "400": { description: "No scopes, an unknown scope, read:* mixed with read scopes, or a name over 100 characters" }
         "422": { description: Missing name or scopes }
 

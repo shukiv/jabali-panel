@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -106,6 +107,9 @@ func newAutomationTokenMintCmd() *cobra.Command {
 			defer cancel()
 			if err := repository.NewAutomationTokenRepository(sharedDB).Create(ctx, tok); err != nil {
 				cliAuditErr(ctx, "automation_token.mint", "token", name, nil)
+				if errors.Is(err, repository.ErrConflict) {
+					return fmt.Errorf("an automation token named %q already exists (revoked tokens keep their name); choose another name", name)
+				}
 				return fmt.Errorf("create automation token: %w", err)
 			}
 			cliAuditOK(ctx, "automation_token.mint", "token", tok.ID, nil)

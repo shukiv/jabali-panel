@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
@@ -35,6 +36,51 @@ func TestAutomationToken_Create_StampsCreatedAt(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), tok))
 	require.False(t, tok.CreatedAt.IsZero(), "Create must stamp CreatedAt when zero")
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestAutomationToken_Create_TranslatesNameDuplicateOnly(t *testing.T) {
+	tests := []struct {
+		name     string
+		dbErr    error
+		conflict bool
+	}{
+		{
+			name:     "duplicate name key",
+			dbErr:    &mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'claude' for key 'uq_automation_tokens_name'"},
+			conflict: true,
+		},
+		{
+			name:  "duplicate primary key",
+			dbErr: &mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'claude' for key 'PRIMARY'"},
+		},
+		{
+			name:  "other database error",
+			dbErr: errors.New("database unavailable"),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, raw := newMockBackupDB(t)
+			defer raw.Close()
+			repo := NewAutomationTokenRepository(db)
+			mock.ExpectBegin()
+			mock.ExpectExec("INSERT INTO `automation_tokens`").WillReturnError(tc.dbErr)
+			mock.ExpectRollback()
+
+			err := repo.Create(context.Background(), &models.AutomationToken{
+				ID: "01TESTTOKEN0000000000000000", Name: "claude",
+				Scopes: models.AutomationScopes{"read:status"}, SecretEnc: []byte{1},
+			})
+			if tc.conflict {
+				require.ErrorIs(t, err, ErrConflict)
+			} else {
+				require.Same(t, tc.dbErr, err, "unmapped database errors must pass through unchanged")
+				require.ErrorIs(t, err, tc.dbErr)
+				require.NotErrorIs(t, err, ErrConflict)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }
 
 func TestAutomationToken_Create_PreservesPresetCreatedAt(t *testing.T) {
