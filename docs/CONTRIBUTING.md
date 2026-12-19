@@ -196,8 +196,7 @@ update.
   `release-<sha>` tarball + sha256, publishes it as a GitHub Release, then moves
   the `development` tag. A red release build means the development channel does
   not move. GitHub imposes no release-asset storage quota (unlike Codeberg), so
-  there is no prune step. Push builds remain enabled during rollout and will be
-  removed after development boxes run the new binary.
+  there is no prune step.
 - **`.github/workflows/nightly.yml`** runs the full suite + `npm audit` daily.
 
 CI runs on GitHub-hosted runners (`ubuntu-latest`); the release builds pin

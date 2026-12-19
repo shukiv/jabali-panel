@@ -1,5 +1,6 @@
 # GitHub Actions release publisher. Ported from the Codeberg/Forgejo workflow
-# with the source-of-truth move to GitHub. Runs on every push to main: builds
+# with the source-of-truth move to GitHub. Runs weekly (Monday 06:00 UTC) and
+# when dispatched by hand: builds
 # the panel-ui SPA + the Go binaries via tools/build-release.sh, bundles them
 # into jabali-release-<short_sha>.tar.gz + .sha256, and publishes both as
 # assets of a GitHub Release tagged `release-<short_sha>`.
@@ -20,11 +21,6 @@ name: Release
 on:
   schedule:
     - cron: "0 6 * * 1"
-  # Keep push builds for one week so existing development boxes receive this
-  # updater before the dev channel switches to weekly releases. Remove it after
-  # that rollout window; urgent releases can still be dispatched manually.
-  push:
-    branches: [main]
   workflow_dispatch:
 
 # Only the latest main commit needs a release; supersede stale in-flight builds.
