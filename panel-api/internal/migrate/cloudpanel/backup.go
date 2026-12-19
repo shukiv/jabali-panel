@@ -4,24 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 )
 
+var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
+
 // BackupUserTimeout caps the source-side synthesize. CloudPanel accounts are
 // web-only (no mail tree to pack), so this is dominated by the mysqldump(s);
 // 60 min matches the other sources for symmetry on very large databases.
 const BackupUserTimeout = 60 * time.Minute
 
+// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 // BackupUser synthesizes a cpanel-cpmove-shaped tarball on the CloudPanel
 // source so the shared cpanel restore writers (ImportDatabases, ImportCron,
 // ImportSSHKeys, ImportDomains) consume it unchanged — the same approach the
 // directadmin source takes (directadmin/backup.go). CloudPanel is web-only, so
 // the produced layout is a strict subset of the cpanel one:
 //
-//	/tmp/cpmove-<user>.tar.gz
+//	unique /tmp/cpmove-XXXXXXXXXX file (owner-only)
 //	└── cpmove-<user>/
 //	    ├── cp/<user>            (USER + primary-domain DNS line)
 //	    ├── mysql/<db>.sql        (one per site database)
@@ -59,11 +63,20 @@ func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account st
 	script := fmt.Sprintf(`set -e
 ACCT=%s
 DB=%s
-TMP=/tmp/jabali-migrate-clp-$ACCT
-OUT=/tmp/cpmove-$ACCT.tar.gz
+umask 077
+TMP=""
+OUT=""
+cleanup() {
+  rc=$?
+  if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
+  if [ "$rc" -ne 0 ] && [ -n "$OUT" ]; then rm -f "$OUT"; fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP INT TERM
+TMP=$(mktemp -d /tmp/jabali-migrate-clp-XXXXXXXXXX)
+OUT=$(mktemp /tmp/cpmove-XXXXXXXXXX)
 Q(){ sqlite3 -readonly -separator '|' "$DB" "$1"; }
 
-rm -rf "$TMP" "$OUT"
 BASE="$TMP/cpmove-$ACCT"
 mkdir -p "$BASE/cp" "$BASE/mysql" "$BASE/cron" "$BASE/homedir/.ssh"
 
@@ -154,10 +167,10 @@ func (d *Discoverer) RemoveRemote(ctx context.Context, raw interface{}, path str
 	if !ok || s == nil {
 		return errors.New("RemoveRemote: bad session")
 	}
-	if !strings.HasPrefix(path, "/tmp/cpmove-") || strings.Contains(path, "..") {
+	if !remoteCpmovePath.MatchString(path) || strings.Contains(path, "..") {
 		return fmt.Errorf("RemoveRemote: refuses non-cpmove path %q", path)
 	}
-	_, err := s.run(ctx, 30*time.Second, fmt.Sprintf("rm -f %s", shellSingleQuote(path)))
+	_, err := s.run(ctx, 30*time.Second, "rm -f -- "+shellSingleQuote(path))
 	return err
 }
 

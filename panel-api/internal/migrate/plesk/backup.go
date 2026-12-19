@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 )
+
+var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
 
 // BackupUserTimeout bounds the source-side metadata build. The tarball is
 // SMALL (meta + DB dumps only — docroots and Maildirs are manifested for
@@ -25,7 +28,7 @@ const BackupUserTimeout = 60 * time.Minute
 // manifest); the restore stage rsyncs those directly source→dest so a
 // transient failure resumes instead of re-tarring gigabytes.
 //
-// Produced layout: /tmp/cpmove-<slug>.tar.gz  (a few KB — metadata only)
+// Produced layout (in a unique mktemp -d work folder): unique /tmp/cpmove-XXXXXXXXXX file (owner-only; a few KB — metadata only)
 //
 //	cpmove-<slug>/
 //	  cp/<slug>            CONTACTEMAIL / USER / DNS meta
@@ -63,12 +66,21 @@ func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account st
 	script := fmt.Sprintf(`set -e
 SUB=%s
 SLUG=%s
-TMP=/tmp/jabali-migrate-plesk-$SLUG
-OUT=/tmp/cpmove-$SLUG.tar.gz
+umask 077
+TMP=""
+OUT=""
+cleanup() {
+  rc=$?
+  if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
+  if [ "$rc" -ne 0 ] && [ -n "$OUT" ]; then rm -f "$OUT"; fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP INT TERM
+TMP=$(mktemp -d /tmp/jabali-migrate-plesk-XXXXXXXXXX)
+OUT=$(mktemp /tmp/cpmove-XXXXXXXXXX)
 VHOST=/var/www/vhosts/$SUB
 MAILROOT=/var/qmail/mailnames/$SUB
 
-rm -rf "$TMP" "$OUT"
 mkdir -p "$TMP/cpmove-$SLUG/cp" "$TMP/cpmove-$SLUG/dnszones" "$TMP/cpmove-$SLUG/userdata"
 
 # 1. cp/<slug> — meta the cpanel PeekAccountMeta reader expects.
@@ -181,10 +193,10 @@ func (d *Discoverer) RemoveRemote(ctx context.Context, raw interface{}, path str
 	if !ok || s == nil {
 		return errors.New("RemoveRemote: bad session")
 	}
-	if !strings.HasPrefix(path, "/tmp/cpmove-") || strings.Contains(path, "..") {
+	if !remoteCpmovePath.MatchString(path) || strings.Contains(path, "..") {
 		return fmt.Errorf("RemoveRemote: refuses non-cpmove path %q", path)
 	}
-	_, err := s.run(ctx, 30*time.Second, "rm -f "+shellQuote(path))
+	_, err := s.run(ctx, 30*time.Second, "rm -f -- "+shellQuote(path))
 	return err
 }
 
