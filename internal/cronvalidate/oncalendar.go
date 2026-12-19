@@ -38,7 +38,11 @@ func CronToSystemdCalendars(expr string) ([]string, error) {
 	dateAndTime := fmt.Sprintf("*-%s-%s %s:%s:00", month, dom, hour, minute)
 	calendars := []string{dateAndTime}
 	if spec.Dom&starBit == 0 && spec.Dow&starBit == 0 {
-		calendars = []string{dow + " *-" + month + "-* " + hour + ":" + minute + ":00", dateAndTime}
+		weekdayCalendar := "*-" + month + "-* " + hour + ":" + minute + ":00"
+		if dow != "*" {
+			weekdayCalendar = dow + " " + weekdayCalendar
+		}
+		calendars = []string{weekdayCalendar, dateAndTime}
 	} else if dow != "*" {
 		calendars[0] = dow + " " + dateAndTime
 	}

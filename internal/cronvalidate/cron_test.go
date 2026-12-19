@@ -822,3 +822,23 @@ func TestCronToSystemdCalendarsRejectsInjection(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSchedulePreservesEmptyAndShortcutMessages(t *testing.T) {
+	cases := []struct {
+		expr       string
+		wantDetail string
+	}{
+		{"", "schedule expression cannot be empty"},
+		{"@hourly", "schedule shortcuts (@hourly, @daily, @reboot, @every) not allowed; use 5-field cron syntax (e.g. '0 * * * *' for hourly)"},
+	}
+	for _, tc := range cases {
+		err := ValidateSchedule(tc.expr)
+		var validationErr *ValidationError
+		if !errors.As(err, &validationErr) {
+			t.Fatalf("ValidateSchedule(%q): expected ValidationError, got %v", tc.expr, err)
+		}
+		if validationErr.Detail != tc.wantDetail {
+			t.Errorf("ValidateSchedule(%q) detail %q, want %q", tc.expr, validationErr.Detail, tc.wantDetail)
+		}
+	}
+}

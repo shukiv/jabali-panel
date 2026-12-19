@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,50 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 )
+
+func TestCronApplyRejectedStoredScheduleLeavesUnitFilesUnchanged(t *testing.T) {
+	unitDir := t.TempDir()
+	servicePath := filepath.Join(unitDir, "jabali-cron-01ARZ3NDEKTSV4RRFFQ69G5FAV.service")
+	timerPath := filepath.Join(unitDir, "jabali-cron-01ARZ3NDEKTSV4RRFFQ69G5FAV.timer")
+	serviceBefore := []byte("existing service unit\n")
+	timerBefore := []byte("existing timer unit\n")
+	if err := os.WriteFile(servicePath, serviceBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(timerPath, timerBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	params, err := json.Marshal(cronApplyParams{
+		UserID:   "stored-user",
+		Username: "cron-apply-validation-test-user",
+		JobID:    "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		Name:     "Stored cron",
+		Command:  "php /home/cron-apply-validation-test-user/script.php",
+		Schedule: "0 9 * *\t*",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cronApplyHandler(context.Background(), params); err == nil {
+		t.Fatal("cronApplyHandler accepted a stored schedule rejected by current validation")
+	} else if agentErr, ok := err.(*agentwire.AgentError); !ok || agentErr.Code != agentwire.CodeInvalidArgument || !strings.Contains(agentErr.Message, "schedule validation failed") {
+		t.Fatalf("cronApplyHandler error = %#v, want invalid schedule error", err)
+	}
+
+	for _, tc := range []struct {
+		path string
+		want []byte
+	}{{servicePath, serviceBefore}, {timerPath, timerBefore}} {
+		got, err := os.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("read existing unit %s: %v", tc.path, err)
+		}
+		if !bytes.Equal(got, tc.want) {
+			t.Errorf("existing unit %s changed: got %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
 
 func TestCronApplyMissingUsername(t *testing.T) {
 	params := json.RawMessage(`{

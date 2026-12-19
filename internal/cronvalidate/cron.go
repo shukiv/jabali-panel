@@ -694,18 +694,36 @@ func validatePathArg(pathStr string, ownedDocroots []string) error {
 	return nil
 }
 
-// ValidateSchedule validates a 5-field POSIX cron expression.
-// Rejects shortcuts (@hourly, @reboot, @every, etc.) and requires exactly 5 fields.
-// Empty or whitespace-only expressions are rejected.
+// cronScheduleParser returns the five-field parser shared by schedule validation
+// and systemd calendar rendering.
 func cronScheduleParser() cron.Parser {
 	return cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 }
 
+// ValidateSchedule validates a 5-field POSIX cron expression.
+// Rejects shortcuts (@hourly, @reboot, @every, etc.) and requires exactly 5 fields.
+// Empty or whitespace-only expressions are rejected.
 func ValidateSchedule(expr string) error {
+	trimmed := strings.TrimSpace(expr)
+	if trimmed == "" {
+		return &ValidationError{
+			Code:   ErrCodeBadScheduleSyntax,
+			Detail: "schedule expression cannot be empty",
+		}
+	}
+	if strings.HasPrefix(trimmed, "@") {
+		return &ValidationError{
+			Code: ErrCodeBadScheduleSyntax,
+			Detail: fmt.Sprintf(
+				"schedule shortcuts (@hourly, @daily, @reboot, @every) not allowed; " +
+					"use 5-field cron syntax (e.g. '0 * * * *' for hourly)",
+			),
+		}
+	}
 	if len(expr) > 100 {
 		return &ValidationError{Code: ErrCodeTooLong, Detail: "schedule exceeds 100 characters"}
 	}
-	if strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=") {
+	if strings.HasPrefix(trimmed, "TZ=") || strings.HasPrefix(trimmed, "CRON_TZ=") {
 		return &ValidationError{Code: ErrCodeBadScheduleSyntax, Detail: "timezone prefixes are not allowed"}
 	}
 	for _, r := range expr {
@@ -716,26 +734,7 @@ func ValidateSchedule(expr string) error {
 	if len(strings.Fields(expr)) != 5 {
 		return &ValidationError{Code: ErrCodeBadScheduleSyntax, Detail: "expected exactly 5 fields"}
 	}
-	expr = strings.TrimSpace(expr)
-
-	// Reject empty
-	if expr == "" {
-		return &ValidationError{
-			Code:   ErrCodeBadScheduleSyntax,
-			Detail: "schedule expression cannot be empty",
-		}
-	}
-
-	// Reject shortcuts (start with @)
-	if strings.HasPrefix(expr, "@") {
-		return &ValidationError{
-			Code: ErrCodeBadScheduleSyntax,
-			Detail: fmt.Sprintf(
-				"schedule shortcuts (@hourly, @daily, @reboot, @every) not allowed; " +
-					"use 5-field cron syntax (e.g. '0 * * * *' for hourly)",
-			),
-		}
-	}
+	expr = trimmed
 
 	// Parse with robfig/cron using only 5 fields (no seconds, no special shortcuts)
 	parser := cronScheduleParser()
