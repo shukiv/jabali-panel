@@ -17,7 +17,6 @@ var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
 // mysqldump(s); 60 min matches the other sources for very large databases.
 const BackupUserTimeout = 60 * time.Minute
 
-// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 // BackupUser synthesizes a cpanel-cpmove-shaped tarball on the CyberPanel
 // source so the shared cpanel restore writers consume it unchanged — the same
 // approach cloudpanel/directadmin take. This first step covers the web + data
@@ -40,6 +39,8 @@ const BackupUserTimeout = 60 * time.Minute
 // database (read-only SELECTs); the only write-shaped command is mysqldump to a
 // scratch file. Requires a root SSH user (MySQL access + read of
 // /home/<domain>/ + the externalApp crontab).
+//
+// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account string) (string, error) {
 	s, ok := raw.(*session)
 	if !ok || s == nil {

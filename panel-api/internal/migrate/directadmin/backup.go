@@ -18,7 +18,6 @@ var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
 // generous for slow SAN-backed sources.
 const BackupUserTimeout = 60 * time.Minute
 
-// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 // BackupUser builds a cpanel-cpmove-shaped tarball on the source
 // DA host so the cpanel restore writers (via the DA→cpanel adapter)
 // can consume it unchanged.
@@ -43,6 +42,8 @@ const BackupUserTimeout = 60 * time.Minute
 // to /usr/local/directadmin/data/users/<user>/ + MariaDB SOCKET
 // for mysqldump (`--defaults-file=/usr/local/directadmin/conf/my.cnf`
 // supplies admin creds DA stashed at install-time).
+//
+// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account string) (string, error) {
 	s, ok := raw.(*session)
 	if !ok || s == nil {

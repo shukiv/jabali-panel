@@ -18,7 +18,6 @@ var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
 // 60 min matches the other sources for symmetry on very large databases.
 const BackupUserTimeout = 60 * time.Minute
 
-// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 // BackupUser synthesizes a cpanel-cpmove-shaped tarball on the CloudPanel
 // source so the shared cpanel restore writers (ImportDatabases, ImportCron,
 // ImportSSHKeys, ImportDomains) consume it unchanged — the same approach the
@@ -42,6 +41,8 @@ const BackupUserTimeout = 60 * time.Minute
 // Requires a root SSH user: read access to db.sq3 + MariaDB root-socket auth
 // for mysqldump (CloudPanel installs MariaDB with unix_socket root, so
 // `mysql -u root` over the local socket needs no password).
+//
+// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account string) (string, error) {
 	s, ok := raw.(*session)
 	if !ok || s == nil {
