@@ -101,6 +101,10 @@ jabali cron delete <job-id>
 jabali cron run-now <job-id>     # ignores schedule; waits up to 4 min, a longer run keeps going
 ```
 
+`add` and `update` end with what happened to the timer: `(applied)`, `(disabled; no timer installed)` for a disabled job, or `(saved; the timer is installed when the account is unsuspended)` for a suspended account. `--json` prints the job as before.
+
 ## Failures
 
 The panel does not send a notification when a job fails. The cron list shows each job's last exit code, and the job's log shows its output.
+
+If a job's timer failed to start (for example the account's systemd manager was down), the panel starts it again on its next check, within about a minute, even when the job itself did not change.
