@@ -326,9 +326,11 @@ func pullCpanel(ctx context.Context, sshUser string, job *models.MigrationJob, s
 	fmt.Printf("  → tarball ready on source: %s — downloading...\n", remoteTar)
 	localTar := filepath.Join(localDir, fmt.Sprintf("cpmove-%s.tar.gz", job.SourceUser))
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// M35.8: clean up source-side cpmove tarball so a multi-account
@@ -362,9 +364,11 @@ func pullCloudPanel(ctx context.Context, sshUser string, job *models.MigrationJo
 	fmt.Printf("  → tarball ready on source: %s — downloading...\n", remoteTar)
 	localTar := filepath.Join(localDir, fmt.Sprintf("cpmove-%s.tar.gz", job.SourceUser))
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// JAB-50: don't leave the full account backup on the source server.
@@ -397,9 +401,11 @@ func pullCyberPanel(ctx context.Context, sshUser string, job *models.MigrationJo
 	fmt.Printf("  → tarball ready on source: %s — downloading...\n", remoteTar)
 	localTar := filepath.Join(localDir, fmt.Sprintf("cpmove-%s.tar.gz", job.SourceUser))
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// JAB-50: don't leave the full account backup on the source server.
@@ -784,9 +790,11 @@ func pullDirectAdmin(ctx context.Context, sshUser string, job *models.MigrationJ
 	}
 	localTar := filepath.Join(localDir, fmt.Sprintf("user.%s.tar.gz", job.SourceUser))
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// JAB-50: don't leave the full account backup on the source server.
@@ -817,9 +825,11 @@ func pullPlesk(ctx context.Context, sshUser string, job *models.MigrationJob, se
 	}
 	localTar := filepath.Join(localDir, fmt.Sprintf("user.%s.tar.gz", job.SourceUser))
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// JAB-50: don't leave the metadata backup (DB dumps manifest, contact
@@ -880,9 +890,11 @@ func pullHestia(ctx context.Context, sshUser string, job *models.MigrationJob, s
 	}
 	localTar := filepath.Join(localDir, base)
 	if _, err := d.PullFile(ctx, s, remoteTar, localTar); err != nil {
-		if rmErr := d.RemoveRemote(ctx, s, job.SourceUser, remoteTar); rmErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if rmErr := d.RemoveRemote(rmCtx, s, job.SourceUser, remoteTar); rmErr != nil {
 			fmt.Printf("  (warning: source-side rm %s failed: %v)\n", remoteTar, rmErr)
 		}
+		rmCancel()
 		return "", fmt.Errorf("PullFile: %w", err)
 	}
 	// JAB-50: remove the source-side backup (validated against the account).

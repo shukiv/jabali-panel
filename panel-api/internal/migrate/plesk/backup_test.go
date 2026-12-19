@@ -116,6 +116,18 @@ func TestBackupUser_ScriptCarriesContactEmailAndPHPVersion(t *testing.T) {
 
 	bin := t.TempDir()
 	docroot := t.TempDir()
+	realTar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skipf("tar not available: %v", err)
+	}
+	tarLog := filepath.Join(bin, "tar-args.log")
+	tarWrapper := `#!/bin/sh
+printf '%s\n' "$@" >> "$TAR_ARGS_LOG"
+exec "$REAL_TAR" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(tarWrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stub := `#!/bin/sh
 q="$3"
 case "$q" in
@@ -130,7 +142,7 @@ exit 0
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-c", captured)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUB_A="+sub, "DOCROOT="+docroot)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUB_A="+sub, "DOCROOT="+docroot, "REAL_TAR="+realTar, "TAR_ARGS_LOG="+tarLog)
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, b)
@@ -141,13 +153,23 @@ exit 0
 		t.Fatalf("unexpected output path %q", out)
 	}
 	t.Cleanup(func() { _ = os.Remove(out) })
-	if entries, err := filepath.Glob("/tmp/jabali-migrate-plesk-*"); err != nil || len(entries) != 1 || entries[0] != oldWork {
-		t.Fatalf("work folders after run = %v, want only seeded folder %s (err %v)", entries, oldWork, err)
+	workDir, outputFile := loggedTarPaths(t, tarLog)
+	if workDir == oldWork {
+		t.Fatalf("tar work folder %q is the seeded fixed folder", workDir)
+	}
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("logged work folder still exists: %q (err %v)", workDir, err)
+	}
+	if _, err := os.Stat(oldWork); err != nil {
+		t.Fatalf("seeded old fixed folder no longer exists: %v", err)
 	}
 	if entries, err := os.ReadDir(oldWork); err != nil || len(entries) != 0 {
 		t.Fatalf("seeded folder changed: entries=%v err=%v", entries, err)
 	}
-	info, err := os.Stat(out)
+	if out != outputFile {
+		t.Fatalf("echoed output path = %q, logged output file = %q", out, outputFile)
+	}
+	info, err := os.Stat(outputFile)
 	if err != nil {
 		t.Fatalf("stat output: %v", err)
 	}
@@ -228,6 +250,10 @@ func TestBackupUser_FailedCommandCleansPrivatePaths(t *testing.T) {
 			t.Skipf("%s not available", tool)
 		}
 	}
+	realTar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skipf("tar not available: %v", err)
+	}
 	var script string
 	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) {
 		script = cmd
@@ -237,27 +263,48 @@ func TestBackupUser_FailedCommandCleansPrivatePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	tarLog := filepath.Join(bin, "tar-args.log")
+	tarWrapper := `#!/bin/sh
+printf '%s\n' "$@" >> "$TAR_ARGS_LOG"
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(tarWrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := filepath.Glob("/tmp/jabali-migrate-plesk-*")
-	beforeOut, _ := filepath.Glob("/tmp/cpmove-*")
+	if err := os.WriteFile(filepath.Join(bin, "plesk"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("bash", "-c", script)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "REAL_TAR="+realTar, "TAR_ARGS_LOG="+tarLog)
 	if b, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("expected tar failure, output %s", b)
 	}
-	after, _ := filepath.Glob("/tmp/jabali-migrate-plesk-*")
-	if len(after) != len(before) {
-		t.Fatalf("work folder leaked: before=%v after=%v", before, after)
+	workDir, outputFile := loggedTarPaths(t, tarLog)
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("logged work folder leaked: %q (err %v)", workDir, err)
 	}
-	outs, _ := filepath.Glob("/tmp/cpmove-*")
-	if len(outs) != len(beforeOut) {
-		t.Fatalf("output file leaked: before=%v after=%v", beforeOut, outs)
+	if _, err := os.Stat(outputFile); !os.IsNotExist(err) {
+		t.Fatalf("logged output file leaked: %q (err %v)", outputFile, err)
 	}
-	for i := range outs {
-		if outs[i] != beforeOut[i] {
-			t.Fatalf("output files changed: before=%v after=%v", beforeOut, outs)
+}
+
+func loggedTarPaths(t *testing.T, logPath string) (workDir, outputFile string) {
+	t.Helper()
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read tar argument log: %v", err)
+	}
+	args := strings.Split(strings.TrimSpace(string(b)), "\n")
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "-C":
+			workDir = args[i+1]
+		case "-czf":
+			outputFile = args[i+1]
 		}
 	}
+	if workDir == "" || outputFile == "" {
+		t.Fatalf("tar argument log missing -C or -czf values: %q", args)
+	}
+	return workDir, outputFile
 }
