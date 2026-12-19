@@ -2353,13 +2353,13 @@ type fakeMalwareQuarantineRepository struct{ w *World }
 
 var _ repository.MalwareQuarantineRepository = (*fakeMalwareQuarantineRepository)(nil)
 
-func (f *fakeMalwareQuarantineRepository) CountRecent(a0 context.Context, a1 time.Duration) (r0 int64, r1 int64, r2 error) {
-	f.w.call("MalwareQuarantineRepository", "CountRecent", []string{"ctx", "window"}, []any{a0, a1}, []any{&r0, &r1, &r2})
+func (f *fakeMalwareQuarantineRepository) CountAutoRestoredPath(a0 context.Context, a1 string, a2 time.Duration) (r0 int64, r1 error) {
+	f.w.call("MalwareQuarantineRepository", "CountAutoRestoredPath", []string{"ctx", "originalPath", "window"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
 }
 
-func (f *fakeMalwareQuarantineRepository) CountAutoRestoredPath(a0 context.Context, a1 string, a2 time.Duration) (r0 int64, r1 error) {
-	f.w.call("MalwareQuarantineRepository", "CountAutoRestoredPath", []string{"ctx", "originalPath", "window"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeMalwareQuarantineRepository) CountRecent(a0 context.Context, a1 time.Duration) (r0 int64, r1 int64, r2 error) {
+	f.w.call("MalwareQuarantineRepository", "CountRecent", []string{"ctx", "window"}, []any{a0, a1}, []any{&r0, &r1, &r2})
 	return
 }
 

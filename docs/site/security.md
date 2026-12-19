@@ -19,10 +19,6 @@ CrowdSec extensions:
 - **Per-scenario override** — change a scenario's severity / leakspeed / capacity at admin level.
 - **Alert routing** — a burst of new bans fires the `crowdsec.ban.spike` notification.
 
-## Malware
-
-- Jabali can restore WordPress boot files in place, safely: when maldet quarantines `wp-config.php`, `wp-settings.php`, `wp-load.php` or `index.php` in a WordPress root, it puts the file back unchanged with its original owner and mode and raises a critical alert. All other files stay in quarantine, and Jabali will not put the same path back again within 6 hours of an earlier automatic put-back.
-
 ## AppSec WAF (replaces ModSecurity)
 
 ModSecurity is **removed** (cleanup_modsecurity purges packages + configs every install; migration 000074 drops the schema). Replacement is **CrowdSec AppSec**:
@@ -294,6 +290,7 @@ is picked up on the next reconciler pass, within a minute.
 
 - **Linux Malware Detect (LMD) 2.0** — native HEX, MD5 and SHA-256 scanner with the rfxn signature pack. It replaced ClamAV, which was removed.
 - Jabali keeps a short list of signatures with known false positives switched off (currently one that matches `wp-config.php` files with a long line before the WordPress header, as Plesk WP Toolkit writes them); it adds them to `/usr/local/maldetect/ignore_sigs` on every update, and the admin's own lines there are kept.
+- **WordPress boot files stay in place** — when the scanner quarantines `wp-config.php`, `wp-settings.php`, `wp-load.php` or `index.php` in a WordPress root, Jabali puts it back unchanged, with its owner and mode, and sends a critical alert. Other files stay in quarantine. The same file is not put back again within 6 hours.
 - **LMD real-time monitor** — `jabali-maldet-monitor.service`, opt-in (default off, mig 000082); apply-then-persist toggle.
 - **YARA-X** (`yr`) — pattern matching for LMD: the rfxn rule pack, the signature-base (Neo23x0) rules, and rules the admin uploads.
 - **mail-yara-async** — async post-delivery JMAP-poll YARA scan; NOT MtaHook/MtaMilter.
