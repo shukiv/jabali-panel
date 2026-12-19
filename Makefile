@@ -1,11 +1,14 @@
-.PHONY: help build run test test-race test-sweeps test-short test-coverage coverage-check lint fmt vet tidy clean \
+.PHONY: help build run test test-race test-sweeps test-short test-coverage coverage-check pkg-coverage-check lint fmt vet tidy clean \
 	test-ui test-e2e test-all ui-install ui-build demo-guard
 
 GO         := go
 API_PKG    := ./panel-api/...
 AGENT_PKG  := ./panel-agent/...
 WIRE_PKG   := ./agentwire/...
-ALL_PKG    := $(API_PKG) $(AGENT_PKG) $(WIRE_PKG)
+ROOT_PKG   := ./internal/... ./installer/... ./hostedsvc/...
+ROOT_MISC_PKG := ./panel-ui ./tools/aa-smoke
+# support-claim is intentionally excluded: it is a separate Go module; run `cd support-claim && go test ./...`.
+ALL_PKG    := $(API_PKG) $(AGENT_PKG) $(WIRE_PKG) $(ROOT_PKG) $(ROOT_MISC_PKG)
 BIN        := ./bin/jabali
 AGENT_BIN  := ./bin/jabali-agent
 COVER      := coverage.out
@@ -43,6 +46,14 @@ test-sweeps: ## Run the authorization sweeps without -race (kept out of the race
 
 test-short: ## Run only fast unit tests (skip integration)
 	$(GO) test -race -count=1 -short $(ALL_PKG)
+
+pkg-coverage-check: ## Fail if a root-module package is missing from ALL_PKG
+	@set -eu; all=$$(mktemp); covered=$$(mktemp); trap 'rm -f "$$all" "$$covered"' EXIT; \
+		$(GO) list ./... | sort > "$$all"; \
+		$(GO) list $(ALL_PKG) | sort -u > "$$covered"; \
+		missing=$$(comm -23 "$$all" "$$covered"); \
+		if [ -n "$$missing" ]; then echo "Packages not covered by ALL_PKG:"; echo "$$missing"; exit 1; fi; \
+		echo 'pkg-coverage-check OK: ALL_PKG covers every root-module package'
 
 test-coverage: ## Run tests with coverage (internal packages only)
 	$(GO) test -race -count=1 -coverprofile=$(COVER) -covermode=atomic -coverpkg=./panel-api/internal/... ./panel-api/internal/...

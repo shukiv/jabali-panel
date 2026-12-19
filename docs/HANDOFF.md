@@ -132,8 +132,11 @@ load-bearing ones:
 
 ## 4. Schema
 
-- **369 SQL migrations** in `panel-api/internal/db/migrations/`
-  (`NNNNNN_name.{up,down}.sql`, contiguous). **Next free number: 000370.**
+- Find the next migration number by taking the highest
+  `panel-api/internal/db/migrations/NNNNNN_*.up.sql` number plus one, after
+  rebasing on main. `TestEmbeddedMigrationsComplete`
+  (`panel-api/internal/db/migrations_completeness_test.go`) already fails CI
+  on a duplicate number or a gap.
   Applied by golang-migrate on every panel-api boot; a failed migration
   leaves the schema dirty and the panel refuses to boot. CI's
   `migrations-gate.yml` applies the full chain to a real MariaDB on every PR
