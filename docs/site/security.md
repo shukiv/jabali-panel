@@ -159,6 +159,13 @@ or the bot-detection challenge.
   argument and CRS ID inspected. CrowdSec virtual patches remain active, and
   SQLi stays active except for the listed Elementor IDs on `actions`. Operators
   no longer need to allowlist editor IPs for these saves.
+- WordPress **Login with Google** callbacks may include Google's
+  `userinfo.profile` scope, which triggers CRS 930120's OS file access check.
+  The built-in exception skips only 930120 on one `scope` argument whose whole
+  value is an exact allowlisted Google scope list; other arguments and CRS
+  rules stay inspected. It requires a CrowdSec version with working target
+  removal (verified on 1.8.3); older versions keep reporting the false positive
+  until upgraded.
 - A row tagged with an app name is managed for that app's install:
   - **Flarum**: rule 920450 on the forum's API path. Removing it
     works, but the next change to that forum or `jabali appsec flarum-sync`
