@@ -2,6 +2,7 @@ package appseccfg
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -130,6 +131,11 @@ func TestCRSPluginBefore_FieldScopedDropMutationsFailGuard(t *testing.T) {
 		{"bare ARGS target", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetById=942170;ARGS`},
 		{"tag drop", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:actions`},
 		{"whole-request drop", `ctl:ruleRemoveTargetById=942170;ARGS:actions`, `ctl:ruleRemoveById=942170`},
+		{"Google whole-request drop", `ctl:ruleRemoveTargetById=930120;ARGS:scope`, `ctl:ruleRemoveById=930120`},
+		{"Google bare ARGS target", `ctl:ruleRemoveTargetById=930120;ARGS:scope`, `ctl:ruleRemoveTargetById=930120;ARGS`},
+		{"Google drop exactly-one chain", `SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"`, `SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog"`},
+		{"Google missing start anchor", googleOAuthScopeRx, strings.TrimPrefix(googleOAuthScopeRx, "^")},
+		{"Google missing end anchor", googleOAuthScopeRx, strings.TrimSuffix(googleOAuthScopeRx, "$")},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
@@ -168,13 +174,20 @@ func validateFieldScopedDrops(body string) error {
 		`    SecRule &ARGS_GET:description "@eq 0" "chain"`,
 		`    SecRule ARGS_POST:description "@rx .+" "ctl:ruleRemoveTargetById=941310;ARGS:description"`,
 	}, "\n")
+	googleChain := strings.Join([]string{
+		`SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"`,
+		`    SecRule ARGS:scope "@rx ` + googleOAuthScopeRx + `" "t:none,t:utf8toUnicode,t:urlDecodeUni,t:normalizePathWin,ctl:ruleRemoveTargetById=930120;ARGS:scope"`,
+	}, "\n")
 	if got := chainForID(body, "9599400"); got != elementorChain {
 		return fmt.Errorf("Elementor chain differs from approved shape: %q", got)
 	}
 	if got := chainForID(body, "9599401"); got != termChain {
 		return fmt.Errorf("term-edit chain differs from approved shape: %q", got)
 	}
-	if got, want := strings.Count(body, "ctl:ruleRemoveTargetById="), len(fields)+1; got != want {
+	if got := chainForID(body, "9599410"); got != googleChain {
+		return fmt.Errorf("Google scope chain differs from approved shape: %q", got)
+	}
+	if got, want := strings.Count(body, "ctl:ruleRemoveTargetById="), len(fields)+2; got != want {
 		return fmt.Errorf("found %d target removals, want exactly %d", got, want)
 	}
 	for _, line := range strings.Split(body, "\n") {
@@ -193,6 +206,89 @@ func validateFieldScopedDrops(body string) error {
 		}
 	}
 	return nil
+}
+
+func TestCRSPluginBefore_GoogleScopeRenderedRule(t *testing.T) {
+	body := CRSPluginBefore()
+	for _, exact := range []string{
+		`SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"`,
+		`SecRule ARGS:scope "@rx ` + googleOAuthScopeRx + `" "t:none,t:utf8toUnicode,t:urlDecodeUni,t:normalizePathWin,ctl:ruleRemoveTargetById=930120;ARGS:scope"`,
+		`ctl:ruleRemoveTargetById=930120;ARGS:scope`,
+	} {
+		if !strings.Contains(body, exact) {
+			t.Errorf("rendered CRS plugin missing exact Google scope rule text %q", exact)
+		}
+	}
+	for _, banned := range []string{"ruleRemoveById=930120", "ruleRemoveTargetByTag", "930120;ARGS\""} {
+		if strings.Contains(body, banned) {
+			t.Errorf("rendered CRS plugin contains banned Google scope construct %q", banned)
+		}
+	}
+}
+
+func TestGoogleOAuthScopeRx(t *testing.T) {
+	rx := regexp.MustCompile(googleOAuthScopeRx)
+	cases := []struct {
+		name  string
+		value string
+		match bool
+	}{
+		{"raw callback scopes", "email profile https://www.googleapis.com/auth/userinfo.email openid https://www.googleapis.com/auth/userinfo.profile", true},
+		{"normalized callback scopes", "email profile https:/www.googleapis.com/auth/userinfo.email openid https:/www.googleapis.com/auth/userinfo.profile", true},
+		{"basic scopes", "openid email profile", true},
+		{"raw profile scope", "https://www.googleapis.com/auth/userinfo.profile", true},
+		{"normalized profile scope", "https:/www.googleapis.com/auth/userinfo.profile", true},
+		{"email scope", "email", true},
+		{"traversal", "../../etc/passwd", false},
+		{"scope and traversal", "https://www.googleapis.com/auth/userinfo.profile ../../.profile", false},
+		{"newline payload", "profile\n/etc/passwd", false},
+		{"extra path", "profile /etc/passwd", false},
+		{"drive scope", "https://www.googleapis.com/auth/drive", false},
+		{"evil host", "https://evil.example/auth/userinfo.profile", false},
+		{"suffix", "https://www.googleapis.com/auth/userinfo.profileX", false},
+		{"unescaped dot host", "https://wwwXgoogleapis.com/auth/userinfo.profile", false},
+		{"double separator", "email  profile", false},
+		{"empty", "", false},
+		{"leading space", " email", false},
+		{"trailing space", "email ", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, value := range []struct {
+				name string
+				text string
+			}{{"raw", tc.value}, {"normalized", normalizePathForTest(tc.value)}} {
+				if got := rx.MatchString(value.text); got != tc.match {
+					t.Errorf("%s value %q match=%t, want %t", value.name, value.text, got, tc.match)
+				}
+			}
+		})
+	}
+}
+
+var (
+	duplicateSlashesRx = regexp.MustCompile(`//+`)
+	dotSegmentRx       = regexp.MustCompile(`(?:^|/)\.(?:/|$)`)
+	parentSegmentRx    = regexp.MustCompile(`(?:^|/)[^/]+/\.\.(?:/|$)`)
+)
+
+func normalizePathForTest(value string) string {
+	value = duplicateSlashesRx.ReplaceAllString(value, "/")
+	for {
+		next := dotSegmentRx.ReplaceAllString(value, "/")
+		if next == value {
+			break
+		}
+		value = next
+	}
+	for {
+		next := parentSegmentRx.ReplaceAllString(value, "/")
+		if next == value {
+			break
+		}
+		value = next
+	}
+	return value
 }
 
 func chainForID(body, id string) string {

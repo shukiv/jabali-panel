@@ -246,6 +246,12 @@ const CRSPluginOperatorBeforePath = "/var/lib/crowdsec/data/crs-plugins/jabali/j
 const elementorSaveFieldIDs = "941100 941110 941130 941160 941170 941180 941190 941270 941310 941370 941390 932125 932130 932140 932230 932235 932260 933160 933210 934100 934101 920540"
 const elementorSaveSQLiIDs = "942170 942230 942151"
 
+// googleOAuthScopeRx permits only complete, space-delimited Google OAuth
+// scope lists that can occur in the WordPress Login with Google callback.
+// 930120 normalizes repeated URL slashes before evaluating its target; accept
+// both the raw and normalized Google URL forms here.
+const googleOAuthScopeRx = `^(?:openid|email|profile|https:/{1,2}www\.googleapis\.com/auth/userinfo\.(?:email|profile))(?: (?:openid|email|profile|https:/{1,2}www\.googleapis\.com/auth/userinfo\.(?:email|profile)))*$`
+
 // CRSPluginBefore returns the body of the jabali CRS "before" plugin —
 // targeted CrowdSec AppSec / CRS false-positive exclusions that must run
 // before the detection + anomaly-scoring rules.
@@ -259,7 +265,9 @@ const elementorSaveSQLiIDs = "942170 942230 942151"
 // found these constructs ineffective; the reason for the different result is
 // unknown. Tag removals and bare ;ARGS keys remain banned because they are
 // broader than the field-scoped exclusions used here. A path-allow remains
-// banned.
+// banned. The Google scope target removal below was verified on CrowdSec
+// 1.8.3; on older versions it may be a no-op, so the false positive stays
+// until that box upgrades.
 func CRSPluginBefore() string {
 	body := `# Managed by jabali — CRS "before" exclusion plugin.
 # DO NOT hand-edit. Written by ` + "`jabali appsec render-config`" + `.
@@ -363,6 +371,16 @@ SecRule REQUEST_URI "@rx ^(?:/[^/?#]+)*/wp-admin/edit-tags\.php(?:[?#]|$)" "id:9
     SecRule ARGS_POST:action "@streq editedtag" "chain"
     SecRule &ARGS_GET:description "@eq 0" "chain"
     SecRule ARGS_POST:description "@rx .+" "ctl:ruleRemoveTargetById=941310;ARGS:description"
+# Google OAuth callbacks can include userinfo.profile, whose .profile
+# suffix appears in lfi-os-files.data and triggers CRS 930120. Exclude only
+# 930120 on ARGS:scope, only for an exact allowlisted Google scope list, and
+# only when exactly one scope argument exists. Other 930xxx rules continue to
+# inspect the request. This target removal needs a CrowdSec version where ctl
+# target removal works; see the CRSPluginBefore header above (verified on
+# 1.8.3). On older versions it is a no-op and the false positive stays until
+# that box upgrades.
+SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"
+    SecRule ARGS:scope "@rx ` + googleOAuthScopeRx + `" "t:none,t:utf8toUnicode,t:urlDecodeUni,t:normalizePathWin,ctl:ruleRemoveTargetById=930120;ARGS:scope"
 #
 # Code Snippets plugin (JAB-193). POST /wp-json/code-snippets/v1/snippets/<id>
 # saves a PHP snippet, so the JSON body legitimately IS PHP source — <?php,
