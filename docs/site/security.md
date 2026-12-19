@@ -19,6 +19,10 @@ CrowdSec extensions:
 - **Per-scenario override** — change a scenario's severity / leakspeed / capacity at admin level.
 - **Alert routing** — a burst of new bans fires the `crowdsec.ban.spike` notification.
 
+## Malware
+
+- Jabali can restore WordPress boot files in place, safely: when maldet quarantines `wp-config.php`, `wp-settings.php`, `wp-load.php` or `index.php` in a WordPress root, it puts the file back unchanged with its original owner and mode and raises a critical alert. All other files stay in quarantine, and Jabali will not put the same path back again within 6 hours of an earlier automatic put-back.
+
 ## AppSec WAF (replaces ModSecurity)
 
 ModSecurity is **removed** (cleanup_modsecurity purges packages + configs every install; migration 000074 drops the schema). Replacement is **CrowdSec AppSec**:

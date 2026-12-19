@@ -2358,6 +2358,11 @@ func (f *fakeMalwareQuarantineRepository) CountRecent(a0 context.Context, a1 tim
 	return
 }
 
+func (f *fakeMalwareQuarantineRepository) CountAutoRestoredPath(a0 context.Context, a1 string, a2 time.Duration) (r0 int64, r1 error) {
+	f.w.call("MalwareQuarantineRepository", "CountAutoRestoredPath", []string{"ctx", "originalPath", "window"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeMalwareQuarantineRepository) Create(a0 context.Context, a1 *models.MalwareQuarantine) (r0 error) {
 	f.w.call("MalwareQuarantineRepository", "Create", []string{"ctx", "q"}, []any{a0, a1}, []any{&r0})
 	return
