@@ -41,6 +41,13 @@ export function SearchableTableStringQ<T extends object>({
   // page click made in the first debounce window.
   const lastSent = useRef(initialSearch.trim());
 
+  useEffect(() => {
+    if (initialSearch === lastSent.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    setQuery(initialSearch);
+    lastSent.current = initialSearch.trim();
+  }, [initialSearch]);
+
   // Default scroll.x = "max-content" so wide tables scroll horizontally
   // inside the Card on narrow viewports instead of clipping at the
   // viewport edge. Merge property-by-property so a caller that passes

@@ -27,17 +27,26 @@ export type UseTableURLResult<T> = UseListQueryResult<T> & {
   setParams: (patch: Partial<TableParams>) => void;
 };
 
+function parsePositiveInt(raw: string | null, fallback: number, max?: number): number {
+  if (raw === null || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < 1) return fallback;
+  return max !== undefined && value > max ? fallback : value;
+}
+
 export function useTableURL<T>({
   resource,
   defaultSort,
   defaultOrder = "desc",
   defaultPageSize = 20,
+  maxPageSize = 200,
   extraParams,
 }: {
   resource: string;
   defaultSort?: string;
   defaultOrder?: "asc" | "desc";
   defaultPageSize?: number;
+  maxPageSize?: number;
   // Extra params forwarded to useListQuery (e.g. is_admin=true filter
   // on /users). Not URL-backed — caller drives them.
   extraParams?: ListParams;
@@ -49,8 +58,8 @@ export function useTableURL<T>({
     rawOrder === "asc" || rawOrder === "desc" ? rawOrder : defaultOrder;
 
   const params: TableParams = {
-    page: Number(searchParams.get("page") ?? 1) || 1,
-    pageSize: Number(searchParams.get("pageSize") ?? defaultPageSize) || defaultPageSize,
+    page: parsePositiveInt(searchParams.get("page"), 1),
+    pageSize: parsePositiveInt(searchParams.get("pageSize"), defaultPageSize, maxPageSize),
     q: searchParams.get("q") ?? "",
     sort: searchParams.get("sort") ?? defaultSort,
     order,

@@ -60,4 +60,62 @@ describe("SearchableTableStringQ onSearchChange", () => {
     fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
     expect(onSearchChange).toHaveBeenCalledExactlyOnceWith("abc");
   });
+
+  it("follows an outside search change without calling the callback", () => {
+    const onSearchChange = vi.fn();
+    const table = render(
+      <SearchableTableStringQ
+        rowKey="id"
+        dataSource={rows}
+        columns={[{ title: "Name", dataIndex: "name" }]}
+        onSearchChange={onSearchChange}
+        initialSearch=""
+        searchPlaceholder="Search…"
+      />,
+    );
+
+    table.rerender(
+      <SearchableTableStringQ
+        rowKey="id"
+        dataSource={rows}
+        columns={[{ title: "Name", dataIndex: "name" }]}
+        onSearchChange={onSearchChange}
+        initialSearch="blue"
+        searchPlaceholder="Search…"
+      />,
+    );
+
+    expect(screen.getByPlaceholderText("Search…")).toHaveValue("blue");
+    expect(onSearchChange).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending typed search when the URL search changes", () => {
+    const onSearchChange = vi.fn();
+    const table = render(
+      <SearchableTableStringQ
+        rowKey="id"
+        dataSource={rows}
+        columns={[{ title: "Name", dataIndex: "name" }]}
+        onSearchChange={onSearchChange}
+        initialSearch=""
+        searchPlaceholder="Search…"
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "re" } });
+
+    table.rerender(
+      <SearchableTableStringQ
+        rowKey="id"
+        dataSource={rows}
+        columns={[{ title: "Name", dataIndex: "name" }]}
+        onSearchChange={onSearchChange}
+        initialSearch="green"
+        searchPlaceholder="Search…"
+      />,
+    );
+
+    expect(screen.getByPlaceholderText("Search…")).toHaveValue("green");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(onSearchChange).not.toHaveBeenCalled();
+  });
 });

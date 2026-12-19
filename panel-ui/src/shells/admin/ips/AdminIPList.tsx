@@ -54,6 +54,18 @@ type AffectedDomainsBody = {
   affected_count?: number;
 };
 
+function isAffectedDomainsBody(value: unknown): value is AffectedDomainsBody {
+  if (typeof value !== "object" || value === null || !("error" in value)) return false;
+  const body = value as AffectedDomainsBody;
+  return (
+    typeof body.error === "string" &&
+    (body.detail === undefined || typeof body.detail === "string") &&
+    (body.affected_domains === undefined ||
+      (Array.isArray(body.affected_domains) && body.affected_domains.every((domain) => typeof domain === "string"))) &&
+    (body.affected_count === undefined || Number.isInteger(body.affected_count))
+  );
+}
+
 export const AdminIPList = () => {
   const { t } = useTranslation();
   const [conflictModal, setConflictModal] = useState<AffectedDomainsBody | null>(null);
@@ -84,7 +96,11 @@ export const AdminIPList = () => {
     } catch (err: unknown) {
       // Conflict surfaces the affected-domains list in a Modal — admin
       // needs to reassign those domains before deleting.
-      const body = (err as { body?: AffectedDomainsBody })?.body;
+      const responseData =
+        typeof err === "object" && err !== null && "response" in err
+          ? (err as { response?: { data?: unknown } }).response?.data
+          : undefined;
+      const body = isAffectedDomainsBody(responseData) ? responseData : undefined;
       if (body?.error === "ip_in_use") {
         setConflictModal(body);
         return;
