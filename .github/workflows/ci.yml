@@ -99,6 +99,8 @@ jobs:
           cache-dependency-path: |
             go.sum
             Makefile
+      - name: check Go package coverage
+        run: make pkg-coverage-check
       - name: go vet
         run: make vet
       # The race suite and the authorization sweeps run at the same time. The

@@ -37,6 +37,9 @@ func CronToSystemdCalendars(expr string) ([]string, error) {
 	dow := renderWeekdays(spec.Dow)
 	dateAndTime := fmt.Sprintf("*-%s-%s %s:%s:00", month, dom, hour, minute)
 	calendars := []string{dateAndTime}
+	// robfig treats a stepped field like */2 as restricted, so restricted DOM
+	// and DOW are OR-ed. Vixie/cronie treat a field starting with * as a star
+	// and AND them; we keep robfig's meaning, as the panel has always validated and shown it.
 	if spec.Dom&starBit == 0 && spec.Dow&starBit == 0 {
 		weekdayCalendar := "*-" + month + "-* " + hour + ":" + minute + ":00"
 		if dow != "*" {

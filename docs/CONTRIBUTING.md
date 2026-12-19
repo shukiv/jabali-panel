@@ -49,11 +49,11 @@ npm run dev                        # http://localhost:5173, proxies /api → :84
 |--------|-------------|
 | `make build` | Compile both binaries (panel + agent) |
 | `make run` | Run the panel server (dev) |
-| `make test` | All Go tests across the workspace (race detector on) |
+| `make test` | All Go tests across the workspace (race detector on), including `internal/`, `installer/` and `hostedsvc/` |
 | `make test-short` | Only fast unit tests (skip integration) |
 | `make test-coverage` | Tests with coverage (internal packages only) |
 | `make test-integration` | Integration tests (requires `JABALI_TEST_DATABASE_URL` + real MariaDB) |
-| `make coverage-check` | Fail if combined coverage below 80% |
+| `make coverage-check` | Local gate: fail if combined coverage below 80% (requires a real MariaDB via `JABALI_TEST_DATABASE_URL`; not run in CI) |
 | `make lint` | `golangci-lint` across the workspace + `tools/lint-install-sh.sh` (install.sh phantom-function lint) |
 | `make fmt` | Format all Go code |
 | `make vet` | `go vet` |
@@ -88,8 +88,9 @@ Run from `panel-ui/`.
 ## Testing
 
 Backend uses the standard `go test` with **table-driven tests** and the race
-detector. Target is 80%+ unit+integration coverage; `make coverage-check`
-enforces it in CI.
+detector. The target is 80%+ unit+integration coverage. `make coverage-check`
+is a local gate that needs a real MariaDB via `JABALI_TEST_DATABASE_URL`; CI
+runs the race suite, not a coverage gate.
 
 Frontend uses **Vitest** for unit tests and **Playwright** for E2E flows.
 New features should include both unit and (where a user flow is touched)
