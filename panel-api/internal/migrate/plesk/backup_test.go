@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/cpanel"
 )
 
 func TestLooksLikePleskSubscription(t *testing.T) {
@@ -34,15 +37,25 @@ func TestPleskSlug(t *testing.T) {
 
 func TestRemoveRemote_Allowlist(t *testing.T) {
 	d := New()
-	s := fixtureSession(map[string]string{"rm -f": ""})
+	var command string
+	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) { command = cmd; return nil, nil }}
 	// Refuses anything not under /tmp/cpmove-*, or with traversal.
-	for _, bad := range []string{"/etc/passwd", "/tmp/other", "/tmp/cpmove-../etc"} {
+	for _, bad := range []string{"/tmp/cpmove-a b", "/tmp/cpmove-$(id)", "/tmp/cpmove-x;id", "/tmp/cpmove-../x", "/tmp/other", "/tmp/cpmove-", "/etc/passwd"} {
 		if err := d.RemoveRemote(context.Background(), s, bad); err == nil {
 			t.Errorf("RemoveRemote(%q) should be refused", bad)
 		}
 	}
 	if err := d.RemoveRemote(context.Background(), s, "/tmp/cpmove-example_com.tar.gz"); err != nil {
 		t.Errorf("valid cpmove path refused: %v", err)
+	}
+	if command != "rm -f -- '/tmp/cpmove-example_com.tar.gz'" {
+		t.Errorf("RemoveRemote command = %q", command)
+	}
+	if err := d.RemoveRemote(context.Background(), s, "/tmp/cpmove-Ab3xY9kQ2z"); err != nil {
+		t.Fatalf("unique cpmove path refused: %v", err)
+	}
+	if command != "rm -f -- '/tmp/cpmove-Ab3xY9kQ2z'" {
+		t.Errorf("unique RemoveRemote command = %q", command)
 	}
 }
 
@@ -83,20 +96,38 @@ func TestBackupUser_ScriptCarriesContactEmailAndPHPVersion(t *testing.T) {
 	}
 	sub := fmt.Sprintf("jt%d.example", time.Now().UnixNano()%1_000_000_000)
 	slug := pleskSlug(sub)
-	out := "/tmp/cpmove-" + slug + ".tar.gz"
-	t.Cleanup(func() { os.Remove(out) })
+	oldWork := "/tmp/jabali-migrate-plesk-" + slug
+	if err := os.Mkdir(oldWork, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(oldWork) })
 
 	var captured string
 	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) {
 		captured = cmd
-		return []byte(out + "\n"), nil
+		return []byte("/tmp/cpmove-Ab3xY9kQ2z\n"), nil
 	}}
 	if _, err := New().BackupUser(context.Background(), s, sub); err != nil {
 		t.Fatalf("BackupUser: %v", err)
 	}
+	if b, err := exec.Command("bash", "-n", "-c", captured).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, b)
+	}
 
 	bin := t.TempDir()
 	docroot := t.TempDir()
+	realTar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skipf("tar not available: %v", err)
+	}
+	tarLog := filepath.Join(bin, "tar-args.log")
+	tarWrapper := `#!/bin/sh
+printf '%s\n' "$@" >> "$TAR_ARGS_LOG"
+exec "$REAL_TAR" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(tarWrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stub := `#!/bin/sh
 q="$3"
 case "$q" in
@@ -111,14 +142,51 @@ exit 0
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-c", captured)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUB_A="+sub, "DOCROOT="+docroot)
-	if b, err := cmd.CombinedOutput(); err != nil {
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUB_A="+sub, "DOCROOT="+docroot, "REAL_TAR="+realTar, "TAR_ARGS_LOG="+tarLog)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, b)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	out := lines[len(lines)-1]
+	if !strings.HasPrefix(out, "/tmp/cpmove-") {
+		t.Fatalf("unexpected output path %q", out)
+	}
+	t.Cleanup(func() { _ = os.Remove(out) })
+	workDir, outputFile := loggedTarPaths(t, tarLog)
+	if workDir == oldWork {
+		t.Fatalf("tar work folder %q is the seeded fixed folder", workDir)
+	}
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("logged work folder still exists: %q (err %v)", workDir, err)
+	}
+	if _, err := os.Stat(oldWork); err != nil {
+		t.Fatalf("seeded old fixed folder no longer exists: %v", err)
+	}
+	if entries, err := os.ReadDir(oldWork); err != nil || len(entries) != 0 {
+		t.Fatalf("seeded folder changed: entries=%v err=%v", entries, err)
+	}
+	if out != outputFile {
+		t.Fatalf("echoed output path = %q, logged output file = %q", out, outputFile)
+	}
+	info, err := os.Stat(outputFile)
+	if err != nil {
+		t.Fatalf("stat output: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("output mode = %v, want regular 0600", info.Mode())
 	}
 
 	x := t.TempDir()
-	if b, err := exec.Command("tar", "-xzf", out, "-C", x).CombinedOutput(); err != nil {
-		t.Fatalf("untar: %v\n%s", err, b)
+	if err := migrate.ExtractTarGz(out, x); err != nil {
+		t.Fatalf("ExtractTarGz: %v", err)
+	}
+	parsed, err := cpanel.ParseTarball(out, t.TempDir())
+	if err != nil {
+		t.Fatalf("ParseTarball: %v", err)
+	}
+	if parsed.SourceUser != slug {
+		t.Errorf("parsed SourceUser = %q, want %q", parsed.SourceUser, slug)
 	}
 	root := filepath.Join(x, "cpmove-"+slug)
 	if b, _ := os.ReadFile(filepath.Join(root, "cp", slug)); !strings.Contains(string(b), "CONTACTEMAIL=owner@example.net") {
@@ -159,6 +227,7 @@ func TestBackupUser_ScriptBundlesSysuserCrontab(t *testing.T) {
 		t.Fatalf("BackupUser: %v", err)
 	}
 	for _, want := range []string{
+		"umask 077", `trap cleanup EXIT`, `mktemp -d /tmp/jabali-migrate-plesk-XXXXXXXXXX`, `mktemp /tmp/cpmove-XXXXXXXXXX`,
 		"sys_users",                       // sysuser resolved from psa, not guessed
 		`crontab -l -u "$SYSUSER"`,        // real crontab read
 		`"$TMP/cpmove-$SLUG/cron"`,        // top-level cron FILE inside the cpmove
@@ -173,4 +242,69 @@ func TestBackupUser_ScriptBundlesSysuserCrontab(t *testing.T) {
 	if strings.Index(captured, `crontab -l`) > strings.Index(captured, `tar -czf`) {
 		t.Error("cron section must precede the tar step")
 	}
+}
+
+func TestBackupUser_FailedCommandCleansPrivatePaths(t *testing.T) {
+	for _, tool := range []string{"bash", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+	realTar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skipf("tar not available: %v", err)
+	}
+	var script string
+	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) {
+		script = cmd
+		return []byte("/tmp/cpmove-Ab3xY9kQ2z\n"), nil
+	}}
+	if _, err := New().BackupUser(context.Background(), s, "cleanup.example"); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	tarLog := filepath.Join(bin, "tar-args.log")
+	tarWrapper := `#!/bin/sh
+printf '%s\n' "$@" >> "$TAR_ARGS_LOG"
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(tarWrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "plesk"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "REAL_TAR="+realTar, "TAR_ARGS_LOG="+tarLog)
+	if b, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected tar failure, output %s", b)
+	}
+	workDir, outputFile := loggedTarPaths(t, tarLog)
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("logged work folder leaked: %q (err %v)", workDir, err)
+	}
+	if _, err := os.Stat(outputFile); !os.IsNotExist(err) {
+		t.Fatalf("logged output file leaked: %q (err %v)", outputFile, err)
+	}
+}
+
+func loggedTarPaths(t *testing.T, logPath string) (workDir, outputFile string) {
+	t.Helper()
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read tar argument log: %v", err)
+	}
+	args := strings.Split(strings.TrimSpace(string(b)), "\n")
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "-C":
+			workDir = args[i+1]
+		case "-czf":
+			outputFile = args[i+1]
+		}
+	}
+	if workDir == "" || outputFile == "" {
+		t.Fatalf("tar argument log missing -C or -czf values: %q", args)
+	}
+	return workDir, outputFile
 }

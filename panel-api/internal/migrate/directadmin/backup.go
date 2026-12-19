@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 )
+
+var remoteCpmovePath = regexp.MustCompile(`^/tmp/cpmove-[A-Za-z0-9._-]+$`)
 
 // BackupUserTimeout is the upper bound for the source-side backup
 // build. 5-10 GB accounts take 1-5 min on healthy disks; cap is
@@ -27,9 +30,9 @@ const BackupUserTimeout = 60 * time.Minute
 // synthesize the cpmove layout directly: dump each DB, copy
 // userdata, mirror the homedir.
 //
-// Produced layout:
+// Produced layout (in a unique mktemp -d work folder):
 //
-//	/tmp/cpmove-<user>.tar.gz
+//	unique /tmp/cpmove-XXXXXXXXXX file (owner-only)
 //	└── cpmove-<user>/
 //	    ├── cp/<user>            (synthesized KEY=value file)
 //	    ├── homedir/             (= /home/<user>/)
@@ -39,6 +42,8 @@ const BackupUserTimeout = 60 * time.Minute
 // to /usr/local/directadmin/data/users/<user>/ + MariaDB SOCKET
 // for mysqldump (`--defaults-file=/usr/local/directadmin/conf/my.cnf`
 // supplies admin creds DA stashed at install-time).
+//
+// The output is a unique /tmp/cpmove-XXXXXXXXXX file (owner-only), and the work folder is a unique mktemp -d folder.
 func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account string) (string, error) {
 	s, ok := raw.(*session)
 	if !ok || s == nil {
@@ -58,14 +63,23 @@ func (d *Discoverer) BackupUser(ctx context.Context, raw interface{}, account st
 	acct := shellQuote(account)
 	script := fmt.Sprintf(`set -e
 ACCT=%s
-TMP=/tmp/jabali-migrate-da-$ACCT
-OUT=/tmp/cpmove-$ACCT.tar.gz
+umask 077
+TMP=""
+OUT=""
+cleanup() {
+  rc=$?
+  if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
+  if [ "$rc" -ne 0 ] && [ -n "$OUT" ]; then rm -f "$OUT"; fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP INT TERM
+TMP=$(mktemp -d /tmp/jabali-migrate-da-XXXXXXXXXX)
+OUT=$(mktemp /tmp/cpmove-XXXXXXXXXX)
 USERDIR=/usr/local/directadmin/data/users/$ACCT
 HOMEDIR=$(awk -F: -v u="$ACCT" '$1==u {print $6}' /etc/passwd)
 if [ -z "$HOMEDIR" ]; then HOMEDIR=/home/$ACCT; fi
 DACNF=/usr/local/directadmin/conf/my.cnf
 
-rm -rf "$TMP" "$OUT"
 mkdir -p "$TMP/cpmove-$ACCT/cp" "$TMP/cpmove-$ACCT/homedir" "$TMP/cpmove-$ACCT/mysql"
 
 # 1. cp/<user> — synthesize from user.conf so cpanel.PeekAccountMeta
@@ -316,9 +330,9 @@ func (d *Discoverer) RemoveRemote(ctx context.Context, raw interface{}, path str
 	if !ok || s == nil {
 		return errors.New("RemoveRemote: bad session")
 	}
-	if !strings.HasPrefix(path, "/tmp/cpmove-") || strings.Contains(path, "..") {
+	if !remoteCpmovePath.MatchString(path) || strings.Contains(path, "..") {
 		return fmt.Errorf("RemoveRemote: refuses non-cpmove path %q", path)
 	}
-	_, err := s.run(ctx, 30*time.Second, fmt.Sprintf("rm -f '%s'", shellQuote(path)))
+	_, err := s.run(ctx, 30*time.Second, "rm -f -- "+shellQuote(path))
 	return err
 }

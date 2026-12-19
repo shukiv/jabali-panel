@@ -3,6 +3,7 @@ package cloudpanel
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -28,13 +29,17 @@ func TestBackupUser_SynthesizeScriptAndPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackupUser: %v", err)
 	}
+	if b, err := exec.Command("bash", "-n", "-c", *last).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, b)
+	}
 	// Returned path is the LAST stdout line (script echoes $OUT last).
 	if path != "/tmp/cpmove-smokeuser.tar.gz" {
 		t.Errorf("path = %q, want the trailing tarball path", path)
 	}
 	// The script must build the cpmove subset from CloudPanel's own tables.
 	for _, want := range []string{
-		`set -e`,                       // abort-on-error
+		`set -e`, // abort-on-error
+		`umask 077`, `trap cleanup EXIT`, `mktemp -d /tmp/jabali-migrate-clp-XXXXXXXXXX`, `mktemp /tmp/cpmove-XXXXXXXXXX`,
 		`BASE="$TMP/cpmove-$ACCT"`,     // cpmove wrapper dir
 		`ACCT='smokeuser'`,             // account interpolated + single-quoted
 		`echo "USER=$ACCT"`,            // cp/<user> USER line
@@ -90,7 +95,7 @@ func TestRemoveRemote_AllowlistsCpmove(t *testing.T) {
 	d := New()
 	s, last := captureSession("", nil)
 	// Refuses anything outside /tmp/cpmove-*.
-	for _, bad := range []string{"/etc/passwd", "/tmp/cpmove-../etc", "/home/clp/htdocs/app/data/db.sq3"} {
+	for _, bad := range []string{"/tmp/cpmove-a b", "/tmp/cpmove-$(id)", "/tmp/cpmove-x;id", "/tmp/cpmove-../x", "/tmp/other", "/tmp/cpmove-", "/etc/passwd", "/home/clp/htdocs/app/data/db.sq3"} {
 		if err := d.RemoveRemote(context.Background(), s, bad); err == nil {
 			t.Errorf("RemoveRemote must refuse %q", bad)
 		}
@@ -99,7 +104,13 @@ func TestRemoveRemote_AllowlistsCpmove(t *testing.T) {
 	if err := d.RemoveRemote(context.Background(), s, "/tmp/cpmove-smokeuser.tar.gz"); err != nil {
 		t.Fatalf("RemoveRemote(valid): %v", err)
 	}
-	if !strings.Contains(*last, "rm -f") {
-		t.Errorf("RemoveRemote should issue rm -f, got %q", *last)
+	if *last != "rm -f -- '/tmp/cpmove-smokeuser.tar.gz'" {
+		t.Errorf("RemoveRemote command = %q", *last)
+	}
+	if err := d.RemoveRemote(context.Background(), s, "/tmp/cpmove-Ab3xY9kQ2z"); err != nil {
+		t.Fatalf("RemoveRemote(unique): %v", err)
+	}
+	if *last != "rm -f -- '/tmp/cpmove-Ab3xY9kQ2z'" {
+		t.Errorf("unique RemoveRemote command = %q", *last)
 	}
 }

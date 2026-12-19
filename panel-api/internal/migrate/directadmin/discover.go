@@ -73,6 +73,7 @@ func (d *Discoverer) SetPort(p int) {
 
 type session struct {
 	client *ssh.Client
+	runFn  func(context.Context, time.Duration, string) ([]byte, error)
 	// connectedUser is the SSH-side principal — must be `admin` (or
 	// have the `da` admin CLI in PATH with admin privileges) to run
 	// `da admin user.list`. Single-user DA accounts can't enumerate;
@@ -212,6 +213,9 @@ func zero(b []byte) {
 // Hard timeout via context; SIGKILL on expiry so a stuck command
 // doesn't pin the SSH session.
 func (s *session) run(ctx context.Context, timeout time.Duration, cmd string) ([]byte, error) {
+	if s.runFn != nil {
+		return s.runFn(ctx, timeout, cmd)
+	}
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
