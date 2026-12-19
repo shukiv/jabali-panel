@@ -7,7 +7,7 @@
 Click **Add cron job**, supply:
 
 - **Name** — operator label.
-- **Schedule** — 5-field cron (`min hour day month dow`). Examples: `0 3 * * *` (daily at 03:00), `*/15 * * * *` (every 15 minutes), `0 0 1 * *` (first day of each month at midnight).
+- **Schedule** — 5-field cron (`min hour day month dow`), at most 100 characters. When both the day-of-month and day-of-week fields are set, the job runs when either matches, following standard cron behavior. Examples: `0 3 * * *` (daily at 03:00), `*/15 * * * *` (every 15 minutes), `0 0 1 * *` (first day of each month at midnight).
 - **Command** — must be on the allowlist (see below).
 
 On save, the agent creates two systemd-user units in your home:

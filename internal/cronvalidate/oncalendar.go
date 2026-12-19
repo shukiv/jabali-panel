@@ -2,117 +2,104 @@ package cronvalidate
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/robfig/cron/v3"
 )
 
-// dowNames maps cron weekday number (0=Sun … 6=Sat) to the systemd
-// OnCalendar weekday name. cron also allows 7 for Sunday.
-var dowNames = []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+// starBit is robfig/cron's marker for fields written as * or ? (without a
+// step greater than one). It is deliberately local because cron keeps it private.
+const starBit uint64 = 1 << 63
 
-// CronToSystemdCalendar translates a validated 5-field POSIX cron
-// expression ("min hour dom month dow") into a systemd OnCalendar=
-// specification ("[DOW ]Y-Mon-Day H:Min:Sec").
-//
-// Why: systemd timers parse OnCalendar in systemd-calendar format, NOT
-// cron — dumping "*/5 * * * *" into OnCalendar yields
-// "Loaded: bad-setting" and the timer never fires. Callers must run the
-// expression through ValidateSchedule first (this assumes 5 fields).
-//
-// Field translation per cron atom (each comma-separated piece):
-//   *           -> *
-//   N           -> N
-//   */K         -> <fieldmin>/K            (systemd start/step; min 0 for
-//                                            minute/hour, 1 for dom/month)
-//   A-B         -> A..B
-//   A-B/K       -> A..B/K
-// dow numbers become names (7 -> Sun); month/day numbers pass through
-// (systemd accepts numeric month + day). Seconds are pinned to :00.
-func CronToSystemdCalendar(expr string) (string, error) {
-	fields := strings.Fields(expr)
-	if len(fields) != 5 {
-		return "", fmt.Errorf("CronToSystemdCalendar: expected 5 cron fields, got %d (%q)", len(fields), expr)
-	}
-	minute := cronFieldToSystemd(fields[0], 0)
-	hour := cronFieldToSystemd(fields[1], 0)
-	dom := cronFieldToSystemd(fields[2], 1)
-	month := cronFieldToSystemd(fields[3], 1)
-	dow := cronDOWToSystemd(fields[4])
+var systemdWeekdays = []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 
-	cal := fmt.Sprintf("*-%s-%s %s:%s:00", month, dom, hour, minute)
-	if dow != "" {
-		cal = dow + " " + cal
+// CronToSystemdCalendars renders a five-field cron schedule as systemd
+// OnCalendar expressions. Cron uses OR when both day fields are restricted,
+// so those schedules require two calendar expressions.
+func CronToSystemdCalendars(expr string) ([]string, error) {
+	if err := ValidateSchedule(expr); err != nil {
+		return nil, fmt.Errorf("validate cron schedule: %w", err)
 	}
-	return cal, nil
-}
-
-// cronFieldToSystemd converts a non-DOW cron field (which may be a
-// comma list of atoms) to systemd syntax. fieldMin is the lowest legal
-// value (0 for minute/hour, 1 for day-of-month/month) used to expand
-// a bare */K step.
-func cronFieldToSystemd(field string, fieldMin int) string {
-	atoms := strings.Split(field, ",")
-	for i, a := range atoms {
-		atoms[i] = cronAtomToSystemd(a, fieldMin)
-	}
-	return strings.Join(atoms, ",")
-}
-
-func cronAtomToSystemd(atom string, fieldMin int) string {
-	// */K  -> <min>/K
-	if strings.HasPrefix(atom, "*/") {
-		return fmt.Sprintf("%d/%s", fieldMin, atom[2:])
-	}
-	// A-B/K or A-B  -> A..B[/K]
-	if slash := strings.IndexByte(atom, '/'); slash >= 0 {
-		rng, step := atom[:slash], atom[slash+1:]
-		rng = strings.Replace(rng, "-", "..", 1)
-		return rng + "/" + step
-	}
-	if strings.Contains(atom, "-") {
-		return strings.Replace(atom, "-", "..", 1)
-	}
-	// * or a bare number
-	return atom
-}
-
-// cronDOWToSystemd converts the cron day-of-week field to a systemd
-// weekday spec. Returns "" for "*" (systemd omits the weekday → every
-// day). Numeric tokens become names; non-numeric (already a name) pass
-// through.
-func cronDOWToSystemd(field string) string {
-	if field == "*" {
-		return ""
-	}
-	atoms := strings.Split(field, ",")
-	for i, a := range atoms {
-		if slash := strings.IndexByte(a, '/'); slash >= 0 {
-			rng, step := a[:slash], a[slash+1:]
-			atoms[i] = cronDOWRange(rng) + "/" + step
-			continue
-		}
-		atoms[i] = cronDOWRange(a)
-	}
-	return strings.Join(atoms, ",")
-}
-
-func cronDOWRange(s string) string {
-	if dash := strings.IndexByte(s, '-'); dash >= 0 {
-		return cronDOWName(s[:dash]) + ".." + cronDOWName(s[dash+1:])
-	}
-	return cronDOWName(s)
-}
-
-func cronDOWName(s string) string {
-	n, err := strconv.Atoi(s)
+	parsed, err := cronScheduleParser().Parse(expr)
 	if err != nil {
-		return s // already a name (Mon, Tue, …)
+		return nil, fmt.Errorf("parse cron schedule: %w", err)
 	}
-	if n == 7 {
-		n = 0
+	spec, ok := parsed.(*cron.SpecSchedule)
+	if !ok {
+		return nil, fmt.Errorf("unexpected cron schedule type %T", parsed)
 	}
-	if n >= 0 && n <= 6 {
-		return dowNames[n]
+
+	minute := renderField(spec.Minute, 0, 59, nil)
+	hour := renderField(spec.Hour, 0, 23, nil)
+	dom := renderField(spec.Dom, 1, 31, nil)
+	month := renderField(spec.Month, 1, 12, nil)
+	// systemd numbers weekdays Monday first, while cron numbers Sunday as 0.
+	dow := renderWeekdays(spec.Dow)
+	dateAndTime := fmt.Sprintf("*-%s-%s %s:%s:00", month, dom, hour, minute)
+	calendars := []string{dateAndTime}
+	if spec.Dom&starBit == 0 && spec.Dow&starBit == 0 {
+		weekdayCalendar := "*-" + month + "-* " + hour + ":" + minute + ":00"
+		if dow != "*" {
+			weekdayCalendar = dow + " " + weekdayCalendar
+		}
+		calendars = []string{weekdayCalendar, dateAndTime}
+	} else if dow != "*" {
+		calendars[0] = dow + " " + dateAndTime
 	}
-	return s
+	for _, cal := range calendars {
+		for _, r := range cal {
+			if !((r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || strings.ContainsRune("*,.:- ", r)) {
+				return nil, fmt.Errorf("rendered calendar contains invalid character %q", r)
+			}
+		}
+	}
+	return calendars, nil
+}
+
+func renderWeekdays(bits uint64) string {
+	values := make([]int, 0, 7)
+	for _, day := range []int{1, 2, 3, 4, 5, 6, 0} {
+		if bits&(uint64(1)<<day) != 0 {
+			values = append(values, day)
+		}
+	}
+	if len(values) == 7 {
+		return "*"
+	}
+	return renderValues(values, func(v int) string { return systemdWeekdays[v] })
+}
+
+func renderField(bits uint64, min, max int, name func(int) string) string {
+	values := make([]int, 0, max-min+1)
+	for value := min; value <= max; value++ {
+		if bits&(uint64(1)<<value) != 0 {
+			values = append(values, value)
+		}
+	}
+	if len(values) == max-min+1 {
+		return "*"
+	}
+	if name == nil {
+		name = func(v int) string { return fmt.Sprint(v) }
+	}
+	return renderValues(values, name)
+}
+
+func renderValues(values []int, format func(int) string) string {
+	parts := make([]string, 0, len(values))
+	for i := 0; i < len(values); {
+		j := i + 1
+		for j < len(values) && values[j] == values[j-1]+1 {
+			j++
+		}
+		if j-i >= 3 {
+			parts = append(parts, format(values[i])+".."+format(values[j-1]))
+		} else {
+			for k := i; k < j; k++ {
+				parts = append(parts, format(values[k]))
+			}
+		}
+		i = j
+	}
+	return strings.Join(parts, ",")
 }

@@ -61,9 +61,14 @@ export function cronErrorHeadline(
   const d = data ?? {};
   const detail = d.detail ?? fallbackMessage;
   const code = d.code ?? d.error;
-  const headline = (code && CRON_ERROR_HEADLINES[code]) || detail;
-
   let field: CronErrorField | undefined;
+  const headline = code === "too_long"
+    ? d.field === "name"
+      ? "Name is too long (max 100 characters)"
+      : d.field === "schedule"
+        ? "Schedule is too long (max 100 characters)"
+        : CRON_ERROR_HEADLINES.too_long
+    : (code && CRON_ERROR_HEADLINES[code]) || detail;
   if (d.field === "command" || d.field === "schedule" || d.field === "name") {
     field = d.field;
   } else if ((code && code.startsWith("http_")) || /command|metachar|binary|path|traversal/i.test(detail)) {

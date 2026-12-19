@@ -50,6 +50,12 @@ describe("CRON_ERROR_HEADLINES", () => {
 });
 
 describe("cronErrorHeadline", () => {
+  it("uses field-specific too-long headlines", () => {
+    expect(cronErrorHeadline({ field: "name", code: "too_long" }).headline).toBe("Name is too long (max 100 characters)");
+    expect(cronErrorHeadline({ field: "schedule", code: "too_long" }).headline).toBe("Schedule is too long (max 100 characters)");
+    expect(cronErrorHeadline({ field: "command", code: "too_long" }).headline).toBe("Command is too long (max 1024 bytes)");
+  });
+
   it("maps a code to its friendly headline and routes by API field", () => {
     const r = cronErrorHeadline({
       error: "validation_failed",

@@ -256,6 +256,32 @@ func TestCronReconcile_FailedApplyKeepsTheTimer(t *testing.T) {
 	}
 }
 
+func TestCronReconcile_RejectingStoredScheduleKeepsEnabledJob(t *testing.T) {
+	job := &models.CronJob{
+		ID:       "01JOBALICE0000000000000000",
+		UserID:   "u-alice",
+		Enabled:  true,
+		Schedule: "0 9 * *\t*",
+	}
+	cron := &fakeCronRepo{
+		listed: []*models.CronJob{job},
+		byID:   map[string]*models.CronJob{job.ID: job},
+	}
+	ag := &cronDiskAgent{
+		onDisk:    map[string][]string{"alice": {job.ID}},
+		applyFail: map[string]bool{"alice": true},
+	}
+	r := newCronSweepReconciler(ag, cron, cronSweepUser("u-alice", "alice", false))
+
+	r.reconcileCronJobs(context.Background())
+	if !job.Enabled {
+		t.Fatal("job was disabled after cron.apply rejected its stored schedule")
+	}
+	if got := ag.removedSorted(); len(got) != 0 {
+		t.Errorf("cron.remove called after cron.apply rejected the stored schedule: %v", got)
+	}
+}
+
 func TestCronSweep_RetriesUntilAPassSucceeds(t *testing.T) {
 	cron := &fakeCronRepo{byID: map[string]*models.CronJob{}}
 	ag := &cronDiskAgent{
