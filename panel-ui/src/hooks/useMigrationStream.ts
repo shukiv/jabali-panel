@@ -49,7 +49,7 @@ export type MigrationSnapshot = {
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
 
-export function useMigrationStream(id: string | null): {
+export function useMigrationStream(id: string | null, epoch = 0): {
   data: MigrationSnapshot | null;
   error: string | null;
   loading: boolean;
@@ -59,6 +59,8 @@ export function useMigrationStream(id: string | null): {
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     if (!id) {
       setLoading(false);
       return;
@@ -80,6 +82,7 @@ export function useMigrationStream(id: string | null): {
         if (cancelled) return;
         try {
           const snap = JSON.parse((ev as MessageEvent).data) as MigrationSnapshot;
+          if (snap.job.id !== id) return;
           setData(snap);
           setLoading(false);
           if (TERMINAL.has(snap.job.state)) {
@@ -100,15 +103,17 @@ export function useMigrationStream(id: string | null): {
           setError("stream closed");
         }
       });
-    } catch (e) {
+    } catch {
       // EventSource ctor threw — fall back to single REST fetch so
       // the page renders something instead of an empty Spin.
       void apiClient
         .get<MigrationSnapshot>(`/admin/migrations/${id}`)
         .then((r) => {
           if (!cancelled) {
-            setData(r.data);
-            setLoading(false);
+            if (r.data.job.id === id) {
+              setData(r.data);
+              setLoading(false);
+            }
           }
         })
         .catch((err: Error) => {
@@ -123,7 +128,7 @@ export function useMigrationStream(id: string | null): {
       cancelled = true;
       es?.close();
     };
-  }, [id]);
+  }, [id, epoch]);
 
   return { data, error, loading };
 }
