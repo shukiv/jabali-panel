@@ -43,8 +43,10 @@ const (
 	logTailMin  = 4
 	progressMax = 60 // progress bar never grows past this on a wide screen
 	progressMin = 12
-	// appStyle's Padding(1, 2) costs two columns on each side.
-	appHPad = 4
+	// appStyle's Padding(1, 2) costs two columns on each side. Reserve one
+	// additional cell because Lipgloss's width accounting can round a styled
+	// line up by one cell at the terminal boundary.
+	appHPad = 5
 	// contentMin keeps arithmetic sane on absurdly narrow terminals; below
 	// this the output is going to be cramped whatever we do.
 	contentMin = 24
@@ -824,9 +826,12 @@ func (m Model) body() string {
 			} else if tightCfg {
 				// Label and value share a row; two rows per field does not fit
 				// a short terminal once the PHP chips and help text are added.
-				b.WriteString(fmt.Sprintf("%s%s%s %s\n", cur, f.label, req, f.input.View()))
+				prefix := cur + f.label + req + " "
+				valueWidth := m.contentWidth() - lipgloss.Width(prefix)
+				b.WriteString(prefix + configInputView(f, i == m.focus, valueWidth) + "\n")
 			} else {
-				b.WriteString(fmt.Sprintf("%s%s%s\n    %s\n", cur, f.label, req, f.input.View()))
+				b.WriteString(fmt.Sprintf("%s%s%s\n    %s\n", cur, f.label, req,
+					configInputView(f, i == m.focus, m.contentWidth()-4)))
 			}
 		}
 		if !m.selected["dns"] {
@@ -903,7 +908,8 @@ func (m Model) body() string {
 			if v == "" {
 				continue
 			}
-			echo.WriteString(helpStyle.Render("  "+f.label+": ") + m.fitLine(v, 4) + "\n")
+			prefix := helpStyle.Render("  " + f.label + ": ")
+			echo.WriteString(prefix + m.fitLine(v, lipgloss.Width(prefix)) + "\n")
 		}
 		var tail strings.Builder
 		if m.dryRun {
@@ -1038,6 +1044,23 @@ func truncate(s string, width int) string {
 		w += rw
 	}
 	return string(out) + "…"
+}
+
+// configInputView bounds a config value to the line space available to it.
+// The focused input uses textinput's horizontal viewport so the cursor stays
+// visible while editing; unfocused values use a right-side ellipsis.
+func configInputView(f configField, focused bool, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if !focused {
+		return truncate(f.input.Value(), width)
+	}
+	input := f.input
+	position := input.Position()
+	input.Width = width
+	input.SetCursor(position) // recomputes the widget's horizontal scroll window
+	return input.View()
 }
 
 // phpChips renders the PHP version multi-select as [x]/[ ] chips, highlighting

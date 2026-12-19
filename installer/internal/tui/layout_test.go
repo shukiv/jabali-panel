@@ -165,6 +165,7 @@ func firstRune(s string) (rune, int) {
 // rows were fine: they use a plain "  " cursor with no nested style, so
 // nothing reset the background.
 func TestScreensPaintTheirOwnBackground(t *testing.T) {
+	t.Setenv("JABALI_HOSTNAME", "panel.example.test")
 	for _, sz := range termSizes {
 		for _, sc := range allScreens() {
 			t.Run(sz.name+"/"+sc.name, func(t *testing.T) {
@@ -192,6 +193,7 @@ func TestScreensPaintTheirOwnBackground(t *testing.T) {
 // bar, 76-column log lines and a 16-row log pane survived in a UI that has to
 // work in an 80x24 window.
 func TestScreensFitTheTerminal(t *testing.T) {
+	t.Setenv("JABALI_HOSTNAME", "panel.example.test")
 	for _, sz := range termSizes {
 		for _, sc := range allScreens() {
 			t.Run(sz.name+"/"+sc.name, func(t *testing.T) {
@@ -216,6 +218,34 @@ func TestScreensFitTheTerminal(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// Real runners can have a long FQDN. The config values remain complete,
+	// but every rendered screen must still fit the two smallest supported sizes.
+	longHostname := strings.Repeat("a", 57) + ".example.test"
+	for _, sz := range []struct {
+		name          string
+		width, height int
+	}{{"80x24", 80, 24}, {"60x20", 60, 20}} {
+		t.Run("long hostname/"+sz.name, func(t *testing.T) {
+			t.Setenv("JABALI_HOSTNAME", longHostname)
+			for _, sc := range allScreens() {
+				t.Run(sc.name, func(t *testing.T) {
+					lipgloss.SetColorProfile(termenv.TrueColor)
+					m := New("/tmp/install.sh", true)
+					u, _ := m.Update(windowSize(sz.width, sz.height))
+					m = u.(Model)
+					sc.setup(&m)
+					content := m.renderContent(m.body())
+					for i, line := range strings.Split(content, "\n") {
+						if w := lipgloss.Width(line); w > sz.width {
+							t.Errorf("line %d is %d cells in a %d-column terminal; it wraps and shoves everything below it down: %q",
+								i, w, sz.width, truncate(stripANSI(line), 50))
+						}
+					}
+				})
+			}
+		})
 	}
 }
 
