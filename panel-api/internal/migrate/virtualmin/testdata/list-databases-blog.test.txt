@@ -1,0 +1,6 @@
+blog
+    Type: mysql
+    Size: 4 KiB
+    Byte size: 4096
+    Files: 1
+    Tables: 0

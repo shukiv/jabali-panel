@@ -53,6 +53,8 @@ const (
 	// are part of the manifest. Restore reuses the cpanel writers via cpmove
 	// synthesis (DirectAdmin/CloudPanel strategy).
 	MigrationSourceCyberPanel = "cyberpanel"
+	// MigrationSourceVirtualmin — source hosted domains via Virtualmin over SSH.
+	MigrationSourceVirtualmin = "virtualmin"
 	// MigrationSourceJabali (GH #954) — migrate a hosting account from ANOTHER
 	// Jabali install. The source is itself a Jabali box, so discovery talks to
 	// its own `jabali … list --json` CLI over SSH (version-tolerant, authoritative)

@@ -1,0 +1,10 @@
+Virtual server nosuch.test does not exist
+
+Lists the mail, FTP and database users in one or more virtual servers.
+
+virtualmin list-users --all-domains | --domain name | --domain-user username
+                     [--multiline | --json | --xml]
+                     [--name-only | --email-only]
+                     [--include-owner]
+                     [--user name]
+                     [--simple-aliases]
