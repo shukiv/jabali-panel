@@ -86,7 +86,7 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 			for _, job := range userJobs {
 				// Not counted in removed: it runs on every pass while the
 				// suspension lasts, and is a no-op once the timer is gone.
-				if err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
+				if _, err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
 					r.log.Warn("reconcile: agent cron.remove (suspended owner) failed", "job_id", job.ID, "err", err)
 				}
 			}
@@ -108,18 +108,24 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 				continue
 			}
 			if !pol.ShellScripts && cronvalidate.UsesShell(job.Command) {
-				if err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
+				changed, err := r.cronRemoveOne(ctx, userID, username, job.ID, false)
+				if err != nil {
 					r.log.Warn("reconcile: agent cron.remove (shell job without SSH) failed", "job_id", job.ID, "err", err)
 					continue
 				}
-				removed++
+				if changed {
+					removed++
+				}
 				continue
 			}
-			if err := r.cronApplyOne(ctx, userID, username, job, docroots, domains, pol.ShellScripts, false); err != nil {
+			changed, err := r.cronApplyOne(ctx, userID, username, job, docroots, domains, pol.ShellScripts, false)
+			if err != nil {
 				r.log.Error("reconcile: agent cron.apply failed", "job_id", job.ID, "err", err)
 				continue
 			}
-			applied++
+			if changed {
+				applied++
+			}
 			// Harvest the last autonomous (timer) run so the panel's
 			// "Last Run" reflects scheduled fires, not just Run-now.
 			r.cronHarvestLastRun(ctx, userID, username, job, false)
@@ -129,11 +135,14 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 			if job.Enabled {
 				continue
 			}
-			if err := r.cronRemoveOne(ctx, userID, username, job.ID, false); err != nil {
+			changed, err := r.cronRemoveOne(ctx, userID, username, job.ID, false)
+			if err != nil {
 				r.log.Warn("reconcile: agent cron.remove (disabled) failed", "job_id", job.ID, "err", err)
 				continue
 			}
-			removed++
+			if changed {
+				removed++
+			}
 		}
 
 		n, _ := r.removeCronOrphans(ctx, userID, username, onDisk)
@@ -174,13 +183,16 @@ func (r *Reconciler) sweepRootCronOrphans(ctx context.Context, jobs []*models.Cr
 		if keep[id] {
 			continue
 		}
-		if err := r.cronRemoveOne(ctx, "", "root", id, true); err != nil {
+		changed, err := r.cronRemoveOne(ctx, "", "root", id, true)
+		if err != nil {
 			r.log.Warn("reconcile: failed to remove orphan root cron timer", "job_id", id, "err", err)
 			failed = true
 			continue
 		}
 		r.log.Info("reconcile: removed orphan root cron timer", "job_id", id)
-		removed++
+		if changed {
+			removed++
+		}
 	}
 	if !failed {
 		r.rootCronOrphanSweepAt.Store(time.Now().UnixNano())
@@ -260,13 +272,16 @@ func (r *Reconciler) removeCronOrphans(ctx context.Context, userID, username str
 			failed = true
 			continue
 		}
-		if err := r.cronRemoveOne(ctx, userID, username, jobID, false); err != nil {
+		changed, err := r.cronRemoveOne(ctx, userID, username, jobID, false)
+		if err != nil {
 			r.log.Warn("reconcile: failed to clean orphan cron unit", "job_id", jobID, "err", err)
 			failed = true
 			continue
 		}
 		r.log.Info("reconcile: removed orphan cron unit", "job_id", jobID, "user_id", userID)
-		removed++
+		if changed {
+			removed++
+		}
 	}
 	return removed, failed
 }
@@ -360,10 +375,10 @@ func (r *Reconciler) cronHarvestLastRun(ctx context.Context, userID, username st
 
 // cronApplyOne installs job's unit. allowShell tells the agent the account's
 // package includes SSH (GH #2290); it is never set for a root job.
-func (r *Reconciler) cronApplyOne(ctx context.Context, userID, username string, job *models.CronJob, docroots, domains []string, allowShell, runAsRoot bool) error {
+func (r *Reconciler) cronApplyOne(ctx context.Context, userID, username string, job *models.CronJob, docroots, domains []string, allowShell, runAsRoot bool) (bool, error) {
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err := r.agent.Call(agentCtx, "cron.apply", map[string]any{
+	raw, err := r.agent.Call(agentCtx, "cron.apply", map[string]any{
 		"user_id":        userID,
 		"username":       username,
 		"job_id":         job.ID,
@@ -376,19 +391,29 @@ func (r *Reconciler) cronApplyOne(ctx context.Context, userID, username string, 
 		// GH #2290
 		"allow_shell_scripts": allowShell && !runAsRoot,
 	})
-	return err
+	return cronAgentChanged(raw), err
 }
 
-func (r *Reconciler) cronRemoveOne(ctx context.Context, userID, username, jobID string, runAsRoot bool) error {
+func (r *Reconciler) cronRemoveOne(ctx context.Context, userID, username, jobID string, runAsRoot bool) (bool, error) {
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err := r.agent.Call(agentCtx, "cron.remove", map[string]any{
+	raw, err := r.agent.Call(agentCtx, "cron.remove", map[string]any{
 		"user_id":     userID,
 		"username":    username,
 		"job_id":      jobID,
 		"run_as_root": runAsRoot,
 	})
-	return err
+	return cronAgentChanged(raw), err
+}
+
+func cronAgentChanged(raw json.RawMessage) bool {
+	var response struct {
+		NoChange bool `json:"no_change"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return true
+	}
+	return !response.NoChange
 }
 
 // reconcileRootCronJobs converges an admin's root jobs (JAB-293): system
@@ -409,18 +434,24 @@ func (r *Reconciler) reconcileRootCronJobs(ctx context.Context, userID string, j
 			continue
 		}
 		if !job.Enabled {
-			if err := r.cronRemoveOne(ctx, userID, "root", job.ID, true); err != nil {
+			changed, err := r.cronRemoveOne(ctx, userID, "root", job.ID, true)
+			if err != nil {
 				r.log.Warn("reconcile: agent cron.remove (disabled root job) failed", "job_id", job.ID, "err", err)
 				continue
 			}
-			removed++
+			if changed {
+				removed++
+			}
 			continue
 		}
-		if err := r.cronApplyOne(ctx, userID, "root", job, docroots, domains, false, true); err != nil {
+		changed, err := r.cronApplyOne(ctx, userID, "root", job, docroots, domains, false, true)
+		if err != nil {
 			r.log.Error("reconcile: agent cron.apply (root job) failed", "job_id", job.ID, "err", err)
 			continue
 		}
-		applied++
+		if changed {
+			applied++
+		}
 		r.cronHarvestLastRun(ctx, userID, "root", job, true)
 	}
 	return applied, removed
