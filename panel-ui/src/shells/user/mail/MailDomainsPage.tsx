@@ -128,6 +128,8 @@ export function MailDomainsPage() {
   const confirmDisable = (row: MailDomainRow) => {
     feedback.modal.confirm({
       title: t("maildomainspage.disable_confirm_title", { domain: row.name }),
+      // Since PR #2350 mail for the domain no longer arrives here; say so and
+      // name the mailboxes left (kept, but no new mail for them).
       content: mailAwayContent({
         domainLabel: row.name,
         mailboxCount: row.mailbox_count,
