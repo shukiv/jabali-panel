@@ -28,8 +28,16 @@ const domainRows = [
   { id: "d2", name: "two.test", email_enabled: true, created_at: "2026-01-02" },
   { id: "d3", name: "three.test", email_enabled: true, created_at: "2026-01-01" },
 ];
+let domainQuery = { items: domainRows, total: domainRows.length, isLoading: false, isError: false };
 vi.mock("../../hooks/useQueries", () => ({
-  useListQuery: () => ({ items: domainRows, total: domainRows.length, isLoading: false }),
+  useListQuery: ({ resource }: { resource: string }) => resource === "domains"
+    ? domainQuery
+    : { items: domainRows, total: domainRows.length, isLoading: false, isError: false },
+}));
+
+let canManageCustomers = false;
+vi.mock("../../auth/AuthContext", () => ({
+  useAuth: () => ({ canManageCustomers }),
 }));
 
 // Inspectable apiClient.get spy. /me/mailboxes returns two rows + an authoritative
@@ -76,6 +84,8 @@ function renderDash() {
 describe("UserDashboard mail-module gating (GH #1417)", () => {
   beforeEach(() => {
     mailEnabled = true;
+    canManageCustomers = false;
+    domainQuery = { items: domainRows, total: domainRows.length, isLoading: false, isError: false };
     mockGet.mockClear();
   });
 
@@ -106,6 +116,8 @@ describe("UserDashboard mail-module gating (GH #1417)", () => {
 describe("UserDashboard recent mailboxes (JAB-370 Recent projection)", () => {
   beforeEach(() => {
     mailEnabled = true;
+    canManageCustomers = false;
+    domainQuery = { items: domainRows, total: domainRows.length, isLoading: false, isError: false };
     mockGet.mockClear();
   });
 
@@ -137,5 +149,39 @@ describe("UserDashboard recent mailboxes (JAB-370 Recent projection)", () => {
     // The stat tile shows the authoritative COUNT across all owned domains (7),
     // not the length of the returned page (2).
     expect(screen.getByText("7")).toBeInTheDocument();
+  });
+});
+
+describe("UserDashboard reseller hint", () => {
+  beforeEach(() => {
+    mailEnabled = true;
+    domainQuery = { items: [], total: 0, isLoading: false, isError: false };
+    mockGet.mockClear();
+  });
+
+  it("points resellers with no domains to Customers", async () => {
+    canManageCustomers = true;
+    renderDash();
+
+    expect(await screen.findByText("userdashboard.reseller_hint.title")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "userdashboard.reseller_hint.open_customers" }))
+      .toHaveAttribute("href", "/jabali-panel/customers");
+  });
+
+  it("does not show the hint to resellers who have domains", async () => {
+    canManageCustomers = true;
+    domainQuery = { items: domainRows, total: domainRows.length, isLoading: false, isError: false };
+    renderDash();
+
+    await waitFor(() => expect(screen.getByText("userdashboard.recent_domains")).toBeInTheDocument());
+    expect(screen.queryByText("userdashboard.reseller_hint.title")).not.toBeInTheDocument();
+  });
+
+  it("does not show the hint to non-resellers with no domains", async () => {
+    canManageCustomers = false;
+    renderDash();
+
+    await waitFor(() => expect(screen.getByText("userdashboard.recent_domains")).toBeInTheDocument());
+    expect(screen.queryByText("userdashboard.reseller_hint.title")).not.toBeInTheDocument();
   });
 });

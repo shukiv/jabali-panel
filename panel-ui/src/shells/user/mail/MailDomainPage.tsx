@@ -8,6 +8,7 @@ import { Alert, Button, Card, Skeleton, Space, Typography } from "antd";
 import { MailOutlined, PlusOutlined } from "@icons";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { useSetBreadcrumbs } from "../../../components/admin/BreadcrumbContext";
 import { useOneQuery } from "../../../hooks/useQueries";
@@ -52,18 +53,19 @@ const MOVED_TABS = new Map<string, TabKey>([
 const SEND_ONLY_TAB_KEYS: readonly TabKey[] = ["mailboxes", "settings", "logs", "statistics"];
 
 const TAB_LABELS: Record<TabKey, string> = {
-  mailboxes: "Accounts",
-  forwarders: "Forwarders",
-  lists: "Distribution lists",
-  groups: "Groups",
-  shared: "Shared Folders",
-  resources: "Shared Resources",
-  settings: "Settings",
-  logs: "Logs",
-  statistics: "Statistics",
+  mailboxes: "maildomainspage.tab_accounts",
+  forwarders: "maildomainspage.tab_forwarders",
+  lists: "maildomainspage.tab_distribution_lists",
+  groups: "maildomainspage.tab_groups",
+  shared: "maildomainspage.tab_shared_folders",
+  resources: "maildomainspage.tab_shared_resources",
+  settings: "maildomainspage.tab_settings",
+  logs: "maildomainspage.tab_logs",
+  statistics: "maildomainspage.tab_statistics",
 };
 
 export const MailDomainPage = () => {
+  const { t } = useTranslation();
   const { domainId, tab } = useParams<{ domainId: string; tab?: string }>();
   const navigate = useNavigate();
   const [showCreateMailbox, setShowCreateMailbox] = useState(false);
@@ -96,8 +98,8 @@ export const MailDomainPage = () => {
   useSetBreadcrumbs(
     domainName
       ? [
-          { title: "Dashboard", href: "/jabali-panel/dashboard" },
-          { title: "Mail Domains", href: "/jabali-panel/mail-domains" },
+          { title: t("maildomainspage.dashboard"), href: "/jabali-panel/dashboard" },
+          { title: t("maildomainspage.title"), href: "/jabali-panel/mail-domains" },
           { title: domainName },
         ]
       : null,
@@ -120,9 +122,9 @@ export const MailDomainPage = () => {
         <Alert
           type="error"
           showIcon
-          message="Domain not available"
-          description="This domain doesn't exist or you don't have access to it."
-          action={<Button onClick={back}>Back to Mail Domains</Button>}
+          message={t("maildomainspage.domain_not_available")}
+          description={t("maildomainspage.domain_access_error")}
+          action={<Button onClick={back}>{t("maildomainspage.back_to_mail_domains")}</Button>}
         />
       </div>
     );
@@ -166,7 +168,7 @@ export const MailDomainPage = () => {
             view only — not the Mail Domains list, and not the settings tabs. */}
         {activeKey === "mailboxes" && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setShowCreateMailbox(true)}>
-            New Mailbox
+            {t("maildomainspage.new_mailbox")}
           </Button>
         )}
       </Space>
@@ -176,13 +178,13 @@ export const MailDomainPage = () => {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="Mail for this domain is hosted elsewhere"
-          description="Accounts here can only send: they log in to SMTP to send mail, and receive no mail here."
+          message={t("maildomainspage.mail_hosted_elsewhere")}
+          description={t("maildomainspage.send_only_description")}
         />
       )}
 
       <Card
-        tabList={tabKeys.map((k) => ({ key: k, tab: TAB_LABELS[k] }))}
+        tabList={tabKeys.map((k) => ({ key: k, tab: t(TAB_LABELS[k]) }))}
         activeTabKey={activeKey}
         onTabChange={(k) => navigate(`/jabali-panel/mail-domains/${domainId}/${k}`)}
       >

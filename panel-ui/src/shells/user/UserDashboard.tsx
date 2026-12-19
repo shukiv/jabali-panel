@@ -6,6 +6,7 @@
 // long table doesn't leave whitespace next to a short one.
 import { useTranslation } from "react-i18next";
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -33,6 +34,7 @@ import { getIdentity, type Identity } from "../../identity";
 import { MyProfileUsageCard } from "./MyProfileUsageCard";
 import { useServerCapabilities } from "../../hooks/useServerCapabilities";
 import { StatCard } from "../../components/StatCard";
+import { useAuth } from "../../auth/AuthContext";
 
 const RECENT_LIMIT = 5;
 
@@ -61,6 +63,7 @@ type MailboxRow = Mailbox & { domain_name: string };
 
 export function UserDashboard() {
   const { t } = useTranslation();
+  const { canManageCustomers } = useAuth();
   const [me, setMe] = useState<Identity | null>(null);
 
   useEffect(() => {
@@ -258,6 +261,21 @@ export function UserDashboard() {
             </Typography.Text>
           ) : null}
         </Typography.Text>
+      ) : null}
+      {canManageCustomers && !recentDomains.isLoading && !recentDomains.isError && recentDomains.total === 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          title={t("userdashboard.reseller_hint.title")}
+          description={
+            <>
+              {t("userdashboard.reseller_hint.description")}{" "}
+              <Link to="/jabali-panel/customers">
+                {t("userdashboard.reseller_hint.open_customers")}
+              </Link>
+            </>
+          }
+        />
       ) : null}
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={12} md={6}>
