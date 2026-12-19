@@ -405,21 +405,25 @@ SyslogIdentifier=%s
 // systemd-calendar format (cron syntax yields "Loaded: bad-setting" and
 // the timer never fires), so translate it via cronvalidate.
 func buildCronTimerContent(jobID, schedule string) (string, error) {
-	onCalendar, err := cronvalidate.CronToSystemdCalendar(schedule)
+	onCalendars, err := cronvalidate.CronToSystemdCalendars(schedule)
 	if err != nil {
 		return "", err
+	}
+	calendarLines := make([]string, 0, len(onCalendars))
+	for _, calendar := range onCalendars {
+		calendarLines = append(calendarLines, "OnCalendar="+calendar)
 	}
 	return fmt.Sprintf(`[Unit]
 Description=Jabali cron timer for %s
 
 [Timer]
-OnCalendar=%s
+%s
 Persistent=true
 Unit=jabali-cron-%s.service
 
 [Install]
 WantedBy=timers.target
-`, jobID, onCalendar, jobID), nil
+`, jobID, strings.Join(calendarLines, "\n"), jobID), nil
 }
 
 // singleQuote wraps a token in single quotes, escaping any embedded single quotes.

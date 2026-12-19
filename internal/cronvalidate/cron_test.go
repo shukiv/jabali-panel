@@ -1,6 +1,8 @@
 package cronvalidate
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -759,4 +761,64 @@ func TestValidateCommand_WPCLIHint(t *testing.T) {
 	_, err := ValidateCommand("php7.4 /home/shuki/example.com/public_html/run.sh", docroots, "")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), WPCLIPath, "no wp-cli hint for an unrelated file")
+}
+
+func TestValidateScheduleLengthAndInjection(t *testing.T) {
+	valid100 := "0 9 * * *" + strings.Repeat(" ", 91)
+	if len(valid100) != 100 {
+		t.Fatalf("fixture length %d", len(valid100))
+	}
+	if err := ValidateSchedule(valid100); err != nil {
+		t.Fatalf("100-character schedule rejected: %v", err)
+	}
+	for name, schedule := range map[string]string{
+		"101 characters":            valid100 + " ",
+		"117 character minute list": "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39 * * * *",
+		"newline section":           "0 9 * * *\n[Service]",
+		"newline star":              "0 9 * *\n*",
+		"tab suffix":                "0 9 * * *\tx",
+		"bracket prefix":            "[Timer] 0 9 * * *",
+		"TZ prefix":                 "TZ=UTC 0 9 * * *",
+		"CRON_TZ prefix":            "CRON_TZ=UTC 0 9 * * *",
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateSchedule(schedule)
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("expected ValidationError, got %v", err)
+			}
+			want := ErrCodeBadScheduleSyntax
+			if name == "101 characters" || name == "117 character minute list" {
+				want = ErrCodeTooLong
+			}
+			if validationErr.Code != want {
+				t.Fatalf("code %q, want %q", validationErr.Code, want)
+			}
+		})
+	}
+}
+
+func TestValidateCronNameCountsRunes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{strings.Repeat("a", 100), true},
+		{strings.Repeat("a", 101), false},
+		{strings.Repeat("例", 34), true},
+		{strings.Repeat("例", 100), true},
+		{strings.Repeat("例", 101), false},
+	} {
+		if err := ValidateCronName(tc.name); (err == nil) != tc.valid {
+			t.Errorf("ValidateCronName(%q): got %v", tc.name, err)
+		}
+	}
+}
+
+func TestCronToSystemdCalendarsRejectsInjection(t *testing.T) {
+	for _, schedule := range []string{"0 9 * * *\n[Service]", "0 9 * *\n*", "0 9 * * *\tx", "[Timer] 0 9 * * *", "TZ=UTC 0 9 * * *", "CRON_TZ=UTC 0 9 * * *"} {
+		if _, err := CronToSystemdCalendars(schedule); err == nil {
+			t.Errorf("CronToSystemdCalendars(%q) succeeded", schedule)
+		}
+	}
 }

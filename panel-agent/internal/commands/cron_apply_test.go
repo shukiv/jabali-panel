@@ -383,6 +383,48 @@ func TestBuildCronTimerContent(t *testing.T) {
 	}
 }
 
+func TestBuildCronTimerContentRejectsScheduleInjection(t *testing.T) {
+	for _, schedule := range []string{"0 9 * * *\n[Service]", "0 9 * *\n*", "0 9 * * *\tx", "[Timer] 0 9 * * *", "TZ=UTC 0 9 * * *", "CRON_TZ=UTC 0 9 * * *"} {
+		if _, err := buildCronTimerContent("job1", schedule); err == nil {
+			t.Errorf("buildCronTimerContent(%q) succeeded", schedule)
+		}
+	}
+}
+
+func TestBuildCronTimerContentMultipleCalendars(t *testing.T) {
+	content, err := buildCronTimerContent("job1", "0 9 1 * 1")
+	if err != nil {
+		t.Fatalf("buildCronTimerContent: %v", err)
+	}
+	if got := strings.Count(content, "OnCalendar="); got != 2 {
+		t.Fatalf("OnCalendar count %d, want 2: %s", got, content)
+	}
+	sections := []string{}
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "[") {
+			sections = append(sections, line)
+		}
+	}
+	if strings.Join(sections, ",") != "[Unit],[Timer],[Install]" {
+		t.Fatalf("sections %q", sections)
+	}
+	want := `[Unit]
+Description=Jabali cron timer for job1
+
+[Timer]
+OnCalendar=Mon *-*-* 9:0:00
+OnCalendar=*-*-1 9:0:00
+Persistent=true
+Unit=jabali-cron-job1.service
+
+[Install]
+WantedBy=timers.target
+`
+	if content != want {
+		t.Fatalf("content:\n%s\nwant:\n%s", content, want)
+	}
+}
+
 func TestCheckUserLinger(t *testing.T) {
 	currentUser := os.Getenv("USER")
 	if currentUser == "" {

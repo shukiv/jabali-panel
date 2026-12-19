@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/shlex"
 	"github.com/robfig/cron/v3"
@@ -696,7 +697,25 @@ func validatePathArg(pathStr string, ownedDocroots []string) error {
 // ValidateSchedule validates a 5-field POSIX cron expression.
 // Rejects shortcuts (@hourly, @reboot, @every, etc.) and requires exactly 5 fields.
 // Empty or whitespace-only expressions are rejected.
+func cronScheduleParser() cron.Parser {
+	return cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+}
+
 func ValidateSchedule(expr string) error {
+	if len(expr) > 100 {
+		return &ValidationError{Code: ErrCodeTooLong, Detail: "schedule exceeds 100 characters"}
+	}
+	if strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=") {
+		return &ValidationError{Code: ErrCodeBadScheduleSyntax, Detail: "timezone prefixes are not allowed"}
+	}
+	for _, r := range expr {
+		if !((r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || strings.ContainsRune("*/, -?", r)) {
+			return &ValidationError{Code: ErrCodeBadScheduleSyntax, Detail: "schedule contains an invalid character"}
+		}
+	}
+	if len(strings.Fields(expr)) != 5 {
+		return &ValidationError{Code: ErrCodeBadScheduleSyntax, Detail: "expected exactly 5 fields"}
+	}
 	expr = strings.TrimSpace(expr)
 
 	// Reject empty
@@ -719,7 +738,7 @@ func ValidateSchedule(expr string) error {
 	}
 
 	// Parse with robfig/cron using only 5 fields (no seconds, no special shortcuts)
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	parser := cronScheduleParser()
 	_, err := parser.Parse(expr)
 	if err != nil {
 		return &ValidationError{
@@ -749,10 +768,10 @@ func ValidateCronName(name string) error {
 		}
 	}
 
-	if len(name) > 100 {
+	if utf8.RuneCountInString(name) > 100 {
 		return &ValidationError{
 			Code:   ErrCodeTooLong,
-			Detail: fmt.Sprintf("cron name exceeds 100 character limit (%d characters)", len(name)),
+			Detail: fmt.Sprintf("cron name exceeds 100 character limit (%d characters)", utf8.RuneCountInString(name)),
 		}
 	}
 
