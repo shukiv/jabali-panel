@@ -41,6 +41,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
+import { useTranslation } from "react-i18next";
 import { invalidateMailInventory } from "../../../hooks/useMailboxes";
 import { useListQuery } from "../../../hooks/useQueries";
 import { humanBytes } from "../../../utils/bytes";
@@ -81,6 +82,7 @@ const numOrNull = (n: number | null | undefined): number =>
   n === null || n === undefined ? -1 : n;
 
 export function MailDomainsPage() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -112,11 +114,11 @@ export function MailDomainsPage() {
     setBusyId(row.id);
     try {
       await apiClient.delete(`/domains/${row.id}/email`);
-      feedback.message.success(`Mail disabled for ${row.name}`);
+      feedback.message.success(t("maildomainspage.disable_success", { domain: row.name }));
       await query.refetch();
     } catch (err) {
       feedback.message.error(
-        err instanceof Error ? err.message : "Could not disable mail",
+        err instanceof Error ? err.message : t("maildomainspage.disable_error"),
       );
     } finally {
       setBusyId(null);
@@ -125,16 +127,16 @@ export function MailDomainsPage() {
 
   const confirmDisable = (row: MailDomainRow) => {
     feedback.modal.confirm({
-      title: `Disable mail for ${row.name}?`,
+      title: t("maildomainspage.disable_confirm_title", { domain: row.name }),
       // Since PR #2350 mail for the domain no longer arrives here; say so and
       // name the mailboxes left (kept, but no new mail for them).
       content: mailAwayContent({
         domainLabel: row.name,
         mailboxCount: row.mailbox_count,
         dnsRemoved: true,
-        footer: "Turning mail back on from the Domains page restores delivery.",
+        footer: t("maildomainspage.disable_confirm_footer"),
       }),
-      okText: "Disable",
+      okText: t("maildomainspage.disable"),
       okButtonProps: { danger: true },
       onOk: () => disableMail(row),
     });
@@ -150,7 +152,7 @@ export function MailDomainsPage() {
         `/domains/${row.id}/email/purge`,
         { confirm_domain: row.name },
       );
-      feedback.message.success(`Mail deleted for ${row.name}`);
+      feedback.message.success(t("maildomainspage.delete_success", { domain: row.name }));
       (resp.data?.warnings ?? []).forEach((w) => feedback.message.warning(w));
       // JAB-370 AC7: every user mailbox on the domain is gone (forwarders and
       // autoresponders cascade), and email_enabled is cleared — refresh the
@@ -164,7 +166,7 @@ export function MailDomainsPage() {
       await query.refetch();
     } catch (err) {
       feedback.message.error(
-        err instanceof Error ? err.message : "Could not delete mail",
+        err instanceof Error ? err.message : t("maildomainspage.delete_error"),
       );
     } finally {
       setBusyId(null);
@@ -173,7 +175,7 @@ export function MailDomainsPage() {
 
   const columns: TableColumnsType<MailDomainRow> = [
     {
-      title: "Domain",
+      title: t("maildomainspage.domain"),
       dataIndex: "name",
       key: "name",
       sorter: (a, b) => a.name.localeCompare(b.name),
@@ -183,19 +185,19 @@ export function MailDomainsPage() {
           <a onClick={() => navigate(`/jabali-panel/mail-domains/${row.id}`)}>{name}</a>
           {isExternalDNS(row) && (
             <Tag icon={<GlobalOutlined />} color="blue">
-              External DNS
+              {t("maildomainspage.external_dns")}
             </Tag>
           )}
           {row.mail_hosted_elsewhere && (
-            <Tooltip title="Mail for this domain is hosted elsewhere. Its accounts can only send.">
-              <Tag color="orange">Send-only</Tag>
+            <Tooltip title={t("maildomainspage.send_only_tooltip")}>
+              <Tag color="orange">{t("maildomainspage.send_only")}</Tag>
             </Tooltip>
           )}
         </Space>
       ),
     },
     {
-      title: "SSL",
+      title: t("maildomainspage.ssl"),
       dataIndex: "ssl_state",
       key: "ssl_state",
       sorter: (a, b) =>
@@ -205,7 +207,7 @@ export function MailDomainsPage() {
       ),
     },
     {
-      title: "Mailboxes",
+      title: t("maildomainspage.mailboxes"),
       dataIndex: "mailbox_count",
       key: "mailbox_count",
       align: "right",
@@ -213,7 +215,7 @@ export function MailDomainsPage() {
       render: (n: number) => num(n),
     },
     {
-      title: "Mail storage",
+      title: t("maildomainspage.mail_storage"),
       dataIndex: "mail_bytes",
       key: "mail_bytes",
       align: "right",
@@ -221,7 +223,7 @@ export function MailDomainsPage() {
       render: (n: number) => humanBytes(n),
     },
     {
-      title: "Sent (30d)",
+      title: t("maildomainspage.sent_30d"),
       dataIndex: "sent_30d",
       key: "sent_30d",
       align: "right",
@@ -229,7 +231,7 @@ export function MailDomainsPage() {
       render: (n: number) => num(n),
     },
     {
-      title: "Received (30d)",
+      title: t("maildomainspage.received_30d"),
       dataIndex: "received_30d",
       key: "received_30d",
       align: "right",
@@ -237,7 +239,7 @@ export function MailDomainsPage() {
       render: (n: number) => num(n),
     },
     {
-      title: "Queue",
+      title: t("maildomainspage.queue"),
       dataIndex: "queue",
       key: "queue",
       align: "right",
@@ -246,7 +248,7 @@ export function MailDomainsPage() {
         q === null || q === undefined ? "—" : num(q),
     },
     {
-      title: "Actions",
+      title: t("maildomainspage.actions"),
       key: "actions",
       // GH #1387 (johnnyq): collapse Disable + Delete into one "⋯" menu so the
       // row stays compact. Disable confirms via a modal (a Popconfirm can't
@@ -264,7 +266,7 @@ export function MailDomainsPage() {
                       {
                         key: "dns-records",
                         icon: <FileTextOutlined />,
-                        label: "DNS records",
+                        label: t("maildomainspage.dns_records"),
                         onClick: () => setDnsRecordsRow(row),
                       },
                     ]
@@ -273,14 +275,14 @@ export function MailDomainsPage() {
                   key: "disable",
                   icon: <PoweroffOutlined />,
                   danger: true,
-                  label: "Disable",
+                  label: t("maildomainspage.disable"),
                   onClick: () => confirmDisable(row),
                 },
                 {
                   key: "delete",
                   icon: <DeleteOutlined />,
                   danger: true,
-                  label: "Delete",
+                  label: t("maildomainspage.delete"),
                   onClick: () => {
                     setConfirmText("");
                     setDeleteRow(row);
@@ -293,7 +295,7 @@ export function MailDomainsPage() {
               size="small"
               icon={<MoreOutlined />}
               loading={busyId === row.id}
-              aria-label={`Actions for ${row.name}`}
+              aria-label={t("maildomainspage.actions_for", { domain: row.name })}
             />
           </Dropdown>
         ),
@@ -314,7 +316,7 @@ export function MailDomainsPage() {
         }}
       >
         <Typography.Title level={3} style={{ margin: 0 }}>
-          <MailOutlined /> Mail Domains
+          <MailOutlined /> {t("maildomainspage.title")}
         </Typography.Title>
         {mailEnabled ? (
           <Button
@@ -322,16 +324,14 @@ export function MailDomainsPage() {
             icon={<PlusOutlined />}
             onClick={() => setCreateOpen(true)}
           >
-            Create Mail Domain
+            {t("maildomainspage.create_mail_domain")}
           </Button>
         ) : null}
       </Space>
 
       <Card>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-          Domains with mail active, at a glance. Select a domain to manage its
-          accounts and add mailboxes. A domain whose mail is hosted elsewhere
-          shows here once it has send-only accounts.
+          {t("maildomainspage.description")}
         </Typography.Paragraph>
         {query.isLoading ? (
           <Spin />
@@ -340,13 +340,13 @@ export function MailDomainsPage() {
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
               mailEnabled
-                ? "No domains have mail active yet. Create a mail domain here, or enable mail on an existing domain from the Domains page."
-                : "Mail is disabled on this server."
+                ? t("maildomainspage.empty_active")
+                : t("maildomainspage.empty_disabled")
             }
           >
             {mailEnabled && (
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-                Create Mail Domain
+                {t("maildomainspage.create_mail_domain")}
               </Button>
             )}
           </Empty>
@@ -362,8 +362,8 @@ export function MailDomainsPage() {
 
         <Modal
           open={!!deleteRow}
-          title={deleteRow ? `Delete mail for ${deleteRow.name}?` : "Delete mail"}
-          okText="Delete mail"
+          title={deleteRow ? t("maildomainspage.delete_confirm_title", { domain: deleteRow.name }) : t("maildomainspage.delete_confirm_fallback")}
+          okText={t("maildomainspage.delete_confirm_ok")}
           okButtonProps={{
             danger: true,
             loading: busyId === deleteRow?.id,
@@ -377,18 +377,19 @@ export function MailDomainsPage() {
             type="error"
             showIcon
             style={{ marginBottom: 12 }}
-            message="This permanently deletes the mail service for this domain"
+            message={t("maildomainspage.delete_warning")}
             description={
               <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-                <li>All mailboxes in this domain and the mail they store</li>
-                <li>The mail TLS certificate (mail, autodiscover, autoconfig)</li>
-                <li>The managed mail DNS records (MX, SPF, DKIM, autodiscover…)</li>
+                <li>{t("maildomainspage.delete_mailboxes")}</li>
+                <li>{t("maildomainspage.delete_certificate")}</li>
+                <li>{t("maildomainspage.delete_dns")}</li>
               </ul>
             }
           />
           <Typography.Paragraph style={{ marginBottom: 8 }}>
-            The website, its DNS zone, and its certificate are kept. Type{" "}
-            <Typography.Text code>{deleteRow?.name}</Typography.Text> to confirm.
+            {t("maildomainspage.delete_kept")}{" "}
+            <Typography.Text code>{deleteRow?.name}</Typography.Text>{" "}
+            {t("maildomainspage.delete_to_confirm")}
           </Typography.Paragraph>
           <Input
             autoFocus

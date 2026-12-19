@@ -83,7 +83,7 @@ export const DomainMailProviderSection = ({
     }
     feedback.modal.confirm({
       title: "Move this domain's mail away from this server?",
-      content: mailAwayContent({ domainLabel: "this domain", mailboxCount: count }),
+      content: mailAwayContent({ mailboxCount: count }),
       okText: "Change provider",
       okButtonProps: { danger: true },
       // onError already shows the toast; keep the rejection out of the console.

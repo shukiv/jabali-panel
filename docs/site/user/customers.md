@@ -1,6 +1,6 @@
 # Customers (resellers)
 
-The Customers page is available to accounts the server administrator has made resellers. It manages the customer accounts attached to your reseller account.
+The Customers page is available to accounts the server administrator has made resellers. It manages the customer accounts attached to your reseller account. When your own account has no domains, the dashboard points you to Customers.
 
 ## Your plan
 
