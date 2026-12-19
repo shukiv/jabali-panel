@@ -225,7 +225,7 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	serviceMatch := filesMatch(servicePath, []byte(serviceContent))
 	timerMatch := filesMatch(timerPath, []byte(timerContent))
 	if serviceMatch && timerMatch {
-		if out, err := systemctlUserExecOutput(ctx, p.Username, runtimeDir, "show", "-p", "ActiveState", "-p", "UnitFileState", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)); err == nil && cronTimerHealthy(out) {
+		if props, err := cronUnitProps(ctx, userCronScope(p.Username, u.Uid, u.Gid), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
 			return &cronApplyResponse{
 				ServicePath: servicePath,
 				TimerPath:   timerPath,
@@ -509,11 +509,6 @@ func ensureUserManager(ctx context.Context, username string, uid int, runtimeDir
 // This is the bug that left every migrated user's cron timer unscheduled
 // (panel row enabled, but `systemctl --user list-timers` empty).
 func systemctlUserExec(ctx context.Context, username string, runtimeDir string, args ...string) error {
-	_, err := systemctlUserExecOutput(ctx, username, runtimeDir, args...)
-	return err
-}
-
-func systemctlUserExecOutput(ctx context.Context, username string, runtimeDir string, args ...string) (string, error) {
 	full := []string{
 		"-u", username,
 		"env",
@@ -524,25 +519,17 @@ func systemctlUserExecOutput(ctx context.Context, username string, runtimeDir st
 	full = append(full, args...)
 	cmd := execCommandContext(ctx, "sudo", full...)
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return stdout.String(), fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return stdout.String(), nil
+	return nil
 }
 
-func cronTimerHealthy(out string) bool {
-	states := make(map[string]string, 2)
-	for _, line := range strings.Split(out, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok {
-			states[key] = value
-		}
-	}
-	return states["ActiveState"] == "active" && states["UnitFileState"] == "enabled"
+func cronTimerHealthy(props map[string]string) bool {
+	return props["ActiveState"] == "active" && props["UnitFileState"] == "enabled"
 }
 
 var rootCronUnitDir = "/etc/systemd/system"
@@ -577,7 +564,7 @@ func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
 	}
 
 	if filesMatch(servicePath, []byte(serviceContent)) && filesMatch(timerPath, []byte(timerContent)) {
-		if out, err := execCommandContext(ctx, "systemctl", "show", "-p", "ActiveState", "-p", "UnitFileState", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)).Output(); err == nil && cronTimerHealthy(string(out)) {
+		if props, err := cronUnitProps(ctx, systemCronScope(), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
 			return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath, NoChange: true}, nil
 		}
 	}

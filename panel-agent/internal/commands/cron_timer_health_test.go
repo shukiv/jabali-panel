@@ -12,28 +12,28 @@ import (
 
 func TestCronTimerHealthy(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		out  string
-		want bool
+		name  string
+		props map[string]string
+		want  bool
 	}{
-		{"active enabled", "ActiveState=active\nUnitFileState=enabled\n", true},
-		{"reverse order", "UnitFileState=enabled\nActiveState=active", true},
-		{"active disabled", "ActiveState=active\nUnitFileState=disabled", false},
-		{"inactive enabled", "ActiveState=inactive\nUnitFileState=enabled", false},
-		{"failed", "ActiveState=failed\nUnitFileState=enabled", false},
-		{"empty", "", false},
-		{"extra", "Description=timer\nActiveState=active\nLoadState=loaded\nUnitFileState=enabled\n", true},
-		{"runtime enabled", "ActiveState=active\nUnitFileState=enabled-runtime", false},
+		{"active enabled", map[string]string{"ActiveState": "active", "UnitFileState": "enabled"}, true},
+		{"active disabled", map[string]string{"ActiveState": "active", "UnitFileState": "disabled"}, false},
+		{"inactive enabled", map[string]string{"ActiveState": "inactive", "UnitFileState": "enabled"}, false},
+		{"failed", map[string]string{"ActiveState": "failed", "UnitFileState": "enabled"}, false},
+		{"empty", map[string]string{}, false},
+		{"extra", map[string]string{"Description": "timer", "ActiveState": "active", "LoadState": "loaded", "UnitFileState": "enabled"}, true},
+		{"runtime enabled", map[string]string{"ActiveState": "active", "UnitFileState": "enabled-runtime"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cronTimerHealthy(tc.out); got != tc.want {
-				t.Errorf("cronTimerHealthy(%q) = %v, want %v", tc.out, got, tc.want)
+			if got := cronTimerHealthy(tc.props); got != tc.want {
+				t.Errorf("cronTimerHealthy(%v) = %v, want %v", tc.props, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestSystemctlUserExecOutputUsesSameArgv(t *testing.T) {
+func TestCronTimerHealthReadUsesSetpriv(t *testing.T) {
+	fakeSetpriv(t, true)
 	prev := execCommandContext
 	t.Cleanup(func() { execCommandContext = prev })
 	var got []string
@@ -41,16 +41,19 @@ func TestSystemctlUserExecOutputUsesSameArgv(t *testing.T) {
 		got = append([]string{name}, args...)
 		return exec.CommandContext(ctx, "sh", "-c", `printf '%b' 'ActiveState=active\nUnitFileState=enabled\n'`)
 	}
-	out, err := systemctlUserExecOutput(context.Background(), "alice", "/run/user/1001", "show", "-p", "ActiveState", "-p", "UnitFileState", "jabali-cron-"+cronTestJob+".timer")
+	props, err := cronUnitProps(context.Background(), userCronScope("alice", "1001", "1002"), "jabali-cron-"+cronTestJob+".timer", "ActiveState", "UnitFileState")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"sudo", "-u", "alice", "env", "XDG_RUNTIME_DIR=/run/user/1001", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus", "systemctl", "--user", "show", "-p", "ActiveState", "-p", "UnitFileState", "jabali-cron-" + cronTestJob + ".timer"}
+	want := []string{cronSetpriv, "--reuid=1001", "--regid=1002", "--init-groups", "--", "env", "-i", "PATH=" + cronUserPath, "XDG_RUNTIME_DIR=/run/user/1001", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus", "systemctl", "--user", "show", "jabali-cron-" + cronTestJob + ".timer", "--no-pager", "-p", "ActiveState", "-p", "UnitFileState"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("argv = %#v, want %#v", got, want)
 	}
-	if !cronTimerHealthy(out) {
-		t.Fatalf("show output = %q", out)
+	if got[0] == "sudo" {
+		t.Fatalf("health read invoked sudo: %#v", got)
+	}
+	if !cronTimerHealthy(props) {
+		t.Fatalf("show properties = %#v", props)
 	}
 }
 
@@ -114,6 +117,9 @@ func TestApplyRootCronReenablesUnhealthyIdenticalUnits(t *testing.T) {
 	resp, err = apply("0 * * * *")
 	if err != nil || !resp.NoChange {
 		t.Fatalf("healthy apply = %+v, %v; want no-change", resp, err)
+	}
+	if !hasRootCalls(calls, "show", "jabali-cron-"+cronTestJob+".timer", "--no-pager", "-p", "ActiveState", "-p", "UnitFileState") {
+		t.Fatalf("healthy check used unexpected show argv: %#v", calls)
 	}
 	if hasRootCalls(calls, "daemon-reload") || hasRootCalls(calls, "enable") {
 		t.Fatalf("healthy timer reinstalled: %#v", calls)
