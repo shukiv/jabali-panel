@@ -65,6 +65,11 @@ func (h *cronHandler) mapCronopsErr(c *gin.Context, err error) {
 			"error":  "root_cron_owner_not_admin",
 			"detail": "a root cron job must be owned by an admin account; delete it and recreate it as an admin",
 		})
+	case errors.Is(err, cronops.ErrDisabledTimerPending):
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":  "timer_removal_pending",
+			"detail": cronops.ErrDisabledTimerPending.Error(),
+		})
 	case errors.Is(err, cronops.ErrAgentFailed):
 		respondAgentErr(c, "agent_apply_failed", err)
 	default:

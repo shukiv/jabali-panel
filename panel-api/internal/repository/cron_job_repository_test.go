@@ -151,6 +151,45 @@ func TestCronJobFindByID_NotFound(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestCronJobUpdate_ColumnsAndMissing(t *testing.T) {
+	db, mock, raw := newMockCronDB(t)
+	defer raw.Close()
+	repo := NewCronJobRepository(db)
+	now := time.Now()
+	job := &models.CronJob{ID: "cron_1", Name: "changed", Command: "true", Schedule: "0 3 * * *", Enabled: true, UpdatedAt: now}
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `cron_jobs` SET `command`=\\?,`enabled`=\\?,`name`=\\?,`schedule`=\\?,`updated_at`=\\? WHERE id = \\?").WithArgs("true", true, "changed", "0 3 * * *", sqlmock.AnyArg(), "cron_1").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `cron_jobs` WHERE id = \\?").WithArgs("cron_1").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	require.ErrorIs(t, repo.Update(context.Background(), job), ErrNotFound)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestCronJobUpdate_UnchangedExistingIsSuccess(t *testing.T) {
+	db, mock, raw := newMockCronDB(t)
+	defer raw.Close()
+	repo := NewCronJobRepository(db)
+	job := &models.CronJob{ID: "cron_1", Name: "same", Command: "true", Schedule: "0 3 * * *", Enabled: true, UpdatedAt: time.Now()}
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `cron_jobs` SET `command`=\\?,`enabled`=\\?,`name`=\\?,`schedule`=\\?,`updated_at`=\\? WHERE id = \\?").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `cron_jobs` WHERE id = \\?").WithArgs("cron_1").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	require.NoError(t, repo.Update(context.Background(), job))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestCronJobUpdateStatus_OnlyIfNewer(t *testing.T) {
+	db, mock, raw := newMockCronDB(t)
+	defer raw.Close()
+	repo := NewCronJobRepository(db)
+	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `cron_jobs` SET `last_error`=\\?,`last_exit_code`=\\?,`last_run_at`=\\? WHERE id = \\? AND \\(last_run_at IS NULL OR last_run_at < \\?").WithArgs("", 0, at, "cron_1", at).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	require.NoError(t, repo.UpdateStatus(context.Background(), "cron_1", at, 0, ""))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestCronJobListByUserID_Empty(t *testing.T) {
 	db, mock, raw := newMockCronDB(t)
 	defer raw.Close()

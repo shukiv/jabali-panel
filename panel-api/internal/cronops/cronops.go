@@ -119,14 +119,15 @@ type UpdatePatch struct {
 // cronvalidate.ErrNoLinuxAccount is propagated (wrapped) so the
 // existing 409 user_has_no_linux_account mapping is preserved.
 var (
-	ErrDeps            = errors.New("cronops: dependencies not wired")
-	ErrUserNotFound    = errors.New("cronops: user not found")
-	ErrJobNotFound     = errors.New("cronops: cron job not found")
-	ErrNameInvalid     = errors.New("cronops: invalid cron name")
-	ErrScheduleInvalid = errors.New("cronops: invalid schedule")
-	ErrCommandInvalid  = errors.New("cronops: invalid command")
-	ErrAgentFailed     = errors.New("cronops: agent dispatch failed")
-	ErrInternal        = errors.New("cronops: internal error")
+	ErrDeps                 = errors.New("cronops: dependencies not wired")
+	ErrUserNotFound         = errors.New("cronops: user not found")
+	ErrJobNotFound          = errors.New("cronops: cron job not found")
+	ErrNameInvalid          = errors.New("cronops: invalid cron name")
+	ErrScheduleInvalid      = errors.New("cronops: invalid schedule")
+	ErrCommandInvalid       = errors.New("cronops: invalid command")
+	ErrAgentFailed          = errors.New("cronops: agent dispatch failed")
+	ErrDisabledTimerPending = errors.New("saved as disabled; the timer could not be removed now and will be removed automatically")
+	ErrInternal             = errors.New("cronops: internal error")
 	// ErrRootOwnerNotAdmin: a root job (RunAsRoot) must be owned by an admin
 	// account. Its command is validated against the owner's docroots, so a
 	// tenant-owned root job would run a tenant-writable script as uid 0.
@@ -273,8 +274,7 @@ func apply(ctx context.Context, d Deps, job *models.CronJob, username string, do
 }
 
 // Create runs the full Cron Job Intake invariant. On an enabled job
-// it agent-applies synchronously and rolls the row back if apply
-// fails (ADR-0101).
+// it agent-applies synchronously before marking the row enabled (ADR-0101).
 func Create(ctx context.Context, d Deps, in CreateInput) (*models.CronJob, error) {
 	if !depsWired(d) {
 		return nil, ErrDeps
@@ -314,16 +314,24 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*models.CronJob, error
 		Name:      in.Name,
 		Command:   cronvalidate.NormalizeMultiCommand(in.Command),
 		Schedule:  in.Schedule,
-		Enabled:   in.Enabled,
+		Enabled:   false,
 		RunAsRoot: in.RunAsRoot,
 	}
 	if err := d.CronJobs.Create(ctx, job); err != nil {
 		return nil, fmt.Errorf("%w: persist: %v", ErrInternal, err)
 	}
-	if job.Enabled {
+	if in.Enabled {
 		if err := apply(ctx, d, job, username, docroots, domains, pol); err != nil {
-			_ = d.CronJobs.Delete(ctx, job.ID) // roll back — REST contract
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if deleteErr := d.CronJobs.Delete(cleanupCtx, job.ID); deleteErr != nil {
+				return nil, fmt.Errorf("%w: apply failed; job %s was kept disabled because cleanup failed: %w", ErrAgentFailed, job.ID, deleteErr)
+			}
 			return nil, err
+		}
+		job.Enabled = true
+		if err := d.CronJobs.Update(ctx, job); err != nil {
+			return nil, fmt.Errorf("%w: apply succeeded but enabling job %s failed: %v", ErrInternal, job.ID, err)
 		}
 	}
 	return job, nil
@@ -345,6 +353,7 @@ func Update(ctx context.Context, d Deps, jobID string, patch UpdatePatch) (*mode
 		}
 		return nil, fmt.Errorf("%w: load job: %v", ErrInternal, err)
 	}
+	previous := *job
 	username := "root"
 	var docroots, domains []string
 	if job.RunAsRoot {
@@ -389,19 +398,30 @@ func Update(ctx context.Context, d Deps, jobID string, patch UpdatePatch) (*mode
 	}
 	job.Enabled = enabled
 	if err := d.CronJobs.Update(ctx, job); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, ErrJobNotFound
+		}
 		return nil, fmt.Errorf("%w: persist: %v", ErrInternal, err)
 	}
 	if job.Enabled {
 		if err := apply(ctx, d, job, username, docroots, domains, pol); err != nil {
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if restoreErr := d.CronJobs.Update(restoreCtx, &previous); restoreErr != nil {
+				return nil, fmt.Errorf("%w: apply failed and previous values could not be restored: %w", err, restoreErr)
+			}
 			return nil, err
 		}
 	} else {
 		actx, cancel := context.WithTimeout(ctx, agentTimeout)
-		_, _ = d.Agent.Call(actx, "cron.remove", removeParams{
+		_, removeErr := d.Agent.Call(actx, "cron.remove", removeParams{
 			UserID: job.UserID, Username: username, JobID: job.ID,
 			RunAsRoot: job.RunAsRoot, // JAB-293: a root job's timer is system-scoped
 		})
-		cancel() // best-effort — reconciler converges a stale timer
+		cancel()
+		if removeErr != nil {
+			return nil, fmt.Errorf("%w: %w", ErrAgentFailed, ErrDisabledTimerPending)
+		}
 	}
 	return job, nil
 }
