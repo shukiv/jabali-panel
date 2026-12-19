@@ -1,0 +1,144 @@
+acme.test
+    ID: 179769597038787
+    File: /etc/webmin/virtual-server/domains/179769597038787
+    Type: Top-level server
+    URL: http://acme.test/
+    Description: acme.test
+    Template ID: 0
+    Template: Default Settings
+    Plan ID: 0
+    Plan: Default Plan
+    Username: acme
+    User ID: 1002
+    Group name: acme
+    Group ID: 1002
+    Mailbox username prefix: acme
+    Username for mysql: acme
+    Hostname for mysql: localhost
+    Port for mysql: 3306
+    Home directory: /home/acme
+    HTML directory: /home/acme/public_html
+    CGI directory: /home/acme/cgi-bin
+    Access log: /var/log/virtualmin/acme.test_access_log
+    Error log: /var/log/virtualmin/acme.test_error_log
+    Contact email: acme@acme.test
+    Contact address: acme@acme.test
+    Created on: 12/19/2026 05:59 PM
+    Created Unix time: 1797695970
+    Created by: root
+    IP address: 192.0.2.51 (Shared)
+    External IP address: 192.0.2.26
+    Features: unix dir dns mail web ssl logrotate mysql spam virus webmin
+    Plugins: 
+    PHP execution mode: fpm
+    PHP max execution time: 30
+    Proxy hostname: No
+    SSL key file: /etc/ssl/virtualmin/179769597038787/ssl.key
+    SSL cert file: /etc/ssl/virtualmin/179769597038787/ssl.cert
+    SSL cert and CA file: /etc/ssl/virtualmin/179769597038787/ssl.combined
+    SSL cert and key file: /etc/ssl/virtualmin/179769597038787/ssl.everything
+    SSL cert expiry: 12/18/2031 05:59 PM
+    SSL cert expiry time: 1955375982
+    SSL provider renewal: Enabled
+    SSL provider renewal email: Always
+    SSL provider renewal email master: No
+    SSL provider subset mode: No
+    Provisioning for dns: Local
+    Provisioning for mysql: Local
+    Provisioning for spam: Local
+    Provisioning for virus: Local
+    MTA-STS status: Disabled (Missing mta-sts DNS address record)
+    Maximum sub-servers: Cannot create
+    Maximum alias servers: *
+    Maximum non-alias servers: *
+    Maximum mailboxes: Unlimited
+    Maximum databases: Unlimited
+    Maximum aliases: Unlimited
+    Maximum Mongrel instances: Unlimited
+    Can choose database names: Yes
+    Can rename servers: Yes
+    Can migrate backups: No
+    Sub-servers must be under main domain: No
+    Sub-servers cannot be under other domains: No
+    Sub-servers inherit IP address: No
+    Read-only mode: No
+    Allowed features: unix dir dns mail web ssl logrotate mysql spam virus
+    Edit capabilities: users aliases passwd
+    Allowed scripts: All
+    Webmin module access: dns=1 mail=1 web=1 mysql=1 postgres=1 spam=1 filemin=1 passwd=1 proc=2 cron=1 systemd=0 xterm=0 updown=0 change-user=1 htaccess-htpasswd=1 mailboxes=1 custom=0 webminlog=1 logviewer=1 phpini=1
+    Shell type: ssh
+    Login permissions: Email, FTP and SSH
+    Shell command: /bin/bash
+    Last login: Never
+shop.test
+    ID: 179769594437787
+    File: /etc/webmin/virtual-server/domains/179769594437787
+    Type: Top-level server
+    URL: http://shop.test/
+    Description: shop.test
+    Template ID: 0
+    Template: Default Settings
+    Plan ID: 0
+    Plan: Default Plan
+    Username: shop
+    User ID: 1001
+    Group name: shop
+    Group ID: 1001
+    Mailbox username prefix: shop
+    Username for mysql: shop
+    Hostname for mysql: localhost
+    Port for mysql: 3306
+    Home directory: /home/shop
+    HTML directory: /home/shop/public_html
+    CGI directory: /home/shop/cgi-bin
+    Access log: /var/log/virtualmin/shop.test_access_log
+    Error log: /var/log/virtualmin/shop.test_error_log
+    Contact email: shop@shop.test
+    Contact address: shop@shop.test
+    Created on: 12/19/2026 05:59 PM
+    Created Unix time: 1797695944
+    Created by: root
+    IP address: 192.0.2.51 (Shared)
+    External IP address: 192.0.2.26
+    Features: unix dir dns mail web ssl logrotate mysql spam virus webmin
+    Plugins: 
+    PHP execution mode: fpm
+    PHP max execution time: 30
+    Proxy hostname: No
+    SSL key file: /etc/ssl/virtualmin/179769594437787/ssl.key
+    SSL cert file: /etc/ssl/virtualmin/179769594437787/ssl.cert
+    SSL cert and CA file: /etc/ssl/virtualmin/179769594437787/ssl.combined
+    SSL cert and key file: /etc/ssl/virtualmin/179769594437787/ssl.everything
+    SSL cert expiry: 12/18/2031 05:59 PM
+    SSL cert expiry time: 1955375960
+    SSL provider renewal: Enabled
+    SSL provider renewal email: Always
+    SSL provider renewal email master: No
+    SSL provider subset mode: No
+    Provisioning for dns: Local
+    Provisioning for mysql: Local
+    Provisioning for spam: Local
+    Provisioning for virus: Local
+    MTA-STS status: Disabled (Missing mta-sts DNS address record)
+    Maximum sub-servers: Cannot create
+    Maximum alias servers: *
+    Maximum non-alias servers: *
+    Maximum mailboxes: Unlimited
+    Maximum databases: Unlimited
+    Maximum aliases: Unlimited
+    Maximum Mongrel instances: Unlimited
+    Can choose database names: Yes
+    Can rename servers: Yes
+    Can migrate backups: No
+    Sub-servers must be under main domain: No
+    Sub-servers cannot be under other domains: No
+    Sub-servers inherit IP address: No
+    Read-only mode: No
+    Allowed features: unix dir dns mail web ssl logrotate mysql spam virus
+    Edit capabilities: users aliases passwd
+    Allowed scripts: All
+    Webmin module access: dns=1 mail=1 web=1 mysql=1 postgres=1 spam=1 filemin=1 passwd=1 proc=2 cron=1 systemd=0 xterm=0 updown=0 change-user=1 htaccess-htpasswd=1 mailboxes=1 custom=0 webminlog=1 logviewer=1 phpini=1
+    Shell type: ssh
+    Login permissions: Email, FTP and SSH
+    Shell command: /bin/bash
+    Last login: Never

@@ -1,0 +1,32 @@
+acme
+    User: acme
+    Domain: acme.test
+    Unix username: acme
+    Real name: acme.test
+    Disabled: No
+    Home directory: /home/acme
+    FTP access: Yes
+    Login permissions: 
+    Shell: /bin/bash
+    User type: Server owner
+    Mail location: /home/acme/Maildir
+    Mail storage type: Maildir
+    Email address: acme@acme.test
+    Extra addresses: postmaster@acme.test webmaster@acme.test hostmaster@acme.test abuse@acme.test
+    Check spam and viruses: Yes
+office@acme.test
+    User: office
+    Domain: acme.test
+    Unix username: office@acme.test
+    Real name: 
+    Disabled: No
+    Home directory: /home/acme/homes/office
+    FTP access: No
+    Login permissions: Email only
+    Shell: /dev/null
+    User type: Normal user
+    Mail location: /home/acme/homes/office/Maildir
+    Mail storage type: Maildir
+    Email address: office@acme.test
+    Check spam and viruses: Yes
+    Databases: acme (mysql)

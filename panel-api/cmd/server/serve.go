@@ -67,6 +67,7 @@ import (
 	_ "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/hestiacp"
 	_ "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/jabali"
 	_ "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/plesk"
+	_ "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/virtualmin"
 )
 
 const (

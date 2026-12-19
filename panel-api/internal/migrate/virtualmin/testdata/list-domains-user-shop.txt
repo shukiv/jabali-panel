@@ -1,0 +1,233 @@
+shop.test
+    ID: 179769594437787
+    File: /etc/webmin/virtual-server/domains/179769594437787
+    Type: Top-level server
+    URL: http://shop.test/
+    Description: shop.test
+    Template ID: 0
+    Template: Default Settings
+    Plan ID: 0
+    Plan: Default Plan
+    Username: shop
+    User ID: 1001
+    Group name: shop
+    Group ID: 1001
+    Mailbox username prefix: shop
+    Username for mysql: shop
+    Hostname for mysql: localhost
+    Port for mysql: 3306
+    Home directory: /home/shop
+    HTML directory: /home/shop/public_html
+    CGI directory: /home/shop/cgi-bin
+    Access log: /var/log/virtualmin/shop.test_access_log
+    Error log: /var/log/virtualmin/shop.test_error_log
+    Contact email: shop@shop.test
+    Contact address: shop@shop.test
+    Created on: 12/19/2026 05:59 PM
+    Created Unix time: 1797695944
+    Created by: root
+    IP address: 192.0.2.51 (Shared)
+    External IP address: 192.0.2.26
+    Features: unix dir dns mail web ssl logrotate mysql spam virus webmin
+    Plugins: 
+    Databases count: 1
+    Databases size: 4 KiB
+    Databases byte size: 4096
+    Spam delivery: Default mail directory spam
+    Virus delivery: Throw away
+    SpamAssassin client: spamassassin
+    Spam clearing policy: None
+    Trash clearing policy: None
+    PHP execution mode: fpm
+    Possible PHP execution modes: none fpm cgi
+    PHP FPM socket: File /run/php/179769594437787.sock
+    PHP FPM config file: /etc/php/8.2/fpm/pool.d/179769594437787.conf
+    CGI script execution mode: fcgiwrap
+    FCGIwrap port for CGIs: /var/fcgiwrap/179769594437787.sock/socket
+    Possible CGI script execution modes: suexec fcgiwrap
+    PHP fCGId subprocesses: None
+    PHP max execution time: 30
+    PHP version: 8.2
+    PHP error log: /home/shop/logs/php_log
+    Webmail redirects: Yes
+    Match all web sub-domains: No
+    Supported HTTP protocols: h2 h2c http/1.1
+    Enabled HTTP protocols: 
+    Server-side includes: Global default
+    Default website for IP: No
+    Website hostnames: shop.test www.shop.test mail.shop.test webmail.shop.test admin.shop.test shop-alias.test www.shop-alias.test mail.shop-alias.test webmail.shop-alias.test admin.shop-alias.test
+    Proxy hostname: No
+    SSL key file: /etc/ssl/virtualmin/179769594437787/ssl.key
+    SSL cert file: /etc/ssl/virtualmin/179769594437787/ssl.cert
+    SSL cert and CA file: /etc/ssl/virtualmin/179769594437787/ssl.combined
+    SSL cert and key file: /etc/ssl/virtualmin/179769594437787/ssl.everything
+    SSL candidate hostnames: shop.test www.shop.test mail.shop.test admin.shop.test webmail.shop.test shop-alias.test www.shop-alias.test mail.shop-alias.test admin.shop-alias.test webmail.shop-alias.test
+    SSL cert expiry: 12/18/2031 05:59 PM
+    SSL cert expiry time: 1955375960
+    SSL provider renewal: Enabled
+    SSL provider renewal email: Always
+    SSL provider renewal email master: No
+    SSL provider subset mode: No
+    SSL cert used by: webmin (shop.test)
+    SSL cert used by: usermin (shop.test)
+    SSL cert used by: dovecot (shop.test)
+    SSL cert used by: postfix (shop.test)
+    Provisioning for dns: Local
+    Provisioning for mysql: Local
+    Provisioning for spam: Local
+    Provisioning for virus: Local
+    SPF DNS record: Enabled
+    DMARC DNS record: Disabled
+    MTA-STS status: Disabled (Missing mta-sts DNS address record)
+    Maximum sub-servers: Cannot create
+    Maximum alias servers: *
+    Maximum non-alias servers: *
+    Maximum mailboxes: Unlimited
+    Maximum databases: Unlimited
+    Maximum aliases: Unlimited
+    Maximum Mongrel instances: Unlimited
+    Can choose database names: Yes
+    Can rename servers: Yes
+    Can migrate backups: No
+    Sub-servers must be under main domain: No
+    Sub-servers cannot be under other domains: No
+    Sub-servers inherit IP address: No
+    Read-only mode: No
+    Allowed features: unix dir dns mail web ssl logrotate mysql spam virus
+    Edit capabilities: users aliases passwd
+    Allowed scripts: All
+    Webmin module access: dns=1 mail=1 web=1 mysql=1 postgres=1 spam=1 filemin=1 passwd=1 proc=2 cron=1 systemd=0 xterm=0 updown=0 change-user=1 htaccess-htpasswd=1 mailboxes=1 custom=0 webminlog=1 logviewer=1 phpini=1
+    Shell type: ssh
+    Login permissions: Email, FTP and SSH
+    Shell command: /bin/bash
+    Allowed mysql hosts: 127.0.0.1 localhost
+    Last login: Never
+blog.test
+    ID: 179769599239746
+    File: /etc/webmin/virtual-server/domains/179769599239746
+    Type: Sub-server
+    URL: http://blog.test/
+    Parent domain: shop.test
+    Description: blog.test
+    Template ID: 1
+    Template: Settings For Sub-Servers
+    Plan ID: 0
+    Plan: Default Plan
+    Username: shop
+    User ID: 1001
+    Group name: shop
+    Group ID: 1001
+    Mailbox username prefix: blog
+    Username for mysql: shop
+    Hostname for mysql: localhost
+    Port for mysql: 3306
+    Home directory: /home/shop/domains/blog.test
+    HTML directory: /home/shop/domains/blog.test/public_html
+    CGI directory: /home/shop/domains/blog.test/cgi-bin
+    Access log: /var/log/virtualmin/blog.test_access_log
+    Error log: /var/log/virtualmin/blog.test_error_log
+    Contact email: shop@shop.test
+    Contact address: shop@shop.test
+    Created on: 12/19/2026 05:59 PM
+    Created Unix time: 1797695993
+    Created by: root
+    IP address: 192.0.2.51 (Shared)
+    External IP address: 192.0.2.26
+    Features: dir dns mail web ssl logrotate mysql spam virus
+    Plugins: 
+    Databases count: 1
+    Databases size: 4 KiB
+    Databases byte size: 4096
+    Spam delivery: Default mail directory spam
+    Virus delivery: Throw away
+    SpamAssassin client: spamassassin
+    Spam clearing policy: None
+    Trash clearing policy: None
+    PHP execution mode: fpm
+    Possible PHP execution modes: none fpm cgi
+    PHP FPM socket: File /run/php/179769599239746.sock
+    PHP FPM config file: /etc/php/8.2/fpm/pool.d/179769599239746.conf
+    CGI script execution mode: fcgiwrap
+    FCGIwrap port for CGIs: /var/fcgiwrap/179769599239746.sock/socket
+    Possible CGI script execution modes: suexec fcgiwrap
+    PHP fCGId subprocesses: None
+    PHP max execution time: 30
+    PHP version: 8.2
+    PHP error log: /home/shop/domains/blog.test/logs/php_log
+    Webmail redirects: Yes
+    Match all web sub-domains: No
+    Supported HTTP protocols: h2 h2c http/1.1
+    Enabled HTTP protocols: 
+    Server-side includes: Global default
+    Default website for IP: No
+    Website hostnames: blog.test www.blog.test mail.blog.test webmail.blog.test admin.blog.test
+    Proxy hostname: No
+    SSL key file: /etc/ssl/virtualmin/179769599239746/ssl.key
+    SSL cert file: /etc/ssl/virtualmin/179769599239746/ssl.cert
+    SSL cert and CA file: /etc/ssl/virtualmin/179769599239746/ssl.combined
+    SSL cert and key file: /etc/ssl/virtualmin/179769599239746/ssl.everything
+    SSL candidate hostnames: blog.test www.blog.test mail.blog.test admin.blog.test webmail.blog.test
+    SSL cert expiry: 12/18/2031 06:00 PM
+    SSL cert expiry time: 1955376004
+    SSL provider renewal: Enabled
+    SSL provider renewal email: Always
+    SSL provider renewal email master: No
+    SSL provider subset mode: No
+    SSL cert used by: webmin (blog.test)
+    SSL cert used by: usermin (blog.test)
+    SSL cert used by: dovecot (blog.test)
+    SSL cert used by: postfix (blog.test)
+    Provisioning for dns: Local
+    Provisioning for mysql: Local
+    Provisioning for spam: Local
+    Provisioning for virus: Local
+    SPF DNS record: Enabled
+    DMARC DNS record: Disabled
+    MTA-STS status: Disabled (Missing mta-sts DNS address record)
+    Last login: Never
+shop-alias.test
+    ID: 179769601440672
+    File: /etc/webmin/virtual-server/domains/179769601440672
+    Type: Alias
+    URL: http://shop-alias.test/
+    Real domain: shop.test
+    Mail aliases mode: Copy
+    Description: shop-alias.test
+    Template ID: 1
+    Template: Settings For Sub-Servers
+    Plan ID: 0
+    Plan: Default Plan
+    Username: shop
+    User ID: 1001
+    Group name: shop
+    Group ID: 1001
+    Mailbox username prefix: shop-alias
+    Home directory: /home/shop/domains/shop-alias.test
+    HTML directory: /home/shop/public_html
+    CGI directory: /home/shop/cgi-bin
+    Access log: /var/log/virtualmin/shop.test_access_log
+    Error log: /var/log/virtualmin/shop.test_error_log
+    Contact email: shop@shop.test
+    Contact address: shop@shop.test
+    Created on: 12/19/2026 06:00 PM
+    Created Unix time: 1797696015
+    Created by: root
+    IP address: 192.0.2.51 (Shared)
+    External IP address: 192.0.2.26
+    Features: dir dns mail web
+    Plugins: 
+    Website hostnames: shop.test www.shop.test mail.shop.test webmail.shop.test admin.shop.test shop-alias.test www.shop-alias.test mail.shop-alias.test webmail.shop-alias.test admin.shop-alias.test
+    Proxy hostname: No
+    Redirect alias domain: Yes
+    SSL candidate hostnames: shop-alias.test www.shop-alias.test mail.shop-alias.test admin.shop-alias.test webmail.shop-alias.test
+    SSL provider subset mode: No
+    SSL cert used by: webmin
+    SSL cert used by: usermin
+    Provisioning for dns: Local
+    Provisioning for mysql: Local
+    Provisioning for spam: Local
+    Provisioning for virus: Local
+    SPF DNS record: Enabled
+    DMARC DNS record: Disabled
+    Alias has own DNS records: No
+    Last login: Never

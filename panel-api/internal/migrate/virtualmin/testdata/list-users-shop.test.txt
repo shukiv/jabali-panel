@@ -1,0 +1,47 @@
+shop
+    User: shop
+    Domain: shop.test
+    Unix username: shop
+    Real name: shop.test
+    Disabled: No
+    Home directory: /home/shop
+    FTP access: Yes
+    Login permissions: 
+    Shell: /bin/bash
+    User type: Server owner
+    Mail location: /home/shop/Maildir
+    Mail storage type: Maildir
+    Email address: shop@shop.test
+    Extra addresses: webmaster@shop.test abuse@shop.test hostmaster@shop.test postmaster@shop.test postmaster@blog.test hostmaster@blog.test abuse@blog.test webmaster@blog.test
+    Check spam and viruses: Yes
+info@shop.test
+    User: info
+    Domain: shop.test
+    Unix username: info@shop.test
+    Real name: 
+    Disabled: No
+    Home directory: /home/shop/homes/info
+    FTP access: No
+    Login permissions: Email only
+    Shell: /dev/null
+    User type: Normal user
+    Mail location: /home/shop/homes/info/Maildir
+    Mail storage type: Maildir
+    Email address: info@shop.test
+    Extra addresses: orders@shop.test
+    Check spam and viruses: Yes
+sales@shop.test
+    User: sales
+    Domain: shop.test
+    Unix username: sales@shop.test
+    Real name: 
+    Disabled: No
+    Home directory: /home/shop/homes/sales
+    FTP access: No
+    Login permissions: Email only
+    Shell: /dev/null
+    User type: Normal user
+    Mail location: /home/shop/homes/sales/Maildir
+    Mail storage type: Maildir
+    Email address: sales@shop.test
+    Check spam and viruses: Yes

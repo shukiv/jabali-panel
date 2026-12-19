@@ -1,0 +1,12 @@
+acme
+    Type: mysql
+    Size: 4 KiB
+    Byte size: 4096
+    Files: 1
+    Tables: 0
+acme_app
+    Type: mysql
+    Size: 4 KiB
+    Byte size: 4096
+    Files: 1
+    Tables: 0

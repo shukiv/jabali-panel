@@ -1,0 +1,2 @@
+# Real Virtualmin output: "Key: " lines with empty values keep their trailing space.
+* -whitespace
