@@ -8,8 +8,11 @@ package reconciler
 // applied as root.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -59,7 +62,8 @@ func TestReconcileCron_AdminRootJobsGoThroughTheirSystemUnits(t *testing.T) {
 	rootOff := &models.CronJob{ID: "01JR00TJ0B0000000000000002", UserID: "u-admin", Enabled: false, RunAsRoot: true}
 	adminPlain := &models.CronJob{ID: "01JR00TJ0B0000000000000003", UserID: "u-admin", Enabled: true}
 	tenantRoot := &models.CronJob{ID: "01JR00TJ0B0000000000000004", UserID: "u-alice", Enabled: true, RunAsRoot: true}
-	jobs := []*models.CronJob{rootJob, rootOff, adminPlain, tenantRoot}
+	tenantOff := &models.CronJob{ID: "01JR00TJ0B0000000000000005", UserID: "u-alice", Enabled: false}
+	jobs := []*models.CronJob{rootJob, rootOff, adminPlain, tenantRoot, tenantOff}
 	byID := map[string]*models.CronJob{}
 	for _, j := range jobs {
 		byID[j.ID] = j
@@ -81,6 +85,14 @@ func TestReconcileCron_AdminRootJobsGoThroughTheirSystemUnits(t *testing.T) {
 			t.Errorf("%s %s: got %+v (found=%v), want %+v", want.method, want.jobID, got, ok, want)
 		}
 	}
+	for _, disabled := range []*models.CronJob{rootOff, tenantOff} {
+		if c, ok := ag.find("cron.apply", disabled.ID); ok {
+			t.Errorf("disabled job %s was applied: %+v", disabled.ID, c)
+		}
+		if _, ok := ag.find("cron.remove", disabled.ID); !ok {
+			t.Errorf("disabled job %s did not receive cron.remove", disabled.ID)
+		}
+	}
 	if c, ok := ag.find("cron.apply", adminPlain.ID); ok {
 		t.Errorf("an admin's non-root job has no account to run in and must stay skipped; got %+v", c)
 	}
@@ -88,5 +100,77 @@ func TestReconcileCron_AdminRootJobsGoThroughTheirSystemUnits(t *testing.T) {
 	// be applied as root.
 	if c, ok := ag.find("cron.apply", tenantRoot.ID); ok && (c.runAsRoot || c.username != "alice") {
 		t.Fatalf("a tenant-owned root row was applied as %+v; it must never run as root", c)
+	}
+}
+
+type cronNoChangeAgent struct {
+	applyCalls, removeCalls int
+	alwaysNoChange          bool
+}
+
+func (a *cronNoChangeAgent) Call(_ context.Context, method string, _ interface{}) (json.RawMessage, error) {
+	switch method {
+	case "cron.list":
+		return json.RawMessage(`{"unit_files":[]}`), nil
+	case "cron.apply":
+		a.applyCalls++
+	case "cron.remove":
+		a.removeCalls++
+	}
+	if a.alwaysNoChange || (method == "cron.apply" && a.applyCalls > 1) {
+		return json.RawMessage(`{"no_change":true}`), nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+func TestReconcileCronCountsAgentChangesOnly(t *testing.T) {
+	job := &models.CronJob{ID: "01JR00TJ0B0000000000000006", UserID: "u-alice", Enabled: true, Command: "php /home/alice/job.php"}
+	ag := &cronNoChangeAgent{}
+	cron := &fakeCronRepo{listed: []*models.CronJob{job}, byID: map[string]*models.CronJob{job.ID: job}}
+	r := newCronSweepReconciler(nil, cron, cronSweepUser("u-alice", "alice", false))
+	r.agent = ag
+	var logs bytes.Buffer
+	r.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.reconcileCronJobs(context.Background())
+	logs.Reset()
+	r.reconcileCronJobs(context.Background())
+	if strings.Contains(logs.String(), "level=INFO msg=\"reconcile: cron jobs pass complete\"") {
+		t.Fatalf("no-change second pass logged INFO: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "reconcile: cron jobs pass complete (no-op)") || !strings.Contains(logs.String(), "applied=0") {
+		t.Fatalf("second pass did not report no-op counters: %s", logs.String())
+	}
+}
+
+func TestReconcileCronNoChangeRemovalsAreNotCounted(t *testing.T) {
+	job := &models.CronJob{ID: "01JR00TJ0B0000000000000007", UserID: "u-alice", Enabled: false}
+	ag := &cronNoChangeAgent{alwaysNoChange: true}
+	cron := &fakeCronRepo{listed: []*models.CronJob{job}, byID: map[string]*models.CronJob{job.ID: job}}
+	r := newCronSweepReconciler(nil, cron, cronSweepUser("u-alice", "alice", false))
+	r.agent = ag
+	var logs bytes.Buffer
+	r.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.reconcileCronJobs(context.Background())
+	if ag.removeCalls == 0 {
+		t.Fatal("disabled job did not call cron.remove")
+	}
+	if strings.Contains(logs.String(), "level=INFO msg=\"reconcile: cron jobs pass complete\"") || !strings.Contains(logs.String(), "removed=0") {
+		t.Fatalf("no-change remove counted as changed: %s", logs.String())
+	}
+}
+
+func TestReconcileRootCronCountsNoChangeApply(t *testing.T) {
+	job := &models.CronJob{ID: "01JR00TJ0B0000000000000008", UserID: "u-admin", Enabled: true, RunAsRoot: true}
+	ag := &cronNoChangeAgent{}
+	cron := &fakeCronRepo{listed: []*models.CronJob{job}, byID: map[string]*models.CronJob{job.ID: job}}
+	r := newCronSweepReconciler(nil, cron, cronSweepUser("u-admin", "", true))
+	r.agent = ag
+	var logs bytes.Buffer
+	r.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.reconcileCronJobs(context.Background())
+	logs.Reset()
+	r.reconcileCronJobs(context.Background())
+	if !strings.Contains(logs.String(), "reconcile: cron jobs pass complete (no-op)") || !strings.Contains(logs.String(), "applied=0") {
+		t.Fatalf("root no-change apply was counted: %s", logs.String())
 	}
 }
