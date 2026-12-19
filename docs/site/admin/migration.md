@@ -18,6 +18,8 @@ Every source uses the same four-phase pipeline:
 
 Each phase logs to a structured per-job journal viewable from `/jabali-admin/migrations/<id>`.
 
+For a live pull from DirectAdmin, CloudPanel, CyberPanel or Plesk, Jabali builds the export on the source server in a private temporary folder with a unique name, readable only by root, and removes that folder when the export ends. The export archive is a unique root-only file in `/tmp` on the source; Jabali deletes it after downloading it, and also when the download fails.
+
 ## Page surface
 
 - **Incoming archives** — files uploaded but not yet started.
