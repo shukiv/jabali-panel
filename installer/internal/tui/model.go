@@ -43,10 +43,8 @@ const (
 	logTailMin  = 4
 	progressMax = 60 // progress bar never grows past this on a wide screen
 	progressMin = 12
-	// appStyle's Padding(1, 2) costs two columns on each side. Reserve one
-	// additional cell because Lipgloss's width accounting can round a styled
-	// line up by one cell at the terminal boundary.
-	appHPad = 5
+	// appStyle's Padding(1, 2) costs two columns on each side.
+	appHPad = 4
 	// contentMin keeps arithmetic sane on absurdly narrow terminals; below
 	// this the output is going to be cramped whatever we do.
 	contentMin = 24
@@ -1054,11 +1052,20 @@ func configInputView(f configField, focused bool, width int) string {
 		return ""
 	}
 	if !focused {
+		if f.input.Value() == "" {
+			input := f.input
+			input.Width = width
+			return input.View()
+		}
 		return truncate(f.input.Value(), width)
+	}
+	if width < 2 {
+		return ""
 	}
 	input := f.input
 	position := input.Position()
-	input.Width = width
+	// textinput reserves one additional cell for the cursor in its view.
+	input.Width = width - 1
 	input.SetCursor(position) // recomputes the widget's horizontal scroll window
 	return input.View()
 }

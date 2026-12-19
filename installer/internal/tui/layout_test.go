@@ -249,6 +249,14 @@ func TestScreensFitTheTerminal(t *testing.T) {
 	}
 }
 
+func TestConfigInputViewKeepsPlaceholderWhenUnfocusedAndEmpty(t *testing.T) {
+	field := newConfigFields("")[0]
+	got := stripANSI(configInputView(field, false, 32))
+	if !strings.Contains(got, field.ph) {
+		t.Fatalf("unfocused empty field view = %q, want placeholder %q", got, field.ph)
+	}
+}
+
 // The log pane must keep a FIXED height for a given terminal size, or lines
 // appearing shift everything below them on every tick.
 func TestLogPaneHeightIsStableAndFits(t *testing.T) {
