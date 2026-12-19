@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -51,6 +52,7 @@ func (d *Discoverer) SetPort(p int) {
 }
 
 type runnerFunc func(context.Context, time.Duration, string) ([]byte, error)
+type stdinRunnerFunc func(context.Context, time.Duration, string, string) ([]byte, error)
 
 type session struct {
 	client         *ssh.Client
@@ -58,6 +60,7 @@ type session struct {
 	host           string
 	commandTimeout time.Duration
 	run            runnerFunc
+	runStdin       stdinRunnerFunc
 }
 
 func (s *session) Kind() string { return models.MigrationSourceVirtualmin }
@@ -89,6 +92,7 @@ func (d *Discoverer) Connect(ctx context.Context, host, user string, secret migr
 	client := ssh.NewClient(c, ch, reqs)
 	s := &session{client: client, connectedUser: user, host: host, commandTimeout: d.CommandTimeout}
 	s.run = s.sshRun
+	s.runStdin = s.sshRunStdin
 	if _, err := s.command(ctx, "list-domains", "--toplevel", "--name-only"); err != nil {
 		_ = client.Close()
 		return nil, errors.New("Virtualmin probe failed: connect as root on a server with Virtualmin installed")
@@ -377,6 +381,70 @@ func (s *session) sshRun(ctx context.Context, timeout time.Duration, cmd string)
 		_ = ss.Signal(ssh.SIGKILL)
 		return nil, &commandStatusError{status: 124}
 	}
+}
+
+func (s *session) sshRunStdin(ctx context.Context, timeout time.Duration, cmd, input string) ([]byte, error) {
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	subctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ss, err := s.client.NewSession()
+	if err != nil {
+		return nil, errors.New("ssh session unavailable")
+	}
+	defer ss.Close()
+	var stdout, stderr bytes.Buffer
+	ss.Stdout, ss.Stderr = &stdout, &stderr
+	w, err := ss.StdinPipe()
+	if err != nil {
+		return nil, &commandStatusError{status: 1}
+	}
+	done := make(chan error, 1)
+	go func() { done <- ss.Run(cmd) }()
+	written := make(chan error, 1)
+	go func() {
+		_, writeErr := io.WriteString(w, input)
+		closeErr := w.Close()
+		if writeErr == nil {
+			writeErr = closeErr
+		}
+		written <- writeErr
+	}()
+	var runErr, writeErr error
+	runDone, writeDone := false, false
+	for !runDone || !writeDone {
+		select {
+		case runErr = <-done:
+			runDone = true
+			done = nil
+			if runErr != nil {
+				var exitErr *ssh.ExitError
+				if errors.As(runErr, &exitErr) {
+					return nil, &commandStatusError{status: exitErr.ExitStatus()}
+				}
+				return nil, &commandStatusError{status: 1}
+			}
+		case writeErr = <-written:
+			writeDone = true
+			written = nil
+			if writeErr != nil {
+				_ = ss.Signal(ssh.SIGKILL)
+				return nil, &commandStatusError{status: 1}
+			}
+		case <-subctx.Done():
+			_ = ss.Signal(ssh.SIGKILL)
+			return nil, &commandStatusError{status: 124}
+		}
+	}
+	if runErr == nil {
+		return stdout.Bytes(), nil
+	}
+	var exitErr *ssh.ExitError
+	if errors.As(runErr, &exitErr) {
+		return nil, &commandStatusError{status: exitErr.ExitStatus()}
+	}
+	return nil, &commandStatusError{status: 1}
 }
 
 func shellSingleQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
