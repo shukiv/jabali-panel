@@ -17,6 +17,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/hestiacp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/jabali"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/plesk"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/virtualmin"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/wordpressplugin"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/wordpressssh"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -48,6 +49,10 @@ func panelDiscoverer(kind string, allowPrivate bool) migrate.Discoverer {
 		return d
 	case models.MigrationSourceCyberPanel: // GH #522 follow-on
 		d := cyberpanel.New()
+		d.AllowPrivate = allowPrivate
+		return d
+	case models.MigrationSourceVirtualmin:
+		d := virtualmin.New()
 		d.AllowPrivate = allowPrivate
 		return d
 	case models.MigrationSourceJabali: // GH #954
@@ -188,6 +193,8 @@ func panelLabel(kind string) string {
 		return "CloudPanel"
 	case models.MigrationSourceCyberPanel:
 		return "CyberPanel"
+	case models.MigrationSourceVirtualmin:
+		return "Virtualmin"
 	case models.MigrationSourceJabali:
 		return "Jabali"
 	}

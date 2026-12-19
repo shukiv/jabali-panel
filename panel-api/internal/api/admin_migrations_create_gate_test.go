@@ -3,6 +3,7 @@ package api
 import (
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/virtualmin"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -23,11 +24,26 @@ func TestCreateGate_KnowsAllWizardKinds(t *testing.T) {
 		models.MigrationSourceCloudPanel,
 		models.MigrationSourceCyberPanel,
 		models.MigrationSourcePlesk,
+		models.MigrationSourceVirtualmin,
 		models.MigrationSourceJabali,
 	} {
 		if !isKnownSourceKind(kind) {
 			t.Errorf("isKnownSourceKind(%q) = false — wizard offers it but create would 400", kind)
 		}
+	}
+}
+
+func TestPanelDiscoverer_SupportsVirtualmin(t *testing.T) {
+	discoverer := panelDiscoverer(models.MigrationSourceVirtualmin, true)
+	d, ok := discoverer.(*virtualmin.Discoverer)
+	if !ok {
+		t.Fatalf("panelDiscoverer(virtualmin, true) has type %T, want *virtualmin.Discoverer", discoverer)
+	}
+	if !d.AllowPrivate {
+		t.Error("Virtualmin Discoverer.AllowPrivate = false, want true")
+	}
+	if got := panelLabel(models.MigrationSourceVirtualmin); got != "Virtualmin" {
+		t.Errorf("panelLabel(virtualmin) = %q, want Virtualmin", got)
 	}
 }
 

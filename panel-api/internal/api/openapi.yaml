@@ -442,7 +442,7 @@ components:
       properties:
         id: { type: string, format: ulid }
         batch_id: { type: string, format: ulid, nullable: true }
-        source_kind: { type: string, enum: [cpanel, whm_pkgacct, directadmin, hestiacp, plesk, imap] }
+        source_kind: { type: string, enum: [cpanel, whm_pkgacct, directadmin, hestiacp, wordpress_ssh, wordpress_plugin, imap, plesk, cloudpanel, cyberpanel, virtualmin, jabali] }
         mode: { type: string, enum: [live, offline] }
         source_host: { type: string }
         source_user: { type: string }

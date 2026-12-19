@@ -285,7 +285,8 @@ func isKnownSourceKind(s string) bool {
 		models.MigrationSourcePlesk,           // GH #429
 		models.MigrationSourceCloudPanel,      // GH #522
 		models.MigrationSourceCyberPanel,      // GH #522 follow-on (was wired end-to-end but never added here → wizard create 400'd)
-		models.MigrationSourceJabali:          // GH #954
+		models.MigrationSourceVirtualmin,
+		models.MigrationSourceJabali: // GH #954
 		return true
 	}
 	return false
