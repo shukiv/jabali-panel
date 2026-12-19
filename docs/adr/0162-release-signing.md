@@ -107,6 +107,8 @@ publishes a release, but a box moves only to a commit whose release is signed.
 On a key-carrying build, a development-channel box therefore stays put until
 the newest main release is signed. *Superseded on 2026-10-23: the development
 channel streams main unsigned (see the amendment below).*
+*Since December 2026, main gets a release weekly (Monday 06:00 UTC) or when
+dispatched by hand, not per push.*
 
 ## Amendment (2026-10-20): the checkout is verified too
 
@@ -186,9 +188,11 @@ the development release is accepted on its sha256 without the release
 signature, as decided in the 2026-10-23 amendment. Stable signing and
 promotion, and signed security hotfixes, are unchanged.
 
-Push-triggered builds remain enabled during rollout so boxes on older binaries
-receive the tag-following updater. Once those boxes have updated, a follow-up
-removes the push trigger; the weekly schedule and manual dispatch remain.
+The push trigger was removed after the rollout, in December 2026; the weekly
+schedule and manual dispatch remain. Not every main commit has a release any
+more, so promote `stable` only to a commit that has one: the commit the
+`development` tag names, or main's HEAD after dispatching the release workflow
+by hand (`gh workflow run release.yml`).
 
 ## Key ceremony
 
