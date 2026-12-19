@@ -2277,6 +2277,14 @@
     "banner": "Viewing as {{username}} — acting on this user’s behalf. Every action is logged.",
     "exit": "Exit"
   },
+  "mailaway": {
+    "body": "Mail for {{domain}} no longer arrives on this server. Mail that reaches this server for it is refused, and mail sent from this server (websites, other accounts) goes to the domain's MX record.",
+    "managed_dns_removed": "The managed mail DNS records are removed.",
+    "mailboxes_kept_unknown": "Mailboxes on {{domain}} are kept. They can still sign in, read their mail and send, but new mail for them no longer arrives here.",
+    "mailbox_kept_one": "1 mailbox on {{domain}} is kept. It can still sign in, read its mail and send, but new mail for it no longer arrives here.",
+    "mailboxes_kept_many": "{{count}} mailboxes on {{domain}} are kept. They can still sign in, read their mail and send, but new mail for them no longer arrives here.",
+    "this_domain": "this domain"
+  },
   "maildomainspage": {
     "title": "Mail Domains",
     "create_mail_domain": "Create Mail Domain",
@@ -2300,11 +2308,6 @@
     "disable_error": "Could not disable mail",
     "disable_confirm_title": "Disable mail for {{domain}}?",
     "disable_confirm_footer": "Turning mail back on from the Domains page restores delivery.",
-    "mail_away_body": "Mail for {{domain}} no longer arrives on this server. Mail that reaches this server for it is refused, and mail sent from this server (websites, other accounts) goes to the domain's MX record.",
-    "managed_dns_removed": " The managed mail DNS records are removed.",
-    "mailboxes_kept_unknown": "Mailboxes on {{domain}} are kept. They can still sign in, read their mail and send, but new mail for them no longer arrives here.",
-    "mailbox_kept_one": "1 mailbox on {{domain}} is kept. It can still sign in, read its mail and send, but new mail for it no longer arrives here.",
-    "mailboxes_kept_many": "{{count}} mailboxes on {{domain}} are kept. They can still sign in, read their mail and send, but new mail for them no longer arrives here.",
     "delete_success": "Mail deleted for {{domain}}",
     "delete_error": "Could not delete mail",
     "delete_confirm_title": "Delete mail for {{domain}}?",

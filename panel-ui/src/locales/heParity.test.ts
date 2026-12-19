@@ -10,6 +10,7 @@ const prefixes = [
   "nav.user.customers",
   "nav.user.customers_desc",
   "maildomainspage",
+  "mailaway",
   "userdashboard.reseller_hint",
 ];
 

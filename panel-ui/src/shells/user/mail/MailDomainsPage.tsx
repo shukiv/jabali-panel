@@ -51,6 +51,7 @@ import { feedback } from "../../../lib/feedback";
 import { useServerCapabilities } from "../../../hooks/useServerCapabilities";
 import { UserDomainDrawer } from "../domains/UserDomainDrawer";
 import { MailDNSRecordsModal } from "../../../components/mail/MailDNSRecordsModal";
+import { mailAwayContent } from "../../../components/mail/mailAwayConfirm";
 
 interface MailDomainRow {
   id: string;
@@ -127,28 +128,12 @@ export function MailDomainsPage() {
   const confirmDisable = (row: MailDomainRow) => {
     feedback.modal.confirm({
       title: t("maildomainspage.disable_confirm_title", { domain: row.name }),
-      // Since PR #2350 mail for the domain no longer arrives here; say so and
-      // name the mailboxes left (kept, but no new mail for them).
-      content: (
-        <>
-          <Typography.Paragraph>
-            {t("maildomainspage.mail_away_body", { domain: row.name })}
-            {t("maildomainspage.managed_dns_removed")}
-          </Typography.Paragraph>
-          {row.mailbox_count !== 0 && (
-            <Typography.Paragraph strong>
-              {row.mailbox_count === 1
-                ? t("maildomainspage.mailbox_kept_one", { domain: row.name })
-                : row.mailbox_count < 0
-                  ? t("maildomainspage.mailboxes_kept_unknown", { domain: row.name })
-                  : t("maildomainspage.mailboxes_kept_many", { domain: row.name, count: row.mailbox_count })}
-            </Typography.Paragraph>
-          )}
-          <Typography.Paragraph style={{ marginBottom: 0 }}>
-            {t("maildomainspage.disable_confirm_footer")}
-          </Typography.Paragraph>
-        </>
-      ),
+      content: mailAwayContent({
+        domainLabel: row.name,
+        mailboxCount: row.mailbox_count,
+        dnsRemoved: true,
+        footer: t("maildomainspage.disable_confirm_footer"),
+      }),
       okText: t("maildomainspage.disable"),
       okButtonProps: { danger: true },
       onOk: () => disableMail(row),
