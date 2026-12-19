@@ -93,3 +93,25 @@ func TestMapCronopsErr_SurfacesValidationCode(t *testing.T) {
 		})
 	}
 }
+
+func TestMapCronopsErr_DisableFailureIncludesSavedStateDetail(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const detail = "saved as disabled; the timer could not be removed now and will be removed automatically"
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPatch, "/cron/j1", nil)
+	(&cronHandler{}).mapCronopsErr(c, fmt.Errorf("%w: %s", cronops.ErrAgentFailed, detail))
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status: got %d want %d", w.Code, http.StatusBadGateway)
+	}
+	var body struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error != "agent_apply_failed" || body.Detail != detail {
+		t.Fatalf("body=%+v", body)
+	}
+}

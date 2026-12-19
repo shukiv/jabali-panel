@@ -35,13 +35,16 @@ func (f fakeDomains) ListByUserID(_ context.Context, _ string, _ repository.List
 }
 
 type fakeCronRepo struct {
-	created   *models.CronJob
-	deleted   string
-	deleteErr error // when set, Delete fails (metadata-failure case)
+	created      *models.CronJob
+	deleted      string
+	deleteErr    error // when set, Delete fails (metadata-failure case)
+	updateErr    error
+	deleteCtxErr error
 }
 
 func (f *fakeCronRepo) Create(_ context.Context, j *models.CronJob) error { f.created = j; return nil }
-func (f *fakeCronRepo) Delete(_ context.Context, id string) error {
+func (f *fakeCronRepo) Delete(ctx context.Context, id string) error {
+	f.deleteCtxErr = ctx.Err()
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}
@@ -54,7 +57,13 @@ func (f *fakeCronRepo) FindByID(_ context.Context, id string) (*models.CronJob, 
 	}
 	return nil, repository.ErrNotFound
 }
-func (f *fakeCronRepo) Update(_ context.Context, j *models.CronJob) error { f.created = j; return nil }
+func (f *fakeCronRepo) Update(_ context.Context, j *models.CronJob) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.created = j
+	return nil
+}
 
 type fakeAgent struct {
 	called     bool
@@ -117,6 +126,23 @@ func TestCreate_EnabledAppliesAndRollsBackOnAgentFail(t *testing.T) {
 	}
 	if cr2.deleted != cr2.created.ID || cr2.created == nil {
 		t.Fatalf("row must be rolled back on agent failure (deleted=%q)", cr2.deleted)
+	}
+}
+
+func TestCreate_ApplyFailureCleanupUsesLiveContextAndReportsKeptDisabled(t *testing.T) {
+	u := &models.User{ID: "u1", Username: uname("alice")}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cr := &fakeCronRepo{}
+	_, err := Create(ctx, deps(u, &fakeAgent{fail: true}, cr), CreateInput{UserID: "u1", Name: "nightly", Schedule: "*/5 * * * *", Command: "/usr/bin/php -v", Enabled: true})
+	if !errors.Is(err, ErrAgentFailed) || cr.deleted != cr.created.ID || cr.deleteCtxErr != nil {
+		t.Fatalf("cleanup: err=%v deleted=%q ctxErr=%v", err, cr.deleted, cr.deleteCtxErr)
+	}
+
+	cr2 := &fakeCronRepo{deleteErr: errors.New("db unavailable")}
+	_, err = Create(context.Background(), deps(u, &fakeAgent{fail: true}, cr2), CreateInput{UserID: "u1", Name: "nightly", Schedule: "*/5 * * * *", Command: "/usr/bin/php -v", Enabled: true})
+	if !errors.Is(err, ErrAgentFailed) || !strings.Contains(err.Error(), cr2.created.ID) || cr2.created.Enabled {
+		t.Fatalf("failed cleanup must identify disabled row: job=%+v err=%v", cr2.created, err)
 	}
 }
 
@@ -197,6 +223,40 @@ func TestCreate_DisabledDoesNotApply(t *testing.T) {
 	}
 	if ag.called {
 		t.Fatal("disabled job must NOT agent-apply at intake")
+	}
+}
+
+func TestUpdate_DeletedBetweenLoadAndSaveDoesNotApply(t *testing.T) {
+	u := &models.User{ID: "u1", Username: uname("alice")}
+	cr := &fakeCronRepo{created: &models.CronJob{ID: "j1", UserID: "u1", Name: "nightly", Command: "/usr/bin/php -v", Schedule: "0 3 * * *", Enabled: true}}
+	cr.updateErr = repository.ErrNotFound // simulates row deleted after FindByID
+	ag := &fakeAgent{}
+	_, err := Update(context.Background(), deps(u, ag, cr), "j1", UpdatePatch{})
+	if !errors.Is(err, ErrJobNotFound) || ag.called {
+		t.Fatalf("deleted row must not be applied: err=%v called=%v", err, ag.called)
+	}
+}
+
+func TestUpdate_ApplyFailureRestoresPreviousSchedule(t *testing.T) {
+	u := &models.User{ID: "u1", Username: uname("alice")}
+	cr := &fakeCronRepo{created: &models.CronJob{ID: "j1", UserID: "u1", Name: "nightly", Command: "/usr/bin/php -v", Schedule: "0 3 * * *", Enabled: true}}
+	ag := &fakeAgent{fail: true}
+	schedule := "0 5 * * *"
+	_, err := Update(context.Background(), deps(u, ag, cr), "j1", UpdatePatch{Schedule: &schedule})
+	if !errors.Is(err, ErrAgentFailed) || cr.created.Schedule != "0 3 * * *" {
+		t.Fatalf("schedule should be restored: got=%q err=%v", cr.created.Schedule, err)
+	}
+}
+
+func TestUpdate_DisableFailureLeavesDisabledAndExplainsRetry(t *testing.T) {
+	u := &models.User{ID: "u1", Username: uname("alice")}
+	cr := &fakeCronRepo{created: &models.CronJob{ID: "j1", UserID: "u1", Name: "nightly", Command: "/usr/bin/php -v", Schedule: "0 3 * * *", Enabled: true}}
+	ag := &fakeAgent{fail: true}
+	disabled := false
+	_, err := Update(context.Background(), deps(u, ag, cr), "j1", UpdatePatch{Enabled: &disabled})
+	message := "saved as disabled; the timer could not be removed now and will be removed automatically"
+	if !errors.Is(err, ErrAgentFailed) || cr.created.Enabled || !strings.Contains(err.Error(), message) {
+		t.Fatalf("disabled state/message missing: enabled=%v err=%v", cr.created.Enabled, err)
 	}
 }
 

@@ -44,6 +44,9 @@ var badGatewayBodyAllowed = map[string]string{
 	// passes as a literal, and the agent's error is withheld on purpose.
 	"error_response.go:respondAgentErr":       "agent failure, code only",
 	"error_response.go:respondAgentErrStatus": "agent failure, code only",
+	// Cron disable persists the operator's intent and tells them the timer
+	// remains until the reconciler removes it.
+	"cron.go:mapCronopsErr": "cron disable must report its saved disabled state",
 }
 
 func TestBadGatewayBodiesCarryOnlyACode(t *testing.T) {

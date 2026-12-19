@@ -70,8 +70,25 @@ func (r *cronJobRepo) ListAll(ctx context.Context) ([]*models.CronJob, error) {
 }
 
 func (r *cronJobRepo) Update(ctx context.Context, job *models.CronJob) error {
-	if err := r.db.WithContext(ctx).Save(job).Error; err != nil {
-		return err
+	job.UpdatedAt = time.Now()
+	result := r.db.WithContext(ctx).Model(&models.CronJob{}).Where("id = ?", job.ID).Updates(map[string]interface{}{
+		"name":       job.Name,
+		"command":    job.Command,
+		"schedule":   job.Schedule,
+		"enabled":    job.Enabled,
+		"updated_at": job.UpdatedAt,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		var count int64
+		if err := r.db.WithContext(ctx).Model(&models.CronJob{}).Where("id = ?", job.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrNotFound
+		}
 	}
 	return nil
 }
@@ -82,7 +99,9 @@ func (r *cronJobRepo) UpdateStatus(ctx context.Context, id string, lastRunAt tim
 		"last_exit_code": exitCode,
 		"last_error":     lastError,
 	}
-	if err := r.db.WithContext(ctx).Model(&models.CronJob{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.CronJob{}).
+		Where("id = ? AND (last_run_at IS NULL OR last_run_at < ?)", id, lastRunAt).
+		UpdateColumns(updates).Error; err != nil {
 		return err
 	}
 	return nil

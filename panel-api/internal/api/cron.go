@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -66,6 +67,13 @@ func (h *cronHandler) mapCronopsErr(c *gin.Context, err error) {
 			"detail": "a root cron job must be owned by an admin account; delete it and recreate it as an admin",
 		})
 	case errors.Is(err, cronops.ErrAgentFailed):
+		if strings.Contains(err.Error(), "saved as disabled; the timer could not be removed now and will be removed automatically") {
+			c.JSON(http.StatusBadGateway, gin.H{
+				"error":  "agent_apply_failed",
+				"detail": "saved as disabled; the timer could not be removed now and will be removed automatically",
+			})
+			return
+		}
 		respondAgentErr(c, "agent_apply_failed", err)
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
