@@ -701,6 +701,7 @@
     "error": "Error",
     "job_id": "Job ID",
     "last_error": "Last error",
+    "load_error": "Could not load migration job",
     "no_migration_job_selected": "No migration job selected",
     "no_stage_rows_yet": "No stage rows yet",
     "not_found": "Migration job not found",
@@ -709,7 +710,6 @@
     "stage_timeline": "Stage timeline",
     "started": "Started",
     "target_user_id": "Target user ID",
-    "load_error": "Could not load migration job",
     "try_again": "Try again"
   },
   "adminmigrationspage": {

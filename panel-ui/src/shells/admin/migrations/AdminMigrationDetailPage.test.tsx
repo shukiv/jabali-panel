@@ -93,16 +93,19 @@ describe("AdminMigrationDetailPage", () => {
   });
 
   it("shows a 404 and stops polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const notFound = Object.assign(new Error("not found"), { response: { status: 404 } });
     mocked.get.mockRejectedValue(notFound);
-    renderPage();
-    expect(await screen.findByText("Migration job not found")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to migrations" })).toBeInTheDocument();
-    const callsBeforePollingWindow = mocked.get.mock.calls.length;
-    vi.useFakeTimers();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
-    expect(mocked.get).toHaveBeenCalledTimes(callsBeforePollingWindow);
-    vi.useRealTimers();
+    try {
+      renderPage();
+      expect(await screen.findByText("Migration job not found")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Back to migrations" })).toBeInTheDocument();
+      const callsBeforePollingWindow = mocked.get.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+      expect(mocked.get).toHaveBeenCalledTimes(callsBeforePollingWindow);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a load error and retries when asked", async () => {
