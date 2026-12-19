@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,7 +55,21 @@ func TestVirtualminLive(t *testing.T) {
 	if err != nil {
 		t.Fatal("could not encode live manifest")
 	}
-	if strings.Contains(strings.ToLower(string(b)), "assword") || strings.Contains(string(b), "$y$") {
-		t.Fatal("live manifest contains a password marker")
+	// No crypt or MySQL hash anywhere, warnings included.
+	if strings.Contains(string(b), "$y$") || strings.Contains(string(b), "$6$") || regexp.MustCompile(`\*[0-9A-F]{40}`).Match(b) {
+		t.Fatal("live manifest contains a password hash")
 	}
+	// The data itself never carries a password field; the mail_password_reset
+	// warning legitimately says "passwords", so warnings are left out here.
+	data := *manifest
+	data.Warnings = nil
+	db, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal("could not encode live manifest data")
+	}
+	if strings.Contains(strings.ToLower(string(db)), "assword") {
+		t.Fatal("live manifest data contains a password marker")
+	}
+	t.Logf("live: %d accounts; %s: %d domains, %d mailboxes, %d databases, %d warnings",
+		len(accounts), manifest.Source.User, len(manifest.Domains), len(manifest.Mailboxes), len(manifest.Databases), len(manifest.Warnings))
 }
