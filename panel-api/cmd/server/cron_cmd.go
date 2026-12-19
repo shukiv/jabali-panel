@@ -180,8 +180,7 @@ func newCronAddCmd() *cobra.Command {
 				return printJSON(job)
 			}
 			cliAuditOK(ctx, "cron.create", "cron_job", job.ID, nil)
-			fmt.Printf("Created cron job %s (%s) for %s (applied).\n",
-				job.ID, job.Name, derefStr(u.Username))
+			printCronCreateResult(os.Stdout, job, derefStr(u.Username), u.Suspended)
 			return nil
 		},
 	}
@@ -258,7 +257,15 @@ func newCronUpdateCmd() *cobra.Command {
 				return printJSON(updated)
 			}
 			cliAuditOK(ctx, "cron.update", "cron_job", updated.ID, nil)
-			fmt.Printf("Updated cron job %s (applied).\n", updated.ID)
+			ownerSuspended := false
+			if updated.Enabled {
+				owner, err := userRepo().FindByID(ctx, updated.UserID)
+				if err != nil {
+					return fmt.Errorf("look up cron job owner: %w", err)
+				}
+				ownerSuspended = owner != nil && owner.Suspended
+			}
+			printCronUpdateResult(os.Stdout, updated, ownerSuspended)
 			return nil
 		},
 	}
@@ -269,6 +276,26 @@ func newCronUpdateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&disable, "disable", false, "mark job disabled")
 	cmd.MarkFlagsMutuallyExclusive("enable", "disable")
 	return cmd
+}
+
+func printCronCreateResult(w io.Writer, job *models.CronJob, username string, ownerSuspended bool) {
+	status := cronHumanApplyStatus(job.Enabled, ownerSuspended)
+	fmt.Fprintf(w, "Created cron job %s (%s) for %s (%s).\n", job.ID, job.Name, username, status)
+}
+
+func printCronUpdateResult(w io.Writer, job *models.CronJob, ownerSuspended bool) {
+	status := cronHumanApplyStatus(job.Enabled, ownerSuspended)
+	fmt.Fprintf(w, "Updated cron job %s (%s).\n", job.ID, status)
+}
+
+func cronHumanApplyStatus(enabled, ownerSuspended bool) string {
+	if !enabled {
+		return "disabled; no timer installed"
+	}
+	if ownerSuspended {
+		return "saved; the timer is installed when the account is unsuspended"
+	}
+	return "applied"
 }
 
 func newCronDeleteCmd() *cobra.Command {

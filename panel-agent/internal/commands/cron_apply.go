@@ -225,11 +225,13 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	serviceMatch := filesMatch(servicePath, []byte(serviceContent))
 	timerMatch := filesMatch(timerPath, []byte(timerContent))
 	if serviceMatch && timerMatch {
-		return &cronApplyResponse{
-			ServicePath: servicePath,
-			TimerPath:   timerPath,
-			NoChange:    true,
-		}, nil
+		if props, err := cronUnitProps(ctx, userCronScope(p.Username, u.Uid, u.Gid), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
+			return &cronApplyResponse{
+				ServicePath: servicePath,
+				TimerPath:   timerPath,
+				NoChange:    true,
+			}, nil
+		}
 	}
 
 	// Write unit files atomically, escape-proof (openat2), owned by the user.
@@ -526,6 +528,12 @@ func systemctlUserExec(ctx context.Context, username string, runtimeDir string, 
 	return nil
 }
 
+func cronTimerHealthy(props map[string]string) bool {
+	return props["ActiveState"] == "active" && props["UnitFileState"] == "enabled"
+}
+
+var rootCronUnitDir = "/etc/systemd/system"
+
 // applyRootCron renders + installs a SYSTEM-scoped systemd timer for
 // an admin-created root cron. The unit lives under /etc/systemd/system/
 // and runs as root (no User= directive). Idempotent: returns no_change
@@ -543,8 +551,8 @@ func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
 		}
 	}
 
-	servicePath := filepath.Join("/etc/systemd/system", fmt.Sprintf("jabali-cron-%s.service", p.JobID))
-	timerPath := filepath.Join("/etc/systemd/system", fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
+	servicePath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
+	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
 
 	serviceContent := buildRootCronServiceContent(p.JobID, p.Name, p.Command)
 	timerContent, tcErr := buildCronTimerContent(p.JobID, p.Schedule)
@@ -556,7 +564,9 @@ func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
 	}
 
 	if filesMatch(servicePath, []byte(serviceContent)) && filesMatch(timerPath, []byte(timerContent)) {
-		return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath, NoChange: true}, nil
+		if props, err := cronUnitProps(ctx, systemCronScope(), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
+			return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath, NoChange: true}, nil
+		}
 	}
 
 	if err := writeFileAtomically(servicePath, []byte(serviceContent), 0644); err != nil {
