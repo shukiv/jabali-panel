@@ -119,14 +119,15 @@ type UpdatePatch struct {
 // cronvalidate.ErrNoLinuxAccount is propagated (wrapped) so the
 // existing 409 user_has_no_linux_account mapping is preserved.
 var (
-	ErrDeps            = errors.New("cronops: dependencies not wired")
-	ErrUserNotFound    = errors.New("cronops: user not found")
-	ErrJobNotFound     = errors.New("cronops: cron job not found")
-	ErrNameInvalid     = errors.New("cronops: invalid cron name")
-	ErrScheduleInvalid = errors.New("cronops: invalid schedule")
-	ErrCommandInvalid  = errors.New("cronops: invalid command")
-	ErrAgentFailed     = errors.New("cronops: agent dispatch failed")
-	ErrInternal        = errors.New("cronops: internal error")
+	ErrDeps                 = errors.New("cronops: dependencies not wired")
+	ErrUserNotFound         = errors.New("cronops: user not found")
+	ErrJobNotFound          = errors.New("cronops: cron job not found")
+	ErrNameInvalid          = errors.New("cronops: invalid cron name")
+	ErrScheduleInvalid      = errors.New("cronops: invalid schedule")
+	ErrCommandInvalid       = errors.New("cronops: invalid command")
+	ErrAgentFailed          = errors.New("cronops: agent dispatch failed")
+	ErrDisabledTimerPending = errors.New("saved as disabled; the timer could not be removed now and will be removed automatically")
+	ErrInternal             = errors.New("cronops: internal error")
 	// ErrRootOwnerNotAdmin: a root job (RunAsRoot) must be owned by an admin
 	// account. Its command is validated against the owner's docroots, so a
 	// tenant-owned root job would run a tenant-writable script as uid 0.
@@ -419,7 +420,7 @@ func Update(ctx context.Context, d Deps, jobID string, patch UpdatePatch) (*mode
 		})
 		cancel()
 		if removeErr != nil {
-			return nil, fmt.Errorf("%w: saved as disabled; the timer could not be removed now and will be removed automatically", ErrAgentFailed)
+			return nil, fmt.Errorf("%w: %w", ErrAgentFailed, ErrDisabledTimerPending)
 		}
 	}
 	return job, nil

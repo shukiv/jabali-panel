@@ -100,9 +100,9 @@ func TestMapCronopsErr_DisableFailureIncludesSavedStateDetail(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPatch, "/cron/j1", nil)
-	(&cronHandler{}).mapCronopsErr(c, fmt.Errorf("%w: %s", cronops.ErrAgentFailed, detail))
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status: got %d want %d", w.Code, http.StatusBadGateway)
+	(&cronHandler{}).mapCronopsErr(c, fmt.Errorf("%w: %w", cronops.ErrAgentFailed, cronops.ErrDisabledTimerPending))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status: got %d want %d", w.Code, http.StatusInternalServerError)
 	}
 	var body struct {
 		Error  string `json:"error"`
@@ -111,7 +111,7 @@ func TestMapCronopsErr_DisableFailureIncludesSavedStateDetail(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Error != "agent_apply_failed" || body.Detail != detail {
+	if body.Error != "timer_removal_pending" || body.Detail != detail {
 		t.Fatalf("body=%+v", body)
 	}
 }

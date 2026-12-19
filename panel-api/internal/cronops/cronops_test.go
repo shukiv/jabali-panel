@@ -255,7 +255,7 @@ func TestUpdate_DisableFailureLeavesDisabledAndExplainsRetry(t *testing.T) {
 	disabled := false
 	_, err := Update(context.Background(), deps(u, ag, cr), "j1", UpdatePatch{Enabled: &disabled})
 	message := "saved as disabled; the timer could not be removed now and will be removed automatically"
-	if !errors.Is(err, ErrAgentFailed) || cr.created.Enabled || !strings.Contains(err.Error(), message) {
+	if !errors.Is(err, ErrAgentFailed) || !errors.Is(err, ErrDisabledTimerPending) || cr.created.Enabled || !strings.Contains(err.Error(), message) {
 		t.Fatalf("disabled state/message missing: enabled=%v err=%v", cr.created.Enabled, err)
 	}
 }
