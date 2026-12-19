@@ -24,6 +24,8 @@ Each phase logs to a structured per-job journal viewable from `/jabali-admin/mig
 - **In-flight jobs** — currently running; per-row progress percentage + current phase.
 - **Completed jobs** — succeeded or failed; click for full per-stage log.
 
+On a failed job's page, **Retry (resume)** queues the job again and the page follows the new run live, with no reload. A job that no longer exists shows "Migration job not found" with a link back to the list; any other load error shows the error and a **Try again** button.
+
 ## Upload paths
 
 - Web upload: drag-and-drop on the page.

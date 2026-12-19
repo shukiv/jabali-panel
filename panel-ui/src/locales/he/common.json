@@ -359,10 +359,14 @@
     "scope": "היקף"
   },
   "adminmigrationdetailpage": {
+    "back_to_migrations": "חזרה להעברות",
     "ended": "הסתיים",
     "error": "שגיאה",
     "last_error": "שגיאה אחרונה",
-    "started": "התחיל"
+    "load_error": "טעינת משימת ההעברה נכשלה",
+    "not_found": "משימת העברה לא נמצאה",
+    "started": "התחיל",
+    "try_again": "נסה שוב"
   },
   "adminmigrationspage": {
     "ended": "הסתיים",

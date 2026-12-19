@@ -693,6 +693,7 @@
     "sender_domain": "Sender domain"
   },
   "adminmigrationdetailpage": {
+    "back_to_migrations": "Back to migrations",
     "bytes_processed": "Bytes processed",
     "destination_domain": "Destination domain",
     "destination_user": "Destination user",
@@ -700,13 +701,16 @@
     "error": "Error",
     "job_id": "Job ID",
     "last_error": "Last error",
+    "load_error": "Could not load migration job",
     "no_migration_job_selected": "No migration job selected",
     "no_stage_rows_yet": "No stage rows yet",
+    "not_found": "Migration job not found",
     "pipeline": "Pipeline",
     "source_kind": "Source kind",
     "stage_timeline": "Stage timeline",
     "started": "Started",
-    "target_user_id": "Target user ID"
+    "target_user_id": "Target user ID",
+    "try_again": "Try again"
   },
   "adminmigrationspage": {
     "account_migration_importer_m35": "Account migration importer (M35)",

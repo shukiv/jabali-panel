@@ -7,7 +7,7 @@
 // operator sees stages advance live while the cobra CLI runs.
 import { useTranslation } from "react-i18next";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Empty, Form, Input, Modal, Radio, Space, Spin, Progress, Steps, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Empty, Form, Input, Modal, Radio, Result, Space, Spin, Progress, Steps, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import {
   ClockCircleOutlined,
@@ -100,9 +100,10 @@ export const AdminMigrationDetailPage = () => {
   // real-time snapshots and writes through queryClient.setQueryData
   // so every consumer of the query key stays in sync.
   const queryClientForStream = useQueryClient();
-  const stream = useMigrationStream(id ?? null);
+  const [streamEpoch, setStreamEpoch] = useState(0);
+  const stream = useMigrationStream(id ?? null, streamEpoch);
   useEffect(() => {
-    if (!stream.data || !id) return;
+    if (!stream.data || stream.data.job.id !== id || !id) return;
     const key = ["admin-migrations", id];
     const snapshot = stream.data;
     let superseded = false;
@@ -130,7 +131,7 @@ export const AdminMigrationDetailPage = () => {
     // cadence; this is just a safety net if the EventSource drops.
     refetchInterval: (q) => {
       const data = q.state.data as DetailResponse | undefined;
-      if (!data) return 5_000;
+      if (!data) return q.state.status === "error" ? false : 5_000;
       return isTerminal(data.job.state) ? false : 60_000;
     },
   });
@@ -157,7 +158,27 @@ export const AdminMigrationDetailPage = () => {
   if (!id) {
     return <Empty description={t("adminmigrationdetailpage.no_migration_job_selected")} />;
   }
-  if (detail.isLoading || !detail.data) {
+  if (detail.isError && !detail.data) {
+    const status = (detail.error as { response?: { status?: number } })?.response?.status;
+    if (status === 404) {
+      return (
+        <Result
+          status="404"
+          title={t("adminmigrationdetailpage.not_found")}
+          extra={<Typography.Link href="/jabali-admin/migrations" onClick={(event) => { event.preventDefault(); navigate("/jabali-admin/migrations"); }}>{t("adminmigrationdetailpage.back_to_migrations")}</Typography.Link>}
+        />
+      );
+    }
+    return (
+      <Result
+        status="error"
+        title={t("adminmigrationdetailpage.load_error")}
+        subTitle={detail.error instanceof Error ? detail.error.message : String(detail.error)}
+        extra={<Button type="primary" onClick={() => void detail.refetch()}>{t("adminmigrationdetailpage.try_again")}</Button>}
+      />
+    );
+  }
+  if (detail.isLoading || !detail.data || detail.data.job.id !== id) {
     return (
       <div style={{ textAlign: "center", padding: 48 }}>
         <Spin />
@@ -303,8 +324,15 @@ export const AdminMigrationDetailPage = () => {
 
       {job.manifest_json && <RestoreSummary manifestJSON={job.manifest_json} />}
 
-      {job.state === "failed" && (
-        <FailedCard jobId={job.id} onDestroyed={() => navigate("/jabali-admin/migrations")} />
+      {job.state === "failed" && detail.data.job.id === id && (
+        <FailedCard
+          jobId={job.id}
+          onDestroyed={() => navigate("/jabali-admin/migrations")}
+          onRetried={() => {
+            void queryClientForStream.invalidateQueries({ queryKey: ["admin-migrations", job.id] });
+            setStreamEpoch((epoch) => epoch + 1);
+          }}
+        />
       )}
     </Space>
   );
@@ -750,7 +778,7 @@ function parseRestoreManifest(raw: string): RestoreParsed {
   return out;
 }
 
-function FailedCard({ jobId, onDestroyed }: { jobId: string; onDestroyed: () => void }) {
+function FailedCard({ jobId, onDestroyed, onRetried }: { jobId: string; onDestroyed: () => void; onRetried: () => void }) {
   // ADR-0095 decision 7 — resume retry is the default; from-scratch
   // is the secondary action for data-drift cases.
   const retry = useMutation({
@@ -761,6 +789,7 @@ function FailedCard({ jobId, onDestroyed }: { jobId: string; onDestroyed: () => 
     },
     onSuccess: () => {
       feedback.message.success("Retry queued — runner will pick up the job on the next tick.");
+      onRetried();
     },
     onError: (e: unknown) => {
       const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
