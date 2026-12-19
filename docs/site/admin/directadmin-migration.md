@@ -36,6 +36,14 @@ For best results:
 2. Capture the bind zones (`/var/named/<domain>.db`) — DirectAdmin's BIND format is what the panel parses.
 3. Note the per-domain SSL certificates being used; SSL is not migrated and will be reissued on the destination.
 
+## Live SSH pull
+
+Instead of uploading a backup, the migration wizard can pull an account straight from a running DirectAdmin server:
+
+- **Login:** SSH as `root`, or as DirectAdmin's `admin` user. The panel checks for admin rights when it connects and refuses other logins.
+- **Source needs:** `rsync`, because each domain's `public_html` is copied straight from the source with rsync. No database prep is needed: the export uses DirectAdmin's own MariaDB credentials (`mysql.conf`, or `my.cnf` on older versions) and falls back to a root socket login.
+- **On the source:** the export is written to a private, root-only temporary folder in `/tmp`, which Jabali removes after the download. DirectAdmin's own data is only read.
+
 ## Operator workflow
 
 Identical to the [cPanel pipeline](./cpanel-migration.md): upload, analyze, restore, communicate generated passwords, repoint DNS, issue SSL.

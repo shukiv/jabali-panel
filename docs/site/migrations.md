@@ -43,7 +43,7 @@ own read-only CLI, then rebuilds destination-side).
 
 ### DirectAdmin
 
-- See `docs/user/directadmin-migration.astro` for the source-side prep of a live SSH pull.
+- For a live SSH pull (login, what the source needs), see [DirectAdmin migration: Live SSH pull](admin/directadmin-migration.md#live-ssh-pull).
 
 **Offline restore (CLI):** a DirectAdmin user backup, as DirectAdmin's own
 backup pages and `da admin-backup` write it (`user.<reseller>.<user>.tar.zst`
