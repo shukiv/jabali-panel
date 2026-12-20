@@ -9,9 +9,9 @@ Jabali connects to Virtualmin over live SSH as `root`. Each top-level virtual se
 | Website files | Jabali copies each domain's web directory (usually `public_html`) to `/home/<account>/domains/<domain>/public_html`. |
 | MySQL and MariaDB databases | Jabali dumps each database and restores it as `<account>_<database>`. If that name already exists, Jabali leaves the database in place, lists the skipped dump in the report and continues with the others. |
 | Mailboxes | Jabali copies Maildir contents with rsync. On the source, rsync runs as the owner of the mailbox's home directory. |
-| Forwarders | Jabali imports forwards from local mailboxes to email addresses. The wizard leaves them disabled. Review the targets before enabling them. |
-| DNS | Jabali reads each domain's BIND zone from `/var/lib/bind/<domain>.hosts`. Domains with DNS hosted elsewhere keep it there. |
-| SSL | The export includes each domain's certificate and key when Jabali can read them safely. The wizard does not install the source certificate or key. Let's Encrypt issues a fresh certificate once the domain points here. |
+| Forwarders | Jabali forwards mail only from an address with a local mailbox. It skips aliases without a mailbox, such as `orders@` forwarding to `info@`. Look for `forwarder_orphan:<address>→<target> (no local mailbox)` in the restore warnings and recreate these forwards by hand. The wizard leaves imported forwards disabled. Review the targets before enabling them. |
+| DNS | Jabali reads each domain's BIND zone from `/var/lib/bind/<domain>.hosts` and drops the apex NS and A records. A records that pointed at the old server now point here. Jabali skips Virtualmin's `admin.` host unless you import it as a domain. Jabali drops the source mail records (MX, SPF, DKIM, `mail.` and `webmail.`) and generates its own when the domain uses Jabali mail. Domains with DNS hosted elsewhere keep it there. |
+| SSL | The export includes each domain's certificate and key when Jabali can read them safely. The wizard does not install the source certificate or key. Jabali never uses a self-signed source certificate and records `ssl_skip:<domain>` in the restore warnings. Let's Encrypt issues a fresh certificate once the domain points here. |
 | Cron jobs | Jabali reads the account's crontab and imports supported jobs. |
 | SSH keys | The export includes the account's `.ssh/authorized_keys` when readable. The wizard resets SSH access. Add trusted keys again on the SSH Keys page. |
 
@@ -19,8 +19,8 @@ Jabali connects to Virtualmin over live SSH as `root`. Each top-level virtual se
 
 **Carry over source passwords** is off by default. Turn it on only for a trusted migration with the same owner.
 
-- **Database users** — Each restored database gets a user named `<account>_<database>` with a new temporary password. Reset it in the panel if you need direct access. With the option on, Jabali also tries to recreate the top-level server's MySQL user with its original password and grants on the restored databases. This requires a usable `mysql_native_password` hash for the user at `localhost`. Check the report for user name conflicts.
-- **Mailboxes** — With the option off, new mailboxes get random passwords. The report names each mailbox that needs a reset. Its owner cannot sign in until you reset the password in the panel. With the option on, Jabali keeps a password only when Stalwart can verify the source hash. Reset the server owner's mailbox password and any locked mailbox passwords. Missing or unsupported hashes (including yescrypt) also require a reset.
+- **Database users** — Each restored database gets a user named `<account>_<database>` with a new temporary password. Reset it in the panel if you need direct access. With the option on, the top-level server's MySQL user keeps its original password hash and gets grants on the restored databases. This requires a usable `mysql_native_password` hash for the user at `localhost`. Check the report for user name conflicts.
+- **Mailboxes** — With the option off, new mailboxes get random passwords. With the option on, Jabali keeps a password only when Stalwart can verify the source hash. Debian and Ubuntu use yescrypt (`$y$`) for Virtualmin mailbox passwords by default, so expect to reset every mailbox password even with **Carry over source passwords** on. Jabali creates the server owner's mailbox (`<account>@<domain>`), which always needs a password reset. Before users sign in, reset passwords in the panel for all mailboxes listed in the report, including locked mailboxes and those with missing or unsupported hashes.
 
 ## What is not migrated
 

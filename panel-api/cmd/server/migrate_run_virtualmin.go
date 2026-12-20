@@ -36,6 +36,7 @@ func virtualminParsed(extractDir string, job *models.MigrationJob, target string
 		return nil, fmt.Errorf("security: virtualmin archive account %q does not match job source account %q", parsed.SourceUser, job.SourceUser)
 	}
 	base := filepath.Join(extractDir, "cpmove-"+job.SourceUser)
+	parsed.ServiceHostnames = []string{"admin"}
 	parsed.DocRoots = make(map[string]string)
 	if raw, err := os.ReadFile(filepath.Join(base, "domains-paths.txt")); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {

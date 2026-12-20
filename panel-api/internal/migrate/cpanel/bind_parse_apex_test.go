@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,44 @@ www     IN  A   192.0.2.10
 	}
 	if got["@/A"] {
 		t.Errorf("apex A must NOT be imported (jabali owns the apex)")
+	}
+}
+
+func TestImportDNS_ServiceHostnames(t *testing.T) {
+	const zone = `$ORIGIN shop.test.
+@     IN A 192.0.2.10
+www   IN A 192.0.2.10
+admin IN A 192.0.2.10
+blog  IN A 192.0.2.10
+`
+	for _, tc := range []struct {
+		name             string
+		serviceHostnames []string
+		domainNames      []string
+		wantAdmin        bool
+	}{
+		{"Virtualmin service", []string{"admin"}, []string{"shop.test"}, false},
+		{"cPanel subdomain", nil, []string{"shop.test"}, true},
+		{"imported domain", []string{"admin"}, []string{"shop.test", "Admin.Shop.Test"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed := writeZone(t, zone)
+			parsed.ServiceHostnames = tc.serviceHostnames
+			parsed.DomainNames = tc.domainNames
+			zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"shop.test": {ID: "z1", Name: "shop.test"}}}
+			recs := &fakeDNSRecordRepo{}
+			res, err := ImportDNS(context.Background(), zones, recs, domains(tc.domainNames...), parsed, "203.0.113.9", 0)
+			if err != nil {
+				t.Fatalf("ImportDNS: %v", err)
+			}
+			got := createdNames(recs)
+			if got["@/A"] || !got["www/A"] || !got["blog/A"] || got["admin/A"] != tc.wantAdmin {
+				t.Errorf("want www and blog, admin=%t, no apex, got %v", tc.wantAdmin, got)
+			}
+			if dropped := slices.Contains(res.Skipped, "cpanel_service_subdomains_dropped:shop.test"); dropped != !tc.wantAdmin {
+				t.Errorf("unexpected service skip notes: %v", res.Skipped)
+			}
+		})
 	}
 }
 

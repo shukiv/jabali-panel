@@ -51,6 +51,11 @@ type ParsedTarball struct {
 	MySQLDumps []string
 	// ZoneFiles lists BIND-format zone files from cp/<user>/dnszones/.
 	ZoneFiles []string
+	// ServiceHostnames lists extra lower-case, zone-relative labels used by
+	// the source panel for its own services. ImportDNS drops them like
+	// cpanelServiceHostnames unless the hostname is itself an imported domain.
+	// Only Virtualmin sets this field.
+	ServiceHostnames []string
 	// DomainNames is the fallback domain list when ZoneFiles is empty
 	// (DA + Hestia tarballs don't ship BIND zones). ImportDomains
 	// iterates DomainNames in that case and creates panel domain rows

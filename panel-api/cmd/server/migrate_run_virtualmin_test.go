@@ -66,6 +66,9 @@ func TestVirtualminParsed(t *testing.T) {
 	if len(p.DomainNames) != 1 || p.DomainNames[0] != "example.test" || p.DocRoots["example.test"] != "/home/target/domains/example.test/public_html" {
 		t.Fatalf("domain parse: %+v %+v", p.DomainNames, p.DocRoots)
 	}
+	if !slices.Equal(p.ServiceHostnames, []string{"admin"}) {
+		t.Errorf("ServiceHostnames = %q, want [admin]", p.ServiceHostnames)
+	}
 	if len(p.Skipped) != 3 || p.Skipped[0] != "virtualmin_ssl_skipped:baddetail" || len(strings.TrimPrefix(p.Skipped[1], "virtualmin_home_unexpected:")) != 200 || p.Skipped[2] != "virtualmin_alias_not_imported:alias.test->main.test" {
 		t.Fatalf("Skipped = %#v", p.Skipped)
 	}
