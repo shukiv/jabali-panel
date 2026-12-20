@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,11 @@ func TestBackupScriptShape(t *testing.T) {
 	if !strings.Contains(script, `|| rm -f "$ROOT/homedir/.ssh/authorized_keys"`) || !strings.Contains(script, `[ -s "$ROOT/homedir/.ssh/authorized_keys" ] || rm -f`) || !strings.Contains(script, `rmdir "$ROOT/homedir/.ssh"`) {
 		t.Fatal("authorized_keys cleanup is incomplete")
 	}
+	for _, s := range []string{`stat -c %u`, `& 022`, `[ ! -L "$D" ]`, `timeout 30 head -c 1048576 -- "$P"`, `printf 'db_user_hash_unavailable\t%s\n'`} {
+		if !strings.Contains(script, s) {
+			t.Errorf("script missing expected section %q", s)
+		}
+	}
 	if strings.Count(script, "/tmp/") != 2 || strings.Contains(script, "virtualmin ") || strings.Contains(script, "plainpass") || strings.Contains(script, "/etc/webmin") || strings.Contains(script, "/var/webmin") {
 		t.Fatal("script contains a forbidden path or command")
 	}
@@ -173,11 +179,15 @@ func TestRenderSSLGuardedReads(t *testing.T) {
 		name       string
 		keySymlink bool
 		keyMissing bool
+		denyRoot   string
 		wantSSL    bool
 	}{
 		{name: "complete pair", wantSSL: true},
 		{name: "symlink key", keySymlink: true},
 		{name: "missing key", keyMissing: true},
+		{name: "untrusted uid", denyRoot: "uid"},
+		{name: "group writable domain", denyRoot: "mode"},
+		{name: "symlink domain", denyRoot: "symlink"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
@@ -185,8 +195,16 @@ func TestRenderSSLGuardedReads(t *testing.T) {
 			if err := os.MkdirAll(root, 0700); err != nil {
 				t.Fatal("create test root")
 			}
-			cert := filepath.Join(base, "cert.pem")
-			key := filepath.Join(base, "key.pem")
+			sslBase := filepath.Join(base, "ssl")
+			if err := os.Mkdir(sslBase, 0700); err != nil {
+				t.Fatal("create SSL base")
+			}
+			idDir := filepath.Join(sslBase, "id")
+			if err := os.Mkdir(idDir, 0700); err != nil {
+				t.Fatal("create SSL id dir")
+			}
+			cert := filepath.Join(idDir, "ssl.cert")
+			key := filepath.Join(idDir, "ssl.key")
 			certPEM := "-----BEGIN " + "CERTIFICATE-----\nCERT\n-----END " + "CERTIFICATE-----"
 			if err := os.WriteFile(cert, []byte(certPEM), 0600); err != nil {
 				t.Fatal("write test certificate")
@@ -204,8 +222,29 @@ func TestRenderSSLGuardedReads(t *testing.T) {
 				}
 				key = link
 			}
+			trustedUID := strconv.Itoa(os.Getuid())
+			if tc.denyRoot == "uid" {
+				trustedUID = "4294967294"
+			}
+			if tc.denyRoot == "mode" {
+				if err := os.Chmod(idDir, 0770); err != nil {
+					t.Fatal("make SSL id dir group writable")
+				}
+			}
+			if tc.denyRoot == "symlink" {
+				realDir := filepath.Join(sslBase, "real-id")
+				if err := os.Rename(idDir, realDir); err != nil {
+					t.Fatal("move SSL id dir")
+				}
+				idDir = filepath.Join(sslBase, "id")
+				if err := os.Symlink(realDir, idDir); err != nil {
+					t.Fatal("symlink SSL id dir")
+				}
+				cert = filepath.Join(idDir, "ssl.cert")
+				key = filepath.Join(idDir, "ssl.key")
+			}
 			prefix := "set -e\nROOT=" + shellSingleQuote(root) + "\nU='shop'\nDOMAIN='shop.test'\nCERT=" + shellSingleQuote(cert) + "\nKEY=" + shellSingleQuote(key) + "\n"
-			cmd := exec.Command(bash, "-c", prefix+renderSSL("DOMAIN", "CERT", "KEY", "", true, true, true))
+			cmd := exec.Command(bash, "-c", prefix+renderSSL("DOMAIN", "CERT", "KEY", "", true, true, true, sslBase, trustedUID))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("SSL render failed: %s", string(out))
 			}
@@ -225,6 +264,18 @@ func TestRenderSSLGuardedReads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresSkippedDetailsAreValidated(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"valid_db", "valid_db"},
+		{"bad\tdb", ""},
+		{"bad\ndb", ""},
+	} {
+		if got := postgresSkippedDetail(tc.name); got != tc.want {
+			t.Errorf("postgresSkippedDetail(%q) = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

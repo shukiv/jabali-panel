@@ -159,7 +159,7 @@ func collectBackupPlan(ctx context.Context, s *session, user string) (*backupPla
 		for _, db := range dbs {
 			typ := strings.ToLower(db.Fields["Type"])
 			if typ == "postgres" {
-				p.notes = append(p.notes, backupNote{"postgres_skipped", db.Name})
+				p.notes = append(p.notes, backupNote{"postgres_skipped", postgresSkippedDetail(db.Name)})
 				continue
 			}
 			if typ == "mysql" && dbNameRe.MatchString(db.Name) && !seenDB[db.Name] {
@@ -195,6 +195,13 @@ func collectBackupPlan(ctx context.Context, s *session, user string) (*backupPla
 		}
 	}
 	return p, nil
+}
+
+func postgresSkippedDetail(name string) string {
+	if dbNameRe.MatchString(name) {
+		return name
+	}
+	return ""
 }
 
 type forwarderBlock struct {
