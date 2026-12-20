@@ -1,0 +1,7 @@
+webmaster@shop.test
+    To: shop@shop.test
+orders@shop.test
+    To: info@shop.test
+    To: |/pipe
+postmaster@shop.test
+    To: shop@shop.test
