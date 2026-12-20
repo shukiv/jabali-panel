@@ -13,10 +13,16 @@ package reconciler
 //  5. Inconclusive apex lookup keeps the last cached fronted value —
 //     a resolver blip must not re-render fronted vhosts :80-only.
 //  6. A dns-01-issued cert implies fronted without any lookup.
+//  7. An empty answer, an unreachable resolver or an unknown own address
+//     is not evidence: the cached value stays, and with nothing cached
+//     :443 stays up. Only an answer pointing at this server ends it.
+//  8. A failed certificate lookup defers the dispatch (no HTTP-only render).
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,5 +202,131 @@ func TestFrontedVhost_DNS01IssueMethodImpliesFronted(t *testing.T) {
 	redirect, serve := vhostHTTPSParams(t, ag)
 	if !serve || redirect {
 		t.Errorf("dns-01 lineage: (redirect=%v, serve=%v), want (false, true) without trusting the apex lookup", redirect, serve)
+	}
+}
+
+// rerenderWithApexAnswer expires the cached fronted decision, swaps the public
+// DNS answer and renders the vhost again, so the new answer is really asked.
+func rerenderWithApexAnswer(t *testing.T, r *Reconciler, ag *fakeAgent, dom *models.Domain, addrs []string, queried bool) {
+	t.Helper()
+	r.frontedMu.Lock()
+	if e, ok := r.frontedCache[dom.Name]; ok {
+		e.expires = time.Now().Add(-time.Minute)
+		r.frontedCache[dom.Name] = e
+	}
+	r.frontedMu.Unlock()
+	r.dnsPreflight = func(context.Context, string) ([]string, bool) { return addrs, queried }
+	ag.mu.Lock()
+	ag.calls = nil
+	ag.mu.Unlock()
+	r.createDomainOnAgent(context.Background(), dom, true)
+}
+
+// An answer with no address (NXDOMAIN / NODATA) says nothing about where the
+// name points: it must not replace a cached "fronted" with "not fronted".
+func TestFrontedVhost_EmptyAnswerKeepsCachedValue(t *testing.T) {
+	r, ag, dom, _ := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, cfEdgeAddrs, true)
+	r.createDomainOnAgent(context.Background(), dom, true)
+
+	rerenderWithApexAnswer(t, r, ag, dom, nil, true)
+
+	redirect, serve := vhostHTTPSParams(t, ag)
+	if !serve || redirect {
+		t.Errorf("empty answer after fronted: (redirect=%v, serve=%v), want (false, true) — an empty answer is not proof the name points here", redirect, serve)
+	}
+}
+
+func TestFrontedVhost_EmptyThenInconclusiveKeepsCachedValue(t *testing.T) {
+	r, ag, dom, _ := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, cfEdgeAddrs, true)
+	r.createDomainOnAgent(context.Background(), dom, true)
+
+	rerenderWithApexAnswer(t, r, ag, dom, nil, true)
+	rerenderWithApexAnswer(t, r, ag, dom, nil, false)
+
+	redirect, serve := vhostHTTPSParams(t, ag)
+	if !serve || redirect {
+		t.Errorf("empty then inconclusive: (redirect=%v, serve=%v), want (false, true) — no later blip may extend a \"not fronted\" that was never proven", redirect, serve)
+	}
+}
+
+// Process start with the resolvers unreachable: nothing is known, so :443
+// stays up on the placeholder certificate.
+func TestFrontedVhost_ColdCacheInconclusiveServes443(t *testing.T) {
+	r, ag, dom, sc := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, nil, false)
+	sc.byDomain[dom.ID].Status = models.SSLStatusPendingACMERetry
+
+	r.createDomainOnAgent(context.Background(), dom, true)
+
+	redirect, serve := vhostHTTPSParams(t, ag)
+	if !serve || redirect {
+		t.Errorf("cold cache + inconclusive: (redirect=%v, serve=%v), want (false, true)", redirect, serve)
+	}
+	if len(r.frontedCache) != 0 {
+		t.Errorf("an inconclusive lookup must cache nothing, got %v", r.frontedCache)
+	}
+}
+
+func TestFrontedVhost_OwnAddressUnknownServes443(t *testing.T) {
+	r, ag, dom, _ := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, cfEdgeAddrs, true)
+	r.serverSettings.(*fakeServerSettingsRepo).settings = &models.ServerSettings{}
+
+	r.createDomainOnAgent(context.Background(), dom, true)
+
+	redirect, serve := vhostHTTPSParams(t, ag)
+	if !serve || redirect {
+		t.Errorf("own address unknown: (redirect=%v, serve=%v), want (false, true)", redirect, serve)
+	}
+}
+
+// A failed certificate lookup is not "no certificate": the domain is not
+// dispatched HTTP-only; it goes out, with its certificate, on the next run.
+func TestFrontedVhost_CertLookupErrorDefersDispatch(t *testing.T) {
+	r, ag, dom, sc := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, cfEdgeAddrs, true)
+	r.WithSSLCerts(errSSLCertRepo{sc})
+
+	r.createDomainOnAgent(context.Background(), dom, true)
+	if _, ok := findAgentCall(ag, "domain.create"); ok {
+		t.Error("domain.create was dispatched although the certificate lookup failed — it renders the vhost HTTP-only")
+	}
+
+	r.WithSSLCerts(sc)
+	ag.mu.Lock()
+	ag.calls = nil
+	ag.mu.Unlock()
+	r.createDomainOnAgent(context.Background(), dom, true)
+	call, ok := findAgentCall(ag, "domain.create")
+	if !ok {
+		t.Fatal("domain.create was not dispatched once the lookup worked again")
+	}
+	if got := call.params.(map[string]any)["ssl_cert_path"]; got != selfSignedCertPath {
+		t.Errorf("ssl_cert_path = %v, want %s", got, selfSignedCertPath)
+	}
+}
+
+// Only an answer that points at this server ends the fronted shape (GH #896
+// then applies by design), and that change is logged once.
+func TestFrontedVhost_DirectAnswerFlipsAndLogsOnce(t *testing.T) {
+	r, ag, dom, _ := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, cfEdgeAddrs, true)
+	var logs bytes.Buffer
+	r.log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.createDomainOnAgent(context.Background(), dom, true)
+	if n := strings.Count(logs.String(), "CDN-fronted check changed"); n != 0 {
+		t.Errorf("a cold first decision must not log a change, got %d line(s)", n)
+	}
+
+	rerenderWithApexAnswer(t, r, ag, dom, []string{frontedTestOwnIP}, true)
+
+	redirect, serve := vhostHTTPSParams(t, ag)
+	if redirect || serve {
+		t.Errorf("direct answer after fronted: (redirect=%v, serve=%v), want (false, false)", redirect, serve)
+	}
+	if n := strings.Count(logs.String(), "CDN-fronted check changed"); n != 1 {
+		t.Errorf("want one \"CDN-fronted check changed\" line, got %d:\n%s", n, logs.String())
+	}
+
+	// Same answer again: no second line.
+	rerenderWithApexAnswer(t, r, ag, dom, []string{frontedTestOwnIP}, true)
+	if n := strings.Count(logs.String(), "CDN-fronted check changed"); n != 1 {
+		t.Errorf("an unchanged answer must not log, got %d line(s)", n)
 	}
 }
