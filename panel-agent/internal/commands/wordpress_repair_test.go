@@ -4,6 +4,7 @@ import (
 	"crypto/md5" // #nosec G501 -- test fixture checksum
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -123,6 +124,60 @@ func TestWPRepair_CreatedAndAlreadyOK(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(wpRepairQuarantineRoot, "tu", repairULID)); !os.IsNotExist(e) {
 		t.Fatalf("unexpected quarantine entry: %v", e)
+	}
+}
+
+func TestWPRepair_RejectsRootUIDOrGID(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/load.php": "old"})
+	target := filepath.Join(root, "wp-includes/load.php")
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, uid, gid string }{
+		{name: "root uid", uid: "0", gid: current.Gid},
+		{name: "root gid", uid: current.Uid, gid: "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wpRepairLookupUser = func(string) (*user.User, error) { return &user.User{Username: "tu", Uid: tc.uid, Gid: tc.gid}, nil }
+			_, err := repairCall(t, repairParams(root, "wp-includes/load.php", []byte("official"), agentwire.WPIssueModified))
+			var agentErr *agentwire.AgentError
+			if !errors.As(err, &agentErr) || agentErr.Code != agentwire.CodeInvalidArgument {
+				t.Fatalf("wanted invalid argument, got %v", err)
+			}
+			if b, e := os.ReadFile(target); e != nil || string(b) != "old" {
+				t.Fatalf("target changed: %q %v", b, e)
+			}
+			if _, e := os.Lstat(wpRepairQuarantineRoot); !os.IsNotExist(e) {
+				t.Fatalf("quarantine was created: %v", e)
+			}
+		})
+	}
+}
+
+func TestWPRepair_QuarantineRefusesNestedSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/load.php": "old"})
+	outside := t.TempDir()
+	base := filepath.Join(wpRepairQuarantineRoot, "tu", repairULID)
+	if err := os.MkdirAll(filepath.Join(base, "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, "files", "wp-includes")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/load.php", []byte("official"), agentwire.WPIssueModified))
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairQuarantineFailed {
+		t.Fatalf("report %+v err %v", got, err)
+	}
+	if b, e := os.ReadFile(filepath.Join(root, "wp-includes/load.php")); e != nil || string(b) != "old" {
+		t.Fatalf("original changed: %q %v", b, e)
+	}
+	entries, e := os.ReadDir(outside)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("wrote outside quarantine: %v", entries)
 	}
 }
 

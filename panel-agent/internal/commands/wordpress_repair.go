@@ -208,16 +208,16 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 	if vm == nil || version != p.Version || locale != p.Locale {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "WordPress version or locale changed since check"}
 	}
-	wpRepairPruneExisting(wpRepairQuarantineRoot, p.OSUser)
 	u, err := wpRepairLookupUser(p.OSUser)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "os_user account cannot be looked up"}
 	}
 	uid, e1 := strconv.Atoi(u.Uid)
 	gid, e2 := strconv.Atoi(u.Gid)
-	if e1 != nil || e2 != nil {
+	if e1 != nil || e2 != nil || uid <= 0 || gid <= 0 {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "os_user IDs are invalid"}
 	}
+	wpRepairPruneExisting(wpRepairQuarantineRoot, p.OSUser)
 	rep := agentwire.WPIntegrityRepairReport{Files: make([]agentwire.WPRepairFileResult, 0, len(p.Files))}
 	var quarantine string
 	for _, f := range p.Files {
@@ -424,13 +424,28 @@ func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Si
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
-	for dir := filepath.Join(base, "files"); dir != base && strings.HasPrefix(dir, base+string(filepath.Separator)); dir = filepath.Dir(dir) {
-		st, e := os.Lstat(dir)
-		if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+	filesRoot := filepath.Join(base, "files")
+	var dirs []string
+	for dir := filepath.Dir(dest); ; dir = filepath.Dir(dir) {
+		info, e := os.Lstat(dir)
+		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("unsafe quarantine path")
 		}
-		_ = os.Chmod(dir, 0o700)
-		_ = wpRepairChown(dir, 0, 0)
+		dirs = append(dirs, dir)
+		if dir == filesRoot {
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			return fmt.Errorf("unsafe quarantine path")
+		}
+	}
+	for _, dir := range dirs {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return err
+		}
+		if err := wpRepairChown(dir, 0, 0); err != nil {
+			return err
+		}
 	}
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
