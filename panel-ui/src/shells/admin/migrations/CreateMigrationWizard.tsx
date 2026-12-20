@@ -69,7 +69,7 @@ const SOURCE_DESC: Record<string, string> = {
   cloudpanel: "Live SSH — web sites, PHP, databases, cron, SSH keys (no mail)",
   cyberpanel: "Live SSH — web sites, databases, cron, SSH keys, DNS, mail",
   plesk: "Live SSH — subscriptions, WordPress, DBs (streamed), mail, DNS",
-  virtualmin: "Live SSH as root — virtual servers and sub-servers, databases, mail, DNS, SSL, cron (alias servers are listed, not imported)",
+  virtualmin: "Live SSH as root — virtual servers and sub-servers, databases, mail, DNS, SSL, cron (alias servers become domain aliases)",
   jabali: "Live SSH from another Jabali box — full account: files, DBs, mail bodies, cron; login password + user id preserved",
   wordpress_ssh: "Cloudways / VPS / generic SSH — a single WordPress site",
 };

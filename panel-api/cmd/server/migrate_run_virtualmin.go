@@ -1,19 +1,26 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
+
+	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/mailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/cpanel"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 var virtualminSourceUserName = regexp.MustCompile(`^[a-z_][a-z0-9._-]{0,31}$`)
@@ -59,26 +66,102 @@ func virtualminParsed(extractDir string, job *models.MigrationJob, target string
 			if len(parts) != 2 || !allowed[parts[0]] {
 				continue
 			}
-			detail := stripVirtualminControls(parts[1])
-			if len(detail) > 200 {
-				detail = strings.ToValidUTF8(detail[:200], "")
-			}
+			detail := virtualminNoteDetail(parts[1])
 			parsed.Skipped = append(parsed.Skipped, "virtualmin_"+parts[0]+":"+detail)
 		}
 	}
-	if raw, err := os.ReadFile(filepath.Join(base, "aliases.txt")); err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			parts := strings.SplitN(line, "\t", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			alias, real := parts[0], parts[1]
-			if domainops.ValidateDomainName(alias) == nil && domainops.ValidateDomainName(real) == nil {
-				parsed.Skipped = append(parsed.Skipped, "virtualmin_alias_not_imported:"+alias+"->"+real)
-			}
-		}
-	}
 	return parsed, nil
+}
+
+type virtualminAliasDeps struct {
+	Domains repository.DomainRepository
+	Aliases repository.WebDomainAliasRepository
+	Check   func(ctx context.Context, dom *models.Domain, hostname string) (string, error)
+	// RestoreAliasCheck checks reserved names and collisions, but not cross-tenant suffixes.
+	Suffix func(ctx context.Context, name, ownerID string) (string, bool, error)
+	Now    func() time.Time
+}
+
+func newVirtualminAliasDeps(db *gorm.DB) virtualminAliasDeps {
+	domains := repository.NewDomainRepository(db)
+	aliases := repository.NewWebDomainAliasRepository(db)
+	return virtualminAliasDeps{
+		Domains: domains,
+		Aliases: aliases,
+		Check:   api.RestoreAliasCheck(domains, aliases, repository.NewServerSettingsRepository(db)),
+		Suffix: func(ctx context.Context, name, ownerID string) (string, bool, error) {
+			return domainops.CrossTenantSuffixCollision(ctx, domains, name, ownerID)
+		},
+		Now: time.Now,
+	}
+}
+
+func virtualminImportAliases(ctx context.Context, d virtualminAliasDeps, parsed *cpanel.ParsedTarball, targetUserID string) []string {
+	if parsed == nil || !virtualminSourceUserName.MatchString(parsed.SourceUser) {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(parsed.ExtractDir, "cpmove-"+parsed.SourceUser, "aliases.txt"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return []string{"virtualmin_aliases: could not open aliases.txt"}
+	}
+	defer f.Close()
+
+	var notes, created []string
+	scanner := bufio.NewScanner(f)
+	for line := 0; line < 500 && scanner.Scan(); line++ {
+		alias, real, ok := strings.Cut(strings.ToLower(scanner.Text()), "\t")
+		if !ok || alias == real || domainops.ValidateDomainName(alias) != nil || domainops.ValidateDomainName(real) != nil {
+			continue
+		}
+		prefix := "virtualmin_alias_not_created:" + alias + ": "
+		dom, err := d.Domains.FindByName(ctx, real)
+		if err != nil || dom == nil || dom.UserID != targetUserID {
+			notes = append(notes, prefix+"target domain not imported for this account")
+			continue
+		}
+		host, err := d.Check(ctx, dom, alias)
+		if err != nil {
+			notes = append(notes, prefix+virtualminNoteDetail(err.Error()))
+			continue
+		}
+		_, clash, err := d.Suffix(ctx, host, targetUserID)
+		if err != nil {
+			notes = append(notes, prefix+"ownership check failed")
+			continue
+		}
+		if clash {
+			notes = append(notes, prefix+"under another account's domain")
+			continue
+		}
+
+		// The administrator vouches for each imported alias just as for its domain.
+		row := &models.WebDomainAlias{ID: ids.NewULID(), DomainID: dom.ID, Hostname: host}
+		if err := domainops.ApplyOwnershipDecision(&row.OwnershipState,
+			domainops.OwnershipDecision{Verified: true, Method: models.OwnershipMethodMigration}, d.Now().UTC()); err != nil {
+			notes = append(notes, prefix+"could not record ownership")
+			continue
+		}
+		if err := d.Aliases.Create(ctx, row); err != nil {
+			notes = append(notes, prefix+"create failed")
+			continue
+		}
+		created = append(created, host+"→"+real)
+	}
+	notCreated := len(notes)
+	if scanner.Err() != nil {
+		notes = append(notes, "virtualmin_aliases: could not read aliases.txt")
+	}
+	if len(created)+notCreated == 0 {
+		return notes
+	}
+	names := ""
+	if len(created) > 0 {
+		names = " (" + strings.Join(created, ", ") + ")"
+	}
+	return append(notes, fmt.Sprintf("virtualmin_aliases: created=%d%s not_created=%d", len(created), names, notCreated))
 }
 
 func virtualminReportNotes(p *cpanel.ParsedTarball) []string {
@@ -94,13 +177,17 @@ func virtualminReportNotes(p *cpanel.ParsedTarball) []string {
 	return notes
 }
 
-func stripVirtualminControls(s string) string {
-	return strings.Map(func(r rune) rune {
+func virtualminNoteDetail(s string) string {
+	detail := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
 	}, s)
+	if len(detail) > 200 {
+		detail = strings.ToValidUTF8(detail[:200], "")
+	}
+	return detail
 }
 
 func virtualminMailStage(ctx context.Context, p *cpanelRunPayload, job *models.MigrationJob, mailOn, preserveCredentials bool, call agent.AgentInterface, warnings *[]string) bool {

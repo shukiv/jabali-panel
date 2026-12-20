@@ -126,7 +126,7 @@ jabali migrate restore --hestiacp --file /path/<user>.<ts>.tar --source-user <us
 ### Virtualmin
 
 - Connect over live SSH as `root`. There is no archive upload.
-- Each top-level virtual server becomes one Jabali account. Its sub-servers become domains of that account. Add alias servers by hand.
+- Each top-level virtual server becomes one Jabali account. Its sub-servers become domains of that account. Alias servers become domain aliases.
 - Jabali copies website files and Maildirs with rsync. It restores MySQL and MariaDB databases as `<account>_<database>` and skips PostgreSQL.
 - For passwords, certificates and report notes, see [Virtualmin migration](admin/virtualmin-migration.md).
 
