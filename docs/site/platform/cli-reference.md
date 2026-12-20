@@ -353,7 +353,7 @@ jabali appsec exclusion
 
 ##### `jabali appsec exclusion add`
 
-Add an exclusion (host + path + rule are all required)
+Add an exclusion (host, path and rule required; user agent, argument and expiry optional)
 
 ```
 jabali appsec exclusion add [flags]
@@ -361,10 +361,15 @@ jabali appsec exclusion add [flags]
 
 **Flags:**
 
+- `--arg` — require this query argument (also required with --uri-prefix /)
+- `--arg-prefix` — require the query argument value to begin with this text
 - `--host` — hostname the exclusion applies to (required)
 - `--note` — why this exclusion exists
 - `--rule` — CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)
+- `--ua-match` — prefix or exact; prefix when --user-agent is set
+- `--until` — expiry as YYYY-MM-DD (through that UTC day) or RFC3339
 - `--uri-prefix` — URI prefix the exclusion applies to, e.g. /wp-json/x/ (required)
+- `--user-agent` — require a matching User-Agent header; the client chooses it, so this never narrows on its own
 - `--wp-login-only` — exclude the rule only for POSTs that carry a cookie named wordpress_logged_in_*, e.g. an editor saving HTML; CRS rule ids only. The WAF checks the cookie's name, not that the login is real, so anyone can send one: fine for XSS rules (941…), unsafe for SQL injection (942…), command execution (932…), PHP (933…) or generic (934…) injection rules, which warn
 
 ##### `jabali appsec exclusion list`
@@ -6329,3 +6334,4 @@ Print Jabali version, commit, and runtime info
 ```
 jabali version
 ```
+

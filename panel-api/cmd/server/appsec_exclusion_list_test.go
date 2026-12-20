@@ -130,9 +130,11 @@ func TestAppSecExclusionAddStoresEveryConditionFlag(t *testing.T) {
 	_, mock := wafDetectCLIDB(t)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `crs_rule_exclusions` ORDER BY host asc, uri_prefix asc, rule_id asc")).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "host", "uri_prefix", "rule_id", "note", "wp_login_only", "user_agent", "ua_match", "arg_name", "arg_prefix", "expires_at", "created_at", "updated_at"}))
+	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `crs_rule_exclusions`")).
-		WithArgs(sqlmock.AnyArg(), "example.com", "/", "932130", "", false, "WPVibe/", "exact", "rest_route", "/wpvibe/v1/", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WithArgs(sqlmock.AnyArg(), "example.com", "/", "932130", "", sqlmock.AnyArg(), sqlmock.AnyArg(), false, "WPVibe/", "exact", "rest_route", "/wpvibe/v1/", sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 	cmd := newAppSecExclusionAddCmd()
 	cmd.SetArgs([]string{"--host", "example.com", "--uri-prefix", "/", "--user-agent", "WPVibe/", "--ua-match", "exact", "--arg", "rest_route", "--arg-prefix", "/wpvibe/v1/", "--until", "2027-02-03", "--rule", "932130"})
 	var output bytes.Buffer
@@ -145,9 +147,11 @@ func TestAppSecExclusionAddPlainRowHasNoConditions(t *testing.T) {
 	_, mock := wafDetectCLIDB(t)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `crs_rule_exclusions` ORDER BY host asc, uri_prefix asc, rule_id asc")).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "host", "uri_prefix", "rule_id", "note", "wp_login_only", "user_agent", "ua_match", "arg_name", "arg_prefix", "expires_at", "created_at", "updated_at"}))
+	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `crs_rule_exclusions`")).
-		WithArgs(sqlmock.AnyArg(), "example.com", "/x/", "942100", "", false, "", "", "", "", nil, sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WithArgs(sqlmock.AnyArg(), "example.com", "/x/", "942100", "", sqlmock.AnyArg(), sqlmock.AnyArg(), false, "", "", "", "", nil).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 	cmd := newAppSecExclusionAddCmd()
 	cmd.SetArgs([]string{"--host", "example.com", "--uri-prefix", "/x/", "--rule", "942100"})
 	var output bytes.Buffer
