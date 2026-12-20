@@ -31,6 +31,17 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-20 — hotfix: `253fe9635`
+
+`stable` moved from `952453ee2` to `253fe9635`: 2 changes.
+
+No migrations.
+
+- `b93d8de13` Domains: a CDN-fronted domain keeps HTTPS when the DNS check can't tell ([#2851](https://github.com/shukiv/jabali-panel/pull/2851), copied from `557c231ec`)
+- `253fe9635` Build: Go toolchain 1.27.5 and golang.org/x/net v0.64.0 ([#2852](https://github.com/shukiv/jabali-panel/pull/2852), copied from `164037940`)
+
+On the first update with it, `jabali update` replaces the server's Go with 1.27.5 (checksum-pinned download from go.dev). Domains still on their self-signed placeholder whose name has no public address now also get a `:443` block, without a redirect, so their vhosts are rendered once more and nginx reloads.
+
 ## 2026-12-16 — hotfix: `952453ee2`
 
 `stable` moved from `c895b9d48` to `952453ee2`: 1 change.
