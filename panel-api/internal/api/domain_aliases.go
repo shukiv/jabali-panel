@@ -123,7 +123,8 @@ func (h *domainAliasHandler) create(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	hostname, status, code, detail := h.validateAliasHostname(ctx, dom, req.Hostname)
+	actorIsAdmin := authz.CanManageServer(authz.FromClaims(ginctx.Claims(c)))
+	hostname, status, code, detail := h.validateAliasHostname(ctx, dom, req.Hostname, actorIsAdmin)
 	if status != 0 {
 		c.JSON(status, gin.H{"error": code, "detail": detail})
 		return
@@ -137,10 +138,9 @@ func (h *domainAliasHandler) create(c *gin.Context) {
 	// gets the create-time decision against the domain's owner. A pending
 	// alias is kept out of server_name and the certificate until its own
 	// challenge record proves it.
-	claims := ginctx.Claims(c)
 	dec, derr := domainops.DecideOwnership(ctx, domainops.OwnershipDeps{
 		Domains: h.cfg.Domains, Policy: ownershipPolicy(h.cfg.Ownership),
-	}, hostname, dom.UserID, authz.CanManageServer(authz.FromClaims(claims)), nil)
+	}, hostname, dom.UserID, actorIsAdmin, nil)
 	if derr == nil {
 		derr = domainops.ApplyOwnershipDecision(&row.OwnershipState, dec, time.Now().UTC())
 	}
@@ -258,8 +258,8 @@ func MailHostnameCollision(ctx context.Context, settings repository.ServerSettin
 // enforces the collision rules. Returns (normalized, 0, "", "") on
 // success, or (_, status, code, detail) to reject. Cheap syntactic
 // checks run before any DB lookup.
-func (h *domainAliasHandler) validateAliasHostname(ctx context.Context, dom *models.Domain, raw string) (string, int, string, string) {
-	d := aliasHostnameDeps{Domains: h.cfg.Domains, Aliases: h.cfg.Aliases}
+func (h *domainAliasHandler) validateAliasHostname(ctx context.Context, dom *models.Domain, raw string, actorIsAdmin bool) (string, int, string, string) {
+	d := aliasHostnameDeps{Domains: h.cfg.Domains, Aliases: h.cfg.Aliases, ActorIsAdmin: actorIsAdmin}
 	if h.cfg.Settings != nil {
 		d.Settings = h.cfg.Settings
 	}
@@ -269,9 +269,10 @@ func (h *domainAliasHandler) validateAliasHostname(ctx context.Context, dom *mod
 // aliasHostnameDeps is what checkAliasHostname reads. Settings may be nil:
 // the panel-name guard is then skipped (the alias page's optional wiring).
 type aliasHostnameDeps struct {
-	Domains  domainops.SuffixDomainFinder
-	Aliases  domainops.AliasHostnameFinder
-	Settings domainops.MailSettingsReader
+	Domains      domainops.SuffixDomainFinder
+	Aliases      domainops.AliasHostnameFinder
+	Settings     domainops.MailSettingsReader
+	ActorIsAdmin bool
 }
 
 // checkAliasHostname is the alias page's hostname rule (GH #1625), shared
@@ -329,6 +330,14 @@ func checkAliasHostname(ctx context.Context, h aliasHostnameDeps, dom *models.Do
 		}
 		if existing, err := h.Domains.FindByName(ctx, base); err == nil && existing != nil {
 			return "", http.StatusConflict, "alias_conflicts_helper", "that hostname is a reserved mail/web name for the domain " + base
+		}
+	}
+	// GH #1789: a tenant's alias must not nest under, or wrap, another tenant's domain.
+	if !h.ActorIsAdmin {
+		if _, clash, err := domainops.CrossTenantSuffixCollision(ctx, h.Domains, host, dom.UserID); err != nil {
+			return "", http.StatusInternalServerError, "alias_suffix_lookup", "could not check the hostname against other accounts' domains"
+		} else if clash {
+			return "", http.StatusConflict, "alias_conflicts_tenant", "that hostname is under, or contains, another account's domain"
 		}
 	}
 	// Global alias uniqueness (the DB UNIQUE index is the backstop).

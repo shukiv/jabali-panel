@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -23,6 +25,10 @@ func (f aliasTestDomains) FindByName(_ context.Context, n string) (*models.Domai
 		return d, nil
 	}
 	return nil, repository.ErrNotFound
+}
+
+func (f aliasTestDomains) FindStrictSubdomains(ctx context.Context, name string) ([]models.Domain, error) {
+	return rdcDomains(f.names).FindStrictSubdomains(ctx, name)
 }
 
 type aliasTestAliases struct {
@@ -102,7 +108,7 @@ func TestValidateAliasHostname(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			host, status, code, _ := h.validateAliasHostname(context.Background(), dom, tc.in)
+			host, status, code, _ := h.validateAliasHostname(context.Background(), dom, tc.in, false)
 			if tc.code == "" {
 				if status != 0 {
 					t.Fatalf("expected accept, got status=%d code=%q", status, code)
@@ -122,6 +128,48 @@ func TestValidateAliasHostname(t *testing.T) {
 	}
 }
 
+func aliasSuffixDomains() aliasOwnershipDomains {
+	dom := &models.Domain{ID: "d1", Name: "mine.test", UserID: "u1"}
+	return aliasOwnershipDomains{byID: dom, aliasTestDomains: aliasTestDomains{names: map[string]*models.Domain{
+		dom.Name:     dom,
+		"other.test": {Name: "other.test", UserID: "u2"},
+	}}}
+}
+
+func TestCheckAliasHostname_TenantSuffix(t *testing.T) {
+	domains := aliasSuffixDomains()
+	delegated := aliasSuffixDomains()
+	delegated.names["other.test"].AllowSubdomainDelegation = true
+	child := rdcDomains{"child.parent.test": {Name: "child.parent.test", UserID: "u2", AllowSubdomainDelegation: true}}
+	down := &stubDomainRepo{subsErr: errors.New("lookup failed")}
+	for _, tc := range []struct {
+		name, host string
+		domains    domainops.SuffixDomainFinder
+		admin      bool
+		wantStatus int
+		wantCode   string
+	}{
+		{"another owner", "x.other.test", domains, false, http.StatusConflict, "alias_conflicts_tenant"},
+		{"admin", "x.other.test", domains, true, 0, ""},
+		{"delegated parent", "x.other.test", delegated, false, 0, ""},
+		{"wraps another domain", "parent.test", child, false, http.StatusConflict, "alias_conflicts_tenant"},
+		{"lookup error", "free.test", down, false, http.StatusInternalServerError, "alias_suffix_lookup"},
+		{"same owner", "x.mine.test", domains, false, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := aliasHostnameDeps{Domains: tc.domains, Aliases: aliasTestAliases{}, ActorIsAdmin: tc.admin}
+			host, status, code, _ := checkAliasHostname(context.Background(), deps, domains.byID, tc.host)
+			wantHost := ""
+			if tc.wantStatus == 0 {
+				wantHost = tc.host
+			}
+			if host != wantHost || status != tc.wantStatus || code != tc.wantCode {
+				t.Fatalf("got %q %d %q, want %q %d %q", host, status, code, wantHost, tc.wantStatus, tc.wantCode)
+			}
+		})
+	}
+}
+
 // GH #1625: a web-disabled domain (DNS-only / mail-only) has no vhost, so an
 // alias would never render into a server_name — the row would be inert yet
 // squat a globally-unique hostname. validateAliasHostname must refuse it.
@@ -131,7 +179,7 @@ func TestValidateAliasHostname_WebDisabled(t *testing.T) {
 		Domains: aliasTestDomains{names: map[string]*models.Domain{"example.com": dom}},
 		Aliases: aliasTestAliases{},
 	}}
-	_, status, code, _ := h.validateAliasHostname(context.Background(), dom, "shop.brandy.io")
+	_, status, code, _ := h.validateAliasHostname(context.Background(), dom, "shop.brandy.io", false)
 	if code != "domain_has_no_web" {
 		t.Fatalf("code = %q (status %d), want domain_has_no_web", code, status)
 	}
@@ -149,7 +197,7 @@ func TestValidateAliasHostname_MailHostnameLookupFailsClosed(t *testing.T) {
 		Aliases:  aliasTestAliases{},
 		Settings: aliasTestSettings{err: errors.New("db down")},
 	}}
-	_, status, code, _ := h.validateAliasHostname(context.Background(), dom, "shop.brandy.io")
+	_, status, code, _ := h.validateAliasHostname(context.Background(), dom, "shop.brandy.io", false)
 	if code != "db_mail_hostname_lookup" || status != 500 {
 		t.Fatalf("code = %q status = %d, want db_mail_hostname_lookup 500", code, status)
 	}
