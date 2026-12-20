@@ -31,11 +31,8 @@ var ErrDuplicate = errors.New("an exclusion for this host, path and rule already
 // ids it drops), or it names an AppSec rule past that limit.
 var ErrTooMany = fmt.Errorf("the limit of %d exclusion scopes (host + path) is reached", appseccfg.MaxOperatorExclusions)
 
-// InvalidError is a ValidateExclusion refusal. Nothing was stored.
-type InvalidError struct {
-	Err        error
-	BadRequest bool
-}
+// InvalidError is a validation refusal. Nothing was stored.
+type InvalidError struct{ Err error }
 
 func (e *InvalidError) Error() string { return e.Err.Error() }
 func (e *InvalidError) Unwrap() error { return e.Err }
@@ -164,10 +161,10 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 	}
 	e := appseccfg.NormalizeExclusion(in)
 	if err := appseccfg.ValidateExclusion(e); err != nil {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err, BadRequest: appseccfg.HasCondition(e)}
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err}
 	}
 	if err := CheckExpiry(e, time.Now()); err != nil {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err, BadRequest: true}
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err}
 	}
 	if err := checkColumnLengths(e); err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err}

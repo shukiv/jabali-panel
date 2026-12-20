@@ -6329,7 +6329,3 @@ Print Jabali version, commit, and runtime info
 ```
 jabali version
 ```
-
-
-
-AppSec exclusion add supports `--user-agent <text>`, `--ua-match prefix|exact`, `--arg <name>`, `--arg-prefix <value>`, and `--until <YYYY-MM-DD|RFC3339>`. The User-Agent value is chosen by clients and never narrows an exclusion alone; use `--arg` with `--uri-prefix /`. A date expires at midnight UTC after that day.

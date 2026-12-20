@@ -95,3 +95,21 @@ func TestReconcileAppSecOperator_ExpiryChangesProjection(t *testing.T) {
 	r.reconcileAppSecOperator(context.Background())
 	require.Equal(t, 2, opApplyCalls(m), "unchanged expired projection does not apply again")
 }
+
+func TestReconcileAppSecOperator_HashesConditionAndLoginGate(t *testing.T) {
+	m := agent.NewMockClient().On(appseccfg.OperatorApplyVerb, appseccfg.OperatorApplyResult{Changed: true})
+	excl := &opExcl{rows: []models.CRSRuleExclusion{{ID: "e1", Host: "example.com", URIPrefix: "/x/", RuleID: "932130", UserAgent: "Agent/1"}}}
+	r := New(nil, nil, m, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	r.WithAppSecOperator(appsecops.Deps{Agent: m, Exclusions: excl, HostModes: &opModes{}})
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 1, opApplyCalls(m))
+
+	excl.rows[0].UserAgent = "Agent/2"
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 2, opApplyCalls(m), "a changed User-Agent condition changes the wire projection")
+
+	excl.rows[0].UserAgent = ""
+	excl.rows[0].WPLoginOnly = true
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 3, opApplyCalls(m), "a changed login gate changes the wire projection")
+}

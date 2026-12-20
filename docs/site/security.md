@@ -118,6 +118,8 @@ or the bot-detection challenge.
   exclusion always names a host, a path prefix and one rule. **Exclude…** on a
   block prefills all three. Every add and remove applies to the WAF at once.
   If crowdsec cannot be reloaded, the change is undone and the error says so.
+  Exclusions can also be narrowed by User-Agent or query argument and can have
+  an expiry.
 - The rule is a CRS rule id (`942100`) or the name of a CrowdSec virtual patch
   or generic AppSec rule (`crowdsecurity/vpatch-CVE-2025-29927`). A virtual
   patch's block is an alert of its own, named after it: the scenario in the
@@ -385,5 +387,3 @@ or the run was interrupted after the database step, install `<keypath>.new`
 - Diff (where applicable).
 
 CLI: `jabali audit query --q db.root` searches the log; `jabali audit verify` checks its hash chain.
-
-Operator AppSec exclusions can also be narrowed by User-Agent or query argument and can have an expiry.

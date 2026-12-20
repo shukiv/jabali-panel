@@ -141,6 +141,21 @@ func TestAppSecExclusionAddStoresEveryConditionFlag(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestAppSecExclusionAddPlainRowHasNoConditions(t *testing.T) {
+	_, mock := wafDetectCLIDB(t)
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `crs_rule_exclusions` ORDER BY host asc, uri_prefix asc, rule_id asc")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "host", "uri_prefix", "rule_id", "note", "wp_login_only", "user_agent", "ua_match", "arg_name", "arg_prefix", "expires_at", "created_at", "updated_at"}))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `crs_rule_exclusions`")).
+		WithArgs(sqlmock.AnyArg(), "example.com", "/x/", "942100", "", false, "", "", "", "", nil, sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	cmd := newAppSecExclusionAddCmd()
+	cmd.SetArgs([]string{"--host", "example.com", "--uri-prefix", "/x/", "--rule", "942100"})
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	require.NoError(t, cmd.Execute())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // The command has to print through it; it needs the database, so check the
 // call in the source.
 func TestAppSecExclusionListCmd_UsesTheSharedListing(t *testing.T) {

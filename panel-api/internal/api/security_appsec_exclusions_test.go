@@ -246,16 +246,20 @@ func TestAppSecExclusions_AddConditionsEchoesFields(t *testing.T) {
 }
 
 func TestAppSecExclusions_ConditionAndExpiryBadRequests(t *testing.T) {
-	for name, payload := range map[string]string{
-		"UA root path": `{"host":"example.com","uri_prefix":"/","rule_id":"932130","user_agent":"WPVibe/"}`,
-		"past expiry":  `{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"2020-01-01T00:00:00Z"}`,
-		"bad expiry":   `{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"soon"}`,
+	for name, tc := range map[string]struct {
+		payload string
+		status  int
+	}{
+		"UA root path": {`{"host":"example.com","uri_prefix":"/","rule_id":"932130","user_agent":"WPVibe/"}`, http.StatusUnprocessableEntity},
+		"past expiry":  {`{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"2020-01-01T00:00:00Z"}`, http.StatusUnprocessableEntity},
+		"near expiry":  {fmt.Sprintf(`{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"%s"}`, time.Now().Add(30*time.Second).Format(time.RFC3339)), http.StatusUnprocessableEntity},
+		"bad expiry":   {`{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"soon"}`, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := okApply(agent.NewMockClient())
 			store := &wafExclStore{}
-			rec := appsecDo(appsecExclRouter(t, m, store, true), http.MethodPost, appsecBase+"/exclusions", payload)
-			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			rec := appsecDo(appsecExclRouter(t, m, store, true), http.MethodPost, appsecBase+"/exclusions", tc.payload)
+			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"error":"invalid_exclusion"`)
 			assert.Empty(t, store.rows)
 			assert.Empty(t, m.Calls())

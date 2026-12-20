@@ -203,11 +203,7 @@ func writeAppSecExclusionError(c *gin.Context, err error) {
 	var applyErr *appsecops.ApplyError
 	switch {
 	case errors.As(err, &invalid):
-		status := http.StatusUnprocessableEntity
-		if invalid.BadRequest {
-			status = http.StatusBadRequest
-		}
-		c.JSON(status, gin.H{"status": "error", "error": "invalid_exclusion", "detail": invalid.Error()})
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": "error", "error": "invalid_exclusion", "detail": invalid.Error()})
 	case errors.Is(err, appsecops.ErrDuplicate):
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "error": "duplicate_exclusion", "detail": err.Error()})
 	case errors.Is(err, appsecops.ErrTooMany):

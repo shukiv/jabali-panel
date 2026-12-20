@@ -2864,10 +2864,9 @@ paths:
                       Present when wp_login_only is set on a rule family the
                       login gate cannot protect (942…, 932…, 933…, 934…): a
                       made-up wordpress_logged_in_ cookie skips the rule.
-        "400": { description: Malformed JSON or invalid condition/expiry }
-        "422": { description: Invalid unconditioned exclusion }
+        "400": { description: Malformed JSON or an expires_at value that is not RFC3339 }
         "409": { description: "An exclusion for this host, path and rule exists" }
-        "422": { description: "Invalid exclusion, or the exclusion limit is reached" }
+        "422": { description: "Invalid exclusion, including condition or expiry refusals, or the exclusion limit is reached" }
         "500": { description: The WAF could not be updated; see detail and rolled_back }
 
   /admin/security/crowdsec/appsec/exclusions/{id}:

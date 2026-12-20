@@ -57,7 +57,7 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 	var wpLoginOnly bool
 	cmd := &cobra.Command{
 		Use:   "add",
-		Short: "Add an exclusion (host + path or argument + rule are all required)",
+		Short: "Add an exclusion (host, path and rule required; user agent, argument and expiry optional)",
 		Long: "A user agent is chosen by the client, so --user-agent never narrows an exclusion on its own. With --uri-prefix /, also set --arg.\n\n" +
 			"Example: --host example.com --uri-prefix / --user-agent \"WPVibe/\" --arg rest_route --arg-prefix /wpvibe/v1/ --rule 932130",
 		PreRunE: requireDB,
