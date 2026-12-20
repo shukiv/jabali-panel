@@ -16,10 +16,17 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
+var virtualminSourceUserName = regexp.MustCompile(`^[a-z_][a-z0-9._-]{0,31}$`)
 var virtualminHomeSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var parseVirtualminTarball = cpanel.ParseTarball
 
 func virtualminParsed(extractDir string, job *models.MigrationJob, target string) (*cpanel.ParsedTarball, error) {
+	if job == nil {
+		return nil, fmt.Errorf("security: virtualmin migration job is nil")
+	}
+	if job.SourceUser == "." || job.SourceUser == ".." || !virtualminSourceUserName.MatchString(job.SourceUser) {
+		return nil, fmt.Errorf("security: invalid virtualmin source account %q", job.SourceUser)
+	}
 	tar := filepath.Join("/var/lib/jabali-migrations", job.ID, "cpmove-"+job.SourceUser+".tar.gz")
 	parsed, err := parseVirtualminTarball(tar, extractDir)
 	if err != nil {

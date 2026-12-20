@@ -73,6 +73,26 @@ func TestVirtualminParsed(t *testing.T) {
 	}
 }
 
+func TestVirtualminParsedRejectsInvalidSourceUser(t *testing.T) {
+	oldParse := parseVirtualminTarball
+	parseCalls := 0
+	parseVirtualminTarball = func(string, string) (*cpanel.ParsedTarball, error) {
+		parseCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { parseVirtualminTarball = oldParse })
+	for _, sourceUser := range []string{"../x", "a/b", ".", ".."} {
+		t.Run(sourceUser, func(t *testing.T) {
+			if _, err := virtualminParsed(t.TempDir(), &models.MigrationJob{ID: "job", SourceUser: sourceUser}, "target"); err == nil {
+				t.Fatalf("source account %q accepted", sourceUser)
+			}
+		})
+	}
+	if parseCalls != 0 {
+		t.Fatalf("archive parser called %d times for invalid account names", parseCalls)
+	}
+}
+
 type virtualminMailRecorder struct{ calls []map[string]any }
 
 func (r *virtualminMailRecorder) Call(_ context.Context, _ string, p any) (json.RawMessage, error) {
