@@ -137,7 +137,7 @@ REPO_DIR="${JABALI_REPO_DIR:-/opt/jabali-panel}"
 # owns /etc/resolv.conf and pdns-recursor recurses through 1.1.1.1 +
 # 9.9.9.9 via UDP.
 DNS_FORWARDER="${JABALI_DNS_FORWARDER:-}"
-GO_VERSION="${JABALI_GO_VERSION:-1.27.4}"
+GO_VERSION="${JABALI_GO_VERSION:-1.27.5}"
 # SHA-256 of the pinned Go tarballs, from https://go.dev/dl/?mode=json.
 # Pinned HERE rather than in install/ because install_go runs BEFORE
 # clone_or_update_repo — on a fresh install $REPO_DIR does not exist yet, so a
@@ -147,8 +147,8 @@ GO_VERSION="${JABALI_GO_VERSION:-1.27.4}"
 # Bump together with GO_VERSION. An unpinned version (JABALI_GO_VERSION
 # override, or the CDN-gap fallback) verifies against go.dev's published
 # checksum instead — see install_go.
-GO_SHA256_AMD64="${JABALI_GO_SHA256_AMD64:-7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840}"
-GO_SHA256_ARM64="${JABALI_GO_SHA256_ARM64:-3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92}"
+GO_SHA256_AMD64="${JABALI_GO_SHA256_AMD64:-174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91}"
+GO_SHA256_ARM64="${JABALI_GO_SHA256_ARM64:-6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb}"
 GO_ROOT="${JABALI_GO_ROOT:-/usr/local/go}"
 SERVICE_USER="${JABALI_SERVICE_USER:-jabali}"
 SERVICE_NAME="${JABALI_SERVICE_NAME:-jabali-panel}"
