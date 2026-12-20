@@ -77,7 +77,7 @@ func validateRuleName(id string) error {
 func crsExclusions(list []Exclusion) []Exclusion {
 	var out []Exclusion
 	for _, e := range list {
-		if !IsRuleName(e.RuleID) || e.WPLoginOnly {
+		if !IsRuleName(e.RuleID) || e.WPLoginOnly || HasCondition(e) {
 			out = append(out, e)
 		}
 	}
@@ -88,7 +88,7 @@ func crsExclusions(list []Exclusion) []Exclusion {
 func RuleNameExclusions(list []Exclusion) []Exclusion {
 	var out []Exclusion
 	for _, e := range list {
-		if IsRuleName(e.RuleID) && !e.WPLoginOnly {
+		if IsRuleName(e.RuleID) && !e.WPLoginOnly && !HasCondition(e) {
 			out = append(out, e)
 		}
 	}

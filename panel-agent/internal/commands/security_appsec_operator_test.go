@@ -339,3 +339,38 @@ func TestOperatorApply_ReloadFallbackAndFailure(t *testing.T) {
 		}
 	})
 }
+
+// A row under conditioned_exclusions must reach the file with its conditions:
+// the handler renders AllExclusions, and a plain row beside it keeps its own
+// rule.
+func TestOperatorApply_RendersConditionedExclusions(t *testing.T) {
+	path, _ := operatorApplyEnv(t, false, false)
+	body := json.RawMessage(`{"exclusions":[{"host":"forum.example.com","uri_prefix":"/forum/api/","rule_id":"920450","note":"Flarum"}],` +
+		`"host_modes":[],"conditioned_exclusions":[` +
+		`{"host":"shop.example.com","uri_prefix":"/","rule_id":"932130","note":"","user_agent":"WPVibe/","arg_name":"rest_route","arg_prefix":"/wpvibe/v1/"},` +
+		`{"host":"shop.example.com","uri_prefix":"/tmp/","rule_id":"942100","note":"","expires_at":"2027-01-01T00:00:00Z"}]}`)
+	res, err := callOperatorApply(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || !res.Reloaded {
+		t.Fatalf("want changed+reloaded, got %+v", res)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`SecRule REQUEST_HEADERS:Host "@streq forum.example.com" "id:9597000,phase:1,pass,nolog,chain"`,
+		`SecRule REQUEST_HEADERS:Host "@streq shop.example.com" "id:9597001,phase:2,pass,nolog,chain"`,
+		`    SecRule REQUEST_HEADERS:User-Agent "@beginsWith WPVibe/" "t:none,chain"`,
+		`    SecRule &ARGS_POST:rest_route "@eq 0" "chain"`,
+		`    SecRule ARGS_GET:rest_route "!@rx (?:^|/)\.\.(?:/|$)" "t:none,t:urlDecodeUni,ctl:ruleRemoveById=932130"`,
+		`SecRule REQUEST_HEADERS:Host "@streq shop.example.com" "id:9597002,phase:1,pass,nolog,chain"`,
+		`    SecRule TIME_EPOCH "@lt 1798761600" "chain"`,
+	} {
+		if !strings.Contains(string(got), want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}

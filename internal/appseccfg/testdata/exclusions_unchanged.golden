@@ -1,0 +1,27 @@
+#
+# ---- operator-managed exclusions (JAB-227) ----
+# Added via `jabali appsec exclusion add`. Each entry is scoped to ONE host and
+# ONE URI prefix, because ctl:ruleRemoveById drops the rule for the whole
+# matched request. Chained so the host is checked first: a URI prefix alone
+# would apply the exclusion to every tenant that happens to use that path.
+# The last link refuses a URI with a ".." segment, which nginx would serve
+# outside the prefix (see TraversalGuard). A WordPress-login entry adds two
+# more links: only a POST carrying a wordpress_logged_in_ cookie. Entries with
+# the same host, prefix and login setting share one rule that drops all their ids.
+# SKIPPED ("h.example.com" "/e/" rule "949110"): rule 949110 is the anomaly-score blocker — excluding it disables the WAF for that path, which is not what an exclusion is for
+# snippets
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "@beginsWith /wp-admin/" "t:none,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932100"
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597002,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule REQUEST_METHOD "@streq POST" "t:none,chain"
+    SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,ctl:ruleRemoveById=933100"
+# Flarum
+SecRule REQUEST_HEADERS:Host "@streq forum.example.com" "id:9597003,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "@beginsWith /forum/api/" "t:none,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=920450"
