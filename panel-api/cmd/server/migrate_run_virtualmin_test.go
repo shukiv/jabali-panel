@@ -5,15 +5,18 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/cpanel"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 func makeVirtualminArchive(t *testing.T, root, user string, entries map[string]string) {
@@ -50,7 +53,7 @@ func TestVirtualminParsed(t *testing.T) {
 	makeVirtualminArchive(t, stage, "shop", map[string]string{
 		"cpmove-shop/cp/shop":           "CONTACTEMAIL=owner@example.test\n",
 		"cpmove-shop/domains-paths.txt": "EXAMPLE.test\t/home/shop/domains/example.test/public_html\ninvalid\t/x\n",
-		"cpmove-shop/notes.txt":         "ssl_skipped\tbad\x01detail\nunknown\tignored\nhome_unexpected\t" + strings.Repeat("x", 205) + "\n",
+		"cpmove-shop/notes.txt":         "ssl_skipped\tbad\x01detail\nunknown\tignored\nhome_unexpected\t" + strings.Repeat("x", 205) + "\nalias_skipped\tother.test\n",
 		"cpmove-shop/aliases.txt":       "alias.test\tmain.test\nbad/name\tmain.test\n",
 	})
 	job := &models.MigrationJob{ID: filepath.Base(stage), SourceUser: "shop"}
@@ -69,7 +72,7 @@ func TestVirtualminParsed(t *testing.T) {
 	if !slices.Equal(p.ServiceHostnames, []string{"admin"}) {
 		t.Errorf("ServiceHostnames = %q, want [admin]", p.ServiceHostnames)
 	}
-	if len(p.Skipped) != 3 || p.Skipped[0] != "virtualmin_ssl_skipped:baddetail" || len(strings.TrimPrefix(p.Skipped[1], "virtualmin_home_unexpected:")) != 200 || p.Skipped[2] != "virtualmin_alias_not_imported:alias.test->main.test" {
+	if len(p.Skipped) != 3 || p.Skipped[0] != "virtualmin_ssl_skipped:baddetail" || len(strings.TrimPrefix(p.Skipped[1], "virtualmin_home_unexpected:")) != 200 || p.Skipped[2] != "virtualmin_alias_skipped:other.test" {
 		t.Fatalf("Skipped = %#v", p.Skipped)
 	}
 	job.SourceUser = "other"
@@ -132,7 +135,7 @@ func TestVirtualminReportNotes(t *testing.T) {
 		"parse_x:a",
 		"virtualmin_ssl_skipped:shop.test",
 		"other:b",
-		"virtualmin_alias_not_imported:a.test->b.test",
+		"virtualmin_alias_skipped:a.test",
 	}
 	p := &cpanel.ParsedTarball{Skipped: slices.Clone(original)}
 	out := virtualminReportNotes(p)
@@ -143,6 +146,182 @@ func TestVirtualminReportNotes(t *testing.T) {
 	out = append(out, "y")
 	if !slices.Equal(p.Skipped, original) {
 		t.Fatalf("modifying report notes %q changed Skipped to %q, want %q", out, p.Skipped, original)
+	}
+}
+
+type virtualminAliasDomains struct {
+	repository.DomainRepository
+	domain *models.Domain
+	err    error
+}
+
+func (r virtualminAliasDomains) FindByName(_ context.Context, name string) (*models.Domain, error) {
+	if r.domain != nil && r.domain.Name != name {
+		return nil, repository.ErrNotFound
+	}
+	return r.domain, r.err
+}
+
+type virtualminAliasRecorder struct {
+	repository.WebDomainAliasRepository
+	rows []*models.WebDomainAlias
+	err  error
+}
+
+func (r *virtualminAliasRecorder) Create(_ context.Context, row *models.WebDomainAlias) error {
+	r.rows = append(r.rows, row)
+	return r.err
+}
+
+func virtualminAliasManifest(t *testing.T, body string) *cpanel.ParsedTarball {
+	t.Helper()
+	p := &cpanel.ParsedTarball{ExtractDir: t.TempDir(), SourceUser: "shop"}
+	dir := filepath.Join(p.ExtractDir, "cpmove-shop")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aliases.txt"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestVirtualminImportAliases(t *testing.T) {
+	p := virtualminAliasManifest(t, "OLD-Shop.test\tSHOP.test\n")
+	dom := &models.Domain{ID: "domain", Name: "shop.test", UserID: "owner"}
+	aliases := &virtualminAliasRecorder{}
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.FixedZone("local", 3600))
+	var checkedHost string
+	deps := virtualminAliasDeps{
+		Domains: virtualminAliasDomains{domain: dom},
+		Aliases: aliases,
+		Check: func(_ context.Context, target *models.Domain, name string) (string, error) {
+			if target != dom || name != "old-shop.test" {
+				t.Fatalf("Check target = %p, name = %q", target, name)
+			}
+			return name, nil
+		},
+		Suffix: func(_ context.Context, host, ownerID string) (string, bool, error) {
+			if ownerID != dom.UserID {
+				t.Fatalf("Suffix owner = %q", ownerID)
+			}
+			checkedHost = host
+			return "", false, nil
+		},
+		Now: func() time.Time { return now },
+	}
+	got := virtualminImportAliases(context.Background(), deps, p, dom.UserID)
+	if want := []string{"virtualmin_aliases: created=1 (old-shop.test→shop.test) not_created=0"}; !slices.Equal(got, want) {
+		t.Fatalf("notes = %q, want %q", got, want)
+	}
+	if len(aliases.rows) != 1 || checkedHost != "old-shop.test" {
+		t.Fatalf("Create calls = %d, suffix checked for %q", len(aliases.rows), checkedHost)
+	}
+	row := aliases.rows[0]
+	if row.ID == "" || row.DomainID != dom.ID || row.Hostname != checkedHost {
+		t.Fatalf("unexpected alias: %+v", row)
+	}
+	if row.OwnershipStatus != models.OwnershipVerified || row.OwnershipMethod != models.OwnershipMethodMigration ||
+		row.OwnershipVerifiedAt == nil || *row.OwnershipVerifiedAt != now.UTC() || row.OwnershipToken == "" {
+		t.Fatalf("unexpected ownership: %+v", row.OwnershipState)
+	}
+}
+
+func TestVirtualminImportAliasesFailures(t *testing.T) {
+	p := virtualminAliasManifest(t, "old-shop.test\tshop.test\n")
+	dom := &models.Domain{Name: "shop.test", UserID: "owner"}
+	dbErr := errors.New("database unavailable")
+	const missing = "target domain not imported for this account"
+	detail := "reserved " + strings.Repeat("x", 190)
+	for _, tc := range []struct {
+		name      string
+		domain    *models.Domain
+		findErr   error
+		checkErr  error
+		clash     bool
+		suffixErr error
+		createErr error
+		reason    string
+	}{
+		{name: "missing", findErr: repository.ErrNotFound, reason: missing},
+		{name: "nil domain", reason: missing},
+		{name: "other owner", domain: &models.Domain{Name: dom.Name, UserID: "other"}, reason: missing},
+		{name: "lookup error even with row", domain: dom, findErr: dbErr, reason: missing},
+		{name: "hostname", domain: dom, checkErr: errors.New("\n\x01" + detail + "é"), reason: detail},
+		{name: "suffix clash", domain: dom, clash: true, reason: "under another account's domain"},
+		{name: "suffix error", domain: dom, suffixErr: dbErr, reason: "ownership check failed"},
+		{name: "insert error", domain: dom, createErr: dbErr, reason: "create failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aliases := &virtualminAliasRecorder{err: tc.createErr}
+			deps := virtualminAliasDeps{
+				Domains: virtualminAliasDomains{domain: tc.domain, err: tc.findErr},
+				Aliases: aliases,
+				Check: func(_ context.Context, _ *models.Domain, name string) (string, error) {
+					return name, tc.checkErr
+				},
+				Suffix: func(context.Context, string, string) (string, bool, error) {
+					return "", tc.clash, tc.suffixErr
+				},
+				Now: time.Now,
+			}
+			got := virtualminImportAliases(context.Background(), deps, p, dom.UserID)
+			want := []string{"virtualmin_alias_not_created:old-shop.test: " + tc.reason, "virtualmin_aliases: created=0 not_created=1"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("notes = %q, want %q", got, want)
+			}
+			if tc.createErr == nil && len(aliases.rows) != 0 {
+				t.Fatalf("unexpected Create calls: %d", len(aliases.rows))
+			}
+		})
+	}
+}
+
+func TestVirtualminImportAliasesSummaryAndLimit(t *testing.T) {
+	p := virtualminAliasManifest(t, strings.Repeat("invalid\n", 497)+
+		"first.test\tshop.test\nother.test\tmissing.test\nsecond.test\tshop.test\nlast.test\tshop.test\n")
+	aliases := &virtualminAliasRecorder{}
+	var checked []string
+	deps := virtualminAliasDeps{
+		Domains: virtualminAliasDomains{domain: &models.Domain{Name: "shop.test", UserID: "owner"}},
+		Aliases: aliases,
+		Check: func(_ context.Context, _ *models.Domain, name string) (string, error) {
+			return "checked." + name, nil
+		},
+		Suffix: func(_ context.Context, name, _ string) (string, bool, error) {
+			checked = append(checked, name)
+			return "", false, nil
+		},
+		Now: time.Now,
+	}
+	got := virtualminImportAliases(context.Background(), deps, p, "owner")
+	want := []string{
+		"virtualmin_alias_not_created:other.test: target domain not imported for this account",
+		"virtualmin_aliases: created=2 (checked.first.test→shop.test, checked.second.test→shop.test) not_created=1",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notes = %q, want %q", got, want)
+	}
+	if len(aliases.rows) != 2 || !slices.Equal(checked, []string{"checked.first.test", "checked.second.test"}) ||
+		aliases.rows[0].Hostname != checked[0] || aliases.rows[1].Hostname != checked[1] {
+		t.Fatalf("suffix checks = %q, created = %v", checked, aliases.rows)
+	}
+}
+
+func TestVirtualminImportAliasesNoValidInput(t *testing.T) {
+	invalidUser := virtualminAliasManifest(t, "old-shop.test\tshop.test\n")
+	invalidUser.SourceUser = "bad/../cpmove-shop"
+	for name, parsed := range map[string]*cpanel.ParsedTarball{
+		"nil":          nil,
+		"invalid user": invalidUser,
+		"missing file": {ExtractDir: t.TempDir(), SourceUser: "shop"},
+		"bad lines":    virtualminAliasManifest(t, "old.test\nbad/name\tshop.test\nold.test\tbad/name\nSHOP.test\tshop.test\na.test\tb.test\tc.test\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := virtualminImportAliases(context.Background(), virtualminAliasDeps{}, parsed, "owner"); got != nil {
+				t.Fatalf("notes = %q, want nil", got)
+			}
+		})
 	}
 }
 

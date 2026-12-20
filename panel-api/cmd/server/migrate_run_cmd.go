@@ -1686,6 +1686,9 @@ func cpanelRestoreCallback(
 				p.criticals = append(p.criticals, "domain create failed: "+f)
 			}
 			warnings = append(warnings, domainsRes.Skipped...)
+			if job.SourceKind == models.MigrationSourceVirtualmin {
+				warnings = append(warnings, virtualminImportAliases(ctx, newVirtualminAliasDeps(sharedDB), p.parsed, p.targetUserID)...)
+			}
 		} else {
 			warnings = append(warnings, "websites: skipped (websites disabled in plan) — no home/docroot or domain import")
 		}
