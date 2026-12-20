@@ -201,6 +201,91 @@ describe("GH #1649 — AppSec exclusions panel", () => {
     expect(mocked.post.mock.calls[0][1]).toMatchObject({ rule_id: "941100", wp_login_only: true });
   });
 
+  it("renders narrowing conditions and expiry state in the rule cell", async () => {
+    const now = Date.now();
+    mocked.get.mockImplementation(async (url: string) => {
+      if (url === EVENTS) return { data: eventsBody };
+      if (url === EXCLUSIONS) return { data: { data: [
+        { ...exclusionsBody.data[0], user_agent: "ExampleClient/1", ua_match: "prefix", arg_name: "rest_route", arg_prefix: "/wp/", expires_at: new Date(now - 60_000).toISOString() },
+        { ...exclusionsBody.data[1], expires_at: new Date(now + 60_000).toISOString() },
+      ], total: 2 } };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    renderPanel();
+    const row = (await screen.findByText("forum.example.com")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("UA ^= ExampleClient/1")).toBeInTheDocument();
+    expect(within(row).getByText("rest_route ^= /wp/")).toBeInTheDocument();
+    expect(within(row).getByText("expired")).toBeInTheDocument();
+    const futureRow = (await screen.findByText("cloud.example.com")).closest("tr") as HTMLElement;
+    expect(within(futureRow).getByText(/^until /)).toBeInTheDocument();
+  });
+
+  it("rejects a user agent alone on path / before posting", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));
+    fireEvent.change(await screen.findByLabelText("Host"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Path prefix"), { target: { value: "/" } });
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
+    fireEvent.click(screen.getByText("Narrow it further (optional)"));
+    fireEvent.change(await screen.findByLabelText("User agent"), { target: { value: "ExampleClient/1" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    expect(await screen.findByText(/user agent alone does not narrow/i)).toBeInTheDocument();
+    expect(mocked.post).not.toHaveBeenCalled();
+  });
+
+  it("rejects an incomplete query argument and login-gate plus user-agent before posting", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));
+    fireEvent.change(await screen.findByLabelText("Host"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Path prefix"), { target: { value: "/api/" } });
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
+    fireEvent.click(screen.getByText("Narrow it further (optional)"));
+    fireEvent.change(await screen.findByLabelText("Query argument"), { target: { value: "rest_route" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    expect(await screen.findByText(/enter a value prefix/i)).toBeInTheDocument();
+    expect(mocked.post).not.toHaveBeenCalled();
+  });
+
+  it("rejects a WordPress login gate combined with a user agent", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));
+    fireEvent.change(await screen.findByLabelText("Host"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Path prefix"), { target: { value: "/api/" } });
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
+    fireEvent.click(screen.getByText("Narrow it further (optional)"));
+    fireEvent.change(await screen.findByLabelText("User agent"), { target: { value: "ExampleClient/1" } });
+    fireEvent.click(screen.getByLabelText("Only for logged-in WordPress saves"));
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    expect(await screen.findByText(/cannot be combined with a user agent/i)).toBeInTheDocument();
+    expect(mocked.post).not.toHaveBeenCalled();
+  });
+
+  it("posts all narrowing fields with an ISO expiry", async () => {
+    mocked.post.mockResolvedValue({ data: { exclusion: { id: "01HXE" }, apply: { changed: true } } });
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));
+    fireEvent.change(await screen.findByLabelText("Host"), { target: { value: " example.com " } });
+    fireEvent.change(screen.getByLabelText("Path prefix"), { target: { value: "/api/" } });
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "942100" } });
+    fireEvent.click(screen.getByText("Narrow it further (optional)"));
+    fireEvent.change(await screen.findByLabelText("User agent"), { target: { value: " ExampleClient/1 " } });
+    fireEvent.change(await screen.findByLabelText("Query argument"), { target: { value: "rest_route" } });
+    fireEvent.change(await screen.findByLabelText("Value starts with"), { target: { value: " /wp/v1/ " } });
+    const expiry = (await screen.findByLabelText("Expires")) as HTMLInputElement;
+    fireEvent.change(expiry, { target: { value: "2027-01-02 03:04:05" } });
+    fireEvent.keyDown(expiry, { key: "Enter", code: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    await waitFor(() => expect(mocked.post).toHaveBeenCalledTimes(1));
+    expect(mocked.post.mock.calls[0][1]).toMatchObject({
+      host: "example.com",
+      user_agent: "ExampleClient/1",
+      ua_match: "prefix",
+      arg_name: "rest_route",
+      arg_prefix: "/wp/v1/",
+      expires_at: new Date("2027-01-02T03:04:05").toISOString(),
+    });
+  });
+
   it("warns that the login gate does not protect an SQL injection rule", async () => {
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: /Add exclusion/i }));

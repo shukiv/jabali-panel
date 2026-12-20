@@ -9,6 +9,9 @@ import {
   EXCLUSION_RULE_RE,
   exclusionNoteForbidden,
   exclusionPathForbidden,
+  exclusionArgNameInvalid,
+  exclusionArgPrefixForbidden,
+  exclusionUserAgentForbidden,
   hostForExclusion,
   loginGateRisky,
   pathForExclusion,
@@ -110,6 +113,24 @@ describe("exclusionPathForbidden / exclusionNoteForbidden", () => {
     for (const ok of ["/wp-json/x/", "/a: b #c/it's/", "אתר הלקוח café"]) {
       expect(exclusionPathForbidden(ok), ok).toBe(false);
       expect(exclusionNoteForbidden(ok), ok).toBe(false);
+    }
+  });
+});
+
+describe("AppSec narrowing validators", () => {
+  it("validates argument names, prefixes, rest_route and user agents", () => {
+    expect(exclusionArgNameInvalid("rest_route")).toBe(false);
+    expect(exclusionArgNameInvalid("a__b")).toBe(true);
+    expect(exclusionArgNameInvalid("A")).toBe(true);
+    expect(exclusionArgNameInvalid("a".repeat(65))).toBe(true);
+    expect(exclusionArgPrefixForbidden("/wp/v1/")).toBe(false);
+    for (const bad of ["a b", 'a"b', "a\\b", "%{x", "a/../b", "a\nb", "x".repeat(257)]) {
+      expect(exclusionArgPrefixForbidden(bad)).toBe(true);
+    }
+    expect(exclusionArgPrefixForbidden("route", "rest_route")).toBe(true);
+    expect(exclusionUserAgentForbidden("Example/1.0")).toBe(false);
+    for (const bad of ["ab", 'a"b', "a\\b", "%{x", "a\nb", "x".repeat(129)]) {
+      expect(exclusionUserAgentForbidden(bad)).toBe(true);
     }
   });
 });

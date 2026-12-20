@@ -613,6 +613,11 @@ export type AppSecExclusion = {
   note: string;
   /** Rule dropped only for POSTs carrying a WordPress login cookie. */
   wp_login_only: boolean;
+  user_agent: string;
+  ua_match: string;
+  arg_name: string;
+  arg_prefix: string;
+  expires_at: string | null;
   created_at: string;
   updated_at: string;
   /** Set on a row the panel manages for an app install: Flarum (GH #1650),
@@ -635,6 +640,11 @@ export type AddAppSecExclusionInput = {
   rule_id: string;
   note: string;
   wp_login_only: boolean;
+  user_agent: string;
+  ua_match: string;
+  arg_name: string;
+  arg_prefix: string;
+  expires_at?: string | null;
 };
 
 const APPSEC_EXCLUSIONS_KEY = ["security", "crowdsec", "appsec", "exclusions"];
