@@ -626,6 +626,7 @@ failed stage. Already-done stages are skipped.`,
 					return failJob(verr)
 				}
 				parsed = vp
+				parseNotes = virtualminReportNotes(vp)
 			case models.MigrationSourceHestia:
 				// Hestia tar at /var/lib/jabali-migrations/<id>/
 				// <user>.<ts>.tar (or .tar.gz). Hestia parser produces

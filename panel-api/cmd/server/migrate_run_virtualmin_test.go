@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -117,6 +118,28 @@ func TestVirtualminParsedRejectsInvalidSourceUser(t *testing.T) {
 	}
 	if parseCalls != 0 {
 		t.Fatalf("archive parser called %d times for invalid account names", parseCalls)
+	}
+}
+
+func TestVirtualminReportNotes(t *testing.T) {
+	if got := virtualminReportNotes(nil); got != nil {
+		t.Fatalf("virtualminReportNotes(nil) = %#v, want nil", got)
+	}
+	original := []string{
+		"parse_x:a",
+		"virtualmin_ssl_skipped:shop.test",
+		"other:b",
+		"virtualmin_alias_not_imported:a.test->b.test",
+	}
+	p := &cpanel.ParsedTarball{Skipped: slices.Clone(original)}
+	out := virtualminReportNotes(p)
+	if want := []string{original[1], original[3]}; !slices.Equal(out, want) {
+		t.Fatalf("virtualminReportNotes = %q, want %q", out, want)
+	}
+	out[0] = "x"
+	out = append(out, "y")
+	if !slices.Equal(p.Skipped, original) {
+		t.Fatalf("modifying report notes %q changed Skipped to %q, want %q", out, p.Skipped, original)
 	}
 }
 

@@ -24,8 +24,8 @@ Jabali connects to Virtualmin over live SSH as `root`. Each top-level virtual se
 
 ## What is not migrated
 
-- **Alias servers** — Add these by hand in Jabali. The importer records an alias and its target as `virtualmin_alias_not_imported:<alias>-><real>` when the target belongs to the account.
-- **PostgreSQL databases** — Jabali skips them and flags them during analysis.
+- **Alias servers** — Add these by hand in Jabali. When the target belongs to the account, the job's restore warnings list the alias and its target as `virtualmin_alias_not_imported:<alias>-><real>`.
+- **PostgreSQL databases** — Jabali skips these databases. Look for `virtualmin_postgres_skipped` in the job's restore warnings.
 - **Forwarders to programs or files** — Jabali skips these targets and records the forwarding address. It also omits `postmaster`, `webmaster`, `abuse` and `hostmaster` forwards that go only to server owners.
 
 ## What you need on the source
@@ -40,11 +40,11 @@ Jabali uses Virtualmin's read-only list commands. It leaves the source accounts 
 2. Enter the source host, SSH port, `root` and the SSH credentials. Click **Next: discover accounts**.
 3. Select the accounts to move and continue to **Review**.
 4. Choose whether to include mailboxes, DNS zones, SSL certificates and cron jobs. Review **Carry over source passwords**, then click **Create batch**.
-5. Open each job. Under **Restore summary**, expand **Raw manifest_json** to check for skipped databases and password resets. Compare the domains and forwarders with Virtualmin. Add missing aliases and check SSL after pointing DNS at Jabali.
+5. Open each job. Under **Restore summary**, check **N warnings during restore** for skipped databases, required password resets and Virtualmin export notes. Compare the domains and forwarders with Virtualmin. Add missing aliases and check SSL after pointing DNS at Jabali.
 
 ## Report notes
 
-The importer records skipped items as `virtualmin_<code>:<detail>`. These export notes do not currently appear in the wizard's job report.
+On the job page, Virtualmin export notes appear as `virtualmin_<code>:<detail>` in **N warnings during restore** under **Restore summary**.
 
 | Code | Meaning |
 |---|---|

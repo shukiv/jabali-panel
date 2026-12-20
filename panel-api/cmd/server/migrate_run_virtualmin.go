@@ -80,6 +80,19 @@ func virtualminParsed(extractDir string, job *models.MigrationJob, target string
 	return parsed, nil
 }
 
+func virtualminReportNotes(p *cpanel.ParsedTarball) []string {
+	if p == nil {
+		return nil
+	}
+	notes := make([]string, 0, len(p.Skipped))
+	for _, note := range p.Skipped {
+		if strings.HasPrefix(note, "virtualmin_") {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
 func stripVirtualminControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
