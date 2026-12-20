@@ -115,7 +115,7 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 			if row.WPLoginOnly {
 				details = append(details, "only POSTs with a cookie named wordpress_logged_in_*; the login itself is not checked")
 			}
-			conditions := exclusionConditionsText(appseccfg.ExclusionOf(*row))
+			conditions := exclusionConditionsText(appsecops.ExclusionOf(row))
 			if conditions != "-" {
 				details = append(details, "conditions: "+conditions)
 			}
@@ -141,7 +141,7 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ruleID, "rule", "", "CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)")
 	cmd.Flags().StringVar(&note, "note", "", "why this exclusion exists")
 	cmd.Flags().StringVar(&userAgent, "user-agent", "", "require a matching User-Agent header; the client chooses it, so this never narrows on its own")
-	cmd.Flags().StringVar(&uaMatch, "ua-match", "prefix", "user-agent match: prefix or exact")
+	cmd.Flags().StringVar(&uaMatch, "ua-match", "", "prefix or exact; prefix when --user-agent is set")
 	cmd.Flags().StringVar(&argName, "arg", "", "require this query argument (also required with --uri-prefix /)")
 	cmd.Flags().StringVar(&argPrefix, "arg-prefix", "", "require the query argument value to begin with this text")
 	cmd.Flags().StringVar(&until, "until", "", "expiry as YYYY-MM-DD (through that UTC day) or RFC3339")
