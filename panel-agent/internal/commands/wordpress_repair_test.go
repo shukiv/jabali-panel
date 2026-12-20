@@ -1,0 +1,314 @@
+package commands
+
+import (
+	"crypto/md5" // #nosec G501 -- test fixture checksum
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+)
+
+const repairULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
+func repairMD5(b []byte) string { h := md5.Sum(b); return hex.EncodeToString(h[:]) }
+
+func repairSetup(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := wpSite(t, files)
+	prevRoot, prevLookup, prevChown, prevFchown := wpRepairQuarantineRoot, wpRepairLookupUser, wpRepairChown, wpRepairFchown
+	wpRepairQuarantineRoot = filepath.Join(t.TempDir(), "quarantine")
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wpRepairLookupUser = func(string) (*user.User, error) { return current, nil }
+	wpRepairChown = func(p string, _, _ int) error { return os.Chown(p, os.Getuid(), os.Getgid()) }
+	wpRepairFchown = func(f *os.File, _, _ int) error { return f.Chown(os.Getuid(), os.Getgid()) }
+	t.Cleanup(func() {
+		wpRepairQuarantineRoot = prevRoot
+		wpRepairLookupUser = prevLookup
+		wpRepairChown = prevChown
+		wpRepairFchown = prevFchown
+	})
+	return root
+}
+
+func repairParams(root, p string, content []byte, expect string) agentwire.WPIntegrityRepairParams {
+	return agentwire.WPIntegrityRepairParams{InstallPath: root, OSUser: "tu", RepairID: repairULID, Version: "7.2", Files: []agentwire.WPRepairFile{{Path: p, MD5: repairMD5(content), Expect: expect, Content: content}}}
+}
+
+func repairCall(t *testing.T, p agentwire.WPIntegrityRepairParams) (agentwire.WPIntegrityRepairReport, error) {
+	t.Helper()
+	got, err := callWP(t, wpIntegrityRepairHandler, p)
+	if err != nil {
+		return agentwire.WPIntegrityRepairReport{}, err
+	}
+	return got.(agentwire.WPIntegrityRepairReport), nil
+}
+
+func TestWPRepair_ReplacesAndQuarantinesOriginal(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/load.php": "old infected"})
+	target := filepath.Join(root, "wp-includes/load.php")
+	if err := os.Chmod(target, 0o4755); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("official core")
+	got, err := repairCall(t, repairParams(root, "wp-includes/load.php", want, agentwire.WPIssueModified))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Files[0].Outcome != agentwire.WPRepairReplaced {
+		t.Fatalf("report %+v", got)
+	}
+	b, err := os.ReadFile(target)
+	if err != nil || string(b) != string(want) {
+		t.Fatalf("target %q %v", b, err)
+	}
+	st, err := os.Stat(target)
+	if err != nil || st.Mode().Perm() != 0o644 || st.Mode()&os.ModeSetuid != 0 {
+		t.Fatalf("mode %v %v", st, err)
+	}
+	base := filepath.Join(wpRepairQuarantineRoot, "tu", repairULID)
+	for _, p := range []string{wpRepairQuarantineRoot, filepath.Join(wpRepairQuarantineRoot, "tu"), base, filepath.Join(base, "files"), filepath.Join(base, "files", "wp-includes")} {
+		if st, e := os.Stat(p); e != nil || st.Mode().Perm() != 0o700 {
+			t.Errorf("quarantine directory %s mode/stat %v %v", p, st, e)
+		}
+	}
+	old, err := os.ReadFile(filepath.Join(base, "files", "wp-includes/load.php"))
+	if err != nil || string(old) != "old infected" {
+		t.Fatalf("quarantine %q %v", old, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(base, "manifest.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, e := os.Stat(filepath.Join(base, "files", "wp-includes/load.php")); e != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("quarantined file mode/stat %v %v", st, e)
+	}
+	if st, e := os.Stat(filepath.Join(base, "manifest.jsonl")); e != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("manifest mode/stat %v %v", st, e)
+	}
+	var m wpRepairManifest
+	if err = json.Unmarshal([]byte(strings.TrimSpace(string(manifest))), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Path != "wp-includes/load.php" || m.MD5 != repairMD5([]byte("old infected")) || m.Size != 12 {
+		t.Fatalf("manifest %+v", m)
+	}
+}
+
+func TestWPRepair_CreatedAndAlreadyOK(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/same.php": "official"})
+	want := []byte("official")
+	got, err := repairCall(t, repairParams(root, "wp-includes/deep/created.php", want, agentwire.WPIssueMissing))
+	if err != nil || got.Files[0].Outcome != agentwire.WPRepairCreated {
+		t.Fatalf("created %+v %v", got, err)
+	}
+	if b, e := os.ReadFile(filepath.Join(root, "wp-includes/deep/created.php")); e != nil || string(b) != "official" {
+		t.Fatalf("file %q %v", b, e)
+	}
+	p := repairParams(root, "wp-includes/same.php", want, agentwire.WPIssueModified)
+	before, _ := os.Stat(filepath.Join(root, "wp-includes/same.php"))
+	got, err = repairCall(t, p)
+	after, _ := os.Stat(filepath.Join(root, "wp-includes/same.php"))
+	if err != nil || got.Files[0].Outcome != agentwire.WPRepairAlreadyOK || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("already ok %+v %v", got, err)
+	}
+	if _, e := os.Stat(filepath.Join(wpRepairQuarantineRoot, "tu", repairULID)); !os.IsNotExist(e) {
+		t.Fatalf("unexpected quarantine entry: %v", e)
+	}
+}
+
+func TestWPRepair_RefusalsAndChangedState(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "index.php": "unchanged", "wp-includes/missing-expected.php": ""})
+	files := []agentwire.WPRepairFile{
+		{Path: "wp-config.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "wp-content/plugins/x.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: ".htaccess", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "wp-includes/.user.ini", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "../x.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "/etc/x.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "wp-admin/../wp-config.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "wp-includes/no.php", MD5: repairMD5([]byte("new")), Expect: "unexpected", Content: []byte("new")},
+		{Path: "index.php", MD5: strings.Repeat("0", 32), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+		{Path: "wp-includes/gone.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")},
+	}
+	files = append(files, agentwire.WPRepairFile{Path: "bad\x00path.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueModified, Content: []byte("new")})
+	files = append(files, agentwire.WPRepairFile{Path: "index.php", MD5: repairMD5([]byte("new")), Expect: agentwire.WPIssueMissing, Content: []byte("new")})
+	p := agentwire.WPIntegrityRepairParams{InstallPath: root, OSUser: "tu", RepairID: repairULID, Version: "7.2", Files: files}
+	got, err := repairCall(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range got.Files {
+		if r.Reason != agentwire.WPRepairNotAllowed {
+			if i == 8 && r.Reason == agentwire.WPRepairChecksumMismatch {
+				continue
+			}
+			if i == 9 && r.Reason == agentwire.WPRepairChanged {
+				continue
+			}
+			if i == 11 && r.Reason == agentwire.WPRepairChanged {
+				continue
+			}
+			t.Errorf("file %q reason %q", r.Path, r.Reason)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "index.php")); string(b) != "unchanged" {
+		t.Fatal("refused target changed")
+	}
+}
+
+func TestWPRepair_VersionFallbackAndWholeCallChecks(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/version-copy.php": "old"})
+	want := []byte("official")
+	p := repairParams(root, "wp-includes/version-copy.php", want, agentwire.WPIssueModified)
+	p.Version = "old"
+	if _, err := callWP(t, wpIntegrityRepairHandler, repairMustJSON(t, p)); err == nil {
+		t.Fatal("version mismatch accepted")
+	}
+	p = repairParams(root, "index.php", want, agentwire.WPIssueMissing)
+	p.Locale = "de_DE"
+	if _, err := callWP(t, wpIntegrityRepairHandler, repairMustJSON(t, p)); err == nil {
+		t.Fatal("locale mismatch accepted")
+	}
+	p = repairParams(root, "wp-includes/version.php", []byte(versionPHP+"// official\n"), agentwire.WPIssueModified)
+	p.CoreLocaleFallback = true
+	got, err := repairCall(t, p)
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairNotAllowed {
+		t.Fatalf("fallback %+v %v", got, err)
+	}
+	p.CoreLocaleFallback = false
+	got, err = repairCall(t, p)
+	if err != nil || got.Files[0].Outcome != agentwire.WPRepairReplaced {
+		t.Fatalf("version.php allowed without fallback: %+v %v", got, err)
+	}
+	for _, id := range []string{"../x", "01arz3ndektsv4rrffq69g5fav", "01ARZ3NDEKTSV4RRFFQ69G5FA"} {
+		p = repairParams(root, "index.php", want, agentwire.WPIssueMissing)
+		p.RepairID = id
+		if _, err := callWP(t, wpIntegrityRepairHandler, repairMustJSON(t, p)); err == nil {
+			t.Errorf("accepted ID %q", id)
+		}
+	}
+	p = repairParams(root, "index.php", want, agentwire.WPIssueMissing)
+	p.Files = make([]agentwire.WPRepairFile, 2)
+	for i := range p.Files {
+		p.Files[i] = agentwire.WPRepairFile{Content: make([]byte, 3<<20)}
+	}
+	if _, err := callWP(t, wpIntegrityRepairHandler, repairMustJSON(t, p)); err == nil {
+		t.Fatal("accepted over 5 MiB batch")
+	}
+}
+
+func TestWPRepair_ParentSymlinkAndTooLarge(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	outside := t.TempDir()
+	_ = os.Symlink(outside, filepath.Join(root, "wp-admin"))
+	got, err := repairCall(t, repairParams(root, "wp-admin/evil.php", []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("parent symlink %+v %v", got, err)
+	}
+	large := make([]byte, wpRepairMaxFileBytes+1)
+	p := repairParams(root, "wp-includes/large.php", large, agentwire.WPIssueMissing)
+	got, err = repairCall(t, p)
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairTooLarge {
+		t.Fatalf("large file %+v %v", got, err)
+	}
+	largeTarget := filepath.Join(root, "wp-includes", "huge.php")
+	f, e := os.Create(largeTarget)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = f.Truncate(wpRepairMaxOriginalBytes + 1); e != nil {
+		_ = f.Close()
+		t.Fatal(e)
+	}
+	if e = f.Close(); e != nil {
+		t.Fatal(e)
+	}
+	got, err = repairCall(t, repairParams(root, "wp-includes/huge.php", []byte("official"), agentwire.WPIssueModified))
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairTooLarge {
+		t.Fatalf("large original %+v %v", got, err)
+	}
+}
+
+func repairMustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, e := json.Marshal(v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return b
+}
+
+func TestWPRepair_SymlinkAndFIFORefusals(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	outside := filepath.Join(t.TempDir(), "outside.php")
+	_ = os.WriteFile(outside, []byte("keep"), 0o644)
+	_ = os.Symlink(outside, filepath.Join(root, "wp-includes/link.php"))
+	if err := syscall.Mkfifo(filepath.Join(root, "wp-includes/fifo.php"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"wp-includes/link.php", "wp-includes/fifo.php"} {
+		got, err := repairCall(t, repairParams(root, p, []byte("official"), agentwire.WPIssueModified))
+		if err != nil || got.Files[0].Reason != agentwire.WPRepairNotRegular {
+			t.Fatalf("%s: %+v %v", p, got, err)
+		}
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" {
+		t.Fatal("outside symlink target changed")
+	}
+}
+
+func TestWPRepair_PrunesExpiredULIDs(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	u := filepath.Join(wpRepairQuarantineRoot, "tu")
+	old := filepath.Join(u, "01ARZ3NDEKTSV4RRFFQ69G5FAW")
+	recent := filepath.Join(u, "01ARZ3NDEKTSV4RRFFQ69G5FAX")
+	other := filepath.Join(u, "keep-me")
+	for _, p := range []string{old, recent, other} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Chtimes(old, time.Now().Add(-31*24*time.Hour), time.Now().Add(-31*24*time.Hour))
+	_ = os.Chtimes(recent, time.Now().Add(-24*time.Hour), time.Now().Add(-24*time.Hour))
+	_, err := repairCall(t, repairParams(root, "index.php", []byte("x"), agentwire.WPIssueMissing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{old} {
+		if _, e := os.Stat(p); !os.IsNotExist(e) {
+			t.Errorf("old folder retained: %v", e)
+		}
+	}
+	for _, p := range []string{recent, other} {
+		if _, e := os.Stat(p); e != nil {
+			t.Errorf("folder removed: %s %v", p, e)
+		}
+	}
+}
+
+func TestWPRepair_NoTemporaryFiles(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/a.php": "old"})
+	_, err := repairCall(t, repairParams(root, "wp-includes/a.php", []byte("new"), agentwire.WPIssueModified))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
+		if e == nil && strings.HasPrefix(d.Name(), ".jabali-repair-") {
+			t.Errorf("left temporary file %s", p)
+		}
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

@@ -14,7 +14,54 @@ package agentwire
 const (
 	WPIntegrityInventoryCmd = "wordpress.integrity_inventory"
 	WPIntegrityCompareCmd   = "wordpress.integrity_compare"
+	WPIntegrityRepairCmd    = "wordpress.integrity_repair"
 )
+
+// WPRepairFile is one checksum-verified official core file.
+type WPRepairFile struct {
+	Path    string `json:"path"`
+	MD5     string `json:"md5"`
+	Expect  string `json:"expect"`
+	Content []byte `json:"content"`
+}
+
+// WPIntegrityRepairParams carries one bounded repair batch.
+type WPIntegrityRepairParams struct {
+	InstallPath        string         `json:"install_path"`
+	OSUser             string         `json:"os_user"`
+	RepairID           string         `json:"repair_id"`
+	Version            string         `json:"version"`
+	Locale             string         `json:"locale,omitempty"`
+	CoreLocaleFallback bool           `json:"core_locale_fallback,omitempty"`
+	Files              []WPRepairFile `json:"files"`
+}
+
+const (
+	WPRepairReplaced  = "replaced"
+	WPRepairCreated   = "created"
+	WPRepairAlreadyOK = "already_ok"
+	WPRepairRefused   = "refused"
+)
+
+const (
+	WPRepairNotAllowed       = "not_allowed"
+	WPRepairChecksumMismatch = "checksum_mismatch"
+	WPRepairNotRegular       = "not_regular"
+	WPRepairUnsafePath       = "unsafe_path"
+	WPRepairTooLarge         = "too_large"
+	WPRepairQuarantineFailed = "quarantine_failed"
+	WPRepairChanged          = "changed_since_check"
+)
+
+type WPRepairFileResult struct {
+	Path    string `json:"path"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+type WPIntegrityRepairReport struct {
+	Files []WPRepairFileResult `json:"files"`
+}
 
 // WPIntegrityInventoryParams names the install. InstallPath must sit in the
 // home of OSUser.
