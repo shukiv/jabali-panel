@@ -7,9 +7,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/stretchr/testify/require"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -80,6 +86,59 @@ func TestListAppSecExclusions_TableNamesTheManagingInstall(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestListAppSecExclusions_TableShowsConditionsAndExpiry(t *testing.T) {
+	past := time.Now().Add(-time.Hour)
+	future := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	d := appsecops.Deps{Exclusions: &fsExcl{rows: []models.CRSRuleExclusion{
+		{ID: "plain", Host: "example.com", URIPrefix: "/x/", RuleID: "932130"},
+		{ID: "conditioned", Host: "example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "WPVibe/", UAMatch: "exact", ArgName: "rest_route", ArgPrefix: "/v1/", ExpiresAt: &future},
+		{ID: "expired", Host: "example.com", URIPrefix: "/x/", RuleID: "932130", ExpiresAt: &past},
+	}}}
+	var out bytes.Buffer
+	if err := listAppSecExclusions(context.Background(), d, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"CONDITIONS", "UNTIL", "plain", "conditioned", "expired", "ua==WPVibe/ rest_route^=/v1/", future.Format(time.RFC3339), "-", "expired"} {
+		if !strings.Contains(out.String(), text) {
+			t.Errorf("table missing %q:\n%s", text, out.String())
+		}
+	}
+}
+
+func TestParseExclusionUntil(t *testing.T) {
+	day, err := parseExclusionUntil("2027-02-03")
+	if err != nil || !day.Equal(time.Date(2027, 2, 4, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("date parsed as %v, %v", day, err)
+	}
+	stamp, err := parseExclusionUntil("2027-02-03T04:05:06+02:00")
+	if err != nil || stamp.Format(time.RFC3339) != "2027-02-03T04:05:06+02:00" {
+		t.Fatalf("RFC3339 parsed as %v, %v", stamp, err)
+	}
+	if _, err := parseExclusionUntil("garbage"); err == nil {
+		t.Fatal("garbage expiry accepted")
+	}
+	for _, value := range []time.Time{time.Now().Add(-time.Hour), time.Now().Add(30 * time.Second)} {
+		if err := appsecops.CheckExpiry(appseccfg.Exclusion{ExpiresAt: &value}, time.Now()); err == nil {
+			t.Errorf("expiry %s accepted", value)
+		}
+	}
+}
+
+func TestAppSecExclusionAddStoresEveryConditionFlag(t *testing.T) {
+	_, mock := wafDetectCLIDB(t)
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `crs_rule_exclusions` ORDER BY host asc, uri_prefix asc, rule_id asc")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "host", "uri_prefix", "rule_id", "note", "wp_login_only", "user_agent", "ua_match", "arg_name", "arg_prefix", "expires_at", "created_at", "updated_at"}))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `crs_rule_exclusions`")).
+		WithArgs(sqlmock.AnyArg(), "example.com", "/", "932130", "", false, "WPVibe/", "exact", "rest_route", "/wpvibe/v1/", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	cmd := newAppSecExclusionAddCmd()
+	cmd.SetArgs([]string{"--host", "example.com", "--uri-prefix", "/", "--user-agent", "WPVibe/", "--ua-match", "exact", "--arg", "rest_route", "--arg-prefix", "/wpvibe/v1/", "--until", "2027-02-03", "--rule", "932130"})
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	require.NoError(t, cmd.Execute())
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // The command has to print through it; it needs the database, so check the

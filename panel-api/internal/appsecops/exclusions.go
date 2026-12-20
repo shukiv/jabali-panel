@@ -32,7 +32,10 @@ var ErrDuplicate = errors.New("an exclusion for this host, path and rule already
 var ErrTooMany = fmt.Errorf("the limit of %d exclusion scopes (host + path) is reached", appseccfg.MaxOperatorExclusions)
 
 // InvalidError is a ValidateExclusion refusal. Nothing was stored.
-type InvalidError struct{ Err error }
+type InvalidError struct {
+	Err        error
+	BadRequest bool
+}
 
 func (e *InvalidError) Error() string { return e.Err.Error() }
 func (e *InvalidError) Unwrap() error { return e.Err }
@@ -94,7 +97,27 @@ func CheckNewExclusion(rows []models.CRSRuleExclusion, e appseccfg.Exclusion) er
 // ExclusionOf is the rendered form of a stored row. Every writer of the
 // operator file converts through it, so none can drop the login gate.
 func ExclusionOf(r models.CRSRuleExclusion) appseccfg.Exclusion {
-	return appseccfg.Exclusion{Host: r.Host, URIPrefix: r.URIPrefix, RuleID: r.RuleID, Note: r.Note, WPLoginOnly: r.WPLoginOnly}
+	return appseccfg.Exclusion{
+		Host: r.Host, URIPrefix: r.URIPrefix, RuleID: r.RuleID, Note: r.Note, WPLoginOnly: r.WPLoginOnly,
+		UserAgent: r.UserAgent, UAMatch: r.UAMatch, ArgName: r.ArgName, ArgPrefix: r.ArgPrefix, ExpiresAt: r.ExpiresAt,
+	}
+}
+
+// RowOf is the stored form of an exclusion. Every writer uses it so no field
+// can be lost between validation and persistence.
+func RowOf(id string, e appseccfg.Exclusion) models.CRSRuleExclusion {
+	return models.CRSRuleExclusion{
+		ID: id, Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note, WPLoginOnly: e.WPLoginOnly,
+		UserAgent: e.UserAgent, UAMatch: e.UAMatch, ArgName: e.ArgName, ArgPrefix: e.ArgPrefix, ExpiresAt: e.ExpiresAt,
+	}
+}
+
+// CheckExpiry refuses expiries less than one minute from now.
+func CheckExpiry(e appseccfg.Exclusion, now time.Time) error {
+	if e.ExpiresAt != nil && e.ExpiresAt.Before(now.Add(time.Minute)) {
+		return errors.New("expiry must be in the future")
+	}
+	return nil
 }
 
 func viewOf(r models.CRSRuleExclusion) ExclusionView {
@@ -141,7 +164,10 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 	}
 	e := appseccfg.NormalizeExclusion(in)
 	if err := appseccfg.ValidateExclusion(e); err != nil {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err}
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err, BadRequest: appseccfg.HasCondition(e)}
+	}
+	if err := CheckExpiry(e, time.Now()); err != nil {
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err, BadRequest: true}
 	}
 	if err := checkColumnLengths(e); err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, &InvalidError{Err: err}
@@ -158,10 +184,7 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, err
 	}
 
-	row := models.CRSRuleExclusion{
-		ID: ids.NewULID(), Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note,
-		WPLoginOnly: e.WPLoginOnly,
-	}
+	row := RowOf(ids.NewULID(), e)
 	if err := d.Exclusions.Create(ctx, &row); err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, fmt.Errorf("save exclusion: %w", err)
 	}

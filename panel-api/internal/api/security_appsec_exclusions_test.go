@@ -227,6 +227,42 @@ func TestAppSecExclusions_AddStoresAndApplies(t *testing.T) {
 	assert.True(t, body.Apply.Reloaded)
 }
 
+func TestAppSecExclusions_AddConditionsEchoesFields(t *testing.T) {
+	m := okApply(agent.NewMockClient())
+	store := &wafExclStore{}
+	r := appsecExclRouter(t, m, store, true)
+	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	rec := appsecDo(r, http.MethodPost, appsecBase+"/exclusions", `{"host":"example.com","uri_prefix":"/","rule_id":"932130","user_agent":"WPVibe/","ua_match":"prefix","arg_name":"rest_route","arg_prefix":"/wpvibe/v1/","expires_at":"`+expires+`"}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Len(t, store.rows, 1)
+	row := store.rows[0]
+	assert.Equal(t, "WPVibe/", row.UserAgent)
+	assert.Equal(t, "prefix", row.UAMatch)
+	assert.Equal(t, "rest_route", row.ArgName)
+	assert.Equal(t, "/wpvibe/v1/", row.ArgPrefix)
+	require.NotNil(t, row.ExpiresAt)
+	assert.Equal(t, expires, row.ExpiresAt.Format(time.RFC3339))
+	assert.Contains(t, rec.Body.String(), `"expires_at":"`+expires+`"`)
+}
+
+func TestAppSecExclusions_ConditionAndExpiryBadRequests(t *testing.T) {
+	for name, payload := range map[string]string{
+		"UA root path": `{"host":"example.com","uri_prefix":"/","rule_id":"932130","user_agent":"WPVibe/"}`,
+		"past expiry":  `{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"2020-01-01T00:00:00Z"}`,
+		"bad expiry":   `{"host":"example.com","uri_prefix":"/x/","rule_id":"932130","expires_at":"soon"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := okApply(agent.NewMockClient())
+			store := &wafExclStore{}
+			rec := appsecDo(appsecExclRouter(t, m, store, true), http.MethodPost, appsecBase+"/exclusions", payload)
+			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `"error":"invalid_exclusion"`)
+			assert.Empty(t, store.rows)
+			assert.Empty(t, m.Calls())
+		})
+	}
+}
+
 func TestAppSecExclusions_AddRefusesInvalid(t *testing.T) {
 	for name, payload := range map[string]string{
 		"no path":         `{"host":"blog.example.com","rule_id":"942100"}`,

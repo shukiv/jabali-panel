@@ -14,6 +14,8 @@ import (
 // changes; the process-local ledger starts empty on each boot.
 var PhaseAppSecOperator = Phase{Name: "crowdsec.appsec_operator", AuditInterval: time.Duration(1<<63 - 1)}
 
+var appSecOperatorNow = time.Now
+
 func (r *Reconciler) WithAppSecOperator(deps appsecops.Deps) *Reconciler {
 	r.appsecOperator = &deps
 	return r
@@ -43,6 +45,7 @@ func (r *Reconciler) reconcileAppSecOperator(ctx context.Context) {
 	for _, row := range rows {
 		exclusions = append(exclusions, appsecops.ExclusionOf(row))
 	}
+	exclusions = appseccfg.ActiveExclusions(exclusions, appSecOperatorNow())
 	// Exclusion notes render too. IDs and timestamps do not.
 	sort.Slice(exclusions, func(i, j int) bool { return fingerprint(exclusions[i]) < fingerprint(exclusions[j]) })
 	type hostMode struct{ Host, Mode string }

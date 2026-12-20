@@ -302,6 +302,7 @@ func writeCRSPluginBefore(cmd *cobra.Command) (changed bool, list []appseccfg.Ex
 			for _, e := range excl {
 				list = append(list, appsecops.ExclusionOf(e))
 			}
+			list = appseccfg.ActiveExclusions(list, time.Now())
 			modes = make([]appseccfg.HostMode, 0, len(hm))
 			for _, m := range hm {
 				modes = append(modes, appseccfg.HostMode{Host: m.Host, Mode: m.Mode, Note: m.Note})

@@ -97,3 +97,14 @@ Rule packs auto-update via `cscli hub update && cscli hub upgrade`, run by the d
 
 - [CrowdSec Decisions](./crowdsec-decisions.md) — IP-layer; AppSec is request-content layer.
 - [Removed Features](../removed-features.md) — context for the ModSecurity removal.
+
+
+### Narrowing an exclusion: user agent, query argument, expiry
+
+A User-Agent condition can require a prefix or an exact header value, but it never narrows an exclusion by itself because the client chooses its own user agent. A query argument condition requires the named query argument and can require its value to start with a prefix; argument rows are checked against PHP-style lookalike names. An optional expiry stops the exclusion at the given time; a date expires at 00:00 UTC the next day.
+
+For example, narrow rule `932130` on `example.com` to requests carrying `rest_route` values beginning with `/wpvibe/v1/`, and also require the `WPVibe/` User-Agent prefix:
+
+```sh
+jabali appsec exclusion add --host example.com --uri-prefix / --user-agent "WPVibe/" --arg rest_route --arg-prefix /wpvibe/v1/ --rule 932130
+```

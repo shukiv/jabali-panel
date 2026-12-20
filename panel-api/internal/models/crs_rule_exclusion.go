@@ -20,6 +20,12 @@ type CRSRuleExclusion struct {
 	// (appseccfg.Exclusion.WPLoginOnly). No gorm default tag: a default on a
 	// bool makes GORM skip writing false.
 	WPLoginOnly bool `gorm:"column:wp_login_only;not null" json:"wp_login_only"`
+
+	UserAgent string     `gorm:"column:user_agent;type:varchar(128);not null" json:"user_agent"`
+	UAMatch   string     `gorm:"column:ua_match;type:varchar(8);not null" json:"ua_match"`
+	ArgName   string     `gorm:"column:arg_name;type:varchar(64);not null" json:"arg_name"`
+	ArgPrefix string     `gorm:"column:arg_prefix;type:varchar(256);not null" json:"arg_prefix"`
+	ExpiresAt *time.Time `gorm:"column:expires_at" json:"expires_at"`
 }
 
 func (CRSRuleExclusion) TableName() string { return "crs_rule_exclusions" }

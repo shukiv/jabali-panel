@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -74,4 +75,23 @@ func TestReconcileAppSecOperator_AppliesOnChangeOnly(t *testing.T) {
 	m.On(appseccfg.OperatorApplyVerb, appseccfg.OperatorApplyResult{Changed: true})
 	r.reconcileAppSecOperator(ctx)
 	require.Equal(t, 4, opApplyCalls(m), "a failed apply is retried on the next tick with the same state")
+}
+
+func TestReconcileAppSecOperator_ExpiryChangesProjection(t *testing.T) {
+	oldNow := appSecOperatorNow
+	t.Cleanup(func() { appSecOperatorNow = oldNow })
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	appSecOperatorNow = func() time.Time { return now }
+	expires := now.Add(time.Minute)
+	m := agent.NewMockClient().On(appseccfg.OperatorApplyVerb, appseccfg.OperatorApplyResult{Changed: true})
+	excl := &opExcl{rows: []models.CRSRuleExclusion{{ID: "e1", Host: "example.com", URIPrefix: "/x/", RuleID: "932130", ExpiresAt: &expires}}}
+	r := New(nil, nil, m, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	r.WithAppSecOperator(appsecops.Deps{Agent: m, Exclusions: excl, HostModes: &opModes{}})
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 1, opApplyCalls(m))
+	now = expires.Add(time.Second)
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 2, opApplyCalls(m), "expiry removes the row from the hash projection and triggers one apply")
+	r.reconcileAppSecOperator(context.Background())
+	require.Equal(t, 2, opApplyCalls(m), "unchanged expired projection does not apply again")
 }

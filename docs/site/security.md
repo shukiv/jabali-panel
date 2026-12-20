@@ -385,3 +385,5 @@ or the run was interrupted after the database step, install `<keypath>.new`
 - Diff (where applicable).
 
 CLI: `jabali audit query --q db.root` searches the log; `jabali audit verify` checks its hash chain.
+
+Operator AppSec exclusions can also be narrowed by User-Agent or query argument and can have an expiry.

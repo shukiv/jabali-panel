@@ -89,16 +89,31 @@ func RegisterSecurityAppSecExclusionRoutes(rg *gin.RouterGroup, cfg SecurityAppS
 			// WPLoginOnly: drop the rule only for POSTs with a cookie named
 			// wordpress_logged_in_* (an editor saving HTML). Only the name is
 			// checked, so a risky rule family comes back with a warning.
-			WPLoginOnly bool `json:"wp_login_only"`
+			WPLoginOnly bool    `json:"wp_login_only"`
+			UserAgent   string  `json:"user_agent"`
+			UAMatch     string  `json:"ua_match"`
+			ArgName     string  `json:"arg_name"`
+			ArgPrefix   string  `json:"arg_prefix"`
+			ExpiresAt   *string `json:"expires_at"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "invalid_json"})
 			return
 		}
 		extendWriteDeadline(c, appsecExclusionWriteBudget)
+		var expiresAt *time.Time
+		if body.ExpiresAt != nil && *body.ExpiresAt != "" {
+			parsed, parseErr := time.Parse(time.RFC3339, *body.ExpiresAt)
+			if parseErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "invalid_exclusion", "detail": "expires_at must be an RFC3339 time"})
+				return
+			}
+			expiresAt = &parsed
+		}
 		row, res, err := appsecops.AddExclusion(c.Request.Context(), d, appseccfg.Exclusion{
 			Host: body.Host, URIPrefix: body.URIPrefix, RuleID: body.RuleID, Note: body.Note,
-			WPLoginOnly: body.WPLoginOnly,
+			WPLoginOnly: body.WPLoginOnly, UserAgent: body.UserAgent, UAMatch: body.UAMatch,
+			ArgName: body.ArgName, ArgPrefix: body.ArgPrefix, ExpiresAt: expiresAt,
 		})
 		if err != nil {
 			writeAppSecExclusionError(c, err)
@@ -188,7 +203,11 @@ func writeAppSecExclusionError(c *gin.Context, err error) {
 	var applyErr *appsecops.ApplyError
 	switch {
 	case errors.As(err, &invalid):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": "error", "error": "invalid_exclusion", "detail": invalid.Error()})
+		status := http.StatusUnprocessableEntity
+		if invalid.BadRequest {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, gin.H{"status": "error", "error": "invalid_exclusion", "detail": invalid.Error()})
 	case errors.Is(err, appsecops.ErrDuplicate):
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "error": "duplicate_exclusion", "detail": err.Error()})
 	case errors.Is(err, appsecops.ErrTooMany):

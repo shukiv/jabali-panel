@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -53,10 +53,13 @@ func newAppSecExclusionCmd() *cobra.Command {
 
 func newAppSecExclusionAddCmd() *cobra.Command {
 	var host, uriPrefix, ruleID, note string
+	var userAgent, uaMatch, argName, argPrefix, until string
 	var wpLoginOnly bool
 	cmd := &cobra.Command{
-		Use:     "add",
-		Short:   "Add an exclusion (host + path + rule are all required)",
+		Use:   "add",
+		Short: "Add an exclusion (host + path or argument + rule are all required)",
+		Long: "A user agent is chosen by the client, so --user-agent never narrows an exclusion on its own. With --uri-prefix /, also set --arg.\n\n" +
+			"Example: --host example.com --uri-prefix / --user-agent \"WPVibe/\" --arg rest_route --arg-prefix /wpvibe/v1/ --rule 932130",
 		PreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
@@ -64,8 +67,22 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 
 			// Stored as the panel stores it (GH #1649), so a duplicate check
 			// compares like with like.
-			e := appseccfg.NormalizeExclusion(appseccfg.Exclusion{Host: host, URIPrefix: uriPrefix, RuleID: ruleID, Note: note, WPLoginOnly: wpLoginOnly})
+			var expiresAt *time.Time
+			if until != "" {
+				parsed, err := parseExclusionUntil(until)
+				if err != nil {
+					return err
+				}
+				expiresAt = &parsed
+			}
+			e := appseccfg.NormalizeExclusion(appseccfg.Exclusion{
+				Host: host, URIPrefix: uriPrefix, RuleID: ruleID, Note: note, WPLoginOnly: wpLoginOnly,
+				UserAgent: userAgent, UAMatch: uaMatch, ArgName: argName, ArgPrefix: argPrefix, ExpiresAt: expiresAt,
+			})
 			if err := appseccfg.ValidateExclusion(e); err != nil {
+				return err
+			}
+			if err := appsecops.CheckExpiry(e, time.Now()); err != nil {
 				return err
 			}
 			host, uriPrefix, ruleID = e.Host, e.URIPrefix, e.RuleID
@@ -78,25 +95,36 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 			if err := appsecops.CheckNewExclusion(rows, e); err != nil {
 				return err
 			}
-			row := &models.CRSRuleExclusion{
-				ID: ids.NewULID(), Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note,
-				WPLoginOnly: e.WPLoginOnly,
-			}
-			if err := crsExclRepo().Create(ctx, row); err != nil {
+			row := appsecops.RowOf(ids.NewULID(), e)
+			if err := crsExclRepo().Create(ctx, &row); err != nil {
 				return fmt.Errorf("save exclusion: %w", err)
 			}
 			cliAuditOK(ctx, "appsec.exclusion_add", "crs_rule_exclusion", row.ID, nil)
 			warning := appseccfg.LoginGateWarning(e)
 			if jsonOutput {
-				out := map[string]any{"id": row.ID, "host": host, "uri_prefix": uriPrefix, "rule_id": ruleID, "wp_login_only": row.WPLoginOnly}
+				out := map[string]any{
+					"id": row.ID, "host": host, "uri_prefix": uriPrefix, "rule_id": ruleID, "wp_login_only": row.WPLoginOnly,
+					"user_agent": row.UserAgent, "ua_match": row.UAMatch, "arg_name": row.ArgName, "arg_prefix": row.ArgPrefix, "expires_at": row.ExpiresAt,
+				}
 				if warning != "" {
 					out["warning"] = warning
 				}
 				return printJSON(out)
 			}
-			when := ""
+			var details []string
 			if row.WPLoginOnly {
-				when = " (only POSTs with a cookie named wordpress_logged_in_*; the login itself is not checked)"
+				details = append(details, "only POSTs with a cookie named wordpress_logged_in_*; the login itself is not checked")
+			}
+			conditions := exclusionConditionsText(appseccfg.ExclusionOf(*row))
+			if conditions != "-" {
+				details = append(details, "conditions: "+conditions)
+			}
+			if row.ExpiresAt != nil {
+				details = append(details, "until "+row.ExpiresAt.Format(time.RFC3339))
+			}
+			when := ""
+			if len(details) > 0 {
+				when = " (" + strings.Join(details, "; ") + ")"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(),
 				"added %s — rule %s excluded for %s%s%s\n"+
@@ -112,6 +140,11 @@ func newAppSecExclusionAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&uriPrefix, "uri-prefix", "", "URI prefix the exclusion applies to, e.g. /wp-json/x/ (required)")
 	cmd.Flags().StringVar(&ruleID, "rule", "", "CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)")
 	cmd.Flags().StringVar(&note, "note", "", "why this exclusion exists")
+	cmd.Flags().StringVar(&userAgent, "user-agent", "", "require a matching User-Agent header; the client chooses it, so this never narrows on its own")
+	cmd.Flags().StringVar(&uaMatch, "ua-match", "prefix", "user-agent match: prefix or exact")
+	cmd.Flags().StringVar(&argName, "arg", "", "require this query argument (also required with --uri-prefix /)")
+	cmd.Flags().StringVar(&argPrefix, "arg-prefix", "", "require the query argument value to begin with this text")
+	cmd.Flags().StringVar(&until, "until", "", "expiry as YYYY-MM-DD (through that UTC day) or RFC3339")
 	cmd.Flags().BoolVar(&wpLoginOnly, "wp-login-only", false,
 		"exclude the rule only for POSTs that carry a cookie named wordpress_logged_in_*, e.g. an editor saving HTML; CRS rule ids only. "+
 			"The WAF checks the cookie's name, not that the login is real, so anyone can send one: fine for XSS rules (941…), "+
@@ -158,7 +191,7 @@ func listAppSecExclusions(ctx context.Context, d appsecops.Deps, out io.Writer, 
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tHOST\tURI PREFIX\tRULE\tMANAGED BY\tWHEN\tNOTE")
+	fmt.Fprintln(w, "ID\tHOST\tURI PREFIX\tRULE\tCONDITIONS\tUNTIL\tMANAGED BY\tWHEN\tNOTE")
 	for _, r := range rows {
 		managedBy := "-"
 		if r.ManagedApp != "" {
@@ -168,9 +201,47 @@ func listAppSecExclusions(ctx context.Context, d appsecops.Deps, out io.Writer, 
 		if r.WPLoginOnly {
 			when = "wp-login POST"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Host, r.URIPrefix, r.RuleID, managedBy, when, r.Note)
+		conditions := exclusionConditionsText(appsecops.ExclusionOf(r.CRSRuleExclusion))
+		until := "-"
+		if r.ExpiresAt != nil {
+			if !r.ExpiresAt.After(time.Now()) {
+				until = "expired"
+			} else {
+				until = r.ExpiresAt.Format(time.RFC3339)
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Host, r.URIPrefix, r.RuleID, conditions, until, managedBy, when, r.Note)
 	}
 	return w.Flush()
+}
+
+func exclusionConditionsText(e appseccfg.Exclusion) string {
+	parts := make([]string, 0, 2)
+	if e.UserAgent != "" {
+		if e.UAMatch == appseccfg.UAMatchExact {
+			parts = append(parts, "ua=="+e.UserAgent)
+		} else {
+			parts = append(parts, "ua^="+e.UserAgent)
+		}
+	}
+	if e.ArgName != "" {
+		parts = append(parts, e.ArgName+"^="+e.ArgPrefix)
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, " ")
+}
+
+func parseExclusionUntil(raw string) (time.Time, error) {
+	if day, err := time.Parse("2006-01-02", raw); err == nil {
+		return day.UTC().AddDate(0, 0, 1), nil
+	}
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("until must be a YYYY-MM-DD date or RFC3339 time")
+	}
+	return parsed, nil
 }
 
 func newAppSecExclusionRmCmd() *cobra.Command {

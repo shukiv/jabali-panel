@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -92,6 +93,7 @@ func applyLocked(ctx context.Context, d Deps) (appseccfg.OperatorApplyResult, er
 	for _, r := range rows {
 		list = append(list, ExclusionOf(r))
 	}
+	list = appseccfg.ActiveExclusions(list, time.Now())
 	hm := make([]appseccfg.HostMode, 0, len(modes))
 	for _, m := range modes {
 		hm = append(hm, appseccfg.HostMode{Host: m.Host, Mode: m.Mode, Note: m.Note})
