@@ -31,6 +31,20 @@ command -v minisign >/dev/null 2>&1 || die "minisign not installed (apt install 
 command -v gh >/dev/null 2>&1 || die "gh not installed"
 [[ -f "$KEY" ]] || die "private key not found at $KEY — set JABALI_MINISIGN_KEY"
 
+# The self-check at the end must use the key the servers trust, so resolve it
+# before anything is signed or uploaded: JABALI_MINISIGN_PUB when set, else the
+# constant this checkout compiles into the panel.
+if [[ -n "${JABALI_MINISIGN_PUB:-}" ]]; then
+  [[ -f "$JABALI_MINISIGN_PUB" ]] || die "public key not found at $JABALI_MINISIGN_PUB — fix JABALI_MINISIGN_PUB"
+  verify_key=(-p "$JABALI_MINISIGN_PUB")
+else
+  pub_src="$(dirname "$0")/../panel-api/cmd/server/update_release_signature.go"
+  trusted="$(sed -n 's/^const releaseSigningPublicKey = "\(.*\)"$/\1/p' "$pub_src" 2>/dev/null || true)"
+  [[ "$trusted" =~ ^RW[A-Za-z0-9+/]{54}$ ]] \
+    || die "no valid releaseSigningPublicKey in $pub_src — set JABALI_MINISIGN_PUB; refusing to sign without a self-check"
+  verify_key=(-P "$trusted")
+fi
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -65,15 +79,10 @@ for asset in "${assets[@]}"; do
 done
 
 log "verifying the uploaded signatures against the public key"
-pub="${JABALI_MINISIGN_PUB:-$HOME/.minisign/jabali-release.pub}"
-if [[ -f "$pub" ]]; then
-  for asset in "${assets[@]}"; do
-    minisign -V -p "$pub" -m "$tmp/$asset" >/dev/null \
-      || die "self-verification failed for $asset — the release is NOT correctly signed"
-  done
-  log "all signatures verify"
-else
-  printf '\033[33mwarning:\033[0m public key not at %s — skipped self-verification\n' "$pub" >&2
-fi
+for asset in "${assets[@]}"; do
+  minisign -V "${verify_key[@]}" -m "$tmp/$asset" >/dev/null \
+    || die "self-verification failed for $asset — the release is NOT correctly signed"
+done
+log "all signatures verify"
 
 log "done. $TAG is signed."
