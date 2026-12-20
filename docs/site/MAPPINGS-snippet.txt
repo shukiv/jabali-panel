@@ -66,6 +66,7 @@
 { src: '/home/shuki/projects/jabali2/docs/site/admin/email-logs.md',                 key: 'adminEmailLogs' },
 { src: '/home/shuki/projects/jabali2/docs/site/admin/email-queue.md',                key: 'adminEmailQueue' },
 { src: '/home/shuki/projects/jabali2/docs/site/admin/hestiacp-migration.md',         key: 'adminHestiacpMigration' },
+{ src: '/home/shuki/projects/jabali2/docs/site/admin/virtualmin-migration.md',       key: 'adminVirtualminMigration' },
 { src: '/home/shuki/projects/jabali2/docs/site/admin/home.md',                       key: 'adminHome' },
 { src: '/home/shuki/projects/jabali2/docs/site/admin/hosting-packages-create.md',    key: 'adminHostingPackagesCreate' },
 { src: '/home/shuki/projects/jabali2/docs/site/admin/hosting-packages-edit.md',      key: 'adminHostingPackagesEdit' },

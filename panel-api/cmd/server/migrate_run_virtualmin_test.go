@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate/cpanel"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -70,6 +71,32 @@ func TestVirtualminParsed(t *testing.T) {
 	job.SourceUser = "other"
 	if _, err := virtualminParsed(extract, job, "target"); err == nil {
 		t.Fatal("source mismatch accepted")
+	}
+}
+
+func TestVirtualminParsedTruncatesNoteAtRuneBoundary(t *testing.T) {
+	stage := t.TempDir()
+	prefix := strings.Repeat("x", 199)
+	makeVirtualminArchive(t, stage, "shop", map[string]string{
+		"cpmove-shop/cp/shop":   "USER=shop\n",
+		"cpmove-shop/notes.txt": "ssl_skipped\t" + prefix + "é\n",
+	})
+	oldParse := parseVirtualminTarball
+	parseVirtualminTarball = func(_ string, dir string) (*cpanel.ParsedTarball, error) {
+		return cpanel.ParseTarball(filepath.Join(stage, "cpmove-shop.tar.gz"), dir)
+	}
+	t.Cleanup(func() { parseVirtualminTarball = oldParse })
+
+	p, err := virtualminParsed(filepath.Join(stage, "extracted"), &models.MigrationJob{SourceUser: "shop"}, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Skipped) != 1 {
+		t.Fatalf("Skipped = %#v", p.Skipped)
+	}
+	detail, ok := strings.CutPrefix(p.Skipped[0], "virtualmin_ssl_skipped:")
+	if !ok || !utf8.ValidString(detail) || len(detail) > 200 || detail != prefix {
+		t.Fatalf("unexpected truncated note: %q", p.Skipped[0])
 	}
 }
 

@@ -454,6 +454,7 @@ Keys follow camelCase with the leading prefix `admin` / `user`:
 | `site/admin/cpanel-migration.md` | `adminCpanelMigration` | `/docs/admin/cpanel-migration/` |
 | `site/admin/directadmin-migration.md` | `adminDirectadminMigration` | `/docs/admin/directadmin-migration/` |
 | `site/admin/hestiacp-migration.md` | `adminHestiacpMigration` | `/docs/admin/hestiacp-migration/` |
+| `site/admin/virtualmin-migration.md` | `adminVirtualminMigration` | `/docs/admin/virtualmin-migration/` |
 | `site/admin/whm-migration.md` | `adminWhmMigration` | `/docs/admin/whm-migration/` |
 | `site/admin/security.md` | `adminSecurity` | `/docs/admin/security/` |
 | `site/admin/crowdsec-decisions.md` | `adminCrowdsecDecisions` | `/docs/admin/crowdsec-decisions/` |
@@ -601,7 +602,7 @@ In `src/layouts/DocsLayout.astro`, the sidebar should mirror the page-level IA f
 - System — `adminServerSettings`, `adminServices`, `adminServerUpdates`, `adminTerminal`
 - Backups — `adminBackups`, `adminBackupDestinations`, `adminBackupSchedules`, `adminBackupRestore`, `adminBackupDownload`
 - Notifications — `adminNotificationsChannels`, `adminNotificationsEvents`, `adminNotificationsRouting`, `adminNotificationsTest`
-- Migration — `adminMigration`, `adminCpanelMigration`, `adminDirectadminMigration`, `adminHestiacpMigration`, `adminWhmMigration`
+- Migration — `adminMigration`, `adminCpanelMigration`, `adminDirectadminMigration`, `adminHestiacpMigration`, `adminVirtualminMigration`, `adminWhmMigration`
 - Support — `adminAutomationApi`, `adminSupport`
 - Auth — `adminLogin`, `adminTwoFactorChallenge`, `adminPasswordResetRequest`, `adminPasswordResetReset`
 

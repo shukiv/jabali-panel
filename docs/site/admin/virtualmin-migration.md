@@ -1,0 +1,58 @@
+# Virtualmin Migration
+
+Jabali connects to Virtualmin over live SSH as `root`. Each top-level virtual server becomes one Jabali account. Its sub-servers become additional domains of that account.
+
+## What gets migrated
+
+| Asset | Behavior |
+|---|---|
+| Website files | Jabali copies each domain's web directory (usually `public_html`) to `/home/<account>/domains/<domain>/public_html`. |
+| MySQL and MariaDB databases | Jabali dumps each database and restores it as `<account>_<database>`. If that name already exists, Jabali leaves the database in place, lists the skipped dump in the report and continues with the others. |
+| Mailboxes | Jabali copies Maildir contents with rsync. On the source, rsync runs as the owner of the mailbox's home directory. |
+| Forwarders | Jabali imports forwards from local mailboxes to email addresses. The wizard leaves them disabled. Review the targets before enabling them. |
+| DNS | Jabali reads each domain's BIND zone from `/var/lib/bind/<domain>.hosts`. Domains with DNS hosted elsewhere keep it there. |
+| SSL | The export includes each domain's certificate and key when Jabali can read them safely. The wizard does not install the source certificate or key. Let's Encrypt issues a fresh certificate once the domain points here. |
+| Cron jobs | Jabali reads the account's crontab and imports supported jobs. |
+| SSH keys | The export includes the account's `.ssh/authorized_keys` when readable. The wizard resets SSH access. Add trusted keys again on the SSH Keys page. |
+
+### Passwords
+
+**Carry over source passwords** is off by default. Turn it on only for a trusted migration with the same owner.
+
+- **Database users** — Each restored database gets a user named `<account>_<database>` with a new temporary password. Reset it in the panel if you need direct access. With the option on, Jabali also tries to recreate the top-level server's MySQL user with its original password and grants on the restored databases. This requires a usable `mysql_native_password` hash for the user at `localhost`. Check the report for user name conflicts.
+- **Mailboxes** — With the option off, new mailboxes get random passwords. The report names each mailbox that needs a reset. Its owner cannot sign in until you reset the password in the panel. With the option on, Jabali keeps a password only when Stalwart can verify the source hash. Reset the server owner's mailbox password and any locked mailbox passwords. Missing or unsupported hashes (including yescrypt) also require a reset.
+
+## What is not migrated
+
+- **Alias servers** — Add these by hand in Jabali. The importer records an alias and its target as `virtualmin_alias_not_imported:<alias>-><real>` when the target belongs to the account.
+- **PostgreSQL databases** — Jabali skips them and flags them during analysis.
+- **Forwarders to programs or files** — Jabali skips these targets and records the forwarding address. It also omits `postmaster`, `webmaster`, `abuse` and `hostmaster` forwards that go only to server owners.
+
+## What you need on the source
+
+Use a root SSH password or private key. Virtualmin archive uploads are not supported. The source needs the Virtualmin CLI and rsync. For MySQL or MariaDB, root needs local database access for the dumps.
+
+Jabali uses Virtualmin's read-only list commands. It leaves the source accounts and their data unchanged. It reads home files as the account user, never as root. It stages each account in a private directory under `/tmp` and writes one root-only archive in `/tmp`. Jabali downloads the archive and requests its removal from the source.
+
+## Operator workflow
+
+1. Open `/jabali-admin/migrations`, click **New migration** and select **Virtualmin (virtual servers)**.
+2. Enter the source host, SSH port, `root` and the SSH credentials. Click **Next: discover accounts**.
+3. Select the accounts to move and continue to **Review**.
+4. Choose whether to include mailboxes, DNS zones, SSL certificates and cron jobs. Review **Carry over source passwords**, then click **Create batch**.
+5. Open each job. Under **Restore summary**, expand **Raw manifest_json** to check for skipped databases and password resets. Compare the domains and forwarders with Virtualmin. Add missing aliases and check SSL after pointing DNS at Jabali.
+
+## Report notes
+
+The importer records skipped items as `virtualmin_<code>:<detail>`. These export notes do not currently appear in the wizard's job report.
+
+| Code | Meaning |
+|---|---|
+| `home_unexpected` | The top-level home differs from `/home/<account>`. Jabali skips the website directories, Maildirs and SSH keys there. |
+| `ssl_skipped` | Jabali could not safely export the domain's certificate and key. Once DNS points here, use the domain's SSL toggle to issue a certificate if needed. |
+| `alias_skipped` | The alias points to a domain outside the account's exported domains. Check its target in Virtualmin. |
+| `postgres_skipped` | Jabali skipped a PostgreSQL database. |
+| `forwarder_target_skipped` | A target was not a valid email address. The detail identifies the forwarding address. |
+| `zone_missing` | The domain's BIND zone file was missing, a symlink or not a regular file. Check the DNS records. |
+| `mailbox_hash_skipped` | The mailbox's Unix user, user ID or home directory failed the export checks. Reset the mailbox password. |
+| `db_user_hash_unavailable` | Jabali could not get a usable native password hash for the MySQL user. Check the application's database credentials. |

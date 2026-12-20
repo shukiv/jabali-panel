@@ -60,7 +60,7 @@ func virtualminParsed(extractDir string, job *models.MigrationJob, target string
 			}
 			detail := stripVirtualminControls(parts[1])
 			if len(detail) > 200 {
-				detail = detail[:200]
+				detail = strings.ToValidUTF8(detail[:200], "")
 			}
 			parsed.Skipped = append(parsed.Skipped, "virtualmin_"+parts[0]+":"+detail)
 		}

@@ -1,10 +1,11 @@
 # Migration
 
-`/jabali-admin/migrations`. Parent page for the cPanel / DirectAdmin / Hestia / WHM ingest pipelines. Each source has its own subpage:
+`/jabali-admin/migrations`. Parent page for the cPanel / DirectAdmin / Hestia / Virtualmin / WHM ingest pipelines. Each source has its own subpage.
 
 - [cPanel migration](./cpanel-migration.md)
 - [DirectAdmin migration](./directadmin-migration.md)
 - [HestiaCP migration](./hestiacp-migration.md)
+- [Virtualmin migration](./virtualmin-migration.md)
 - [WHM migration](./whm-migration.md)
 
 ## Pipeline shape (shared)

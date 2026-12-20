@@ -31,7 +31,7 @@ Comprehensive English docs for the current (Go) generation of Jabali Panel. Desi
 | [updates.md](./updates.md) | `jabali update` flow. |
 | [support.md](./support.md) | Encrypted diag bundle. |
 | [ip-manager.md](./ip-manager.md) | Per-domain listen IP + apex DNS. |
-| [migrations.md](./migrations.md) | cPanel / DirectAdmin / Hestia / WHM ingest. |
+| [migrations.md](./migrations.md) | cPanel / DirectAdmin / Hestia / Virtualmin / WHM ingest. |
 | [operations.md](./operations.md) | Day-2 runbook. |
 | [troubleshooting.md](./troubleshooting.md) | Symptom → cause → fix. |
 | [removed-features.md](./removed-features.md) | What's intentionally not here (OIDC, ModSec, filebrowser, impersonation, Refine). |
