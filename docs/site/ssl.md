@@ -28,6 +28,8 @@ A user's token is used only for that user's domains, on that user's certificates
 
 With no usable token, the certificate stays self-signed with the reason shown, and the panel re-checks daily. No Let's Encrypt attempt is spent while it waits.
 
+Meanwhile the site keeps serving HTTPS on that certificate (Cloudflare Full works; Full (strict) needs a trusted certificate). If public DNS can't be reached, or returns no address for the name, the site keeps its HTTPS; it changes only when the name points straight at this server.
+
 **Verify & Save** (user token). Nothing is stored unless:
 
 1. Cloudflare says the token is valid and active;

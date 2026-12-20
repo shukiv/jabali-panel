@@ -469,27 +469,35 @@ const frontedCacheTTL = 15 * time.Minute
 
 type frontedEntry struct {
 	fronted bool
+	// known is false for a cold empty answer: remembered only so the name
+	// is not asked again on every run, never as "not fronted".
+	known   bool
 	expires time.Time
 }
 
 // apexFronted reports whether name's apex publicly resolves somewhere that
 // is not this box — the vhost renderer's view of frontedByCDN (JAB-237).
+// known is false when it cannot tell and has no earlier answer to go by.
 //
-// Cache rule, load-bearing: a DEFINITIVE lookup (public DNS answered)
-// updates the cache; an INCONCLUSIVE one (every resolver unreachable) keeps
-// the last known value and extends its TTL. Without that, a resolver blip
+// Cache rule, load-bearing: only a DEFINITIVE lookup — public DNS returned
+// addresses AND this server's own addresses are known — updates the cache.
+// Anything else (every resolver unreachable, an empty answer, own addresses
+// unknown) is not evidence: it keeps the last known value and extends its
+// TTL, and with a cold cache it reports known=false. A cold EMPTY answer
+// is remembered as "unknown" for the TTL, so a name with no public address
+// is asked once per TTL and not on every run; the rest caches nothing.
+// So "not fronted" is only ever cached from an answer that points at one of
+// this server's addresses. Without that, a resolver blip or an empty answer
 // would flip fronted domains to "not fronted", re-render their vhosts
-// :80-only, and 520 every Cloudflare-Full zone until the resolvers return —
-// the exact outage this fix exists for. A cold cache + inconclusive answer
-// falls back to "not fronted" (the pre-JAB-237 rendering); accepted
-// residual, called out in the PR.
-func (r *Reconciler) apexFronted(ctx context.Context, name string) bool {
+// :80-only, and 520 every Cloudflare-Full zone — the exact outage this
+// exists for.
+func (r *Reconciler) apexFronted(ctx context.Context, name string) (fronted, known bool) {
 	now := time.Now()
 	r.frontedMu.Lock()
 	entry, cached := r.frontedCache[name]
 	r.frontedMu.Unlock()
 	if cached && now.Before(entry.expires) {
-		return entry.fronted
+		return entry.fronted, entry.known
 	}
 
 	var srv *models.ServerSettings
@@ -506,25 +514,37 @@ func (r *Reconciler) apexFronted(ctx context.Context, name string) bool {
 	addrs, queried := r.dnsPreflight(lookupCtx, name)
 	cancel()
 
-	if !queried || len(ourAddrs) == 0 {
-		// Inconclusive (or we don't know our own IP): keep the last known
-		// value alive rather than flapping; cold cache reads not-fronted.
+	if !queried || len(addrs) == 0 || len(ourAddrs) == 0 {
+		// Not evidence (no answer, an empty answer, or we don't know our
+		// own IP): keep the last known value alive rather than flapping;
+		// with a cold cache the caller is told we can't tell.
 		if cached {
 			r.frontedMu.Lock()
 			entry.expires = now.Add(frontedCacheTTL)
 			r.frontedCache[name] = entry
 			r.frontedMu.Unlock()
-			return entry.fronted
+			return entry.fronted, entry.known
 		}
-		return false
+		if queried && len(ourAddrs) != 0 {
+			r.frontedMu.Lock()
+			if r.frontedCache == nil {
+				r.frontedCache = map[string]frontedEntry{}
+			}
+			r.frontedCache[name] = frontedEntry{expires: now.Add(frontedCacheTTL)}
+			r.frontedMu.Unlock()
+		}
+		return false, false
 	}
 
-	fronted := frontedByCDN(addrs, ourAddrs)
+	fronted = frontedByCDN(addrs, ourAddrs)
 	r.frontedMu.Lock()
 	if r.frontedCache == nil {
 		r.frontedCache = map[string]frontedEntry{}
 	}
-	r.frontedCache[name] = frontedEntry{fronted: fronted, expires: now.Add(frontedCacheTTL)}
+	r.frontedCache[name] = frontedEntry{fronted: fronted, known: true, expires: now.Add(frontedCacheTTL)}
 	r.frontedMu.Unlock()
-	return fronted
+	if cached && entry.known && entry.fronted != fronted {
+		r.log.Info("vhost: CDN-fronted check changed", "domain", name, "fronted", fronted, "addrs", addrs)
+	}
+	return fronted, true
 }
