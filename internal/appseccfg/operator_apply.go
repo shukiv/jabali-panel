@@ -1,6 +1,9 @@
 package appseccfg
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // operator_apply.go — GH #1650. The panel→agent contract for writing the
 // operator before-plugin file (CRSPluginOperatorBeforePath) from the panel.
@@ -42,10 +45,36 @@ type OperatorApplyParams struct {
 	// (unknown key) and the rule stays on, rather than reading them from
 	// Exclusions and dropping the rule for every request on the path.
 	LoginGatedExclusions []Exclusion `json:"login_gated_exclusions,omitempty"`
+	// ConditionedExclusions are the entries with an expiry, a user agent or an
+	// argument condition. Their own key for the same reason: an agent from before the
+	// conditions ignores it and the rule stays on. Under either key above, that
+	// agent would render the entry without its conditions: wider than asked,
+	// and with no end.
+	ConditionedExclusions []ConditionedExclusion `json:"conditioned_exclusions,omitempty"`
+}
+
+// ConditionedExclusion is an Exclusion with a condition as it travels on the
+// wire: the fields Exclusion marshals, plus the ones it keeps off the wire.
+type ConditionedExclusion struct {
+	Host      string `json:"host"`
+	URIPrefix string `json:"uri_prefix"`
+	RuleID    string `json:"rule_id"`
+	Note      string `json:"note"`
+	// WPLoginOnly is carried so that a row with both a login gate and a
+	// condition reaches the agent's validator as it is and is refused there,
+	// not rendered without the gate.
+	WPLoginOnly bool   `json:"wp_login_only,omitempty"`
+	UserAgent   string `json:"user_agent,omitempty"`
+	UAMatch     string `json:"ua_match,omitempty"`
+	ArgName     string `json:"arg_name,omitempty"`
+	ArgPrefix   string `json:"arg_prefix,omitempty"`
+	// ExpiresAt is a pointer so that "no expiry" is an absent key.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // NewOperatorApplyParams returns params whose lists are never nil, so they
-// marshal as [] rather than null. WPLoginOnly entries go to
+// marshal as [] rather than null. An entry with an expiry, a user agent or an
+// argument condition goes to ConditionedExclusions, a WPLoginOnly one to
 // LoginGatedExclusions, the rest to Exclusions.
 func NewOperatorApplyParams(list []Exclusion, modes []HostMode) OperatorApplyParams {
 	if modes == nil {
@@ -53,7 +82,12 @@ func NewOperatorApplyParams(list []Exclusion, modes []HostMode) OperatorApplyPar
 	}
 	p := OperatorApplyParams{Exclusions: []Exclusion{}, HostModes: modes}
 	for _, e := range list {
-		if e.WPLoginOnly {
+		if HasCondition(e) {
+			p.ConditionedExclusions = append(p.ConditionedExclusions, ConditionedExclusion{
+				Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note, WPLoginOnly: e.WPLoginOnly,
+				UserAgent: e.UserAgent, UAMatch: e.UAMatch, ArgName: e.ArgName, ArgPrefix: e.ArgPrefix, ExpiresAt: e.ExpiresAt,
+			})
+		} else if e.WPLoginOnly {
 			p.LoginGatedExclusions = append(p.LoginGatedExclusions, e)
 		} else {
 			p.Exclusions = append(p.Exclusions, e)
@@ -63,13 +97,20 @@ func NewOperatorApplyParams(list []Exclusion, modes []HostMode) OperatorApplyPar
 }
 
 // AllExclusions returns every entry the request carries, the gated ones
-// marked WPLoginOnly again (the flag is not on the wire).
+// marked WPLoginOnly again (the flag is not on the wire) and the conditioned
+// ones with their conditions.
 func (p OperatorApplyParams) AllExclusions() []Exclusion {
-	out := make([]Exclusion, 0, len(p.Exclusions)+len(p.LoginGatedExclusions))
+	out := make([]Exclusion, 0, len(p.Exclusions)+len(p.LoginGatedExclusions)+len(p.ConditionedExclusions))
 	out = append(out, p.Exclusions...)
 	for _, e := range p.LoginGatedExclusions {
 		e.WPLoginOnly = true
 		out = append(out, e)
+	}
+	for _, c := range p.ConditionedExclusions {
+		out = append(out, Exclusion{
+			Host: c.Host, URIPrefix: c.URIPrefix, RuleID: c.RuleID, Note: c.Note, WPLoginOnly: c.WPLoginOnly,
+			UserAgent: c.UserAgent, UAMatch: c.UAMatch, ArgName: c.ArgName, ArgPrefix: c.ArgPrefix, ExpiresAt: c.ExpiresAt,
+		})
 	}
 	return out
 }
@@ -80,7 +121,7 @@ func (p OperatorApplyParams) Check() error {
 	if p.Exclusions == nil || p.HostModes == nil {
 		return fmt.Errorf("exclusions and host_modes are both required (send [] for none)")
 	}
-	if n := len(p.Exclusions) + len(p.LoginGatedExclusions); n > MaxOperatorApplyRows {
+	if n := len(p.Exclusions) + len(p.LoginGatedExclusions) + len(p.ConditionedExclusions); n > MaxOperatorApplyRows {
 		return fmt.Errorf("%d exclusions exceeds the limit of %d", n, MaxOperatorApplyRows)
 	}
 	if n := len(p.HostModes); n > MaxOperatorApplyRows {

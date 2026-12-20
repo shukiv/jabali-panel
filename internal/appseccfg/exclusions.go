@@ -1,10 +1,13 @@
 package appseccfg
 
 import (
+	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -68,14 +71,103 @@ type Exclusion struct {
 	// OperatorApplyParams.LoginGatedExclusions, which an older agent ignores,
 	// so it drops the row instead of rendering it without the gate.
 	WPLoginOnly bool `json:"-"`
+
+	// Optional conditions, each AND-ed with the host and URI prefix. The zero
+	// value means "not set". Like WPLoginOnly they are not JSON fields: on the
+	// agent wire a row with a condition travels only in
+	// OperatorApplyParams.ConditionedExclusions, which an older agent ignores,
+	// so it drops the row instead of rendering it without its conditions.
+	//
+	// UserAgent must be the request's only User-Agent header and begin with
+	// this text (UAMatch "prefix", the default) or equal it ("exact").
+	UserAgent string `json:"-"`
+	UAMatch   string `json:"-"`
+	// ArgName and ArgPrefix go together: the query argument ArgName must be
+	// sent once, in the query string only, with a value that begins with
+	// ArgPrefix.
+	ArgName   string `json:"-"`
+	ArgPrefix string `json:"-"`
+	// ExpiresAt is when the entry stops applying; nil means never. The rule
+	// itself checks it (TIME_EPOCH), so an entry with one is a conditioned
+	// entry too, with or without a user agent or argument. ActiveExclusions
+	// drops the expired ones, which keeps the file tidy.
+	ExpiresAt *time.Time `json:"-"`
+}
+
+// The values of Exclusion.UAMatch.
+const (
+	UAMatchPrefix = "prefix"
+	UAMatchExact  = "exact"
+)
+
+// exclusionConditions are the optional conditions of one entry, trimmed, with
+// an empty UAMatch read as "prefix" when a user agent is set and the expiry in
+// whole seconds. Comparable, so it is part of the group key.
+type exclusionConditions struct {
+	userAgent, uaMatch, argName, argPrefix string
+	// expires is ExpiresAt as Unix seconds; hasExpiry tells an unset one from
+	// the epoch itself.
+	hasExpiry bool
+	expires   int64
+}
+
+func conditionsOf(e Exclusion) exclusionConditions {
+	c := exclusionConditions{
+		userAgent: strings.TrimSpace(e.UserAgent),
+		uaMatch:   strings.TrimSpace(e.UAMatch),
+		argName:   strings.TrimSpace(e.ArgName),
+		argPrefix: strings.TrimSpace(e.ArgPrefix),
+	}
+	if c.userAgent != "" && c.uaMatch == "" {
+		c.uaMatch = UAMatchPrefix
+	}
+	if e.ExpiresAt != nil {
+		c.hasExpiry, c.expires = true, e.ExpiresAt.Unix()
+	}
+	return c
+}
+
+func (c exclusionConditions) any() bool { return c != exclusionConditions{} }
+
+// onRequest reports whether c has a user agent or argument condition, or a
+// part of one.
+func (c exclusionConditions) onRequest() bool {
+	return c.userAgent != "" || c.uaMatch != "" || c.argName != "" || c.argPrefix != ""
+}
+
+// HasCondition reports whether e carries an expiry, a user agent or argument
+// condition, or a part of one (a UAMatch or ArgPrefix on its own still counts,
+// so such a row is validated and refused rather than treated as a plain one).
+func HasCondition(e Exclusion) bool { return conditionsOf(e).any() }
+
+// ActiveExclusions returns the entries of list that have not expired at now:
+// those without an ExpiresAt, or with one after now. The renderers take no
+// clock, so a caller filters with this first.
+func ActiveExclusions(list []Exclusion, now time.Time) []Exclusion {
+	out := make([]Exclusion, 0, len(list))
+	for _, e := range list {
+		if e.ExpiresAt == nil || e.ExpiresAt.After(now) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // NormalizeExclusion returns e as it should be stored: surrounding space
 // trimmed from every field, the host lowercased, and a CRS rule id in plain
 // decimal ("0942100" and "+942100" are rule 942100). The renderer lowercases
 // the host anyway; storing it that way too lets a duplicate check compare
-// stored rows as they are. Validate the result, not the input.
+// stored rows as they are. The condition fields are trimmed too, and UAMatch
+// becomes "prefix" when a user agent is set without one. An expiry becomes UTC
+// in whole seconds, which is what the rule compares. Validate the result, not
+// the input.
 func NormalizeExclusion(e Exclusion) Exclusion {
+	c := conditionsOf(e)
+	var expires *time.Time
+	if e.ExpiresAt != nil {
+		t := e.ExpiresAt.UTC().Truncate(time.Second)
+		expires = &t
+	}
 	id := strings.TrimSpace(e.RuleID)
 	if n, err := strconv.Atoi(id); err == nil && n > 0 {
 		id = strconv.Itoa(n)
@@ -86,6 +178,11 @@ func NormalizeExclusion(e Exclusion) Exclusion {
 		RuleID:      id,
 		Note:        strings.TrimSpace(e.Note),
 		WPLoginOnly: e.WPLoginOnly,
+		UserAgent:   c.userAgent,
+		UAMatch:     c.uaMatch,
+		ArgName:     c.argName,
+		ArgPrefix:   c.argPrefix,
+		ExpiresAt:   expires,
 	}
 }
 
@@ -138,7 +235,109 @@ func ValidateExclusion(e Exclusion) error {
 	if strings.ContainsAny(e.Note, "\"") || hasLineBreakOrControl(e.Note) {
 		return fmt.Errorf("note contains a quote, line break or control character")
 	}
+	return validateConditions(e, uri, id)
+}
+
+// argNameRe is what a condition's argument name may be: lowercase words joined
+// by single underscores. The renderer builds a regex from it (argNameFold), so
+// nothing else is let through.
+var argNameRe = regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
+
+// The bounds of an expiry. They only catch a nonsense value (a zero time, a
+// milliseconds count read as seconds); a time already past is valid here,
+// because a stored row expires and must still validate.
+var (
+	minExpiresAt = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxExpiresAt = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// validateConditions checks the expiry and the user agent and argument
+// conditions of e. A row without any passes untouched. uri and id are e's trimmed URI prefix and rule
+// id. Every value is interpolated into a SecRule, hence the same quoting rules
+// as the URI prefix, plus "%{", which seclang expands as a macro.
+func validateConditions(e Exclusion, uri, id string) error {
+	c := conditionsOf(e)
+	if !c.any() {
+		return nil
+	}
+	if c.hasExpiry {
+		if IsRuleName(id) {
+			return fmt.Errorf("an expiry applies to CRS rule ids only")
+		}
+		if e.ExpiresAt.Before(minExpiresAt) || e.ExpiresAt.After(maxExpiresAt) {
+			return fmt.Errorf("expiry %s is outside 2020-01-01 to 2100-01-01", e.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+	}
+	if !c.onRequest() {
+		return nil
+	}
+	if IsRuleName(id) {
+		return fmt.Errorf("user agent and argument conditions apply to CRS rule ids only")
+	}
+	if e.WPLoginOnly {
+		return fmt.Errorf("wp-login-only cannot be combined with a user agent or argument condition")
+	}
+	if c.userAgent == "" && c.uaMatch != "" {
+		return fmt.Errorf("ua-match %q is set without a user agent", c.uaMatch)
+	}
+	if c.userAgent != "" {
+		if len(c.userAgent) < 3 || len(c.userAgent) > 128 {
+			return fmt.Errorf("user agent must be 3 to 128 characters")
+		}
+		if !printableASCII(c.userAgent, true) || strings.ContainsAny(c.userAgent, "\"\\") || strings.Contains(c.userAgent, "%{") {
+			return fmt.Errorf("user agent %q must be printable ASCII without a quote, a backslash or %%{", c.userAgent)
+		}
+		if c.uaMatch != UAMatchPrefix && c.uaMatch != UAMatchExact {
+			return fmt.Errorf("ua-match %q must be prefix or exact", c.uaMatch)
+		}
+	}
+	if (c.argName == "") != (c.argPrefix == "") {
+		return fmt.Errorf("--arg and --arg-prefix go together: give both or neither")
+	}
+	if c.argName != "" {
+		if len(c.argName) > 64 || !argNameRe.MatchString(c.argName) {
+			return fmt.Errorf("argument name %q must be lowercase letters and digits, in words joined by single underscores, at most 64 characters", c.argName)
+		}
+		if len(c.argPrefix) > 256 {
+			return fmt.Errorf("argument prefix too long (at most 256 characters)")
+		}
+		if !printableASCII(c.argPrefix, false) || strings.ContainsAny(c.argPrefix, "\"\\") || strings.Contains(c.argPrefix, "%{") {
+			return fmt.Errorf("argument prefix %q must be printable ASCII without a space, a quote, a backslash or %%{", c.argPrefix)
+		}
+		if slices.Contains(strings.Split(c.argPrefix, "/"), "..") {
+			return fmt.Errorf("argument prefix %q must not contain a \"..\" path segment", c.argPrefix)
+		}
+		if c.argName == "rest_route" && !strings.HasPrefix(c.argPrefix, "/") {
+			return fmt.Errorf("argument prefix %q must start with / for rest_route", c.argPrefix)
+		}
+	}
+	return conditionNarrowsEnough(uri, c)
+}
+
+// conditionNarrowsEnough is the one place that decides whether an entry's
+// conditions narrow it enough for its URI prefix. A user agent is chosen by the
+// client, so it never narrows on its own: on the whole site ("/") an argument
+// condition is required as well. An expiry narrows nothing and asks nothing.
+func conditionNarrowsEnough(uri string, c exclusionConditions) error {
+	if uri == "/" && c.userAgent != "" && c.argName == "" {
+		return fmt.Errorf("a user agent is chosen by the client; with uri-prefix / also give --arg and --arg-prefix")
+	}
 	return nil
+}
+
+// printableASCII reports whether s is all printable ASCII: 0x20-0x7E with
+// space, 0x21-0x7E without.
+func printableASCII(s string, space bool) bool {
+	low := byte(0x21)
+	if space {
+		low = 0x20
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < low || s[i] > 0x7E {
+			return false
+		}
+	}
+	return true
 }
 
 // loginGateUnsafeFamilies are the CRS attack families, by the first three
@@ -215,7 +414,10 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 	"# jabali-before.conf so the agent's boot re-render of the built-in file cannot\n" +
 	"# clobber these (GH #1655). Loaded before the CRS detection rules by the same\n" +
 	"# crs-plugins/*/*-before.conf glob; order relative to jabali-before.conf does\n" +
-	"# not matter (these are self-contained ctl:ruleRemoveById rules in phase 1).\n"
+	"# not matter (these are self-contained ctl:ruleRemoveById rules in phase 1).\n" +
+	"# An exclusion with a query-argument condition is a phase-2 rule, because it\n" +
+	"# reads the request body. That works because this file loads before the CRS\n" +
+	"# rules: within a phase, rules run in load order.\n"
 
 // RenderOperatorBeforeFile returns the full body of the standalone
 // operator-managed before-plugin file, or "" when there are no operator
@@ -226,8 +428,12 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 // needs to see WHY a rule vanished rather than debug the wrong thing. Exclusions
 // (GH #1655) and host modes (GH #1641) share this one file: both are
 // self-contained phase-1 ctl:ruleRemoveById rules, so order between the two
-// sections does not matter. Exclusions that name an AppSec rule are not here:
-// they render into the jabali-appsec config (RenderRuleExclusions).
+// sections does not matter. The exception is an exclusion with an argument
+// condition: it is a phase-2 rule, since it reads the request body. Its ctl
+// still runs before the CRS phase-2 rules, because this file is loaded before
+// them and rules of one phase run in load order. Exclusions that name an AppSec
+// rule are not here: they render into the jabali-appsec config
+// (RenderRuleExclusions).
 func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
 	if len(crsExclusions(list)) == 0 && len(modes) == 0 {
 		return ""
@@ -243,8 +449,43 @@ func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
 // without explanation is how an operator ends up debugging the wrong thing.
 // Entries that name an AppSec rule are left out: RenderRuleExclusions renders
 // them, and reports their own SKIPPED lines.
+//
+// Conditioned entries (an expiry, a user agent and/or a query argument) render
+// after the plain ones, in the same id range with the same counter and cap.
+// Each set of identical conditions on one host and prefix is its own rule, so
+// the plain rules are byte-for-byte what they were. An expiry is a TIME_EPOCH
+// link right after the prefix link: past that second the chain stops and the
+// CRS rule is on again, whether or not anything re-renders the file. After the
+// traversal link come, for a WordPress-login entry, its two links as above, or:
+//
+//   - user agent: exactly one User-Agent header, then its prefix or exact text;
+//   - argument: the links below, each closing one way to show the WAF a value
+//     the application does not read.
+//
+// A rule with an argument runs in phase 2, since ARGS_POST needs the request
+// body; any other runs in phase 1, so a user-agent entry on a path can still
+// drop a phase-1 CRS rule (913100, 920xxx). The argument links:
+//
+//   - &ARGS_GET:name @eq 1: sent once in the query string, as PHP reads the
+//     last of several and the WAF the first;
+//   - &ARGS_POST:name @eq 0: no body copy, which $_REQUEST may prefer;
+//   - &ARGS_NAMES:/regex/ @eq 1: no second name that PHP folds to this one. PHP
+//     skips leading white space, reads a space, a dot or the first "[" as "_",
+//     and ends a name at a NUL. The selector holds no literal space and no "|",
+//     because seclang splits the variable list on both;
+//   - ARGS_GET:name @beginsWith prefix;
+//   - no ".." segment in the value, decoded once more for an application that
+//     decodes it again.
 func RenderExclusions(list []Exclusion) string {
-	sorted := sortedExclusions(crsExclusions(list))
+	var plain, conditioned []Exclusion
+	for _, e := range crsExclusions(list) {
+		if HasCondition(e) {
+			conditioned = append(conditioned, e)
+		} else {
+			plain = append(plain, e)
+		}
+	}
+	sorted := append(sortedExclusions(plain), sortedConditioned(conditioned)...)
 	if len(sorted) == 0 {
 		return ""
 	}
@@ -292,19 +533,49 @@ func RenderExclusions(list []Exclusion) string {
 	}
 
 	id := OperatorExclusionIDBase
+	conditionedIntro := false
 	for i, g := range groups {
 		if i >= maxOperatorExclusions {
 			fmt.Fprintf(&b, "# !! %d further exclusion scope(s) NOT rendered — limit of %d reached.\n",
 				len(groups)-i, maxOperatorExclusions)
 			break
 		}
+		cond := g.scope.cond
+		if cond.any() && !conditionedIntro {
+			conditionedIntro = true
+			b.WriteString(conditionedIntroText)
+		}
 		for _, n := range g.notes {
 			fmt.Fprintf(&b, "# %s\n", n)
 		}
 		drops := "ctl:ruleRemoveById=" + strings.Join(g.rules, ",ctl:ruleRemoveById=")
-		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:1,pass,nolog,chain\"\n", g.scope.host, id)
+		phase := 1
+		if cond.argName != "" {
+			phase = 2
+		}
+		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:%d,pass,nolog,chain\"\n", g.scope.host, id, phase)
 		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", g.scope.uri)
-		if g.scope.wpLoginOnly {
+		if cond.any() {
+			if cond.hasExpiry {
+				fmt.Fprintf(&b, "    SecRule TIME_EPOCH \"@lt %d\" \"chain\"\n", cond.expires)
+			}
+			links := conditionLinks(cond)
+			if g.scope.wpLoginOnly {
+				links = wpLoginLinks
+			}
+			if len(links) == 0 {
+				fmt.Fprintf(&b, "    %s,%s\"\n", TraversalGuard, drops)
+			} else {
+				fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
+			}
+			for j, l := range links {
+				last := "chain"
+				if j == len(links)-1 {
+					last = drops
+				}
+				fmt.Fprintf(&b, "    %s \"%s%s\"\n", l.rule, l.actions, last)
+			}
+		} else if g.scope.wpLoginOnly {
 			fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
 			b.WriteString("    SecRule REQUEST_METHOD \"@streq POST\" \"t:none,chain\"\n")
 			fmt.Fprintf(&b, "    SecRule REQUEST_COOKIES_NAMES \"@rx ^wordpress_logged_in_\" \"t:none,%s\"\n", drops)
@@ -316,11 +587,102 @@ func RenderExclusions(list []Exclusion) string {
 	return b.String()
 }
 
-// exclusionScope is what one rendered rule matches: host, URI prefix and
-// whether only a POST with a wordpress_logged_in_* cookie.
+// conditionedIntroText heads the conditioned rules. It prints only when there
+// is one, so a file without them is unchanged.
+const conditionedIntroText = "# ---- entries with an expiry, user agent or query argument condition ----\n" +
+	"# As above. An entry with an expiry stops matching at that time (TIME_EPOCH, in\n" +
+	"# Unix seconds). The request must also carry the entry's user agent (in its only\n" +
+	"# User-Agent header) and/or its query argument. An argument entry is a phase-2\n" +
+	"# rule, since it reads the request body; it still runs before the CRS phase-2\n" +
+	"# rules, because this file loads before them. The argument must be in the query\n" +
+	"# string once and not in the body, under no second spelling that PHP reads as\n" +
+	"# the same name, and its value must begin with the prefix and hold no \"..\"\n" +
+	"# segment: the value checked here is then the one the application reads.\n"
+
+// conditionLink is one chain link of a conditioned rule: the SecRule up to its
+// operator, and its actions before the closing "chain" or ctl list (empty, or
+// ending in a comma).
+type conditionLink struct{ rule, actions string }
+
+// wpLoginLinks are the WordPress-login links of an entry that also has an
+// expiry: the same two the plain rule ends with.
+var wpLoginLinks = []conditionLink{
+	{`SecRule REQUEST_METHOD "@streq POST"`, "t:none,"},
+	{`SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_"`, "t:none,"},
+}
+
+// conditionLinks returns the links that follow the traversal guard, in order.
+// The form of each was checked on a live CrowdSec; RenderExclusions says what
+// each is for. c must have passed validateConditions.
+func conditionLinks(c exclusionConditions) []conditionLink {
+	var links []conditionLink
+	if c.userAgent != "" {
+		op := "@beginsWith"
+		if c.uaMatch == UAMatchExact {
+			op = "@streq"
+		}
+		links = append(links,
+			conditionLink{`SecRule &REQUEST_HEADERS:User-Agent "@eq 1"`, ""},
+			conditionLink{`SecRule REQUEST_HEADERS:User-Agent "` + op + ` ` + c.userAgent + `"`, "t:none,"},
+		)
+	}
+	if c.argName != "" {
+		links = append(links,
+			conditionLink{`SecRule &ARGS_GET:` + c.argName + ` "@eq 1"`, ""},
+			conditionLink{`SecRule &ARGS_POST:` + c.argName + ` "@eq 0"`, ""},
+			conditionLink{`SecRule &ARGS_NAMES:/^\s*` + argNameFold(c.argName) + `(?:[\[\x00][\s\S]*)?$/ "@eq 1"`, ""},
+			conditionLink{`SecRule ARGS_GET:` + c.argName + ` "@beginsWith ` + c.argPrefix + `"`, "t:none,"},
+			conditionLink{`SecRule ARGS_GET:` + c.argName + ` "!@rx (?:^|/)\.\.(?:/|$)"`, "t:none,t:urlDecodeUni,"},
+		)
+	}
+	return links
+}
+
+// argNameFold returns the regex for every spelling PHP reads as name: it turns
+// a space, a dot and the first "[" of a name into "_". \x20 stands for the
+// space, as a literal one would split the seclang variable list.
+func argNameFold(name string) string {
+	return strings.ReplaceAll(name, "_", `[_.\x20\[]`)
+}
+
+// sortedConditioned returns a copy of list in a total order over what renders
+// (host, URI prefix, conditions, login gate, rule id, note), so the conditioned rules and
+// their ids do not depend on the order the rows came in.
+func sortedConditioned(list []Exclusion) []Exclusion {
+	sorted := slices.Clone(list)
+	slices.SortStableFunc(sorted, func(a, b Exclusion) int {
+		sa, sb := scopeOf(a), scopeOf(b)
+		return cmp.Or(
+			cmp.Compare(sa.host, sb.host),
+			cmp.Compare(sa.uri, sb.uri),
+			cmp.Compare(sa.cond.userAgent, sb.cond.userAgent),
+			cmp.Compare(sa.cond.uaMatch, sb.cond.uaMatch),
+			cmp.Compare(sa.cond.argName, sb.cond.argName),
+			cmp.Compare(sa.cond.argPrefix, sb.cond.argPrefix),
+			cmp.Compare(sa.cond.expires, sb.cond.expires),
+			cmp.Compare(btoi(sa.cond.hasExpiry), btoi(sb.cond.hasExpiry)),
+			cmp.Compare(btoi(sa.wpLoginOnly), btoi(sb.wpLoginOnly)),
+			cmp.Compare(strings.TrimSpace(a.RuleID), strings.TrimSpace(b.RuleID)),
+			cmp.Compare(strings.TrimSpace(a.Note), strings.TrimSpace(b.Note)),
+		)
+	})
+	return sorted
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// exclusionScope is what one rendered rule matches: host, URI prefix, whether
+// only a POST with a wordpress_logged_in_* cookie, and the expiry, user agent
+// and argument conditions (zero for a plain entry).
 type exclusionScope struct {
 	host, uri   string
 	wpLoginOnly bool
+	cond        exclusionConditions
 }
 
 type exclusionGroup struct {
@@ -334,6 +696,7 @@ func scopeOf(e Exclusion) exclusionScope {
 		host:        strings.ToLower(strings.TrimSpace(e.Host)),
 		uri:         strings.TrimSpace(e.URIPrefix),
 		wpLoginOnly: e.WPLoginOnly,
+		cond:        conditionsOf(e),
 	}
 }
 
