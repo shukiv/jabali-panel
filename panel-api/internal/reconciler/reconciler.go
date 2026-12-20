@@ -2995,6 +2995,13 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		sslCtx, sslCancel := context.WithTimeout(ctx, 10*time.Second)
 		cert, err := r.sslCerts.FindByDomainID(sslCtx, domain.ID)
 		sslCancel()
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			// A failed lookup is not "no certificate": leave the domain
+			// dirty and dispatch next run rather than render it HTTP-only.
+			r.log.Warn("domain vhost deferred: certificate lookup failed",
+				"domain_id", domain.ID, "domain", domain.Name, "err", err)
+			return
+		}
 		if err == nil && cert != nil && cert.Status != models.SSLStatusRevoked &&
 			cert.CertPath != nil && cert.KeyPath != nil {
 			params["ssl_cert_path"] = *cert.CertPath
@@ -3012,11 +3019,21 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// real cert lands). Directly-served domains keep the coupled #896
 	// behaviour. A dns-01-issued cert is fronted by construction — that
 	// path only runs for fronted domains — and needs no DNS lookup.
+	// When the lookup can't tell where the name points (resolvers down, an
+	// empty answer, own address unknown, and no earlier answer), :443 stays
+	// up: only an answer pointing at this server renders the #896 shape.
 	_, certSet := params["ssl_cert_path"]
 	serveHTTPS := redirectHTTPS
-	if certSet && (certIssueMethod == issueMethodDNS01 || r.apexFronted(ctx, domain.Name)) {
+	fronted, known := certIssueMethod == issueMethodDNS01, true
+	if certSet && !fronted {
+		fronted, known = r.apexFronted(ctx, domain.Name)
+	}
+	switch {
+	case certSet && fronted:
+		serveHTTPS, redirectHTTPS = true, false
+	case certSet && !known:
+		// Can't tell where the name points: keep :443 up (harmless for a direct domain, required behind a CDN); redirect unchanged.
 		serveHTTPS = true
-		redirectHTTPS = false
 	}
 	params["redirect_https"] = redirectHTTPS
 	params["serve_https"] = serveHTTPS
