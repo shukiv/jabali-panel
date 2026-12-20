@@ -2,11 +2,14 @@ package api
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"sort"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // TestOpenAPISpecParsesStrictly guards the GET /_meta/openapi.json endpoint,
@@ -22,6 +25,69 @@ func TestOpenAPISpecParsesStrictly(t *testing.T) {
 	var doc any
 	if err := yaml.Unmarshal(openAPIYAML, &doc); err != nil {
 		t.Fatalf("embedded openapi.yaml does not parse — GET /_meta/openapi.json would return 500: %v", err)
+	}
+}
+
+func TestOpenAPIMigrationSourceKindEnumMatchesCreateGate(t *testing.T) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(openAPIYAML, &doc); err != nil {
+		t.Fatalf("parse embedded openapi.yaml: %v", err)
+	}
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml: components is not an object")
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml: components.schemas is not an object")
+	}
+	migrationJob, ok := schemas["MigrationJob"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml: MigrationJob is not an object")
+	}
+	properties, ok := migrationJob["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml: MigrationJob.properties is not an object")
+	}
+	sourceKind, ok := properties["source_kind"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml: MigrationJob.source_kind is not an object")
+	}
+	enum, ok := sourceKind["enum"].([]any)
+	if !ok {
+		t.Fatal("openapi.yaml: MigrationJob.source_kind.enum is not a list")
+	}
+	got := make([]string, 0, len(enum))
+	for _, value := range enum {
+		got = append(got, fmt.Sprint(value))
+	}
+
+	// Keep the complete model source-kind universe here so the OpenAPI enum
+	// must match exactly the values accepted by the create gate.
+	candidates := []string{
+		models.MigrationSourceCpanel,
+		models.MigrationSourceWHMpkgacct,
+		models.MigrationSourceDirectAdmin,
+		models.MigrationSourceHestia,
+		models.MigrationSourceWordPressSSH,
+		models.MigrationSourceWordPressPlugin,
+		models.MigrationSourceIMAP,
+		models.MigrationSourcePlesk,
+		models.MigrationSourceCloudPanel,
+		models.MigrationSourceCyberPanel,
+		models.MigrationSourceVirtualmin,
+		models.MigrationSourceJabali,
+	}
+	want := make([]string, 0, len(candidates))
+	for _, kind := range candidates {
+		if isKnownSourceKind(kind) {
+			want = append(want, kind)
+		}
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("MigrationJob.source_kind enum = %v, want create-gate kinds %v", got, want)
 	}
 }
 

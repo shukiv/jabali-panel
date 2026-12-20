@@ -13,6 +13,7 @@ own read-only CLI, then rebuilds destination-side).
 | **cPanel** | `cpmove-<user>.tar.gz` or live SSH | ✅ — each database gets its own database user with a new password, and common app configs are pointed at it. With **Carry over source passwords**, the source's MySQL users and password hashes come across too. See [cPanel migration](admin/cpanel-migration.md). |
 | **DirectAdmin** | DA user backup (`user.<reseller>.<user>.tar.zst`, `.tar.gz` or `.tar`) restored with `jabali migrate restore --directadmin`, or live SSH | ✅ — see [DirectAdmin](#directadmin) below. |
 | **Hestia** | Hestia `v-backup-user` tarball (`<user>.<ts>.tar[.gz]`) or live SSH | ✅ — files, DBs, DNS (incl. SRV + CAA), and apps (e.g. Nextcloud) restore end-to-end; the account Contact Name (FNAME/LNAME) carries onto the user. Mail is the Exim→Stalwart subset (see below). |
+| **Virtualmin** | live SSH (virtual servers) | ✅ — see [Virtualmin](#virtualmin) below. |
 | **WHM** | WHM-level dump (multiple `cpmove`s in one) | 🟡 — same caveats as cPanel per-user. |
 | **Plesk** | live SSH (subscriptions) | ✅ — reads databases, DNS, and reseller customers + service plans via `plesk bin` / wp-toolkit read-only CLI, then rebuilds destination-side. |
 | **CloudPanel** | live SSH (site users) | ✅ |
@@ -104,7 +105,7 @@ jabali migrate restore --directadmin --file /path/user.<reseller>.<user>.tar.zst
 
 - BIND zones translated to PowerDNS schema rows — A/AAAA/CNAME/MX/TXT/**SRV** (priority in the pdns prio column) / **CAA** all import; the source SOA is dropped (pdns generates its own).
 - Hestia's `web/<domain>/public_html` docroot layout is handled for both the file split and the app-config scan (differs from the native `domains/<domain>/public_html`).
-- Resource types are preserved per source facet: Hestia lists web dirs and DNS zones independently, so a web dir with no source zone imports as a **Web Domain only** (`dns_disabled`, no managed PowerDNS zone), a DNS zone with no web dir imports as a **DNS Zone only** (`web_disabled`, no nginx vhost/PHP), and a domain in both imports full-facet. A restored DirectAdmin backup does the same for subdomains (see below). Other importers (cPanel, a live DirectAdmin pull, Plesk, CloudPanel, CyberPanel) create every domain full-facet unchanged.
+- Resource types are preserved per source facet: Hestia lists web dirs and DNS zones independently, so a web dir with no source zone imports as a **Web Domain only** (`dns_disabled`, no managed PowerDNS zone), a DNS zone with no web dir imports as a **DNS Zone only** (`web_disabled`, no nginx vhost/PHP), and a domain in both imports full-facet. A restored DirectAdmin backup does the same for subdomains (see below). Other importers (cPanel, a live DirectAdmin pull, Plesk, CloudPanel, CyberPanel, Virtualmin) create domains full-facet by default. If public nameservers show that DNS is hosted elsewhere, Jabali leaves it there.
 - The account **Contact Name** (`user.conf` FNAME/LNAME) carries onto the created jabali user's name.
 - Exim → Stalwart routing rules: forwards + autoresponders ported; complex Exim ACL rules need manual re-implementation.
 
@@ -122,6 +123,13 @@ jabali migrate restore --hestiacp --file /path/<user>.<ts>.tar --source-user <us
 - A restore that leaves a site returning **5xx** (a crashing app) ends `degraded`,
   not `done`; a transient `0` during nginx/FPM convergence does not degrade it.
 
+### Virtualmin
+
+- Connect over live SSH as `root`. There is no archive upload.
+- Each top-level virtual server becomes one Jabali account. Its sub-servers become domains of that account. Add alias servers by hand.
+- Jabali copies website files and Maildirs with rsync. It restores MySQL and MariaDB databases as `<account>_<database>` and skips PostgreSQL.
+- For passwords, certificates and report notes, see [Virtualmin migration](admin/virtualmin-migration.md).
+
 ### WHM
 
 - Splits into per-`cpmove` jobs internally; each runs through the cPanel pipeline.
@@ -129,6 +137,6 @@ jabali migrate restore --hestiacp --file /path/<user>.<ts>.tar --source-user <us
 ## Limitations
 
 - Each pipeline is **"stop-the-world" for the destination user** while it runs.
-- **Plesk / CloudPanel / CyberPanel / Jabali** are live-SSH-only — the panel
+- **Plesk / CloudPanel / CyberPanel / Virtualmin / Jabali** are live-SSH-only — the panel
   reads the source over SSH; there is no offline backup-archive import for them.
 - **No CSF/LFS rule translation**. CrowdSec is the IP-trust source on Jabali; carry over allowlists manually.

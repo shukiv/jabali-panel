@@ -231,6 +231,8 @@ live source SSH. Use scp directly for that kind.`,
 				localTar, err = pullCloudPanel(ctx, sshUser, job, secret, localDir, allowPrivate)
 			case models.MigrationSourceCyberPanel:
 				localTar, err = pullCyberPanel(ctx, sshUser, job, secret, localDir, allowPrivate)
+			case models.MigrationSourceVirtualmin:
+				localTar, err = pullVirtualmin(ctx, sshUser, job, secret, localDir, allowPrivate)
 			case models.MigrationSourcePlesk:
 				localTar, err = pullPlesk(ctx, sshUser, job, secret, localDir, allowPrivate)
 			default:

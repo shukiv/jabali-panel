@@ -25,7 +25,7 @@ Lives at `/jabali-admin`. Top-level pages:
 | Notifications | `/jabali-admin/notifications/{channels,events,routing,test}` | Configure channels (in-app, email, Slack, Telegram, Discord, ntfy, Web Push, SMS, webhook); per-event routing (category rail); test send; owns an **Owner** column for tenant-owned channels. |
 | Updates | `/jabali-admin/updates` | Run `jabali update` from the UI as a transient systemd unit (survives panel restart mid-update); Update Center reports OS security-update state. |
 | Support | `/jabali-admin/support` | Generate an encrypted diag bundle (enclosed.cc), `mailto:` ticket. |
-| Migrations | `/jabali-admin/migrations` | Ingest cPanel / DirectAdmin / Hestia / WHM archives, track restore progress. |
+| Migrations | `/jabali-admin/migrations` | Import from cPanel / DirectAdmin / Hestia / Virtualmin / WHM and track restore progress. |
 | Backups | `/jabali-admin/backups` | Destinations (local / sftp / s3 / b2 / azure / gcs / rest), schedules, retention, restore; Full Server container backup + restore-from-upload. |
 | Automation | `/jabali-admin/automation` | Scoped API tokens for the opt-in Automation API (read-only endpoints on :443 for firewalled billing hosts). |
 | Terminal | `/jabali-admin/terminal` | Web terminal (root). |

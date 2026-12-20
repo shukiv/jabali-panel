@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -454,7 +455,16 @@ func ImportDNS(
 			// serves cpanel./whm./webdisk./ftp./cpcalendars./cpcontacts., and
 			// leaving them in DNS puts them in the certificate SAN where they
 			// fail HTTP-01 and take the whole cert down with them.
-			if isCPanelServiceRecord(toPanelRecordName(r.Name, zone.Origin)) {
+			leaf := strings.ToLower(toPanelRecordName(r.Name, zone.Origin))
+			dropService := isCPanelServiceRecord(leaf)
+			// An extra service name like Virtualmin's admin may also be an imported site.
+			if !dropService && slices.Contains(parsed.ServiceHostnames, leaf) {
+				fqdn := leaf + "." + zone.Origin
+				dropService = !slices.ContainsFunc(parsed.DomainNames, func(domain string) bool {
+					return strings.EqualFold(domain, fqdn)
+				})
+			}
+			if dropService {
 				serviceFiltered = true
 				continue
 			}

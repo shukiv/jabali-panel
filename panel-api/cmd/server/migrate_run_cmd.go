@@ -409,7 +409,8 @@ failed stage. Already-done stages are skipped.`,
 				models.MigrationSourceHestia,
 				models.MigrationSourceCloudPanel,
 				models.MigrationSourceCyberPanel,
-				models.MigrationSourcePlesk:
+				models.MigrationSourcePlesk,
+				models.MigrationSourceVirtualmin:
 				// supported — fall through
 			default:
 				return failJob(fmt.Errorf("source kind %q not yet supported by jabali migrate import; "+
@@ -619,6 +620,13 @@ failed stage. Already-done stages are skipped.`,
 				} else {
 					return failJob(fmt.Errorf("plesk cpmove parse %s: %w", pleskTar, perr))
 				}
+			case models.MigrationSourceVirtualmin:
+				vp, verr := virtualminParsed(extractDir, job, *user.Username)
+				if verr != nil {
+					return failJob(verr)
+				}
+				parsed = vp
+				parseNotes = virtualminReportNotes(vp)
 			case models.MigrationSourceHestia:
 				// Hestia tar at /var/lib/jabali-migrations/<id>/
 				// <user>.<ts>.tar (or .tar.gz). Hestia parser produces
@@ -1375,7 +1383,7 @@ func cpanelRestoreCallback(
 			type rsyncPair struct{ Dom, SrcPath string }
 			var rsyncRows []rsyncPair
 			switch job.SourceKind {
-			case models.MigrationSourceDirectAdmin, models.MigrationSourcePlesk, models.MigrationSourceCloudPanel, models.MigrationSourceCyberPanel:
+			case models.MigrationSourceDirectAdmin, models.MigrationSourcePlesk, models.MigrationSourceCloudPanel, models.MigrationSourceCyberPanel, models.MigrationSourceVirtualmin:
 				manifest := filepath.Join(p.parsed.ExtractDir, "cpmove-"+p.parsed.SourceUser, "domains-paths.txt")
 				if raw, rerr := os.ReadFile(manifest); rerr == nil {
 					for _, line := range strings.Split(string(raw), "\n") {
@@ -1858,6 +1866,12 @@ func cpanelRestoreCallback(
 			}
 		}
 
+		if job.SourceKind == models.MigrationSourceVirtualmin {
+			if virtualminMailStage(ctx, p, job, plan.Mailboxes && job.SourceHost != "", preserve.Credentials, restoreAgent, &warnings) {
+				defer func() { _ = dropMailShadow(p.parsed) }()
+			}
+		}
+
 		// The cPanel/WHM SSH pull's ~/mail copy ran before the domains (above).
 		if plan.Mailboxes {
 			// The same pull leaves out <home>/etc/<domain>/shadow, so every
@@ -2189,7 +2203,8 @@ func migrationSSHUser(job *models.MigrationJob) string {
 		models.MigrationSourceCloudPanel,
 		models.MigrationSourceCyberPanel,
 		models.MigrationSourcePlesk,
-		models.MigrationSourceWHMpkgacct:
+		models.MigrationSourceWHMpkgacct,
+		models.MigrationSourceVirtualmin:
 		return "root"
 	}
 	if job.SourceUser != "" {
