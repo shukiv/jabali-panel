@@ -14,6 +14,8 @@ import (
 // changes; the process-local ledger starts empty on each boot.
 var PhaseAppSecOperator = Phase{Name: "crowdsec.appsec_operator", AuditInterval: time.Duration(1<<63 - 1)}
 
+var appSecOperatorNow = time.Now
+
 func (r *Reconciler) WithAppSecOperator(deps appsecops.Deps) *Reconciler {
 	r.appsecOperator = &deps
 	return r
@@ -43,8 +45,16 @@ func (r *Reconciler) reconcileAppSecOperator(ctx context.Context) {
 	for _, row := range rows {
 		exclusions = append(exclusions, appsecops.ExclusionOf(row))
 	}
-	// Exclusion notes render too. IDs and timestamps do not.
-	sort.Slice(exclusions, func(i, j int) bool { return fingerprint(exclusions[i]) < fingerprint(exclusions[j]) })
+	exclusions = appseccfg.ActiveExclusions(exclusions, appSecOperatorNow())
+	// Exclusion notes and request conditions render too. IDs and timestamps do not.
+	p := appseccfg.NewOperatorApplyParams(exclusions, nil)
+	sort.Slice(p.Exclusions, func(i, j int) bool { return fingerprint(p.Exclusions[i]) < fingerprint(p.Exclusions[j]) })
+	sort.Slice(p.LoginGatedExclusions, func(i, j int) bool {
+		return fingerprint(p.LoginGatedExclusions[i]) < fingerprint(p.LoginGatedExclusions[j])
+	})
+	sort.Slice(p.ConditionedExclusions, func(i, j int) bool {
+		return fingerprint(p.ConditionedExclusions[i]) < fingerprint(p.ConditionedExclusions[j])
+	})
 	type hostMode struct{ Host, Mode string }
 	hosts := make([]hostMode, 0, len(modes))
 	for _, mode := range modes {
@@ -52,9 +62,11 @@ func (r *Reconciler) reconcileAppSecOperator(ctx context.Context) {
 	}
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Host < hosts[j].Host })
 	hash := fingerprint(struct {
-		Exclusions []appseccfg.Exclusion
-		Hosts      []hostMode
-	}{exclusions, hosts})
+		Exclusions            []appseccfg.Exclusion
+		LoginGatedExclusions  []appseccfg.Exclusion
+		ConditionedExclusions []appseccfg.ConditionedExclusion
+		Hosts                 []hostMode
+	}{p.Exclusions, p.LoginGatedExclusions, p.ConditionedExclusions, hosts})
 	_, err = r.project(ctx, PhaseAppSecOperator, "operator", hash, false, func() error {
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()

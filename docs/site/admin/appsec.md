@@ -22,6 +22,17 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 - **Per-rule exception** — Security → CrowdSec → **WAF exclusions** lists recent blocks by rule and path. From there, drop one rule for a host and path prefix, optionally only for POSTs that carry a `wordpress_logged_in_*` cookie. The WAF checks only the cookie's name, which anyone can send, so this suits XSS rules (941…) but not SQL, command, PHP or generic injection rules (942…, 932…, 933…, 934…); those warn, and an IP allowlist for the editors is the safe choice ([Security](../security.md)). Command line: `jabali appsec explain`, then `jabali appsec exclusion add --host example.com --uri-prefix /path/ --rule <id>`.
   Exceptions on the same host and path (and the same WordPress-login setting) share one WAF rule that drops all their rule ids, so a code-editor endpoint that needs many ids costs one check per request. Up to 900 such host + path scopes render.
+
+### Narrowing an exclusion: user agent, query argument, expiry
+
+A User-Agent condition can require a prefix or an exact header value, but it never narrows an exclusion by itself because the client chooses its own user agent. A query argument condition requires the named argument exactly once in the query string, not in the body, and can require its value to start with a prefix; argument rows are checked against PHP-style lookalike names. An optional expiry stops the exclusion at the given time; the WAF rule stops matching at expiry on its own. A date expires at 00:00 UTC the next day. `exclusion list` shows these conditions in CONDITIONS and shows `expired` in UNTIL once the expiry has passed.
+
+For example, narrow rule `932130` on `example.com` to requests carrying `rest_route` values beginning with `/wpvibe/v1/`, and also require the `WPVibe/` User-Agent prefix:
+
+```sh
+jabali appsec exclusion add --host example.com --uri-prefix / --user-agent "WPVibe/" --arg rest_route --arg-prefix /wpvibe/v1/ --rule 932130
+```
+
 - **Per-host detection-only** — for a site whose ordinary traffic keeps tripping rules. The CRS anomaly-score block stops for that host. The virtual-patch rules still block, and CrowdSec IP bans still apply. An admin turns it on under **Edit Domain → Security → WAF detection-only**; it covers the domain and `www.<domain>` together. It can also be set per host from the command line, where the match is exact and `www.` needs its own entry:
 
   ```bash

@@ -1,17 +1,5 @@
 {
   "mcpServers": {
-    "shadcn-ui": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@jpisnice/shadcn-ui-mcp-server@latest",
-        "--framework",
-        "react"
-      ],
-      "env": {
-        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
-      }
-    },
     "chrome-devtools": {
       "command": "npx",
       "args": [

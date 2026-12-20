@@ -115,6 +115,63 @@ func TestAddExclusion_StoresNormalisedAndApplies(t *testing.T) {
 	}
 }
 
+func TestAddExclusion_StoresAndSendsConditions(t *testing.T) {
+	e, ag := exclEnv()
+	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	got, _, err := AddExclusion(context.Background(), e.deps, appseccfg.Exclusion{
+		Host: "example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "WPVibe/", ArgName: "rest_route", ArgPrefix: "/wpvibe/v1/", ExpiresAt: &expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UserAgent != "WPVibe/" || got.UAMatch != "prefix" || got.ArgName != "rest_route" || got.ArgPrefix != "/wpvibe/v1/" || got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("stored row lost conditions: %+v", got)
+	}
+	sent := ag.sent()
+	if len(sent) != 1 || len(sent[0].ConditionedExclusions) != 1 {
+		t.Fatalf("apply did not use conditioned_exclusions: %+v", sent)
+	}
+	c := sent[0].ConditionedExclusions[0]
+	if c.UserAgent != "WPVibe/" || c.UAMatch != "prefix" || c.ArgName != "rest_route" || c.ArgPrefix != "/wpvibe/v1/" || c.ExpiresAt == nil || !c.ExpiresAt.Equal(expires) {
+		t.Fatalf("wire row lost conditions: %+v", c)
+	}
+}
+
+func TestAddExclusion_RefusesExpiryUnderOneMinute(t *testing.T) {
+	e, ag := exclEnv()
+	expires := time.Now().Add(30 * time.Second)
+	_, _, err := AddExclusion(context.Background(), e.deps, appseccfg.Exclusion{Host: "example.com", URIPrefix: "/x/", RuleID: "932130", ExpiresAt: &expires})
+	var invalid *InvalidError
+	if !errors.As(err, &invalid) || err.Error() != "expiry must be in the future" {
+		t.Fatalf("err = %v, want invalid expiry", err)
+	}
+	if len(e.excl.rows) != 0 || len(ag.sent()) != 0 {
+		t.Fatal("invalid expiry was stored or applied")
+	}
+}
+
+func TestApply_LeavesExpiredRowsOut(t *testing.T) {
+	e, ag := exclEnv()
+	expired := time.Now().Add(-time.Second)
+	e.excl.rows = []models.CRSRuleExclusion{{ID: "old", Host: "example.com", URIPrefix: "/x/", RuleID: "932130", ExpiresAt: &expired}}
+	if _, err := Apply(context.Background(), e.deps); err != nil {
+		t.Fatal(err)
+	}
+	sent := ag.sent()
+	if len(sent) != 1 || len(sent[0].Exclusions)+len(sent[0].ConditionedExclusions) != 0 {
+		t.Fatalf("expired row was applied: %+v", sent)
+	}
+}
+
+func TestExclusionRowRoundTripConditions(t *testing.T) {
+	expires := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	in := appseccfg.Exclusion{Host: "example.com", URIPrefix: "/x/", RuleID: "932130", UserAgent: "UA", UAMatch: "exact", ArgName: "route", ArgPrefix: "/v1/", ExpiresAt: &expires}
+	row := RowOf("id", in)
+	if got := ExclusionOf(row); got != in {
+		t.Fatalf("round trip = %+v, want %+v", got, in)
+	}
+}
+
 func TestAddExclusion_RefusesInvalidBeforeStoring(t *testing.T) {
 	cases := map[string]appseccfg.Exclusion{
 		"no path":           {Host: "blog.example.com", RuleID: "942100"},

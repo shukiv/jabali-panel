@@ -2807,6 +2807,14 @@ paths:
                   description: A CRS rule id, or crowdsecurity/vpatch-… / crowdsecurity/generic-…
                   example: "942100"
                 note: { type: string }
+                user_agent:
+                  type: string
+                  maxLength: 128
+                  description: Optional User-Agent header condition; the client chooses this value, so it does not narrow an exclusion on its own.
+                ua_match: { type: string, enum: [prefix, exact], default: prefix }
+                arg_name: { type: string, maxLength: 64, description: Query argument name condition. }
+                arg_prefix: { type: string, maxLength: 256, description: Required beginning of the query argument value. }
+                expires_at: { type: string, format: date-time, nullable: true, description: RFC3339 expiry; null or empty means no expiry. }
                 wp_login_only:
                   type: boolean
                   default: false
@@ -2827,7 +2835,20 @@ paths:
               schema:
                 type: object
                 properties:
-                  exclusion: { type: object }
+                  exclusion:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      host: { type: string }
+                      uri_prefix: { type: string }
+                      rule_id: { type: string }
+                      note: { type: string }
+                      user_agent: { type: string }
+                      ua_match: { type: string }
+                      arg_name: { type: string }
+                      arg_prefix: { type: string }
+                      expires_at: { type: string, format: date-time, nullable: true }
+                      wp_login_only: { type: boolean }
                   apply:
                     type: object
                     properties:
@@ -2843,9 +2864,9 @@ paths:
                       Present when wp_login_only is set on a rule family the
                       login gate cannot protect (942…, 932…, 933…, 934…): a
                       made-up wordpress_logged_in_ cookie skips the rule.
-        "400": { description: Malformed JSON }
+        "400": { description: Malformed JSON or an expires_at value that is not RFC3339 }
         "409": { description: "An exclusion for this host, path and rule exists" }
-        "422": { description: "Invalid exclusion, or the exclusion limit is reached" }
+        "422": { description: "Invalid exclusion, including condition or expiry refusals, or the exclusion limit is reached" }
         "500": { description: The WAF could not be updated; see detail and rolled_back }
 
   /admin/security/crowdsec/appsec/exclusions/{id}:
