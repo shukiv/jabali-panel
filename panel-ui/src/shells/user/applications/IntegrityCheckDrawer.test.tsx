@@ -30,6 +30,37 @@ function renderDrawer() {
   );
 }
 
+const doneRun = {
+  run: {
+    id: "run-1",
+    state: "done",
+    finished_at: "2026-12-20T10:00:00Z",
+    result: { version: "6.8", core_status: "changed", core_checked: 2, core: [], plugins: [], mu_plugins: null, drop_ins: null, plugin_files: null, themes: null },
+  },
+};
+const preview = {
+  integrity_run_id: "run-1",
+  checked_at: "2026-12-20T10:00:00Z",
+  version: "6.8",
+  locale: "",
+  core_locale_fallback: false,
+  files: [{ path: "wp-includes/x.php", issue: "modified" }, { path: "wp-admin/y.php", issue: "missing" }],
+  skipped: [{ path: "wp-content/z.php", issue: "unexpected", reason: "unexpected" }],
+  truncated: false,
+  can_repair: true,
+};
+
+function mockRepairGets(options: { previewData?: typeof preview | { files: [] }; previewError?: unknown; repair?: unknown } = {}) {
+  mocked.get.mockImplementation((url: string) => {
+    if (url.endsWith("/integrity-check")) return Promise.resolve({ data: doneRun });
+    if (url.endsWith("/integrity-repair/preview")) {
+      return options.previewError ? Promise.reject(options.previewError) : Promise.resolve({ data: options.previewData ?? preview });
+    }
+    if (url.endsWith("/integrity-repair")) return Promise.resolve({ data: options.repair ?? { repair: null } });
+    throw new Error(`Unexpected GET ${url}`);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -124,5 +155,81 @@ describe("visibleName", () => {
   it("escapes control and format characters only", () => {
     expect(visibleName("a\u202eb\x1b.php")).toBe("a\\u202eb\\u001b.php");
     expect(visibleName("עברית/plugin.php")).toBe("עברית/plugin.php");
+  });
+});
+
+describe("IntegrityRepairSection", () => {
+  it("shows the preview to an owner without a repair button", async () => {
+    mockRepairGets({ previewData: { ...preview, can_repair: false } });
+    renderDrawer();
+
+    await screen.findByText("Repair core files");
+    expect(screen.getByText("wp-includes/x.php")).toBeTruthy();
+    expect(screen.getByText("Only an administrator can repair core files. Ask your hosting provider.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Repair 2 files" })).toBeNull();
+  });
+
+  it("confirms an admin repair and posts the preview run ID", async () => {
+    mockRepairGets();
+    mocked.post.mockResolvedValue({ data: { repair: { id: "repair-1", state: "running" } } });
+    renderDrawer();
+
+    await screen.findByText("Repair core files");
+    fireEvent.click(await screen.findByRole("button", { name: "Repair 2 files" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Repair files" }));
+    await waitFor(() => expect(mocked.post).toHaveBeenCalledWith("/applications/inst1/integrity-repair", { integrity_run_id: "run-1" }));
+  });
+
+  it("shows a repair API error", async () => {
+    mockRepairGets();
+    mocked.post.mockRejectedValue(new Error("repair_admin_only"));
+    renderDrawer();
+
+    await screen.findByText("Repair core files");
+    fireEvent.click(await screen.findByRole("button", { name: "Repair 2 files" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Repair files" }));
+    await screen.findByText("repair_admin_only");
+  });
+
+  it("polls a running repair and disables repair and check buttons", async () => {
+    mockRepairGets({ repair: { repair: { id: "repair-1", state: "running", started_at: "2026-12-20T10:00:00Z" } } });
+    renderDrawer();
+
+    const repairButton = await screen.findByRole("button", { name: "Repair 2 files" });
+    await waitFor(() => {
+      expect(repairButton).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Run check" })).toBeDisabled();
+    });
+    expect(mocked.get).toHaveBeenCalledWith("/applications/inst1/integrity-repair");
+  });
+
+  it("shows completed counts and refused file reasons", async () => {
+    mockRepairGets({ repair: { repair: { id: "repair-1", state: "done", started_at: "2026-12-20T10:00:00Z", result: {
+      files: [{ path: "wp-admin/y.php", outcome: "refused", reason: "file changed during repair" }],
+      counts: { replaced: 1, created: 0, already_ok: 0, refused: 1 },
+    } } } });
+    renderDrawer();
+
+    await screen.findByText("Replaced: 1");
+    expect(screen.getByText("Not repaired: 1")).toBeTruthy();
+    expect(screen.getByText("file changed during repair")).toBeTruthy();
+    expect(screen.getByText("Run the check again to confirm.")).toBeTruthy();
+  });
+
+  it("hides a missing or empty preview and shows the truncated warning", async () => {
+    const notFound = Object.assign(new Error("Not found"), { isAxiosError: true, response: { status: 404 } });
+    mockRepairGets({ previewError: notFound });
+    const { unmount } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App><IntegrityCheckDrawer install={{ id: "inst1" }} onClose={() => {}} /></App></QueryClientProvider>);
+    await waitFor(() => expect(screen.queryByText("Repair core files")).toBeNull());
+    unmount();
+
+    mockRepairGets({ previewData: { ...preview, files: [] } });
+    renderDrawer();
+    await waitFor(() => expect(screen.queryByText("Repair core files")).toBeNull());
+    vi.clearAllMocks();
+
+    mockRepairGets({ previewData: { ...preview, truncated: true } });
+    renderDrawer();
+    expect(await screen.findByText("The check listed only part of the changes. Run the check again after the repair.")).toBeTruthy();
   });
 });
