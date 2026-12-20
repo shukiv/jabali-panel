@@ -27,6 +27,8 @@ The install path is **flat** (`/etc/crowdsec/appsec-rules/`). An earlier bug use
 
 A User-Agent condition can require a prefix or an exact header value, but it never narrows an exclusion by itself because the client chooses its own user agent. A query argument condition requires the named argument exactly once in the query string, not in the body, and can require its value to start with a prefix; argument rows are checked against PHP-style lookalike names. An optional expiry stops the exclusion at the given time; the WAF rule stops matching at expiry on its own. A date expires at 00:00 UTC the next day. `exclusion list` shows these conditions in CONDITIONS and shows `expired` in UNTIL once the expiry has passed.
 
+These same fields are available in the admin UI under Security → CrowdSec → WAF exclusions → Add, in “Narrow it further.”
+
 For example, narrow rule `932130` on `example.com` to requests carrying `rest_route` values beginning with `/wpvibe/v1/`, and also require the `WPVibe/` User-Agent prefix:
 
 ```sh

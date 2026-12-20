@@ -11,6 +11,11 @@ export type ExclusionFormValues = {
   note: string;
   /** Only POSTs with a WordPress login cookie; unset in a prefill. */
   wp_login_only?: boolean;
+  user_agent?: string;
+  ua_match?: string;
+  arg_name?: string;
+  arg_prefix?: string;
+  expires_at?: import("dayjs").Dayjs | null;
 };
 
 export type ExclusionPrefill = ExclusionFormValues & {
@@ -44,6 +49,19 @@ export const exclusionPathForbidden = (s: string): boolean =>
 /** A quote, line break or control character would break the SecRule literal or the AppSec config. */
 export const exclusionNoteForbidden = (s: string): boolean =>
   s.includes('"') || [...s].some(isLineBreakOrControl);
+
+/** Server-compatible AppSec query argument name check. */
+export const exclusionArgNameInvalid = (s: string): boolean =>
+  s.length > 64 || !/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(s);
+
+/** Server-compatible query argument value prefix check. */
+export const exclusionArgPrefixForbidden = (s: string, argName = ""): boolean =>
+  s.length > 256 || !/^[\x21-\x7e]+$/.test(s) || /["\\]/.test(s) || s.includes("%{") ||
+  s.split("/").includes("..") || (argName === "rest_route" && !s.startsWith("/"));
+
+/** Server-compatible User-Agent condition check. */
+export const exclusionUserAgentForbidden = (s: string): boolean =>
+  s.length < 3 || s.length > 128 || !/^[\x20-\x7e]+$/.test(s) || /["\\]/.test(s) || s.includes("%{");
 /**
  * A CRS rule id, or the name of a CrowdSec virtual patch or generic AppSec
  * rule (appseccfg.ValidateExclusion), at most EXCLUSION_RULE_MAX characters.

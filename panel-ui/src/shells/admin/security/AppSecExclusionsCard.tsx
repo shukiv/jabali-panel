@@ -13,12 +13,15 @@
 import { useState } from "react";
 import type { AxiosError } from "axios";
 import { useTranslation } from "react-i18next";
+import dayjs from "dayjs";
 import {
   Alert,
   AutoComplete,
   Button,
   Card,
   Checkbox,
+  Collapse,
+  DatePicker,
   Drawer,
   Empty,
   Form,
@@ -55,6 +58,9 @@ import {
   EXCLUSION_RULE_RE,
   exclusionNoteForbidden,
   exclusionPathForbidden,
+  exclusionArgNameInvalid,
+  exclusionArgPrefixForbidden,
+  exclusionUserAgentForbidden,
   loginGateRisky,
   prefillFromPattern,
   type ExclusionFormValues,
@@ -396,6 +402,31 @@ const ExclusionsCard = ({ onAdd }: { onAdd: () => void }) => {
                   <Tag>{t("appsecexclusionscard.wp_login_only_tag")}</Tag>
                 </Tooltip>
               ) : null}
+              {r.user_agent ? (
+                <Tag>
+                  <Typography.Text ellipsis={{ tooltip: r.user_agent }} style={{ maxWidth: 160 }}>
+                    {`${r.ua_match === "exact" ? "UA = " : "UA ^= "}${r.user_agent}`}
+                  </Typography.Text>
+                </Tag>
+              ) : null}
+              {r.arg_name && r.arg_prefix ? (
+                <Tag>
+                  <Typography.Text ellipsis={{ tooltip: `${r.arg_name} ^= ${r.arg_prefix}` }} style={{ maxWidth: 180 }}>
+                    {`${r.arg_name} ^= ${r.arg_prefix}`}
+                  </Typography.Text>
+                </Tag>
+              ) : null}
+              {r.expires_at ? (
+                new Date(r.expires_at).getTime() < Date.now() ? (
+                  <Tag color="red">{t("appsecexclusionscard.expired")}</Tag>
+                ) : (
+                  <Tag>
+                    <Typography.Text ellipsis={{ tooltip: fmtTime(r.expires_at) }} style={{ maxWidth: 180 }}>
+                      {`${t("appsecexclusionscard.until")} ${fmtTime(r.expires_at)}`}
+                    </Typography.Text>
+                  </Tag>
+                )
+              ) : null}
             </Space>
           )}
         />
@@ -454,14 +485,42 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
   const [form] = Form.useForm<ExclusionFormValues>();
   const add = useAddAppSecExclusion();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [narrowingOpen, setNarrowingOpen] = useState(false);
   const screens = Grid.useBreakpoint();
   const isDesktop = screens.lg !== false;
   const fromBlock = prefill.ruleOptions.length > 0;
   const watchedRule = Form.useWatch("rule_id", form);
   const watchedLoginOnly = Form.useWatch("wp_login_only", form);
+  const watchedUserAgent = Form.useWatch("user_agent", form);
 
   const submit = async (v: ExclusionFormValues) => {
     setServerError(null);
+    const ua = (v.user_agent ?? "").trim();
+    const argName = (v.arg_name ?? "").trim();
+    const argPrefix = (v.arg_prefix ?? "").trim();
+    const fieldErrors: { name: keyof ExclusionFormValues; errors: string[] }[] = [];
+    if (ua && exclusionUserAgentForbidden(ua)) {
+      fieldErrors.push({ name: "user_agent", errors: [t("appsecexclusionscard.user_agent_invalid")] });
+    }
+    if (argName && !argPrefix) fieldErrors.push({ name: "arg_prefix", errors: [t("appsecexclusionscard.arg_prefix_required")] });
+    if (argPrefix && !argName) fieldErrors.push({ name: "arg_name", errors: [t("appsecexclusionscard.arg_name_required")] });
+    if (argName && exclusionArgNameInvalid(argName)) {
+      fieldErrors.push({ name: "arg_name", errors: [t("appsecexclusionscard.arg_name_invalid")] });
+    }
+    if (argPrefix && exclusionArgPrefixForbidden(argPrefix, argName)) {
+      fieldErrors.push({ name: "arg_prefix", errors: [t("appsecexclusionscard.arg_prefix_invalid")] });
+    }
+    if (ua && v.uri_prefix.trim() === "/" && !argName) {
+      fieldErrors.push({ name: "user_agent", errors: [t("appsecexclusionscard.user_agent_needs_argument")] });
+    }
+    if (v.wp_login_only && (ua || argName)) {
+      fieldErrors.push({ name: "user_agent", errors: [t("appsecexclusionscard.login_gate_narrowing_conflict")] });
+    }
+    if (fieldErrors.length) {
+      setNarrowingOpen(true);
+      form.setFields(fieldErrors);
+      return;
+    }
     try {
       const res = await add.mutateAsync({
         host: v.host.trim(),
@@ -469,6 +528,11 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
         rule_id: v.rule_id.trim(),
         note: (v.note ?? "").trim(),
         wp_login_only: v.wp_login_only === true,
+        user_agent: ua,
+        ua_match: ua ? (v.ua_match ?? "prefix").trim() : "",
+        arg_name: argName,
+        arg_prefix: argPrefix,
+        ...(v.expires_at ? { expires_at: v.expires_at.toISOString() } : {}),
       });
       // The server stored a login-only exclusion of a rule the cookie gate cannot protect.
       if (res.warning) feedback.message.warning(t("appsecexclusionscard.added_login_gate_risky"));
@@ -582,6 +646,84 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
             <Input placeholder="942100" autoComplete="off" />
           )}
         </Form.Item>
+        <Collapse
+          activeKey={narrowingOpen ? ["narrowing"] : []}
+          onChange={(keys) => setNarrowingOpen(Array.isArray(keys) && keys.length > 0)}
+          style={{ marginBottom: 16 }}
+          items={[
+            {
+              key: "narrowing",
+              label: t("appsecexclusionscard.narrowing_title"),
+              children: (
+                <>
+                  <Form.Item
+                    name="user_agent"
+                    label={t("appsecexclusionscard.field_user_agent")}
+                    extra={t("appsecexclusionscard.user_agent_help")}
+                    rules={[{
+                      validator: (_, v?: string) => !v?.trim() || !exclusionUserAgentForbidden(v.trim())
+                        ? Promise.resolve()
+                        : Promise.reject(new Error(t("appsecexclusionscard.user_agent_invalid"))),
+                    }]}
+                  >
+                    <Input autoComplete="off" />
+                  </Form.Item>
+                  {watchedUserAgent?.trim() ? (
+                    <Form.Item name="ua_match" label={t("appsecexclusionscard.field_ua_match")} initialValue="prefix">
+                      <Select options={[
+                        { value: "prefix", label: t("appsecexclusionscard.ua_prefix") },
+                        { value: "exact", label: t("appsecexclusionscard.ua_exact") },
+                      ]} />
+                    </Form.Item>
+                  ) : null}
+                  <Form.Item
+                    name="arg_name"
+                    label={t("appsecexclusionscard.field_arg_name")}
+                    extra={t("appsecexclusionscard.arg_help")}
+                    rules={[{
+                      validator: (_, v?: string) => !v?.trim() || !exclusionArgNameInvalid(v.trim())
+                        ? Promise.resolve()
+                        : Promise.reject(new Error(t("appsecexclusionscard.arg_name_invalid"))),
+                    }]}
+                  >
+                    <Input autoComplete="off" />
+                  </Form.Item>
+                  <Form.Item
+                    name="arg_prefix"
+                    label={t("appsecexclusionscard.field_arg_prefix")}
+                    rules={[{
+                      validator: (_, v?: string) => !v?.trim() || !exclusionArgPrefixForbidden(v.trim(), (form.getFieldValue("arg_name") ?? "").trim())
+                        ? Promise.resolve()
+                        : Promise.reject(new Error(t("appsecexclusionscard.arg_prefix_invalid"))),
+                    }]}
+                  >
+                    <Input autoComplete="off" />
+                  </Form.Item>
+                  <Form.Item name="expires_at" label={t("appsecexclusionscard.field_expires")}>
+                    <DatePicker
+                      showTime
+                      minDate={dayjs()}
+                      disabledTime={(date) => {
+                        const now = dayjs();
+                        if (!date.isSame(now, "day")) return {};
+                        return {
+                          disabledHours: () => Array.from({ length: now.hour() }, (_, hour) => hour),
+                          disabledMinutes: (hour) => hour === now.hour()
+                            ? Array.from({ length: now.minute() }, (_, minute) => minute)
+                            : [],
+                          disabledSeconds: (hour, minute) => hour === now.hour() && minute === now.minute()
+                            ? Array.from({ length: now.second() + 1 }, (_, second) => second)
+                            : [],
+                        };
+                      }}
+                      style={{ width: "100%" }}
+                    />
+                  </Form.Item>
+                </>
+              ),
+            },
+          ]}
+        />
         <Form.Item
           name="wp_login_only"
           valuePropName="checked"
