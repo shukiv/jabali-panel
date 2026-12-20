@@ -330,3 +330,37 @@ func TestFrontedVhost_DirectAnswerFlipsAndLogsOnce(t *testing.T) {
 		t.Errorf("an unchanged answer must not log, got %d line(s)", n)
 	}
 }
+
+// A name with no public address is asked once per TTL, not on every run, and
+// the remembered "unknown" is never read as "not fronted".
+func TestFrontedVhost_EmptyAnswerColdIsCachedAsUnknown(t *testing.T) {
+	r, ag, dom, _ := frontedVhostFixture(t, selfSignedCertPath, selfSignedKeyPath, nil, true)
+	var logs bytes.Buffer
+	r.log = slog.New(slog.NewTextHandler(&logs, nil))
+	lookups := 0
+	r.dnsPreflight = func(context.Context, string) ([]string, bool) {
+		lookups++
+		return nil, true
+	}
+
+	for i := 1; i <= 2; i++ {
+		ag.mu.Lock()
+		ag.calls = nil
+		ag.mu.Unlock()
+		r.createDomainOnAgent(context.Background(), dom, true)
+		if redirect, serve := vhostHTTPSParams(t, ag); !serve || redirect {
+			t.Errorf("render %d on a cold empty answer: (redirect=%v, serve=%v), want (false, true)", i, redirect, serve)
+		}
+	}
+	if lookups != 1 {
+		t.Errorf("public DNS was asked %d times in two renders, want 1", lookups)
+	}
+
+	rerenderWithApexAnswer(t, r, ag, dom, cfEdgeAddrs, true)
+	if redirect, serve := vhostHTTPSParams(t, ag); !serve || redirect {
+		t.Errorf("CDN answer after unknown: (redirect=%v, serve=%v), want (false, true)", redirect, serve)
+	}
+	if n := strings.Count(logs.String(), "CDN-fronted check changed"); n != 0 {
+		t.Errorf("unknown -> known is not a change, got %d log line(s):\n%s", n, logs.String())
+	}
+}
