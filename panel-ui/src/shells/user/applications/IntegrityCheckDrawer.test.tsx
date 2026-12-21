@@ -3,7 +3,7 @@
 // apiClient is mocked.
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntegrityCheckDrawer, visibleName } from "./IntegrityCheckDrawer";
@@ -276,11 +276,17 @@ describe("IntegrityRepairSection", () => {
     const notFound = Object.assign(new Error("Not found"), { isAxiosError: true, response: { status: 404 } });
     mockRepairGets({ previewError: notFound });
     const { unmount } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}><App><IntegrityCheckDrawer install={{ id: "inst1" }} onClose={() => {}} /></App></QueryClientProvider>);
+    await waitFor(() => expect(mocked.get).toHaveBeenCalledWith("/applications/inst1/integrity-repair/preview"), { timeout: 5000 });
+    await screen.findByText("Some files differ from WordPress.org", {}, { timeout: 5000 });
+    await act(async () => {});
     await waitFor(() => expect(screen.queryByText("Repair core files")).toBeNull(), { timeout: 5000 });
     unmount();
 
     mockRepairGets({ previewData: { ...preview, files: [] } });
     renderDrawer();
+    await waitFor(() => expect(mocked.get).toHaveBeenCalledWith("/applications/inst1/integrity-repair/preview"), { timeout: 5000 });
+    await screen.findByText("Some files differ from WordPress.org", {}, { timeout: 5000 });
+    await act(async () => {});
     await waitFor(() => expect(screen.queryByText("Repair core files")).toBeNull(), { timeout: 5000 });
     vi.clearAllMocks();
 
