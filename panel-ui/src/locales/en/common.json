@@ -1190,6 +1190,8 @@
     "rules_log_incidents_below_without_blocking_s": "Rules log incidents below without blocking, except the upload scan, which blocks malware uploads in every mode. Soak for 7 days to identify false positives, then flip to enforce.",
     "simulation_mode_active": "Simulation mode active",
     "source_ip": "Source IP",
+    "trial": "Trial",
+    "trial_rules_only_log": "Trial rules only log. They never stop a request.",
     "when": "When"
   },
   "adminsecurityufw": {

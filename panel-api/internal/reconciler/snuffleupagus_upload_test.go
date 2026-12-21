@@ -23,7 +23,7 @@ func withRepoBundle(t *testing.T, scriptUsable bool) {
 
 func render(t *testing.T, mode models.SnuffleupagusMode, ov []models.SnuffleupagusRuleOverride) string {
 	t.Helper()
-	out, err := renderActiveRules(mode, ov)
+	out, err := (&SnuffleupagusReconciler{}).renderActiveRules(mode, ov)
 	if err != nil {
 		t.Fatalf("renderActiveRules(%s): %v", mode, err)
 	}

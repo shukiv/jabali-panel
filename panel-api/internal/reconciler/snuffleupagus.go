@@ -31,6 +31,8 @@ import (
 
 var simulationRe = regexp.MustCompile(`\.drop\(\)(?:\.simulation\(\))?;`)
 
+var trialEvalBlacklistRe = regexp.MustCompile(`^sp\.eval_blacklist\.list\("(?:[^"\\]|\\.)*"\);$`)
+
 // sp.upload_validation has no .drop(): its script's verdict is enforced unless
 // the rule carries .simulation(). The capture is the script path.
 var uploadValidationRe = regexp.MustCompile(`^\s*sp\.upload_validation\.script\("([^"]+)"\)`)
@@ -54,8 +56,9 @@ var (
 
 // SnuffleupagusReconciler renders the active.rules file from DB state.
 type SnuffleupagusReconciler struct {
-	Repo  repository.SnuffleupagusRepository
-	Agent agent.AgentInterface
+	Repo      repository.SnuffleupagusRepository
+	Agent     agent.AgentInterface
+	BundleDir string // empty uses the installed bundle paths
 }
 
 // Reconcile renders the active rules file based on state + overrides.
@@ -70,7 +73,7 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("list overrides: %w", err)
 	}
 
-	rendered, err := renderActiveRules(state.Mode, overrides)
+	rendered, err := r.renderActiveRules(state.Mode, overrides)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}
@@ -107,16 +110,6 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// renderActiveRules composes the rule bundle for the given mode.
-//   - mode=off:        the upload scan only; no other directive —
-//     `sp.global.enable` is invalid in v0.13 and fatals FPM (GH #718).
-//   - mode=simulation: concat the bundle, wrap each rule with .simulation()
-//     where the directive supports it (drop, default action).
-//   - mode=enforce:    concat the bundle as-is.
-//
-// The upload scan (sp.upload_validation) is enforced in every mode; disabling
-// its rule is how an admin turns it off. The override list disables
-// individual rules by commenting them out.
 // diskSHAMatches returns true if the file at path exists and its SHA256
 // hex matches expected. Any read error (missing file, permission denied)
 // returns false so the caller re-renders.
@@ -129,7 +122,11 @@ func diskSHAMatches(path, expected string) bool {
 	return hex.EncodeToString(sum[:]) == expected
 }
 
-func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.SnuffleupagusRuleOverride) ([]byte, error) {
+// renderActiveRules composes the bundle for the given mode. The upload scan
+// is enforced in every mode, with other active rules simulated in simulation
+// mode and enforced in enforce mode. Both modes append log-only trial rules
+// after the active rules. Operator overrides comment out individual rules.
+func (r *SnuffleupagusReconciler) renderActiveRules(mode models.SnuffleupagusMode, overrides []models.SnuffleupagusRuleOverride) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("# Jabali Snuffleupagus active rules -- RENDERED, do not edit.\n")
 	buf.WriteString(fmt.Sprintf("# mode=%s rendered_at=%s\n\n", mode, time.Now().UTC().Format(time.RFC3339)))
@@ -142,21 +139,21 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 	off := mode == models.SnuffleupagusModeOff
 
 	// Concat bundle files in numeric prefix order.
-	bundleDir := snufBundleDir
-	if _, err := os.Stat(bundleDir); err != nil {
-		bundleDir = snufFallbackBundle
+	bundleDir := r.BundleDir
+	if bundleDir == "" {
+		bundleDir = snufBundleDir
+		if _, err := os.Stat(bundleDir); err != nil {
+			bundleDir = snufFallbackBundle
+		}
 	}
-	// Top level only: the repo's pending/ rules are not loaded, and
-	// ensure_snuffleupagus_bundle_synced does not mirror them.
+	// Top-level files supply the active rules. Pending files are handled below.
 	files, err := filepath.Glob(filepath.Join(bundleDir, "*.rules"))
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(files)
-	// GH #676: set of operator-disabled directive lines. RuleName is
-	// "<base>#<line> <sp...>" (see listBundleRules); the "<base>#<line>" prefix
-	// pins the exact directive to drop. The renderer used to emit every line and
-	// only APPEND a note, so a "disabled" rule stayed fully active.
+	// RuleName starts with <file>#<line> for active rules or
+	// trial:<file>#<line> for trial rules, followed by a display name.
 	disabledLines := map[string]bool{}
 	for _, ov := range overrides {
 		if !ov.Enabled {
@@ -167,6 +164,7 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 			disabledLines[key] = true
 		}
 	}
+	activeEvalBlacklist := false
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -190,17 +188,20 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 			if mode == models.SnuffleupagusModeSimulation {
 				line = string(simulationRe.ReplaceAll([]byte(line), []byte(".drop().simulation();")))
 			}
+			if strings.HasPrefix(strings.TrimSpace(line), "sp.eval_blacklist") {
+				activeEvalBlacklist = true
+			}
 			buf.WriteString(line + "\n")
 		}
 	}
 
-	// Operator overrides: emit kill directives. Snuffleupagus has no native
-	// "disable rule by name" — we wrap with a trailing comment so operators
-	// can audit via the file. The active disable happens by NOT including
-	// the rule's directive line; the upstream rule files use `name=` so we
-	//'d grep+strip per name. For now the override list is recorded and the
-	// admin UI surfaces it; the next bundle revision will adopt named-rule
-	// directives consistently.
+	if !off {
+		if err := renderTrialRules(&buf, bundleDir, disabledLines, activeEvalBlacklist); err != nil {
+			return nil, err
+		}
+	}
+
+	// Record the disabled rules and reasons for operators auditing the file.
 	if len(overrides) > 0 {
 		buf.WriteString("\n# --- operator overrides ---\n")
 		for _, ov := range overrides {
@@ -218,6 +219,74 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 	}
 
 	return buf.Bytes(), nil
+}
+
+// SnuffleupagusTrialRuleKey identifies a trial line in rule names and log aliases.
+func SnuffleupagusTrialRuleKey(file string, line int) string {
+	return "trial:" + filepath.Base(file) + "#" + strconv.Itoa(line)
+}
+
+func renderTrialRules(buf *bytes.Buffer, bundleDir string, disabledLines map[string]bool, activeEvalBlacklist bool) error {
+	files, err := filepath.Glob(filepath.Join(bundleDir, "pending", "*.rules"))
+	if err != nil {
+		return fmt.Errorf("find trial rules: %w", err)
+	}
+	if len(files) == 0 {
+		return nil
+	}
+
+	// An allow ends evaluation. Keep these after the active rules and before
+	// the trial drops so CMS exceptions can scope the latter.
+	var allows, rules strings.Builder
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("read trial rules %s: %w", file, err)
+		}
+		source := "pending/" + filepath.Base(file)
+		fmt.Fprintf(&rules, "\n# --- trial: %s ---\n", source)
+		lines := strings.Split(string(data), "\n")
+		for i, raw := range lines {
+			line := strings.TrimSpace(raw)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			key := SnuffleupagusTrialRuleKey(file, i+1)
+			functionRule := strings.HasPrefix(line, "sp.disable_function.")
+			dropSuffix := ".drop();"
+			if strings.HasSuffix(line, ".drop().simulation();") {
+				dropSuffix = ".drop().simulation();"
+			}
+			switch {
+			case i > 0 && strings.TrimSpace(lines[i-1]) == "# trial: no":
+				line = "# SKIPPED trial (trial: no): " + line
+			case disabledLines[key]:
+				line = "# DISABLED by operator: " + line
+			case functionRule && strings.HasSuffix(line, ".allow();"):
+				allows.WriteString(raw + "\n")
+				continue
+			case functionRule && strings.HasSuffix(line, dropSuffix):
+				if strings.Contains(line, ".alias(") {
+					line = "# SKIPPED trial (has alias): " + line
+				} else {
+					line = strings.TrimSuffix(line, dropSuffix) + fmt.Sprintf(".alias(%+q).drop().simulation();", key)
+				}
+			case trialEvalBlacklistRe.MatchString(line):
+				if activeEvalBlacklist {
+					line = "# SKIPPED trial (active eval_blacklist): " + line
+				} else {
+					line = strings.TrimSuffix(line, ";") + ".simulation();"
+				}
+			default:
+				line = "# SKIPPED trial (not a function rule): " + line
+			}
+			rules.WriteString(line + "\n")
+		}
+	}
+	buf.WriteString("\n# --- trial rules: log only ---\n")
+	buf.WriteString(allows.String())
+	buf.WriteString(rules.String())
+	return nil
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {

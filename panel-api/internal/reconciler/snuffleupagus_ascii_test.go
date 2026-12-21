@@ -35,7 +35,7 @@ func TestSnuffleupagusBundle_IsASCII(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no rules files under %s (err=%v)", repoSnufBundle, err)
 	}
-	// pending/ is not loaded yet, but its rules are meant to come back.
+	// Trial rules and their comments must also stay ASCII.
 	pending, err := filepath.Glob(filepath.Join(repoSnufBundle, "pending", "*.rules"))
 	if err != nil || len(pending) == 0 {
 		t.Fatalf("no rules files under %s/pending (err=%v)", repoSnufBundle, err)
@@ -67,7 +67,7 @@ func TestRenderActiveRules_IsASCII(t *testing.T) {
 		SetAt:    time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 	}}
 	for _, mode := range []models.SnuffleupagusMode{models.SnuffleupagusModeSimulation, models.SnuffleupagusModeEnforce} {
-		out, err := renderActiveRules(mode, overrides)
+		out, err := (&SnuffleupagusReconciler{}).renderActiveRules(mode, overrides)
 		if err != nil {
 			t.Fatalf("renderActiveRules(%s): %v", mode, err)
 		}
@@ -84,15 +84,12 @@ func TestRenderActiveRules_IsASCII(t *testing.T) {
 	}
 }
 
-// The rules in pending/ were never loaded from 2026-07-02 on, and loaded as
-// written they break WordPress, Drupal, phpBB and Laravel apps. Until each
-// passes a soak, the render must hold exactly the rules boxes enforced before.
-func TestRenderActiveRules_PendingRulesStayOut(t *testing.T) {
+func TestSnuffleupagusRenderActiveRules_EnforcedBase(t *testing.T) {
 	prev := snufBundleDir
 	snufBundleDir = repoSnufBundle
 	t.Cleanup(func() { snufBundleDir = prev })
 
-	out, err := renderActiveRules(models.SnuffleupagusModeEnforce, nil)
+	out, err := (&SnuffleupagusReconciler{}).renderActiveRules(models.SnuffleupagusModeEnforce, nil)
 	if err != nil {
 		t.Fatalf("renderActiveRules(enforce): %v", err)
 	}
@@ -106,13 +103,5 @@ func TestRenderActiveRules_PendingRulesStayOut(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("render lacks loaded rule %s", want)
 		}
-	}
-	for _, fn := range []string{"putenv", "file_put_contents", "require", "include", "ini_set", "call_user_func", "move_uploaded_file", "curl_setopt"} {
-		if strings.Contains(s, `sp.disable_function.function("`+fn+`")`) {
-			t.Errorf("render loads a pending %s rule", fn)
-		}
-	}
-	if strings.Contains(s, "sp.eval_blacklist") || strings.Contains(s, "10-wordpress.rules") {
-		t.Error("render loads pending rules (eval_blacklist or a CMS overlay)")
 	}
 }
