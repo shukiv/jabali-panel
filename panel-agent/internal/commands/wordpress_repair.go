@@ -455,7 +455,7 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				continue
 			}
 		}
-		if e := wpRepairWrite(scope, target, p.RepairID, f.Content, uid, gid); e != nil {
+		if e := wpRepairWrite(scope, target, p.RepairID, f.Content, uid, gid, 0o644); e != nil {
 			if wpRefused(e) {
 				refuse(agentwire.WPRepairUnsafePath)
 			} else {
@@ -477,6 +477,13 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 // wpRepairStore returns the bytes written even if a later step fails, since
 // the original or partial copy remains on disk in that case.
 func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Size]byte) (int64, error) {
+	return wpRepairStoreEntry(base, rel, data, wpRepairManifest{Path: rel, Mode: st.Mode, UID: st.Uid, GID: st.Gid, MD5: hex.EncodeToString(sum[:]), Size: int64(len(data)), Time: time.Now().UTC().Format(time.RFC3339)})
+}
+
+// wpRepairStoreEntry copies data to base/files/rel (root, 0600, fsynced) and
+// appends manifest as one line of base/manifest.jsonl. Shared with the
+// restore of a flagged file from a backup, which records a sha256 instead.
+func wpRepairStoreEntry(base, rel string, data []byte, manifest any) (int64, error) {
 	dest := filepath.Join(base, "files", filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return 0, err
@@ -526,7 +533,6 @@ func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Si
 	if err = f.Close(); err != nil {
 		return stored, err
 	}
-	manifest := wpRepairManifest{Path: rel, Mode: st.Mode, UID: st.Uid, GID: st.Gid, MD5: hex.EncodeToString(sum[:]), Size: int64(len(data)), Time: time.Now().UTC().Format(time.RFC3339)}
 	mb, err := json.Marshal(manifest)
 	if err != nil {
 		return stored, err
@@ -546,7 +552,7 @@ func wpRepairWrite(scope interface {
 	CreateExclInScope(string, os.FileMode) (*os.File, error)
 	RemoveInScope(string, bool) error
 	RenameInScope(string, string) error
-}, target, id string, content []byte, uid, gid int) error {
+}, target, id string, content []byte, uid, gid int, mode os.FileMode) error {
 	parent := filepath.Dir(target)
 	name := filepath.Base(target)
 	for n := 0; n < 100; n++ {
@@ -567,11 +573,11 @@ func wpRepairWrite(scope interface {
 			cleanup()
 			return err
 		}
-		if err = f.Chown(uid, gid); err != nil {
+		if err = wpRepairFchown(f, uid, gid); err != nil {
 			cleanup()
 			return err
 		}
-		if err = f.Chmod(0o644); err != nil {
+		if err = f.Chmod(mode); err != nil {
 			cleanup()
 			return err
 		}
