@@ -1171,7 +1171,7 @@
     "settings": "Settings",
     "sha256": "SHA256",
     "skip_these_recipient_addresses_comma_separat": "Skip these recipient addresses (comma-separated)",
-    "the_inotify_monitor_is_not_running_daily_sch": "The inotify monitor is not running. Daily scheduled scans + on-demand scans still work. Enable real-time scanning in the Settings tab to catch threats within ~120s of file write (~1.7GB RAM peak per scan cycle).",
+    "the_inotify_monitor_is_not_running_daily_sch": "The inotify monitor is off by admin choice. Daily scheduled scans + on-demand scans still work. Turn real-time scanning on in the Settings tab to catch threats within ~120s of file write.",
     "upload_fails_with_the_parser_error_if_the_ru": "Upload fails with the parser error if the rule is malformed. Filenames must match ^[a-z0-9][a-z0-9._-]{0,63}\\\\.yar$ and are capped at 64 KB.",
     "upload_yara_rule": "Upload YARA rule",
     "yara_engine": "YARA engine"

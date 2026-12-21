@@ -12971,9 +12971,9 @@ install_malware_stack() {
   # replaces clamscan. Web-threat focused, no Windows/macOS coverage we
   # don't need on shared PHP hosting. Saves 1.5GB peak RAM during scans
   # and 99% CPU spikes. YARA via yr (yara-x) covers pattern matching.
-  # Realtime-monitor unit (jabali-maldet-monitor.service) is OPT-IN.
-  # Admin enables it via /jabali-admin/security?tab=malware Settings.
-  # Reconciler (panel-api → agent) starts/stops the unit on toggle.
+  # Realtime-monitor unit (jabali-maldet-monitor.service) is on by default
+  # since 2026-12-20, with CPU and memory caps; admins can turn it off in
+  # Malware Settings. Reconciler (panel-api → agent) handles later toggles.
   #
   # Idempotent: every step is guarded so jabali update re-runs cleanly.
 
@@ -13377,15 +13377,19 @@ Restart=on-failure
 RestartSec=10s
 User=root
 Group=root
+# Half a CPU at most: a 4,000-file burst measured ~29 ms CPU per file, so it takes minutes, not seconds.
+CPUQuota=50%
+# Bound cost of large restores/imports; measured peak was 144 MB.
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
 MONITOR_UNIT
 
   systemctl daemon-reload >/dev/null 2>&1 || true
-  # jabali-maldet-monitor.service is OPT-IN (per ADR-0072 amendment 2).
-  # Admin enables it via /jabali-admin/security?tab=malware Settings →
-  # "Real-time scanning"; panel-api → agent reconciles the unit on toggle.
+  # This old marker block still migrates the previous default-on rollout to
+  # off once. It is kept as-is so hosts that have not passed that migration
+  # don't get an unexpected change before the new default-on marker below.
   #
   # ONE-TIME force-stop+disable: needed once per host to migrate older
   # M33 builds that shipped the monitor as enabled-by-default. Marker
@@ -13400,6 +13404,19 @@ MONITOR_UNIT
     systemctl disable --now jabali-maldet-monitor.service >/dev/null 2>&1 || true
     install -d -m 0750 /etc/jabali/maldet
     touch "$mon_default_marker"
+  fi
+
+  # Default-on since this change, by the owner's 2026-12-20 decision: LMD's
+  # native scanner no longer has ClamAV's 1.7 GB scan peak. Run enable once
+  # per server so existing installs start it at the shipping update, while
+  # later updates preserve an admin's deliberate off setting.
+  local mon_default_on_marker="/etc/jabali/maldet/.monitor-default-on-applied"
+  if [[ ! -f "$mon_default_on_marker" ]]; then
+    if ! systemctl enable --now jabali-maldet-monitor.service >/dev/null 2>&1; then
+      _warn "could not enable jabali-maldet-monitor.service; enable it from Malware Settings"
+    fi
+    install -d -m 0750 /etc/jabali/maldet
+    touch "$mon_default_on_marker"
   fi
 
   # post-scan-hook — invoked by maldet 2.0.1 after every scan completion
