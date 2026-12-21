@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -176,7 +175,7 @@ func DeliveryID(h http.Header) string {
 	for _, name := range deliveryIDHeaders {
 		if v := strings.TrimSpace(h.Get(name)); v != "" {
 			if len(v) > 256 {
-				v = textcut.Bytes(v, 256)
+				v = v[:256]
 			}
 			return v
 		}

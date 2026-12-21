@@ -3,13 +3,14 @@ package mailscan
 import (
 	"context"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"

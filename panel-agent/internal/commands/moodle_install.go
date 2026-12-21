@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )

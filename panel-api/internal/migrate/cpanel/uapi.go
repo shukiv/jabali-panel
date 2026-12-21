@@ -12,8 +12,9 @@ package cpanel
 import (
 	"encoding/json"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // UAPI wraps the cPanel UAPI JSON envelope:

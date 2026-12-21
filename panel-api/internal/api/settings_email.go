@@ -66,12 +66,13 @@ package api
 
 import (
 	"errors"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 	"unicode"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
 

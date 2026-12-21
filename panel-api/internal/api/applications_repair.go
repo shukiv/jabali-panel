@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/http"
 	"path"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"

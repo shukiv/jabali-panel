@@ -1,8 +1,9 @@
 package api
 
 import (
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
 

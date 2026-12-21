@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"

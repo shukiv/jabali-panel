@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // systemAptCheckResponse is the wire shape for system.apt_check.

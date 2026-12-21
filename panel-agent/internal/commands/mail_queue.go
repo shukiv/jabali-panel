@@ -3,11 +3,12 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )

@@ -15,11 +15,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/spf13/cobra"
 

@@ -1,8 +1,9 @@
 package repository
 
 import (
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"gorm.io/gorm"
 )

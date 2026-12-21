@@ -2,8 +2,9 @@ package repository
 
 import (
 	"context"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

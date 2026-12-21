@@ -25,10 +25,11 @@ package eventsources
 import (
 	"context"
 	"encoding/json"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os/exec"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 )

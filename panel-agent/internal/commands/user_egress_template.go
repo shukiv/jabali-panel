@@ -2,10 +2,11 @@ package commands
 
 import (
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"sort"
 	"strings"
 	"unicode"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // EgressUser is one user-policy snapshot consumed by the renderer.

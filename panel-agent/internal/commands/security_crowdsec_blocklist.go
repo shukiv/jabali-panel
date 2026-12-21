@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // runCscliRaw runs `cscli <args> -o raw`. Raw CSV is an order of

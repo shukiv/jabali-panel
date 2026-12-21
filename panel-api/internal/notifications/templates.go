@@ -2,9 +2,10 @@ package notifications
 
 import (
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"html"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // RenderForChannel formats a title + body pair for a given channel kind.

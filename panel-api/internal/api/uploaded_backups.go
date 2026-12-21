@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,7 +166,7 @@ func displayFileName(name string) string {
 		return ""
 	}
 	if r := []rune(name); len(r) > 200 {
-		name = textcut.Bytes(string(r), 200)
+		name = string(r[:200])
 	}
 	return name
 }

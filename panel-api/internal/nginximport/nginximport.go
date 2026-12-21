@@ -24,10 +24,11 @@
 package nginximport
 
 import (
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/frontcontroller"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
