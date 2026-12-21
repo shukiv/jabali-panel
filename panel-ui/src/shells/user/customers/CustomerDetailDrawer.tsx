@@ -57,7 +57,7 @@ export function CustomerDetailDrawer({
           <Descriptions.Item label={t("customers.package")}>
             {detail.data.package_name || "—"}
           </Descriptions.Item>
-          <Descriptions.Item label={t("customers.status")}>
+          <Descriptions.Item label={t("customers.status_label")}>
             {adminSuspended ? (
               <Tag color="red">{t("customers.status.by_admin")}</Tag>
             ) : detail.data.suspended_by_reseller ? (

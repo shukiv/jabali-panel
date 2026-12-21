@@ -221,6 +221,52 @@ describe("CustomersPage", () => {
       },
     ]);
   });
+  it("shows a generated password in the input and sends that value", async () => {
+    post.mockResolvedValue({ data: record("new-customer") });
+    mount();
+    await fillCreateForm();
+    const input = document.querySelector(
+      'input[autocomplete="new-password"]',
+    ) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(input.value).not.toBe("a-strong-password"));
+    expect(input.value).toHaveLength(24);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Create customer" }).at(-1)!,
+    );
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1]).toMatchObject({ password: input.value });
+  });
+  it("labels the status row of the detail drawer", async () => {
+    get.mockImplementation(async (path: string) => ({
+      data: path.includes("overview") ? {} : record("active"),
+    }));
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "active" }));
+    const drawer = (await screen.findByText("Customer details")).closest(
+      ".ant-drawer",
+    ) as HTMLElement;
+    expect(await within(drawer).findByText("Status")).toBeInTheDocument();
+    expect(
+      within(drawer).queryByText(/returned an object/i),
+    ).not.toBeInTheDocument();
+  });
+  it.each(["Edit names", "Change package"])(
+    "labels the Save button of the %s drawer",
+    async (item) => {
+      mount();
+      openRowActions(
+        await screen.findByRole("row", { name: /active@example\.test/ }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+      const drawer = (
+        await screen.findByText(item, { selector: ".ant-drawer-title" })
+      ).closest(".ant-drawer") as HTMLElement;
+      expect(
+        within(drawer).getByRole("button", { name: "Save" }),
+      ).toBeInTheDocument();
+    },
+  );
   it("shows the server detail for a reseller quota error", async () => {
     const detail = "The disk allocation would exceed your reseller quota.";
     post.mockRejectedValue({
