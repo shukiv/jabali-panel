@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // fakeSnufJournal makes journalctl print the given journal JSON lines and
@@ -101,7 +102,51 @@ func fetchIncidents(t *testing.T, params map[string]any) snuffleupagusFetchRespo
 const (
 	snufMsgSystem = "[snuffleupagus][203.0.113.9][disabled_function][drop] Aborted execution on call of the function 'system' in /home/alice/domains/a.test/public_html/x.php on line 3"
 	snufMsgExec   = "[snuffleupagus][203.0.113.9][disabled_function][drop] Aborted execution on call of the function 'exec' in /home/alice/domains/a.test/public_html/x.php on line 4"
+	snufFPMTail   = " in /home/u1/domains/example.com/public_html/x.php on line 3"
 )
+
+func TestSnuffleupagusTrialRuleNames(t *testing.T) {
+	for _, tc := range []struct{ name, message, rule string }{
+		{"function trial", "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'str_rot13', because of the the rule 'trial:00-base.rules#7'", "trial:00-base.rules#7 str_rot13"},
+		{"ini_set trial", "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'ini_set', because its argument '$option' content (display_errors) matched the rule 'trial:00-base.rules#92'", "trial:00-base.rules#92 ini_set"},
+		{"putenv trial", "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'putenv', because its argument '$assignment' content (LD_X%3D1) matched the rule 'trial:00-base.rules#5'", "trial:00-base.rules#5 putenv"},
+		{"unnamed rule", "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'ini_set', because its argument '$option' content (display_errors) matched a rule", "sp.disabled_function:ini_set"},
+		{"eval", "[snuffleupagus][0.0.0.0][eval][simulation] A call to 'str_rot13' was tried in eval. logging it.", "sp.eval:str_rot13"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := tc.message + snufFPMTail
+			got, ok := parseSnuffleupagusLine("1792890211000001", msg)
+			if !ok || got.RuleName != tc.rule || got.Action != "simulated_block" || got.RequestURI != "/x.php" {
+				t.Errorf("parsed %+v (ok=%v), want rule %q, simulated_block and /x.php", got, ok, tc.rule)
+			}
+			if owner, domain := snuffleupagusDomain(msg, "0"); owner != "u1" || domain != "example.com" {
+				t.Errorf("owner %q domain %q, want u1 and example.com", owner, domain)
+			}
+		})
+	}
+}
+
+func TestSnuffleupagusTrialRuleNameFitsUTF8(t *testing.T) {
+	const message = "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'str_rot13', because of the the rule '"
+	alias := "trial:" + strings.Repeat("\u20ac", 60) + ".rules#7"
+	got, ok := parseSnuffleupagusLine("1792890211000001", message+alias+"'"+snufFPMTail)
+	want := "trial:" + strings.Repeat("\u20ac", 40)
+	if !ok || got.RuleName != want || len(got.RuleName) > 128 || !utf8.ValidString(got.RuleName) {
+		t.Errorf("got %q (%d bytes), want a valid UTF-8 trial name cut to %d bytes", got.RuleName, len(got.RuleName), len(want))
+	}
+}
+
+func TestSnuffleupagusTrialRuleIgnoresArgumentContent(t *testing.T) {
+	const message = "[snuffleupagus][0.0.0.0][disabled_function][simulation] Aborted execution on call of the function 'ini_set', because its argument '$option' content ("
+	for _, argument := range []string{"the rule 'trial:x#1'", "matched the rule 'trial:x#1'"} {
+		t.Run(argument, func(t *testing.T) {
+			got, ok := parseSnuffleupagusLine("1792890211000001", message+argument+") matched a rule"+snufFPMTail)
+			if !ok || got.RuleName != "sp.disabled_function:ini_set" {
+				t.Errorf("got rule %q (ok=%v), want sp.disabled_function:ini_set", got.RuleName, ok)
+			}
+		})
+	}
+}
 
 // GH #2262: journalctl --since reads whole seconds. The panel resumes just
 // after the last incident it got, so without since_us each pass returned

@@ -6,7 +6,9 @@
 //
 // Snuffleupagus default log target is syslog with identifier "snuffleupagus";
 // each line shape is roughly:
-//   [snuffleupagus][<ip>][<feature>][<action>] <details>
+//
+//	[snuffleupagus][<ip>][<feature>][<action>] <details>
+//
 // where feature ∈ {disabled_function, eval, ini_protection, …} and action
 // ∈ {dropped, simulated_dropped, logged}. We extract feature+action best-
 // effort and pass the raw line through; panel-api stores raw verbatim so
@@ -23,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -54,8 +57,9 @@ type snuffleupagusFetchResponse struct {
 }
 
 // journalctl line shape (with --output=json):
-//   {"__REALTIME_TIMESTAMP":"1714650000000000",
-//    "MESSAGE":"[snuffleupagus][1.2.3.4][disabled_function][dropped] ..."}
+//
+//	{"__REALTIME_TIMESTAMP":"1714650000000000",
+//	 "MESSAGE":"[snuffleupagus][1.2.3.4][disabled_function][dropped] ..."}
 var (
 	// quotedTargetRe extracts the first single-quoted token from a
 	// Snuffleupagus message body. The body shape varies by feature:
@@ -64,6 +68,10 @@ var (
 	//   "The file '/foo' is not in the wrappers whitelist ..."
 	// in every case the first 'X' is the actionable target.
 	quotedTargetRe = regexp.MustCompile(`'([^']+)'`)
+	// Parse the reason after the function name and consume the full argument
+	// content before checking the rule. The unaliased result must also match
+	// so text inside an argument cannot stand in for a real alias.
+	snufFunctionRuleRe = regexp.MustCompile(`^Aborted execution on call of the function '[^']+', (?:because of the |because its argument '[^']+' content \(.*\) matched )(?:the rule '([^']+)'|a rule) in `)
 	// requestURIRe extracts the script path from the trailing
 	// "in <path> on line <n>" segment. Snuffleupagus emits the absolute
 	// filesystem path (NOT the HTTP URI), so we strip the standard
@@ -187,6 +195,11 @@ func parseSnuffleupagusLine(realtimeUS, msg string) (snuffleupagusIncidentDTO, b
 		rule = "sp." + feature
 		if m := quotedTargetRe.FindStringSubmatch(details); m != nil {
 			rule = "sp." + feature + ":" + m[1]
+			if feature == "disabled_function" {
+				if trial := snufTrialRuleName(details, m[1]); trial != "" {
+					rule = trial
+				}
+			}
 		}
 	}
 
@@ -212,6 +225,19 @@ func parseSnuffleupagusLine(realtimeUS, msg string) (snuffleupagusIncidentDTO, b
 		RequestURI: uri,
 		Raw:        msg,
 	}, true
+}
+
+func snufTrialRuleName(details, target string) string {
+	m := snufFunctionRuleRe.FindStringSubmatch(details)
+	if m == nil || !strings.HasPrefix(m[1], "trial:") || m[1] == "trial:" {
+		return ""
+	}
+	name := m[1] + " " + target
+	end := min(len(name), 128)
+	for end < len(name) && !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return name[:end]
 }
 
 // snufPHPBinaryRe matches the PHP binaries that log: php8.4 (CLI) and

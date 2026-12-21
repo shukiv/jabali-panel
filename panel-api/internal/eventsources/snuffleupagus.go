@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -112,6 +113,9 @@ func snuffleupagusIngestPass(ctx context.Context, d Deps, since time.Time) (time
 
 	// Persist + bucket by action for the dispatch envelope.
 	var blockCount, simCount, logCount int
+	// Reuse the fetched slice for the notification summary. Appends only
+	// overwrite entries this loop has already read.
+	noticeItems := fetched.Incidents[:0]
 	sites := map[string][2]*string{}
 	for _, in := range fetched.Incidents {
 		ph := in.PhpVersion
@@ -135,8 +139,16 @@ func snuffleupagusIngestPass(ctx context.Context, d Deps, since time.Time) (time
 		}
 		row.DomainID, row.Domain = site[0], site[1]
 		row.SourceIP = models.SnuffleupagusSourceIP(in.SourceIP)
+		// A trial alias alone must never suppress a real block.
+		isTrial := row.Action == models.SnuffleupagusActionSimulatedBlock && strings.HasPrefix(row.RuleName, "trial:")
+		if !isTrial {
+			noticeItems = append(noticeItems, in)
+		}
 		if err := d.Snuffleupagus.InsertIncident(ctx, row); err != nil {
 			d.Log.Warn("eventsources: snuffleupagus.InsertIncident failed", "err", err)
+			continue
+		}
+		if isTrial {
 			continue
 		}
 		switch row.Action {
@@ -157,15 +169,15 @@ func snuffleupagusIngestPass(ctx context.Context, d Deps, since time.Time) (time
 		return fetched.NextSince, len(fetched.Incidents)
 	}
 
-	dedupe := fmt.Sprintf("snuf-batch=%s", fetched.Incidents[len(fetched.Incidents)-1].Ts.Format(time.RFC3339Nano))
+	dedupe := fmt.Sprintf("snuf-batch=%s", noticeItems[len(noticeItems)-1].Ts.Format(time.RFC3339Nano))
 	if !shouldFire(ctx, d, "snuffleupagus.incident.detected", dedupe, snuffleupagusCooldown) {
 		return fetched.NextSince, len(fetched.Incidents)
 	}
 
 	severity := "warning"
 	title := fmt.Sprintf("Snuffleupagus %d incident(s): %d blocked / %d simulated / %d logged",
-		len(fetched.Incidents), blockCount, simCount, logCount)
-	body := snuffleupagusBatchBody(fetched.Incidents) + " (" + dedupe + ")"
+		len(noticeItems), blockCount, simCount, logCount)
+	body := snuffleupagusBatchBody(noticeItems) + " (" + dedupe + ")"
 	if _, err := d.Queue.Publish(ctx, notifications.Envelope{
 		EventKind: "snuffleupagus.incident.detected",
 		Severity:  severity,
