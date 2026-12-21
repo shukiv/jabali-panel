@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"log/slog"
 	"net/http"
@@ -118,7 +119,7 @@ func writeRestoreOutcome(path, status, detail string) {
 	// Defence in depth: cap the stored detail even though the agent already
 	// bounds it — the outcome file is read straight back into a tenant response.
 	if len(detail) > 600 {
-		detail = detail[:600] + "…"
+		detail = textcut.Bytes(detail, 600) + "…"
 	}
 	b, _ := json.Marshal(restoreOutcome{Status: status, TS: time.Now().Unix(), Error: detail})
 	writeOutcomeFile(path, b)

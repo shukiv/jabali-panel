@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
 	"net/mail"
 	neturl "net/url"
@@ -349,7 +350,7 @@ func notifyAutomationDomainCreated(cfg AutomationConfig, dom *models.Domain) {
 // 255-byte limit without cutting a UTF-8 character in half.
 func automationDomainAuditTarget(name string) string {
 	if len(name) > 255 {
-		return strings.ToValidUTF8(name[:255], "")
+		return textcut.Bytes(name, 255)
 	}
 	return name
 }

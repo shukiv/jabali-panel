@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"strconv"
 	"sync"
 	"time"
@@ -109,7 +110,7 @@ func (a agentRestoreProgress) describe() (string, int) {
 // the uploaded file; it is only ever shown as text.
 func restoreStageDescription(stage, item string) string {
 	if len(item) > 80 {
-		item = item[:80] + "…"
+		item = textcut.Bytes(item, 80) + "…"
 	}
 	switch stage {
 	case "home":

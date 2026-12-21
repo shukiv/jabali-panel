@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net"
 	"os"
@@ -316,7 +317,7 @@ func dropAutoAllowlistEntriesUntilDone(ctx context.Context, log *slog.Logger) {
 
 func truncateReason(s string, max int) string {
 	if len(s) > max {
-		return s[:max]
+		return textcut.Bytes(s, max)
 	}
 	return s
 }

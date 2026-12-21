@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"regexp"
 	"strings"
 	"time"
@@ -232,7 +233,7 @@ func truncForLog(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "...[truncated]"
+	return textcut.Bytes(s, n) + "...[truncated]"
 }
 
 // Slug exposes the subscription→archive-slug mapping to the pull/import

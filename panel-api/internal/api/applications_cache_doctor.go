@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/http"
 	"path"
@@ -411,7 +412,7 @@ func (h *wordPressHandler) failCacheDoctorRun(ctx context.Context, run *models.C
 func truncateDoctorErr(s string) string {
 	const max = 1024
 	if len(s) > max {
-		return s[:max]
+		return textcut.Bytes(s, max)
 	}
 	return s
 }

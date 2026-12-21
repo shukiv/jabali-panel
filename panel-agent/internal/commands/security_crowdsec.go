@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net"
 	"os"
@@ -57,7 +58,7 @@ func runCscliJSON(ctx context.Context, args ...string) ([]byte, error) {
 		// payload small.
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 512 {
-			msg = msg[:512] + "…(truncated)"
+			msg = textcut.Bytes(msg, 512) + "…(truncated)"
 		}
 		if msg == "" {
 			return nil, err
@@ -141,7 +142,7 @@ func csStatusHandler(ctx context.Context, _ json.RawMessage) (any, error) {
 		resp.ConfigValid = false
 		resp.ConfigValidDetail = strings.TrimSpace(string(out))
 		if len(resp.ConfigValidDetail) > 500 {
-			resp.ConfigValidDetail = resp.ConfigValidDetail[:500]
+			resp.ConfigValidDetail = textcut.Bytes(resp.ConfigValidDetail, 500)
 		}
 	}
 	// GH #716: active bouncer count (cscli bouncers list -o json → array length).

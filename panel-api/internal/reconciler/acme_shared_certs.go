@@ -3,6 +3,7 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (r *Reconciler) reconcileAcmeSharedCerts(ctx context.Context) {
 			}
 			msg := err.Error()
 			if len(msg) > 2048 {
-				msg = msg[:2048]
+				msg = textcut.Bytes(msg, 2048)
 			}
 			_ = r.sharedCerts.MarkACMEAttempt(ctx, cert.ID, &msg)
 			r.log.Warn("acme shared certs: issue failed", "id", cert.ID, "name", cert.Name, "err", err)

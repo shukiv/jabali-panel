@@ -24,6 +24,7 @@
 package nginximport
 
 import (
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,10 +48,14 @@ type Result struct {
 	Notes    []string           `json:"notes"`
 }
 
-func (r *Result) addRule(rule models.NginxRule)        { r.Rules = append(r.Rules, rule) }
-func (r *Result) addNote(note string)                  { r.Notes = append(r.Notes, note) }
-func (r *Result) warn(line int, source, reason string) { r.Warnings = append(r.Warnings, Warning{line, source, reason, false}) }
-func (r *Result) warnSec(line int, src, reason string) { r.Warnings = append(r.Warnings, Warning{line, src, reason, true}) }
+func (r *Result) addRule(rule models.NginxRule) { r.Rules = append(r.Rules, rule) }
+func (r *Result) addNote(note string)           { r.Notes = append(r.Notes, note) }
+func (r *Result) warn(line int, source, reason string) {
+	r.Warnings = append(r.Warnings, Warning{line, source, reason, false})
+}
+func (r *Result) warnSec(line int, src, reason string) {
+	r.Warnings = append(r.Warnings, Warning{line, src, reason, true})
+}
 
 // locHeaderRE matches the ONLY location form we accept: an extension-anchored,
 // case-insensitive-or-not regex location — `location ~* \.(a|b)$ {` (the `\.`
@@ -386,7 +391,7 @@ func splitExtensions(group string) []string {
 func trimLong(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 200 {
-		return s[:200] + "…"
+		return textcut.Bytes(s, 200) + "…"
 	}
 	return s
 }

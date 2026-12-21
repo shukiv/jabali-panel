@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"os/exec"
 	"regexp"
@@ -216,7 +217,7 @@ func summarizeStderr(s string) string {
 	}
 	out := strings.Join(lines, "\n")
 	if len(out) > maxLen {
-		out = out[:maxLen] + "…"
+		out = textcut.Bytes(out, maxLen) + "…"
 	}
 	return out
 }

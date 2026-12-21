@@ -10,6 +10,7 @@ package api
 import (
 	"context"
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
 	"strings"
 	"time"
@@ -308,7 +309,7 @@ func verbDone(cond bool, ifTrue, ifFalse string) string {
 func idempotencyKey(c *gin.Context) string {
 	if k := c.GetHeader("Idempotency-Key"); k != "" {
 		if len(k) > 80 {
-			k = k[:80]
+			k = textcut.Bytes(k, 80)
 		}
 		return k
 	}
@@ -318,7 +319,7 @@ func idempotencyKey(c *gin.Context) string {
 		if len(part) > 4 && part[:4] == "sig=" {
 			s := part[4:]
 			if len(s) > 80 {
-				s = s[:80]
+				s = textcut.Bytes(s, 80)
 			}
 			return s
 		}

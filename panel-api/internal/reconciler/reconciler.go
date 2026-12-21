@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/url"
 	"os"
@@ -4435,7 +4436,7 @@ func firstLine(s string) string {
 		s = s[:i]
 	}
 	if len(s) > 512 {
-		s = s[:512]
+		s = textcut.Bytes(s, 512)
 	}
 	return s
 }

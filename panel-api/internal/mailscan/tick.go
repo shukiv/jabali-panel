@@ -3,6 +3,7 @@ package mailscan
 import (
 	"context"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"os"
 	"strings"
@@ -307,7 +308,7 @@ func scanOneAttachment(ctx context.Context, client *Client, deps Deps, cfg Setti
 	}
 	subject := e.Subject
 	if len(subject) > 80 {
-		subject = subject[:80] + "…"
+		subject = textcut.Bytes(subject, 80) + "…"
 	}
 	hit := IngestHit{
 		Source:         "yara",
@@ -319,17 +320,17 @@ func scanOneAttachment(ctx context.Context, client *Client, deps Deps, cfg Setti
 		Signature:      res.RuleName,
 		SizeBytes:      att.Size,
 		RawJSON: map[string]any{
-			"mail_id":      e.ID,
-			"account_id":   p.ID,
-			"mailbox_id":   mailboxID,
+			"mail_id":               e.ID,
+			"account_id":            p.ID,
+			"mailbox_id":            mailboxID,
 			"quarantine_mailbox_id": qid,
-			"from":         from,
-			"subject":      subject,
-			"attachment":   att.Name,
-			"mime_type":    att.Type,
-			"size_bytes":   att.Size,
-			"yara_rule":    res.RuleName,
-			"received_at":  e.ReceivedAt.Format(time.RFC3339),
+			"from":                  from,
+			"subject":               subject,
+			"attachment":            att.Name,
+			"mime_type":             att.Type,
+			"size_bytes":            att.Size,
+			"yara_rule":             res.RuleName,
+			"received_at":           e.ReceivedAt.Format(time.RFC3339),
 		},
 	}
 	if err := deps.Ingest(ctx, hit); err != nil {
@@ -377,11 +378,11 @@ func recordFailure(ctx context.Context, deps Deps, accountID, mailboxID, detail,
 		return
 	}
 	rec := &models.MailScanFailure{
-		ID:         ids.NewULID(),
-		AccountID:  accountID,
-		MailboxID:  mailboxID,
-		Reason:     reason,
-		Detail:     strPtr(detail),
+		ID:        ids.NewULID(),
+		AccountID: accountID,
+		MailboxID: mailboxID,
+		Reason:    reason,
+		Detail:    strPtr(detail),
 	}
 	if err := deps.Failures.Create(ctx, rec); err != nil && deps.Log != nil {
 		deps.Log.Warn("mailscan: DLQ insert failed", "err", err, "reason", reason)

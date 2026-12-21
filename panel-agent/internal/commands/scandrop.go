@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"mime"
 	"net/http"
@@ -243,7 +244,7 @@ func ingestScanDrop(ctx context.Context, dir *os.File, owners map[uint32]bool, h
 	}
 	res.Problem = strings.Join(problems, "; ")
 	if len(res.Problem) > 480 {
-		res.Problem = strings.ToValidUTF8(res.Problem[:480], "") + "…"
+		res.Problem = textcut.Bytes(res.Problem, 480) + "…"
 	}
 	return res, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
@@ -238,12 +239,11 @@ func deleteAppDirect(ctx context.Context, installID string) (*models.Application
 	return install, nil
 }
 
-// truncString clips s to max bytes (no UTF-8 awareness — last_error is
-// stored as VARCHAR(1024) and the column truncates anyway; this just
-// avoids sending an oversized payload to MariaDB).
+// truncString clips s to max bytes before it is stored as last_error or
+// sent to MariaDB.
 func truncString(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max]
+	return textcut.Bytes(s, max)
 }

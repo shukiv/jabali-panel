@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -565,7 +566,7 @@ func truncateStderr(stderr string, maxBytes int) string {
 		return stderr
 	}
 	// Keep the last maxBytes characters (the tail)
-	return stderr[len(stderr)-maxBytes:]
+	return textcut.Bytes(stderr[len(stderr)-maxBytes:], maxBytes)
 }
 
 // ExtractActionableDetail pulls the "Domain: X / Type: Y / Detail: Z"

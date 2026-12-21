@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"sort"
 	"strings"
 	"time"
@@ -281,7 +282,7 @@ func fireGhostEvent(ctx context.Context, d Deps, dom models.Domain, eventKind, b
 func trimErrStr(s string) string {
 	const max = 200
 	if len(s) > max {
-		s = s[:max] + "…"
+		s = textcut.Bytes(s, max) + "…"
 	}
 	return s
 }

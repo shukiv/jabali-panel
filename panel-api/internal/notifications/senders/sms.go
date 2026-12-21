@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"net/http"
 	"time"
@@ -57,7 +58,7 @@ func (s *SMS) Send(ctx context.Context, channel models.NotificationChannel, env 
 	// concatenate up to ~10 segments transparently; truncate at 1000
 	// rune-bytes so a runaway body never racks up the operator's bill.
 	if len(body) > 1000 {
-		body = body[:997] + "..."
+		body = textcut.Bytes(body, 997) + "..."
 	}
 	payload := smsPayload{
 		To:        channel.Config.ToNumber,

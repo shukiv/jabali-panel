@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"strings"
 
@@ -94,7 +95,7 @@ func staleOptionsDetail(out string, err error) string {
 		detail = err.Error()
 	}
 	if len(detail) > 512 {
-		detail = detail[:512]
+		detail = textcut.Bytes(detail, 512)
 	}
 	return detail
 }

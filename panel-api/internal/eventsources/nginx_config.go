@@ -2,6 +2,7 @@ package eventsources
 
 import (
 	"context"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"strings"
 	"time"
 
@@ -65,7 +66,7 @@ func fireNginxConfigInvalid(ctx context.Context, d Deps, detail string) {
 	}
 	// Keep the body bounded — the nginx -t dump can be long.
 	if len(detail) > 600 {
-		detail = detail[:600] + "…"
+		detail = textcut.Bytes(detail, 600) + "…"
 	}
 	_, err := d.Queue.Publish(ctx, notifications.Envelope{
 		EventKind: "nginx.config.invalid",

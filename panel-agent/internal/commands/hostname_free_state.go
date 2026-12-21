@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"os"
 	"os/exec"
@@ -137,7 +138,7 @@ func hostnameFreeRelease(ctx context.Context, params json.RawMessage) (any, erro
 	if !json.Valid(bytes.TrimSpace(out)) || len(bytes.TrimSpace(out)) == 0 {
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 300 {
-			msg = msg[:300]
+			msg = textcut.Bytes(msg, 300)
 		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "free-hostname release: " + msg}
 	}

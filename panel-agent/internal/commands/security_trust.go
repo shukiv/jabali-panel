@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net"
 	"os/exec"
 	"strconv"
@@ -123,7 +124,7 @@ func runCmdWithStderr(cmd *exec.Cmd) ([]byte, error) {
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 256 {
-			msg = msg[:256] + "…"
+			msg = textcut.Bytes(msg, 256) + "…"
 		}
 		if msg == "" {
 			return nil, err

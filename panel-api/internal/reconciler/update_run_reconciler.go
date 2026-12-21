@@ -3,6 +3,7 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"regexp"
 	"strings"
 	"time"
@@ -211,5 +212,5 @@ func truncateSummary(s string) string {
 	if len(s) <= 255 {
 		return s
 	}
-	return s[:252] + "..."
+	return textcut.Bytes(s, 252) + "..."
 }

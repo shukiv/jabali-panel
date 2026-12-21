@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -299,7 +300,7 @@ func systemctlDetail(out []byte) string {
 		return ""
 	}
 	if len(line) > 300 {
-		line = line[:300] + "…"
+		line = textcut.Bytes(line, 300) + "…"
 	}
 	return " (" + line + ")"
 }

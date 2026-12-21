@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -293,7 +294,7 @@ func runGoaccessScan(ctx context.Context, path, geoDB string) (bandwidthDomainSt
 		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
 			s := string(ee.Stderr)
 			if len(s) > 200 {
-				s = s[:200]
+				s = textcut.Bytes(s, 200)
 			}
 			msg = fmt.Sprintf("goaccess exit: %v stderr=%s", err, s)
 		} else {

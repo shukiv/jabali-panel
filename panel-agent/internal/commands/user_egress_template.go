@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"sort"
 	"strings"
 	"unicode"
@@ -611,7 +612,7 @@ func sanitiseEgressComment(in string) string {
 	}
 	out := strings.TrimSpace(b.String())
 	if len(out) > 200 {
-		out = out[:200]
+		out = textcut.Bytes(out, 200)
 	}
 	return out
 }

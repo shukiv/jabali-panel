@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"path/filepath"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ func truncForLog(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "...[truncated]"
+	return textcut.Bytes(s, n) + "...[truncated]"
 }
 
 // RemoveRemote deletes the source-side Hestia backup after it's pulled (JAB-50).

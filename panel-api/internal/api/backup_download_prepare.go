@@ -16,6 +16,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ type downloadPrepOutcome struct {
 func writeDownloadPrepOutcome(path string, o downloadPrepOutcome) {
 	o.TS = time.Now().Unix()
 	if len(o.Error) > 600 {
-		o.Error = o.Error[:600] + "…"
+		o.Error = textcut.Bytes(o.Error, 600) + "…"
 	}
 	b, _ := json.Marshal(o)
 	writeOutcomeFile(path, b) // atomic swap, shared with #1323/#1408

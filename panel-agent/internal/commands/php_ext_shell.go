@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,7 +138,7 @@ func truncateErrorOutput(b []byte) string {
 	if len(s) <= max {
 		return s
 	}
-	return "…" + s[len(s)-max:]
+	return "…" + textcut.Bytes(s[len(s)-max:], max)
 }
 
 // hasHardAptError returns true if output contains a line starting with "E: " —

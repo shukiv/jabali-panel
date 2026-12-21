@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"regexp"
 	"strings"
@@ -123,7 +124,7 @@ func runStalwartCLI(ctx context.Context, args ...string) ([]byte, error) {
 		// defensively in case a future cli prints its config.
 		msg = strings.ReplaceAll(msg, token, "<redacted>")
 		if len(msg) > 512 {
-			msg = msg[:512] + "…(truncated)"
+			msg = textcut.Bytes(msg, 512) + "…(truncated)"
 		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "stalwart-cli " + args[0] + ": " + msg}
 	}

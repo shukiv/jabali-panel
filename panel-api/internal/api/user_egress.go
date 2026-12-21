@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"net"
 	"net/http"
@@ -318,7 +319,7 @@ func (h *userEgressHandler) meCreateRequest(c *gin.Context) {
 		return
 	}
 	if len(body.Reason) > 500 {
-		body.Reason = body.Reason[:500]
+		body.Reason = textcut.Bytes(body.Reason, 500)
 	}
 
 	req := &models.UserEgressRequest{

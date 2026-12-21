@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"sort"
 	"strings"
@@ -297,7 +298,7 @@ func trimError(s string) string {
 		s = s[:i]
 	}
 	if len(s) > 200 {
-		s = s[:197] + "..."
+		s = textcut.Bytes(s, 197) + "..."
 	}
 	return s
 }

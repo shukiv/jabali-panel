@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/http"
 	"path"
@@ -525,7 +526,7 @@ func finishWPRepair(run *models.WPRepairRun, result *repairResult, err error) {
 		}
 		msg := b.String()
 		if len(msg) > 1024 {
-			msg = strings.ToValidUTF8(msg[:1024], "")
+			msg = textcut.Bytes(msg, 1024)
 		}
 		run.ErrorText = msg
 		if result != nil {

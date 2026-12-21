@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"path"
 	"regexp"
@@ -365,7 +366,7 @@ func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	s = s[:n]
+	s = textcut.Bytes(s, n)
 	for !utf8.ValidString(s) {
 		s = s[:len(s)-1]
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -1486,7 +1487,7 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 
 func truncateError(msg string, maxLen int) string {
 	if len(msg) > maxLen {
-		return msg[:maxLen]
+		return textcut.Bytes(msg, maxLen)
 	}
 	return msg
 }

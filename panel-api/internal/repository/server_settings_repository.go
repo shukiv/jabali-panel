@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -171,7 +172,7 @@ func (r *serverSettingsRepo) SetDigestLastSent(ctx context.Context, day string) 
 func (r *serverSettingsRepo) RecordDRSync(ctx context.Context, snapshotID, status, syncErr string) error {
 	const maxErr = 1024
 	if len(syncErr) > maxErr {
-		syncErr = syncErr[:maxErr]
+		syncErr = textcut.Bytes(syncErr, maxErr)
 	}
 	updates := map[string]any{
 		"dr_last_sync_at":     time.Now().UTC(),

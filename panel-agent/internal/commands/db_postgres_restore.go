@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"os"
 	"os/user"
@@ -134,7 +135,7 @@ func pgTrimLoaderError(s string) string {
 		s = strings.Join(lines[:6], "\n")
 	}
 	if len(s) > 500 {
-		s = strings.TrimSpace(s[:500]) + "…"
+		s = strings.TrimSpace(textcut.Bytes(s, 500)) + "…"
 	}
 	if s == "" {
 		s = "no error output from the loader"

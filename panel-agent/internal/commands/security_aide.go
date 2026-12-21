@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"os"
 	"strings"
@@ -25,10 +26,10 @@ import (
 const aideCallTimeout = 15 * time.Second
 
 type aideStatusResponse struct {
-	Enabled         bool   `json:"enabled"`
-	DBAgeSeconds    int64  `json:"db_age_seconds"`
-	LastCheckTS     string `json:"last_check_ts,omitempty"`
-	Summary         struct {
+	Enabled      bool   `json:"enabled"`
+	DBAgeSeconds int64  `json:"db_age_seconds"`
+	LastCheckTS  string `json:"last_check_ts,omitempty"`
+	Summary      struct {
 		Added   int `json:"added"`
 		Changed int `json:"changed"`
 		Removed int `json:"removed"`
@@ -285,15 +286,15 @@ func applyAideReport(data string, resp *aideStatusResponse) {
 // formats depending on report_url and report_summarize_changes.
 // Variants seen in the wild include:
 //
-//   "Added entries:" section header, then lines like
-//      f++++++++++++++++++++++ZZZZ : /etc/example
-//      f++++++++++++++++++++++ZZZZ /etc/example
-//   or just
-//      added: /etc/example
+//	"Added entries:" section header, then lines like
+//	   f++++++++++++++++++++++ZZZZ : /etc/example
+//	   f++++++++++++++++++++++ZZZZ /etc/example
+//	or just
+//	   added: /etc/example
 //
-//   "Changed entries:" section, lines like
-//      f   ...mc.. .C..       : /etc/bar
-//      f =....TS....C.....    /etc/bar
+//	"Changed entries:" section, lines like
+//	   f   ...mc.. .C..       : /etc/bar
+//	   f =....TS....C.....    /etc/bar
 //
 // Rather than coupling to a single layout, we classify each line by
 // its leading token: a token of the form `^[fdlcbDpsSh][+\-=. ]{N}.*`
@@ -493,7 +494,7 @@ func mwAideReportHandler(_ context.Context, _ json.RawMessage) (any, error) {
 	// The summary and the entries come first; a report over the cap loses the
 	// end of its details, not its top.
 	if len(report) > maxReport {
-		report = report[:maxReport]
+		report = textcut.Bytes(report, maxReport)
 	}
 	return map[string]any{"report": report, "available": true}, nil
 }

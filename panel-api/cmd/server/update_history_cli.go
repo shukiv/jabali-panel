@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"time"
 
@@ -56,7 +57,7 @@ func beginUpdateHistory() func(error) {
 			summary = "self-update failed: " + runErr.Error()
 		}
 		if len(summary) > 255 {
-			summary = summary[:255]
+			summary = textcut.Bytes(summary, 255)
 		}
 		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fcancel()

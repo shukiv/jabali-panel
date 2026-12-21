@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,7 +243,7 @@ func bytesTrim(b []byte) string {
 	s := string(b)
 	s = strings.TrimSpace(s)
 	if len(s) > 200 {
-		s = s[:200] + "…"
+		s = textcut.Bytes(s, 200) + "…"
 	}
 	return s
 }

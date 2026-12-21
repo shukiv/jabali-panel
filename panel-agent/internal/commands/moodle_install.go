@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"io"
 	"net/http"
 	"os"
@@ -107,7 +108,7 @@ func moodleShortName(title string) string {
 		return "moodle"
 	}
 	if len(s) > 64 {
-		s = s[:64]
+		s = textcut.Bytes(s, 64)
 	}
 	return s
 }

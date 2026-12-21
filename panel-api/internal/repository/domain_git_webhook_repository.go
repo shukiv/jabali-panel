@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"time"
 
 	"gorm.io/gorm"
@@ -108,7 +109,7 @@ func (r *domainGitWebhookRepo) Unqueue(ctx context.Context, domainID string) (bo
 
 func (r *domainGitWebhookRepo) RecordDelivery(ctx context.Context, domainID string, at time.Time, result string) error {
 	if len(result) > 64 {
-		result = result[:64]
+		result = textcut.Bytes(result, 64)
 	}
 	set := map[string]any{"last_result": result, "updated_at": time.Now().UTC()}
 	if !at.IsZero() {

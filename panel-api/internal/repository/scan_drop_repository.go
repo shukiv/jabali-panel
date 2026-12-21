@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
-	"strings"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"time"
 
 	"gorm.io/gorm"
@@ -78,7 +78,7 @@ func (r *scanDropRepo) Delete(ctx context.Context, resourceID string) error {
 
 func (r *scanDropRepo) RecordIngest(ctx context.Context, resourceID string, moved uint64, lastError string) error {
 	if len(lastError) > 512 {
-		lastError = strings.ToValidUTF8(lastError[:512], "")
+		lastError = textcut.Bytes(lastError, 512)
 	}
 	now := time.Now().UTC()
 	updates := map[string]any{"last_error": lastError, "updated_at": now}

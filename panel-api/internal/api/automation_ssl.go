@@ -1,8 +1,8 @@
 package api
 
 import (
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,7 +32,7 @@ func automationSSLAudit(cfg AutomationConfig, action string) gin.HandlerFunc {
 		c.Next()
 		id := c.Param("id")
 		if len(id) > 255 {
-			id = strings.ToValidUTF8(id[:255], "")
+			id = textcut.Bytes(id, 255)
 		}
 		result := models.AuditResultOK
 		if c.Writer.Status() >= http.StatusBadRequest {

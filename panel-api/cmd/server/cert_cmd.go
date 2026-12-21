@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -96,7 +97,7 @@ func truncErr(s string) string {
 		return "-"
 	}
 	if len(s) > 60 {
-		return s[:57] + "..."
+		return textcut.Bytes(s, 57) + "..."
 	}
 	return s
 }

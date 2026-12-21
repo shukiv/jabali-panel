@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"time"
 
 	"gorm.io/gorm"
@@ -48,7 +49,7 @@ func (r *userTeardownRepo) Delete(ctx context.Context, username string) error {
 
 func (r *userTeardownRepo) MarkAttempt(ctx context.Context, username, lastError string) error {
 	if len(lastError) > 1024 {
-		lastError = lastError[:1024]
+		lastError = textcut.Bytes(lastError, 1024)
 	}
 	return r.db.WithContext(ctx).Model(&models.UserTeardown{}).Where("username = ?", username).Updates(map[string]any{
 		"attempts": gorm.Expr("attempts + 1"), "last_error": lastError, "last_attempt_at": time.Now().UTC(),

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"log/slog"
 	"math"
 	"net/http"
@@ -277,7 +278,7 @@ func finalizeCacheWarmupRun(run *models.CacheWarmupRun, raw json.RawMessage, cal
 
 func truncateWarmupErr(s string) string {
 	if len(s) > 1024 {
-		return s[:1024]
+		return textcut.Bytes(s, 1024)
 	}
 	return s
 }

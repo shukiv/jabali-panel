@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"html"
 	"strings"
 )
@@ -93,7 +94,7 @@ func truncate(s string, n int) string {
 		return s
 	}
 	if n <= 1 {
-		return s[:n]
+		return textcut.Bytes(s, n)
 	}
 	return s[:n-1] + "…"
 }

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -101,7 +102,7 @@ func dbmTruncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…(truncated)"
+	return textcut.Bytes(s, n) + "…(truncated)"
 }
 
 func init() {
