@@ -13,6 +13,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // wpDBInstall is a WordPress install and its database, as the panel has them
@@ -64,31 +65,45 @@ func wpDBInstallFor(ctx context.Context, cfg ApplicationHandlerConfig, installID
 }
 
 // wpDBCleanSiteURL is the address siteurl and home are set to, built from
-// the panel's record only: https when the domain serves a certificate, the
-// install's host name, then its subdirectory.
-func wpDBCleanSiteURL(t *wpDBInstall) (host, siteURL string) {
+// the panel's record only: https when the domain has an active certificate
+// (the state the domain list shows as Let's Encrypt or self-signed), else
+// http; then the install's host name and its subdirectory.
+func wpDBCleanSiteURL(ctx context.Context, certs repository.SSLCertificateRepository, t *wpDBInstall) (host, siteURL string, err error) {
+	if certs == nil {
+		return "", "", errors.New("the certificate records are not available")
+	}
+	cert, err := certs.FindByDomainID(ctx, t.dom.ID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return "", "", fmt.Errorf("read the certificate record of %s: %w", t.dom.Name, err)
+	}
+	if err != nil {
+		cert = nil
+	}
 	host = t.dom.Name
 	if t.inst.UseWWW {
 		host = "www." + host
 	}
 	siteURL = "http://" + host
-	if models.SSLEnabledForMode(t.dom.SSLMode) {
+	if state := repository.ComputeSSLState(t.dom, cert); state == "active_le" || state == "self_signed" {
 		siteURL = "https://" + host
 	}
 	if t.inst.Subdirectory != "" {
 		siteURL += "/" + t.inst.Subdirectory
 	}
-	return host, siteURL
+	return host, siteURL, nil
 }
 
 // RunWordPressDBCleanPlan asks for a preview of the cleanup. Nothing in the
-// site is changed.
-func RunWordPressDBCleanPlan(ctx context.Context, cfg ApplicationHandlerConfig, installID string) (*agentwire.WPDBCleanPlan, error) {
+// site is changed. certs is where the domain's certificate state comes from.
+func RunWordPressDBCleanPlan(ctx context.Context, cfg ApplicationHandlerConfig, certs repository.SSLCertificateRepository, installID string) (*agentwire.WPDBCleanPlan, error) {
 	t, err := wpDBInstallFor(ctx, cfg, installID)
 	if err != nil {
 		return nil, err
 	}
-	host, siteURL := wpDBCleanSiteURL(t)
+	host, siteURL, err := wpDBCleanSiteURL(ctx, certs, t)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanPlanCmd, agentwire.WPDBCleanPlanParams{
 		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, SiteURL: siteURL, Domain: host,
 	})

@@ -9,18 +9,43 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 const dbCleanULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
+// dbCleanCerts answers FindByDomainID with one certificate status, "" for
+// no certificate record.
+type dbCleanCerts struct {
+	repository.SSLCertificateRepository
+	status string
+}
+
+func (f dbCleanCerts) FindByDomainID(context.Context, string) (*models.SSLCertificate, error) {
+	if f.status == "" {
+		return nil, repository.ErrNotFound
+	}
+	return &models.SSLCertificate{Status: f.status}, nil
+}
+
 // The address the agent is told to set is built from the panel's record:
-// the scheme from the domain's certificate mode, the host, the subdirectory.
+// https when the domain has an active certificate, the host, the subdirectory.
 func TestAppDBClean_PlanParamsFromPanelRecord(t *testing.T) {
-	for mode, wantURL := range map[string]string{"le": "https://www.example.com/blog", "none": "http://www.example.com/blog"} {
+	for mode, c := range map[string]struct{ sslMode, certStatus, wantURL string }{
+		"issued":              {"le", models.SSLStatusIssued, "https://www.example.com/blog"},
+		"self-signed":         {"self", models.SSLStatusSelfSigned, "https://www.example.com/blog"},
+		"still being issued":  {"le", models.SSLStatusIssuing, "http://www.example.com/blog"},
+		"failed":              {"le", models.SSLStatusFailed, "http://www.example.com/blog"},
+		"no certificate":      {"le", "", "http://www.example.com/blog"},
+		"TLS off, old record": {"none", models.SSLStatusIssued, "http://www.example.com/blog"},
+	} {
+		wantURL := c.wantURL
 		cfg, ag := dbScanFixture()
-		cfg.Domains.(dbScanDomains).rows["D1"].SSLMode = mode
+		dom := cfg.Domains.(dbScanDomains).rows["D1"]
+		dom.SSLMode, dom.SSLEnabled = c.sslMode, c.sslMode != "none"
 		ag.On(agentwire.WPDBCleanPlanCmd, agentwire.WPDBCleanPlan{PlanID: dbCleanULID})
-		plan, err := api.RunWordPressDBCleanPlan(context.Background(), cfg, "I-wp")
+		plan, err := api.RunWordPressDBCleanPlan(context.Background(), cfg, dbCleanCerts{status: c.certStatus}, "I-wp")
 		if err != nil || plan.PlanID != dbCleanULID {
 			t.Fatalf("%s: %+v %v", mode, plan, err)
 		}
@@ -80,7 +105,7 @@ func TestAppDBClean_Refusals(t *testing.T) {
 		"I-none":    "not found",
 	} {
 		cfg, ag := dbScanFixture()
-		_, planErr := api.RunWordPressDBCleanPlan(context.Background(), cfg, id)
+		_, planErr := api.RunWordPressDBCleanPlan(context.Background(), cfg, dbCleanCerts{}, id)
 		_, applyErr := api.RunWordPressDBCleanApply(context.Background(), cfg, id, dbCleanULID, nil, true)
 		_, undoErr := api.RunWordPressDBCleanUndo(context.Background(), cfg, id, dbCleanULID)
 		for _, err := range []error{planErr, applyErr, undoErr} {

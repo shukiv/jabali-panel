@@ -16,6 +16,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 const dbCleanTimeout = 5 * time.Minute
@@ -45,7 +46,7 @@ func newAppDBCleanPlanCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("wire app deps: %w", err)
 			}
-			plan, err := api.RunWordPressDBCleanPlan(ctx, cfg, args[0])
+			plan, err := api.RunWordPressDBCleanPlan(ctx, cfg, repository.NewSSLCertificateRepository(sharedDB), args[0])
 			if err != nil {
 				cliAuditErr(ctx, "app.injection_cleanup.plan", "app_install", args[0], nil)
 				return err

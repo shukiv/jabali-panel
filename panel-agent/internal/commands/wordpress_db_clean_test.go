@@ -746,6 +746,8 @@ func TestWPDBClean_MUPlugin(t *testing.T) {
 }
 
 func TestWPDBClean_MUPluginRefusals(t *testing.T) {
+	reasons := map[string]string{"a symbolic link": "not a regular file", "a fifo": "not a regular file",
+		"a directory": "not a regular file", "a linked mu-plugins folder": "without following a link"}
 	for name, swap := range map[string]func(t *testing.T, root, file string){
 		"a symbolic link": func(t *testing.T, root, file string) {
 			if err := os.Remove(file); err != nil {
@@ -788,8 +790,9 @@ func TestWPDBClean_MUPluginRefusals(t *testing.T) {
 			plan := cleanPlan(t, root)
 			swap(t, root, file)
 			res, err := cleanApply(t, root, plan.PlanID, []string{"mu:loader.php"}, false)
-			if err != nil || len(res.Applied) != 0 || len(res.Skipped) != 1 || res.RunID != "" {
-				t.Fatalf("apply: %+v %v, want the item skipped", res, err)
+			if err != nil || len(res.Applied) != 0 || len(res.Skipped) != 1 || res.RunID != "" ||
+				!strings.Contains(res.SkipReasons["mu:loader.php"], reasons[name]) {
+				t.Fatalf("apply: %+v %v, want the item skipped: %s", res, err, reasons[name])
 			}
 			if _, err := os.Lstat(file); err != nil {
 				t.Errorf("the name was removed: %v", err)
@@ -887,5 +890,99 @@ func TestWPDBClean_OpensAsTheDatabaseAccount(t *testing.T) {
 	cfg := wpCleanDBConfig("tu_wp", scopedShadowUser("tu_wp"), "pw")
 	if cfg.Net != "unix" || cfg.Addr != "/run/mysqld/mysqld.sock" || cfg.User != "jb_s_tu_wp" || cfg.DBName != "tu_wp" || cfg.Passwd != "pw" {
 		t.Errorf("connection: %+v", cfg)
+	}
+}
+
+// A commit the database did not confirm may have been stored: the old
+// values are kept, the error names the run, and an undo of it works.
+func TestWPDBCleanApply_UnconfirmedCommitKeepsTheOldValues(t *testing.T) {
+	root := cleanSetup(t, nil)
+	clean5 := "Hello \U0001F600\r\n\r\nbye"
+	cleanDBs(t, cleanSite().plan,
+		func(m sqlmock.Sqlmock) {
+			expOpen(m, "InnoDB")
+			expLock(m, "post", "5", cleanPost5)
+			expWrite(m, "post", "5", lowerHex(clean5), clean5)
+			m.ExpectCommit().WillReturnError(errors.New("invalid connection"))
+		},
+		func(m sqlmock.Sqlmock) { // the database did store it
+			expOpen(m, "InnoDB")
+			expLock(m, "post", "5", clean5)
+			expWrite(m, "post", "5", lowerHex(cleanPost5), cleanPost5)
+			m.ExpectCommit()
+		})
+	plan := cleanPlan(t, root)
+	_, err := cleanApply(t, root, plan.PlanID, []string{"post:5"}, false)
+	if cleanCode(err) != agentwire.CodeInternal || !strings.Contains(err.Error(), "may or may not be stored") {
+		t.Fatalf("apply with an unconfirmed commit: %v", err)
+	}
+	runID := ""
+	for _, dir := range cleanRuns(t) {
+		if dir != plan.PlanID {
+			runID = dir
+		}
+	}
+	if runID == "" || !strings.Contains(err.Error(), runID) {
+		t.Fatalf("the error does not name the kept run: %v (directories %v)", err, cleanRuns(t))
+	}
+	if b, _ := os.ReadFile(filepath.Join(wpCleanRoot, cleanInstall, runID, "files", "0")); string(b) != cleanPost5 {
+		t.Errorf("the old value was not kept: %q", b)
+	}
+	undo, err := cleanUndo(t, root, runID)
+	if err != nil || len(undo.Restored) != 1 {
+		t.Errorf("undo of the kept run: %+v %v", undo, err)
+	}
+}
+
+// Two items on one row: the first is applied, the second is left for a new
+// plan, so one run never writes a row twice.
+func TestWPDBCleanApply_OneWritePerRow(t *testing.T) {
+	root := cleanSetup(t, nil)
+	seed := cleanSeed{siteurl: cleanSiteURL, home: "https://evil.example/" + evilFrame}
+	seed.options = map[string]string{"2": seed.home}
+	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) {
+		expOpen(m, "InnoDB")
+		expLock(m, "site_url", "2", seed.home)
+		expWrite(m, "site_url", "2", lowerHex(cleanSiteURL), cleanSiteURL)
+		m.ExpectCommit()
+	})
+	plan := cleanPlan(t, root)
+	if items := cleanItems(plan); items["option:home"].Action != "fix" || items["option:2"].Action != "fix" {
+		t.Fatalf("plan: %+v", plan.Items)
+	}
+	res, err := cleanApply(t, root, plan.PlanID, nil, true)
+	if err != nil || len(res.Applied) != 1 || res.Applied[0] != "option:home" || !strings.Contains(res.SkipReasons["option:2"], "same row") {
+		t.Errorf("apply: %+v %v", res, err)
+	}
+}
+
+// Plans and runs past their 30 days go, for every install, before the
+// server limit is measured.
+func TestWPDBClean_PrunesEveryInstall(t *testing.T) {
+	root := cleanSetup(t, nil)
+	mk := func(install, id string, age time.Duration) string {
+		dir := filepath.Join(wpCleanRoot, install, id)
+		if err := os.MkdirAll(filepath.Join(dir, "files"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "files", "0"), make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Now().Add(-age)
+		if err := os.Chtimes(dir, when, when); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	old := mk("01BX5ZZKBKACTAV9WEVGEMMVRZ", repairULID, 31*24*time.Hour)
+	recent := mk("01BX5ZZKBKACTAV9WEVGEMMVRZ", "01BX5ZZKBKACTAV9WEVGEMMVS0", 29*24*time.Hour)
+	wpCleanMaxTotalBytes = 6000 // room for one of the two
+	cleanDBs(t, cleanQuiet().plan)
+	cleanPlan(t, root)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("a run of another install, 31 days old, is still there: %v", err)
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Errorf("a run 29 days old was removed: %v", err)
 	}
 }

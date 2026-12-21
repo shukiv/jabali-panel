@@ -51,14 +51,15 @@ func TestWPCleanHTML_Removes(t *testing.T) {
 
 func TestWPCleanHTML_LeavesAlone(t *testing.T) {
 	cases := map[string]string{
-		"inline script":     `a<script>eval(atob("x"))</script>b`,
-		"own domain":        `<script src="https://example.com/a.js"></script>`,
-		"own www twin":      `<script src="https://WWW.Example.com:443/a.js"></script><iframe src="//www.example.com/"></iframe>`,
-		"relative src":      `<script src="/wp-includes/js/a.js"></script><iframe src="page.html"></iframe>`,
-		"data src":          `<iframe src="data:text/html,hi"></iframe>`,
-		"inside a comment":  "<!-- " + evilScript + " -->",
-		"inside a textarea": "<textarea>" + evilScript + "</textarea>",
-		"inside a title":    "<title>" + evilFrame + "</title>",
+		"inline script":                       `a<script>eval(atob("x"))</script>b`,
+		"own domain":                          `<script src="https://example.com/a.js"></script>`,
+		"own www twin":                        `<script src="https://WWW.Example.com:443/a.js"></script><iframe src="//www.example.com/"></iframe>`,
+		"relative src":                        `<script src="/wp-includes/js/a.js"></script><iframe src="page.html"></iframe>`,
+		"data src":                            `<iframe src="data:text/html,hi"></iframe>`,
+		"inside a comment":                    "<!-- " + evilScript + " -->",
+		"inside a textarea":                   "<textarea>" + evilScript + "</textarea>",
+		"inside a block comment's attributes": `<!-- wp:html {"x":"` + evilScript + `"} -->` + "\n<p>x</p>\n<!-- /wp:html -->",
+		"inside a title":                      "<title>" + evilFrame + "</title>",
 		// Not what the scan's script pattern matches (it wants http: or https:).
 		"script src protocol-relative": `<script src="//bad.example/a.js"></script>`,
 		"script src entity-encoded":    `<script src="&#104;ttps://bad.example/a.js"></script>`,

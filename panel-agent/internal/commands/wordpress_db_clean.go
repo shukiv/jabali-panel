@@ -151,6 +151,10 @@ type wpCleanRun struct {
 	Entries     []wpCleanRunEntry `json:"entries"`
 }
 
+// errWPCleanCommit marks a COMMIT that was not confirmed: the database may
+// or may not hold what the transaction wrote.
+var errWPCleanCommit = errors.New("the database did not confirm the commit")
+
 func wpCleanErr(code, format string, args ...any) error {
 	return &agentwire.AgentError{Code: code, Message: fmt.Sprintf(format, args...)}
 }
@@ -257,8 +261,24 @@ func wpCleanStored() (int64, error) {
 	return total, err
 }
 
-// wpCleanRoomFor refuses a new plan or apply when wpCleanRoot is full.
+// wpCleanPrune removes the plans and runs older than 30 days of every
+// install, so data of an install nobody cleans again does not stay.
+func wpCleanPrune() {
+	entries, err := os.ReadDir(wpCleanRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && wpCleanInstallIDRe.MatchString(e.Name()) {
+			wpRepairPruneExisting(wpCleanRoot, e.Name())
+		}
+	}
+}
+
+// wpCleanRoomFor refuses a new plan or apply when wpCleanRoot is full, after
+// removing what is past its 30 days.
 func wpCleanRoomFor(more int64) error {
+	wpCleanPrune()
 	used, err := wpCleanStored()
 	if err != nil {
 		return fmt.Errorf("measure the cleanup directory: %w", err)
@@ -852,6 +872,7 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 		var written []string
 		err := wpCleanInTx(ctx, p.DBName, plan.Prefix, func(tx *sql.Tx, engines map[string]string) error {
 			var pending []wpCleanPending
+			taken := map[string]bool{} // rows an earlier item of this run writes
 			for _, id := range dbIDs {
 				row := plan.Rows[id]
 				table, pk, column := wpCleanColumn(plan.Prefix, row.Kind)
@@ -859,6 +880,11 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 					out.skip(id, "the plan's row id is not a number")
 					continue
 				}
+				if taken[table+" "+row.PK] {
+					out.skip(id, "another item of this run changes the same row; plan again for this one")
+					continue
+				}
+				taken[table+" "+row.PK] = true
 				if engines[table] != "InnoDB" {
 					out.skip(id, "the table's storage engine has no transactions")
 					continue
@@ -917,6 +943,12 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 			}
 			return nil
 		})
+		if errors.Is(err, errWPCleanCommit) && runDir != "" {
+			// The old values stay: an undo of this run puts back whatever
+			// the database did store.
+			return nil, wpCleanErr(agentwire.CodeInternal, "apply the cleanup: %v. The changes may or may not be stored."+
+				" The old values are kept as run %s: an undo of that run puts back what was changed", err, run.RunID)
+		}
 		if err != nil {
 			dropRun()
 			return nil, wpCleanFail("apply the cleanup (nothing was changed)", err)
@@ -972,7 +1004,7 @@ func wpCleanInTx(ctx context.Context, dbName, prefix string, fn func(*sql.Tx, ma
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
+		return fmt.Errorf("%w: %v", errWPCleanCommit, err)
 	}
 	return nil
 }
@@ -1064,6 +1096,9 @@ func wpDBCleanUndoHandler(ctx context.Context, raw json.RawMessage) (any, error)
 			}
 			return nil
 		})
+		if errors.Is(err, errWPCleanCommit) {
+			return nil, wpCleanErr(agentwire.CodeInternal, "undo the cleanup: %v. The values may or may not be put back: run the undo again", err)
+		}
 		if err != nil {
 			return nil, wpCleanFail("undo the cleanup (nothing was changed)", err)
 		}

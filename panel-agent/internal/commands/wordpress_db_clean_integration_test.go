@@ -166,6 +166,7 @@ func TestWPDBCleanIntegration_ByteExactRoundTrip(t *testing.T) {
 		5: "Hi \U0001F600\r\n" + evilScript + "\r\n\U0001F4A9 bye\r\n",
 		6: "a\xff\xfe b\r\n" + evilScript + "\r\ntail \xc3(",
 		7: "no markup here, only \U0001F600",
+		8: "lead\r\n" + evilFrame + "\r\ntail \xc3(",
 	}, map[string]string{
 		"siteurl":  "https://evil.example/shop/x",
 		"home":     cleanSiteURL,
