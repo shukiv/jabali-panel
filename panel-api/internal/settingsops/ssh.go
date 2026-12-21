@@ -1,6 +1,7 @@
 package settingsops
 
 import (
+	"errors"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -9,6 +10,16 @@ import (
 // sshApplyTimeout is the per-call agent timeout for both SSH settings verbs
 // (matches the pre-extraction REST goroutine budget of 30s).
 const sshApplyTimeout = 30 * time.Second
+
+// CheckSSHSandboxMode refuses a change to the nspawn sandbox mode because its
+// login path refuses every SSH login (GH #2878). A server already on nspawn may
+// keep it.
+func CheckSSHSandboxMode(before, after *models.ServerSettings) error {
+	if after.SSHSandboxMode == "nspawn" && before.SSHSandboxMode != "nspawn" {
+		return errors.New("ssh_sandbox_mode: nspawn is not available yet (every SSH login is refused in that mode); use bubblewrap")
+	}
+	return nil
+}
 
 // SSHTouched reports whether the adapter merged any ssh-config field this
 // request. Only the config verb is touched-based (a re-save re-syncs a drifted

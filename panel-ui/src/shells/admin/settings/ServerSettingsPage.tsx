@@ -818,6 +818,7 @@ const BrandingSettingsTab = () => (
 const SSHSettingsTab = () => {
   const { t } = useTranslation();
   const [form] = Form.useForm<ServerSettings>();
+  const sandboxMode = Form.useWatch("ssh_sandbox_mode", form);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [originalSSHPort, setOriginalSSHPort] = useState(22);
@@ -946,11 +947,20 @@ const SSHSettingsTab = () => {
         <Divider style={{ margin: "8px 0 16px" }}>Shell Sandbox</Divider>
 
         <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-          SSH-shell users land in a sandbox. Bubblewrap is lightweight
-          and runs against the host kernel; nspawn boots an ephemeral
-          systemd-nspawn container off a sealed, versioned rootfs.
+          SSH-shell users land in the lightweight Bubblewrap sandbox.
+          The nspawn mode is not available yet.
           <b> Mode change applies on the next SSH connect — no reload needed.</b>
         </Typography.Paragraph>
+
+        {sandboxMode === "nspawn" && (
+          <Alert
+            type="warning"
+            showIcon
+            title="SSH logins are refused in nspawn mode"
+            description="The nspawn sandbox isn't finished, so every SSH login is refused while it is selected. Choose Bubblewrap and save to restore SSH logins."
+            style={{ marginBottom: 16 }}
+          />
+        )}
 
         <Row gutter={16}>
           <Col xs={24} md={12}>
@@ -958,12 +968,12 @@ const SSHSettingsTab = () => {
               label={t("settings.sandbox_mode")}
               name="ssh_sandbox_mode"
               rules={[{ required: true }]}
-              extra="Bubblewrap = no rootfs needed. nspawn = build an image first via 'jabali nspawn build'."
+              extra="nspawn is not available yet."
             >
               <Select
                 options={[
                   { value: "bubblewrap", label: "Bubblewrap (default, lightweight)" },
-                  { value: "nspawn", label: "systemd-nspawn (full container)" },
+                  { value: "nspawn", label: "systemd-nspawn (not available yet)", disabled: true },
                 ]}
                 style={{ width: "100%" }}
               />

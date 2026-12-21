@@ -34,16 +34,14 @@ users. An admin who wants no shell at all makes the user SFTP-only.
 
 ### Modes
 
-Server-wide setting (Server Settings → SSH Access), one of:
+Server-wide setting (Server Settings → Shell Sandbox), one of:
 
 - **`bubblewrap`** (default) — a namespace + bind-mount jail via the
   setuid `bwrap` binary. Lightweight, no image to build. **This is the
   shipped, working path.**
-- **`nspawn`** — an ephemeral `systemd-nspawn` container off a versioned
-  base image. *Not yet wired for login in this release — the mode can be
-  selected and persisted, but the per-user nspawn image path is still unused
-  (`install.sh`: "currently unused; Step 3 follow-up"). Use bubblewrap, the
-  shipped, supported path.*
+- **`nspawn`** — unavailable and cannot be selected. A server already set
+  to this mode refuses every SSH login. To restore logins, choose Bubblewrap
+  in Server Settings → Shell Sandbox and save.
 
 The mode is a single file, `/etc/jabali/ssh-sandbox-mode`, read fresh on
 every connect — no sshd reload needed to switch.

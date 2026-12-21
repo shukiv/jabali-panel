@@ -285,8 +285,9 @@ operators can recover via `jabali` CLI without losing in-flight state.
 - **Webmail**: Bulwark (Next.js JMAP) at `/opt/jabali-webmail`, served on
   `mail.<tenant>` per-domain via nginx → Unix socket
 - **SSH shell**: mandatory sandbox per login — default `bubblewrap`
-  (namespace + bind-mount jail via setuid `bwrap`); an `nspawn` mode is
-  selectable but not yet wired. Fail-closed to `nologin`, never a bare shell
+  (namespace + bind-mount jail via setuid `bwrap`); the unavailable `nspawn`
+  mode cannot be selected and refuses SSH logins on servers already using it.
+  Fail-closed to `nologin`, never a bare shell
 - **Security**: CrowdSec parsers + AppSec (nginx-bouncer Lua, WAF) +
   per-user egress firewall (nftables + cgroupv2-vmap, ADR-0084) + LMD +
   ClamAV-on-demand + YARA + Tetragon

@@ -962,6 +962,10 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "mail_requires_dns", "detail": err.Error()})
 		return
 	}
+	if err := settingsops.CheckSSHSandboxMode(&before, current); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ssh_sandbox_mode_unavailable", "detail": err.Error()})
+		return
+	}
 	if !before.MailEnabled && current.MailEnabled && !h.dnsReadyForMail(ctx) {
 		c.JSON(http.StatusConflict, gin.H{"error": "dns_not_ready", "detail": dnsNotReadyDetail})
 		return

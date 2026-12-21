@@ -1,21 +1,20 @@
 package api
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // This file characterizes the exact SSH agent wire the REST PATCH dispatches:
 // system.set_ssh_config (sshd port + password-auth, touched-based re-sync) and
-// system.set_ssh_sandbox_mode (shell-sandbox mode + default image, value-diff).
-// Every assertion was written and run GREEN against the pre-refactor handler to
-// lock the wire, so the JAB-295 settingsops extraction is proven byte-identical:
-// same verbs, same params, and — critically — the two distinct detection
-// semantics (config re-syncs on any touch even when unchanged; sandbox fires
-// only on a real value change) are preserved.
+// system.set_ssh_sandbox_mode (shell-sandbox mode + default image + syslog,
+// value-diff). Config re-syncs on every touch, while sandbox dispatches on a
+// real change to any of its fields.
 
 // --- system.set_ssh_config: touched-based re-sync ---
 
@@ -67,12 +66,28 @@ func TestServerSettingsPatch_SSHConfig_Wire(t *testing.T) {
 
 // --- system.set_ssh_sandbox_mode: value-diff, no re-sync ---
 
+func TestServerSettingsPatch_SSHSandboxMode_RejectsNspawn(t *testing.T) {
+	existing := &models.ServerSettings{ID: 1, SSHPort: 22, SSHSandboxMode: "bubblewrap"}
+	m := agent.NewMockClient().On("system.set_ssh_sandbox_mode", map[string]any{"status": "ok"})
+	rec, repo := patchSettingsRaw(t, existing, m, map[string]any{"ssh_sandbox_mode": "nspawn"})
+
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	code, detail := settingsErrorBody(t, rec)
+	require.Equal(t, "ssh_sandbox_mode_unavailable", code)
+	require.Contains(t, detail, "use bubblewrap")
+	require.Equal(t, "bubblewrap", repo.getResult.SSHSandboxMode)
+	requireNoCommand(t, m, "system.set_ssh_sandbox_mode")
+}
+
 func TestServerSettingsPatch_SSHSandbox_Wire(t *testing.T) {
-	t.Run("mode change fires with full param set", func(t *testing.T) {
-		existing := &models.ServerSettings{ID: 1, SSHPort: 22, SSHSandboxMode: "bubblewrap", DefaultNspawnImageVersion: "debian-12"}
-		m := patchSettings(t, existing, map[string]any{"ssh_sandbox_mode": "nspawn"}, "system.set_ssh_sandbox_mode")
+	t.Run("switching from nspawn to bubblewrap persists and dispatches", func(t *testing.T) {
+		existing := &models.ServerSettings{ID: 1, SSHPort: 22, SSHSandboxMode: "nspawn", DefaultNspawnImageVersion: "debian-12"}
+		m := agent.NewMockClient().On("system.set_ssh_sandbox_mode", map[string]any{"status": "ok"})
+		rec, repo := patchSettingsRaw(t, existing, m, map[string]any{"ssh_sandbox_mode": "bubblewrap"})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, "bubblewrap", repo.getResult.SSHSandboxMode)
 		require.Equal(t, map[string]any{
-			"mode":          "nspawn",
+			"mode":          "bubblewrap",
 			"default_image": "debian-12",
 			"syslog":        false,
 		}, moduleCallParams(t, m, "system.set_ssh_sandbox_mode"))
@@ -88,10 +103,14 @@ func TestServerSettingsPatch_SSHSandbox_Wire(t *testing.T) {
 	})
 	// ADR-0177: the log-socket opt-in alone fires the sandbox verb with it on.
 	t.Run("syslog opt-in alone fires", func(t *testing.T) {
-		existing := &models.ServerSettings{ID: 1, SSHPort: 22, SSHSandboxMode: "bubblewrap", DefaultNspawnImageVersion: "debian-12"}
-		m := patchSettings(t, existing, map[string]any{"ssh_sandbox_syslog": true}, "system.set_ssh_sandbox_mode")
+		existing := &models.ServerSettings{ID: 1, SSHPort: 22, SSHSandboxMode: "nspawn", DefaultNspawnImageVersion: "debian-12"}
+		m := agent.NewMockClient().On("system.set_ssh_sandbox_mode", map[string]any{"status": "ok"})
+		rec, repo := patchSettingsRaw(t, existing, m, map[string]any{"ssh_sandbox_syslog": true})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.True(t, repo.getResult.SSHSandboxSyslog)
+		require.Equal(t, "nspawn", repo.getResult.SSHSandboxMode)
 		require.Equal(t, map[string]any{
-			"mode":          "bubblewrap",
+			"mode":          "nspawn",
 			"default_image": "debian-12",
 			"syslog":        true,
 		}, moduleCallParams(t, m, "system.set_ssh_sandbox_mode"))
