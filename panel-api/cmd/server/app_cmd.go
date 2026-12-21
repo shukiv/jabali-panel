@@ -45,6 +45,7 @@ func newAppCmd() *cobra.Command {
 		newAppIntegrityCheckCmd(),
 		newAppIntegrityRepairCmd(),
 		newAppDBScanCmd(),
+		newAppDBCleanCmd(),
 		newAppMagicLinkCmd(),
 		newAppDeleteCmd(),
 		newAppE2ECmd(),

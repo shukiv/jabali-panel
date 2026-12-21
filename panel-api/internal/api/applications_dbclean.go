@@ -1,0 +1,205 @@
+package api
+
+// applications_dbclean.go: the WordPress database cleanup (contract in
+// agentwire/wp_db_clean.go): a plan, an apply of picked items, an undo. The
+// panel keeps nothing of it: the plan and the old values stay on the agent's
+// side, and the audit log gets ids and counts only.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+)
+
+// wpDBInstall is a WordPress install and its database, as the panel has them
+// on record.
+type wpDBInstall struct {
+	inst        *models.ApplicationInstall
+	dom         *models.Domain
+	db          *models.Database
+	installPath string
+	osUser      string
+}
+
+// wpDBInstallFor looks an install up for the database scan and cleanup. The
+// database is the install's database row, which must belong to the install's
+// owner.
+func wpDBInstallFor(ctx context.Context, cfg ApplicationHandlerConfig, installID string) (*wpDBInstall, error) {
+	if cfg.Agent == nil {
+		return nil, errors.New("the agent is not configured")
+	}
+	inst, err := cfg.ApplicationInstalls.FindByID(ctx, installID)
+	if err != nil || inst == nil {
+		return nil, fmt.Errorf("install %s not found", installID)
+	}
+	if inst.AppType != "wordpress" {
+		return nil, fmt.Errorf("install %s is %s, not WordPress", installID, inst.AppType)
+	}
+	installPath, osUser, missing := wpInstallTarget(ctx, cfg, inst)
+	if missing != "" {
+		return nil, fmt.Errorf("install %s: %s", installID, missing)
+	}
+	dom, err := cfg.Domains.FindByID(ctx, inst.DomainID)
+	if err != nil || dom == nil {
+		return nil, fmt.Errorf("install %s: domain_not_found", installID)
+	}
+	if inst.DBIDOr() == "" {
+		return nil, fmt.Errorf("install %s has no database on record", installID)
+	}
+	db, err := cfg.Databases.FindByID(ctx, inst.DBIDOr())
+	if err != nil || db == nil {
+		return nil, fmt.Errorf("install %s: its database record was not found", installID)
+	}
+	if db.UserID != inst.UserID {
+		return nil, fmt.Errorf("install %s: its database record belongs to another account; left alone", installID)
+	}
+	if db.Engine != "mariadb" {
+		return nil, fmt.Errorf("install %s: its database is %s, not MariaDB", installID, db.Engine)
+	}
+	return &wpDBInstall{inst: inst, dom: dom, db: db, installPath: installPath, osUser: osUser}, nil
+}
+
+// wpDBCleanSiteURL is the address siteurl and home are set to, built from
+// the panel's record only: https when the domain serves a certificate, the
+// install's host name, then its subdirectory.
+func wpDBCleanSiteURL(t *wpDBInstall) (host, siteURL string) {
+	host = t.dom.Name
+	if t.inst.UseWWW {
+		host = "www." + host
+	}
+	siteURL = "http://" + host
+	if models.SSLEnabledForMode(t.dom.SSLMode) {
+		siteURL = "https://" + host
+	}
+	if t.inst.Subdirectory != "" {
+		siteURL += "/" + t.inst.Subdirectory
+	}
+	return host, siteURL
+}
+
+// RunWordPressDBCleanPlan asks for a preview of the cleanup. Nothing in the
+// site is changed.
+func RunWordPressDBCleanPlan(ctx context.Context, cfg ApplicationHandlerConfig, installID string) (*agentwire.WPDBCleanPlan, error) {
+	t, err := wpDBInstallFor(ctx, cfg, installID)
+	if err != nil {
+		return nil, err
+	}
+	host, siteURL := wpDBCleanSiteURL(t)
+	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanPlanCmd, agentwire.WPDBCleanPlanParams{
+		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, SiteURL: siteURL, Domain: host,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("plan the cleanup: %w", err)
+	}
+	var plan agentwire.WPDBCleanPlan
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		return nil, fmt.Errorf("read the plan: %w", err)
+	}
+	return &plan, nil
+}
+
+// RunWordPressDBCleanApply applies items of a plan: the ones named, or with
+// allFixes every fix of the plan except must-use plugin files.
+func RunWordPressDBCleanApply(ctx context.Context, cfg ApplicationHandlerConfig, installID, planID string, items []string, allFixes bool) (*agentwire.WPDBCleanApplyResult, error) {
+	if allFixes == (len(items) > 0) {
+		return nil, errors.New("name the items to apply with --items, or pass --all-fixes: one of the two")
+	}
+	t, err := wpDBInstallFor(ctx, cfg, installID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanApplyCmd, agentwire.WPDBCleanApplyParams{
+		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, PlanID: planID, Items: items, AllFixes: allFixes,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("apply the cleanup: %w", err)
+	}
+	var res agentwire.WPDBCleanApplyResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("read the result: %w", err)
+	}
+	return &res, nil
+}
+
+// RunWordPressDBCleanUndo puts back what one apply changed, where the site
+// still holds what that apply wrote.
+func RunWordPressDBCleanUndo(ctx context.Context, cfg ApplicationHandlerConfig, installID, runID string) (*agentwire.WPDBCleanUndoResult, error) {
+	t, err := wpDBInstallFor(ctx, cfg, installID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanUndoCmd, agentwire.WPDBCleanUndoParams{
+		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, RunID: runID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("undo the cleanup: %w", err)
+	}
+	var res agentwire.WPDBCleanUndoResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("read the result: %w", err)
+	}
+	return &res, nil
+}
+
+// WPDBCleanCacheStep is one cache step after an apply or undo.
+type WPDBCleanCacheStep struct {
+	Step   string `json:"step"` // object_cache | page_cache
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+// WPDBCleanFlushManually is what a failed object-cache step says: the admin
+// has to flush the site's object cache.
+const WPDBCleanFlushManually = "object cache present: flush it"
+
+// FlushWordPressCachesAfterDBClean removes what the caches still hold of the
+// values a cleanup changed: this install's keys in the object cache, and the
+// domain's page cache. dropIn: the agent saw wp-content/object-cache.php.
+func FlushWordPressCachesAfterDBClean(ctx context.Context, cfg ApplicationHandlerConfig, installID string, dropIn bool) ([]WPDBCleanCacheStep, error) {
+	t, err := wpDBInstallFor(ctx, cfg, installID)
+	if err != nil {
+		return nil, err
+	}
+	var steps []WPDBCleanCacheStep
+	if step, ok := wpDBCleanFlushObjectCache(ctx, cfg, t.inst, t.osUser, dropIn); ok {
+		steps = append(steps, step)
+	}
+	page := WPDBCleanCacheStep{Step: "page_cache", OK: true, Detail: "purged for " + t.dom.Name}
+	if _, err := cfg.Agent.Call(ctx, "nginx.cache.purge", map[string]any{"domain": t.dom.Name}); err != nil {
+		page.OK, page.Detail = false, fmt.Sprintf("purge the page cache of %s: %v", t.dom.Name, err)
+	}
+	return append(steps, page), nil
+}
+
+// wpDBCleanFlushObjectCache deletes the install's own object-cache keys:
+// everything under jc:<osuser>:<install>: (the prefix the cache cleanup in
+// wpcache_gc.go uses), through the install's own Redis account, which can
+// reach no other key. The tenant's other keys are never part of it. When the
+// site has an object cache this can't flush, the step fails and says so.
+// ok is false when the site has no object cache: there is no step.
+func wpDBCleanFlushObjectCache(ctx context.Context, cfg ApplicationHandlerConfig, inst *models.ApplicationInstall, osUser string, dropIn bool) (step WPDBCleanCacheStep, ok bool) {
+	settings, _ := inst.ParseCacheSettings()
+	managed := inst.CacheEnabled && (settings.ObjectCacheEnabled == nil || *settings.ObjectCacheEnabled)
+	if !managed && !dropIn {
+		return step, false
+	}
+	step = WPDBCleanCacheStep{Step: "object_cache", Detail: WPDBCleanFlushManually}
+	if !managed || cfg.Redis == nil || cfg.CacheTokenSecret == "" || cfg.CacheTokenSalts == nil || osUser == "" || !ulidRe.MatchString(inst.ID) {
+		return step, true
+	}
+	salt, err := cfg.CacheTokenSalts.GetOrCreate(ctx, inst.UserID)
+	if err != nil {
+		return step, true
+	}
+	n, err := wpCachePurgeInstall(ctx, cfg.Redis, osUser, inst.ID, cacheInstallToken(cfg.CacheTokenSecret, osUser, inst.ID, salt))
+	if err != nil {
+		step.Detail = fmt.Sprintf("%s (%d keys removed, then: %v)", WPDBCleanFlushManually, n, err)
+		return step, true
+	}
+	step.OK, step.Detail = true, fmt.Sprintf("removed %d keys of this install", n)
+	return step, true
+}

@@ -394,8 +394,8 @@ jabali active-tasks      # Show running/queued tasks (updates, backups, malware 
 jabali admin             backfill-usernames|purge-orphan-identities|
                          rebuild-kratos|relabel-identifiers|slice-cutover
 jabali aide              check|rebuild|status
-jabali app               cache|cache-doctor|cache-doctor-run|clone|db-scan|
-                         delete|e2e|get|install|integrity-check|
+jabali app               cache|cache-doctor|cache-doctor-run|clone|db-clean|
+                         db-scan|delete|e2e|get|install|integrity-check|
                          integrity-repair|list|magic-link|refresh-cache-plugin|
                          registry|scan
 jabali apparmor          flip-mature|status
