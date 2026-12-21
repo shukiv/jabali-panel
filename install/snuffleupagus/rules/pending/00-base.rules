@@ -56,7 +56,11 @@ sp.disable_function.function("mb_send_mail").param("additional_params").value_r(
 # curl SSL bypass: 64=CURLOPT_SSL_VERIFYPEER, 81=CURLOPT_SSL_VERIFYHOST.
 # Tenants that legitimately disable verify do it for a self-signed
 # private endpoint -- use a custom CA bundle instead.
+# WordPress core sets these on every outbound request (soak 2026-12-20); needs a value-scoped rewrite before trial.
+# trial: no
 sp.disable_function.function("curl_setopt").param("option").value("64").drop();
+# WordPress core sets these on every outbound request (soak 2026-12-20); needs a value-scoped rewrite before trial.
+# trial: no
 sp.disable_function.function("curl_setopt").param("option").value("81").drop();
 
 # curl SSRF -> LFI: file:// scheme reads local filesystem via curl.
@@ -103,8 +107,8 @@ sp.disable_function.function("ini_set").param("option").value("auto_append_file"
 # because the call goes through zend_call_function after name lookup,
 # not through the direct symbol sp.disable_function intercepts. Block
 # the string-literal form of the most dangerous callables.
-sp.disable_function.function("call_user_func").param("function").value_r("^(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|assert)$").drop();
-sp.disable_function.function("call_user_func_array").param("function").value_r("^(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|assert)$").drop();
+sp.disable_function.function("call_user_func").param("callback").value_r("^(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|assert)$").drop();
+sp.disable_function.function("call_user_func_array").param("callback").value_r("^(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|assert)$").drop();
 # Reflection::invoke / ::invokeArgs bypass sp.disable_function entirely
 # because they route through the Reflection engine, not zend_call_function.
 # $r = new ReflectionFunction('system'); $r->invoke('id') is the canonical

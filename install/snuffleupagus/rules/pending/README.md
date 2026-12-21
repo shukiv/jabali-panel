@@ -4,6 +4,8 @@ In simulation and enforce mode, the renderer appends eligible rules from
 this directory after the active rules. Trial drops only log, and trial
 allows scope the trial drops. Place `# trial: no` directly above a rule to
 exclude it from the trial. Off mode omits trial rules.
+Trial keys (`trial:<file>#<line>`) are line numbers, so adding or removing
+lines in a pending file re-points existing mutes.
 
 ## Why these rules wait here
 
@@ -23,7 +25,7 @@ catalog) showed what that breaks:
 | include/require allowlist | `require_once` inside the wp-cli phar (`symfony/polyfill-mbstring/bootstrap.php`) | wp-cli dies: WordPress install fails |
 | `ini_set` drops (`display_errors`, `error_reporting`, `error_log`, `memory_limit`, ...) | `ini_set('display_errors', ...)` | OpenCart install fails; every Laravel request (InvoiceShelf), PrestaShop and Moodle abort |
 | `10-wordpress.rules` `allow` exceptions | - | Never apply: Snuffleupagus uses the FIRST matching rule, and these come after the base drops. An exception must come before the drop it overrides |
-| `call_user_func` / `call_user_func_array` `.param("function")` | - | Never match: PHP 8 calls the parameter `callback` (Snuffleupagus logs "the parameter does not exists") |
+| `call_user_func` / `call_user_func_array` `.param("function")` | - | Never matched: PHP 8 calls the parameter `callback` (Snuffleupagus logged "the parameter does not exists"). Fixed 2026-12-20: the rules now filter on `callback` |
 
 ## Bringing a rule back
 
