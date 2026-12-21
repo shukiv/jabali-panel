@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -230,6 +231,41 @@ type resellerReport struct {
 	AllocatedAccounts    int64                `json:"allocated_accounts"`
 	AllocatedDiskMB      uint64               `json:"allocated_disk_mb"`
 	AllocatedBandwidthMB uint64               `json:"allocated_bandwidth_mb"`
+	// OwnPackages are the packages the reseller made from its allowed ones.
+	OwnPackages []resellerOwnPackageReport `json:"own_packages"`
+}
+
+type resellerOwnPackageReport struct {
+	Name        string `json:"name"`
+	Base        string `json:"base_package"`
+	DiskMB      uint32 `json:"disk_quota_mb"`
+	BandwidthMB uint32 `json:"bandwidth_quota_mb"`
+	Customers   int64  `json:"customers"`
+}
+
+func resellerOwnPackageReports(own []repository.OwnedPackage) []resellerOwnPackageReport {
+	out := make([]resellerOwnPackageReport, 0, len(own))
+	for i := range own {
+		out = append(out, resellerOwnPackageReport{Name: own[i].Package.Name, Base: own[i].BaseName,
+			DiskMB: own[i].Package.DiskQuotaMB, BandwidthMB: own[i].Package.BandwidthQuotaMB, Customers: own[i].Customers})
+	}
+	return out
+}
+
+// writeResellerOwnPackages prints the reseller's own packages as a table, or
+// one line when it has none.
+func writeResellerOwnPackages(out io.Writer, pkgs []resellerOwnPackageReport) error {
+	if len(pkgs) == 0 {
+		_, err := fmt.Fprintln(out, "Own packages: none")
+		return err
+	}
+	fmt.Fprintln(out, "Own packages:")
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "  NAME\tBASE\tDISK MB\tBANDWIDTH MB\tCUSTOMERS")
+	for _, p := range pkgs {
+		fmt.Fprintf(w, "  %s\t%s\t%d\t%d\t%d\n", p.Name, p.Base, p.DiskMB, p.BandwidthMB, p.Customers)
+	}
+	return w.Flush()
 }
 
 func makeResellerReport(ctx context.Context, u *models.User) (resellerReport, error) {
@@ -247,7 +283,11 @@ func makeResellerReport(ctx context.Context, u *models.User) (resellerReport, er
 	if err != nil {
 		return resellerReport{}, err
 	}
-	report := resellerReport{Username: argsUsername(u), Quota: q, AllowedPackages: []string{}, Customers: []string{}}
+	own, err := repository.NewResellerPackageStore(sharedDB).ListOwned(ctx, u.ID)
+	if err != nil {
+		return resellerReport{}, err
+	}
+	report := resellerReport{Username: argsUsername(u), Quota: q, AllowedPackages: []string{}, Customers: []string{}, OwnPackages: resellerOwnPackageReports(own)}
 	for _, id := range ids {
 		p, e := pkgs.FindByID(ctx, id)
 		if e != nil {
@@ -300,7 +340,7 @@ func newResellerShowCmd() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s: %d/%d accounts, %d/%d MB disk, %d/%d MB bandwidth\nAllowed packages: %s\nCustomers: %s\n", r.Username, r.AllocatedAccounts, r.Quota.MaxAccounts, r.AllocatedDiskMB, r.Quota.MaxDiskMB, r.AllocatedBandwidthMB, r.Quota.MaxBandwidthMB, strings.Join(r.AllowedPackages, ", "), strings.Join(r.Customers, ", "))
-		return nil
+		return writeResellerOwnPackages(cmd.OutOrStdout(), r.OwnPackages)
 	}}
 }
 

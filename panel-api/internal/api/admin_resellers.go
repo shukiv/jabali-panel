@@ -29,6 +29,9 @@ type AdminResellerHandlerConfig struct {
 	Packages     repository.PackageRepository
 	AuditEvents  repository.AuditEventRepository
 	KratosClient *kratosclient.Client
+	// ResellerPackages is optional: the reseller's own packages, read-only,
+	// in GET /admin/users/:id/reseller. Nil gives an empty list.
+	ResellerPackages repository.ResellerPackageStore
 }
 
 func RegisterAdminResellerRoutes(g *gin.RouterGroup, cfg AdminResellerHandlerConfig) {
@@ -64,6 +67,7 @@ type resellerState struct {
 	Quota           resellerQuotaResponse     `json:"quota"`
 	Allocated       models.ResellerAllocation `json:"allocated"`
 	AllowedPackages []resellerPackage         `json:"allowed_packages"`
+	OwnPackages     []resellerOwnPackage      `json:"own_packages"`
 	Customers       []models.ResellerCustomer `json:"customers"`
 }
 type resellerQuotaResponse struct {
@@ -75,11 +79,32 @@ type resellerParent struct {
 	ID       string  `json:"id"`
 	Username *string `json:"username"`
 }
+
+// resellerPackage is an admin package on a reseller's allowed list, with the
+// fields a reseller package may lower: its own package form reads its
+// ceilings from here.
 type resellerPackage struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	DiskQuotaMB      uint32 `json:"disk_quota_mb"`
 	BandwidthQuotaMB uint32 `json:"bandwidth_quota_mb"`
+	MaxDomains       uint32 `json:"max_domains"`
+	MaxEmailAccounts uint32 `json:"max_email_accounts"`
+	MaxDatabases     uint32 `json:"max_databases"`
+	MaxDatabaseUsers uint32 `json:"max_database_users"`
+	MaxFTPAccounts   uint32 `json:"max_ftp_accounts"`
+	SSHEnabled       bool   `json:"ssh_enabled"`
+	GitDeployEnabled bool   `json:"git_deploy_enabled"`
+	ComposerEnabled  bool   `json:"composer_enabled"`
+}
+
+func allowedPackageDTO(p *models.HostingPackage) resellerPackage {
+	return resellerPackage{
+		ID: p.ID, Name: p.Name, DiskQuotaMB: p.DiskQuotaMB, BandwidthQuotaMB: p.BandwidthQuotaMB,
+		MaxDomains: p.MaxDomains, MaxEmailAccounts: p.MaxEmailAccounts, MaxDatabases: p.MaxDatabases,
+		MaxDatabaseUsers: p.MaxDatabaseUsers, MaxFTPAccounts: p.MaxFTPAccounts,
+		SSHEnabled: p.SSHEnabled, GitDeployEnabled: p.GitDeployEnabled, ComposerEnabled: p.ComposerEnabled,
+	}
 }
 
 var resellerULID = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
@@ -114,7 +139,7 @@ func (h *adminResellerHandler) target(c *gin.Context) (*models.User, bool) {
 	return u, true
 }
 func (h *adminResellerHandler) state(ctx context.Context, u *models.User) (resellerState, error) {
-	s := resellerState{IsReseller: u.IsReseller, Parent: nil, AllowedPackages: []resellerPackage{}, Customers: []models.ResellerCustomer{}}
+	s := resellerState{IsReseller: u.IsReseller, Parent: nil, AllowedPackages: []resellerPackage{}, OwnPackages: []resellerOwnPackage{}, Customers: []models.ResellerCustomer{}}
 	if u.ParentUserID != nil {
 		p, err := h.cfg.Users.FindByID(ctx, *u.ParentUserID)
 		if err != nil {
@@ -143,7 +168,16 @@ func (h *adminResellerHandler) state(ctx context.Context, u *models.User) (resel
 		if e != nil {
 			return s, e
 		}
-		s.AllowedPackages = append(s.AllowedPackages, resellerPackage{ID: p.ID, Name: p.Name, DiskQuotaMB: p.DiskQuotaMB, BandwidthQuotaMB: p.BandwidthQuotaMB})
+		s.AllowedPackages = append(s.AllowedPackages, allowedPackageDTO(p))
+	}
+	if h.cfg.ResellerPackages != nil {
+		own, err := h.cfg.ResellerPackages.ListOwned(ctx, u.ID)
+		if err != nil {
+			return s, err
+		}
+		for i := range own {
+			s.OwnPackages = append(s.OwnPackages, ownPackageDTO(&own[i].Package, own[i].BaseName, own[i].Customers))
+		}
 	}
 	s.Customers, err = h.cfg.Reads.ListCustomers(ctx, u.ID)
 	return s, err

@@ -733,12 +733,15 @@ func (h *packageHandler) kickWebmailReconcile() {
 // Errors are logged, never returned: the admin already got their 200,
 // and the periodic sweep will catch any user we couldn't reach.
 func (h *packageHandler) fanOutSSHReconcile(packageID string) {
-	if h.cfg.Users == nil || h.cfg.Reconciler == nil {
+	fanOutSSHReconcileForPackage(h.cfg.Users, h.cfg.Reconciler, h.cfg.Log, packageID)
+}
+
+// fanOutSSHReconcileForPackage is the fan-out itself, shared with the
+// reseller's own package update. A nil users or rec does nothing.
+func fanOutSSHReconcileForPackage(users repository.UserRepository, rec PackageReconciler, log *slog.Logger, packageID string) {
+	if users == nil || rec == nil {
 		return
 	}
-	users := h.cfg.Users
-	rec := h.cfg.Reconciler
-	log := h.cfg.Log
 	if log == nil {
 		log = slog.Default()
 	}

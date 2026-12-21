@@ -50,7 +50,10 @@ type Deps struct {
 	Packages      repository.PackageRepository
 	Resellers     repository.ResellerRepository
 	ResellerReads repository.ResellerReadRepository
-	Domains       repository.DomainRepository
+	// ResellerPackages is a reseller's own packages. Nil with a DB builds the
+	// store from the DB.
+	ResellerPackages repository.ResellerPackageStore
+	Domains          repository.DomainRepository
 	// DomainTeardowns persists the JAB-236 tombstones for durable domain
 	// deletion (REST + billing cascade + reconciler retry sweep).
 	DomainTeardowns     repository.DomainTeardownRepository
@@ -871,6 +874,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			if resellerReads == nil && deps.DB != nil {
 				resellerReads = repository.NewResellerReadRepository(deps.DB)
 			}
+			resellerPackages := deps.ResellerPackages
+			if resellerPackages == nil && deps.DB != nil {
+				resellerPackages = repository.NewResellerPackageStore(deps.DB)
+			}
 			if deps.LimitOverrides != nil {
 				resellerUsage = &api.UserLimitsHandlerConfig{
 					Users: deps.Users, Packages: deps.Packages, LimitOverrides: deps.LimitOverrides,
@@ -917,12 +924,27 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					Users: userCfg, Reads: resellerReads, Usage: resellerUsage,
 					Grants: repository.NewImpersonationGrantRepository(deps.DB),
 				})
+				if resellerPackages != nil {
+					pkgCfg := api.ResellerPackageHandlerConfig{
+						Users: deps.Users, Store: resellerPackages,
+						AuditEvents:     userCfg.AuditEvents,
+						StrictRateLimit: userCfg.StrictRateLimit,
+						Log:             deps.Log,
+					}
+					// Assigned only when set: a nil pointer in the interface
+					// would not compare equal to nil in the handler.
+					if deps.Reconciler != nil {
+						pkgCfg.Reconciler = deps.Reconciler
+					}
+					api.RegisterResellerPackageRoutes(v1, pkgCfg)
+				}
 			}
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
 				api.RegisterAdminResellerRoutes(v1, api.AdminResellerHandlerConfig{
 					Users: deps.Users, Resellers: resellerRepo, Reads: resellerReads,
 					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
-					KratosClient: deps.KratosClient,
+					KratosClient:     deps.KratosClient,
+					ResellerPackages: resellerPackages,
 				})
 			}
 		}
