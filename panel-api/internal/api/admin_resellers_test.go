@@ -112,6 +112,13 @@ func (f *resellerCoreTestFake) SetIsReseller(_ context.Context, id string, enabl
 	f.users[id].IsReseller = enabled
 	return nil
 }
+
+// UnmakeReseller clears the flag; the fake holds no packages to delete.
+func (f *resellerCoreTestFake) UnmakeReseller(_ context.Context, id string) error {
+	f.users[id].IsReseller = false
+	return nil
+}
+func (f *resellerCoreTestFake) DeleteOwnedPackages(context.Context, string) error { return nil }
 func (f *resellerCoreTestFake) SetQuota(_ context.Context, q models.ResellerQuota) error {
 	f.quota = q
 	return nil
