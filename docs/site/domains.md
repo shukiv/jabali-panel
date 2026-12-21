@@ -45,7 +45,7 @@ delete  → DB row removed    → reconciler tears down vhost, revokes cert, dro
 ```
 
 A disabled domain's vhost serves one page shared by every disabled domain
-(Admin → Server Settings → Page templates → **Disabled site**) instead of the
+(Admin → Server Settings → Branding → Page Templates → **Disabled site**) instead of the
 docroot; its mail keeps working. A bandwidth suspension disables the domain
 the same way (see [Resource limits](resource-limits.md#bandwidth-limit)).
 
