@@ -26,6 +26,12 @@ type adoptUsers struct {
 	owners map[string]*models.User
 }
 
+type adoptPackages struct{ repository.PackageRepository }
+
+func (adoptPackages) FindByID(_ context.Context, id string) (*models.HostingPackage, error) {
+	return &models.HostingPackage{ID: id, Name: "Tier 1"}, nil
+}
+
 func (f *adoptUsers) FindByKratosIdentityID(_ context.Context, identityID string) (*models.User, error) {
 	if u, ok := f.owners[identityID]; ok {
 		return u, nil
@@ -162,7 +168,7 @@ func TestCreate_ResellerRefusesExistingIdentityWithoutChangingIt(t *testing.T) {
 	users := &adoptUsers{}
 	resellers := &resellerCreateFake{}
 	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, BcryptCost: 4, KratosClient: kratosclient.NewClient(srv.URL, srv.URL)}, CreateInput{
+	_, err := Create(context.Background(), Deps{Users: users, Packages: adoptPackages{}, Resellers: resellers, BcryptCost: 4, KratosClient: kratosclient.NewClient(srv.URL, srv.URL)}, CreateInput{
 		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: "01ARZ3NDEKTSV4RRFFQ69G5FAA",
 	})
 	if !errors.Is(err, ErrIdentityExists) {
@@ -182,7 +188,7 @@ func TestCreate_ResellerCreatesCustomerAndProvisions(t *testing.T) {
 	agent := &syncAgent{}
 	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	resellerID := "01ARZ3NDEKTSV4RRFFQ69G5FAA"
-	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, Agent: agent, BcryptCost: 4}, CreateInput{
+	_, err := Create(context.Background(), Deps{Users: users, Packages: adoptPackages{}, Resellers: resellers, Agent: agent, BcryptCost: 4}, CreateInput{
 		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: resellerID,
 	})
 	if err != nil {
@@ -200,7 +206,7 @@ func TestCreate_ResellerDuplicateUsernameMapsLikeUserCreate(t *testing.T) {
 	users := &adoptUsers{}
 	resellers := &resellerCreateFake{err: errors.New("Error 1062 (23000): Duplicate entry 'carol' for key 'users.username'")}
 	name, packageID := "carol", "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	_, err := Create(context.Background(), Deps{Users: users, Resellers: resellers, BcryptCost: 4}, CreateInput{
+	_, err := Create(context.Background(), Deps{Users: users, Packages: adoptPackages{}, Resellers: resellers, BcryptCost: 4}, CreateInput{
 		Email: "carol@example.com", Password: "Str0ng-pass-1", Username: &name, PackageID: &packageID, ResellerID: "01ARZ3NDEKTSV4RRFFQ69G5FAA",
 	})
 	if !errors.Is(err, ErrUsernameTaken) {

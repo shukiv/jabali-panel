@@ -165,6 +165,11 @@ func TestCheckPackageOwner(t *testing.T) {
 	require.NotContains(t, err.Error(), ownerResellerID)
 }
 
+func TestCheckPackageOwnerRequiresPackageRepositoryWhenPackageIsSet(t *testing.T) {
+	err := userops.CheckPackageOwner(context.Background(), userops.Deps{}, ownedPackageID, nil)
+	require.ErrorIs(t, err, userops.ErrDeps)
+}
+
 // userops.Create is the write path of the admin user create, the automation
 // create, the migration auto-create and the restore-from-upload create: each
 // passes no reseller, so a reseller's own package is refused before any row.
@@ -293,7 +298,7 @@ func TestDeleteCascadeDeletesAResellersPackagesBeforeAnyTeardown(t *testing.T) {
 	d := userops.Deps{Users: users, Resellers: resellers, Domains: orderedDomains{log: &log}}
 
 	require.NoError(t, userops.DeleteCascade(context.Background(), d, userops.DeleteDeps{}, r, "cli"))
-	require.Equal(t, []string{"delete own packages", "list domains", "delete user row"}, log)
+	require.Equal(t, []string{"delete own packages", "list domains", "delete own packages", "delete user row"}, log)
 }
 
 func TestDeleteCascadeRefusedWhileAResellerPackageIsInUse(t *testing.T) {

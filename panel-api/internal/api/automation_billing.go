@@ -838,7 +838,7 @@ func bulkUsageHandler(cfg AutomationConfig) gin.HandlerFunc {
 		if cfg.Packages != nil {
 			// Every package, reseller-owned ones too: this is each account's own
 			// quota lookup, not a package list.
-			if pkgs, _, perr := cfg.Packages.List(ctx, repository.ListOptions{Limit: 500}); perr == nil {
+			if pkgs, _, perr := cfg.Packages.List(ctx, repository.ListOptions{Limit: 10000}); perr == nil {
 				for i := range pkgs {
 					pkgByID[pkgs[i].ID] = &pkgs[i]
 				}

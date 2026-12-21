@@ -56,8 +56,7 @@ func CheckPackageOwner(ctx context.Context, d Deps, packageID string, parentUser
 		return nil
 	}
 	if d.Packages == nil {
-		// Create tolerates an unwired package repo; the users trigger still refuses.
-		return nil
+		return ErrDeps
 	}
 	p, err := d.Packages.FindByID(ctx, packageID)
 	if errors.Is(err, repository.ErrNotFound) {
