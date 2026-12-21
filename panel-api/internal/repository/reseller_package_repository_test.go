@@ -313,3 +313,27 @@ func TestReseller_DropOwnedPackages_LocksBeforeTheCustomerCount(t *testing.T) {
 	require.Contains(t, s[3], "parent_user_id = ?")
 	require.NotContains(t, s[3], "FOR UPDATE")
 }
+
+// A deadlock restarts SetCustomerPackage whole: the customer read before the
+// transaction runs again too.
+func TestReseller_SetCustomerPackage_RestartsOnADeadlock(t *testing.T) {
+	db, mock, raw, seen := recordingPackageDB(t)
+	defer raw.Close()
+	customer := func() *sqlmock.Rows {
+		return sqlmock.NewRows([]string{"id", "parent_user_id", "package_id"}).AddRow("customer", nil, "old")
+	}
+	mock.ExpectQuery("read customer").WillReturnRows(customer())
+	mock.ExpectBegin()
+	mock.ExpectQuery("lock customer").WillReturnError(&mysqldriver.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock"})
+	mock.ExpectRollback()
+	mock.ExpectQuery("read customer").WillReturnRows(customer())
+	mock.ExpectBegin()
+	mock.ExpectQuery("lock customer").WillReturnRows(customer())
+	mock.ExpectExec("write").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	pkg := "new"
+	require.NoError(t, NewResellerRepository(db).SetCustomerPackage(context.Background(), "customer", &pkg))
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Len(t, *seen, 5)
+	require.NotContains(t, (*seen)[2], "FOR UPDATE", "the second run starts with the plain customer read again")
+}
