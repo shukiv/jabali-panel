@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -208,6 +210,10 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	home, _, err := tenantHomeOf(root)
+	if err != nil {
+		return nil, err
+	}
 	if !wpRepairIDRe.MatchString(p.RepairID) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "repair_id must be a ULID"}
 	}
@@ -388,7 +394,7 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		}
 		parent := filepath.Dir(target)
 		if li == nil && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
-			if e := scope.MkdirChownInScope(parent, 0o755, true, uid, gid); e != nil {
+			if e := wpRepairMkdirs(home, parent, uid, gid); e != nil {
 				if wpRefused(e) {
 					refuse(agentwire.WPRepairUnsafePath)
 				} else {
@@ -472,6 +478,67 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		rep.Files = append(rep.Files, res)
 	}
 	return rep, nil
+}
+
+// wpRepairMkdirs walks from the tenant home without following links. Only
+// directories created by this call receive the account's ownership and mode.
+func wpRepairMkdirs(home, dir string, uid, gid int) error {
+	rel, err := filepath.Rel(home, dir)
+	// Rel cleans its inputs. Reject unclean paths before they can hide a "..".
+	if err != nil || filepath.IsAbs(rel) || dir != filepath.Clean(dir) {
+		return unix.EXDEV
+	}
+	parts := strings.Split(rel, string(os.PathSeparator))
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "/\x00") {
+			return unix.EXDEV
+		}
+	}
+
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	cur, err := os.OpenFile(home, flags, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cur.Close() }() // cur always holds the last opened directory.
+	www := wwwDataGID()
+	for _, part := range parts {
+		parent := int(cur.Fd())
+		fd, err := unix.Openat(parent, part, flags, 0)
+		var st unix.Stat_t
+		created := false
+		if errors.Is(err, unix.ENOENT) {
+			if err := unix.Fstat(parent, &st); err != nil {
+				return err
+			}
+			if err := unix.Mkdirat(parent, part, 0o700); err == nil {
+				created = true
+			} else if !errors.Is(err, unix.EEXIST) {
+				return err
+			}
+			fd, err = unix.Openat(parent, part, flags, 0)
+		}
+		if err != nil {
+			return err
+		}
+		name := filepath.Join(cur.Name(), part)
+		_ = cur.Close()
+		cur = os.NewFile(uintptr(fd), name)
+		if !created {
+			continue
+		}
+		if err := unix.Fchmod(fd, 0o755|st.Mode&unix.S_ISGID); err != nil {
+			return err
+		}
+		g := gid
+		if www >= 0 && int(st.Gid) == www {
+			g = www
+		}
+		if err := wpRepairFchown(cur, uid, g); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // wpRepairStore returns the bytes written even if a later step fails, since

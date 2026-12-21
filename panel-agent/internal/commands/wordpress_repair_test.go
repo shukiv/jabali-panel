@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,18 +21,30 @@ const repairULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 func repairMD5(b []byte) string { h := md5.Sum(b); return hex.EncodeToString(h[:]) }
 
+func repairAccountIDs() (uid, gid int) {
+	// The handler rejects root as a tenant even when the agent runs as root.
+	if os.Geteuid() == 0 {
+		return 4242, 4242
+	}
+	return os.Geteuid(), os.Getegid()
+}
+
 func repairSetup(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := wpSite(t, files)
 	prevRoot, prevLookup, prevChown, prevFchown := wpRepairQuarantineRoot, wpRepairLookupUser, wpRepairChown, wpRepairFchown
 	wpRepairQuarantineRoot = filepath.Join(t.TempDir(), "quarantine")
-	current, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
+	uid, gid := repairAccountIDs()
+	wpRepairLookupUser = func(string) (*user.User, error) {
+		return &user.User{Username: "tu", Uid: strconv.Itoa(uid), Gid: strconv.Itoa(gid)}, nil
 	}
-	wpRepairLookupUser = func(string) (*user.User, error) { return current, nil }
 	wpRepairChown = func(p string, _, _ int) error { return os.Chown(p, os.Getuid(), os.Getgid()) }
-	wpRepairFchown = func(f *os.File, _, _ int) error { return f.Chown(os.Getuid(), os.Getgid()) }
+	wpRepairFchown = func(f *os.File, uid, gid int) error {
+		if uid == 0 && gid == 0 { // Stand in for root on quarantine files only.
+			return f.Chown(os.Getuid(), os.Getgid())
+		}
+		return f.Chown(uid, gid)
+	}
 	t.Cleanup(func() {
 		wpRepairQuarantineRoot = prevRoot
 		wpRepairLookupUser = prevLookup
@@ -439,5 +452,211 @@ func TestWPRepair_NoTemporaryFiles(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func repairOtherGroup(t *testing.T) int {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		return 4343
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g != os.Getegid() {
+			return g
+		}
+	}
+	t.Skip("the test user has no second group it can give a folder")
+	return -1
+}
+
+func repairStubWWWDataGID(t *testing.T, gid int) {
+	t.Helper()
+	prev := wwwDataGID
+	wwwDataGID = func() int { return gid }
+	t.Cleanup(func() { wwwDataGID = prev })
+}
+
+func checkRepairDir(t *testing.T, p string, uid, gid int, mode uint32) {
+	t.Helper()
+	var st syscall.Stat_t
+	if err := syscall.Lstat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+		t.Fatalf("%s is not a folder", p)
+	}
+	if int(st.Uid) != uid || int(st.Gid) != gid || st.Mode&0o7777 != mode {
+		t.Errorf("%s has %d:%d mode %#o, want %d:%d mode %#o", p, st.Uid, st.Gid, st.Mode&0o7777, uid, gid, mode)
+	}
+}
+
+func repairMissing(t *testing.T, root, rel string) {
+	t.Helper()
+	got, err := repairCall(t, repairParams(root, rel, []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || len(got.Files) != 1 || got.Files[0].Outcome != agentwire.WPRepairCreated {
+		t.Fatalf("repair %s: %+v %v", rel, got, err)
+	}
+	if b, e := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); e != nil || string(b) != "official" {
+		t.Fatalf("file %s: %q %v", rel, b, e)
+	}
+}
+
+func TestWPRepair_MissingFileLeavesExistingFolderAlone(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	other := repairOtherGroup(t)
+	css := filepath.Join(root, "wp-admin", "css")
+	if err := os.MkdirAll(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(css, -1, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(css, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	repairMissing(t, root, "wp-admin/css/x.css")
+	checkRepairDir(t, css, os.Geteuid(), other, 0o750)
+}
+
+func TestWPRepair_MissingFoldersUnderWWWDataFolder(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	other := repairOtherGroup(t)
+	repairStubWWWDataGID(t, other)
+	inc := filepath.Join(root, "wp-includes")
+	if err := os.Chown(inc, -1, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(inc, 0o755|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	repairMissing(t, root, "wp-includes/a/b/c.php")
+	uid, _ := repairAccountIDs()
+	for _, dir := range []string{"a", "a/b"} {
+		checkRepairDir(t, filepath.Join(inc, dir), uid, other, 0o755|syscall.S_ISGID)
+	}
+}
+
+func TestWPRepair_MissingFoldersUnderAccountFolder(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	uid, gid := repairAccountIDs()
+	repairStubWWWDataGID(t, gid+1)
+	inc := filepath.Join(root, "wp-includes")
+	if err := os.Chown(inc, -1, gid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(inc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The agent's umask must not narrow a created folder. No test of these
+	// files runs in parallel, so the process umask is safe to change here.
+	prev := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(prev) })
+	repairMissing(t, root, "wp-includes/a/b/c.php")
+	for _, dir := range []string{"a", "a/b"} {
+		checkRepairDir(t, filepath.Join(inc, dir), uid, gid, 0o755)
+	}
+}
+
+func TestWPRepair_MissingFileBehindFolderSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+	elsewhere := filepath.Join(root, "wp-admin", "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(root, "wp-admin", "css")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repairCall(t, repairParams(root, "wp-admin/css/deep/x.css", []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || len(got.Files) != 1 || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("symlinked folder %+v %v", got, err)
+	}
+	if entries, e := os.ReadDir(elsewhere); e != nil || len(entries) != 0 {
+		t.Fatalf("the link's target was written to: %v %v", entries, e)
+	}
+}
+
+func TestWPRepair_MissingFolderOwnershipRequests(t *testing.T) {
+	type request struct {
+		path     string
+		uid, gid int
+	}
+	uid, _ := repairAccountIDs()
+	// Distinct IDs let a single-group runner detect either wrong group choice.
+	parentGID := os.Getegid()
+	accountGID := parentGID + 2
+	for _, tc := range []struct {
+		name    string
+		wwwGID  int
+		wantGID int
+		setgid  bool
+	}{
+		{"www-data", parentGID, parentGID, true},
+		{"account", parentGID + 1, accountGID, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
+			repairStubWWWDataGID(t, tc.wwwGID)
+			parent := filepath.Join(root, "wp-includes")
+			mode := os.FileMode(0o750)
+			wantMode := uint32(0o755)
+			if tc.setgid {
+				mode |= os.ModeSetgid
+				wantMode |= syscall.S_ISGID
+			}
+			if err := os.Chmod(parent, mode); err != nil {
+				t.Fatal(err)
+			}
+			var calls []request
+			wpRepairFchown = func(f *os.File, uid, gid int) error {
+				calls = append(calls, request{f.Name(), uid, gid})
+				// Stop before the file write would need the synthetic account group.
+				return syscall.EPERM
+			}
+			repairMissing(t, root, "wp-includes/existing-parent.php")
+			if len(calls) != 0 {
+				t.Fatalf("fchown on an existing folder: %v", calls)
+			}
+			checkRepairDir(t, parent, os.Geteuid(), parentGID, 0o750|wantMode&syscall.S_ISGID)
+
+			wpRepairLookupUser = func(string) (*user.User, error) {
+				return &user.User{Username: "tu", Uid: strconv.Itoa(uid), Gid: strconv.Itoa(accountGID)}, nil
+			}
+			got, err := repairCall(t, repairParams(root, "wp-includes/new/x.php", []byte("official"), agentwire.WPIssueMissing))
+			child := filepath.Join(parent, "new")
+			want := request{child, uid, tc.wantGID}
+			if len(calls) != 1 || calls[0] != want {
+				t.Errorf("fchown calls = %v, want only %v", calls, want)
+			}
+			if err != nil || len(got.Files) != 1 || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != agentwire.WPRepairChanged {
+				t.Errorf("failed folder chown: %+v %v", got, err)
+			}
+			checkRepairDir(t, parent, os.Geteuid(), parentGID, 0o750|wantMode&syscall.S_ISGID)
+			checkRepairDir(t, child, os.Geteuid(), parentGID, wantMode)
+		})
+	}
+}
+
+func TestWPRepair_MissingFileBehindInvalidFolder(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-admin/css": "keep"})
+	for _, tc := range []struct{ path, reason string }{
+		{"wp-admin/css/deep/x.css", agentwire.WPRepairUnsafePath},
+		{"wp-admin/new/../../../outside/x.css", agentwire.WPRepairNotAllowed},
+	} {
+		got, err := repairCall(t, repairParams(root, tc.path, []byte("official"), agentwire.WPIssueMissing))
+		if err != nil || len(got.Files) != 1 || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != tc.reason {
+			t.Errorf("%s: %+v %v", tc.path, got, err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "wp-admin/css")); err != nil || string(b) != "keep" {
+		t.Errorf("file in the way changed: %q %v", b, err)
+	}
+	for _, p := range []string{filepath.Join(root, "wp-admin/new"), filepath.Join(root, "../outside")} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected no folder at %s, got %v", p, err)
+		}
 	}
 }
