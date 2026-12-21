@@ -31,6 +31,17 @@ type KratosClient interface {
 	IdentityHasPassword(ctx context.Context, identityID string) (bool, error)
 }
 
+// ServerSettingsReader is the slice of repository.ServerSettingsRepository
+// Apply needs.
+type ServerSettingsReader interface {
+	Get(ctx context.Context) (*models.ServerSettings, error)
+}
+
+// AuditRecorder is the slice of audit.Recorder Apply needs.
+type AuditRecorder interface {
+	Record(e *models.AuditEvent)
+}
+
 // Deps is the union of repos the producer reads. Every field is
 // optional; missing repos log + skip the corresponding section.
 type Deps struct {
@@ -67,6 +78,13 @@ type Deps struct {
 	// those pools: a cap Apply can't read is never skipped.
 	Packages     repository.PackageRepository
 	KratosClient KratosClient
+	// ServerSettings gives Apply the server's default package: the package of
+	// an account it creates when the backup's own package is a reseller's or
+	// is gone. Nil refuses such an account rather than guess a package.
+	ServerSettings ServerSettingsReader
+	// Audit records that an account was created on the default package
+	// instead of the backup's. Optional.
+	Audit AuditRecorder
 	// CheckDomain vets a domain row rebuilt from the archive before Apply
 	// stores it (GH #1898). It runs the create-time checks a domain door
 	// would, because the archive may come from an untrusted source. An error

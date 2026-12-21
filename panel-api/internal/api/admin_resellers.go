@@ -314,7 +314,7 @@ func (h *adminResellerHandler) detach(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "customer_not_found"})
 		return
 	}
-	e = userops.DetachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers}, customer)
+	e = userops.DetachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers, Packages: h.cfg.Packages}, customer)
 	if e != nil {
 		h.failForUser(c, e, u)
 		h.audit(c, u, "detach", models.AuditResultError, "Detach "+name(customer)+" from "+name(u))
@@ -355,6 +355,16 @@ func (h *adminResellerHandler) fail(c *gin.Context, err error) {
 		code, status = "customer_has_other_reseller", 422
 	case errors.Is(err, repository.ErrResellerNotEligible):
 		code, status = "not_reseller", 422
+	case errors.Is(err, userops.ErrResellerOwnedPackage):
+		code, status = "reseller_owned_package", 422
+	case errors.Is(err, userops.ErrCustomerOnResellerPackage):
+		code, status = "customer_on_reseller_package", 409
+	case errors.Is(err, userops.ErrResellerPackageInUse):
+		code, status = "package_in_use", 409
+	case errors.Is(err, userops.ErrPackageOwnerMismatch):
+		code, status = "package_owner_mismatch", 409
+	case errors.As(err, new(*repository.ErrBaseHasDerived)):
+		code, status = "base_has_derived_packages", 409
 	case errors.Is(err, repository.ErrNotFound):
 		code, status = "not_found", 404
 	}

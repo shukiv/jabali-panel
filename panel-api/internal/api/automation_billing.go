@@ -425,6 +425,8 @@ func mapUserOpsErr(c *gin.Context, err error) {
 		autoErr(c, http.StatusUnprocessableEntity, "unsupported", "invalid username or password: "+err.Error())
 	case errorsIsAny(err, userops.ErrInvalidPackage):
 		autoErr(c, http.StatusNotFound, "not_found", "hosting package not found")
+	case errorsIsAny(err, userops.ErrPackageOwnerMismatch):
+		autoErr(c, http.StatusConflict, "conflict", packageOwnerMismatchDetail(err))
 	case errorsIsAny(err, userops.ErrPasswordTooLong):
 		autoErr(c, http.StatusUnprocessableEntity, "unsupported", "password must be at most "+strconv.Itoa(userops.MaxPasswordBytes)+" bytes")
 	case errorsIsAny(err, userops.ErrKratosFailed, userops.ErrKratosSetPassword, userops.ErrKratosUnavailable):
@@ -834,7 +836,9 @@ func bulkUsageHandler(cfg AutomationConfig) gin.HandlerFunc {
 
 		pkgByID := map[string]*models.HostingPackage{}
 		if cfg.Packages != nil {
-			if pkgs, _, perr := cfg.Packages.List(ctx, repository.ListOptions{Limit: 500}); perr == nil {
+			// Every package, reseller-owned ones too: this is each account's own
+			// quota lookup, not a package list.
+			if pkgs, _, perr := cfg.Packages.List(ctx, repository.ListOptions{Limit: 10000}); perr == nil {
 				for i := range pkgs {
 					pkgByID[pkgs[i].ID] = &pkgs[i]
 				}
@@ -863,7 +867,8 @@ func packagesListHandler(cfg AutomationConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		rows, _, err := cfg.Packages.List(ctx, repository.ListOptions{Limit: 500})
+		// Admin packages only: a reseller's own package is never a billing plan.
+		rows, _, err := cfg.Packages.ListAdmin(ctx, repository.ListOptions{Limit: 500})
 		if err != nil {
 			autoErr(c, http.StatusBadGateway, "internal", "list packages failed")
 			return

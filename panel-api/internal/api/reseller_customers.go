@@ -561,6 +561,10 @@ func writeResellerUserError(c *gin.Context, err error) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "reseller_suspended"})
 	case errors.Is(err, userops.ErrInvalidPackage):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_package_id"})
+	case errors.Is(err, userops.ErrPackageOwnerMismatch):
+		// Another reseller's package. No detail: the message names that
+		// reseller and its package, which this reseller must not learn.
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "package_not_allowed"})
 	case errors.Is(err, userops.ErrInvalidUsername):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_username"})
 	case errors.Is(err, userops.ErrPasswordTooLong):

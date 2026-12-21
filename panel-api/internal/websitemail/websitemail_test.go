@@ -191,3 +191,37 @@ func TestApply(t *testing.T) {
 		t.Errorf("calls = %+v", calls)
 	}
 }
+
+// adminScopedPackages answers ListAdmin with admin packages only, as the real
+// repository does, and List with every package.
+type adminScopedPackages struct{ stubPackages }
+
+func (s adminScopedPackages) ListAdmin(context.Context, repository.ListOptions) ([]models.HostingPackage, int64, error) {
+	var out []models.HostingPackage
+	for _, p := range s.rows {
+		if p.OwnerResellerID == nil {
+			out = append(out, p)
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
+// Reseller packages: the sender list is a server-wide sweep, so it reads every
+// package. A user on a reseller's own (derived) package keeps website mail.
+func TestSenders_ReachAUserOnAResellersDerivedPackage(t *testing.T) {
+	d := fixture()
+	d.Users = stubUsers{rows: []models.User{{ID: "u-cust", Username: str("cust"), PackageID: str("p-derived"), ParentUserID: str("u-reseller")}}}
+	d.Packages = adminScopedPackages{stubPackages{rows: []models.HostingPackage{
+		{ID: "p1", WebsiteSendsEmail: true},
+		{ID: "p-derived", WebsiteSendsEmail: true, OwnerResellerID: str("u-reseller"), BasePackageID: str("p1")},
+	}}}
+	d.Domains = stubDomains{rows: []models.Domain{domain("d1", "u-cust", "cust.example", 0, true, true)}}
+
+	got, err := Senders(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Username != "cust" {
+		t.Fatalf("senders = %+v; want the customer on the derived package", got)
+	}
+}

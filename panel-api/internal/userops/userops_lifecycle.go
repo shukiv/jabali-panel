@@ -179,6 +179,13 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 	if d.Users == nil {
 		return ErrDeps
 	}
+	// A reseller's own package goes only to that reseller's customers. The
+	// users trigger (migration 000374) is the backstop; this gives the message.
+	if packageID != nil && *packageID != "" {
+		if err := CheckPackageOwner(ctx, d, *packageID, user.ParentUserID); err != nil {
+			return err
+		}
+	}
 	if user.ParentUserID != nil {
 		if d.Resellers == nil {
 			return ErrDeps
@@ -218,6 +225,9 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 	}
 	if user.ParentUserID == nil {
 		if err := d.Users.Update(ctx, user); err != nil {
+			if errors.Is(err, repository.ErrPackageOwnerMismatch) {
+				return fmt.Errorf("persist package for %q: %w", usernameOf(user), err)
+			}
 			return fmt.Errorf("%w: persist package: %v", ErrInternal, err)
 		}
 	}
@@ -387,6 +397,17 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		}
 		if count > 0 {
 			return fmt.Errorf("%w: %s still has %d customer(s)", ErrResellerHasCustomers, usernameOf(target), count)
+		}
+	}
+	// The reseller's own packages go first, before any teardown below: their
+	// owner foreign key is RESTRICT, so a package left behind would fail the
+	// row delete after the account's files and services are already gone.
+	if target != nil && !target.IsAdmin && (d.Resellers != nil || target.IsReseller) {
+		if d.Resellers == nil {
+			return ErrDeps
+		}
+		if err := d.Resellers.DeleteOwnedPackages(ctx, target.ID); err != nil {
+			return fmt.Errorf("delete the packages of %q: %w", usernameOf(target), mapOwnedPackagesErr(err, target))
 		}
 	}
 	id := target.ID
@@ -736,6 +757,14 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 			logError(d, "cascade delete: OS account teardown failed — user row kept",
 				"user_id", id, "username", username, "err", err)
 			return &OSTeardownError{Username: username, Err: err}
+		}
+	}
+	// A package may have been created after the initial cleanup. Remove it
+	// again immediately before deleting the reseller row, whose owner FK is
+	// restrictive.
+	if target != nil && !target.IsAdmin && (d.Resellers != nil || target.IsReseller) {
+		if err := d.Resellers.DeleteOwnedPackages(ctx, target.ID); err != nil {
+			return fmt.Errorf("delete the packages of %q: %w", usernameOf(target), mapOwnedPackagesErr(err, target))
 		}
 	}
 

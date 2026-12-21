@@ -180,7 +180,9 @@ func TestPackageEdit_PHPExecFanoutSourceContract(t *testing.T) {
 
 	iPrev := strings.Index(s, "prevDisabledFns := strings.Join(models.EffectivePHPDisabledFunctions(p)")
 	iApply := strings.Index(s, "applyPackageEditFlags(cmd.Flags().Changed")
-	iUpdate := strings.Index(s, "repo.Update(ctx, p)")
+	// The edit persists through packageops.UpdateAdminPackage: the package and
+	// the reseller packages derived from it, in one transaction.
+	iUpdate := strings.Index(s, "packageops.UpdateAdminPackage(ctx, repo, p)")
 	iGate := strings.Index(s, "newDisabledFns != prevDisabledFns {")
 	iFanout := strings.Index(s, "markPackagePHPPoolsPending(fanCtx")
 

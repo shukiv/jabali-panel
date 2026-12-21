@@ -32,7 +32,10 @@ func TestBackupMetadataAdaptersInLockstep(t *testing.T) {
 		"Untrusted": true, "RestoredDatabases": true, "RestoredDockerSlugs": true, "KeepExisting": true,
 		"ArchiveMariaDBs": true, "ArchivePostgresDBs": true, "OverwriteRows": true, "MailboxSettings": true, "ScheduleDomain": true,
 		"SkipMail": true, "SkipPostgres": true, "FtpPasswordsStaged": true, "AccountCreated": true,
-		"RestoreCertificates": true, "RestoresDNS": true, "CheckAlias": true}
+		"RestoreCertificates": true, "RestoresDNS": true, "CheckAlias": true,
+		// Apply-only, like the others above: the default package and the audit
+		// row for an account a restore creates. Not sections of a backup.
+		"ServerSettings": true, "Audit": true}
 
 	builder := reflect.TypeOf(backupmetadata.Deps{})
 	adapters := map[string]reflect.Type{

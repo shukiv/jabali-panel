@@ -24,7 +24,9 @@ func TestPackageCLI_ValidatesBeforePersisting(t *testing.T) {
 	firstValidate := strings.Index(s, "packageops.Validate(p)")
 	lastValidate := strings.LastIndex(s, "packageops.Validate(p)")
 	createCall := strings.Index(s, "Create(ctx, p)")
-	updateCall := strings.Index(s, "repo.Update(ctx, p)")
+	// The edit persists through packageops.UpdateAdminPackage (the package and
+	// the reseller packages derived from it); it is the repository Update here.
+	updateCall := strings.Index(s, "packageops.UpdateAdminPackage(ctx, repo, p)")
 
 	if firstValidate < 0 || createCall < 0 || updateCall < 0 {
 		t.Fatalf("expected packageops.Validate(p) + Create(ctx, p) + repo.Update(ctx, p) to all be present; got validate=%d create=%d update=%d", firstValidate, createCall, updateCall)

@@ -145,6 +145,10 @@ func newResellerPackagesCmd() *cobra.Command {
 func resolveResellerPackage(ctx context.Context, pkgs repository.PackageRepository, raw string) (*models.HostingPackage, error) {
 	p, err := pkgs.FindByID(ctx, raw)
 	if err == nil {
+		// An allowed package is always an admin package (no chains).
+		if p.OwnerResellerID != nil {
+			return nil, errResellerOwnedPackage(p)
+		}
 		return p, nil
 	}
 	p, err = pkgs.FindByName(ctx, raw)

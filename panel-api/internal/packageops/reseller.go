@@ -1,6 +1,7 @@
 package packageops
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"gorm.io/gorm/schema"
 )
 
@@ -266,4 +268,33 @@ func sortStrings(s []string) {
 			s[j], s[j-1] = s[j-1], s[j]
 		}
 	}
+}
+
+// BaseUpdater is the slice of repository.PackageRepository UpdateAdminPackage needs.
+type BaseUpdater interface {
+	UpdateWithResync(ctx context.Context, p *models.HostingPackage, resync repository.PackageResyncFunc, derivedColumns []string) ([]repository.DerivedChange, error)
+}
+
+// UpdateAdminPackage is the one write path for an admin package: it stores p
+// and re-syncs the reseller packages derived from it in the same transaction.
+// The caller fans out to the returned packages' users after it returns.
+func UpdateAdminPackage(ctx context.Context, repo BaseUpdater, p *models.HostingPackage) ([]repository.DerivedChange, error) {
+	return repo.UpdateWithResync(ctx, p, Resync, ResellerUpdateColumns())
+}
+
+// DerivedFanOut says which post-commit fan-outs a re-synced derived package
+// needs, from its changed columns. The effective disabled-functions list
+// depends on both php_disabled_functions and php_exec_enabled.
+func DerivedFanOut(columns []string) (ssh, phpPools, webmail bool) {
+	for _, c := range columns {
+		switch c {
+		case "ssh_enabled":
+			ssh = true
+		case "php_disabled_functions", "php_exec_enabled", "fpm_site_max_children":
+			phpPools = true
+		case "webmail_enabled":
+			webmail = true
+		}
+	}
+	return ssh, phpPools, webmail
 }

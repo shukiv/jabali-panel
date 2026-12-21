@@ -379,6 +379,22 @@ func passwordTooLong(c *gin.Context) {
 	})
 }
 
+// packageOwnerMismatch answers an admin who gave a reseller's own package to
+// an account that is not that reseller's customer. The detail names the
+// package and the reseller (never an id); the users trigger's error carries
+// no names, so it gets a plain sentence.
+func packageOwnerMismatch(c *gin.Context, err error) {
+	c.JSON(http.StatusConflict, gin.H{"error": "package_owner_mismatch", "detail": packageOwnerMismatchDetail(err)})
+}
+
+func packageOwnerMismatchDetail(err error) string {
+	var named *userops.PackageOwnerMismatchError
+	if errors.As(err, &named) {
+		return named.Error()
+	}
+	return "this package belongs to a reseller; only that reseller's customers can use it"
+}
+
 // userOpsRESTError translates userops sentinels to HTTP status + JSON. An
 // error it cannot map is a 500 the caller sees only as "internal", so it is
 // logged (GH #1938: an admin create failed with nothing in the journal).
@@ -394,6 +410,8 @@ func userOpsRESTError(c *gin.Context, log *slog.Logger, err error) {
 			"error":  "invalid_package_id",
 			"detail": "hosting package not found",
 		})
+	case errors.Is(err, userops.ErrPackageOwnerMismatch):
+		packageOwnerMismatch(c, err)
 	case errors.Is(err, userops.ErrPasswordTooLong):
 		passwordTooLong(c)
 	case errors.Is(err, userops.ErrUsernameTaken):
@@ -510,6 +528,10 @@ func (h *userHandler) update(c *gin.Context) {
 					"error":  "invalid_package_id",
 					"detail": "hosting package not found",
 				})
+				return
+			}
+			if errors.Is(err, userops.ErrPackageOwnerMismatch) {
+				packageOwnerMismatch(c, err)
 				return
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

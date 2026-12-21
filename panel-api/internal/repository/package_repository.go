@@ -19,8 +19,19 @@ type PackageRepository interface {
 	Create(ctx context.Context, p *models.HostingPackage) error
 	FindByID(ctx context.Context, id string) (*models.HostingPackage, error)
 	FindByName(ctx context.Context, name string) (*models.HostingPackage, error)
+	// List returns every package, reseller-owned ones included: the server-wide
+	// sweeps (webmail, website mail, SSH, PHP) must reach users on them.
 	List(ctx context.Context, opts ListOptions) ([]models.HostingPackage, int64, error)
+	// ListAdmin returns admin packages only (owner_reseller_id IS NULL). Every
+	// admin list and picker uses it.
+	ListAdmin(ctx context.Context, opts ListOptions) ([]models.HostingPackage, int64, error)
+	// Update is UpdateWithResync without a resync function: it fails with
+	// ErrResyncRequired when the package has derived reseller packages.
 	Update(ctx context.Context, p *models.HostingPackage) error
+	// UpdateWithResync writes an admin package and, in the same transaction,
+	// re-syncs every reseller package derived from it. It returns the derived
+	// packages that changed. A reseller-owned p gives ErrResellerPackage.
+	UpdateWithResync(ctx context.Context, p *models.HostingPackage, resync PackageResyncFunc, derivedColumns []string) ([]DerivedChange, error)
 	Delete(ctx context.Context, id string) error
 
 	// EnsureDefaults seeds the three default Tier 1/2/3 packages on a
@@ -59,9 +70,11 @@ func (r *packageRepo) FindByID(ctx context.Context, id string) (*models.HostingP
 	return &p, nil
 }
 
+// FindByName matches admin packages only: a reseller package may share an
+// admin package's name, and every caller is an admin name lookup.
 func (r *packageRepo) FindByName(ctx context.Context, name string) (*models.HostingPackage, error) {
 	var p models.HostingPackage
-	if err := r.db.WithContext(ctx).Where("name = ?", name).First(&p).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("name = ? AND owner_reseller_id IS NULL", name).First(&p).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -83,11 +96,18 @@ var packageListCols = ListCols{
 }
 
 func (r *packageRepo) List(ctx context.Context, opts ListOptions) ([]models.HostingPackage, int64, error) {
+	return r.list(r.db.WithContext(ctx).Model(&models.HostingPackage{}), opts)
+}
+
+func (r *packageRepo) ListAdmin(ctx context.Context, opts ListOptions) ([]models.HostingPackage, int64, error) {
+	return r.list(r.db.WithContext(ctx).Model(&models.HostingPackage{}).Where("owner_reseller_id IS NULL"), opts)
+}
+
+func (r *packageRepo) list(base *gorm.DB, opts ListOptions) ([]models.HostingPackage, int64, error) {
 	var (
 		pkgs  []models.HostingPackage
 		total int64
 	)
-	base := r.db.WithContext(ctx).Model(&models.HostingPackage{})
 
 	countQ := applyListOptions(base.Session(&gorm.Session{}), ListOptions{Search: opts.Search}, packageListCols)
 	if err := countQ.Count(&total).Error; err != nil {
@@ -106,61 +126,133 @@ func (r *packageRepo) List(ctx context.Context, opts ListOptions) ([]models.Host
 	return pkgs, total, nil
 }
 
+// ErrResellerPackage is returned when an admin write (Update, Delete) targets a
+// reseller-owned package. Reseller packages have their own write path.
+var ErrResellerPackage = errors.New("repository: package is owned by a reseller")
+
+// ErrResyncRequired is returned when a package with derived reseller packages
+// is updated without a resync function: the derived packages would drift.
+var ErrResyncRequired = errors.New("repository: package has derived reseller packages; update it with a resync function")
+
+// PackageResyncFunc returns derived re-synced to base and the columns that
+// changed (packageops.Resync). It is passed in because packageops imports
+// this package.
+type PackageResyncFunc func(base, derived *models.HostingPackage) (*models.HostingPackage, []string)
+
+// DerivedChange is one reseller package an admin update of its base changed.
+type DerivedChange struct {
+	ID      string
+	Name    string
+	Columns []string
+}
+
 func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) error {
-	// Allowlist MUST list every column the API update handler can set, or that
-	// field silently never persists (GH #170 docker_app_slugs + #402
-	// php_exec_enabled + the M18 resource limits were all dropped this way).
-	// See feedback_domain_update_allowlist_silent_drop.
-	if err := r.db.WithContext(ctx).Model(p).Where("id = ?", p.ID).Select(
-		"name", "disk_quota_mb", "bandwidth_quota_mb", "max_domains",
-		"max_email_accounts", "max_databases", "max_database_users",
-		"cpu_quota_percent", "memory_limit_mb", "io_read_mbps", "io_write_mbps",
-		"max_tasks", "max_docker_apps", "max_python_apps", "max_ftp_accounts", "docker_app_slugs",
-		"ssh_enabled", "cgi_enabled", "php_exec_enabled",
-		// GH #1798: per-package egress allowances — must be listed or the admin's
-		// SSH-out / ICMP toggles save-with-success and revert on reload
-		// (the same allowlist silent-drop scar).
-		"egress_ssh_out", "egress_ssh_out_cidrs", "egress_icmp",
-		// GH #1628: webmail package entitlement — must be listed or the admin's
-		// webmail toggle saves-with-success and reverts on reload.
-		"webmail_enabled",
-		// GH #2056: "Website sends email" entitlement — same silent-drop scar.
-		"website_sends_email",
-		// GH #2276: Composer entitlement — same silent-drop scar.
-		"composer_enabled",
-		// GH #2277: Git deploy entitlement — same silent-drop scar.
-		"git_deploy_enabled",
-		// GH #2502: webmail branding entitlement — same silent-drop scar.
-		"webmail_branding_enabled",
-		// GH #2165: Redis keys per call — same silent-drop scar.
-		"redis_keys_per_call",
-		// GH #339: FPM performance-policy columns were missing from the Select
-		// allowlist, so GORM silently dropped them on update and the policy never
-		// persisted (the "allowlist silent drop" scar again).
-		"fpm_max_children_cap", "fpm_worker_mem_mb", "fpm_user_can_edit",
-		"fpm_advanced_mode", "fpm_version_defaults",
-		// GH #2680: admin per-package site cap. Same silent-drop scar otherwise.
-		"fpm_site_max_children",
-		"nspawn_image_version",
-		// GH #454: tenant backup entitlement columns. Added to the model + API
-		// update handler but missed here, so the admin's backup-limit changes
-		// reported success yet silently never persisted (reverted on reload) —
-		// the allowlist silent-drop scar exactly as warned above.
-		// GH #454 7B: max_backup_schedules was added later than the other four
-		// and missed here too — editing "Max Backup Schedules" on a package
-		// reported success but reverted on reload (same silent-drop scar).
-		"max_backups", "max_backup_schedules", "scheduled_backups_enabled",
-		"allowed_backup_destination_kinds", "backup_retention_policy",
-		// GH #1701: per-package PHP settings policy.
-		"php_settings_policy",
-		// GH #1701: per-package disabled PHP functions (php_exec_enabled above
-		// is written with it, derived from the list).
-		"php_disabled_functions",
-		"updated_at",
-	).Updates(p).Error; err != nil {
-		return translate(err)
+	_, err := r.UpdateWithResync(ctx, p, nil, nil)
+	return err
+}
+
+// UpdateWithResync locks the base, then its derived packages (the order every
+// path uses: base FOR UPDATE, then derived FOR UPDATE), so a concurrent
+// reseller create or edit, which holds the base FOR SHARE, waits for the new
+// base values.
+func (r *packageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPackage, resync PackageResyncFunc, derivedColumns []string) ([]DerivedChange, error) {
+	var changes []DerivedChange
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked models.HostingPackage
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, "id = ?", p.ID).Error; err != nil {
+			return translate(err)
+		}
+		if locked.OwnerResellerID != nil {
+			return ErrResellerPackage
+		}
+		// Allowlist MUST list every column the API update handler can set, or that
+		// field silently never persists (GH #170 docker_app_slugs + #402
+		// php_exec_enabled + the M18 resource limits were all dropped this way).
+		// See feedback_domain_update_allowlist_silent_drop.
+		if err := tx.Model(p).Where("id = ?", p.ID).Select(
+			"name", "disk_quota_mb", "bandwidth_quota_mb", "max_domains",
+			"max_email_accounts", "max_databases", "max_database_users",
+			"cpu_quota_percent", "memory_limit_mb", "io_read_mbps", "io_write_mbps",
+			"max_tasks", "max_docker_apps", "max_python_apps", "max_ftp_accounts", "docker_app_slugs",
+			"ssh_enabled", "cgi_enabled", "php_exec_enabled",
+			// GH #1798: per-package egress allowances — must be listed or the admin's
+			// SSH-out / ICMP toggles save-with-success and revert on reload
+			// (the same allowlist silent-drop scar).
+			"egress_ssh_out", "egress_ssh_out_cidrs", "egress_icmp",
+			// GH #1628: webmail package entitlement — must be listed or the admin's
+			// webmail toggle saves-with-success and reverts on reload.
+			"webmail_enabled",
+			// GH #2056: "Website sends email" entitlement — same silent-drop scar.
+			"website_sends_email",
+			// GH #2276: Composer entitlement — same silent-drop scar.
+			"composer_enabled",
+			// GH #2277: Git deploy entitlement — same silent-drop scar.
+			"git_deploy_enabled",
+			// GH #2502: webmail branding entitlement — same silent-drop scar.
+			"webmail_branding_enabled",
+			// GH #2165: Redis keys per call — same silent-drop scar.
+			"redis_keys_per_call",
+			// GH #339: FPM performance-policy columns were missing from the Select
+			// allowlist, so GORM silently dropped them on update and the policy never
+			// persisted (the "allowlist silent drop" scar again).
+			"fpm_max_children_cap", "fpm_worker_mem_mb", "fpm_user_can_edit",
+			"fpm_advanced_mode", "fpm_version_defaults",
+			// GH #2680: admin per-package site cap. Same silent-drop scar otherwise.
+			"fpm_site_max_children",
+			"nspawn_image_version",
+			// GH #454: tenant backup entitlement columns. Added to the model + API
+			// update handler but missed here, so the admin's backup-limit changes
+			// reported success yet silently never persisted (reverted on reload) —
+			// the allowlist silent-drop scar exactly as warned above.
+			// GH #454 7B: max_backup_schedules was added later than the other four
+			// and missed here too — editing "Max Backup Schedules" on a package
+			// reported success but reverted on reload (same silent-drop scar).
+			"max_backups", "max_backup_schedules", "scheduled_backups_enabled",
+			"allowed_backup_destination_kinds", "backup_retention_policy",
+			// GH #1701: per-package PHP settings policy.
+			"php_settings_policy",
+			// GH #1701: per-package disabled PHP functions (php_exec_enabled above
+			// is written with it, derived from the list).
+			"php_disabled_functions",
+			"updated_at",
+		).Updates(p).Error; err != nil {
+			return translate(err)
+		}
+		var derived []models.HostingPackage
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("base_package_id = ?", p.ID).Order("id").Find(&derived).Error; err != nil {
+			return err
+		}
+		if len(derived) == 0 {
+			return nil
+		}
+		if resync == nil || len(derivedColumns) == 0 {
+			return ErrResyncRequired
+		}
+		// Re-sync from the row as stored, not from the caller's struct.
+		var base models.HostingPackage
+		if err := tx.First(&base, "id = ?", p.ID).Error; err != nil {
+			return translate(err)
+		}
+		now := time.Now().UTC()
+		for i := range derived {
+			out, cols := resync(&base, &derived[i])
+			if len(cols) == 0 {
+				continue
+			}
+			out.UpdatedAt = now
+			// An explicit column list: Updates(struct) alone skips zero values,
+			// so "SSH off" or "FTP 0" would silently change nothing.
+			if err := tx.Model(&models.HostingPackage{}).Where("id = ?", derived[i].ID).Select(derivedColumns).Updates(out).Error; err != nil {
+				return translate(err)
+			}
+			changes = append(changes, DerivedChange{ID: derived[i].ID, Name: derived[i].Name, Columns: cols})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	return changes, nil
 }
 
 // ErrResellerPackageLimit is returned when a reseller already owns 20 packages.
@@ -252,6 +344,9 @@ func (r *packageRepo) Delete(ctx context.Context, id string) error {
 				return ErrNotFound
 			}
 			return err
+		}
+		if pkg.OwnerResellerID != nil {
+			return ErrResellerPackage
 		}
 		var users int64
 		// FOR UPDATE locks the users' package_id index range until commit, so
