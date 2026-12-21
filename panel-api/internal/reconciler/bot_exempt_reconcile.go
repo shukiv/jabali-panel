@@ -58,6 +58,16 @@ func (r *Reconciler) reconcileBotChallengeExempt(ctx context.Context) {
 		r.log.Warn("bot-exempt reconcile: write include state file", "err", err)
 	}
 
+	r.refreshBotExempt(ctx)
+}
+
+// refreshBotExempt is the per-pass agent call of reconcileBotChallengeExempt,
+// made only while server-wide bot detection is on. It carries the bot
+// challenge page (the bot_challenge page template, or the built-in page when
+// the row is missing or empty) on EVERY call, not hash-gated here: the agent
+// writes on a diff, so a page saved while detection was off, or a CrowdSec
+// upgrade to 1.8.3, lands on the next pass.
+func (r *Reconciler) refreshBotExempt(ctx context.Context) {
 	if r.serverSettings == nil {
 		return
 	}
@@ -68,9 +78,19 @@ func (r *Reconciler) reconcileBotChallengeExempt(ctx context.Context) {
 	if s.AppSecBotDetection == "" || s.AppSecBotDetection == "off" {
 		return
 	}
+	page := repository.DefaultPageTemplateBody(models.PageTemplateBotChallenge)
+	if r.pageTemplates != nil {
+		pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+		if row, err := r.pageTemplateGet(pctx, models.PageTemplateBotChallenge); err == nil && row != nil && row.Content != "" {
+			page = row.Content
+		}
+		pcancel()
+	}
 	rctx, cancel := context.WithTimeout(ctx, botExemptAgentTimeout)
 	defer cancel()
-	if _, err := r.agent.Call(rctx, "security.crowdsec.appsec.botdetection.refresh_exempt", map[string]any{}); err != nil {
+	if _, err := r.agent.Call(rctx, "security.crowdsec.appsec.botdetection.refresh_exempt", map[string]any{
+		"challenge_page": page,
+	}); err != nil {
 		r.log.Warn("bot-exempt reconcile: refresh_exempt", "err", err)
 	}
 }

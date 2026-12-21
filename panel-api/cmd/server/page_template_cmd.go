@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -78,6 +81,13 @@ func newPageTemplateSetCmd() *cobra.Command {
 			}
 			if len(content) > 128*1024 {
 				return fmt.Errorf("template too large (max 128 KiB)")
+			}
+			// The API's save check: a challenge page that cannot be solved
+			// must not reach CrowdSec from here either.
+			if args[0] == models.PageTemplateBotChallenge {
+				if detail := api.ValidatePageTemplateContent(args[0], string(content)); detail != "" {
+					return errors.New(detail)
+				}
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			defer cancel()
