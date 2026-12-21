@@ -176,7 +176,7 @@ func strPtr(s string) *string { return &s }
 
 // CrowdSec before 1.8.3 does not start with challenge.template_path, so there
 // the page is not written and the key never is.
-func TestRefreshExempt_OldEngineIgnoresChallengePage(t *testing.T) {
+func TestBotDetectionRefreshExempt_OldEngineIgnoresChallengePage(t *testing.T) {
 	for _, version := range []string{"v1.8.2-debian-pragmatic-amd64-abc", "v1.8.0", ""} {
 		e := newChallengeEnv(t, version)
 		reloaded, err := e.refresh(strPtr(testChallengePage))
@@ -203,7 +203,7 @@ func TestRefreshExempt_OldEngineIgnoresChallengePage(t *testing.T) {
 	}
 }
 
-func TestRefreshExempt_WritesChallengePage(t *testing.T) {
+func TestBotDetectionRefreshExempt_WritesChallengePage(t *testing.T) {
 	e := newChallengeEnv(t, "v1.8.3-debian-pragmatic-amd64-abc")
 	reloaded, err := e.refresh(strPtr(testChallengePage))
 	if err != nil {
@@ -264,7 +264,7 @@ func TestRefreshExempt_WritesChallengePage(t *testing.T) {
 
 // A config CrowdSec refuses must leave both files exactly as they were, and
 // the running CrowdSec alone.
-func TestRefreshExempt_ValidationFailureRestoresBothFiles(t *testing.T) {
+func TestBotDetectionRefreshExempt_ValidationFailureRestoresBothFiles(t *testing.T) {
 	t.Run("first page", func(t *testing.T) {
 		e := newChallengeEnv(t, "1.8.3")
 		const oldExempt = "name: crowdsecurity/jabali-bot-exempt\n# previous\n"
@@ -306,7 +306,7 @@ func TestRefreshExempt_ValidationFailureRestoresBothFiles(t *testing.T) {
 	})
 }
 
-func TestRefreshExempt_InvalidPageWritesNothing(t *testing.T) {
+func TestBotDetectionRefreshExempt_InvalidPageWritesNothing(t *testing.T) {
 	e := newChallengeEnv(t, "1.8.3")
 	if _, err := e.refresh(strPtr(testChallengePage)); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestRefreshExempt_InvalidPageWritesNothing(t *testing.T) {
 
 // A panel from before the page sends no page: the file on disk stays, and
 // decides whether the config names it.
-func TestRefreshExempt_NoPageParamKeepsPageOnDisk(t *testing.T) {
+func TestBotDetectionRefreshExempt_NoPageParamKeepsPageOnDisk(t *testing.T) {
 	e := newChallengeEnv(t, "1.8.3")
 	if _, err := e.refresh(nil); err != nil {
 		t.Fatal(err)
@@ -377,7 +377,7 @@ func TestRefreshExempt_NoPageParamKeepsPageOnDisk(t *testing.T) {
 
 // One failed `cscli version` must not drop the page for a pass; with no
 // version ever read, the page is not used.
-func TestRefreshExempt_VersionReadFailure(t *testing.T) {
+func TestBotDetectionRefreshExempt_VersionReadFailure(t *testing.T) {
 	e := newChallengeEnv(t, "1.8.3")
 	if _, err := e.refresh(strPtr(testChallengePage)); err != nil {
 		t.Fatal(err)
@@ -418,7 +418,7 @@ func TestRefreshExempt_VersionReadFailure(t *testing.T) {
 }
 
 // The page directory must be a real directory owned by root.
-func TestRefreshExempt_RefusesUnsafePageDir(t *testing.T) {
+func TestBotDetectionRefreshExempt_RefusesUnsafePageDir(t *testing.T) {
 	t.Run("symlink", func(t *testing.T) {
 		e := newChallengeEnv(t, "1.8.3")
 		target := t.TempDir()

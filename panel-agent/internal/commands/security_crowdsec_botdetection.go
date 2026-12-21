@@ -499,7 +499,12 @@ func checkChallengePageDir() error {
 // making its directory (0755) on the first write.
 func writeChallengePage(content string) error {
 	dir := filepath.Dir(challengePagePath)
-	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
+	if err := os.Mkdir(dir, 0o755); err == nil {
+		// CrowdSec reads the page as its own user: 0755 whatever the umask.
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return csInternal("chmod "+dir, err)
+		}
+	} else if !os.IsExist(err) {
 		return csInternal("mkdir "+dir, err)
 	}
 	if err := checkChallengePageDir(); err != nil {

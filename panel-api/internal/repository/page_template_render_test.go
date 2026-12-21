@@ -63,7 +63,7 @@ func TestDefaultErrorTemplatesValid(t *testing.T) {
 // The built-in bot challenge page must pass the checks an edited page has to
 // pass, and load nothing: the challenge response's Content-Security-Policy
 // blocks assets of other sites and every web font.
-func TestDefaultBotChallengeTemplateValid(t *testing.T) {
+func TestPageTemplateDefaultBotChallengeValid(t *testing.T) {
 	body := DefaultPageTemplateBody(models.PageTemplateBotChallenge)
 	if err := appseccfg.ValidateChallengePage(body); err != nil {
 		t.Fatalf("the built-in page fails the challenge page checks: %v", err)

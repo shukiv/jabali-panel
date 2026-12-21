@@ -101,7 +101,7 @@ func TestRetiredDefaultBodies_CurrentDefaultNotRetired(t *testing.T) {
 
 // A panel from before the bot challenge page has every row but that one:
 // the next boot seeds it with the built-in page, and nothing else changes.
-func TestEnsureDefaults_SeedsBotChallenge(t *testing.T) {
+func TestPageTemplateEnsureDefaults_SeedsBotChallenge(t *testing.T) {
 	db, mock, raw := newMockDB(t)
 	defer raw.Close()
 

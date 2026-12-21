@@ -104,3 +104,28 @@ func TestRefreshBotExempt_SendsChallengePage(t *testing.T) {
 		})
 	}
 }
+
+type failingPageTplRepo struct{ *fakePageTplRepo }
+
+func (failingPageTplRepo) Get(context.Context, string) (*models.PageTemplate, error) {
+	return nil, fmt.Errorf("database is gone")
+}
+
+// A failed read of the row is not a missing row: the call goes out without a
+// page, so the agent keeps the page it has instead of the built-in one.
+func TestRefreshBotExempt_ReadErrorSendsNoPage(t *testing.T) {
+	agent := &fakeBotExemptAgent{}
+	r := &Reconciler{
+		serverSettings: &fakeSettingsRepo{srv: &models.ServerSettings{AppSecBotDetection: "balanced"}},
+		pageTemplates:  failingPageTplRepo{},
+		agent:          agent,
+		log:            slog.New(slog.DiscardHandler),
+	}
+	r.refreshBotExempt(context.Background())
+	if len(agent.calls) != 1 {
+		t.Fatalf("calls = %d, want 1: the exemptions are still refreshed", len(agent.calls))
+	}
+	if _, ok := agent.calls[0]["challenge_page"]; ok {
+		t.Fatal("a page was sent though the row could not be read")
+	}
+}

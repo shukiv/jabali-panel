@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -78,19 +79,27 @@ func (r *Reconciler) refreshBotExempt(ctx context.Context) {
 	if s.AppSecBotDetection == "" || s.AppSecBotDetection == "off" {
 		return
 	}
-	page := repository.DefaultPageTemplateBody(models.PageTemplateBotChallenge)
+	params := map[string]any{
+		"challenge_page": repository.DefaultPageTemplateBody(models.PageTemplateBotChallenge),
+	}
 	if r.pageTemplates != nil {
 		pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
-		if row, err := r.pageTemplateGet(pctx, models.PageTemplateBotChallenge); err == nil && row != nil && row.Content != "" {
-			page = row.Content
-		}
+		row, err := r.pageTemplateGet(pctx, models.PageTemplateBotChallenge)
 		pcancel()
+		switch {
+		case err == nil && row != nil && row.Content != "":
+			params["challenge_page"] = row.Content
+		case err != nil && !errors.Is(err, repository.ErrNotFound):
+			// A failed read is not a missing row. Sending the built-in page
+			// would replace the admin's page for a pass, and reload CrowdSec
+			// twice; without a page the agent keeps the file it has.
+			r.log.Warn("bot-exempt reconcile: read the bot challenge page", "err", err)
+			delete(params, "challenge_page")
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, botExemptAgentTimeout)
 	defer cancel()
-	if _, err := r.agent.Call(rctx, "security.crowdsec.appsec.botdetection.refresh_exempt", map[string]any{
-		"challenge_page": page,
-	}); err != nil {
+	if _, err := r.agent.Call(rctx, "security.crowdsec.appsec.botdetection.refresh_exempt", params); err != nil {
 		r.log.Warn("bot-exempt reconcile: refresh_exempt", "err", err)
 	}
 }
