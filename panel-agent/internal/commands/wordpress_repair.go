@@ -296,9 +296,12 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		// The file's folder is opened once, inside the install, and held: the
 		// file is read, compared and replaced through it, never by path.
 		closeHeld()
+		// A missing core file gets its folder made, or handed to the account
+		// if it is there; a folder that is a symlink is refused.
+		ownFolder := f.Expect == agentwire.WPIssueMissing && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/"))
 		dir, leaf, openErr := scope.OpenParentInScope(target)
-		if errors.Is(openErr, unix.ENOENT) && f.Expect == agentwire.WPIssueMissing &&
-			(strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
+		if errors.Is(openErr, unix.ENOENT) && ownFolder {
+			ownFolder = false
 			if openErr = scope.MkdirChownInScope(filepath.Dir(target), 0o755, true, uid, gid); openErr == nil {
 				dir, leaf, openErr = scope.OpenParentInScope(target)
 			}
@@ -331,6 +334,17 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				refuse(agentwire.WPRepairChanged)
 				rep.Files = append(rep.Files, res)
 				continue
+			}
+			if ownFolder {
+				if e := scope.MkdirChownInScope(filepath.Dir(target), 0o755, true, uid, gid); e != nil {
+					if wpRefused(e) {
+						refuse(agentwire.WPRepairUnsafePath)
+					} else {
+						refuse(agentwire.WPRepairChanged)
+					}
+					rep.Files = append(rep.Files, res)
+					continue
+				}
 			}
 		} else {
 			oldMD5 := md5.Sum(old)

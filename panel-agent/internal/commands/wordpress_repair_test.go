@@ -477,3 +477,20 @@ func TestWPRepair_FolderSwappedForARelativeSymlink(t *testing.T) {
 		t.Errorf("file = %q", b)
 	}
 }
+
+// A missing core file is not created through a folder that is a symlink, even
+// one that stays inside the install.
+func TestWPRepair_MissingFileUnderARelativeSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/other/keep.php": "keep"})
+	inc := filepath.Join(root, "wp-includes")
+	if err := os.Symlink("other", filepath.Join(inc, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/sub/new.php", []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("want refused with unsafe_path, got %+v %v", got, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(inc, "other")); err != nil || len(entries) != 1 {
+		t.Errorf("a file was written through the symlink: %v (%v)", entries, err)
+	}
+}
