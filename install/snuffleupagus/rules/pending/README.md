@@ -1,8 +1,9 @@
-# Pending Snuffleupagus rules (not loaded)
+# Pending Snuffleupagus rules
 
-The renderer reads only `../*.rules`. Nothing in this directory reaches
-`/etc/jabali/snuffleupagus/active.rules`, and `jabali update` does not mirror
-it to `/usr/share/jabali/snuffleupagus/rules/`.
+In simulation and enforce mode, the renderer appends eligible rules from
+this directory after the active rules. Trial drops only log, and trial
+allows scope the trial drops. Place `# trial: no` directly above a rule to
+exclude it from the trial. Off mode omits trial rules.
 
 ## Why these rules wait here
 

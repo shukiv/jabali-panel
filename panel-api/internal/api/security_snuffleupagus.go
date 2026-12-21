@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -277,15 +278,23 @@ func listBundleRules(dir string) ([]bundleRule, error) {
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.rules"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find active rules: %w", err)
+	}
+	pending, err := filepath.Glob(filepath.Join(dir, "pending", "*.rules"))
+	if err != nil {
+		return nil, fmt.Errorf("find trial rules: %w", err)
 	}
 	var out []bundleRule
-	for _, f := range files {
+	for _, f := range append(files, pending...) {
 		data, err := os.ReadFile(f)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read bundle rules %s: %w", f, err)
 		}
-		base := filepath.Base(f)
+		source, err := filepath.Rel(dir, f)
+		if err != nil {
+			return nil, fmt.Errorf("resolve bundle rule source %s: %w", f, err)
+		}
+		source = filepath.ToSlash(source)
 		for i, line := range strings.Split(string(data), "\n") {
 			var name string
 			if m := ruleArgRe.FindStringSubmatch(line); m != nil {
@@ -297,11 +306,10 @@ func listBundleRules(dir string) ([]bundleRule, error) {
 			} else {
 				continue
 			}
-			// Disambiguate duplicate names within the same file (multiple
-			// disable_function rows for different params) by appending the
-			// 1-based line number when needed.
-			full := base + "#" + strconv.Itoa(i+1) + " " + name
-			out = append(out, bundleRule{Name: full, SourceFile: base})
+			// The source path and 1-based line number form the renderer's
+			// override key. Keep marked trial lines visible in the list.
+			full := source + "#" + strconv.Itoa(i+1) + " " + name
+			out = append(out, bundleRule{Name: full, SourceFile: source})
 		}
 	}
 	return out, nil

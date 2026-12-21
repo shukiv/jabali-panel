@@ -85,10 +85,14 @@ sp.disable_function.function("include").drop();
 sp.disable_function.function("ini_set").param("option").value("open_basedir").drop();
 sp.disable_function.function("ini_set").param("option").value("assert.active").drop();
 sp.disable_function.function("ini_set").param("option").value("zend.assertions").drop();
+# trial: no
 sp.disable_function.function("ini_set").param("option").value("memory_limit").drop();
 sp.disable_function.function("ini_set").param("option").value("include_path").drop();
+# trial: no
 sp.disable_function.function("ini_set").param("option").value_r("error_log").drop();
+# trial: no
 sp.disable_function.function("ini_set").param("option").value_r("error_reporting").drop();
+# trial: no
 sp.disable_function.function("ini_set").param("option").value_r("display_errors").drop();
 sp.disable_function.function("ini_set").param("option").value("auto_prepend_file").drop();
 sp.disable_function.function("ini_set").param("option").value("auto_append_file").drop();
