@@ -9227,7 +9227,7 @@ PANEL_CSP_OFF
 # server does not have (a failed `nginx -t` stops every vhost), so anything
 # but a bare global IPv6 that is on an interface is refused with a warning.
 _default_vhost_ipv6() {
-  local v6="" why="" addrs
+  local v6="" why="" found
   if command -v mariadb >/dev/null 2>&1; then
     v6="$(mariadb jabali_panel -Ns -e \
       "SELECT address FROM managed_ips WHERE is_default=1 AND family='ipv6' LIMIT 1" 2>/dev/null || true)"
@@ -9245,15 +9245,22 @@ _default_vhost_ipv6() {
   elif [[ "${v6,,}" =~ ^fe[89ab][0-9a-f]: ]]; then
     why="a link-local address"
   else
-    # `ip` prints addresses lower-case and compressed; compare exactly.
-    addrs="$(ip -6 -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}' || true)"
-    grep -Fxq -- "${v6,,}" <<<"$addrs" || why="not on a network interface"
+    # Let ip match the address itself, not its spelling: the pool stores an
+    # address as typed (2001:db8:0:0::1). Take the form ip prints, lower-case
+    # and compressed, so the render and the converger see one spelling.
+    found="$(ip -6 -o addr show scope global to "${v6}/128" 2>/dev/null \
+      | awk 'NR == 1 {sub(/\/.*/, "", $4); print $4}' || true)"
+    if [[ -n "$found" ]]; then
+      v6="$found"
+    else
+      why="not on a network interface"
+    fi
   fi
   if [[ -n "$why" ]]; then
     _warn "default vhost: IPv6 '${v6:0:60}' refused (${why}); no IPv6 default_server line"
     return 0
   fi
-  printf '%s\n' "${v6,,}"
+  printf '%s\n' "$v6"
 }
 
 install_nginx_default_vhost() {

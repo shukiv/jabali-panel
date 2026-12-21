@@ -58,9 +58,21 @@ mkdir -p "$tmp/etc/nginx/sites-available" "$tmp/etc/nginx/sites-enabled" "$tmp/e
 
 # --- stubs. They record to files: the helper runs inside $(...). ---
 # ip: one `ip -6 -o addr show scope global` line per address in $IP_ADDRS.
+# With `to <addr>/128` only the address that equals <addr>, as the real ip
+# does: it compares the address, not its spelling, and prints the compressed
+# lower-case form. The stub knows the spellings this test uses.
 ip() {
-  local a
+  local a want="" prev=""
+  for a in "$@"; do
+    [[ "$prev" == to ]] && want="${a%/128}"
+    prev="$a"
+  done
+  want="${want,,}"
+  case "$want" in
+    2001:db8:0:0::20 | 2001:0db8:0000:0000:0000:0000:0000:0020) want=2001:db8::20 ;;
+  esac
   for a in ${IP_ADDRS:-}; do
+    [[ -n "$want" && "$a" != "$want" ]] && continue
     printf '2: eth0    inet6 %s/64 scope global \\       valid_lft forever preferred_lft forever\n' "$a"
   done
 }
@@ -124,6 +136,10 @@ IP_ADDRS="$A $B" DB_POOL=$B DB_SETTINGS=$A helper "pool default beats public_ipv
 IP_ADDRS="$A $B" DB_POOL='' DB_SETTINGS=$A helper "public_ipv6 when the pool has no IPv6 default" "$A" no
 IP_ADDRS="$A" DB_POOL='' DB_SETTINGS=NULL helper "no IPv6 anywhere" "" no
 JABALI_SRV_IPV6=2001:DB8::10 IP_ADDRS="$A" helper "upper case matches the interface" "$A" no
+# The pool stores an address as the admin typed it. The interface has the
+# same address: it is used, in the form ip prints.
+IP_ADDRS="$A $B" DB_POOL=2001:db8:0:0::20 helper "uncompressed pool address" "$B" no
+IP_ADDRS="$A $B" DB_POOL=2001:0DB8:0000:0000:0000:0000:0000:0020 helper "fully written pool address" "$B" no
 JABALI_SRV_IPV6=$B IP_ADDRS="$A" helper "not on an interface" "" yes
 # A shorter address that a bound one starts with must not match.
 JABALI_SRV_IPV6=2001:db8::1 IP_ADDRS="$A" helper "prefix of a bound address" "" yes
@@ -184,6 +200,15 @@ for form in new old; do
     "$(grep -A1 -E '^ *listen 192\.0\.2\.10:' "$tmp/bound.$form" | grep -F '[' || true)" "$want_lines"
   if grep -q 'listen \[\]' "$tmp/none.$form" "$tmp/bound.$form"; then
     echo "FAIL: render ($form http2): rendered an empty 'listen []'"
+    fail=1
+  fi
+
+  # An uncompressed pool address renders in the compressed form, so the
+  # converger and a fresh render agree byte for byte.
+  IP_ADDRS="$B" DB_POOL=2001:db8:0:0::20 render "$tmp/typed.$form"
+  if ! cmp -s "$tmp/typed.$form" <(sed "s/\[$A\]/[$B]/" "$tmp/bound.$form"); then
+    echo "FAIL: render ($form http2): an uncompressed pool address must render as [$B]"
+    grep -n 'listen \[2001' "$tmp/typed.$form" | sed 's/^/    /' || true
     fail=1
   fi
 
