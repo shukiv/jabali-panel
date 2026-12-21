@@ -269,7 +269,7 @@ jabali app integrity-repair <install-id> [flags]
 
 **Flags:**
 
-- `--apply` — repair the listed core files
+- `--apply` — repair the listed core files; this runs outside the panel's job queue: it takes no busy slot, writes no repair-run row and no audit entry, and needs root
 
 #### `jabali app list`
 

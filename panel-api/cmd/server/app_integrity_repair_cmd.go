@@ -70,6 +70,6 @@ func newAppIntegrityRepairCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&apply, "apply", false, "repair the listed core files")
+	cmd.Flags().BoolVar(&apply, "apply", false, "repair the listed core files; this runs outside the panel's job queue: it takes no busy slot, writes no repair-run row and no audit entry, and needs root")
 	return cmd
 }
