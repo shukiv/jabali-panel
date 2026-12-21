@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
@@ -277,7 +279,7 @@ func finalizeCacheWarmupRun(run *models.CacheWarmupRun, raw json.RawMessage, cal
 
 func truncateWarmupErr(s string) string {
 	if len(s) > 1024 {
-		return s[:1024]
+		return textcut.Bytes(s, 1024)
 	}
 	return s
 }

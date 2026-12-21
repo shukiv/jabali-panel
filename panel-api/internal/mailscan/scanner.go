@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // ScanResult is the verdict for a single attachment. RuleName is empty
@@ -120,7 +122,7 @@ func scanBytes(ctx context.Context, data []byte, attachmentName string) ScanResu
 		// stderr tail for the DLQ.
 		tail := strings.TrimSpace(stderr.String())
 		if len(tail) > 256 {
-			tail = tail[:256] + "…"
+			tail = textcut.Bytes(tail, 256) + "…"
 		}
 		if tail == "" {
 			tail = err.Error()
@@ -153,7 +155,7 @@ func stderrErrLine(s string) string {
 		ll := strings.ToLower(l)
 		if strings.HasPrefix(ll, "error:") || strings.Contains(ll, "permission denied") {
 			if len(l) > 256 {
-				l = l[:256] + "…"
+				l = textcut.Bytes(l, 256) + "…"
 			}
 			return l
 		}
@@ -204,7 +206,7 @@ func sanitiseFilename(name string) string {
 	}
 	out := b.String()
 	if len(out) > 64 {
-		out = out[:64]
+		out = textcut.Bytes(out, 64)
 	}
 	if out == "" {
 		return "attach.bin"

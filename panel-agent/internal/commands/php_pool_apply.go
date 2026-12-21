@@ -15,6 +15,8 @@ import (
 	"text/template"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpinidirectives"
 	"golang.org/x/sys/unix"
@@ -299,7 +301,7 @@ func systemctlDetail(out []byte) string {
 		return ""
 	}
 	if len(line) > 300 {
-		line = line[:300] + "…"
+		line = textcut.Bytes(line, 300) + "…"
 	}
 	return " (" + line + ")"
 }

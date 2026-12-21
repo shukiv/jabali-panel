@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // systemAptCheckResponse is the wire shape for system.apt_check.
@@ -216,7 +218,7 @@ func summarizeStderr(s string) string {
 	}
 	out := strings.Join(lines, "\n")
 	if len(out) > maxLen {
-		out = out[:maxLen] + "…"
+		out = textcut.Bytes(out, maxLen) + "…"
 	}
 	return out
 }

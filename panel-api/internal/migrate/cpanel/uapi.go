@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // UAPI wraps the cPanel UAPI JSON envelope:
@@ -53,7 +55,7 @@ func decodeUAPI(stdout []byte, out any) error {
 		// can diagnose without re-running.
 		head := stdout
 		if len(head) > 200 {
-			head = head[:200]
+			head = []byte(textcut.Bytes(string(head), 200))
 		}
 		return fmt.Errorf("uapi: malformed JSON envelope: %w (head=%q)", err, head)
 	}
@@ -90,7 +92,7 @@ func decodeWHMAPI1(stdout []byte, out any) error {
 	if err := json.Unmarshal(stdout, &env); err != nil {
 		head := stdout
 		if len(head) > 200 {
-			head = head[:200]
+			head = []byte(textcut.Bytes(string(head), 200))
 		}
 		return fmt.Errorf("whmapi1: malformed JSON envelope: %w (head=%q)", err, head)
 	}

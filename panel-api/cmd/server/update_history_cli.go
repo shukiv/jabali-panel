@@ -5,6 +5,8 @@ import (
 	"os"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -56,7 +58,7 @@ func beginUpdateHistory() func(error) {
 			summary = "self-update failed: " + runErr.Error()
 		}
 		if len(summary) > 255 {
-			summary = summary[:255]
+			summary = textcut.Bytes(summary, 255)
 		}
 		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fcancel()

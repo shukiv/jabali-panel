@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 )
@@ -211,5 +213,5 @@ func truncateSummary(s string) string {
 	if len(s) <= 255 {
 		return s
 	}
-	return s[:252] + "..."
+	return textcut.Bytes(s, 252) + "..."
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -123,7 +125,7 @@ func runStalwartCLI(ctx context.Context, args ...string) ([]byte, error) {
 		// defensively in case a future cli prints its config.
 		msg = strings.ReplaceAll(msg, token, "<redacted>")
 		if len(msg) > 512 {
-			msg = msg[:512] + "…(truncated)"
+			msg = textcut.Bytes(msg, 512) + "…(truncated)"
 		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "stalwart-cli " + args[0] + ": " + msg}
 	}

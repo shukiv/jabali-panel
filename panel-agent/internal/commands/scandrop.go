@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -243,7 +245,7 @@ func ingestScanDrop(ctx context.Context, dir *os.File, owners map[uint32]bool, h
 	}
 	res.Problem = strings.Join(problems, "; ")
 	if len(res.Problem) > 480 {
-		res.Problem = strings.ToValidUTF8(res.Problem[:480], "") + "…"
+		res.Problem = textcut.Bytes(res.Problem, 480) + "…"
 	}
 	return res, nil
 }

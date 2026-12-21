@@ -2,7 +2,8 @@ package api
 
 import (
 	"net/http"
-	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,7 +40,7 @@ func automationDNSAudit(cfg AutomationConfig) gin.HandlerFunc {
 		}
 		// The fallback domain ID also comes from the URL: bound it for the audit column.
 		if len(id) > 255 {
-			id = strings.ToValidUTF8(id[:255], "")
+			id = textcut.Bytes(id, 255)
 		}
 		action := c.Request.Method + " /automation/domains/:id/dns/records"
 		if c.Param("recordId") != "" {

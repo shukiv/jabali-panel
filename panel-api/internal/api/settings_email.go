@@ -72,6 +72,8 @@ import (
 	"time"
 	"unicode"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
@@ -337,7 +339,7 @@ func refusalDetail(err error) string {
 func auditTarget(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 253 {
-		s = strings.ToValidUTF8(s[:253], "")
+		s = textcut.Bytes(s, 253)
 	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -281,7 +283,7 @@ func fireGhostEvent(ctx context.Context, d Deps, dom models.Domain, eventKind, b
 func trimErrStr(s string) string {
 	const max = 200
 	if len(s) > max {
-		s = s[:max] + "…"
+		s = textcut.Bytes(s, max) + "…"
 	}
 	return s
 }

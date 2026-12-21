@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // runCscliRaw runs `cscli <args> -o raw`. Raw CSV is an order of
@@ -25,7 +27,7 @@ func runCscliRaw(ctx context.Context, args ...string) ([]byte, error) {
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 512 {
-			msg = msg[:512] + "…(truncated)"
+			msg = textcut.Bytes(msg, 512) + "…(truncated)"
 		}
 		if msg == "" {
 			return nil, err

@@ -11,11 +11,12 @@
 // hint when missing.
 //
 // Wire format:
-//   {
-//     "job_id": "<ulid>",
-//     "src":  {"host":"...", "port":993, "user":"...", "password":"..."},
-//     "dest": {"email":"u@dom", "password":"..."}
-//   }
+//
+//	{
+//	  "job_id": "<ulid>",
+//	  "src":  {"host":"...", "port":993, "user":"...", "password":"..."},
+//	  "dest": {"email":"u@dom", "password":"..."}
+//	}
 //
 // Source over IMAPS by default (port 993); operator can pass
 // port 143 + ssl=false for legacy IMAP. Destination is always
@@ -25,15 +26,17 @@
 package commands
 
 import (
-	"os"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -193,7 +196,7 @@ func truncForLogImapsync(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "...[truncated]"
+	return textcut.Bytes(s, n) + "...[truncated]"
 }
 
 // tearOffStrings keeps strings.Contains import live in case future

@@ -3,7 +3,9 @@
 // see issues in the bell instead of having to tail journalctl.
 //
 // Polls every 2 minutes:
-//   journalctl -u jabali-panel.service --since 2m -o json --no-pager
+//
+//	journalctl -u jabali-panel.service --since 2m -o json --no-pager
+//
 // classifies each line by msg keyword, buckets by (event_kind,
 // fingerprint), and Publishes one envelope per bucket per 30-minute
 // cooldown window. Cooldown reuses the standard shouldFire helper
@@ -26,6 +28,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 )
@@ -76,7 +80,7 @@ func classifyError(msg string) (kind, fingerprint string) {
 		idx := strings.Index(low, "agent: internal:")
 		tail := strings.TrimSpace(msg[idx+len("agent: internal:"):])
 		if len(tail) > 80 {
-			tail = tail[:80]
+			tail = textcut.Bytes(tail, 80)
 		}
 		return "agent.dispatch.failure", "agent_internal:" + tail
 
@@ -213,5 +217,5 @@ func truncateForBody(s string) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + "…"
+	return textcut.Bytes(s, max) + "…"
 }

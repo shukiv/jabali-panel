@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
@@ -297,7 +299,7 @@ func trimError(s string) string {
 		s = s[:i]
 	}
 	if len(s) > 200 {
-		s = s[:197] + "..."
+		s = textcut.Bytes(s, 197) + "..."
 	}
 	return s
 }

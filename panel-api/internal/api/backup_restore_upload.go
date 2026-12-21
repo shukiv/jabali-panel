@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
@@ -98,7 +100,7 @@ func restoreUploadOutcomePath(adminUserID, uploadID string) string {
 
 func writeRestoreUploadOutcome(path, status string, applied, warnings []string, detail string) {
 	if len(detail) > 600 {
-		detail = detail[:600] + "…"
+		detail = textcut.Bytes(detail, 600) + "…"
 	}
 	b, _ := json.Marshal(restoreUploadOutcome{
 		Status: status, TS: time.Now().Unix(), Applied: applied, Warnings: warnings, Error: detail,

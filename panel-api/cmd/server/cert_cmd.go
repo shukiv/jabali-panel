@@ -20,6 +20,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/panelcert"
@@ -96,7 +98,7 @@ func truncErr(s string) string {
 		return "-"
 	}
 	if len(s) > 60 {
-		return s[:57] + "..."
+		return textcut.Bytes(s, 57) + "..."
 	}
 	return s
 }

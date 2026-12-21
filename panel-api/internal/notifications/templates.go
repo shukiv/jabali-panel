@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"html"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // RenderForChannel formats a title + body pair for a given channel kind.
@@ -93,7 +95,7 @@ func truncate(s string, n int) string {
 		return s
 	}
 	if n <= 1 {
-		return s[:n]
+		return textcut.Bytes(s, n)
 	}
 	return s[:n-1] + "…"
 }

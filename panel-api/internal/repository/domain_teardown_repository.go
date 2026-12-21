@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -46,7 +48,7 @@ func (r *domainTeardownRepo) Delete(ctx context.Context, domainName string) erro
 
 func (r *domainTeardownRepo) MarkAttempt(ctx context.Context, domainName, lastError string) error {
 	if len(lastError) > 1024 {
-		lastError = lastError[:1024]
+		lastError = textcut.Bytes(lastError, 1024)
 	}
 	now := time.Now().UTC()
 	return r.db.WithContext(ctx).Model(&models.DomainTeardown{}).

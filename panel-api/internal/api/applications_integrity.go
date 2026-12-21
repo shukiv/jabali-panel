@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -270,7 +272,7 @@ func finishWPIntegrityRun(run *models.WPIntegrityRun, res *WPIntegrityResult, er
 	if err != nil {
 		msg := err.Error()
 		if len(msg) > 1000 {
-			msg = msg[:1000]
+			msg = textcut.Bytes(msg, 1000)
 		}
 		run.ErrorText = msg
 		return

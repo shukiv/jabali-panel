@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 )
 
@@ -181,5 +183,5 @@ func truncForLog(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "...[truncated]"
+	return textcut.Bytes(s, n) + "...[truncated]"
 }

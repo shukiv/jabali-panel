@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -161,7 +163,7 @@ func (r *mailHostnameSwitchoverRepo) Claim(ctx context.Context, desired string, 
 
 func (r *mailHostnameSwitchoverRepo) Fail(ctx context.Context, desired, msg string, retryAt, now time.Time) error {
 	if len(msg) > 1024 {
-		msg = msg[:1021] + "..."
+		msg = textcut.Bytes(msg, 1021) + "..."
 	}
 	return r.db.WithContext(ctx).
 		Model(&models.MailHostnameSwitchover{}).

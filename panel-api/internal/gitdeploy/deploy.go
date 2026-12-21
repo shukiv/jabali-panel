@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -335,7 +337,7 @@ func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	s = s[:n]
+	s = textcut.Bytes(s, n)
 	for !utf8.ValidString(s) {
 		s = s[:len(s)-1]
 	}

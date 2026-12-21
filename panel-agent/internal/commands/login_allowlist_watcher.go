@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 const (
@@ -316,7 +318,7 @@ func dropAutoAllowlistEntriesUntilDone(ctx context.Context, log *slog.Logger) {
 
 func truncateReason(s string, max int) string {
 	if len(s) > max {
-		return s[:max]
+		return textcut.Bytes(s, max)
 	}
 	return s
 }

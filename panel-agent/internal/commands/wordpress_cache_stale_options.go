@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -94,7 +96,7 @@ func staleOptionsDetail(out string, err error) string {
 		detail = err.Error()
 	}
 	if len(detail) > 512 {
-		detail = detail[:512]
+		detail = textcut.Bytes(detail, 512)
 	}
 	return detail
 }

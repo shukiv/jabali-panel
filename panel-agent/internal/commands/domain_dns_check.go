@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -36,10 +38,10 @@ type domainDNSCheckParams struct {
 }
 
 type domainDNSCheckResponse struct {
-	IPv4    []string `json:"ipv4"`
-	IPv6    []string `json:"ipv6"`
-	NXDOMAIN bool    `json:"nxdomain"`
-	Detail  string   `json:"detail"` // human note for panel-api to surface
+	IPv4     []string `json:"ipv4"`
+	IPv6     []string `json:"ipv6"`
+	NXDOMAIN bool     `json:"nxdomain"`
+	Detail   string   `json:"detail"` // human note for panel-api to surface
 }
 
 const domainDNSCheckTimeout = 5 * time.Second
@@ -92,7 +94,7 @@ func trimErr(err error) string {
 	s := err.Error()
 	const max = 200
 	if len(s) > max {
-		s = s[:max] + "…"
+		s = textcut.Bytes(s, max) + "…"
 	}
 	return strings.TrimSpace(s)
 }

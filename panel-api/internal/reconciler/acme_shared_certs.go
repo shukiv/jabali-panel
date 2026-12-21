@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -111,7 +113,7 @@ func (r *Reconciler) reconcileAcmeSharedCerts(ctx context.Context) {
 			}
 			msg := err.Error()
 			if len(msg) > 2048 {
-				msg = msg[:2048]
+				msg = textcut.Bytes(msg, 2048)
 			}
 			_ = r.sharedCerts.MarkACMEAttempt(ctx, cert.ID, &msg)
 			r.log.Warn("acme shared certs: issue failed", "id", cert.ID, "name", cert.Name, "err", err)

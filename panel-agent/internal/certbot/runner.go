@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // Result contains the outcome of a certbot operation.
@@ -565,7 +567,7 @@ func truncateStderr(stderr string, maxBytes int) string {
 		return stderr
 	}
 	// Keep the last maxBytes characters (the tail)
-	return stderr[len(stderr)-maxBytes:]
+	return textcut.Bytes(stderr[len(stderr)-maxBytes:], maxBytes)
 }
 
 // ExtractActionableDetail pulls the "Domain: X / Type: Y / Detail: Z"

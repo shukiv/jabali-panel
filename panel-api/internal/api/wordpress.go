@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
@@ -1486,7 +1488,7 @@ func createCloneAndKickAgent(parentCtx context.Context, cloneInstallID, sourceDo
 
 func truncateError(msg string, maxLen int) string {
 	if len(msg) > maxLen {
-		return msg[:maxLen]
+		return textcut.Bytes(msg, maxLen)
 	}
 	return msg
 }

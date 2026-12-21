@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -50,7 +52,7 @@ type downloadPrepOutcome struct {
 func writeDownloadPrepOutcome(path string, o downloadPrepOutcome) {
 	o.TS = time.Now().Unix()
 	if len(o.Error) > 600 {
-		o.Error = o.Error[:600] + "…"
+		o.Error = textcut.Bytes(o.Error, 600) + "…"
 	}
 	b, _ := json.Marshal(o)
 	writeOutcomeFile(path, b) // atomic swap, shared with #1323/#1408

@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
@@ -4435,7 +4437,7 @@ func firstLine(s string) string {
 		s = s[:i]
 	}
 	if len(s) > 512 {
-		s = s[:512]
+		s = textcut.Bytes(s, 512)
 	}
 	return s
 }

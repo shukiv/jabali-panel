@@ -3,6 +3,8 @@ package repository
 import (
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"gorm.io/gorm"
 )
 
@@ -92,7 +94,7 @@ func applyListOptions(base *gorm.DB, opts ListOptions, cols ListCols) *gorm.DB {
 		// do 256KB-string LIKE scans on every list request. 128 chars is
 		// plenty for "find user by email fragment" style searches.
 		if len(s) > maxSearchLen {
-			s = s[:maxSearchLen]
+			s = textcut.Bytes(s, maxSearchLen)
 		}
 		// Escape the LIKE wildcards (%, _) so a user searching for
 		// "50% off" doesn't accidentally match everything. `\` is the

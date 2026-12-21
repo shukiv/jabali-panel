@@ -8,6 +8,8 @@ import (
 	"path"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cacheprobe"
@@ -411,7 +413,7 @@ func (h *wordPressHandler) failCacheDoctorRun(ctx context.Context, run *models.C
 func truncateDoctorErr(s string) string {
 	const max = 1024
 	if len(s) > max {
-		return s[:max]
+		return textcut.Bytes(s, max)
 	}
 	return s
 }

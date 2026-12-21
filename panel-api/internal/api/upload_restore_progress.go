@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 )
@@ -109,7 +111,7 @@ func (a agentRestoreProgress) describe() (string, int) {
 // the uploaded file; it is only ever shown as text.
 func restoreStageDescription(stage, item string) string {
 	if len(item) > 80 {
-		item = item[:80] + "…"
+		item = textcut.Bytes(item, 80) + "…"
 	}
 	switch stage {
 	case "home":

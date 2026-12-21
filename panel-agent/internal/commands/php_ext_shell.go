@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
 // aptMu serializes apt-get invocations. Without this, two concurrent
@@ -137,7 +139,7 @@ func truncateErrorOutput(b []byte) string {
 	if len(s) <= max {
 		return s
 	}
-	return "…" + s[len(s)-max:]
+	return "…" + textcut.Bytes(s[len(s)-max:], max)
 }
 
 // hasHardAptError returns true if output contains a line starting with "E: " —
