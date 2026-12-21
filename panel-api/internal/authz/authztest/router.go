@@ -188,6 +188,10 @@ func (resellerHarnessRepo) SetCustomerSuspendedByReseller(context.Context, strin
 }
 func (resellerHarnessRepo) CreateCustomer(context.Context, string, *models.User) error { return nil }
 
+// Account deletes call this for every non-admin target. The World has no
+// reseller packages, so there is nothing to delete.
+func (resellerHarnessRepo) DeleteOwnedPackages(context.Context, string) error { return nil }
+
 type resellerHarnessReads struct {
 	repository.ResellerReadRepository
 	World *World
