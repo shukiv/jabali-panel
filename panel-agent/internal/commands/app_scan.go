@@ -9,13 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 type appScanParams struct {
@@ -47,50 +47,75 @@ func appScanHandler(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: "user not in /etc/passwd"}
 	}
-	domainsRoot := filepath.Join(u.HomeDir, "domains")
-	entries, err := os.ReadDir(domainsRoot)
+	scope, err := tenantScope(u.HomeDir)
 	if err != nil {
-		// No domains dir = nothing to scan, not an error.
 		return appScanResponse{}, nil
 	}
+	return appScanResponse{Hits: scanApps(scope, filepath.Join(u.HomeDir, "domains"))}, nil
+}
+
+func scanApps(scope *filesafe.Scope, domainsRoot string) []appScanHit {
+	// ReadDirInScope permits relative links within the home. Check domains
+	// and public_html themselves before listing them.
+	if !appScanIsDir(scope, domainsRoot) {
+		return nil
+	}
+	entries, err := scope.ReadDirInScope(domainsRoot)
+	if err != nil {
+		return nil
+	}
 	var hits []appScanHit
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	scanDir := func(domain, subdir, dir string) []filesafe.LeafInfo {
+		children, err := scope.ReadDirInScope(dir)
+		if err != nil || len(children) == 0 {
+			return nil
 		}
-		dom := e.Name()
-		docroot := filepath.Join(domainsRoot, dom, "public_html")
-		// Docroot itself.
-		if h := detectAt(dom, "", docroot); h != nil {
+		if h := detectAt(scope, domain, subdir, dir); h != nil {
 			hits = append(hits, *h)
 		}
+		return children
+	}
+	for _, e := range entries {
+		if !e.IsDir {
+			continue
+		}
+		docroot := filepath.Join(domainsRoot, e.Name, "public_html")
+		if !appScanIsDir(scope, docroot) {
+			continue
+		}
+		subEntries := scanDir(e.Name, "", docroot)
 		// Depth-1 subdirs (max 100 to bound scan cost on bloated sites).
-		subEntries, _ := os.ReadDir(docroot)
 		count := 0
 		for _, sub := range subEntries {
 			if count >= 100 {
 				break
 			}
-			if !sub.IsDir() || strings.HasPrefix(sub.Name(), ".") {
+			if !sub.IsDir || strings.HasPrefix(sub.Name, ".") {
 				continue
 			}
 			count++
-			subPath := filepath.Join(docroot, sub.Name())
-			if h := detectAt(dom, sub.Name(), subPath); h != nil {
-				hits = append(hits, *h)
-			}
+			scanDir(e.Name, sub.Name, filepath.Join(docroot, sub.Name))
 		}
 	}
-	return appScanResponse{Hits: hits}, nil
+	return hits
+}
+
+func appScanIsDir(scope *filesafe.Scope, path string) bool {
+	info, err := scope.ExistsInScope(path)
+	return err == nil && info != nil && info.IsDir
 }
 
 // detectAt inspects a single directory for known signatures.
 // Returns nil when nothing matches.
-func detectAt(domain, subdir, dir string) *appScanHit {
+func detectAt(scope *filesafe.Scope, domain, subdir, dir string) *appScanHit {
+	hasFile := func(name string) bool {
+		info, err := scope.ExistsInScope(filepath.Join(dir, name))
+		return err == nil && info != nil && info.Mode.IsRegular()
+	}
+
 	// WordPress: wp-config.php OR wp-load.php (some installs move
 	// wp-config one level up but keep wp-load).
-	if fileExists(filepath.Join(dir, "wp-config.php")) ||
-		fileExists(filepath.Join(dir, "wp-load.php")) {
+	if hasFile("wp-config.php") || hasFile("wp-load.php") {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -100,9 +125,9 @@ func detectAt(domain, subdir, dir string) *appScanHit {
 	}
 	// Joomla: configuration.php + libraries/src/Version.php (4.x)
 	// or libraries/joomla/version.php (3.x).
-	if fileExists(filepath.Join(dir, "configuration.php")) &&
-		(dirExists(filepath.Join(dir, "libraries", "src")) ||
-			dirExists(filepath.Join(dir, "libraries", "joomla"))) {
+	if hasFile("configuration.php") &&
+		(appScanIsDir(scope, filepath.Join(dir, "libraries", "src")) ||
+			appScanIsDir(scope, filepath.Join(dir, "libraries", "joomla"))) {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -112,9 +137,8 @@ func detectAt(domain, subdir, dir string) *appScanHit {
 	}
 	// Drupal: sites/default/settings.php + core/lib/Drupal.php (8+)
 	// or includes/bootstrap.inc (7.x).
-	if fileExists(filepath.Join(dir, "sites", "default", "settings.php")) &&
-		(fileExists(filepath.Join(dir, "core", "lib", "Drupal.php")) ||
-			fileExists(filepath.Join(dir, "includes", "bootstrap.inc"))) {
+	if hasFile("sites/default/settings.php") &&
+		(hasFile("core/lib/Drupal.php") || hasFile("includes/bootstrap.inc")) {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -123,8 +147,7 @@ func detectAt(domain, subdir, dir string) *appScanHit {
 		}
 	}
 	// Magento 2: app/etc/env.php + composer.json with "magento/product-community-edition".
-	if fileExists(filepath.Join(dir, "app", "etc", "env.php")) &&
-		fileExists(filepath.Join(dir, "composer.json")) {
+	if hasFile("app/etc/env.php") && hasFile("composer.json") {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -175,11 +198,6 @@ func readJoomlaVersion(dir string) string {
 		return fmt.Sprintf("%s.%s.%s", m[1], m[2], m[3])
 	}
 	return ""
-}
-
-func dirExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
 }
 
 func init() {
