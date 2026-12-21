@@ -449,6 +449,12 @@ func (r *userRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+var (
+	ErrPackageOwnerMismatch     = errors.New("repository: package owner does not match user parent")
+	ErrResellerPackageImmutable = errors.New("repository: reseller package ownership is immutable")
+	ErrBaseNotAdminPackage      = errors.New("repository: base is not an admin package")
+)
+
 // translate maps infrastructure errors to repository sentinels. Handlers only
 // need to distinguish not-found and conflict; everything else is bubbled up.
 func translate(err error) error {
@@ -457,6 +463,15 @@ func translate(err error) error {
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrNotFound
+	}
+	if strings.Contains(err.Error(), "package owner does not match user parent") {
+		return ErrPackageOwnerMismatch
+	}
+	if strings.Contains(err.Error(), "reseller package ownership is immutable") {
+		return ErrResellerPackageImmutable
+	}
+	if strings.Contains(err.Error(), "reseller package base must be an admin package") {
+		return ErrBaseNotAdminPackage
 	}
 	var my *mysql.MySQLError
 	if errors.As(err, &my) && my.Number == 1062 {

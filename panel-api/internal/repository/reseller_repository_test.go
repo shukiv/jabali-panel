@@ -98,6 +98,9 @@ func TestResellerRepo_SetAllowedPackages_ReplacesInOneTransaction(t *testing.T) 
 	defer raw.Close()
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").WithArgs(testResellerID, 1).WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow(testResellerID, true, false))
+	mock.ExpectQuery("SELECT `package_id` FROM `reseller_packages` WHERE reseller_id = \\?").WithArgs(testResellerID).WillReturnRows(sqlmock.NewRows([]string{"package_id"}))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `hosting_packages` WHERE id IN ").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("DELETE FROM `reseller_packages` WHERE reseller_id = \\?").
 		WithArgs(testResellerID).
 		WillReturnResult(sqlmock.NewResult(0, 3))
@@ -117,6 +120,8 @@ func TestResellerRepo_SetAllowedPackages_EmptyClears(t *testing.T) {
 	defer raw.Close()
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").WithArgs(testResellerID, 1).WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow(testResellerID, true, false))
+	mock.ExpectQuery("SELECT `package_id` FROM `reseller_packages` WHERE reseller_id = \\?").WithArgs(testResellerID).WillReturnRows(sqlmock.NewRows([]string{"package_id"}))
 	mock.ExpectExec("DELETE FROM `reseller_packages` WHERE reseller_id = \\?").
 		WithArgs(testResellerID).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -133,6 +138,9 @@ func TestResellerRepo_SetAllowedPackages_InsertFailureRollsBack(t *testing.T) {
 	defer raw.Close()
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").WithArgs(testResellerID, 1).WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow(testResellerID, true, false))
+	mock.ExpectQuery("SELECT `package_id` FROM `reseller_packages` WHERE reseller_id = \\?").WithArgs(testResellerID).WillReturnRows(sqlmock.NewRows([]string{"package_id"}))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `hosting_packages` WHERE id IN ").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("DELETE FROM `reseller_packages`").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `reseller_packages`").WillReturnError(errors.New("fk"))
 	mock.ExpectRollback()

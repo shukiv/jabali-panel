@@ -1,0 +1,261 @@
+package packageops
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"unicode"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"gorm.io/gorm/schema"
+)
+
+type FieldClass int
+
+const (
+	Identity FieldClass = iota
+	LowerFinite
+	LowerUnlimitedOK
+	LowerZeroOff
+	OffOnly
+	Copied
+)
+
+// ResellerFieldClasses classifies every persisted HostingPackage field.
+var ResellerFieldClasses = map[string]FieldClass{
+	"ID": Identity, "Name": Identity, "OwnerResellerID": Identity, "BasePackageID": Identity, "CreatedAt": Identity, "UpdatedAt": Identity,
+	"DiskQuotaMB": LowerFinite, "BandwidthQuotaMB": LowerFinite,
+	"MaxDomains": LowerUnlimitedOK, "MaxEmailAccounts": LowerUnlimitedOK, "MaxDatabases": LowerUnlimitedOK, "MaxDatabaseUsers": LowerUnlimitedOK,
+	"MaxFTPAccounts": LowerZeroOff,
+	"SSHEnabled":     OffOnly, "GitDeployEnabled": OffOnly, "ComposerEnabled": OffOnly,
+	"CPUQuotaPercent": Copied, "MemoryLimitMB": Copied, "IOReadMbps": Copied, "IOWriteMbps": Copied, "MaxTasks": Copied,
+	"MaxDockerApps": Copied, "MaxPythonApps": Copied, "DockerAppSlugs": Copied, "MaxBackups": Copied, "ScheduledBackupsEnabled": Copied,
+	"MaxBackupSchedules": Copied, "AllowedBackupDestinationKinds": Copied, "BackupRetentionPolicy": Copied, "CGIEnabled": Copied,
+	"WebmailEnabled": Copied, "PHPExecEnabled": Copied, "WebsiteSendsEmail": Copied, "WebmailBrandingEnabled": Copied, "RedisKeysPerCall": Copied,
+	"PHPDisabledFunctions": Copied, "EgressSSHOut": Copied, "EgressSSHOutCIDRs": Copied, "EgressICMP": Copied,
+	"FpmMaxChildrenCap": Copied, "FpmWorkerMemMb": Copied, "FpmUserCanEdit": Copied, "FpmAdvancedMode": Copied,
+	"FpmVersionDefaults": Copied, "FpmSiteMaxChildren": Copied, "PHPSettingsPolicy": Copied, "NspawnImageVersion": Copied,
+}
+
+var (
+	ErrNotFinite           = errors.New("packageops: finite limit required")
+	ErrBaseNotAdminPackage = errors.New("packageops: base is not an admin package")
+)
+
+type ErrAboveBase struct{ Field string }
+
+func (e ErrAboveBase) Error() string { return fmt.Sprintf("%s exceeds the base package", e.Field) }
+
+type ErrUnlimitedNotAllowed struct{ Field string }
+
+func (e ErrUnlimitedNotAllowed) Error() string {
+	return fmt.Sprintf("unlimited %s is not allowed by the base package", e.Field)
+}
+
+type ResellerPackageInput struct {
+	Name                                                                                                        *string
+	DiskQuotaMB, BandwidthQuotaMB, MaxDomains, MaxEmailAccounts, MaxDatabases, MaxDatabaseUsers, MaxFTPAccounts *uint32
+	SSHEnabled, GitDeployEnabled, ComposerEnabled                                                               *bool
+}
+
+func Derive(base *models.HostingPackage, resellerID string, in ResellerPackageInput) (*models.HostingPackage, error) {
+	if base == nil || base.OwnerResellerID != nil {
+		return nil, ErrBaseNotAdminPackage
+	}
+	out := clone(base)
+	out.ID = ids.NewULID()
+	out.OwnerResellerID = resellerStrptr(resellerID)
+	out.BasePackageID = resellerStrptr(base.ID)
+	out.Name = ""
+	if err := apply(base, out, in, true); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+func ApplyEdit(base, current *models.HostingPackage, in ResellerPackageInput) (*models.HostingPackage, error) {
+	if base == nil || base.OwnerResellerID != nil {
+		return nil, ErrBaseNotAdminPackage
+	}
+	if current == nil || current.OwnerResellerID == nil || current.BasePackageID == nil || *current.BasePackageID != base.ID {
+		return nil, ErrBaseNotAdminPackage
+	}
+	out := clone(current)
+	if err := apply(base, out, in, false); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+func apply(base, out *models.HostingPackage, in ResellerPackageInput, deriving bool) error {
+	if in.Name != nil {
+		out.Name = strings.TrimSpace(*in.Name)
+	} else if deriving {
+		return errors.New("packageops: name is required")
+	}
+	if len([]rune(out.Name)) < 1 || len([]rune(out.Name)) > 64 {
+		return errors.New("packageops: name must be 1 to 64 characters")
+	}
+	for _, r := range out.Name {
+		if unicode.IsControl(r) {
+			return errors.New("packageops: name contains control characters")
+		}
+	}
+	for _, f := range []struct {
+		name      string
+		dst, base uint32
+		in        *uint32
+	}{
+		{"DiskQuotaMB", out.DiskQuotaMB, base.DiskQuotaMB, in.DiskQuotaMB}, {"BandwidthQuotaMB", out.BandwidthQuotaMB, base.BandwidthQuotaMB, in.BandwidthQuotaMB},
+		{"MaxDomains", out.MaxDomains, base.MaxDomains, in.MaxDomains}, {"MaxEmailAccounts", out.MaxEmailAccounts, base.MaxEmailAccounts, in.MaxEmailAccounts},
+		{"MaxDatabases", out.MaxDatabases, base.MaxDatabases, in.MaxDatabases}, {"MaxDatabaseUsers", out.MaxDatabaseUsers, base.MaxDatabaseUsers, in.MaxDatabaseUsers}, {"MaxFTPAccounts", out.MaxFTPAccounts, base.MaxFTPAccounts, in.MaxFTPAccounts},
+	} {
+		v := f.dst
+		if deriving {
+			v = f.base
+		}
+		if f.in != nil {
+			v = *f.in
+		}
+		class := ResellerFieldClasses[f.name]
+		if class == LowerFinite && f.base == 0 && deriving && f.in == nil {
+			return fmt.Errorf("%w: %s", ErrNotFinite, f.name)
+		}
+		if class == LowerFinite && v == 0 {
+			return ErrNotFinite
+		}
+		if class == LowerUnlimitedOK && v == 0 && f.base != 0 {
+			return ErrUnlimitedNotAllowed{Field: f.name}
+		}
+		if f.base != 0 && v > f.base {
+			return ErrAboveBase{Field: f.name}
+		}
+		setUint(out, f.name, v)
+	}
+	for _, f := range []struct {
+		name string
+		base bool
+		in   *bool
+	}{{"SSHEnabled", base.SSHEnabled, in.SSHEnabled}, {"GitDeployEnabled", base.GitDeployEnabled, in.GitDeployEnabled}, {"ComposerEnabled", base.ComposerEnabled, in.ComposerEnabled}} {
+		v := f.base
+		if !deriving {
+			v = getBool(out, f.name)
+		}
+		if f.in != nil {
+			v = *f.in
+		}
+		if v && !f.base {
+			return ErrAboveBase{Field: f.name}
+		}
+		setBool(out, f.name, v)
+	}
+	return nil
+}
+func Resync(base, derived *models.HostingPackage) (*models.HostingPackage, []string) {
+	out := clone(derived)
+	changed := []string{}
+	before := clone(derived)
+	for name, class := range ResellerFieldClasses {
+		switch class {
+		case Identity:
+			continue
+		case Copied:
+			copyField(out, base, name)
+		case LowerFinite:
+			a, b := getUint(out, name), getUint(base, name)
+			if b != 0 && a > b {
+				setUint(out, name, b)
+			}
+		case LowerZeroOff:
+			a, b := getUint(out, name), getUint(base, name)
+			if a > b {
+				setUint(out, name, b)
+			}
+		case LowerUnlimitedOK:
+			a, b := getUint(out, name), getUint(base, name)
+			if b != 0 && (a == 0 || a > b) {
+				setUint(out, name, b)
+			}
+		case OffOnly:
+			if !getBool(base, name) {
+				setBool(out, name, false)
+			}
+		}
+		if !reflect.DeepEqual(field(before, name), field(out, name)) {
+			changed = append(changed, columnName(name))
+		}
+	}
+	sortStrings(changed)
+	return out, changed
+}
+func ResellerUpdateColumns() []string {
+	out := []string{}
+	for name, c := range ResellerFieldClasses {
+		if c != Identity {
+			out = append(out, columnName(name))
+		}
+	}
+	out = append(out, "name", "updated_at")
+	sortStrings(out)
+	return out
+}
+func clone(p *models.HostingPackage) *models.HostingPackage {
+	q := *p
+	q.PHPDisabledFunctions = copyString(p.PHPDisabledFunctions)
+	q.NspawnImageVersion = copyString(p.NspawnImageVersion)
+	q.OwnerResellerID = copyString(p.OwnerResellerID)
+	q.BasePackageID = copyString(p.BasePackageID)
+	return &q
+}
+func copyString(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	v := *s
+	return &v
+}
+func resellerStrptr(s string) *string { return &s }
+func field(p *models.HostingPackage, n string) any {
+	return reflect.ValueOf(p).Elem().FieldByName(n).Interface()
+}
+func copyField(dst, src *models.HostingPackage, n string) {
+	d := reflect.ValueOf(dst).Elem().FieldByName(n)
+	s := reflect.ValueOf(src).Elem().FieldByName(n)
+	if s.Kind() == reflect.Ptr && !s.IsNil() {
+		v := reflect.New(s.Type().Elem())
+		v.Elem().Set(s.Elem())
+		d.Set(v)
+	} else {
+		d.Set(s)
+	}
+}
+func getUint(p *models.HostingPackage, n string) uint32 {
+	return uint32(reflect.ValueOf(p).Elem().FieldByName(n).Uint())
+}
+func setUint(p *models.HostingPackage, n string, v uint32) {
+	reflect.ValueOf(p).Elem().FieldByName(n).SetUint(uint64(v))
+}
+func getBool(p *models.HostingPackage, n string) bool {
+	return reflect.ValueOf(p).Elem().FieldByName(n).Bool()
+}
+func setBool(p *models.HostingPackage, n string, v bool) {
+	reflect.ValueOf(p).Elem().FieldByName(n).SetBool(v)
+}
+func columnName(n string) string {
+	t, _ := reflect.TypeOf(models.HostingPackage{}).FieldByName(n)
+	tag := t.Tag.Get("gorm")
+	for _, part := range strings.Split(tag, ";") {
+		if strings.HasPrefix(part, "column:") {
+			return strings.TrimPrefix(part, "column:")
+		}
+	}
+	return schema.NamingStrategy{}.ColumnName("", n)
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}

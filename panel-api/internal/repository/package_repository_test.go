@@ -266,6 +266,7 @@ func TestPackage_Delete_ClearsTheDefaultPackage(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT count.*FROM .users. WHERE package_id = .* FOR UPDATE").
 		WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT `name` FROM `hosting_packages` WHERE base_package_id = \\? ORDER BY name").WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"name"}))
 	mock.ExpectExec("DELETE FROM .hosting_packages. WHERE id = ").
 		WithArgs(id).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE .server_settings. SET .default_package_id.=.*WHERE default_package_id = ").
@@ -284,6 +285,7 @@ func TestPackage_Delete_MissingPackageTouchesNothing(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT count.*FROM .users. WHERE package_id = .* FOR UPDATE").
 		WithArgs("01HXPKGMISSING0000000000000").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT `name` FROM `hosting_packages` WHERE base_package_id = \\? ORDER BY name").WithArgs("01HXPKGMISSING0000000000000").WillReturnRows(sqlmock.NewRows([]string{"name"}))
 	mock.ExpectExec("DELETE FROM .hosting_packages.").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()
 
