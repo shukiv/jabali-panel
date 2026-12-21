@@ -9,8 +9,11 @@ import (
 // Quotas are soft limits enforced by the agent at provisioning time and
 // checked by periodic sync jobs. The panel stores them; the agent enforces.
 type HostingPackage struct {
-	ID   string `gorm:"type:char(26);primaryKey" json:"id"`
-	Name string `gorm:"type:varchar(100);uniqueIndex:ux_packages_name;not null" json:"name"`
+	ID string `gorm:"type:char(26);primaryKey" json:"id"`
+	// uniqueness is ux_packages_owner_name (owner_key, name) in migration 000374; not declared here.
+	Name            string  `gorm:"type:varchar(100);not null" json:"name"`
+	OwnerResellerID *string `gorm:"type:char(26);column:owner_reseller_id" json:"owner_reseller_id,omitempty"`
+	BasePackageID   *string `gorm:"type:char(26);column:base_package_id" json:"base_package_id,omitempty"`
 
 	// Quotas — zero means unlimited for that resource.
 	DiskQuotaMB uint32 `gorm:"type:int unsigned;not null;default:0" json:"disk_quota_mb"`

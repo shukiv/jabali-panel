@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,19 +21,20 @@ var ErrResellerIDRequired = errors.New("repository: reseller id is required")
 var ErrPackageIDRequired = errors.New("repository: package id is required")
 
 var (
-	ErrResellerNotEligible  = errors.New("repository: account is not an eligible reseller")
-	ErrResellerCustomer     = errors.New("repository: account is a reseller customer")
-	ErrCustomerAdmin        = errors.New("repository: customer is an admin")
-	ErrCustomerReseller     = errors.New("repository: customer is a reseller")
-	ErrCustomerSelf         = errors.New("repository: reseller cannot be its own customer")
-	ErrCustomerOtherParent  = errors.New("repository: customer already belongs to another reseller")
-	ErrCustomerNeedsPackage = errors.New("repository: customer needs a package")
-	ErrPackageNotAllowed    = errors.New("repository: package is not allowed by reseller")
-	ErrQuotaAccounts        = errors.New("repository: reseller account quota exceeded")
-	ErrQuotaDisk            = errors.New("repository: reseller disk quota exceeded")
-	ErrQuotaBandwidth       = errors.New("repository: reseller bandwidth quota exceeded")
-	ErrPackageUnlimited     = errors.New("repository: package has an unlimited reseller resource")
-	ErrResellerSuspended    = errors.New("repository: reseller is suspended")
+	ErrResellerNotEligible    = errors.New("repository: account is not an eligible reseller")
+	ErrResellerCustomer       = errors.New("repository: account is a reseller customer")
+	ErrCustomerAdmin          = errors.New("repository: customer is an admin")
+	ErrCustomerReseller       = errors.New("repository: customer is a reseller")
+	ErrCustomerSelf           = errors.New("repository: reseller cannot be its own customer")
+	ErrCustomerOtherParent    = errors.New("repository: customer already belongs to another reseller")
+	ErrCustomerNeedsPackage   = errors.New("repository: customer needs a package")
+	ErrPackageNotAllowed      = errors.New("repository: package is not allowed by reseller")
+	ErrPackageIsResellerOwned = errors.New("repository: reseller-owned package cannot be an allowed base")
+	ErrQuotaAccounts          = errors.New("repository: reseller account quota exceeded")
+	ErrQuotaDisk              = errors.New("repository: reseller disk quota exceeded")
+	ErrQuotaBandwidth         = errors.New("repository: reseller bandwidth quota exceeded")
+	ErrPackageUnlimited       = errors.New("repository: package has an unlimited reseller resource")
+	ErrResellerSuspended      = errors.New("repository: reseller is suspended")
 )
 
 // ResellerRepository reads and writes reseller lite data (migration 000364):
@@ -68,6 +70,20 @@ type ResellerRepository interface {
 	CountCustomers(ctx context.Context, resellerID string) (int64, error)
 }
 
+func packageAllowedFor(tx *gorm.DB, resellerID, pkgID string) (bool, error) {
+	var count int64
+	if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, pkgID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	if err := tx.Model(&models.HostingPackage{}).Where("id = ? AND owner_reseller_id = ?", pkgID, resellerID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // CreateCustomer locks the reseller while validating and inserting the
 // allocated customer, so parallel creates cannot exceed quota.
 func (r *resellerRepo) CreateCustomer(ctx context.Context, resellerID string, u *models.User) error {
@@ -94,11 +110,11 @@ func (r *resellerRepo) CreateCustomer(ctx context.Context, resellerID string, u 
 		if u.PackageID == nil || *u.PackageID == "" {
 			return ErrCustomerNeedsPackage
 		}
-		var allowed int64
-		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *u.PackageID).Count(&allowed).Error; err != nil {
+		allowed, err := packageAllowedFor(tx, resellerID, *u.PackageID)
+		if err != nil {
 			return err
 		}
-		if allowed == 0 {
+		if !allowed {
 			return ErrPackageNotAllowed
 		}
 		if err := checkAllocation(tx, resellerID, *u.PackageID, ""); err != nil {
@@ -183,11 +199,11 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 		if customer.PackageID == nil || *customer.PackageID == "" {
 			return ErrCustomerNeedsPackage
 		}
-		var allowed int64
-		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *customer.PackageID).Count(&allowed).Error; err != nil {
+		allowed, err := packageAllowedFor(tx, resellerID, *customer.PackageID)
+		if err != nil {
 			return err
 		}
-		if allowed == 0 {
+		if !allowed {
 			return ErrPackageNotAllowed
 		}
 		if err := checkAllocation(tx, resellerID, *customer.PackageID, ""); err != nil {
@@ -252,11 +268,11 @@ func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, pa
 			return ErrCustomerNeedsPackage
 		}
 		resellerID := *initialParent
-		var allowed int64
-		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, *packageID).Count(&allowed).Error; err != nil {
+		allowed, err := packageAllowedFor(tx, resellerID, *packageID)
+		if err != nil {
 			return err
 		}
-		if allowed == 0 {
+		if !allowed {
 			return ErrPackageNotAllowed
 		}
 		old := ""
@@ -378,6 +394,12 @@ func (r *resellerRepo) AllowedPackages(ctx context.Context, resellerID string) (
 	return ids, nil
 }
 
+type ErrBaseHasDerived struct{ Names []string }
+
+func (e *ErrBaseHasDerived) Error() string {
+	return "allowed base has derived reseller packages: " + strings.Join(e.Names, ", ")
+}
+
 func (r *resellerRepo) SetAllowedPackages(ctx context.Context, resellerID string, ids []string) error {
 	if resellerID == "" {
 		return ErrResellerIDRequired
@@ -395,6 +417,42 @@ func (r *resellerRepo) SetAllowedPackages(ctx context.Context, resellerID string
 		rows = append(rows, models.ResellerPackage{ResellerID: resellerID, PackageID: id})
 	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reseller models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
+			return translate(err)
+		}
+		var previous []string
+		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ?", resellerID).Pluck("package_id", &previous).Error; err != nil {
+			return err
+		}
+		var owned int64
+		if len(ids) > 0 {
+			if err := tx.Model(&models.HostingPackage{}).Where("id IN ? AND owner_reseller_id IS NOT NULL", ids).Count(&owned).Error; err != nil {
+				return err
+			}
+		}
+		if owned > 0 {
+			return ErrPackageIsResellerOwned
+		}
+		keep := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			keep[id] = true
+		}
+		removed := []string{}
+		for _, id := range previous {
+			if !keep[id] {
+				removed = append(removed, id)
+			}
+		}
+		if len(removed) > 0 {
+			var names []string
+			if err := tx.Model(&models.HostingPackage{}).Where("owner_reseller_id = ? AND base_package_id IN ?", resellerID, removed).Order("name").Pluck("name", &names).Error; err != nil {
+				return err
+			}
+			if len(names) > 0 {
+				return &ErrBaseHasDerived{Names: names}
+			}
+		}
 		if err := tx.Where("reseller_id = ?", resellerID).Delete(&models.ResellerPackage{}).Error; err != nil {
 			return err
 		}

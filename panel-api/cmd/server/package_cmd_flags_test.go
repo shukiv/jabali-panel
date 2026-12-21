@@ -67,9 +67,11 @@ var packageFieldFlag = map[string]string{
 // bookkeeping, not operator-editable entitlements — they legitimately have no
 // CLI flag.
 var packageNonEditableJSON = map[string]bool{
-	"id":         true,
-	"created_at": true,
-	"updated_at": true,
+	"id":                true,
+	"owner_reseller_id": true,
+	"base_package_id":   true,
+	"created_at":        true,
+	"updated_at":        true,
 }
 
 // TestPackageCLI_EntitlementFlagParity is the AC3 guarantee: the operator CLI

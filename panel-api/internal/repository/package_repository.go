@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,6 +27,12 @@ type PackageRepository interface {
 	// fresh install (GH #231). No-op once any package row exists, so it
 	// never fights an operator who renamed or deleted the defaults.
 	EnsureDefaults(ctx context.Context) error
+}
+
+// ResellerPackageCreator exposes the reseller create transaction separately
+// from PackageRepository so existing package readers and fakes stay narrow.
+type ResellerPackageCreator interface {
+	CreateResellerPackage(ctx context.Context, resellerID, baseID string, derive func(*models.HostingPackage, string) (*models.HostingPackage, error)) (*models.HostingPackage, error)
 }
 
 type packageRepo struct{ db *gorm.DB }
@@ -156,6 +163,73 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 	return nil
 }
 
+// ErrResellerPackageLimit is returned when a reseller already owns 20 packages.
+var ErrResellerPackageLimit = errors.New("repository: reseller package limit reached")
+var ErrBaseNotAllowed = errors.New("repository: base package is not allowed by reseller")
+
+type PackageHasDerivedError struct{ Names []string }
+
+func (e *PackageHasDerivedError) Error() string {
+	return fmt.Sprintf("package has reseller packages derived from it: %s", strings.Join(e.Names, ", "))
+}
+func (e *PackageHasDerivedError) Is(target error) bool { return target == ErrConflict }
+
+func (r *packageRepo) CreateResellerPackage(ctx context.Context, resellerID, baseID string, derive func(*models.HostingPackage, string) (*models.HostingPackage, error)) (*models.HostingPackage, error) {
+	var created *models.HostingPackage
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reseller models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
+			return translate(err)
+		}
+		if !reseller.IsReseller || reseller.IsAdmin {
+			return ErrResellerNotEligible
+		}
+		var base models.HostingPackage
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&base, "id = ?", baseID).Error; err != nil {
+			return translate(err)
+		}
+		if base.OwnerResellerID != nil {
+			return ErrBaseNotAdminPackage
+		}
+		var allowed int64
+		if err := tx.Model(&models.ResellerPackage{}).Where("reseller_id = ? AND package_id = ?", resellerID, baseID).Count(&allowed).Error; err != nil {
+			return err
+		}
+		if allowed == 0 {
+			return ErrBaseNotAllowed
+		}
+		var count int64
+		if err := tx.Model(&models.HostingPackage{}).Where("owner_reseller_id = ?", resellerID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= 20 {
+			return ErrResellerPackageLimit
+		}
+		p, err := derive(&base, resellerID)
+		if err != nil {
+			return err
+		}
+		// GORM's create callback substitutes a default: tag for a zero field and writes it back; this snapshot preserves the derived values for the UPDATE.
+		want := *p
+		if err := tx.Select("*").Create(p).Error; err != nil {
+			return translate(err)
+		}
+		// HostingPackage has no associations; Select("*") would save them if one is added.
+		if err := tx.Model(&models.HostingPackage{ID: p.ID}).Select("*").Omit("id", "created_at").Updates(&want).Error; err != nil {
+			return translate(err)
+		}
+		if err := tx.First(p, "id = ?", p.ID).Error; err != nil {
+			return translate(err)
+		}
+		created = p
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create reseller package: %w", err)
+	}
+	return created, nil
+}
+
 // PackageInUseError: users are still on the package. users.package_id has no
 // foreign key, so Delete checks; a deleted package would leave them on an id
 // that no longer loads, and package-limited creates refuse on that.
@@ -172,6 +246,13 @@ func (e *PackageInUseError) Is(target error) bool { return target == ErrConflict
 // names a package that is gone. It refuses while any user is on the package.
 func (r *packageRepo) Delete(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var pkg models.HostingPackage
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pkg, "id = ?", id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
 		var users int64
 		// FOR UPDATE locks the users' package_id index range until commit, so
 		// no user can be put on the package between this count and the delete.
@@ -181,6 +262,13 @@ func (r *packageRepo) Delete(ctx context.Context, id string) error {
 		}
 		if users > 0 {
 			return &PackageInUseError{Users: users}
+		}
+		var names []string
+		if err := tx.Model(&models.HostingPackage{}).Where("base_package_id = ?", id).Order("name").Pluck("name", &names).Error; err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			return &PackageHasDerivedError{Names: names}
 		}
 		res := tx.Delete(&models.HostingPackage{}, "id = ?", id)
 		if res.Error != nil {

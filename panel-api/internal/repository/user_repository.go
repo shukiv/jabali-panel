@@ -449,6 +449,19 @@ func (r *userRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// Trigger message text must stay identical to the MESSAGE_TEXT values in 000374_reseller_packages.up.sql.
+const (
+	triggerPackageOwnerMismatch     = "package owner does not match user parent"
+	triggerResellerPackageImmutable = "reseller package ownership is immutable"
+	triggerBaseNotAdminPackage      = "reseller package base must be an admin package"
+)
+
+var (
+	ErrPackageOwnerMismatch     = errors.New("repository: package owner does not match user parent")
+	ErrResellerPackageImmutable = errors.New("repository: reseller package ownership is immutable")
+	ErrBaseNotAdminPackage      = errors.New("repository: base is not an admin package")
+)
+
 // translate maps infrastructure errors to repository sentinels. Handlers only
 // need to distinguish not-found and conflict; everything else is bubbled up.
 func translate(err error) error {
@@ -459,6 +472,16 @@ func translate(err error) error {
 		return ErrNotFound
 	}
 	var my *mysql.MySQLError
+	if errors.As(err, &my) && string(my.SQLState[:]) == "45000" {
+		switch my.Message {
+		case triggerPackageOwnerMismatch:
+			return ErrPackageOwnerMismatch
+		case triggerResellerPackageImmutable:
+			return ErrResellerPackageImmutable
+		case triggerBaseNotAdminPackage:
+			return ErrBaseNotAdminPackage
+		}
+	}
 	if errors.As(err, &my) && my.Number == 1062 {
 		// 1062 = ER_DUP_ENTRY (unique-key violation)
 		return ErrConflict
