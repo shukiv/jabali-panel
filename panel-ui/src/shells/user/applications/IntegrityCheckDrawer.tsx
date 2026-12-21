@@ -277,6 +277,30 @@ function IntegrityRepairSection({ installId, runId, repair }: { installId: strin
     });
   };
 
+  const repairResult = (repair?.state === "done" || repair?.state === "failed") && repair.result ? (
+    <Space direction="vertical" size="small" style={{ width: "100%" }}>
+      <Space wrap>
+        <Tag color="green">Replaced: {repair.result.counts.replaced}</Tag>
+        <Tag color="blue">Created: {repair.result.counts.created}</Tag>
+        <Tag>Already fine: {repair.result.counts.already_ok}</Tag>
+        <Tag color="red">Not repaired: {repair.result.counts.refused}</Tag>
+      </Space>
+      <Table<RepairResultFile>
+        size="small"
+        rowKey={(file) => `${file.outcome}:${file.path}`}
+        dataSource={repair.result.files}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        columns={[
+          { title: "File", dataIndex: "path", render: (path: string) => <Typography.Text code>{visibleName(path)}</Typography.Text> },
+          { title: "Outcome", dataIndex: "outcome", render: (outcome: string) => <Tag>{outcome === "already_ok" ? "Already fine" : outcome === "refused" ? "Not repaired" : outcome}</Tag> },
+          { title: "Reason", dataIndex: "reason", render: (reason?: string) => reason ?? "" },
+        ]}
+      />
+      <Typography.Text type="secondary">Run the check again to confirm.</Typography.Text>
+    </Space>
+  ) : null;
+
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Typography.Title level={5} style={{ margin: 0 }}>Repair core files</Typography.Title>
@@ -326,29 +350,8 @@ function IntegrityRepairSection({ installId, runId, repair }: { installId: strin
         <Alert type="info" showIcon message="Repairing core files" description={<>Started <Timestamp value={repair.started_at} />.</>} />
       )}
       {repair?.state === "failed" && <Alert type="error" showIcon message="The repair failed" description={repair.error} />}
-      {repair?.state === "done" && repair.result && (
-        <Space direction="vertical" size="small" style={{ width: "100%" }}>
-          <Space wrap>
-            <Tag color="green">Replaced: {repair.result.counts.replaced}</Tag>
-            <Tag color="blue">Created: {repair.result.counts.created}</Tag>
-            <Tag>Already fine: {repair.result.counts.already_ok}</Tag>
-            <Tag color="red">Not repaired: {repair.result.counts.refused}</Tag>
-          </Space>
-          <Table<RepairResultFile>
-            size="small"
-            rowKey={(file) => `${file.outcome}:${file.path}`}
-            dataSource={repair.result.files}
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            columns={[
-              { title: "File", dataIndex: "path", render: (path: string) => <Typography.Text code>{visibleName(path)}</Typography.Text> },
-              { title: "Outcome", dataIndex: "outcome", render: (outcome: string) => <Tag>{outcome === "already_ok" ? "Already fine" : outcome === "refused" ? "Not repaired" : outcome}</Tag> },
-              { title: "Reason", dataIndex: "reason", render: (reason?: string) => reason ?? "" },
-            ]}
-          />
-          <Typography.Text type="secondary">Run the check again to confirm.</Typography.Text>
-        </Space>
-      )}
+      {repair?.state === "failed" && repair.result && <Typography.Text type="secondary">These files were processed before the repair stopped.</Typography.Text>}
+      {repairResult}
     </Space>
   );
 }

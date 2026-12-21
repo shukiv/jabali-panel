@@ -246,6 +246,32 @@ describe("IntegrityRepairSection", () => {
     expect(screen.getByText("Run the check again to confirm.")).toBeTruthy();
   });
 
+  it("shows files processed before a failed repair stopped", async () => {
+    mockRepairGets({ repair: { repair: { id: "repair-1", state: "failed", error: "write failed", started_at: "2026-12-20T10:00:00Z", result: {
+      files: [{ path: "wp-includes/processed.php", outcome: "replaced" }],
+      counts: { replaced: 1, created: 0, already_ok: 0, refused: 0 },
+    } } } });
+    renderDrawer();
+
+    await screen.findByText("The repair failed", {}, { timeout: 5000 });
+    expect(screen.getByText("write failed")).toBeTruthy();
+    expect(screen.getByText("These files were processed before the repair stopped.")).toBeTruthy();
+    expect(screen.getByText("Replaced: 1")).toBeTruthy();
+    expect(screen.getByText("wp-includes/processed.php")).toBeTruthy();
+    expect(screen.getAllByText("Run the check again to confirm.")).toHaveLength(1);
+  });
+
+  it("shows only the failure alert when a failed repair has no result", async () => {
+    mockRepairGets({ repair: { repair: { id: "repair-1", state: "failed", error: "repair was interrupted; run the check again", started_at: "2026-12-20T10:00:00Z" } } });
+    renderDrawer();
+
+    await screen.findByText("The repair failed", {}, { timeout: 5000 });
+    expect(screen.getByText("repair was interrupted; run the check again")).toBeTruthy();
+    expect(screen.queryByText("These files were processed before the repair stopped.")).toBeNull();
+    expect(screen.queryByText(/Replaced:/)).toBeNull();
+    expect(screen.queryByText("wp-includes/processed.php")).toBeNull();
+  });
+
   it("hides a missing or empty preview and shows the truncated warning", async () => {
     const notFound = Object.assign(new Error("Not found"), { isAxiosError: true, response: { status: 404 } });
     mockRepairGets({ previewError: notFound });
