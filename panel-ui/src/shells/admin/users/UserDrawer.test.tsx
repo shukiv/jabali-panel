@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
@@ -29,7 +29,8 @@ describe("UserDrawer provisioning warning", () => {
 
   it("keeps the create warning visible with its reason and reprovision link", async () => {
     mutateAsync.mockResolvedValue({ id: "user-1", provision_warning: "useradd failed: account setup failed" });
-    render(<MemoryRouter><UserDrawer open onClose={() => {}} /></MemoryRouter>);
+    const onClose = vi.fn();
+    const { unmount } = render(<MemoryRouter><UserDrawer open onClose={onClose} /></MemoryRouter>);
 
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password1234" } });
@@ -38,5 +39,12 @@ describe("UserDrawer provisioning warning", () => {
     expect(await screen.findByText("The account was saved, but its server account and home folder were not created.")).toBeInTheDocument();
     expect(screen.getByText("useradd failed: account setup failed")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Reprovision user" })).toHaveAttribute("href", "/jabali-admin/users/user-1");
+
+    // The warning is rendered before handleFinish reaches its final onClose.
+    // Wait for that continuation before tearing down the test environment.
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    await act(async () => {
+      unmount();
+    });
   });
 });
