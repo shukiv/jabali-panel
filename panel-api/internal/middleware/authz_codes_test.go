@@ -111,17 +111,22 @@ func TestResellerRoutesRespectCustomerOwnership(t *testing.T) {
 			}
 		}
 		if strings.Contains(rt.Path, ":id") && rt.Path != "/api/v1/reseller/impersonation/:id" {
-			foreign := strings.ReplaceAll(rt.Path, ":id", authztest.Customer2)
+			ownID, foreignID := authztest.Customer1, authztest.Customer2
+			if strings.HasPrefix(rt.Path, "/api/v1/reseller/packages/") {
+				// The reseller's own packages: the id is a package, not a customer.
+				ownID, foreignID = authztest.ResellerPackage1, authztest.ResellerPackage2
+			}
+			foreign := strings.ReplaceAll(rt.Path, ":id", foreignID)
 			missing := strings.ReplaceAll(rt.Path, ":id", "01JZ0000000000000000000001")
 			gotForeign := harnessDoSessionPathOnRouter(t, r, w, rt.Method, foreign, authztest.Reseller1)
 			gotMissing := harnessDoSessionPathOnRouter(t, r, w, rt.Method, missing, authztest.Reseller1)
 			if gotForeign.Code != 404 || gotForeign.Body != gotMissing.Body {
-				t.Errorf("%s with another reseller's customer: got %d %q, missing got %d %q", rt, gotForeign.Code, gotForeign.Body, gotMissing.Code, gotMissing.Body)
+				t.Errorf("%s with another reseller's id: got %d %q, missing got %d %q", rt, gotForeign.Code, gotForeign.Body, gotMissing.Code, gotMissing.Body)
 			}
-			own := strings.ReplaceAll(rt.Path, ":id", authztest.Customer1)
+			own := strings.ReplaceAll(rt.Path, ":id", ownID)
 			gotOwn := harnessDoSessionPathOnRouter(t, r, w, rt.Method, own, authztest.Reseller1)
 			if gotOwn.Code == 403 || gotOwn.Code == 404 {
-				t.Errorf("%s with owned customer: got %d %q", rt, gotOwn.Code, gotOwn.Body)
+				t.Errorf("%s with its own id: got %d %q", rt, gotOwn.Code, gotOwn.Body)
 			}
 		} else {
 			got := harnessDoSessionPathOnRouter(t, r, w, rt.Method, harnessPath(rt.Path), authztest.Reseller1)
