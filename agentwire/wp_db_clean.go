@@ -37,6 +37,9 @@ const (
 // WPDBCleanPlanParams names the install and its database, as the scan's
 // params do. InstallID is the panel's id of the install. SiteURL is the
 // address siteurl and home are set to: http(s)://<Domain>[/subpath].
+// SiteURLUncertain is empty when the panel is sure of that address. Otherwise
+// it is the domain's certificate state (pending, failed, ...): http or https
+// is then not known, and siteurl and home are listed, never written.
 type WPDBCleanPlanParams struct {
 	OSUser      string `json:"os_user"`
 	DBName      string `json:"db_name"`
@@ -44,6 +47,8 @@ type WPDBCleanPlanParams struct {
 	InstallID   string `json:"install_id"`
 	SiteURL     string `json:"site_url"`
 	Domain      string `json:"domain"`
+
+	SiteURLUncertain string `json:"site_url_uncertain"`
 }
 
 // WPDBCleanItem is one row or file of a plan. ID is stable within the plan:

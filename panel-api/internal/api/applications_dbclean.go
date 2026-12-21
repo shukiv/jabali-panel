@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -64,17 +65,22 @@ func wpDBInstallFor(ctx context.Context, cfg ApplicationHandlerConfig, installID
 	return &wpDBInstall{inst: inst, dom: dom, db: db, installPath: installPath, osUser: osUser}, nil
 }
 
+var wpDBCleanStateRe = regexp.MustCompile(`^[a-z_]{1,32}$`)
+
 // wpDBCleanSiteURL is the address siteurl and home are set to, built from
-// the panel's record only: https when the domain has an active certificate
-// (the state the domain list shows as Let's Encrypt or self-signed), else
-// http; then the install's host name and its subdirectory.
-func wpDBCleanSiteURL(ctx context.Context, certs repository.SSLCertificateRepository, t *wpDBInstall) (host, siteURL string, err error) {
+// the panel's record only: the scheme, the install's host name, its
+// subdirectory. The scheme is https when the domain has an active
+// certificate (Let's Encrypt or self-signed) and http when TLS is off for the
+// domain. In any other certificate state (pending, failed, no record) it is
+// not known which one the site answers on: uncertain is then that state, and
+// the agent lists siteurl and home without writing them.
+func wpDBCleanSiteURL(ctx context.Context, certs repository.SSLCertificateRepository, t *wpDBInstall) (host, siteURL, uncertain string, err error) {
 	if certs == nil {
-		return "", "", errors.New("the certificate records are not available")
+		return "", "", "", errors.New("the certificate records are not available")
 	}
 	cert, err := certs.FindByDomainID(ctx, t.dom.ID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return "", "", fmt.Errorf("read the certificate record of %s: %w", t.dom.Name, err)
+		return "", "", "", fmt.Errorf("read the certificate record of %s: %w", t.dom.Name, err)
 	}
 	if err != nil {
 		cert = nil
@@ -83,14 +89,20 @@ func wpDBCleanSiteURL(ctx context.Context, certs repository.SSLCertificateReposi
 	if t.inst.UseWWW {
 		host = "www." + host
 	}
-	siteURL = "http://" + host
-	if state := repository.ComputeSSLState(t.dom, cert); state == "active_le" || state == "self_signed" {
-		siteURL = "https://" + host
+	siteURL = "https://" + host
+	switch state := repository.ComputeSSLState(t.dom, cert); {
+	case state == "active_le" || state == "self_signed":
+	case state == "off":
+		siteURL = "http://" + host
+	case wpDBCleanStateRe.MatchString(state):
+		uncertain = state
+	default:
+		uncertain = "unknown"
 	}
 	if t.inst.Subdirectory != "" {
 		siteURL += "/" + t.inst.Subdirectory
 	}
-	return host, siteURL, nil
+	return host, siteURL, uncertain, nil
 }
 
 // RunWordPressDBCleanPlan asks for a preview of the cleanup. Nothing in the
@@ -100,12 +112,13 @@ func RunWordPressDBCleanPlan(ctx context.Context, cfg ApplicationHandlerConfig, 
 	if err != nil {
 		return nil, err
 	}
-	host, siteURL, err := wpDBCleanSiteURL(ctx, certs, t)
+	host, siteURL, uncertain, err := wpDBCleanSiteURL(ctx, certs, t)
 	if err != nil {
 		return nil, err
 	}
 	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanPlanCmd, agentwire.WPDBCleanPlanParams{
 		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, SiteURL: siteURL, Domain: host,
+		SiteURLUncertain: uncertain,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("plan the cleanup: %w", err)

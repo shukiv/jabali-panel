@@ -32,13 +32,16 @@ func (f dbCleanCerts) FindByDomainID(context.Context, string) (*models.SSLCertif
 // The address the agent is told to set is built from the panel's record:
 // https when the domain has an active certificate, the host, the subdirectory.
 func TestAppDBClean_PlanParamsFromPanelRecord(t *testing.T) {
-	for mode, c := range map[string]struct{ sslMode, certStatus, wantURL string }{
-		"issued":              {"le", models.SSLStatusIssued, "https://www.example.com/blog"},
-		"self-signed":         {"self", models.SSLStatusSelfSigned, "https://www.example.com/blog"},
-		"still being issued":  {"le", models.SSLStatusIssuing, "http://www.example.com/blog"},
-		"failed":              {"le", models.SSLStatusFailed, "http://www.example.com/blog"},
-		"no certificate":      {"le", "", "http://www.example.com/blog"},
-		"TLS off, old record": {"none", models.SSLStatusIssued, "http://www.example.com/blog"},
+	// uncertain: the certificate state sent when the scheme is not known.
+	for mode, c := range map[string]struct{ sslMode, certStatus, wantURL, uncertain string }{
+		"issued":              {"le", models.SSLStatusIssued, "https://www.example.com/blog", ""},
+		"self-signed":         {"self", models.SSLStatusSelfSigned, "https://www.example.com/blog", ""},
+		"TLS off, old record": {"none", models.SSLStatusIssued, "http://www.example.com/blog", ""},
+		"TLS off, no record":  {"none", "", "http://www.example.com/blog", ""},
+		"still being issued":  {"le", models.SSLStatusIssuing, "https://www.example.com/blog", "pending"},
+		"waiting for a retry": {"le", models.SSLStatusPendingACMERetry, "https://www.example.com/blog", "pending"},
+		"failed":              {"le", models.SSLStatusFailed, "https://www.example.com/blog", "failed"},
+		"no certificate":      {"le", "", "https://www.example.com/blog", "pending"},
 	} {
 		wantURL := c.wantURL
 		cfg, ag := dbScanFixture()
@@ -58,7 +61,7 @@ func TestAppDBClean_PlanParamsFromPanelRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := agentwire.WPDBCleanPlanParams{OSUser: "alice", DBName: "alice_wp", InstallPath: "/home/alice/domains/example.com/public_html/blog",
-			InstallID: "I-wp", SiteURL: wantURL, Domain: "www.example.com"}
+			InstallID: "I-wp", SiteURL: wantURL, Domain: "www.example.com", SiteURLUncertain: c.uncertain}
 		if p != want {
 			t.Errorf("%s: agent params %+v, want %+v", mode, p, want)
 		}

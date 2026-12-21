@@ -986,3 +986,72 @@ func TestWPDBClean_PrunesEveryInstall(t *testing.T) {
 		t.Errorf("a run 29 days old was removed: %v", err)
 	}
 }
+
+// When the panel is not sure of the site's address, siteurl and home are
+// listed and never written: not by name, not with "all fixes".
+func TestWPDBClean_UncertainSiteURLIsNeverWritten(t *testing.T) {
+	root := cleanSetup(t, nil)
+	seed := cleanSeed{siteurl: "https://evil.example", home: "http://evil.example/x", posts: map[string]string{"7": cleanPost7}}
+	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) { // "all fixes": the post only
+		expOpen(m, "InnoDB")
+		expLock(m, "post", "7", cleanPost7)
+		expWrite(m, "post", "7", lowerHex("t\x1b[2J"), "t\x1b[2J")
+		m.ExpectCommit()
+	})
+	p := cleanPlanParams(root)
+	p.SiteURLUncertain = "pending"
+	got, err := callWP(t, wpDBCleanPlanHandler, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := got.(agentwire.WPDBCleanPlan)
+	items := cleanItems(plan)
+	for _, id := range []string{"option:siteurl", "option:home"} {
+		if it := items[id]; it.Action != "manual" || it.NewExcerpt != "" ||
+			it.Reason != "the site's address is not certain: certificate pending; set siteurl and home by hand" {
+			t.Errorf("%s: %+v", id, it)
+		}
+	}
+	// Naming the item is refused before any database connection.
+	if _, err := cleanApply(t, root, plan.PlanID, []string{"option:home"}, false); cleanCode(err) != agentwire.CodeInvalidArgument {
+		t.Errorf("apply naming siteurl of an uncertain plan: %v", err)
+	}
+	res, err := cleanApply(t, root, plan.PlanID, nil, true)
+	if err != nil || len(res.Applied) != 1 || res.Applied[0] != "post:7" {
+		t.Errorf("all fixes: %+v %v", res, err)
+	}
+	for _, bad := range []string{"Pending", "pending!", "a b", strings.Repeat("a", 33)} {
+		p.SiteURLUncertain = bad
+		if _, err := callWP(t, wpDBCleanPlanHandler, p); cleanCode(err) != agentwire.CodeInvalidArgument {
+			t.Errorf("site_url_uncertain %q: %v", bad, err)
+		}
+	}
+}
+
+// Even a stored plan that holds a siteurl fix is not applied to siteurl or
+// home when the plan says the address is not certain.
+func TestWPDBCleanApply_UncertainPlanGuard(t *testing.T) {
+	root := cleanSetup(t, nil)
+	seed := cleanSeed{siteurl: cleanSiteURL, home: "https://evil.example"}
+	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) {
+		expOpen(m, "InnoDB")
+		m.ExpectCommit()
+	})
+	plan := cleanPlan(t, root)
+	file := filepath.Join(wpCleanRoot, cleanInstall, plan.PlanID, "plan.json")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := strings.Replace(string(b), `"site_url_uncertain":""`, `"site_url_uncertain":"failed"`, 1)
+	if marked == string(b) {
+		t.Fatal("plan.json has no site_url_uncertain field")
+	}
+	if err := os.WriteFile(file, []byte(marked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cleanApply(t, root, plan.PlanID, []string{"option:home"}, false)
+	if err != nil || len(res.Applied) != 0 || !strings.Contains(res.SkipReasons["option:home"], "not certain") {
+		t.Errorf("apply: %+v %v", res, err)
+	}
+}

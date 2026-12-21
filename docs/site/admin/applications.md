@@ -72,7 +72,7 @@ jabali app db-clean undo <install-id> <run-id>
 
 **What it changes**
 
-- `siteurl` and `home`: when one of them points at another host, both are set to the site's address from the panel's record: `https` when the domain has an active certificate (issued or self-signed), else `http`; then the domain (with `www.` when the install uses it) and the install's subdirectory. Nothing of the old value is kept.
+- `siteurl` and `home`: when one of them points at another host, both are set to the site's address from the panel's record: `https` when the domain has an active certificate (issued or self-signed), `http` when TLS is off for the domain; then the domain (with `www.` when the install uses it) and the install's subdirectory. Nothing of the old value is kept.
 - Posts and options: an external `<script src>` or `<iframe>` element is cut out of the post's content or the option's value. External means an `http(s)://` or `//host` address on a host other than the site's domain and its `www.` twin. Only the element's own bytes go; the rest of the value stays byte for byte. Revisions are not touched.
 - Must-use plugin files: a file in `wp-content/mu-plugins/` is moved out of the site, only when you name its item with `--items`.
 
@@ -82,6 +82,7 @@ jabali app db-clean undo <install-id> <run-id>
 - A script with no `src`, a script with no end tag, and anything inside an HTML comment or a `<textarea>`.
 - An option whose value is PHP-serialized: cutting text out of it would break the lengths stored inside.
 - `siteurl` and `home` when `wp-config.php` defines `WP_HOME` or `WP_SITEURL` (the database value is not the one in use), and on a multisite network.
+- `siteurl` and `home` when the domain's certificate is pending, failed or has no record while TLS is on: the panel can't tell whether the site answers on `http` or `https`, so it does not guess. Set the two options by hand.
 - Values in a table that is not InnoDB, in a column whose character set is not `utf8mb4`, or larger than 4 MiB.
 
 Administrators and active plugins with no file are not part of a plan: `db-scan` lists them, and they are yours to judge.

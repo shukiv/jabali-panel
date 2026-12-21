@@ -70,6 +70,7 @@ var (
 	wpCleanMUNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.[Pp][Hh][Pp]$`)
 	wpCleanSubpathRe   = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 	wpCleanDigitsRe    = regexp.MustCompile(`^[0-9]{1,20}$`)
+	wpCleanStateRe     = regexp.MustCompile(`^[a-z_]{1,32}$`)
 	wpCleanDefineURLRe = regexp.MustCompile(`(?i)define\s*\(\s*['"]WP_(HOME|SITEURL)['"]`)
 	wpCleanMultisiteRe = regexp.MustCompile(`(?i)define\s*\(\s*['"]MULTISITE['"]\s*,\s*(true|1)\b`)
 )
@@ -116,14 +117,16 @@ type wpCleanRow struct {
 // It holds excerpts and checksums, never whole values.
 type wpCleanStoredPlan struct {
 	agentwire.WPDBCleanPlan
-	InstallID   string                `json:"install_id"`
-	InstallPath string                `json:"install_path"`
-	OSUser      string                `json:"os_user"`
-	DBName      string                `json:"db_name"`
-	Domain      string                `json:"domain"`
-	SiteURL     string                `json:"site_url"`
-	Prefix      string                `json:"prefix"`
-	Rows        map[string]wpCleanRow `json:"rows"`
+	InstallID   string `json:"install_id"`
+	InstallPath string `json:"install_path"`
+	OSUser      string `json:"os_user"`
+	DBName      string `json:"db_name"`
+	Domain      string `json:"domain"`
+	SiteURL     string `json:"site_url"`
+	Prefix      string `json:"prefix"`
+	// SiteURLUncertain: not empty = siteurl and home are never written.
+	SiteURLUncertain string                `json:"site_url_uncertain"`
+	Rows             map[string]wpCleanRow `json:"rows"`
 }
 
 // wpCleanRunEntry is one applied item: enough to put it back.
@@ -673,6 +676,9 @@ func wpDBCleanPlanHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	if !wpCleanValidSiteURL(p.SiteURL, p.Domain) {
 		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "site_url must be http(s)://<domain>[/subpath]")
 	}
+	if p.SiteURLUncertain != "" && !wpCleanStateRe.MatchString(p.SiteURLUncertain) {
+		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "site_url_uncertain is not a certificate state")
+	}
 	cfg, err := readTenantRegular(filepath.Join(root, "wp-config.php"))
 	if err != nil {
 		return nil, wpCleanErr(agentwire.CodeFailedPrecondition, "wp-config.php can't be read: is this a WordPress install?")
@@ -705,7 +711,7 @@ func wpDBCleanPlanHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	plan := &wpCleanStoredPlan{
 		WPDBCleanPlan: agentwire.WPDBCleanPlan{PlanID: ulid.Make().String(), CreatedAt: wpCleanNow().UTC(), Items: []agentwire.WPDBCleanItem{}},
 		InstallID:     p.InstallID, InstallPath: root, OSUser: p.OSUser, DBName: p.DBName, Domain: p.Domain, SiteURL: p.SiteURL,
-		Prefix: prefix, Rows: map[string]wpCleanRow{},
+		Prefix: prefix, Rows: map[string]wpCleanRow{}, SiteURLUncertain: p.SiteURLUncertain,
 	}
 	pl := &wpCleanPlanner{ctx: ctx, tx: tx, plan: plan, charset: map[string]string{}}
 	if pl.engines, err = wpCleanEngines(ctx, tx, p.DBName, prefix); err != nil {
@@ -728,6 +734,8 @@ func wpDBCleanPlanHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	listOnly := ""
 	switch {
+	case p.SiteURLUncertain != "":
+		listOnly = "the site's address is not certain: certificate " + p.SiteURLUncertain + "; set siteurl and home by hand"
 	case blogs > 0 || wpCleanMultisiteRe.Match(cfg):
 		listOnly = "a multisite network: its addresses are not changed here"
 	case wpCleanDefineURLRe.Match(cfg):
@@ -878,6 +886,10 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 				table, pk, column := wpCleanColumn(plan.Prefix, row.Kind)
 				if !wpCleanDigitsRe.MatchString(row.PK) {
 					out.skip(id, "the plan's row id is not a number")
+					continue
+				}
+				if row.Kind == agentwire.WPDBCleanKindSiteURL && plan.SiteURLUncertain != "" {
+					out.skip(id, "the site's address is not certain: set siteurl and home by hand")
 					continue
 				}
 				if taken[table+" "+row.PK] {
