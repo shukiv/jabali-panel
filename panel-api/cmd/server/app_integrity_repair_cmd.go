@@ -32,12 +32,14 @@ func newAppIntegrityRepairCmd() *cobra.Command {
 					return printJSON(res)
 				}
 			}
-			files, skipped := api.RepairableCoreFindings(res)
-			for _, f := range files {
-				fmt.Fprintf(cmd.OutOrStdout(), "would repair %-8s %s\n", termSafe(f.Issue), termSafe(f.Path))
-			}
-			for _, f := range skipped {
-				fmt.Fprintf(cmd.OutOrStdout(), "skipped %-11s %s\n", termSafe(f.Issue), termSafe(f.Path))
+			if !jsonOutput {
+				files, skipped := api.RepairableCoreFindings(res)
+				for _, f := range files {
+					fmt.Fprintf(cmd.OutOrStdout(), "would repair %-8s %s\n", termSafe(f.Issue), termSafe(f.Path))
+				}
+				for _, f := range skipped {
+					fmt.Fprintf(cmd.OutOrStdout(), "skipped %-11s %s\n", termSafe(f.Issue), termSafe(f.Path))
+				}
 			}
 			if !apply {
 				return nil
