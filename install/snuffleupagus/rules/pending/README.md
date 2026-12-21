@@ -25,7 +25,7 @@ catalog) showed what that breaks:
 | include/require allowlist | `require_once` inside the wp-cli phar (`symfony/polyfill-mbstring/bootstrap.php`) | wp-cli dies: WordPress install fails |
 | `ini_set` drops (`display_errors`, `error_reporting`, `error_log`, `memory_limit`, ...) | `ini_set('display_errors', ...)` | OpenCart install fails; every Laravel request (InvoiceShelf), PrestaShop and Moodle abort |
 | `10-wordpress.rules` `allow` exceptions | - | Never apply: Snuffleupagus uses the FIRST matching rule, and these come after the base drops. An exception must come before the drop it overrides |
-| `call_user_func` / `call_user_func_array` `.param("function")` | - | Never matched: PHP 8 calls the parameter `callback` (Snuffleupagus logged "the parameter does not exists"). Fixed 2026-12-20: the rules now filter on `callback` |
+| `call_user_func` / `call_user_func_array` `.param("function")` | - | Never matched: PHP 8 calls the parameter `callback` (Snuffleupagus logged "the parameter does not exists"). Since 2026-12-20 the rules filter on `callback`. On PHP 8.4 a literal call such as `call_user_func("system", ...)` still does not reach them (checked on the test box); the target function's own rule logs or stops it |
 
 ## Bringing a rule back
 
