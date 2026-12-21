@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -592,6 +594,131 @@ func wpRepairWrite(scope interface {
 		return nil
 	}
 	return fmt.Errorf("could not allocate repair temporary file")
+}
+
+// The wpHeld helpers read and replace one file through its folder's open file
+// descriptor, never by path: a tenant who swaps a folder on the path for a
+// symlink after the folder was opened can't move the read or the write.
+
+var (
+	errWPHeldUnsafe     = errors.New("the file or its folder is not the account's own")
+	errWPHeldNotRegular = errors.New("not a regular file")
+	errWPHeldTooLarge   = errors.New("the file is too large")
+	errWPHeldChanged    = errors.New("the file changed")
+	// wpHeldBeforeSwap runs right before the last checks of a swap (tests).
+	wpHeldBeforeSwap = func() {}
+)
+
+// wpHeldRead returns name in dir and its stat; st is nil when name is absent.
+// name must be a regular file of at most max bytes, owned by uid (any owner
+// when uid is negative). A symlink is refused (ELOOP, see wpRefused).
+func wpHeldRead(dir *os.File, name string, uid int, max int64) (data []byte, st *unix.Stat_t, err error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	st = &unix.Stat_t{}
+	if err := unix.Fstat(fd, st); err != nil {
+		return nil, nil, fmt.Errorf("stat %s: %w", name, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil, nil, errWPHeldNotRegular
+	}
+	if uid >= 0 && st.Uid != uint32(uid) {
+		return nil, nil, errWPHeldUnsafe
+	}
+	data, err = io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	if int64(len(data)) > max {
+		return nil, nil, errWPHeldTooLarge
+	}
+	return data, st, nil
+}
+
+// wpHeldSame checks that name in dir is still the file seen (absent when seen
+// is nil) and, with still, that the folder is where the caller opened it.
+func wpHeldSame(dir *os.File, name string, seen *unix.Stat_t, still func() error) error {
+	wpHeldBeforeSwap()
+	if still != nil {
+		if err := still(); err != nil {
+			return err
+		}
+	}
+	var now unix.Stat_t
+	err := unix.Fstatat(int(dir.Fd()), name, &now, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		if seen == nil {
+			return nil
+		}
+		return errWPHeldChanged
+	}
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", name, err)
+	}
+	if seen == nil || now.Dev != seen.Dev || now.Ino != seen.Ino || now.Size != seen.Size || now.Mtim != seen.Mtim {
+		return errWPHeldChanged
+	}
+	return nil
+}
+
+// wpHeldWrite puts content at name in dir: a temporary file made there
+// O_EXCL|O_NOFOLLOW, handed to uid:gid with mode, then renamed over name if
+// wpHeldSame still holds. The temporary file is removed on any failure.
+func wpHeldWrite(dir *os.File, name, id string, content []byte, uid, gid int, mode os.FileMode, seen *unix.Stat_t, still func() error) error {
+	d := int(dir.Fd())
+	for n := 0; n < 100; n++ {
+		tmp := fmt.Sprintf(".jabali-repair-%s-%d", id, n)
+		fd, err := unix.Openat(d, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("create the temporary file: %w", err)
+		}
+		f := os.NewFile(uintptr(fd), tmp)
+		if _, err = f.Write(content); err == nil {
+			err = f.Sync()
+		}
+		if err == nil {
+			err = wpRepairFchown(f, uid, gid)
+		}
+		if err == nil {
+			err = f.Chmod(mode)
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = wpHeldSame(dir, name, seen, still)
+		}
+		if err == nil {
+			err = unix.Renameat(d, tmp, d, name)
+		}
+		if err != nil {
+			_ = unix.Unlinkat(d, tmp, 0)
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("could not allocate repair temporary file")
+}
+
+// wpHeldRemove removes name from dir if wpHeldSame still holds.
+func wpHeldRemove(dir *os.File, name string, seen *unix.Stat_t, still func() error) error {
+	if err := wpHeldSame(dir, name, seen, still); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+		return fmt.Errorf("remove %s: %w", name, err)
+	}
+	return nil
 }
 
 func init() { Default.Register(agentwire.WPIntegrityRepairCmd, wpIntegrityRepairHandler) }
