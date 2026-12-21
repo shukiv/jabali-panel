@@ -51,9 +51,9 @@ func TestResellerPackagesMigrationUpDownUpAndRefusal(t *testing.T) {
 		require.Equal(t, fk.ref, ref)
 		require.Equal(t, "RESTRICT", onDelete)
 	}
-	var uniqueIndexes int
-	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='hosting_packages' AND INDEX_NAME='ux_packages_owner_name' AND NON_UNIQUE=0`).Scan(&uniqueIndexes))
-	require.Equal(t, 1, uniqueIndexes)
+	var uniqueIndexColumns string
+	require.NoError(t, sqlDB.QueryRow(`SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='hosting_packages' AND INDEX_NAME='ux_packages_owner_name' AND NON_UNIQUE=0`).Scan(&uniqueIndexColumns))
+	require.Equal(t, "owner_key,name", uniqueIndexColumns)
 	_, err = sqlDB.Exec(`INSERT INTO hosting_packages (id,name,owner_reseller_id,base_package_id,created_at,updated_at) VALUES ('01HZPKGDERIVED000000000001','pkg-derived','01HZPKGOWNER00000000000001','01HZPKGBASE000000000000001',NOW(6),NOW(6))`)
 	require.NoError(t, err)
 	err = m.Migrate(v - 1)

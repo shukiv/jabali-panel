@@ -139,6 +139,8 @@ func TestResellerPackagesCopiedRoundTripAndResync(t *testing.T) {
 	base.MaxBackups = 0
 	base.ScheduledBackupsEnabled = false
 	base.MaxBackupSchedules = 0
+	base.FpmMaxChildrenCap = 0
+	base.FpmWorkerMemMb = 0
 	base.AllowedBackupDestinationKinds = ""
 	base.BackupRetentionPolicy = ""
 	base.CGIEnabled = false
@@ -152,8 +154,6 @@ func TestResellerPackagesCopiedRoundTripAndResync(t *testing.T) {
 	base.EgressSSHOut = false
 	base.EgressSSHOutCIDRs = ""
 	base.EgressICMP = false
-	base.FpmMaxChildrenCap = 0
-	base.FpmWorkerMemMb = 0
 	base.FpmUserCanEdit = false
 	base.FpmAdvancedMode = false
 	base.FpmVersionDefaults = ""
@@ -171,6 +171,7 @@ func TestResellerPackagesCopiedRoundTripAndResync(t *testing.T) {
 	require.NoError(t, err)
 	var reread models.HostingPackage
 	require.NoError(t, gdb.First(&reread, "id = ?", got.ID).Error)
+	require.False(t, reread.CreatedAt.IsZero(), "derived package retains its insert creation time")
 	for field, class := range packageops.ResellerFieldClasses {
 		if class == packageops.Copied {
 			require.True(t, reflect.DeepEqual(p1aField(base, field), p1aField(&reread, field)), "copied field %s differs: base=%#v derived=%#v", field, p1aField(base, field), p1aField(&reread, field))

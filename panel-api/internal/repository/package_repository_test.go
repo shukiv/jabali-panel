@@ -2,7 +2,11 @@ package repository
 
 import (
 	"context"
+	"database/sql/driver"
+	"fmt"
 	"regexp"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +18,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 )
 
 func newMockPackageDB(t *testing.T) (*gorm.DB, sqlmock.Sqlmock, *sql.DB) {
@@ -208,6 +213,107 @@ func TestPackage_Create_PersistsExplicitWebmailFalse(t *testing.T) {
 		"webmail_enabled must appear in the INSERT (not omitted for the DB default)")
 	require.False(t, p.WebmailEnabled,
 		"GORM must not substitute a default:1 tag for an explicit false on create")
+}
+
+func TestPackage_CreateResellerPackage_PersistsZeroDefaultTaggedCopiedFields(t *testing.T) {
+	queryMatcher := sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+		if expected != "reseller_package_update" {
+			return sqlmock.QueryMatcherRegexp.Match(expected, actual)
+		}
+		setStart := strings.Index(actual, " SET ")
+		whereStart := strings.Index(actual, " WHERE ")
+		if setStart < 0 || whereStart <= setStart {
+			return fmt.Errorf("UPDATE lacks a parseable SET clause: %s", actual)
+		}
+		setClause := strings.NewReplacer("`", "", " ", "").Replace(actual[setStart+5 : whereStart])
+		for _, column := range []string{"max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call", "updated_at"} {
+			if !regexp.MustCompile(regexp.QuoteMeta(column) + `=\?`).MatchString(setClause) {
+				return fmt.Errorf("UPDATE SET clause does not write %s: %s", column, setClause)
+			}
+		}
+		for _, column := range []string{"id", "created_at"} {
+			if regexp.MustCompile(`(?:^|,)` + regexp.QuoteMeta(column) + `=`).MatchString(setClause) {
+				return fmt.Errorf("UPDATE SET clause must not write %s: %s", column, setClause)
+			}
+		}
+		return nil
+	})
+	raw, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(queryMatcher))
+	require.NoError(t, err)
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT VERSION()")).
+		WillReturnRows(sqlmock.NewRows([]string{"VERSION()"}).AddRow("10.11.6-MariaDB"))
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: raw, SkipInitializeWithVersion: false}),
+		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	defer raw.Close()
+	const resellerID = "01HXRESELLER000000000000001"
+	const baseID = "01HXBASEPACKAGE00000000000001"
+	const derivedID = "01HXDERIVEDPACKAGE0000000000001"
+	createdAt := time.Now().UTC().Truncate(time.Microsecond)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs(resellerID, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow(resellerID, true, false))
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY .* LIMIT \\?").
+		WithArgs(baseID, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(baseID))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `reseller_packages` WHERE reseller_id = \\? AND package_id = \\?").
+		WithArgs(resellerID, baseID).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `hosting_packages` WHERE owner_reseller_id = \\?").
+		WithArgs(resellerID).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectExec("INSERT INTO `hosting_packages`").WillReturnResult(sqlmock.NewResult(0, 1))
+	updateArgs := resellerPackageUpdateArgs(t, derivedID)
+	mock.ExpectExec("reseller_package_update").WithArgs(updateArgs...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? AND `hosting_packages`\\.`id` = \\? ORDER BY .* LIMIT \\?").
+		WithArgs(derivedID, derivedID, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call"}).AddRow(derivedID, createdAt, 0, 0, 0, 0))
+	mock.ExpectCommit()
+
+	ownerID := resellerID
+	baseOwnerID := baseID
+	created, err := NewPackageRepository(db).(ResellerPackageCreator).CreateResellerPackage(context.Background(), resellerID, baseID,
+		func(*models.HostingPackage, string) (*models.HostingPackage, error) {
+			return &models.HostingPackage{ID: derivedID, Name: "derived", OwnerResellerID: &ownerID, BasePackageID: &baseOwnerID}, nil
+		})
+	require.NoError(t, err)
+	require.Zero(t, created.MaxBackupSchedules)
+	require.Zero(t, created.FpmMaxChildrenCap)
+	require.Zero(t, created.FpmWorkerMemMb)
+	require.Zero(t, created.RedisKeysPerCall)
+	require.False(t, created.CreatedAt.IsZero())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func resellerPackageUpdateArgs(t *testing.T, id string) []driver.Value {
+	t.Helper()
+	parsed, err := schema.Parse(&models.HostingPackage{}, &sync.Map{}, schema.NamingStrategy{})
+	require.NoError(t, err)
+	args := make([]driver.Value, 0, len(parsed.Fields)-2)
+	for _, field := range parsed.Fields {
+		switch field.DBName {
+		case "id", "created_at":
+			continue
+		case "updated_at":
+			args = append(args, nonZeroTimeArgument{})
+		case "max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call":
+			args = append(args, int64(0))
+		default:
+			args = append(args, sqlmock.AnyArg())
+		}
+	}
+	args = append(args, id)
+	return args
+}
+
+type nonZeroTimeArgument struct{}
+
+func (nonZeroTimeArgument) Match(value driver.Value) bool {
+	createdAt, ok := value.(time.Time)
+	return ok && !createdAt.IsZero()
 }
 
 // GH #454: the tenant-backup entitlement columns were added to the model + API

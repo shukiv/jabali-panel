@@ -209,7 +209,16 @@ func (r *packageRepo) CreateResellerPackage(ctx context.Context, resellerID, bas
 		if err != nil {
 			return err
 		}
+		// GORM's create callback substitutes a default: tag for a zero field and writes it back; this snapshot preserves the derived values for the UPDATE.
+		want := *p
 		if err := tx.Select("*").Create(p).Error; err != nil {
+			return translate(err)
+		}
+		// HostingPackage has no associations; Select("*") would save them if one is added.
+		if err := tx.Model(&models.HostingPackage{ID: p.ID}).Select("*").Omit("id", "created_at").Updates(&want).Error; err != nil {
+			return translate(err)
+		}
+		if err := tx.First(p, "id = ?", p.ID).Error; err != nil {
 			return translate(err)
 		}
 		created = p
