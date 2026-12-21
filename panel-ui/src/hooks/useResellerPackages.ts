@@ -79,7 +79,7 @@ export function resellerPackageError(err: unknown, t: TFunction): PackageError {
     return { field, message: t(`customers.packages.errors.${code}`) };
   if (messageCodes.has(code))
     return {
-      message: t(`customers.packages.errors.${code}`, { count: data?.users ?? 0 }),
+      message: t(`customers.packages.errors.${code}`, { users: data?.users ?? 0 }),
     };
   return {
     message:

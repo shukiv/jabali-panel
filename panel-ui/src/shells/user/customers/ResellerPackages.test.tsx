@@ -195,6 +195,22 @@ describe("reseller packages", () => {
     );
   });
 
+  it("says how many customers block a refused delete", async () => {
+    del.mockRejectedValue(rejection(409, { error: "package_in_use", users: 3 }));
+    mount();
+    const row = (await screen.findByText("Mine 1")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const confirm = vi.mocked(feedback.modal.confirm);
+    const options = confirm.mock.calls.at(-1)?.[0] as { onOk?: () => unknown };
+    await options.onOk?.();
+    await waitFor(() =>
+      expect(feedback.message.error).toHaveBeenCalledWith(
+        "3 customers are on this package. Move them to another package first.",
+      ),
+    );
+  });
+
   it("fills the form from the picked base and applies its ceilings", async () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "New package" }));
