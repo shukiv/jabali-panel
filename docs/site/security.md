@@ -300,7 +300,7 @@ is picked up on the next reconciler pass, within a minute.
 - **Linux Malware Detect (LMD) 2.0** — native HEX, MD5 and SHA-256 scanner with the rfxn signature pack. It replaced ClamAV, which was removed.
 - Jabali keeps a short list of signatures with known false positives switched off (currently one that matches `wp-config.php` files with a long line before the WordPress header, as Plesk WP Toolkit writes them); it adds them to `/usr/local/maldetect/ignore_sigs` on every update, and the admin's own lines there are kept.
 - **WordPress boot files stay in place** — when the scanner quarantines `wp-config.php`, `wp-settings.php`, `wp-load.php` or `index.php` in a WordPress root, Jabali puts it back unchanged, with its owner and mode, and sends a critical alert. Other files stay in quarantine. The same file is not put back again within 6 hours.
-- **LMD real-time monitor** — `jabali-maldet-monitor.service`, opt-in (default off, mig 000082); apply-then-persist toggle.
+- **LMD real-time monitor** — `jabali-maldet-monitor.service` is on by default since this release; existing servers are turned on once by the shipping update. It is capped at `CPUQuota=50%` and `MemoryMax=512M`. Turn it off with the Malware page Settings toggle or `jabali malware settings set --realtime off`; later updates do not turn it back on.
 - **YARA-X** (`yr`) — pattern matching for LMD: the rfxn rule pack, the signature-base (Neo23x0) rules, and rules the admin uploads.
 - **mail-yara-async** — async post-delivery JMAP-poll YARA scan; NOT MtaHook/MtaMilter.
 - **Quarantine-rate circuit breaker** — the scanner trips a breaker if the quarantine rate spikes, so a bad signature can't quarantine a tenant's whole tree in a runaway loop.
