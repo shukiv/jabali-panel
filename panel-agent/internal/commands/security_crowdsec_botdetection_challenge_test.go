@@ -534,3 +534,85 @@ func TestBotDetectionApplyOn_RollbackRestoresExempt(t *testing.T) {
 		t.Fatal("a new exempt config was left behind after a failed validation")
 	}
 }
+
+// Turning detection off with a failed validation puts every file back,
+// the exempt config included: the restored acquis still names it.
+func TestBotDetectionApplyOff_RollbackRestoresExempt(t *testing.T) {
+	e := newChallengeEnv(t, "1.8.3")
+	const oldExempt = "name: crowdsecurity/jabali-bot-exempt\n# previous\n"
+	const oldAcquis = "appsec_configs:\n  - crowdsecurity/jabali-appsec\n  - crowdsecurity/jabali-bot-exempt\n"
+	e.write(botExemptConfigPath, oldExempt)
+	e.write(appsecAcquisPath, oldAcquis)
+	oldAppsec, _ := e.read(appsecRulePath)
+	e.fail["crowdsec -t"] = true
+
+	if _, err := botDetectionApplyOff(context.Background(), "off", nil); err == nil {
+		t.Fatal("want an error when crowdsec -t fails")
+	}
+	if got, ok := e.read(botExemptConfigPath); !ok || got != oldExempt {
+		t.Fatalf("exempt config = %q (exists %v), want the previous bytes", got, ok)
+	}
+	if got, _ := e.read(appsecAcquisPath); got != oldAcquis {
+		t.Fatalf("acquis = %q, want the previous bytes", got)
+	}
+	if got, _ := e.read(appsecRulePath); got != oldAppsec {
+		t.Fatal("jabali-appsec was not restored")
+	}
+	if e.ran("systemctl restart crowdsec") {
+		t.Fatal("crowdsec was restarted after a failed validation")
+	}
+}
+
+// A page directory that group or others can write is refused: whoever can
+// write it could swap the page CrowdSec publishes.
+func TestBotDetectionChallengePageDir_RefusesGroupOrOtherWritable(t *testing.T) {
+	mkPageDir := func(t *testing.T, mode os.FileMode) {
+		t.Helper()
+		dir := filepath.Dir(challengePagePath)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Chmod: the mode must not depend on the umask.
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range []os.FileMode{0o775, 0o757} {
+		t.Run("refresh "+mode.String(), func(t *testing.T) {
+			e := newChallengeEnv(t, "1.8.3")
+			mkPageDir(t, mode)
+			if _, err := e.refresh(strPtr(testChallengePage)); err == nil || !strings.Contains(err.Error(), "is writable by group or others") {
+				t.Fatalf("err = %v, want the directory's mode refused", err)
+			}
+			if _, ok := e.read(challengePagePath); ok {
+				t.Fatal("the page was written into a directory others can write")
+			}
+			if _, ok := e.read(botExemptConfigPath); ok {
+				t.Fatal("the exempt config was written though the page was refused")
+			}
+		})
+		t.Run("write "+mode.String(), func(t *testing.T) {
+			e := newChallengeEnv(t, "1.8.3")
+			mkPageDir(t, mode)
+			if err := writeChallengePage(testChallengePage); err == nil || !strings.Contains(err.Error(), "is writable by group or others") {
+				t.Fatalf("err = %v, want the directory's mode refused", err)
+			}
+			if _, ok := e.read(challengePagePath); ok {
+				t.Fatal("the page was written into a directory others can write")
+			}
+		})
+	}
+	t.Run("0755 passes", func(t *testing.T) {
+		e := newChallengeEnv(t, "1.8.3")
+		mkPageDir(t, 0o755)
+		if err := writeChallengePage(testChallengePage); err != nil {
+			t.Fatal(err)
+		}
+		if reloaded, err := e.refresh(strPtr(testChallengePage2)); err != nil || !reloaded {
+			t.Fatalf("refresh: reloaded = %v, err = %v", reloaded, err)
+		}
+		if got, _ := e.read(challengePagePath); got != testChallengePage2 {
+			t.Fatalf("page = %q, want the new page", got)
+		}
+	})
+}

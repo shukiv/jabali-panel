@@ -328,6 +328,8 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 func botDetectionApplyOff(ctx context.Context, geoMode string, countries []string) (any, error) {
 	prevAcquis, hadAcquis := readFileOK(appsecAcquisPath)
 	prevAppsec, hadAppsec := readFileOK(appsecRulePath)
+	// Read before the remove: the previous acquis still names this config.
+	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
 
 	if err := writeAppsecFile(appsecRulePath, renderJabaliAppsec(geoMode, countries, "off", "all")); err != nil {
 		return nil, err
@@ -339,7 +341,7 @@ func botDetectionApplyOff(ctx context.Context, geoMode string, countries []strin
 		return nil, csInternal("remove bot-exempt config", err)
 	}
 	if verr := validateCrowdsecConfig(ctx); verr != nil {
-		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, nil, false)
+		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, prevExempt, hadExempt)
 		return nil, csInternal("crowdsec -t after disabling bot detection", verr)
 	}
 	if err := restartCrowdsec(ctx); err != nil {
@@ -477,9 +479,10 @@ func challengePageOnDiskValid() bool {
 }
 
 // checkChallengePageDir refuses a page directory that is not a real directory
-// owned by root. CrowdSec publishes the page to every challenged visitor and
-// follows symlinks, so a symlink in the directory's place, or a directory
-// another account controls, could publish any file CrowdSec can read.
+// owned by root, or that group or others can write. CrowdSec publishes the
+// page to every challenged visitor and follows symlinks, so a symlink in the
+// directory's place, or a directory another account controls or can write,
+// could publish any file CrowdSec can read.
 func checkChallengePageDir() error {
 	dir := filepath.Dir(challengePagePath)
 	fi, err := os.Lstat(dir)
@@ -491,6 +494,9 @@ func checkChallengePageDir() error {
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != challengePageDirUID {
 		return fmt.Errorf("%s is not owned by root", dir)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by group or others", dir)
 	}
 	return nil
 }
