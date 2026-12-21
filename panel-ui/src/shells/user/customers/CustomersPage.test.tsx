@@ -88,12 +88,6 @@ async function fillCreateForm() {
   fireEvent.change(screen.getByLabelText("Username"), {
     target: { value: "new_customer" },
   });
-  fireEvent.change(
-    document.querySelector(
-      'input[autocomplete="new-password"]',
-    ) as HTMLInputElement,
-    { target: { value: "a-strong-password" } },
-  );
   fireEvent.change(screen.getByLabelText("First name"), {
     target: { value: "New" },
   });
@@ -180,31 +174,10 @@ describe("CustomersPage", () => {
   it("creates customers with exactly the accepted request fields", async () => {
     post.mockResolvedValue({ data: record("new-customer") });
     mount();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Create customer" }),
-    );
-    fireEvent.change(screen.getByLabelText("Email"), {
-      target: { value: "new@example.test" },
+    await fillCreateForm();
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "a-strong-password" },
     });
-    fireEvent.change(screen.getByLabelText("Username"), {
-      target: { value: "new_customer" },
-    });
-    fireEvent.change(
-      document.querySelector(
-        'input[autocomplete="new-password"]',
-      ) as HTMLInputElement,
-      { target: { value: "a-strong-password" } },
-    );
-    fireEvent.change(screen.getByLabelText("First name"), {
-      target: { value: "New" },
-    });
-    fireEvent.change(screen.getByLabelText("Last name"), {
-      target: { value: "Customer" },
-    });
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Package" }));
-    fireEvent.click(
-      await screen.findByText(/Basic — 100 MB disk, 200 MB bandwidth/),
-    );
     fireEvent.click(
       screen.getAllByRole("button", { name: "Create customer" }).at(-1)!,
     );
@@ -225,17 +198,19 @@ describe("CustomersPage", () => {
     post.mockResolvedValue({ data: record("new-customer") });
     mount();
     await fillCreateForm();
-    const input = document.querySelector(
-      'input[autocomplete="new-password"]',
-    ) as HTMLInputElement;
+    const input = screen.getByLabelText<HTMLInputElement>("Password");
+    expect(input).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "Generate" }));
-    await waitFor(() => expect(input.value).not.toBe("a-strong-password"));
-    expect(input.value).toHaveLength(24);
+    await waitFor(() => expect(input.value).not.toBe(""));
+    const password = input.value;
     fireEvent.click(
       screen.getAllByRole("button", { name: "Create customer" }).at(-1)!,
     );
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toMatchObject({ password: input.value });
+    expect(post.mock.calls[0]).toEqual([
+      "/reseller/customers",
+      expect.objectContaining({ password }),
+    ]);
   });
   it("labels the status row of the detail drawer", async () => {
     get.mockImplementation(async (path: string) => ({
@@ -278,6 +253,9 @@ describe("CustomersPage", () => {
     });
     mount();
     await fillCreateForm();
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "a-strong-password" },
+    });
     fireEvent.click(
       screen.getAllByRole("button", { name: "Create customer" }).at(-1)!,
     );

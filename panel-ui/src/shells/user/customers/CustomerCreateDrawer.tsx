@@ -132,7 +132,7 @@ export function CustomerCreateDrawer({
         >
           <Input autoComplete="username" />
         </Form.Item>
-        <Form.Item label={t("customers.password")} required>
+        <Form.Item label={t("customers.password")} htmlFor="password" required>
           <Space.Compact style={{ width: "100%" }}>
             {/* Form.Item binds its direct child, so the input needs its own. */}
             <Form.Item
