@@ -295,6 +295,7 @@ func listBundleRules(dir string) ([]bundleRule, error) {
 			return nil, fmt.Errorf("resolve bundle rule source %s: %w", f, err)
 		}
 		source = filepath.ToSlash(source)
+		trial := strings.HasPrefix(source, "pending/")
 		for i, line := range strings.Split(string(data), "\n") {
 			var name string
 			if m := ruleArgRe.FindStringSubmatch(line); m != nil {
@@ -306,10 +307,13 @@ func listBundleRules(dir string) ([]bundleRule, error) {
 			} else {
 				continue
 			}
-			// The source path and 1-based line number form the renderer's
-			// override key. Keep marked trial lines visible in the list.
-			full := source + "#" + strconv.Itoa(i+1) + " " + name
-			out = append(out, bundleRule{Name: full, SourceFile: source})
+			var key string
+			if trial {
+				key = reconciler.SnuffleupagusTrialRuleKey(f, i+1)
+			} else {
+				key = source + "#" + strconv.Itoa(i+1)
+			}
+			out = append(out, bundleRule{Name: key + " " + name, SourceFile: source})
 		}
 	}
 	return out, nil

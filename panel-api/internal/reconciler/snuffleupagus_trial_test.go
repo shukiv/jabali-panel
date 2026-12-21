@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestSnuffleupagusTrialModesAndOrder(t *testing.T) {
 
 func TestSnuffleupagusTrialDropsAreLogOnly(t *testing.T) {
 	withRepoBundle(t, true)
-	alias := regexp.MustCompile(`\.alias\("trial:pending/[^/" ]+\.rules#[1-9][0-9]*"\)\.drop\(\)\.simulation\(\);$`)
+	alias := regexp.MustCompile(`\.alias\("trial:[^/" ]+\.rules#[1-9][0-9]*"\)\.drop\(\)\.simulation\(\);$`)
 	for _, mode := range []models.SnuffleupagusMode{models.SnuffleupagusModeSimulation, models.SnuffleupagusModeEnforce} {
 		t.Run(string(mode), func(t *testing.T) {
 			_, trial, _ := strings.Cut(render(t, mode, nil), trialHeader)
@@ -56,7 +55,7 @@ func TestSnuffleupagusTrialDropsAreLogOnly(t *testing.T) {
 				if strings.HasPrefix(line, "sp.disable_function.") && !strings.HasSuffix(line, ".allow();") {
 					drops++
 					if !alias.MatchString(line) {
-						t.Errorf("trial drop lacks a pending source alias or simulation suffix: %s", line)
+						t.Errorf("trial drop lacks a trial key alias or simulation suffix: %s", line)
 					}
 				}
 			}
@@ -93,7 +92,7 @@ func TestSnuffleupagusTrialNoMarker(t *testing.T) {
 			t.Errorf("trial must skip %s", line)
 		}
 	}
-	if !strings.Contains(rendered, "\n"+iniSet+`.value("include_path").alias("trial:pending/`) {
+	if !strings.Contains(rendered, "\n"+iniSet+`.value("include_path").alias("trial:00-base.rules#`) {
 		t.Error("the unmarked include_path drop must run in trial mode")
 	}
 }
@@ -132,10 +131,10 @@ func TestSnuffleupagusTrialDirectiveHandling(t *testing.T) {
 	_, trial, _ := strings.Cut(render(t, models.SnuffleupagusModeEnforce, nil), trialHeader)
 	for _, want := range []string{
 		"# SKIPPED trial (has alias): " + prefixed,
-		`sp.disable_function.function("test").alias("trial:pending/00-base.rules#2").drop().simulation();`,
+		`sp.disable_function.function("test").alias("trial:00-base.rules#2").drop().simulation();`,
 		"# SKIPPED trial (not a function rule): " + global,
 		"# SKIPPED trial (trial: no): " + adjacent,
-		`sp.disable_function.function("separated").alias("trial:pending/00-base.rules#8").drop().simulation();`,
+		`sp.disable_function.function("separated").alias("trial:00-base.rules#8").drop().simulation();`,
 	} {
 		if !strings.Contains(trial, "\n"+want+"\n") {
 			t.Errorf("trial lacks %q, got %q", want, trial)
@@ -146,30 +145,26 @@ func TestSnuffleupagusTrialDirectiveHandling(t *testing.T) {
 	}
 }
 
-func TestSnuffleupagusTrialOverrideUsesPendingPrefix(t *testing.T) {
-	withRepoBundle(t, true)
-	data, err := os.ReadFile(filepath.Join(repoSnufBundle, "pending", "00-base.rules"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var key string
-	for i, line := range strings.Split(string(data), "\n") {
-		if line == trialBaseDrop+".drop();" {
-			key = "00-base.rules#" + strconv.Itoa(i+1)
-			break
-		}
-	}
-	if key == "" {
-		t.Fatal("missing base trial fixture rule in the repo bundle")
-	}
-	const disabled = "\n# DISABLED by operator: " + trialBaseDrop + ".drop();\n"
-	enabled := "\n" + trialBaseDrop + `.alias("trial:pending/` + key + `").drop().simulation();` + "\n"
-	for _, name := range []string{"pending/" + key, "pending/" + key + " sp.disable_function:putenv", key + " sp.disable_function:putenv"} {
-		t.Run(name, func(t *testing.T) {
-			rendered := render(t, models.SnuffleupagusModeEnforce, []models.SnuffleupagusRuleOverride{{RuleName: name}})
-			wantDisabled := strings.HasPrefix(name, "pending/")
-			if strings.Contains(rendered, disabled) != wantDisabled || strings.Contains(rendered, enabled) == wantDisabled {
-				t.Errorf("override %q: trial disabled should be %v", name, wantDisabled)
+func TestSnuffleupagusTrialOverrideUsesDistinctKey(t *testing.T) {
+	const active = `sp.disable_function.function("phpinfo").drop();`
+	const trial = trialBaseDrop + ".drop();"
+	useSnuffleupagusTrialBundle(t, map[string]string{"00-base.rules": active, "pending/00-base.rules": trial})
+	const key = "00-base.rules#1"
+	const trialEnabled = trialBaseDrop + `.alias("trial:00-base.rules#1").drop().simulation();`
+	for _, tc := range []struct {
+		name          string
+		active, trial string
+	}{
+		{"trial:" + key, active, "# DISABLED by operator: " + trial},
+		{"trial:" + key + " sp.disable_function:putenv", active, "# DISABLED by operator: " + trial},
+		{key + " sp.disable_function:phpinfo", "# DISABLED by operator: " + active, trialEnabled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered := render(t, models.SnuffleupagusModeEnforce, []models.SnuffleupagusRuleOverride{{RuleName: tc.name}})
+			for _, want := range []string{tc.active, tc.trial} {
+				if !strings.Contains(rendered, "\n"+want+"\n") {
+					t.Errorf("expected rendered line %q in:\n%s", want, rendered)
+				}
 			}
 		})
 	}

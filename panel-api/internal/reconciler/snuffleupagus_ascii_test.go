@@ -67,7 +67,7 @@ func TestRenderActiveRules_IsASCII(t *testing.T) {
 		SetAt:    time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 	}}
 	for _, mode := range []models.SnuffleupagusMode{models.SnuffleupagusModeSimulation, models.SnuffleupagusModeEnforce} {
-		out, err := renderActiveRules(mode, overrides)
+		out, err := (&SnuffleupagusReconciler{}).renderActiveRules(mode, overrides)
 		if err != nil {
 			t.Fatalf("renderActiveRules(%s): %v", mode, err)
 		}
@@ -89,7 +89,7 @@ func TestSnuffleupagusRenderActiveRules_EnforcedBase(t *testing.T) {
 	snufBundleDir = repoSnufBundle
 	t.Cleanup(func() { snufBundleDir = prev })
 
-	out, err := renderActiveRules(models.SnuffleupagusModeEnforce, nil)
+	out, err := (&SnuffleupagusReconciler{}).renderActiveRules(models.SnuffleupagusModeEnforce, nil)
 	if err != nil {
 		t.Fatalf("renderActiveRules(enforce): %v", err)
 	}

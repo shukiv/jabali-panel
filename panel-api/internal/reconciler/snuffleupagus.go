@@ -56,8 +56,9 @@ var (
 
 // SnuffleupagusReconciler renders the active.rules file from DB state.
 type SnuffleupagusReconciler struct {
-	Repo  repository.SnuffleupagusRepository
-	Agent agent.AgentInterface
+	Repo      repository.SnuffleupagusRepository
+	Agent     agent.AgentInterface
+	BundleDir string // empty uses the installed bundle paths
 }
 
 // Reconcile renders the active rules file based on state + overrides.
@@ -72,7 +73,7 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("list overrides: %w", err)
 	}
 
-	rendered, err := renderActiveRules(state.Mode, overrides)
+	rendered, err := r.renderActiveRules(state.Mode, overrides)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}
@@ -125,7 +126,7 @@ func diskSHAMatches(path, expected string) bool {
 // is enforced in every mode, with other active rules simulated in simulation
 // mode and enforced in enforce mode. Both modes append log-only trial rules
 // after the active rules. Operator overrides comment out individual rules.
-func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.SnuffleupagusRuleOverride) ([]byte, error) {
+func (r *SnuffleupagusReconciler) renderActiveRules(mode models.SnuffleupagusMode, overrides []models.SnuffleupagusRuleOverride) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("# Jabali Snuffleupagus active rules -- RENDERED, do not edit.\n")
 	buf.WriteString(fmt.Sprintf("# mode=%s rendered_at=%s\n\n", mode, time.Now().UTC().Format(time.RFC3339)))
@@ -138,9 +139,12 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 	off := mode == models.SnuffleupagusModeOff
 
 	// Concat bundle files in numeric prefix order.
-	bundleDir := snufBundleDir
-	if _, err := os.Stat(bundleDir); err != nil {
-		bundleDir = snufFallbackBundle
+	bundleDir := r.BundleDir
+	if bundleDir == "" {
+		bundleDir = snufBundleDir
+		if _, err := os.Stat(bundleDir); err != nil {
+			bundleDir = snufFallbackBundle
+		}
 	}
 	// Top-level files supply the active rules. Pending files are handled below.
 	files, err := filepath.Glob(filepath.Join(bundleDir, "*.rules"))
@@ -148,10 +152,8 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 		return nil, err
 	}
 	sort.Strings(files)
-	// GH #676: set of operator-disabled directive lines. RuleName is
-	// "<base>#<line> <sp...>" (see listBundleRules); the "<base>#<line>" prefix
-	// pins the exact directive to drop. The renderer used to emit every line and
-	// only APPEND a note, so a "disabled" rule stayed fully active.
+	// RuleName starts with <file>#<line> for active rules or
+	// trial:<file>#<line> for trial rules, followed by a display name.
 	disabledLines := map[string]bool{}
 	for _, ov := range overrides {
 		if !ov.Enabled {
@@ -219,6 +221,11 @@ func renderActiveRules(mode models.SnuffleupagusMode, overrides []models.Snuffle
 	return buf.Bytes(), nil
 }
 
+// SnuffleupagusTrialRuleKey identifies a trial line in rule names and log aliases.
+func SnuffleupagusTrialRuleKey(file string, line int) string {
+	return "trial:" + filepath.Base(file) + "#" + strconv.Itoa(line)
+}
+
 func renderTrialRules(buf *bytes.Buffer, bundleDir string, disabledLines map[string]bool, activeEvalBlacklist bool) error {
 	files, err := filepath.Glob(filepath.Join(bundleDir, "pending", "*.rules"))
 	if err != nil {
@@ -244,7 +251,7 @@ func renderTrialRules(buf *bytes.Buffer, bundleDir string, disabledLines map[str
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
-			key := source + "#" + strconv.Itoa(i+1)
+			key := SnuffleupagusTrialRuleKey(file, i+1)
 			functionRule := strings.HasPrefix(line, "sp.disable_function.")
 			dropSuffix := ".drop();"
 			if strings.HasSuffix(line, ".drop().simulation();") {
@@ -262,7 +269,7 @@ func renderTrialRules(buf *bytes.Buffer, bundleDir string, disabledLines map[str
 				if strings.Contains(line, ".alias(") {
 					line = "# SKIPPED trial (has alias): " + line
 				} else {
-					line = strings.TrimSuffix(line, dropSuffix) + fmt.Sprintf(".alias(%+q).drop().simulation();", "trial:"+key)
+					line = strings.TrimSuffix(line, dropSuffix) + fmt.Sprintf(".alias(%+q).drop().simulation();", key)
 				}
 			case trialEvalBlacklistRe.MatchString(line):
 				if activeEvalBlacklist {
