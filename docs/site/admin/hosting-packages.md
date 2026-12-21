@@ -2,6 +2,8 @@
 
 Packages with unlimited disk or bandwidth cannot be offered by resellers.
 
+Resellers can make their own, lower packages from the packages you allow them. Those are not listed here; see [Resellers](./users.md#resellers).
+
 `/jabali-admin/packages`. A **Package** is a bundle of quotas and limits assigned to a user.
 
 ## Fields

@@ -1,6 +1,6 @@
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
@@ -12,7 +12,7 @@ import type { AdminReseller } from "../../../hooks/useAdminReseller";
 import { AdminResellerCard } from "./AdminResellerCard";
 
 const mocked = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn>; put: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
-const plain = { is_reseller: false, parent: null, quota: { max_accounts: 0, max_disk_mb: 0, max_bandwidth_mb: 0 }, allocated: { accounts: 0, disk_mb: 0, bandwidth_mb: 0 }, allowed_packages: [], customers: [] };
+const plain = { is_reseller: false, parent: null, quota: { max_accounts: 0, max_disk_mb: 0, max_bandwidth_mb: 0 }, allocated: { accounts: 0, disk_mb: 0, bandwidth_mb: 0 }, allowed_packages: [], own_packages: [], customers: [] };
 const reseller = { ...plain, is_reseller: true, quota: { max_accounts: 5, max_disk_mb: 100, max_bandwidth_mb: 200 }, allocated: { accounts: 3, disk_mb: 20, bandwidth_mb: 50 }, allowed_packages: [], customers: [] };
 
 afterEach(() => { cleanup(); mocked.get.mockReset(); mocked.post.mockReset(); mocked.put.mockReset(); mocked.delete.mockReset(); });
@@ -71,5 +71,22 @@ describe("AdminResellerCard", () => {
 
     await waitFor(() => expect(mocked.delete).toHaveBeenCalledWith("/admin/users/01J5USER0000000000000000009/reseller/customers/01J5USER0000000000000000001"));
     await waitFor(() => expect(feedback.message.error).toHaveBeenCalledWith("x"));
+  });
+
+  it("lists the reseller's own packages with no action buttons", async () => {
+    const own = { id: "01J5PKG00000000000000000001", name: "Mine 1", base_package_id: "01J5PKG00000000000000000009", base_package_name: "Starter", disk_quota_mb: 500, bandwidth_quota_mb: 700, max_domains: 1, max_email_accounts: 1, max_databases: 1, max_database_users: 1, max_ftp_accounts: 0, ssh_enabled: false, git_deploy_enabled: false, composer_enabled: false, customers: 2, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
+    renderCard({ ...reseller, own_packages: [own] });
+    const row = (await screen.findByText("Mine 1")).closest("tr");
+    if (!row) throw new Error("own package row was not rendered");
+    expect(within(row).getByText("Starter")).toBeInTheDocument();
+    expect(within(row).getByText("500 MB")).toBeInTheDocument();
+    expect(within(row).getByText("700 MB")).toBeInTheDocument();
+    expect(within(row).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByText("This reseller has made no packages")).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state when the reseller has no packages", async () => {
+    renderCard(reseller);
+    expect(await screen.findByText("This reseller has made no packages")).toBeInTheDocument();
   });
 });

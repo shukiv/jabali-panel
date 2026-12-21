@@ -21,10 +21,12 @@ import {
   type ResellerCustomer,
   resellerCustomerErrorMessage,
 } from "../../../hooks/useResellerCustomers";
+import { packageOptionGroups } from "./packageOptions";
 
 type Props = {
   open: boolean;
   packages: CustomerPackage[];
+  ownPackages: CustomerPackage[];
   onClose: () => void;
   onCreated: () => Promise<unknown>;
 };
@@ -36,6 +38,7 @@ const formatLimit = (value: number) => (value === 0 ? "∞" : `${value} MB`);
 export function CustomerCreateDrawer({
   open,
   packages,
+  ownPackages,
   onClose,
   onCreated,
 }: Props) {
@@ -156,10 +159,13 @@ export function CustomerCreateDrawer({
           rules={[{ required: true, message: t("customers.package_required") }]}
         >
           <Select
-            options={packages.map((pkg) => ({
-              value: pkg.id,
-              label: `${pkg.name} — ${formatLimit(pkg.disk_quota_mb)} disk, ${formatLimit(pkg.bandwidth_quota_mb)} bandwidth`,
-            }))}
+            options={packageOptionGroups(
+              packages,
+              ownPackages,
+              (pkg) =>
+                `${pkg.name} — ${formatLimit(pkg.disk_quota_mb)} disk, ${formatLimit(pkg.bandwidth_quota_mb)} bandwidth`,
+              t,
+            )}
           />
         </Form.Item>
         <Button type="primary" htmlType="submit" loading={create.isPending}>

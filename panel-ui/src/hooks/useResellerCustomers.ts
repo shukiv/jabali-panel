@@ -19,7 +19,17 @@ export type CustomerPackage = {
   name: string;
   disk_quota_mb: number;
   bandwidth_quota_mb: number;
+  max_domains: number;
+  max_email_accounts: number;
+  max_databases: number;
+  max_database_users: number;
+  max_ftp_accounts: number;
+  ssh_enabled: boolean;
+  git_deploy_enabled: boolean;
+  composer_enabled: boolean;
 };
+
+export const quotaLabel = (value: number) => (value === 0 ? "∞" : `${value} MB`);
 
 export type ResellerOverview = {
   quota: Quota;

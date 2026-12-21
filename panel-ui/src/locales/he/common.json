@@ -795,7 +795,69 @@
     "unsuspended": "ההשהיה של הלקוח בוטלה",
     "password_reset": "הסיסמה אופסה",
     "names_updated": "שם הלקוח עודכן",
-    "impersonation_started": "כעת פועלים בתור הלקוח הזה"
+    "impersonation_started": "כעת פועלים בתור הלקוח הזה",
+    "packages": {
+      "tab_customers": "לקוחות",
+      "tab_packages": "חבילות",
+      "new": "חבילה חדשה",
+      "new_title": "חבילה חדשה",
+      "edit_title": "עריכת חבילה",
+      "limit_reached": "אפשר להחזיק עד 20 חבילות",
+      "edit": "עריכה",
+      "save": "שמירה",
+      "delete_in_use_tooltip": "יש להעביר קודם את הלקוחות שלה לחבילה אחרת",
+      "created": "החבילה נוצרה",
+      "updated": "החבילה נשמרה",
+      "deleted": "החבילה נמחקה",
+      "empty": "עדיין לא יצרת חבילות",
+      "name": "שם",
+      "name_required": "יש להזין שם באורך 1 עד 64 תווים",
+      "base": "חבילת בסיס",
+      "base_required": "יש לבחור חבילת בסיס",
+      "number_required": "יש להזין מספר",
+      "group_allowed": "חבילות זמינות",
+      "group_mine": "החבילות שלי",
+      "col": {
+        "disk": "נפח אחסון",
+        "bandwidth": "רוחב פס",
+        "domains": "דומיינים",
+        "mailboxes": "תיבות דואר",
+        "databases": "מסדי נתונים",
+        "customers": "לקוחות"
+      },
+      "fields": {
+        "disk": "נפח אחסון (MB)",
+        "bandwidth": "רוחב פס (MB)",
+        "domains": "דומיינים",
+        "mailboxes": "תיבות דואר",
+        "databases": "מסדי נתונים",
+        "database_users": "משתמשי מסד נתונים",
+        "ftp": "חשבונות FTP",
+        "ssh": "גישת SSH",
+        "git": "פריסה מ-Git",
+        "composer": "Composer"
+      },
+      "hints": {
+        "base": "בסיס: {{value}}",
+        "unlimited": "0 = ללא הגבלה",
+        "not_included": "0 = לא כלול",
+        "base_off": "כבוי בחבילת הבסיס"
+      },
+      "errors": {
+        "base_not_allowed": "חבילת הבסיס הזו אינה זמינה עבורך.",
+        "invalid_name": "יש להזין שם באורך 1 עד 64 תווים.",
+        "name_taken": "כבר יש לך חבילה בשם הזה.",
+        "above_base": "הערך לא יכול להיות גבוה מזה שבחבילת הבסיס.",
+        "not_finite": "נדרשת כאן מגבלה: אי אפשר להזין 0.",
+        "unlimited_not_allowed": "ללא הגבלה אפשרי רק כשחבילת הבסיס ללא הגבלה.",
+        "package_limit": "כבר יש לך 20 חבילות. יש למחוק אחת קודם.",
+        "package_in_use": "{{users}} לקוחות משויכים לחבילה הזו. יש להעביר אותם קודם לחבילה אחרת.",
+        "quota_disk": "הלקוחות בחבילה הזו יחרגו מהקצאת נפח האחסון שלך.",
+        "quota_bandwidth": "הלקוחות בחבילה הזו יחרגו מהקצאת רוחב הפס שלך.",
+        "reseller_suspended": "חשבון המשווק שלך מושהה.",
+        "not_found": "החבילה הזו כבר לא קיימת."
+      }
+    }
   },
   "impersonation": {
     "banner": "החשבון מוצג בתור {{username}} — הפעולות מתבצעות בשם המשתמש הזה ומתועדות.",
@@ -861,5 +923,18 @@
     "tab_settings": "הגדרות",
     "tab_logs": "יומנים",
     "tab_statistics": "סטטיסטיקות"
+  },
+  "adminuseroverview": {
+    "reseller": {
+      "own_packages": {
+        "title": "החבילות של המשווק",
+        "empty": "המשווק הזה לא יצר חבילות",
+        "name": "שם",
+        "base": "חבילת בסיס",
+        "disk": "נפח אחסון",
+        "bandwidth": "רוחב פס",
+        "customers": "לקוחות"
+      }
+    }
   }
 }

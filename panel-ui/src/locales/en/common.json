@@ -1575,7 +1575,16 @@
       "allowed_packages": "Allowed packages",
       "unlimited_disabled": "An unlimited package can't be given to a reseller's customers.",
       "attach_accounts": "Attach accounts",
-      "attach": "Attach selected accounts"
+      "attach": "Attach selected accounts",
+      "own_packages": {
+        "title": "Reseller's own packages",
+        "empty": "This reseller has made no packages",
+        "name": "Name",
+        "base": "Base package",
+        "disk": "Disk",
+        "bandwidth": "Bandwidth",
+        "customers": "Customers"
+      }
     }
   },
   "userreset2faaction": {
@@ -2292,7 +2301,69 @@
     "unsuspended": "Customer unsuspended",
     "password_reset": "Password reset",
     "names_updated": "Customer name updated",
-    "impersonation_started": "You are now acting as this customer"
+    "impersonation_started": "You are now acting as this customer",
+    "packages": {
+      "tab_customers": "Customers",
+      "tab_packages": "Packages",
+      "new": "New package",
+      "new_title": "New package",
+      "edit_title": "Edit package",
+      "limit_reached": "You can have at most 20 packages",
+      "edit": "Edit",
+      "save": "Save",
+      "delete_in_use_tooltip": "Move its customers to another package first",
+      "created": "Package created",
+      "updated": "Package saved",
+      "deleted": "Package deleted",
+      "empty": "You have made no packages yet",
+      "name": "Name",
+      "name_required": "Enter a name of 1 to 64 characters",
+      "base": "Base package",
+      "base_required": "Choose a base package",
+      "number_required": "Enter a number",
+      "group_allowed": "Allowed packages",
+      "group_mine": "My packages",
+      "col": {
+        "disk": "Disk",
+        "bandwidth": "Bandwidth",
+        "domains": "Domains",
+        "mailboxes": "Mailboxes",
+        "databases": "Databases",
+        "customers": "Customers"
+      },
+      "fields": {
+        "disk": "Disk (MB)",
+        "bandwidth": "Bandwidth (MB)",
+        "domains": "Domains",
+        "mailboxes": "Mailboxes",
+        "databases": "Databases",
+        "database_users": "Database users",
+        "ftp": "FTP accounts",
+        "ssh": "SSH access",
+        "git": "Git deploy",
+        "composer": "Composer"
+      },
+      "hints": {
+        "base": "Base: {{value}}",
+        "unlimited": "0 = unlimited",
+        "not_included": "0 = not included",
+        "base_off": "Switched off in the base package"
+      },
+      "errors": {
+        "base_not_allowed": "That base package is not available to you.",
+        "invalid_name": "Enter a name of 1 to 64 characters.",
+        "name_taken": "You already have a package with that name.",
+        "above_base": "This can't be higher than the base package.",
+        "not_finite": "This needs a limit: 0 is not allowed here.",
+        "unlimited_not_allowed": "Unlimited is allowed only when the base package is unlimited.",
+        "package_limit": "You already have 20 packages. Delete one first.",
+        "package_in_use": "{{users}} customers are on this package. Move them to another package first.",
+        "quota_disk": "The customers on this package would go over your disk allowance.",
+        "quota_bandwidth": "The customers on this package would go over your bandwidth allowance.",
+        "reseller_suspended": "Your reseller account is suspended.",
+        "not_found": "That package no longer exists."
+      }
+    }
   },
   "impersonation": {
     "banner": "Viewing as {{username}} — acting on this user’s behalf. Every action is logged.",

@@ -12,6 +12,7 @@ const prefixes = [
   "maildomainspage",
   "mailaway",
   "userdashboard.reseller_hint",
+  "adminuseroverview.reseller.own_packages",
 ];
 
 function atPath(value: LocaleValue, path: string): LocaleValue | undefined {

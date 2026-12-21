@@ -12,14 +12,22 @@ import { humanBytes } from "../../../utils/bytes";
 type Props = {
   customer: ResellerCustomer | null;
   packages: CustomerPackage[];
+  ownPackages: CustomerPackage[];
   onClose: () => void;
 };
 
-export function CustomerDetailDrawer({ customer, packages, onClose }: Props) {
+export function CustomerDetailDrawer({
+  customer,
+  packages,
+  ownPackages,
+  onClose,
+}: Props) {
   const { t } = useTranslation();
   const screens = Grid.useBreakpoint();
   const detail = useResellerCustomerDetail(customer?.id, !!customer);
-  const pkg = packages.find((item) => item.id === detail.data?.package_id);
+  const pkg = [...packages, ...ownPackages].find(
+    (item) => item.id === detail.data?.package_id,
+  );
   const usage = detail.data?.usage;
   const adminSuspended =
     !!detail.data?.suspended &&

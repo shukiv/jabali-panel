@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { rows, get, post, request, del, auth } = vi.hoisted(() => ({
@@ -60,7 +61,9 @@ function mount() {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <CustomersPage />
+      <MemoryRouter>
+        <CustomersPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -266,7 +269,9 @@ describe("CustomersPage", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <CustomersPage />
+        <MemoryRouter>
+          <CustomersPage />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     const row = await screen.findByRole("row", {
@@ -288,7 +293,9 @@ describe("CustomersPage", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <CustomersPage />
+        <MemoryRouter>
+          <CustomersPage />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     const row = await screen.findByRole("row", {
