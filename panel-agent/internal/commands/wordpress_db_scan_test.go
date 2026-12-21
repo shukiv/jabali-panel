@@ -258,14 +258,14 @@ func TestWPDBScan_RefusesSymlinkedConfig(t *testing.T) {
 
 // The scan session is not started unless all four tables are plain tables in
 // a local storage engine.
-func TestWPDBScan_RefusesViewsAndMissingTables(t *testing.T) {
+func TestWPDBScan_RefusesNonPlainTables(t *testing.T) {
 	root := wpSite(t, map[string]string{"wp-config.php": dbScanConfig})
 	for name, tables := range map[string]string{
-		"a view":          strings.Replace(dbPlainTables, dbRow("wp_options", "BASE TABLE", "InnoDB"), dbRow("wp_options", "VIEW", ""), 1),
-		"a view, engine":  strings.Replace(dbPlainTables, dbRow("wp_options", "BASE TABLE", "InnoDB"), dbRow("wp_options", "VIEW", "InnoDB"), 1),
-		"a remote engine": strings.Replace(dbPlainTables, dbRow("wp_posts", "BASE TABLE", "InnoDB"), dbRow("wp_posts", "BASE TABLE", "FEDERATED"), 1),
-		"a missing table": strings.Replace(dbPlainTables, dbRow("wp_usermeta", "BASE TABLE", "MyISAM"), "", 1),
-		"no tables":       "",
+		"not a base table":             strings.Replace(dbPlainTables, dbRow("wp_options", "BASE TABLE", "InnoDB"), dbRow("wp_options", "VIEW", ""), 1),
+		"not a base table, engine set": strings.Replace(dbPlainTables, dbRow("wp_options", "BASE TABLE", "InnoDB"), dbRow("wp_options", "VIEW", "InnoDB"), 1),
+		"a remote engine":              strings.Replace(dbPlainTables, dbRow("wp_posts", "BASE TABLE", "InnoDB"), dbRow("wp_posts", "BASE TABLE", "FEDERATED"), 1),
+		"a missing table":              strings.Replace(dbPlainTables, dbRow("wp_usermeta", "BASE TABLE", "MyISAM"), "", 1),
+		"no tables":                    "",
 	} {
 		calls := fakeMariaDBTables(t, tables, dbRow("site_url", "1", dbB64("home"), dbB64("https://evil.example")))
 		res, err := dbScan(t, root, false)
@@ -277,7 +277,7 @@ func TestWPDBScan_RefusesViewsAndMissingTables(t *testing.T) {
 
 // A statement refused during the scan (ERROR 1176) refuses the whole scan:
 // rows printed before the error are not reported.
-func TestWPDBScan_ViewErrorInScanRefuses(t *testing.T) {
+func TestWPDBScan_StatementErrorInScanRefuses(t *testing.T) {
 	root := wpSite(t, map[string]string{"wp-config.php": dbScanConfig})
 	calls := fakeMariaDB(t, "")
 	tables := execCommandContext
