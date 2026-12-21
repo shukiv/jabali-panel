@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
@@ -469,7 +471,6 @@ func repairOtherGroup(t *testing.T) int {
 			return g
 		}
 	}
-	t.Skip("the test user has no second group it can give a folder")
 	return -1
 }
 
@@ -489,7 +490,7 @@ func checkRepairDir(t *testing.T, p string, uid, gid int, mode uint32) {
 	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 		t.Fatalf("%s is not a folder", p)
 	}
-	if int(st.Uid) != uid || int(st.Gid) != gid || st.Mode&0o7777 != mode {
+	if int(st.Uid) != uid || (gid >= 0 && int(st.Gid) != gid) || st.Mode&0o7777 != mode {
 		t.Errorf("%s has %d:%d mode %#o, want %d:%d mode %#o", p, st.Uid, st.Gid, st.Mode&0o7777, uid, gid, mode)
 	}
 }
@@ -512,8 +513,12 @@ func TestWPRepair_MissingFileLeavesExistingFolderAlone(t *testing.T) {
 	if err := os.MkdirAll(css, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chown(css, -1, other); err != nil {
-		t.Fatal(err)
+	// On a single-group runner we can still check uid and mode. Only check
+	// group preservation when we can assign a distinct group first.
+	if other >= 0 {
+		if err := os.Chown(css, -1, other); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Chmod(css, 0o750); err != nil {
 		t.Fatal(err)
@@ -525,6 +530,9 @@ func TestWPRepair_MissingFileLeavesExistingFolderAlone(t *testing.T) {
 func TestWPRepair_MissingFoldersUnderWWWDataFolder(t *testing.T) {
 	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP})
 	other := repairOtherGroup(t)
+	if other < 0 {
+		t.Skip("the test user has no second group it can give a folder")
+	}
 	repairStubWWWDataGID(t, other)
 	inc := filepath.Join(root, "wp-includes")
 	if err := os.Chown(inc, -1, other); err != nil {
@@ -579,12 +587,45 @@ func TestWPRepair_MissingFileBehindFolderSymlink(t *testing.T) {
 	}
 }
 
+func TestWPRepair_RefusesSwappedFolder(t *testing.T) {
+	root := repairSetup(t, map[string]string{
+		"wp-includes/version.php":  versionPHP,
+		"wp-includes/sibling/keep": "untouched",
+	})
+	inc := filepath.Join(root, "wp-includes")
+	if err := os.Chmod(filepath.Join(inc, "sibling"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prev := wpRepairAfterMkdir
+	t.Cleanup(func() { wpRepairAfterMkdir = prev })
+	wpRepairAfterMkdir = func(parent int, name string) {
+		if err := unix.Renameat(parent, name, parent, "aside"); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Renameat(parent, "sibling", parent, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/new/x.php", []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || len(got.Files) != 1 || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Errorf("swapped folder: %+v %v", got, err)
+	}
+	dst := filepath.Join(inc, "new")
+	checkRepairDir(t, dst, os.Geteuid(), os.Getegid(), 0o700)
+	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 || entries[0].Name() != "keep" {
+		t.Errorf("unexpected contents after repair: %v %v", entries, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "keep")); err != nil || string(b) != "untouched" {
+		t.Errorf("existing file changed: %q %v", b, err)
+	}
+}
+
 func TestWPRepair_MissingFolderOwnershipRequests(t *testing.T) {
 	type request struct {
 		path     string
 		uid, gid int
 	}
-	uid, _ := repairAccountIDs()
+	uid, gid := repairAccountIDs()
 	// Distinct IDs let a single-group runner detect either wrong group choice.
 	parentGID := os.Getegid()
 	accountGID := parentGID + 2
@@ -610,9 +651,11 @@ func TestWPRepair_MissingFolderOwnershipRequests(t *testing.T) {
 			if err := os.Chmod(parent, mode); err != nil {
 				t.Fatal(err)
 			}
+			lookup, chown := wpRepairLookupUser, wpRepairFchown
 			var calls []request
 			wpRepairFchown = func(f *os.File, uid, gid int) error {
 				calls = append(calls, request{f.Name(), uid, gid})
+				checkRepairDir(t, f.Name(), os.Geteuid(), parentGID, wantMode)
 				// Stop before the file write would need the synthetic account group.
 				return syscall.EPERM
 			}
@@ -635,7 +678,18 @@ func TestWPRepair_MissingFolderOwnershipRequests(t *testing.T) {
 				t.Errorf("failed folder chown: %+v %v", got, err)
 			}
 			checkRepairDir(t, parent, os.Geteuid(), parentGID, 0o750|wantMode&syscall.S_ISGID)
-			checkRepairDir(t, child, os.Geteuid(), parentGID, wantMode)
+			if _, err := os.Lstat(child); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("failed chown left a directory: %v", err)
+			}
+
+			// Retry with real account IDs so the chown and file write can succeed.
+			wpRepairLookupUser, wpRepairFchown = lookup, chown
+			repairMissing(t, root, "wp-includes/new/x.php")
+			retryGID := gid
+			if tc.wwwGID == parentGID {
+				retryGID = parentGID
+			}
+			checkRepairDir(t, child, uid, retryGID, wantMode)
 		})
 	}
 }

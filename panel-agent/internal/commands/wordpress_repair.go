@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 const (
@@ -38,6 +39,7 @@ var (
 	wpRepairLookupUser               = user.Lookup
 	wpRepairChown                    = os.Chown
 	wpRepairFchown                   = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpRepairAfterMkdir               = func(parent int, name string) {}
 	wpRepairQuarantineMu       sync.Mutex
 )
 
@@ -496,6 +498,7 @@ func wpRepairMkdirs(home, dir string, uid, gid int) error {
 	}
 
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	const mkdirMode = 0o700
 	cur, err := os.OpenFile(home, flags, 0)
 	if err != nil {
 		return err
@@ -511,8 +514,9 @@ func wpRepairMkdirs(home, dir string, uid, gid int) error {
 			if err := unix.Fstat(parent, &st); err != nil {
 				return err
 			}
-			if err := unix.Mkdirat(parent, part, 0o700); err == nil {
+			if err := unix.Mkdirat(parent, part, mkdirMode); err == nil {
 				created = true
+				wpRepairAfterMkdir(parent, part)
 			} else if !errors.Is(err, unix.EEXIST) {
 				return err
 			}
@@ -521,22 +525,28 @@ func wpRepairMkdirs(home, dir string, uid, gid int) error {
 		if err != nil {
 			return err
 		}
-		name := filepath.Join(cur.Name(), part)
+		child := os.NewFile(uintptr(fd), filepath.Join(cur.Name(), part))
+		if created {
+			if err := fsperm.CheckCreatedDir(fd, mkdirMode); err != nil {
+				_ = child.Close()
+				return fmt.Errorf("check new folder %s: %w", part, err)
+			}
+			g := gid
+			if www >= 0 && int(st.Gid) == www {
+				g = www
+			}
+			err = unix.Fchmod(fd, 0o755|st.Mode&unix.S_ISGID)
+			if err == nil {
+				err = wpRepairFchown(child, uid, g)
+			}
+			if err != nil {
+				_ = unix.Unlinkat(parent, part, unix.AT_REMOVEDIR)
+				_ = child.Close()
+				return fmt.Errorf("set permissions on new folder %s: %w", part, err)
+			}
+		}
 		_ = cur.Close()
-		cur = os.NewFile(uintptr(fd), name)
-		if !created {
-			continue
-		}
-		if err := unix.Fchmod(fd, 0o755|st.Mode&unix.S_ISGID); err != nil {
-			return err
-		}
-		g := gid
-		if www >= 0 && int(st.Gid) == www {
-			g = www
-		}
-		if err := wpRepairFchown(cur, uid, g); err != nil {
-			return err
-		}
+		cur = child
 	}
 	return nil
 }
