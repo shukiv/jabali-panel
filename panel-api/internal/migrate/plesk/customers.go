@@ -136,7 +136,7 @@ func parsePleskCustomer(login, info string) PleskCustomer {
 // app allowances default to 0 (opt-in per plan on jabali; Plesk has no
 // equivalent). ID + timestamps are assigned at create time, not here.
 func PlanToHostingPackage(p PleskPlan) models.HostingPackage {
-	return models.HostingPackage{
+	pkg := models.HostingPackage{
 		Name:             p.Name,
 		DiskQuotaMB:      p.DiskMB,
 		BandwidthQuotaMB: p.BandwidthMB,
@@ -151,8 +151,10 @@ func PlanToHostingPackage(p PleskPlan) models.HostingPackage {
 		WebmailEnabled: true,
 		// GH #2056: the sites came from a server where PHP mail() worked.
 		WebsiteSendsEmail: true,
-		RedisKeysPerCall:  models.RedisKeysPerCallDefault, // GH #2165
 	}
+	// A Plesk plan carries none of the fields with a new-package default.
+	models.ApplyNewPackageDefaults(&pkg, models.PackageFieldsSet{})
+	return pkg
 }
 
 // CustomerToUser is the PURE mapping from a Plesk customer to a jabali

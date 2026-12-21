@@ -93,14 +93,18 @@ type createPackageRequest struct {
 	MaxPythonApps    uint32 `json:"max_python_apps"`
 	MaxFTPAccounts   uint32 `json:"max_ftp_accounts"`
 	// Tenant backup limits (GH #454). 0 = backups not included on this plan.
-	MaxBackups                    uint32 `json:"max_backups"`
-	MaxBackupSchedules            uint32 `json:"max_backup_schedules"`
-	ScheduledBackupsEnabled       bool   `json:"scheduled_backups_enabled"`
-	AllowedBackupDestinationKinds string `json:"allowed_backup_destination_kinds"`
-	BackupRetentionPolicy         string `json:"backup_retention_policy"`
-	SSHEnabled                    bool   `json:"ssh_enabled"`
-	CGIEnabled                    bool   `json:"cgi_enabled"`
-	PHPExecEnabled                bool   `json:"php_exec_enabled"`
+	MaxBackups uint32 `json:"max_backups"`
+	// MaxBackupSchedules, BackupRetentionPolicy, RedisKeysPerCall,
+	// FpmMaxChildrenCap, FpmWorkerMemMb and FpmVersionDefaults are pointers: an
+	// omitted field gets the new-package default
+	// (models.ApplyNewPackageDefaults), a sent 0 or "" is kept as sent.
+	MaxBackupSchedules            *uint32 `json:"max_backup_schedules"`
+	ScheduledBackupsEnabled       bool    `json:"scheduled_backups_enabled"`
+	AllowedBackupDestinationKinds string  `json:"allowed_backup_destination_kinds"`
+	BackupRetentionPolicy         *string `json:"backup_retention_policy"`
+	SSHEnabled                    bool    `json:"ssh_enabled"`
+	CGIEnabled                    bool    `json:"cgi_enabled"`
+	PHPExecEnabled                bool    `json:"php_exec_enabled"`
 	// PHPDisabledFunctions (GH #1701): the package's disable_functions list.
 	// nil = the lockdown default (or none, when php_exec_enabled is set). Wins
 	// over php_exec_enabled when both are sent.
@@ -125,15 +129,15 @@ type createPackageRequest struct {
 	WebmailBrandingEnabled bool `json:"webmail_branding_enabled"`
 	// RedisKeysPerCall (GH #2165) is a pointer so an omitted field gets the
 	// default (500) while an explicit 0 is refused, not taken as "unlimited".
-	RedisKeysPerCall  *int   `json:"redis_keys_per_call"`
-	FpmMaxChildrenCap uint32 `json:"fpm_max_children_cap"`
+	RedisKeysPerCall  *int    `json:"redis_keys_per_call"`
+	FpmMaxChildrenCap *uint32 `json:"fpm_max_children_cap"`
 	// FpmSiteMaxChildren (GH #2680): 0 = the default rule, else 1..the cap.
-	FpmSiteMaxChildren uint32 `json:"fpm_site_max_children"`
-	FpmWorkerMemMb     uint32 `json:"fpm_worker_mem_mb"`
-	FpmUserCanEdit     bool   `json:"fpm_user_can_edit"`
-	FpmAdvancedMode    bool   `json:"fpm_advanced_mode"`
-	FpmVersionDefaults string `json:"fpm_version_defaults"`
-	DockerAppSlugs     string `json:"docker_app_slugs"`
+	FpmSiteMaxChildren uint32  `json:"fpm_site_max_children"`
+	FpmWorkerMemMb     *uint32 `json:"fpm_worker_mem_mb"`
+	FpmUserCanEdit     bool    `json:"fpm_user_can_edit"`
+	FpmAdvancedMode    bool    `json:"fpm_advanced_mode"`
+	FpmVersionDefaults *string `json:"fpm_version_defaults"`
+	DockerAppSlugs     string  `json:"docker_app_slugs"`
 	// PHPSettingsPolicy (GH #1701): JSON object of php.ini directive -> level
 	// ('' = every directive at its default). See models.PHPSettingCatalog.
 	PHPSettingsPolicy string `json:"php_settings_policy"`
@@ -192,6 +196,19 @@ type updatePackageRequest struct {
 	WebmailBrandingEnabled *bool `json:"webmail_branding_enabled"` // GH #2502
 }
 
+// fpmCapErrorCode is the error code for a package fpm_max_children_cap outside
+// 1..phpPoolAdminMaxChildrenCap, or "" when it is in range. 0 is refused: the
+// tenant pool clamp skips a cap of 0, so 0 would mean no package cap.
+func fpmCapErrorCode(v uint32) string {
+	switch {
+	case v == 0:
+		return "fpm_cap_too_low"
+	case v > phpPoolAdminMaxChildrenCap:
+		return "fpm_cap_too_high"
+	}
+	return ""
+}
+
 // ---- handlers ----
 
 func (h *packageHandler) list(c *gin.Context) {
@@ -220,23 +237,44 @@ func (h *packageHandler) create(c *gin.Context) {
 	}
 
 	now := time.Now().UTC()
-	// GH #339 phase 2: FPM policy defaults + validation.
-	if req.FpmMaxChildrenCap == 0 {
-		req.FpmMaxChildrenCap = 20
+	// The six fields with a new-package default: a sent value is kept, 0 and
+	// "" included, and an omitted field gets the default.
+	var d models.HostingPackage
+	set := models.PackageFieldsSet{
+		MaxBackupSchedules:    req.MaxBackupSchedules != nil,
+		FpmMaxChildrenCap:     req.FpmMaxChildrenCap != nil,
+		FpmWorkerMemMb:        req.FpmWorkerMemMb != nil,
+		RedisKeysPerCall:      req.RedisKeysPerCall != nil,
+		BackupRetentionPolicy: req.BackupRetentionPolicy != nil,
+		FpmVersionDefaults:    req.FpmVersionDefaults != nil,
 	}
-	if req.FpmWorkerMemMb == 0 {
-		req.FpmWorkerMemMb = 64
+	if set.MaxBackupSchedules {
+		d.MaxBackupSchedules = *req.MaxBackupSchedules
 	}
-	if req.FpmMaxChildrenCap > phpPoolAdminMaxChildrenCap {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_cap_too_high", "detail": fmt.Sprintf("fpm_max_children_cap must be <= %d", phpPoolAdminMaxChildrenCap)})
+	if set.FpmMaxChildrenCap {
+		d.FpmMaxChildrenCap = *req.FpmMaxChildrenCap
+	}
+	if set.FpmWorkerMemMb {
+		d.FpmWorkerMemMb = *req.FpmWorkerMemMb
+	}
+	if set.RedisKeysPerCall { // GH #2165; packageops.Validate bounds it
+		d.RedisKeysPerCall = *req.RedisKeysPerCall
+	}
+	if set.BackupRetentionPolicy {
+		d.BackupRetentionPolicy = *req.BackupRetentionPolicy
+	}
+	if set.FpmVersionDefaults {
+		d.FpmVersionDefaults = *req.FpmVersionDefaults
+	}
+	models.ApplyNewPackageDefaults(&d, set)
+	// GH #339 phase 2: FPM policy validation.
+	if code := fpmCapErrorCode(d.FpmMaxChildrenCap); code != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": fmt.Sprintf("fpm_max_children_cap must be 1 to %d", phpPoolAdminMaxChildrenCap)})
 		return
 	}
-	if err := packageops.ValidateFpmSiteMaxChildren(req.FpmSiteMaxChildren, req.FpmMaxChildrenCap); err != nil {
+	if err := packageops.ValidateFpmSiteMaxChildren(req.FpmSiteMaxChildren, d.FpmMaxChildrenCap); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_site_max_children_out_of_range", "detail": err.Error()})
 		return
-	}
-	if req.FpmVersionDefaults == "" {
-		req.FpmVersionDefaults = "{}"
 	}
 	if req.FpmAdvancedMode {
 		req.FpmUserCanEdit = true // advanced implies can-edit
@@ -248,12 +286,9 @@ func (h *packageHandler) create(c *gin.Context) {
 		return
 	}
 	req.AllowedBackupDestinationKinds = normKinds
-	if !models.IsValidBackupRetentionPolicy(req.BackupRetentionPolicy) {
+	if !models.IsValidBackupRetentionPolicy(d.BackupRetentionPolicy) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_backup_retention_policy", "detail": "must be reject or prune"})
 		return
-	}
-	if req.BackupRetentionPolicy == "" {
-		req.BackupRetentionPolicy = models.BackupRetentionReject
 	}
 	// GH #1798: validate + canonicalise the outbound-SSH CIDR scope before it
 	// reaches the agent's nft renderer (a malformed CIDR would break the ruleset).
@@ -301,10 +336,10 @@ func (h *packageHandler) create(c *gin.Context) {
 		MaxFTPAccounts:   req.MaxFTPAccounts,
 
 		MaxBackups:                    req.MaxBackups,
-		MaxBackupSchedules:            req.MaxBackupSchedules,
+		MaxBackupSchedules:            d.MaxBackupSchedules,
 		ScheduledBackupsEnabled:       req.ScheduledBackupsEnabled,
 		AllowedBackupDestinationKinds: req.AllowedBackupDestinationKinds,
-		BackupRetentionPolicy:         req.BackupRetentionPolicy,
+		BackupRetentionPolicy:         d.BackupRetentionPolicy,
 
 		SSHEnabled: req.SSHEnabled,
 		CGIEnabled: req.CGIEnabled,
@@ -318,22 +353,19 @@ func (h *packageHandler) create(c *gin.Context) {
 		WebsiteSendsEmail:  req.WebsiteSendsEmail, // GH #2056: off unless asked
 		ComposerEnabled:    req.ComposerEnabled,   // GH #2276: off unless asked
 		GitDeployEnabled:   req.GitDeployEnabled,  // GH #2277: off unless asked
-		RedisKeysPerCall:   models.RedisKeysPerCallDefault,
-		FpmMaxChildrenCap:  req.FpmMaxChildrenCap,
+		RedisKeysPerCall:   d.RedisKeysPerCall,
+		FpmMaxChildrenCap:  d.FpmMaxChildrenCap,
 		FpmSiteMaxChildren: req.FpmSiteMaxChildren,
-		FpmWorkerMemMb:     req.FpmWorkerMemMb,
+		FpmWorkerMemMb:     d.FpmWorkerMemMb,
 		FpmUserCanEdit:     req.FpmUserCanEdit,
 		FpmAdvancedMode:    req.FpmAdvancedMode,
-		FpmVersionDefaults: req.FpmVersionDefaults,
+		FpmVersionDefaults: d.FpmVersionDefaults,
 		DockerAppSlugs:     req.DockerAppSlugs,
 		PHPSettingsPolicy:  normPHPPolicy,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
 	pkg.SetPHPDisabledFunctions(disabledFns)
-	if req.RedisKeysPerCall != nil { // GH #2165; packageops.Validate bounds it
-		pkg.RedisKeysPerCall = *req.RedisKeysPerCall
-	}
 	pkg.WebmailBrandingEnabled = req.WebmailBrandingEnabled // GH #2502: off unless asked
 	if v := strings.TrimSpace(req.NspawnImageVersion); v != "" {
 		if !isImageNamePattern(v) {
@@ -540,8 +572,8 @@ func (h *packageHandler) update(c *gin.Context) {
 		pkg.EgressSSHOutCIDRs = normCIDRs
 	}
 	if req.FpmMaxChildrenCap != nil {
-		if *req.FpmMaxChildrenCap > phpPoolAdminMaxChildrenCap {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_cap_too_high", "detail": fmt.Sprintf("fpm_max_children_cap must be <= %d", phpPoolAdminMaxChildrenCap)})
+		if code := fpmCapErrorCode(*req.FpmMaxChildrenCap); code != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": fmt.Sprintf("fpm_max_children_cap must be 1 to %d", phpPoolAdminMaxChildrenCap)})
 			return
 		}
 		pkg.FpmMaxChildrenCap = *req.FpmMaxChildrenCap

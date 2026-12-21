@@ -3,9 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql/driver"
-	"fmt"
 	"regexp"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -221,41 +219,46 @@ func TestPackage_Create_PersistsExplicitWebmailFalse(t *testing.T) {
 		"GORM must not substitute a default:1 tag for an explicit false on create")
 }
 
-func TestPackage_CreateResellerPackage_PersistsZeroDefaultTaggedCopiedFields(t *testing.T) {
-	queryMatcher := sqlmock.QueryMatcherFunc(func(expected, actual string) error {
-		if expected != "reseller_package_update" {
-			return sqlmock.QueryMatcherRegexp.Match(expected, actual)
-		}
-		setStart := strings.Index(actual, " SET ")
-		whereStart := strings.Index(actual, " WHERE ")
-		if setStart < 0 || whereStart <= setStart {
-			return fmt.Errorf("UPDATE lacks a parseable SET clause: %s", actual)
-		}
-		setClause := strings.NewReplacer("`", "", " ", "").Replace(actual[setStart+5 : whereStart])
-		for _, column := range []string{"max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call", "updated_at"} {
-			if !regexp.MustCompile(regexp.QuoteMeta(column) + `=\?`).MatchString(setClause) {
-				return fmt.Errorf("UPDATE SET clause does not write %s: %s", column, setClause)
-			}
-		}
-		for _, column := range []string{"id", "created_at"} {
-			if regexp.MustCompile(`(?:^|,)` + regexp.QuoteMeta(column) + `=`).MatchString(setClause) {
-				return fmt.Errorf("UPDATE SET clause must not write %s: %s", column, setClause)
-			}
-		}
-		return nil
-	})
-	raw, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(queryMatcher))
-	require.NoError(t, err)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT VERSION()")).
-		WillReturnRows(sqlmock.NewRows([]string{"VERSION()"}).AddRow("10.11.6-MariaDB"))
-	db, err := gorm.Open(mysql.New(mysql.Config{Conn: raw, SkipInitializeWithVersion: false}),
-		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, err)
+// An admin package created with 0 for a field that has a new-package default
+// stores 0. With a non-zero GORM `default:` tag on the field, the create
+// callback sent the default in the INSERT and wrote it back onto the struct, so
+// 0 backup schedules became 1. Creators apply the defaults themselves
+// (models.ApplyNewPackageDefaults); the repository stores what it is given.
+func TestPackage_Create_PersistsExplicitZeroLimits(t *testing.T) {
+	db, _, raw := newMockPackageDB(t)
+	defer raw.Close()
+	p := &models.HostingPackage{ID: "01HXPKG0000000000000000000", Name: "p"}
+	dry := db.Session(&gorm.Session{DryRun: true, SkipDefaultTransaction: true})
+	require.NoError(t, NewPackageRepository(dry).Create(context.Background(), p))
+	require.Zero(t, p.MaxBackupSchedules)
+	require.Zero(t, p.FpmMaxChildrenCap)
+	require.Zero(t, p.FpmWorkerMemMb)
+	require.Zero(t, p.RedisKeysPerCall)
+	require.Empty(t, p.BackupRetentionPolicy)
+	require.Empty(t, p.FpmVersionDefaults)
+}
+
+// The Tier 1/2/3 seeds carry no value for these fields, so they get the
+// new-package defaults: the values the GORM tags gave them before.
+func TestPackage_defaultPackages_NewPackageDefaults(t *testing.T) {
+	for _, d := range defaultPackages(time.Now().UTC()) {
+		require.EqualValues(t, 1, d.MaxBackupSchedules, d.Name)
+		require.EqualValues(t, 20, d.FpmMaxChildrenCap, d.Name)
+		require.EqualValues(t, 64, d.FpmWorkerMemMb, d.Name)
+		require.Equal(t, 500, d.RedisKeysPerCall, d.Name)
+		require.Equal(t, "reject", d.BackupRetentionPolicy, d.Name)
+		require.Equal(t, "{}", d.FpmVersionDefaults, d.Name)
+	}
+}
+
+// A reseller package is one INSERT of the derived row: no default is applied
+// to it, so a base's 0 stays 0 on the copy.
+func TestPackage_CreateResellerPackage_PlainCreateKeepsZeroCopiedFields(t *testing.T) {
+	db, mock, raw := newMockPackageDB(t)
 	defer raw.Close()
 	const resellerID = "01HXRESELLER000000000000001"
 	const baseID = "01HXBASEPACKAGE00000000000001"
 	const derivedID = "01HXDERIVEDPACKAGE0000000000001"
-	createdAt := time.Now().UTC().Truncate(time.Microsecond)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
@@ -270,13 +273,8 @@ func TestPackage_CreateResellerPackage_PersistsZeroDefaultTaggedCopiedFields(t *
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `hosting_packages` WHERE owner_reseller_id = \\?").
 		WithArgs(resellerID).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectExec("INSERT INTO `hosting_packages`").WillReturnResult(sqlmock.NewResult(0, 1))
-	updateArgs := resellerPackageUpdateArgs(t, derivedID)
-	mock.ExpectExec("reseller_package_update").WithArgs(updateArgs...).
+	mock.ExpectExec("INSERT INTO `hosting_packages`").WithArgs(resellerPackageInsertArgs(t)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? AND `hosting_packages`\\.`id` = \\? ORDER BY .* LIMIT \\?").
-		WithArgs(derivedID, derivedID, 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call"}).AddRow(derivedID, createdAt, 0, 0, 0, 0))
 	mock.ExpectCommit()
 
 	ownerID := resellerID
@@ -290,36 +288,30 @@ func TestPackage_CreateResellerPackage_PersistsZeroDefaultTaggedCopiedFields(t *
 	require.Zero(t, created.FpmMaxChildrenCap)
 	require.Zero(t, created.FpmWorkerMemMb)
 	require.Zero(t, created.RedisKeysPerCall)
+	require.Empty(t, created.BackupRetentionPolicy)
+	require.Empty(t, created.FpmVersionDefaults)
 	require.False(t, created.CreatedAt.IsZero())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func resellerPackageUpdateArgs(t *testing.T, id string) []driver.Value {
+// resellerPackageInsertArgs expects every column of the INSERT, with 0 or ""
+// for the six fields that have a new-package default.
+func resellerPackageInsertArgs(t *testing.T) []driver.Value {
 	t.Helper()
 	parsed, err := schema.Parse(&models.HostingPackage{}, &sync.Map{}, schema.NamingStrategy{})
 	require.NoError(t, err)
-	args := make([]driver.Value, 0, len(parsed.Fields)-2)
+	args := make([]driver.Value, 0, len(parsed.Fields))
 	for _, field := range parsed.Fields {
 		switch field.DBName {
-		case "id", "created_at":
-			continue
-		case "updated_at":
-			args = append(args, nonZeroTimeArgument{})
 		case "max_backup_schedules", "fpm_max_children_cap", "fpm_worker_mem_mb", "redis_keys_per_call":
 			args = append(args, int64(0))
+		case "backup_retention_policy", "fpm_version_defaults":
+			args = append(args, "")
 		default:
 			args = append(args, sqlmock.AnyArg())
 		}
 	}
-	args = append(args, id)
 	return args
-}
-
-type nonZeroTimeArgument struct{}
-
-func (nonZeroTimeArgument) Match(value driver.Value) bool {
-	createdAt, ok := value.(time.Time)
-	return ok && !createdAt.IsZero()
 }
 
 // GH #454: the tenant-backup entitlement columns were added to the model + API

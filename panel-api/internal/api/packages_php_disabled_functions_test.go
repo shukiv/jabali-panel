@@ -104,7 +104,7 @@ func TestPackageCreate_PHPDisabledFunctionsRejectsBadName(t *testing.T) {
 
 func TestPackageUpdate_PHPDisabledFunctions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	pkg := &models.HostingPackage{ID: "p1", Name: "p1"}
+	pkg := &models.HostingPackage{ID: "p1", Name: "p1", FpmMaxChildrenCap: 20}
 	h, rec := newDisabledFnsHandler(pkg)
 
 	// Allow shell_exec only: a list edit re-renders the pools.
@@ -158,7 +158,7 @@ func TestPackageUpdate_PHPDisabledFunctions(t *testing.T) {
 // opt-out: an unrelated edit does not re-render or relock it.
 func TestPackageUpdate_LegacyOptOutRowUntouched(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	pkg := &models.HostingPackage{ID: "p1", Name: "p1", PHPExecEnabled: true}
+	pkg := &models.HostingPackage{ID: "p1", Name: "p1", PHPExecEnabled: true, FpmMaxChildrenCap: 20}
 	h, rec := newDisabledFnsHandler(pkg)
 
 	resp := updatePackageForTest(t, h, "p1", `{"name":"renamed"}`)

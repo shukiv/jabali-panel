@@ -34,7 +34,7 @@ func TestPackageCreate_RedisKeysPerCall(t *testing.T) {
 func TestPackageUpdate_RedisKeysPerCall(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := &mockPackageRepo{packages: map[string]*models.HostingPackage{
-		"p1": {ID: "p1", Name: "p1", RedisKeysPerCall: 500},
+		"p1": {ID: "p1", Name: "p1", RedisKeysPerCall: 500, FpmMaxChildrenCap: 20},
 	}}
 	h := &packageHandler{cfg: PackageHandlerConfig{Repo: repo}}
 

@@ -763,6 +763,9 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	// again immediately before deleting the reseller row, whose owner FK is
 	// restrictive.
 	if target != nil && !target.IsAdmin && (d.Resellers != nil || target.IsReseller) {
+		if d.Resellers == nil {
+			return ErrDeps
+		}
 		if err := d.Resellers.DeleteOwnedPackages(ctx, target.ID); err != nil {
 			return fmt.Errorf("delete the packages of %q: %w", usernameOf(target), mapOwnedPackagesErr(err, target))
 		}

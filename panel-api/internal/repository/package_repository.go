@@ -301,16 +301,9 @@ func (r *packageRepo) CreateResellerPackage(ctx context.Context, resellerID, bas
 		if err != nil {
 			return err
 		}
-		// GORM's create callback substitutes a default: tag for a zero field and writes it back; this snapshot preserves the derived values for the UPDATE.
-		want := *p
-		if err := tx.Select("*").Create(p).Error; err != nil {
-			return translate(err)
-		}
+		// No defaults here: a derived package copies its base, zeros included.
 		// HostingPackage has no associations; Select("*") would save them if one is added.
-		if err := tx.Model(&models.HostingPackage{ID: p.ID}).Select("*").Omit("id", "created_at").Updates(&want).Error; err != nil {
-			return translate(err)
-		}
-		if err := tx.First(p, "id = ?", p.ID).Error; err != nil {
+		if err := tx.Select("*").Create(p).Error; err != nil {
 			return translate(err)
 		}
 		created = p
@@ -383,7 +376,7 @@ func (r *packageRepo) Delete(ctx context.Context, id string) error {
 // the model contract, so every limit here is an explicit non-zero cap.
 func defaultPackages(now time.Time) []models.HostingPackage {
 	mk := func(name string, diskMB, bwMB, cpu, memMB, tasks, domains, email, dbs, dbUsers, dockerApps uint32, ssh bool) models.HostingPackage {
-		return models.HostingPackage{
+		p := models.HostingPackage{
 			ID:               ids.NewULID(),
 			Name:             name,
 			DiskQuotaMB:      diskMB,
@@ -403,10 +396,11 @@ func defaultPackages(now time.Time) []models.HostingPackage {
 			// GH #2056: the starter plans keep PHP mail() working on a fresh
 			// install, as every existing package does after migration 000317.
 			WebsiteSendsEmail: true,
-			RedisKeysPerCall:  models.RedisKeysPerCallDefault, // GH #2165
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		}
+		models.ApplyNewPackageDefaults(&p, models.PackageFieldsSet{})
+		return p
 	}
 	return []models.HostingPackage{
 		//      name        disk    bw      cpu  mem   tasks dom email db dbu docker ssh

@@ -118,16 +118,33 @@ type packageCreateFlags struct {
 
 	dockerAppSlugs string
 	nspawnImage    string
+
+	// given records which of the flags with a new-package default the operator
+	// passed (cobra's Changed), so --fpm-worker-mem-mb=0 stores 0 and a flag
+	// left out stores the default.
+	given models.PackageFieldsSet
+}
+
+// packageCreateFlagsGiven maps cobra's "was this flag passed" onto the fields
+// with a new-package default.
+func packageCreateFlagsGiven(changed func(string) bool) models.PackageFieldsSet {
+	return models.PackageFieldsSet{
+		MaxBackupSchedules:    changed("max-backup-schedules"),
+		FpmMaxChildrenCap:     changed("fpm-max-children"),
+		FpmWorkerMemMb:        changed("fpm-worker-mem-mb"),
+		RedisKeysPerCall:      changed("redis-keys-per-call"),
+		BackupRetentionPolicy: changed("backup-retention"),
+		FpmVersionDefaults:    changed("fpm-version-defaults"),
+	}
 }
 
 // buildPackageFromCreateFlags maps create-flag values onto a hosting_packages
 // row and applies the SAME defaulting the REST create handler does
 // (internal/api/packages.go:166-242), so an equivalent CLI invocation persists
-// the identical row. We apply the FPM/retention/version defaults explicitly
-// rather than leaning on the GORM `default:` column tags (which only fill a
-// field left at its zero value) so "equivalent inputs → identical rows" is
-// provable by reading the two blocks side by side. packageops.Validate is the
-// shared final gate the caller runs on the returned row.
+// the identical row. models.ApplyNewPackageDefaults fills the flags the
+// operator did not pass (f.given), as it does for the fields a REST request
+// omits. packageops.Validate is the shared final gate the caller runs on the
+// returned row.
 func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, error) {
 	now := time.Now().UTC()
 	p := &models.HostingPackage{
@@ -193,16 +210,7 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		disabledFns = models.SetPHPExecOnList(models.PHPLockdownFunctions, true)
 	}
 	p.SetPHPDisabledFunctions(disabledFns)
-	// FPM policy defaults (mirror packages.go:166-182).
-	if p.FpmMaxChildrenCap == 0 {
-		p.FpmMaxChildrenCap = 20
-	}
-	if p.FpmWorkerMemMb == 0 {
-		p.FpmWorkerMemMb = 64
-	}
-	if p.FpmVersionDefaults == "" {
-		p.FpmVersionDefaults = "{}"
-	}
+	models.ApplyNewPackageDefaults(p, f.given)
 	if p.FpmAdvancedMode {
 		p.FpmUserCanEdit = true // advanced implies can-edit
 	}
@@ -213,10 +221,6 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		return nil, fmt.Errorf("invalid backup kinds: %w", err)
 	}
 	p.AllowedBackupDestinationKinds = normKinds
-	// Retention policy: empty → the safe "reject" default (packages.go:190-196).
-	if p.BackupRetentionPolicy == "" {
-		p.BackupRetentionPolicy = models.BackupRetentionReject
-	}
 	// nspawn image: empty → server default (NULL). A non-empty value is pinned
 	// and pattern-checked by packageops.Validate.
 	if v := strings.TrimSpace(f.nspawnImage); v != "" {
@@ -254,6 +258,7 @@ func newPackageCreateCmd() *cobra.Command {
 			if err := initDB(); err != nil {
 				return err
 			}
+			f.given = packageCreateFlagsGiven(cmd.Flags().Changed)
 			p, err := buildPackageFromCreateFlags(f)
 			if err != nil {
 				return err
@@ -307,10 +312,10 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	fl.Uint32Var(&f.maxPythonApps, "max-python-apps", 0, "max tenant python apps (0=python apps not included)")
 	fl.Uint32Var(&f.maxFTP, "max-ftp-accounts", 0, "max tenant FTP/SFTP subaccounts (0=feature not included)")
 	fl.Uint32Var(&f.maxBackups, "max-backups", 0, "tenant backup retention cap (0=backups not included)")
-	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", 0, "max tenant scheduled backups (0=default 1)")
+	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", models.NewPackageMaxBackupSchedules, "max tenant scheduled backups")
 	fl.BoolVar(&f.scheduledBackups, "scheduled-backups", false, "allow tenant scheduled backups")
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds (empty=none)")
-	fl.StringVar(&f.backupRetention, "backup-retention", "", "retention policy at the cap: reject or prune (empty=reject)")
+	fl.StringVar(&f.backupRetention, "backup-retention", models.BackupRetentionReject, "retention policy at the cap: reject or prune")
 	fl.BoolVar(&f.sshEnabled, "ssh", false, "enable SSH access")
 	fl.BoolVar(&f.cgiEnabled, "cgi", false, "enable CGI")
 	fl.BoolVar(&f.phpExec, "php-exec", false, "opt out of the PHP command-exec lockdown (exec/proc_open work)")
@@ -333,12 +338,12 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	fl.BoolVar(&f.webmailBranding, "webmail-branding", false, webmailBrandingFlagHelp)
 	// GH #2165: defaults to 500 like the REST create; 0 is not "unlimited".
 	fl.IntVar(&f.redisKeysPerCall, "redis-keys-per-call", models.RedisKeysPerCallDefault, redisKeysPerCallFlagHelp)
-	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap (0=default 20)")
+	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", models.NewPackageFpmMaxChildrenCap, "FPM pm.max_children cap")
 	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap)")
-	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", 0, "FPM advisory per-worker memory budget in MB (0=default 64)")
+	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", models.NewPackageFpmWorkerMemMb, "FPM advisory per-worker memory budget in MB")
 	fl.BoolVar(&f.fpmUserCanEdit, "fpm-user-can-edit", false, "let tenants pick an FPM performance mode")
 	fl.BoolVar(&f.fpmAdvanced, "fpm-advanced", false, "unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)")
-	fl.StringVar(&f.fpmVersionDefaults, "fpm-version-defaults", "", `JSON map of per-version FPM defaults (empty={})`)
+	fl.StringVar(&f.fpmVersionDefaults, "fpm-version-defaults", models.NewPackageFpmVersionDefaults, `JSON map of per-version FPM defaults`)
 	fl.StringVar(&f.dockerAppSlugs, "docker-app-slugs", "", "CSV allowlist of catalog slugs tenants may install (empty=server default)")
 	fl.StringVar(&f.nspawnImage, "nspawn-image", "", "pin users to an nspawn rootfs version (empty=server default)")
 }
