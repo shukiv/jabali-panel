@@ -1,3 +1,8 @@
+-- Reseller package ownership is database-enforced: derived packages reference
+-- admin bases, ownership is immutable, and users can only use their reseller's
+-- package. The user triggers backstop every package assignment writer.
+-- Keep each SIGNAL MESSAGE_TEXT synchronized with repository trigger message constants.
+
 ALTER TABLE hosting_packages
     ADD COLUMN owner_reseller_id CHAR(26) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
     ADD COLUMN base_package_id CHAR(26) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
@@ -11,6 +16,7 @@ ALTER TABLE hosting_packages
     DROP INDEX ux_packages_name,
     ADD UNIQUE KEY ux_packages_owner_name (owner_key, name);
 
+-- MESSAGE_TEXT must match repository.triggerBaseNotAdminPackage.
 CREATE TRIGGER trg_packages_derived_insert
   BEFORE INSERT ON hosting_packages
   FOR EACH ROW
@@ -22,6 +28,7 @@ CREATE TRIGGER trg_packages_derived_insert
     END IF;
   END;
 
+-- MESSAGE_TEXT must match repository.triggerResellerPackageImmutable.
 CREATE TRIGGER trg_packages_owner_immutable
   BEFORE UPDATE ON hosting_packages
   FOR EACH ROW
@@ -31,13 +38,14 @@ CREATE TRIGGER trg_packages_owner_immutable
     END IF;
   END;
 
+-- MESSAGE_TEXT must match repository.triggerPackageOwnerMismatch.
 CREATE TRIGGER trg_users_package_owner_insert
   BEFORE INSERT ON users
   FOR EACH ROW
   BEGIN
     DECLARE v CHAR(26);
     IF NEW.package_id IS NOT NULL THEN
-      SELECT owner_reseller_id INTO v FROM hosting_packages WHERE id = NEW.package_id;
+      SET v = (SELECT owner_reseller_id FROM hosting_packages WHERE id = NEW.package_id);
       IF v IS NOT NULL AND NOT (v <=> NEW.parent_user_id) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'package owner does not match user parent';
       END IF;
@@ -50,7 +58,7 @@ CREATE TRIGGER trg_users_package_owner_update
   BEGIN
     DECLARE v CHAR(26);
     IF NEW.package_id IS NOT NULL THEN
-      SELECT owner_reseller_id INTO v FROM hosting_packages WHERE id = NEW.package_id;
+      SET v = (SELECT owner_reseller_id FROM hosting_packages WHERE id = NEW.package_id);
       IF v IS NOT NULL AND NOT (v <=> NEW.parent_user_id) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'package owner does not match user parent';
       END IF;

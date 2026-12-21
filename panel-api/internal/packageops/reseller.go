@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 	"unicode"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -40,9 +41,14 @@ var ResellerFieldClasses = map[string]FieldClass{
 }
 
 var (
-	ErrNotFinite           = errors.New("packageops: finite limit required")
 	ErrBaseNotAdminPackage = errors.New("packageops: base is not an admin package")
 )
+
+type ErrNotFinite struct{ Field string }
+
+func (e ErrNotFinite) Error() string { return fmt.Sprintf("%s must be finite", e.Field) }
+
+var ErrInvalidPackageName = errors.New("packageops: invalid package name")
 
 type ErrAboveBase struct{ Field string }
 
@@ -66,6 +72,8 @@ func Derive(base *models.HostingPackage, resellerID string, in ResellerPackageIn
 	}
 	out := clone(base)
 	out.ID = ids.NewULID()
+	out.CreatedAt = time.Time{}
+	out.UpdatedAt = time.Time{}
 	out.OwnerResellerID = resellerStrptr(resellerID)
 	out.BasePackageID = resellerStrptr(base.ID)
 	out.Name = ""
@@ -91,14 +99,14 @@ func apply(base, out *models.HostingPackage, in ResellerPackageInput, deriving b
 	if in.Name != nil {
 		out.Name = strings.TrimSpace(*in.Name)
 	} else if deriving {
-		return errors.New("packageops: name is required")
+		return ErrInvalidPackageName
 	}
 	if len([]rune(out.Name)) < 1 || len([]rune(out.Name)) > 64 {
-		return errors.New("packageops: name must be 1 to 64 characters")
+		return ErrInvalidPackageName
 	}
 	for _, r := range out.Name {
 		if unicode.IsControl(r) {
-			return errors.New("packageops: name contains control characters")
+			return ErrInvalidPackageName
 		}
 	}
 	for _, f := range []struct {
@@ -119,15 +127,15 @@ func apply(base, out *models.HostingPackage, in ResellerPackageInput, deriving b
 		}
 		class := ResellerFieldClasses[f.name]
 		if class == LowerFinite && f.base == 0 && deriving && f.in == nil {
-			return fmt.Errorf("%w: %s", ErrNotFinite, f.name)
+			return ErrNotFinite{Field: f.name}
 		}
 		if class == LowerFinite && v == 0 {
-			return ErrNotFinite
+			return ErrNotFinite{Field: f.name}
 		}
 		if class == LowerUnlimitedOK && v == 0 && f.base != 0 {
 			return ErrUnlimitedNotAllowed{Field: f.name}
 		}
-		if f.base != 0 && v > f.base {
+		if (class == LowerZeroOff || f.base != 0) && v > f.base {
 			return ErrAboveBase{Field: f.name}
 		}
 		setUint(out, f.name, v)

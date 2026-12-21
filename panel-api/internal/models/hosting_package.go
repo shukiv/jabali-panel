@@ -11,7 +11,7 @@ import (
 type HostingPackage struct {
 	ID              string  `gorm:"type:char(26);primaryKey" json:"id"`
 	Name            string  `gorm:"type:varchar(100);uniqueIndex:ux_packages_owner_name,priority:2;not null" json:"name"`
-	OwnerResellerID *string `gorm:"type:char(26);column:owner_reseller_id;uniqueIndex:ux_packages_owner_name,priority:1" json:"owner_reseller_id,omitempty"`
+	OwnerResellerID *string `gorm:"type:char(26);column:owner_reseller_id" json:"owner_reseller_id,omitempty"`
 	BasePackageID   *string `gorm:"type:char(26);column:base_package_id" json:"base_package_id,omitempty"`
 
 	// Quotas — zero means unlimited for that resource.

@@ -449,6 +449,13 @@ func (r *userRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// Trigger message text must stay identical to the MESSAGE_TEXT values in 000374_reseller_packages.up.sql.
+const (
+	triggerPackageOwnerMismatch     = "package owner does not match user parent"
+	triggerResellerPackageImmutable = "reseller package ownership is immutable"
+	triggerBaseNotAdminPackage      = "reseller package base must be an admin package"
+)
+
 var (
 	ErrPackageOwnerMismatch     = errors.New("repository: package owner does not match user parent")
 	ErrResellerPackageImmutable = errors.New("repository: reseller package ownership is immutable")
@@ -464,16 +471,17 @@ func translate(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrNotFound
 	}
-	if strings.Contains(err.Error(), "package owner does not match user parent") {
-		return ErrPackageOwnerMismatch
-	}
-	if strings.Contains(err.Error(), "reseller package ownership is immutable") {
-		return ErrResellerPackageImmutable
-	}
-	if strings.Contains(err.Error(), "reseller package base must be an admin package") {
-		return ErrBaseNotAdminPackage
-	}
 	var my *mysql.MySQLError
+	if errors.As(err, &my) && string(my.SQLState[:]) == "45000" {
+		switch my.Message {
+		case triggerPackageOwnerMismatch:
+			return ErrPackageOwnerMismatch
+		case triggerResellerPackageImmutable:
+			return ErrResellerPackageImmutable
+		case triggerBaseNotAdminPackage:
+			return ErrBaseNotAdminPackage
+		}
+	}
 	if errors.As(err, &my) && my.Number == 1062 {
 		// 1062 = ER_DUP_ENTRY (unique-key violation)
 		return ErrConflict
