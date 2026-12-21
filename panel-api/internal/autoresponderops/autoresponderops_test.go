@@ -40,6 +40,13 @@ func TestValidate_ContentPolicy(t *testing.T) {
 		{"enabled subject no body", SetInput{Enabled: true, Subject: sptr("Away")}, ErrContentRequired},
 		{"enabled blank subject", SetInput{Enabled: true, Subject: sptr("   "), TextBody: sptr("hi")}, ErrContentRequired},
 		{"enabled subject + text ok", SetInput{Enabled: true, Subject: sptr("Away"), TextBody: sptr("hi")}, nil},
+		{"single line subject", SetInput{Enabled: true, Subject: sptr("Out of office"), TextBody: sptr("hi")}, nil},
+		{"newline subject enabled", SetInput{Enabled: true, Subject: sptr("a\nb")}, ErrSubjectLineBreak},
+		{"crlf subject enabled", SetInput{Enabled: true, Subject: sptr("a\r\nb")}, ErrSubjectLineBreak},
+		{"carriage return subject enabled", SetInput{Enabled: true, Subject: sptr("a\rb")}, ErrSubjectLineBreak},
+		{"newline subject disabled", SetInput{Enabled: false, Subject: sptr("a\nb")}, ErrSubjectLineBreak},
+		{"crlf subject disabled", SetInput{Enabled: false, Subject: sptr("a\r\nb")}, ErrSubjectLineBreak},
+		{"carriage return subject disabled", SetInput{Enabled: false, Subject: sptr("a\rb")}, ErrSubjectLineBreak},
 		{"enabled subject + html ok", SetInput{Enabled: true, Subject: sptr("Away"), HTMLBody: sptr("<p>hi</p>")}, nil},
 		{"disabled empty ok", SetInput{Enabled: false}, nil},
 	}

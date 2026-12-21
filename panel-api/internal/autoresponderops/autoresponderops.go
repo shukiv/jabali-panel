@@ -38,7 +38,8 @@ var (
 	// ErrContentRequired — an ENABLED autoresponder must carry a subject and at
 	// least one body. The REST handler used to persist an enabled-but-empty
 	// responder (the CLI already rejected it); this closes that drift.
-	ErrContentRequired = errors.New("autoresponderops: an enabled autoresponder needs a subject and a text or HTML body")
+	ErrContentRequired  = errors.New("autoresponderops: an enabled autoresponder needs a subject and a text or HTML body")
+	ErrSubjectLineBreak = errors.New("autoresponderops: the subject must be a single line")
 	// ErrInvalidDateRange — from_date must be on or before to_date.
 	ErrInvalidDateRange = errors.New("autoresponderops: from_date must be on or before to_date")
 	ErrDeps             = errors.New("autoresponderops: dependencies not wired")
@@ -62,6 +63,9 @@ type SetInput struct {
 // adapter. Exposed so a caller can pre-validate before touching the DB if it
 // wants; Set calls it too.
 func Validate(in SetInput) error {
+	if in.Subject != nil && strings.ContainsAny(*in.Subject, "\r\n") {
+		return ErrSubjectLineBreak
+	}
 	if in.FromDate != nil && in.ToDate != nil && in.FromDate.After(*in.ToDate) {
 		return ErrInvalidDateRange
 	}

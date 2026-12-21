@@ -74,6 +74,16 @@ func TestBuildManagedSieve_AutoresponderOnly(t *testing.T) {
 	}
 }
 
+func TestBuildManagedSieve_OneLineSubject(t *testing.T) {
+	got, err := buildManagedSieve(nil, managedAutoresponder{Enabled: true, Subject: sp("a\r\nb"), TextBody: sp("away")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `:subject "a  b"`) {
+		t.Fatalf("subject directive = %q, want %q", got, `:subject "a  b"`)
+	}
+}
+
 func TestBuildManagedSieve_Composite(t *testing.T) {
 	got, err := buildManagedSieve(
 		[]managedForward{{Target: "fwd@x.com", KeepCopy: true}},
