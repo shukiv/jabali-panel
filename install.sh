@@ -13377,7 +13377,7 @@ Restart=on-failure
 RestartSec=10s
 User=root
 Group=root
-# Bound cost of large restores/imports; measured peak was 144 MB.
+# Half a CPU at most: a 4,000-file burst measured ~29 ms CPU per file, so it takes minutes, not seconds.
 CPUQuota=50%
 # Bound cost of large restores/imports; measured peak was 144 MB.
 MemoryMax=512M
