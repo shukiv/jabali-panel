@@ -130,18 +130,19 @@ func RunWordPressDBCleanPlan(ctx context.Context, cfg ApplicationHandlerConfig, 
 	return &plan, nil
 }
 
-// RunWordPressDBCleanApply applies items of a plan: the ones named, or with
-// allFixes every fix of the plan except must-use plugin files.
-func RunWordPressDBCleanApply(ctx context.Context, cfg ApplicationHandlerConfig, installID, planID string, items []string, allFixes bool) (*agentwire.WPDBCleanApplyResult, error) {
-	if allFixes == (len(items) > 0) {
-		return nil, errors.New("name the items to apply with --items, or pass --all-fixes: one of the two")
+// RunWordPressDBCleanApply applies items of a plan, picked in exactly one
+// way: the items named, every item that removes elements on one of hosts, or
+// with allFixes the siteurl and home items.
+func RunWordPressDBCleanApply(ctx context.Context, cfg ApplicationHandlerConfig, installID, planID string, items, hosts []string, allFixes bool) (*agentwire.WPDBCleanApplyResult, error) {
+	if (allFixes && len(items)+len(hosts) > 0) || (!allFixes && (len(items) > 0) == (len(hosts) > 0)) {
+		return nil, errors.New("pass --items <id,id,...>, --host <host,host,...> or --all-fixes: one of the three")
 	}
 	t, err := wpDBInstallFor(ctx, cfg, installID)
 	if err != nil {
 		return nil, err
 	}
 	raw, err := cfg.Agent.Call(ctx, agentwire.WPDBCleanApplyCmd, agentwire.WPDBCleanApplyParams{
-		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, PlanID: planID, Items: items, AllFixes: allFixes,
+		OSUser: t.osUser, DBName: t.db.Name, InstallPath: t.installPath, InstallID: t.inst.ID, PlanID: planID, Items: items, Hosts: hosts, AllFixes: allFixes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("apply the cleanup: %w", err)

@@ -64,7 +64,7 @@ The scan is heuristic. A finding is a row to look at ("suspicious"), not proof t
 
 ```bash
 jabali app db-clean plan <install-id>                              # a preview: changes nothing
-jabali app db-clean apply <install-id> <plan-id> --items <id,id>   # or --all-fixes
+jabali app db-clean apply <install-id> <plan-id> --items <id,id>   # or --host <host,host>, or --all-fixes
 jabali app db-clean undo <install-id> <run-id>
 ```
 
@@ -73,13 +73,15 @@ jabali app db-clean undo <install-id> <run-id>
 **What it changes**
 
 - `siteurl` and `home`: when one of them points at another host, both are set to the site's address from the panel's record: `https` when the domain has an active certificate (issued or self-signed), `http` when TLS is off for the domain; then the domain (with `www.` when the install uses it) and the install's subdirectory. Nothing of the old value is kept.
-- Posts and options: an external `<script src>` or `<iframe>` element is cut out of the post's content or the option's value. External means an `http(s)://` or `//host` address on a host other than the site's domain and its `www.` twin. Only the element's own bytes go; the rest of the value stays byte for byte. Revisions are not touched.
+- Posts and options: an external `<script src>` or `<iframe>` element is cut out of the post's content or the option's value, only when you name its host with `--host` or its item with `--items`. External means an `http(s)://` or `//host` address on a host other than the site's domain and its `www.` twin. Only the element's own bytes go; the rest of the value stays byte for byte. Revisions are not touched.
 - Must-use plugin files: a file in `wp-content/mu-plugins/` is moved out of the site, only when you name its item with `--items`.
 
 **What it only lists** (marked `manual` in the plan)
 
 - Inline code such as `eval(` or `atob(` in a post or an option.
 - A script with no `src`, a script with no end tag, and anything inside an HTML comment or a `<textarea>`.
+- An element whose removal would join the text before and after it into new markup (for example `<` before the element and `script>` after it), and an `<iframe>` with no end tag that has markup after it.
+- An element whose host is not a plain name of letters, digits, dots and hyphens (an IPv6 address, for example).
 - An option whose value is PHP-serialized: cutting text out of it would break the lengths stored inside.
 - `siteurl` and `home` when `wp-config.php` defines `WP_HOME` or `WP_SITEURL` (the database value is not the one in use), and on a multisite network.
 - `siteurl` and `home` when the domain's certificate is pending, failed or has no record while TLS is on: the panel can't tell whether the site answers on `http` or `https`, so it does not guess. Set the two options by hand.
@@ -87,12 +89,12 @@ jabali app db-clean undo <install-id> <run-id>
 
 Administrators and active plugins with no file are not part of a plan: `db-scan` lists them, and they are yours to judge.
 
-The elements it removes are the ones the scan lists, and the scan is heuristic: a video embed or an analytics script from another site is an external `<iframe>` or `<script>` too. Read the plan before you apply it.
+The elements it can remove are the ones the scan lists, and the scan is heuristic: a video embed, a map or an analytics script from another site is an external `<iframe>` or `<script>` too. That is why the plan lists the hosts with the number of items on each, and why nothing in a post or an option is removed until you name a host or an item.
 
 **Steps**
 
-1. `plan` lists every item with an id (`post:123`, `option:siteurl`, `mu:loader.php`), `fix` or `manual`, the reason, and a short before and after excerpt. A plan holds at most 200 items and is good for 30 minutes.
-2. `apply` changes the items you name with `--items`, or every `fix` item with `--all-fixes` (must-use plugin files are never part of `--all-fixes`). An item whose value changed since the plan is skipped and reported. If a database statement fails, nothing is changed. It prints a run id. If the database does not confirm the final commit, the error names the run: its old values are kept, and an undo of that run puts back whatever was stored.
+1. `plan` lists every item with an id (`post:123`, `option:siteurl`, `mu:loader.php`), `fix` or `manual`, the reason, and a short before and after excerpt. Before the items it lists the hosts of the elements that can be removed, with the number of items on each. A post with elements on several hosts has one item per host (`post:123@cdn.example`), so that one host can go and another stay. Every PHP file in `mu-plugins` is listed, not only the ones that look wrong. A plan holds at most 200 items and is good for 30 minutes.
+2. `apply` takes exactly one of three: `--items <id,id>` changes the items you name; `--host <host,host>` removes the elements on those hosts (an exact match of the host the plan shows; `www.` and upper case are ignored); `--all-fixes` sets `siteurl` and `home` and nothing else. Must-use plugin files are moved only by `--items`. Two items of the same post or option can't go in one apply: the second is skipped, so plan again for it. An item whose value changed since the plan is skipped and reported. If a database statement fails, nothing is changed. It prints a run id. If the database does not confirm the final commit, the error names the run: its old values are kept, and an undo of that run puts back whatever was stored.
 3. `undo` puts back what that run changed. An item is put back only if the site still holds exactly what the cleanup wrote; a must-use plugin file is put back only if no file has taken its name.
 
 After an apply or an undo, the command removes the install's own keys from the Jabali object cache and purges the domain's page cache. If the site uses an object cache the panel cannot flush for that install alone, it prints `object cache present: flush it` and exits with an error: flush that cache yourself. The change itself is already done.

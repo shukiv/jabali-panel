@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,29 +62,32 @@ func newAppDBCleanPlanCmd() *cobra.Command {
 	}
 }
 
-// dbCleanSelection reads --items and --all-fixes: exactly one of them.
-func dbCleanSelection(items string, allFixes bool) ([]string, error) {
-	var ids []string
-	for _, id := range strings.Split(items, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			ids = append(ids, id)
+// dbCleanSelection reads --items, --host and --all-fixes: exactly one of them.
+func dbCleanSelection(items, host string, allFixes bool) (ids, hosts []string, err error) {
+	list := func(s string) (out []string) {
+		for _, v := range strings.Split(s, ",") {
+			if v = strings.TrimSpace(v); v != "" {
+				out = append(out, v)
+			}
 		}
+		return out
 	}
-	if allFixes == (len(ids) > 0) {
-		return nil, errors.New("name the items to apply with --items <id,id,...>, or pass --all-fixes: one of the two")
+	ids, hosts = list(items), list(host)
+	if (allFixes && len(ids)+len(hosts) > 0) || (!allFixes && (len(ids) > 0) == (len(hosts) > 0)) {
+		return nil, nil, errors.New("pass --items <id,id,...>, --host <host,host,...> or --all-fixes: one of the three")
 	}
-	return ids, nil
+	return ids, hosts, nil
 }
 
 func newAppDBCleanApplyCmd() *cobra.Command {
-	var items string
+	var items, host string
 	var allFixes bool
 	cmd := &cobra.Command{
 		Use:   "apply <install-id> <plan-id>",
 		Short: "Apply items of a cleanup plan",
 		Args:  cobra.ExactArgs(2),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := dbCleanSelection(items, allFixes); err != nil {
+			if _, _, err := dbCleanSelection(items, host, allFixes); err != nil {
 				return err
 			}
 			return requireDBAndAgent(cmd, args)
@@ -95,11 +99,11 @@ func newAppDBCleanApplyCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("wire app deps: %w", err)
 			}
-			ids, err := dbCleanSelection(items, allFixes)
+			ids, hosts, err := dbCleanSelection(items, host, allFixes)
 			if err != nil {
 				return err
 			}
-			res, err := api.RunWordPressDBCleanApply(ctx, cfg, args[0], args[1], ids, allFixes)
+			res, err := api.RunWordPressDBCleanApply(ctx, cfg, args[0], args[1], ids, hosts, allFixes)
 			if err != nil {
 				cliAuditErrMeta(ctx, "app.injection_cleanup.apply", "app_install", args[0], nil, map[string]any{"plan_id": args[1]})
 				return err
@@ -126,7 +130,8 @@ func newAppDBCleanApplyCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&items, "items", "", "Comma-separated ids of the plan's items to apply")
-	cmd.Flags().BoolVar(&allFixes, "all-fixes", false, "Apply every fix of the plan (must-use plugin files only with --items)")
+	cmd.Flags().StringVar(&host, "host", "", "Comma-separated hosts: remove the script and iframe elements the plan lists on these hosts (exact match)")
+	cmd.Flags().BoolVar(&allFixes, "all-fixes", false, "Apply the siteurl and home fixes only (elements in posts and options: --host or --items; must-use plugin files: --items)")
 	return cmd
 }
 
@@ -204,13 +209,34 @@ func dbCleanCacheError(steps []api.WPDBCleanCacheStep) error {
 // printDBCleanPlan lists the plan. Everything that came from the site or the
 // agent goes through termSafe.
 func printDBCleanPlan(w io.Writer, installID string, p *agentwire.WPDBCleanPlan) {
-	fixes := 0
+	fixes, mu := 0, false
+	byHost := map[string]int{} // host -> fix items that remove elements on it
 	for _, it := range p.Items {
+		mu = mu || it.Kind == agentwire.WPDBCleanKindMUPlugin
 		if it.Action == agentwire.WPDBCleanActionFix {
 			fixes++
+			if it.Host != "" {
+				byHost[it.Host]++
+			}
 		}
 	}
 	fmt.Fprintf(w, "plan %s: %d items, %d can be fixed, %d are for you to look at\n", termSafe(p.PlanID), len(p.Items), fixes, len(p.Items)-fixes)
+	if len(byHost) > 0 {
+		hosts := make([]string, 0, len(byHost))
+		for h := range byHost {
+			hosts = append(hosts, h)
+		}
+		sort.Slice(hosts, func(i, j int) bool {
+			if byHost[hosts[i]] != byHost[hosts[j]] {
+				return byHost[hosts[i]] > byHost[hosts[j]]
+			}
+			return hosts[i] < hosts[j]
+		})
+		fmt.Fprintln(w, "\nscript and iframe elements that can be removed, by host (items):")
+		for _, h := range hosts {
+			fmt.Fprintf(w, "  %6d  %s\n", byHost[h], termSafe(h))
+		}
+	}
 	for _, it := range p.Items {
 		where := ""
 		if it.Table != "" {
@@ -231,9 +257,13 @@ func printDBCleanPlan(w io.Writer, installID string, p *agentwire.WPDBCleanPlan)
 		fmt.Fprintln(w, "\nthere is more than this plan holds: apply it, then plan again")
 	}
 	if fixes > 0 {
-		fmt.Fprintf(w, "\nNothing was changed. To apply, within 30 minutes:\n  jabali app db-clean apply %s %s --items <id,id,...>\n  jabali app db-clean apply %s %s --all-fixes\n",
-			termSafe(installID), termSafe(p.PlanID), termSafe(installID), termSafe(p.PlanID))
-		fmt.Fprintln(w, "--all-fixes leaves must-use plugin files where they are: name those with --items.")
+		apply := "  jabali app db-clean apply " + termSafe(installID) + " " + termSafe(p.PlanID)
+		fmt.Fprintf(w, "\nNothing was changed. To apply, within 30 minutes:\n%s --items <id,id,...>\n%s --host <host,host,...>\n%s --all-fixes\n", apply, apply, apply)
+		fmt.Fprintln(w, "--all-fixes sets siteurl and home only. Elements in posts and options are removed by --host or --items:")
+		fmt.Fprintln(w, "an embed the site wants (a video, a map) is listed like any other. Must-use plugin files are moved only by --items.")
+	}
+	if mu {
+		fmt.Fprintln(w, "Every PHP file in mu-plugins is listed, not only the ones that look wrong.")
 	}
 }
 

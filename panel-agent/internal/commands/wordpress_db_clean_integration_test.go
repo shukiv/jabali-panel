@@ -150,10 +150,13 @@ func (it *cleanIT) plan() agentwire.WPDBCleanPlan {
 	return got.(agentwire.WPDBCleanPlan)
 }
 
-func (it *cleanIT) applyAll(planID string) agentwire.WPDBCleanApplyResult {
+// applyAll names every fix item of the plan; a plan with none is applied
+// with "all fixes", which then has nothing to do.
+func (it *cleanIT) applyAll(plan agentwire.WPDBCleanPlan) agentwire.WPDBCleanApplyResult {
 	it.t.Helper()
+	ids := cleanFixIDs(plan)
 	got, err := callWP(it.t, wpDBCleanApplyHandler, agentwire.WPDBCleanApplyParams{OSUser: "tu", DBName: it.dbName, InstallPath: it.root,
-		InstallID: cleanInstall, PlanID: planID, AllFixes: true})
+		InstallID: cleanInstall, PlanID: plan.PlanID, Items: ids, AllFixes: len(ids) == 0})
 	if err != nil {
 		it.t.Fatalf("apply: %v", err)
 	}
@@ -189,7 +192,7 @@ func TestWPDBCleanIntegration_ByteExactRoundTrip(t *testing.T) {
 		}
 		fixes++
 	}
-	res := it.applyAll(plan.PlanID)
+	res := it.applyAll(plan)
 	if len(res.Applied) != fixes || len(res.Skipped) != 0 {
 		t.Fatalf("apply: %+v, want %d applied", res, fixes)
 	}
@@ -243,7 +246,7 @@ func TestWPDBCleanIntegration_OtherCharacterSetsAreRefused(t *testing.T) {
 					t.Errorf("%s: %+v, want it manual", item.ID, item)
 				}
 			}
-			if res := it.applyAll(plan.PlanID); len(res.Applied) != 0 || res.RunID != "" {
+			if res := it.applyAll(plan); len(res.Applied) != 0 || res.RunID != "" {
 				t.Errorf("apply: %+v", res)
 			}
 			for id, old := range seed {

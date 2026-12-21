@@ -36,7 +36,9 @@ func TestWPCleanHTML_Removes(t *testing.T) {
 		{"gutenberg block", "<!-- wp:html -->\n" + evilScript + "\n<!-- /wp:html -->", "<!-- wp:html -->\n\n<!-- /wp:html -->", 1},
 		{"crlf and emoji around", "line\r\n\U0001F600" + evilScript + "\U0001F4A9\r\nnext\r\n", "line\r\n\U0001F600\U0001F4A9\r\nnext\r\n", 1},
 		{"invalid utf-8 around", "a\xff\xfe" + evilScript + "\xc3(b", "a\xff\xfe\xc3(b", 1},
-		{"iframe without its end tag", `a<iframe src="https://bad.example/">tail <b>x</b>`, "atail <b>x</b>", 1},
+		{"iframe without its end tag", `a<iframe src="https://bad.example/">tail text`, "atail text", 1},
+		{"protocol-relative script", `a<script src="//bad.example/a.js"></script>b`, "ab", 1},
+		{"text that only looks like the end of a comment", `a --` + evilScript + `> b`, "a --> b", 1},
 		{"after an unclosed iframe the rest is read again",
 			`a<iframe src="https://bad.example/">t` + evilScript + "z", "atz", 2},
 	}
@@ -60,9 +62,13 @@ func TestWPCleanHTML_LeavesAlone(t *testing.T) {
 		"inside a textarea":                   "<textarea>" + evilScript + "</textarea>",
 		"inside a block comment's attributes": `<!-- wp:html {"x":"` + evilScript + `"} -->` + "\n<p>x</p>\n<!-- /wp:html -->",
 		"inside a title":                      "<title>" + evilFrame + "</title>",
-		// Not what the scan's script pattern matches (it wants http: or https:).
-		"script src protocol-relative": `<script src="//bad.example/a.js"></script>`,
-		"script src entity-encoded":    `<script src="&#104;ttps://bad.example/a.js"></script>`,
+		// Not what the scan's script pattern matches (it wants http:, https: or //).
+		"script src entity-encoded": `<script src="&#104;ttps://bad.example/a.js"></script>`,
+		"a host that is an address": `<script src="https://[2001:db8::1]/a.js"></script>`,
+		"a host with other letters": `<script src="https://bad_host.example/a.js"></script><iframe src="//bäd.example/"></iframe>`,
+		// The tag is inside what a browser reads as a comment.
+		"after an unfinished comment start": `<!-` + evilScript + `- x -->`,
+		"before the end of a comment":       `<!-- a --` + evilScript + `> b`,
 		// A browser uses the first of two src attributes; so does the cleanup.
 		"second src is external":        `<script src="https://example.com/a.js" src="https://bad.example/a.js"></script>`,
 		"user name in src":              `<script src="https://example.com@bad.example/a.js"></script>`,
@@ -96,6 +102,47 @@ func TestWPCleanHTML_UnclosedScript(t *testing.T) {
 	only := wpCleanHTML([]byte(`<script src="https://bad.example/b.js">`), "example.com")
 	if !only.unclosed || only.removed != 0 {
 		t.Errorf("a lone unclosed script: %+v", only)
+	}
+}
+
+// A cut must not make markup of the text around it: then nothing is cut.
+func TestWPCleanHTML_NoNewMarkup(t *testing.T) {
+	for name, in := range map[string]string{
+		"a new script":                     `<` + evilScript + `script>alert(1)</script>`,
+		"a new script, same tag names":     `<` + evilScript + `script>alert(1)//<script>x</script>`,
+		"a new comment":                    `<` + evilScript + `!-- x -->`,
+		"a new iframe":                     `<` + evilScript + `iframe src="https://example.com/own">`,
+		"a new tag after a removed iframe": `<` + evilFrame + `img src=x onerror=alert(1)>`,
+		"a new end tag":                    `<div><` + evilScript + `/div>x`,
+		"markup an unclosed iframe held":   `a<iframe src="https://bad.example/">tail <b>x</b>`,
+		"a script an unclosed iframe held": `<iframe src="https://bad.example/"><script>alert(1)</script>`,
+	} {
+		res := wpCleanHTML([]byte(in), "example.com")
+		if !res.joined || string(res.out) != in || res.removed != 0 || res.first != -1 || len(res.hosts) != 1 {
+			t.Errorf("%s: got %q (joined %v, removed %d, first %d, hosts %v), want it unchanged and joined",
+				name, res.out, res.joined, res.removed, res.first, res.hosts)
+		}
+	}
+}
+
+// With a host, only the elements on that host go; hosts lists them all.
+func TestWPCleanHTML_OneHost(t *testing.T) {
+	tube := `<iframe src="https://WWW.YouTube.com/embed/x"></iframe>`
+	in := "a" + evilScript + "b" + tube + "c" + evilFrame
+	all := wpCleanHTML([]byte(in), "example.com")
+	if string(all.out) != "abc" || strings.Join(all.hosts, " ") != "cdn.bad.example youtube.com bad.example" {
+		t.Errorf("all hosts: %q %v", all.out, all.hosts)
+	}
+	for host, want := range map[string]string{
+		"youtube.com":     "a" + evilScript + "bc" + evilFrame,
+		"cdn.bad.example": "ab" + tube + "c" + evilFrame,
+		"bad.example":     "a" + evilScript + "b" + tube + "c",
+		"other.example":   in,
+	} {
+		res := wpCleanHTML([]byte(in), "example.com", host)
+		if string(res.out) != want || len(res.hosts) != 3 || res.joined {
+			t.Errorf("%s: got %q (hosts %v)", host, res.out, res.hosts)
+		}
 	}
 }
 

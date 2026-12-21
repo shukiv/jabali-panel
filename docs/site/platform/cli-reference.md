@@ -212,7 +212,8 @@ jabali app db-clean apply <install-id> <plan-id> [flags]
 
 **Flags:**
 
-- `--all-fixes` — Apply every fix of the plan (must-use plugin files only with --items)
+- `--all-fixes` — Apply the siteurl and home fixes only (elements in posts and options: --host or --items; must-use plugin files: --items)
+- `--host` — Comma-separated hosts: remove the script and iframe elements the plan lists on these hosts (exact match)
 - `--items` — Comma-separated ids of the plan's items to apply
 
 ##### `jabali app db-clean plan`

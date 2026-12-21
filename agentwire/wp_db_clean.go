@@ -10,7 +10,8 @@ import "time"
 // What an apply changes:
 //   - siteurl and home are set to the address the panel passes in;
 //   - an external <script src> or <iframe> element is cut out of a post's
-//     content or of an option value that is not PHP-serialized;
+//     content or of an option value that is not PHP-serialized, only when
+//     its item or its host is named;
 //   - a must-use plugin file is moved out of the site, only when its item is
 //     named.
 //
@@ -55,6 +56,10 @@ type WPDBCleanPlanParams struct {
 // "post:123", "option:siteurl", "mu:loader.php". Action is fix or manual;
 // Reason says what the fix does, or why the item is manual. Excerpts are at
 // most 200 characters with no control characters.
+//
+// Host is set on an item that removes elements: the host of their src, in
+// lower case and without a leading "www.". A row with elements on several
+// hosts has one item per host: "post:123@cdn.example".
 type WPDBCleanItem struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
@@ -62,6 +67,7 @@ type WPDBCleanItem struct {
 	RowID      string `json:"row_id"`
 	Column     string `json:"column"`
 	Action     string `json:"action"`
+	Host       string `json:"host"`
 	Reason     string `json:"reason"`
 	OldExcerpt string `json:"old_excerpt"`
 	NewExcerpt string `json:"new_excerpt"`
@@ -75,9 +81,11 @@ type WPDBCleanPlan struct {
 	Truncated bool            `json:"truncated"`
 }
 
-// WPDBCleanApplyParams applies items of a stored plan. Give either Items (ids
-// of "fix" items) or AllFixes, not both. AllFixes means every "fix" item of
-// the plan except must-use plugin files: those are moved only when named.
+// WPDBCleanApplyParams applies items of a stored plan. Give exactly one of:
+// Items (ids of "fix" items), Hosts (every "fix" item whose Host is one of
+// these, an exact match), or AllFixes (the siteurl and home items, nothing
+// else). Elements in posts and options go only by Items or Hosts, and
+// must-use plugin files only by Items.
 type WPDBCleanApplyParams struct {
 	OSUser      string   `json:"os_user"`
 	DBName      string   `json:"db_name"`
@@ -85,6 +93,7 @@ type WPDBCleanApplyParams struct {
 	InstallID   string   `json:"install_id"`
 	PlanID      string   `json:"plan_id"`
 	Items       []string `json:"items"`
+	Hosts       []string `json:"hosts"`
 	AllFixes    bool     `json:"all_fixes"`
 }
 

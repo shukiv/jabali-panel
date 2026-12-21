@@ -222,6 +222,27 @@ func cleanApply(t *testing.T, root, planID string, items []string, all bool) (ag
 	return got.(agentwire.WPDBCleanApplyResult), nil
 }
 
+func cleanApplyHosts(t *testing.T, root, planID string, hosts ...string) (agentwire.WPDBCleanApplyResult, error) {
+	t.Helper()
+	got, err := callWP(t, wpDBCleanApplyHandler, agentwire.WPDBCleanApplyParams{OSUser: "tu", DBName: "tu_wp", InstallPath: root,
+		InstallID: cleanInstall, PlanID: planID, Hosts: hosts})
+	if err != nil {
+		return agentwire.WPDBCleanApplyResult{}, err
+	}
+	return got.(agentwire.WPDBCleanApplyResult), nil
+}
+
+// cleanFixIDs is every fix item of the plan but the must-use plugin files.
+func cleanFixIDs(p agentwire.WPDBCleanPlan) []string {
+	var ids []string
+	for _, it := range p.Items {
+		if it.Action == agentwire.WPDBCleanActionFix && it.Kind != agentwire.WPDBCleanKindMUPlugin {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
 func cleanUndo(t *testing.T, root, runID string) (agentwire.WPDBCleanUndoResult, error) {
 	t.Helper()
 	got, err := callWP(t, wpDBCleanUndoHandler, agentwire.WPDBCleanUndoParams{OSUser: "tu", DBName: "tu_wp", InstallPath: root,
@@ -476,7 +497,7 @@ func TestWPDBClean_ApplyThenUndo(t *testing.T) {
 			m.ExpectCommit()
 		})
 	plan := cleanPlan(t, root)
-	res, err := cleanApply(t, root, plan.PlanID, nil, true)
+	res, err := cleanApply(t, root, plan.PlanID, cleanFixIDs(plan), false)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -484,7 +505,7 @@ func TestWPDBClean_ApplyThenUndo(t *testing.T) {
 	if got := strings.Join(res.Applied, " "); got != "option:8 option:home post:5 post:7" || len(res.Skipped) != 0 || !ulidRE.MatchString(res.RunID) {
 		t.Fatalf("apply result: %+v", res)
 	}
-	// "All fixes" leaves the must-use plugin file where it is.
+	// The must-use plugin file was not named: it stays where it is.
 	if _, err := os.Stat(filepath.Join(root, "wp-content/mu-plugins/loader.php")); err != nil {
 		t.Errorf("the mu-plugin file was touched: %v", err)
 	}
@@ -619,11 +640,15 @@ func TestWPDBCleanApply_Refusals(t *testing.T) {
 		mut  func(*agentwire.WPDBCleanApplyParams)
 		code string
 	}{
-		"an item not in the plan":  {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"post:999"} }, agentwire.CodeInvalidArgument},
-		"a manual item":            {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"post:5", "post:6"} }, agentwire.CodeInvalidArgument},
-		"an item id with a path":   {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"mu:../x.php"} }, agentwire.CodeInvalidArgument},
-		"no items and no all":      {func(p *agentwire.WPDBCleanApplyParams) { p.Items = nil }, agentwire.CodeInvalidArgument},
-		"items and all":            {func(p *agentwire.WPDBCleanApplyParams) { p.AllFixes = true }, agentwire.CodeInvalidArgument},
+		"an item not in the plan": {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"post:999"} }, agentwire.CodeInvalidArgument},
+		"a manual item":           {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"post:5", "post:6"} }, agentwire.CodeInvalidArgument},
+		"an item id with a path":  {func(p *agentwire.WPDBCleanApplyParams) { p.Items = []string{"mu:../x.php"} }, agentwire.CodeInvalidArgument},
+		"no items and no all":     {func(p *agentwire.WPDBCleanApplyParams) { p.Items = nil }, agentwire.CodeInvalidArgument},
+		"items and all":           {func(p *agentwire.WPDBCleanApplyParams) { p.AllFixes = true }, agentwire.CodeInvalidArgument},
+		"items and hosts":         {func(p *agentwire.WPDBCleanApplyParams) { p.Hosts = []string{"cdn.bad.example"} }, agentwire.CodeInvalidArgument},
+		"hosts and all": {func(p *agentwire.WPDBCleanApplyParams) {
+			p.Items, p.Hosts, p.AllFixes = nil, []string{"cdn.bad.example"}, true
+		}, agentwire.CodeInvalidArgument},
 		"a plan id that is a path": {func(p *agentwire.WPDBCleanApplyParams) { p.PlanID = "../" + plan.PlanID }, agentwire.CodeInvalidArgument},
 		"an install id with a dot": {func(p *agentwire.WPDBCleanApplyParams) { p.InstallID = ".." }, agentwire.CodeInvalidArgument},
 		"an unknown plan":          {func(p *agentwire.WPDBCleanApplyParams) { p.PlanID = repairULID }, agentwire.CodeNotFound},
@@ -950,7 +975,7 @@ func TestWPDBCleanApply_OneWritePerRow(t *testing.T) {
 	if items := cleanItems(plan); items["option:home"].Action != "fix" || items["option:2"].Action != "fix" {
 		t.Fatalf("plan: %+v", plan.Items)
 	}
-	res, err := cleanApply(t, root, plan.PlanID, nil, true)
+	res, err := cleanApply(t, root, plan.PlanID, []string{"option:home", "option:2"}, false)
 	if err != nil || len(res.Applied) != 1 || res.Applied[0] != "option:home" || !strings.Contains(res.SkipReasons["option:2"], "same row") {
 		t.Errorf("apply: %+v %v", res, err)
 	}
@@ -991,13 +1016,8 @@ func TestWPDBClean_PrunesEveryInstall(t *testing.T) {
 // listed and never written: not by name, not with "all fixes".
 func TestWPDBClean_UncertainSiteURLIsNeverWritten(t *testing.T) {
 	root := cleanSetup(t, nil)
-	seed := cleanSeed{siteurl: "https://evil.example", home: "http://evil.example/x", posts: map[string]string{"7": cleanPost7}}
-	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) { // "all fixes": the post only
-		expOpen(m, "InnoDB")
-		expLock(m, "post", "7", cleanPost7)
-		expWrite(m, "post", "7", lowerHex("t\x1b[2J"), "t\x1b[2J")
-		m.ExpectCommit()
-	})
+	seed := cleanSeed{siteurl: "https://evil.example", home: "http://evil.example/x"}
+	cleanDBs(t, seed.plan) // no apply below opens the database
 	p := cleanPlanParams(root)
 	p.SiteURLUncertain = "pending"
 	got, err := callWP(t, wpDBCleanPlanHandler, p)
@@ -1017,7 +1037,7 @@ func TestWPDBClean_UncertainSiteURLIsNeverWritten(t *testing.T) {
 		t.Errorf("apply naming siteurl of an uncertain plan: %v", err)
 	}
 	res, err := cleanApply(t, root, plan.PlanID, nil, true)
-	if err != nil || len(res.Applied) != 1 || res.Applied[0] != "post:7" {
+	if err != nil || len(res.Applied) != 0 || res.RunID != "" {
 		t.Errorf("all fixes: %+v %v", res, err)
 	}
 	for _, bad := range []string{"Pending", "pending!", "a b", strings.Repeat("a", 33)} {
@@ -1029,14 +1049,16 @@ func TestWPDBClean_UncertainSiteURLIsNeverWritten(t *testing.T) {
 }
 
 // Even a stored plan that holds a siteurl fix is not applied to siteurl or
-// home when the plan says the address is not certain.
+// home when the plan says the address is not certain: not by name, not with
+// "all fixes".
 func TestWPDBCleanApply_UncertainPlanGuard(t *testing.T) {
 	root := cleanSetup(t, nil)
 	seed := cleanSeed{siteurl: cleanSiteURL, home: "https://evil.example"}
-	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) {
+	quiet := func(m sqlmock.Sqlmock) {
 		expOpen(m, "InnoDB")
 		m.ExpectCommit()
-	})
+	}
+	cleanDBs(t, seed.plan, quiet, quiet)
 	plan := cleanPlan(t, root)
 	file := filepath.Join(wpCleanRoot, cleanInstall, plan.PlanID, "plan.json")
 	b, err := os.ReadFile(file)
@@ -1050,8 +1072,90 @@ func TestWPDBCleanApply_UncertainPlanGuard(t *testing.T) {
 	if err := os.WriteFile(file, []byte(marked), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := cleanApply(t, root, plan.PlanID, []string{"option:home"}, false)
-	if err != nil || len(res.Applied) != 0 || !strings.Contains(res.SkipReasons["option:home"], "not certain") {
-		t.Errorf("apply: %+v %v", res, err)
+	for _, all := range []bool{false, true} {
+		ids := []string{"option:home"}
+		if all {
+			ids = nil
+		}
+		res, err := cleanApply(t, root, plan.PlanID, ids, all)
+		if err != nil || len(res.Applied) != 0 || !strings.Contains(res.SkipReasons["option:home"], "not certain") {
+			t.Errorf("apply (all fixes: %v): %+v %v", all, res, err)
+		}
+	}
+}
+
+const (
+	cleanTube = `<iframe src="https://www.youtube.com/embed/x"></iframe>`
+	cleanEvil = `<script src="https://evil.example/x.js"></script>`
+)
+
+// An embed the site wants is an external iframe too. "All fixes" leaves
+// every element where it is; naming a host removes the elements on that
+// host only, also in a post that holds both.
+func TestWPDBClean_ElementsGoOnlyByHostOrItem(t *testing.T) {
+	root := cleanSetup(t, nil)
+	seed := cleanQuiet()
+	seed.posts = map[string]string{
+		"5": "<p>a</p>" + cleanTube + cleanEvil + "<p>b</p>",
+		"7": cleanTube,
+		"9": `<script src="//WWW.Evil.Example/y.js"></script>z`,
+	}
+	cleanDBs(t, seed.plan, func(m sqlmock.Sqlmock) { // the apply by host
+		m.MatchExpectationsInOrder(false)
+		expOpen(m, "InnoDB")
+		expLock(m, "post", "5", seed.posts["5"])
+		expWrite(m, "post", "5", lowerHex("<p>a</p>"+cleanTube+"<p>b</p>"), "<p>a</p>"+cleanTube+"<p>b</p>")
+		expLock(m, "post", "9", seed.posts["9"])
+		expWrite(m, "post", "9", lowerHex("z"), "z")
+		m.ExpectCommit()
+	})
+	plan := cleanPlan(t, root)
+	items := cleanItems(plan)
+	for id, host := range map[string]string{"post:5@youtube.com": "youtube.com", "post:5@evil.example": "evil.example",
+		"post:7": "youtube.com", "post:9": "evil.example"} {
+		if it := items[id]; it.Action != "fix" || it.Host != host || it.RowID != strings.TrimSuffix(strings.TrimPrefix(id, "post:"), "@"+host) {
+			t.Errorf("%s: %+v, want a fix on %s", id, it, host)
+		}
+	}
+	if len(items) != 4 {
+		t.Errorf("plan: %+v", plan.Items)
+	}
+	if it := items["post:5@evil.example"]; !strings.Contains(it.NewExcerpt, "youtube.com") || strings.Contains(it.NewExcerpt, "evil.example") {
+		t.Errorf("the preview of post:5@evil.example: %+v", it)
+	}
+	// "All fixes" is siteurl and home: here nothing, and no database connection.
+	res, err := cleanApply(t, root, plan.PlanID, nil, true)
+	if err != nil || len(res.Applied) != 0 || res.RunID != "" {
+		t.Errorf("all fixes: %+v %v", res, err)
+	}
+	for _, bad := range []string{"vimeo.com", "evil.example/x", "evil example", ""} {
+		if _, err := cleanApplyHosts(t, root, plan.PlanID, bad); cleanCode(err) != agentwire.CodeInvalidArgument {
+			t.Errorf("host %q: %v", bad, err)
+		}
+	}
+	res, err = cleanApplyHosts(t, root, plan.PlanID, "www.Evil.example")
+	sort.Strings(res.Applied)
+	if err != nil || strings.Join(res.Applied, " ") != "post:5@evil.example post:9" || len(res.Skipped) != 0 {
+		t.Errorf("apply by host: %+v %v", res, err)
+	}
+}
+
+// A cut that would turn the text around it into markup is not made.
+func TestWPDBCleanPlan_CutThatJoinsTextIsManual(t *testing.T) {
+	root := cleanSetup(t, nil)
+	seed := cleanQuiet()
+	seed.posts = map[string]string{"5": "<" + cleanEvil + "script>alert(1)</script>"}
+	cleanDBs(t, seed.plan)
+	plan := cleanPlan(t, root)
+	it := cleanItems(plan)["post:5"]
+	if it.Action != "manual" || it.Host != "evil.example" || it.NewExcerpt != "" ||
+		!strings.Contains(it.Reason, "removing it would join the text around it into new markup") {
+		t.Errorf("post:5: %+v", it)
+	}
+	if _, err := cleanApply(t, root, plan.PlanID, []string{"post:5"}, false); cleanCode(err) != agentwire.CodeInvalidArgument {
+		t.Errorf("apply of the manual item: %v", err)
+	}
+	if _, err := cleanApplyHosts(t, root, plan.PlanID, "evil.example"); cleanCode(err) != agentwire.CodeInvalidArgument {
+		t.Errorf("apply by host of the manual item: %v", err)
 	}
 }

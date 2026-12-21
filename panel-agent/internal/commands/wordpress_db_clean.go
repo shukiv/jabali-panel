@@ -66,7 +66,7 @@ var (
 	wpCleanCharsets = map[string]bool{"utf8mb4": true}
 
 	wpCleanInstallIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	wpCleanItemIDRe    = regexp.MustCompile(`^(post|option|mu):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	wpCleanItemIDRe    = regexp.MustCompile(`^(post|option|mu):[A-Za-z0-9][A-Za-z0-9._-]{0,127}(@[a-z0-9.-]{1,253})?$`)
 	wpCleanMUNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.[Pp][Hh][Pp]$`)
 	wpCleanSubpathRe   = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 	wpCleanDigitsRe    = regexp.MustCompile(`^[0-9]{1,20}$`)
@@ -111,6 +111,7 @@ type wpCleanRow struct {
 	OldSHA string `json:"old_sha,omitempty"` // sha256 of the value the plan read
 	NewSHA string `json:"new_sha,omitempty"` // sha256 of the value the apply writes
 	Name   string `json:"name,omitempty"`    // must-use plugin file name
+	Host   string `json:"host,omitempty"`    // src host of the elements the item removes
 }
 
 // wpCleanStoredPlan is plan.json: the plan as sent, and what an apply needs.
@@ -619,21 +620,35 @@ func (pl *wpCleanPlanner) content(kind, where string) error {
 			manual("the value is PHP-serialized")
 			continue
 		}
-		res := wpCleanHTML(old, pl.plan.Domain)
+		all := wpCleanHTML(old, pl.plan.Domain)
 		switch {
-		case res.unread:
+		case all.unread:
 			manual("the value could not be read as HTML")
-		case res.removed == 0 && res.unclosed:
+		case len(all.hosts) == 0 && all.unclosed:
 			manual("a script without its end tag")
-		case res.removed == 0:
+		case len(all.hosts) == 0:
 			manual("no external script or iframe element to remove")
-		default:
-			it.Reason = fmt.Sprintf("removes %d external script or iframe element(s)", res.removed)
-			if _, more := wpCleanFirstMatch(res.out); more != "" {
-				it.Reason += "; " + more + " stays: look at it by hand"
+		}
+		// One item per host: an apply can then take the elements on one host
+		// and leave an embed from another where it is.
+		for _, host := range all.hosts {
+			res, hit := all, it
+			hit.Host = host
+			if len(all.hosts) > 1 {
+				res, hit.ID = wpCleanHTML(old, pl.plan.Domain, host), it.ID+"@"+host
 			}
-			it.OldExcerpt, it.NewExcerpt = wpCleanExcerpt(old, res.first), wpCleanExcerpt(res.out, res.first)
-			pl.add(it, &wpCleanRow{Kind: kind, PK: id, OldSHA: wpCleanSHA(old), NewSHA: wpCleanSHA(res.out)})
+			switch {
+			case res.joined:
+				hit.Reason = "contains " + label + "; removing it would join the text around it into new markup"
+				pl.add(hit, nil)
+			case res.removed > 0:
+				hit.Reason = fmt.Sprintf("removes %d external script or iframe element(s) on %s", res.removed, host)
+				if _, more := wpCleanFirstMatch(res.out); more != "" {
+					hit.Reason += "; " + more + " stays: look at it by hand"
+				}
+				hit.OldExcerpt, hit.NewExcerpt = wpCleanExcerpt(old, res.first), wpCleanExcerpt(res.out, res.first)
+				pl.add(hit, &wpCleanRow{Kind: kind, PK: id, Host: host, OldSHA: wpCleanSHA(old), NewSHA: wpCleanSHA(res.out)})
+			}
 		}
 	}
 	return nil
@@ -792,11 +807,24 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 	if !ulidRE.MatchString(p.PlanID) {
 		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "plan_id must be a ULID")
 	}
-	if p.AllFixes == (len(p.Items) > 0) {
-		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "name the items to apply, or ask for all fixes: one of the two")
+	ways := 0
+	for _, given := range []bool{p.AllFixes, len(p.Items) > 0, len(p.Hosts) > 0} {
+		if given {
+			ways++
+		}
 	}
-	if len(p.Items) > wpCleanMaxItems {
+	if ways != 1 {
+		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "name the items to apply, name hosts, or ask for all fixes: one of the three")
+	}
+	if len(p.Items) > wpCleanMaxItems || len(p.Hosts) > wpCleanMaxItems {
 		return nil, wpCleanErr(agentwire.CodeInvalidArgument, "too many items")
+	}
+	hosts := map[string]bool{} // a named host -> an item of the plan has it
+	for _, h := range p.Hosts {
+		if h = wpCleanHost(h); !wpCleanHostRe.MatchString(h) {
+			return nil, wpCleanErr(agentwire.CodeInvalidArgument, "a host is not valid")
+		}
+		hosts[h] = false
 	}
 	for _, id := range p.Items {
 		if !wpCleanItemIDRe.MatchString(id) {
@@ -834,11 +862,30 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 			dbIDs = append(dbIDs, id)
 		}
 	}
-	if p.AllFixes {
-		for _, it := range plan.Items {
-			if row, ok := plan.Rows[it.ID]; ok && row.Kind != agentwire.WPDBCleanKindMUPlugin {
+	// "All fixes" is siteurl and home, nothing else. An element in a post or
+	// an option goes only when its item or its host is named: the plan also
+	// holds embeds the site wants.
+	for _, it := range plan.Items {
+		row, ok := plan.Rows[it.ID]
+		if !ok {
+			continue
+		}
+		_, named := hosts[row.Host]
+		switch row.Kind {
+		case agentwire.WPDBCleanKindSiteURL:
+			if p.AllFixes {
 				pick(it.ID)
 			}
+		case agentwire.WPDBCleanKindPost, agentwire.WPDBCleanKindOption:
+			if named {
+				hosts[row.Host] = true
+				pick(it.ID)
+			}
+		}
+	}
+	for h, found := range hosts {
+		if !found {
+			return nil, wpCleanErr(agentwire.CodeInvalidArgument, "no item of this plan removes an element on %s", h)
 		}
 	}
 	for _, id := range p.Items {
@@ -911,7 +958,7 @@ func wpDBCleanApplyHandler(ctx context.Context, raw json.RawMessage) (any, error
 				}
 				val := []byte(plan.SiteURL)
 				if row.Kind != agentwire.WPDBCleanKindSiteURL {
-					val = wpCleanHTML(cur, plan.Domain).out
+					val = wpCleanHTML(cur, plan.Domain, row.Host).out
 				}
 				if wpCleanSHA(val) != row.NewSHA {
 					out.skip(id, "the fix is not the one the plan showed")

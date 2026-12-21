@@ -72,26 +72,35 @@ func TestAppDBClean_ApplyAndUndoParams(t *testing.T) {
 	cfg, ag := dbScanFixture()
 	ag.On(agentwire.WPDBCleanApplyCmd, agentwire.WPDBCleanApplyResult{RunID: dbCleanULID, Applied: []string{"post:5"}})
 	ag.On(agentwire.WPDBCleanUndoCmd, agentwire.WPDBCleanUndoResult{Restored: []string{"post:5"}})
-	if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, []string{"post:5"}, false); err != nil {
+	if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, []string{"post:5"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, nil, []string{"evil.example"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := api.RunWordPressDBCleanUndo(context.Background(), cfg, "I-wp", dbCleanULID); err != nil {
 		t.Fatal(err)
 	}
 	calls := ag.Calls()
-	if len(calls) != 2 {
+	if len(calls) != 3 {
 		t.Fatalf("agent calls: %+v", calls)
 	}
-	var a agentwire.WPDBCleanApplyParams
+	var a, byHost agentwire.WPDBCleanApplyParams
 	if err := json.Unmarshal(calls[0].Params, &a); err != nil {
 		t.Fatal(err)
 	}
 	if a.DBName != "alice_wp" || a.OSUser != "alice" || a.InstallID != "I-wp" || a.PlanID != dbCleanULID || a.AllFixes ||
-		len(a.Items) != 1 || a.Items[0] != "post:5" {
+		len(a.Items) != 1 || a.Items[0] != "post:5" || len(a.Hosts) != 0 {
 		t.Errorf("apply params: %+v", a)
 	}
+	if err := json.Unmarshal(calls[1].Params, &byHost); err != nil {
+		t.Fatal(err)
+	}
+	if byHost.AllFixes || len(byHost.Items) != 0 || len(byHost.Hosts) != 1 || byHost.Hosts[0] != "evil.example" {
+		t.Errorf("apply by host params: %+v", byHost)
+	}
 	var u agentwire.WPDBCleanUndoParams
-	if err := json.Unmarshal(calls[1].Params, &u); err != nil {
+	if err := json.Unmarshal(calls[2].Params, &u); err != nil {
 		t.Fatal(err)
 	}
 	if u.DBName != "alice_wp" || u.InstallPath != "/home/alice/domains/example.com/public_html/blog" || u.RunID != dbCleanULID {
@@ -109,7 +118,7 @@ func TestAppDBClean_Refusals(t *testing.T) {
 	} {
 		cfg, ag := dbScanFixture()
 		_, planErr := api.RunWordPressDBCleanPlan(context.Background(), cfg, dbCleanCerts{}, id)
-		_, applyErr := api.RunWordPressDBCleanApply(context.Background(), cfg, id, dbCleanULID, nil, true)
+		_, applyErr := api.RunWordPressDBCleanApply(context.Background(), cfg, id, dbCleanULID, nil, nil, true)
 		_, undoErr := api.RunWordPressDBCleanUndo(context.Background(), cfg, id, dbCleanULID)
 		for _, err := range []error{planErr, applyErr, undoErr} {
 			if err == nil || !strings.Contains(err.Error(), wantErr) {
@@ -122,29 +131,45 @@ func TestAppDBClean_Refusals(t *testing.T) {
 	}
 }
 
-// apply needs --items or --all-fixes, and not both.
+// apply needs exactly one of --items, --host and --all-fixes.
 func TestAppDBClean_ItemsOrAllFixes(t *testing.T) {
-	if _, err := dbCleanSelection("", false); err == nil {
-		t.Error("neither flag: accepted")
+	if _, _, err := dbCleanSelection("", "", false); err == nil {
+		t.Error("no flag: accepted")
 	}
-	if _, err := dbCleanSelection(" , ", false); err == nil {
-		t.Error("an empty --items: accepted")
+	if _, _, err := dbCleanSelection(" , ", " ,", false); err == nil {
+		t.Error("an empty --items and --host: accepted")
 	}
-	if _, err := dbCleanSelection("post:5", true); err == nil {
-		t.Error("both flags: accepted")
+	for _, c := range [][2]string{{"post:5", ""}, {"", "evil.example"}} {
+		if _, _, err := dbCleanSelection(c[0], c[1], true); err == nil {
+			t.Errorf("--all-fixes with %v: accepted", c)
+		}
 	}
-	if ids, err := dbCleanSelection(" post:5 , option:home,", false); err != nil || len(ids) != 2 || ids[0] != "post:5" || ids[1] != "option:home" {
-		t.Errorf("--items: %v %v", ids, err)
+	if _, _, err := dbCleanSelection("post:5", "evil.example", false); err == nil {
+		t.Error("--items with --host: accepted")
 	}
-	if ids, err := dbCleanSelection("", true); err != nil || len(ids) != 0 {
-		t.Errorf("--all-fixes: %v %v", ids, err)
+	if ids, hosts, err := dbCleanSelection(" post:5 , option:home,", "", false); err != nil || len(hosts) != 0 || len(ids) != 2 || ids[0] != "post:5" || ids[1] != "option:home" {
+		t.Errorf("--items: %v %v %v", ids, hosts, err)
+	}
+	if ids, hosts, err := dbCleanSelection("", " evil.example, cdn.bad.example ", false); err != nil || len(ids) != 0 || len(hosts) != 2 || hosts[0] != "evil.example" || hosts[1] != "cdn.bad.example" {
+		t.Errorf("--host: %v %v %v", ids, hosts, err)
+	}
+	if ids, hosts, err := dbCleanSelection("", "", true); err != nil || len(ids)+len(hosts) != 0 {
+		t.Errorf("--all-fixes: %v %v %v", ids, hosts, err)
 	}
 	cfg, ag := dbScanFixture()
-	if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, nil, false); err == nil {
-		t.Error("an apply with no selection reached the agent")
-	}
-	if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, []string{"post:5"}, true); err == nil {
-		t.Error("an apply with both selections reached the agent")
+	for name, c := range map[string]struct {
+		items, hosts []string
+		all          bool
+	}{
+		"no selection":        {},
+		"items and all":       {items: []string{"post:5"}, all: true},
+		"hosts and all":       {hosts: []string{"evil.example"}, all: true},
+		"items and hosts":     {items: []string{"post:5"}, hosts: []string{"evil.example"}},
+		"all three at a time": {items: []string{"post:5"}, hosts: []string{"evil.example"}, all: true},
+	} {
+		if _, err := api.RunWordPressDBCleanApply(context.Background(), cfg, "I-wp", dbCleanULID, c.items, c.hosts, c.all); err == nil {
+			t.Errorf("an apply with %s reached the agent", name)
+		}
 	}
 	if n := len(ag.Calls()); n != 0 {
 		t.Errorf("the agent was called %d times", n)
@@ -174,7 +199,7 @@ func TestPrintDBClean_TerminalEscaping(t *testing.T) {
 	esc := "\x1b[2J"
 	var b bytes.Buffer
 	printDBCleanPlan(&b, "I-wp", &agentwire.WPDBCleanPlan{PlanID: dbCleanULID, Truncated: true, Items: []agentwire.WPDBCleanItem{
-		{ID: "post:5", Kind: "post", Table: "wp_posts", RowID: "5", Column: "post_content", Action: "fix",
+		{ID: "post:5", Kind: "post", Table: "wp_posts", RowID: "5", Column: "post_content", Action: "fix", Host: "bad.example" + esc,
 			Reason: "removes 1 external script or iframe element(s)", OldExcerpt: "Hello" + esc + "<script src=https://bad.example/a.js></script>", NewExcerpt: "Hello" + esc},
 		{ID: "mu:x" + esc + ".php", Kind: "mu_plugin", Action: "manual", Reason: "must-use" + esc, OldExcerpt: "x\u009b.php"},
 		{ID: "option:9", Kind: "option", Table: "wp_options" + esc, RowID: "9" + esc, Column: "option_value", Action: "manual", Reason: "the value is PHP-serialized"},
@@ -196,7 +221,11 @@ func TestPrintDBClean_TerminalEscaping(t *testing.T) {
 		`- "Hello\x1b[2J<script src=https://bad.example/a.js></script>"`,
 		`+ "Hello\x1b[2J"`,
 		`"mu:x\x1b[2J.php"`,
-		"jabali app db-clean apply I-wp " + dbCleanULID + " --all-fixes",
+		"jabali app db-clean apply I-wp " + dbCleanULID + " --all-fixes\n",
+		"jabali app db-clean apply I-wp " + dbCleanULID + " --host <host,host,...>\n",
+		"--all-fixes sets siteurl and home only.",
+		`       1  "bad.example\x1b[2J"` + "\n",
+		"Every PHP file in mu-plugins is listed",
 		"there is more than this plan holds",
 		"applied 1 items, skipped 1\n",
 		"jabali app db-clean undo I-wp " + dbCleanULID,
@@ -207,6 +236,33 @@ func TestPrintDBClean_TerminalEscaping(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// The plan shows which hosts the removable elements are on, the largest
+// group first, and says what --all-fixes does not do.
+func TestPrintDBCleanPlan_HostsWithCounts(t *testing.T) {
+	item := func(id, host, action string) agentwire.WPDBCleanItem {
+		return agentwire.WPDBCleanItem{ID: id, Kind: "post", Table: "wp_posts", RowID: "1", Column: "post_content", Action: action, Host: host}
+	}
+	var b bytes.Buffer
+	printDBCleanPlan(&b, "I-wp", &agentwire.WPDBCleanPlan{PlanID: dbCleanULID, Items: []agentwire.WPDBCleanItem{
+		item("post:5@youtube.com", "youtube.com", "fix"), item("post:5@evil.example", "evil.example", "fix"),
+		item("post:7", "evil.example", "fix"), item("post:8", "joined.example", "manual"),
+		{ID: "option:home", Kind: "site_url", Action: "fix"},
+	}})
+	out := b.String()
+	want := "by host (items):\n       2  evil.example\n       1  youtube.com\n\n"
+	if !strings.Contains(out, want) || strings.Contains(out, "  joined.example\n") {
+		t.Errorf("the host list is not %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "mu-plugins") {
+		t.Errorf("a plan with no must-use plugin file talks about them:\n%s", out)
+	}
+	b.Reset()
+	printDBCleanPlan(&b, "I-wp", &agentwire.WPDBCleanPlan{PlanID: dbCleanULID, Items: []agentwire.WPDBCleanItem{{ID: "option:home", Kind: "site_url", Action: "fix"}}})
+	if strings.Contains(b.String(), "by host") {
+		t.Errorf("a plan with no element to remove lists hosts:\n%s", b.String())
 	}
 }
 
