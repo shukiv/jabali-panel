@@ -53,7 +53,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 | `panel.welcome` | info | yes | Welcome. Fired once at install time for the bootstrap admin to point them at notification setup. |
 | `security.root_terminal.opened` | critical | yes | Root web terminal opened. An admin opened the in-panel root shell. Highest-trust action; every byte is recorded to /var/log/jabali/terminal/<id>.cast. |
 | `security.decision.fired` | info | no | Security decision fired. Aggregated drop/throttle from any decision brain (UFW, nginx limit_req, CrowdSec). One envelope per polling window when activity exceeds 0. |
-| `snuffleupagus.incident.detected` | warning | yes | PHP Defense incident. PHP Defense rule fired on a tenant request (block / simulated block / log). |
+| `snuffleupagus.incident.detected` | warning | yes | PHP Defense incident. A PHP Defense rule blocked a tenant request. Sent only when a batch holds at least one real block; the alert also counts the simulated blocks and log-only hits of that batch. Trial-rule hits never alert. |
 | `postgres.service_down` | error | yes | PostgreSQL service down. postgresql.service is enabled but inactive — running connections fail. |
 | `postgres.disk_high` | warning | yes | PostgreSQL data dir disk high. /var/lib/postgresql usage above 85%. |
 | `postgres.connections_exhausted` | error | yes | PostgreSQL connections exhausted. Active connection count above 90% of max_connections — new clients will be refused. |

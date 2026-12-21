@@ -201,7 +201,7 @@ var AllNotificationEventKinds = []NotificationEventKindMeta{
 	{
 		Kind:        "snuffleupagus.incident.detected",
 		Label:       "PHP Defense incident",
-		Description: "PHP Defense rule fired on a tenant request (block / simulated block / log).",
+		Description: "A PHP Defense rule blocked a tenant request. Sent only when a batch holds at least one real block; the alert also counts the simulated blocks and log-only hits of that batch. Trial-rule hits never alert.",
 		Severity:    "warning",
 		DefaultOn:   true,
 	},
