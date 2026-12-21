@@ -49,6 +49,11 @@ A disabled domain's vhost serves one page shared by every disabled domain
 docroot; its mail keeps working. A bandwidth suspension disables the domain
 the same way (see [Resource limits](resource-limits.md#bandwidth-limit)).
 
+The same list (Admin → Server Settings → Branding → Page Templates) holds the
+**Bot challenge page**. Visitors see it while CrowdSec checks their browser,
+when [bot detection](admin/appsec.md#bot-detection-crowdsec-18) is on. The page
+must keep `{{.CrowdsecChallenge}}`, and it needs CrowdSec 1.8.3 or later.
+
 The reconciler is the only thing that re-applies vhosts; never edit nginx site files by hand — they'll be overwritten on the next tick.
 
 **Delete also removes files (opt-in).** Domain delete keeps the document root by

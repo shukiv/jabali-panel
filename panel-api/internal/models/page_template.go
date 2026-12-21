@@ -25,6 +25,10 @@ const (
 	PageTemplateError404           = "error_404"
 	PageTemplateError403           = "error_403"
 	PageTemplateError500           = "error_500"
+	// PageTemplateBotChallenge is the page CrowdSec shows while it checks a
+	// visitor's browser (AppSec bot detection). CrowdSec renders it, not
+	// nginx: the agent writes it under the CrowdSec data dir.
+	PageTemplateBotChallenge = "bot_challenge"
 )
 
 // AllPageTemplateKeys lists every known key. Ordered for stable UI
@@ -37,4 +41,5 @@ var AllPageTemplateKeys = []string{
 	PageTemplateError404,
 	PageTemplateError403,
 	PageTemplateError500,
+	PageTemplateBotChallenge,
 }

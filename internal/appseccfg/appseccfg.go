@@ -113,6 +113,11 @@ type Opts struct {
 	// (optionally for some methods) that skips the challenge, in either scope.
 	// Validated as they render; see bot_path_exclusions.go.
 	BotPathExclusions []BotPathExclusion
+	// ChallengePage makes RenderBotExempt name the jabali challenge page
+	// (challenge.template_path, CrowdSec >= 1.8.3). An older engine refuses
+	// the key and does not start, so the agent sets it only on an engine it
+	// read as >= 1.8.3, with a valid page file on disk.
+	ChallengePage bool
 	// RuleExclusions are the operator exclusions that name an AppSec rule
 	// (crowdsecurity/vpatch-…): each renders as a pre_eval
 	// RemoveInBandRuleByName scoped to one host and one path prefix, and the
@@ -730,6 +735,10 @@ func RenderBotExempt(o Opts) string {
 	// Per-path opt-outs, in both scopes. An exemption only adds to the ones
 	// above, so its place in the list does not matter.
 	b.WriteString(renderBotPathExclusions(o.BotPathExclusions))
+	if o.ChallengePage {
+		b.WriteString("challenge:\n")
+		b.WriteString("  template_path: " + ChallengePageRelPath + "\n")
+	}
 	return b.String()
 }
 

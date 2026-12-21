@@ -8,20 +8,33 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// validatePageTemplateContent rejects a body that the agent could not use.
+// ValidatePageTemplateContent rejects a body that the agent could not use.
 // GH #860: domain_default_index is expanded as a Go text/template when the
 // agent writes a domain's default page; if it fails to parse, the agent
 // silently falls back to the built-in default, so an operator's edit "did
 // nothing". Validating at SAVE time makes that failure visible (the editor
 // shows the parse error) instead of a silent no-op. Error pages are static
 // HTML, so they are not parsed. Returns "" when the content is acceptable.
-func validatePageTemplateContent(key, content string) string {
+//
+// bot_challenge is the page CrowdSec renders for a challenged visitor. A page
+// without a working {{.CrowdsecChallenge}} can never be solved, so it is
+// checked here with the rules the agent applies before it writes the page.
+// Exported for `jabali page-template set`, which saves without this handler.
+func ValidatePageTemplateContent(key, content string) string {
+	if key == models.PageTemplateBotChallenge {
+		if err := appseccfg.ValidateChallengePage(content); err != nil {
+			return "Template not saved: the page must contain {{.CrowdsecChallenge}} exactly once, " +
+				"outside {{if}}, {{with}} and {{range}}. Details: " + err.Error()
+		}
+		return ""
+	}
 	if key != models.PageTemplateDomainDefaultIndex {
 		return ""
 	}
@@ -84,6 +97,8 @@ func templateMeta(key string) (label, desc string) {
 		return "403 — Forbidden", "Served when access is denied (directory listing off, blocked by rule, etc.)."
 	case models.PageTemplateError500:
 		return "500 — Server Error", "Served on internal server errors."
+	case models.PageTemplateBotChallenge:
+		return "Bot challenge page", "Shown to visitors while CrowdSec checks their browser (Security → CrowdSec → Bot detection). Must keep {{.CrowdsecChallenge}} exactly once. Also available: {{.Title}}, {{.Meta}}, {{.Vars.NAME}}. Needs CrowdSec 1.8.3 or later; older versions show CrowdSec's own page."
 	}
 	return key, ""
 }
@@ -192,7 +207,7 @@ func (h *pageTemplatesHandler) update(c *gin.Context) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "content too large"})
 		return
 	}
-	if detail := validatePageTemplateContent(key, req.Content); detail != "" {
+	if detail := ValidatePageTemplateContent(key, req.Content); detail != "" {
 		// GH #860: reject a template that won't parse instead of letting the
 		// agent silently fall back to the built-in default on every new domain.
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "template_parse_error", "detail": detail})

@@ -149,6 +149,8 @@ func DefaultPageTemplateBody(key string) string {
 		return defaultError403
 	case models.PageTemplateError500:
 		return defaultError500
+	case models.PageTemplateBotChallenge:
+		return defaultBotChallenge
 	}
 	return ""
 }

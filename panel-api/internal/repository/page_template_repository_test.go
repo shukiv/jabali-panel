@@ -98,3 +98,28 @@ func TestRetiredDefaultBodies_CurrentDefaultNotRetired(t *testing.T) {
 		}
 	}
 }
+
+// A panel from before the bot challenge page has every row but that one:
+// the next boot seeds it with the built-in page, and nothing else changes.
+func TestPageTemplateEnsureDefaults_SeedsBotChallenge(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+
+	rows := sqlmock.NewRows([]string{"key", "content"})
+	for _, k := range models.AllPageTemplateKeys {
+		if k != models.PageTemplateBotChallenge {
+			rows.AddRow(k, "<p>edited by the admin</p>")
+		}
+	}
+	mock.ExpectQuery("SELECT `key`,`content` FROM `page_templates`").WillReturnRows(rows)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `page_templates`").
+		WithArgs(models.PageTemplateBotChallenge, DefaultPageTemplateBody(models.PageTemplateBotChallenge), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	n, err := NewPageTemplateRepository(db).EnsureDefaults(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

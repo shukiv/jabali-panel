@@ -26,14 +26,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 )
 
-const (
+// Vars, not consts, for tests.
+var (
 	// botExemptConfigPath is the jabali-owned challenge-exemption config,
 	// composed into the acquis only while bot detection is on.
 	botExemptConfigPath = "/etc/crowdsec/appsec-configs/jabali-bot-exempt.yaml"
@@ -41,6 +45,12 @@ const (
 	// install.sh seeds it; this handler rewrites it to add/remove the
 	// bot-challenge composition.
 	appsecAcquisPath = "/etc/crowdsec/acquis.d/jabali-appsec.yaml"
+	// challengePagePath is the jabali bot challenge page, where the
+	// `challenge.template_path` of jabali-bot-exempt points (CrowdSec reads
+	// it relative to its data dir).
+	challengePagePath = filepath.Join(appseccfg.CrowdsecDataDir, appseccfg.ChallengePageRelPath)
+	// challengePageDirUID is the owner the page's directory must have.
+	challengePageDirUID uint32 = 0
 )
 
 // csBotDetectionModes is the closed enum shared by the UI, panel-api and
@@ -275,15 +285,20 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 		return nil, csInternal("bot-challenge configs", fmt.Errorf("no appsec-bot-challenge configs found after install — hub fetch may have failed"))
 	}
 
-	if err := os.MkdirAll("/etc/crowdsec/appsec-configs", 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(botExemptConfigPath), 0o755); err != nil {
 		return nil, csInternal("mkdir appsec-configs", err)
 	}
 	// Snapshot the files we are about to overwrite, for rollback.
 	prevAcquis, hadAcquis := readFileOK(appsecAcquisPath)
 	prevAppsec, hadAppsec := readFileOK(appsecRulePath)
-	_, hadExempt := readFileOK(botExemptConfigPath)
+	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
 
-	if err := writeAppsecFile(botExemptConfigPath, appseccfg.RenderBotExempt(botExemptOpts(scope))); err != nil {
+	// The challenge page is named only when it is already on disk (the
+	// refresh writes it): the same rule as the refresh, so the next pass
+	// renders the same bytes and does not reload.
+	exemptOpts := botExemptOpts(scope)
+	exemptOpts.ChallengePage = challengePageSupported(ctx) && challengePageOnDiskValid()
+	if err := writeAppsecFile(botExemptConfigPath, appseccfg.RenderBotExempt(exemptOpts)); err != nil {
 		return nil, err
 	}
 	if err := writeAppsecFile(appsecRulePath, renderJabaliAppsec(geoMode, countries, mode, scope)); err != nil {
@@ -297,7 +312,7 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 	if verr := validateCrowdsecConfig(ctx); verr != nil {
 		// Roll the files back to their pre-change state; leave the running
 		// crowdsec untouched (we never restarted), so AppSec keeps serving.
-		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, hadExempt)
+		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, prevExempt, hadExempt)
 		return nil, csInvalidArg(fmt.Sprintf("bot detection config failed validation, no change applied: %v", verr))
 	}
 	if err := restartCrowdsec(ctx); err != nil {
@@ -313,6 +328,8 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 func botDetectionApplyOff(ctx context.Context, geoMode string, countries []string) (any, error) {
 	prevAcquis, hadAcquis := readFileOK(appsecAcquisPath)
 	prevAppsec, hadAppsec := readFileOK(appsecRulePath)
+	// Read before the remove: the previous acquis still names this config.
+	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
 
 	if err := writeAppsecFile(appsecRulePath, renderJabaliAppsec(geoMode, countries, "off", "all")); err != nil {
 		return nil, err
@@ -324,7 +341,7 @@ func botDetectionApplyOff(ctx context.Context, geoMode string, countries []strin
 		return nil, csInternal("remove bot-exempt config", err)
 	}
 	if verr := validateCrowdsecConfig(ctx); verr != nil {
-		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, false)
+		rollbackAppsecFiles(prevAcquis, hadAcquis, prevAppsec, hadAppsec, prevExempt, hadExempt)
 		return nil, csInternal("crowdsec -t after disabling bot detection", verr)
 	}
 	if err := restartCrowdsec(ctx); err != nil {
@@ -365,24 +382,141 @@ func botExemptOpts(scope string) appseccfg.Opts {
 // datasource list, so SIGHUP (reload) is enough — same as geoblock. Bot
 // detection off ⇒ the exempt config isn't composed into the acquis, so there is
 // nothing to reload; the next botdetection.set renders it fresh.
-func csBotDetectionRefreshExemptHandler(ctx context.Context, _ json.RawMessage) (any, error) {
+//
+// The call also carries the bot challenge page (`challenge_page`, the panel's
+// bot_challenge page template). On CrowdSec >= 1.8.3 the page is written
+// under the data dir and jabali-bot-exempt names it (challenge.template_path).
+// An older engine does not know the key and would not start with it, so there
+// the page is ignored and the key is never written. A panel that sends no
+// page keeps the page file on disk as it is.
+//
+// The two files are one change: both are written, `crowdsec -t` checks them,
+// and on a failure both go back to their bytes with no reload. So the exempt
+// config names the page only while the page file is on disk and CrowdSec
+// accepted the pair.
+func csBotDetectionRefreshExemptHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		ChallengePage *string `json:"challenge_page"`
+	}
+	// The reconciler of an older panel sends {} and other callers nothing.
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, csInvalidArg(fmt.Sprintf("parse params: %v", err))
+		}
+	}
 	appsecConfigMu.Lock()
 	defer appsecConfigMu.Unlock()
 	mode := readBotDetectionMode()
 	if mode == "off" {
 		return map[string]any{"mode": "off", "reloaded": false}, nil
 	}
-	body := appseccfg.RenderBotExempt(botExemptOpts(readBotScope()))
-	if existing, err := os.ReadFile(botExemptConfigPath); err == nil && string(existing) == body {
+
+	var prevPage []byte
+	hadPage := false
+	if checkChallengePageDir() == nil {
+		prevPage, hadPage = readFileOK(challengePagePath)
+	}
+	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
+
+	usePage, writePage := false, false
+	if challengePageSupported(ctx) {
+		if p.ChallengePage == nil {
+			usePage = challengePageOnDiskValid()
+		} else {
+			if err := appseccfg.ValidateChallengePage(*p.ChallengePage); err != nil {
+				return nil, csInvalidArg(fmt.Sprintf("bot challenge page refused, no change applied: %v", err))
+			}
+			usePage = true
+			writePage = !hadPage || string(prevPage) != *p.ChallengePage
+		}
+	}
+	opts := botExemptOpts(readBotScope())
+	opts.ChallengePage = usePage
+	body := appseccfg.RenderBotExempt(opts)
+	writeExempt := !hadExempt || string(prevExempt) != body
+	if !writePage && !writeExempt {
 		return map[string]any{"mode": mode, "reloaded": false}, nil
 	}
-	if err := writeAppsecFile(botExemptConfigPath, body); err != nil {
-		return nil, err
+
+	restore := func() {
+		if writePage {
+			restoreAppsecFile(challengePagePath, prevPage, hadPage)
+		}
+		restoreAppsecFile(botExemptConfigPath, prevExempt, hadExempt)
+	}
+	// The page first: the config must never name a page that is not there.
+	// A failed page write changed nothing (the write is atomic), and may mean
+	// the directory was refused, so nothing is restored through it.
+	if writePage {
+		if err := writeChallengePage(*p.ChallengePage); err != nil {
+			return nil, err
+		}
+	}
+	if writeExempt {
+		if err := writeAppsecFile(botExemptConfigPath, body); err != nil {
+			restore()
+			return nil, err
+		}
+	}
+	if verr := validateCrowdsecConfig(ctx); verr != nil {
+		restore()
+		return nil, csInvalidArg(fmt.Sprintf("bot detection exemptions failed validation, no change applied: %v", verr))
 	}
 	if err := reloadCrowdsec(ctx); err != nil {
 		return nil, err
 	}
 	return map[string]any{"mode": mode, "reloaded": true}, nil
+}
+
+// challengePageOnDiskValid reports whether the challenge page file exists, in
+// a directory checkChallengePageDir accepts, and passes the page checks.
+func challengePageOnDiskValid() bool {
+	if checkChallengePageDir() != nil {
+		return false
+	}
+	b, ok := readFileOK(challengePagePath)
+	return ok && appseccfg.ValidateChallengePage(string(b)) == nil
+}
+
+// checkChallengePageDir refuses a page directory that is not a real directory
+// owned by root, or that group or others can write. CrowdSec publishes the
+// page to every challenged visitor and follows symlinks, so a symlink in the
+// directory's place, or a directory another account controls or can write,
+// could publish any file CrowdSec can read.
+func checkChallengePageDir() error {
+	dir := filepath.Dir(challengePagePath)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory (a symlink is refused)", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != challengePageDirUID {
+		return fmt.Errorf("%s is not owned by root", dir)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by group or others", dir)
+	}
+	return nil
+}
+
+// writeChallengePage writes the bot challenge page for CrowdSec to read,
+// making its directory (0755) on the first write.
+func writeChallengePage(content string) error {
+	dir := filepath.Dir(challengePagePath)
+	if err := os.Mkdir(dir, 0o755); err == nil {
+		// CrowdSec reads the page as its own user: 0755 whatever the umask.
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return csInternal("chmod "+dir, err)
+		}
+	} else if !os.IsExist(err) {
+		return csInternal("mkdir "+dir, err)
+	}
+	if err := checkChallengePageDir(); err != nil {
+		return csInternal("bot challenge page not written", err)
+	}
+	return writeAppsecFile(challengePagePath, content)
 }
 
 func installBotCollections(ctx context.Context, mode string) error {
@@ -479,6 +613,66 @@ func bouncerVersion(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
+// lastEngineVersion is the last engine version read that parsed. One failed
+// `cscli version` must not drop challenge.template_path for a pass: that is a
+// write and a reload, and another pair on the next pass to put it back.
+var (
+	lastEngineVersionMu sync.Mutex
+	lastEngineVersion   string
+)
+
+// challengePageSupported reports whether the engine knows
+// `challenge.template_path`: CrowdSec 1.8.3 or later. 1.8.0 to 1.8.2 load
+// appsec-configs strictly and do not start with the key. A failed read uses
+// the last version that parsed; with none, the answer is no (fail closed).
+// A stale answer is still safe: the write has to pass `crowdsec -t`.
+func challengePageSupported(ctx context.Context) bool {
+	v := crowdsecEngineVersion(ctx)
+	lastEngineVersionMu.Lock()
+	defer lastEngineVersionMu.Unlock()
+	if _, ok := parseVersion3(v); ok {
+		lastEngineVersion = v
+	}
+	return versionAtLeastPatch(lastEngineVersion, 1, 8, 3)
+}
+
+// parseVersion3 reads major.minor.patch from a version string
+// ("v1.8.3-debian-...", "1.8.10").
+func parseVersion3(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexByte(v, '-'); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 3 {
+		return out, false
+	}
+	for i := range out {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// versionAtLeastPatch compares a version string to major.minor.patch.
+// Unparseable, or without a patch number → false (fail-closed).
+func versionAtLeastPatch(v string, major, minor, patch int) bool {
+	got, ok := parseVersion3(v)
+	if !ok {
+		return false
+	}
+	for i, want := range [3]int{major, minor, patch} {
+		if got[i] != want {
+			return got[i] > want
+		}
+	}
+	return true
+}
+
 // versionAtLeast compares a version string ("v1.8.0-debian-...", "1.2.2") to
 // wantMajor.wantMinor. Unparseable → false (fail-closed: the gate refuses).
 func versionAtLeast(v string, wantMajor, wantMinor int) bool {
@@ -538,15 +732,24 @@ func writeAppsecFile(path, body string) error {
 // bytes and removes the exemption config if it did not exist before. Called
 // only on a `crowdsec -t` failure, before any restart — so the still-running
 // crowdsec keeps its known-good in-memory config while the files on disk are
-// returned to a state that will start cleanly.
-func rollbackAppsecFiles(prevAcquis []byte, hadAcquis bool, prevAppsec []byte, hadAppsec, hadExempt bool) {
+// returned to a state that will start cleanly. An exemption config that did
+// exist goes back to its bytes too: the one just written may be the reason
+// validation failed.
+func rollbackAppsecFiles(prevAcquis []byte, hadAcquis bool, prevAppsec []byte, hadAppsec bool, prevExempt []byte, hadExempt bool) {
 	if hadAcquis {
 		_ = writeAppsecFile(appsecAcquisPath, string(prevAcquis))
 	}
 	if hadAppsec {
 		_ = writeAppsecFile(appsecRulePath, string(prevAppsec))
 	}
-	if !hadExempt {
-		_ = os.Remove(botExemptConfigPath)
+	restoreAppsecFile(botExemptConfigPath, prevExempt, hadExempt)
+}
+
+// restoreAppsecFile puts path back as a snapshot found it: its bytes, or absent.
+func restoreAppsecFile(path string, prev []byte, had bool) {
+	if had {
+		_ = writeAppsecFile(path, string(prev))
+		return
 	}
+	_ = os.Remove(path)
 }
