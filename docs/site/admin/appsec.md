@@ -66,6 +66,23 @@ Oversized request bodies are inspected up to the AppSec limit and then passed
 checks up to four requests at once (one per CPU), so one slow request does not
 hold up the others.
 
+### The challenge page
+
+While CrowdSec checks a visitor's browser, the visitor sees a short page. Jabali
+replaces CrowdSec's page with its own, which carries the Jabali logo. The page
+is the **Bot challenge page** in Admin → Server Settings → Branding → Page
+Templates, and you can edit it there.
+
+- The page must keep `{{.CrowdsecChallenge}}` exactly once, in the page body,
+  outside `{{if}}`, `{{with}}` and `{{range}}`. It carries the check itself.
+  Jabali refuses a page without it.
+- `{{.Title}}`, `{{.Meta}}` and `{{.Vars.NAME}}` are also available.
+- The page cannot load anything from another site, and no web fonts. Keep the
+  styles, the script and the images inside the page.
+- The page needs CrowdSec 1.8.3 or later. An older CrowdSec shows its own page.
+- A saved page reaches CrowdSec within about a minute, while bot detection is
+  on. If CrowdSec refuses the page, the previous page stays.
+
 ### Paths that skip the challenge
 
 A client that cannot solve the challenge, such as an API client, a webhook or a
