@@ -173,7 +173,7 @@ if err != nil {
 - `go test -race ./panel-api/...` must be clean.
 - Table-driven tests where the input varies.
 - Prefer narrow interfaces that fakes can implement with 3–5 methods (see `eventsources.SSLCertLister`) over implementing the full repo interface in tests.
-- Integration tests use miniredis for Redis and sqlmock for DB. The migrations CI job also starts MariaDB 11.4 and applies the migration chain against it.
+- Integration tests use miniredis for Redis and sqlmock for DB. The migrations CI job also starts MariaDB 11.8 and applies the migration chain against it.
 
 ---
 

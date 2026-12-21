@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mariadb:
-        image: mariadb:11.4
+        image: mariadb:11.8
         env:
           MARIADB_ROOT_PASSWORD: root
         ports:
@@ -53,7 +53,7 @@ jobs:
           go-version: ${{ inputs.go-version }}
           cache: true
       - name: Create the test database (production charset + collation)
-        # utf8mb4_unicode_ci matches the live jabali_panel. MariaDB 11.4's
+        # utf8mb4_unicode_ci matches the live jabali_panel. MariaDB 11.8's
         # server default is utf8mb4_uca1400_ai_ci, and a collation mismatch
         # between a parent and child table breaks foreign keys with errno 150 —
         # which would fail migrations for the WRONG reason and mask real
