@@ -50,6 +50,7 @@ const (
 	WPRepairUnsafePath       = "unsafe_path"
 	WPRepairTooLarge         = "too_large"
 	WPRepairQuarantineFailed = "quarantine_failed"
+	WPRepairQuarantineLimit  = "quarantine_limit"
 	WPRepairChanged          = "changed_since_check"
 )
 

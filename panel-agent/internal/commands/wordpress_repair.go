@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,11 +30,13 @@ const (
 )
 
 var (
-	wpRepairQuarantineRoot = "/var/lib/jabali/wp-repair"
-	wpRepairIDRe           = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
-	wpRepairLookupUser     = user.Lookup
-	wpRepairChown          = os.Chown
-	wpRepairFchown         = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpRepairQuarantineRoot           = "/var/lib/jabali/wp-repair"
+	wpRepairMaxQuarantineBytes int64 = 256 << 20
+	wpRepairIDRe                     = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+	wpRepairLookupUser               = user.Lookup
+	wpRepairChown                    = os.Chown
+	wpRepairFchown                   = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpRepairQuarantineMu       sync.Mutex
 )
 
 type wpRepairManifest struct {
@@ -159,6 +162,41 @@ func wpRepairEnsureRoot(root, osUser, repairID string) (string, error) {
 	return base, nil
 }
 
+// wpRepairQuarantineUsage counts the stored originals under files/.
+func wpRepairQuarantineUsage(root, osUser, repairID string) (int64, error) {
+	userRoot := filepath.Join(root, osUser)
+	base := filepath.Join(userRoot, repairID)
+	files := filepath.Join(base, "files")
+	for _, dir := range []string{root, userRoot, base, files} {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, fmt.Errorf("check quarantine directory: %w", err)
+		}
+		if !info.IsDir() {
+			return 0, fmt.Errorf("unsafe quarantine directory")
+		}
+	}
+	var used int64
+	err := filepath.WalkDir(files, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		used += info.Size()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count quarantined originals: %w", err)
+	}
+	return used, nil
+}
+
 // repairHandler validates the complete envelope before any writes, then treats
 // each file independently so one refusal cannot hide later results.
 func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, error) {
@@ -217,7 +255,11 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 	if e1 != nil || e2 != nil || uid <= 0 || gid <= 0 {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "os_user IDs are invalid"}
 	}
+	// Keep overlapping batches from spending the same quarantine budget.
+	wpRepairQuarantineMu.Lock()
+	defer wpRepairQuarantineMu.Unlock()
 	wpRepairPruneExisting(wpRepairQuarantineRoot, p.OSUser)
+	quarantineUsed, usageErr := wpRepairQuarantineUsage(wpRepairQuarantineRoot, p.OSUser, p.RepairID)
 	rep := agentwire.WPIntegrityRepairReport{Files: make([]agentwire.WPRepairFileResult, 0, len(p.Files))}
 	var quarantine string
 	for _, f := range p.Files {
@@ -319,11 +361,24 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				rep.Files = append(rep.Files, res)
 				continue
 			}
+			if usageErr != nil {
+				refuse(agentwire.WPRepairQuarantineFailed)
+				rep.Files = append(rep.Files, res)
+				continue
+			}
+			if int64(len(old)) > wpRepairMaxQuarantineBytes-quarantineUsed {
+				refuse(agentwire.WPRepairQuarantineLimit)
+				rep.Files = append(rep.Files, res)
+				continue
+			}
+			var err error
 			if quarantine == "" {
 				quarantine, err = wpRepairEnsureRoot(wpRepairQuarantineRoot, p.OSUser, p.RepairID)
 			}
 			if err == nil {
-				err = wpRepairStore(quarantine, f.Path, old, oldStat, oldMD5)
+				var stored int64
+				stored, err = wpRepairStore(quarantine, f.Path, old, oldStat, oldMD5)
+				quarantineUsed += stored
 			}
 			if err != nil {
 				refuse(agentwire.WPRepairQuarantineFailed)
@@ -419,68 +474,72 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 	return rep, nil
 }
 
-func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Size]byte) error {
+// wpRepairStore returns the bytes written even if a later step fails, since
+// the original or partial copy remains on disk in that case.
+func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Size]byte) (int64, error) {
 	dest := filepath.Join(base, "files", filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-		return err
+		return 0, err
 	}
 	filesRoot := filepath.Join(base, "files")
 	var dirs []string
 	for dir := filepath.Dir(dest); ; dir = filepath.Dir(dir) {
 		info, e := os.Lstat(dir)
 		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("unsafe quarantine path")
+			return 0, fmt.Errorf("unsafe quarantine path")
 		}
 		dirs = append(dirs, dir)
 		if dir == filesRoot {
 			break
 		}
 		if filepath.Dir(dir) == dir {
-			return fmt.Errorf("unsafe quarantine path")
+			return 0, fmt.Errorf("unsafe quarantine path")
 		}
 	}
 	for _, dir := range dirs {
 		if err := os.Chmod(dir, 0o700); err != nil {
-			return err
+			return 0, err
 		}
 		if err := wpRepairChown(dir, 0, 0); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
-	if _, err = f.Write(data); err != nil {
-		return err
+	n, err := f.Write(data)
+	stored := int64(n)
+	if err != nil {
+		return stored, err
 	}
 	if err = f.Sync(); err != nil {
-		return err
+		return stored, err
 	}
 	if err = wpRepairFchown(f, 0, 0); err != nil {
-		return err
+		return stored, err
 	}
 	if err = f.Chmod(0o600); err != nil {
-		return err
+		return stored, err
 	}
 	if err = f.Close(); err != nil {
-		return err
+		return stored, err
 	}
 	manifest := wpRepairManifest{Path: rel, Mode: st.Mode, UID: st.Uid, GID: st.Gid, MD5: hex.EncodeToString(sum[:]), Size: int64(len(data)), Time: time.Now().UTC().Format(time.RFC3339)}
 	mb, err := json.Marshal(manifest)
 	if err != nil {
-		return err
+		return stored, err
 	}
 	m, err := os.OpenFile(filepath.Join(base, "manifest.jsonl"), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return stored, err
 	}
 	defer m.Close()
 	if _, err = m.Write(append(mb, '\n')); err != nil {
-		return err
+		return stored, err
 	}
-	return m.Sync()
+	return stored, m.Sync()
 }
 
 func wpRepairWrite(scope interface {

@@ -127,6 +127,80 @@ func TestWPRepair_CreatedAndAlreadyOK(t *testing.T) {
 	}
 }
 
+func TestWPRepair_QuarantineLimit(t *testing.T) {
+	const firstPath = "wp-includes/first.php"
+	const refusedPath = "wp-includes/refused.php"
+	const smallerPath = "wp-includes/smaller.php"
+	const createdPath = "wp-includes/created.php"
+	const replacement = "official"
+	large := strings.Repeat("a", 2<<10)
+	small := strings.Repeat("b", 1<<10)
+
+	for _, separateCalls := range []bool{false, true} {
+		name := "same_call"
+		if separateCalls {
+			name = "later_call"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := repairSetup(t, map[string]string{
+				"wp-includes/version.php": versionPHP,
+				firstPath:                 large,
+				refusedPath:               large,
+				smallerPath:               small,
+			})
+			previousLimit := wpRepairMaxQuarantineBytes
+			wpRepairMaxQuarantineBytes = 3 << 10
+			t.Cleanup(func() { wpRepairMaxQuarantineBytes = previousLimit })
+
+			p := repairParams(root, firstPath, []byte(replacement), agentwire.WPIssueModified)
+			var results []agentwire.WPRepairFileResult
+			if separateCalls {
+				report, err := repairCall(t, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				results = append(results, report.Files...)
+				p.Files = nil
+			}
+			p.Files = append(p.Files,
+				repairParams(root, refusedPath, []byte(replacement), agentwire.WPIssueModified).Files[0],
+				repairParams(root, smallerPath, []byte(replacement), agentwire.WPIssueModified).Files[0],
+				repairParams(root, createdPath, []byte(replacement), agentwire.WPIssueMissing).Files[0],
+			)
+			report, err := repairCall(t, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			results = append(results, report.Files...)
+			want := []struct {
+				result  agentwire.WPRepairFileResult
+				content string
+			}{
+				{agentwire.WPRepairFileResult{Path: firstPath, Outcome: agentwire.WPRepairReplaced}, replacement},
+				{agentwire.WPRepairFileResult{Path: refusedPath, Outcome: agentwire.WPRepairRefused, Reason: "quarantine_limit"}, large},
+				{agentwire.WPRepairFileResult{Path: smallerPath, Outcome: agentwire.WPRepairReplaced}, replacement},
+				{agentwire.WPRepairFileResult{Path: createdPath, Outcome: agentwire.WPRepairCreated}, replacement},
+			}
+			if len(results) != len(want) {
+				t.Fatalf("got %d results, want %d", len(results), len(want))
+			}
+			for i, w := range want {
+				if results[i] != w.result {
+					t.Errorf("result %+v, want %+v", results[i], w.result)
+				}
+				b, err := os.ReadFile(filepath.Join(root, w.result.Path))
+				if err != nil || string(b) != w.content {
+					t.Errorf("%s: unexpected content (%d bytes), read error %v", w.result.Path, len(b), err)
+				}
+			}
+			base := filepath.Join(wpRepairQuarantineRoot, p.OSUser, p.RepairID, "files")
+			if _, err := os.Lstat(filepath.Join(base, refusedPath)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("refused file was quarantined: %v", err)
+			}
+		})
+	}
+}
+
 func TestWPRepair_RejectsRootUIDOrGID(t *testing.T) {
 	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/load.php": "old"})
 	target := filepath.Join(root, "wp-includes/load.php")
