@@ -36,6 +36,25 @@ const ACTION_COLOR: Record<string, string> = {
 
 const INCIDENT_PAGE_SIZE = 50;
 
+function isTrialRule(rule: SnuffleupagusRule) {
+  return rule.source_file.startsWith("pending/");
+}
+
+function isTrialIncident(name: string) {
+  return name.startsWith("trial:");
+}
+
+function incidentRuleKey(name: string) {
+  return isTrialIncident(name) ? name.split(" ", 1)[0] : name;
+}
+
+function incidentMatchesRule(name: string, rule: SnuffleupagusRule) {
+  if (isTrialRule(rule)) {
+    return isTrialIncident(name) && incidentRuleKey(name) === incidentRuleKey(rule.name);
+  }
+  return name === rule.name;
+}
+
 export function AdminSecuritySnuffleupagus() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -215,7 +234,17 @@ export function AdminSecuritySnuffleupagus() {
                 width: 130,
                 render: (a: string) => <Tag color={ACTION_COLOR[a] ?? "default"}>{a}</Tag>,
               },
-              { title: "Rule", dataIndex: "rule_name", ellipsis: true },
+              {
+                title: "Rule",
+                dataIndex: "rule_name",
+                ellipsis: true,
+                render: (name: string) => (
+                  <>
+                    {isTrialIncident(name) && <Tag>{t("adminsecuritysnuffleupagus.trial")}</Tag>}
+                    {name}
+                  </>
+                ),
+              },
               {
                 title: "PHP",
                 dataIndex: "php_version",
@@ -260,6 +289,7 @@ export function AdminSecuritySnuffleupagus() {
           Toggle a rule off when triaging a false positive. Disabled rules are excluded from the
           active.rules render on the next reconcile.
         </Paragraph>
+        <Paragraph type="secondary">{t("adminsecuritysnuffleupagus.trial_rules_only_log")}</Paragraph>
         <Table<SnuffleupagusRule>
           size="small"
           rowKey="name"
@@ -267,7 +297,17 @@ export function AdminSecuritySnuffleupagus() {
           dataSource={rules.data ?? []}
           pagination={{ defaultPageSize: 25 }}
           columns={[
-            { title: "Rule", dataIndex: "name", ellipsis: true },
+            {
+              title: "Rule",
+              dataIndex: "name",
+              ellipsis: true,
+              render: (name: string, row: SnuffleupagusRule) => (
+                <>
+                  {isTrialRule(row) && <Tag>{t("adminsecuritysnuffleupagus.trial")}</Tag>}
+                  {name}
+                </>
+              ),
+            },
             {
               // GH #717: enforcement-readiness signal — how noisy this rule is,
               // from the loaded incident window. Quiet -> safe; many -> review
@@ -276,7 +316,7 @@ export function AdminSecuritySnuffleupagus() {
               key: "readiness",
               width: 130,
               render: (_: unknown, row: SnuffleupagusRule) => {
-                const n = (incidents.data?.data ?? []).filter((i) => i.rule_name === row.name).length;
+                const n = (incidents.data?.data ?? []).filter((i) => incidentMatchesRule(i.rule_name, row)).length;
                 const color = n === 0 ? "green" : n < 5 ? "orange" : "red";
                 return <Tag color={color}>{n === 0 ? "quiet" : `${n} incident${n > 1 ? "s" : ""}`}</Tag>;
               },
@@ -336,9 +376,8 @@ export function AdminSecuritySnuffleupagus() {
             {(() => {
               // GH #717: per-rule incident history from the loaded window — how
               // often this rule fired, so you can judge false-positive vs real.
-              const hist = (incidents.data?.data ?? []).filter(
-                (i) => i.rule_name === detailIncident.rule_name,
-              );
+              const key = incidentRuleKey(detailIncident.rule_name);
+              const hist = (incidents.data?.data ?? []).filter((i) => incidentRuleKey(i.rule_name) === key);
               return (
                 <>
                   <Typography.Title level={5} style={{ marginTop: 16 }}>
@@ -361,7 +400,7 @@ export function AdminSecuritySnuffleupagus() {
               );
             })()}
             {(() => {
-              const r = (rules.data ?? []).find((x) => x.name === detailIncident.rule_name);
+              const r = (rules.data ?? []).find((x) => incidentMatchesRule(detailIncident.rule_name, x));
               return (
                 <Alert
                   style={{ marginTop: 12 }}

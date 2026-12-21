@@ -138,6 +138,15 @@ audit-detect alerts on any unwrapped php-cli invocation.
 - Wave E: E2E + runbook + flip default mode to `simulation` on first
   install. This is the wave that changes user-visible behavior.
 
+## Amendment (2026-12-20)
+
+Eligible pending rules load as log-only trial rules after the active rules
+in simulation and enforce mode. Off mode omits them. A trial rule's
+`trial:<file>#<line>` key also serves as its log alias and override key.
+A `# trial: no` comment directly above a rule excludes it from the trial.
+Trial hits appear in incident history and raise no alerts. Promotion remains
+a manual move to the top-level bundle after testing.
+
 ## References
 
 - Snuffleupagus upstream: https://github.com/jvoisin/snuffleupagus

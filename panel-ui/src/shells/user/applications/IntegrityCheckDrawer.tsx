@@ -2,8 +2,9 @@
 // the checksums WordPress.org publishes for the installed versions
 // (GET/POST /applications/:id/integrity-check). Read-only. The check runs in
 // the background; the drawer polls while it runs.
-import { Alert, App, Button, Descriptions, Drawer, Empty, Grid, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Collapse, Descriptions, Drawer, Empty, Grid, Space, Table, Tag, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 
 import { apiClient } from "../../../apiClient";
 import { extractApiError } from "../../../apiErrors";
@@ -41,6 +42,34 @@ type IntegrityRun = {
   started_at?: string;
   finished_at?: string;
   result?: IntegrityResult;
+};
+
+type RepairFile = { path: string; issue: "modified" | "missing" };
+type SkippedRepairFile = { path: string; issue: string; reason: string };
+type RepairPreview = {
+  integrity_run_id: string;
+  checked_at: string;
+  version: string;
+  locale: string;
+  core_locale_fallback: boolean;
+  files: RepairFile[];
+  skipped: SkippedRepairFile[];
+  truncated: boolean;
+  can_repair: boolean;
+};
+type RepairResultFile = { path: string; outcome: "replaced" | "created" | "already_ok" | "refused"; reason?: string };
+type RepairView = {
+  id: string;
+  integrity_run_id: string;
+  state: "running" | "done" | "failed";
+  error?: string;
+  started_at: string;
+  finished_at?: string;
+  file_count: number;
+  result?: {
+    files: RepairResultFile[];
+    counts: { replaced: number; created: number; already_ok: number; refused: number };
+  };
 };
 
 const issueText: Record<string, string> = {
@@ -215,6 +244,118 @@ function Report({ r }: { r: IntegrityResult }) {
   );
 }
 
+function IntegrityRepairSection({ installId, runId, repair }: { installId: string; runId: string; repair: RepairView | null }) {
+  const { message, modal } = App.useApp();
+  const queryClient = useQueryClient();
+  const previewQuery = useQuery({
+    queryKey: ["applications", installId, "integrity-repair-preview", runId],
+    queryFn: async () =>
+      (await apiClient.get<RepairPreview>(`/applications/${installId}/integrity-repair/preview`)).data,
+    enabled: !!runId,
+    retry: false,
+  });
+  const startRepair = useMutation({
+    mutationFn: async (integrityRunId: string) =>
+      (await apiClient.post<{ repair: RepairView }>(`/applications/${installId}/integrity-repair`, { integrity_run_id: integrityRunId })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["applications", installId, "integrity-repair"] }),
+    onError: (err) => message.error(extractApiError(err, "Could not repair core files")),
+  });
+
+  const preview = previewQuery.data;
+  const missingPreview = axios.isAxiosError(previewQuery.error) && previewQuery.error.response?.status === 404;
+  if (missingPreview || (preview && preview.files.length === 0) || previewQuery.isLoading || (!preview && !previewQuery.isError)) return null;
+  if (!preview) {
+    return <Alert type="error" showIcon message={extractApiError(previewQuery.error, "Could not load the repair preview")} />;
+  }
+
+  const confirmRepair = () => {
+    modal.confirm({
+      title: `Replace ${preview.files.length} core files with the official WordPress ${preview.version} files?`,
+      okText: "Repair files",
+      okButtonProps: { danger: true },
+      onOk: () => startRepair.mutateAsync(preview.integrity_run_id),
+    });
+  };
+
+  const repairResult = (repair?.state === "done" || repair?.state === "failed") && repair.result ? (
+    <Space direction="vertical" size="small" style={{ width: "100%" }}>
+      <Space wrap>
+        <Tag color="green">Replaced: {repair.result.counts.replaced}</Tag>
+        <Tag color="blue">Created: {repair.result.counts.created}</Tag>
+        <Tag>Already fine: {repair.result.counts.already_ok}</Tag>
+        <Tag color="red">Not repaired: {repair.result.counts.refused}</Tag>
+      </Space>
+      <Table<RepairResultFile>
+        size="small"
+        rowKey={(file) => `${file.outcome}:${file.path}`}
+        dataSource={repair.result.files}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        columns={[
+          { title: "File", dataIndex: "path", render: (path: string) => <Typography.Text code>{visibleName(path)}</Typography.Text> },
+          { title: "Outcome", dataIndex: "outcome", render: (outcome: string) => <Tag>{outcome === "already_ok" ? "Already fine" : outcome === "refused" ? "Not repaired" : outcome}</Tag> },
+          { title: "Reason", dataIndex: "reason", render: (reason?: string) => reason ?? "" },
+        ]}
+      />
+      <Typography.Text type="secondary">Run the check again to confirm.</Typography.Text>
+    </Space>
+  ) : null;
+
+  return (
+    <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+      <Typography.Title level={5} style={{ margin: 0 }}>Repair core files</Typography.Title>
+      <Typography.Paragraph style={{ margin: 0 }}>
+        These WordPress core files differ from the official files of version {visibleName(preview.version)} or are missing. Repair puts the official files back. The replaced files are kept on the server for 30 days. wp-config.php, plugins, themes and uploads are never changed.
+      </Typography.Paragraph>
+      <Table<RepairFile>
+        size="small"
+        rowKey={(file) => `${file.issue}:${file.path}`}
+        dataSource={preview.files}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        columns={[
+          { title: "File", dataIndex: "path", render: (path: string) => <Typography.Text code>{visibleName(path)}</Typography.Text> },
+          { title: "Issue", dataIndex: "issue", render: (issue: string) => <Tag color={issue === "modified" ? "red" : "default"}>{issue}</Tag> },
+        ]}
+      />
+      {preview.skipped.length > 0 && (
+        <Collapse
+          size="small"
+          items={[{
+            key: "skipped",
+            label: "Not repaired",
+            children: <Table<SkippedRepairFile>
+              size="small"
+              rowKey={(file) => `${file.reason}:${file.path}`}
+              dataSource={preview.skipped}
+              pagination={false}
+              scroll={{ x: "max-content" }}
+              columns={[
+                { title: "File", dataIndex: "path", render: (path: string) => <Typography.Text code>{visibleName(path)}</Typography.Text> },
+                { title: "Reason", dataIndex: "reason" },
+              ]}
+            />,
+          }]}
+        />
+      )}
+      {preview.truncated && <Alert type="warning" showIcon message="The check listed only part of the changes. Run the check again after the repair." />}
+      {preview.can_repair ? (
+        <Button type="primary" disabled={repair?.state === "running"} loading={startRepair.isPending} onClick={confirmRepair}>
+          Repair {preview.files.length} files
+        </Button>
+      ) : (
+        <Alert type="info" showIcon message="Only an administrator can repair core files. Ask your hosting provider." />
+      )}
+      {repair?.state === "running" && (
+        <Alert type="info" showIcon message="Repairing core files" description={<>Started <Timestamp value={repair.started_at} />.</>} />
+      )}
+      {repair?.state === "failed" && <Alert type="error" showIcon message="The repair failed" description={repair.error} />}
+      {repair?.state === "failed" && repair.result && <Typography.Text type="secondary">These files were processed before the repair stopped.</Typography.Text>}
+      {repairResult}
+    </Space>
+  );
+}
+
 export function IntegrityCheckDrawer({
   install,
   onClose,
@@ -234,6 +375,13 @@ export function IntegrityCheckDrawer({
     enabled: !!install,
     refetchInterval: (q) => (q.state.data?.run?.state === "running" ? 3000 : false),
   });
+  const run = runQuery.data?.run ?? null;
+  const repairStatusQuery = useQuery({
+    queryKey: ["applications", install?.id, "integrity-repair"],
+    queryFn: async () => (await apiClient.get<{ repair: RepairView | null }>(`/applications/${install!.id}/integrity-repair`)).data,
+    enabled: !!install && run?.state === "done",
+    refetchInterval: (q) => (q.state.data?.repair?.state === "running" ? 2000 : false),
+  });
   const start = useMutation({
     mutationFn: async () => (await apiClient.post(`/applications/${install!.id}/integrity-check`)).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
@@ -243,8 +391,8 @@ export function IntegrityCheckDrawer({
     },
   });
 
-  const run = runQuery.data?.run ?? null;
   const running = run?.state === "running";
+  const repairRunning = repairStatusQuery.data?.repair?.state === "running";
   const site = install ? `${install.domain_name ?? ""}${install.subdirectory ? `/${install.subdirectory}` : ""}` : "";
 
   return (
@@ -265,7 +413,7 @@ export function IntegrityCheckDrawer({
           description="It compares the site's WordPress files and its plugins from WordPress.org with the official checksums for the installed versions. Nothing on the site is changed, and none of the site's code is run."
         />
         <Space wrap>
-          <Button type="primary" loading={start.isPending || running} onClick={() => start.mutate()}>
+          <Button type="primary" disabled={repairRunning} loading={start.isPending || running} onClick={() => start.mutate()}>
             {running ? "Checking…" : "Run check"}
           </Button>
           {run?.finished_at && (
@@ -287,6 +435,7 @@ export function IntegrityCheckDrawer({
         )}
         {run?.state === "failed" && <Alert type="error" showIcon message="The check failed" description={run.error} />}
         {run?.state === "done" && run.result && <Report r={run.result} />}
+        {run?.state === "done" && <IntegrityRepairSection installId={install!.id} runId={run.id} repair={repairStatusQuery.data?.repair ?? null} />}
       </Space>
     </Drawer>
   );

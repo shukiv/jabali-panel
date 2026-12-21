@@ -60,6 +60,10 @@ A changed or unexpected file can be malware, but it can also be your own edit. L
 
 The server administrator can run the same check from the command line: `jabali app integrity-check <install-id>`.
 
+## Repair core files
+
+Only an administrator can repair core files, either directly or after logging in as the account. Repair replaces changed or missing WordPress core files with the official files for the same version and language from WordPress.org. It never touches `wp-config.php`, `wp-content` (plugins, themes and uploads), or extra files listed by the check. Replaced originals are kept for 30 days on the server, readable only by root, under `/var/lib/jabali/wp-repair/<user>/<repair id>/`. Run the file check again after the repair. The administrator CLI supports a preview and `--apply` mode: `jabali app integrity-repair <install-id>`.
+
 ## Deleting
 
 Per-row **Delete**. Asks twice. Removes the install directory, drops the DB and DB user, removes the install record.

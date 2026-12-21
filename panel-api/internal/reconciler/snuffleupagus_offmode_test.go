@@ -17,7 +17,7 @@ import (
 // the upload scan (see TestRenderActiveRules_UploadScanEnforcedInEveryMode).
 func TestRenderActiveRules_OffModeIsValidEmpty(t *testing.T) {
 	withRepoBundle(t, true)
-	out, err := renderActiveRules(models.SnuffleupagusModeOff, nil)
+	out, err := (&SnuffleupagusReconciler{}).renderActiveRules(models.SnuffleupagusModeOff, nil)
 	if err != nil {
 		t.Fatalf("renderActiveRules(off): %v", err)
 	}

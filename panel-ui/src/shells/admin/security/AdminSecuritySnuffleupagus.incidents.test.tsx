@@ -115,4 +115,74 @@ describe("PHP Defense recent incidents (GH #2262)", () => {
       expect(mocked.delete).toHaveBeenCalledWith("/admin/security/snuffleupagus/incidents"),
     );
   });
+
+  describe("trial rules", () => {
+    const trialRule = "trial:00-base.rules#85 sp.disable_function:ini_set";
+    const trialHit = "trial:00-base.rules#85 ini_set";
+    const activeRule = "00-base.rules#24 sp.disabled_function:system";
+
+    beforeEach(() => {
+      const data = [
+        { ...incident(1), action: "simulated_block", rule_name: trialHit },
+        { ...incident(2), action: "simulated_block", rule_name: "trial:00-base.rules#85 ini_restore" },
+        { ...incident(3), action: "simulated_block", rule_name: "trial:00-base.rules#850 ini_set" },
+        { ...incident(4), rule_name: activeRule },
+        { ...incident(5), rule_name: "00-base.rules#24 sp.disabled_function:exec" },
+      ];
+      mocked.get.mockImplementation(async (url: string) => {
+        if (url.includes("/status")) return { data: { enabled: true, mode: "enforce", php_versions_loaded: [] } };
+        if (url.includes("/rules")) return { data: { rules: [
+          { name: trialRule, source_file: "pending/00-base.rules", enabled: false },
+          { name: activeRule, source_file: "00-base.rules", enabled: true },
+        ] } };
+        if (url.includes("/incidents")) return { data: { data, total: data.length, page: 1, page_size: 50 } };
+        throw new Error(`unexpected GET ${url}`);
+      });
+    });
+
+    it("marks trial rows in both tables and explains what trials do", async () => {
+      renderPage();
+      const trialIncidentRow = await screen.findByRole("row", { name: /trial:00-base\.rules#85 ini_set/ });
+      const activeIncidentRow = screen.getByRole("row", { name: /00-base\.rules#24 sp\.disabled_function:system/ });
+      expect(within(trialIncidentRow).getByText("Trial")).toBeTruthy();
+      expect(within(activeIncidentRow).queryByText("Trial")).toBeNull();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Manage rules (2)" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByText("Trial rules only log. They never stop a request.")).toBeTruthy();
+      const trialRuleRow = dialog.getByRole("row", { name: /trial:00-base\.rules#85 sp\.disable_function:ini_set/ });
+      const activeRuleRow = dialog.getByRole("row", { name: /00-base\.rules#24 sp\.disabled_function:system/ });
+      expect(within(trialRuleRow).getByText("Trial")).toBeTruthy();
+      expect(within(activeRuleRow).queryByText("Trial")).toBeNull();
+    });
+
+    it("counts trial incidents by key and active incidents by exact name", async () => {
+      renderPage();
+      await screen.findByText(trialHit);
+      fireEvent.click(await screen.findByRole("button", { name: "Manage rules (2)" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      const trialRuleRow = dialog.getByRole("row", { name: /trial:00-base\.rules#85 sp\.disable_function:ini_set/ });
+      const activeRuleRow = dialog.getByRole("row", { name: /00-base\.rules#24 sp\.disabled_function:system/ });
+      expect(within(trialRuleRow).getByText("2 incidents")).toBeTruthy();
+      expect(within(activeRuleRow).getByText("1 incident")).toBeTruthy();
+    });
+
+    it("looks up a trial incident's rule and history by key", async () => {
+      renderPage();
+      await screen.findByRole("button", { name: "Manage rules (2)" });
+      fireEvent.click(await screen.findByText(trialHit));
+      const drawer = within(await screen.findByRole("dialog"));
+      expect(drawer.getByText(/from pending\/00-base\.rules and is currently DISABLED/)).toBeTruthy();
+      expect(drawer.getByText("History for this rule (2 in the loaded window)")).toBeTruthy();
+    });
+
+    it("keeps active incident lookup and history exact", async () => {
+      renderPage();
+      await screen.findByRole("button", { name: "Manage rules (2)" });
+      fireEvent.click(await screen.findByText(activeRule));
+      const drawer = within(await screen.findByRole("dialog"));
+      expect(drawer.getByText(/from 00-base\.rules and is currently ENABLED/)).toBeTruthy();
+      expect(drawer.getByText("History for this rule (1 in the loaded window)")).toBeTruthy();
+    });
+  });
 });

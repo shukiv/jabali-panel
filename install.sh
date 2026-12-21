@@ -9930,27 +9930,31 @@ ensure_snuffleupagus_bundle_synced() {
   # is: pruning it would render an empty ruleset (protection off).
   [[ -f "$src/00-base.rules" ]] || return 0
   mkdir -p "$dst"
-  local changed=0 f base
-  for f in "$src"/*.rules; do
-    [[ -e "$f" ]] || continue
-    base="$(basename "$f")"
-    if [[ ! -f "$dst/$base" ]] || ! cmp -s "$f" "$dst/$base"; then
-      install -m 0644 "$f" "$dst/$base" && changed=1
+  install -d -m 0755 "$dst/pending"
+  local changed=0 f base suffix from to
+  # Keep active and trial files in their own directories. Prune each mirror
+  # so a moved or deleted rule cannot stay loaded from its old location.
+  for suffix in "" /pending; do
+    from="$src$suffix"
+    to="$dst$suffix"
+    for f in "$from"/*.rules; do
+      [[ -e "$f" ]] || continue
+      base="$(basename "$f")"
+      if [[ ! -f "$to/$base" ]] || ! cmp -s "$f" "$to/$base"; then
+        install -m 0644 "$f" "$to/$base" && changed=1
+      fi
+    done
+    for f in "$to"/*.rules; do
+      [[ -e "$f" ]] || continue
+      base="$(basename "$f")"
+      if [[ ! -f "$from/$base" ]]; then
+        rm -f "$f" && changed=1
+      fi
+    done
+    if [[ -f "$from/README.md" ]] && ! cmp -s "$from/README.md" "$to/README.md"; then
+      install -m 0644 "$from/README.md" "$to/README.md" 2>/dev/null || true
     fi
   done
-  # Prune files the repo no longer ships: the reconciler renders every
-  # *.rules it finds here, so a rule file moved to the repo's pending/ (or
-  # deleted) would otherwise stay loaded on every existing host.
-  for f in "$dst"/*.rules; do
-    [[ -e "$f" ]] || continue
-    base="$(basename "$f")"
-    if [[ ! -f "$src/$base" ]]; then
-      rm -f "$f" && changed=1
-    fi
-  done
-  if [[ -f "$src/README.md" ]]; then
-    install -m 0644 "$src/README.md" "$dst/README.md" 2>/dev/null || true
-  fi
   [[ "$changed" == "1" ]] && _log "snuffleupagus rule bundle re-synced to $dst"
   return 0
 }

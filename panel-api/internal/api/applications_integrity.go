@@ -142,6 +142,10 @@ func (h *wordPressHandler) startIntegrityCheck(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "integrity_check_unavailable"})
 		return
 	}
+	if _, busy := wpRepairBusy.Load(inst.ID); busy {
+		c.JSON(http.StatusConflict, gin.H{"error": "integrity_repair_running"})
+		return
+	}
 	ctx := c.Request.Context()
 	installPath, osUser, missing := wpInstallTarget(ctx, h.cfg, inst)
 	if missing != "" {

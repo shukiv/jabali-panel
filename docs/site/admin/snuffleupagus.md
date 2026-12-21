@@ -39,9 +39,13 @@ Under the `jabali-fpm-app` AppArmor profile the script runs in a child profile, 
 
 If the script is not installed, the rule is left out of the rendered rules: with the script missing, Snuffleupagus would reject the whole rules file and apply no rule at all.
 
-## Rules not loaded yet
+## Trial rules
 
-The shipped bundle also contains rules for `putenv`, writing `.php` files, `eval`, uploads, `mail()` parameters, `curl` with `file://`, `extract`, `include`/`require`, `ini_set` and `call_user_func`, plus overlays for WordPress, Drupal, Joomla, PrestaShop and Magento. From July 2026 a character in a comment stopped Snuffleupagus 0.13 from reading them, so no box ran them. Loaded as written they break WordPress, Drupal, phpBB and Laravel apps, so they wait in `install/snuffleupagus/rules/pending/` and come back one at a time after testing.
+Eligible pending rules load after the active rules in Simulation and Enforce mode. They only log. Off mode omits them. The four `ini_set` rules for `memory_limit`, `error_log`, `error_reporting`, and `display_errors` are marked `# trial: no` and stay out of the trial.
+
+A hit appears under **Recent incidents** on the PHP Defense page as `trial:<file>#<line> <function>` and raises no alert. Use the toggle in **Manage rules** to mute a trial rule. Eval checks cannot carry a rule name, so a trial eval hit appears as a regular simulated `sp.eval` incident with the function name.
+
+Pending rules include checks for `putenv`, writing `.php` files, `eval`, uploads, `mail()` parameters, `curl` with `file://`, `extract`, `include`/`require`, `ini_set` and `call_user_func`, plus overlays for WordPress, Drupal, Joomla, PrestaShop and Magento. From July 2026 a character in a comment stopped Snuffleupagus 0.13 from reading them, so no box ran them. They stay in `install/snuffleupagus/rules/pending/` until they pass testing for enforcement.
 
 ## Packages that allow command execution
 

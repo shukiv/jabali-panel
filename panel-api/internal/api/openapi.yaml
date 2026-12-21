@@ -3316,6 +3316,42 @@ paths:
         "429": { description: Too many requests }
         "503": { description: integrity_check_unavailable }
 
+  /applications/{id}/integrity-repair/preview:
+    get:
+      tags: [Applications]
+      summary: Preview WordPress core file repair
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Repairable and skipped core findings with can_repair capability }
+        "404": { description: no_integrity_check or install_not_found }
+  /applications/{id}/integrity-repair:
+    get:
+      tags: [Applications]
+      summary: Latest WordPress core repair
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses: { "200": { description: "{repair: null | RepairView}" } }
+    post:
+      tags: [Applications]
+      summary: Repair WordPress core files
+      description: Administrator only; restores changed or missing core files from the same release.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [integrity_run_id]
+              properties: { integrity_run_id: { type: string } }
+      responses:
+        "202": { description: "{repair: RepairView}" }
+        "403": { description: repair_admin_only }
+        "409": { description: "integrity_run_stale, nothing_to_repair, integrity_check_running, integrity_repair_running, integrity_check_account_busy" }
+        "503": { description: integrity_repair_unavailable }
+
   /applications/{id}/magic-link:
     post:
       tags: [Applications]

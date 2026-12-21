@@ -64,6 +64,7 @@ type ApplicationHandlerConfig struct {
 	// WPIntegrityRuns stores WordPress file integrity checks, and WPChecksums
 	// fetches the lists they compare with. Optional; nil -> 503.
 	WPIntegrityRuns repository.WPIntegrityRunRepository
+	WPRepairRuns    repository.WPRepairRunRepository
 	WPChecksums     WPChecksumSource
 	// IntegrityCheckRateLimit gates starting a check. Optional; nil = no limit (tests).
 	IntegrityCheckRateLimit gin.HandlerFunc
