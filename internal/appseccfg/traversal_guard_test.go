@@ -181,6 +181,8 @@ func ruleFilterApplies(t *testing.T, filter, host, uri string) bool {
 			field = u.Host
 		case "req.URL.Path":
 			field = u.Path
+		case "req.URL.RawQuery":
+			field = u.RawQuery
 		default:
 			t.Fatalf("unknown field in filter term %q", part)
 		}

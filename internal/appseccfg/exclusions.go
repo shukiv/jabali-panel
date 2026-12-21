@@ -436,26 +436,17 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 	"# reads the request body. That works because this file loads before the CRS\n" +
 	"# rules: within a phase, rules run in load order.\n"
 
-// RenderOperatorBeforeFile returns the full body of the standalone
-// operator-managed before-plugin file, or "" when there are no operator
-// exclusions by CRS rule id AND no host modes — the caller removes the file in
-// that case so a since-removed entry cannot linger live. A non-empty set always
-// yields a file, even if every entry fails validation: those render as SKIPPED
-// comments (see RenderExclusions / RenderHostModes), the breadcrumb an operator
-// needs to see WHY a rule vanished rather than debug the wrong thing. Exclusions
-// (GH #1655) and host modes (GH #1641) share this one file: both are
-// self-contained phase-1 ctl:ruleRemoveById rules, so order between the two
-// sections does not matter. The exception is an exclusion with an argument
-// condition: it is a phase-2 rule, since it reads the request body. Its ctl
-// still runs before the CRS phase-2 rules, because this file is loaded before
-// them and rules of one phase run in load order. Exclusions that name an AppSec
-// rule are not here: they render into the jabali-appsec config
-// (RenderRuleExclusions).
+// RenderOperatorBeforeFile returns the standalone operator before-plugin.
+// A rule named in pre_eval contributes only its rest_route body guard here.
+// Invalid CRS entries and host modes still produce SKIPPED comments. When
+// all three sections are empty the caller removes the file.
 func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
-	if len(crsExclusions(list)) == 0 && len(modes) == 0 {
+	exclusions := RenderExclusions(list)
+	companions := RenderNamedRestRouteCompanions(list)
+	if exclusions == "" && companions == "" && len(modes) == 0 {
 		return ""
 	}
-	return operatorBeforeFileHeader + RenderExclusions(list) + RenderHostModes(modes)
+	return operatorBeforeFileHeader + exclusions + companions + RenderHostModes(modes)
 }
 
 // RenderExclusions emits the operator-managed section of the before-plugin.
