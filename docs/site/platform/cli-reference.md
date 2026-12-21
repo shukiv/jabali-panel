@@ -259,6 +259,18 @@ Compare a WordPress install's core and plugin files with WordPress.org's checksu
 jabali app integrity-check <install-id>
 ```
 
+#### `jabali app integrity-repair`
+
+Preview or repair changed and missing WordPress core files
+
+```
+jabali app integrity-repair <install-id> [flags]
+```
+
+**Flags:**
+
+- `--apply` — repair the listed core files; this runs outside the panel's job queue: it takes no busy slot, writes no repair-run row and no audit entry, and needs root
+
 #### `jabali app list`
 
 List installed apps (direct DB)

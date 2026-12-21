@@ -17,6 +17,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -455,6 +456,32 @@ func TestWPIntegrityRunViewAndFinish(t *testing.T) {
 	finishWPIntegrityRun(run, &WPIntegrityResult{Version: "7.2", CoreStatus: wpStatusOK}, nil)
 	if run.State != models.WPIntegrityStateDone || run.Result == nil || !strings.Contains(*run.Result, `"version":"7.2"`) {
 		t.Errorf("done finish = %s %v", run.State, run.Result)
+	}
+}
+
+func TestMakeRepairPreviewAllowlistAndCapability(t *testing.T) {
+	now := time.Now().UTC()
+	check := &models.WPIntegrityRun{ID: "check", FinishedAt: &now}
+	result := &WPIntegrityResult{Version: "6.8", CoreLocaleFallback: true, Core: []agentwire.WPIntegrityFinding{
+		{Path: "wp-includes/a.php", Issue: agentwire.WPIssueModified},
+		{Path: "wp-config.php", Issue: agentwire.WPIssueModified},
+		{Path: "wp-content/plugins/x.php", Issue: agentwire.WPIssueModified},
+		{Path: ".htaccess", Issue: agentwire.WPIssueModified},
+		{Path: "wp-includes/version.php", Issue: agentwire.WPIssueModified},
+		{Path: "wp-admin/x.php", Issue: agentwire.WPIssueMissing},
+	}}
+	v := makeRepairPreview(check, result, authz.Caller{IsAdmin: true})
+	if !v.CanRepair || len(v.Files) != 2 || len(v.Skipped) != 4 {
+		t.Fatalf("preview=%+v", v)
+	}
+	if v.Files[0].Path != "wp-admin/x.php" || v.Files[1].Path != "wp-includes/a.php" {
+		t.Fatalf("files=%+v", v.Files)
+	}
+	if v.Skipped[0].Path != ".htaccess" || v.Skipped[3].Path != "wp-includes/version.php" {
+		t.Fatalf("skipped=%+v", v.Skipped)
+	}
+	if makeRepairPreview(check, result, authz.Caller{UserID: "owner"}).CanRepair {
+		t.Fatal("owner can repair")
 	}
 }
 

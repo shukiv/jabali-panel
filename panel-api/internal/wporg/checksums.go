@@ -40,9 +40,10 @@ const (
 
 // Client fetches and caches checksums. The zero value is not usable: use New.
 type Client struct {
-	HTTP       *http.Client
-	CoreBase   string // the core checksums endpoint
-	PluginBase string // the plugin checksums folder, with a trailing slash
+	HTTP        *http.Client
+	CoreBase    string // the core checksums endpoint
+	PluginBase  string // the plugin checksums folder, with a trailing slash
+	ReleaseBase string // WordPress release zip base, with a trailing slash
 
 	mu    sync.Mutex
 	cache map[string]any
@@ -57,8 +58,9 @@ func New() *Client {
 			// two hosts this client is meant to talk to.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		CoreBase:   "https://api.wordpress.org/core/checksums/1.0/",
-		PluginBase: "https://downloads.wordpress.org/plugin-checksums/",
+		CoreBase:    "https://api.wordpress.org/core/checksums/1.0/",
+		PluginBase:  "https://downloads.wordpress.org/plugin-checksums/",
+		ReleaseBase: "https://downloads.wordpress.org/release/",
 	}
 }
 

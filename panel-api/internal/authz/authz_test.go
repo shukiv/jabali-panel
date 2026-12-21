@@ -74,6 +74,25 @@ func TestCanBypassTenantPHPPolicy(t *testing.T) {
 	}
 }
 
+func TestCanRepairSiteFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		caller Caller
+		want   bool
+	}{
+		{"admin", Caller{IsAdmin: true}, true},
+		{"admin acting as customer", Caller{ImpersonatedBy: "admin", ImpersonatorIsAdmin: true}, true},
+		{"owner", Caller{UserID: "owner"}, false},
+		{"reseller acting as customer", Caller{IsReseller: true, ImpersonatedBy: "reseller"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CanRepairSiteFiles(tc.caller); got != tc.want {
+				t.Fatalf("CanRepairSiteFiles()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestListScope(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
