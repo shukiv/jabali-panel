@@ -429,6 +429,11 @@ func TestRepairPanelSkipsMergeSortedCountedAndBusySlot(t *testing.T) {
 	if err == nil || err.Error() != "other checks kept the server busy; run it again" {
 		t.Fatalf("slot error=%v", err)
 	}
+	busyRun := &models.WPRepairRun{}
+	finishWPRepair(busyRun, nil, err)
+	if busyRun.State != models.WPRepairStateFailed || busyRun.ErrorText != "other checks kept the server busy; run it again" {
+		t.Fatalf("busy run=%+v", busyRun)
+	}
 }
 
 func TestRunWPIntegrityRepairKeepsEarlierChunkResultsOnFailure(t *testing.T) {
