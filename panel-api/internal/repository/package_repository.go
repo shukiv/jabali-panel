@@ -157,7 +157,8 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 // base values.
 func (r *packageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPackage, resync PackageResyncFunc, derivedColumns []string) ([]DerivedChange, error) {
 	var changes []DerivedChange
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := inLockRetryTx(ctx, r.db, func(tx *gorm.DB) error {
+		changes = nil // nothing from a run that is retried
 		var locked models.HostingPackage
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, "id = ?", p.ID).Error; err != nil {
 			return translate(err)
@@ -268,13 +269,19 @@ func (e *PackageHasDerivedError) Is(target error) bool { return target == ErrCon
 
 func (r *packageRepo) CreateResellerPackage(ctx context.Context, resellerID, baseID string, derive func(*models.HostingPackage, string) (*models.HostingPackage, error)) (*models.HostingPackage, error) {
 	var created *models.HostingPackage
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := inLockRetryTx(ctx, r.db, func(tx *gorm.DB) error {
+		created = nil
 		var reseller models.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
 			return translate(err)
 		}
 		if !reseller.IsReseller || reseller.IsAdmin {
 			return ErrResellerNotEligible
+		}
+		// The handler checks too, but an admin can suspend the reseller
+		// while the request is in flight.
+		if reseller.Suspended {
+			return ErrResellerSuspended
 		}
 		var base models.HostingPackage
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&base, "id = ?", baseID).Error; err != nil {
