@@ -2,9 +2,10 @@
 //
 // Agent-side handlers for the Snuffleupagus PHP-hardening module.
 // snuffleupagus.status — reports loaded .so per PHP minor + active rule SHA.
-// snuffleupagus.reload — graceful-reload every per-PHP-version FPM unit
-//
-//	after the panel reconciler rewrites active.rules.
+// snuffleupagus.reload — graceful-reload every per-PHP-version FPM unit after
+// the panel reconciler rewrites active.rules.
+// snuffleupagus.apply_rules — loads the new rules with every installed PHP
+// minor first, and publishes them only if each one accepts them.
 //
 // The journalctl-tail incident ingest pipeline lives in a sibling
 // long-running goroutine (snuffleupagus_ingest.go); it pushes rows back
