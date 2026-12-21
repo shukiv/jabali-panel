@@ -56,6 +56,24 @@ func validateDomainName(name string) error {
 	return nil
 }
 
+// ValidateZoneName checks the name accepted by DNS zone commands. The check
+// uses the lowercase DNS form while callers keep passing their original value.
+func ValidateZoneName(name string) error {
+	if len(name) > 253 {
+		return fmt.Errorf("invalid zone name %q", name)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return fmt.Errorf("invalid zone name %q", name)
+		}
+	}
+	if !domainNamePattern.MatchString(strings.ToLower(name)) {
+		return fmt.Errorf("invalid zone name %q", name)
+	}
+	return nil
+}
+
 // runPdnsutil runs pdnsutil with the given args and returns stdout on success,
 // or stderr wrapped with the argv on failure.
 func runPdnsutil(ctx context.Context, args ...string) (string, error) {
@@ -131,11 +149,11 @@ func ExportZoneDS(ctx context.Context, zone string) ([]DSRecord, error) {
 // showZoneIDRE captures "ID = 12" within an "ID = 12 (KSK), flags = 257,
 // tag = 34567, algo = 13, bits = 256 Active: 1 ..." line.
 var (
-	showZoneIDLine   = regexp.MustCompile(`ID\s*=\s*\d+\s*\(([A-Z]{3})\)`)
-	showZoneTag      = regexp.MustCompile(`tag\s*=\s*(\d+)`)
-	showZoneAlgo     = regexp.MustCompile(`algo\s*=\s*(\d+)`)
-	showZoneActive   = regexp.MustCompile(`Active:\s*(\d+)`)
-	dsLinePublicKey  = regexp.MustCompile(`DNSKEY\s*=\s*(.+?)\s*;`)
+	showZoneIDLine  = regexp.MustCompile(`ID\s*=\s*\d+\s*\(([A-Z]{3})\)`)
+	showZoneTag     = regexp.MustCompile(`tag\s*=\s*(\d+)`)
+	showZoneAlgo    = regexp.MustCompile(`algo\s*=\s*(\d+)`)
+	showZoneActive  = regexp.MustCompile(`Active:\s*(\d+)`)
+	dsLinePublicKey = regexp.MustCompile(`DNSKEY\s*=\s*(.+?)\s*;`)
 	// PowerDNS 4.9 writes each line as:
 	//   zone. IN DS <tag> <algo> <digesttype> <hex> ; ( SHA… digest )
 	// The trailing "; (…)" is a human-readable comment we must tolerate.
