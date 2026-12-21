@@ -264,6 +264,8 @@ func TestPackage_Delete_ClearsTheDefaultPackage(t *testing.T) {
 	const id = "01HXPKG0000000000000000000"
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY `hosting_packages`.`id` LIMIT \\? FOR UPDATE").
+		WithArgs(id, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(id))
 	mock.ExpectQuery("SELECT count.*FROM .users. WHERE package_id = .* FOR UPDATE").
 		WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT `name` FROM `hosting_packages` WHERE base_package_id = \\? ORDER BY name").WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"name"}))
@@ -283,10 +285,8 @@ func TestPackage_Delete_MissingPackageTouchesNothing(t *testing.T) {
 	repo := NewPackageRepository(db)
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT count.*FROM .users. WHERE package_id = .* FOR UPDATE").
-		WithArgs("01HXPKGMISSING0000000000000").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT `name` FROM `hosting_packages` WHERE base_package_id = \\? ORDER BY name").WithArgs("01HXPKGMISSING0000000000000").WillReturnRows(sqlmock.NewRows([]string{"name"}))
-	mock.ExpectExec("DELETE FROM .hosting_packages.").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY `hosting_packages`.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("01HXPKGMISSING0000000000000", 1).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectRollback()
 
 	require.ErrorIs(t, repo.Delete(context.Background(), "01HXPKGMISSING0000000000000"), ErrNotFound)
@@ -302,6 +302,8 @@ func TestPackage_Delete_RefusedWhileUsersAreOnIt(t *testing.T) {
 	const id = "01HXPKGINUSE00000000000000"
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `hosting_packages` WHERE id = \\? ORDER BY `hosting_packages`.`id` LIMIT \\? FOR UPDATE").
+		WithArgs(id, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(id))
 	mock.ExpectQuery("SELECT count.*FROM .users. WHERE package_id = .* FOR UPDATE").
 		WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 	mock.ExpectRollback()

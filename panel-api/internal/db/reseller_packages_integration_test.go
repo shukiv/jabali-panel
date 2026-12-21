@@ -15,9 +15,23 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/packageops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+const (
+	p1aPackageOwnerMismatchMessage     = "package owner does not match user parent"
+	p1aResellerPackageImmutableMessage = "reseller package ownership is immutable"
+)
+
+func requireResellerTriggerError(t *testing.T, err error, message string) {
+	t.Helper()
+	var mysqlErr *mysql.MySQLError
+	require.ErrorAs(t, err, &mysqlErr)
+	require.Equal(t, "45000", string(mysqlErr.SQLState[:]))
+	require.Equal(t, message, mysqlErr.Message)
+}
 
 func p1aBase(t *testing.T, gdb *gorm.DB, name string) *models.HostingPackage {
 	t.Helper()
@@ -52,15 +66,15 @@ func TestResellerPackagesTriggersAndTypedMismatch(t *testing.T) {
 	// Direct SQL-equivalent GORM writes exercise the DB trigger rather than userops guards.
 	outsider := seedAccount(t, gdb, "p1a-outsider", false, false, nil)
 	err = gdb.Model(&models.User{}).Where("id = ?", outsider).Update("package_id", derived.ID).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aPackageOwnerMismatchMessage)
 	customer := seedAccount(t, gdb, "p1a-customer", false, false, nil)
 	require.NoError(t, gdb.Model(&models.User{}).Where("id = ?", customer).Updates(map[string]any{"package_id": derived.ID, "parent_user_id": rA}).Error)
 	err = gdb.Model(&models.User{}).Where("id = ?", customer).Update("parent_user_id", rB).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aPackageOwnerMismatchMessage)
 	err = gdb.Model(&models.User{}).Where("id = ?", customer).Update("parent_user_id", nil).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aPackageOwnerMismatchMessage)
 	err = gdb.Model(&models.User{}).Where("id = ?", rA).Update("package_id", derived.ID).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aPackageOwnerMismatchMessage)
 	typed := makeCustomer("p1a-typed", base.ID)
 	err = repository.NewUserRepository(gdb).Create(ctx, typed)
 	require.NoError(t, err)
@@ -69,9 +83,9 @@ func TestResellerPackagesTriggersAndTypedMismatch(t *testing.T) {
 	require.ErrorIs(t, err, repository.ErrPackageOwnerMismatch)
 	// Owner/base immutable and derived-of-derived base guard.
 	err = gdb.Model(&models.HostingPackage{}).Where("id = ?", derived.ID).Update("owner_reseller_id", rB).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aResellerPackageImmutableMessage)
 	err = gdb.Model(&models.HostingPackage{}).Where("id = ?", derived.ID).Update("base_package_id", derived.ID).Error
-	require.Error(t, err)
+	requireResellerTriggerError(t, err, p1aResellerPackageImmutableMessage)
 	chain := *derived
 	chain.ID = ids.NewULID()
 	chain.Name = "p1a-chain"
@@ -284,6 +298,8 @@ func TestResellerPackagesOwnAllowedAndOtherResellerRejectedOnAllCustomerPaths(t 
 	bad := makeCustomer("p1a-create-foreign", foreign.ID)
 	require.ErrorIs(t, repo.CreateCustomer(ctx, r, bad), repository.ErrPackageNotAllowed)
 	attached := makeCustomer("p1a-attach-own", own.ID)
+	require.ErrorIs(t, repository.NewUserRepository(gdb).Create(ctx, attached), repository.ErrPackageOwnerMismatch)
+	attached = makeCustomer("p1a-attach-base", base.ID)
 	require.NoError(t, repository.NewUserRepository(gdb).Create(ctx, attached))
 	require.NoError(t, repo.AttachCustomer(ctx, r, attached.ID))
 	// The DB trigger prevents this inconsistent unparented row in normal operation.

@@ -117,6 +117,13 @@ func TestDeriveLowerFiniteBoundaries(t *testing.T) {
 			got, err := Derive(base, "r", ResellerPackageInput{Name: &name})
 			requireNoError(t, err)
 			requireEqual(t, uint64(10), pkgUint(got, field))
+			unlimitedDerived := clone(got)
+			setPkgUint(unlimitedDerived, field, 0)
+			loweredUnlimited, changed := Resync(base, unlimitedDerived)
+			requireEqual(t, uint64(10), pkgUint(loweredUnlimited, field))
+			if !contains(changed, columnName(field)) {
+				t.Fatalf("missing changed column for unlimited derived %s: %v", field, changed)
+			}
 			in := ResellerPackageInput{Name: &name}
 			setInputUint(&in, field, 9)
 			got, err = Derive(base, "r", in)
@@ -241,7 +248,7 @@ func TestDeriveRequiresAdminBaseAndValidName(t *testing.T) {
 		t.Fatalf("own/foreign base error: %v", err)
 	}
 	b.OwnerResellerID = nil
-	for _, name := range []string{"  ", strings.Repeat("x", 65), "bad\nname"} {
+	for _, name := range []string{"  ", strings.Repeat("x", 65), "bad\nname", "bad\u202ename"} {
 		if _, err := Derive(b, "r", ResellerPackageInput{Name: &name}); !errors.Is(err, ErrInvalidPackageName) {
 			t.Errorf("accepted invalid name %q", name)
 		}

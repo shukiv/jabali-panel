@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
+	migratedb "github.com/golang-migrate/migrate/v4/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,8 +57,12 @@ func TestResellerPackagesMigrationUpDownUpAndRefusal(t *testing.T) {
 	_, err = sqlDB.Exec(`INSERT INTO hosting_packages (id,name,owner_reseller_id,base_package_id,created_at,updated_at) VALUES ('01HZPKGDERIVED000000000001','pkg-derived','01HZPKGOWNER00000000000001','01HZPKGBASE000000000000001',NOW(6),NOW(6))`)
 	require.NoError(t, err)
 	err = m.Migrate(v - 1)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "cannot remove reseller package schema while reseller packages exist")
+	var dbErr *migratedb.Error
+	require.ErrorAs(t, err, &dbErr)
+	var mysqlErr *mysql.MySQLError
+	require.ErrorAs(t, dbErr.OrigErr, &mysqlErr)
+	require.Equal(t, "45000", string(mysqlErr.SQLState[:]))
+	require.Equal(t, "cannot remove reseller package schema while reseller packages exist", mysqlErr.Message)
 	require.True(t, resellerColumn(t, sqlDB, "hosting_packages", "owner_reseller_id").present, "down refusal must leave schema intact")
 	require.True(t, resellerColumn(t, sqlDB, "hosting_packages", "base_package_id").present, "down refusal leaves base column")
 	var triggerCount int

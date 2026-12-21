@@ -237,6 +237,13 @@ func (e *PackageInUseError) Is(target error) bool { return target == ErrConflict
 // names a package that is gone. It refuses while any user is on the package.
 func (r *packageRepo) Delete(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var pkg models.HostingPackage
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pkg, "id = ?", id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
 		var users int64
 		// FOR UPDATE locks the users' package_id index range until commit, so
 		// no user can be put on the package between this count and the delete.

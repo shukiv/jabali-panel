@@ -105,7 +105,7 @@ func apply(base, out *models.HostingPackage, in ResellerPackageInput, deriving b
 		return ErrInvalidPackageName
 	}
 	for _, r := range out.Name {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ErrInvalidPackageName
 		}
 	}
@@ -171,7 +171,7 @@ func Resync(base, derived *models.HostingPackage) (*models.HostingPackage, []str
 			copyField(out, base, name)
 		case LowerFinite:
 			a, b := getUint(out, name), getUint(base, name)
-			if b != 0 && a > b {
+			if b != 0 && (a == 0 || a > b) {
 				setUint(out, name, b)
 			}
 		case LowerZeroOff:
