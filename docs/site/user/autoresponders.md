@@ -6,6 +6,7 @@ Mail Domains → a domain → Accounts → a mailbox. Vacation-style automatic r
 
 - **Mailbox** — the address the autoresponder is attached to.
 - **Subject template** — defaults to `Re: ${original-subject}`. Variables: `${original-subject}`, `${sender}`, `${recipient}`, `${date}`.
+- The subject is a single line.
 - **Body** — plain text or HTML.
 - **Start date** and **end date** — outside this window the autoresponder is silent.
 - **Reply once per sender per** — `day` (default), `hour`, or `never` (always reply). Throttles avoid ping-pong with newsletters.

@@ -163,7 +163,8 @@ func vacationAction(ar managedAutoresponder) string {
 	var sb strings.Builder
 	sb.WriteString("vacation :mime")
 	if ar.Subject != nil && *ar.Subject != "" {
-		fmt.Fprintf(&sb, " :subject %s", sieveQuote(*ar.Subject))
+		subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(*ar.Subject)
+		fmt.Fprintf(&sb, " :subject %s", sieveQuote(subject))
 	}
 	fmt.Fprintf(&sb, " %s;", sieveQuote(mime))
 	return sb.String()
