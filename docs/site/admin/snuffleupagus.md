@@ -14,6 +14,8 @@ The upload scan runs in every mode and stops a matching upload in each of them.
 
 Change it on the page or with `jabali php-defense mode <off|simulation|enforce>`. Every PHP-FPM pool reloads to pick up the change.
 
+Before new rules go live, the agent loads them with each installed PHP version that has Snuffleupagus. If PHP rejects the file, the agent keeps the current rules in use and reports the affected PHP version and the line PHP flagged.
+
 ## Loaded rules
 
 - Session hardening: SameSite=Lax on the session cookie, an HMAC on `unserialize()` data, a hardened random-number generator, and XXE protection when the XML extension is loaded.

@@ -3,7 +3,8 @@
 // Agent-side handlers for the Snuffleupagus PHP-hardening module.
 // snuffleupagus.status — reports loaded .so per PHP minor + active rule SHA.
 // snuffleupagus.reload — graceful-reload every per-PHP-version FPM unit
-//                        after the panel reconciler rewrites active.rules.
+//
+//	after the panel reconciler rewrites active.rules.
 //
 // The journalctl-tail incident ingest pipeline lives in a sibling
 // long-running goroutine (snuffleupagus_ingest.go); it pushes rows back
@@ -12,7 +13,6 @@
 package commands
 
 import (
-	"strings"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -23,13 +23,95 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
+	"time"
+	"unicode"
 )
 
-
-const snuffleupagusActiveRulesPath = "/etc/jabali/snuffleupagus/active.rules"
-const snuffleupagusActiveRulesDir = "/etc/jabali/snuffleupagus"
+var (
+	snuffleupagusActiveRulesPath = "/etc/jabali/snuffleupagus/active.rules"
+	snuffleupagusActiveRulesDir  = "/etc/jabali/snuffleupagus"
+	snuffleupagusPHPBinPrefix    = "/usr/bin/php"
+)
 
 var phpMinorDirRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+
+type snufMinor struct {
+	minor string
+	bin   string
+	so    string
+}
+
+func snuffleupagusPHPMinors() []snufMinor {
+	entries, err := os.ReadDir(phpEtcRoot)
+	if err != nil {
+		return nil
+	}
+	var minors []snufMinor
+	for _, entry := range entries {
+		minor := entry.Name()
+		if !entry.IsDir() || !phpMinorDirRe.MatchString(minor) {
+			continue
+		}
+		// Package removal can leave /etc/php/<minor> behind.
+		bin := snuffleupagusPHPBinPrefix + minor
+		if _, err := os.Stat(bin); err != nil {
+			continue
+		}
+		so := filepath.Join(snuffleupagusLibRoot, minor, "snuffleupagus.so")
+		minors = append(minors, snufMinor{minor: minor, bin: bin, so: so})
+	}
+	return minors
+}
+
+func installedSnuffleupagusMinors() []snufMinor {
+	minors := snuffleupagusPHPMinors()
+	installed := minors[:0]
+	for _, minor := range minors {
+		if _, err := os.Stat(minor.so); err == nil {
+			installed = append(installed, minor)
+		}
+	}
+	return installed
+}
+
+func validateSnuffleupagusRules(ctx context.Context, path string) error {
+	for _, minor := range installedSnuffleupagusMinors() {
+		checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		out, err := execCommandContext(checkCtx, minor.bin, "-n",
+			"-d", "extension="+minor.so, "-d", "sp.configuration_file="+path,
+			"-r", "exit(0);").CombinedOutput()
+		if ctxErr := checkCtx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		cancel()
+		if err == nil {
+			continue
+		}
+
+		prefix := fmt.Sprintf("PHP %s rejects the PHP Defense rules: ", minor.minor)
+		var details []string
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if !strings.Contains(line, "[config]") {
+				continue
+			}
+			details = append(details, strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) {
+					return -1
+				}
+				return r
+			}, line))
+			if len(details) == 3 {
+				break
+			}
+		}
+		if len(details) == 0 {
+			return fmt.Errorf("%s%w", prefix, err)
+		}
+		return fmt.Errorf("%s", clipBytes(prefix+strings.Join(details, "\n"), 1024))
+	}
+	return nil
+}
 
 type snuffleupagusStatusResponse struct {
 	Enabled           bool                          `json:"enabled"`
@@ -57,7 +139,9 @@ func snuffleupagusStatusHandler(ctx context.Context, _ json.RawMessage) (any, er
 		// `# mode=off` header (GH #718 — `sp.global.enable(0);` fatals FPM and
 		// is no longer emitted). The legacy `sp.global.enable(0);` marker is
 		// still recognised so a host mid-update reports off correctly.
-		switch {
+		switch m := phpDefenseModeRE.FindSubmatch(data); {
+		case m != nil:
+			resp.Mode = string(m[1])
 		case bytes.Contains(data, []byte("# mode=off")) || bytes.Contains(data, []byte("sp.global.enable(0);")):
 			resp.Mode = "off"
 		case bytes.Contains(data, []byte(".simulation();")):
@@ -68,45 +152,24 @@ func snuffleupagusStatusHandler(ctx context.Context, _ json.RawMessage) (any, er
 		resp.Enabled = resp.Mode != "off"
 	}
 
-	// Discover installed PHP minors via /etc/php/<minor>/cli/conf.d.
-	entries, err := os.ReadDir("/etc/php")
-	if err == nil {
-		var minors []string
-		for _, e := range entries {
-			if !e.IsDir() || !phpMinorDirRe.MatchString(e.Name()) {
-				continue
-			}
-			// /etc/php/<minor> dirs survive package removal sometimes
-			// (Sury / Debian apt purge leaves the conf tree). Treat the
-			// minor as installed only when the binary actually exists,
-			// otherwise UI shows phantom versions like PHP 8.4 on a
-			// host that only runs 8.5.
-			binPath := "/usr/bin/php" + e.Name()
-			if _, err := os.Stat(binPath); err != nil {
-				continue
-			}
-			minors = append(minors, e.Name())
+	hasExtension := map[string]bool{}
+	for _, minor := range installedSnuffleupagusMinors() {
+		hasExtension[minor.minor] = true
+	}
+	// Report PHP versions without the extension too. GH #677: A version
+	// counts as loaded only if its FPM drop-in is present.
+	for _, minor := range snuffleupagusPHPMinors() {
+		loaded := false
+		if hasExtension[minor.minor] {
+			fpmDrop := filepath.Join(phpEtcRoot, minor.minor, "fpm/conf.d/30-jabali-snuffleupagus.ini")
+			_, err := os.Stat(fpmDrop)
+			loaded = err == nil
 		}
-		sort.Strings(minors)
-		for _, m := range minors {
-			so := filepath.Join("/usr/lib/php/jabali-snuffleupagus", m, "snuffleupagus.so")
-			loaded := false
-			if _, err := os.Stat(so); err == nil {
-				// GH #677: WEB protection comes from the FPM drop-in (Jabali's
-				// per-user FPM pools load it), NOT the CLI drop-in. Report loaded
-				// only when the FPM drop-in is present, so the panel never claims
-				// PHP is protected while FPM requests run unprotected.
-				fpmDrop := filepath.Join("/etc/php", m, "fpm/conf.d/30-jabali-snuffleupagus.ini")
-				if _, err := os.Stat(fpmDrop); err == nil {
-					loaded = true
-				}
-			}
-			resp.PhpVersionsLoaded = append(resp.PhpVersionsLoaded, snuffleupagusPhpVersionStat{
-				Minor:       m,
-				ExtensionSO: so,
-				Loaded:      loaded,
-			})
-		}
+		resp.PhpVersionsLoaded = append(resp.PhpVersionsLoaded, snuffleupagusPhpVersionStat{
+			Minor:       minor.minor,
+			ExtensionSO: minor.so,
+			Loaded:      loaded,
+		})
 	}
 
 	return resp, nil
@@ -224,6 +287,9 @@ func snuffleupagusApplyHandler(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, fmt.Errorf("chmod: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := validateSnuffleupagusRules(ctx, tmpName); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmpName, snuffleupagusActiveRulesPath); err != nil {
