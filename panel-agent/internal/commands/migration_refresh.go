@@ -368,10 +368,8 @@ func migrationRefreshDBHandler(ctx context.Context, raw json.RawMessage) (any, e
 	if out, dErr := dropCmd.CombinedOutput(); dErr != nil {
 		return nil, csInternal("drop dest tables", fmt.Errorf("%v: %s", dErr, string(out)))
 	}
-	imp := execCommandContext(ctx, "mysql", "--", p.DBName)
-	imp.Stdin = f
-	if out, iErr := imp.CombinedOutput(); iErr != nil {
-		return nil, csInternal("reimport dump", fmt.Errorf("%v: %s", iErr, string(out)))
+	if err := loadMariaDBDumpScoped(ctx, p.DBName, f); err != nil {
+		return nil, csInternal("reimport dump", err)
 	}
 	return map[string]any{"ok": true}, nil
 }

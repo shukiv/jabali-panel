@@ -101,6 +101,10 @@ func newRefreshBox(t *testing.T) *refreshBox {
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		b.calls = append(b.calls, name+" "+strings.Join(args, " "))
 		cmd := exec.CommandContext(ctx, "true")
+		if name == "mysql" || name == "mariadb" {
+			stdin := filepath.Join(b.jobs, fmt.Sprintf("stdin-%d", len(b.cmds)))
+			cmd = exec.CommandContext(ctx, "sh", "-c", `cat > "$1"`, "sh", stdin)
+		}
 		if name == "mysqldump" {
 			cmd = exec.CommandContext(ctx, "echo", "-- dump")
 		}
@@ -116,6 +120,50 @@ func newRefreshBox(t *testing.T) *refreshBox {
 		lookupRefreshUser, refreshHomeRoot, refreshChownTree, migrationStagingRoots, execCommandContext = prevLookup, prevHome, prevChown, prevRoots, prevExec
 	})
 	return b
+}
+
+func newScopedDumpBox(t *testing.T) *refreshBox {
+	t.Helper()
+	b := newRefreshBox(t)
+	prev := runScopedMariaDB
+	runScopedMariaDB = func(cmd *exec.Cmd) ([]byte, error) {
+		// Keep the requested credentials for inspection, but run the stub
+		// as the test user so the test doesn't need permission to switch users.
+		attr := cmd.SysProcAttr
+		cmd.SysProcAttr = nil
+		defer func() { cmd.SysProcAttr = attr }()
+		return cmd.CombinedOutput()
+	}
+	t.Cleanup(func() { runScopedMariaDB = prev })
+	return b
+}
+
+func (b *refreshBox) wantScopedDump(t *testing.T, db, dump string) {
+	t.Helper()
+	want := "mariadb --protocol=socket --socket=/run/mysqld/mysqld.sock --user=jb_s_" + db + " --database=" + db
+	loads := 0
+	for i, call := range b.calls {
+		if !strings.HasPrefix(call, "mysql ") && !strings.HasPrefix(call, "mariadb ") {
+			continue
+		}
+		in, err := os.ReadFile(filepath.Join(b.jobs, fmt.Sprintf("stdin-%d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(in), dump) {
+			continue
+		}
+		loads++
+		if call != want {
+			t.Errorf("dump sent to %q, want %q", call, want)
+		}
+		if attr := b.cmds[i].SysProcAttr; attr == nil || attr.Credential == nil || attr.Credential.Uid == 0 {
+			t.Errorf("dump client %q needs unprivileged credentials", call)
+		}
+	}
+	if loads != 1 {
+		t.Errorf("got %d dump loads, want one", loads)
+	}
 }
 
 func (b *refreshBox) call(t *testing.T, h func(context.Context, json.RawMessage) (any, error), params map[string]string) error {
@@ -216,7 +264,7 @@ func TestMigrationRefreshFiles_KeepsTheDocrootMode(t *testing.T) {
 }
 
 func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
-	b := newRefreshBox(t)
+	b := newScopedDumpBox(t)
 	stageLink := filepath.Join(b.jobs, "link.sql")
 	if err := os.Symlink(filepath.Join(b.homes, "bob", "secret.sql"), stageLink); err != nil {
 		t.Fatal(err)
@@ -234,7 +282,8 @@ func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
 	if err := b.call(t, migrationRefreshDBHandler, map[string]string{"db_name": "alice_wp", "sql_path": filepath.Join(b.jobs, "db.sql")}); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.calls) != 3 {
+	b.wantScopedDump(t, "alice_wp", "CREATE TABLE t (i int);")
+	if len(b.calls) != 5 || b.calls[0] != "mysql -N -e SHOW TABLES -- alice_wp" || b.calls[1] != "mysql -- alice_wp" {
 		t.Fatalf("calls %q", b.calls)
 	}
 }

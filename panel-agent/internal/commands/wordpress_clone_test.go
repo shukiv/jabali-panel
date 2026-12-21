@@ -4,11 +4,86 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
+
+func cloneDBParams() map[string]string {
+	return map[string]string{
+		"app_type": "wordpress", "os_user": "alice",
+		"src_docroot": "/home/alice/domains/src.test/public_html",
+		"dst_docroot": "/home/alice/domains/dst.test/public_html",
+		"src_db_name": "wp_src", "dst_db_name": "wp_dst",
+		"dst_db_user": "wp_user", "dst_db_password": "placeholder",
+		"dst_db_host":  "db.test",
+		"src_site_url": "https://src.test", "dst_site_url": "https://dst.test",
+	}
+}
+
+func TestAppClone_ScopedDump(t *testing.T) {
+	b := newScopedDumpBox(t)
+	if err := b.call(t, appCloneHandler, cloneDBParams()); err != nil {
+		t.Fatal(err)
+	}
+	b.wantScopedDump(t, "wp_dst", "-- dump")
+	if !slices.Contains(b.calls, "mysqldump --single-transaction -- wp_src") {
+		t.Errorf("missing source dump command in %q", b.calls)
+	}
+	var setHost bool
+	for _, call := range b.calls {
+		if strings.Contains(call, "db.test") {
+			if !strings.Contains(call, "wp config set DB_HOST db.test ") {
+				t.Errorf("unexpected use of dst_db_host in %q", call)
+			}
+			setHost = true
+		}
+	}
+	if !setHost {
+		t.Error("missing wp config set DB_HOST")
+	}
+}
+
+func TestAppClone_InvalidDBNames(t *testing.T) {
+	for _, field := range []string{"src_db_name", "dst_db_name"} {
+		for _, name := range []string{"-rx", "a`b", "a b", "1abc", strings.Repeat("a", 65)} {
+			t.Run(field+"/"+name, func(t *testing.T) {
+				b := newScopedDumpBox(t)
+				p := cloneDBParams()
+				p[field] = name
+				err := b.call(t, appCloneHandler, p)
+				var ae *agentwire.AgentError
+				if !isAgentError(err, &ae) || ae.Code != agentwire.CodeInvalidArgument || ae.Message != "invalid "+field {
+					t.Errorf("got %v, want invalid_argument for %s", err, field)
+				}
+				if len(b.calls) != 0 {
+					t.Errorf("ran %d commands, first was %q", len(b.calls), b.calls[0])
+				}
+			})
+		}
+	}
+}
+
+func TestAppClone_PartialDump(t *testing.T) {
+	b := newScopedDumpBox(t)
+	b.onExec = func(name string) string {
+		if name == "mysqldump" {
+			return "echo 'CREATE TABLE t (i int);'; printf '%20000s' x >&2; echo 'dump interrupted' >&2; exit 1"
+		}
+		return ""
+	}
+	err := b.call(t, appCloneHandler, cloneDBParams())
+	b.wantScopedDump(t, "wp_dst", "CREATE TABLE t (i int);")
+	var ae *agentwire.AgentError
+	if !isAgentError(err, &ae) || ae.Code != agentwire.CodeInternal || !strings.Contains(ae.Message, "dump interrupted") {
+		t.Fatalf("want mysqldump failure with stderr, got %v", err)
+	}
+	if len(ae.Message) > defaultTailBytes+100 {
+		t.Errorf("mysqldump error includes too much stderr (%d bytes)", len(ae.Message))
+	}
+}
 
 func TestWordPressClone_InvalidInput(t *testing.T) {
 	requireHostMutationAllowed(t)
