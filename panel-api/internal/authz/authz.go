@@ -82,6 +82,12 @@ func CanBypassTenantPHPPolicy(c Caller) bool {
 	return c.IsAdmin || (c.ImpersonatedBy != "" && c.ImpersonatorIsAdmin)
 }
 
+// CanRepairSiteFiles grants core repair to administrators, including an
+// administrator acting as a tenant. Resellers acting as customers do not pass.
+func CanRepairSiteFiles(c Caller) bool {
+	return c.IsAdmin || (c.ImpersonatedBy != "" && c.ImpersonatorIsAdmin)
+}
+
 func isCaller(c Caller, userID string) bool {
 	return c.UserID != "" && c.UserID == userID
 }

@@ -110,6 +110,9 @@ func RegisterApplicationRoutes(g *gin.RouterGroup, cfg ApplicationHandlerConfig)
 	}
 	apps.POST("/:id/integrity-check", integrityLimit, wp.startIntegrityCheck)
 	apps.GET("/:id/integrity-check", wp.getIntegrityCheck)
+	apps.GET("/:id/integrity-repair/preview", wp.previewIntegrityRepair)
+	apps.POST("/:id/integrity-repair", integrityLimit, wp.startIntegrityRepair)
+	apps.GET("/:id/integrity-repair", wp.getIntegrityRepair)
 }
 
 type applicationsHandler struct{ cfg ApplicationHandlerConfig }

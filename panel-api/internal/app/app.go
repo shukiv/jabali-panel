@@ -1825,6 +1825,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				CacheWarmupRuns:         repository.NewCacheWarmupRunRepository(deps.DB),
 				CacheDoctorRuns:         repository.NewCacheDoctorRunRepository(deps.DB),
 				WPIntegrityRuns:         repository.NewWPIntegrityRunRepository(deps.DB),
+				WPRepairRuns:            repository.NewWPRepairRunRepository(deps.DB),
 				WPChecksums:             wporg.New(),
 				IntegrityCheckRateLimit: rl.StrictPerActor(),
 			}
