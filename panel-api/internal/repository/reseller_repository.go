@@ -296,11 +296,13 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 // SetCustomerPackage applies an allowed-package and allocated-total check
 // while holding the same reseller lock used by AttachCustomer.
 func (r *resellerRepo) SetCustomerPackage(ctx context.Context, userID string, packageID *string) error {
+	var customer models.User
+	// Read outside the transaction: its first statement must be the reseller
+	// lock, so the allocation check's plain reads see every committed row.
+	if err := r.db.WithContext(ctx).First(&customer, "id = ?", userID).Error; err != nil {
+		return translate(err)
+	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var customer models.User
-		if err := tx.First(&customer, "id = ?", userID).Error; err != nil {
-			return translate(err)
-		}
 		initialParent := customer.ParentUserID
 		var reseller models.User
 		if initialParent != nil {
