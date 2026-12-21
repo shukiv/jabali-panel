@@ -393,6 +393,9 @@ func TestWPDBScan_PatternsConfirm(t *testing.T) {
 	for text, want := range map[string]string{
 		`<script src="https://x.example/a.js">`:    "<script src=http",
 		`<SCRIPT async SRC = 'http://x.example/'>`: "<script src=http",
+		`<script src="//evil.example/x.js">`:       "<script src=http",
+		`<script defer src=//evil.example/x.js>`:   "<script src=http",
+		`<script src="/wp-includes/js/a.js">`:      "",
 		`<script>var a = "https://x.example"`:      "",
 		`<IFRAME width=0>`:                         "<iframe",
 		`x;eval(y)`:                                "eval(",
@@ -408,6 +411,17 @@ func TestWPDBScan_PatternsConfirm(t *testing.T) {
 		for _, p := range wpDBPatterns {
 			if p.rx.MatchString(text) {
 				got = p.label
+				// The row must get past the LIKE prefilter first: each piece
+				// between two % is in the text, in order, whatever the case.
+				rest := strings.ToLower(text)
+				for _, piece := range strings.Split(strings.ToLower(p.like), "%") {
+					i := strings.Index(rest, piece)
+					if i < 0 {
+						t.Errorf("%q: LIKE %q does not let the row through", text, p.like)
+						break
+					}
+					rest = rest[i+len(piece):]
+				}
 				break
 			}
 		}

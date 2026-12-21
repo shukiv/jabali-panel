@@ -194,6 +194,44 @@ jabali app clone <src-install-id> [flags]
 
 - `--to-domain` — destination domain (ID or name)
 
+#### `jabali app db-clean`
+
+Fix what the WordPress database scan finds: plan, apply, undo
+
+```
+jabali app db-clean
+```
+
+##### `jabali app db-clean apply`
+
+Apply items of a cleanup plan
+
+```
+jabali app db-clean apply <install-id> <plan-id> [flags]
+```
+
+**Flags:**
+
+- `--all-fixes` — Apply the siteurl and home fixes only (elements in posts and options: --host or --items; must-use plugin files: --items)
+- `--host` — Comma-separated hosts: remove the script and iframe elements the plan lists on these hosts (exact match)
+- `--items` — Comma-separated ids of the plan's items to apply
+
+##### `jabali app db-clean plan`
+
+Show what the cleanup would change (changes nothing)
+
+```
+jabali app db-clean plan <install-id>
+```
+
+##### `jabali app db-clean undo`
+
+Put back what one cleanup apply changed
+
+```
+jabali app db-clean undo <install-id> <run-id>
+```
+
 #### `jabali app db-scan`
 
 Look for common injections in a WordPress install's database (read-only)

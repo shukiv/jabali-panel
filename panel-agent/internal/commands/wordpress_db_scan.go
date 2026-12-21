@@ -57,7 +57,7 @@ type wpDBPattern struct {
 
 var wpDBPatterns = func() []wpDBPattern {
 	ps := []wpDBPattern{
-		{label: "<script src=http", like: "%<script%src%http%", re: `(?i)<script[^>]*src[^>]{0,5}https?:`},
+		{label: "<script src=http", like: "%<script%src%", re: `(?i)<script[^>]*src[^>]{0,5}(https?:|//)`},
 		{label: "<iframe", like: "%<iframe%", re: `(?i)<iframe`},
 		{label: "eval(", like: "%eval(%", re: `(?i)(^|[^a-z0-9_])eval[(]`},
 		{label: "base64_decode(", like: "%base64_decode(%", re: `(?i)base64_decode[(]`},
