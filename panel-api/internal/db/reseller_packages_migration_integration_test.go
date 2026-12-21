@@ -57,7 +57,7 @@ func TestResellerPackagesMigrationUpDownUpAndRefusal(t *testing.T) {
 	_, err = sqlDB.Exec(`INSERT INTO hosting_packages (id,name,owner_reseller_id,base_package_id,created_at,updated_at) VALUES ('01HZPKGDERIVED000000000001','pkg-derived','01HZPKGOWNER00000000000001','01HZPKGBASE000000000000001',NOW(6),NOW(6))`)
 	require.NoError(t, err)
 	err = m.Migrate(v - 1)
-	var dbErr *migratedb.Error
+	var dbErr migratedb.Error
 	require.ErrorAs(t, err, &dbErr)
 	var mysqlErr *mysql.MySQLError
 	require.ErrorAs(t, dbErr.OrigErr, &mysqlErr)
