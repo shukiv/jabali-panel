@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -153,11 +154,41 @@ func TestBuildPackageFromCreateFlags_PinsNspawnImage(t *testing.T) {
 	require.Equal(t, "debian-12", *p.NspawnImageVersion, "nspawn image is trimmed and pinned")
 }
 
+// A create flag with a new-package default: left out, the row gets the default;
+// passed, the row gets that value, 0 included. Parsed through the real flag
+// set, so the "was it passed" wiring is covered too.
+func TestPackageCLI_CreateFlagOmittedVsExplicitZero(t *testing.T) {
+	build := func(args ...string) *models.HostingPackage {
+		t.Helper()
+		var f packageCreateFlags
+		cmd := &cobra.Command{Use: "create"}
+		registerPackageCreateFlags(cmd, &f)
+		require.NoError(t, cmd.ParseFlags(append([]string{"--name", "x"}, args...)))
+		f.given = packageCreateFlagsGiven(cmd.Flags().Changed)
+		p, err := buildPackageFromCreateFlags(f)
+		require.NoError(t, err)
+		return p
+	}
+
+	p := build()
+	require.EqualValues(t, 1, p.MaxBackupSchedules)
+	require.EqualValues(t, 20, p.FpmMaxChildrenCap)
+	require.EqualValues(t, 64, p.FpmWorkerMemMb)
+	require.Equal(t, 500, p.RedisKeysPerCall)
+	require.Equal(t, models.BackupRetentionReject, p.BackupRetentionPolicy)
+	require.Equal(t, "{}", p.FpmVersionDefaults)
+
+	p = build("--max-backup-schedules=0", "--fpm-worker-mem-mb=0")
+	require.Zero(t, p.MaxBackupSchedules, "--max-backup-schedules=0 stores 0, not the default 1")
+	require.Zero(t, p.FpmWorkerMemMb, "--fpm-worker-mem-mb=0 stores 0, not the default 64")
+	require.EqualValues(t, 20, p.FpmMaxChildrenCap, "a flag left out still gets its default")
+}
+
 // The four Validate branches the prior slice noted were "not settable from CLI
 // today" are now reachable from live CLI input — prove each rejects.
 
 func TestBuildPackageFromCreateFlags_ValidateRejectsFpmCapOverMax(t *testing.T) {
-	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", fpmMaxChildren: phppoolops.AdminMaxChildrenCap + 1})
+	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", fpmMaxChildren: phppoolops.AdminMaxChildrenCap + 1, given: models.PackageFieldsSet{FpmMaxChildrenCap: true}})
 	require.NoError(t, err)
 	require.ErrorIs(t, packageops.Validate(p), packageops.ErrFpmCapTooHigh)
 }
@@ -168,7 +199,7 @@ func TestBuildPackageFromCreateFlags_RejectsUnknownBackupKind(t *testing.T) {
 }
 
 func TestBuildPackageFromCreateFlags_ValidateRejectsBadRetention(t *testing.T) {
-	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", backupRetention: "delete-everything"})
+	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", backupRetention: "delete-everything", given: models.PackageFieldsSet{BackupRetentionPolicy: true}})
 	require.NoError(t, err)
 	require.ErrorIs(t, packageops.Validate(p), packageops.ErrInvalidBackupRetentionPolicy)
 }
@@ -428,12 +459,12 @@ func TestPackageCLI_RedisKeysPerCall(t *testing.T) {
 	require.NotNil(t, fl)
 	require.Equal(t, "500", fl.DefValue, "create defaults to what every package had before")
 
-	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", redisKeysPerCall: 2000})
+	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", redisKeysPerCall: 2000, given: models.PackageFieldsSet{RedisKeysPerCall: true}})
 	require.NoError(t, err)
 	require.Equal(t, 2000, p.RedisKeysPerCall)
 	require.NoError(t, packageops.Validate(p))
 
-	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", redisKeysPerCall: 0})
+	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", redisKeysPerCall: 0, given: models.PackageFieldsSet{RedisKeysPerCall: true}})
 	require.NoError(t, err)
 	require.ErrorIs(t, packageops.Validate(p), packageops.ErrInvalidRedisKeysPerCall, "0 is not unlimited")
 

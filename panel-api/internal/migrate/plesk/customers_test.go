@@ -60,6 +60,16 @@ func TestPlanToHostingPackage_FieldMap(t *testing.T) {
 	}
 }
 
+// A Plesk plan carries none of the fields with a new-package default, so the
+// mapped package gets all six defaults (the model has no GORM default tags).
+func TestPlanToHostingPackage_NewPackageDefaults(t *testing.T) {
+	pkg := PlanToHostingPackage(PleskPlan{Name: "Business"})
+	if pkg.MaxBackupSchedules != 1 || pkg.FpmMaxChildrenCap != 20 || pkg.FpmWorkerMemMb != 64 ||
+		pkg.RedisKeysPerCall != 500 || pkg.BackupRetentionPolicy != "reject" || pkg.FpmVersionDefaults != "{}" {
+		t.Errorf("new-package defaults missing: %+v", pkg)
+	}
+}
+
 func TestCustomerToUser_NoPasswordSanitizedUsername(t *testing.T) {
 	u := CustomerToUser(PleskCustomer{
 		Login: "John.Doe@Example.com", ContactName: "John Doe",

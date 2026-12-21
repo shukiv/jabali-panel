@@ -10,12 +10,12 @@
 // value one adapter refuses can never be smuggled in through the other. It
 // mirrors the existing REST+CLI-shared limits.ValidateOverrideBounds (JAB-309).
 //
-// Only VALIDATION lives here, not defaulting: create relies on the GORM
-// `default:` column tags (FPM cap 20, worker mem 64, retention "reject",
-// version-defaults "{}") to fill unset fields at INSERT, and update PATCHes a
-// row that is already valid — so there is no shared defaulting step to extract,
-// and applying create-defaults on an update would wrongly "heal" fields the
-// caller never touched.
+// Only VALIDATION lives here, not defaulting. A creator fills the fields its
+// input did not carry with models.ApplyNewPackageDefaults (FPM cap 20, worker
+// mem 64, retention "reject", version-defaults "{}", backup schedules 1, Redis
+// keys per call 500) before it calls Validate; the model has no non-zero GORM
+// `default:` tag. Update PATCHes a row that is already valid, and applying
+// create-defaults there would wrongly "heal" fields the caller never touched.
 package packageops
 
 import (
@@ -94,7 +94,7 @@ func Validate(p *models.HostingPackage) error {
 		return fmt.Errorf("%w: %q (must match [a-z0-9-]+)", ErrInvalidNspawnImage, *p.NspawnImageVersion)
 	}
 	// Not a "0 = unlimited" limit: a create adapter fills the default before
-	// this runs (the GORM column default would come too late).
+	// this runs, and an explicit 0 is refused here.
 	if p.RedisKeysPerCall < models.RedisKeysPerCallMin || p.RedisKeysPerCall > models.RedisKeysPerCallMax {
 		return fmt.Errorf("%w: %d (must be %d to %d)", ErrInvalidRedisKeysPerCall, p.RedisKeysPerCall, models.RedisKeysPerCallMin, models.RedisKeysPerCallMax)
 	}

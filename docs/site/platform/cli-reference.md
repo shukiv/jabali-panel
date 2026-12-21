@@ -4355,7 +4355,7 @@ jabali package create [flags]
 **Flags:**
 
 - `--backup-kinds` — CSV of allowed backup destination kinds (empty=none)
-- `--backup-retention` — retention policy at the cap: reject or prune (empty=reject)
+- `--backup-retention` — retention policy at the cap: reject or prune (default `reject`)
 - `--bw-mb` — bandwidth quota in MB (0=unlimited) (default `0`)
 - `--cgi` — enable CGI
 - `--composer` — let users on this package run Composer for their domains; their composer.json scripts can run commands in their SSH sandbox, so grant it as you would SSH
@@ -4369,15 +4369,15 @@ jabali package create [flags]
 - `--egress-ssh-out-cidrs` — JSON array of CIDRs scoping outbound SSH (empty=anywhere), e.g. '["140.82.112.0/20"]'
 - `--emails` — max email accounts (0=unlimited) (default `0`)
 - `--fpm-advanced` — unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)
-- `--fpm-max-children` — FPM pm.max_children cap (0=default 20) (default `0`)
+- `--fpm-max-children` — FPM pm.max_children cap (default `20`)
 - `--fpm-site-max-children` — PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap) (default `0`)
 - `--fpm-user-can-edit` — let tenants pick an FPM performance mode
-- `--fpm-version-defaults` — JSON map of per-version FPM defaults (empty={})
-- `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget in MB (0=default 64) (default `0`)
+- `--fpm-version-defaults` — JSON map of per-version FPM defaults (default `{}`)
+- `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget in MB (default `64`)
 - `--git-deploy` — let users on this package deploy their domains from a Git repository; a deployment runs their own commands in their SSH sandbox, so grant it as you would SSH
 - `--io-read-mbps` — disk read bandwidth limit in MB/s (0=unlimited) (default `0`)
 - `--io-write-mbps` — disk write bandwidth limit in MB/s (0=unlimited) (default `0`)
-- `--max-backup-schedules` — max tenant scheduled backups (0=default 1) (default `0`)
+- `--max-backup-schedules` — max tenant scheduled backups (default `1`)
 - `--max-backups` — tenant backup retention cap (0=backups not included) (default `0`)
 - `--max-db-users` — max database users (0=unlimited) (default `0`)
 - `--max-docker-apps` — max tenant docker apps (0=docker apps not included) (default `0`)
