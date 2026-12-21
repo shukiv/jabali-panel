@@ -230,6 +230,18 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		}
 	}
 
+	// A reseller's own package goes only to that reseller's customers. The
+	// users trigger (migration 000374) is the backstop; this gives the message.
+	if in.PackageID != nil {
+		var parent *string
+		if in.ResellerID != "" {
+			parent = &in.ResellerID
+		}
+		if err := CheckPackageOwner(ctx, d, *in.PackageID, parent); err != nil {
+			return nil, err
+		}
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), d.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("%w: bcrypt: %v", ErrInternal, err)
@@ -411,6 +423,10 @@ func rollbackCreate(ctx context.Context, d Deps, u *models.User, reason string, 
 func mapInsertErr(err error, effective *string) error {
 	if err == nil {
 		return nil
+	}
+	// The users trigger refused the package (migration 000374).
+	if errors.Is(err, repository.ErrPackageOwnerMismatch) {
+		return err
 	}
 	// Repository abstraction layer returns a typed sentinel for any
 	// unique-index collision. Treat as username/email collision based

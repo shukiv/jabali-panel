@@ -23,6 +23,7 @@ import (
 	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
@@ -98,6 +99,10 @@ type BackupHandlerConfig struct {
 	// refuses them when either is nil, rather than skip a guard.
 	WebDomainAliases repository.WebDomainAliasRepository
 	ServerSettings   repository.ServerSettingsRepository
+	// Audit records an account a restore created on the default package
+	// instead of the backup's (a reseller's own package, or one that is
+	// gone). Optional.
+	Audit audit.Recorder
 	// WebmailBranding lets a backup carry each domain's webmail branding and
 	// a restore bring it back (GH #2502).
 	WebmailBranding repository.DomainWebmailBrandingRepository
@@ -1511,7 +1516,9 @@ func (h *backupHandler) applyRestoreMetadata(ctx context.Context, metaRaw json.R
 		return []string{"parse metadata bundle: " + err.Error()}
 	}
 	r := backupmetadata.Apply(ctx, &meta, h.restoreMetadataDeps(uploaded))
-	return r.Errors
+	// A warning (an account created on the default package, not the backup's)
+	// goes to the admin with the errors: the job ends partial and shows it.
+	return append(r.Errors, r.Warnings...)
 }
 
 // restoreMetadataDeps is what applyRestoreMetadata's rebuild runs with;
@@ -1545,6 +1552,10 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		KratosClient:   h.cfg.KratosClient,
 		Packages:       h.cfg.Packages, // a pool from an uploaded file keeps to the package cap (GH #1993)
 		Agent:          h.cfg.Agent,    // push restored forwarders to Stalwart (GH #1795)
+		// The default package, for an account whose backup package is a
+		// reseller's or is gone; the audit row records that fallback.
+		ServerSettings: h.cfg.ServerSettings,
+		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, source),
 		Untrusted:   source == RestoreFromUpload,

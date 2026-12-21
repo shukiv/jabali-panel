@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -196,7 +197,9 @@ type updatePackageRequest struct {
 func (h *packageHandler) list(c *gin.Context) {
 	page, pageSize, opts := parseListOptions(c, defaultPackagesPageSize, maxPackagesPageSize)
 
-	pkgs, total, err := h.cfg.Repo.List(c.Request.Context(), opts)
+	// Admin packages only. A reseller's own packages are shown read-only on
+	// the reseller's card, never in the admin's list or pickers.
+	pkgs, total, err := h.cfg.Repo.ListAdmin(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
@@ -380,6 +383,10 @@ func (h *packageHandler) update(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	if pkg.OwnerResellerID != nil {
+		resellerPackageRefused(c)
 		return
 	}
 
@@ -596,13 +603,33 @@ func (h *packageHandler) update(c *gin.Context) {
 		return
 	}
 
-	if err := h.cfg.Repo.Update(c.Request.Context(), pkg); err != nil {
+	// One transaction: the base, then every reseller package derived from it
+	// (packageops.Resync). The fan-outs below run after it commits.
+	derived, err := packageops.UpdateAdminPackage(c.Request.Context(), h.cfg.Repo, pkg)
+	if err != nil {
+		if errors.Is(err, repository.ErrResellerPackage) {
+			resellerPackageRefused(c)
+			return
+		}
+		if isNotFound(err) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+			return
+		}
 		if isConflict(err) {
 			c.JSON(http.StatusConflict, gin.H{"error": "already_exists", "detail": "package name taken"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
+	}
+	// The audit row lists each re-synced reseller package by name with its
+	// changed columns (names only, never ids).
+	if len(derived) > 0 {
+		resynced := make([]map[string]any, 0, len(derived))
+		for _, d := range derived {
+			resynced = append(resynced, map[string]any{"name": d.Name, "changed": d.Columns})
+		}
+		ginctx.SetAuditMeta(c, map[string]any{"package": pkg.Name, "resynced_reseller_packages": resynced})
 	}
 
 	// Fan out to every user on this package whenever ssh_enabled flipped.
@@ -625,7 +652,22 @@ func (h *packageHandler) update(c *gin.Context) {
 	}
 	// GH #1628: re-run the webmail vhost sweep when webmail_enabled flipped, so
 	// the entitlement change applies without waiting for the periodic sweep.
-	if req.WebmailEnabled != nil && *req.WebmailEnabled != prevWebmailEnabled {
+	webmailChanged := req.WebmailEnabled != nil && *req.WebmailEnabled != prevWebmailEnabled
+	// The same fan-outs for each re-synced reseller package, decided from its
+	// changed columns: its users are on its own package id, so the fan-outs
+	// above do not reach them.
+	for _, d := range derived {
+		ssh, phpPools, webmail := packageops.DerivedFanOut(d.Columns)
+		if ssh {
+			h.fanOutSSHReconcile(d.ID)
+		}
+		if phpPools {
+			h.fanOutPHPPoolReapply(d.ID)
+		}
+		webmailChanged = webmailChanged || webmail
+	}
+	// One sweep for the base and its derived packages together.
+	if webmailChanged {
 		h.kickWebmailReconcile()
 	}
 
@@ -733,10 +775,25 @@ func (h *packageHandler) fanOutPHPPoolReapply(packageID string) {
 	}()
 }
 
+// resellerPackageRefused answers an admin write on a reseller's own package:
+// the reseller's routes are its one write path.
+func resellerPackageRefused(c *gin.Context) {
+	c.JSON(http.StatusConflict, gin.H{"error": "reseller_package", "detail": "this package belongs to a reseller; the admin cannot change or delete it here"})
+}
+
 func (h *packageHandler) delete(c *gin.Context) {
 	if err := h.cfg.Repo.Delete(c.Request.Context(), c.Param("id")); err != nil {
 		if isNotFound(err) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+			return
+		}
+		if errors.Is(err, repository.ErrResellerPackage) {
+			resellerPackageRefused(c)
+			return
+		}
+		var hasDerived *repository.PackageHasDerivedError
+		if errors.As(err, &hasDerived) {
+			c.JSON(http.StatusConflict, gin.H{"error": "package_has_derived", "detail": hasDerived.Error()})
 			return
 		}
 		var inUse *repository.PackageInUseError

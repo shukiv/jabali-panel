@@ -72,6 +72,10 @@ type ApplyResult struct {
 	FtpAccounts    int
 	Skipped        int
 	Errors         []string
+	// Warnings are things the restore did differently from the backup that
+	// the operator must know, such as an account created on the server's
+	// default package because the backup's package belongs to a reseller.
+	Warnings []string
 	// WebmailBranding counts the domains whose webmail branding was restored
 	// (GH #2502).
 	WebmailBranding int
@@ -109,13 +113,16 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	dropSkippedParts(m, d)
 
 	// 1) User row first — every other table FKs to user_id.
-	created, uerr := applyUser(ctx, m, d, now)
+	created, pkgWarning, uerr := applyUser(ctx, m, d, now)
 	if uerr != nil {
 		r.Errors = append(r.Errors, "user: "+uerr.Error())
 		// no point inserting child rows without the parent
 		return r
 	}
 	r.UserCreated = created
+	if pkgWarning != "" {
+		r.Warnings = append(r.Warnings, pkgWarning)
+	}
 
 	// 2) PHP pools + ini overrides — domains reference pools by id.
 	// poolIDs maps each backup pool id to the pool that stands for it on this
@@ -1209,18 +1216,19 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	return r
 }
 
-// applyUser inserts the user row when missing. Returns (created, err).
+// applyUser inserts the user row when missing. Returns (created, warning, err).
 // Existing row → no-op (created=false). PasswordHash falls back to "!"
-// when the manifest didn't carry one (older snapshots).
-func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, now time.Time) (bool, error) {
+// when the manifest didn't carry one (older snapshots). warning is set when
+// the account was created on the default package instead of the backup's.
+func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, now time.Time) (bool, string, error) {
 	users := d.users()
 	if users == nil {
-		return false, errors.New("user repo not provided in Deps")
+		return false, "", errors.New("user repo not provided in Deps")
 	}
 	if existing, err := users.FindByID(ctx, m.User.ID); err == nil && existing != nil {
-		return false, nil
+		return false, "", nil
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return false, fmt.Errorf("lookup: %w", err)
+		return false, "", fmt.Errorf("lookup: %w", err)
 	}
 	// SECURITY (GH #1408): refuse to CREATE an admin user from a backup bundle.
 	// An account backup is only ever a non-admin tenant (admins host nothing and
@@ -1230,7 +1238,14 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 	// CREATE path (an existing user no-ops above), so a legitimate
 	// same-box/#954 restore of a non-admin is unaffected.
 	if m.User.IsAdmin {
-		return false, errors.New("refusing to create an admin user from a backup bundle")
+		return false, "", errors.New("refusing to create an admin user from a backup bundle")
+	}
+	// The package is decided BEFORE anything is created (the Kratos identity
+	// below included), so a refusal leaves nothing behind. The users trigger
+	// (migration 000374) is never the way a bad package is found.
+	pkg, err := restorePackage(ctx, m, d)
+	if err != nil {
+		return false, "", err
 	}
 	pwd := m.User.PasswordHash
 	if pwd == "" {
@@ -1267,7 +1282,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		NameLast:              m.User.NameLast,
 		PasswordHash:          pwd,
 		IsAdmin:               m.User.IsAdmin,
-		PackageID:             m.User.PackageID,
+		PackageID:             pkg.id,
 		LinuxUID:              m.User.LinuxUID,
 		MysqladminUsername:    m.User.MysqladminUsername,
 		MysqladminPasswordEnc: m.User.MysqladminPasswordEnc,
@@ -1276,9 +1291,106 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		UpdatedAt:             now,
 	}
 	if err := users.Create(ctx, row); err != nil {
-		return false, fmt.Errorf("create: %w", err)
+		return false, "", fmt.Errorf("create: %w", err)
 	}
-	return true, nil
+	if pkg.warning != "" && d.Audit != nil {
+		meta, _ := json.Marshal(pkg.audit)
+		d.Audit.Record(&models.AuditEvent{
+			ActorKind:     models.AuditActorSystem,
+			SubjectUserID: &row.ID,
+			Action:        "account.restore.default_package",
+			TargetType:    "user",
+			TargetID:      row.ID,
+			Result:        models.AuditResultOK,
+			Meta:          meta,
+		})
+	}
+	return true, pkg.warning, nil
+}
+
+// restoredPackage is restorePackage's decision: the package id the created
+// account gets and, when that is not the backup's, the warning and the audit
+// fields (names only, never ids).
+type restoredPackage struct {
+	id      *string
+	warning string
+	audit   map[string]any
+}
+
+// restorePackage decides the package of an account Apply is about to create.
+// The backup's package is used only when it resolves now to an existing admin
+// package. A reseller's own package (the backup does not carry the account's
+// reseller, so the account comes back without one) and a package that is
+// gone (users.package_id has no foreign key) both fall back to the server's
+// default package, checked now to be an existing admin package; without a
+// usable default the account is refused. It never maps to the reseller
+// package's base, which would raise the account's limits. A backup with no
+// package still creates an account with none (#282).
+func restorePackage(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) (restoredPackage, error) {
+	want := m.User.PackageID
+	if want == nil || *want == "" {
+		return restoredPackage{id: want}, nil
+	}
+	if d.Packages == nil {
+		return restoredPackage{}, errors.New("package repo not provided in Deps: the backup's package cannot be checked, so the account was not created")
+	}
+	var reason string
+	fields := map[string]any{}
+	p, err := d.Packages.FindByID(ctx, *want)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		reason = "the backup's package no longer exists on this server"
+		fields["reason"] = "package_missing"
+	case err != nil:
+		return restoredPackage{}, fmt.Errorf("look up the backup's package: %w", err)
+	case p.OwnerResellerID == nil:
+		return restoredPackage{id: want}, nil
+	default:
+		reason = fmt.Sprintf("the backup's package %q belongs to a reseller", p.Name)
+		fields["reason"] = "reseller_package"
+		fields["backup_package"] = p.Name
+		// The reseller's username, only while that account still exists.
+		if r, rerr := d.users().FindByID(ctx, *p.OwnerResellerID); rerr == nil && r != nil && r.Username != nil && *r.Username != "" {
+			reason = fmt.Sprintf("the backup's package %q belongs to reseller %q", p.Name, *r.Username)
+			fields["reseller"] = *r.Username
+		}
+	}
+	def, err := defaultAdminPackage(ctx, d)
+	if err != nil {
+		return restoredPackage{}, fmt.Errorf("%s and %w, so the account was not created: set a default package (Server Settings → General, or jabali settings set default_package=<name>) and restore again", reason, err)
+	}
+	fields["package"] = def.Name
+	return restoredPackage{
+		id:      &def.ID,
+		warning: fmt.Sprintf("the account was created on the default package %q: %s", def.Name, reason),
+		audit:   fields,
+	}, nil
+}
+
+// defaultAdminPackage returns the server's default package, re-checked at use
+// time to be an existing admin package.
+func defaultAdminPackage(ctx context.Context, d Deps) (*models.HostingPackage, error) {
+	if d.ServerSettings == nil {
+		return nil, errors.New("the server's default package cannot be read")
+	}
+	s, err := d.ServerSettings.Get(ctx)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, fmt.Errorf("the server's default package cannot be read (%v)", err)
+	}
+	if err != nil || s == nil || s.DefaultPackageID == nil || *s.DefaultPackageID == "" {
+		return nil, errors.New("the server has no default package")
+	}
+	p, err := d.Packages.FindByID(ctx, *s.DefaultPackageID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, errors.New("the server's default package no longer exists")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the server's default package cannot be read (%v)", err)
+	}
+	if p.OwnerResellerID != nil {
+		return nil, errors.New("the server's default package belongs to a reseller")
+	}
+	return p, nil
 }
 
 var restoredDBNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)

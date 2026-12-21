@@ -48,7 +48,8 @@ func newPackageListCmd() *cobra.Command {
 			if err := initDB(); err != nil {
 				return err
 			}
-			pkgs, _, err := packageRepoFromDB().List(ctx, repository.ListOptions{Limit: 1000})
+			// Admin packages only; a reseller's own packages are on its card.
+			pkgs, _, err := packageRepoFromDB().ListAdmin(ctx, repository.ListOptions{Limit: 1000})
 			if err != nil {
 				return fmt.Errorf("list packages: %w", err)
 			}
@@ -579,7 +580,10 @@ func newPackageEditCmd() *cobra.Command {
 			if err := packageops.Validate(p); err != nil {
 				return fmt.Errorf("invalid package: %w", err)
 			}
-			if err := repo.Update(ctx, p); err != nil {
+			// One transaction: the package, then every reseller package derived
+			// from it (packageops.Resync).
+			derived, err := packageops.UpdateAdminPackage(ctx, repo, p)
+			if err != nil {
 				return fmt.Errorf("update package: %w", err)
 			}
 			// JAB-306 AC4/AC5: fan out a php_exec change to existing tenants
@@ -618,10 +622,26 @@ func newPackageEditCmd() *cobra.Command {
 					return fmt.Errorf("mark php pools pending after site cap change: %w", ferr)
 				}
 			}
+			// The derived packages' users are on their own package ids, so the
+			// fan-outs above do not reach them: mark their serving pools
+			// pending too when the PHP part of the package changed.
+			for _, d := range derived {
+				fmt.Fprintf(os.Stderr, "re-synced reseller package %q: %s\n", d.Name, strings.Join(d.Columns, ", "))
+				if _, phpPools, _ := packageops.DerivedFanOut(d.Columns); !phpPools {
+					continue
+				}
+				fanCtx, fanCancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+				n, ferr := markPackagePHPPoolsPending(fanCtx, userRepo(), repository.NewPHPPoolRepository(sharedDB), d.ID)
+				fanCancel()
+				fmt.Fprintf(os.Stderr, "reseller package %q: marked %d serving PHP pool(s) pending; the reconciler re-renders them on its next sweep(s)\n", d.Name, n)
+				if ferr != nil {
+					return fmt.Errorf("mark php pools pending for reseller package %q: %w", d.Name, ferr)
+				}
+			}
 			if jsonOutput {
 				return printJSON(p)
 			}
-			cliAuditOK(ctx, "package.update", "package", p.ID, nil)
+			cliAuditOKMeta(ctx, "package.update", "package", p.ID, nil, resyncAuditMeta(p.Name, derived))
 			fmt.Printf("Updated package %s (%s)\n", p.ID, p.Name)
 			return nil
 		},
@@ -789,8 +809,14 @@ func markPackagePHPPoolsPending(ctx context.Context, users packageUserLister, po
 // (cheap exact-match lookup); falls back to name. Mirrors resolveUser
 // but unique to packages because hosting_packages has both columns
 // indexed.
+//
+// Admin packages only: FindByName never matches a reseller's own package, and
+// one named by ID is refused.
 func resolvePackage(ctx context.Context, repo repository.PackageRepository, lookup string) (*models.HostingPackage, error) {
 	if p, err := repo.FindByID(ctx, lookup); err == nil {
+		if p.OwnerResellerID != nil {
+			return nil, errResellerOwnedPackage(p)
+		}
 		return p, nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return nil, fmt.Errorf("lookup by id: %w", err)
@@ -801,6 +827,25 @@ func resolvePackage(ctx context.Context, repo repository.PackageRepository, look
 		return nil, fmt.Errorf("lookup by name: %w", err)
 	}
 	return nil, fmt.Errorf("package %q not found", lookup)
+}
+
+// errResellerOwnedPackage refuses a reseller's own package where an admin
+// package is expected.
+func errResellerOwnedPackage(p *models.HostingPackage) error {
+	return fmt.Errorf("package %q belongs to a reseller; only admin packages can be used here", p.Name)
+}
+
+// resyncAuditMeta lists each re-synced reseller package by name with its
+// changed columns for the package.update audit row (names only, never ids).
+func resyncAuditMeta(base string, derived []repository.DerivedChange) map[string]any {
+	if len(derived) == 0 {
+		return nil
+	}
+	resynced := make([]map[string]any, 0, len(derived))
+	for _, d := range derived {
+		resynced = append(resynced, map[string]any{"name": d.Name, "changed": d.Columns})
+	}
+	return map[string]any{"package": base, "resynced_reseller_packages": resynced}
 }
 
 func boolYN(b bool) string {

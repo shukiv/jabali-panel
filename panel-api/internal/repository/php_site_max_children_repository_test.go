@@ -21,9 +21,14 @@ import (
 func TestPackage_Update_WritesFpmSiteMaxChildren(t *testing.T) {
 	db, mock, raw := newMockPackageDB(t)
 	defer raw.Close()
+	// Update locks the package, writes it, then locks its derived packages.
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `hosting_packages` WHERE id = .* FOR UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow("p1", "p"))
 	mock.ExpectExec("UPDATE `hosting_packages` SET .*`fpm_site_max_children`=\\?").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT .* FROM `hosting_packages` WHERE base_package_id = .* FOR UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectCommit()
 
 	err := NewPackageRepository(db).Update(context.Background(), &models.HostingPackage{ID: "p1", Name: "p", FpmSiteMaxChildren: 3})

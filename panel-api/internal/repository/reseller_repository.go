@@ -68,6 +68,74 @@ type ResellerRepository interface {
 	// CountCustomers counts the reseller's customers (same rule as
 	// IsCustomerOf).
 	CountCustomers(ctx context.Context, resellerID string) (int64, error)
+	// UnmakeReseller clears the reseller flag and deletes the reseller's own
+	// packages in one transaction. It refuses with ErrResellerHasCustomers
+	// while the account has customers and with *PackageInUseError while any
+	// account is on one of its packages.
+	UnmakeReseller(ctx context.Context, resellerID string) error
+	// DeleteOwnedPackages deletes the reseller's own packages, with the same
+	// refusals. Deleting a reseller account calls it before anything else:
+	// the packages' owner foreign key is RESTRICT.
+	DeleteOwnedPackages(ctx context.Context, resellerID string) error
+}
+
+// ErrResellerHasCustomers is returned by UnmakeReseller and
+// DeleteOwnedPackages while the reseller still has customers.
+var ErrResellerHasCustomers = errors.New("repository: reseller has customers")
+
+func (r *resellerRepo) UnmakeReseller(ctx context.Context, resellerID string) error {
+	return r.dropOwnedPackages(ctx, resellerID, true)
+}
+
+func (r *resellerRepo) DeleteOwnedPackages(ctx context.Context, resellerID string) error {
+	return r.dropOwnedPackages(ctx, resellerID, false)
+}
+
+// dropOwnedPackages locks the reseller row first, then its packages (nothing
+// locks the reseller row after a package row), so no customer or package can
+// be added under it while it runs.
+func (r *resellerRepo) dropOwnedPackages(ctx context.Context, resellerID string, unmake bool) error {
+	if resellerID == "" {
+		return ErrResellerIDRequired
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reseller models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reseller, "id = ?", resellerID).Error; err != nil {
+			return translate(err)
+		}
+		var customers int64
+		if err := tx.Model(&models.User{}).Where("parent_user_id = ?", resellerID).Count(&customers).Error; err != nil {
+			return err
+		}
+		if customers > 0 {
+			return ErrResellerHasCustomers
+		}
+		var ids []string
+		if err := tx.Model(&models.HostingPackage{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("owner_reseller_id = ?", resellerID).Order("id").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			// Backstop: with no customers the users trigger already makes
+			// this impossible. Counted by users.package_id, not by customers.
+			var users int64
+			if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("package_id IN ?", ids).Count(&users).Error; err != nil {
+				return err
+			}
+			if users > 0 {
+				return &PackageInUseError{Users: users}
+			}
+			if err := tx.Where("id IN ?", ids).Delete(&models.HostingPackage{}).Error; err != nil {
+				return translate(err)
+			}
+		}
+		if !unmake {
+			return nil
+		}
+		return translate(tx.Model(&models.User{}).Where("id = ?", resellerID).
+			Updates(map[string]any{"is_reseller": false, "updated_at": time.Now().UTC()}).Error)
+	})
 }
 
 func packageAllowedFor(tx *gorm.DB, resellerID, pkgID string) (bool, error) {
@@ -121,7 +189,7 @@ func (r *resellerRepo) CreateCustomer(ctx context.Context, resellerID string, u 
 			return err
 		}
 		u.ParentUserID = &resellerID
-		return tx.Create(u).Error
+		return translate(tx.Create(u).Error)
 	})
 }
 

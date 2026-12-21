@@ -684,11 +684,14 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "packages_unavailable"})
 				return
 			}
-			if _, err := h.cfg.Packages.FindByID(ctx, id); errors.Is(err, repository.ErrNotFound) {
+			if p, err := h.cfg.Packages.FindByID(ctx, id); errors.Is(err, repository.ErrNotFound) {
 				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "validation_failed", "detail": "default_package_id: no such hosting package"})
 				return
 			} else if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+				return
+			} else if p.OwnerResellerID != nil {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "validation_failed", "detail": "default_package_id: a reseller's own package cannot be the default package"})
 				return
 			}
 			current.DefaultPackageID = &id

@@ -1547,6 +1547,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Destinations:   deps.BackupDestinations,
 				Users:          deps.Users,
 				Packages:       deps.Packages, // GH #1408 create-from-manifest
+				Audit:          deps.AuditRecorder,
 				Databases:      deps.Databases,
 				DatabaseUsers:  deps.DatabaseUsers,
 				DatabaseGrants: deps.DatabaseUserGrants,

@@ -76,7 +76,11 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		// The account's package limits on databases and database users hold
 		// for what the restore adds.
 		Packages: repository.NewPackageRepository(sharedDB),
-		Agent:    sharedAgent, // push restored forwarders to Stalwart (GH #1795)
+		// The default package, for an account whose backup package is a
+		// reseller's or is gone; the audit row records that fallback.
+		ServerSettings: repository.NewServerSettingsRepository(sharedDB),
+		Audit:          newCLIAuditRecorder(),
+		Agent:          sharedAgent, // push restored forwarders to Stalwart (GH #1795)
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: api.RestoreDomainCheck(repository.NewDomainRepository(sharedDB),
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB),
@@ -119,6 +123,9 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 			mark = "restored"
 		}
 		fmt.Fprintf(w, "  login:          %s — %s\n", mark, r.LoginNote)
+	}
+	for _, e := range r.Warnings {
+		fmt.Fprintf(w, "  WARNING: %s\n", e)
 	}
 	for _, e := range r.Errors {
 		fmt.Fprintf(w, "  ERR: %s\n", e)

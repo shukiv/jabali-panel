@@ -2911,8 +2911,18 @@ func (f *fakePackageRepository) List(a0 context.Context, a1 repository.ListOptio
 	return
 }
 
+func (f *fakePackageRepository) ListAdmin(a0 context.Context, a1 repository.ListOptions) (r0 []models.HostingPackage, r1 int64, r2 error) {
+	f.w.call("PackageRepository", "ListAdmin", []string{"ctx", "opts"}, []any{a0, a1}, []any{&r0, &r1, &r2})
+	return
+}
+
 func (f *fakePackageRepository) Update(a0 context.Context, a1 *models.HostingPackage) (r0 error) {
 	f.w.call("PackageRepository", "Update", []string{"ctx", "p"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakePackageRepository) UpdateWithResync(a0 context.Context, a1 *models.HostingPackage, a2 repository.PackageResyncFunc, a3 []string) (r0 []repository.DerivedChange, r1 error) {
+	f.w.call("PackageRepository", "UpdateWithResync", []string{"ctx", "p", "resync", "derivedColumns"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return
 }
 
@@ -3155,6 +3165,11 @@ func (f *fakeResellerRepository) CustomerIDs(a0 context.Context, a1 string) (r0 
 	return
 }
 
+func (f *fakeResellerRepository) DeleteOwnedPackages(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("ResellerRepository", "DeleteOwnedPackages", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
 func (f *fakeResellerRepository) GetQuota(a0 context.Context, a1 string) (r0 models.ResellerQuota, r1 error) {
 	f.w.call("ResellerRepository", "GetQuota", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -3192,6 +3207,11 @@ func (f *fakeResellerRepository) SetParent(a0 context.Context, a1 string, a2 *st
 
 func (f *fakeResellerRepository) SetQuota(a0 context.Context, a1 models.ResellerQuota) (r0 error) {
 	f.w.call("ResellerRepository", "SetQuota", []string{"ctx", "q"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeResellerRepository) UnmakeReseller(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("ResellerRepository", "UnmakeReseller", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0})
 	return
 }
 

@@ -314,6 +314,48 @@ func (m *memPackageRepo) List(_ context.Context, opts repository.ListOptions) ([
 	return all[opts.Offset:end], total, nil
 }
 
+// ListAdmin lists admin packages only, as the real repository does.
+func (m *memPackageRepo) ListAdmin(_ context.Context, _ repository.ListOptions) ([]models.HostingPackage, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := []models.HostingPackage{}
+	for _, v := range m.byID {
+		if v.OwnerResellerID == nil {
+			all = append(all, *v)
+		}
+	}
+	return all, int64(len(all)), nil
+}
+
+// UpdateWithResync stores the base and re-syncs the packages derived from it,
+// as the real repository does in one transaction.
+func (m *memPackageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPackage, resync repository.PackageResyncFunc, _ []string) ([]repository.DerivedChange, error) {
+	if existing, err := m.FindByID(ctx, p.ID); err == nil && existing.OwnerResellerID != nil {
+		return nil, repository.ErrResellerPackage
+	}
+	if err := m.Update(ctx, p); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var changes []repository.DerivedChange
+	for id, d := range m.byID {
+		if d.BasePackageID == nil || *d.BasePackageID != p.ID {
+			continue
+		}
+		if resync == nil {
+			return nil, repository.ErrResyncRequired
+		}
+		out, cols := resync(p, d)
+		if len(cols) == 0 {
+			continue
+		}
+		m.byID[id] = out
+		changes = append(changes, repository.DerivedChange{ID: id, Name: d.Name, Columns: cols})
+	}
+	return changes, nil
+}
+
 func (m *memPackageRepo) Update(_ context.Context, p *models.HostingPackage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -328,8 +370,12 @@ func (m *memPackageRepo) Update(_ context.Context, p *models.HostingPackage) err
 func (m *memPackageRepo) Delete(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.byID[id]; !ok {
+	p, ok := m.byID[id]
+	if !ok {
 		return repository.ErrNotFound
+	}
+	if p.OwnerResellerID != nil {
+		return repository.ErrResellerPackage
 	}
 	delete(m.byID, id)
 	return nil

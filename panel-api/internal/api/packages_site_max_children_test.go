@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // createPackageRaw posts a package create and returns the recorder (no 201 check).
@@ -43,6 +44,10 @@ func (r copyingPkgRepo) Update(_ context.Context, p *models.HostingPackage) erro
 	c := *p
 	r.packages[p.ID] = &c
 	return nil
+}
+
+func (r copyingPkgRepo) UpdateWithResync(ctx context.Context, p *models.HostingPackage, _ repository.PackageResyncFunc, _ []string) ([]repository.DerivedChange, error) {
+	return nil, r.Update(ctx, p)
 }
 
 // GH #2680: fpm_site_max_children is 0 (the default rule) or 1..the account cap,

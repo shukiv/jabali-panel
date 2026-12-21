@@ -114,6 +114,17 @@ func (r *abPackages) List(_ context.Context, _ repository.ListOptions) ([]models
 	return out, int64(len(out)), nil
 }
 
+// ListAdmin lists admin packages only, as the real repository does.
+func (r *abPackages) ListAdmin(_ context.Context, _ repository.ListOptions) ([]models.HostingPackage, int64, error) {
+	out := make([]models.HostingPackage, 0, len(r.rows))
+	for _, p := range r.rows {
+		if p.OwnerResellerID == nil {
+			out = append(out, *p)
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
 type abSnapshots struct {
 	repository.DiskUsageSnapshotRepository
 	rows map[string]*models.DiskUsageSnapshot

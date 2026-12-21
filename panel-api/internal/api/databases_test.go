@@ -287,6 +287,14 @@ func (m *mockPackageRepo) Update(ctx context.Context, p *models.HostingPackage) 
 	return nil
 }
 
+func (m *mockPackageRepo) ListAdmin(ctx context.Context, opts repository.ListOptions) ([]models.HostingPackage, int64, error) {
+	return m.List(ctx, opts)
+}
+
+func (m *mockPackageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPackage, _ repository.PackageResyncFunc, _ []string) ([]repository.DerivedChange, error) {
+	return nil, m.Update(ctx, p)
+}
+
 func (m *mockPackageRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }

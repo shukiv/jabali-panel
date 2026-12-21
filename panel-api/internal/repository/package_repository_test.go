@@ -92,9 +92,15 @@ func updatePersistsColumn(t *testing.T, colRegex string) {
 	defer raw.Close()
 	repo := NewPackageRepository(db)
 
+	// Update is one transaction: lock the package, write it, then lock the
+	// reseller packages derived from it (none here).
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM .hosting_packages. WHERE id = .* FOR UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow("01HXPKG0000000000000000000", "p"))
 	mock.ExpectExec("UPDATE .hosting_packages. SET .*" + colRegex).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT .* FROM .hosting_packages. WHERE base_package_id = .* FOR UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectCommit()
 
 	pkg := &models.HostingPackage{

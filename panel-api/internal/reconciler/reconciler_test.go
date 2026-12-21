@@ -2628,6 +2628,12 @@ func (f *fakePackageRepoMin) FindByName(context.Context, string) (*models.Hostin
 func (f *fakePackageRepoMin) List(context.Context, repository.ListOptions) ([]models.HostingPackage, int64, error) {
 	return nil, 0, nil
 }
+func (f *fakePackageRepoMin) ListAdmin(context.Context, repository.ListOptions) ([]models.HostingPackage, int64, error) {
+	return nil, 0, nil
+}
+func (f *fakePackageRepoMin) UpdateWithResync(context.Context, *models.HostingPackage, repository.PackageResyncFunc, []string) ([]repository.DerivedChange, error) {
+	return nil, nil
+}
 func (f *fakePackageRepoMin) Update(context.Context, *models.HostingPackage) error { return nil }
 func (f *fakePackageRepoMin) Delete(context.Context, string) error                 { return nil }
 func (f *fakePackageRepoMin) EnsureDefaults(context.Context) error                 { return nil }
