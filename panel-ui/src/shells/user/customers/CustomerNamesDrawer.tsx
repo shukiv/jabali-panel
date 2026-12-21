@@ -85,7 +85,7 @@ export function CustomerNamesDrawer({
           loading={update.isPending}
           onClick={() => void submit()}
         >
-          {t("common.save")}
+          {t("customers.packages.save")}
         </Button>
       </Form>
     </Drawer>

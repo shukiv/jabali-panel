@@ -2235,6 +2235,7 @@
     "email": "Email",
     "package": "Package",
     "status_column": "Status",
+    "status_label": "Status",
     "status": {
       "active": "Active",
       "by_you": "Suspended by you",

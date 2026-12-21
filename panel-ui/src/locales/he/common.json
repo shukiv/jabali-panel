@@ -729,6 +729,7 @@
     "email": "דוא״ל",
     "package": "חבילה",
     "status_column": "סטטוס",
+    "status_label": "סטטוס",
     "status": {
       "active": "פעיל",
       "by_you": "מושהה על ידך",

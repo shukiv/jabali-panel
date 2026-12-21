@@ -75,7 +75,7 @@ export function CustomerPackageDrawer({
           />
         </Form.Item>
         <Button type="primary" onClick={() => void submit()}>
-          {t("common.save")}
+          {t("customers.packages.save")}
         </Button>
       </Form>
     </Drawer>
