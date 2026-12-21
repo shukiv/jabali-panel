@@ -1,12 +1,4 @@
-// M13: SSH shell sandbox — Server Settings UI + Package sandbox field.
-//
-// Verifies the "Shell Sandbox" section in Server Settings → General tab:
-//   - mode selector renders with bubblewrap/nspawn options
-//   - switching to nspawn mode reveals the image version dropdown
-//   - nspawn images list is fetched from /admin/system/nspawn-images
-//   - saving a nspawn mode PATCH sends the correct body
-//
-// All API calls are mocked — no real jabali-panel server required.
+// Shell Sandbox settings on the SSH & FTP tab, with all API calls mocked.
 import { admin, mockApi, signIn, test, expect } from "./fixtures";
 import type { Page } from "@playwright/test";
 
@@ -63,7 +55,7 @@ async function setupSettingsMocks(page: Page, overrides: Partial<typeof baseSett
     return route.continue();
   });
 
-  await page.route("**/admin/system/nspawn-images", async (route) => {
+  await page.route("**/api/v1/system/nspawn-images", async (route) => {
     return route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -84,23 +76,17 @@ async function setupSettingsMocks(page: Page, overrides: Partial<typeof baseSett
 }
 
 test.describe("M13: SSH shell sandbox — Server Settings", () => {
-  test("Shell Sandbox section renders in General tab", async ({ page }) => {
+  test("Shell Sandbox section renders on the SSH & FTP tab", async ({ page }) => {
     await mockApi(page, { me: admin });
     await setupSettingsMocks(page);
 
     await signIn(page, admin);
     await page.goto("/jabali-admin/settings");
     await page.waitForLoadState("networkidle");
-    // Shell Sandbox now lives on the SSH tab (moved out of General).
-    await page.getByRole("tab", { name: "SSH" }).click();
+    await page.getByRole("tab", { name: "SSH & FTP" }).click();
 
-    // Shell Sandbox lives on the SSH tab — the divider must be visible
     await expect(page.getByText("Shell Sandbox")).toBeVisible({ timeout: 15_000 });
-    // .first() — regex also matches the "Bubblewrap (default, lightweight)"
-    // Select option label. The paragraph is what we care about here.
-    await expect(
-      page.getByText(/bubblewrap.*lightweight|lightweight.*bubblewrap/i).first(),
-    ).toBeVisible();
+    await expect(page.getByText(/mode change applies on the next SSH connect/i)).toBeVisible();
 
     // Sandbox Mode label + select widget
     await expect(page.getByText("Sandbox Mode")).toBeVisible();
@@ -113,8 +99,7 @@ test.describe("M13: SSH shell sandbox — Server Settings", () => {
     await signIn(page, admin);
     await page.goto("/jabali-admin/settings");
     await page.waitForLoadState("networkidle");
-    // Shell Sandbox now lives on the SSH tab (moved out of General).
-    await page.getByRole("tab", { name: "SSH" }).click();
+    await page.getByRole("tab", { name: "SSH & FTP" }).click();
 
     // The Select for ssh_sandbox_mode should display the bubblewrap option text
     await expect(page.getByText("Shell Sandbox")).toBeVisible({ timeout: 15_000 });
@@ -122,7 +107,6 @@ test.describe("M13: SSH shell sandbox — Server Settings", () => {
     await expect(modeSelect).toBeVisible();
   });
 
-  // AntD 6.x Select dropdown has a fade/slide animation that races
   // ADR-0177: the sandbox log socket is an opt-in, off until the admin
   // turns it on; saving sends it with the rest of the SSH settings.
   test("Sandbox log switch is off by default and saves when turned on", async ({ page }) => {
@@ -144,7 +128,7 @@ test.describe("M13: SSH shell sandbox — Server Settings", () => {
     await signIn(page, admin);
     await page.goto("/jabali-admin/settings");
     await page.waitForLoadState("networkidle");
-    await page.getByRole("tab", { name: "SSH" }).click();
+    await page.getByRole("tab", { name: "SSH & FTP" }).click();
 
     const sw = page.getByRole("switch", { name: "Log PHP Defense blocks from the sandbox" });
     await expect(sw).toBeVisible({ timeout: 15_000 });
@@ -156,123 +140,58 @@ test.describe("M13: SSH shell sandbox — Server Settings", () => {
     await expect.poll(() => patchBody?.ssh_sandbox_syslog, { timeout: 10_000 }).toBe(true);
   });
 
-  // Playwright's stability gate — every variant of click/force/wait
-  // either hits "not stable", "outside viewport", or the dropdown
-  // re-closes before the option click lands. The underlying mode +
-  // image-select handlers are covered by the unit tests in
-  // ServerSettingsPage.test.tsx; gate the two interaction E2Es until
-  // someone re-authors them against the new DOM.
-  test.skip("Switching to nspawn mode shows image selector populated from API", async ({ page }) => {
+  // Keep the existing skip for the image dropdown's Playwright stability failure.
+  test.skip("Default nspawn image selector is populated from the API", async ({ page }) => {
     await mockApi(page, { me: admin });
-    await setupSettingsMocks(page, { ssh_sandbox_mode: "bubblewrap" });
+    await setupSettingsMocks(page);
 
     await signIn(page, admin);
-    await page.goto("/jabali-admin/settings");
-    await page.waitForLoadState("networkidle");
-    // Shell Sandbox now lives on the SSH tab (moved out of General).
-    await page.getByRole("tab", { name: "SSH" }).click();
+    await page.goto("/jabali-admin/settings?tab=ssh");
 
-    await expect(page.getByText("Shell Sandbox")).toBeVisible({ timeout: 15_000 });
-
-    // Open the sandbox mode select and pick nspawn
-    // AntD 6.x renamed the clickable selector wrapper from
-    // .ant-select-selector → .ant-select-content (Form.Item form-item
-    // structure unchanged). Click the new wrapper to open the dropdown.
-    const modeSelector = page
-      .locator(".ant-form-item")
-      .filter({ hasText: "Sandbox Mode" })
-      .locator(".ant-select-content");
-    await modeSelector.click();
-    // AntD dropdown opens with a fade/slide animation. waitFor visible
-    // resolves before stability; sleep one animation frame (300ms is
-    // antd default) then click normally so Playwright scrolls + hit-tests.
-    const nspawnOpt = page.getByRole("option", {
-      name: /systemd-nspawn.*full container/i,
-    });
-    await nspawnOpt.waitFor({ state: "visible" });
-    await page.waitForTimeout(350);
-    await nspawnOpt.click();
-
-    // Image version dropdown should now appear
-    await expect(page.getByText("Default nspawn Image")).toBeVisible({ timeout: 5_000 });
-
-    // Open the image dropdown and verify fake images appear
     const imageSelector = page
       .locator(".ant-form-item")
       .filter({ hasText: "Default nspawn Image" })
-      .locator(".ant-select-content");
+      .locator(".ant-select");
+    await expect(imageSelector).not.toHaveClass(/ant-select-disabled/);
     await imageSelector.click();
-    // The opened AntD Select renders each option twice (role=option +
-    // .ant-select-item-option-content); use role=option for unambiguous match.
-    await expect(
-      page.getByRole("option", { name: "debian-13-v1" }),
-    ).toBeVisible({ timeout: 5_000 });
-    await expect(
-      page.getByRole("option", { name: "debian-13-v2" }),
-    ).toBeVisible();
+
+    const options = page.locator(".ant-select-dropdown:visible .ant-select-item-option");
+    await expect(options.filter({ hasText: /^debian-13-v1$/ })).toBeVisible();
+    await expect(options.filter({ hasText: /^debian-13-v2$/ })).toBeVisible();
   });
 
-  test.skip("Saving nspawn mode sends correct PATCH body", async ({ page }) => {
-    let patchBody: Record<string, unknown> | null = null;
-
+  test("Stored nspawn warns about SSH logins and can be switched to Bubblewrap", async ({ page }) => {
     await mockApi(page, { me: admin });
-    await setupSettingsMocks(page, { ssh_sandbox_mode: "bubblewrap" });
-
-    // Override PATCH to capture body
-    await page.route("**/admin/settings", async (route) => {
-      if (route.request().method() === "PATCH") {
-        patchBody = route.request().postDataJSON() as Record<string, unknown>;
-        return route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ ...baseSettings, ssh_sandbox_mode: "nspawn", default_nspawn_image_version: "debian-13-v1" }),
-        });
-      }
-      return route.continue();
-    });
+    await setupSettingsMocks(page, { ssh_sandbox_mode: "nspawn" });
 
     await signIn(page, admin);
-    await page.goto("/jabali-admin/settings");
-    await page.waitForLoadState("networkidle");
-    // Shell Sandbox now lives on the SSH tab (moved out of General).
-    await page.getByRole("tab", { name: "SSH" }).click();
+    await page.goto("/jabali-admin/settings?tab=ssh");
 
-    await expect(page.getByText("Shell Sandbox")).toBeVisible({ timeout: 15_000 });
+    const warning = page.getByRole("alert").filter({ hasText: "SSH logins are refused in nspawn mode" });
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Choose Bubblewrap and save to restore SSH logins.");
 
-    // Switch mode to nspawn
-    // AntD 6.x renamed the clickable selector wrapper from
-    // .ant-select-selector → .ant-select-content (Form.Item form-item
-    // structure unchanged). Click the new wrapper to open the dropdown.
     const modeSelector = page
       .locator(".ant-form-item")
       .filter({ hasText: "Sandbox Mode" })
-      .locator(".ant-select-content");
+      .locator(".ant-select");
+    await expect(modeSelector).not.toHaveClass(/ant-select-disabled/);
     await modeSelector.click();
-    // AntD dropdown opens with a fade/slide animation. waitFor visible
-    // resolves before stability; sleep one animation frame (300ms is
-    // antd default) then click normally so Playwright scrolls + hit-tests.
-    const nspawnOpt = page.getByRole("option", {
-      name: /systemd-nspawn.*full container/i,
-    });
-    await nspawnOpt.waitFor({ state: "visible" });
-    await page.waitForTimeout(350);
-    await nspawnOpt.click();
 
-    // Pick an image
-    await page.waitForSelector("text=Default nspawn Image", { timeout: 5_000 });
-    const imageSelector = page
-      .locator(".ant-form-item")
-      .filter({ hasText: "Default nspawn Image" })
-      .locator(".ant-select-content");
-    await imageSelector.click();
-    await page.getByRole("option", { name: "debian-13-v1" }).click();
+    const options = page.locator(".ant-select-dropdown:visible .ant-select-item-option");
+    const nspawnOption = options.filter({ hasText: "systemd-nspawn (not available yet)" });
+    await expect(nspawnOption).toBeVisible();
+    await expect(nspawnOption).toHaveAttribute("aria-disabled", "true");
+    await options.filter({ hasText: /^Bubblewrap/ }).click();
+    await expect(warning).toBeHidden();
 
-    // Save
-    await page.getByRole("button", { name: /save/i }).first().click();
-    await page.waitForResponse("**/admin/settings");
-
-    expect(patchBody).not.toBeNull();
-    expect(patchBody!["ssh_sandbox_mode"]).toBe("nspawn");
-    expect(patchBody!["default_nspawn_image_version"]).toBe("debian-13-v1");
+    const [response] = await Promise.all([
+      page.waitForResponse((res) =>
+        res.url().endsWith("/admin/settings") && res.request().method() === "PATCH",
+      ),
+      page.getByRole("button", { name: "Save Settings", exact: true }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({ ssh_sandbox_mode: "bubblewrap" });
   });
 });

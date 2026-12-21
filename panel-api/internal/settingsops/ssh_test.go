@@ -9,6 +9,32 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
+func TestCheckSSHSandboxMode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before string
+		after  string
+		block  bool
+	}{
+		{"bubblewrap to nspawn", "bubblewrap", "nspawn", true},
+		{"unset to nspawn", "", "nspawn", true},
+		{"keep nspawn", "nspawn", "nspawn", false},
+		{"nspawn to bubblewrap", "nspawn", "bubblewrap", false},
+		{"keep bubblewrap", "bubblewrap", "bubblewrap", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := &models.ServerSettings{SSHSandboxMode: tc.before}
+			after := &models.ServerSettings{SSHSandboxMode: tc.after}
+			err := CheckSSHSandboxMode(before, after)
+			if tc.block {
+				require.EqualError(t, err, "ssh_sandbox_mode: nspawn is not available yet (every SSH login is refused in that mode); use bubblewrap")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 // --- system.set_ssh_config: touched-based re-sync ---
 
 func TestSSHEffects_Config_Wire(t *testing.T) {

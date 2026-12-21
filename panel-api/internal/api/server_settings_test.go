@@ -59,7 +59,12 @@ func TestServerSettingsPatch_AuditMetadataListsChangedSwitch(t *testing.T) {
 }
 
 func (m *mockServerSettingsRepo) Get(ctx context.Context) (*models.ServerSettings, error) {
-	return m.getResult, m.getErr
+	if m.getResult == nil {
+		return nil, m.getErr
+	}
+	// Like a database read, return a copy so a rejected PATCH cannot mutate the stored row.
+	s := *m.getResult
+	return &s, m.getErr
 }
 
 func (m *mockServerSettingsRepo) Upsert(ctx context.Context, s *models.ServerSettings) error {
