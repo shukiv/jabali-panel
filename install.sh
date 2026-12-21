@@ -9216,19 +9216,26 @@ PANEL_CSP_OFF
 # pool's default IPv6 (`listen [addr]:443 ssl`), and nginx never consults the
 # wildcard `listen [::]:443 default_server` for an address+port that has a
 # specific listener — the same rule GH#135 fixed for IPv4. Source order:
-# JABALI_SRV_IPV6, the IP pool default, server_settings.public_ipv6. The value
-# lands in nginx config, and nginx cannot bind an address the server does not
-# have (a failed `nginx -t` stops every vhost), so anything but a bare global
-# IPv6 that is on an interface is refused with a warning.
+#   1. the IP pool default: the address tenant vhosts bind, so on an
+#      installed server it is the truth;
+#   2. JABALI_SRV_IPV6: a fresh install renders the vhost before the pool
+#      table has a row. Not first, because on the update path the env can
+#      hold public_ipv6 (reconstruct_server_env_from_db), which goes stale
+#      when an admin changes the pool default;
+#   3. server_settings.public_ipv6.
+# The value lands in nginx config, and nginx cannot bind an address the
+# server does not have (a failed `nginx -t` stops every vhost), so anything
+# but a bare global IPv6 that is on an interface is refused with a warning.
 _default_vhost_ipv6() {
-  local v6="${JABALI_SRV_IPV6:-}" why="" addrs
-  if [[ -z "$v6" ]] && command -v mariadb >/dev/null 2>&1; then
+  local v6="" why="" addrs
+  if command -v mariadb >/dev/null 2>&1; then
     v6="$(mariadb jabali_panel -Ns -e \
       "SELECT address FROM managed_ips WHERE is_default=1 AND family='ipv6' LIMIT 1" 2>/dev/null || true)"
-    if [[ -z "$v6" || "$v6" == NULL ]]; then
-      v6="$(mariadb jabali_panel -Ns -e \
-        "SELECT public_ipv6 FROM server_settings WHERE id=1" 2>/dev/null || true)"
-    fi
+  fi
+  [[ -z "$v6" || "$v6" == NULL ]] && v6="${JABALI_SRV_IPV6:-}"
+  if [[ -z "$v6" ]] && command -v mariadb >/dev/null 2>&1; then
+    v6="$(mariadb jabali_panel -Ns -e \
+      "SELECT public_ipv6 FROM server_settings WHERE id=1" 2>/dev/null || true)"
   fi
   [[ -z "$v6" || "$v6" == NULL ]] && return 0
   if [[ ${#v6} -gt 45 || ! "$v6" =~ ^[0-9A-Fa-f:.]+$ || "$v6" != *:*:* ]]; then

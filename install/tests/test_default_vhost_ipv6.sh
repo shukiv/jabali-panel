@@ -116,7 +116,10 @@ helper() {
   fi
 }
 
-JABALI_SRV_IPV6=$A IP_ADDRS="$A" DB_POOL=$B helper "env set and on an interface" "$A" no
+JABALI_SRV_IPV6=$A IP_ADDRS="$A" DB_POOL='' DB_SETTINGS=$B helper "env set, no pool default (fresh install)" "$A" no
+# Tenant vhosts bind the pool default, and on the update path the env can
+# hold a stale public_ipv6: the pool row wins.
+JABALI_SRV_IPV6=$A IP_ADDRS="$A $B" DB_POOL=$B helper "pool default beats the env" "$B" no
 IP_ADDRS="$A $B" DB_POOL=$B DB_SETTINGS=$A helper "pool default beats public_ipv6" "$B" no
 IP_ADDRS="$A $B" DB_POOL='' DB_SETTINGS=$A helper "public_ipv6 when the pool has no IPv6 default" "$A" no
 IP_ADDRS="$A" DB_POOL='' DB_SETTINGS=NULL helper "no IPv6 anywhere" "" no
