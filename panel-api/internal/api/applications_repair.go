@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -175,6 +177,10 @@ func (h *wordPressHandler) previewIntegrityRepair(c *gin.Context) {
 
 func repairViewOf(run *models.WPRepairRun) repairView {
 	v := repairView{ID: run.ID, IntegrityRunID: run.IntegrityRunID, State: run.State, Error: run.ErrorText, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, FileCount: run.FileCount}
+	if _, busy := wpRepairBusy.Load(run.InstallID); run.State == models.WPRepairStateRunning && !busy {
+		v.State = models.WPRepairStateFailed
+		v.Error = "the repair was interrupted; run the check again"
+	}
 	if run.Result != nil {
 		var r repairResult
 		if json.Unmarshal([]byte(*run.Result), &r) == nil {
@@ -289,7 +295,11 @@ func (h *wordPressHandler) startIntegrityRepair(c *gin.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	run := &models.WPRepairRun{ID: ids.NewULID(), InstallID: inst.ID, IntegrityRunID: check.ID, State: models.WPRepairStateRunning, FileCount: len(preview.Files), RequestedBy: claims.UserID, StartedAt: &now}
+	requestedBy := claims.UserID
+	if claims.ImpersonatedBy != "" {
+		requestedBy = claims.ImpersonatedBy
+	}
+	run := &models.WPRepairRun{ID: ids.NewULID(), InstallID: inst.ID, IntegrityRunID: check.ID, State: models.WPRepairStateRunning, FileCount: len(preview.Files), RequestedBy: requestedBy, StartedAt: &now}
 	if err := h.cfg.WPRepairRuns.Create(c.Request.Context(), run); err != nil {
 		wpRepairBusy.Delete(inst.ID)
 		wpIntegrityBusy.Delete(inst.ID)
@@ -297,21 +307,29 @@ func (h *wordPressHandler) startIntegrityRepair(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
 		return
 	}
+	view := repairViewOf(run)
+	c.Set("audit_target", inst.ID+" repair="+run.ID+" files="+strconv.Itoa(run.FileCount))
+	c.Set("audit_target_type", "wp_repair")
 	if src, ok := h.cfg.WPChecksums.(coreReleaseSource); ok {
-		runs, ag := h.cfg.WPRepairRuns, h.cfg.Agent
-		checkID := check.ID
+		runs, ag, sums := h.cfg.WPRepairRuns, h.cfg.Agent, h.cfg.WPChecksums
 		go func() {
 			defer wpRepairBusy.Delete(inst.ID)
 			defer wpIntegrityAccountBusy.Delete(owner)
 			defer wpIntegrityBusy.Delete(inst.ID)
 			ctx, cancel := context.WithTimeout(context.Background(), wpIntegrityTimeout)
 			defer cancel()
-			err := runWPIntegrityRepair(ctx, ag, h.cfg.WPChecksums, src, runs, run, checkID, installPath, osUser, result, preview.Files)
+			err := runWPRepairWithSlot(ctx, func() error {
+				return runWPIntegrityRepair(ctx, ag, sums, src, run, installPath, osUser, result, preview.Files)
+			})
 			if err != nil {
 				finishWPRepair(run, nil, err)
 			}
-			_ = runs.Update(context.Background(), run)
-			_ = runs.Prune(context.Background(), inst.ID, wpIntegrityKeepRuns)
+			if uerr := runs.Update(context.Background(), run); uerr != nil {
+				slog.Warn("wp repair: save run", "run", run.ID, "err", uerr)
+			}
+			if perr := runs.Prune(context.Background(), inst.ID, wpIntegrityKeepRuns); perr != nil {
+				slog.Warn("wp repair: prune runs", "install", inst.ID, "err", perr)
+			}
 		}()
 	} else {
 		wpRepairBusy.Delete(inst.ID)
@@ -320,12 +338,22 @@ func (h *wordPressHandler) startIntegrityRepair(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "integrity_repair_unavailable"})
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"repair": repairViewOf(run)})
+	c.JSON(http.StatusAccepted, gin.H{"repair": view})
+}
+
+func runWPRepairWithSlot(ctx context.Context, run func() error) error {
+	select {
+	case wpIntegritySlots <- struct{}{}:
+		defer func() { <-wpIntegritySlots }()
+		return run()
+	case <-ctx.Done():
+		return errors.New("other checks kept the server busy; run it again")
+	}
 }
 
 func runWPIntegrityRepair(ctx context.Context, ag interface {
 	Call(context.Context, string, any) (json.RawMessage, error)
-}, checks WPChecksumSource, releases coreReleaseSource, runs repository.WPRepairRunRepository, run *models.WPRepairRun, checkID, installPath, osUser string, prior *WPIntegrityResult, files []repairPreviewFile) error {
+}, checks WPChecksumSource, releases coreReleaseSource, run *models.WPRepairRun, installPath, osUser string, prior *WPIntegrityResult, files []repairPreviewFile) error {
 	raw, err := ag.Call(ctx, agentwire.WPIntegrityInventoryCmd, agentwire.WPIntegrityInventoryParams{InstallPath: installPath, OSUser: osUser})
 	if err != nil {
 		return fmt.Errorf("read the install: %w", err)
@@ -337,9 +365,12 @@ func runWPIntegrityRepair(ctx context.Context, ag interface {
 	if inv.Version != prior.Version || inv.Locale != prior.Locale {
 		return errors.New("The site's WordPress version changed since the check. Run the check again.")
 	}
-	sums, _, err := checks.Core(ctx, inv.Version, inv.Locale)
+	sums, fallback, err := checks.Core(ctx, inv.Version, inv.Locale)
 	if err != nil {
 		return fmt.Errorf("fetch WordPress checksums: %w", err)
+	}
+	if fallback != prior.CoreLocaleFallback {
+		return errors.New("The WordPress.org checksums changed since the check. Run the check again.")
 	}
 	want := map[string]string{}
 	issue := map[string]string{}
@@ -351,11 +382,19 @@ func runWPIntegrityRepair(ctx context.Context, ag interface {
 			issue[f.Path] = f.Issue
 		}
 	}
-	got, skips, err := releases.CoreFiles(ctx, inv.Version, inv.Locale, want)
+	releaseLocale := inv.Locale
+	if fallback {
+		releaseLocale = "en_US"
+	}
+	got, skips, err := releases.CoreFiles(ctx, inv.Version, releaseLocale, want)
 	if err != nil {
 		return fmt.Errorf("download WordPress release: %w", err)
 	}
 	all := []agentwire.WPRepairFileResult{}
+	partialResult := func() repairResult {
+		sort.Slice(all, func(i, j int) bool { return all[i].Path < all[j].Path })
+		return countWPRepairResults(all)
+	}
 	for p := range issue {
 		if _, ok := want[p]; !ok {
 			all = append(all, agentwire.WPRepairFileResult{Path: p, Outcome: agentwire.WPRepairRefused, Reason: "not_in_checksums"})
@@ -394,19 +433,31 @@ func runWPIntegrityRepair(ctx context.Context, ag interface {
 			size += len(content)
 			start++
 		}
-		raw, err := ag.Call(ctx, agentwire.WPIntegrityRepairCmd, agentwire.WPIntegrityRepairParams{InstallPath: installPath, OSUser: osUser, RepairID: run.ID, Version: inv.Version, Locale: inv.Locale, CoreLocaleFallback: prior.CoreLocaleFallback, Files: batch})
+		raw, err := ag.Call(ctx, agentwire.WPIntegrityRepairCmd, agentwire.WPIntegrityRepairParams{InstallPath: installPath, OSUser: osUser, RepairID: run.ID, Version: inv.Version, Locale: inv.Locale, CoreLocaleFallback: fallback, Files: batch})
 		if err != nil {
-			return fmt.Errorf("repair core files: %w", err)
+			err = fmt.Errorf("repair core files: %w", err)
+			finishWPRepair(run, ptrRepairResult(partialResult()), err)
+			return err
 		}
 		var rep agentwire.WPIntegrityRepairReport
 		if err = json.Unmarshal(raw, &rep); err != nil {
-			return fmt.Errorf("decode repair report: %w", err)
+			err = fmt.Errorf("decode repair report: %w", err)
+			finishWPRepair(run, ptrRepairResult(partialResult()), err)
+			return err
 		}
 		all = append(all, rep.Files...)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Path < all[j].Path })
-	result := repairResult{Files: all}
-	for _, f := range all {
+	result := countWPRepairResults(all)
+	finishWPRepair(run, &result, nil)
+	return nil
+}
+
+func ptrRepairResult(r repairResult) *repairResult { return &r }
+
+func countWPRepairResults(files []agentwire.WPRepairFileResult) repairResult {
+	result := repairResult{Files: files}
+	for _, f := range files {
 		switch f.Outcome {
 		case agentwire.WPRepairReplaced:
 			result.Counts.Replaced++
@@ -418,10 +469,7 @@ func runWPIntegrityRepair(ctx context.Context, ag interface {
 			result.Counts.Refused++
 		}
 	}
-	finishWPRepair(run, &result, nil)
-	_ = checkID
-	_ = runs
-	return nil
+	return result
 }
 
 // RunWordPressIntegrityRepair runs the same repair pipeline synchronously for
@@ -451,7 +499,7 @@ func RunWordPressIntegrityRepair(ctx context.Context, cfg ApplicationHandlerConf
 		return nil, errors.New("nothing to repair")
 	}
 	run := &models.WPRepairRun{ID: ids.NewULID()}
-	if err := runWPIntegrityRepair(ctx, cfg.Agent, cfg.WPChecksums, releases, nil, run, check.ID, installPath, osUser, prior, preview.Files); err != nil {
+	if err := runWPIntegrityRepair(ctx, cfg.Agent, cfg.WPChecksums, releases, run, installPath, osUser, prior, preview.Files); err != nil {
 		return nil, err
 	}
 	if run.Result == nil {
@@ -480,6 +528,12 @@ func finishWPRepair(run *models.WPRepairRun, result *repairResult, err error) {
 			msg = msg[:1024]
 		}
 		run.ErrorText = msg
+		if result != nil {
+			if b, marshalErr := json.Marshal(result); marshalErr == nil {
+				s := string(b)
+				run.Result = &s
+			}
+		}
 		return
 	}
 	b, err := json.Marshal(result)

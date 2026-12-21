@@ -46,6 +46,15 @@ func newAppIntegrityRepairCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if jsonOutput {
+				if result.Counts.Refused > 0 {
+					if err := printJSON(result); err != nil {
+						return err
+					}
+					return fmt.Errorf("%d core files were refused", result.Counts.Refused)
+				}
+				return printJSON(result)
+			}
 			for _, f := range result.Files {
 				fmt.Fprintf(cmd.OutOrStdout(), "%-11s %s", termSafe(f.Outcome), termSafe(f.Path))
 				if f.Reason != "" {
