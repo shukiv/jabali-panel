@@ -9211,6 +9211,58 @@ PANEL_CSP_OFF
 
 # ---------- step 6.4: nginx default vhost for phpMyAdmin SSO -----
 
+# _default_vhost_ipv6 — print the IPv6 the default vhost must bind as a
+# specific default_server, or nothing (GH #2859). Tenant vhosts bind the IP
+# pool's default IPv6 (`listen [addr]:443 ssl`), and nginx never consults the
+# wildcard `listen [::]:443 default_server` for an address+port that has a
+# specific listener — the same rule GH#135 fixed for IPv4. Source order:
+#   1. the IP pool default: the address tenant vhosts bind, so on an
+#      installed server it is the truth;
+#   2. JABALI_SRV_IPV6: a fresh install renders the vhost before the pool
+#      table has a row. Not first, because on the update path the env can
+#      hold public_ipv6 (reconstruct_server_env_from_db), which goes stale
+#      when an admin changes the pool default;
+#   3. server_settings.public_ipv6.
+# The value lands in nginx config, and nginx cannot bind an address the
+# server does not have (a failed `nginx -t` stops every vhost), so anything
+# but a bare global IPv6 that is on an interface is refused with a warning.
+_default_vhost_ipv6() {
+  local v6="" why="" found
+  if command -v mariadb >/dev/null 2>&1; then
+    v6="$(mariadb jabali_panel -Ns -e \
+      "SELECT address FROM managed_ips WHERE is_default=1 AND family='ipv6' LIMIT 1" 2>/dev/null || true)"
+  fi
+  [[ -z "$v6" || "$v6" == NULL ]] && v6="${JABALI_SRV_IPV6:-}"
+  if [[ -z "$v6" ]] && command -v mariadb >/dev/null 2>&1; then
+    v6="$(mariadb jabali_panel -Ns -e \
+      "SELECT public_ipv6 FROM server_settings WHERE id=1" 2>/dev/null || true)"
+  fi
+  [[ -z "$v6" || "$v6" == NULL ]] && return 0
+  if [[ ${#v6} -gt 45 || ! "$v6" =~ ^[0-9A-Fa-f:.]+$ || "$v6" != *:*:* ]]; then
+    why="not a bare IPv6 address"
+  elif [[ "$v6" == "::" || "$v6" == "::1" ]]; then
+    why="the unspecified or loopback address"
+  elif [[ "${v6,,}" =~ ^fe[89ab][0-9a-f]: ]]; then
+    why="a link-local address"
+  else
+    # Let ip match the address itself, not its spelling: the pool stores an
+    # address as typed (2001:db8:0:0::1). Take the form ip prints, lower-case
+    # and compressed, so the render and the converger see one spelling.
+    found="$(ip -6 -o addr show scope global to "${v6}/128" 2>/dev/null \
+      | awk 'NR == 1 {sub(/\/.*/, "", $4); print $4}' || true)"
+    if [[ -n "$found" ]]; then
+      v6="$found"
+    else
+      why="not on a network interface"
+    fi
+  fi
+  if [[ -n "$why" ]]; then
+    _warn "default vhost: IPv6 '${v6:0:60}' refused (${why}); no IPv6 default_server line"
+    return 0
+  fi
+  printf '%s\n' "$v6"
+}
+
 install_nginx_default_vhost() {
   _nginx_http2_form
   _log "creating default nginx vhost (80 -> 443 redirect, 443 with panel TLS cert)"
@@ -9243,6 +9295,19 @@ install_nginx_default_vhost() {
   local _mail_host
   _mail_host="$(_panel_mail_hostname "$JABALI_SRV_HOSTNAME")"
 
+  # GH #2859: the GH#135 rule in the vhost below applies to IPv6 too. Tenant
+  # vhosts bind a specific IPv6 when the server has one, so the default vhost
+  # needs the same address as a specific default_server, or the panel
+  # hostname over IPv6 lands on the first tenant vhost. Each line is empty or
+  # ends in a newline: a server without IPv6 renders exactly as before.
+  local _v6 _v6_80="" _v6_443="" _v6_landing=""
+  _v6="$(_default_vhost_ipv6)"
+  if [[ -n "$_v6" ]]; then
+    _v6_80="    listen [${_v6}]:80 default_server;"$'\n'
+    _v6_443="    listen [${_v6}]:443 ssl default_server${_NGX_H2_PARAM};"$'\n'
+    _v6_landing="    listen [${_v6}]:443 ssl${_NGX_H2_PARAM};"$'\n'
+  fi
+
   _log "writing ${default_vhost_file}"
   cat > "${default_vhost_file}" << VHOSTEOF
 # Jabali default vhost. The panel is https-only — port 80 exists purely
@@ -9265,7 +9330,7 @@ server {
     # explicit binding so the panel stays the de-facto default for
     # its public IP. Incident 2026-04-26 on mx.jabali-panel.com.
     listen ${JABALI_SRV_IPV4}:80 default_server;
-    server_name _;
+${_v6_80}    server_name _;
 
     # M32 (ADR-0066): serve LE HTTP-01 challenges for the panel
     # hostname out of /var/www/jabali-panel-acme. The ^~ modifier
@@ -9316,7 +9381,7 @@ server {
     # only); the panel hostname showed a 123123.com cert warning on
     # https://<hostname>/ while :8443 served valid LE.
     listen ${JABALI_SRV_IPV4}:443 ssl default_server${_NGX_H2_PARAM};
-    ${_NGX_H2_DIR}
+${_v6_443}    ${_NGX_H2_DIR}
     server_name _;
 
     ssl_certificate     ${tls_cert};
@@ -9375,7 +9440,7 @@ server {
     listen 443 ssl${_NGX_H2_PARAM};
     listen [::]:443 ssl${_NGX_H2_PARAM};
     listen ${JABALI_SRV_IPV4}:443 ssl${_NGX_H2_PARAM};
-    ${_NGX_H2_DIR}
+${_v6_landing}    ${_NGX_H2_DIR}
     # JAB-389: the nginx.panel_landing_rehost agent verb re-points this
     # server_name on a live panel hostname change. It matches a single-value
     # \`server_name <host>;\` on this line — keep it one host, no www. alias, the
@@ -9503,6 +9568,69 @@ VHOSTEOF
   }
 
   _ok "default nginx vhost installed and activated"
+}
+
+# converge_default_vhost_ipv6 — update-path counterpart of the IPv6 listen
+# lines install_nginx_default_vhost renders (GH #2859): `jabali update` does
+# not re-render jabali-default.conf, so add (or re-point, after an IP pool
+# default change) the three `listen [addr]:port` lines in place. Each goes
+# directly after its IPv4 counterpart and copies that line's tail, so it
+# follows whatever http2 form the file already uses. Never dies: any doubt
+# leaves the file as it is.
+converge_default_vhost_ipv6() {
+  local vhost=/etc/nginx/sites-available/jabali-default.conf
+  # Older servers may use a differently named default vhost; leave those.
+  [[ -f "$vhost" ]] || return 0
+  local v6 new bak
+  v6="$(_default_vhost_ipv6)"
+  [[ -n "$v6" ]] || return 0
+  new="$(mktemp 2>/dev/null)" || return 0
+  bak="$(mktemp 2>/dev/null)" || { rm -f "$new"; return 0; }
+  # One pass: drop the specific-IPv6 listen lines already there (never the
+  # [::] wildcard), then emit the wanted one after each IPv4 anchor. Exit 3
+  # unless each of the three anchors is there exactly once.
+  if ! awk -v v6="$v6" '
+    BEGIN {
+      l = "^[ \t]*listen[ \t]+"
+      q = "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"
+    }
+    $0 ~ l "\\[[0-9A-Fa-f:.]+\\]:(80|443)[ \t;]" && $0 !~ /\[::\]/ { next }
+    { print }
+    $0 ~ l q ":(80|443)[ \t;]" {
+      if ($0 ~ l q ":80[ \t]+default_server[^;]*;") n80++
+      else if ($0 ~ l q ":443[ \t]+ssl[ \t]+default_server[^;]*;") n443++
+      else if ($0 ~ l q ":443[ \t]+ssl[^;]*;" && $0 !~ /default_server/) nland++
+      else next
+      line = $0
+      sub(q, "[" v6 "]", line)
+      print line
+    }
+    END { if (n80 != 1 || n443 != 1 || nland != 1) exit 3 }
+  ' "$vhost" > "$new" 2>/dev/null; then
+    _warn "provision: default vhost IPv6 listener not added — the IPv4 listen lines in ${vhost} are not the expected three (#2859)"
+    rm -f "$new" "$bak"
+    return 0
+  fi
+  if cmp -s "$new" "$vhost"; then
+    rm -f "$new" "$bak"
+    return 0
+  fi
+  # cat, not mv: the vhost keeps its owner and mode.
+  if ! cp -p "$vhost" "$bak" 2>/dev/null || ! cat "$new" > "$vhost"; then
+    _warn "provision: default vhost IPv6 listener not added — could not write ${vhost} (#2859)"
+    [[ -s "$bak" ]] && cat "$bak" > "$vhost"
+    rm -f "$new" "$bak"
+    return 0
+  fi
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx 2>/dev/null || true
+    _ok "provision: default vhost listens on [${v6}] as the default server (#2859)"
+  else
+    cat "$bak" > "$vhost"
+    _warn "provision: nginx -t failed after adding the default vhost IPv6 listener — reverted (#2859)"
+  fi
+  rm -f "$new" "$bak"
+  return 0
 }
 
 
@@ -19372,6 +19500,10 @@ provision_new_software() {
       sed -i 's|^        include /etc/nginx/jabali-catchall.conf;$|        return 444;|' "$_defvhost"
     fi
   fi
+  # GH #2859: the default vhost also binds the server's IPv6 as a specific
+  # default_server. Here, not in update.go: the update that ships this runs
+  # the previous panel binary, which sources this install.sh.
+  converge_default_vhost_ipv6
 
   # GH #253: refresh the per-user PHP-FPM pool template so updated installs pick
   # up new shared-hosting defaults (memory_limit, upload sizes, etc.). Idempotent

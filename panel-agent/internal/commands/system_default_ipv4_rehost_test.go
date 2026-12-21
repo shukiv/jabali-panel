@@ -240,6 +240,38 @@ func TestDefaultIPv4Rehost_NginxTestFailureRollsBack(t *testing.T) {
 	}
 }
 
+// withDefaultVhostIPv6 adds the three IPv6 listen lines install.sh writes on a
+// dual-stack server (GH #2859), each after its IPv4 counterpart.
+func withDefaultVhostIPv6(conf, ip, v6 string) string {
+	for _, tail := range []string{":80 default_server;", ":443 ssl default_server;", ":443 ssl;"} {
+		v4 := "    listen " + ip + tail + "\n"
+		conf = strings.Replace(conf, v4, v4+"    listen ["+v6+"]"+tail+"\n", 1)
+	}
+	return conf
+}
+
+// The verb moves the IPv4 lines only. The server's IPv6 does not change when
+// its default IPv4 does, so the IPv6 listen lines come out as they went in.
+func TestDefaultIPv4Rehost_LeavesIPv6ListenLines(t *testing.T) {
+	const v6 = "2001:db8::10"
+	in := withDefaultVhostIPv6(defaultVhostListenFixture("203.0.113.121"), "203.0.113.121", v6)
+	if strings.Count(in, "listen ["+v6+"]:") != 3 {
+		t.Fatalf("fixture must hold the three IPv6 listen lines:\n%s", in)
+	}
+	path := withPanelLandingVhost(t, in)
+	withRehostFiles(t, "203.0.113.121\tpanel.example.com\n", "")
+	withServerAddrs(t, "203.0.113.121", "203.0.113.9")
+
+	resp, err := callDefaultIPv4Rehost(t, "203.0.113.9")
+	if err != nil || resp.ListenRewritten != 3 {
+		t.Fatalf("resp = %+v, %v; want the three IPv4 lines rewritten", resp, err)
+	}
+	want := withDefaultVhostIPv6(defaultVhostListenFixture("203.0.113.9"), "203.0.113.9", v6)
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Fatalf("vhost =\n%s\nwant\n%s", got, want)
+	}
+}
+
 // A file without address-specific lines (a server installed without a public
 // IPv4) is not an error and is not written.
 func TestDefaultIPv4Rehost_NoSpecificLines(t *testing.T) {

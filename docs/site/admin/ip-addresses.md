@@ -32,6 +32,10 @@ Domains → Edit → **Listen IP** → pick from the pool. The reconciler:
 
 Convergence latency is typically under 60 seconds.
 
+## IPv6 and the default site
+
+On a server with an IPv6 address, the default site (`jabali-default.conf`) also listens on that address as the default server. The panel hostname and any unknown name reached over IPv6 then get the panel's site and certificate, not a tenant's. The address is the pool's default IPv6, or `public_ipv6` from Settings when the pool has none. `jabali update` adds it on existing servers, as long as the address is on a network interface.
+
 ## Changing the server's main IP
 
 Moving the server to a new address takes two steps, in this order. Put the new address on a network interface first (your provider's panel, netplan or `/etc/network/interfaces`); Jabali does not configure interfaces.
