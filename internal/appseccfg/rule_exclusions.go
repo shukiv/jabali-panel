@@ -27,8 +27,10 @@ import (
 //	   apply:
 //	    - RemoveInBandRuleByName("crowdsecurity/vpatch-…")
 //
-// Render writes the hook to jabali-appsec.yaml via Opts.RuleExclusions.
-// Only the rest_route body guard goes in the operator before-plugin.
+// These entries therefore render into jabali-appsec.yaml (Render, via
+// Opts.RuleExclusions), and only their rest_route body guard goes in the
+// operator before-plugin. The same scope rules hold:
+// one host, one path prefix, one rule.
 //
 // jabali-appsec.yaml has more than one writer: `jabali appsec render-config`
 // (from the database) and the agent (operator apply, geoblock, bot detection;
