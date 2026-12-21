@@ -59,3 +59,43 @@ It lists:
 - `mu_plugin`: every PHP file in `wp-content/mu-plugins/`, because WordPress loads those without listing them as plugins.
 
 The scan is heuristic. A finding is a row to look at ("suspicious"), not proof that the site is infected: page builders, ad and analytics plugins store scripts and iframes in the same places. Each check lists at most 50 rows and the scan stops after 60 seconds, so a very large database can end with an error or an incomplete list. For the site's files, use `jabali app integrity-check <install-id>`.
+
+### Database cleanup
+
+```bash
+jabali app db-clean plan <install-id>                              # a preview: changes nothing
+jabali app db-clean apply <install-id> <plan-id> --items <id,id>   # or --all-fixes
+jabali app db-clean undo <install-id> <run-id>
+```
+
+`db-clean` fixes what the database scan finds, where the fix is mechanical and can be undone. It is for administrators, from the command line. It runs none of the site's code.
+
+**What it changes**
+
+- `siteurl` and `home`: when one of them points at another host, both are set to the site's address from the panel's record (`https` when the domain's SSL mode is not `none`, the domain, then the install's subdirectory). Nothing of the old value is kept.
+- Posts and options: an external `<script src>` or `<iframe>` element is cut out of the post's content or the option's value. External means an `http(s)://` or `//host` address on a host other than the site's domain and its `www.` twin. Only the element's own bytes go; the rest of the value stays byte for byte. Revisions are not touched.
+- Must-use plugin files: a file in `wp-content/mu-plugins/` is moved out of the site, only when you name its item with `--items`.
+
+**What it only lists** (marked `manual` in the plan)
+
+- Administrators, active plugins with no file, and inline code such as `eval(` or `atob(`.
+- A script with no `src`, a script with no end tag, and anything inside an HTML comment or a `<textarea>`.
+- An option whose value is PHP-serialized: cutting text out of it would break the lengths stored inside.
+- `siteurl` and `home` when `wp-config.php` defines `WP_HOME` or `WP_SITEURL` (the database value is not the one in use), and on a multisite network.
+- Values in a table that is not InnoDB, in a column whose character set is not `utf8mb4`, or larger than 4 MiB.
+
+The elements it removes are the ones the scan lists, and the scan is heuristic: a video embed or an analytics script from another site is an external `<iframe>` or `<script>` too. Read the plan before you apply it.
+
+**Steps**
+
+1. `plan` lists every item with an id (`post:123`, `option:siteurl`, `mu:loader.php`), `fix` or `manual`, the reason, and a short before and after excerpt. A plan holds at most 200 items and is good for 30 minutes.
+2. `apply` changes the items you name with `--items`, or every `fix` item with `--all-fixes` (must-use plugin files are never part of `--all-fixes`). An item whose value changed since the plan is skipped and reported. If a database statement fails, nothing is changed. It prints a run id.
+3. `undo` puts back what that run changed. An item is put back only if the site still holds exactly what the cleanup wrote; a must-use plugin file is put back only if no file has taken its name.
+
+After an apply or an undo, the command removes the install's own keys from the Jabali object cache and purges the domain's page cache. If the site uses an object cache the panel cannot flush for that install alone, it prints `object cache present: flush it` and exits with an error: flush that cache yourself. The change itself is already done.
+
+One cleanup command runs per install at a time, and two per server.
+
+**Undo data**
+
+Before anything is changed, the old value of every applied item is saved under `/var/lib/jabali/wp-cleanup/<install-id>/<run-id>/`, readable by root only. It is kept for 30 days. One apply saves at most 256 MiB and the server keeps at most 2 GiB; past that a new plan or apply is refused. The audit log records the item ids and counts (`app.injection_cleanup.plan`, `.apply`, `.undo`), never content.
