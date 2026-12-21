@@ -1,3 +1,5 @@
+-- A refused down leaves version 373 dirty with the schema unchanged.
+-- Run `jabali migrate force 374` before retrying.
 DROP PROCEDURE IF EXISTS refuse_reseller_package_down;
 CREATE PROCEDURE refuse_reseller_package_down()
 BEGIN
