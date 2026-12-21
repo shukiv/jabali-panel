@@ -94,6 +94,35 @@ func TestResellerPackagesTriggersAndTypedMismatch(t *testing.T) {
 	require.ErrorIs(t, err, repository.ErrBaseNotAdminPackage)
 }
 
+func TestResellerPackagesOwnerKeyAndScopedNames(t *testing.T) {
+	gdb := resellerTestDB(t)
+	reseller := p1aReseller(t, gdb, "p1a-owner-key")
+	base := p1aBase(t, gdb, "p1a-owner-key-base")
+
+	// The trigger owns the namespace key even when a raw insert supplies a value.
+	err := gdb.Exec(`INSERT INTO hosting_packages (id, name, owner_key, created_at, updated_at) VALUES (?, ?, 'x', NOW(6), NOW(6))`, ids.NewULID(), "p1a-owner-key-raw").Error
+	require.NoError(t, err)
+	var ownerKey string
+	require.NoError(t, gdb.Raw(`SELECT owner_key FROM hosting_packages WHERE name = ?`, "p1a-owner-key-raw").Scan(&ownerKey).Error)
+	require.Equal(t, "", ownerKey)
+
+	admin := p1aBase(t, gdb, "p1a-owner-key-shared")
+	duplicate := *admin
+	duplicate.ID = ids.NewULID()
+	err = gdb.Select("*").Create(&duplicate).Error
+	var mysqlErr *mysql.MySQLError
+	require.ErrorAs(t, err, &mysqlErr)
+	require.Equal(t, uint16(1062), mysqlErr.Number)
+
+	sharedName := admin.Name
+	derived, err := packageops.Derive(base, reseller, packageops.ResellerPackageInput{Name: &sharedName})
+	require.NoError(t, err)
+	require.NoError(t, gdb.Select("*").Create(derived).Error)
+
+	err = gdb.Exec(`UPDATE hosting_packages SET owner_key = 'x' WHERE id = ?`, base.ID).Error
+	requireResellerTriggerError(t, err, p1aResellerPackageImmutableMessage)
+}
+
 func TestResellerPackagesCopiedRoundTripAndResync(t *testing.T) {
 	gdb := resellerTestDB(t)
 	ctx := context.Background()

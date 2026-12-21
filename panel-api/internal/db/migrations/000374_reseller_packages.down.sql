@@ -13,7 +13,7 @@ DROP TRIGGER IF EXISTS trg_users_package_owner_insert;
 DROP TRIGGER IF EXISTS trg_packages_owner_immutable;
 DROP TRIGGER IF EXISTS trg_packages_derived_insert;
 ALTER TABLE hosting_packages
-    DROP CHECK ck_packages_owner_base,
+    DROP CONSTRAINT ck_packages_owner_base,
     DROP FOREIGN KEY fk_packages_owner,
     DROP FOREIGN KEY fk_packages_base,
     DROP INDEX ix_packages_base,
