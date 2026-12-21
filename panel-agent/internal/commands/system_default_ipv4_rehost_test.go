@@ -259,7 +259,7 @@ func TestDefaultIPv4Rehost_LeavesIPv6ListenLines(t *testing.T) {
 		t.Fatalf("fixture must hold the three IPv6 listen lines:\n%s", in)
 	}
 	path := withPanelLandingVhost(t, in)
-	withRehostFiles(t, "", "")
+	withRehostFiles(t, "203.0.113.121\tpanel.example.com\n", "")
 	withServerAddrs(t, "203.0.113.121", "203.0.113.9")
 
 	resp, err := callDefaultIPv4Rehost(t, "203.0.113.9")
