@@ -11,7 +11,7 @@
 | **AppArmor** | Per-profile status (enforce / complain / disabled) for shipped profiles. See [AppArmor](./apparmor.md). |
 | **Snuffleupagus** | PHP runtime hardening rule packs and per-app exception files. See [Snuffleupagus](./snuffleupagus.md). |
 | **AIDE** | Host-integrity daily scan results, manual scan trigger. See [AIDE](./aide.md). |
-| **Malware** | LMD native scanner, YARA-X rules, LMD opt-in real-time monitor. See [Malware](./malware.md). |
+| **Malware** | LMD native scanner, YARA-X rules, LMD real-time monitor (on by default). See [Malware](./malware.md). |
 | **UFW** | Port baseline only (IP decisions live in CrowdSec). See [UFW](./ufw-baseline.md). |
 | **Egress** | Per-user nftables + cgroup v2 vmap egress firewall. See [Egress](./egress.md). |
 
