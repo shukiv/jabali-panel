@@ -194,6 +194,14 @@ jabali app clone <src-install-id> [flags]
 
 - `--to-domain` — destination domain (ID or name)
 
+#### `jabali app db-scan`
+
+Look for common injections in a WordPress install's database (read-only)
+
+```
+jabali app db-scan <install-id>
+```
+
 #### `jabali app delete`
 
 Delete an installed app (direct DB + agent teardown)
