@@ -13,6 +13,7 @@ DELETE /api/v1/notifications/inbox  A=200   B=200   admin=200
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required  admin=422 endpoint required
 DELETE /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 DELETE /api/v1/reseller/impersonation/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+DELETE /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 DELETE /api/v1/users/:id  A=403 forbidden  B=403 forbidden  admin=200 
 DELETE /api/v1/users/:id/limit-overrides  A=403 forbidden  B=403 forbidden  admin=204 
 GET /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
@@ -70,6 +71,8 @@ GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet 
 GET /api/v1/reseller/customers  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 GET /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 GET /api/v1/reseller/overview  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+GET /api/v1/reseller/packages  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+GET /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 GET /api/v1/users  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/users/:id  A=403 forbidden  B=200   admin=200 
 GET /api/v1/users/:id/redis-access  A=403 forbidden  B=403 forbidden  admin=500 internal
@@ -78,6 +81,7 @@ GET /api/v1/users/:id/usage  A=403 forbidden  B=200   admin=200
 PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 PATCH /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+PATCH /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 PATCH /api/v1/users/:id  A=403 forbidden  B=200   admin=200 
 POST /api/v1/admin/users/:id/2fa/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
 POST /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=201 
@@ -117,6 +121,7 @@ POST /api/v1/reseller/customers/:id/login-as  A=403 forbidden  B=403 forbidden  
 POST /api/v1/reseller/customers/:id/password/reset  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 POST /api/v1/reseller/customers/:id/suspend  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 POST /api/v1/reseller/customers/:id/unsuspend  A=403 forbidden  B=403 forbidden  admin=403 forbidden
+POST /api/v1/reseller/packages  A=403 forbidden  B=403 forbidden  admin=403 forbidden
 POST /api/v1/users  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
 POST /api/v1/users/:id/redis-access/flush  A=403 forbidden  B=403 forbidden  admin=500 internal
 POST /api/v1/users/:id/redis-access/keys/delete  A=403 forbidden  B=403 forbidden  admin=422 invalid_keys

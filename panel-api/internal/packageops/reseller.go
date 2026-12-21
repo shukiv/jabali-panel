@@ -209,6 +209,35 @@ func ResellerUpdateColumns() []string {
 	sortStrings(out)
 	return out
 }
+
+// ChangedColumns names the columns (as ResellerUpdateColumns names them,
+// without updated_at) whose values differ between before and after, sorted.
+func ChangedColumns(before, after *models.HostingPackage) []string {
+	changed := []string{}
+	for name, class := range ResellerFieldClasses {
+		if class == Identity && name != "Name" {
+			continue
+		}
+		if !reflect.DeepEqual(field(before, name), field(after, name)) {
+			changed = append(changed, columnName(name))
+		}
+	}
+	sortStrings(changed)
+	return changed
+}
+
+// EditOwned is the edit a reseller's package update runs under the
+// repository's locks: ApplyEdit against the locked base, and the columns it
+// changed.
+func EditOwned(in ResellerPackageInput) repository.ResellerEditFunc {
+	return func(base, current *models.HostingPackage) (*models.HostingPackage, []string, error) {
+		out, err := ApplyEdit(base, current, in)
+		if err != nil {
+			return nil, nil, err
+		}
+		return out, ChangedColumns(current, out), nil
+	}
+}
 func clone(p *models.HostingPackage) *models.HostingPackage {
 	q := *p
 	q.PHPDisabledFunctions = copyString(p.PHPDisabledFunctions)

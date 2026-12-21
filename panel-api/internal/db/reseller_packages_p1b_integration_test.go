@@ -189,7 +189,7 @@ func TestP1bAdminScopeNeverReturnsOrWritesAResellerPackage(t *testing.T) {
 // the base FOR SHARE, the admin update holds it FOR UPDATE and then re-syncs
 // every derived row it finds.
 func TestP1bConcurrentBaseLowerAndResellerCreateNeverLeaveDerivedAboveBase(t *testing.T) {
-	gdb := resellerTestDB(t)
+	gdb := p2SnapshotDB(t) // snapshot isolation ON, as the production server has it
 	ctx := context.Background()
 	repo := repository.NewPackageRepository(gdb)
 	r := p1aReseller(t, gdb, "p1b-race")

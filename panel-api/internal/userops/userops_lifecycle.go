@@ -390,15 +390,74 @@ func DeleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	if d.Users == nil {
 		return ErrDeps
 	}
-	if target != nil && target.IsReseller && d.Resellers != nil {
-		count, err := d.Resellers.CountCustomers(ctx, target.ID)
-		if err != nil {
-			return fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
-		}
-		if count > 0 {
-			return fmt.Errorf("%w: %s still has %d customer(s)", ErrResellerHasCustomers, usernameOf(target), count)
-		}
+	suspendedHere, err := suspendResellerForDelete(ctx, d, target)
+	if err != nil {
+		return err
 	}
+	if err := deleteCascade(ctx, d, dd, target, actor); err != nil {
+		if suspendedHere {
+			return fmt.Errorf("%w (the delete suspended the reseller account %q and it stays suspended)", err, usernameOf(target))
+		}
+		return err
+	}
+	return nil
+}
+
+// deleteSuspendReason is the suspend reason a reseller account carries while
+// its delete runs.
+const deleteSuspendReason = "account delete in progress"
+
+// suspendResellerForDelete closes a reseller account to new customers and
+// packages before its delete starts: CreateCustomer and CreateResellerPackage
+// refuse a suspended reseller under the reseller row lock. It refuses while
+// the reseller has customers and changes nothing then. The customers are
+// counted again after the suspend, for one created between the first count
+// and the suspend; the suspend waits on the reseller row lock, so nothing
+// gets in after it. It reports whether this call set the flag.
+func suspendResellerForDelete(ctx context.Context, d Deps, target *models.User) (bool, error) {
+	if target == nil || !target.IsReseller || target.IsAdmin || d.Resellers == nil {
+		return false, nil
+	}
+	refused := func(count int64) error {
+		return fmt.Errorf("%w: %s still has %d customer(s)", ErrResellerHasCustomers, usernameOf(target), count)
+	}
+	count, err := d.Resellers.CountCustomers(ctx, target.ID)
+	if err != nil {
+		return false, fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
+	}
+	if count > 0 {
+		return false, refused(count)
+	}
+	suspendedHere := false
+	if !target.Suspended {
+		if err := d.Users.SetSuspended(ctx, target.ID, true, deleteSuspendReason); err != nil {
+			return false, fmt.Errorf("suspend %q before deleting it: %w", usernameOf(target), err)
+		}
+		suspendedHere = true
+	}
+	// Counted again in every case: an admin can attach a customer to a
+	// reseller that is already suspended.
+	count, err = d.Resellers.CountCustomers(ctx, target.ID)
+	if err == nil && count == 0 {
+		return suspendedHere, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
+	} else {
+		err = refused(count)
+	}
+	if !suspendedHere {
+		return false, err
+	}
+	// Not deleting after all: give the account back as it was.
+	if undoErr := d.Users.SetSuspended(ctx, target.ID, false, ""); undoErr != nil {
+		logError(d, "delete refused, and the reseller account could not be unsuspended", "user_id", target.ID, "err", undoErr)
+		return false, fmt.Errorf("%w (the account stays suspended: %v)", err, undoErr)
+	}
+	return false, err
+}
+
+func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.User, actor string) error {
 	// The reseller's own packages go first, before any teardown below: their
 	// owner foreign key is RESTRICT, so a package left behind would fail the
 	// row delete after the account's files and services are already gone.

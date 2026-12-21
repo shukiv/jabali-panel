@@ -126,6 +126,7 @@ func fullDeps() Deps {
 		UserTeardowns: repository.NewUserTeardownRepository(db),
 		Resellers: repository.NewResellerRepository(db),
 		ResellerReads: repository.NewResellerReadRepository(db),
+		ResellerPackages: repository.NewResellerPackageStore(db),
 		SharedCerts: repository.NewSharedCertificateRepository(db),
 		WebDomainAliases: repository.NewWebDomainAliasRepository(db),
 		MailHostSwitchover: repository.NewMailHostnameSwitchoverRepository(db),
