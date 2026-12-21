@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
@@ -456,6 +457,18 @@ func TestRunWPIntegrityRepairKeepsEarlierChunkResultsOnFailure(t *testing.T) {
 	}
 	if len(result.Files) != 1 || result.Files[0].Path != findings[0].Path || result.Counts.Replaced != 1 {
 		t.Fatalf("partial result=%+v", result)
+	}
+}
+
+func TestFinishWPRepairTruncatesErrorAtRuneBoundary(t *testing.T) {
+	prefix := strings.Repeat("a", 1023)
+	var run models.WPRepairRun
+	finishWPRepair(&run, nil, errors.New(prefix+"é more"))
+	if len(run.ErrorText) > 1024 || !utf8.ValidString(run.ErrorText) {
+		t.Fatalf("error text has %d bytes, valid UTF-8: %t", len(run.ErrorText), utf8.ValidString(run.ErrorText))
+	}
+	if run.ErrorText != prefix {
+		t.Fatalf("error text has %d bytes, want %d", len(run.ErrorText), len(prefix))
 	}
 }
 

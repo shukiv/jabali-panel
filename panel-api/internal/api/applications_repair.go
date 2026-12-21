@@ -525,7 +525,7 @@ func finishWPRepair(run *models.WPRepairRun, result *repairResult, err error) {
 		}
 		msg := b.String()
 		if len(msg) > 1024 {
-			msg = msg[:1024]
+			msg = strings.ToValidUTF8(msg[:1024], "")
 		}
 		run.ErrorText = msg
 		if result != nil {
