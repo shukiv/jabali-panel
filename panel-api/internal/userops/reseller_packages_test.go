@@ -381,7 +381,25 @@ func TestDeleteCascadeDoesNotSuspendAnAlreadySuspendedResellerAgain(t *testing.T
 	r.Suspended, r.SuspendReason = true, "unpaid invoice"
 
 	require.NoError(t, userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers, Domains: orderedDomains{log: &log}}, userops.DeleteDeps{}, r, "cli"))
-	require.Equal(t, []string{"count customers", "delete own packages", "list domains", "delete own packages", "delete user row"}, log)
+	require.Equal(t, []string{"count customers", "count customers", "delete own packages", "list domains", "delete own packages", "delete user row"}, log)
+}
+
+// A customer attached to an already-suspended reseller between the two
+// counts: refused, and the suspension that was there before stays.
+func TestDeleteCascadeCountsAgainForAnAlreadySuspendedReseller(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	resellers.customerCounts = []int64{0, 1}
+	r := users.byID[ownerResellerID]
+	r.Suspended, r.SuspendReason = true, "unpaid invoice"
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerHasCustomers)
+	require.Equal(t, []string{"count customers", "count customers"}, log)
+	require.True(t, r.Suspended)
+	require.Equal(t, "unpaid invoice", r.SuspendReason)
+	require.Zero(t, resellers.dropped)
 }
 
 // A customer created between the first count and the suspend: the delete is

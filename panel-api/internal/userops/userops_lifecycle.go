@@ -428,28 +428,33 @@ func suspendResellerForDelete(ctx context.Context, d Deps, target *models.User) 
 	if count > 0 {
 		return false, refused(count)
 	}
-	if target.Suspended {
-		return false, nil
+	suspendedHere := false
+	if !target.Suspended {
+		if err := d.Users.SetSuspended(ctx, target.ID, true, deleteSuspendReason); err != nil {
+			return false, fmt.Errorf("suspend %q before deleting it: %w", usernameOf(target), err)
+		}
+		suspendedHere = true
 	}
-	if err := d.Users.SetSuspended(ctx, target.ID, true, deleteSuspendReason); err != nil {
-		return false, fmt.Errorf("suspend %q before deleting it: %w", usernameOf(target), err)
-	}
+	// Counted again in every case: an admin can attach a customer to a
+	// reseller that is already suspended.
 	count, err = d.Resellers.CountCustomers(ctx, target.ID)
 	if err == nil && count == 0 {
-		return true, nil
+		return suspendedHere, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
+	} else {
+		err = refused(count)
+	}
+	if !suspendedHere {
+		return false, err
 	}
 	// Not deleting after all: give the account back as it was.
 	if undoErr := d.Users.SetSuspended(ctx, target.ID, false, ""); undoErr != nil {
 		logError(d, "delete refused, and the reseller account could not be unsuspended", "user_id", target.ID, "err", undoErr)
-		if err == nil {
-			err = refused(count)
-		}
 		return false, fmt.Errorf("%w (the account stays suspended: %v)", err, undoErr)
 	}
-	if err != nil {
-		return false, fmt.Errorf("count customers before deleting %q: %w", usernameOf(target), err)
-	}
-	return false, refused(count)
+	return false, err
 }
 
 func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.User, actor string) error {
