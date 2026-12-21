@@ -441,3 +441,39 @@ func TestWPRepair_NoTemporaryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The file's folder is moved away and a relative symlink to another folder of
+// the install is put in its place, after the folder was opened: nothing may
+// be written through the link.
+func TestWPRepair_FolderSwappedForARelativeSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/sub/a.php": "old", "wp-includes/other/keep.php": "keep"})
+	inc := filepath.Join(root, "wp-includes")
+	prev := wpHeldBeforeSwap
+	t.Cleanup(func() { wpHeldBeforeSwap = prev })
+	done := false
+	wpHeldBeforeSwap = func() {
+		if done {
+			return
+		}
+		done = true
+		if err := os.Rename(filepath.Join(inc, "sub"), filepath.Join(inc, "moved")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink("other", filepath.Join(inc, "sub")); err != nil {
+			t.Error(err)
+		}
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/sub/a.php", []byte("official"), agentwire.WPIssueModified))
+	if err != nil || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("want refused with unsafe_path, got %+v %v", got, err)
+	}
+	for dir, want := range map[string]string{"other": "keep.php", "moved": "a.php"} {
+		entries, err := os.ReadDir(filepath.Join(inc, dir))
+		if err != nil || len(entries) != 1 || entries[0].Name() != want {
+			t.Errorf("%s must hold only %s, found %v (%v)", dir, want, entries, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(inc, "moved", "a.php")); string(b) != "old" {
+		t.Errorf("file = %q", b)
+	}
+}
