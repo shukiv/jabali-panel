@@ -61,6 +61,10 @@ func TestValidate(t *testing.T) {
 		// FPM children cap — reachable only through this check today.
 		{"fpm cap at admin max passes", func(p *models.HostingPackage) { p.FpmMaxChildrenCap = phppoolops.AdminMaxChildrenCap }, false, nil},
 		{"fpm cap over admin max fails", func(p *models.HostingPackage) { p.FpmMaxChildrenCap = phppoolops.AdminMaxChildrenCap + 1 }, true, ErrFpmCapTooHigh},
+		// 0 is not "unlimited": phppoolops.ClampToPackageCap skips a cap of 0,
+		// so the tenant's pm.max_children would have no package cap at all.
+		{"fpm cap 1 passes", func(p *models.HostingPackage) { p.FpmMaxChildrenCap = 1 }, false, nil},
+		{"fpm cap 0 fails", func(p *models.HostingPackage) { p.FpmMaxChildrenCap = 0 }, true, ErrFpmCapTooHigh},
 
 		// Backup retention policy.
 		{"empty retention passes (treated as reject)", func(p *models.HostingPackage) { p.BackupRetentionPolicy = "" }, false, nil},

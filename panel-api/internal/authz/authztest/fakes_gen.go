@@ -72,6 +72,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.PanelCertificateRepository]():          &fakePanelCertificateRepository{w},
 		reflect.TypeFor[repository.PhpMyAdminSSOTokenRepository]():        &fakePhpMyAdminSSOTokenRepository{w},
 		reflect.TypeFor[repository.PythonAppRepository]():                 &fakePythonAppRepository{w},
+		reflect.TypeFor[repository.ResellerPackageStore]():                &fakeResellerPackageStore{w},
 		reflect.TypeFor[repository.ResellerReadRepository]():              &fakeResellerReadRepository{w},
 		reflect.TypeFor[repository.ResellerRepository]():                  &fakeResellerRepository{w},
 		reflect.TypeFor[repository.SSHKeyRepository]():                    &fakeSSHKeyRepository{w},
@@ -3114,6 +3115,35 @@ func (f *fakePythonAppRepository) Update(a0 context.Context, a1 *models.PythonAp
 
 func (f *fakePythonAppRepository) UpdateStatus(a0 context.Context, a1 string, a2 string, a3 *string) (r0 error) {
 	f.w.call("PythonAppRepository", "UpdateStatus", []string{"ctx", "id", "status", "lastError"}, []any{a0, a1, a2, a3}, []any{&r0})
+	return
+}
+
+type fakeResellerPackageStore struct{ w *World }
+
+var _ repository.ResellerPackageStore = (*fakeResellerPackageStore)(nil)
+
+func (f *fakeResellerPackageStore) CreateResellerPackage(a0 context.Context, a1 string, a2 string, a3 func(*models.HostingPackage, string) (*models.HostingPackage, error)) (r0 *models.HostingPackage, r1 error) {
+	f.w.call("ResellerPackageStore", "CreateResellerPackage", []string{"ctx", "resellerID", "baseID", "derive"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerPackageStore) DeleteOwned(a0 context.Context, a1 string, a2 string) (r0 *models.HostingPackage, r1 error) {
+	f.w.call("ResellerPackageStore", "DeleteOwned", []string{"ctx", "resellerID", "id"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerPackageStore) GetOwned(a0 context.Context, a1 string, a2 string) (r0 *repository.OwnedPackage, r1 error) {
+	f.w.call("ResellerPackageStore", "GetOwned", []string{"ctx", "resellerID", "id"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerPackageStore) ListOwned(a0 context.Context, a1 string) (r0 []repository.OwnedPackage, r1 error) {
+	f.w.call("ResellerPackageStore", "ListOwned", []string{"ctx", "resellerID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeResellerPackageStore) UpdateOwned(a0 context.Context, a1 string, a2 string, a3 repository.ResellerEditFunc, a4 []string) (r0 *models.HostingPackage, r1 []string, r2 error) {
+	f.w.call("ResellerPackageStore", "UpdateOwned", []string{"ctx", "resellerID", "id", "edit", "columns"}, []any{a0, a1, a2, a3, a4}, []any{&r0, &r1, &r2})
 	return
 }
 

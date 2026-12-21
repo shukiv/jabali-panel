@@ -49,6 +49,7 @@ const (
 // to a hosting package's fpm_max_children_cap, then re-runs the FPM dynamic
 // constraint via ResolvePMTuning. Load-bearing safety for the L1/L2 user tiers
 // (GH #339 phase 2): whatever a non-admin produces can never exceed the cap.
+// Callers pass models.EffectiveFpmMaxChildrenCap, never the raw column: 0 means no package.
 func ClampToPackageCap(cap uint32, mode string, maxChildren, start, minSpare, maxSpare, maxReq, terminate *uint32) (string, bool) {
 	if cap > 0 && *maxChildren > cap {
 		*maxChildren = cap

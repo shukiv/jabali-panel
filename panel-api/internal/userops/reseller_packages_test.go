@@ -32,6 +32,28 @@ type ownerUsers struct {
 	log       *[]string
 }
 
+// SetSuspended writes the flag and reason on the fixture row, as the
+// repository does (an unsuspend clears the reason).
+func (f *ownerUsers) SetSuspended(_ context.Context, id string, suspended bool, reason string) error {
+	if f.log != nil {
+		if suspended {
+			*f.log = append(*f.log, "suspend: "+reason)
+		} else {
+			*f.log = append(*f.log, "unsuspend")
+		}
+	}
+	u, ok := f.byID[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	u.Suspended = suspended
+	u.SuspendReason = ""
+	if suspended {
+		u.SuspendReason = reason
+	}
+	return nil
+}
+
 func (f *ownerUsers) FindByID(_ context.Context, id string) (*models.User, error) {
 	if u, ok := f.byID[id]; ok {
 		return u, nil
@@ -79,6 +101,10 @@ type ownerResellers struct {
 	dropErr        error
 	allowed        int
 	log            *[]string
+	// customerCounts answers CountCustomers call by call; past its end the
+	// answer is 0.
+	customerCounts []int64
+	counted        int
 }
 
 func (f *ownerResellers) CreateCustomer(context.Context, string, *models.User) error {
@@ -97,7 +123,16 @@ func (f *ownerResellers) SetIsReseller(context.Context, string, bool) error {
 	f.setIsReseller++
 	return nil
 }
-func (f *ownerResellers) CountCustomers(context.Context, string) (int64, error) { return 0, nil }
+func (f *ownerResellers) CountCustomers(context.Context, string) (int64, error) {
+	f.counted++
+	if f.log != nil {
+		*f.log = append(*f.log, "count customers")
+	}
+	if f.counted <= len(f.customerCounts) {
+		return f.customerCounts[f.counted-1], nil
+	}
+	return 0, nil
+}
 func (f *ownerResellers) UnmakeReseller(context.Context, string) error {
 	f.unmake++
 	return f.unmakeErr
@@ -298,6 +333,110 @@ func TestDeleteCascadeDeletesAResellersPackagesBeforeAnyTeardown(t *testing.T) {
 	d := userops.Deps{Users: users, Resellers: resellers, Domains: orderedDomains{log: &log}}
 
 	require.NoError(t, userops.DeleteCascade(context.Background(), d, userops.DeleteDeps{}, r, "cli"))
+	require.Equal(t, []string{
+		"count customers", "suspend: account delete in progress", "count customers",
+		"delete own packages", "list domains", "delete own packages", "delete user row",
+	}, log, "the reseller is suspended after the first count and before its packages and any teardown")
+}
+
+// A reseller with customers is refused and left as it was: not suspended.
+func TestDeleteCascadeRefusesAResellerWithCustomersAndDoesNotSuspendIt(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	resellers.customerCounts = []int64{1}
+	r := users.byID[ownerResellerID]
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerHasCustomers)
+	require.Equal(t, []string{"count customers"}, log)
+	require.False(t, r.Suspended)
+	require.Zero(t, users.deleted)
+}
+
+// An already-suspended reseller with customers is refused and stays
+// suspended, with its reason.
+func TestDeleteCascadeRefusesASuspendedResellerWithCustomersAndKeepsItSuspended(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	resellers.customerCounts = []int64{1}
+	r := users.byID[ownerResellerID]
+	r.Suspended, r.SuspendReason = true, "unpaid invoice"
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerHasCustomers)
+	require.Equal(t, []string{"count customers"}, log)
+	require.True(t, r.Suspended)
+	require.Equal(t, "unpaid invoice", r.SuspendReason)
+}
+
+// An already-suspended reseller without customers is deleted without a
+// second suspend, which would replace its reason.
+func TestDeleteCascadeDoesNotSuspendAnAlreadySuspendedResellerAgain(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	r := users.byID[ownerResellerID]
+	r.Suspended, r.SuspendReason = true, "unpaid invoice"
+
+	require.NoError(t, userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers, Domains: orderedDomains{log: &log}}, userops.DeleteDeps{}, r, "cli"))
+	require.Equal(t, []string{"count customers", "count customers", "delete own packages", "list domains", "delete own packages", "delete user row"}, log)
+}
+
+// A customer attached to an already-suspended reseller between the two
+// counts: refused, and the suspension that was there before stays.
+func TestDeleteCascadeCountsAgainForAnAlreadySuspendedReseller(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	resellers.customerCounts = []int64{0, 1}
+	r := users.byID[ownerResellerID]
+	r.Suspended, r.SuspendReason = true, "unpaid invoice"
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerHasCustomers)
+	require.Equal(t, []string{"count customers", "count customers"}, log)
+	require.True(t, r.Suspended)
+	require.Equal(t, "unpaid invoice", r.SuspendReason)
+	require.Zero(t, resellers.dropped)
+}
+
+// A customer created between the first count and the suspend: the delete is
+// refused and the flag this call set is cleared.
+func TestDeleteCascadeClearsItsSuspendWhenACustomerAppeared(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	resellers.customerCounts = []int64{0, 1}
+	r := users.byID[ownerResellerID]
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerHasCustomers)
+	require.Equal(t, []string{"count customers", "suspend: account delete in progress", "count customers", "unsuspend"}, log)
+	require.False(t, r.Suspended)
+	require.Zero(t, resellers.dropped)
+	require.Zero(t, users.deleted)
+}
+
+// A delete that fails after the suspend says the account stays suspended.
+func TestDeleteCascadeFailureAfterTheSuspendSaysTheAccountStaysSuspended(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	resellers.dropErr = &repository.PackageInUseError{Users: 1}
+	r := users.byID[ownerResellerID]
+
+	err := userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers}, userops.DeleteDeps{}, r, "cli")
+	require.ErrorIs(t, err, userops.ErrResellerPackageInUse)
+	require.Contains(t, err.Error(), "stays suspended")
+	require.True(t, r.Suspended)
+}
+
+// A plain account is never suspended by its delete.
+func TestDeleteCascadeDoesNotSuspendAPlainAccount(t *testing.T) {
+	users, _, resellers := ownerFixture()
+	var log []string
+	users.log, resellers.log = &log, &log
+	require.NoError(t, userops.DeleteCascade(context.Background(), userops.Deps{Users: users, Resellers: resellers, Domains: orderedDomains{log: &log}}, userops.DeleteDeps{}, users.byID["plain"], "cli"))
 	require.Equal(t, []string{"delete own packages", "list domains", "delete own packages", "delete user row"}, log)
 }
 
@@ -311,7 +450,7 @@ func TestDeleteCascadeRefusedWhileAResellerPackageIsInUse(t *testing.T) {
 
 	err := userops.DeleteCascade(context.Background(), d, userops.DeleteDeps{}, r, "cli")
 	require.ErrorIs(t, err, userops.ErrResellerPackageInUse)
-	require.Equal(t, []string{"delete own packages"}, log, "nothing is torn down and the row stays")
+	require.Equal(t, []string{"count customers", "suspend: account delete in progress", "count customers", "delete own packages"}, log, "nothing is torn down and the row stays")
 	require.Zero(t, users.deleted)
 }
 

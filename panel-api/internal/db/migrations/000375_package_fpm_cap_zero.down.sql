@@ -1,0 +1,1 @@
+-- No down: the rows that held 0 are not recorded; 20 is what the panel already read for 0.

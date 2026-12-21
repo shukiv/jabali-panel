@@ -260,11 +260,12 @@ func TestSetCustomerPackageWritesWhenCustomerWasDetached(t *testing.T) {
 	gdb, mock, raw := newMockDB(t)
 	defer raw.Close()
 
-	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\?").
 		WithArgs("customer", 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
 			AddRow("customer", nil, false, false, "old-package"))
+	// The transaction starts after the customer read: its first statement is the reseller lock.
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? AND `users`\\.`id` = \\? ORDER BY `users`\\.`id` LIMIT \\?( FOR UPDATE)?").
 		WithArgs("customer", "customer", 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
@@ -364,11 +365,12 @@ func TestSetCustomerPackageLocksResellerBeforeCustomer(t *testing.T) {
 	gdb, mock, raw := newMockDB(t)
 	defer raw.Close()
 
-	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\?").
 		WithArgs("customer", 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
 			AddRow("customer", "reseller", false, false, "old-package"))
+	// The transaction starts after the customer read: its first statement is the reseller lock.
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
 		WithArgs("reseller", 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow("reseller", true, false))

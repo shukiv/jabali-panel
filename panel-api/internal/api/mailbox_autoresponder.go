@@ -260,7 +260,7 @@ func (h *mailboxAutoresponderHandler) put(c *gin.Context) {
 			ToDate:       req.ToDate,
 		}, nil)
 	if err != nil {
-		if errors.Is(err, autoresponderops.ErrContentRequired) || errors.Is(err, autoresponderops.ErrInvalidDateRange) {
+		if errors.Is(err, autoresponderops.ErrContentRequired) || errors.Is(err, autoresponderops.ErrInvalidDateRange) || errors.Is(err, autoresponderops.ErrSubjectLineBreak) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_autoresponder", "detail": err.Error()})
 			return
 		}

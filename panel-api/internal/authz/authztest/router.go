@@ -159,6 +159,7 @@ func buildDeps(w *World) (app.Deps, error) {
 	deps.QuotaMount = "/home"
 	deps.Resellers = resellerHarnessRepo{World: w}
 	deps.ResellerReads = resellerHarnessReads{World: w}
+	deps.ResellerPackages = resellerPackageHarnessStore{}
 	// A real reconciler, never started: Schedule only marks a key dirty (a
 	// zero one panics in a handler's goroutine, outside gin's recovery).
 	deps.Reconciler = reconciler.New(deps.Domains, deps.Users, recordingAgent{w}, deps.Log, reconciler.Config{})
@@ -191,6 +192,59 @@ func (resellerHarnessRepo) CreateCustomer(context.Context, string, *models.User)
 // Account deletes call this for every non-admin target. The World has no
 // reseller packages, so there is nothing to delete.
 func (resellerHarnessRepo) DeleteOwnedPackages(context.Context, string) error { return nil }
+
+// resellerPackageHarnessStore answers every ResellerPackageStore method from
+// the two fixture packages: ResellerPackage1 is Reseller1's, ResellerPackage2
+// is Reseller2's. Any other (reseller, id) pair is ErrNotFound, as the real
+// store answers for another reseller's package and for a missing id alike.
+// It embeds nothing: an unanswered method would panic into a 500.
+type resellerPackageHarnessStore struct{}
+
+func (resellerPackageHarnessStore) owned(resellerID, id string) (*repository.OwnedPackage, bool) {
+	if (resellerID != Reseller1 || id != ResellerPackage1) && (resellerID != Reseller2 || id != ResellerPackage2) {
+		return nil, false
+	}
+	base := "01JM0000000000000000000001"
+	return &repository.OwnedPackage{
+		Package:  models.HostingPackage{ID: id, Name: "own package", OwnerResellerID: &resellerID, BasePackageID: &base, DiskQuotaMB: 100, BandwidthQuotaMB: 100},
+		BaseName: "base package",
+	}, true
+}
+
+func (s resellerPackageHarnessStore) ListOwned(_ context.Context, resellerID string) ([]repository.OwnedPackage, error) {
+	for _, id := range []string{ResellerPackage1, ResellerPackage2} {
+		if p, ok := s.owned(resellerID, id); ok {
+			return []repository.OwnedPackage{*p}, nil
+		}
+	}
+	return []repository.OwnedPackage{}, nil
+}
+
+func (s resellerPackageHarnessStore) GetOwned(_ context.Context, resellerID, id string) (*repository.OwnedPackage, error) {
+	if p, ok := s.owned(resellerID, id); ok {
+		return p, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (s resellerPackageHarnessStore) UpdateOwned(_ context.Context, resellerID, id string, _ repository.ResellerEditFunc, _ []string) (*models.HostingPackage, []string, error) {
+	if p, ok := s.owned(resellerID, id); ok {
+		return &p.Package, nil, nil
+	}
+	return nil, nil, repository.ErrNotFound
+}
+
+func (s resellerPackageHarnessStore) DeleteOwned(_ context.Context, resellerID, id string) (*models.HostingPackage, error) {
+	if p, ok := s.owned(resellerID, id); ok {
+		return &p.Package, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+// No fixture reseller has an allowed base package.
+func (resellerPackageHarnessStore) CreateResellerPackage(context.Context, string, string, func(*models.HostingPackage, string) (*models.HostingPackage, error)) (*models.HostingPackage, error) {
+	return nil, repository.ErrBaseNotAllowed
+}
 
 type resellerHarnessReads struct {
 	repository.ResellerReadRepository

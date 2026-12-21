@@ -3,6 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -67,6 +70,38 @@ func TestDNSZoneUpsertValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDNSZoneUpsertRejectsInvalidZoneBeforePDNS(t *testing.T) {
+	assertRejectedDNSZone(t, dnsZoneUpsertHandler)
+}
+
+func assertRejectedDNSZone(t *testing.T, handler func(context.Context, json.RawMessage) (any, error)) {
+	t.Helper()
+	prev := execCommandContext
+	commands := 0
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		commands++
+		return exec.CommandContext(ctx, "true")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+	refused := []string{"", "-x.com", "a.com$", "a.com *", "*", "a..com", "a.com.", "a/b.com", "a.com\nb.com", "single", strings.Repeat("a", 254)}
+	for _, zone := range refused {
+		t.Run(fmt.Sprintf("%q", zone), func(t *testing.T) {
+			params, err := json.Marshal(map[string]any{"zone": zone, "records": []any{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = handler(context.Background(), params)
+			agentErr, ok := err.(*agentwire.AgentError)
+			if !ok || agentErr.Code != agentwire.CodeInvalidArgument {
+				t.Fatalf("error = %v, want invalid argument", err)
+			}
+		})
+	}
+	if commands != 0 {
+		t.Fatalf("recorded %d external commands for refused zones", commands)
 	}
 }
 

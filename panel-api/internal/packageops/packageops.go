@@ -10,12 +10,12 @@
 // value one adapter refuses can never be smuggled in through the other. It
 // mirrors the existing REST+CLI-shared limits.ValidateOverrideBounds (JAB-309).
 //
-// Only VALIDATION lives here, not defaulting: create relies on the GORM
-// `default:` column tags (FPM cap 20, worker mem 64, retention "reject",
-// version-defaults "{}") to fill unset fields at INSERT, and update PATCHes a
-// row that is already valid — so there is no shared defaulting step to extract,
-// and applying create-defaults on an update would wrongly "heal" fields the
-// caller never touched.
+// Only VALIDATION lives here, not defaulting. A creator fills the fields its
+// input did not carry with models.ApplyNewPackageDefaults (FPM cap 20, worker
+// mem 64, retention "reject", version-defaults "{}", backup schedules 1, Redis
+// keys per call 500) before it calls Validate; the model has no non-zero GORM
+// `default:` tag. Update PATCHes a row that is already valid, and applying
+// create-defaults there would wrongly "heal" fields the caller never touched.
 package packageops
 
 import (
@@ -30,9 +30,10 @@ import (
 // Sentinel errors let a caller that wants adapter-specific reporting map a
 // failure to its own code; the CLI just fails closed on any non-nil error.
 var (
-	// ErrFpmCapTooHigh is returned when fpm_max_children_cap exceeds the
-	// admin ceiling (phppoolops.AdminMaxChildrenCap).
-	ErrFpmCapTooHigh = errors.New("fpm_max_children_cap exceeds the admin cap")
+	// ErrFpmCapTooHigh is returned when fpm_max_children_cap is outside
+	// 1..phppoolops.AdminMaxChildrenCap: over the admin ceiling, or 0. The name
+	// is from when only the ceiling was checked.
+	ErrFpmCapTooHigh = errors.New("fpm_max_children_cap out of range")
 	// ErrFpmSiteMaxChildren: fpm_site_max_children is neither 0 (the default
 	// rule) nor within 1..fpm_max_children_cap (GH #2680).
 	ErrFpmSiteMaxChildren = errors.New("fpm_site_max_children out of range")
@@ -74,8 +75,10 @@ func Validate(p *models.HostingPackage) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
-	if p.FpmMaxChildrenCap > phppoolops.AdminMaxChildrenCap {
-		return fmt.Errorf("%w: must be <= %d", ErrFpmCapTooHigh, phppoolops.AdminMaxChildrenCap)
+	// 0 is not "unlimited" here: the tenant pool clamp skips a cap of 0, so a
+	// stored 0 would leave pm.max_children with no package cap.
+	if p.FpmMaxChildrenCap == 0 || p.FpmMaxChildrenCap > phppoolops.AdminMaxChildrenCap {
+		return fmt.Errorf("%w: must be 1 to %d", ErrFpmCapTooHigh, phppoolops.AdminMaxChildrenCap)
 	}
 	if err := ValidateFpmSiteMaxChildren(p.FpmSiteMaxChildren, p.FpmMaxChildrenCap); err != nil {
 		return err
@@ -94,7 +97,7 @@ func Validate(p *models.HostingPackage) error {
 		return fmt.Errorf("%w: %q (must match [a-z0-9-]+)", ErrInvalidNspawnImage, *p.NspawnImageVersion)
 	}
 	// Not a "0 = unlimited" limit: a create adapter fills the default before
-	// this runs (the GORM column default would come too late).
+	// this runs, and an explicit 0 is refused here.
 	if p.RedisKeysPerCall < models.RedisKeysPerCallMin || p.RedisKeysPerCall > models.RedisKeysPerCallMax {
 		return fmt.Errorf("%w: %d (must be %d to %d)", ErrInvalidRedisKeysPerCall, p.RedisKeysPerCall, models.RedisKeysPerCallMin, models.RedisKeysPerCallMax)
 	}

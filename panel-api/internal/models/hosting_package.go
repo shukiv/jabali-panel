@@ -67,13 +67,13 @@ type HostingPackage struct {
 	// plans unchanged); > 1 unlocks the tenant multi-schedule surface + the
 	// window-governed dispatch path. Explicit column tag — GORM would otherwise
 	// mangle nothing here, but keep it consistent with the sibling backup fields.
-	MaxBackupSchedules            uint32 `gorm:"column:max_backup_schedules;type:int unsigned;not null;default:1" json:"max_backup_schedules"`
+	MaxBackupSchedules            uint32 `gorm:"column:max_backup_schedules;type:int unsigned;not null" json:"max_backup_schedules"`
 	AllowedBackupDestinationKinds string `gorm:"column:allowed_backup_destination_kinds;type:varchar(255);not null;default:''" json:"allowed_backup_destination_kinds"`
 	// BackupRetentionPolicy (GH #454) chooses the behaviour when a tenant hits
 	// MaxBackups: "reject" (default, safe) blocks the new backup and notifies;
 	// "prune" auto-forgets the oldest OWNED backup to make room, then creates,
 	// and notifies. Admin-owned, per package.
-	BackupRetentionPolicy string `gorm:"column:backup_retention_policy;type:varchar(16);not null;default:'reject'" json:"backup_retention_policy"`
+	BackupRetentionPolicy string `gorm:"column:backup_retention_policy;type:varchar(16);not null" json:"backup_retention_policy"`
 
 	// Feature toggles.
 	SSHEnabled bool `gorm:"type:tinyint(1);not null;default:0" json:"ssh_enabled"`
@@ -93,6 +93,7 @@ type HostingPackage struct {
 	// creator sets this field explicitly — see the mk() seed, PlanToHostingPackage,
 	// the API create handler (nil→true), and the CLI create flag (default true) —
 	// and the DB column carries DEFAULT 1 (migration 000299) for existing rows.
+	// The six fields ApplyNewPackageDefaults fills follow the same rule.
 	WebmailEnabled bool `gorm:"column:webmail_enabled;type:tinyint(1);not null" json:"webmail_enabled"`
 
 	// PHPExecEnabled (GH #402) opts pools on this package OUT of the #401
@@ -136,7 +137,7 @@ type HostingPackage struct {
 	// browser API may list (its `limit`) or delete, RedisKeysPerCallMin to
 	// RedisKeysPerCallMax. Unlike the other limits, 0 is not "unlimited": it
 	// is invalid. Read it through EffectiveRedisKeysPerCall.
-	RedisKeysPerCall int `gorm:"column:redis_keys_per_call;not null;default:500" json:"redis_keys_per_call"`
+	RedisKeysPerCall int `gorm:"column:redis_keys_per_call;not null" json:"redis_keys_per_call"`
 
 	// PHPDisabledFunctions (GH #1701) is the disable_functions list this
 	// package's pools run with, canonical comma-separated form. nil = the
@@ -170,11 +171,11 @@ type HostingPackage struct {
 	// pm_max_children; FpmWorkerMemMb drives the advisory memory-impact budget
 	// (cap * mem). FpmVersionDefaults is a JSON map {"8.3":{pm_mode,...}} of the
 	// pm.* a fresh pool on this package gets, empty {} = the global mode default.
-	FpmMaxChildrenCap  uint32 `gorm:"column:fpm_max_children_cap;type:int unsigned;not null;default:20" json:"fpm_max_children_cap"`
-	FpmWorkerMemMb     uint32 `gorm:"column:fpm_worker_mem_mb;type:int unsigned;not null;default:64" json:"fpm_worker_mem_mb"`
+	FpmMaxChildrenCap  uint32 `gorm:"column:fpm_max_children_cap;type:int unsigned;not null" json:"fpm_max_children_cap"`
+	FpmWorkerMemMb     uint32 `gorm:"column:fpm_worker_mem_mb;type:int unsigned;not null" json:"fpm_worker_mem_mb"`
 	FpmUserCanEdit     bool   `gorm:"column:fpm_user_can_edit;type:tinyint(1);not null;default:0" json:"fpm_user_can_edit"`
 	FpmAdvancedMode    bool   `gorm:"column:fpm_advanced_mode;type:tinyint(1);not null;default:0" json:"fpm_advanced_mode"`
-	FpmVersionDefaults string `gorm:"column:fpm_version_defaults;type:varchar(2000);not null;default:'{}'" json:"fpm_version_defaults"`
+	FpmVersionDefaults string `gorm:"column:fpm_version_defaults;type:varchar(2000);not null" json:"fpm_version_defaults"`
 
 	// FpmSiteMaxChildren (GH #2680) is the pm.max_children each site of an
 	// account on this package gets. 0 = the default rule (half the account's
@@ -201,6 +202,57 @@ type HostingPackage struct {
 }
 
 func (HostingPackage) TableName() string { return "hosting_packages" }
+
+// What a new package gets for a field its creator did not set. These were the
+// GORM `default:` tags of the fields; the columns still carry the same DEFAULTs
+// for rows written outside GORM. RedisKeysPerCallDefault and
+// BackupRetentionReject are the other two.
+const (
+	NewPackageMaxBackupSchedules uint32 = 1
+	NewPackageFpmMaxChildrenCap  uint32 = 20
+	NewPackageFpmWorkerMemMb     uint32 = 64
+	NewPackageFpmVersionDefaults        = "{}"
+)
+
+// PackageFieldsSet names the fields a package creator's input carried. True
+// means the caller gave a value, which may be 0 or ""; false means the field
+// was absent from the input.
+type PackageFieldsSet struct {
+	MaxBackupSchedules    bool
+	FpmMaxChildrenCap     bool
+	FpmWorkerMemMb        bool
+	RedisKeysPerCall      bool
+	BackupRetentionPolicy bool
+	FpmVersionDefaults    bool
+}
+
+// ApplyNewPackageDefaults fills the new-package default into each field the
+// creator did not set, and leaves a set field alone even when it is 0 or "".
+// Every path that creates a package from partial input calls it before
+// packageops.Validate. The model has no non-zero `default:` tag because GORM
+// would put the default over an explicit 0 on create
+// (TestHostingPackage_NoNonZeroDefaultTag). It lives here, not in packageops,
+// because the repository seeds call it and packageops imports repository.
+func ApplyNewPackageDefaults(p *HostingPackage, set PackageFieldsSet) {
+	if !set.MaxBackupSchedules {
+		p.MaxBackupSchedules = NewPackageMaxBackupSchedules
+	}
+	if !set.FpmMaxChildrenCap {
+		p.FpmMaxChildrenCap = NewPackageFpmMaxChildrenCap
+	}
+	if !set.FpmWorkerMemMb {
+		p.FpmWorkerMemMb = NewPackageFpmWorkerMemMb
+	}
+	if !set.RedisKeysPerCall {
+		p.RedisKeysPerCall = RedisKeysPerCallDefault
+	}
+	if !set.BackupRetentionPolicy {
+		p.BackupRetentionPolicy = BackupRetentionReject
+	}
+	if !set.FpmVersionDefaults {
+		p.FpmVersionDefaults = NewPackageFpmVersionDefaults
+	}
+}
 
 // BackupsEnabled reports whether tenants on this package may use backups at all
 // (MaxBackups > 0). The tenant backup UI + API are gated on this (GH #454).
@@ -304,4 +356,19 @@ func EffectiveRedisKeysPerCall(p *HostingPackage) int {
 		return RedisKeysPerCallDefault
 	}
 	return p.RedisKeysPerCall
+}
+
+// EffectiveFpmMaxChildrenCap is the cap on pm.max_children for an account on
+// package p. Every reader of a package's cap goes through it. No package gives
+// 0, which means no package cap (only the global tenant cap applies). A stored
+// 0 is not "no cap": validation refuses 0 on new writes, and a row that still
+// holds it (an older write, a direct DB edit) gets the default cap.
+func EffectiveFpmMaxChildrenCap(p *HostingPackage) uint32 {
+	if p == nil {
+		return 0
+	}
+	if p.FpmMaxChildrenCap == 0 {
+		return NewPackageFpmMaxChildrenCap
+	}
+	return p.FpmMaxChildrenCap
 }

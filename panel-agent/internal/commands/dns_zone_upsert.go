@@ -40,6 +40,9 @@ func dnsZoneUpsertHandler(ctx context.Context, params json.RawMessage) (any, err
 	if p.Zone == "" {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "zone required"}
 	}
+	if err := pdns.ValidateZoneName(p.Zone); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
+	}
 
 	// Validate all records before touching the database.
 	recs := make([]pdns.Record, 0, len(p.Records))

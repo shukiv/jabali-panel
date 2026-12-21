@@ -8,6 +8,10 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
+func TestDNSZoneDeleteRejectsInvalidZoneBeforePDNS(t *testing.T) {
+	assertRejectedDNSZone(t, dnsZoneDeleteHandler)
+}
+
 func TestDNSZoneDeleteValidation(t *testing.T) {
 	tests := []struct {
 		name        string

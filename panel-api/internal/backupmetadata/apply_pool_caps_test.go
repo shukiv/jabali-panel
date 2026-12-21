@@ -147,9 +147,25 @@ func TestApply_UploadedPoolIsHeldToThePackageCap(t *testing.T) {
 
 // An account with no package has no package cap, only the pool page's.
 func TestApply_UploadedPoolWithNoPackageHasOnlyThePoolPagesCap(t *testing.T) {
-	pools, r := pcApply(pcMeta("ondemand", 60, 30), true, &pcUsers{}, &pcPackages{cap: 4})
-	if len(r.Errors) != 0 || len(pools.rows) != 1 || pools.rows[0].PmMaxChildren != 60 {
-		t.Fatalf("errors %v pools %+v, want 60 kept", r.Errors, pools.rows)
+	for _, children := range []uint32{60, 64} {
+		pools, r := pcApply(pcMeta("ondemand", children, 30), true, &pcUsers{}, &pcPackages{cap: 4})
+		if len(r.Errors) != 0 || len(pools.rows) != 1 || pools.rows[0].PmMaxChildren != children {
+			t.Fatalf("errors %v pools %+v, want %d kept", r.Errors, pools.rows, children)
+		}
+	}
+}
+
+// A package that still holds a cap of 0 (new writes of 0 are refused) is read as
+// the default cap 20, not as "no package cap". No package stays "none": the
+// test above keeps 60.
+func TestApply_UploadedPoolOnAPackageWithCapZeroIsHeldToTheDefaultCap(t *testing.T) {
+	pkg := "pkg1"
+	pools, r := pcApply(pcMeta("ondemand", 64, 30), true, &pcUsers{pkg: &pkg}, &pcPackages{cap: 0})
+	if len(pools.rows) != 1 || pools.rows[0].PmMaxChildren != 20 {
+		t.Fatalf("pools %+v errors %v, want max children held to the default cap 20", pools.rows, r.Errors)
+	}
+	if pcErrors(r, "php_pool p-src: max children lowered to 20") != 1 {
+		t.Fatalf("errors %v, want the cap reported", r.Errors)
 	}
 }
 

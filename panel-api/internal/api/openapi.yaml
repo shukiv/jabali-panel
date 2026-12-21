@@ -228,6 +228,8 @@ tags:
     description: Admin self-update + diagnostics.
   - name: Reseller Customers
     description: Customer accounts managed by the authenticated reseller.
+  - name: Reseller Packages
+    description: The authenticated reseller's own hosting packages. Each is derived from an admin package on the reseller's allowed list and is never above it.
 
 
 # ---------------------------------------------------------------- security ---
@@ -258,6 +260,66 @@ components:
         within 5 minutes of the server clock (at most 30 seconds ahead), and a
         signature is accepted once. Bodies are capped at 1 MiB.
   schemas:
+    ResellerAllowedPackage:
+      type: object
+      description: An admin package a reseller may give its customers and derive its own packages from. Its values are the ceilings of a derived package.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        disk_quota_mb: { type: integer }
+        bandwidth_quota_mb: { type: integer }
+        max_domains: { type: integer, description: "0 = unlimited" }
+        max_email_accounts: { type: integer, description: "0 = unlimited" }
+        max_databases: { type: integer, description: "0 = unlimited" }
+        max_database_users: { type: integer, description: "0 = unlimited" }
+        max_ftp_accounts: { type: integer, description: "0 = FTP off" }
+        ssh_enabled: { type: boolean }
+        git_deploy_enabled: { type: boolean }
+        composer_enabled: { type: boolean }
+    ResellerPackageFields:
+      type: object
+      description: The fields a reseller may set on its own package. None may be above the base package. Any other field is ignored.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64, description: "Unique among this reseller's packages." }
+        disk_quota_mb: { type: integer, minimum: 1, description: "At most the base's value. Never unlimited." }
+        bandwidth_quota_mb: { type: integer, minimum: 1, description: "At most the base's value. Never unlimited." }
+        max_domains: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
+        max_email_accounts: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
+        max_databases: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
+        max_database_users: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
+        max_ftp_accounts: { type: integer, minimum: 0, description: "0 = FTP off. At most the base's value." }
+        ssh_enabled: { type: boolean, description: "May be on only when the base has it on." }
+        git_deploy_enabled: { type: boolean, description: "May be on only when the base has it on." }
+        composer_enabled: { type: boolean, description: "May be on only when the base has it on." }
+    ResellerOwnPackage:
+      type: object
+      description: A reseller's own package. The policy copied from its base (CPU, memory, PHP, egress, backups) is not part of it.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        base_package_id: { type: string }
+        base_package_name: { type: string }
+        disk_quota_mb: { type: integer }
+        bandwidth_quota_mb: { type: integer }
+        max_domains: { type: integer }
+        max_email_accounts: { type: integer }
+        max_databases: { type: integer }
+        max_database_users: { type: integer }
+        max_ftp_accounts: { type: integer }
+        ssh_enabled: { type: boolean }
+        git_deploy_enabled: { type: boolean }
+        composer_enabled: { type: boolean }
+        customers: { type: integer, description: "Accounts on this package." }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ResellerPackageError:
+      type: object
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, not_found, base_not_allowed, invalid_name, above_base, not_finite, unlimited_not_allowed, package_in_use, name_taken, package_limit, quota_disk, quota_bandwidth, reseller_suspended, forbidden, internal]
+        field: { type: string, description: "The JSON field name, with above_base, not_finite and unlimited_not_allowed." }
+        users: { type: integer, description: "Accounts on the package, with package_in_use." }
     CronRunNowResult:
       type: object
       properties:
@@ -8228,7 +8290,24 @@ paths:
       summary: Get reseller management state for a user
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: "Reseller state with quota, allocation, packages, and customers" } }
+      responses:
+        "200":
+          description: "Reseller state with quota, allocation, packages, and customers"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  is_reseller: { type: boolean }
+                  parent: { type: object, nullable: true }
+                  quota: { type: object }
+                  allocated: { type: object }
+                  allowed_packages: { type: array, items: { $ref: "#/components/schemas/ResellerAllowedPackage" } }
+                  own_packages:
+                    type: array
+                    description: "The reseller's own packages, read-only for the admin. Empty for an account that is not a reseller."
+                    items: { $ref: "#/components/schemas/ResellerOwnPackage" }
+                  customers: { type: array, items: { type: object } }
     post:
       tags: [Users]
       summary: Make a user a reseller (recent-auth step-up required)
@@ -9584,8 +9663,92 @@ paths:
       tags: [Reseller Customers]
       summary: Get reseller quota and allocated totals
       responses:
-        "200": { description: "Quota, allocated totals, and allowed packages" }
+        "200":
+          description: "Quota, allocated totals, and allowed packages"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quota: { type: object }
+                  allocated: { type: object }
+                  allowed_packages: { type: array, items: { $ref: "#/components/schemas/ResellerAllowedPackage" } }
         "403": { description: Caller is not an active reseller }
+  /reseller/packages:
+    get:
+      tags: [Reseller Packages]
+      summary: List the reseller's own packages
+      responses:
+        "200":
+          description: The reseller's packages, ordered by name. One page (a reseller owns at most 20).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ResellerOwnPackage" } }
+                  total: { type: integer }
+                  page: { type: integer, example: 1 }
+                  page_size: { type: integer, example: 20 }
+        "403": { description: "Caller is not an active reseller (forbidden), or the reseller is suspended (reseller_suspended)" }
+    post:
+      tags: [Reseller Packages]
+      summary: Create a package derived from an allowed admin package
+      description: A field left out takes the base package's value. Rate limited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [base_package_id, name]
+                  properties:
+                    base_package_id: { type: string, minLength: 26, maxLength: 26, description: "An admin package on the reseller's allowed list." }
+                - { $ref: "#/components/schemas/ResellerPackageFields" }
+      responses:
+        "201": { description: Created package, content: { application/json: { schema: { $ref: "#/components/schemas/ResellerOwnPackage" } } } }
+        "400": { description: "invalid_request (the body is not valid JSON for these fields)" }
+        "403": { description: "forbidden or reseller_suspended" }
+        "409": { description: "name_taken, or package_limit (the reseller already owns 20 packages)", content: { application/json: { schema: { $ref: "#/components/schemas/ResellerPackageError" } } } }
+        "422": { description: "base_not_allowed (the base is missing, not an admin package, or not on the allowed list), invalid_name, above_base, not_finite or unlimited_not_allowed (with field)", content: { application/json: { schema: { $ref: "#/components/schemas/ResellerPackageError" } } } }
+  /reseller/packages/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string, minLength: 26, maxLength: 26 } }
+    get:
+      tags: [Reseller Packages]
+      summary: Get one of the reseller's own packages
+      responses:
+        "200": { description: The package, content: { application/json: { schema: { $ref: "#/components/schemas/ResellerOwnPackage" } } } }
+        "403": { description: "forbidden or reseller_suspended" }
+        "404": { description: "not_found (missing, an admin package, or another reseller's package)" }
+    patch:
+      tags: [Reseller Packages]
+      summary: Edit one of the reseller's own packages
+      description: >-
+        Only the fields sent change. The base package cannot be changed. Raising disk or bandwidth is refused
+        when the reseller's customers would then hold more than its quota. Rate limited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResellerPackageFields" }
+      responses:
+        "200": { description: The package after the edit, content: { application/json: { schema: { $ref: "#/components/schemas/ResellerOwnPackage" } } } }
+        "400": { description: "invalid_request" }
+        "403": { description: "forbidden or reseller_suspended" }
+        "404": { description: "not_found (missing, an admin package, or another reseller's package)" }
+        "409": { description: "name_taken", content: { application/json: { schema: { $ref: "#/components/schemas/ResellerPackageError" } } } }
+        "422": { description: "invalid_name, above_base, not_finite or unlimited_not_allowed (with field), quota_disk, quota_bandwidth", content: { application/json: { schema: { $ref: "#/components/schemas/ResellerPackageError" } } } }
+    delete:
+      tags: [Reseller Packages]
+      summary: Delete one of the reseller's own packages
+      description: Refused while any account is on the package. Rate limited.
+      responses:
+        "204": { description: Package deleted }
+        "403": { description: "forbidden or reseller_suspended" }
+        "404": { description: "not_found (missing, an admin package, or another reseller's package)" }
+        "409": { description: "package_in_use (with users, the number of accounts on it)", content: { application/json: { schema: { $ref: "#/components/schemas/ResellerPackageError" } } } }
   /reseller/customers:
     get:
       tags: [Reseller Customers]

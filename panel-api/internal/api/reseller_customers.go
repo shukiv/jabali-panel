@@ -94,12 +94,19 @@ func customerRow(u *models.User, packageName string) resellerCustomerRow {
 }
 
 func (h *resellerCustomerHandler) reseller(c *gin.Context) (*models.User, bool) {
+	return resolveReseller(c, h.cfg.Users.Repo)
+}
+
+// resolveReseller loads the calling reseller for every /reseller route. It
+// answers 403 forbidden for a caller that is not an active reseller and 403
+// reseller_suspended for a suspended one.
+func resolveReseller(c *gin.Context, users repository.UserRepository) (*models.User, bool) {
 	claims := ginctx.Claims(c)
 	if claims == nil || !authz.CanManageCustomers(authz.FromClaims(claims)) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return nil, false
 	}
-	u, err := h.cfg.Users.Repo.FindByID(c.Request.Context(), claims.UserID)
+	u, err := users.FindByID(c.Request.Context(), claims.UserID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		resellerInternal(c)
 		return nil, false
@@ -173,7 +180,7 @@ func (h *resellerCustomerHandler) overview(c *gin.Context) {
 			resellerInternal(c)
 			return
 		}
-		allowed = append(allowed, resellerPackage{ID: p.ID, Name: p.Name, DiskQuotaMB: p.DiskQuotaMB, BandwidthQuotaMB: p.BandwidthQuotaMB})
+		allowed = append(allowed, allowedPackageDTO(p))
 	}
 	c.JSON(http.StatusOK, gin.H{"quota": resellerQuotaResponse{MaxAccounts: int64(q.MaxAccounts), MaxDiskMB: q.MaxDiskMB, MaxBandwidthMB: q.MaxBandwidthMB}, "allocated": a, "allowed_packages": allowed})
 }

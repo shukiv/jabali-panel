@@ -62,11 +62,12 @@ func setPoolTuning(pool *models.PHPPool, t phppoolops.CreateTuning) {
 }
 
 // packageFPMCap is the FPM max-children cap of the account's package, or 0
-// for an account with no package (no package cap).
+// for an account with no package (no package cap). A package that still holds
+// a cap of 0 gives the default cap (models.EffectiveFpmMaxChildrenCap).
 func packageFPMCap(ctx context.Context, d Deps, userID string) (uint32, error) {
 	pkg, err := accountPackage(ctx, d, userID)
 	if err != nil || pkg == nil {
 		return 0, err
 	}
-	return pkg.FpmMaxChildrenCap, nil
+	return models.EffectiveFpmMaxChildrenCap(pkg), nil
 }

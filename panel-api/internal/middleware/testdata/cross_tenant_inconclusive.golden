@@ -9,6 +9,7 @@ DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
 DELETE /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
 DELETE /api/v1/reseller/impersonation/:id  A=403 forbidden  B=403 forbidden
+DELETE /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
 GET /api/v1/docker-apps/catalog/:slug/icon  A=404 not_found  B=404 not_found
 GET /api/v1/files  A=400 path_required  B=400 path_required
@@ -38,10 +39,13 @@ GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet 
 GET /api/v1/reseller/customers  A=403 forbidden  B=403 forbidden
 GET /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
 GET /api/v1/reseller/overview  A=403 forbidden  B=403 forbidden
+GET /api/v1/reseller/packages  A=403 forbidden  B=403 forbidden
+GET /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden
 PATCH /api/v1/database-user-grants/:id  A=400 invalid_grant  B=400 invalid_grant
 PATCH /api/v1/domains/:id/php-settings  A=404 domain_not_found  B=403 php_setting_not_permitted
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 PATCH /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
+PATCH /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request
@@ -94,6 +98,7 @@ POST /api/v1/reseller/customers/:id/login-as  A=403 forbidden  B=403 forbidden
 POST /api/v1/reseller/customers/:id/password/reset  A=403 forbidden  B=403 forbidden
 POST /api/v1/reseller/customers/:id/suspend  A=403 forbidden  B=403 forbidden
 POST /api/v1/reseller/customers/:id/unsuspend  A=403 forbidden  B=403 forbidden
+POST /api/v1/reseller/packages  A=403 forbidden  B=403 forbidden
 POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body
 POST /api/v1/sso/adminer  A=403 forbidden  B=403 forbidden
 POST /api/v1/sso/phpmyadmin  A=403 forbidden  B=403 forbidden
