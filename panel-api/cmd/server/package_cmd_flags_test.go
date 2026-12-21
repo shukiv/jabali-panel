@@ -182,6 +182,13 @@ func TestPackageCLI_CreateFlagOmittedVsExplicitZero(t *testing.T) {
 	require.Zero(t, p.MaxBackupSchedules, "--max-backup-schedules=0 stores 0, not the default 1")
 	require.Zero(t, p.FpmWorkerMemMb, "--fpm-worker-mem-mb=0 stores 0, not the default 64")
 	require.EqualValues(t, 20, p.FpmMaxChildrenCap, "a flag left out still gets its default")
+	require.NoError(t, packageops.Validate(p))
+
+	// The FPM children cap is 1 to the admin cap: an explicit 0 would leave the
+	// tenant's pm.max_children with no package cap, so create refuses it.
+	p = build("--fpm-max-children=0")
+	require.Zero(t, p.FpmMaxChildrenCap)
+	require.ErrorIs(t, packageops.Validate(p), packageops.ErrFpmCapTooHigh, "--fpm-max-children=0 must fail the create")
 }
 
 // The four Validate branches the prior slice noted were "not settable from CLI
@@ -468,7 +475,7 @@ func TestPackageCLI_RedisKeysPerCall(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, packageops.Validate(p), packageops.ErrInvalidRedisKeysPerCall, "0 is not unlimited")
 
-	p = &models.HostingPackage{RedisKeysPerCall: 1500}
+	p = &models.HostingPackage{RedisKeysPerCall: 1500, FpmMaxChildrenCap: 20}
 	changed, err := applyPackageEditFlags(changedSet("disk-mb"), p, packageEditFlags{diskMB: 1, redisKeysPerCall: 0})
 	require.NoError(t, err)
 	require.True(t, changed)

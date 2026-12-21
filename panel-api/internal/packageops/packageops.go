@@ -30,9 +30,10 @@ import (
 // Sentinel errors let a caller that wants adapter-specific reporting map a
 // failure to its own code; the CLI just fails closed on any non-nil error.
 var (
-	// ErrFpmCapTooHigh is returned when fpm_max_children_cap exceeds the
-	// admin ceiling (phppoolops.AdminMaxChildrenCap).
-	ErrFpmCapTooHigh = errors.New("fpm_max_children_cap exceeds the admin cap")
+	// ErrFpmCapTooHigh is returned when fpm_max_children_cap is outside
+	// 1..phppoolops.AdminMaxChildrenCap: over the admin ceiling, or 0. The name
+	// is from when only the ceiling was checked.
+	ErrFpmCapTooHigh = errors.New("fpm_max_children_cap out of range")
 	// ErrFpmSiteMaxChildren: fpm_site_max_children is neither 0 (the default
 	// rule) nor within 1..fpm_max_children_cap (GH #2680).
 	ErrFpmSiteMaxChildren = errors.New("fpm_site_max_children out of range")
@@ -74,8 +75,10 @@ func Validate(p *models.HostingPackage) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
-	if p.FpmMaxChildrenCap > phppoolops.AdminMaxChildrenCap {
-		return fmt.Errorf("%w: must be <= %d", ErrFpmCapTooHigh, phppoolops.AdminMaxChildrenCap)
+	// 0 is not "unlimited" here: the tenant pool clamp skips a cap of 0, so a
+	// stored 0 would leave pm.max_children with no package cap.
+	if p.FpmMaxChildrenCap == 0 || p.FpmMaxChildrenCap > phppoolops.AdminMaxChildrenCap {
+		return fmt.Errorf("%w: must be 1 to %d", ErrFpmCapTooHigh, phppoolops.AdminMaxChildrenCap)
 	}
 	if err := ValidateFpmSiteMaxChildren(p.FpmSiteMaxChildren, p.FpmMaxChildrenCap); err != nil {
 		return err

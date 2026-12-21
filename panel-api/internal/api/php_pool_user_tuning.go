@@ -98,7 +98,7 @@ func (h *phpUserTuningHandler) tuning(c *gin.Context) {
 	var childCap, mem uint32
 	if pkg != nil {
 		canEdit, advanced = pkg.FpmUserCanEdit, pkg.FpmAdvancedMode
-		childCap, mem = pkg.FpmMaxChildrenCap, pkg.FpmWorkerMemMb
+		childCap, mem = models.EffectiveFpmMaxChildrenCap(pkg), pkg.FpmWorkerMemMb
 	}
 	modes, _ := h.cfg.Modes.GetAll(c.Request.Context())
 	rows := []poolTuningRow{}
@@ -170,7 +170,7 @@ func (h *phpUserTuningHandler) policy(c *gin.Context) {
 	var cap, mem uint32
 	if pkg != nil {
 		canEdit, advanced = pkg.FpmUserCanEdit, pkg.FpmAdvancedMode
-		cap, mem = pkg.FpmMaxChildrenCap, pkg.FpmWorkerMemMb
+		cap, mem = models.EffectiveFpmMaxChildrenCap(pkg), pkg.FpmWorkerMemMb
 	}
 	modes, _ := h.cfg.Modes.GetAll(c.Request.Context())
 	c.JSON(http.StatusOK, gin.H{
@@ -227,7 +227,7 @@ func (h *phpUserTuningHandler) setMode(c *gin.Context) {
 	// Preset -> pool, clamped to the package cap.
 	mc, st, mn, mx := preset.PmMaxChildren, preset.PmStartServers, preset.PmMinSpareServers, preset.PmMaxSpareServers
 	mr, tt := preset.PmMaxRequests, preset.RequestTerminateTimeoutSeconds
-	if msg, valid := clampToPackageCap(pkg.FpmMaxChildrenCap, preset.PmMode, &mc, &st, &mn, &mx, &mr, &tt); !valid {
+	if msg, valid := clampToPackageCap(models.EffectiveFpmMaxChildrenCap(pkg), preset.PmMode, &mc, &st, &mn, &mx, &mr, &tt); !valid {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "pm_tuning_invalid", "detail": msg})
 		return
 	}
@@ -268,7 +268,7 @@ func (h *phpUserTuningHandler) setTuning(c *gin.Context) {
 	if mc == 0 {
 		mc = 20
 	}
-	if msg, valid := clampToPackageCap(pkg.FpmMaxChildrenCap, req.PmMode, &mc, &st, &mn, &mx, &mr, &tt); !valid {
+	if msg, valid := clampToPackageCap(models.EffectiveFpmMaxChildrenCap(pkg), req.PmMode, &mc, &st, &mn, &mx, &mr, &tt); !valid {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "pm_tuning_invalid", "detail": msg})
 		return
 	}

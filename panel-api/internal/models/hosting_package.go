@@ -357,3 +357,18 @@ func EffectiveRedisKeysPerCall(p *HostingPackage) int {
 	}
 	return p.RedisKeysPerCall
 }
+
+// EffectiveFpmMaxChildrenCap is the cap on pm.max_children for an account on
+// package p. Every reader of a package's cap goes through it. No package gives
+// 0, which means no package cap (only the global tenant cap applies). A stored
+// 0 is not "no cap": validation refuses 0 on new writes, and a row that still
+// holds it (an older write, a direct DB edit) gets the default cap.
+func EffectiveFpmMaxChildrenCap(p *HostingPackage) uint32 {
+	if p == nil {
+		return 0
+	}
+	if p.FpmMaxChildrenCap == 0 {
+		return NewPackageFpmMaxChildrenCap
+	}
+	return p.FpmMaxChildrenCap
+}

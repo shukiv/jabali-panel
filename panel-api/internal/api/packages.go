@@ -196,6 +196,19 @@ type updatePackageRequest struct {
 	WebmailBrandingEnabled *bool `json:"webmail_branding_enabled"` // GH #2502
 }
 
+// fpmCapErrorCode is the error code for a package fpm_max_children_cap outside
+// 1..phpPoolAdminMaxChildrenCap, or "" when it is in range. 0 is refused: the
+// tenant pool clamp skips a cap of 0, so 0 would mean no package cap.
+func fpmCapErrorCode(v uint32) string {
+	switch {
+	case v == 0:
+		return "fpm_cap_too_low"
+	case v > phpPoolAdminMaxChildrenCap:
+		return "fpm_cap_too_high"
+	}
+	return ""
+}
+
 // ---- handlers ----
 
 func (h *packageHandler) list(c *gin.Context) {
@@ -255,8 +268,8 @@ func (h *packageHandler) create(c *gin.Context) {
 	}
 	models.ApplyNewPackageDefaults(&d, set)
 	// GH #339 phase 2: FPM policy validation.
-	if d.FpmMaxChildrenCap > phpPoolAdminMaxChildrenCap {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_cap_too_high", "detail": fmt.Sprintf("fpm_max_children_cap must be <= %d", phpPoolAdminMaxChildrenCap)})
+	if code := fpmCapErrorCode(d.FpmMaxChildrenCap); code != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": fmt.Sprintf("fpm_max_children_cap must be 1 to %d", phpPoolAdminMaxChildrenCap)})
 		return
 	}
 	if err := packageops.ValidateFpmSiteMaxChildren(req.FpmSiteMaxChildren, d.FpmMaxChildrenCap); err != nil {
@@ -559,8 +572,8 @@ func (h *packageHandler) update(c *gin.Context) {
 		pkg.EgressSSHOutCIDRs = normCIDRs
 	}
 	if req.FpmMaxChildrenCap != nil {
-		if *req.FpmMaxChildrenCap > phpPoolAdminMaxChildrenCap {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "fpm_cap_too_high", "detail": fmt.Sprintf("fpm_max_children_cap must be <= %d", phpPoolAdminMaxChildrenCap)})
+		if code := fpmCapErrorCode(*req.FpmMaxChildrenCap); code != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": fmt.Sprintf("fpm_max_children_cap must be 1 to %d", phpPoolAdminMaxChildrenCap)})
 			return
 		}
 		pkg.FpmMaxChildrenCap = *req.FpmMaxChildrenCap
