@@ -35,7 +35,7 @@ export interface RowAction {
   loading?: boolean;
   /** When true the action is omitted entirely (e.g. capability gate). */
   hidden?: boolean;
-  /** Tooltip for the first button (e.g. why it's disabled). */
+  /** Tooltip for the action (e.g. why it's disabled), on the button or the menu item. */
   tooltip?: string;
   /** When set, a feedback.modal.confirm pops before onClick runs. */
   confirm?: { title?: string; description?: ReactNode; okText?: string };
@@ -83,7 +83,13 @@ export function RowActions({ actions }: { actions: RowAction[] }) {
           menu={{
             items: rest.map((a) => ({
               key: a.key,
-              label: a.label,
+              label: a.tooltip ? (
+                <Tooltip title={a.tooltip}>
+                  <span>{a.label}</span>
+                </Tooltip>
+              ) : (
+                a.label
+              ),
               icon: a.icon,
               danger: a.danger,
               disabled: a.disabled,

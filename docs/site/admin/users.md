@@ -67,7 +67,11 @@ On a user's overview, **Make reseller** grants a hosting account the ability to 
 
 Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place.
 
-Suspending a reseller suspends its customers as well. A reseller with customers cannot be deleted or have its reseller role removed; detach its customers first.
+A reseller can make its own packages from its allowed packages. Each one starts as a copy of an allowed package and can only be lower: less disk, fewer domains, a feature switched off. These packages are listed on the reseller card, read-only. They do not show in Hosting Packages.
+
+When you lower a limit or switch off a feature in one of your packages, every reseller package made from it is lowered the same way. You cannot take a package off a reseller's allowed list, or delete it, while that reseller has packages made from it.
+
+Suspending a reseller suspends its customers as well. A reseller with customers cannot be deleted or have its reseller role removed; detach its customers first. Deleting a reseller, or removing its reseller role, deletes its own packages; this is refused while any account is still on one of them.
 
 The equivalent CLI operations are available through `jabali reseller show`, `make`, `unmake`, `quota`, `packages`, `attach`, and `detach`.
 

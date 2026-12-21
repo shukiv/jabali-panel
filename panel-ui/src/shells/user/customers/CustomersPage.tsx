@@ -14,6 +14,7 @@ import {
   Typography,
 } from "antd";
 import {
+  AppstoreOutlined,
   DeleteOutlined,
   EditOutlined,
   LoginOutlined,
@@ -31,21 +32,23 @@ import { SearchableTableStringQ } from "../../../components/SearchableTable";
 import { Timestamp } from "../../../components/Timestamp";
 import { feedback } from "../../../lib/feedback";
 import {
+  quotaLabel,
   useResellerCustomerActions,
   useResellerOverview,
   RESELLER_CUSTOMERS,
   resellerCustomerErrorMessage,
   type ResellerCustomer,
 } from "../../../hooks/useResellerCustomers";
+import { useResellerPackages } from "../../../hooks/useResellerPackages";
 import { useTableURL } from "../../../hooks/useTableURL";
+import { useTabParam } from "../../../hooks/useTabParam";
 import { startCustomerImpersonation } from "../../../impersonation";
 import { CustomerCreateDrawer } from "./CustomerCreateDrawer";
 import { CustomerDetailDrawer } from "./CustomerDetailDrawer";
 import { CustomerNamesDrawer } from "./CustomerNamesDrawer";
 import { CustomerPackageDrawer } from "./CustomerPackageDrawer";
+import { ResellerPackagesTab } from "./ResellerPackagesTab";
 import { TempPasswordModal } from "./TempPasswordModal";
-
-const quotaLabel = (value: number) => (value === 0 ? "∞" : `${value} MB`);
 
 function customerStatus(
   customer: ResellerCustomer,
@@ -60,6 +63,8 @@ function customerStatus(
   return <Tag color="green">{t("customers.status.active")}</Tag>;
 }
 
+type TabKey = "customers" | "packages";
+
 export function CustomersPage() {
   const { t } = useTranslation();
   const { canManageCustomers } = useAuth();
@@ -69,7 +74,10 @@ export function CustomersPage() {
     defaultOrder: "desc",
   });
   const overview = useResellerOverview(canManageCustomers);
+  const ownPackagesQuery = useResellerPackages(canManageCustomers);
+  const ownPackages = ownPackagesQuery.data ?? [];
   const actions = useResellerCustomerActions(t);
+  const [tab, setTab] = useTabParam<TabKey>("customers");
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<ResellerCustomer | null>(null);
@@ -215,13 +223,15 @@ export function CustomersPage() {
         <Typography.Title level={3} style={{ margin: 0 }}>
           <TeamOutlined /> {t("customers.title")}
         </Typography.Title>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => setCreateOpen(true)}
-        >
-          {t("customers.create")}
-        </Button>
+        {tab === "customers" && (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setCreateOpen(true)}
+          >
+            {t("customers.create")}
+          </Button>
+        )}
       </Space>
 
       <CollapsibleAlert
@@ -268,6 +278,37 @@ export function CustomersPage() {
         ))}
       </Card>
 
+      <Card
+        tabList={[
+          {
+            key: "customers",
+            label: (
+              <Space size={6} style={{ whiteSpace: "nowrap" }}>
+                <TeamOutlined />
+                {t("customers.packages.tab_customers")}
+              </Space>
+            ),
+          },
+          {
+            key: "packages",
+            label: (
+              <Space size={6} style={{ whiteSpace: "nowrap" }}>
+                <AppstoreOutlined />
+                {t("customers.packages.tab_packages")}
+              </Space>
+            ),
+          },
+        ]}
+        activeTabKey={tab}
+        onTabChange={(key) => setTab(key as TabKey)}
+      >
+      {tab === "packages" ? (
+        <ResellerPackagesTab
+          packages={ownPackages}
+          loading={ownPackagesQuery.isLoading}
+          bases={packages}
+        />
+      ) : (
       <SearchableTableStringQ<ResellerCustomer>
         rowKey="id"
         loading={list.isLoading}
@@ -315,21 +356,26 @@ export function CustomersPage() {
           }
         />
       </SearchableTableStringQ>
+      )}
+      </Card>
 
       <CustomerCreateDrawer
         open={createOpen}
         packages={packages}
+        ownPackages={ownPackages}
         onClose={() => setCreateOpen(false)}
         onCreated={actions.invalidateOverview}
       />
       <CustomerDetailDrawer
         customer={detail}
         packages={packages}
+        ownPackages={ownPackages}
         onClose={() => setDetail(null)}
       />
       <CustomerPackageDrawer
         customer={packageTarget}
         packages={packages}
+        ownPackages={ownPackages}
         onClose={() => setPackageTarget(null)}
       />
       <CustomerNamesDrawer

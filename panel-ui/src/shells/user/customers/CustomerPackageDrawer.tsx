@@ -8,14 +8,17 @@ import {
   type CustomerPackage,
   type ResellerCustomer,
 } from "../../../hooks/useResellerCustomers";
+import { packageOptionGroups } from "./packageOptions";
 
 export function CustomerPackageDrawer({
   customer,
   packages,
+  ownPackages,
   onClose,
 }: {
   customer: ResellerCustomer | null;
   packages: CustomerPackage[];
+  ownPackages: CustomerPackage[];
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -62,10 +65,13 @@ export function CustomerPackageDrawer({
           rules={[{ required: true }]}
         >
           <Select
-            options={packages.map((pkg) => ({
-              value: pkg.id,
-              label: `${pkg.name} — ${pkg.disk_quota_mb || "∞"} MB disk, ${pkg.bandwidth_quota_mb || "∞"} MB bandwidth`,
-            }))}
+            options={packageOptionGroups(
+              packages,
+              ownPackages,
+              (pkg) =>
+                `${pkg.name} — ${pkg.disk_quota_mb || "∞"} MB disk, ${pkg.bandwidth_quota_mb || "∞"} MB bandwidth`,
+              t,
+            )}
           />
         </Form.Item>
         <Button type="primary" onClick={() => void submit()}>

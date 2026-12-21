@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../apiClient";
+import type { ResellerPackage } from "./useResellerPackages";
 
 export type AdminReseller = {
   is_reseller: boolean;
@@ -7,6 +8,7 @@ export type AdminReseller = {
   quota: { max_accounts: number; max_disk_mb: number; max_bandwidth_mb: number };
   allocated: { accounts: number; disk_mb: number; bandwidth_mb: number };
   allowed_packages: { id: string; name: string; disk_quota_mb: number; bandwidth_quota_mb: number }[];
+  own_packages: ResellerPackage[];
   customers: { id: string; username: string | null; package_id: string | null; package_name: string | null; suspended: boolean; suspended_with_reseller: boolean }[];
 };
 
