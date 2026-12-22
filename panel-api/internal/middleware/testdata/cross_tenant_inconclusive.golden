@@ -48,6 +48,9 @@ PATCH /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden
 PATCH /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
+POST /api/v1/applications/:id/db-clean/apply  A=403 db_clean_admin_only  B=403 db_clean_admin_only
+POST /api/v1/applications/:id/db-clean/plan  A=403 db_clean_admin_only  B=403 db_clean_admin_only
+POST /api/v1/applications/:id/db-clean/undo  A=403 db_clean_admin_only  B=403 db_clean_admin_only
 POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/grants  A=400 invalid_request  B=400 invalid_request
