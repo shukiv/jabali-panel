@@ -38,7 +38,7 @@ Webmail's **Settings → Security** lets a mailbox create app passwords for its 
 
 Opening webmail from the panel signs in with a short-lived app password of the same kind, so the same rules apply to it.
 
-Stalwart API keys and passkeys are not available to mailboxes: `install_stalwart_apply` disables them on the built-in **User** role (next to the lockdown below), and the reconciler removes any API keys that exist. Stalwart checks both itself, so either would keep working after the panel changes the password, disables the mailbox or suspends its owner, and a passkey signs in without the password or the second factor.
+Stalwart API keys and passkeys are not available to mailboxes: `install_stalwart_apply` disables them on the built-in **User** role (next to the lockdown below), and the reconciler removes any API keys that exist. Stalwart checks both itself, so either would keep working after the panel changes the password, disables the mailbox or suspends its owner, and a passkey signs in without the password or the second factor. Booking pages, meeting polls and video meetings from Stalwart 1.3 are switched off for mailboxes in the same way: the panel and webmail offer none of them.
 
 ## Mail Domains
 

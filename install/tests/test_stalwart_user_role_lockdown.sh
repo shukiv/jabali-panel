@@ -2,11 +2,12 @@
 # install/tests/test_stalwart_user_role_lockdown.sh — GH #1581, Stalwart 1.1+.
 #
 # converge_stalwart_user_role_lockdown disables principal enumeration, API keys
-# and passkeys on Stalwart's built-in User role. Stalwart before 1.1 has no
-# passkeys and refuses the whole patch over their names (invalidPatch, "Invalid
-# key for object property"); only that refusal gets the set without them. Any
-# other failure keeps the role's current set, so a 1.1+ server that fails once
-# is never left with passkeys enabled by a fallback.
+# passkeys, and (1.3+) booking pages, meeting polls and video providers on
+# Stalwart's built-in User role. A Stalwart that does not know a permission name
+# refuses the whole patch (invalidPatch, "Invalid key for object property");
+# only that refusal steps the set down: without the 1.3 names (before 1.3), then
+# also without passkeys (before 1.1). Any other failure keeps the role's current
+# set, so a server that fails once is never left with a weaker set by a fallback.
 #
 # _stalwart_with_role_permissions starts Stalwart once with
 # STALWART_UPDATE_ROLE_PERMISSIONS=true and always unsets it, and a 1.x binary
@@ -44,7 +45,9 @@ _warn() { printf 'WARN %s\n' "$*" >>"$tmp/log"; }
 # Fake stalwart-cli: `query x:Role --json` prints the roles; `update` records
 # the patch and answers per FAKE_MODE:
 #   ok        every update succeeds
+#   v12       a patch naming sysBooking* is refused as Stalwart 1.1/1.2 does
 #   old       a patch naming sysPasskey* is refused as Stalwart 1.0 does
+#   v12down   as v12, then the second update fails for another reason (HTTP 503)
 #   down      the first update fails for another reason (HTTP 503)
 #   norole    no User role
 cat >"$tmp/cli" <<'CLI'
@@ -57,6 +60,13 @@ case "$1" in
   update)
     printf '%s %s\n' "$3" "$5" >>"$FAKE_DIR/updates"
     case "$FAKE_MODE" in
+      v12) if [[ "$5" == *sysBooking* ]]; then
+             printf 'error: invalidPatch\n  Invalid key for object property\n  Properties: disabledPermissions\nerror: update failed\n' >&2; exit 1
+           fi ;;
+      v12down) if [[ "$5" == *sysBooking* ]]; then
+             printf 'error: invalidPatch\n  Invalid key for object property\n  Properties: disabledPermissions\nerror: update failed\n' >&2; exit 1
+           fi
+           echo 'error: server returned HTTP 503' >&2; exit 1 ;;
       old) if [[ "$5" == *sysPasskey* ]]; then
              printf 'error: invalidPatch\n  Invalid key for object property\n  Properties: disabledPermissions\nerror: update failed\n' >&2; exit 1
            fi ;;
@@ -84,6 +94,10 @@ rc=$(run ok)
 [[ $(wc -l <"$tmp/updates") == 1 ]] || { echo "FAIL ok: want 1 update, got $(wc -l <"$tmp/updates")"; fail=1; }
 grep -q '^b .*"sysPasskeyCreate":true' "$tmp/updates" || { echo "FAIL ok: passkeys not disabled on role b"; cat "$tmp/updates"; fail=1; }
 grep -q '"jmapPrincipalQuery":true.*"sysApiKeyDestroy":true' "$tmp/updates" || { echo "FAIL ok: base set missing"; fail=1; }
+for n in sysBookingPageCreate sysBookingCreate sysBookingProfileUpdate calendarBookingPublish sysPollCreate sysPollResponseGet calendarPollInvite calendarPollPublicLink sysVideoProviderGet sysVideoProviderQuery taskBookingMessage taskPollMessage; do
+  grep -q "\"$n\":true" "$tmp/updates" || { echo "FAIL ok: first patch does not disable $n"; fail=1; }
+done
+grep -q '^OK .*booking pages, polls and video providers disabled' "$tmp/log" || { echo "FAIL ok: _ok line does not name the v13 set"; fail=1; }
 grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL ok: base set does not disable Principal/getAvailability"; fail=1; }
 if grep -q '"jmapPrincipalGet":true' "$tmp/updates"; then echo "FAIL 1.2.2: Principal/get must stay enabled"; fail=1; fi
 grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL 1.2.2: Principal/getAvailability not disabled"; fail=1; }
@@ -103,9 +117,21 @@ rc=$(run ok unreadable)
 grep -q '"jmapPrincipalGet":true' "$tmp/updates" || { echo "FAIL unreadable version: Principal/get not disabled"; fail=1; }
 grep -q '"jmapPrincipalGetAvailability":true' "$tmp/updates" || { echo "FAIL unreadable version: Principal/getAvailability not disabled"; fail=1; }
 
-rc=$(run old)
+rc=$(run v12)
+[[ "$rc" == 0 ]] || { echo "FAIL v12: rc $rc"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12: want full then base+passkeys (2 updates), got $(wc -l <"$tmp/updates")"; fail=1; }
+tail -1 "$tmp/updates" | grep -q sysBooking && { echo "FAIL v12: fallback still names booking permissions"; fail=1; }
+tail -1 "$tmp/updates" | grep -q '"sysPasskeyCreate":true' || { echo "FAIL v12: fallback dropped passkeys"; fail=1; }
+tail -1 "$tmp/updates" | grep -q '"sysApiKeyCreate":true' || { echo "FAIL v12: fallback lost the API-key lockdown"; fail=1; }
+grep -q '^OK .*passkeys disabled.*no booking pages' "$tmp/log" || { echo "FAIL v12: _ok line does not name the base+passkeys set"; fail=1; }
+
+rc=$(run v12down)
+[[ "$rc" == 1 ]] || { echo "FAIL v12down: rc $rc, want 1"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12down: a non-refusal failure on the second update must not step down further (updates: $(wc -l <"$tmp/updates"))"; fail=1; }
+
+rc=$(run old 1.0.2)
 [[ "$rc" == 0 ]] || { echo "FAIL old: rc $rc"; fail=1; }
-[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL old: want full then base (2 updates), got $(wc -l <"$tmp/updates")"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 3 ]] || { echo "FAIL old: want full, base+passkeys, base (3 updates), got $(wc -l <"$tmp/updates")"; fail=1; }
 tail -1 "$tmp/updates" | grep -q sysPasskey && { echo "FAIL old: fallback still names passkeys"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"sysApiKeyCreate":true' || { echo "FAIL old: fallback lost the API-key lockdown"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGetAvailability":true' || { echo "FAIL old: fallback lost Principal/getAvailability lockdown"; fail=1; }
@@ -115,6 +141,25 @@ rc=$(run old 0.16.27)
 [[ "$rc" == 0 ]] || { echo "FAIL old 0.16.27: rc $rc"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGet":true' || { echo "FAIL old 0.16.27: fallback lost Principal/get lockdown"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGetAvailability":true' || { echo "FAIL old 0.16.27: fallback lost Principal/getAvailability lockdown"; fail=1; }
+
+# A refusal on a release that should know the names means a wrong name: the
+# role is left more open than intended, so it is a warning and rc 1, not an _ok.
+rc=$(run v12 1.3.2)
+[[ "$rc" == 1 ]] || { echo "FAIL v12 on 1.3.2: rc $rc, want 1"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12 on 1.3.2: want 2 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^WARN .*NOT disabled' "$tmp/log" || { echo "FAIL v12 on 1.3.2: no 'NOT disabled' warning"; fail=1; }
+if grep -q '^OK ' "$tmp/log"; then echo "FAIL v12 on 1.3.2: _ok printed for a role left open"; fail=1; fi
+
+rc=$(run v12 1.2.2)
+[[ "$rc" == 0 ]] || { echo "FAIL v12 on 1.2.2: rc $rc, want 0"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12 on 1.2.2: want 2 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^OK .*no booking pages' "$tmp/log" || { echo "FAIL v12 on 1.2.2: no _ok line"; fail=1; }
+
+rc=$(run old 1.1.0)
+[[ "$rc" == 1 ]] || { echo "FAIL old on 1.1.0: rc $rc, want 1"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 3 ]] || { echo "FAIL old on 1.1.0: want 3 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^WARN .*passkeys are NOT disabled' "$tmp/log" || { echo "FAIL old on 1.1.0: no passkeys warning"; fail=1; }
+if grep -q '^OK ' "$tmp/log"; then echo "FAIL old on 1.1.0: _ok printed for a role left open"; fail=1; fi
 
 rc=$(run down)
 [[ "$rc" == 1 ]] || { echo "FAIL down: rc $rc, want 1"; fail=1; }
