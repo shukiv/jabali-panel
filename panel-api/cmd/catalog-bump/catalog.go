@@ -20,6 +20,9 @@ const (
 	// and the version field carries the resolved concrete version
 	// (6.44.1, 1.26.2). New release = the track tag's digest moving.
 	modeTrack
+	// modeDigestOnly: the tag is unversioned (latest, stable,
+	// version-YYYY-MM-DD) — same-tag digest refresh only, no bump.
+	modeDigestOnly
 )
 
 // appEntry is the classified state of one catalog app.yaml.
@@ -41,12 +44,49 @@ type appEntry struct {
 	Skip string
 }
 
+// sideImage is a literal image: line found in a compose.yml.tmpl.
+type sideImage struct {
+	AppSlug     string
+	ComposePath string
+	Ref         imageRef
+	ParseErr    string // non-empty when parseImageRef failed for this image
+	LineStart   int    // byte offset of the line start in compose content
+	LineEnd     int    // byte offset of the line end
+}
+
+// heldTrack is one entry under held_tracks: in app.yaml.
+type heldTrack struct {
+	AppSlug   string
+	Path      string // app.yaml path
+	Raw       string
+	Track     string
+	Version   string
+	Ref       imageRef
+	LineStart int
+	LineEnd   int
+}
+
+// sideHeldRow is a row in the side/held images report table.
+type sideHeldRow struct {
+	App    string
+	Image  string
+	Status string
+	Err    string
+}
+
 // The line patterns match top-level keys only, so a held track's indented
 // version and image_channel (GH #1956) are never read or rewritten.
 var (
 	imageChannelLineRe = regexp.MustCompile(`(?m)^image_channel: (\S+)$`)
 	versionLineRe      = regexp.MustCompile(`(?m)^version: "([^"]*)"$`)
 	trackLineRe        = regexp.MustCompile(`(?m)^track: "([^"]*)"$`)
+
+	// composeImageLineRe matches a compose image: line (may be indented).
+	composeImageLineRe = regexp.MustCompile(`(?m)^\s*image:\s*(\S+)\s*$`)
+	// heldImageChannelLineRe matches an indented image_channel: under held_tracks:.
+	heldImageChannelLineRe = regexp.MustCompile(`(?m)^\s+image_channel:\s*(\S+)\s*$`)
+	// heldTrackLineRe matches an indented track: and version: under held_tracks:.
+	heldTrackKVLineRe = regexp.MustCompile(`(?m)^(\s+)(?:-\s+)?(track|version):\s*"([^"]*)"\s*$`)
 )
 
 // classify decides, offline, whether an app.yaml is auto-bumpable. Every
@@ -78,7 +118,8 @@ func classify(slug, path, raw string) appEntry {
 
 	p, ok := parseTag(ref.Tag)
 	if !ok {
-		e.Skip = fmt.Sprintf("unversioned tag scheme %q — re-pin to a versioned tag to enable auto-bump", ref.Tag)
+		e.Skip = fmt.Sprintf("unversioned tag scheme %q — same-tag digest refresh only", ref.Tag)
+		e.Mode = modeDigestOnly
 		return e
 	}
 	e.TagP = p
@@ -158,4 +199,110 @@ func replaceInLine(raw string, re *regexp.Regexp, old, new string) (string, bool
 // dockerapp.onTrack, which the panel uses to pick an install's image.
 func onTrack(v, track string) bool {
 	return track != "" && (v == track || strings.HasPrefix(v, track+"."))
+}
+
+// collectHeldTracks parses held_tracks: from raw app.yaml content,
+// returning each track's image_channel line with its position.
+func collectHeldTracks(slug, appPath, raw string) []heldTrack {
+	matches := heldImageChannelLineRe.FindAllStringSubmatchIndex(raw, -1)
+	var tracks []heldTrack
+	for _, m := range matches {
+		refStr := raw[m[2]:m[3]]
+		ref, err := parseImageRef(refStr)
+		if err != nil {
+			tracks = append(tracks, heldTrack{
+				AppSlug: slug, Path: appPath, Raw: raw,
+				Ref:     imageRef{Tag: refStr},
+				Track:   findHeldTrackValue(raw, m[0], "track"),
+				Version: findHeldTrackValue(raw, m[0], "version"),
+			})
+			continue
+		}
+		t := findHeldTrackValue(raw, m[0], "track")
+		v := findHeldTrackValue(raw, m[0], "version")
+		tracks = append(tracks, heldTrack{
+			AppSlug:   slug,
+			Path:      appPath,
+			Raw:       raw,
+			Track:     t,
+			Version:   v,
+			Ref:       ref,
+			LineStart: m[0],
+			LineEnd:   m[1],
+		})
+	}
+	return tracks
+}
+
+// findHeldTrackValue scans backwards from pos in raw to find the indented
+// key: value line closest to pos.
+func findHeldTrackValue(raw string, pos int, key string) string {
+	all := heldTrackKVLineRe.FindAllStringSubmatchIndex(raw, -1)
+	var lastVal string
+	for _, m := range all {
+		if m[0] >= pos {
+			break
+		}
+		if raw[m[4]:m[5]] == key {
+			lastVal = raw[m[6]:m[7]]
+		}
+	}
+	return lastVal
+}
+
+// collectSideImages reads every compose.yml.tmpl under the catalog dir,
+// returning every literal image: line that is digest-pinned and not templated.
+func collectSideImages(entries []appEntry) []sideImage {
+	var images []sideImage
+	seen := map[string]string{} // compose path → raw content (read once)
+
+	for _, e := range entries {
+		composePath := filepath.Join(filepath.Dir(e.Path), "compose.yml.tmpl")
+		raw, ok := seen[composePath]
+		if !ok {
+			b, err := os.ReadFile(composePath)
+			if os.IsNotExist(err) {
+				seen[composePath] = ""
+				continue
+			}
+			if err != nil {
+				continue
+			}
+			raw = string(b)
+			seen[composePath] = raw
+		}
+		if raw == "" {
+			continue
+		}
+		allMatches := composeImageLineRe.FindAllStringSubmatchIndex(raw, -1)
+		for _, m := range allMatches {
+			refStr := raw[m[2]:m[3]]
+			if strings.Contains(refStr, "{{") {
+				continue
+			}
+			refStr = strings.Trim(refStr, `"`)
+			ref, err := parseImageRef(refStr)
+			if err != nil {
+				images = append(images, sideImage{
+					AppSlug: e.Slug, ComposePath: composePath,
+					Ref: imageRef{Tag: refStr}, ParseErr: err.Error(),
+					LineStart: m[0], LineEnd: m[1],
+				})
+				continue
+			}
+			images = append(images, sideImage{
+				AppSlug: e.Slug, ComposePath: composePath,
+				Ref: ref, LineStart: m[0], LineEnd: m[1],
+			})
+		}
+	}
+	return images
+}
+
+// rewriteImageChannelDigest replaces oldDigest with newDigest in the
+// image_channel line at [start,end) in raw.
+func rewriteImageChannelDigest(raw string, start, end int, oldDigest, newDigest string) string {
+	line := raw[start:end]
+	line = strings.Replace(line, oldDigest, newDigest, 1)
+	return raw[:start] + line + raw[end:]
 }

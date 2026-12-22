@@ -4,6 +4,11 @@
 # PR on the fixed branch catalog-auto-bump. A human reviews (major bumps are
 # flagged ⚠ in the table) and merges — nothing ships without review.
 #
+# The bump now also refreshes, same tag only, the digests of compose side
+# images, unversioned tags and held tracks. A reviewer should check the ⚠ rows
+# (held tracks touch app.yaml the bumper cannot fully validate, and unversioned
+# images change upstream without a version signal).
+#
 # Token: prefers the CATALOG_BUMP_TOKEN secret (fine-grained PAT, contents +
 # pull-requests write). With only the built-in GITHUB_TOKEN, GitHub fires no
 # CI on the bot's PR — the PR body then carries a loud warning and the PR

@@ -26,6 +26,8 @@ func (r result) action() string {
 	switch {
 	case r.Err != "":
 		return "❌ error: " + r.Err
+	case r.Mode == modeDigestOnly && r.NewTag != "" && r.Refresh:
+		s = "↻ digest refresh — ⚠ unversioned tag: check upstream changes before merging"
 	case r.Skip != "":
 		return "⏭ skipped: " + r.Skip
 	case r.NewTag == "":
@@ -55,8 +57,11 @@ func run(catalogDir string, dryRun bool, client *regClient, out *strings.Builder
 	var results []result
 	for _, e := range entries {
 		r := result{appEntry: e}
-		if e.Skip == "" {
+		switch {
+		case e.Skip == "":
 			r = checkApp(e, client, dryRun)
+		case e.Mode == modeDigestOnly:
+			r = checkAppDigest(e, client, dryRun)
 		}
 		if r.Err != "" {
 			hadErr = true
@@ -66,6 +71,18 @@ func run(catalogDir string, dryRun bool, client *regClient, out *strings.Builder
 		}
 		results = append(results, r)
 	}
+
+	sideRows, sideChanged, sideErr := processSideImages(client, entries, dryRun)
+	if sideErr {
+		hadErr = true
+	}
+	changed += sideChanged
+
+	heldRows, heldChanged, heldErr := processHeldTracks(client, entries, dryRun)
+	if heldErr {
+		hadErr = true
+	}
+	changed += heldChanged
 
 	fmt.Fprintf(out, "| App | Image tag | Version | Status |\n|---|---|---|---|\n")
 	for _, r := range results {
@@ -85,6 +102,25 @@ func run(catalogDir string, dryRun bool, client *regClient, out *strings.Builder
 			fmt.Fprintf(out, "| | | | ⚠ tag listing truncated at page cap — newest tag may be missed |\n")
 		}
 	}
+
+	if len(sideRows)+len(heldRows) > 0 {
+		fmt.Fprintf(out, "\n| App | Side / held image | Status |\n|---|---|---|\n")
+		for _, row := range sideRows {
+			status := row.Status
+			if row.Err != "" {
+				status = "❌ error: " + row.Err
+			}
+			fmt.Fprintf(out, "| %s | %s | %s |\n", row.App, row.Image, status)
+		}
+		for _, row := range heldRows {
+			status := row.Status
+			if row.Err != "" {
+				status = "❌ error: " + row.Err
+			}
+			fmt.Fprintf(out, "| %s | %s | %s |\n", row.App, row.Image, status)
+		}
+	}
+
 	return changed, hadErr, nil
 }
 
@@ -162,6 +198,161 @@ func checkApp(e appEntry, client *regClient, dryRun bool) result {
 		r.NewTag, r.NewVersion, r.NewDigest = "", "", ""
 	}
 	return r
+}
+
+// checkAppDigest handles modeDigestOnly entries: same-tag digest refresh
+// for unversioned tag schemes (latest, stable, version-YYYY-MM-DD).
+func checkAppDigest(e appEntry, client *regClient, dryRun bool) result {
+	r := result{appEntry: e}
+	liveDigest, err := client.digest(e.Ref.Host, e.Ref.Repo, e.Ref.Tag)
+	if err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	if liveDigest == e.Ref.Digest {
+		return r
+	}
+	r.NewTag = e.Ref.Tag
+	r.NewVersion = e.Version
+	r.NewDigest = liveDigest
+	r.Refresh = true
+	if dryRun {
+		return r
+	}
+	rewritten, err := rewriteAppYaml(e.Raw, e, e.Ref.Tag, e.Version, liveDigest)
+	if err == nil {
+		err = os.WriteFile(e.Path, []byte(rewritten), 0o644)
+	}
+	if err != nil {
+		r.Err = err.Error()
+		r.NewTag, r.NewVersion, r.NewDigest = "", "", ""
+	}
+	return r
+}
+
+// processSideImages checks every side image in compose.yml.tmpl files and,
+// on a moved digest, rewrites the compose line. Results are cached by
+// host/repo/tag so the same ref in many apps is looked up once.
+func processSideImages(client *regClient, entries []appEntry, dryRun bool) (rows []sideHeldRow, changed int, hadErr bool) {
+	images := collectSideImages(entries)
+	digestCache := map[string]string{}    // host/repo:tag → live digest
+	composeContent := map[string]string{} // path → raw (loaded lazily)
+	composeDirty := map[string]bool{}     // path → needs write
+	fileContent := map[string]string{}    // path → latest (after in-memory edits)
+
+	for _, img := range images {
+		if img.ParseErr != "" {
+			rows = append(rows, sideHeldRow{App: img.AppSlug, Image: img.Ref.Tag, Err: img.ParseErr})
+			hadErr = true
+			continue
+		}
+		displayName := img.Ref.Host + "/" + img.Ref.Repo + ":" + img.Ref.Tag
+		key := displayName
+		newDigest, ok := digestCache[key]
+		if !ok {
+			d, err := client.digest(img.Ref.Host, img.Ref.Repo, img.Ref.Tag)
+			if err != nil {
+				rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Err: err.Error()})
+				hadErr = true
+				continue
+			}
+			newDigest = d
+			digestCache[key] = d
+		}
+		if newDigest == img.Ref.Digest {
+			rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Status: "✅ up to date"})
+			continue
+		}
+		rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Status: "↻ digest refresh"})
+		changed++
+		if dryRun {
+			continue
+		}
+		raw, ok := fileContent[img.ComposePath]
+		if !ok {
+			raw, ok = composeContent[img.ComposePath]
+			if !ok {
+				b, err := os.ReadFile(img.ComposePath)
+				if err != nil {
+					continue
+				}
+				raw = string(b)
+				composeContent[img.ComposePath] = raw
+			}
+		}
+		raw = rewriteImageChannelDigest(raw, img.LineStart, img.LineEnd, img.Ref.Digest, newDigest)
+		fileContent[img.ComposePath] = raw
+		composeDirty[img.ComposePath] = true
+	}
+
+	for p := range composeDirty {
+		if dryRun {
+			continue
+		}
+		os.WriteFile(p, []byte(fileContent[p]), 0o644)
+	}
+	return rows, changed, hadErr
+}
+
+// processHeldTracks checks each held track's image_channel for a moved
+// digest and rewrites only the indented image_channel line.
+func processHeldTracks(client *regClient, entries []appEntry, dryRun bool) (rows []sideHeldRow, changed int, hadErr bool) {
+	digestCache := map[string]string{}
+	appFiles := map[string]struct{}{} // paths already processed
+
+	for _, e := range entries {
+		if _, seen := appFiles[e.Path]; seen {
+			continue
+		}
+		appFiles[e.Path] = struct{}{}
+
+		b, err := os.ReadFile(e.Path)
+		if err != nil {
+			continue
+		}
+		raw := string(b)
+		tracks := collectHeldTracks(e.Slug, e.Path, raw)
+		if len(tracks) == 0 {
+			continue
+		}
+
+		orig := raw
+		for _, ht := range tracks {
+			displayName := ht.Ref.Host + "/" + ht.Ref.Repo + ":" + ht.Ref.Tag
+			if ht.Ref.Digest == "" {
+				rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: ht.Ref.Tag, Err: "held track image not digest-pinned"})
+				hadErr = true
+				continue
+			}
+			key := displayName
+			newDigest, ok := digestCache[key]
+			if !ok {
+				d, err := client.digest(ht.Ref.Host, ht.Ref.Repo, ht.Ref.Tag)
+				if err != nil {
+					rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: displayName, Err: err.Error()})
+					hadErr = true
+					continue
+				}
+				newDigest = d
+				digestCache[key] = d
+			}
+			label := displayName + " (held track " + ht.Track + ")"
+			if newDigest == ht.Ref.Digest {
+				rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Status: "✅ up to date"})
+				continue
+			}
+			rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Status: "↻ digest refresh (held track " + ht.Track + ") — version field left as-is; verify manually"})
+			changed++
+			if dryRun {
+				continue
+			}
+			raw = rewriteImageChannelDigest(raw, ht.LineStart, ht.LineEnd, ht.Ref.Digest, newDigest)
+		}
+		if raw != orig && !dryRun {
+			os.WriteFile(e.Path, []byte(raw), 0o644)
+		}
+	}
+	return rows, changed, hadErr
 }
 
 // tagOnTrack reports whether a tag's version core is on the track.
