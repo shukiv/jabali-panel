@@ -44,9 +44,6 @@ func (e Effects) hasUnsupported() string {
 	if e.Cron {
 		return "cron"
 	}
-	if e.SiteOffline {
-		return "site_offline"
-	}
 	if e.Docker {
 		return "docker"
 	}
@@ -83,6 +80,10 @@ type Deps struct {
 	Users          UsersRepo
 	Log            *slog.Logger
 	Apply          func(ctx context.Context) []string
+	// SiteOffline takes the account's domains and apps offline; SiteOnline
+	// brings back what only the containment held. See NewSiteEffects.
+	SiteOffline func(ctx context.Context, userID string) []string
+	SiteOnline  func(ctx context.Context, userID string) []string
 }
 
 func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest) (Result, error) {
@@ -153,6 +154,7 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 	} else {
 		warnings = []string{"apply_skipped: not wired"}
 	}
+	warnings = append(warnings, siteOffline(ctx, d, req.Effects, user.ID)...)
 
 	return Result{Containment: result, Warnings: warnings}, nil
 }
@@ -178,6 +180,8 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		return Result{}, fmt.Errorf("clear containment effects: %w", err)
 	}
 
+	siteWarns := siteOnline(ctx, d, effects, user.ID)
+
 	if released {
 		var warnings []string
 		if d.Apply != nil {
@@ -185,12 +189,12 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		} else {
 			warnings = []string{"apply_skipped: not wired"}
 		}
-		return Result{Released: true, Warnings: warnings}, nil
+		return Result{Released: true, Warnings: append(warnings, siteWarns...)}, nil
 	}
 
 	if effects == nil {
 		// Not contained; nothing to do.
-		return Result{}, nil
+		return Result{Warnings: siteWarns}, nil
 	}
 
 	// Partial release — fetch the remaining row.
@@ -209,7 +213,7 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		warnings = []string{"apply_skipped: not wired"}
 	}
 
-	return Result{Containment: row, Warnings: warnings}, nil
+	return Result{Containment: row, Warnings: append(warnings, siteWarns...)}, nil
 }
 
 func Get(ctx context.Context, d Deps, userID string) (*models.AccountContainment, error) {
