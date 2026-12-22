@@ -88,7 +88,7 @@ func TestContain_SiteOfflineRunsItsSteps(t *testing.T) {
 	site, dom, apps, _ := newSite(false)
 	off, on := NewSiteEffects(site)
 	repo := newMemContainmentRepo()
-	d := Deps{Containments: repo, SiteOffline: off, SiteOnline: on}
+	d := Deps{Containments: repo, SiteOffline: off, SiteOnline: on, Apply: func(context.Context) []string { return nil }}
 	u := mustUser("alice", 1000, false)
 
 	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{SiteOffline: true}, Source: "manual"})

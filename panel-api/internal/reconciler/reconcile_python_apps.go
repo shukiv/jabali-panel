@@ -72,6 +72,11 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 	if user.Suspended {
 		return
 	}
+	// A contained app stays stopped the same way: the containment starts it
+	// again when it is lifted.
+	if app.ContainStopped {
+		return
+	}
 
 	// JAB-164: one-shot framework scaffold (starter project + pinned deps +
 	// generated secrets) before the first apply. Gated on scaffolded_at so it

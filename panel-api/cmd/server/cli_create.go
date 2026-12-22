@@ -15,6 +15,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -313,7 +314,8 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 		Ports:        repository.NewPortAllocationRepository(sharedDB),
 		// GH #1816: the CLI acts as admin, so its creates are verified; the
 		// switch only decides whether the method is admin or policy_off.
-		Ownership: repository.NewDomainOwnershipRepository(sharedDB),
+		Ownership:    repository.NewDomainOwnershipRepository(sharedDB),
+		Containments: repository.NewAccountContainmentRepository(sharedDB),
 	}
 	// The port probe is only needed for an explicit port. Assign the agent only
 	// when the pointer is set: a nil *agent.Client in the interface would pass
@@ -438,6 +440,8 @@ func cliCreateError(err error, in cliDomainInput, owner *models.User) error {
 		return err // resolveUser's own message
 	case errors.Is(err, domainops.ErrAdminCannotHost):
 		return fmt.Errorf("admin users cannot host domains — create a regular user")
+	case errors.Is(err, containops.ErrAccountContained):
+		return fmt.Errorf("user %q: %w", ownerID, err)
 	case errors.Is(err, domainops.ErrOwnerSuspended):
 		return fmt.Errorf("user %q is suspended — unsuspend before adding domains", ownerID)
 	case errors.Is(err, domainops.ErrOwnerNoUsername):

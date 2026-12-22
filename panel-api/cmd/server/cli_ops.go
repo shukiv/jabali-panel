@@ -10,6 +10,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -199,6 +200,11 @@ func setDomainEnabledDirect(ctx context.Context, domainID string, enabled bool) 
 			return nil, fmt.Errorf("domain %q not found", domainID)
 		}
 		return nil, fmt.Errorf("lookup domain: %w", err)
+	}
+	if enabled && !d.IsEnabled {
+		if err := containops.CheckDomainEnable(ctx, repository.NewAccountContainmentRepository(sharedDB), d); err != nil {
+			return nil, fmt.Errorf("domain %q: %w", d.Name, err)
+		}
 	}
 	d.IsEnabled = enabled
 	d.UpdatedAt = time.Now().UTC()

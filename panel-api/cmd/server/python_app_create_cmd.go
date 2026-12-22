@@ -19,6 +19,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
@@ -235,6 +236,9 @@ func newPythonAppCreateCmd() *cobra.Command {
 			port, err := repo.FindFreeLoopbackPort(ctx)
 			if err != nil {
 				return fmt.Errorf("allocate loopback port: %w", err)
+			}
+			if err := containops.CheckSiteOnline(ctx, repository.NewAccountContainmentRepository(sharedDB), dom.UserID); err != nil {
+				return fmt.Errorf("domain %s: %w", dom.Name, err)
 			}
 			app := &models.PythonApp{
 				ID:            ulid.Make().String(),

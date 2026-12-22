@@ -18,6 +18,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -29,13 +30,16 @@ import (
 // PythonAppHandlerConfig wires the Python Application Manager endpoints
 // (ADR-0131 / GH #203).
 type PythonAppHandlerConfig struct {
-	Apps       repository.PythonAppRepository
-	Domains    repository.DomainRepository
-	Users      repository.UserRepository
-	Packages   repository.PackageRepository
-	Settings   repository.ServerSettingsRepository
-	Agent      agent.AgentInterface
-	Reconciler interface{ Schedule(id string) }
+	Apps    repository.PythonAppRepository
+	Domains repository.DomainRepository
+	// Containments refuses to create, start or restart an app while the
+	// owner's containment holds the account's sites offline.
+	Containments repository.AccountContainmentRepository
+	Users        repository.UserRepository
+	Packages     repository.PackageRepository
+	Settings     repository.ServerSettingsRepository
+	Agent        agent.AgentInterface
+	Reconciler   interface{ Schedule(id string) }
 	// Catalog is the JAB-164 framework marketplace (optional). Drives
 	// GET /frameworks and the framework-driven create path.
 	Catalog *pyframeworks.Catalog
@@ -413,6 +417,11 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 		return
 	}
 
+	if err := containops.CheckSiteOnline(ctx, h.cfg.Containments, domain.UserID); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+		return
+	}
+
 	// Resolve app_root under the OWNER's home. The "App directory" field is
 	// documented as a path under your home, so a bare "test" (or a rooted
 	// "/test") must land at /home/<user>/test — NOT at the filesystem root,
@@ -573,6 +582,12 @@ func (h *pythonAppHandler) control(c *gin.Context) {
 	if req.Action != "stop" && h.ownerSuspended(c.Request.Context(), app.UserID) {
 		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its apps stay stopped until the suspension is lifted"})
 		return
+	}
+	if req.Action != "stop" {
+		if err := containops.CheckAppStart(c.Request.Context(), h.cfg.Containments, app); err != nil {
+			c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+			return
+		}
 	}
 	raw, err := h.cfg.Agent.Call(c.Request.Context(), "app.python.control", map[string]any{"app_id": app.ID, "action": req.Action})
 	if err != nil {

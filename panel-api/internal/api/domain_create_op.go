@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -211,6 +212,8 @@ func createDomainOpError(err error) *createDomainError {
 		return &createDomainError{http.StatusInternalServerError, "internal", ""}
 	case errors.Is(err, domainops.ErrAdminCannotHost):
 		return &createDomainError{http.StatusBadRequest, "admin_cannot_host", "admin users are panel-only — create a regular user to host domains"}
+	case errors.Is(err, containops.ErrAccountContained):
+		return &createDomainError{http.StatusConflict, "account_contained", err.Error()}
 	case errors.Is(err, domainops.ErrOwnerSuspended):
 		return &createDomainError{http.StatusConflict, "user_suspended", "user is suspended — unsuspend before adding domains"}
 	case errors.Is(err, domainops.ErrDomainQuotaExceeded):
@@ -268,6 +271,7 @@ func createDomainOp(ctx context.Context, h *domainHandler, in createDomainInput)
 		Ports:                 h.cfg.PortAllocations,
 		Agent:                 h.cfg.Agent,
 		Ownership:             ownershipPolicy(h.cfg.DomainOwnership),
+		Containments:          h.cfg.Containments,
 	}, h.createDomainHooks(in.SkipInlineSSL), domainops.CreateInput{
 		OwnerID:          in.OwnerID,
 		Name:             in.Name,
