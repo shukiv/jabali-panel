@@ -38,7 +38,6 @@ The slice holds **everything** the account runs: PHP-FPM masters and workers, Py
 - each Python app: at least 4 (a gunicorn or uvicorn master plus 3 workers), more if the app starts threads;
 - each Node.js app: about 7 (node starts worker threads), or about 19 for the `npm` app type, which keeps npm running next to the app;
 - a Python or Node.js app's build while it runs: pip or npm and the processes it starts;
-
 - cron jobs while they run.
 
 Lowering the limit does not stop processes that are already running; it only stops new ones from starting. When the slice is full, systemd logs `Failed to spawn executor: Resource temporarily unavailable`, PHP-FPM pools, Python apps and Node.js apps fail to start, and running on-demand pools time out because they cannot start a worker. The pool's or app's error then says the account has reached its Max tasks limit and shows the count. To check by hand:

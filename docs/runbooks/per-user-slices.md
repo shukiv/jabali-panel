@@ -20,18 +20,20 @@ accounting, cgroup limits, and slice-wide kills work:
 - **PHP-FPM master + workers** — started by `jabali-fpm@<user>.service`,
   placed in the slice via the unit drop-in at
   `/etc/systemd/system/jabali-fpm@<user>.service.d/slice.conf`.
-- **Interactive shells** — SSH logins, `su <user>`, `sudo -u <user>`.
-  The per-user systemd manager is deliberately not used: `user.slice.ensure`
-  disables linger, masks `user@<uid>.service` to `/dev/null`, and removes
-  the login drop-in at `/etc/systemd/system/user@<uid>.service.d/jabali.conf`.
 - **Panel cron jobs** — system units `jabali-cron-<id>.service` with
   `User=<user>` and `Slice=jabali-user-<user>.slice`.
 
 ## What's NOT captured
 
+- **Interactive shells** — SSH logins, `su <user>`, `sudo -u <user>`:
+  logind places them in `user-<uid>.slice/session-N.scope`, not in
+  `jabali-user-<user>.slice`. Accounts run no per-user systemd manager:
+  `user.slice.ensure` disables linger, masks `user@<uid>.service` to
+  `/dev/null` and removes the old drop-in
+  `/etc/systemd/system/user@<uid>.service.d/jabali.conf`.
 - **Traditional crontabs** — lines under `/var/spool/cron/crontabs/<user>`
-  are executed by `cron.service` (part of `system.slice`), not by the
-  user's manager. They run as `<user>` for permissions but escape the
+  are executed by `cron.service` (part of `system.slice`), not by a
+  panel cron unit. They run as `<user>` for permissions but escape the
   slice hierarchy, so their memory/CPU usage counts against system.slice
   instead.
 - **CGI / mod_php processes** — Jabali doesn't run these, but if you bolt

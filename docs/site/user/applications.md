@@ -26,6 +26,9 @@ The list shows every install: app, version, install path, last update, install s
 Per-row actions:
 
 - **Open Admin** — single-click sign-in to the app's admin panel via the self-deleting magic SSO file (60-second TTL).
+- **Clone** — currently WordPress-only. Other apps support clone via manual file copy + DB dump + URL search-replace.
+- **Delete** — destructive. Removes the install directory, drops the DB and DB user, removes the install record. Asks twice.
+
 ## What if my app is not in the list
 
 The application registry is fixed at panel-release time (extending it requires a code change and a release). For apps not in the list, install manually:
