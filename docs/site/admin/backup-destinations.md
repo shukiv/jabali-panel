@@ -28,6 +28,10 @@ Backups → Destinations. The list of repositories the panel can write restic sn
 
 Each destination's restic repository password is stored AES-256-GCM-sealed on its row in the panel database. A destination whose password was never rotated uses the shared legacy password file. The UI never shows the password, and restic cannot read snapshots without it. To get a copy for emergency recovery, rotate it: `jabali backup destination rotate-password <id-or-name>` re-keys the repository, keeps every snapshot readable, and prints the new password once. Backups, restores and the nightly retention sweep all use the destination's own password from then on.
 
+## Credentials
+
+Backend credentials (access keys, secrets) are stored in files the panel writes and reads itself. Variables that change how programs run (PATH, HOME, LD_*, BASH_ENV, …) and restic's own password/repository variables are refused, because the panel sets those itself.
+
 ## Multi-destination by schedule
 
 A schedule may target multiple destinations. Restic writes to each in turn. Bandwidth and storage cost are paid once per destination; deduplication happens per repository, not across repositories.

@@ -5,20 +5,25 @@
 // agent command.
 //
 // Commands:
-//   backup.dest.creds_write   — atomic write of <id>.env (0600 root:root)
-//   backup.dest.creds_delete  — remove <id>.env
+//
+//	backup.dest.creds_write   — atomic write of <id>.env (0600 root:root)
+//	backup.dest.creds_delete  — remove <id>.env
 package commands
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
-const credsDir = "/etc/jabali-panel/restic-remotes"
+// A var so tests can move it.
+var credsDir = "/etc/jabali-panel/restic-remotes"
 
 type credsWriteParams struct {
 	DestID string            `json:"dest_id"`
@@ -43,6 +48,9 @@ func backupDestCredsWriteHandler(ctx context.Context, raw json.RawMessage) (any,
 	for k, v := range p.Env {
 		if !validCredsKey(k) {
 			return nil, fmt.Errorf("invalid_arg: bad env key %q", k)
+		}
+		if credsKeyDenied(k) {
+			return nil, fmt.Errorf("invalid_arg: env key %q is not allowed", k)
 		}
 		if strings.ContainsAny(v, "\n\r") {
 			return nil, fmt.Errorf("invalid_arg: env value for %q contains newline", k)
@@ -128,6 +136,81 @@ func validCredsKey(k string) bool {
 		}
 	}
 	return true
+}
+
+var deniedCredsKeys = map[string]bool{
+	"PATH":                    true,
+	"HOME":                    true,
+	"IFS":                     true,
+	"ENV":                     true,
+	"BASH_ENV":                true,
+	"SHELLOPTS":               true,
+	"PS4":                     true,
+	"GCONV_PATH":              true,
+	"TMPDIR":                  true,
+	"XDG_CACHE_HOME":          true,
+	"XDG_CONFIG_HOME":         true,
+	"RESTIC_PASSWORD":         true,
+	"RESTIC_PASSWORD_FILE":    true,
+	"RESTIC_PASSWORD_COMMAND": true,
+	"RESTIC_REPOSITORY":       true,
+	"RESTIC_REPOSITORY_FILE":  true,
+	"RESTIC_CACHE_DIR":        true,
+}
+
+func credsKeyDenied(k string) bool {
+	if deniedCredsKeys[k] {
+		return true
+	}
+	if strings.HasPrefix(k, "LD_") {
+		return true
+	}
+	return false
+}
+
+func bkLoadCredsEnv(path string) ([]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	base := filepath.Base(path)
+	if !strings.HasSuffix(base, ".env") {
+		return nil, fmt.Errorf("credentials_ref is not a destination credentials file")
+	}
+	id := base[:len(base)-4]
+	if !isValidULID(id) {
+		return nil, fmt.Errorf("credentials_ref is not a destination credentials file")
+	}
+	want := filepath.Join(credsDir, id+".env")
+	if path != want {
+		return nil, fmt.Errorf("credentials_ref is not a destination credentials file")
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("credentials_ref is not a destination credentials file")
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("credentials_ref is not a destination credentials file")
+	}
+	lines, err := backup.LoadEnvFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("load credentials: %w", err)
+	}
+	var out []string
+	for _, l := range lines {
+		k, _, ok := strings.Cut(l, "=")
+		if !ok {
+			continue
+		}
+		if credsKeyDenied(k) {
+			slog.Warn("backup credentials: ignored a variable that changes how programs run", "key", k, "path", path)
+			continue
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 func init() {

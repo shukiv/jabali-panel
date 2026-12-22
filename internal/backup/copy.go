@@ -64,14 +64,16 @@ func LoadEnvFile(path string) ([]string, error) {
 	}
 	defer f.Close()
 	var out []string
+	lineNo := 0
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if !strings.Contains(line, "=") {
-			return nil, fmt.Errorf("env file %s: line %q missing '='", path, line)
+			return nil, fmt.Errorf("env file %s: line %d has no '='", path, lineNo)
 		}
 		out = append(out, line)
 	}
@@ -84,10 +86,11 @@ func LoadEnvFile(path string) ([]string, error) {
 // Copy runs `restic copy` from the configured source to the destination.
 // Reuses the package's Runner abstraction so tests can intercept.
 //
-// CommandLine: `restic --repo <FromRepo> --password-file <FromPwFile> \
-//                copy --from-repo=<repo> ...` is the older syntax;
-//                modern restic uses `restic -r <to> --password-file=<to-pw>
-//                copy --from-repo=<from> --from-password-file=<from-pw>`.
+//	CommandLine: `restic --repo <FromRepo> --password-file <FromPwFile> \
+//	               copy --from-repo=<repo> ...` is the older syntax;
+//	               modern restic uses `restic -r <to> --password-file=<to-pw>
+//	               copy --from-repo=<from> --from-password-file=<from-pw>`.
+//
 // We use the modern form: source is the --from-* set; destination is
 // the primary --repo + --password-file.
 func Copy(ctx context.Context, runner Runner, opts CopyOpts, extraEnv []string) ([]byte, []byte, error) {

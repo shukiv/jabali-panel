@@ -35,7 +35,7 @@ func backupDestTestHandler(ctx context.Context, raw json.RawMessage) (any, error
 	}
 	var extraEnv []string
 	if p.CredentialsRef != "" {
-		env, err := backup.LoadEnvFile(p.CredentialsRef)
+		env, err := bkLoadCredsEnv(p.CredentialsRef)
 		if err != nil {
 			return nil, fmt.Errorf("creds_load_failed: %w", err)
 		}
