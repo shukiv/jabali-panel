@@ -26,7 +26,7 @@ A single transactional `UPDATE` against `users`, plus a Kratos call if identity 
 
 - Domains owned by the user are not modified.
 - Mailboxes owned by the user are not modified.
-- The username does not change here; **Rename** on the user's row renames it in place (Linux account, home, docroots, databases and cron job commands).
+- The username does not change here; **Rename username** on the user's row renames it in place (Linux account, home, docroots, databases and cron job commands).
 
 ## Audit
 
