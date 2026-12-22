@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -153,10 +154,14 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		}
 	}
 	if dirExists && len(released) > 0 {
-		_ = runSetfaclRemove(ctx, containResolverResolveDir, released)
+		if err := runSetfaclRemove(ctx, containResolverResolveDir, released); err != nil {
+			aclErr = err
+		}
 	}
 	if sockExists && len(released) > 0 {
-		_ = runSetfaclRemove(ctx, containResolverResolveSock, released)
+		if err := runSetfaclRemove(ctx, containResolverResolveSock, released); err != nil {
+			aclErr = err
+		}
 	}
 
 	// Step 3: D-Bus policy.
@@ -245,30 +250,39 @@ func writeContainList(uids []uint32) error {
 }
 
 func writeAtomicSync(path string, data []byte, mode os.FileMode) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".jabali-tmp-*")
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
 		return err
 	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
 		return err
 	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		os.Remove(tmp)
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 func runSetfaclModify(ctx context.Context, path string, uids []uint32) error {

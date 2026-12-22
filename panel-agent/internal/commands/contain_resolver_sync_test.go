@@ -18,7 +18,6 @@ import (
 
 func setupContainResolverTest(t *testing.T) (string, *[]string) {
 	t.Helper()
-	requireHostMutationAllowed(t)
 
 	dir := t.TempDir()
 
@@ -510,8 +509,6 @@ func TestContainResolverSync_DropinWrittenOnce(t *testing.T) {
 }
 
 func TestContainResolverSync_ScriptContent(t *testing.T) {
-	requireHostMutationAllowed(t)
-
 	dir := t.TempDir()
 	listPath := filepath.Join(dir, "list")
 	aclDir := filepath.Join(dir, "resolve-dir")
@@ -656,13 +653,11 @@ func TestContainResolverSync_ScriptGenerated(t *testing.T) {
 }
 
 func TestContainResolverSync_ReservedUserRejected(t *testing.T) {
-	oldLookup, oldLoginDefs := currentOwnedUID, loginDefsPath
-	defs := filepath.Join(t.TempDir(), "login.defs")
-	require.NoError(t, os.WriteFile(defs, []byte("UID_MIN 1000\n"), 0600))
-	loginDefsPath = defs
-	t.Cleanup(func() { currentOwnedUID, loginDefsPath = oldLookup, oldLoginDefs })
+	setupContainResolverTest(t)
 
+	oldLookup := currentOwnedUID
 	currentOwnedUID = func(ctx context.Context, username string) (uint32, error) { return 1001, nil }
+	t.Cleanup(func() { currentOwnedUID = oldLookup })
 
 	params := containResolverSyncParams{
 		Users: []containResolverSyncUser{
@@ -780,4 +775,57 @@ func TestContainResolverSync_DropinChangedByScriptOnlyStillTriggersReload(t *tes
 	assert.True(t, resp.DropinChanged, "script was new, dropin unchanged → DropinChanged should be true")
 	assert.False(t, crHasCall(*calls, "systemctl daemon-reload"),
 		"daemon-reload should not run when only the script changed, only when the drop-in was written")
+}
+
+func TestContainResolverSync_HelperSetsAllTempPaths(t *testing.T) {
+	dir, _ := setupContainResolverTest(t)
+
+	assert.True(t, strings.HasPrefix(containResolverListPath, dir), "containResolverListPath=%q not under %q", containResolverListPath, dir)
+	assert.True(t, strings.HasPrefix(containResolverPolicyPath, dir), "containResolverPolicyPath=%q not under %q", containResolverPolicyPath, dir)
+	assert.True(t, strings.HasPrefix(containResolverScriptDir, dir), "containResolverScriptDir=%q not under %q", containResolverScriptDir, dir)
+	assert.True(t, strings.HasPrefix(containResolverScriptPath, dir), "containResolverScriptPath=%q not under %q", containResolverScriptPath, dir)
+	assert.True(t, strings.HasPrefix(containResolverDropinDir, dir), "containResolverDropinDir=%q not under %q", containResolverDropinDir, dir)
+	assert.True(t, strings.HasPrefix(containResolverDropinPath, dir), "containResolverDropinPath=%q not under %q", containResolverDropinPath, dir)
+	assert.True(t, strings.HasPrefix(containResolverResolveDir, dir), "containResolverResolveDir=%q not under %q", containResolverResolveDir, dir)
+	assert.True(t, strings.HasPrefix(containResolverResolveSock, dir), "containResolverResolveSock=%q not under %q", containResolverResolveSock, dir)
+}
+
+func TestContainResolverSync_SetfaclRemoveError(t *testing.T) {
+	_, pcalls := setupContainResolverTest(t)
+	ensureResolvePaths(t)
+
+	params := containResolverSyncParams{
+		Users: []containResolverSyncUser{
+			{UID: 1001, Username: "alice"},
+			{UID: 1002, Username: "bob"},
+		},
+	}
+	_, err := callContainResolverSync(t, params)
+	require.Nil(t, err)
+	*pcalls = nil
+
+	oldExec := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		*pcalls = append(*pcalls, name+" "+strings.Join(args, " "))
+		if name == "setfacl" && len(args) > 0 && args[0] == "-x" {
+			return exec.CommandContext(ctx, "false")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	t.Cleanup(func() { execCommandContext = oldExec })
+
+	params.Users = []containResolverSyncUser{
+		{UID: 1001, Username: "alice"},
+	}
+	_, ae := callContainResolverSync(t, params)
+	require.NotNil(t, ae)
+	assert.Equal(t, agentwire.CodeInternal, ae.Code)
+	assert.Contains(t, ae.Message, "setfacl failed")
+
+	listContent, _ := os.ReadFile(containResolverListPath)
+	assert.Equal(t, "1001\n", string(listContent), "list file should be written even when setfacl -x fails")
+	_, pe := os.Stat(containResolverPolicyPath)
+	assert.NoError(t, pe, "policy file should be written even when setfacl -x fails")
+	_, de := os.Stat(containResolverDropinPath)
+	assert.NoError(t, de, "dropin should be written even when setfacl -x fails")
 }
