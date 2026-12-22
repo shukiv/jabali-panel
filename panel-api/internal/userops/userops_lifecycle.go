@@ -852,7 +852,7 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		if d.UserTeardowns == nil {
 			return fmt.Errorf("%w: user teardown repository is not wired", ErrInternal)
 		}
-		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID); err != nil {
+		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID, nil); err != nil {
 			return fmt.Errorf("%w: delete user row and queue OS teardown: %v", ErrInternal, err)
 		}
 	} else if err := d.Users.Delete(ctx, id); err != nil {

@@ -466,7 +466,7 @@ func (r *cascadeTeardowns) waitDone(t *testing.T) {
 	}
 }
 
-func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32) error {
+func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32, _ *repository.TeardownContainment) error {
 	r.deleteAndEnsureCalled = true
 	return nil
 }

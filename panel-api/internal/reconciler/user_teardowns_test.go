@@ -22,7 +22,7 @@ type userTeardownRepoFake struct {
 	attempts []string
 }
 
-func (f *userTeardownRepoFake) DeleteUserAndEnsure(context.Context, string, string, uint32) error {
+func (f *userTeardownRepoFake) DeleteUserAndEnsure(context.Context, string, string, uint32, *repository.TeardownContainment) error {
 	return nil
 }
 func (f *userTeardownRepoFake) List(context.Context) ([]models.UserTeardown, error) {
