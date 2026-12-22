@@ -33,25 +33,21 @@ var (
 // 1000s/sec) and persists per-tick delta as drop_count_24h. The column
 // name is historical; the value is "drops since last tick" which is
 // what the burst-source signal cares about.
-func (r *Reconciler) reconcileUserEgress(ctx context.Context) {
+func (r *Reconciler) reconcileUserEgress(ctx context.Context) []string {
 	if r.userEgressPolicies == nil {
-		return
+		return nil
 	}
 	r.seedUserEgressPolicies(ctx)
 	policies, err := r.userEgressPolicies.ListAllForReconcile(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list policies", "error", err)
-		return
+		return nil
 	}
 	defaults := r.readUserEgressDefaults(ctx)
 	if len(policies) == 0 {
-		// No policies yet — emit an empty table so any prior table on
-		// disk gets cleared. This costs one nft reload per tick on a
-		// fresh install but keeps state convergent (DB is truth).
-		r.applyUserEgress(ctx, nil, defaults)
-		return
+		return r.applyUserEgress(ctx, nil, defaults)
 	}
-	r.applyUserEgress(ctx, policies, defaults)
+	warnings := r.applyUserEgress(ctx, policies, defaults)
 	// Build username→user_id map once from the same policies the apply
 	// pass already fetched. Avoids N FindByUsername round-trips per tick.
 	usernameToID := make(map[string]string, len(policies))
@@ -59,6 +55,7 @@ func (r *Reconciler) reconcileUserEgress(ctx context.Context) {
 		usernameToID[p.Username] = p.UserID
 	}
 	r.readUserEgressCounters(ctx, usernameToID)
+	return warnings
 }
 
 // seedUserEgressPolicies gives every hosting user without a policy row one,
@@ -127,8 +124,8 @@ func (r *Reconciler) readUserEgressDefaults(ctx context.Context) map[string]any 
 	return out
 }
 
-func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) {
-	r.applyUserEgressWithResult(ctx, policies, defaults)
+func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) []string {
+	return r.applyUserEgressWithResult(ctx, policies, defaults)
 }
 
 // applyUserEgressWithResult is applyUserEgress that also reports each contained
@@ -165,7 +162,7 @@ func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []r
 	appPorts, err := r.userEgressPolicies.ListLoopbackAppPorts(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list loopback app ports failed, apply skipped this tick", "error", err)
-		return nil
+		return []string{"egress_not_applied: " + err.Error()}
 	}
 	dispatchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -180,7 +177,7 @@ func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []r
 	if agentErr != nil {
 		r.log.Warn("user-egress reconcile: agent apply failed", "error", agentErr,
 			"user_count", len(users))
-		return nil
+		return []string{"egress_not_applied: " + agentErr.Error()}
 	}
 
 	// C2a: parse fail-open usernames from the agent response. A fail-open

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"regexp"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +19,9 @@ import (
 )
 
 type memContainmentRepo struct {
-	mu   sync.Mutex
-	rows map[string]*models.AccountContainment
+	mu      sync.Mutex
+	rows    map[string]*models.AccountContainment
+	listErr error
 }
 
 func newMemCont() *memContainmentRepo {
@@ -52,6 +55,9 @@ func (m *memContainmentRepo) Delete(_ context.Context, userID string) error {
 func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContainment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
 	var out []models.AccountContainment
 	for _, r := range m.rows {
 		out = append(out, *r)
@@ -61,47 +67,59 @@ func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContain
 
 var _ repository.AccountContainmentRepository = (*memContainmentRepo)(nil)
 
-// testDomains mirrors a domain repo returning specific domains for a user.
 type testDomains struct {
 	repository.DomainRepository
-	byUser map[string][]models.Domain
+	byUser  map[string][]models.Domain
+	listErr error
 }
 
 func (d *testDomains) ListByUserID(_ context.Context, userID string, _ repository.ListOptions) ([]models.Domain, int64, error) {
+	if d.listErr != nil {
+		return nil, 0, d.listErr
+	}
 	list := d.byUser[userID]
 	return list, int64(len(list)), nil
 }
 
-// testAliases mirrors WebDomainAliasRepository.
 type testAliases struct {
 	repository.WebDomainAliasRepository
 	byDomainID map[string][]string
+	listErr    error
 }
 
 func (a *testAliases) ListHostnamesByDomainID(_ context.Context, domainID string) ([]string, error) {
+	if a.listErr != nil {
+		return nil, a.listErr
+	}
 	return a.byDomainID[domainID], nil
 }
 
-// testServerSettings returns mail-enabled settings for containment tests.
 type testServerSettings struct {
 	repository.ServerSettingsRepository
 	mailEnabled bool
+	getErr      error
 }
 
 func (s *testServerSettings) Get(_ context.Context) (*models.ServerSettings, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	return &models.ServerSettings{MailEnabled: s.mailEnabled}, nil
 }
 
-// containTestUserRepo is a minimal UserRepository for containment tests.
 type containTestUserRepo struct {
-	byID map[string]*models.User
+	byID       map[string]*models.User
+	findByIDFn func(ctx context.Context, id string) (*models.User, error)
 }
 
 func newContainTestUserRepo() *containTestUserRepo {
 	return &containTestUserRepo{byID: map[string]*models.User{}}
 }
 
-func (m *containTestUserRepo) FindByID(_ context.Context, id string) (*models.User, error) {
+func (m *containTestUserRepo) FindByID(ctx context.Context, id string) (*models.User, error) {
+	if m.findByIDFn != nil {
+		return m.findByIDFn(ctx, id)
+	}
 	r, ok := m.byID[id]
 	if !ok {
 		return nil, repository.ErrNotFound
@@ -111,7 +129,6 @@ func (m *containTestUserRepo) FindByID(_ context.Context, id string) (*models.Us
 
 func (m *containTestUserRepo) put(u *models.User) { m.byID[u.ID] = u }
 
-// Stubs for the rest of the interface — unused in containment tests.
 func (m *containTestUserRepo) Create(_ context.Context, _ *models.User) error {
 	return errors.New("not implemented")
 }
@@ -262,8 +279,18 @@ func TestReconcileContainment_ResolverSkipNoUID(t *testing.T) {
 	r.log = discardLogger()
 
 	r.containMu.Lock()
-	r.reconcileContainment(context.Background())
+	warnings := r.reconcileContainment(context.Background())
 	r.containMu.Unlock()
+
+	foundWarning := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("resolver_block_not_applied.*has no uid", w); match {
+			foundWarning = true
+		}
+	}
+	if !foundWarning {
+		t.Fatalf("expected resolver_block_not_applied warning for user without uid, got %v", warnings)
+	}
 
 	for _, c := range mock.Calls() {
 		if c.Command == "contain.resolver.sync" {
@@ -345,6 +372,77 @@ func TestReconcileContainment_ResolverSyncError(t *testing.T) {
 	}
 }
 
+func TestReconcileContainment_ResolverFindByIDError(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	users.findByIDFn = func(ctx context.Context, id string) (*models.User, error) {
+		return nil, errors.New("db down")
+	}
+
+	mock := agent.NewMockClient()
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("resolver_block_not_applied.*db down", w); match {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected resolver_block_not_applied warning for FindByID error, got %v", warnings)
+	}
+
+	for _, c := range mock.Calls() {
+		if c.Command == "contain.resolver.sync" {
+			t.Fatal("contain.resolver.sync must not be called when FindByID fails")
+		}
+	}
+}
+
+func TestReconcileContainment_ListAllError(t *testing.T) {
+	cont := newMemCont()
+	cont.listErr = errors.New("db down")
+	users := newContainTestUserRepo()
+
+	mock := agent.NewMockClient()
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("containment_not_applied.*db down", w); match {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected containment_not_applied warning, got %v", warnings)
+	}
+}
+
 func TestCollectContainedMailDomains_OwnedPlusAliasLowercasedDedupedSorted(t *testing.T) {
 	cont := newMemCont()
 	now := time.Now()
@@ -372,7 +470,10 @@ func TestCollectContainedMailDomains_OwnedPlusAliasLowercasedDedupedSorted(t *te
 	}
 	r.log = discardLogger()
 
-	names := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
 	expected := []string{"example.com", "other.alias.com", "other.example.com", "www.example.com"}
 	if len(names) != len(expected) {
@@ -390,6 +491,150 @@ func TestCollectContainedMailDomains_OwnedPlusAliasLowercasedDedupedSorted(t *te
 	}
 	if seen["example.com"] > 1 {
 		t.Fatal("example.com should not be duplicated")
+	}
+}
+
+func TestCollectContainedMailDomains_IDNA(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {
+				{ID: "d1", Name: "xn--bcher-kva.example"},
+				{ID: "d2", Name: "Bücher.Example"},
+			},
+		},
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	sort.Strings(names)
+
+	// xn--bcher-kva.example stays as is (ASCII)
+	// Bücher.Example → xn--bcher-kva.example (IDN A-label)
+	expected := []string{"xn--bcher-kva.example"}
+	for _, n := range names {
+		if n != "xn--bcher-kva.example" {
+			t.Fatalf("expected xn--bcher-kva.example, got %q", n)
+		}
+	}
+	if len(names) != len(expected) {
+		t.Fatalf("expected %d name, got %d: %v", len(expected), len(names), names)
+	}
+}
+
+func TestCollectContainedMailDomains_RefusedNameSkipped(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {
+				{ID: "d1", Name: "valid.example.com"},
+				{ID: "d2", Name: "-invalid.com"}, // starts with hyphen
+			},
+		},
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(names) != 1 || names[0] != "valid.example.com" {
+		t.Fatalf("expected only valid name, got %v", names)
+	}
+}
+
+func TestCollectContainedMailDomains_ListByUserIDError(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := &testDomains{
+		listErr: errors.New("db down"),
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	_, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err == nil {
+		t.Fatal("expected error from ListByUserID failure")
+	}
+}
+
+func TestCollectContainedMailDomains_AliasesError(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {{ID: "d1", Name: "example.com"}},
+		},
+	}
+	aliases := &testAliases{
+		listErr: errors.New("db down"),
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             domains,
+		webDomainAliases:    aliases,
+	}
+	r.log = discardLogger()
+
+	_, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err == nil {
+		t.Fatal("expected error from ListHostnamesByDomainID failure")
+	}
+}
+
+func TestCollectContainedMailDomains_TooManyDomains(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := make([]models.Domain, 5001)
+	for i := 0; i < 5001; i++ {
+		domains[i] = models.Domain{ID: "d" + fmt.Sprintf("%d", i), Name: fmt.Sprintf("dom%d.example.com", i)}
+	}
+
+	td := &testDomains{
+		byUser: map[string][]models.Domain{"u1": domains},
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             td,
+	}
+	r.log = discardLogger()
+
+	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err == nil {
+		t.Fatalf("expected error for too many domains, got %d names", len(names))
 	}
 }
 
@@ -543,6 +788,89 @@ func TestReconcileContainment_MailSyncErrorWarningAndRetry(t *testing.T) {
 		t.Fatalf("after failed sync, next pass must retry mail.contained.sync, got %d calls", callCount)
 	}
 	_ = warnings2
+}
+
+func TestReconcileContainment_MailListErrorNoSyncCall(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	settings := &testServerSettings{mailEnabled: true}
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+	mock.On("mail.contained.sync", map[string]any{"ok": true})
+
+	domains := &testDomains{
+		listErr: errors.New("db down"),
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+		serverSettings:      settings,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("mail_hold_not_applied.*db down", w); match {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected mail_hold_not_applied warning, got %v", warnings)
+	}
+
+	// mail.contained.sync must NOT be called at all
+	for _, c := range mock.Calls() {
+		if c.Command == "mail.contained.sync" {
+			t.Fatal("mail.contained.sync must not be called when domain listing fails")
+		}
+	}
+}
+
+func TestReconcileContainment_MailSettingsErrorWhenHasMail(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	settings := &testServerSettings{getErr: errors.New("settings unavailable")}
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+		serverSettings:      settings,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("mail_hold_not_applied.*settings unavailable", w); match {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected mail_hold_not_applied warning for settings error when hasMail, got %v", warnings)
+	}
 }
 
 func TestContainMuBlocksConcurrentApply(t *testing.T) {

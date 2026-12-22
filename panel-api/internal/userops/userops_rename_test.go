@@ -434,3 +434,66 @@ func TestDeleteCascade_ContainedRestoresOnFailure(t *testing.T) {
 		t.Fatalf("restored row contained_at changed: was %v, now %v", now, contRepo.upsLast.ContainedAt)
 	}
 }
+
+type cascadeTeardowns struct {
+	repository.UserTeardownRepository
+	deleteAndEnsureCalled bool
+}
+
+func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32) error {
+	r.deleteAndEnsureCalled = true
+	return nil
+}
+
+func (r *cascadeTeardowns) Delete(_ context.Context, _ string) error { return nil }
+func (r *cascadeTeardowns) MarkAttempt(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	contRepo := &cascadeContainmentRepo{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "auto",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		},
+	}
+	applyCalls := 0
+	teardowns := &cascadeTeardowns{}
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+	delUsers := &cascadeDeleteUsers{}
+	agent := &cascadeAgent{} // no failures
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               delUsers,
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyCalls++
+			return nil
+		},
+		UserTeardowns: teardowns,
+	}, DeleteDeps{SyncOSTeardown: false}, target, "admin-actor")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !teardowns.deleteAndEnsureCalled {
+		t.Fatal("DeleteUserAndEnsure should be called")
+	}
+	if contRepo.getCalls > 0 {
+		t.Fatal("async path must not Get the containment row")
+	}
+	if contRepo.delCalls > 0 {
+		t.Fatal("async path must not Delete the containment row")
+	}
+	if contRepo.upsCalls > 0 {
+		t.Fatal("async path must not Upsert the containment row")
+	}
+	if applyCalls != 1 {
+		t.Fatalf("ApplyContainment must run once after row delete, got %d", applyCalls)
+	}
+}

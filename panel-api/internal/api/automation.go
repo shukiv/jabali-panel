@@ -121,6 +121,10 @@ type AutomationConfig struct {
 	// them to the reconciler's sweep.
 	CronJobs   repository.CronJobRepository
 	PythonApps repository.PythonAppRepository
+
+	// C2a containment: repository + apply function for delete cascade.
+	AccountContainments repository.AccountContainmentRepository
+	ApplyContainment    func(ctx context.Context) []string
 }
 
 func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {

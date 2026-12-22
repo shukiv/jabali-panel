@@ -99,6 +99,10 @@ type UserHandlerConfig struct {
 
 	// CronJobs: a suspension takes the account's cron timers off at once.
 	CronJobs repository.CronJobRepository
+
+	// C2a containment: repository + apply function for delete cascade / rename guard.
+	AccountContainments repository.AccountContainmentRepository
+	ApplyContainment    func(ctx context.Context) []string
 }
 
 // kratosEnabled reports whether the Kratos client is wired up on this handler
@@ -713,19 +717,21 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		log = slog.Default()
 	}
 	return userops.Deps{
-		AppSecSync:      h.cfg.AppSecSync,
-		Users:           h.cfg.Repo,
-		Packages:        h.cfg.Packages,
-		Resellers:       h.cfg.Resellers,
-		Domains:         h.cfg.Domains,
-		DockerApps:      h.cfg.DockerApps,
-		DomainTeardowns: h.cfg.DomainTeardowns,
-		UserTeardowns:   h.cfg.UserTeardowns,
-		PortAllocations: h.cfg.PortAllocations,
-		Agent:           h.cfg.Agent,
-		KratosClient:    h.cfg.KratosClient,
-		BcryptCost:      h.cfg.BcryptCost,
-		Log:             log,
+		AccountContainments: h.cfg.AccountContainments,
+		ApplyContainment:    h.cfg.ApplyContainment,
+		AppSecSync:          h.cfg.AppSecSync,
+		Users:               h.cfg.Repo,
+		Packages:            h.cfg.Packages,
+		Resellers:           h.cfg.Resellers,
+		Domains:             h.cfg.Domains,
+		DockerApps:          h.cfg.DockerApps,
+		DomainTeardowns:     h.cfg.DomainTeardowns,
+		UserTeardowns:       h.cfg.UserTeardowns,
+		PortAllocations:     h.cfg.PortAllocations,
+		Agent:               h.cfg.Agent,
+		KratosClient:        h.cfg.KratosClient,
+		BcryptCost:          h.cfg.BcryptCost,
+		Log:                 log,
 	}
 }
 

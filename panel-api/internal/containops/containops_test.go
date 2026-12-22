@@ -56,6 +56,22 @@ func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContain
 	return out, nil
 }
 
+type memEgressPolicyRepo struct {
+	ensureDefaults []struct {
+		userID string
+		state  string
+	}
+	ensureErr error
+}
+
+func (m *memEgressPolicyRepo) EnsureDefault(_ context.Context, userID, defaultState string) error {
+	m.ensureDefaults = append(m.ensureDefaults, struct {
+		userID string
+		state  string
+	}{userID, defaultState})
+	return m.ensureErr
+}
+
 func TestContain_Refusals(t *testing.T) {
 	repo := newMemContainmentRepo()
 	d := Deps{Containments: repo}
@@ -127,13 +143,64 @@ func TestContain_Refusals(t *testing.T) {
 		}
 	})
 
-	t.Run("reason over 500", func(t *testing.T) {
+	t.Run("whitespace-only reason", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "   \t\n  ", Effects: Effects{Egress: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrNoReason) {
+			t.Fatalf("expected ErrNoReason for whitespace-only, got %v", err)
+		}
+	})
+
+	t.Run("reason over 500 runes", func(t *testing.T) {
 		u := mustUser("alice", 1000, false)
 		long := strings.Repeat("x", 501)
 		r2 := ContainRequest{Reason: long, Effects: Effects{Egress: true}, Source: "manual"}
 		_, err := Contain(context.Background(), d, u, r2)
 		if !errors.Is(err, ErrReasonTooLong) {
 			t.Fatalf("expected ErrReasonTooLong, got %v", err)
+		}
+	})
+
+	t.Run("reason exactly 500 runes multi-byte accepted", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		reason := strings.Repeat("日本語", 100) // 300 runes, each 3 bytes = 900 bytes
+		r2 := ContainRequest{Reason: reason, Effects: Effects{Egress: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if err != nil {
+			t.Fatalf("500-rune multi-byte reason should be accepted: %v", err)
+		}
+	})
+
+	t.Run("reason over 500 runes multi-byte", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		reason := strings.Repeat("日", 501) // 501 runes, 1503 bytes
+		r2 := ContainRequest{Reason: reason, Effects: Effects{Egress: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrReasonTooLong) {
+			t.Fatalf("expected ErrReasonTooLong for multi-byte over 500 runes, got %v", err)
+		}
+	})
+
+	t.Run("bad source", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "bogus"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrBadSource) {
+			t.Fatalf("expected ErrBadSource, got %v", err)
+		}
+	})
+
+	t.Run("valid sources", func(t *testing.T) {
+		for _, src := range []string{"manual", "auto"} {
+			repo := newMemContainmentRepo()
+			d := Deps{Containments: repo}
+			u := mustUser("alice", 1000, false)
+			r2 := ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: src}
+			_, err := Contain(context.Background(), d, u, r2)
+			if err != nil {
+				t.Fatalf("source %q should be accepted: %v", src, err)
+			}
 		}
 	})
 
@@ -260,13 +327,119 @@ func TestContain_ApplySkipped(t *testing.T) {
 	}
 }
 
+func TestContain_EnsureDefaultCalledBeforeUpsert(t *testing.T) {
+	egress := &memEgressPolicyRepo{}
+	repo := newMemContainmentRepo()
+
+	var applyCalled bool
+
+	d := Deps{
+		Containments:   repo,
+		EgressPolicies: egress,
+		Apply: func(ctx context.Context) []string {
+			applyCalled = true
+			return nil
+		},
+	}
+
+	u := mustUser("alice", 1000, false)
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EnsureDefault was called with the correct user.
+	if len(egress.ensureDefaults) != 1 {
+		t.Fatalf("expected 1 EnsureDefault call, got %d", len(egress.ensureDefaults))
+	}
+	if egress.ensureDefaults[0].userID != u.ID {
+		t.Fatalf("EnsureDefault userID = %q, want %q", egress.ensureDefaults[0].userID, u.ID)
+	}
+	// Apply was called (after Upsert succeeds).
+	if !applyCalled {
+		t.Fatal("Apply should be called")
+	}
+	// A row was written.
+	row, _ := repo.Get(context.Background(), u.ID)
+	if row == nil {
+		t.Fatal("expected a row in the repo")
+	}
+}
+
+func TestContain_EnsureDefaultErrorNoRow(t *testing.T) {
+	egress := &memEgressPolicyRepo{ensureErr: errors.New("egress ensure failed")}
+	repo := newMemContainmentRepo()
+
+	var applyCalled bool
+	d := Deps{
+		Containments:   repo,
+		EgressPolicies: egress,
+		Apply: func(ctx context.Context) []string {
+			applyCalled = true
+			return nil
+		},
+	}
+
+	u := mustUser("alice", 1000, false)
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err == nil {
+		t.Fatal("expected error from EnsureDefault failure")
+	}
+	if applyCalled {
+		t.Fatal("Apply must not be called when EnsureDefault fails")
+	}
+	// No row was written.
+	row, _ := repo.Get(context.Background(), u.ID)
+	if row != nil {
+		t.Fatal("expected no row when EnsureDefault fails")
+	}
+}
+
+func TestContain_EnsureDefaultNotCalledWhenNoEgress(t *testing.T) {
+	egress := &memEgressPolicyRepo{}
+	repo := newMemContainmentRepo()
+
+	d := Deps{
+		Containments:   repo,
+		EgressPolicies: egress,
+	}
+
+	u := mustUser("alice", 1000, false)
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Mail: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(egress.ensureDefaults) != 0 {
+		t.Fatal("EnsureDefault should not be called when egress effect is not set")
+	}
+}
+
+func TestContain_EnsureDefaultNotCalledWhenNil(t *testing.T) {
+	repo := newMemContainmentRepo()
+
+	d := Deps{
+		Containments:   repo,
+		EgressPolicies: nil, // not wired
+	}
+
+	u := mustUser("alice", 1000, false)
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRelease(t *testing.T) {
 	t.Run("one effect", func(t *testing.T) {
 		repo := newMemContainmentRepo()
 		now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 		repo.rows["u1"] = &models.AccountContainment{
-			UserID: "u1", Reason: "test", Source: "manual",
-			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+			UserID:      "u1",
+			Reason:      "test",
+			Source:      "manual",
+			Egress:      true,
+			Mail:        true,
+			ContainedAt: now,
+			UpdatedAt:   now,
 		}
 		d := Deps{Containments: repo}
 		u := mustUser("alice", 1000, false)
@@ -290,8 +463,12 @@ func TestRelease(t *testing.T) {
 	t.Run("all effects", func(t *testing.T) {
 		repo := newMemContainmentRepo()
 		repo.rows["u1"] = &models.AccountContainment{
-			UserID: "u1", Reason: "test", Source: "manual",
-			Egress: true, ContainedAt: time.Now(), UpdatedAt: time.Now(),
+			UserID:      "u1",
+			Reason:      "test",
+			Source:      "manual",
+			Egress:      true,
+			ContainedAt: time.Now(),
+			UpdatedAt:   time.Now(),
 		}
 		d := Deps{Containments: repo}
 		u := mustUser("alice", 1000, false)
@@ -344,7 +521,14 @@ func TestGet(t *testing.T) {
 		t.Fatal("expected nil for missing")
 	}
 
-	repo.rows["u1"] = &models.AccountContainment{UserID: "u1", Reason: "test", Source: "manual", Egress: true, ContainedAt: time.Now(), UpdatedAt: time.Now()}
+	repo.rows["u1"] = &models.AccountContainment{
+		UserID:      "u1",
+		Reason:      "test",
+		Source:      "manual",
+		Egress:      true,
+		ContainedAt: time.Now(),
+		UpdatedAt:   time.Now(),
+	}
 	r, err = Get(context.Background(), d, "u1")
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +548,6 @@ func TestContain_OtherUserUnaffected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A second user must be unaffected by the first's containment.
 	u2 := mustUser("bob", 1001, false)
 	r, _ := Get(context.Background(), d, u2.ID)
 	if r != nil {

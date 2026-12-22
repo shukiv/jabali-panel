@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/egressops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -22,6 +25,7 @@ var (
 	ErrReasonTooLong      = errors.New("containops: reason must be at most 500 characters")
 	ErrNoEffectSet        = errors.New("containops: at least one containment effect must be set")
 	ErrEffectNotSupported = errors.New("containops: effect not supported yet")
+	ErrBadSource          = errors.New("containops: source must be \"manual\" or \"auto\"")
 )
 
 type Effects struct {
@@ -64,17 +68,21 @@ type Result struct {
 	Warnings    []string
 }
 
-// UsersRepo is the slice of UserRepository containops needs.
 type UsersRepo interface {
 	FindByID(ctx context.Context, id string) (*models.User, error)
 }
 
+// EgressPolicyRepo is the slice of UserEgressPolicyRepository containops needs.
+type EgressPolicyRepo interface {
+	EnsureDefault(ctx context.Context, userID, defaultState string) error
+}
+
 type Deps struct {
-	Containments repository.AccountContainmentRepository
-	Users        UsersRepo
-	Log          *slog.Logger
-	// Apply runs the reconciler's ApplyContainment; nil → warning logged.
-	Apply func(ctx context.Context) []string
+	Containments   repository.AccountContainmentRepository
+	EgressPolicies EgressPolicyRepo
+	Users          UsersRepo
+	Log            *slog.Logger
+	Apply          func(ctx context.Context) []string
 }
 
 func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest) (Result, error) {
@@ -93,11 +101,14 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 	if accountguard.IsReservedAccount(*user.Username) {
 		return Result{}, ErrReservedAccount
 	}
-	if req.Reason == "" {
+	if strings.TrimSpace(req.Reason) == "" {
 		return Result{}, ErrNoReason
 	}
-	if len(req.Reason) > 500 {
+	if utf8.RuneCountInString(req.Reason) > 500 {
 		return Result{}, ErrReasonTooLong
+	}
+	if req.Source != "manual" && req.Source != "auto" {
+		return Result{}, ErrBadSource
 	}
 	if !req.Effects.any() {
 		return Result{}, ErrNoEffectSet
@@ -111,6 +122,13 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 	row, err := d.Containments.Get(ctx, user.ID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return Result{}, fmt.Errorf("get containment: %w", err)
+	}
+
+	if req.Effects.Egress && d.EgressPolicies != nil {
+		state, _ := egressops.SeedState(egressops.DefaultModePath)
+		if err := d.EgressPolicies.EnsureDefault(ctx, user.ID, state); err != nil {
+			return Result{}, fmt.Errorf("ensure egress policy: %w", err)
+		}
 	}
 
 	if row != nil {
