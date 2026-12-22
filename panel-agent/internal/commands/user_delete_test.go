@@ -210,3 +210,44 @@ func TestMalRestoreRemoveUserDir_LeavesSymlink(t *testing.T) {
 		t.Errorf("symlink must stay: %v", err)
 	}
 }
+
+func TestMalRestoreRemoveUserDir_RefusesDotsInName(t *testing.T) {
+	root := t.TempDir()
+	prev := malRestoreRoot
+	malRestoreRoot = root
+	t.Cleanup(func() { malRestoreRoot = prev })
+	sentinel := filepath.Join(t.TempDir(), "sentinel-survives")
+	if err := os.MkdirAll(sentinel, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	malRestoreRemoveUserDir(context.Background(), "../sentinel-survives")
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Errorf("a widened path must not be removed: %v", err)
+	}
+}
+
+func TestMalRestoreRemoveUserDir_RefusesSlashInName(t *testing.T) {
+	root := t.TempDir()
+	prev := malRestoreRoot
+	malRestoreRoot = root
+	t.Cleanup(func() { malRestoreRoot = prev })
+	sentinel := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(sentinel, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	malRestoreRemoveUserDir(context.Background(), "a/b")
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Errorf("a widened path must not be removed: %v", err)
+	}
+}
+
+func TestMalRestoreRemoveUserDir_RefusesEmptyName(t *testing.T) {
+	root := t.TempDir()
+	prev := malRestoreRoot
+	malRestoreRoot = root
+	t.Cleanup(func() { malRestoreRoot = prev })
+	malRestoreRemoveUserDir(context.Background(), "")
+	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+		t.Error("the root itself must not be removed for an empty name")
+	}
+}

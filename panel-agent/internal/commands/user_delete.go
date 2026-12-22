@@ -189,7 +189,13 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 // after userdel succeeded. Only a real directory is removed; a symlink or a
 // file is left and logged. A failure is logged and does not fail the delete.
 func malRestoreRemoveUserDir(ctx context.Context, username string) {
+	if !usernameRegex.MatchString(username) {
+		return
+	}
 	p := filepath.Join(malRestoreRoot, username)
+	if filepath.Clean(p) != p || filepath.Dir(p) != filepath.Clean(malRestoreRoot) {
+		return
+	}
 	st, err := os.Lstat(p)
 	if err != nil {
 		return
