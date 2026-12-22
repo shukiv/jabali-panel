@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -59,6 +60,10 @@ type Deps struct {
 	// Packages is optional: nil keeps every job on the closed list (the app
 	// cron jobs, which never run shell scripts).
 	Packages PackageFinder
+	// Containments tells whether a containment holds an owner's cron jobs;
+	// such a job is saved but not installed. Wired in production by every
+	// caller (see the wiring tests); nil skips the check.
+	Containments repository.AccountContainmentRepository
 }
 
 // ShellPolicy is the command policy for userID's jobs (GH #2290): the
@@ -256,6 +261,13 @@ func apply(ctx context.Context, d Deps, job *models.CronJob, username string, do
 	// off until the suspension is lifted, when the reconciler installs it.
 	if owner, err := d.Users.FindByID(ctx, job.UserID); err == nil && owner != nil && owner.Suspended {
 		return nil
+	}
+	// Likewise for an account whose cron a containment holds; one whose
+	// containment can't be read counts as held.
+	if d.Containments != nil {
+		if held, _ := containops.CronHeld(ctx, d.Containments, job.UserID); held {
+			return nil
+		}
 	}
 	actx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
