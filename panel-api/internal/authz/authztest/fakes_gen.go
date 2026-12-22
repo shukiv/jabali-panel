@@ -149,6 +149,11 @@ type fakeAccountContainmentRepository struct{ w *World }
 
 var _ repository.AccountContainmentRepository = (*fakeAccountContainmentRepository)(nil)
 
+func (f *fakeAccountContainmentRepository) ClearEffects(a0 context.Context, a1 string, a2 *repository.ClearableEffects) (r0 bool, r1 error) {
+	f.w.call("AccountContainmentRepository", "ClearEffects", []string{"ctx", "userID", "effects"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeAccountContainmentRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("AccountContainmentRepository", "Delete", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0})
 	return
@@ -164,18 +169,13 @@ func (f *fakeAccountContainmentRepository) ListAll(a0 context.Context) (r0 []mod
 	return
 }
 
-func (f *fakeAccountContainmentRepository) Upsert(a0 context.Context, a1 *models.AccountContainment) (r0 error) {
-	f.w.call("AccountContainmentRepository", "Upsert", []string{"ctx", "c"}, []any{a0, a1}, []any{&r0})
-	return
-}
-
 func (f *fakeAccountContainmentRepository) MergeEffects(a0 context.Context, a1 *models.AccountContainment) (r0 *models.AccountContainment, r1 error) {
 	f.w.call("AccountContainmentRepository", "MergeEffects", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0, &r1})
 	return
 }
 
-func (f *fakeAccountContainmentRepository) ClearEffects(a0 context.Context, a1 string, a2 *repository.ClearableEffects) (r0 bool, r1 error) {
-	f.w.call("AccountContainmentRepository", "ClearEffects", []string{"ctx", "userID", "effects"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeAccountContainmentRepository) Upsert(a0 context.Context, a1 *models.AccountContainment) (r0 error) {
+	f.w.call("AccountContainmentRepository", "Upsert", []string{"ctx", "c"}, []any{a0, a1}, []any{&r0})
 	return
 }
 
@@ -1314,6 +1314,16 @@ func (f *fakeDomainRepository) AttachDockerApp(a0 context.Context, a1 string, a2
 
 func (f *fakeDomainRepository) ComputeSSLState(a0 *models.Domain, a1 *models.SSLCertificate) (r0 string) {
 	f.w.call("DomainRepository", "ComputeSSLState", []string{"domain", "cert"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeDomainRepository) ContainDisableByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "ContainDisableByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeDomainRepository) ContainReleaseByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "ContainReleaseByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
 }
 
@@ -3145,6 +3155,11 @@ func (f *fakePythonAppRepository) MarkScaffolded(a0 context.Context, a1 string) 
 
 func (f *fakePythonAppRepository) ReplaceEnv(a0 context.Context, a1 string, a2 []models.PythonAppEnv) (r0 error) {
 	f.w.call("PythonAppRepository", "ReplaceEnv", []string{"ctx", "appID", "env"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakePythonAppRepository) SetContainStopped(a0 context.Context, a1 string, a2 bool) (r0 error) {
+	f.w.call("PythonAppRepository", "SetContainStopped", []string{"ctx", "id", "stopped"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 

@@ -435,3 +435,11 @@ func TestDetachClearsResellerMarker(t *testing.T) {
 		t.Fatal("customer was lifted by new reseller unsuspend")
 	}
 }
+
+func (m *fakeSuspendDomains) ContainDisableByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+
+func (m *fakeSuspendDomains) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}

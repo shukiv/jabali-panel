@@ -942,3 +942,11 @@ func (*MockDomainRepository) SetWafDetect(context.Context, string, bool) error {
 func (*MockDomainRepository) ListWafDetectNames(context.Context) ([]string, error) {
 	return nil, nil
 }
+
+func (m *MockDomainRepository) ContainDisableByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+
+func (m *MockDomainRepository) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}

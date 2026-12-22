@@ -3003,3 +3003,11 @@ func (*fakeDomainRepo) SetWafDetect(context.Context, string, bool) error { retur
 func (*fakeDomainRepo) ListWafDetectNames(context.Context) ([]string, error) {
 	return nil, nil
 }
+
+func (m *fakeDomainRepo) ContainDisableByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+
+func (m *fakeDomainRepo) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}

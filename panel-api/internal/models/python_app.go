@@ -72,7 +72,7 @@ type PythonApp struct {
 	LastError   *string `gorm:"column:last_error;type:text;null" json:"last_error,omitempty"`
 
 	// ContainStopped (C2a) marks the app as stopped by containment.
-	ContainStopped bool `gorm:"column:contain_stopped;type:tinyint(1);not null" json:"-"` // C2a: not in API responses until the UI needs it
+	ContainStopped bool `gorm:"column:contain_stopped;type:tinyint(1);not null;->" json:"-"` // C2a: not in API responses until the UI needs it
 
 	CreatedAt time.Time `gorm:"type:timestamp;not null;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt time.Time `gorm:"type:timestamp;not null;default:CURRENT_TIMESTAMP;onUpdate:CURRENT_TIMESTAMP" json:"updated_at"`

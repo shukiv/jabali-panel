@@ -28,6 +28,9 @@ type PythonAppRepository interface {
 	SetSuspendStopped(ctx context.Context, id string, stopped bool) error
 	// ListSuspendStopped returns every app a suspension stopped.
 	ListSuspendStopped(ctx context.Context) ([]*models.PythonApp, error)
+	// SetContainStopped records whether an account containment stopped the app.
+	// A dedicated setter: Update's Save would rewrite the marker from a stale row.
+	SetContainStopped(ctx context.Context, id string, stopped bool) error
 	// MarkScaffolded stamps scaffolded_at=now so the reconciler's one-shot
 	// framework scaffold never re-runs over the tenant's code.
 	MarkScaffolded(ctx context.Context, id string) error
@@ -90,6 +93,10 @@ func (r *pythonAppRepo) ListByDomain(ctx context.Context, domainID string) ([]*m
 
 func (r *pythonAppRepo) SetSuspendStopped(ctx context.Context, id string, stopped bool) error {
 	return translate(r.db.WithContext(ctx).Exec("UPDATE python_apps SET suspend_stopped = ? WHERE id = ?", stopped, id).Error)
+}
+
+func (r *pythonAppRepo) SetContainStopped(ctx context.Context, id string, stopped bool) error {
+	return translate(r.db.WithContext(ctx).Exec("UPDATE python_apps SET contain_stopped = ? WHERE id = ?", stopped, id).Error)
 }
 
 func (r *pythonAppRepo) ListSuspendStopped(ctx context.Context) ([]*models.PythonApp, error) {
