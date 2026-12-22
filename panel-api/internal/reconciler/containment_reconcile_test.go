@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -470,9 +471,12 @@ func TestCollectContainedMailDomains_OwnedPlusAliasLowercasedDedupedSorted(t *te
 	}
 	r.log = discardLogger()
 
-	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	names, leftOut, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(leftOut) > 0 {
+		t.Fatalf("expected no leftOut names, got %v", leftOut)
 	}
 
 	expected := []string{"example.com", "other.alias.com", "other.example.com", "www.example.com"}
@@ -485,11 +489,11 @@ func TestCollectContainedMailDomains_OwnedPlusAliasLowercasedDedupedSorted(t *te
 		}
 	}
 	// WWW.Example.COM is a duplicate of www.example.com — check dedup
-	seen := map[string]int{}
+	seenCount := map[string]int{}
 	for _, n := range names {
-		seen[n]++
+		seenCount[n]++
 	}
-	if seen["example.com"] > 1 {
+	if seenCount["example.com"] > 1 {
 		t.Fatal("example.com should not be duplicated")
 	}
 }
@@ -514,9 +518,12 @@ func TestCollectContainedMailDomains_IDNA(t *testing.T) {
 	}
 	r.log = discardLogger()
 
-	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	names, leftOut, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(leftOut) > 0 {
+		t.Fatalf("expected no leftOut names, got %v", leftOut)
 	}
 
 	sort.Strings(names)
@@ -554,13 +561,19 @@ func TestCollectContainedMailDomains_RefusedNameSkipped(t *testing.T) {
 	}
 	r.log = discardLogger()
 
-	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	names, leftOut, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	if len(names) != 1 || names[0] != "valid.example.com" {
 		t.Fatalf("expected only valid name, got %v", names)
+	}
+	if len(leftOut) != 1 {
+		t.Fatalf("expected 1 leftOut name, got %v", leftOut)
+	}
+	if match, _ := regexp.MatchString("refused by name check", leftOut[0]); !match {
+		t.Fatalf("expected leftOut to mention refused by name check, got %q", leftOut[0])
 	}
 }
 
@@ -579,7 +592,7 @@ func TestCollectContainedMailDomains_ListByUserIDError(t *testing.T) {
 	}
 	r.log = discardLogger()
 
-	_, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	_, _, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err == nil {
 		t.Fatal("expected error from ListByUserID failure")
 	}
@@ -606,7 +619,7 @@ func TestCollectContainedMailDomains_AliasesError(t *testing.T) {
 	}
 	r.log = discardLogger()
 
-	_, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	_, _, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err == nil {
 		t.Fatal("expected error from ListHostnamesByDomainID failure")
 	}
@@ -632,7 +645,7 @@ func TestCollectContainedMailDomains_TooManyDomains(t *testing.T) {
 	}
 	r.log = discardLogger()
 
-	names, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	names, _, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
 	if err == nil {
 		t.Fatalf("expected error for too many domains, got %d names", len(names))
 	}
@@ -903,4 +916,177 @@ func TestContainMuBlocksConcurrentApply(t *testing.T) {
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewJSONHandler(io.Discard, nil))
+}
+
+func TestReconcileContainment_RefusedNameWarning(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	settings := &testServerSettings{mailEnabled: true}
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {
+				{ID: "d1", Name: "valid.example.com"},
+				{ID: "d2", Name: "-invalid.com"},
+			},
+		},
+	}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("mail.contained.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+		serverSettings:      settings,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("mail_hold_not_applied: .* refused by name check", w); match && !strings.Contains(w, "IDN:") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected mail_hold_not_applied warning for refused name, got %v", warnings)
+	}
+
+	// valid.example.com must be sent in the mail payload
+	for _, c := range mock.Calls() {
+		if c.Command == "mail.contained.sync" {
+			var p struct {
+				Domains []string `json:"domains"`
+			}
+			json.Unmarshal(c.Params, &p)
+			hasValid := false
+			for _, d := range p.Domains {
+				if d == "valid.example.com" {
+					hasValid = true
+				}
+			}
+			if !hasValid {
+				t.Fatalf("expected valid.example.com in mail payload, got %v", p.Domains)
+			}
+		}
+	}
+}
+
+func TestReconcileContainment_IDNAErrorWarning(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	settings := &testServerSettings{mailEnabled: true}
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	// a name containing a non-breaking space (\u00a0) is disallowed by IDNA2008
+	// and causes idna.Lookup.ToASCII to return an error.
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {
+				{ID: "d1", Name: "valid.example.com"},
+				{ID: "d2", Name: "bad.\u00a0.example.com"},
+			},
+		},
+	}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("mail.contained.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+		serverSettings:      settings,
+		domains:             domains,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if match, _ := regexp.MatchString("mail_hold_not_applied: .* refused by name check \\(IDN:", w); match {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected mail_hold_not_applied warning for IDNA error, got %v", warnings)
+	}
+
+	// valid.example.com must still be sent
+	for _, c := range mock.Calls() {
+		if c.Command == "mail.contained.sync" {
+			var p struct {
+				Domains []string `json:"domains"`
+			}
+			json.Unmarshal(c.Params, &p)
+			hasValid := false
+			for _, d := range p.Domains {
+				if d == "valid.example.com" {
+					hasValid = true
+				}
+			}
+			if !hasValid {
+				t.Fatalf("expected valid.example.com in mail payload despite IDNA error, got %v", p.Domains)
+			}
+		}
+	}
+}
+
+func TestCollectContainedMailDomains_AliasOfRefusedDomain(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	// domain name is refused by pattern, but its alias is valid and must be sent
+	domains := &testDomains{
+		byUser: map[string][]models.Domain{
+			"u1": {
+				{ID: "d1", Name: "-refused.com"},
+			},
+		},
+	}
+	aliases := &testAliases{
+		byDomainID: map[string][]string{
+			"d1": {"alias.example.com"},
+		},
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             domains,
+		webDomainAliases:    aliases,
+	}
+	r.log = discardLogger()
+
+	names, leftOut, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(leftOut) != 1 {
+		t.Fatalf("expected 1 leftOut (refused domain name), got %v", leftOut)
+	}
+	if match, _ := regexp.MatchString("refused by name check", leftOut[0]); !match {
+		t.Fatalf("expected refused by name check in leftOut, got %q", leftOut[0])
+	}
+	if len(names) != 1 || names[0] != "alias.example.com" {
+		t.Fatalf("expected alias of refused domain to be sent, got %v", names)
+	}
 }

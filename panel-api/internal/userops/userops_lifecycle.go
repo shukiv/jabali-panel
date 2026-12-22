@@ -872,12 +872,22 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		if d.UserTeardowns == nil {
 			return fmt.Errorf("%w: user teardown repository is not wired", ErrInternal)
 		}
+		var wasContained bool
+		if d.AccountContainments != nil {
+			_, cErr := d.AccountContainments.Get(ctx, target.ID)
+			if cErr == nil {
+				wasContained = true
+			} else if !errors.Is(cErr, repository.ErrNotFound) {
+				logWarn(d, "cascade delete: check containment", "user_id", target.ID, "err", cErr)
+				wasContained = true // best effort
+			}
+		}
 		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID); err != nil {
 			return fmt.Errorf("%w: delete user row and queue OS teardown: %v", ErrInternal, err)
 		}
 		// C2a: the FK cascade removed the containment row with the user row.
 		// Apply once so the lists drop the account at once (best effort).
-		if d.ApplyContainment != nil {
+		if wasContained && d.ApplyContainment != nil {
 			warns := d.ApplyContainment(ctx)
 			for _, w := range warns {
 				logWarn(d, "cascade delete: containment apply after row delete",

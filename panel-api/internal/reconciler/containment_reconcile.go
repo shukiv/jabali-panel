@@ -147,7 +147,10 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 		return warnings
 	}
 
-	mailNames, mailErr := r.collectContainedMailDomains(ctx, rows)
+	mailNames, leftOut, mailErr := r.collectContainedMailDomains(ctx, rows)
+	for _, lo := range leftOut {
+		warnings = append(warnings, "mail_hold_not_applied: "+lo)
+	}
 	if mailErr != nil {
 		r.log.Warn("containment: skipping mail hold sync — domain collection failed", "error", mailErr)
 		warnings = append(warnings, "mail_hold_not_applied: "+mailErr.Error())
@@ -179,27 +182,31 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 // names whose owners have mail=1 containment, including their web-domain
 // aliases. At most 5000 names; more returns an error so the caller skips the
 // sync this pass. Names are filtered with the agent's exact validation pattern
-// and IDN U-labels are converted to A-labels.
-func (r *Reconciler) collectContainedMailDomains(ctx context.Context, rows []models.AccountContainment) ([]string, error) {
+// and IDN U-labels are converted to A-labels. Names that cannot be accepted
+// are returned in leftOut so the caller can surface them as warnings without
+// blocking the sync.
+func (r *Reconciler) collectContainedMailDomains(ctx context.Context, rows []models.AccountContainment) (names []string, leftOut []string, err error) {
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if !row.Mail {
 			continue
 		}
-		domains, _, err := r.domains.ListByUserID(ctx, row.UserID, repository.ListOptions{Limit: 10000})
-		if err != nil {
+		domains, _, listErr := r.domains.ListByUserID(ctx, row.UserID, repository.ListOptions{Limit: 10000})
+		if listErr != nil {
 			r.log.Warn("containment: list domains for contained user failed",
-				"user_id", row.UserID, "error", err)
-			return nil, fmt.Errorf("list domains for user %s: %w", row.UserID, err)
+				"user_id", row.UserID, "error", listErr)
+			return nil, leftOut, fmt.Errorf("list domains for user %s: %w", row.UserID, listErr)
 		}
 		for _, d := range domains {
-			if aErr := r.addMailDomain(d.ID, d.Name, seen, true); aErr != nil {
-				return nil, aErr
+			domainLeftOut, aErr := r.addMailDomain(ctx, d.ID, d.Name, seen, true)
+			leftOut = append(leftOut, domainLeftOut...)
+			if aErr != nil {
+				return nil, leftOut, aErr
 			}
 		}
 	}
 
-	names := make([]string, 0, len(seen))
+	names = make([]string, 0, len(seen))
 	for n := range seen {
 		names = append(names, n)
 	}
@@ -208,57 +215,63 @@ func (r *Reconciler) collectContainedMailDomains(ctx context.Context, rows []mod
 	if len(names) > 5000 {
 		r.log.Warn("containment: too many contained mail domains — sending none; will retry next pass",
 			"count", len(names))
-		return nil, fmt.Errorf("too many domains: %d", len(names))
+		return nil, leftOut, fmt.Errorf("too many domains: %d", len(names))
 	}
 
-	return names, nil
+	return names, leftOut, nil
 }
 
 // addMailDomain lowercases a domain name, drops one trailing dot, converts
 // U-labels to A-labels via IDNA, and then filters through the agent's
-// exact validation pattern. Names that do not pass are logged and skipped.
+// exact validation pattern. Names that do not pass are appended to leftOut
+// so the caller can surface them as warnings; the rest of the list is still
+// sent. Repository errors (alias lookup) still block.
 // When expandAliases is true, web-domain aliases are also collected (only
-// for original domain names, not aliases themselves, to prevent recursion).
-func (r *Reconciler) addMailDomain(domainID, raw string, seen map[string]bool, expandAliases bool) error {
+// for original domain names, not aliases themselves, to prevent recursion)
+// — even when the domain's own name is refused.
+func (r *Reconciler) addMailDomain(ctx context.Context, domainID, raw string, seen map[string]bool, expandAliases bool) (leftOut []string, err error) {
 	name := strings.ToLower(raw)
 	name = strings.TrimSuffix(name, ".")
 	// domainops.ValidateDomainName only accepts ASCII names (IDNs are stored
 	// as xn-- A-labels), so this conversion is defence for other sources
 	// such as web-domain aliases.
+	refused := false
 	if !isASCII(name) {
-		ascii, err := idna.Lookup.ToASCII(name)
-		if err != nil {
+		ascii, idnErr := idna.Lookup.ToASCII(name)
+		if idnErr != nil {
 			r.log.Warn("containment: skipping mail domain — IDN conversion failed",
-				"domain_id", domainID, "name", name, "error", err)
-			return fmt.Errorf("idn conversion failed for %s: %w", name, err)
+				"domain_id", domainID, "name", name, "error", idnErr)
+			leftOut = append(leftOut, name+" refused by name check (IDN: "+idnErr.Error()+")")
+			refused = true
+		} else {
+			name = ascii
 		}
-		name = ascii
 	}
-	if !containedDomainRe.MatchString(name) {
+	if !refused && !containedDomainRe.MatchString(name) {
 		r.log.Warn("containment: skipping mail domain — refused by name check",
 			"domain_id", domainID, "name", name)
-		// A name that fails the pattern is left out with a warning; the
-		// rest of the list is still sent (the name-check filter is not a
-		// hard block like a repo error).
-		return nil
+		leftOut = append(leftOut, name+" refused by name check")
+		refused = true
 	}
-	if !seen[name] {
+	if !refused && !seen[name] {
 		seen[name] = true
 	}
 	if expandAliases && r.webDomainAliases != nil {
-		aliases, aErr := r.webDomainAliases.ListHostnamesByDomainID(context.TODO(), domainID)
+		aliases, aErr := r.webDomainAliases.ListHostnamesByDomainID(ctx, domainID)
 		if aErr != nil {
 			r.log.Warn("containment: list aliases for domain failed",
 				"domain_id", domainID, "error", aErr)
-			return fmt.Errorf("list aliases for domain %s: %w", domainID, aErr)
+			return leftOut, fmt.Errorf("list aliases for domain %s: %w", domainID, aErr)
 		}
 		for _, a := range aliases {
-			if err := r.addMailDomain(domainID, a, seen, false); err != nil {
-				return err
+			aliasLeftOut, aliasErr := r.addMailDomain(ctx, domainID, a, seen, false)
+			leftOut = append(leftOut, aliasLeftOut...)
+			if aliasErr != nil {
+				return leftOut, aliasErr
 			}
 		}
 	}
-	return nil
+	return leftOut, nil
 }
 
 func isASCII(s string) bool {

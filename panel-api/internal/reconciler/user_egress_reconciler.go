@@ -41,7 +41,7 @@ func (r *Reconciler) reconcileUserEgress(ctx context.Context) []string {
 	policies, err := r.userEgressPolicies.ListAllForReconcile(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list policies", "error", err)
-		return nil
+		return []string{"egress_not_applied: " + err.Error()}
 	}
 	defaults := r.readUserEgressDefaults(ctx)
 	if len(policies) == 0 {

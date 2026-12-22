@@ -1,12 +1,54 @@
 package reconciler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
+
+type egressPolicyMock struct {
+	repository.UserEgressPolicyRepository
+	listErr error
+}
+
+func (m *egressPolicyMock) SeedMissing(_ context.Context, _ string, _ time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (m *egressPolicyMock) ListAllForReconcile(_ context.Context) ([]repository.PolicyForReconcile, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	return nil, nil
+}
+
+func TestReconcileUserEgress_ListAllErrorWarning(t *testing.T) {
+	mock := &egressPolicyMock{
+		listErr: errors.New("db down"),
+	}
+
+	r := &Reconciler{
+		userEgressPolicies: mock,
+	}
+	r.log = discardLogger()
+
+	warnings := r.ApplyContainment(context.Background())
+
+	found := false
+	for _, w := range warnings {
+		if w == "egress_not_applied: db down" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected egress_not_applied warning, got %v", warnings)
+	}
+}
 
 func TestBuildEgressUserPayload_Contained(t *testing.T) {
 	p := repository.PolicyForReconcile{

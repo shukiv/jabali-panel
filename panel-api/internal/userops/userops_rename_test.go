@@ -484,8 +484,8 @@ func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
 	if !teardowns.deleteAndEnsureCalled {
 		t.Fatal("DeleteUserAndEnsure should be called")
 	}
-	if contRepo.getCalls > 0 {
-		t.Fatal("async path must not Get the containment row")
+	if contRepo.getCalls != 1 {
+		t.Fatalf("async path must Get the containment row, got %d calls", contRepo.getCalls)
 	}
 	if contRepo.delCalls > 0 {
 		t.Fatal("async path must not Delete the containment row")
@@ -494,6 +494,42 @@ func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
 		t.Fatal("async path must not Upsert the containment row")
 	}
 	if applyCalls != 1 {
-		t.Fatalf("ApplyContainment must run once after row delete, got %d", applyCalls)
+		t.Fatalf("ApplyContainment must run once after row delete for contained user, got %d", applyCalls)
+	}
+}
+
+func TestDeleteCascade_AsyncUncontainedNoApply(t *testing.T) {
+	contRepo := &cascadeContainmentRepo{} // no row — not contained
+	applyCalls := 0
+	teardowns := &cascadeTeardowns{}
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+	delUsers := &cascadeDeleteUsers{}
+	agent := &cascadeAgent{} // no failures
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               delUsers,
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyCalls++
+			return nil
+		},
+		UserTeardowns: teardowns,
+	}, DeleteDeps{SyncOSTeardown: false}, target, "admin-actor")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !teardowns.deleteAndEnsureCalled {
+		t.Fatal("DeleteUserAndEnsure should be called")
+	}
+	if contRepo.getCalls != 1 {
+		t.Fatalf("async path must Get the containment row even for uncontained, got %d calls", contRepo.getCalls)
+	}
+	if applyCalls != 0 {
+		t.Fatalf("ApplyContainment must NOT run for uncontained user, got %d calls", applyCalls)
 	}
 }
