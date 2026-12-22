@@ -2461,6 +2461,17 @@ paths:
       security: [ { KratosSession: [] } ]
       responses: { "200": { description: OK } }
 
+  /admin/security/malware/audit/watch:
+    get:
+      tags: [Malware]
+      summary: System changes (keyed auditd watches), read-only
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: query, name: keys, required: false, schema: { type: string }, description: "Comma-separated audit keys; empty = all" }
+        - { in: query, name: since, required: false, schema: { type: string, format: date-time }, description: "RFC3339, at most 7 days back; default 24 h" }
+        - { in: query, name: limit, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses: { "200": { description: OK }, "400": { description: Invalid keys, since or limit } }
+
   /admin/security/malware/quarantine:
     get:
       tags: [Malware]
