@@ -88,6 +88,12 @@ func CanRepairSiteFiles(c Caller) bool {
 	return c.IsAdmin || (c.ImpersonatedBy != "" && c.ImpersonatorIsAdmin)
 }
 
+// CanCleanSiteDatabase grants cleanup only to an administrator, including
+// one acting as the owner of the install.
+func CanCleanSiteDatabase(c Caller) bool {
+	return c.IsAdmin || (c.ImpersonatedBy != "" && c.ImpersonatorIsAdmin)
+}
+
 func isCaller(c Caller, userID string) bool {
 	return c.UserID != "" && c.UserID == userID
 }

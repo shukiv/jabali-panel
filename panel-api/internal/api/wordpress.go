@@ -35,6 +35,7 @@ import (
 // switched.
 type ApplicationHandlerConfig struct {
 	ApplicationInstalls repository.ApplicationInstallRepository
+	SSLCerts            repository.SSLCertificateRepository
 	Databases           repository.DatabaseRepository
 	DatabaseUsers       repository.DatabaseUserRepository
 	DatabaseGrants      repository.DatabaseUserGrantRepository

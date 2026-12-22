@@ -37,6 +37,8 @@ import {
   type ApplicationInstall,
 } from "../../../components/applications/applicationInventory";
 import { apiClient } from "../../../apiClient";
+import { getActAs } from "../../../impersonation";
+import { DatabaseCleanupDrawer } from "./DatabaseCleanupDrawer";
 import { useAuth } from "../../../auth/AuthContext";
 import { useTableURL } from "../../../hooks/useTableURL";
 import { useMagicLink } from "../../../hooks/useMagicLink";
@@ -58,6 +60,7 @@ interface ActionsCellProps {
   canLogin: boolean;
   onClone: () => void;
   onCheckFiles: () => void;
+  onCleanDatabase?: () => void;
   onDelete: () => void;
 }
 
@@ -68,8 +71,10 @@ const ActionsCell = ({
   canLogin,
   onClone,
   onCheckFiles,
+  onCleanDatabase,
   onDelete,
 }: ActionsCellProps) => {
+  const { t } = useTranslation();
   const { mint, loading: loginLoading, error: loginError } = useMagicLink(record.id);
 
   const [purging, setPurging] = useState(false);
@@ -129,6 +134,9 @@ const ActionsCell = ({
         // Same rule as clone: a ready WordPress install.
         canCheckFiles: canClone,
         onCheckFiles,
+        databaseCleanup: onCleanDatabase
+          ? { label: t("dbClean.title"), onClick: onCleanDatabase }
+          : undefined,
       })}
     />
   );
@@ -137,6 +145,7 @@ const ActionsCell = ({
 export const UserApplicationList = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const canCleanDatabase = Boolean(user?.isAdmin || getActAs()?.kind === "admin");
   const qc = useQueryClient();
 
   const tableQuery = useTableURL<ApplicationInstall>({
@@ -156,6 +165,7 @@ export const UserApplicationList = () => {
   const [cachingId, setCachingId] = useState<string | null>(null);
   const [cacheSettingsFor, setCacheSettingsFor] =
     useState<ApplicationInstall | null>(null);
+  const [cleanupFor, setCleanupFor] = useState<ApplicationInstall | null>(null);
   const [integrityFor, setIntegrityFor] = useState<ApplicationInstall | null>(null);
   const [scanning, setScanning] = useState(false);
 
@@ -320,6 +330,9 @@ export const UserApplicationList = () => {
         onClose={() => setCacheSettingsFor(null)}
       />
 
+      {canCleanDatabase && cleanupFor && (
+        <DatabaseCleanupDrawer key={cleanupFor.id} install={cleanupFor} onClose={() => setCleanupFor(null)} />
+      )}
       <IntegrityCheckDrawer install={integrityFor} onClose={() => setIntegrityFor(null)} />
 
       {/* JAB-167: plain <Tabs>, matching the Docker Apps + Python Apps
@@ -505,6 +518,7 @@ export const UserApplicationList = () => {
                     setCloneOpen(true);
                   }}
                   onCheckFiles={() => setIntegrityFor(r)}
+                  onCleanDatabase={canClone && canCleanDatabase ? () => setCleanupFor(r) : undefined}
                   onDelete={() => deleteApplication(r)}
                 />
               );

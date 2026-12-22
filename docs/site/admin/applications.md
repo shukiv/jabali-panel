@@ -68,7 +68,9 @@ jabali app db-clean apply <install-id> <plan-id> --items <id,id>   # or --host <
 jabali app db-clean undo <install-id> <run-id>
 ```
 
-`db-clean` fixes what the database scan finds, where the fix is mechanical and can be undone. It is for administrators, from the command line. It runs none of the site's code.
+`db-clean` fixes what the database scan finds, where the fix is mechanical and can be undone. It runs none of the site's code.
+
+Only administrators can use database cleanup, including when acting as the site's owner. In the user panel, open **Applications**, then choose **Database cleanup** from the WordPress install's **More actions** menu. Select **Create plan** to preview the changes. Choose hosts, pick individual items or fix only the site address, then select **Apply** and confirm. Review the results and select **Undo this run** to restore the previous values. For older runs, use the command above with the run ID from the audit log.
 
 **What it changes**
 

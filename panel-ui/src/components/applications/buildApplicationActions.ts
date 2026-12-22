@@ -11,6 +11,7 @@ import {
   DeleteOutlined,
   ThunderboltOutlined,
   CopyOutlined,
+  DatabaseOutlined,
   SafetyCertificateOutlined,
 } from "@icons";
 import type { RowAction } from "../RowActions";
@@ -40,6 +41,7 @@ export interface TenantActionCtx extends SharedActionCtx {
   // WordPress file integrity check (ready WordPress installs only).
   canCheckFiles: boolean;
   onCheckFiles: () => void;
+  databaseCleanup?: { label: string; onClick: () => void };
 }
 
 const isTenantCtx = (
@@ -114,6 +116,9 @@ export function buildApplicationActions(
       hidden: !ctx.canCheckFiles,
       tooltip: "Compare the WordPress and plugin files with WordPress.org",
     },
+    ...(ctx.databaseCleanup
+      ? [{ key: "db-clean", icon: createElement(DatabaseOutlined), ...ctx.databaseCleanup }]
+      : []),
     del,
   ];
 }

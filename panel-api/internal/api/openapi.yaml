@@ -3414,6 +3414,76 @@ paths:
         "409": { description: "integrity_run_stale, nothing_to_repair, integrity_check_running, integrity_repair_running, integrity_check_account_busy" }
         "503": { description: integrity_repair_unavailable }
 
+  /applications/{id}/db-clean/plan:
+    post:
+      tags: [Applications]
+      summary: Preview WordPress database cleanup
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200": { description: "Plan with plan_id, created_at, items and truncated" }
+        "400": { description: invalid_request or db_clean_only_for_wordpress }
+        "403": { description: db_clean_admin_only }
+        "404": { description: install_not_found }
+        "422": { description: "db_clean_refused or db_clean_failed with detail, or db_clean_timeout" }
+
+  /applications/{id}/db-clean/apply:
+    post:
+      tags: [Applications]
+      summary: Apply one selection from a WordPress cleanup plan
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id: { type: string, format: ulid }
+                items: { type: array, minItems: 1, maxItems: 200, items: { type: string, maxLength: 300 } }
+                hosts: { type: array, minItems: 1, maxItems: 200, items: { type: string, maxLength: 300 } }
+                all_fixes: { type: boolean, enum: [true], description: Fix the site address only }
+              oneOf:
+                - required: [items]
+                - required: [hosts]
+                - required: [all_fixes]
+      responses:
+        "200": { description: "Result with run_id, applied, skipped and skip_reasons, plus cache_steps" }
+        "400": { description: invalid_request or db_clean_only_for_wordpress }
+        "403": { description: db_clean_admin_only }
+        "404": { description: install_not_found }
+        "422": { description: "db_clean_refused or db_clean_failed with detail, or db_clean_timeout" }
+
+  /applications/{id}/db-clean/undo:
+    post:
+      tags: [Applications]
+      summary: Undo one WordPress database cleanup run
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [run_id]
+              properties:
+                run_id: { type: string, format: ulid }
+      responses:
+        "200": { description: "Result with restored, skipped and skip_reasons, plus cache_steps" }
+        "400": { description: invalid_request or db_clean_only_for_wordpress }
+        "403": { description: db_clean_admin_only }
+        "404": { description: install_not_found }
+        "422": { description: "db_clean_refused or db_clean_failed with detail, or db_clean_timeout" }
+
   /applications/{id}/magic-link:
     post:
       tags: [Applications]
