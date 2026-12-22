@@ -22,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -91,6 +92,8 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 			CronJobs: cfg.CronJobs,
 			DBUsers:  cfg.DatabaseUsers,
 			Apps:     cfg.PythonApps,
+
+			CronContained: containops.CronHeldFunc(cfg.AccountContainments),
 		},
 	}
 }

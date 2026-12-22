@@ -3,8 +3,10 @@ package suspendops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -188,7 +190,7 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 		{ID: "job1", UserID: "u-bob", Enabled: true},
 		{ID: "job2", UserID: "u-bob", Enabled: false},
 		{ID: "job3", UserID: "u-bob", Enabled: true, RunAsRoot: true}, // an old root job
-	}}}
+	}}, CronContained: func(context.Context, string) (bool, error) { return false, nil }}
 	ctx := context.Background()
 
 	warns := Hold(ctx, d, "u-bob", "bob")
@@ -350,5 +352,68 @@ func TestHoldApps_RecordsContainStoppedApp(t *testing.T) {
 	HoldApps(context.Background(), Deps{Agent: ag, Apps: apps}, "u")
 	if !apps.flags["a1"] {
 		t.Fatalf("suspension must record a contain-stopped app: %v", apps.flags)
+	}
+}
+
+func rootCronDeps(ag *fakeAgent, contained func(context.Context, string) (bool, error)) Deps {
+	return Deps{Agent: ag, CronContained: contained, CronJobs: fakeCron{jobs: []*models.CronJob{
+		{ID: "root1", UserID: "u", Enabled: true, RunAsRoot: true},
+	}}}
+}
+
+func TestRelease_LeavesRootCronHeldWhileCronContained(t *testing.T) {
+	ag := &fakeAgent{}
+	d := rootCronDeps(ag, func(context.Context, string) (bool, error) { return true, nil })
+	warns := Release(context.Background(), d, "u", "alice")
+	if contains(ag.calls, "cron.hold_root") {
+		t.Errorf("release started root cron while contained: %v", ag.calls)
+	}
+	for _, w := range warns {
+		if strings.HasPrefix(w, "cron_") {
+			t.Errorf("contained is no failure, got warning %q", w)
+		}
+	}
+}
+
+func TestRelease_StartsRootCronWhenNotContained(t *testing.T) {
+	ag := &fakeAgent{}
+	d := rootCronDeps(ag, func(context.Context, string) (bool, error) { return false, nil })
+	Release(context.Background(), d, "u", "alice")
+	if !contains(ag.calls, "cron.hold_root") {
+		t.Errorf("release did not start root cron: %v", ag.calls)
+	}
+}
+
+func TestRelease_FailsClosedWhenContainmentUnknown(t *testing.T) {
+	for name, fn := range map[string]func(context.Context, string) (bool, error){
+		"not wired":  nil,
+		"read error": func(context.Context, string) (bool, error) { return true, errors.New("db down") },
+	} {
+		ag := &fakeAgent{}
+		warns := Release(context.Background(), rootCronDeps(ag, fn), "u", "alice")
+		if contains(ag.calls, "cron.hold_root") {
+			t.Errorf("%s: root cron started: %v", name, ag.calls)
+		}
+		var skipped int
+		for _, w := range warns {
+			if strings.HasPrefix(w, "cron_root_release_skipped: containment") {
+				skipped++
+			}
+		}
+		if skipped != 1 {
+			t.Errorf("%s: warnings = %v", name, warns)
+		}
+	}
+}
+
+func TestReleaseRootCron_StartsEnabledRootJobsOnly(t *testing.T) {
+	ag := &fakeAgent{}
+	d := Deps{Agent: ag, CronJobs: fakeCron{jobs: []*models.CronJob{
+		{ID: "a", UserID: "u", Enabled: true, RunAsRoot: true},
+		{ID: "b", UserID: "u", Enabled: false, RunAsRoot: true},
+		{ID: "c", UserID: "u", Enabled: true},
+	}}}
+	if warns := ReleaseRootCron(context.Background(), d, "u"); len(warns) != 0 || !reflect.DeepEqual(ag.calls, []string{"cron.hold_root"}) {
+		t.Errorf("calls %v, warnings %v", ag.calls, warns)
 	}
 }

@@ -64,6 +64,10 @@ type Deps struct {
 	DBUsers  DBUsers
 	Apps     Apps
 	Log      *slog.Logger
+	// CronContained says whether a containment holds the owner's cron jobs,
+	// which a lifted suspension must then leave held. Nil keeps the old root
+	// jobs held on release (fail closed).
+	CronContained func(ctx context.Context, userID string) (bool, error)
 }
 
 func (d Deps) log() *slog.Logger {
@@ -107,16 +111,46 @@ func Release(ctx context.Context, d Deps, userID, username string) []string {
 		warns = append(warns, startApps(ctx, d, flaggedApps(apps))...)
 	}
 	warns = append(warns, setShadowsLocked(ctx, d.Agent, username, false)...)
-	if d.CronJobs != nil {
-		if jobs, err := d.CronJobs.ListByUserID(ctx, userID); err != nil {
-			warns = append(warns, "cron_release_failed: "+err.Error())
-		} else if ids := rootJobIDs(jobs, true); len(ids) > 0 {
-			if _, err := d.Agent.Call(ctx, "cron.hold_root", map[string]any{"job_ids": ids, "hold": false}); err != nil {
-				warns = append(warns, "cron_root_release_failed: "+err.Error())
-			}
-		}
-	}
+	warns = append(warns, releaseRootCronUnlessContained(ctx, d, userID)...)
 	return warns
+}
+
+// releaseRootCronUnlessContained starts the old root jobs again, unless a
+// containment still holds the account's cron jobs.
+func releaseRootCronUnlessContained(ctx context.Context, d Deps, userID string) []string {
+	if d.CronJobs == nil {
+		return nil
+	}
+	if d.CronContained == nil {
+		return []string{"cron_root_release_skipped: containment not wired"}
+	}
+	if held, err := d.CronContained(ctx, userID); err != nil {
+		return []string{"cron_root_release_skipped: containment unreadable"}
+	} else if held {
+		return nil
+	}
+	return ReleaseRootCron(ctx, d, userID)
+}
+
+// ReleaseRootCron starts the system timers of the owner's enabled old root
+// jobs, which HoldRootCron stopped. Callers check first that no other hold
+// (a suspension, a cron containment) still applies.
+func ReleaseRootCron(ctx context.Context, d Deps, userID string) []string {
+	if d.CronJobs == nil || d.Agent == nil {
+		return nil
+	}
+	jobs, err := d.CronJobs.ListByUserID(ctx, userID)
+	if err != nil {
+		return []string{"cron_release_failed: " + err.Error()}
+	}
+	ids := rootJobIDs(jobs, true)
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := d.Agent.Call(ctx, "cron.hold_root", map[string]any{"job_ids": ids, "hold": false}); err != nil {
+		return []string{"cron_root_release_failed: " + err.Error()}
+	}
+	return nil
 }
 
 // HoldCron takes every one of the owner's cron timers off the host and stops
