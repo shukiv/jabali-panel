@@ -19,7 +19,10 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 const (
@@ -36,6 +39,7 @@ var (
 	wpRepairLookupUser               = user.Lookup
 	wpRepairChown                    = os.Chown
 	wpRepairFchown                   = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpRepairAfterMkdir               = func(parent int, name string) {}
 	wpRepairQuarantineMu       sync.Mutex
 )
 
@@ -205,6 +209,10 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("parse params: %v", err)}
 	}
 	root, scope, err := wpIntegrityTarget(p.InstallPath, p.OSUser)
+	if err != nil {
+		return nil, err
+	}
+	home, _, err := tenantHomeOf(root)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +396,7 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		}
 		parent := filepath.Dir(target)
 		if li == nil && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
-			if e := scope.MkdirChownInScope(parent, 0o755, true, uid, gid); e != nil {
+			if e := wpRepairMkdirs(home, parent, uid, gid); e != nil {
 				if wpRefused(e) {
 					refuse(agentwire.WPRepairUnsafePath)
 				} else {
@@ -472,6 +480,75 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 		rep.Files = append(rep.Files, res)
 	}
 	return rep, nil
+}
+
+// wpRepairMkdirs walks from the tenant home without following links. Only
+// directories created by this call receive the account's ownership and mode.
+func wpRepairMkdirs(home, dir string, uid, gid int) error {
+	rel, err := filepath.Rel(home, dir)
+	// Rel cleans its inputs. Reject unclean paths before they can hide a "..".
+	if err != nil || filepath.IsAbs(rel) || dir != filepath.Clean(dir) {
+		return unix.EXDEV
+	}
+	parts := strings.Split(rel, string(os.PathSeparator))
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "/\x00") {
+			return unix.EXDEV
+		}
+	}
+
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	const mkdirMode = 0o700
+	cur, err := os.OpenFile(home, flags, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cur.Close() }() // cur always holds the last opened directory.
+	www := wwwDataGID()
+	for _, part := range parts {
+		parent := int(cur.Fd())
+		fd, err := unix.Openat(parent, part, flags, 0)
+		var st unix.Stat_t
+		created := false
+		if errors.Is(err, unix.ENOENT) {
+			if err := unix.Fstat(parent, &st); err != nil {
+				return err
+			}
+			if err := unix.Mkdirat(parent, part, mkdirMode); err == nil {
+				created = true
+				wpRepairAfterMkdir(parent, part)
+			} else if !errors.Is(err, unix.EEXIST) {
+				return err
+			}
+			fd, err = unix.Openat(parent, part, flags, 0)
+		}
+		if err != nil {
+			return err
+		}
+		child := os.NewFile(uintptr(fd), filepath.Join(cur.Name(), part))
+		if created {
+			if err := fsperm.CheckCreatedDir(fd, mkdirMode); err != nil {
+				_ = child.Close()
+				return fmt.Errorf("check new folder %s: %w", part, err)
+			}
+			g := gid
+			if www >= 0 && int(st.Gid) == www {
+				g = www
+			}
+			err = unix.Fchmod(fd, 0o755|st.Mode&unix.S_ISGID)
+			if err == nil {
+				err = wpRepairFchown(child, uid, g)
+			}
+			if err != nil {
+				_ = unix.Unlinkat(parent, part, unix.AT_REMOVEDIR)
+				_ = child.Close()
+				return fmt.Errorf("set permissions on new folder %s: %w", part, err)
+			}
+		}
+		_ = cur.Close()
+		cur = child
+	}
+	return nil
 }
 
 // wpRepairStore returns the bytes written even if a later step fails, since

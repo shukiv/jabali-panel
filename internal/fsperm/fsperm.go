@@ -28,6 +28,7 @@ package fsperm
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,13 +58,17 @@ func applyDirFd(dfd, gid int) error {
 // a fresh openat(".") fd, so the caller's dfd offset is untouched and no
 // symlink is followed.
 func readEntryNames(dfd int) ([]string, error) {
+	return readDirNames(dfd, -1)
+}
+
+func readDirNames(dfd, n int) ([]string, error) {
 	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(rfd), ".")
 	defer f.Close()
-	return f.Readdirnames(-1)
+	return f.Readdirnames(n)
 }
 
 // walkApply recurses the tree rooted at the directory fd dfd, applying
@@ -192,6 +197,36 @@ func ChownTree(anchor, root string, uid, gid int) error {
 	return walkChown(fd, uid, gid)
 }
 
+// CheckCreatedDir refuses signs of a directory swap between mkdirat and
+// openat, before the caller changes permissions or ownership. The umask can
+// narrow the permissions and a setgid parent can supply the setgid bit.
+func CheckCreatedDir(fd int, mkdirMode uint32) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("stat new directory: %w: %w", err, unix.EXDEV)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return fmt.Errorf("expected a directory: %w", unix.EXDEV)
+	}
+	if st.Uid != uint32(os.Geteuid()) {
+		return fmt.Errorf("unexpected owner of new directory (uid %d): %w", st.Uid, unix.EXDEV)
+	}
+	if st.Mode&0o777&^(mkdirMode&0o777) != 0 {
+		return fmt.Errorf("new directory permissions %#o exceed mkdir mode %#o: %w", st.Mode&0o777, mkdirMode, unix.EXDEV)
+	}
+	names, err := readDirNames(fd, 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read new directory: %w: %w", err, unix.EXDEV)
+	}
+	if len(names) != 0 {
+		return fmt.Errorf("new directory is not empty: %w", unix.EXDEV)
+	}
+	return nil
+}
+
+// afterMkdir lets tests swap a new directory before OpenDirUnder opens it.
+var afterMkdir = func(parent int, name string) {}
+
 // OpenDirUnder opens the directory root, reached from anchor one component
 // at a time without following a symlink, and creates the components that are
 // missing with mode and owner uid:gid (GH #2303). A symlink or a file on the
@@ -217,17 +252,25 @@ func OpenDirUnder(anchor, root string, mode uint32, uid, gid int) (*os.File, err
 				created := false
 				if merr := unix.Mkdirat(cur, comp, mode); merr == nil {
 					created = true
+					afterMkdir(cur, comp)
 				} else if !errors.Is(merr, unix.EEXIST) {
 					unix.Close(cur)
 					return nil, fmt.Errorf("create %s under %s: %w", comp, anchor, merr)
 				}
 				child, oerr = unix.Openat(cur, comp, openFlags, 0)
 				if oerr == nil && created {
+					if err := CheckCreatedDir(child, mode); err != nil {
+						unix.Close(child)
+						unix.Close(cur)
+						return nil, fmt.Errorf("check %s under %s: %w", comp, anchor, err)
+					}
 					// The umask narrowed mode; the new folder is the tenant's.
-					if err := unix.Fchmod(child, mode); err == nil {
+					err := unix.Fchmod(child, mode)
+					if err == nil {
 						err = unix.Fchown(child, uid, gid)
 					}
 					if err != nil {
+						_ = unix.Unlinkat(cur, comp, unix.AT_REMOVEDIR)
 						unix.Close(child)
 						unix.Close(cur)
 						return nil, fmt.Errorf("owner of %s under %s: %w", comp, anchor, err)

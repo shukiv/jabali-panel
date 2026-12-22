@@ -62,7 +62,7 @@ The server administrator can run the same check from the command line: `jabali a
 
 ## Repair core files
 
-Only an administrator can repair core files, either directly or after logging in as the account. Repair replaces changed or missing WordPress core files with the official files for the same version and language from WordPress.org. It never touches `wp-config.php`, `wp-content` (plugins, themes and uploads), or extra files listed by the check. Replaced originals are kept for 30 days on the server, readable only by root, under `/var/lib/jabali/wp-repair/<user>/<repair id>/`. Run the file check again after the repair. The administrator CLI supports a preview and `--apply` mode: `jabali app integrity-repair <install-id>`.
+Only an administrator can repair core files, either directly or after logging in as the account. Repair replaces changed or missing WordPress core files with the official files for the same version and language from WordPress.org. It never touches `wp-config.php`, `wp-content` (plugins, themes and uploads), or extra files listed by the check. Replaced originals are kept for 30 days on the server, readable only by root, under `/var/lib/jabali/wp-repair/<user>/<repair id>/`. Folders that already exist keep their owner, group and permissions. A missing folder that the repair has to create belongs to the account, takes the group of the folder above it (`www-data` inside the site folder) and mode 755, plus the setgid bit when the folder above has it. The repair skips a missing file, and reports it as refused, when a folder on its path is a symbolic link. Run the file check again after the repair. The administrator CLI supports a preview and `--apply` mode: `jabali app integrity-repair <install-id>`.
 
 ## Deleting
 

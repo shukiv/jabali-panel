@@ -1,9 +1,12 @@
 package fsperm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // OpenDirUnder (GH #2303): a restore writes a domain's files only into a
@@ -62,6 +65,102 @@ func TestOpenDirUnder_CreatesMissing(t *testing.T) {
 		if st.Mode().Perm() != 0o750 {
 			t.Errorf("%s: mode %v, want 0750", p, st.Mode().Perm())
 		}
+	}
+}
+
+func TestOpenDirUnder_InheritedSetgid(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, os.ModeSetgid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(home, "new")
+	f, err := OpenDirUnder(home, dst, 0o2750, os.Geteuid(), os.Getegid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		t.Fatal(err)
+	}
+	if int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid() || st.Mode&0o7777 != 0o2750 {
+		t.Errorf("created directory has %d:%d mode %#o", st.Uid, st.Gid, st.Mode&0o7777)
+	}
+}
+
+func TestOpenDirUnder_RefusesSwappedDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     os.FileMode
+		uid      int
+		withFile bool
+	}{
+		{"nonempty", 0o700, os.Geteuid(), true},
+		{"wider-mode", 0o777, os.Geteuid(), false},
+		{"other-owner", 0o700, 4242, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "other-owner" && os.Geteuid() != 0 {
+				t.Skip("only root can give the substitute to another uid")
+			}
+			home := t.TempDir()
+			sibling := filepath.Join(home, "sibling")
+			if err := os.Mkdir(sibling, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.withFile {
+				write(t, filepath.Join(sibling, "keep"))
+			}
+			if err := os.Chmod(sibling, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(sibling, tc.uid, os.Getegid()); err != nil {
+				t.Fatal(err)
+			}
+			prev := afterMkdir
+			t.Cleanup(func() { afterMkdir = prev })
+			afterMkdir = func(parent int, name string) {
+				if err := unix.Renameat(parent, name, parent, "aside"); err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Renameat(parent, "sibling", parent, name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dst := filepath.Join(home, "new")
+			f, err := OpenDirUnder(home, dst, 0o750, os.Geteuid(), os.Getegid())
+			if f != nil {
+				f.Close()
+			}
+			if !errors.Is(err, unix.EXDEV) {
+				t.Errorf("swapped directory: got %v, want EXDEV", err)
+			}
+			var st unix.Stat_t
+			if err := unix.Lstat(dst, &st); err != nil {
+				t.Fatal(err)
+			}
+			if int(st.Uid) != tc.uid || int(st.Gid) != os.Getegid() || st.Mode&0o7777 != uint32(tc.mode) {
+				t.Errorf("substitute changed to %d:%d mode %#o", st.Uid, st.Gid, st.Mode&0o7777)
+			}
+		})
+	}
+}
+
+func TestOpenDirUnder_RemovesDirectoryOnChownFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can change ownership to another uid")
+	}
+	home := t.TempDir()
+	dst := filepath.Join(home, "new")
+	f, err := OpenDirUnder(home, dst, 0o750, 0, os.Getegid())
+	if f != nil {
+		f.Close()
+	}
+	if !errors.Is(err, unix.EPERM) {
+		t.Errorf("chown to root: got %v, want EPERM", err)
+	}
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed chown left a directory: %v", err)
 	}
 }
 
