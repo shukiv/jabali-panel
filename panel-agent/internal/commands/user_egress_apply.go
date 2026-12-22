@@ -119,7 +119,7 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 			}
 		}
 		switch u.State {
-		case "off", "learning", "enforced":
+		case "off", "learning", "enforced", "contained":
 		default:
 			return nil, &agentwire.AgentError{
 				Code:    agentwire.CodeInvalidArgument,
