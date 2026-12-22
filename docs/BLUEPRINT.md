@@ -378,7 +378,7 @@ jabali.slice
 
 **ADR:** [ADR-0025](adr/0025-per-user-systemd-slices.md) — amends ADR-0023's placement decision.
 
-**Runbook:** [docs/runbooks/per-user-slices.md](runbooks/per-user-slices.md) — what's captured, what's not (traditional crontabs), cron → systemd-user-timer migration recipe, troubleshooting.
+**Runbook:** [docs/runbooks/per-user-slices.md](runbooks/per-user-slices.md) — what's captured, what's not (traditional crontabs), moving crontab lines into panel cron jobs, troubleshooting.
 
 **Plan:** [plans/per-user-systemd-slices.md](../plans/per-user-systemd-slices.md) (9 steps, all shipped).
 
@@ -758,10 +758,10 @@ ADR-0052 (disclaimer sieve vs MtaHook decision matrix),
 
 ### M8: Cron (SHIPPED)
 
-**Goal:** Users can create allow-listed cron jobs without security risk, executed via per-user systemd-user timers.
+**Goal:** Users can create allow-listed cron jobs without security risk, executed via per-job systemd timers that run as the account.
 
 **Deliverables:**
-- Per-user systemd-user timers (ADR-0029): service + timer unit files under `/etc/jabali-panel/cron-units/<user>/`
+- System units `jabali-cron-<id>.service` / `.timer` in `/etc/systemd/system` with `User=` and the account's slice (ADR-0029)
 - Cron CRUD (per-user allow-list of safe commands): migration `000026_create_cron_jobs.sql` (name, command, schedule, enabled, last_run_at, last_exit_code)
 - Shared cron validator: `/internal/cronvalidate/` (allowlist: `wp`, `wp-cron.php` + PHP scripts in owned docroots; reject shell metacharacters, path traversal, disallowed binaries)
 - Agent commands: `cron.apply` (renders unit files), `cron.remove`, `cron.run_now` (immediate execution), `cron.tail_log` (journalctl tail), `cron.list`

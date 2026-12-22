@@ -37,7 +37,7 @@ func cronopsCLIDeps() cronops.Deps {
 func newCronCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cron",
-		Short: "Manage user cron jobs (systemd-user timers)",
+		Short: "Manage user cron jobs (systemd timers)",
 	}
 	cmd.AddCommand(
 		newCronListCmd(),
@@ -355,16 +355,14 @@ func newCronRunNowCmd() *cobra.Command {
 		Long: `Runs the job once, now, as the target user via the agent, and prints its
 exit code and output.
 
-A job whose systemd-user unit is installed runs through that unit, exactly
+A job whose system unit is installed runs through that unit, exactly
 like a scheduled run. The command waits up to 4 minutes for it; a run still
 going then keeps running in the background (GH #2122), its output goes to
 the job's log, and Last run is recorded when it ends. A run of the job that
 is already under way is not started again (exit 1).
 
-A job without an installed unit yet, or on a host where the user's systemd
-manager can't be reached, runs directly with ` + "`runuser`" + ` -- a plain
-setuid/setgid drop that needs no D-Bus, user manager or linger (GH #296) --
-and is stopped when the command's 5-minute limit ends.`,
+A disabled job (no installed unit) runs directly with ` + "`runuser`" + ` — a plain
+setuid/setgid drop — and is stopped when the command's 5-minute limit ends.`,
 		Args:    cobra.ExactArgs(1),
 		PreRunE: requireDBAndAgent,
 		RunE: func(cmd *cobra.Command, args []string) error {

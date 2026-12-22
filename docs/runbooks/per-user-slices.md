@@ -20,76 +20,32 @@ accounting, cgroup limits, and slice-wide kills work:
 - **PHP-FPM master + workers** — started by `jabali-fpm@<user>.service`,
   placed in the slice via the unit drop-in at
   `/etc/systemd/system/jabali-fpm@<user>.service.d/slice.conf`.
-- **Interactive shells** — SSH logins, `su <user>`, `sudo -u <user>`.
-  Captured because `user.slice.ensure` enables linger and writes a drop-in
-  at `/etc/systemd/system/user@<uid>.service.d/jabali.conf` that sets
-  `Slice=jabali-user-<user>.slice` on the user's login manager.
-- **systemd-user timers** — anything the user schedules via
-  `systemctl --user ...`. Runs inside the user manager, which is inside
-  the slice.
+- **Panel cron jobs** — system units `jabali-cron-<id>.service` with
+  `User=<user>` and `Slice=jabali-user-<user>.slice`.
 
 ## What's NOT captured
 
+- **Interactive shells** — SSH logins, `su <user>`, `sudo -u <user>`:
+  logind places them in `user-<uid>.slice/session-N.scope`, not in
+  `jabali-user-<user>.slice`. Accounts run no per-user systemd manager:
+  `user.slice.ensure` disables linger, masks `user@<uid>.service` to
+  `/dev/null` and removes the old drop-in
+  `/etc/systemd/system/user@<uid>.service.d/jabali.conf`.
 - **Traditional crontabs** — lines under `/var/spool/cron/crontabs/<user>`
-  are executed by `cron.service` (part of `system.slice`), not by the
-  user's manager. They run as `<user>` for permissions but escape the
+  are executed by `cron.service` (part of `system.slice`), not by a
+  panel cron unit. They run as `<user>` for permissions but escape the
   slice hierarchy, so their memory/CPU usage counts against system.slice
   instead.
 - **CGI / mod_php processes** — Jabali doesn't run these, but if you bolt
   on Apache or a custom runtime that forks under a non-systemd parent,
   those children land wherever the parent is.
 
-## Converting a user's crontab to systemd-user timers
+## Moving a user's crontab into the panel
 
-One-time per user; do this when you need the cron job accounted under
-the slice (e.g. because cron is stealing RAM during a busy backup run).
-
-1. As root, print the existing crontab:
-   ```
-   crontab -u <user> -l
-   ```
-2. For each line `M H DOM MON DOW command`, create two files in
-   `/home/<user>/.config/systemd/user/`:
-   - **Service:** `mytask.service`
-     ```
-     [Unit]
-     Description=<what the job does>
-
-     [Service]
-     Type=oneshot
-     ExecStart=/bin/sh -c '<command>'
-     ```
-   - **Timer:** `mytask.timer`
-     ```
-     [Unit]
-     Description=Run mytask on schedule
-
-     [Timer]
-     OnCalendar=<cron → calendar, see systemd.time(7)>
-     Persistent=true
-
-     [Install]
-     WantedBy=timers.target
-     ```
-3. As the user, enable it:
-   ```
-   sudo -iu <user> systemctl --user daemon-reload
-   sudo -iu <user> systemctl --user enable --now mytask.timer
-   ```
-4. Remove the cron line:
-   ```
-   crontab -u <user> -r     # if it was the only line
-   ```
-
-Common cron → calendar translations:
-
-| cron                  | `OnCalendar=`                |
-|-----------------------|------------------------------|
-| `0 * * * *`           | `hourly` (or `*:00:00`)      |
-| `0 0 * * *`           | `daily`                      |
-| `0 0 * * 0`           | `weekly`                     |
-| `*/5 * * * *`         | `*:0/5`                      |
-| `0 3 1 * *`           | `*-*-01 03:00:00`            |
+Add each line as a panel cron job (Cron page, or the `jabali cron add` CLI —
+see `jabali cron add --help` for flags), then remove the line from the
+crontab (`crontab -u <user> -e`). Only commands on the cron allowlist are
+accepted; see [cron.md](../site/cron.md).
 
 ## Troubleshooting
 

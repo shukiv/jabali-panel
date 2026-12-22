@@ -28,12 +28,6 @@ In the Applications list, the WordPress install row has an **Open Admin** button
 
 You arrive logged in. No password prompt.
 
-## Updating
-
-The Applications row shows the installed version and whether an upstream update is available. Click **Update** to run `wp core update`, `wp plugin update --all`, and `wp theme update --all` against this install.
-
-Updates may run database migrations; for high-traffic sites, schedule the update during a low-traffic window.
-
 ## Cloning
 
 WordPress supports clone-to-another-domain from the Applications page:

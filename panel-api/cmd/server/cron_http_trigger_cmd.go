@@ -28,7 +28,7 @@ import (
 //     never re-resolves — closing the TOCTOU DNS-rebind window between
 //     our check and curl's connect.
 //
-// Runs as the TENANT uid (systemd-user timer / systemd-run). It MUST NOT
+// Runs as the TENANT uid (the job's system unit with User=, or Run now). It MUST NOT
 // touch the DB or load secrets — no PreRunE. It only resolves + fetches a
 // URL to /dev/null. (Not a privilege boundary: a php cron already has open
 // outbound HTTP today; this just keeps the curl/wget path minimal.)

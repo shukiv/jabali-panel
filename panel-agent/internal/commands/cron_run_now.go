@@ -60,8 +60,8 @@ type cronRunNowResponse struct {
 // GH #2122): the handler waits up to wait_seconds and returns the exit code
 // and output, or reports that the run is still going and carries on in the
 // unit. A root job (run_as_root) runs through its system unit the same way.
-// A job without a loaded unit, or on a host whose user manager can't be
-// reached, runs the command directly via runuser and returns its exit code +
+// A disabled job (no installed unit) runs the command directly via runuser
+// and returns its exit code +
 // output, bounded by the call's deadline.
 func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p cronRunNowParams

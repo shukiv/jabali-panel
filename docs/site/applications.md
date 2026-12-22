@@ -65,7 +65,6 @@ Every app uses the same 6-step pipeline:
 - Lists installed apps (with version, install path, last update).
 - "Install new" → app picker → install wizard.
 - "Open Admin" → magic SSO redirect.
-- "Update" → manual update (separate from auto-update timer).
 - "Clone" → currently WP-only, others on the roadmap.
 - "Delete" → destructive teardown.
 

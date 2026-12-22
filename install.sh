@@ -1464,7 +1464,7 @@ ensure_dbus() {
     return 0
   fi
   if ! command -v dbus-daemon >/dev/null 2>&1 && ! dpkg -s dbus >/dev/null 2>&1; then
-    # dbus is a hard dependency (systemd-user cron, resolvectl, machinectl) but
+    # dbus is a hard dependency (resolvectl, machinectl) but
     # minimal Debian KVM / LXC images ship without it. Install it (+ the user
     # session integration `systemctl --user` needs) rather than giving up. GH #296.
     _log "dbus not installed — installing dbus + dbus-user-session (required for cron + resolvectl)"
@@ -1477,7 +1477,7 @@ ensure_dbus() {
   systemctl start dbus.socket dbus.service >/dev/null 2>&1 || true
   # Persist across reboots: on minimal images dbus.socket is static and nothing
   # pulls it in at boot, so a start-only activation is lost on the next reboot
-  # and cron/systemd-user break again (GH #296). enable is best-effort.
+  # and cron units break again (GH #296). enable is best-effort.
   systemctl enable dbus.socket dbus.service >/dev/null 2>&1 || true
   local attempt
   for attempt in 1 2 3 4 5; do
@@ -1491,7 +1491,7 @@ ensure_dbus() {
 # verify_runtime_health is an end-of-install canary for the runtime
 # capabilities jabali silently depends on: a live system D-Bus and the
 # ability to start systemd transient units. The classic failure (GH #296)
-# is a minimal image with no dbus, where systemd-user cron + transient
+# is a minimal image with no dbus, where cron units + transient
 # backup/cron units only break at runtime with a cryptic "connect to system
 # scope bus" days later. Catch it at install: ensure the bus, then run a
 # throwaway transient unit. Warn-only (the install already succeeded) with
@@ -1691,7 +1691,7 @@ preflight() {
   esac
   export GO_ARCH
 
-  # systemd is assumed end-to-end: per-user FPM slices, systemd-user cron
+  # systemd is assumed end-to-end: per-user FPM slices, system cron
   # timers, transient backup/cron units, and service management all need
   # systemctl + a live system bus. A non-systemd host (legacy OpenVZ, some
   # minimal container images) cannot run jabali — fail fast with a clear

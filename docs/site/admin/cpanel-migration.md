@@ -24,7 +24,7 @@ For server-wide migration, produce a separate cpmove per account or feed a WHM-l
 | DKIM keys | Imported as-is so mail flow is uninterrupted. |
 | Mailing lists | Not migrated — Mailman is not currently in the panel; the affected accounts surface in the migration report. |
 | FTP accounts | Mapped to SFTP via `Match Group` + the user's SSH key vault. cPanel FTP-only passwords do not transfer (FTP is plaintext; the panel does not host FTP). |
-| Cron jobs | Translated into systemd-user timers if the command passes the [Cron allowlist](../cron.md). Disallowed commands surface in the report; the operator may add them to the allowlist and re-run. |
+| Cron jobs | Translated into panel cron jobs (systemd timers) if the command passes the [Cron allowlist](../cron.md). Disallowed commands surface in the report; the operator may add them to the allowlist and re-run. |
 | SSL certificates | Re-issued by the reconciler via Let's Encrypt; the cPanel cert is not migrated (paths and renewal hooks differ). |
 
 ## What is not migrated

@@ -731,7 +731,7 @@ source ` + installSh + ` && install_nginx_default_vhost && install_nginx_websock
 			return nil
 		}},
 		{"ensure dbus (GH #296)", func() error {
-			// dbus is a hard dependency (systemd-user cron, resolvectl,
+			// dbus is a hard dependency (resolvectl,
 			// machinectl) that minimal Debian KVM/LXC images ship without.
 			// ensure_dbus installs it if absent, then activates + enables the
 			// system bus; it returns early once the socket exists, so this is a
