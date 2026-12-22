@@ -106,6 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
+          trivy version --format json --cache-dir "$RUNNER_TEMP/trivy-cache" > out/trivy-version.json || true
           n=0
           while IFS= read -r ref; do
             n=$((n + 1))

@@ -138,14 +138,63 @@ def cmd_list(args):
         print(img)
 
 
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def short_ref(ref):
+    """name:tag@<12 hex> for a digest ref, last path component otherwise."""
+    ref = (ref or "").strip()
+    if not ref:
+        return "(unknown)"
+    name, sep, digest = ref.partition("@")
+    last = name.rsplit("/", 1)[-1]
+    if not sep:
+        return last
+    return f"{last}@{digest.split(':', 1)[-1][:12]}"
+
+
+def error_line(text):
+    """One table-safe line out of a Trivy stderr dump."""
+    text = ANSI_RE.sub("", text or "")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    pick = "(empty)"
+    if lines:
+        pick = lines[-1]
+        for ln in reversed(lines):
+            if "FATAL" in ln or "ERROR" in ln:
+                pick = ln
+                break
+    pick = " ".join(pick.split())
+    pick = CTRL_RE.sub("", pick).replace("`", "'").replace("|", "\\|")
+    if len(pick) > 300:
+        pick = pick[:300] + "\u2026"
+    return pick
+
+
+def trivy_version_line(results_dir):
+    try:
+        with open(os.path.join(results_dir, "trivy-version.json")) as f:
+            data = json.load(f)
+        version = str(data.get("Version") or "")
+        updated = str((data.get("VulnerabilityDB") or {}).get("UpdatedAt") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not version:
+        return ""
+    line = f"**Trivy** {version}"
+    if updated:
+        line += f", DB {updated[:10]}"
+    return line
+
+
 def cmd_report(args):
     results_dir = args.results_dir
     if not os.path.isdir(results_dir):
         print("No results directory found.")
         return
 
-    version_line = ""
-    db_date = ""
+    version_line = trivy_version_line(results_dir)
     image_entries = []
     errors = []
 
@@ -165,21 +214,8 @@ def cmd_report(args):
 
         if os.path.isfile(err_path):
             err_content = open(err_path).read().strip()
-            image_tag = ref_str
-            if "@sha256:" in image_tag:
-                idx = image_tag.index("@sha256:")
-                image_tag = image_tag[: idx + 9]
-            if ":" in image_tag:
-                parts = image_tag.split(":")
-                if len(parts) >= 2 and "@sha256" in parts[-1]:
-                    image_tag = (
-                        parts[-2].rsplit("/", 1)[-1]
-                        + ":"
-                        + parts[-1][:12]
-                    )
-            else:
-                image_tag = ref_str
-            first_line = err_content.split("\n")[0] if err_content else "(empty)"
+            image_tag = short_ref(ref_str)
+            first_line = error_line(err_content)
             errors.append((image_tag, first_line))
             continue
 
@@ -192,27 +228,7 @@ def cmd_report(args):
         except (OSError, ValueError):
             continue
 
-        # Extract version info from the first report
-        if not version_line:
-            tv = report.get("ArtifactName", "")
-            db_updated = ""
-            if "DBUpdatedAt" in report:
-                db_updated = report["DBUpdatedAt"][:10]
-            version_line = f"**Trivy** {tv}"
-            if db_updated:
-                version_line += f", DB {db_updated}"
-
-        # Build short tag from ref
-        image_tag = ref_str
-        if "@sha256:" in image_tag:
-            idx = image_tag.index("@sha256:")
-            image_tag = image_tag[: idx + 9]
-        if ":" in image_tag:
-            parts = image_tag.split(":")
-            if len(parts) >= 2 and "@sha256" in parts[-1]:
-                image_tag = (
-                    parts[-2].rsplit("/", 1)[-1] + ":" + parts[-1][:12]
-                )
+        image_tag = short_ref(ref_str)
 
         totals = {"CRITICAL": 0, "HIGH": 0}
         cves = []
@@ -266,8 +282,7 @@ def cmd_report(args):
         print("| Image | First error line |")
         print("|---|---|")
         for tag, first_line in errors:
-            escaped = first_line.replace("|", "\\|")
-            print(f"| `{tag}` | {escaped} |")
+            print(f"| `{tag}` | {first_line} |")
 
 
 def main():

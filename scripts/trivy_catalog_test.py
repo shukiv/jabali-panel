@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for trivy-catalog.py."""
+import importlib.util
 import json
 import os
 import subprocess
@@ -9,6 +10,17 @@ import unittest
 
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "trivy-catalog.py")
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("trivy_catalog", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tc = _load()
+HEX = "be1ef4fe5f14589325c08a41c76334097ce66c86264b75e1d28342c742782a61"
 
 
 def run(*args):
@@ -282,6 +294,83 @@ class ReportTest(unittest.TestCase):
         p = run("report", os.path.join(self.tmp, "nonexistent"))
         self.assertEqual(p.returncode, 0)
         self.assertIn("No results directory", p.stdout)
+
+    def _write(self, name, text):
+        with open(os.path.join(self.tmp, name), "w") as f:
+            f.write(text)
+
+    def _one_image(self):
+        self._write("1.json", json.dumps({"ArtifactName": "mariadb:11", "Results": []}))
+        self._write("1.ref", f"registry.example:5000/org/mariadb:11@sha256:{HEX}\n")
+
+    def test_report_trivy_version_header(self):
+        self._one_image()
+        self._write(
+            "trivy-version.json",
+            '{"Version":"0.70.0","VulnerabilityDB":{"UpdatedAt":"2026-12-22T06:12:33Z"}}',
+        )
+        p = run("report", self.tmp)
+        self.assertEqual(p.stdout.splitlines()[0], "**Trivy** 0.70.0, DB 2026-12-22")
+
+    def test_report_no_version_file(self):
+        self._one_image()
+        p = run("report", self.tmp)
+        self.assertNotIn("**Trivy**", p.stdout)
+        self.assertEqual(p.stdout.splitlines()[0], "### Docker catalog image vulnerabilities (advisory)")
+
+    def test_report_short_digest_row(self):
+        self._one_image()
+        p = run("report", self.tmp)
+        self.assertIn("| `mariadb:11@be1ef4fe5f14` |", p.stdout)
+        self.assertNotIn("@sha256", p.stdout)
+
+    def test_report_err_picks_fatal(self):
+        self._write("1.ref", f"mariadb:11@sha256:{HEX}\n")
+        self._write(
+            "1.err",
+            "2026-12-22T06:00:00Z\tINFO\tNeed to update DB\n"
+            "2026-12-22T06:00:01Z\tFATAL\tunable to fetch image\n",
+        )
+        p = run("report", self.tmp)
+        self.assertIn("unable to fetch image", p.stdout)
+        self.assertNotIn("Need to update DB", p.stdout)
+        self.assertIn("| `mariadb:11@be1ef4fe5f14` |", p.stdout)
+
+
+class ShortRefTest(unittest.TestCase):
+    def test_cases(self):
+        for ref, want in [
+            (f"registry.example:5000/org/name:tag@sha256:{HEX}", f"name:tag@{HEX[:12]}"),
+            (f"name@sha256:{HEX}", f"name@{HEX[:12]}"),
+            (f"localhost:5000/x:1.2@sha256:{HEX}", f"x:1.2@{HEX[:12]}"),
+            ("docker.io/library/redis:7", "redis:7"),
+            ("", "(unknown)"),
+        ]:
+            self.assertEqual(tc.short_ref(ref), want)
+
+
+class ErrorLineTest(unittest.TestCase):
+    def test_prefers_fatal(self):
+        t = "INFO a\nINFO b\nFATAL unable to fetch\nINFO tail\n"
+        self.assertEqual(tc.error_line(t), "FATAL unable to fetch")
+
+    def test_ansi_removed(self):
+        self.assertEqual(tc.error_line("\x1b[31mFATAL\x1b[0m boom"), "FATAL boom")
+
+    def test_table_safe(self):
+        self.assertEqual(tc.error_line("ERROR a|b `c`\td"), "ERROR a\\|b 'c' d")
+
+    def test_long_cut(self):
+        out = tc.error_line("ERROR " + "x" * 1000)
+        self.assertEqual(len(out), 301)
+        self.assertTrue(out.endswith("\u2026"))
+
+    def test_only_info_last(self):
+        self.assertEqual(tc.error_line("INFO one\nINFO two\n"), "INFO two")
+
+    def test_empty(self):
+        self.assertEqual(tc.error_line(""), "(empty)")
+        self.assertEqual(tc.error_line("  \n\n"), "(empty)")
 
 
 if __name__ == "__main__":
