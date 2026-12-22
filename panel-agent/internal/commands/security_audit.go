@@ -26,6 +26,13 @@ import (
 )
 
 const auditCallTimeout = 15 * time.Second
+
+// auditRecentGrepPattern selects the exec-audit records security.audit.recent
+// and by_user report. jabali_php_bypass is included because PHP CLI runs are
+// keyed by that rule alone (the duplicate jabali_susp_exec_phpcli rule was
+// dropped in the 2026-12 lean). The keyed system-change watches are NOT here:
+// they have their own verb, security.audit.watch.
+const auditRecentGrepPattern = `key="jabali_(susp|web)_exec|key="jabali_php_bypass"|jabali_bin_tamper"`
 const auditLogPath = "/var/log/audit/audit.log"
 
 // auditUnsetAuid is the kernel sentinel for "no login UID" — set on web
@@ -117,7 +124,7 @@ func runAuditLog(ctx context.Context, uidFilter, since string, limit int) ([]aud
 	defer cancel()
 
 	cmd := execCommandContext(ctx, "grep", "-hE",
-		`key="jabali_(susp|web)_exec|jabali_bin_tamper"`, auditLogPath)
+		auditRecentGrepPattern, auditLogPath)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, mwInternal("audit grep stdout pipe", err)

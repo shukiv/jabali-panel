@@ -133,6 +133,7 @@ out=$(render_audit_watch_rules)
 has() { grep -qxF -- "$1" <<<"$out"; }
 has '-w /etc/passwd -p wa -k jabali_identity' || { echo "FAIL: passwd watch missing"; fail=1; }
 has '-w /etc/shadow -p wa -k jabali_identity' || { echo "FAIL: shadow watch missing"; fail=1; }
+has '-w /etc/ld.so.preload -p wa -k jabali_preload' || { echo "FAIL: preload watch missing although /etc exists"; fail=1; }
 has '-w /etc/cron.d -p wa -k jabali_cron' || { echo "FAIL: cron.d watch missing"; fail=1; }
 if has '-w /etc/ssh/sshd_config.d -p wa -k jabali_login_config'; then echo "FAIL: missing path got a line"; fail=1; fi
 if grep -q -- '-w /etc/group ' <<<"$out"; then echo "FAIL: /etc/group (missing) got a line"; fail=1; fi

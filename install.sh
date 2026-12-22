@@ -14061,7 +14061,11 @@ render_audit_watch_rules() {
   for entry in "${watch[@]}"; do
     key=${entry%%:*}
     for p in ${entry#*:}; do
-      [[ -e "${root}${p}" ]] && printf -- '-w %s -p wa -k %s\n' "$p" "$key"
+      # /etc/ld.so.preload is normally absent and its creation is the signal:
+      # watch it whenever its parent exists (the kernel watches the parent).
+      if [[ -e "${root}${p}" ]] || { [[ "$key" == jabali_preload ]] && [[ -d "${root}$(dirname "$p")" ]]; }; then
+        printf -- '-w %s -p wa -k %s\n' "$p" "$key"
+      fi
     done
   done
   echo '-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k jabali_modules'
