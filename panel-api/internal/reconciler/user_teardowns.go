@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
@@ -39,13 +40,14 @@ func (r *Reconciler) processUserTeardowns(ctx context.Context) {
 			r.log.Warn("user teardowns: live-user check failed", "username", row.Username, "err", findErr)
 			continue
 		}
-		go r.runUserTeardown(row.Username, row.LinuxUID)
+		go r.runUserTeardown(row)
 		return
 	}
 	r.userTeardownRunning.Store(false)
 }
 
-func (r *Reconciler) runUserTeardown(username string, uid uint32) {
+func (r *Reconciler) runUserTeardown(row models.UserTeardown) {
+	username, uid := row.Username, row.LinuxUID
 	defer r.userTeardownRunning.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -56,6 +58,15 @@ func (r *Reconciler) runUserTeardown(username string, uid uint32) {
 			r.log.Warn("user teardowns: completed account but tombstone delete failed", "username", username, "err", derr)
 		}
 		r.log.Info("user teardowns: host-side account teardown completed", "username", username)
+		// The tombstone is gone, so one apply now drops the account from the
+		// containment lists. A fresh context: the teardown spent the first.
+		if row.ContainEgress || len(row.ContainMailDomains) > 0 {
+			actx, acancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			for _, w := range r.ApplyContainment(actx) {
+				r.log.Warn("user teardowns: containment apply after teardown", "username", username, "warning", w)
+			}
+			acancel()
+		}
 		return
 	}
 	if errors.As(err, &ae) && ae.Code == agentwire.CodePermissionDenied {

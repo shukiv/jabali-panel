@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,9 +26,14 @@ func (r *Reconciler) ApplyContainment(ctx context.Context) []string {
 	defer r.containMu.Unlock()
 
 	var warnings []string
-	egressWarnings, containedIDs := r.reconcileUserEgress(ctx)
+	// The tombstones are listed once and shared by the three lists.
+	tombs := r.loadContainTombstones(ctx)
+	if w := tombs.warning(); w != "" {
+		warnings = append(warnings, w)
+	}
+	egressWarnings, containedIDs := r.reconcileUserEgressWith(ctx, tombs)
 	warnings = append(warnings, egressWarnings...)
-	w := r.reconcileContainment(ctx)
+	w := r.reconcileContainmentWith(ctx, tombs)
 	warnings = append(warnings, w...)
 
 	if r.accountContainments != nil && containedIDs != nil {
@@ -60,6 +66,13 @@ func (r *Reconciler) ApplyContainment(ctx context.Context) []string {
 // list is empty. Skipped when the containment repo is not wired.
 // Caller must hold containMu.
 func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
+	return r.reconcileContainmentWith(ctx, r.loadContainTombstones(ctx))
+}
+
+// reconcileContainmentWith is reconcileContainment with the pass's tombstones:
+// a deleted account whose Linux account is not gone yet stays in the resolver
+// and mail lists. Caller must hold containMu.
+func (r *Reconciler) reconcileContainmentWith(ctx context.Context, tombs containTombstones) []string {
 	if r.accountContainments == nil || r.agent == nil {
 		return nil
 	}
@@ -72,7 +85,7 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 	warnings = append(warnings, r.holdSiteOffline(ctx, rows)...)
 
-	hasMail := false
+	hasMail := tombs.hasMail()
 	for _, row := range rows {
 		if row.Mail {
 			hasMail = true
@@ -82,14 +95,17 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 
 	// --- resolver sync ---
 	var resolverBlockedErr error
-	hasEgressRow := false
+	hasEgressRow := tombs.hasEgress()
 	for _, row := range rows {
 		if row.Egress {
 			hasEgressRow = true
 			break
 		}
 	}
-	if hasEgressRow && r.users == nil {
+	if tombs.err != nil {
+		// List rule: no resolver call while the tombstone list is unknown.
+		r.log.Warn("containment: skipping resolver sync — tombstones unreadable", "error", tombs.err)
+	} else if hasEgressRow && r.users == nil {
 		warnings = append(warnings, "resolver_block_not_applied: users repository not wired")
 	} else if r.users != nil {
 		users := make([]map[string]any, 0)
@@ -123,6 +139,13 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 			})
 		}
 
+		if resolverBlockedErr == nil {
+			add, tw, tErr := r.resolverTombstoneUsers(ctx, tombs, users)
+			warnings = append(warnings, tw...)
+			users = append(users, add...)
+			resolverBlockedErr = tErr
+		}
+
 		if resolverBlockedErr != nil {
 			r.log.Warn("containment: skipping resolver sync — user lookup failed", "error", resolverBlockedErr)
 			warnings = append(warnings, "resolver_block_not_applied: "+resolverBlockedErr.Error())
@@ -141,20 +164,20 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 					r.log.Warn("containment: resolver sync failed", "error", agentErr)
 					warnings = append(warnings, "resolver_block_not_applied: "+agentErr.Error())
 				} else {
+					// The agent always answers with a body; an empty one is as
+					// unreadable as bad JSON, so the sum is not stored.
 					var hasWarnings bool
-					if len(raw) > 0 {
-						var resp struct {
-							Warnings []string `json:"warnings"`
+					var resp struct {
+						Warnings []string `json:"warnings"`
+					}
+					if err := json.Unmarshal(raw, &resp); err == nil && len(raw) > 0 {
+						for _, w := range resp.Warnings {
+							warnings = append(warnings, "resolver_block_not_applied: "+w)
 						}
-						if err := json.Unmarshal(raw, &resp); err == nil {
-							for _, w := range resp.Warnings {
-								warnings = append(warnings, "resolver_block_not_applied: "+w)
-							}
-							hasWarnings = len(resp.Warnings) > 0
-						} else {
-							warnings = append(warnings, "resolver_block_not_applied: unreadable agent response")
-							hasWarnings = true
-						}
+						hasWarnings = len(resp.Warnings) > 0
+					} else {
+						warnings = append(warnings, "resolver_block_not_applied: unreadable agent response")
+						hasWarnings = true
 					}
 					if !hasWarnings {
 						r.containResolverSum = resolverSum
@@ -166,6 +189,9 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 
 	// --- mail hold sync ---
+	if tombs.err != nil {
+		return warnings
+	}
 	if r.serverSettings == nil {
 		return warnings
 	}
@@ -188,6 +214,28 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 
 	mailNames, leftOut, mailErr := r.collectContainedMailDomains(ctx, rows)
+	if mailErr == nil {
+		var tombNames, tombLeft []string
+		tombNames, tombLeft, mailErr = r.mailTombstoneNames(ctx, tombs)
+		leftOut = append(leftOut, tombLeft...)
+		if mailErr == nil && len(tombNames) > 0 {
+			merged := map[string]bool{}
+			for _, n := range mailNames {
+				merged[n] = true
+			}
+			for _, n := range tombNames {
+				merged[n] = true
+			}
+			mailNames = mailNames[:0:0]
+			for n := range merged {
+				mailNames = append(mailNames, n)
+			}
+			sort.Strings(mailNames)
+			if len(mailNames) > containops.MaxMailNames {
+				mailErr = fmt.Errorf("too many domains: %d", len(mailNames))
+			}
+		}
+	}
 	for _, lo := range leftOut {
 		warnings = append(warnings, "mail_hold_not_applied: "+lo)
 	}

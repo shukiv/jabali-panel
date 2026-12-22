@@ -34,6 +34,13 @@ var (
 // name is historical; the value is "drops since last tick" which is
 // what the burst-source signal cares about.
 func (r *Reconciler) reconcileUserEgress(ctx context.Context) ([]string, map[string]bool) {
+	return r.reconcileUserEgressWith(ctx, r.loadContainTombstones(ctx))
+}
+
+// reconcileUserEgressWith is reconcileUserEgress with the pass's tombstones: a
+// deleted contained account whose Linux account is not gone yet is sent as
+// contained. With the tombstone list unreadable nothing is sent this pass.
+func (r *Reconciler) reconcileUserEgressWith(ctx context.Context, tombs containTombstones) ([]string, map[string]bool) {
 	if r.userEgressPolicies == nil {
 		return nil, nil
 	}
@@ -46,10 +53,17 @@ func (r *Reconciler) reconcileUserEgress(ctx context.Context) ([]string, map[str
 	defaults := r.readUserEgressDefaults(ctx)
 	var warnings []string
 	var containedIDs map[string]bool
-	if len(policies) == 0 {
-		warnings = r.applyUserEgress(ctx, nil, defaults, &containedIDs)
+	if tombs.err != nil {
+		// List rule: an apply built without the tombstones would lift their
+		// containment, so none is sent until the list can be read.
+		r.log.Warn("user-egress reconcile: apply skipped — tombstones unreadable", "error", tombs.err)
 	} else {
-		warnings = r.applyUserEgress(ctx, policies, defaults, &containedIDs)
+		all := append(append([]repository.PolicyForReconcile(nil), policies...), tombs.egressPolicies(policies)...)
+		if len(all) == 0 {
+			warnings = r.applyUserEgress(ctx, nil, defaults, &containedIDs)
+		} else {
+			warnings = r.applyUserEgress(ctx, all, defaults, &containedIDs)
+		}
 	}
 	// Build username→user_id map once from the same policies the apply
 	// pass already fetched. Avoids N FindByUsername round-trips per tick.
@@ -140,7 +154,9 @@ func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []r
 	for _, p := range policies {
 		if p.ContainedEgress {
 			containedByUser[p.Username] = true
-			containedSet[p.UserID] = true
+			if p.UserID != "" { // a tombstone has no user row
+				containedSet[p.UserID] = true
+			}
 		}
 		// Defence in depth: the agent rejects unknown states.
 		// C2a: a contained user passes through even when its saved state is

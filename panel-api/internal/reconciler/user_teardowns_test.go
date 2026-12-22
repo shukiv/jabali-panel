@@ -20,6 +20,7 @@ type userTeardownRepoFake struct {
 	rows     []models.UserTeardown
 	deleted  []string
 	attempts []string
+	listErr  error
 }
 
 func (f *userTeardownRepoFake) DeleteUserAndEnsure(context.Context, string, string, uint32, *repository.TeardownContainment) error {
@@ -28,12 +29,21 @@ func (f *userTeardownRepoFake) DeleteUserAndEnsure(context.Context, string, stri
 func (f *userTeardownRepoFake) List(context.Context) ([]models.UserTeardown, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return append([]models.UserTeardown(nil), f.rows...), nil
 }
 func (f *userTeardownRepoFake) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, name)
+	for i, row := range f.rows {
+		if row.Username == name {
+			f.rows = append(f.rows[:i:i], f.rows[i+1:]...)
+			break
+		}
+	}
 	return nil
 }
 func (f *userTeardownRepoFake) MarkAttempt(_ context.Context, name, err string) error {
