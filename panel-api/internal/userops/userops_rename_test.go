@@ -6,10 +6,23 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
+
+type renameContainments struct {
+	repository.AccountContainmentRepository
+	row *models.AccountContainment
+}
+
+func (r *renameContainments) Get(_ context.Context, _ string) (*models.AccountContainment, error) {
+	if r.row != nil {
+		return r.row, nil
+	}
+	return nil, repository.ErrNotFound
+}
 
 // --- minimal fakes (embed the interface; only the used methods are real) ---
 
@@ -263,4 +276,161 @@ func TestRenameUser_FailureBeforePersistKeepsStoredUsername(t *testing.T) {
 // GH #1238 stub.
 func (f *renameUsers) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
+}
+
+func TestRenameUser_RefusesContainedAccount(t *testing.T) {
+	now := time.Now()
+	containments := &renameContainments{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "manual",
+			Egress: true, ContainedAt: now, UpdatedAt: now,
+		},
+	}
+	users := &renameUsers{existing: map[string]*models.User{}}
+	d := Deps{Users: users, Domains: &renameDomains{}, Agent: &renameAgent{}, AccountContainments: containments}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+
+	err := RenameUser(context.Background(), d, rd, baseTarget(), "bob")
+	if err == nil {
+		t.Fatal("expected contained account to be refused")
+	}
+	if !errors.Is(err, ErrContainedCannotRename) {
+		t.Fatalf("expected ErrContainedCannotRename, got %v", err)
+	}
+
+	// The agent must not have been called
+	if d.Agent.(*renameAgent).called {
+		t.Fatal("agent user.rename must not be called for contained account")
+	}
+}
+
+// cascadeContainmentRepo records all containment operations for the cascade test.
+type cascadeContainmentRepo struct {
+	repository.AccountContainmentRepository
+	row      *models.AccountContainment
+	getCalls int
+	delCalls int
+	upsCalls int
+	upsLast  *models.AccountContainment
+}
+
+func (r *cascadeContainmentRepo) Get(_ context.Context, _ string) (*models.AccountContainment, error) {
+	r.getCalls++
+	if r.row != nil {
+		return r.row, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (r *cascadeContainmentRepo) Delete(_ context.Context, _ string) error {
+	r.delCalls++
+	return nil
+}
+
+func (r *cascadeContainmentRepo) Upsert(_ context.Context, c *models.AccountContainment) error {
+	r.upsCalls++
+	r.upsLast = c
+	return nil
+}
+
+// cascadeDeleteUsers records Delete calls.
+type cascadeDeleteUsers struct {
+	repository.UserRepository
+	deletedIDs []string
+}
+
+func (u *cascadeDeleteUsers) Delete(_ context.Context, id string) error {
+	u.deletedIDs = append(u.deletedIDs, id)
+	return nil
+}
+
+func (u *cascadeDeleteUsers) Update(_ context.Context, _ *models.User) error { return nil }
+
+// cascadeDeleteFailedUsers deletes nothing and returns an error.
+type cascadeDeleteFailedUsers struct {
+	repository.UserRepository
+	deleteErr error
+}
+
+func (u *cascadeDeleteFailedUsers) Delete(_ context.Context, id string) error      { return u.deleteErr }
+func (u *cascadeDeleteFailedUsers) Update(_ context.Context, _ *models.User) error { return nil }
+
+// cascadeAgent records methods and can be told to fail a specific one.
+type cascadeAgent struct {
+	calls    []string
+	failFor  map[string]error
+	teardown func(string) // called when user.delete is attempted (for teardown log)
+}
+
+func (a *cascadeAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
+	a.calls = append(a.calls, method)
+	if a.teardown != nil && method == "user.delete" {
+		a.teardown(method)
+	}
+	if err, ok := a.failFor[method]; ok {
+		return nil, err
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+func TestDeleteCascade_ContainedRestoresOnFailure(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	contRepo := &cascadeContainmentRepo{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "auto",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		},
+	}
+	applyCalls := 0
+	applyWarns := 0
+	agent := &cascadeAgent{
+		failFor: map[string]error{"user.delete": errors.New("agent refused")},
+	}
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               &cascadeDeleteFailedUsers{deleteErr: errors.New("agent refused")},
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyCalls++
+			applyWarns++
+			return nil
+		},
+	}, DeleteDeps{SyncOSTeardown: true}, target, "admin-actor")
+
+	var osErr *OSTeardownError
+	if !errors.As(err, &osErr) {
+		t.Fatalf("expected OSTeardownError, got %v", err)
+	}
+	if contRepo.getCalls < 1 {
+		t.Fatal("Get was never called")
+	}
+	if contRepo.delCalls < 1 {
+		t.Fatal("Delete was never called — row must be deleted before user.delete")
+	}
+	if applyCalls < 2 {
+		t.Fatalf("Apply must run before user.delete AND after restore: got %d calls", applyCalls)
+	}
+	if contRepo.upsCalls < 1 {
+		t.Fatal("row must be restored after failed user.delete")
+	}
+	if contRepo.upsLast == nil {
+		t.Fatal("restored row is nil")
+	}
+	if contRepo.upsLast.UserID != "u1" {
+		t.Fatalf("restored row has wrong user_id: %q", contRepo.upsLast.UserID)
+	}
+	if contRepo.upsLast.Reason != "malware" {
+		t.Fatalf("restored row has wrong reason: %q", contRepo.upsLast.Reason)
+	}
+	if !contRepo.upsLast.Egress || !contRepo.upsLast.Mail {
+		t.Fatalf("restored row must keep original effects: egress=%v mail=%v", contRepo.upsLast.Egress, contRepo.upsLast.Mail)
+	}
+	if !contRepo.upsLast.ContainedAt.Equal(now) {
+		t.Fatalf("restored row contained_at changed: was %v, now %v", now, contRepo.upsLast.ContainedAt)
+	}
 }

@@ -354,4 +354,22 @@ func TestGet(t *testing.T) {
 	}
 }
 
+func TestContain_OtherUserUnaffected(t *testing.T) {
+	repo := newMemContainmentRepo()
+	d := Deps{Containments: repo}
+
+	u1 := mustUser("alice", 1000, false)
+	_, err := Contain(context.Background(), d, u1, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A second user must be unaffected by the first's containment.
+	u2 := mustUser("bob", 1001, false)
+	r, _ := Get(context.Background(), d, u2.ID)
+	if r != nil {
+		t.Fatal("second user must not be contained")
+	}
+}
+
 func uint32p(v uint32) *uint32 { return &v }
