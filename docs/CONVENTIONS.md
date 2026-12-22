@@ -430,6 +430,20 @@ These have bitten us. Don't repeat:
 
 ---
 
+## CI advisory jobs
+
+These jobs run on every PR (and some on a schedule) but never block the build — findings are reported in the job summary. They are advisory; making any of them a gate is a separate decision.
+
+| Job | When | What it reports |
+|---|---|---|
+| govulncheck | every PR + workflow_dispatch | reachable Go stdlib + module vulnerabilities |
+| sast (gosec, Semgrep) | every PR + workflow_dispatch | Go SAST (gosec) + Go/TypeScript/React SAST (Semgrep); PR-added lines |
+| Trivy catalog images | catalog PRs, monthly on the 1st, workflow_dispatch | CRITICAL/HIGH CVEs with a fixed version in pinned Docker-apps catalog images |
+
+All three jobs use `continue-on-error: true` (or equivalent) and never fail on findings.
+
+---
+
 ## Pointers
 
 - ADR index: `docs/adr/README.md`
