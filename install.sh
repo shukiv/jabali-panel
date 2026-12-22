@@ -8866,6 +8866,9 @@ install_nginx_mjs_mime() {
     if [[ -f "$dst" ]]; then
       _log "removing $dst: distro mime.types already maps .mjs"
       rm -f "$dst"
+      if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx; then
+        systemctl reload nginx || _warn "nginx reload failed after removing $dst"
+      fi
     fi
     return 0
   fi
@@ -8890,7 +8893,12 @@ types {
     _warn "nginx -t failed after writing $dst — reverting"
     rm -f "$dst"
     nginx -t 2>&1 | tail -3 >&2 || true
+    return 0
   fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx; then
+    systemctl reload nginx || _warn "nginx reload failed after writing $dst"
+  fi
+  _ok ".mjs served as text/javascript"
 }
 
 install_nginx_ssl_hardening() {

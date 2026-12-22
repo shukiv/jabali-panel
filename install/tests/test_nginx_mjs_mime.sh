@@ -40,6 +40,20 @@ _log()   { :; }
 _ok()    { :; }
 _warn()  { _warn_calls+=("$*"); }
 
+# stub systemctl: logs args; `is-active` exit code comes from NGINX_ACTIVE_EXIT
+cat > "$stubbin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$SYSTEMCTL_LOG"
+if [[ "${1:-}" == "is-active" ]]; then
+  exit "${NGINX_ACTIVE_EXIT:-0}"
+fi
+exit 0
+STUB
+chmod +x "$stubbin/systemctl"
+export SYSTEMCTL_LOG="$tmpdir/systemctl.log"
+NGINX_ACTIVE_EXIT=0
+export NGINX_ACTIVE_EXIT
+
 export PATH="$stubbin:$PATH"
 export NGINX_EXIT
 
@@ -68,7 +82,11 @@ done
 reset_env() {
   rm -f "$JABALI_NGINX_DIR"/mime.types "$JABALI_NGINX_DIR"/conf.d/07-jabali-mime-mjs.conf
   NGINX_EXIT=0
+  NGINX_ACTIVE_EXIT=0
+  : > "$SYSTEMCTL_LOG"
 }
+
+reloads() { grep -c '^reload nginx$' "$SYSTEMCTL_LOG"; }
 
 dst() { cat "$JABALI_NGINX_DIR/conf.d/07-jabali-mime-mjs.conf" 2>/dev/null; }
 
@@ -179,6 +197,57 @@ if [[ ! -f "$JABALI_NGINX_DIR/conf.d/07-jabali-mime-mjs.conf" ]]; then
   echo "PASS: mjs at end of line (no semicolon) — detected"
 else
   echo "FAIL: mjs at end of line (no semicolon) — not detected"
+  fail=1
+fi
+
+# --- reload cases ---
+reset_env
+echo 'application/javascript js;' > "$JABALI_NGINX_DIR/mime.types"
+install_nginx_mjs_mime
+if [[ "$(reloads)" == 1 ]]; then
+  echo "PASS: write, nginx active — exactly one reload"
+else
+  echo "FAIL: write, nginx active — expected 1 reload, got $(reloads)"
+  fail=1
+fi
+install_nginx_mjs_mime
+if [[ "$(reloads)" == 1 ]]; then
+  echo "PASS: unchanged second run — no new reload"
+else
+  echo "FAIL: unchanged second run — expected 1 reload total, got $(reloads)"
+  fail=1
+fi
+
+reset_env
+echo 'application/javascript js mjs;' > "$JABALI_NGINX_DIR/mime.types"
+printf '%s\n' "$EXPECTED_CONTENT" > "$JABALI_NGINX_DIR/conf.d/07-jabali-mime-mjs.conf"
+install_nginx_mjs_mime
+if [[ "$(reloads)" == 1 ]]; then
+  echo "PASS: stale file removed — one reload"
+else
+  echo "FAIL: stale file removed — expected 1 reload, got $(reloads)"
+  fail=1
+fi
+
+reset_env
+echo 'application/javascript js;' > "$JABALI_NGINX_DIR/mime.types"
+NGINX_EXIT=1
+install_nginx_mjs_mime
+if [[ "$(reloads)" == 0 ]]; then
+  echo "PASS: nginx -t fails — no reload"
+else
+  echo "FAIL: nginx -t fails — expected 0 reloads, got $(reloads)"
+  fail=1
+fi
+
+reset_env
+echo 'application/javascript js;' > "$JABALI_NGINX_DIR/mime.types"
+NGINX_ACTIVE_EXIT=3
+install_nginx_mjs_mime
+if [[ "$(reloads)" == 0 ]] && dst | cmp -s <(printf '%s\n' "$EXPECTED_CONTENT") -; then
+  echo "PASS: nginx not active — no reload, file still written"
+else
+  echo "FAIL: nginx not active — expected 0 reloads and file written (reloads=$(reloads))"
   fail=1
 fi
 
