@@ -16246,6 +16246,121 @@ PY
   esac
 }
 
+# converge_stalwart_contained_sender [jmap_port] [admin_token] — sets
+# Stalwart's MtaStageMail.isSenderAllowed so no mail may be sent from a
+# domain an admin "contained" after a malware hit. The panel's reconciler
+# sends the list to the agent (mail.contained.sync), which keeps one key
+# per domain in the in-memory lookup "jabali-contained".
+#
+# key_exists() reads Stalwart's memory; as with the mail-elsewhere lookup,
+# a SQL lookup was not used because an unreachable database would make the
+# expression fail and contained senders would not be blocked.
+#
+# MtaStageMail settings take effect only after a Stalwart restart
+# (ReloadSettings is not enough); _install_stalwart_apply_plan restarts
+# Stalwart right after this runs, on a fresh install and on every jabali
+# update. There is no apply-plan entry: the plan only creates objects once,
+# so the converger is the single writer.
+#
+# The expression is written only while the current isSenderAllowed is
+# Stalwart's shipped value or already the value this converger set. If
+# an operator changed it, nothing is written and a warning says so.
+# Returns 1 when it could not converge.
+converge_stalwart_contained_sender() {
+  local jmap_port="${1:-8446}"
+  local admin_token="${2:-}"
+  local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  if [[ -z "$admin_token" ]]; then
+    admin_token="$(cat /etc/jabali-panel/stalwart-admin.token 2>/dev/null || true)"
+  fi
+  if [[ -z "$admin_token" ]]; then
+    _warn "Stalwart admin token missing — skipping the contained-sender convergence"
+    return 1
+  fi
+
+  _log "converging Stalwart MtaStageMail.isSenderAllowed for contained-sender domains"
+  local out rc=0
+  out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    python3 - "$cli" 2>&1 <<'PY'
+import json, subprocess, sys
+
+cli = sys.argv[1]
+NS = "jabali-contained"
+
+# Stalwart 1.2.2 shipped value (probed with stalwart-cli 2.0.1):
+# {"isSenderAllowed":{"match":{},"else":"!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain)"},...}
+SHIPPED_SENDER_ALLOWED = {"match": {}, "else": "!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain)"}
+WANT_SENDER_ALLOWED = {"match": {}, "else": "!key_exists('" + NS + "', sender_domain) && (!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain))"}
+
+
+def cli_run(*args, payload=None):
+    r = subprocess.run([cli, *args], input=None if payload is None else json.dumps(payload),
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("stalwart-cli %s failed: %s" % (" ".join(args[:2]), (r.stderr or r.stdout).strip()[:300]))
+    return r.stdout
+
+
+def ours(value):
+    return "key_exists('" + NS + "'" in json.dumps(value)
+
+
+def isa_normalized(v):
+    """Compare isSenderAllowed after normalising a missing match."""
+    if not isinstance(v, dict):
+        return False
+    m = v.get("match")
+    if m is None or (isinstance(m, dict) and len(m) == 0):
+        pass
+    else:
+        return False
+    return v.get("else") == SHIPPED_SENDER_ALLOWED["else"]
+
+
+try:
+    mta = json.loads(cli_run("get", "MtaStageMail", "--json"))
+    have = mta.get("isSenderAllowed")
+    if have is None:
+        print("CUSTOM no-isSenderAllowed")
+        sys.exit(3)
+    # Normalise: treat a missing or empty "match" key like {}.
+    if isinstance(have, dict) and "match" not in have:
+        have = dict(have, match={})
+
+    if ours(have):
+        if have == WANT_SENDER_ALLOWED:
+            print("UNCHANGED")
+        else:
+            # An older version of this converger wrote it; replace.
+            cli_run("update", "MtaStageMail", "--stdin", payload={"isSenderAllowed": WANT_SENDER_ALLOWED})
+            print("CHANGED isSenderAllowed")
+    elif isa_normalized(have):
+        cli_run("update", "MtaStageMail", "--stdin", payload={"isSenderAllowed": WANT_SENDER_ALLOWED})
+        print("CHANGED isSenderAllowed")
+    else:
+        print("CUSTOM isSenderAllowed")
+        sys.exit(3)
+except Exception as e:
+    print("ERROR %s" % e)
+    sys.exit(1)
+PY
+  )" || rc=$?
+  case "$rc:$out" in
+    0:UNCHANGED*)
+      _ok "Stalwart MtaStageMail.isSenderAllowed already contains the contained-sender expression" ;;
+    0:CHANGED*)
+      _ok "Stalwart MtaStageMail.isSenderAllowed converged (${out#CHANGED }); takes effect at the Stalwart restart" ;;
+    3:CUSTOM*)
+      _warn "Stalwart MtaStageMail.isSenderAllowed changed by hand — not converging the contained-sender expression; contained senders may not be blocked"
+      return 1 ;;
+    *)
+      _warn "Stalwart MtaStageMail.isSenderAllowed not converged: ${out}"
+      return 1 ;;
+  esac
+}
+
 # converge_stalwart_stdout_tracer — makes sure Stalwart writes its events to
 # stdout at debug level. systemd puts stdout in the journal, CrowdSec reads the
 # journal (acquis.d/jabali-stalwart.yaml), and the Stalwart scenarios (mail
@@ -16921,6 +17036,9 @@ _install_stalwart_apply_plan() {
   # Domains whose mail is off or hosted elsewhere: their mail goes to their
   # MX. Needs the restart at the end of this function.
   converge_stalwart_mail_elsewhere "$jmap_port" "$admin_token" || true
+  # Contained sender domains: no mail may be sent from them. Needs the restart
+  # at the end of this function.
+  converge_stalwart_contained_sender "$jmap_port" "$admin_token" || true
   # Stalwart's events on stdout at debug, for CrowdSec. Needs the restart at
   # the end of this function.
   converge_stalwart_stdout_tracer "$jmap_port" "$admin_token" || true
