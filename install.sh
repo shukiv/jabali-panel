@@ -16722,11 +16722,21 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
   # Only the refusal of an unknown permission name steps the set down: first
   # without the 1.3 names (a Stalwart before 1.3), then also without passkeys
   # (before 1.1). Any other failure keeps the set the role already has.
+  # A refusal on a release that should know the names means a wrong name, and
+  # the role is left more open than intended: that is a warning, not an _ok.
+  local major=0 minor=0
+  if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
+    major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]}))
+  fi
   if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]]; then
     if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
       STALWART_USER="admin" \
       STALWART_PASSWORD="$admin_token" \
       "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base},${passkeys}}}" 2>&1)"; then
+      if ((major > 1 || (major == 1 && minor >= 3))); then
+        _warn "Stalwart ${version} refused a 1.3 permission name: booking pages, polls and video providers are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+        return 1
+      fi
       _ok "Stalwart User role: cross-domain principal enumeration, API keys and passkeys disabled (id=${user_role_id}; GH #1581; this Stalwart has no booking pages, polls or video providers)"
       return 0
     fi
@@ -16735,6 +16745,10 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
         STALWART_USER="admin" \
         STALWART_PASSWORD="$admin_token" \
         "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base}}}" >/dev/null 2>&1; then
+      if ((major > 1 || (major == 1 && minor >= 1))); then
+        _warn "Stalwart ${version} refused a passkey permission name: passkeys are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+        return 1
+      fi
       _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581; this Stalwart has no passkeys)"
       return 0
     fi

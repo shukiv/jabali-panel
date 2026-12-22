@@ -129,7 +129,7 @@ rc=$(run v12down)
 [[ "$rc" == 1 ]] || { echo "FAIL v12down: rc $rc, want 1"; fail=1; }
 [[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12down: a non-refusal failure on the second update must not step down further (updates: $(wc -l <"$tmp/updates"))"; fail=1; }
 
-rc=$(run old)
+rc=$(run old 1.0.2)
 [[ "$rc" == 0 ]] || { echo "FAIL old: rc $rc"; fail=1; }
 [[ $(wc -l <"$tmp/updates") == 3 ]] || { echo "FAIL old: want full, base+passkeys, base (3 updates), got $(wc -l <"$tmp/updates")"; fail=1; }
 tail -1 "$tmp/updates" | grep -q sysPasskey && { echo "FAIL old: fallback still names passkeys"; fail=1; }
@@ -141,6 +141,25 @@ rc=$(run old 0.16.27)
 [[ "$rc" == 0 ]] || { echo "FAIL old 0.16.27: rc $rc"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGet":true' || { echo "FAIL old 0.16.27: fallback lost Principal/get lockdown"; fail=1; }
 tail -1 "$tmp/updates" | grep -q '"jmapPrincipalGetAvailability":true' || { echo "FAIL old 0.16.27: fallback lost Principal/getAvailability lockdown"; fail=1; }
+
+# A refusal on a release that should know the names means a wrong name: the
+# role is left more open than intended, so it is a warning and rc 1, not an _ok.
+rc=$(run v12 1.3.2)
+[[ "$rc" == 1 ]] || { echo "FAIL v12 on 1.3.2: rc $rc, want 1"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12 on 1.3.2: want 2 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^WARN .*NOT disabled' "$tmp/log" || { echo "FAIL v12 on 1.3.2: no 'NOT disabled' warning"; fail=1; }
+if grep -q '^OK ' "$tmp/log"; then echo "FAIL v12 on 1.3.2: _ok printed for a role left open"; fail=1; fi
+
+rc=$(run v12 1.2.2)
+[[ "$rc" == 0 ]] || { echo "FAIL v12 on 1.2.2: rc $rc, want 0"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 2 ]] || { echo "FAIL v12 on 1.2.2: want 2 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^OK .*no booking pages' "$tmp/log" || { echo "FAIL v12 on 1.2.2: no _ok line"; fail=1; }
+
+rc=$(run old 1.1.0)
+[[ "$rc" == 1 ]] || { echo "FAIL old on 1.1.0: rc $rc, want 1"; fail=1; }
+[[ $(wc -l <"$tmp/updates") == 3 ]] || { echo "FAIL old on 1.1.0: want 3 updates, got $(wc -l <"$tmp/updates")"; fail=1; }
+grep -q '^WARN .*passkeys are NOT disabled' "$tmp/log" || { echo "FAIL old on 1.1.0: no passkeys warning"; fail=1; }
+if grep -q '^OK ' "$tmp/log"; then echo "FAIL old on 1.1.0: _ok printed for a role left open"; fail=1; fi
 
 rc=$(run down)
 [[ "$rc" == 1 ]] || { echo "FAIL down: rc $rc, want 1"; fail=1; }
