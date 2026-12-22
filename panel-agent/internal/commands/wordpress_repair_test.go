@@ -35,6 +35,7 @@ func repairSetup(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := wpSite(t, files)
 	prevRoot, prevLookup, prevChown, prevFchown := wpRepairQuarantineRoot, wpRepairLookupUser, wpRepairChown, wpRepairFchown
+	prevHeldFchown := wpHeldFchown
 	wpRepairQuarantineRoot = filepath.Join(t.TempDir(), "quarantine")
 	uid, gid := repairAccountIDs()
 	wpRepairLookupUser = func(string) (*user.User, error) {
@@ -47,11 +48,18 @@ func repairSetup(t *testing.T, files map[string]string) string {
 		}
 		return f.Chown(uid, gid)
 	}
+	wpHeldFchown = func(f *os.File, uid, gid int) error {
+		if uid == 0 && gid == 0 {
+			return f.Chown(os.Getuid(), os.Getgid())
+		}
+		return f.Chown(uid, gid)
+	}
 	t.Cleanup(func() {
 		wpRepairQuarantineRoot = prevRoot
 		wpRepairLookupUser = prevLookup
 		wpRepairChown = prevChown
 		wpRepairFchown = prevFchown
+		wpHeldFchown = prevHeldFchown
 	})
 	return root
 }

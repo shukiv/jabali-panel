@@ -39,6 +39,7 @@ var (
 	wpRepairLookupUser               = user.Lookup
 	wpRepairChown                    = os.Chown
 	wpRepairFchown                   = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpHeldFchown                     = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 	wpRepairAfterMkdir               = func(parent int, name string) {}
 	wpRepairQuarantineMu       sync.Mutex
 )
@@ -374,6 +375,10 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				continue
 			}
 		}
+		// OpenParentInScope resolves relative symlinks that stay inside the
+		// install, so it can hand back a folder reached through a link.
+		// wpRepairMkdirs walks the same path with O_NOFOLLOW and refuses
+		// the link before anything is written.
 		if oldStat == nil && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
 			if e := wpRepairMkdirs(home, filepath.Dir(target), uid, gid); e != nil {
 				if wpRefused(e) {
@@ -653,7 +658,7 @@ func wpHeldWrite(dir *os.File, name, id string, content []byte, uid, gid int, mo
 			err = f.Sync()
 		}
 		if err == nil {
-			err = wpRepairFchown(f, uid, gid)
+			err = wpHeldFchown(f, uid, gid)
 		}
 		if err == nil {
 			err = f.Chmod(mode)
