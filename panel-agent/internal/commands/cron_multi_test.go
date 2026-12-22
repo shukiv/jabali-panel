@@ -18,7 +18,7 @@ func TestBuildCronServiceContent_MultiCommand(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 
-	content := buildCronServiceContent("job1", "WP import", cmds, "u", []string{dr})
+	content := buildCronServiceContent("job1", "WP import", cmds, "u", []string{dr}, "u")
 
 	if n := strings.Count(content, "\nExecStart="); n != 2 {
 		t.Fatalf("want 2 ExecStart lines, got %d:\n%s", n, content)
@@ -46,7 +46,7 @@ func TestBuildCronServiceContent_TwoTokenPathGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	content := buildCronServiceContent("job1", "list", cmds, "u", []string{dr})
+	content := buildCronServiceContent("job1", "list", cmds, "u", []string{dr}, "u")
 	if !strings.Contains(content, "ConditionPathIsDirectory="+dr) {
 		t.Fatalf("two-token --path should gate the docroot:\n%s", content)
 	}

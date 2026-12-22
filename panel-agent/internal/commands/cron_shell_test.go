@@ -57,7 +57,7 @@ func TestBuildCronServiceContent_ShellScriptIsSandboxed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := buildCronServiceContent("job1", "backup", cmds, "alice", nil)
+	content := buildCronServiceContent("job1", "backup", cmds, "alice", nil, "alice")
 	want := "ExecStart=" + cronSandboxWrapper + " --exec '/bin/bash' '/home/alice/bin/backup.sh' 'nightly'"
 	if !strings.Contains(content, want) {
 		t.Errorf("unit lacks %q:\n%s", want, content)

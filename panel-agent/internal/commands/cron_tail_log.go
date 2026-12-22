@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/user"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,23 +63,47 @@ func cronTailLogHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 
 	if p.RunAsRoot {
+		owner, _, oerr := tenantCronUnitOwner(p.JobID)
+		if oerr != nil || owner != "" {
+			return &cronTailLogResponse{Log: ""}, nil
+		}
 		return cronTailRootLog(ctx, p.JobID, lines)
 	}
 
-	// Resolve user's UID
-	u, err := user.Lookup(p.Username)
-	if err != nil {
+	if !usernameRe.MatchString(p.Username) || p.Username == "root" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
+	}
+
+	if _, err := lookupCronUser(p.Username); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeNotFound,
 			Message: fmt.Sprintf("user %s not found: %v", p.Username, err),
 		}
 	}
 
-	// Read as root, limited to the tenant's entries by the journal's trusted
-	// _UID field (userCronScope says why). logMatch takes the job's own
-	// lines, including a last line written without a newline, and the user
-	// manager's "Starting…" / "Finished…" lines about the unit.
-	return cronReadLog(ctx, userCronScope(p.Username, u.Uid, u.Gid), p.JobID, lines), nil
+	if owner, exists, oerr := tenantCronUnitOwner(p.JobID); oerr != nil || (exists && owner != p.Username) {
+		return &cronTailLogResponse{Log: ""}, nil
+	}
+
+	// Tenant job: read the system journal. The unit's output carries the
+	// trusted _SYSTEMD_UNIT field; manager lines about the unit carry
+	// _PID=1 + UNIT=.
+	unit := cronUnitName(p.JobID)
+	args := append([]string{
+		"_SYSTEMD_UNIT=" + unit,
+		"+",
+		"_PID=1",
+		"UNIT=" + unit,
+	},
+		"-n", strconv.Itoa(lines),
+		"-o", "short-iso",
+		"--no-pager",
+	)
+	cmd := execCommandContext(ctx, "journalctl", args...)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	_ = cmd.Run()
+	return &cronTailLogResponse{Log: strings.TrimSpace(stripJournalPrefix(stdout.String()))}, nil
 }
 
 // cronTailRootLog reads a root job's log from the system journal: the same

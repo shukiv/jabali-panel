@@ -10,7 +10,7 @@ package commands
 //     lock also ends the accounts' open connections.
 //   - app.suspend / app.resume: stop and disable an app's unit, saying
 //     whether it was running; enable and start it again.
-//   - cron.stop_runs: stop the cron runs still going in the user's manager.
+//   - cron.stop_runs: turn off an account's cron timers and stop the runs still going.
 
 import (
 	"context"
@@ -261,9 +261,11 @@ type cronStopRunsParams struct {
 	Username string `json:"username"`
 }
 
-// cronStopRunsHandler stops the cron runs (scheduled or Run now) still going
-// in the user's own manager. cron.remove takes a job's timer away but leaves
-// a run that already started.
+// cronStopRunsHandler disables each timer then stops the service for an
+// account's cron units. It lists /etc/systemd/system/jabali-cron-*.service
+// files, parses each root-written file's User= line, and for every unit
+// whose User= matches the account disables its timer (so a timer is never
+// running while the panel removes it) and stops its service.
 func cronStopRunsHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p cronStopRunsParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -272,16 +274,26 @@ func cronStopRunsHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if !usernameRe.MatchString(p.Username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
 	}
-	u, err := lookupCronUser(p.Username)
+	entries, err := os.ReadDir(rootCronUnitDir)
 	if err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: fmt.Sprintf("user %s not found: %v", p.Username, err)}
+		if os.IsNotExist(err) {
+			return map[string]any{"stopped": false}, nil
+		}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "read cron unit dir: " + err.Error()}
 	}
-	runtimeDir := "/run/user/" + u.Uid
-	if _, err := os.Stat(runtimeDir); err != nil {
-		return map[string]any{"stopped": false}, nil // no user manager: nothing runs
-	}
-	if err := systemctlUserExec(ctx, p.Username, runtimeDir, "stop", "jabali-cron-*.service"); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "stop cron runs: " + err.Error()}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "jabali-cron-") || !strings.HasSuffix(name, ".service") {
+			continue
+		}
+		owner, exists, ownerErr := tenantCronUnitOwner(strings.TrimSuffix(strings.TrimPrefix(name, "jabali-cron-"), ".service"))
+		if ownerErr != nil || !exists {
+			continue
+		}
+		if owner == p.Username {
+			_ = execCommandContext(ctx, "systemctl", "disable", "--now", strings.TrimSuffix(name, ".service")+".timer").Run()
+			_ = execCommandContext(ctx, "systemctl", "stop", name).Run()
+		}
 	}
 	return map[string]any{"stopped": true}, nil
 }
@@ -310,9 +322,9 @@ var rootCronTimerOn = func(ctx context.Context, timer string) bool {
 }
 
 // cronHoldRootHandler stops and disables (hold) or enables and starts
-// (release) the system timers of jobs that run as root. A tenant's job made
-// before root jobs became admin-only can still have one, outside the user's
-// manager that cron.remove and cron.stop_runs reach. The unit files stay.
+// (release) the system timers of jobs that run as root. A root unit has no
+// User= line, so cron.remove and cron.stop_runs (which match on User=) do
+// not reach it. The unit files stay.
 // A hold records each timer it turns off before turning it off, and a
 // release turns on only recorded timers, so the job comes back exactly as it
 // was. A job with no system timer is skipped.

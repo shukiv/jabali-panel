@@ -190,7 +190,7 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 	if len(warns) != 1 || warns[0] != "db_lock_skipped(bob_shared): another account shares it" {
 		t.Errorf("warnings = %v", warns)
 	}
-	for _, want := range []string{"cron.remove job1", "cron.remove job2", "cron.stop_runs", "cron.hold_root", "app.suspend app-run", "app.suspend app-off", "lock mariadb bob_db", "lock mariadb bob_old", "lock postgres bob_pg", "lock mariadb bob_mysqladmin", "lock postgres bob_pgadmin"} {
+	for _, want := range []string{"cron.stop_runs", "cron.remove job1", "cron.remove job2", "cron.hold_root", "app.suspend app-run", "app.suspend app-off", "lock mariadb bob_db", "lock mariadb bob_old", "lock postgres bob_pg", "lock mariadb bob_mysqladmin", "lock postgres bob_pgadmin"} {
 		if !contains(ag.calls, want) {
 			t.Errorf("hold did not send %q; sent %v", want, ag.calls)
 		}
@@ -280,4 +280,13 @@ func contains(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestSuspendStopsCronBeforeRemovingServiceFiles(t *testing.T) {
+	ag := &fakeAgent{}
+	job := &models.CronJob{ID: "job", UserID: "u", Enabled: true}
+	d := Deps{Agent: ag, CronJobs: fakeCron{jobs: []*models.CronJob{job}}}
+	if warns := HoldCron(context.Background(), d, "u", "alice"); len(warns) != 0 || !job.Enabled || !reflect.DeepEqual(ag.calls, []string{"cron.stop_runs", "cron.remove job"}) {
+		t.Fatalf("hold calls %v, warnings %v, enabled %v", ag.calls, warns, job.Enabled)
+	}
 }

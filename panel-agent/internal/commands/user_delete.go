@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ type userDeleteResponse struct {
 	// delete (path → error). The account is still removed; the files stay.
 	SliceLeftovers map[string]string `json:"slice_leftovers,omitempty"`
 }
+
+// userDeleteHomeRoot is the parent directory of tenant home directories.
+// A var so tests can move it.
+var userDeleteHomeRoot = "/home"
 
 // protectedUsers is a hardcoded deny list of users that must never be deleted.
 var protectedUsers = map[string]bool{
@@ -141,27 +146,34 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		// the operator's --purge intent is honored.
 		var exitErr *exec.ExitError
 		if p.RemoveHome && errors.As(err, &exitErr) && exitErr.ExitCode() == 12 {
-			home := "/home/" + p.Username
+			home := filepath.Join(userDeleteHomeRoot, p.Username)
 			if rmErr := os.RemoveAll(home); rmErr != nil {
 				return nil, &agentwire.AgentError{
 					Code: agentwire.CodeInternal,
-					Message: fmt.Sprintf("userdel exit 12; manual rm /home/%s failed: %v (stderr=%q)",
-						p.Username, rmErr, stderr.String()),
+					Message: fmt.Sprintf("userdel exit 12; manual rm %s failed: %v (stderr=%q)",
+						home, rmErr, stderr.String()),
 				}
 			}
 			slog.InfoContext(ctx, "userdel exit 12; home removed via fallback rm",
 				"username", p.Username, "home", home, "userdel_stderr", stderr.String())
-			return userDeleteResponse{
-				Username:       p.Username,
-				RemovedHome:    true,
-				SliceLeftovers: sliceLeftovers,
-			}, nil
-		}
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("userdel failed: %v (stderr=%q)", err, stderr.String()),
+		} else {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("userdel failed: %v (stderr=%q)", err, stderr.String()),
+			}
 		}
 	}
+
+	// Remove the manager-mask symlink for this uid (only when it is the
+	// /dev/null symlink). UIDs get reused; a non-symlink or a different
+	// target stays.
+	maskPath := filepath.Join(systemdRoot(), fmt.Sprintf("user@%d.service", *p.ExpectedUID))
+	if target, err := os.Readlink(maskPath); err == nil && target == "/dev/null" {
+		_ = os.Remove(maskPath)
+	}
+
+	// Clean up any cron units left for this account under /etc/systemd/system.
+	removeUserCronUnits(ctx, p.Username)
 
 	return userDeleteResponse{
 		Username:       p.Username,

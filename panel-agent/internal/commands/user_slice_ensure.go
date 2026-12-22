@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -148,90 +149,86 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 	loginDropinDir := filepath.Join(root, fmt.Sprintf("user@%d.service.d", uid))
 	loginDropinPath := filepath.Join(loginDropinDir, "jabali.conf")
 
-	// Build expected content
 	sliceContent := buildSliceUnitContent(p.Username)
 	fpmDropinContent := buildFPMDropinContent(p.Username)
-	loginDropinContent := buildLoginDropinContent(p.Username)
 
-	// Check if all files exist with expected content
-	if filesMatch(sliceUnitPath, []byte(sliceContent)) &&
-		filesMatch(fpmDropinPath, []byte(fpmDropinContent)) &&
-		filesMatch(loginDropinPath, []byte(loginDropinContent)) {
-		// All files match; no changes needed
-		return &userSliceEnsureResponse{
-			Username:        p.Username,
-			SliceUnitPath:   sliceUnitPath,
-			FPMDropinPath:   fpmDropinPath,
-			LoginDropinPath: loginDropinPath,
-			UID:             uid,
-			NoChange:        true,
-		}, nil
+	// Refuse system accounts; hosting accounts only.
+	if p.Username == "root" || uid < 1000 {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "hosting accounts only"}
 	}
 
+	changed := false
+
 	// Write slice unit
-	if err := writeFileAtomically(sliceUnitPath, []byte(sliceContent), 0644); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to write slice unit: %v", err),
+	if !filesMatch(sliceUnitPath, []byte(sliceContent)) {
+		if err := writeFileAtomically(sliceUnitPath, []byte(sliceContent), 0644); err != nil {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("failed to write slice unit: %v", err),
+			}
 		}
+		changed = true
 	}
 
 	// Write FPM dropin
-	if err := os.MkdirAll(fpmDropinDir, 0755); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to create FPM dropin directory: %v", err),
-		}
-	}
-	if err := writeFileAtomically(fpmDropinPath, []byte(fpmDropinContent), 0644); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to write FPM dropin: %v", err),
-		}
-	}
-
-	// Write login dropin
-	if err := os.MkdirAll(loginDropinDir, 0755); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to create login dropin directory: %v", err),
-		}
-	}
-	if err := writeFileAtomically(loginDropinPath, []byte(loginDropinContent), 0644); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to write login dropin: %v", err),
-		}
-	}
-
-	// Reload systemd
-	testMutex.Lock()
-	runCmdReload := runCmd
-	testMutex.Unlock()
-
-	_, _, err = runCmdReload(ctx, "systemctl", "daemon-reload")
-	if err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to reload systemd daemon: %v", err),
-		}
-	}
-
-	// enable-linger so the user manager persists across logouts. Without
-	// this, the user@<uid>.service.d/jabali.conf drop-in never takes
-	// effect for users who have not logged in since last boot, which
-	// means their shell sessions escape the slice hierarchy. This is the
-	// "capture processes that systemd starts on behalf of the user"
-	// piece of step 7.
-	if _, stderr, lErr := runCmdReload(ctx, "loginctl", "enable-linger", p.Username); lErr != nil {
-		// F10: treat "already enabled" stderr as success. loginctl's
-		// exact message varies by systemd version but always contains
-		// the word "already" for this condition.
-		if !strings.Contains(string(stderr), "already") {
+	if !filesMatch(fpmDropinPath, []byte(fpmDropinContent)) {
+		if err := os.MkdirAll(fpmDropinDir, 0755); err != nil {
 			return nil, &agentwire.AgentError{
 				Code:    agentwire.CodeInternal,
-				Message: fmt.Sprintf("failed to enable-linger for %s: %v (%s)", p.Username, lErr, strings.TrimSpace(string(stderr))),
+				Message: fmt.Sprintf("failed to create FPM dropin directory: %v", err),
 			}
+		}
+		if err := writeFileAtomically(fpmDropinPath, []byte(fpmDropinContent), 0644); err != nil {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("failed to write FPM dropin: %v", err),
+			}
+		}
+		changed = true
+	}
+
+	// Remove the login drop-in and its dir (no per-user systemd manager).
+	if err := os.Remove(loginDropinPath); err == nil {
+		changed = true
+	}
+	os.Remove(loginDropinDir)
+
+	// Disable linger (idempotent; already-disabled is success).
+	if _, stderr, lErr := runCmdFn(ctx, "loginctl", "disable-linger", p.Username); lErr != nil {
+		if !strings.Contains(string(stderr), "already") {
+			slog.WarnContext(ctx, "loginctl disable-linger failed", "username", p.Username, "stderr", strings.TrimSpace(string(stderr)), "err", lErr)
+		}
+	}
+
+	// Mask user@<uid>.service → symlink to /dev/null.
+	maskPath := filepath.Join(root, fmt.Sprintf("user@%d.service", uid))
+	maskNeeded := true
+	if target, err := os.Readlink(maskPath); err == nil && target == "/dev/null" {
+		maskNeeded = false
+	}
+	if maskNeeded {
+		tmpSymlink := maskPath + ".tmp"
+		_ = os.Remove(tmpSymlink)
+		if err := os.Symlink("/dev/null", tmpSymlink); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("mask %s: %v", maskPath, err)}
+		}
+		if err := os.Rename(tmpSymlink, maskPath); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("rename mask %s: %v", maskPath, err)}
+		}
+		changed = true
+	}
+
+	// Stop user@<uid>.service when active.
+	if _, _, err := runCmdFn(ctx, "systemctl", "is-active", "--quiet", fmt.Sprintf("user@%d.service", uid)); err == nil {
+		if _, _, err := runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("user@%d.service", uid)); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("stop user@%d.service: %v", uid, err)}
+		}
+		changed = true
+	}
+
+	if changed {
+		if _, _, err := runCmdFn(ctx, "systemctl", "daemon-reload"); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("daemon-reload: %v", err)}
 		}
 	}
 
@@ -239,8 +236,9 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		Username:        p.Username,
 		SliceUnitPath:   sliceUnitPath,
 		FPMDropinPath:   fpmDropinPath,
-		LoginDropinPath: loginDropinPath,
+		LoginDropinPath: "",
 		UID:             uid,
+		NoChange:        !changed,
 	}, nil
 }
 
@@ -305,4 +303,10 @@ func writeFileAtomically(path string, content []byte, perm os.FileMode) error {
 
 func init() {
 	Default.Register("user.slice.ensure", userSliceEnsureHandler)
+}
+
+func ensureUserSliceAndMaskAfterRestore(ctx context.Context, username string) error {
+	ensureParams, _ := json.Marshal(map[string]string{"username": username})
+	_, err := userSliceEnsureHandler(ctx, ensureParams)
+	return err
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/user"
 	"strconv"
 	"time"
 
@@ -40,10 +39,8 @@ type cronStatusResult struct {
 // ExecMainStatus (the last exit code) — verified on the box. So we read
 // ExecMainStartTimestamp for the run time.
 //
-// Connection: userCronScope — setpriv to the tenant, then `env -i` with
-// XDG_RUNTIME_DIR + DBUS_SESSION_BUS_ADDRESS (the #268 bus env), sudo where
-// setpriv is missing. NOT `--machine=<user>@.host`, which proxies a LIMITED
-// property set that returns EMPTY runtime timestamps (verified on the box).
+// The unit lives in the system manager under /etc/systemd/system; its
+// properties are read via `systemctl show` against the system manager.
 func cronStatusHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p cronStatusParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -57,14 +54,13 @@ func cronStatusHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "job_id must be a 26-char ULID"}
 	}
 
-	scope := systemCronScope()
 	if !p.RunAsRoot {
-		u, err := user.Lookup(p.Username)
-		if err != nil {
+		if owner, exists, oerr := tenantCronUnitOwner(p.JobID); oerr != nil || (exists && owner != p.Username) {
 			return cronStatusResult{HasRun: false}, nil
 		}
-		scope = userCronScope(p.Username, u.Uid, u.Gid)
 	}
+
+	scope := systemCronScope()
 	unit := fmt.Sprintf("jabali-cron-%s.service", p.JobID)
 
 	props, err := cronUnitProps(ctx, scope, unit, "ExecMainStartTimestamp", "ExecMainStatus", "ActiveState")

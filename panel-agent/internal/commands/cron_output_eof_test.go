@@ -8,18 +8,8 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 )
 
-// GH #2120: the last line a tenant job writes without a trailing newline
-// never showed in Run now or in the job's log. journald logs that line only
-// when the job's output stream closes, after the job has exited. It then
-// can't find the unit through the writer's cgroup, and it takes the unit
-// name a stream announces only from root, so for a tenant job the entry has
-// no _SYSTEMD_USER_UNIT, the field the readers matched on. A script whose
-// output has no final newline (`echo "done<br>";`) showed nothing at all.
-// (A root job's line keeps _SYSTEMD_UNIT, so its reads are unchanged.)
-//
-// The tenant unit now sets SyslogIdentifier=jabali-cron-<id>, which travels
-// with the output stream, and the readers match on it too, held to the
-// tenant's uid.
+// PID 1 opens a system unit's output stream, so a final line without a
+// newline still carries the trusted _SYSTEMD_UNIT field (GH #2120).
 
 // hasSeq reports whether want appears in args as a contiguous run.
 func hasSeq(args, want []string) bool {
@@ -40,7 +30,7 @@ func hasSeq(args, want []string) bool {
 
 func TestCronUnit_TagsItsOutputWithTheJobsIdentifier(t *testing.T) {
 	php := &cronvalidate.Command{Argv: []string{"php8.3", "/home/alice/domains/x/public_html/task.php"}}
-	unit := buildCronServiceContent(runNowTestJobID, "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"})
+	unit := buildCronServiceContent(runNowTestJobID, "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
 
 	if !strings.Contains(unit, "\nSyslogIdentifier=jabali-cron-"+runNowTestJobID+"\n") {
 		t.Fatalf("the unit must tag its output with the job's identifier:\n%s", unit)
@@ -51,7 +41,6 @@ func TestCronUnit_TagsItsOutputWithTheJobsIdentifier(t *testing.T) {
 }
 
 func TestCronRunNow_ReadsTheLineAJobWritesAsItExits(t *testing.T) {
-	me := currentUserOrSkip(t)
 	f := &cronExecFake{
 		showBefore:  "LoadState=loaded\nActiveState=inactive",
 		startScript: "true",
@@ -67,14 +56,8 @@ func TestCronRunNow_ReadsTheLineAJobWritesAsItExits(t *testing.T) {
 	if call == nil {
 		t.Fatal("the run's output was never read from the journal")
 	}
-	owner := "_UID=" + me.Uid
-	for _, want := range [][]string{
-		{owner, "_SYSTEMD_USER_UNIT=jabali-cron-" + runNowTestJobID + ".service", "+"},
-		{"+", owner, "SYSLOG_IDENTIFIER=jabali-cron-" + runNowTestJobID},
-	} {
-		if !hasSeq(call[1:], want) {
-			t.Errorf("journal read %q lacks the term %q", call, want)
-		}
+	if !hasSeq(call, []string{"journalctl", "_SYSTEMD_UNIT=" + cronUnitName(runNowTestJobID), "--since"}) {
+		t.Fatalf("want the system unit alone, got %q", call)
 	}
 	assertNoManagerLines(t, call)
 }

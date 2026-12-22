@@ -32,8 +32,7 @@ func TestCronTimerHealthy(t *testing.T) {
 	}
 }
 
-func TestCronTimerHealthReadUsesSetpriv(t *testing.T) {
-	fakeSetpriv(t, true)
+func TestCronTimerHealthReadUsesSystemManager(t *testing.T) {
 	prev := execCommandContext
 	t.Cleanup(func() { execCommandContext = prev })
 	var got []string
@@ -41,11 +40,11 @@ func TestCronTimerHealthReadUsesSetpriv(t *testing.T) {
 		got = append([]string{name}, args...)
 		return exec.CommandContext(ctx, "sh", "-c", `printf '%b' 'ActiveState=active\nUnitFileState=enabled\n'`)
 	}
-	props, err := cronUnitProps(context.Background(), userCronScope("alice", "1001", "1002"), "jabali-cron-"+cronTestJob+".timer", "ActiveState", "UnitFileState")
+	props, err := cronUnitProps(context.Background(), systemCronScope(), "jabali-cron-"+cronTestJob+".timer", "ActiveState", "UnitFileState")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{cronSetpriv, "--reuid=1001", "--regid=1002", "--init-groups", "--", "env", "-i", "PATH=" + cronUserPath, "XDG_RUNTIME_DIR=/run/user/1001", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus", "systemctl", "--user", "show", "jabali-cron-" + cronTestJob + ".timer", "--no-pager", "-p", "ActiveState", "-p", "UnitFileState"}
+	want := []string{"systemctl", "show", "jabali-cron-" + cronTestJob + ".timer", "--no-pager", "-p", "ActiveState", "-p", "UnitFileState"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("argv = %#v, want %#v", got, want)
 	}
@@ -58,9 +57,11 @@ func TestCronTimerHealthReadUsesSetpriv(t *testing.T) {
 }
 
 func TestApplyRootCronReenablesUnhealthyIdenticalUnits(t *testing.T) {
-	prevExec, prevDir := execCommandContext, rootCronUnitDir
-	t.Cleanup(func() { execCommandContext, rootCronUnitDir = prevExec, prevDir })
+	prevExec, prevDir, prevPam := execCommandContext, rootCronUnitDir, pamCronConfigPath
+	t.Cleanup(func() { execCommandContext, rootCronUnitDir, pamCronConfigPath = prevExec, prevDir, prevPam })
 	rootCronUnitDir = t.TempDir()
+	pamCronConfigPath = filepath.Join(rootCronUnitDir, "pam.d", "jabali-cron")
+	os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755)
 	var calls [][]string
 	var showOutputs []string
 	failEnable, failShow := false, false
@@ -133,9 +134,11 @@ func TestApplyRootCronReenablesUnhealthyIdenticalUnits(t *testing.T) {
 }
 
 func TestApplyRootCronInvalidScheduleDoesNotCallSystemctl(t *testing.T) {
-	prevExec, prevDir := execCommandContext, rootCronUnitDir
-	t.Cleanup(func() { execCommandContext, rootCronUnitDir = prevExec, prevDir })
+	prevExec, prevDir, prevPam := execCommandContext, rootCronUnitDir, pamCronConfigPath
+	t.Cleanup(func() { execCommandContext, rootCronUnitDir, pamCronConfigPath = prevExec, prevDir, prevPam })
 	rootCronUnitDir = t.TempDir()
+	pamCronConfigPath = filepath.Join(rootCronUnitDir, "pam.d", "jabali-cron")
+	os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755)
 	var calls [][]string
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		calls = append(calls, append([]string{name}, args...))

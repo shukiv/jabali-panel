@@ -339,16 +339,16 @@ guards (checks for existing config files before overwriting).
 
 ### 4.11 Per-user systemd slices (M9.5)
 
-**Shipped:** Every hosting user now runs inside a nested systemd slice — PHP-FPM master, login shells, and systemd-user timers all land in the same cgroup. The distro's global `php<v>-fpm.service` is stopped, disabled, and masked after cutover.
+**Shipped:** Every hosting user now runs inside a nested systemd slice — PHP-FPM master, login shells, and tenant cron jobs all land in the same cgroup. Tenant cron jobs run as system units under `/etc/systemd/system`. The distro's global `php<v>-fpm.service` is stopped, disabled, and masked after cutover.
 
 **Hierarchy:**
 ```
 jabali.slice
 └─ jabali-user.slice              (MemoryHigh=80% of host RAM)
    └─ jabali-user-<user>.slice    (per-user container)
-      ├─ jabali-fpm@<user>.service (PHP-FPM master as <user>)
-      └─ user@<uid>.service       (login manager for shells + timers)
+      └─ jabali-fpm@<user>.service (PHP-FPM master as <user>)
 ```
+`user@<uid>.service` is masked to `/dev/null`; hosting accounts run no per-user systemd manager.
 
 **Files:**
 - Systemd units: `install/systemd/jabali.slice`, `jabali-user.slice`, `jabali-fpm@.service`
@@ -374,7 +374,7 @@ jabali.slice
 **Admin command:**
 - `jabali-panel admin slice-cutover [--dry-run]` — preflight every user has an active FPM master, mask global `php<v>-fpm.service`, probe `jabali-healthcheck.php` through nginx, auto-rollback on probe failure.
 
-**Linger:** `user.slice.ensure` calls `loginctl enable-linger <user>` so the user manager persists across logouts; without it, the `user@<uid>.service.d/jabali.conf` drop-in doesn't take effect until next login.
+**Manager mask:** `user.slice.ensure` calls `loginctl disable-linger <user>` and masks `user@<uid>.service` to `/dev/null`. Hosting accounts run no per-user systemd manager.
 
 **ADR:** [ADR-0025](adr/0025-per-user-systemd-slices.md) — amends ADR-0023's placement decision.
 

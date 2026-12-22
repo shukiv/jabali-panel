@@ -47,6 +47,10 @@ const (
 	sandboxLogSocket = "/run/systemd/journal/dev-log"
 )
 
+// bwrapPath is the fixed path to bubblewrap. It is stat'd at dispatch time
+// rather than resolved through PATH, which a tenant could control.
+var bwrapPath = "/usr/bin/bwrap"
+
 // syslogFlagFile, holding "on", puts the system log socket in the jail
 // (ADR-0177): the admin's opt-in, written by system.set_ssh_sandbox_mode.
 // A var for tests.
@@ -157,13 +161,21 @@ func readMode() (string, error) {
 // /etc/ssh, every other tenant's /home, and every host Unix socket
 // (/run is a fresh tmpfs). On any setup error we fall back to nologin —
 // never an unsandboxed shell.
+func resolveBwrap() (string, error) {
+	fi, err := os.Stat(bwrapPath)
+	if err != nil || fi.IsDir() || fi.Mode()&0111 == 0 {
+		return "", fmt.Errorf("bwrap not available at %s (apt install bubblewrap)", bwrapPath)
+	}
+	return bwrapPath, nil
+}
+
 // dispatchBubblewrap builds the per-user jail and execs into it. execArgv is
 // nil for an SSH login (interactive shell or an sshd `-c` command); for a cron
 // / run-now invocation (GH #1458) it is the validated command run directly.
 func dispatchBubblewrap(execArgv []string) error {
-	bwrap, err := exec.LookPath("bwrap")
+	bw, err := resolveBwrap()
 	if err != nil {
-		return execNologin(fmt.Sprintf("bwrap not found in PATH (apt install bubblewrap): %v", err))
+		return execNologin(err.Error())
 	}
 
 	name, _, _, home, err := currentUser()
@@ -211,7 +223,7 @@ func dispatchBubblewrap(execArgv []string) error {
 	}
 	argv := buildBwrapArgv(name, home, passwdFD, groupFD, shell, sandboxSyslogOn(), inner)
 
-	err = syscall.Exec(bwrap, argv, sandboxBwrapEnv())
+	err = syscall.Exec(bw, argv, sandboxBwrapEnv())
 	// Exec only returns on failure. Reference keepAlive past the exec so
 	// the compiler/GC can't close the pipe fds before bwrap reads them.
 	runtimeKeepAlive(keepAlive)
@@ -474,11 +486,11 @@ func runtimeKeepAlive(files []*os.File) {
 // image (per-user image pin) and sudo into the M13-shipped
 // jabali-nspawn-enter helper. Step 3 follow-up.
 func dispatchNspawn(_ []string) error {
-	if _, err := exec.LookPath("systemd-nspawn"); err != nil {
-		return execNologin(fmt.Sprintf("systemd-nspawn not found (apt install systemd-container): %v", err))
+	if fi, err := os.Stat("/usr/bin/systemd-nspawn"); err != nil || fi.IsDir() || fi.Mode()&0111 == 0 {
+		return execNologin(fmt.Sprintf("systemd-nspawn not available at /usr/bin/systemd-nspawn (apt install systemd-container): %v", err))
 	}
-	if _, err := exec.LookPath("sudo"); err != nil {
-		return execNologin(fmt.Sprintf("sudo not found: %v", err))
+	if fi, err := os.Stat("/usr/bin/sudo"); err != nil || fi.IsDir() || fi.Mode()&0111 == 0 {
+		return execNologin(fmt.Sprintf("sudo not available at /usr/bin/sudo: %v", err))
 	}
 	username, err := currentUsername()
 	if err != nil {

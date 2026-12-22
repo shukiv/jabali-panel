@@ -447,7 +447,7 @@ and is stopped when the command's 5-minute limit ends.`,
 			if resp.Running {
 				fmt.Printf("Still running after %d seconds; it carries on in the background.\n", cronRunNowCLIWaitSeconds)
 				fmt.Println("Its output goes to the job's log in the panel. To follow it here:")
-				fmt.Printf("  journalctl -f _SYSTEMD_USER_UNIT=jabali-cron-%s.service\n", job.ID)
+				fmt.Printf("  journalctl -f -u jabali-cron-%s.service\n", job.ID)
 				return nil
 			}
 			fmt.Printf("Exit: %d\n", resp.ExitCode)

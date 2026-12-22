@@ -10,12 +10,12 @@ Click **Add cron job**, supply:
 - **Schedule** — 5-field cron (`min hour day month dow`), at most 100 characters. When both the day-of-month and day-of-week fields are set, the job runs when either matches, following standard cron behavior. Examples: `0 3 * * *` (daily at 03:00), `*/15 * * * *` (every 15 minutes), `0 0 1 * *` (first day of each month at midnight).
 - **Command** — must be on the allowlist (see below).
 
-On save, the agent creates two systemd-user units in your home:
+On save, the agent creates two system units under `/etc/systemd/system`:
 
-- `~/.config/systemd/user/jabali-cron-<id>.service` — the command.
-- `~/.config/systemd/user/jabali-cron-<id>.timer` — the schedule.
+- `jabali-cron-<id>.service` — the command, running as your account via `User=<you>`.
+- `jabali-cron-<id>.timer` — the schedule.
 
-Both are owned by you. The first time you add a cron job, systemd lingering is enabled for your account (`loginctl enable-linger <your-username>`) so timers fire even when you are not actively logged in.
+Both are root-owned. The job runs in your account's slice (`jabali-user-<name>.slice`) inside the SSH sandbox. Hosting accounts run no per-user systemd manager and no linger.
 
 ## Command allowlist
 
@@ -81,9 +81,9 @@ even if it shells out.
 
 A job runs in your home directory (`/home/<you>`), not in the folder of the script it runs. `php8.3 /home/<you>/domains/example.com/public_html/task.php` from cron therefore behaves differently from `php8.3 task.php` typed inside that folder when the script uses relative paths. For example, `file_put_contents('cache/state.json', …)` looks for `cache/` under your home, not next to the script. Build paths from `__DIR__`, or call `chdir(__DIR__);` at the top of the script.
 
-## Why systemd-user, not crontab
+## Why systemd timers, not crontab
 
-- Per-job journal logs (`journalctl --user -u jabali-cron-<id>`).
+- Each job has its own log, shown in the panel (**Log** on the job's row); on the server it is the journal of `jabali-cron-<id>.service`, which an admin can read.
 - `RandomizedDelaySec=` provides natural jitter without adding `sleep $RANDOM` to your command.
 - You do not need an interactive shell to manage your cron jobs (and you do not have one).
 

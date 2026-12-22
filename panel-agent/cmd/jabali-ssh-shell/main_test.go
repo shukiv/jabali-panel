@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -177,6 +178,34 @@ func TestSandboxSyslogOn(t *testing.T) {
 	}
 	if sandboxSyslogOn() {
 		t.Error("a directory at the flag path counts as on")
+	}
+}
+
+func TestBwrapPathIgnoresPATH(t *testing.T) {
+	pathDir := t.TempDir()
+	pathBwrap := filepath.Join(pathDir, "bwrap")
+	if err := os.WriteFile(pathBwrap, []byte("#!/bin/sh\necho path-bwrap\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	explicitDir := t.TempDir()
+	explicitBwrap := filepath.Join(explicitDir, "bwrap-explicit")
+	if err := os.WriteFile(explicitBwrap, []byte("#!/bin/sh\necho explicit-bwrap\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	prevPath := bwrapPath
+	t.Cleanup(func() { bwrapPath = prevPath })
+	bwrapPath = explicitBwrap
+
+	t.Setenv("PATH", pathDir)
+
+	got, err := resolveBwrap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != explicitBwrap {
+		t.Errorf("resolveBwrap() = %q, want %q", got, explicitBwrap)
 	}
 }
 

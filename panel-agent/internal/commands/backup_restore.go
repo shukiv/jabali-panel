@@ -250,10 +250,10 @@ type backupRestoreParams struct {
 	// TargetUsername is the system account name (matches /etc/passwd).
 	// Required for the apply step to chown home + scope mariadb loads.
 	// API resolves this from the panel users repo before dispatching.
-	TargetUsername string            `json:"target_username,omitempty"`
-	Overwrite      bool              `json:"overwrite"`
-	RepoURL        string            `json:"repo_url,omitempty"`
-	CredentialsRef string            `json:"credentials_ref,omitempty"`
+	TargetUsername string `json:"target_username,omitempty"`
+	Overwrite      bool   `json:"overwrite"`
+	RepoURL        string `json:"repo_url,omitempty"`
+	CredentialsRef string `json:"credentials_ref,omitempty"`
 	// PasswordFile lets the caller point restic at a repo password other
 	// than the box-wide /etc/jabali-panel/restic-repo.password. GH #954
 	// (Jabali→Jabali migration): the pulled source repo is encrypted with
@@ -573,19 +573,12 @@ func applyAccountRestore(
 		}
 		warnings = append(warnings,
 			fmt.Sprintf("system user %q created (uid=%s, DR mode)", username, uidLabel))
-		// Enable linger so systemctl --user (the cron-timer apply
-		// path runs as the user) finds an active user manager. The
-		// reconciler eventually calls user.slice.ensure which also
-		// enables linger, but a fresh-DR tick can race: cron pass
-		// runs before user-slice pass on the same tick, cron.apply
-		// fails with "user does not have lingering enabled", and
-		// the timer never lands. Doing it here makes the DR path
-		// self-sufficient. Idempotent — loginctl returns success on
-		// already-enabled users.
-		lingerCmd := execCommandContext(ctx, "loginctl", "enable-linger", username)
-		if lOut, lErr := lingerCmd.CombinedOutput(); lErr != nil {
+		// Hosting accounts run no per-user systemd manager.
+		// Set up the slice, mask and disable-linger now so the
+		// account is ready before any reconciler pass.
+		if ensureErr := ensureUserSliceAndMaskAfterRestore(ctx, username); ensureErr != nil {
 			warnings = append(warnings,
-				fmt.Sprintf("loginctl enable-linger %q failed: %v: %s — cron timer apply may fail until reconciler retries", username, lErr, strings.TrimSpace(string(lOut))))
+				fmt.Sprintf("user.slice.ensure after restore failed (the reconciler retries): %v", ensureErr))
 		}
 		u, uerr = user.Lookup(username)
 		if uerr != nil {

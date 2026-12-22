@@ -89,6 +89,9 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if err := execCommandContext(ctx, "loginctl", "disable-linger", p.OldUsername).Run(); err != nil {
 		slog.InfoContext(ctx, "user.rename: loginctl disable-linger failed (best-effort)", "username", p.OldUsername, "err", err)
 	}
+	// Remove every cron unit whose User= is the old name so nothing
+	// keeps running under a name another account can later take.
+	removeUserCronUnits(ctx, p.OldUsername)
 	// Kill any remaining tenant processes so usermod -l is not refused
 	// ("user is currently used by process N"). uid-scoped: only the tenant's own
 	// processes, never the agent or panel. TERM, brief settle, then KILL.
@@ -126,8 +129,12 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if _, err := userSliceEnsureHandler(ctx, newSliceParams); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("account renamed to %q but re-provisioning its slice failed (re-run to resume): %v", p.NewUsername, err)}
 	}
-	if err := execCommandContext(ctx, "loginctl", "enable-linger", p.NewUsername).Run(); err != nil {
-		slog.InfoContext(ctx, "user.rename: loginctl enable-linger failed (best-effort)", "username", p.NewUsername, "err", err)
+	// Hosting accounts run no per-user systemd manager: disable linger
+	// and mask user@<uid>.service. The reconciler re-applies the slice
+	// with the new name; its cron jobs get User=<new name> on the next
+	// cron.apply pass.
+	if _, err := execCommandContext(ctx, "loginctl", "disable-linger", p.NewUsername).CombinedOutput(); err != nil {
+		slog.InfoContext(ctx, "user.rename: loginctl disable-linger failed (best-effort)", "username", p.NewUsername, "err", err)
 	}
 
 	// Confirm the uid is unchanged (the whole design depends on it).
