@@ -92,7 +92,7 @@ func (f *fakeBackupJobs) ListByStatusSince(_ context.Context, status string, sin
 	return out, nil
 }
 
-func (f *fakeBackupJobs) ListAccountBackupsBefore(_ context.Context, _ string, _ time.Time) ([]models.BackupJob, error) {
+func (f *fakeBackupJobs) ListAccountBackupsBefore(_ context.Context, _ string, _ time.Time, _ int) ([]models.BackupJob, error) {
 	return nil, nil
 }
 
