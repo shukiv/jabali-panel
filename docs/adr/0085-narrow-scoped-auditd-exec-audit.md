@@ -167,3 +167,51 @@ End-to-end on a test server (target after M39 ship):
 - WordPress wp-cron over 5 minutes produces 0 rows (no FP).
 - Webshell-style spawn (PHP invoking curl from a docroot) produces
   1 row tagged with the user's auid.
+
+## 2026-12 lean
+
+auditd is now safe to leave on, and a few high-value system changes are
+recorded. Changes to the decisions above:
+
+- **Bounded disk, never stops the box.** `install_audit_exec` calls
+  `converge_auditd_conf`, which pins nine keys in `/etc/audit/auditd.conf`
+  in place: `max_log_file = 32`, `num_logs = 8`, `max_log_file_action =
+  ROTATE` (256 MB at most; this replaces the "5 x 8 MB" risk note),
+  `space_left = 512` / `SYSLOG`, `admin_space_left = 256` / `SUSPEND`,
+  `disk_full_action = SUSPEND`, `disk_error_action = SYSLOG`. No action is
+  HALT, SINGLE or EXEC. It writes only on a difference (atomic rename, 0640)
+  and reloads with `auditctl --signal reload`, never a restart (the unit
+  refuses manual stop). Skipped in a container.
+- **Rules stay updatable.** `zz-jabali-base.rules` sets `-b 16384`,
+  `--backlog_wait_time 60000`, `-f 1`. Never `-f 2`, never `-e 2`; the
+  converger warns, by file name, when another file in `rules.d` sets either.
+- **Keyed watches** in `jabali-watch.rules`, rendered by
+  `render_audit_watch_rules` (a `-w` on a missing path can make augenrules
+  stop loading later rules, so only existing paths get a line; the one
+  exception is `/etc/ld.so.preload`, normally absent, which is watched when
+  `/etc` exists, because its creation is the signal): `jabali_identity`,
+  `jabali_privilege`, `jabali_login_config`, `jabali_preload`,
+  `jabali_cron`, `jabali_units`, `jabali_modules`, `jabali_tmp_exec`.
+  `jabali_tmp_exec` filters on `uid`, not `auid`, because PHP-FPM workers
+  have no login auid, and excludes the panel service user when its uid is
+  1000 or higher. No `-S all`, no unfiltered open rule, no execve rule
+  without a path, dir or uid filter.
+- **The `jabali_susp_exec_phpcli` rule is dropped.** It duplicated the
+  `jabali_php_bypass` rule from `install_audit_php_bypass`. `security.audit.recent`
+  and `by_user` now also read `jabali_php_bypass`, so PHP CLI runs stay in the
+  exec trail.
+- **New read-only verb `security.audit.watch`** (agent) and
+  `GET /api/v1/admin/security/malware/audit/watch` (panel-api, admin only).
+  The agent parses audit.log with a field tokenizer: `comm`, `exe`, `cwd` and
+  PATH names are tenant-controlled, so `key`, `uid`, `euid`, `auid`, `exe`,
+  `success` and the event id come only from the SYSCALL record's own tokens
+  and the record's leading `msg=audit(...)` token, never from a match inside
+  the line. Each request scans at most 64 MiB (`truncated: true` when the cap
+  stops it) and returns no raw log lines.
+- **"Expected" label.** A heuristic for the reader, not a control: root
+  (uid and euid 0) with no login session (auid unset) running one of a fixed
+  list of system tools. A root login session is never expected.
+- **UI.** A "System changes" card next to the exec table on Security >
+  Malware > Exec audit.
+- **Uninstall** also removes `jabali-watch.rules` and `zz-jabali-base.rules`;
+  `auditd.conf` is left alone.
