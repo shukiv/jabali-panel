@@ -16292,8 +16292,11 @@ NS = "jabali-contained"
 # Stalwart 1.2.2 shipped value (probed with stalwart-cli 2.0.1):
 # {"isSenderAllowed":{"match":{},"else":"!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain)"},...}
 SHIPPED_SENDER_ALLOWED = {"match": {}, "else": "!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain)"}
-# trailing-dot sender: strip_suffix returns "" when there is no dot;
-# Stalwart refuses .. and leading dots itself; box-tested on Stalwart 1.2.2, 2026-12-22
+# Stalwart keeps a trailing dot in sender_domain (MAIL FROM:<x@example.com.>),
+# so the key would miss it: test the name with the dot stripped too.
+# strip_suffix() returns "" when there is no trailing dot, and "" is never a key.
+# Stalwart itself refuses ".." and leading dots (501 5.1.8). Box-tested on
+# Stalwart 1.2.2, 2026-12-22.
 WANT_SENDER_ALLOWED = {"match": {}, "else": "!key_exists('" + NS + "', sender_domain) && !key_exists('" + NS + "', strip_suffix(sender_domain, '.')) && (!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain))"}
 
 
