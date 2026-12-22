@@ -16303,10 +16303,6 @@ def cli_run(*args, payload=None):
     return r.stdout
 
 
-def ours(value):
-    return "key_exists('" + NS + "'" in json.dumps(value)
-
-
 def isa_normalized(v):
     """Compare isSenderAllowed after normalising a missing match."""
     if not isinstance(v, dict):
@@ -16329,13 +16325,8 @@ try:
     if isinstance(have, dict) and "match" not in have:
         have = dict(have, match={})
 
-    if ours(have):
-        if have == WANT_SENDER_ALLOWED:
-            print("UNCHANGED")
-        else:
-            # An older version of this converger wrote it; replace.
-            cli_run("update", "MtaStageMail", "--stdin", payload={"isSenderAllowed": WANT_SENDER_ALLOWED})
-            print("CHANGED isSenderAllowed")
+    if have == WANT_SENDER_ALLOWED:
+        print("UNCHANGED")
     elif isa_normalized(have):
         cli_run("update", "MtaStageMail", "--stdin", payload={"isSenderAllowed": WANT_SENDER_ALLOWED})
         print("CHANGED isSenderAllowed")

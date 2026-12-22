@@ -168,7 +168,29 @@ if ! grep -q 'isSenderAllowed' "$tmp/warnings" 2>/dev/null; then
   fail=1
 fi
 
-# 6. The token never appears in the fake cli's logged argv.
+# 6. A value that contains our clause but adds operator rules is treated
+# as hand-changed: nothing is written, a warning, return 1.
+shipped
+q '
+import json, sys
+p = sys.argv[1] + "/mtamail.json"; m = json.load(open(p))
+m["isSenderAllowed"] = {"match": {}, "else": "!key_exists(\x27jabali-contained\x27, sender_domain) && my_operator_rule"}
+json.dump(m, open(p, "w"))
+' >/dev/null
+if converge_stalwart_contained_sender 8446 token; then
+  echo "FAIL: value containing our clause plus operator rules: converger returned success"
+  fail=1
+fi
+if grep -q '"update"' "$tmp/calls.log"; then
+  echo "FAIL: value containing our clause plus operator rules: converger wrote something"
+  fail=1
+fi
+if ! grep -q 'isSenderAllowed' "$tmp/warnings" 2>/dev/null; then
+  echo "FAIL: value containing our clause plus operator rules: no warning"
+  fail=1
+fi
+
+# 7. The token never appears in the fake cli's logged argv.
 shipped
 converge_stalwart_contained_sender 8446 MySecretToken || true
 if grep -q 'MySecretToken' "$tmp/calls.log"; then
