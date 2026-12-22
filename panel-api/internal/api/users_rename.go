@@ -76,6 +76,7 @@ func (h *userHandler) rename(c *gin.Context) {
 		Databases:     h.cfg.Databases,
 		DatabaseUsers: h.cfg.DatabaseUsers,
 		DBUserGrants:  h.cfg.DBUserGrants,
+		CronJobs:      h.cfg.CronJobs,
 		// Reconciler nil: the periodic reconcile re-renders the owned domains
 		// (mirrors the CLI), keeping the HTTP request off a long re-render.
 	}

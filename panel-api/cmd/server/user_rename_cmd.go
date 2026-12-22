@@ -80,6 +80,7 @@ and DB SSO shadow roles keep the old-username prefix (the panel keys them by id)
 				Databases:     repository.NewDatabaseRepository(sharedDB),
 				DatabaseUsers: repository.NewDatabaseUserRepository(sharedDB),
 				DBUserGrants:  repository.NewDatabaseUserGrantRepository(sharedDB),
+				CronJobs:      repository.NewCronJobRepository(sharedDB),
 				// Reconciler is nil: the CLI is a separate process, so the running
 				// panel's periodic reconcile re-renders the owned domains.
 			}
