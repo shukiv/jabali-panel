@@ -109,6 +109,19 @@ describe("SystemChangesCard", () => {
     });
   });
 
+  it("shows an error, not 'no changes', when the query fails", async () => {
+    mocked.get.mockRejectedValue(new Error("boom"));
+    renderCard();
+    expect(await screen.findByText(/Could not read the audit log/)).toBeInTheDocument();
+    expect(screen.queryByText("No changes recorded in this range")).not.toBeInTheDocument();
+  });
+
+  it("warns when the limit hid older matches", async () => {
+    mocked.get.mockResolvedValue({ data: { ...EVENTS, limited: true } });
+    renderCard();
+    expect(await screen.findByText(/Narrow the area filter/)).toBeInTheDocument();
+  });
+
   it("says when the log was only scanned in part", async () => {
     mocked.get.mockResolvedValue({ data: { ...EVENTS, truncated: true } });
     renderCard();

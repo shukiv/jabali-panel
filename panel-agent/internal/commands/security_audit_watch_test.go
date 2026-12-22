@@ -220,6 +220,12 @@ func TestAuditWatchLimitNewestFirst(t *testing.T) {
 	if r.Truncated {
 		t.Error("limit alone must not set truncated")
 	}
+	if !r.Limited {
+		t.Error("10 matches with limit 3: limited must be true")
+	}
+	if all, _ := callAuditWatch(t, `{"limit":10}`); all.Limited {
+		t.Error("limit equal to the match count must not set limited")
+	}
 }
 
 func TestAuditWatchRotatedFileRead(t *testing.T) {

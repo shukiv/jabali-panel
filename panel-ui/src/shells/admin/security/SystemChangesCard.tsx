@@ -18,7 +18,7 @@ export function SystemChangesCard() {
   const { t } = useTranslation();
   const [keys, setKeys] = useState<string[]>([]);
   const [range, setRange] = useState<AuditWatchRange>("24h");
-  const { data, isLoading, refetch } = useAuditWatch(keys, range);
+  const { data, isLoading, isError, refetch } = useAuditWatch(keys, range);
 
   const areaLabel = (key: string) =>
     AUDIT_WATCH_KEYS.some((k) => k === key)
@@ -60,6 +60,22 @@ export function SystemChangesCard() {
           ]}
         />
       </Space>
+      {isError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={t("adminsecuritymalware.system_changes_error")}
+        />
+      )}
+      {data?.limited && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={t("adminsecuritymalware.system_changes_limited")}
+        />
+      )}
       {data?.truncated && (
         <Alert
           type="info"
@@ -72,7 +88,7 @@ export function SystemChangesCard() {
         rowKey={(r, idx) => `${r.time}-${r.key}-${idx}`}
         dataSource={data?.events ?? []}
         loading={isLoading}
-        locale={{ emptyText: t("adminsecuritymalware.system_changes_none") }}
+        locale={{ emptyText: isError ? "—" : t("adminsecuritymalware.system_changes_none") }}
         tableLayout="fixed"
         scroll={{ x: "max-content" }}
         size="small"

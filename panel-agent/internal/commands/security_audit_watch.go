@@ -105,6 +105,10 @@ type auditWatchEvent struct {
 type auditWatchResponse struct {
 	Events    []auditWatchEvent `json:"events"`
 	Truncated bool              `json:"truncated"`
+	// Limited: more events matched than limit allowed, so the oldest were
+	// dropped. A flood of one key (e.g. jabali_tmp_exec) can push other keys
+	// out of an all-keys view; narrow the keys to see them.
+	Limited bool `json:"limited"`
 }
 
 func auditWatchInvalid(msg string) error {
@@ -160,27 +164,27 @@ func mwAuditWatchHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 		}
 	}
 
-	events, truncated, err := scanAuditWatch(ctx, keys, since, limit)
+	events, truncated, limited, err := scanAuditWatch(ctx, keys, since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("security.audit.watch: %w", err)
 	}
 	if events == nil {
 		events = []auditWatchEvent{}
 	}
-	return auditWatchResponse{Events: events, Truncated: truncated}, nil
+	return auditWatchResponse{Events: events, Truncated: truncated, Limited: limited}, nil
 }
 
 // scanAuditWatch reads audit.log then audit.log.1..8 (newest first) while
 // their records can still be inside the window, within the scan cap.
-func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, limit int) ([]auditWatchEvent, bool, error) {
+func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, limit int) ([]auditWatchEvent, bool, bool, error) {
 	var all []auditWatchEvent
-	truncated := false
+	truncated, limited := false, false
 	remaining := auditWatchScanCap
 	cache := map[string]string{}
 
 	for i := 0; i <= auditWatchRotated; i++ {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		p := auditWatchLogPath
 		if i > 0 {
@@ -194,12 +198,12 @@ func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, 
 				}
 				break
 			}
-			return nil, false, fmt.Errorf("open %s: %w", p, err)
+			return nil, false, false, fmt.Errorf("open %s: %w", p, err)
 		}
 		st, err := f.Stat()
 		if err != nil {
 			f.Close()
-			return nil, false, fmt.Errorf("stat %s: %w", p, err)
+			return nil, false, false, fmt.Errorf("stat %s: %w", p, err)
 		}
 		// A rotated file's mtime is its newest record: older than the window
 		// means this and every older file is outside it.
@@ -213,7 +217,7 @@ func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, 
 			// Cap hit: read only the newest part of this file.
 			if _, err := f.Seek(size-remaining, io.SeekStart); err != nil {
 				f.Close()
-				return nil, false, fmt.Errorf("seek %s: %w", p, err)
+				return nil, false, false, fmt.Errorf("seek %s: %w", p, err)
 			}
 			size = remaining
 			truncated = true
@@ -223,7 +227,7 @@ func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, 
 		evs, err := scanAuditWatchFile(ctx, io.LimitReader(f, size), skipPartial, keys, since, cache)
 		f.Close()
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		all = append(all, evs...)
 		sort.SliceStable(all, func(a, b int) bool {
@@ -234,12 +238,13 @@ func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, 
 		})
 		if len(all) > limit {
 			all = all[:limit]
+			limited = true
 		}
 		if remaining <= 0 {
 			break
 		}
 	}
-	return all, truncated, nil
+	return all, truncated, limited, nil
 }
 
 type auditWatchGroup struct {
