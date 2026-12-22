@@ -88,7 +88,8 @@ func TestUnsuspend_ReleasesWhatTheSuspensionRecorded(t *testing.T) {
 	ag := &recordingAgent{}
 	apps, dbs := &holdApps{stopped: true}, &holdDBUsers{locked: true}
 	d := Deps{Users: &fakeSuspendUsers{}, Domains: &fakeSuspendDomains{}, Agent: ag,
-		Suspension: &suspendops.Deps{CronJobs: holdCronJobs{}, Apps: apps, DBUsers: dbs}}
+		Suspension: &suspendops.Deps{CronJobs: holdCronJobs{}, Apps: apps, DBUsers: dbs,
+			CronContained: func(context.Context, string) (bool, error) { return false, nil }}}
 
 	if _, err := Unsuspend(context.Background(), d, &models.User{ID: "u1", Username: strptr("alice"), Suspended: true}); err != nil {
 		t.Fatal(err)

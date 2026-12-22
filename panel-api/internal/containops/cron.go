@@ -50,12 +50,14 @@ func releaseCron(ctx context.Context, d Deps, user *models.User, e *Effects) []s
 		}
 		return nil
 	}
-	if d.Users == nil {
-		return []string{"cron_root_release_skipped: users not wired"}
-	}
-	u, err := d.Users.FindByID(ctx, user.ID)
-	if err != nil || u == nil {
-		return []string{"cron_root_release_skipped: account unreadable"}
+	// Re-read the account for its suspension; without a reader, trust the
+	// caller's copy.
+	u := user
+	if d.Users != nil {
+		var err error
+		if u, err = d.Users.FindByID(ctx, user.ID); err != nil || u == nil {
+			return []string{"cron_root_release_skipped: account unreadable"}
+		}
 	}
 	if u.Suspended {
 		return nil

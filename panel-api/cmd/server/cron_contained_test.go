@@ -73,6 +73,9 @@ func TestCLICronDeps_AreWiredForContainment(t *testing.T) {
 	if d.Suspension == nil || d.Suspension.CronContained == nil {
 		t.Error("cliSuspendDeps: Suspension.CronContained is nil")
 	}
+	if !strings.Contains(stripLineComments(readGoSource(t, "serve.go")), "rec.WithAccountContainments(deps.AccountContainments)") {
+		t.Error("serve must hand the containment repository to the reconciler's cron pass")
+	}
 	if !strings.Contains(stripLineComments(readGoSource(t, "cli_app_install.go")), "AccountContainments: repository.NewAccountContainmentRepository(sharedDB)") {
 		t.Error("buildAppDeps must wire AccountContainments for the app installers' cron jobs")
 	}

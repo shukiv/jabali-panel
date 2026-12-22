@@ -739,3 +739,20 @@ func TestCronHeld(t *testing.T) {
 		}
 	}
 }
+
+func TestRelease_CronWithoutUsersReaderTrustsTheCallersCopy(t *testing.T) {
+	for _, suspended := range []bool{false, true} {
+		u := mustUser("alice", 1001, false)
+		u.Suspended = suspended
+		repo := newMemContainmentRepo()
+		repo.rows[u.ID] = &models.AccountContainment{UserID: u.ID, Cron: true}
+		var c cronCalls
+		d := cronDeps(repo, nil, &c)
+		if _, err := Release(context.Background(), d, u, &Effects{Cron: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := len(c.release), map[bool]int{false: 1, true: 0}[suspended]; got != want {
+			t.Errorf("suspended=%v: ReleaseRootCron calls = %d, want %d", suspended, got, want)
+		}
+	}
+}
