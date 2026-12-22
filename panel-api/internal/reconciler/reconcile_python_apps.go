@@ -139,10 +139,15 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 	// GH #2289: the pass reads the rows once, and the app may have been
 	// deleted, its unit removed, since. Applied now, the unit would come back
 	// with no row to own it, so make sure the row is still there.
-	if _, err := r.pythonApps.FindByID(ctx, app.ID); err != nil {
+	fresh, err := r.pythonApps.FindByID(ctx, app.ID)
+	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
 			r.log.Warn("pyapp: re-reading the app failed — apply skipped this pass", "id", app.ID, "err", err)
 		}
+		return
+	}
+	// A containment may have started since the pass read its rows.
+	if containops.CheckAppStart(ctx, r.accountContainments, fresh) != nil {
 		return
 	}
 	raw, err := r.agent.Call(ctx, method, params)
