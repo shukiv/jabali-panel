@@ -1,0 +1,139 @@
+# Advisory Trivy scan of Docker-apps catalog images. Every image pinned in
+# install/docker-apps/*/compose.yml.tmpl (literal `image:` lines, skipping
+# `{{` Go-template entries) and install/docker-apps/*/app.yaml (`image_channel:`,
+# including `held_tracks:`) is scanned for CRITICAL and HIGH vulnerabilities
+# that have a fixed version. The job never fails on findings — it is advisory,
+# and making it a gate is a later decision.
+#
+# Instead of a third-party Trivy action, a pinned release binary is downloaded
+# and its sha256 verified inline. TRIVY_VERSION and TRIVY_SHA256 in env: must be
+# updated together when bumping Trivy.
+#
+# Scope:
+#   PR: only catalog images the PR adds or changes (base-ref diff).
+#   Monthly cron (after the catalog bump at 02:47 UTC on the 1st): every
+#   catalog image.
+#   workflow_dispatch: on demand.
+
+name: Trivy catalog images, advisory
+
+on:
+  pull_request:
+    paths:
+      - install/docker-apps/**
+      - .github/workflows/trivy-catalog.yml
+      - scripts/trivy-catalog.py
+  schedule:
+    - cron: "7 3 1 * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  # Bump TRIVY_VERSION and TRIVY_SHA256 together.
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  scan:
+    name: Trivy catalog images, advisory
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Unit tests
+        run: python3 -m unittest scripts/trivy_catalog_test.py
+
+      - name: Compute cache date
+        id: date
+        run: echo "value=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ runner.os }}-${{ steps.date.outputs.value }}
+          restore-keys: trivy-db-${{ runner.os }}-
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          trivy --version
+
+      - name: Pick catalog images
+        id: pick
+        run: |
+          if [ -n "$BASE" ]; then
+            python3 scripts/trivy-catalog.py list --base-ref "$BASE" > images.txt
+          else
+            python3 scripts/trivy-catalog.py list > images.txt
+          fi
+          count=$(wc -l < images.txt)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -eq 0 ]; then
+            echo "No catalog images changed." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Catalog images to scan: $count" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Download Trivy database
+        if: steps.pick.outputs.skip != 'true'
+        run: |
+          trivy image --download-db-only \
+            --cache-dir "$RUNNER_TEMP/trivy-cache" \
+            --scanners vuln \
+            --disable-telemetry
+
+      - name: Scan images
+        if: steps.pick.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          n=0
+          while IFS= read -r ref; do
+            n=$((n + 1))
+            echo "$ref" > "out/${n}.ref"
+            if ! trivy image \
+              --cache-dir "$RUNNER_TEMP/trivy-cache" \
+              --scanners vuln \
+              --severity CRITICAL,HIGH \
+              --ignore-unfixed \
+              --platform linux/amd64 \
+              --disable-telemetry \
+              --timeout 15m \
+              --skip-db-update \
+              --format json \
+              --output "out/${n}.json" \
+              "$ref" 2>"out/${n}.err"; then
+              : # keep .err, loop goes on
+            else
+              rm -f "out/${n}.err"
+            fi
+          done < images.txt
+
+      - name: Summarise
+        if: always()
+        run: python3 scripts/trivy-catalog.py report out >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-catalog
+          path: out/
+          retention-days: 30
