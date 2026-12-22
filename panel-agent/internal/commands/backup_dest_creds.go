@@ -227,7 +227,11 @@ func gcsCredsFileOK(path string) error {
 		if dir == credsFileWalkStop {
 			break
 		}
-		dir = filepath.Dir(dir)
+		next := filepath.Dir(dir)
+		if next == dir {
+			break
+		}
+		dir = next
 	}
 
 	f, err := os.Open(path)
@@ -239,7 +243,7 @@ func gcsCredsFileOK(path string) error {
 		Type string `json:"type"`
 	}
 	if err := json.NewDecoder(io.LimitReader(f, 64*1024+1)).Decode(&parsed); err != nil {
-		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS is not valid JSON: %w", err)
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS is not a valid JSON key file")
 	}
 	switch parsed.Type {
 	case "":
@@ -247,7 +251,7 @@ func gcsCredsFileOK(path string) error {
 	case "service_account":
 		return nil
 	default:
-		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS type %q is not allowed (only service_account)", parsed.Type)
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS type is not allowed (only service_account)")
 	}
 }
 
@@ -293,7 +297,7 @@ func bkLoadCredsEnv(path string) ([]string, error) {
 			}
 		}
 		if !credsKeyAllowed(k) {
-			slog.Warn("backup credentials: ignored a variable that changes how programs run", "key", k, "path", path)
+			slog.Warn("backup credentials: ignored a variable that is not on the allowed list", "key", k, "path", path)
 			continue
 		}
 		out = append(out, l)

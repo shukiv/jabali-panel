@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -247,16 +248,9 @@ func TestCredsWrite_AcceptsAWSSecretAccessKey(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_AcceptsServiceAccount(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"type":"service_account","project_id":"test"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -266,16 +260,9 @@ func TestGcsCredsFileOK_AcceptsServiceAccount(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsExternalAccount(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"type":"external_account"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -285,16 +272,9 @@ func TestGcsCredsFileOK_RejectsExternalAccount(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsAuthorizedUser(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"type":"authorized_user"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -304,16 +284,9 @@ func TestGcsCredsFileOK_RejectsAuthorizedUser(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsImpersonatedServiceAccount(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"type":"impersonated_service_account"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,16 +296,9 @@ func TestGcsCredsFileOK_RejectsImpersonatedServiceAccount(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsNoType(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"project_id":"test"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -342,16 +308,9 @@ func TestGcsCredsFileOK_RejectsNoType(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsNotJSON(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`not json`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -361,16 +320,9 @@ func TestGcsCredsFileOK_RejectsNotJSON(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsOver64KiB(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	body := `{"type":"service_account","x":"` + string(make([]byte, 64*1024)) + `"}`
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -381,20 +333,13 @@ func TestGcsCredsFileOK_RejectsOver64KiB(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsSymlink(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	target := filepath.Join(credsFileWalkStop, "real.json")
+	target := filepath.Join(stopDir, "real.json")
 	if err := os.WriteFile(target, []byte(`{"type":"service_account"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(credsFileWalkStop, "sa.json")
+	link := filepath.Join(stopDir, "sa.json")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
@@ -404,16 +349,9 @@ func TestGcsCredsFileOK_RejectsSymlink(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_Rejects0620(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "sa.json")
+	path := filepath.Join(stopDir, "sa.json")
 	if err := os.WriteFile(path, []byte(`{"type":"service_account"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -426,16 +364,9 @@ func TestGcsCredsFileOK_Rejects0620(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsFileIn0777Dir(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	dir := filepath.Join(credsFileWalkStop, "sub")
+	dir := filepath.Join(stopDir, "sub")
 	if err := os.Mkdir(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -452,14 +383,7 @@ func TestGcsCredsFileOK_RejectsFileIn0777Dir(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsRelativePath(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	_ = gcsTestDir(t)
 
 	if err := gcsCredsFileOK("relative/path.json"); err == nil {
 		t.Fatal("expected relative path to be rejected")
@@ -467,33 +391,76 @@ func TestGcsCredsFileOK_RejectsRelativePath(t *testing.T) {
 }
 
 func TestGcsCredsFileOK_RejectsPathWithDotDot(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
-	path := filepath.Join(credsFileWalkStop, "..", "sa.json")
+	path := filepath.Join(stopDir, "..", "sa.json")
 	if err := gcsCredsFileOK(path); err == nil {
 		t.Fatal("expected path with '..' to be rejected")
 	}
 }
 
+func TestGcsCredsFileOK_WalkStopNotAncestorReturns(t *testing.T) {
+	_ = gcsTestDir(t)
+
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "sa.json")
+	if err := os.WriteFile(path, []byte(`{"type":"service_account"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := gcsCredsFileOK(path)
+	if err == nil {
+		t.Fatal("expected error when credsFileWalkStop is not an ancestor")
+	}
+}
+
+func TestGcsCredsFileOK_NoFileContentInJSONError(t *testing.T) {
+	stopDir := gcsTestDir(t)
+
+	path := filepath.Join(stopDir, "sa.json")
+	if err := os.WriteFile(path, []byte(`xsecret`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := gcsCredsFileOK(path)
+	if err == nil {
+		t.Fatal("expected error for non-JSON file")
+	}
+	errMsg := err.Error()
+	if strings.Contains(errMsg, "'x'") {
+		t.Fatalf("error must not contain file content '\\'x\\'', got: %s", errMsg)
+	}
+	if strings.Contains(errMsg, "secret") {
+		t.Fatalf("error must not contain file content \"secret\", got: %s", errMsg)
+	}
+}
+
+func TestGcsCredsFileOK_NoTypeValueInError(t *testing.T) {
+	stopDir := gcsTestDir(t)
+
+	path := filepath.Join(stopDir, "sa.json")
+	if err := os.WriteFile(path, []byte(`{"type":"topsecretvalue"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := gcsCredsFileOK(path)
+	if err == nil {
+		t.Fatal("expected error for non-service_account type")
+	}
+	errMsg := err.Error()
+	if strings.Contains(errMsg, "topsecretvalue") {
+		t.Fatalf("error must not contain type value, got: %s", errMsg)
+	}
+}
+
 func TestBkLoadCredsEnv_GCSExternalAccountReturnsError(t *testing.T) {
-	oldUID := credsFileOwnerUID
-	oldStop := credsFileWalkStop
-	credsFileOwnerUID = os.Getuid()
-	credsFileWalkStop = t.TempDir()
-	t.Cleanup(func() {
-		credsFileOwnerUID = oldUID
-		credsFileWalkStop = oldStop
-	})
+	stopDir := gcsTestDir(t)
 
 	ulid := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	saPath := filepath.Join(credsFileWalkStop, "ext.json")
+	saPath := filepath.Join(stopDir, "ext.json")
 	if err := os.WriteFile(saPath, []byte(`{"type":"external_account"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -512,4 +479,21 @@ func TestBkLoadCredsEnv_GCSExternalAccountReturnsError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for external_account in bkLoadCredsEnv")
 	}
+}
+
+func gcsTestDir(t *testing.T) string {
+	t.Helper()
+	oldUID := credsFileOwnerUID
+	oldStop := credsFileWalkStop
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	credsFileOwnerUID = os.Getuid()
+	credsFileWalkStop = dir
+	t.Cleanup(func() {
+		credsFileOwnerUID = oldUID
+		credsFileWalkStop = oldStop
+	})
+	return dir
 }
