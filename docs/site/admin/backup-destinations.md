@@ -30,7 +30,44 @@ Each destination's restic repository password is stored AES-256-GCM-sealed on it
 
 ## Credentials
 
-Backend credentials (access keys, secrets) are stored in files the panel writes and reads itself. Variables that change how programs run (PATH, HOME, LD_*, BASH_ENV, …) and restic's own password/repository variables are refused, because the panel sets those itself.
+Backend credentials (access keys, secrets) are stored in files the panel writes and reads itself. Only these variables are accepted; any other variable is refused when saving and ignored when a backup runs.
+
+### AWS S3
+
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `AWS_SESSION_TOKEN`
+- `AWS_DEFAULT_REGION`
+- `AWS_REGION`
+
+### Backblaze B2
+
+- `B2_ACCOUNT_ID`
+- `B2_ACCOUNT_KEY`
+
+### Azure Blob
+
+- `AZURE_ACCOUNT_NAME`
+- `AZURE_ACCOUNT_KEY`
+- `AZURE_ACCOUNT_SAS`
+- `AZURE_ENDPOINT_SUFFIX`
+
+### Google Cloud Storage
+
+- `GOOGLE_PROJECT_ID`
+- `GOOGLE_APPLICATION_CREDENTIALS`
+- `GOOGLE_ACCESS_TOKEN`
+
+`GOOGLE_APPLICATION_CREDENTIALS` must name a service-account JSON key file owned by root, not writable by group or others, in directories owned by root that only root can write. Credential types other than `service_account` (such as `external_account`, `authorized_user`, or `impersonated_service_account`) are refused because they can make the Google auth library read other files, call other URLs, or run commands.
+
+### Restic REST server
+
+- `RESTIC_REST_USERNAME`
+- `RESTIC_REST_PASSWORD`
+
+### SFTP
+
+- `SSHPASS`
 
 ## Multi-destination by schedule
 

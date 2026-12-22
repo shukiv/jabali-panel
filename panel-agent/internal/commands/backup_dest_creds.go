@@ -14,10 +14,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
@@ -49,8 +51,13 @@ func backupDestCredsWriteHandler(ctx context.Context, raw json.RawMessage) (any,
 		if !validCredsKey(k) {
 			return nil, fmt.Errorf("invalid_arg: bad env key %q", k)
 		}
-		if credsKeyDenied(k) {
+		if !credsKeyAllowed(k) {
 			return nil, fmt.Errorf("invalid_arg: env key %q is not allowed", k)
+		}
+		if k == "GOOGLE_APPLICATION_CREDENTIALS" {
+			if err := gcsCredsFileOK(v); err != nil {
+				return nil, fmt.Errorf("invalid_arg: %v", err)
+			}
 		}
 		if strings.ContainsAny(v, "\n\r") {
 			return nil, fmt.Errorf("invalid_arg: env value for %q contains newline", k)
@@ -138,34 +145,110 @@ func validCredsKey(k string) bool {
 	return true
 }
 
-var deniedCredsKeys = map[string]bool{
-	"PATH":                    true,
-	"HOME":                    true,
-	"IFS":                     true,
-	"ENV":                     true,
-	"BASH_ENV":                true,
-	"SHELLOPTS":               true,
-	"PS4":                     true,
-	"GCONV_PATH":              true,
-	"TMPDIR":                  true,
-	"XDG_CACHE_HOME":          true,
-	"XDG_CONFIG_HOME":         true,
-	"RESTIC_PASSWORD":         true,
-	"RESTIC_PASSWORD_FILE":    true,
-	"RESTIC_PASSWORD_COMMAND": true,
-	"RESTIC_REPOSITORY":       true,
-	"RESTIC_REPOSITORY_FILE":  true,
-	"RESTIC_CACHE_DIR":        true,
+var (
+	// credsFileOwnerUID is the uid that must own a GOOGLE_APPLICATION_CREDENTIALS
+	// file and every parent directory. Tests set it to os.Getuid().
+	credsFileOwnerUID = 0
+
+	// credsFileWalkStop is the directory at which the parent-directory walk
+	// stops. Default "/". Tests set it to t.TempDir() so the sticky /tmp
+	// doesn't break the check.
+	credsFileWalkStop = "/"
+)
+
+var _allowedCredsKeys = map[string]bool{
+	"AWS_ACCESS_KEY_ID":              true,
+	"AWS_SECRET_ACCESS_KEY":          true,
+	"AWS_SESSION_TOKEN":              true,
+	"AWS_DEFAULT_REGION":             true,
+	"AWS_REGION":                     true,
+	"B2_ACCOUNT_ID":                  true,
+	"B2_ACCOUNT_KEY":                 true,
+	"AZURE_ACCOUNT_NAME":             true,
+	"AZURE_ACCOUNT_KEY":              true,
+	"AZURE_ACCOUNT_SAS":              true,
+	"AZURE_ENDPOINT_SUFFIX":          true,
+	"GOOGLE_PROJECT_ID":              true,
+	"GOOGLE_APPLICATION_CREDENTIALS": true,
+	"GOOGLE_ACCESS_TOKEN":            true,
+	"RESTIC_REST_USERNAME":           true,
+	"RESTIC_REST_PASSWORD":           true,
+	"SSHPASS":                        true,
 }
 
-func credsKeyDenied(k string) bool {
-	if deniedCredsKeys[k] {
-		return true
+func credsKeyAllowed(k string) bool {
+	return _allowedCredsKeys[k]
+}
+
+func gcsCredsFileOK(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must be an absolute, clean path")
 	}
-	if strings.HasPrefix(k, "LD_") {
-		return true
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS file lstat: %w", err)
 	}
-	return false
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must not be a symlink")
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must be a regular file")
+	}
+	uid := fi.Sys().(*syscall.Stat_t).Uid
+	if uid != uint32(credsFileOwnerUID) {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must be owned by uid %d", credsFileOwnerUID)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must not be group- or other-writable")
+	}
+	if fi.Size() > 64*1024 {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS is too large (max 64 KiB)")
+	}
+
+	dir := filepath.Dir(path)
+	for {
+		di, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS parent %s lstat: %w", dir, err)
+		}
+		if di.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS parent %s must not be a symlink", dir)
+		}
+		if !di.IsDir() {
+			return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS parent %s must be a directory", dir)
+		}
+		duid := di.Sys().(*syscall.Stat_t).Uid
+		if duid != uint32(credsFileOwnerUID) {
+			return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS parent %s must be owned by uid %d", dir, credsFileOwnerUID)
+		}
+		if di.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS parent %s must not be group- or other-writable", dir)
+		}
+		if dir == credsFileWalkStop {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS open: %w", err)
+	}
+	defer f.Close()
+	var parsed struct {
+		Type string `json:"type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(f, 64*1024+1)).Decode(&parsed); err != nil {
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS is not valid JSON: %w", err)
+	}
+	switch parsed.Type {
+	case "":
+		return fmt.Errorf(`GOOGLE_APPLICATION_CREDENTIALS has no "type" field`)
+	case "service_account":
+		return nil
+	default:
+		return fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS type %q is not allowed (only service_account)", parsed.Type)
+	}
 }
 
 func bkLoadCredsEnv(path string) ([]string, error) {
@@ -200,11 +283,16 @@ func bkLoadCredsEnv(path string) ([]string, error) {
 	}
 	var out []string
 	for _, l := range lines {
-		k, _, ok := strings.Cut(l, "=")
+		k, v, ok := strings.Cut(l, "=")
 		if !ok {
 			continue
 		}
-		if credsKeyDenied(k) {
+		if k == "GOOGLE_APPLICATION_CREDENTIALS" {
+			if err := gcsCredsFileOK(v); err != nil {
+				return nil, fmt.Errorf("load credentials: %v", err)
+			}
+		}
+		if !credsKeyAllowed(k) {
 			slog.Warn("backup credentials: ignored a variable that changes how programs run", "key", k, "path", path)
 			continue
 		}
