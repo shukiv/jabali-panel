@@ -72,7 +72,7 @@ jobs:
           echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          trivy --version
+          "$RUNNER_TEMP/bin/trivy" --version
 
       - name: Pick catalog images
         id: pick
