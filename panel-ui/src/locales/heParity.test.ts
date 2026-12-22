@@ -13,6 +13,7 @@ const prefixes = [
   "mailaway",
   "userdashboard.reseller_hint",
   "adminuseroverview.reseller.own_packages",
+  "malwareRestore",
 ];
 
 function atPath(value: LocaleValue, path: string): LocaleValue | undefined {
