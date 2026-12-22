@@ -615,6 +615,7 @@ func wpHeldRead(dir *os.File, name string, uid int, max int64) (data []byte, st 
 
 // wpHeldSame checks that name in dir is still the file seen (absent when seen
 // is nil) and, with still, that the folder is where the caller opened it.
+// Ctim is compared because a user can set mtime but not ctime.
 func wpHeldSame(dir *os.File, name string, seen *unix.Stat_t, still func() error) error {
 	wpHeldBeforeSwap()
 	if still != nil {
@@ -633,7 +634,7 @@ func wpHeldSame(dir *os.File, name string, seen *unix.Stat_t, still func() error
 	if err != nil {
 		return fmt.Errorf("stat %s: %w", name, err)
 	}
-	if seen == nil || now.Dev != seen.Dev || now.Ino != seen.Ino || now.Size != seen.Size || now.Mtim != seen.Mtim {
+	if seen == nil || now.Dev != seen.Dev || now.Ino != seen.Ino || now.Size != seen.Size || now.Mtim != seen.Mtim || now.Ctim != seen.Ctim {
 		return errWPHeldChanged
 	}
 	return nil

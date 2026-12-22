@@ -761,6 +761,53 @@ func TestWPRepair_FolderSwappedForARelativeSymlink(t *testing.T) {
 
 // A missing core file is not created through a folder that is a symlink, even
 // one that stays inside the install.
+func TestWPHeldSame_CtimChanged(t *testing.T) {
+	dirPath := t.TempDir()
+	name := "target.txt"
+	content := []byte("original")
+	if err := os.WriteFile(filepath.Join(dirPath, name), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(dirPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	_, seen, err := wpHeldRead(dir, name, -1, int64(len(content)))
+	if err != nil || seen == nil {
+		t.Fatalf("wpHeldRead: %v %v", seen, err)
+	}
+
+	rewrite := []byte("changed!")
+	if len(rewrite) != len(content) {
+		t.Fatal("rewrite must be the same length")
+	}
+
+	time.Sleep(10 * time.Millisecond)
+
+	if err := os.WriteFile(filepath.Join(dirPath, name), rewrite, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var now unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Ctim == now.Ctim {
+		t.Fatal("ctime did not change after rewrite: the filesystem resolution is too coarse for this test")
+	}
+
+	atime := time.Unix(seen.Atim.Sec, seen.Atim.Nsec)
+	mtime := time.Unix(seen.Mtim.Sec, seen.Mtim.Nsec)
+	if err := os.Chtimes(filepath.Join(dirPath, name), atime, mtime); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := wpHeldSame(dir, name, seen, nil); !errors.Is(err, errWPHeldChanged) {
+		t.Fatalf("wpHeldSame after rewrite + mtime restore: want errWPHeldChanged, got %v", err)
+	}
+}
+
 func TestWPRepair_MissingFileUnderARelativeSymlink(t *testing.T) {
 	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/other/keep.php": "keep"})
 	inc := filepath.Join(root, "wp-includes")
