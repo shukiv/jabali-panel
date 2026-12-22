@@ -68,6 +68,17 @@ func siteOnline(ctx context.Context, d Deps, e *Effects, userID string) []string
 // Offline disables the user's domains and stops its apps, recording the apps
 // that were running (or that a suspension had stopped) so Online starts them.
 func (s SiteEffects) Offline(ctx context.Context, userID string) []string {
+	return s.hold(ctx, userID, false)
+}
+
+// Hold re-applies Offline on a reconciler pass: domains are disabled again
+// (idempotent) and only apps not yet stopped are stopped, so an app started
+// since the containment, or one whose stop failed, goes down again.
+func (s SiteEffects) Hold(ctx context.Context, userID string) []string {
+	return s.hold(ctx, userID, true)
+}
+
+func (s SiteEffects) hold(ctx context.Context, userID string, skipStopped bool) []string {
 	var warns []string
 	if s.Domains == nil {
 		warns = append(warns, "site_domains_skipped: not wired")
@@ -82,6 +93,9 @@ func (s SiteEffects) Offline(ctx context.Context, userID string) []string {
 		return append(warns, "site_apps_failed: "+err.Error())
 	}
 	for _, app := range apps {
+		if skipStopped && app.Status == models.PythonAppStatusStopped {
+			continue
+		}
 		raw, err := s.Agent.Call(ctx, "app.suspend", map[string]any{"app_id": app.ID})
 		if err != nil {
 			warns = append(warns, fmt.Sprintf("site_app_stop_failed(%s): %v", app.ID, err))
