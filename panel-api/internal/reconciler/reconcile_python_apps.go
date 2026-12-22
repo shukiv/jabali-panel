@@ -8,6 +8,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -74,7 +75,9 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 	}
 	// A contained app stays stopped the same way: the containment starts it
 	// again when it is lifted.
-	if app.ContainStopped {
+	// The record is read too, so an app with no marker is held and a read
+	// error holds it.
+	if containops.CheckAppStart(ctx, r.accountContainments, app) != nil {
 		return
 	}
 
