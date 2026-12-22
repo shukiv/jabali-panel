@@ -439,8 +439,8 @@ jabali mail-group        add-member|create|delete|list|remove-member|
                          set-external|set-members|set-resources|show
 jabali mailbox           autoresponder|create|delete|forwarder|list|passwd|
                          set-quota|shares
-jabali malware           events|quarantine|scan|scan-status|settings|status|
-                         update-signatures|yara
+jabali malware           events|quarantine|restore-from-backup|scan|scan-status|
+                         settings|status|update-signatures|yara
 jabali malware-purge     # Hard-delete terminated malware quarantine rows past retention
 jabali migrate           force|imap|import|import-wp|pull-source|reap-secrets|
                          refresh|restore|status|up
