@@ -82,11 +82,7 @@ var (
 	trackLineRe        = regexp.MustCompile(`(?m)^track: "([^"]*)"$`)
 
 	// composeImageLineRe matches a compose image: line (may be indented).
-	composeImageLineRe = regexp.MustCompile(`(?m)^\s*image:\s*(\S+)\s*$`)
-	// heldImageChannelLineRe matches an indented image_channel: under held_tracks:.
-	heldImageChannelLineRe = regexp.MustCompile(`(?m)^\s+image_channel:\s*(\S+)\s*$`)
-	// heldTrackLineRe matches an indented track: and version: under held_tracks:.
-	heldTrackKVLineRe = regexp.MustCompile(`(?m)^(\s+)(?:-\s+)?(track|version):\s*"([^"]*)"\s*$`)
+	composeImageLineRe = regexp.MustCompile(`(?m)^[ \t]*image:[ \t]*(\S+)[ \t]*$`)
 )
 
 // classify decides, offline, whether an app.yaml is auto-bumpable. Every
@@ -201,60 +197,85 @@ func onTrack(v, track string) bool {
 	return track != "" && (v == track || strings.HasPrefix(v, track+"."))
 }
 
-// collectHeldTracks parses held_tracks: from raw app.yaml content,
-// returning each track's image_channel line with its position.
+// collectHeldTracks finds the held_tracks: block in raw and returns each
+// image_channel line within it, scoped to its YAML list item.
 func collectHeldTracks(slug, appPath, raw string) []heldTrack {
-	matches := heldImageChannelLineRe.FindAllStringSubmatchIndex(raw, -1)
+	heldBlockRe := regexp.MustCompile(`(?m)^held_tracks:[ \t]*$`)
+	heldLoc := heldBlockRe.FindStringIndex(raw)
+	if heldLoc == nil {
+		return nil
+	}
+	blockStart := heldLoc[1]
+	blockEnd := len(raw)
+	nextKeyRe := regexp.MustCompile(`\n[^ \t#\n]`)
+	if m := nextKeyRe.FindStringIndex(raw[blockStart:]); m != nil {
+		blockEnd = blockStart + m[0] + 1
+	}
+	block := raw[blockStart:blockEnd]
+
+	imgRe := regexp.MustCompile(`(?m)^[ \t]+(?:-[ \t]+)?image_channel:[ \t]*(\S+)[ \t]*$`)
+	kvRe := regexp.MustCompile(`(?m)^[ \t]+(?:-[ \t]+)?(track|version):[ \t]*"([^"]*)"[ \t]*$`)
+	dashRe := regexp.MustCompile(`(?m)^[ \t]+-[ \t]`)
 	var tracks []heldTrack
-	for _, m := range matches {
-		refStr := raw[m[2]:m[3]]
+
+	for _, m := range imgRe.FindAllStringSubmatchIndex(block, -1) {
+		dashes := dashRe.FindAllStringIndex(block, -1)
+
+		itemStart := 0
+		itemEnd := len(block)
+		for i, d := range dashes {
+			if d[0] > m[0] {
+				if i > 0 {
+					itemStart = dashes[i-1][0]
+				}
+				itemEnd = d[0]
+				break
+			}
+		}
+		if itemEnd == len(block) && len(dashes) > 0 {
+			itemStart = dashes[len(dashes)-1][0]
+		}
+
+		itemBlock := block[itemStart:itemEnd]
+		var trackVal, versionVal string
+		for _, kv := range kvRe.FindAllStringSubmatch(itemBlock, -1) {
+			switch kv[1] {
+			case "track":
+				trackVal = kv[2]
+			case "version":
+				versionVal = kv[2]
+			}
+		}
+
+		refStr := block[m[2]:m[3]]
 		ref, err := parseImageRef(refStr)
 		if err != nil {
 			tracks = append(tracks, heldTrack{
 				AppSlug: slug, Path: appPath, Raw: raw,
-				Ref:     imageRef{Tag: refStr},
-				Track:   findHeldTrackValue(raw, m[0], "track"),
-				Version: findHeldTrackValue(raw, m[0], "version"),
+				Ref:   imageRef{Tag: refStr},
+				Track: trackVal, Version: versionVal,
 			})
 			continue
 		}
-		t := findHeldTrackValue(raw, m[0], "track")
-		v := findHeldTrackValue(raw, m[0], "version")
 		tracks = append(tracks, heldTrack{
 			AppSlug:   slug,
 			Path:      appPath,
 			Raw:       raw,
-			Track:     t,
-			Version:   v,
+			Track:     trackVal,
+			Version:   versionVal,
 			Ref:       ref,
-			LineStart: m[0],
-			LineEnd:   m[1],
+			LineStart: blockStart + m[0],
+			LineEnd:   blockStart + m[1],
 		})
 	}
 	return tracks
 }
 
-// findHeldTrackValue scans backwards from pos in raw to find the indented
-// key: value line closest to pos.
-func findHeldTrackValue(raw string, pos int, key string) string {
-	all := heldTrackKVLineRe.FindAllStringSubmatchIndex(raw, -1)
-	var lastVal string
-	for _, m := range all {
-		if m[0] >= pos {
-			break
-		}
-		if raw[m[4]:m[5]] == key {
-			lastVal = raw[m[6]:m[7]]
-		}
-	}
-	return lastVal
-}
-
 // collectSideImages reads every compose.yml.tmpl under the catalog dir,
 // returning every literal image: line that is digest-pinned and not templated.
-func collectSideImages(entries []appEntry) []sideImage {
-	var images []sideImage
-	seen := map[string]string{} // compose path → raw content (read once)
+// Read errors (other than not-exist) are reported as error rows.
+func collectSideImages(entries []appEntry) (images []sideImage, errRows []sideHeldRow) {
+	seen := map[string]string{}
 
 	for _, e := range entries {
 		composePath := filepath.Join(filepath.Dir(e.Path), "compose.yml.tmpl")
@@ -266,6 +287,10 @@ func collectSideImages(entries []appEntry) []sideImage {
 				continue
 			}
 			if err != nil {
+				errRows = append(errRows, sideHeldRow{
+					App: e.Slug, Image: composePath, Err: err.Error(),
+				})
+				seen[composePath] = ""
 				continue
 			}
 			raw = string(b)
@@ -296,13 +321,19 @@ func collectSideImages(entries []appEntry) []sideImage {
 			})
 		}
 	}
-	return images
+	return images, errRows
 }
 
 // rewriteImageChannelDigest replaces oldDigest with newDigest in the
 // image_channel line at [start,end) in raw.
-func rewriteImageChannelDigest(raw string, start, end int, oldDigest, newDigest string) string {
+func rewriteImageChannelDigest(raw string, start, end int, oldDigest, newDigest string) (string, error) {
 	line := raw[start:end]
+	if !strings.Contains(line, oldDigest) {
+		return raw, fmt.Errorf("digest %q not found in line", oldDigest)
+	}
+	if strings.Contains(line, "{{") {
+		return raw, fmt.Errorf("line contains template syntax")
+	}
 	line = strings.Replace(line, oldDigest, newDigest, 1)
-	return raw[:start] + line + raw[end:]
+	return raw[:start] + line + raw[end:], nil
 }

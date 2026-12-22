@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -198,7 +199,7 @@ func TestUnversionedDigestRefresh(t *testing.T) {
 	}
 }
 
-// 5b. Unversioned tag with same digest: no changes, status shows skipped.
+// 5b. Unversioned tag with same digest: no changes, status shows up to date.
 func TestUnversionedDigestUnchanged(t *testing.T) {
 	f := newFakeRegistry(t, false, nil, map[string]string{
 		"latest": sideDigest,
@@ -219,6 +220,9 @@ func TestUnversionedDigestUnchanged(t *testing.T) {
 	got, _ := readFile(appDir + "/app.yaml")
 	if got != yaml {
 		t.Fatalf("file changed:\n%s", got)
+	}
+	if !strings.Contains(out.String(), "✅ up to date (unversioned tag: digest checked)") {
+		t.Fatalf("output missing unversioned up-to-date:\n%s", out.String())
 	}
 }
 
@@ -507,5 +511,214 @@ func TestHeldTrackLeavesTopLevelAlone(t *testing.T) {
 	// The held version must be unchanged.
 	if !strings.Contains(got, "version: \"19.0\"") {
 		t.Fatal("held version was changed")
+	}
+}
+
+// 11. held_tracks scoping: a blank line before the top-level image_channel
+// must not produce a false held-track match. The top-level repo that returns
+// an error from the tags list is left untouched, while the held track inside
+// held_tracks: is processed independently.
+func TestHeldTrackScopingBlankLine(t *testing.T) {
+	newD := "sha256:" + strings.Repeat("dd", 32)
+	topDigest := "sha256:" + strings.Repeat("28", 32)
+	heldDigest := "sha256:" + strings.Repeat("bb", 32)
+	f := newFakeRegistry(t, false, []string{}, map[string]string{
+		"1.27": newD,
+		"28.4": topDigest,
+	}, 0)
+	f.tagsFail = http.StatusInternalServerError
+
+	dir := t.TempDir()
+	appDir := dir + "/gitea"
+	bareRef := f.host() + "/acme/app"
+	yaml := "documentation: https://x/\n\nimage_channel: " + bareRef + ":28.4@" + topDigest + "\nversion: \"28.4\"\n" +
+		"held_tracks:\n" +
+		"  - track: \"1.27\"\n" +
+		"    version: \"1.27\"\n" +
+		"    image_channel: " + bareRef + ":1.27@" + heldDigest + "\n"
+	if err := createApp(appDir, yaml); err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	changed, hadErr, err := run(dir, false, testClient(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hadErr {
+		t.Fatal("expected hadErr true from top-level tags error")
+	}
+
+	got, _ := readFile(appDir + "/app.yaml")
+
+	if !strings.Contains(got, "image_channel: "+bareRef+":28.4@"+topDigest) {
+		t.Fatalf("top-level image_channel was changed:\n%s", got)
+	}
+	if !strings.Contains(got, `version: "28.4"`) {
+		t.Fatalf("top-level version was changed:\n%s", got)
+	}
+
+	// Extract the held table section.
+	heldSection := out.String()
+	if idx := strings.Index(heldSection, "Side / held image"); idx >= 0 {
+		heldSection = heldSection[idx:]
+	}
+	if strings.Contains(heldSection, "28.4") {
+		t.Fatalf("held section falsely contains top-level ref 28.4:\n%s", heldSection)
+	}
+
+	heldRows := 0
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "(held track") {
+			heldRows++
+		}
+	}
+	if heldRows != 1 {
+		t.Fatalf("want exactly 1 held row, got %d\n%s", heldRows, out.String())
+	}
+	if !strings.Contains(got, ":1.27@"+newD) {
+		t.Fatalf("held track digest not refreshed:\n%s", got)
+	}
+	if !strings.Contains(got, `version: "1.27"`) {
+		t.Fatal("held version was changed")
+	}
+
+	// changed counts the held track refresh only (not the errored top-level)
+	if changed != 1 {
+		t.Fatalf("changed=%d, want 1", changed)
+	}
+}
+
+// 12. Two held tracks in one file, each with its own track: and version:.
+// Image_channel appears before track/version in the YAML — the scoping
+// must find the correct values within each list item, not scan backwards
+// past the item boundary.
+func TestTwoHeldTracksOwnTrackAndVersion(t *testing.T) {
+	newD1 := "sha256:" + strings.Repeat("cc", 32)
+	newD2 := "sha256:" + strings.Repeat("dd", 32)
+	f := newFakeRegistry(t, false, nil, map[string]string{
+		"19.0": newD1,
+		"18.0": newD2,
+		"20.0": testDigest,
+	}, 0)
+
+	dir := t.TempDir()
+	appDir := dir + "/odoo"
+	bareRef := f.host() + "/acme/app"
+	yaml := "version: \"20.0\"\nimage_channel: " + bareRef + ":20.0@" + testDigest + "\n" +
+		"held_tracks:\n" +
+		"  - image_channel: " + bareRef + ":19.0@" + sideDigest + "\n" +
+		"    track: \"19\"\n" +
+		"    version: \"19.0\"\n" +
+		"  - image_channel: " + bareRef + ":18.0@" + sideDigest + "\n" +
+		"    track: \"18\"\n" +
+		"    version: \"18.0\"\n"
+	if err := createApp(appDir, yaml); err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	changed, hadErr, err := run(dir, false, testClient(), &out)
+	if err != nil || hadErr {
+		t.Fatalf("hadErr=%v err=%v\n%s", hadErr, err, out.String())
+	}
+	if changed < 2 {
+		t.Fatalf("changed=%d, want >=2\n%s", changed, out.String())
+	}
+
+	got, _ := readFile(appDir + "/app.yaml")
+	if !strings.Contains(got, ":19.0@"+newD1) {
+		t.Fatalf("held track 19 digest not refreshed:\n%s", got)
+	}
+	if !strings.Contains(got, ":18.0@"+newD2) {
+		t.Fatalf("held track 18 digest not refreshed:\n%s", got)
+	}
+	if !strings.Contains(got, `version: "19.0"`) || !strings.Contains(got, `version: "18.0"`) {
+		t.Fatalf("held versions changed:\n%s", got)
+	}
+	if !strings.Contains(out.String(), "(held track 19)") || !strings.Contains(out.String(), "(held track 18)") {
+		t.Fatalf("output missing held track labels:\n%s", out.String())
+	}
+}
+
+// 13. An unwritable compose file: when the digest moved but the file can't
+// be written, an error row is reported, hadErr is true, changed not
+// incremented, and the file is untouched.
+func TestSideImageUnwritableCompose(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, file permissions test not applicable")
+	}
+	newD := "sha256:" + strings.Repeat("9a", 32)
+	f := newFakeRegistry(t, false, nil, map[string]string{
+		"17-alpine": newD,
+	}, 0)
+
+	dir := t.TempDir()
+	appDir := dir + "/odoo"
+	siRef := fakeRef(f, "17-alpine")
+	compose := "services:\n  db:\n    image: " + siRef + "@" + sideDigest + "\n    env:\n      FOO: bar\n"
+	if err := createApp(appDir, "version: \"1.0\"\nimage_channel: "+fakeRef(f, "1.0")+"@"+testDigest+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := createCompose(appDir, compose); err != nil {
+		t.Fatal(err)
+	}
+
+	composePath := appDir + "/compose.yml.tmpl"
+	if err := os.Chmod(composePath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(appDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.Chmod(appDir, 0o755)
+		os.Chmod(composePath, 0o644)
+	})
+
+	var out strings.Builder
+	changed, hadErr, err := run(dir, false, testClient(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hadErr {
+		t.Fatal("expected hadErr true")
+	}
+	if changed != 0 {
+		t.Fatalf("changed=%d, want 0 (file was unwritable)", changed)
+	}
+	if !strings.Contains(out.String(), "❌ error") {
+		t.Fatalf("output missing error row:\n%s", out.String())
+	}
+
+	got, _ := readFile(composePath)
+	if got != compose {
+		t.Fatalf("file was changed despite being unwritable:\n%s", got)
+	}
+}
+
+// 14. rewriteImageChannelDigest with offsets that do not contain the old
+// digest returns an error and the input is unchanged.
+func TestRewriteImageChannelDigestWrongOffsets(t *testing.T) {
+	raw := "services:\n  app:\n    image: acme/app:1.0@" + testDigest + "\n"
+	newDigest := "sha256:" + strings.Repeat("ff", 32)
+
+	// Offset of "services:" line — does not contain the digest.
+	_, err := rewriteImageChannelDigest(raw, 0, 9, testDigest, newDigest)
+	if err == nil {
+		t.Fatal("expected error for offsets not containing the digest")
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("error = %q, want 'not found'", err.Error())
+	}
+
+	// Offset of line that contains {{ alongside the digest.
+	rawTmpl := "services:\n  app:\n    image: {{ .ImageChannel }}@" + testDigest + "\n"
+	_, err = rewriteImageChannelDigest(rawTmpl, 0, len(rawTmpl), testDigest, newDigest)
+	if err == nil {
+		t.Fatal("expected error for line containing template syntax")
+	}
+	if !strings.Contains(err.Error(), "template syntax") {
+		t.Fatalf("error = %q, want 'template syntax'", err.Error())
 	}
 }

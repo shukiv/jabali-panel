@@ -29,6 +29,9 @@ func (r result) action() string {
 	case r.Mode == modeDigestOnly && r.NewTag != "" && r.Refresh:
 		s = "↻ digest refresh — ⚠ unversioned tag: check upstream changes before merging"
 	case r.Skip != "":
+		if r.Mode == modeDigestOnly {
+			return "✅ up to date (unversioned tag: digest checked)"
+		}
 		return "⏭ skipped: " + r.Skip
 	case r.NewTag == "":
 		s = "✅ up to date"
@@ -234,11 +237,20 @@ func checkAppDigest(e appEntry, client *regClient, dryRun bool) result {
 // on a moved digest, rewrites the compose line. Results are cached by
 // host/repo/tag so the same ref in many apps is looked up once.
 func processSideImages(client *regClient, entries []appEntry, dryRun bool) (rows []sideHeldRow, changed int, hadErr bool) {
-	images := collectSideImages(entries)
-	digestCache := map[string]string{}    // host/repo:tag → live digest
-	composeContent := map[string]string{} // path → raw (loaded lazily)
-	composeDirty := map[string]bool{}     // path → needs write
-	fileContent := map[string]string{}    // path → latest (after in-memory edits)
+	images, readErrs := collectSideImages(entries)
+	for _, re := range readErrs {
+		rows = append(rows, re)
+		hadErr = true
+	}
+	digestCache := map[string]string{}
+	composeContent := map[string]string{}
+	composeDirty := map[string]bool{}
+	fileContent := map[string]string{}
+	type pendingRefresh struct {
+		app   string
+		image string
+	}
+	filePending := map[string][]pendingRefresh{}
 
 	for _, img := range images {
 		if img.ParseErr != "" {
@@ -263,9 +275,9 @@ func processSideImages(client *regClient, entries []appEntry, dryRun bool) (rows
 			rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Status: "✅ up to date"})
 			continue
 		}
-		rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Status: "↻ digest refresh"})
-		changed++
 		if dryRun {
+			rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Status: "↻ digest refresh"})
+			changed++
 			continue
 		}
 		raw, ok := fileContent[img.ComposePath]
@@ -274,22 +286,40 @@ func processSideImages(client *regClient, entries []appEntry, dryRun bool) (rows
 			if !ok {
 				b, err := os.ReadFile(img.ComposePath)
 				if err != nil {
+					rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Err: err.Error()})
+					hadErr = true
 					continue
 				}
 				raw = string(b)
 				composeContent[img.ComposePath] = raw
 			}
 		}
-		raw = rewriteImageChannelDigest(raw, img.LineStart, img.LineEnd, img.Ref.Digest, newDigest)
-		fileContent[img.ComposePath] = raw
+		newRaw, err := rewriteImageChannelDigest(raw, img.LineStart, img.LineEnd, img.Ref.Digest, newDigest)
+		if err != nil {
+			rows = append(rows, sideHeldRow{App: img.AppSlug, Image: displayName, Err: err.Error()})
+			hadErr = true
+			continue
+		}
+		fileContent[img.ComposePath] = newRaw
 		composeDirty[img.ComposePath] = true
+		filePending[img.ComposePath] = append(filePending[img.ComposePath], pendingRefresh{img.AppSlug, displayName})
 	}
 
 	for p := range composeDirty {
 		if dryRun {
 			continue
 		}
-		os.WriteFile(p, []byte(fileContent[p]), 0o644)
+		if err := os.WriteFile(p, []byte(fileContent[p]), 0o644); err != nil {
+			for _, pr := range filePending[p] {
+				rows = append(rows, sideHeldRow{App: pr.app, Image: pr.image, Err: err.Error()})
+			}
+			hadErr = true
+		} else {
+			for _, pr := range filePending[p] {
+				rows = append(rows, sideHeldRow{App: pr.app, Image: pr.image, Status: "↻ digest refresh"})
+				changed++
+			}
+		}
 	}
 	return rows, changed, hadErr
 }
@@ -298,7 +328,13 @@ func processSideImages(client *regClient, entries []appEntry, dryRun bool) (rows
 // digest and rewrites only the indented image_channel line.
 func processHeldTracks(client *regClient, entries []appEntry, dryRun bool) (rows []sideHeldRow, changed int, hadErr bool) {
 	digestCache := map[string]string{}
-	appFiles := map[string]struct{}{} // paths already processed
+	appFiles := map[string]struct{}{}
+
+	type heldPending struct {
+		app   string
+		image string
+		track string
+	}
 
 	for _, e := range entries {
 		if _, seen := appFiles[e.Path]; seen {
@@ -308,6 +344,8 @@ func processHeldTracks(client *regClient, entries []appEntry, dryRun bool) (rows
 
 		b, err := os.ReadFile(e.Path)
 		if err != nil {
+			rows = append(rows, sideHeldRow{App: e.Slug, Err: err.Error()})
+			hadErr = true
 			continue
 		}
 		raw := string(b)
@@ -317,6 +355,7 @@ func processHeldTracks(client *regClient, entries []appEntry, dryRun bool) (rows
 		}
 
 		orig := raw
+		var filePending []heldPending
 		for _, ht := range tracks {
 			displayName := ht.Ref.Host + "/" + ht.Ref.Repo + ":" + ht.Ref.Tag
 			if ht.Ref.Digest == "" {
@@ -341,15 +380,39 @@ func processHeldTracks(client *regClient, entries []appEntry, dryRun bool) (rows
 				rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Status: "✅ up to date"})
 				continue
 			}
-			rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Status: "↻ digest refresh (held track " + ht.Track + ") — version field left as-is; verify manually"})
-			changed++
 			if dryRun {
+				rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Status: "↻ digest refresh (held track " + ht.Track + ") — version field left as-is; verify manually"})
+				changed++
 				continue
 			}
-			raw = rewriteImageChannelDigest(raw, ht.LineStart, ht.LineEnd, ht.Ref.Digest, newDigest)
+			newRaw, err := rewriteImageChannelDigest(raw, ht.LineStart, ht.LineEnd, ht.Ref.Digest, newDigest)
+			if err != nil {
+				rows = append(rows, sideHeldRow{App: ht.AppSlug, Image: label, Err: err.Error()})
+				hadErr = true
+				continue
+			}
+			raw = newRaw
+			filePending = append(filePending, heldPending{ht.AppSlug, label, ht.Track})
 		}
-		if raw != orig && !dryRun {
-			os.WriteFile(e.Path, []byte(raw), 0o644)
+		if raw != orig {
+			if dryRun {
+				for _, hp := range filePending {
+					rows = append(rows, sideHeldRow{App: hp.app, Image: hp.image, Status: "↻ digest refresh (held track " + hp.track + ") — version field left as-is; verify manually"})
+					changed++
+				}
+			} else {
+				if err := os.WriteFile(e.Path, []byte(raw), 0o644); err != nil {
+					for _, hp := range filePending {
+						rows = append(rows, sideHeldRow{App: hp.app, Image: hp.image, Err: err.Error()})
+					}
+					hadErr = true
+				} else {
+					for _, hp := range filePending {
+						rows = append(rows, sideHeldRow{App: hp.app, Image: hp.image, Status: "↻ digest refresh (held track " + hp.track + ") — version field left as-is; verify manually"})
+						changed++
+					}
+				}
+			}
 		}
 	}
 	return rows, changed, hadErr
