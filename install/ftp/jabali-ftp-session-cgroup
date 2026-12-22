@@ -47,7 +47,9 @@ esac
 # (GECOS is panel-written, but PAM_USER is login-time input — belt and braces.)
 printf '%s' "$tenant" | grep -qE '^[a-z][a-z0-9_-]{0,31}$' || exit 0
 
-slice="jabali-user-${tenant//-/\\x2d}.slice"
+# systemd reads "-" in a slice name as nesting, so it is escaped.
+esc=$(printf '%s' "$tenant" | sed 's/-/\\x2d/g')
+slice="jabali-user-${esc}.slice"
 # Realize the slice cgroup (idempotent), then ask systemd for its REAL path so a
 # dashed tenant name can't break the slice-hierarchy assumption.
 systemctl start "$slice" >/dev/null 2>&1
