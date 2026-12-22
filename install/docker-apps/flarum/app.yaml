@@ -9,6 +9,9 @@ description: |
 icon: icon.svg
 upstream: https://github.com/flarum/flarum
 documentation: https://docs.flarum.org/
+# The mondedie/flarum:stable image has had no upstream update since 2022
+# and carries known critical vulnerabilities, so new installs are off.
+retired: "its image has had no upstream update since 2022 and has known security holes, so new installs are switched off. Installs made before keep running. For a new forum, use the Flarum one-click installer under Applications."
 
 image_channel: mondedie/flarum:stable@sha256:792eeb203f3edd8df665bc36d40a74891b8559eb4953834bb0341a3f2ec1a171
 update_mode: manual
