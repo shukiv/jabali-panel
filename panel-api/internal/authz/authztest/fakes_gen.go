@@ -2340,6 +2340,11 @@ func (f *fakeMalwareEventRepository) Create(a0 context.Context, a1 *models.Malwa
 	return
 }
 
+func (f *fakeMalwareEventRepository) Get(a0 context.Context, a1 string) (r0 *models.MalwareEvent, r1 error) {
+	f.w.call("MalwareEventRepository", "Get", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeMalwareEventRepository) List(a0 context.Context, a1 repository.MalwareEventListFilter) (r0 []models.MalwareEvent, r1 int64, r2 error) {
 	f.w.call("MalwareEventRepository", "List", []string{"ctx", "f"}, []any{a0, a1}, []any{&r0, &r1, &r2})
 	return
