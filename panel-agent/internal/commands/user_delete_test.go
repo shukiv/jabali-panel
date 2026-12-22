@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -178,3 +179,34 @@ func TestUserDeleteHandler_Integration(t *testing.T) {
 // mock pattern and call-ordering verification (see user_slice_remove_test.go).
 // For now, integration tests at the system level (requires root) are the primary
 // verification mechanism.
+
+func TestMalRestoreRemoveUserDir_RemovesFolder(t *testing.T) {
+	root := t.TempDir()
+	prev := malRestoreRoot
+	malRestoreRoot = root
+	t.Cleanup(func() { malRestoreRoot = prev })
+	userDir := filepath.Join(root, "alice")
+	if err := os.MkdirAll(userDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	malRestoreRemoveUserDir(context.Background(), "alice")
+	if _, err := os.Stat(userDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("folder must be removed: %v", err)
+	}
+}
+
+func TestMalRestoreRemoveUserDir_LeavesSymlink(t *testing.T) {
+	root := t.TempDir()
+	prev := malRestoreRoot
+	malRestoreRoot = root
+	t.Cleanup(func() { malRestoreRoot = prev })
+	outside := t.TempDir()
+	userLink := filepath.Join(root, "alice")
+	if err := os.Symlink(outside, userLink); err != nil {
+		t.Fatal(err)
+	}
+	malRestoreRemoveUserDir(context.Background(), "alice")
+	if _, err := os.Lstat(userLink); err != nil {
+		t.Errorf("symlink must stay: %v", err)
+	}
+}
