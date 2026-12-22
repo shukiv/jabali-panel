@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -26,6 +27,13 @@ var (
 )
 
 const containResolverMaxUsers = 5000
+
+// Both start true: a write may have been made before a crash or restart without its reload.
+var (
+	containReloadMu            sync.Mutex
+	containDaemonReloadPending = true
+	containDBusReloadPending   = true
+)
 
 type containResolverSyncParams struct {
 	Users []containResolverSyncUser `json:"users"`
@@ -204,14 +212,27 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		resp.DropinChanged = true
 	}
 
-	if dropinChanged {
-		if err := runDaemonReload(ctx); err != nil {
+	containReloadMu.Lock()
+	doDaemon := dropinChanged || containDaemonReloadPending
+	doDBus := dbusChanged || containDBusReloadPending
+	containReloadMu.Unlock()
+
+	if doDaemon {
+		err := runDaemonReload(ctx)
+		containReloadMu.Lock()
+		containDaemonReloadPending = err != nil
+		containReloadMu.Unlock()
+		if err != nil {
 			resp.Warnings = append(resp.Warnings, fmt.Sprintf("daemon-reload failed: %v", err))
 		}
 	}
 
-	if dbusChanged {
-		if err := runDBusReload(ctx); err != nil {
+	if doDBus {
+		err := runDBusReload(ctx)
+		containReloadMu.Lock()
+		containDBusReloadPending = err != nil
+		containReloadMu.Unlock()
+		if err != nil {
 			resp.Warnings = append(resp.Warnings, fmt.Sprintf("dbus reload failed: %v", err))
 		}
 	}

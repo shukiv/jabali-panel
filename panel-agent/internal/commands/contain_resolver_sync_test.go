@@ -39,6 +39,11 @@ func setupContainResolverTest(t *testing.T) (string, *[]string) {
 	require.NoError(t, os.WriteFile(defsPath, []byte("UID_MIN 1000\n"), 0600))
 	loginDefsPath = defsPath
 
+	containReloadMu.Lock()
+	oldDaemonPending, oldDBusPending := containDaemonReloadPending, containDBusReloadPending
+	containDaemonReloadPending, containDBusReloadPending = false, false
+	containReloadMu.Unlock()
+
 	var pcalls []string
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		pcalls = append(pcalls, name+" "+strings.Join(args, " "))
@@ -78,9 +83,132 @@ func setupContainResolverTest(t *testing.T) (string, *[]string) {
 		execCommandContext = oldExec
 		currentOwnedUID = oldLookup
 		loginDefsPath = oldLoginDefs
+		containReloadMu.Lock()
+		containDaemonReloadPending, containDBusReloadPending = oldDaemonPending, oldDBusPending
+		containReloadMu.Unlock()
 	})
 
 	return dir, &pcalls
+}
+
+// setupContainReloadTest wraps the helper's exec stub: a command whose
+// "name args" line contains *failMatch runs `false` instead of `true`.
+func setupContainReloadTest(t *testing.T) (*[]string, *string) {
+	t.Helper()
+	_, calls := setupContainResolverTest(t)
+	ensureResolvePaths(t)
+	var failMatch string
+	base := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		cmd := base(ctx, name, args...)
+		if failMatch != "" && strings.Contains(name+" "+strings.Join(args, " "), failMatch) {
+			return exec.CommandContext(ctx, "false")
+		}
+		return cmd
+	}
+	return calls, &failMatch
+}
+
+func setContainReloadPending(daemon, dbus bool) {
+	containReloadMu.Lock()
+	containDaemonReloadPending, containDBusReloadPending = daemon, dbus
+	containReloadMu.Unlock()
+}
+
+func countCalls(calls []string, want string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.Contains(c, want) {
+			n++
+		}
+	}
+	return n
+}
+
+var containReloadAlice = containResolverSyncParams{Users: []containResolverSyncUser{{UID: 1001, Username: "alice"}}}
+
+func TestContainResolverSync_DBusReloadRetriedAfterFailure(t *testing.T) {
+	calls, fail := setupContainReloadTest(t)
+
+	*fail = "ReloadConfig"
+	resp, err := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.True(t, resp.DBusChanged)
+	require.Len(t, resp.Warnings, 1)
+	assert.Contains(t, resp.Warnings[0], "dbus reload failed")
+
+	*fail = ""
+	*calls = nil
+	resp, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.False(t, resp.DBusChanged)
+	assert.Empty(t, resp.Warnings)
+	assert.Equal(t, 1, countCalls(*calls, "ReloadConfig"), "failed reload must be retried")
+
+	*calls = nil
+	_, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"), "no retry after success")
+}
+
+func TestContainResolverSync_DaemonReloadRetriedAfterFailure(t *testing.T) {
+	calls, fail := setupContainReloadTest(t)
+
+	*fail = "daemon-reload"
+	resp, err := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.True(t, resp.DropinChanged)
+	require.Len(t, resp.Warnings, 1)
+	assert.Contains(t, resp.Warnings[0], "daemon-reload failed")
+
+	*fail = ""
+	*calls = nil
+	resp, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.False(t, resp.DropinChanged)
+	assert.Empty(t, resp.Warnings)
+	assert.Equal(t, 1, countCalls(*calls, "systemctl daemon-reload"), "failed reload must be retried")
+
+	*calls = nil
+	_, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.Equal(t, 0, countCalls(*calls, "systemctl daemon-reload"), "no retry after success")
+}
+
+func TestContainResolverSync_AgentStartReloadsOnce(t *testing.T) {
+	calls, _ := setupContainReloadTest(t)
+
+	// Files already hold what a sync writes (agent wrote, then stopped before reloading).
+	require.NoError(t, os.MkdirAll(containResolverDropinDir, 0755))
+	require.NoError(t, writeAtomic(containResolverDropinPath, []byte(renderDropin()), 0644))
+	require.NoError(t, writeAtomic(containResolverPolicyPath, renderDBusPolicy(containReloadAlice.Users), 0644))
+	setContainReloadPending(true, true)
+
+	resp, err := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.False(t, resp.DBusChanged)
+	assert.Equal(t, 1, countCalls(*calls, "systemctl daemon-reload"))
+	assert.Equal(t, 1, countCalls(*calls, "ReloadConfig"))
+
+	*calls = nil
+	_, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.Equal(t, 0, countCalls(*calls, "systemctl daemon-reload"))
+	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"))
+}
+
+func TestContainResolverSync_NoReloadWhenNothingChangedAndNotPending(t *testing.T) {
+	calls, _ := setupContainReloadTest(t)
+
+	_, err := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+
+	setContainReloadPending(false, false)
+	*calls = nil
+	_, err = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, err)
+	assert.Equal(t, 0, countCalls(*calls, "systemctl daemon-reload"))
+	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"))
 }
 
 func ensureResolvePaths(t *testing.T) {
