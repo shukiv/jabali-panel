@@ -197,9 +197,9 @@ func (r *Reconciler) unsuspendUserDomains(ctx context.Context, userID string, us
 		if !d.IsQuotaSuspended {
 			continue
 		}
-		// A containment that still holds the domain keeps it off: the quota
-		// hold ends here, the containment's release enables it.
-		d.IsEnabled = !d.ContainDisabled
+		// A containment or suspension that still holds the domain keeps it off:
+		// the quota hold ends here, their release enables it.
+		d.IsEnabled = !d.ContainDisabled && !d.AccountSuspended
 		d.IsQuotaSuspended = false
 		d.UpdatedAt = time.Now().UTC()
 		if err := r.domains.Update(ctx, d); err != nil {

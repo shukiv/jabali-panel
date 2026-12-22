@@ -689,7 +689,7 @@ func (r *domainRepo) Transaction(ctx context.Context, fn func(DomainRepository) 
 func (r *domainRepo) SuspendByUserID(ctx context.Context, userID string) (int64, error) {
 	res := r.db.WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("user_id = ? AND (is_enabled = ? OR contain_disabled = ?)", userID, true, true).
+		Where("user_id = ? AND (is_enabled = ? OR contain_disabled = ? OR is_quota_suspended = ?)", userID, true, true, true).
 		Updates(map[string]any{
 			"is_enabled":        false,
 			"account_suspended": true,

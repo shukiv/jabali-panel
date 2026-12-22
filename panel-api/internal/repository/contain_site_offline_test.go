@@ -151,3 +151,26 @@ func TestSetContainStopped_WritesOnlyThatColumn(t *testing.T) {
 	require.NoError(t, raw.QueryRow("SELECT contain_stopped FROM python_apps WHERE id='a1'").Scan(&c1))
 	require.False(t, c1)
 }
+
+// A quota-held domain of a suspended account is marked by the suspension too,
+// so lifting the quota while suspended leaves it off, and the unsuspend then
+// brings it back.
+func TestSuspend_MarksQuotaHeldRowsAndUnsuspendRestoresThem(t *testing.T) {
+	gdb, raw := newLayerDB(t)
+	repo := repository.NewDomainRepository(gdb)
+	ctx := context.Background()
+	seedDom(t, raw, "q", "u1", domState{quota: true})
+
+	_, err := repo.SuspendByUserID(ctx, "u1")
+	require.NoError(t, err)
+	require.Equal(t, domState{suspended: true, quota: true}, readDom(t, raw, "q"))
+
+	// The quota lifts while suspended (what the reconciler writes): still off.
+	_, err = raw.Exec("UPDATE domains SET is_quota_suspended = 0 WHERE id = 'q'")
+	require.NoError(t, err)
+	require.Equal(t, domState{suspended: true}, readDom(t, raw, "q"))
+
+	_, err = repo.UnsuspendByUserID(ctx, "u1")
+	require.NoError(t, err)
+	require.Equal(t, domState{enabled: true}, readDom(t, raw, "q"))
+}

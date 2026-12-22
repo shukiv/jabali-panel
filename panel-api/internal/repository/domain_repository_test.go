@@ -78,8 +78,8 @@ func TestDomain_SuspendByUserIDMarksEnabledAndContainedRows(t *testing.T) {
 	repo := repository.NewDomainRepository(gdb)
 
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `domains` SET .* WHERE user_id = \\? AND \\(is_enabled = \\? OR contain_disabled = \\?\\)").
-		WithArgs(true, false, sqlmock.AnyArg(), "u1", true, true).
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE user_id = \\? AND \\(is_enabled = \\? OR contain_disabled = \\? OR is_quota_suspended = \\?\\)").
+		WithArgs(true, false, sqlmock.AnyArg(), "u1", true, true, true).
 		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
 	n, err := repo.SuspendByUserID(context.Background(), "u1")
