@@ -292,7 +292,7 @@ func TestBuildCronServiceContent(t *testing.T) {
 	}
 	ownedDocroots := []string{"/var/www/site1"}
 
-	content := buildCronServiceContent("job1", "Test Job", []*cronvalidate.Command{cmd}, "testuser", ownedDocroots)
+	content := buildCronServiceContent("job1", "Test Job", []*cronvalidate.Command{cmd}, "testuser", ownedDocroots, "testuser")
 
 	// Verify structure
 	if !contains(content, "[Unit]") {
@@ -307,8 +307,8 @@ func TestBuildCronServiceContent(t *testing.T) {
 	if !contains(content, "ExecStart=") {
 		t.Error("missing ExecStart=")
 	}
-	if !contains(content, "WorkingDirectory=%h") {
-		t.Error("missing WorkingDirectory=%h")
+	if !contains(content, "WorkingDirectory=~") {
+		t.Error("missing WorkingDirectory=~")
 	}
 	// GH #184: the per-user CLI php wrapper dir must lead PATH so a cron
 	// `php`/`wp` runs the user's pinned version, not the host default.
@@ -350,7 +350,7 @@ func TestBuildCronServiceContent(t *testing.T) {
 // the system dirs must follow.
 func TestCronExecSearchPathIncludesSystemDirs(t *testing.T) {
 	cmd := &cronvalidate.Command{Argv: []string{"wp", "cron", "event", "run", "--due-now"}}
-	content := buildCronServiceContent("job1", "Nightly", []*cronvalidate.Command{cmd}, "testuser", []string{"/var/www/site1"})
+	content := buildCronServiceContent("job1", "Nightly", []*cronvalidate.Command{cmd}, "testuser", []string{"/var/www/site1"}, "testuser")
 
 	searchPath := unitDirectiveValue(content, "ExecSearchPath")
 	if searchPath == "" {
@@ -470,18 +470,6 @@ WantedBy=timers.target
 	}
 }
 
-func TestCheckUserLinger(t *testing.T) {
-	currentUser := os.Getenv("USER")
-	if currentUser == "" {
-		t.Skip("USER env not set")
-	}
-
-	// Check for current user (expected to fail unless linger is enabled)
-	err := checkUserLinger(context.Background(), currentUser)
-	// err may be nil or non-nil depending on system state, just ensure it doesn't panic
-	_ = err
-}
-
 func TestFileExists(t *testing.T) {
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.txt")
@@ -511,7 +499,7 @@ func TestBuildCronServiceContent_HTTPTrigger(t *testing.T) {
 		URL:  "https://own.example.com/wp-cron.php?doing_wp_cron",
 		Argv: []string{"/usr/local/bin/jabali", "cron", "http-trigger", "https://own.example.com/wp-cron.php?doing_wp_cron"},
 	}
-	content := buildCronServiceContent("job1", "Trigger", []*cronvalidate.Command{cmd}, "testuser", nil)
+	content := buildCronServiceContent("job1", "Trigger", []*cronvalidate.Command{cmd}, "testuser", nil, "testuser")
 
 	if !contains(content, "ExecStart='/usr/local/bin/jabali' 'cron' 'http-trigger' 'https://own.example.com/wp-cron.php?doing_wp_cron'") {
 		t.Errorf("ExecStart not the wrapper invocation:\n%s", content)
@@ -531,12 +519,12 @@ func TestBuildCronServiceContent_SandboxesTenantInterpreters(t *testing.T) {
 	// escape the jail. Root crons and http-triggers are not wrapped.
 	php := &cronvalidate.Command{Argv: []string{"php", "/home/alice/domains/x/public_html/task.php"}}
 
-	tenant := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"})
+	tenant := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
 	if !contains(tenant, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec 'php' '/home/alice/domains/x/public_html/task.php'") {
 		t.Errorf("tenant php cron must be sandboxed:\n%s", tenant)
 	}
 
-	root := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "root", []string{"/home/alice/domains/x/public_html"})
+	root := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "root", []string{"/home/alice/domains/x/public_html"}, "root")
 	if contains(root, "jabali-ssh-shell") {
 		t.Errorf("root cron must NOT be sandboxed:\n%s", root)
 	}
@@ -545,7 +533,7 @@ func TestBuildCronServiceContent_SandboxesTenantInterpreters(t *testing.T) {
 	}
 
 	py := &cronvalidate.Command{Argv: []string{"python3", "/home/alice/site/manage.py", "migrate"}}
-	django := buildCronServiceContent("job2", "django", []*cronvalidate.Command{py}, "alice", nil)
+	django := buildCronServiceContent("job2", "django", []*cronvalidate.Command{py}, "alice", nil, "alice")
 	if !contains(django, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec 'python3' '/home/alice/site/manage.py' 'migrate'") {
 		t.Errorf("tenant python cron must be sandboxed:\n%s", django)
 	}
@@ -554,7 +542,7 @@ func TestBuildCronServiceContent_SandboxesTenantInterpreters(t *testing.T) {
 func TestBuildCronServiceContent_DocrootCondition(t *testing.T) {
 	dr := "/home/alice/domains/a.example.com/public_html"
 	cmd := &cronvalidate.Command{Argv: []string{"php", dr + "/wp-cron.php"}}
-	content := buildCronServiceContent("job9", "WP cron", []*cronvalidate.Command{cmd}, "alice", []string{dr})
+	content := buildCronServiceContent("job9", "WP cron", []*cronvalidate.Command{cmd}, "alice", []string{dr}, "alice")
 
 	if !contains(content, "ConditionPathIsDirectory="+dr) {
 		t.Errorf("expected ConditionPathIsDirectory for the docroot:\n%s", content)

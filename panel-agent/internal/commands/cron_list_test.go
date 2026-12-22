@@ -10,9 +10,9 @@ import (
 
 func TestCronListRootScopeOnlyReturnsJabaliULIDTimers(t *testing.T) {
 	root := t.TempDir()
-	prev := rootCronUnitsDir
-	rootCronUnitsDir = root
-	t.Cleanup(func() { rootCronUnitsDir = prev })
+	prev := rootCronUnitDir
+	rootCronUnitDir = root
+	t.Cleanup(func() { rootCronUnitDir = prev })
 	valid := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	for _, name := range []string{"jabali-cron-" + valid + ".timer", "jabali-cron-not-a-ulid.timer", "ssh.timer", "jabali-cron-" + valid + ".service"} {
 		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {

@@ -12,14 +12,6 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
-// GH #2120: a tenant job's output was read with `journalctl --user` run as the
-// tenant. That only sees the tenant's own journal file, and journald splits
-// one out per user only when the journal is stored persistently. On a host
-// with a volatile journal there is none: Run now answered "Exit code 0" with
-// no output and the job's log was empty, though the job had run. The output
-// is now read as root, limited to the tenant's entries by the journal's
-// trusted _UID field.
-
 func currentUserOrSkip(t *testing.T) *user.User {
 	t.Helper()
 	me, err := user.Current()
@@ -41,8 +33,7 @@ func (f *cronExecFake) journalCall() []string {
 	return nil
 }
 
-func TestCronRunNow_TenantOutputReadAsRootByUID(t *testing.T) {
-	me := currentUserOrSkip(t)
+func TestCronRunNow_TenantOutputReadBySystemUnit(t *testing.T) {
 	f := &cronExecFake{
 		showBefore:  "LoadState=loaded\nActiveState=inactive",
 		startScript: "true",
@@ -66,8 +57,7 @@ func TestCronRunNow_TenantOutputReadAsRootByUID(t *testing.T) {
 		t.Fatalf("output must be read as root from the whole journal, got %q", call)
 	}
 	for _, want := range []string{
-		"_UID=" + me.Uid,
-		"_SYSTEMD_USER_UNIT=jabali-cron-" + runNowTestJobID + ".service",
+		"_SYSTEMD_UNIT=jabali-cron-" + runNowTestJobID + ".service",
 	} {
 		if !argsHave(call[1:], want) {
 			t.Errorf("journal read %q lacks match %q", call, want)
@@ -109,7 +99,7 @@ func tailLog(t *testing.T, username, jobID string) (*cronTailLogResponse, error)
 	return resp, nil
 }
 
-func TestCronTailLog_TenantLogReadAsRootByUID(t *testing.T) {
+func TestCronTailLog_TenantLogReadBySystemUnit(t *testing.T) {
 	me := currentUserOrSkip(t)
 	f := &tailLogFake{}
 	f.install(t)
@@ -129,14 +119,7 @@ func TestCronTailLog_TenantLogReadAsRootByUID(t *testing.T) {
 		t.Fatalf("the log must be read as root from the whole journal, got %q", call)
 	}
 	unit := "jabali-cron-" + runNowTestJobID + ".service"
-	// (owner AND the job's own lines) OR (owner AND the job's identifier, which
-	// a last line written without a newline carries alone) OR (owner AND the
-	// manager's lines about it).
-	want := []string{
-		"_UID=" + me.Uid, "_SYSTEMD_USER_UNIT=" + unit, "+",
-		"_UID=" + me.Uid, "SYSLOG_IDENTIFIER=jabali-cron-" + runNowTestJobID, "+",
-		"_UID=" + me.Uid, "USER_UNIT=" + unit,
-	}
+	want := []string{"_SYSTEMD_UNIT=" + unit, "+", "_PID=1", "UNIT=" + unit}
 	if len(call) < 1+len(want) {
 		t.Fatalf("journal read %q: want matches %q first", call, want)
 	}

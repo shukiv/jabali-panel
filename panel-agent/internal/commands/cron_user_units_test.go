@@ -9,15 +9,12 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 const (
@@ -27,10 +24,11 @@ const (
 )
 
 // cronTestEnv points the cron handlers at a fake tenant "alice" whose home is
-// a temp dir, a temp legacy root, and a systemctl that records its calls.
+// a temp dir, a temp system cron dir, a temp legacy root, and a systemctl that
+// records its calls.
 type cronTestEnv struct {
-	home, legacy string
-	calls        [][]string
+	home, legacy, sysCron string
+	calls                 [][]string
 	// fail, when set, decides the exit of a recorded call: a non-empty
 	// return is written to stderr and the call exits 1.
 	fail func(args []string) string
@@ -42,11 +40,13 @@ func newCronTestEnv(t *testing.T) *cronTestEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &cronTestEnv{home: t.TempDir(), legacy: t.TempDir()}
+	env := &cronTestEnv{home: t.TempDir(), legacy: t.TempDir(), sysCron: t.TempDir()}
 	fake := &user.User{Username: "alice", Uid: cur.Uid, Gid: cur.Gid, HomeDir: env.home}
 
-	prevLookup, prevLegacy, prevExec := lookupCronUser, legacyCronUnitsRoot, execCommandContext
-	t.Cleanup(func() { lookupCronUser, legacyCronUnitsRoot, execCommandContext = prevLookup, prevLegacy, prevExec })
+	prevLookup, prevLegacy, prevSys, prevExec := lookupCronUser, legacyCronUnitsRoot, rootCronUnitDir, execCommandContext
+	t.Cleanup(func() {
+		lookupCronUser, legacyCronUnitsRoot, rootCronUnitDir, execCommandContext = prevLookup, prevLegacy, prevSys, prevExec
+	})
 	lookupCronUser = func(name string) (*user.User, error) {
 		if name == "alice" {
 			return fake, nil
@@ -54,6 +54,11 @@ func newCronTestEnv(t *testing.T) *cronTestEnv {
 		return nil, user.UnknownUserError(name)
 	}
 	legacyCronUnitsRoot = env.legacy
+	rootCronUnitDir = env.sysCron
+	pamCronConfigPath = filepath.Join(env.sysCron, "..", "pam.d", "jabali-cron")
+	if err := os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755); err != nil {
+		t.Fatalf("mkdir pam dir: %v", err)
+	}
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		call := append([]string{name}, args...)
 		env.calls = append(env.calls, call)
@@ -117,14 +122,12 @@ func cronList(t *testing.T, username string) ([]string, error) {
 	return res.(*cronListResponse).UnitFiles, nil
 }
 
-// systemctlCalls returns the `systemctl --user` arguments of each recorded call.
+// systemctlCalls returns the arguments of each recorded systemctl call.
 func (e *cronTestEnv) systemctlCalls() []string {
 	var out []string
 	for _, c := range e.calls {
-		for i, a := range c {
-			if a == "--user" {
-				out = append(out, strings.Join(c[i+1:], " "))
-			}
+		if len(c) > 0 && c[0] == "systemctl" {
+			out = append(out, strings.Join(c[1:], " "))
 		}
 	}
 	return out
@@ -132,11 +135,13 @@ func (e *cronTestEnv) systemctlCalls() []string {
 
 func TestCronRemove_RemovesTheUnitsCronApplyWrote(t *testing.T) {
 	env := newCronTestEnv(t)
+	writeTenantCron(t, cronTestJob, "alice")
+	writeTenantCron(t, cronTestJob2, "alice") // another job, kept
+	// Also plant legacy units in the home dir to exercise the cleanup.
 	plant(t, env.unitsDir(), cronTestJob, true)
-	plant(t, env.unitsDir(), cronTestJob2, true) // another job, kept
 	reloadSawTimer := false
 	env.fail = func(args []string) string {
-		if args[len(args)-1] == "daemon-reload" && lexists(filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob+".timer")) {
+		if args[len(args)-1] == "daemon-reload" && lexists(filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".timer")) {
 			reloadSawTimer = true
 		}
 		return ""
@@ -150,6 +155,8 @@ func TestCronRemove_RemovesTheUnitsCronApplyWrote(t *testing.T) {
 		t.Fatal("no_change for a job whose units are on disk: its timer keeps running")
 	}
 	for _, p := range []string{
+		filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".service"),
+		filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".timer"),
 		filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob+".service"),
 		filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob+".timer"),
 		filepath.Join(env.unitsDir(), "timers.target.wants", "jabali-cron-"+cronTestJob+".timer"),
@@ -158,12 +165,12 @@ func TestCronRemove_RemovesTheUnitsCronApplyWrote(t *testing.T) {
 			t.Errorf("%s is still there", p)
 		}
 	}
-	if !lexists(filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob2+".timer")) {
+	if !lexists(filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob2+".timer")) {
 		t.Error("removed another job's timer")
 	}
 	got := strings.Join(env.systemctlCalls(), " | ")
 	if got != "disable --now jabali-cron-"+cronTestJob+".timer | daemon-reload" {
-		t.Errorf("systemctl --user calls = %q, want the timer disabled then a daemon-reload", got)
+		t.Errorf("systemctl calls = %q, want the timer disabled then a daemon-reload", got)
 	}
 	if reloadSawTimer {
 		t.Error("daemon-reload ran before the unit files were removed, so the manager keeps the unit loaded")
@@ -202,28 +209,34 @@ func TestCronRemove_NothingOnDiskIsNoChange(t *testing.T) {
 }
 
 // The agent runs as root inside a tenant-writable home: a symlinked .config
-// must not redirect the removal outside it.
+// must not redirect the legacy cleanup outside it.
 func TestCronRemove_RefusesASymlinkedConfig(t *testing.T) {
 	env := newCronTestEnv(t)
+	writeTenantCron(t, cronTestJob, "alice")
 	outside := t.TempDir()
 	plant(t, filepath.Join(outside, "systemd", "user"), cronTestJob, false)
 	if err := os.Symlink(outside, filepath.Join(env.home, ".config")); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := cronRemove(t, cronTestJob); err == nil {
-		t.Error("removal through a symlinked .config was not refused")
+	if _, err := cronRemove(t, cronTestJob); err != nil {
+		t.Fatal(err)
 	}
+	// The legacy cleanup must NOT delete through a symlink.
 	if !lexists(filepath.Join(outside, "systemd", "user", "jabali-cron-"+cronTestJob+".timer")) {
-		t.Error("root removed a file outside the tenant's home")
+		t.Error("legacy cleanup deleted a file outside the home through a symlink")
+	}
+	// The system unit was still removed.
+	if lexists(filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".timer")) {
+		t.Error("system unit was not removed")
 	}
 }
 
-// With the user's systemd manager down, the units still go, and the panel is
+// With the systemd manager down, the units still go, and the panel is
 // told so it keeps the row.
 func TestCronRemove_UnreachableManagerStillRemovesTheUnits(t *testing.T) {
 	env := newCronTestEnv(t)
-	plant(t, env.unitsDir(), cronTestJob, true)
+	writeTenantCron(t, cronTestJob, "alice")
 	env.fail = func(args []string) string {
 		if strings.Contains(strings.Join(args, " "), "disable --now") {
 			return "Failed to connect to bus: Connection refused"
@@ -232,14 +245,12 @@ func TestCronRemove_UnreachableManagerStillRemovesTheUnits(t *testing.T) {
 	}
 
 	_, err := cronRemove(t, cronTestJob)
-	var ae *agentwire.AgentError
-	if !errors.As(err, &ae) || ae.Code != "user_manager_unreachable" {
-		t.Fatalf("err = %v, want user_manager_unreachable", err)
+	if err == nil {
+		t.Fatal("want an error when systemctl disable fails")
 	}
 	for _, p := range []string{
-		filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob+".service"),
-		filepath.Join(env.unitsDir(), "jabali-cron-"+cronTestJob+".timer"),
-		filepath.Join(env.unitsDir(), "timers.target.wants", "jabali-cron-"+cronTestJob+".timer"),
+		filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".service"),
+		filepath.Join(env.sysCron, "jabali-cron-"+cronTestJob+".timer"),
 	} {
 		if lexists(p) {
 			t.Errorf("%s is still there", p)
@@ -249,13 +260,13 @@ func TestCronRemove_UnreachableManagerStillRemovesTheUnits(t *testing.T) {
 
 func TestCronList_ListsTheUnitsCronApplyWrote(t *testing.T) {
 	env := newCronTestEnv(t)
-	plant(t, env.unitsDir(), cronTestJob, true)
-	plant(t, env.unitsDir(), cronTestJob2, false)
+	writeTenantCron(t, cronTestJob, "alice")
+	writeTenantCron(t, cronTestJob2, "alice")
 	plant(t, filepath.Join(env.legacy, "alice"), cronTestJob3, false)
 	plant(t, filepath.Join(env.legacy, "alice"), cronTestJob, false) // in both places
 	// Not cron job timers: cron.remove would refuse these ids.
 	for _, name := range []string{"jabali-cron-notaulid.timer", "backup.timer", "jabali-cron-.timer"} {
-		if err := os.WriteFile(filepath.Join(env.unitsDir(), name), nil, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(env.sysCron, name), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,13 +293,24 @@ func TestCronList_NoUnitsIsEmpty(t *testing.T) {
 
 func TestCronList_RefusesASymlinkedConfig(t *testing.T) {
 	env := newCronTestEnv(t)
+	writeTenantCron(t, cronTestJob, "alice")
 	outside := t.TempDir()
 	plant(t, filepath.Join(outside, "systemd", "user"), cronTestJob, false)
 	if err := os.Symlink(outside, filepath.Join(env.home, ".config")); err != nil {
 		t.Fatal(err)
 	}
 
-	if got, err := cronList(t, "alice"); err == nil {
-		t.Errorf("listing through a symlinked .config was not refused: %v", got)
+	// cron.list reads from the system dir, not the home — a symlinked home
+	// is irrelevant and the listing succeeds.
+	got, err := cronList(t, "alice")
+	if err != nil {
+		t.Fatalf("listing failed: %v", err)
+	}
+	if len(got) != 1 || got[0] != cronTestJob {
+		t.Errorf("cron.list = %v, want [%s]", got, cronTestJob)
+	}
+	// The outside file was not read or touched.
+	if !lexists(filepath.Join(outside, "systemd", "user", "jabali-cron-"+cronTestJob+".timer")) {
+		t.Error("outside file was deleted")
 	}
 }

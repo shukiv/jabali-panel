@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"os/user"
 	"strings"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
@@ -94,6 +94,9 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if p.RunAsRoot && p.Username != "root" {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "a root job runs as root: username must be root"}
 	}
+	if !p.RunAsRoot && (!usernameRe.MatchString(p.Username) || p.Username == "root") {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
+	}
 
 	// Defense-in-depth: re-validate the command against the user's owned
 	// docroots (same gate as cron.apply) before executing it. Never trust
@@ -106,49 +109,48 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
-	u, err := user.Lookup(p.Username)
+	u, err := lookupCronUser(p.Username)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeNotFound,
 			Message: fmt.Sprintf("user %s not found: %v", p.Username, err),
 		}
 	}
-	// Run the command directly as the owning user via `runuser` -- a plain
-	// setuid/setgid drop with NO dependency on the system D-Bus bus, the
-	// user's systemd manager, or linger. The former path
-	// (`systemd-run --user --machine=<user>@.host`) needed all three up and
-	// reachable, and failed on hosts where the user manager was not --
-	// "Failed to connect to system scope bus via local transport" /
-	// "Transport endpoint is not connected" -- even with dbus installed
-	// (GH #296). runuser propagates the command's real exit code and
-	// stdout/stderr exactly the same, and works on every host shape.
-	// (The scheduled timer run still executes inside the user manager; this
-	// is only the manual "Run now" one-shot, which does not need the slice.)
-	// A root job's unit is the system one; a tenant job's lives in the user's
-	// manager. Root without run_as_root has no unit to start.
-	var scope *cronUnitScope
-	switch {
-	case p.RunAsRoot:
-		sc := systemCronScope()
-		scope = &sc
-	case p.Username != "root":
-		sc := userCronScope(p.Username, u.Uid, u.Gid)
-		scope = &sc
+
+	owner, exists, oerr := tenantCronUnitOwner(p.JobID)
+	if oerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read unit: %v", oerr)}
 	}
-	if scope != nil {
-		resp, handled, rErr := cronRunViaUnit(ctx, *scope, p.JobID, cronRunNowWait(ctx, p.WaitSeconds))
-		if handled {
-			if rErr != nil {
-				return nil, rErr
-			}
-			return resp, nil
+	if p.RunAsRoot {
+		if owner != "" {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "job id belongs to another account"}
 		}
+	} else if exists && owner != p.Username {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "job id belongs to another account"}
+	}
+
+	// Tenant cron jobs run as system units under /etc/systemd/system.
+	// The disabled-job direct-run fallback runs as the tenant through
+	// runuser below — no user manager or system D-Bus needed.
+	scope := systemCronScope()
+	resp, handled, rErr := cronRunViaUnit(ctx, scope, p.JobID, cronRunNowWait(ctx, p.WaitSeconds))
+	if handled {
+		if rErr != nil {
+			return nil, rErr
+		}
+		return resp, nil
 	}
 
 	home := u.HomeDir
 	if home == "" {
 		home = "/home/" + p.Username
 	}
+
+	// Disabled job with no systemd unit: run directly with runuser,
+	// capped at 5 minutes.
+	disabledCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
 	env := []string{
 		"HOME=" + home,
 		"USER=" + p.Username,
@@ -174,7 +176,7 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 			args = append(args, cronSandboxWrapper, "--exec")
 		}
 		args = append(args, vc.Argv...)
-		cmd := execCommandContext(ctx, "runuser", args...)
+		cmd := execCommandContext(disabledCtx, "runuser", args...)
 		cmd.Dir = home
 		cmd.Env = env
 		cmd.Stdout = &stdout

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 // cronListParams represents the input to cron.list.
@@ -21,8 +20,6 @@ type cronListParams struct {
 	Username string `json:"username"`
 	Scope    string `json:"scope"`
 }
-
-var rootCronUnitsDir = "/etc/systemd/system"
 
 // cronListResponse represents the output from cron.list.
 type cronListResponse struct {
@@ -40,7 +37,7 @@ func cronListHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 
 	if p.Scope == "root" {
-		entries, err := os.ReadDir(rootCronUnitsDir)
+		entries, err := os.ReadDir(rootCronUnitDir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to read root cron units: %v", err)}
 		}
@@ -66,42 +63,33 @@ func cronListHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
-	// Look where cron.apply writes the units: the user's systemd search path
-	// (GH #273). This read the old /etc/jabali-panel/cron-units directory
-	// instead, so the reconciler never saw a unit to sweep. The home is
-	// tenant-writable, so it is read through a home-rooted scope that refuses
-	// a planted symlink (GH #475). An account with no home on this box has
-	// nothing there. Units written before #273 may still sit in the legacy
-	// directory, which root owns.
+	// Tenant cron units live under /etc/systemd/system. Also check the
+	// legacy per-user dir for jobs written before this change.
 	ids := map[string]bool{}
-	if u, err := lookupCronUser(p.Username); err == nil {
-		scope, err := filesafe.NewScope(p.Username, p.Username, []string{u.HomeDir})
-		if err != nil {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "scope init: " + err.Error()}
+	entries, err := os.ReadDir(rootCronUnitDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInternal,
+			Message: fmt.Sprintf("failed to read root cron units: %v", err),
 		}
-		entries, err := scope.ReadDirInScope(cronUnitsDir(u))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, &agentwire.AgentError{
-				Code:    agentwire.CodeInternal,
-				Message: fmt.Sprintf("failed to read %s: %v", cronUnitsDir(u), err),
-			}
-		}
-		for _, e := range entries {
-			if id := cronTimerJobID(e.Name); id != "" && !e.IsDir {
+	}
+	for _, e := range entries {
+		if id := cronTimerJobID(e.Name()); id != "" && !e.IsDir() {
+			if owner, _, _ := tenantCronUnitOwner(id); owner == p.Username {
 				ids[id] = true
 			}
 		}
 	}
 
 	legacyDir := filepath.Join(legacyCronUnitsRoot, p.Username)
-	entries, err := os.ReadDir(legacyDir)
+	entries2, err := os.ReadDir(legacyDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to read cron-units directory: %v", err),
 		}
 	}
-	for _, e := range entries {
+	for _, e := range entries2 {
 		if id := cronTimerJobID(e.Name()); id != "" && !e.IsDir() {
 			ids[id] = true
 		}
@@ -127,6 +115,16 @@ func cronTimerJobID(name string) string {
 		return ""
 	}
 	return id
+}
+
+// serviceUnitBelongsToUser checks whether a service unit file contains a
+// User=<name> line matching the given username.
+func serviceUnitBelongsToUser(path, username string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), "\nUser="+username+"\n")
 }
 
 // init registers the cron.list command.

@@ -19,8 +19,7 @@ Add domains after the user exists, from Domains.
 2. Create the Kratos identity with the supplied password.
 3. Insert the `users` row with package and quota links.
 4. Create the Linux account with `useradd -m -s /usr/sbin/nologin -G www-data,jabali-sftp`.
-5. Enable systemd lingering (`loginctl enable-linger <username>`) so per-user timers fire without an active session.
-6. Schedule the reconciler to converge: PHP pool drop-in, quota, slice limits, and per-user nftables egress.
+5. Schedule the reconciler to converge: PHP pool drop-in, quota, user slice with manager mask, and per-user nftables egress.
 
 Most steps complete within five seconds; the PHP pool converges on the next reconciler tick (within 60 seconds).
 

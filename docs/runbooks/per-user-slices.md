@@ -108,25 +108,21 @@ Check `journalctl -u jabali-fpm@<user>.service -n 30`. Common causes:
 
 ### `loginctl user-status <user>` says `Linger: no`
 
-`user.slice.ensure` should call `loginctl enable-linger <user>`. If it
-doesn't stick after a full reconcile, check
-`/var/lib/systemd/linger/<user>` — that's the marker file. Create it
-manually as root if needed:
-
-```
-touch /var/lib/systemd/linger/<user>
-```
+Hosting accounts run no per-user systemd manager. `user.slice.ensure`
+calls `loginctl disable-linger <user>` and masks `user@<uid>.service`
+to `/dev/null`. Linger is deliberately off.
 
 ### Shell session escapes the slice
 
 Verify:
 
 ```
-loginctl user-status <user> | grep Linger
-cat /etc/systemd/system/user@$(id -u <user>).service.d/jabali.conf
+ls -l /etc/systemd/system/user@$(id -u <user>).service
 ```
 
-The drop-in must contain `Slice=jabali-user-<user>.slice`. If it
+The file must be a symlink to `/dev/null` (masked). The per-user
+slice is set on `jabali-fpm@<user>.service` via its drop-in at
+`/etc/systemd/system/jabali-fpm@<user>.service.d/slice.conf`. If it
 doesn't, re-run the reconciler — `user.slice.ensure` writes it.
 
 ## Cutover rollback

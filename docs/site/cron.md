@@ -1,6 +1,6 @@
 # Cron Jobs
 
-systemd-user timers + a command allowlist.
+Tenant cron jobs run as system units under `/etc/systemd/system`, in the account's slice (`jabali-user-<name>.slice`), inside the SSH sandbox, with a command allowlist. Hosting accounts run no per-user systemd manager and no linger.
 
 ## Model
 
@@ -13,24 +13,22 @@ A **Cron Job** is:
 
 Internally each cron row becomes:
 
-- `~/.config/systemd/user/jabali-cron-<id>.service` — the command.
-- `~/.config/systemd/user/jabali-cron-<id>.timer` — the schedule.
+- `/etc/systemd/system/jabali-cron-<id>.service` — the command.
+- `/etc/systemd/system/jabali-cron-<id>.timer` — the schedule.
 
-Both are owned by the user. `loginctl enable-linger <user>` runs at user creation so timers fire without an active session.
+Both are root-owned system units. The service unit runs the command as the account via `User=<account>`. Hosting accounts run no per-user systemd manager and no linger; the system manager handles every timer.
 
 Disabling a job stops its timer and removes both files; enabling it writes them again. Deleting a job removes them before the row. Before the November 2026 release, deleting or disabling a tenant's job left its timer running, because the removal looked in an old location (`/etc/jabali-panel/cron-units/<user>/`). After the update, the panel removes every `jabali-cron-<id>` timer in an account's home that has no cron job behind it: on the first pass after the panel starts, then hourly. It skips admin accounts.
 
 ## Why not crontab?
 
-systemd-user timers give:
+Systemd timer units give:
 
-- Per-job journal logs (`journalctl --user -u jabali-cron-<id>`).
+- Per-job journal logs (`journalctl -u jabali-cron-<id>.service` — admin; `systemctl stop jabali-cron-<id>.timer`, `systemctl disable --now jabali-cron-<id>.timer` — admin).
 - `RandomizedDelaySec=` — natural jitter without operators having to add `sleep $RANDOM`.
 - No per-user `crontab -e` shell access (we don't grant interactive shell to panel users).
 
-A tenant job's output goes to the journal like any unit's. **Run now** and the job's log read it as root, limited to the job owner's entries by the journal's `_UID` field, so they work whether the journal is stored persistently or not. Before the November 2026 release they read it with `journalctl --user` run as the tenant. That sees only the tenant's own journal file, and journald keeps one per user only when the journal is stored persistently. On a server with a volatile journal (`Storage=volatile`, or `Storage=auto` with no `/var/log/journal`), Run now showed "Exit code 0" with no output and the job's log was empty, although the job had run.
-
-A tenant job's unit also sets `SyslogIdentifier=jabali-cron-<id>`, and Run now and the log match on it, again limited to the owner's `_UID`. journald logs the last line a job writes without a trailing newline only when the job's output stream closes, after the job has exited. It can then no longer tie the line to the unit through the writer's cgroup, and it takes the unit name a stream announces only from root, so for a tenant job that line had no `_SYSTEMD_USER_UNIT`. Before the November 2026 release, a script whose output has no final newline (`echo "done<br>";`) showed nothing in Run now or the log, on any journal. A root job's last line keeps its unit field, so root jobs never had this gap. The reconciler adds the identifier to existing units within a minute of the update; a run logged before that keeps its missing line.
+A tenant job's output goes to the system journal as a system unit. The log matches on `_SYSTEMD_UNIT=jabali-cron-<id>.service` (and `_PID=1 UNIT=` for the manager lines). Run now and the job's log read it as root via `journalctl`, limited to the job's unit, so they work whether the journal is stored persistently or not.
 
 ## Command allowlist
 

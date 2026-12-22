@@ -1,5 +1,7 @@
 # ADR-0029: M8 Cron via systemd-user timers with closed-set allowlist
 
+Status: superseded in part. Tenant jobs now run as system units; see docs/site/cron.md.
+
 **Date:** 2026-04-18
 **Status:** Accepted
 **Deciders:** Shuki

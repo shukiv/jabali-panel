@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +48,7 @@ func (f *cronExecFake) install(t *testing.T) {
 		// A tenant job's commands go through setpriv (or sudo where it is
 		// missing) to the user's manager; a root job's call
 		// systemctl/journalctl directly.
-		manager := name == "sudo" || name == "systemctl" || name == cronSetpriv
+		manager := name == "sudo" || name == "systemctl"
 		switch {
 		case argsHave(args, "--sync"):
 		case manager && argsHave(args, "show"):
@@ -106,30 +104,6 @@ func (f *cronExecFake) ranExactly(cmdline string) bool {
 	return false
 }
 
-// cronUserManagerArgv is how a tenant job's systemctl reaches u's manager:
-// setpriv, which switches to the tenant without a PAM session or a log line.
-func cronUserManagerArgv(u *user.User) []string {
-	return []string{cronSetpriv, "--reuid=" + u.Uid, "--regid=" + u.Gid, "--init-groups", "--",
-		"env", "-i", "PATH=" + cronUserPath,
-		"XDG_RUNTIME_DIR=/run/user/" + u.Uid,
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + u.Uid + "/bus",
-		"systemctl", "--user"}
-}
-
-// fakeSetpriv points cronSetpriv at a file that exists (present) or doesn't,
-// so a test doesn't depend on the host's /usr/bin/setpriv.
-func fakeSetpriv(t *testing.T, present bool) {
-	t.Helper()
-	old := cronSetpriv
-	cronSetpriv = filepath.Join(t.TempDir(), "setpriv")
-	if present {
-		if err := os.WriteFile(cronSetpriv, nil, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { cronSetpriv = old })
-}
-
 func cronStatusAs(t *testing.T, me *user.User) {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"user_id": "u1", "username": me.Username, "job_id": runNowTestJobID})
@@ -138,49 +112,25 @@ func cronStatusAs(t *testing.T, me *user.User) {
 	}
 }
 
-// The reconciler reads every tenant job's status each pass. sudo -u logged
-// three journal lines per read (PAM session opened and closed, and the
-// command); setpriv switches to the tenant without either.
-func TestCronStatus_ReadsTheUnitThroughSetpriv(t *testing.T) {
-	me, err := user.Current()
-	if err != nil {
-		t.Skipf("current user: %v", err)
-	}
+func TestCronStatus_ReadsSystemUnit(t *testing.T) {
+	me := currentUserOrSkip(t)
 	f := &cronExecFake{showBefore: "ExecMainStartTimestamp=Mon 2026-10-12 23:26:56 UTC\nExecMainStatus=0\nActiveState=inactive"}
 	f.install(t)
-	fakeSetpriv(t, true)
-
 	cronStatusAs(t, me)
-
-	want := strings.Join(append(cronUserManagerArgv(me), "show", "jabali-cron-"+runNowTestJobID+".service",
-		"--no-pager", "-p", "ExecMainStartTimestamp", "-p", "ExecMainStatus", "-p", "ActiveState"), " ")
-	if !f.ranExactly(want) {
-		t.Fatalf("expected %q among calls %q", want, f.calls)
-	}
-	if f.ran("sudo", "") {
-		t.Fatalf("a status read went through sudo: %q", f.calls)
+	want := "systemctl show " + cronUnitName(runNowTestJobID) + " --no-pager -p ExecMainStartTimestamp -p ExecMainStatus -p ActiveState"
+	if !f.ranExactly(want) || len(f.calls) != 1 {
+		t.Fatalf("expected %q, calls %q", want, f.calls)
 	}
 }
 
-// Without setpriv the tenant's manager is still reached, through sudo.
-func TestCronStatus_FallsBackToSudoWithoutSetpriv(t *testing.T) {
-	me, err := user.Current()
-	if err != nil {
-		t.Skipf("current user: %v", err)
-	}
-	f := &cronExecFake{showBefore: "ExecMainStartTimestamp=Mon 2026-10-12 23:26:56 UTC\nExecMainStatus=0\nActiveState=inactive"}
+func TestCronStatus_WithoutUserBus(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	f := &cronExecFake{}
 	f.install(t)
-	fakeSetpriv(t, false)
-
-	cronStatusAs(t, me)
-
-	want := strings.Join([]string{"sudo", "-u", me.Username, "env",
-		"XDG_RUNTIME_DIR=/run/user/" + me.Uid,
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + me.Uid + "/bus",
-		"systemctl", "--user", "show", "jabali-cron-" + runNowTestJobID + ".service",
-		"--no-pager", "-p", "ExecMainStartTimestamp", "-p", "ExecMainStatus", "-p", "ActiveState"}, " ")
-	if !f.ranExactly(want) {
-		t.Fatalf("expected %q among calls %q", want, f.calls)
+	cronStatusAs(t, currentUserOrSkip(t))
+	if !f.ran("systemctl", "show") || len(f.calls) != 1 {
+		t.Fatalf("expected system manager, calls %q", f.calls)
 	}
 }
 
@@ -223,7 +173,6 @@ func TestCronRunNow_LongRunKeepsGoingInItsUnit(t *testing.T) {
 		startScript: "exec sleep 30",
 	}
 	f.install(t)
-	fakeSetpriv(t, true)
 
 	began := time.Now()
 	out, err := runNowAs(t, context.Background(), map[string]any{"wait_seconds": 1})
@@ -239,9 +188,7 @@ func TestCronRunNow_LongRunKeepsGoingInItsUnit(t *testing.T) {
 	if f.ran("runuser", "") {
 		t.Fatal("a job with an installed unit must run through the unit, not as a child of the call")
 	}
-	me, _ := user.Current()
-	wantStart := strings.Join(append(cronUserManagerArgv(me),
-		"start", "jabali-cron-"+runNowTestJobID+".service"), " ")
+	wantStart := "systemctl start " + cronUnitName(runNowTestJobID)
 	if !f.ranExactly(wantStart) {
 		t.Fatalf("expected %q among calls %q", wantStart, f.calls)
 	}
@@ -285,7 +232,7 @@ func TestCronRunNow_AlreadyRunningStartsNothing(t *testing.T) {
 	if out["already_running"] != true {
 		t.Fatalf("a running unit must answer already_running; got %v", out)
 	}
-	if f.ran("sudo", "start") || f.ran("runuser", "") {
+	if f.ran("systemctl", "start") || f.ran("runuser", "") {
 		t.Fatal("nothing may start while the job is already running")
 	}
 }
@@ -293,7 +240,7 @@ func TestCronRunNow_AlreadyRunningStartsNothing(t *testing.T) {
 func TestCronRunNow_WithoutAUnitRunsTheCommandDirectly(t *testing.T) {
 	for name, f := range map[string]*cronExecFake{
 		"unit not installed yet": {showBefore: "LoadState=not-found\nActiveState=inactive"},
-		"user manager down":      {showFails: true},
+		"system manager down":    {showFails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.install(t)
@@ -301,7 +248,7 @@ func TestCronRunNow_WithoutAUnitRunsTheCommandDirectly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("run_now: %v", err)
 			}
-			if !f.ran("runuser", "") || f.ran("sudo", "start") {
+			if !f.ran("runuser", "") || f.ran("systemctl", "start") {
 				t.Fatalf("expected the direct runuser path; calls=%q", f.calls)
 			}
 			if out["stdout"] != "via-runuser" {

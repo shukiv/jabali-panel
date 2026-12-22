@@ -130,15 +130,15 @@ func HoldCron(ctx context.Context, d Deps, userID, username string) []string {
 		return []string{"cron_hold_failed: " + err.Error()}
 	}
 	var warns []string
+	if _, err := d.Agent.Call(ctx, "cron.stop_runs", map[string]any{"username": username}); err != nil {
+		warns = append(warns, "cron_stop_runs_failed: "+err.Error())
+	}
 	for _, job := range jobs {
 		if _, err := d.Agent.Call(ctx, "cron.remove", map[string]any{
 			"user_id": userID, "username": username, "job_id": job.ID, "run_as_root": false,
 		}); err != nil {
 			warns = append(warns, fmt.Sprintf("cron_remove_failed(%s): %v", job.ID, err))
 		}
-	}
-	if _, err := d.Agent.Call(ctx, "cron.stop_runs", map[string]any{"username": username}); err != nil {
-		warns = append(warns, "cron_stop_runs_failed: "+err.Error())
 	}
 	warns = append(warns, HoldRootCron(ctx, d, jobs)...)
 	return warns

@@ -1,19 +1,19 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"golang.org/x/sys/unix"
 )
 
 // cronApplyParams is the input for cron.apply command.
@@ -141,6 +141,11 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		return applyRootCron(ctx, p)
 	}
 
+	// Validate the username before touching the filesystem.
+	if !usernameRe.MatchString(p.Username) || p.Username == "root" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
+	}
+
 	// Resolve user's UID
 	u, err := lookupCronUser(p.Username)
 	if err != nil {
@@ -150,69 +155,24 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
-	uid, _ := strconv.Atoi(u.Uid)
-	runtimeDir := fmt.Sprintf("/run/user/%d", uid)
-
-	// Ensure linger is enabled + the per-user systemd manager is up so the
-	// user bus (/run/user/<uid>/bus) exists before we touch `systemctl
-	// --user`. A freshly-created (e.g. migrated) user may not be lingering
-	// yet; erroring here and waiting for a separate user_slice_ensure tick
-	// left timers unscheduled in practice, so self-heal it idempotently.
-	if err := ensureUserManager(ctx, p.Username, uid, runtimeDir); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("prepare user systemd manager for %s: %v", p.Username, err),
-		}
+	// Reject when another tenant's unit uses this job ID.
+	owner, exists, oerr := tenantCronUnitOwner(p.JobID)
+	if oerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read unit: %v", oerr)}
+	}
+	if exists && owner != p.Username {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "job id is in use by another job"}
 	}
 
-	// Units MUST live in a systemd-user search path or `systemctl --user
-	// enable <name>` can't find them ("Unit … does not exist"). The
-	// previous /etc/jabali-panel/cron-units/<user> path is NOT a search
-	// path, so timers were written to disk but never loaded (list-timers
-	// empty, last_run NULL). Write into the user's
-	// ~/.config/systemd/user/ — the standard per-user search path — and
-	// chown the tree so the user manager can read it.
-	uidN, _ := strconv.Atoi(u.Uid)
-	gidN, _ := strconv.Atoi(u.Gid)
-	unitsDir := cronUnitsDir(u)
-	// All ~/.config/systemd/user writes go through a filesafe scope rooted at
-	// the user's home (Gitea #475). The agent is root, so if .config or any
-	// component is a tenant-planted symlink, plain MkdirAll/Chown/write/Rename
-	// would follow it and redirect root-side writes/chowns outside the home.
-	// openat2 RESOLVE_BENEATH refuses a symlinked component.
-	cronScope, scErr := filesafe.NewScope(p.Username, p.Username, []string{u.HomeDir})
-	if scErr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "scope init: " + scErr.Error()}
+	groupName := p.Username
+	if grp, err := user.LookupGroupId(u.Gid); err == nil {
+		groupName = grp.Name
 	}
-	if _, err := cronScope.MkdirInScope(unitsDir, true, 0o755); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to create units directory: %v", err),
-		}
-	}
-	// chown the dirs we may have just created, via directory fds (fchown,
-	// symlink-safe) so systemd --user + the user can manage them.
-	for _, d := range []string{
-		filepath.Join(u.HomeDir, ".config"),
-		filepath.Join(u.HomeDir, ".config", "systemd"),
-		unitsDir,
-	} {
-		if df, derr := cronScope.OpenDirInScope(d); derr == nil {
-			_ = df.Chown(uidN, gidN)
-			_ = df.Close()
-		}
-	}
-	// Best-effort: clean up units stranded in the old non-search-path
-	// location from before this fix so they don't linger on disk.
-	_ = os.RemoveAll(filepath.Join(legacyCronUnitsRoot, p.Username, fmt.Sprintf("jabali-cron-%s.service", p.JobID)))
-	_ = os.RemoveAll(filepath.Join(legacyCronUnitsRoot, p.Username, fmt.Sprintf("jabali-cron-%s.timer", p.JobID)))
 
-	// Generate unit file paths
-	servicePath := filepath.Join(unitsDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
-	timerPath := filepath.Join(unitsDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
+	servicePath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
+	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
 
-	// Generate unit file content
-	serviceContent := buildCronServiceContent(p.JobID, p.Name, cmds, p.Username, p.OwnedDocroots)
+	serviceContent := buildCronServiceContent(p.JobID, p.Name, cmds, p.Username, p.OwnedDocroots, groupName)
 	timerContent, tcErr := buildCronTimerContent(p.JobID, p.Schedule)
 	if tcErr != nil {
 		return nil, &agentwire.AgentError{
@@ -221,11 +181,9 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
-	// Check for no-change (idempotency per spec §3 invariant)
-	serviceMatch := filesMatch(servicePath, []byte(serviceContent))
-	timerMatch := filesMatch(timerPath, []byte(timerContent))
-	if serviceMatch && timerMatch {
-		if props, err := cronUnitProps(ctx, userCronScope(p.Username, u.Uid, u.Gid), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
+	if filesMatch(servicePath, []byte(serviceContent)) && filesMatch(timerPath, []byte(timerContent)) {
+		if props, err := cronUnitProps(ctx, systemCronScope(), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
+			deleteLegacyCronUnits(u.HomeDir, p.JobID)
 			return &cronApplyResponse{
 				ServicePath: servicePath,
 				TimerPath:   timerPath,
@@ -234,33 +192,24 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
-	// Write unit files atomically, escape-proof (openat2), owned by the user.
-	if err := writeUnitInScope(cronScope, servicePath, []byte(serviceContent), uidN, gidN); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to write service file: %v", err),
-		}
+	if err := writeFileAtomically(servicePath, []byte(serviceContent), 0644); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write service: %v", err)}
 	}
-	if err := writeUnitInScope(cronScope, timerPath, []byte(timerContent), uidN, gidN); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to write timer file: %v", err),
-		}
+	if err := writeFileAtomically(timerPath, []byte(timerContent), 0644); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write timer: %v", err)}
 	}
 
-	// Reload systemd as user and enable timer
-	if err := systemctlUserExec(ctx, p.Username, runtimeDir, "daemon-reload"); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to reload systemd: %v", err),
-		}
+	deleteLegacyCronUnits(u.HomeDir, p.JobID)
+
+	if err := ensurePAMCronConfig(ctx); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("ensure PAM config: %v", err)}
 	}
 
-	if err := systemctlUserExec(ctx, p.Username, runtimeDir, "enable", "--now", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to enable timer: %v", err),
-		}
+	if out, err := execCommandContext(ctx, "systemctl", "daemon-reload").CombinedOutput(); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("daemon-reload: %v: %s", err, out)}
+	}
+	if out, err := execCommandContext(ctx, "systemctl", "enable", "--now", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)).CombinedOutput(); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("enable timer: %v: %s", err, out)}
 	}
 
 	return &cronApplyResponse{
@@ -269,11 +218,98 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	}, nil
 }
 
+// deleteLegacyCronUnits removes a job's legacy user-unit files from the
+// home directory. Every directory component is opened with
+// O_NOFOLLOW|O_DIRECTORY so a symlink on the path stops the walk and
+// nothing is deleted through one. Regular files and symlinks in the final
+// directories are unlinked.
+func deleteLegacyCronUnits(home, jobID string) {
+	hf, err := os.OpenFile(home, os.O_RDONLY, 0)
+	if err != nil {
+		return
+	}
+	defer hf.Close()
+
+	cfgFd, err := unixOpenatDirectory(int(hf.Fd()), ".config")
+	if err != nil {
+		return
+	}
+	defer unix.Close(cfgFd)
+
+	sdFd, err := unixOpenatDirectory(cfgFd, "systemd")
+	if err != nil {
+		return
+	}
+	defer unix.Close(sdFd)
+
+	userFd, err := unixOpenatDirectory(sdFd, "user")
+	if err != nil {
+		return
+	}
+	defer unix.Close(userFd)
+
+	base := "jabali-cron-" + jobID
+	for _, name := range []string{base + ".service", base + ".timer"} {
+		unlinkIfSafe(userFd, name)
+	}
+
+	if wantsFd, err := unixOpenatDirectory(userFd, "timers.target.wants"); err == nil {
+		defer unix.Close(wantsFd)
+		unlinkIfSafe(wantsFd, base+".timer")
+	}
+}
+
+// unixOpenatDirectory opens name under dirfd as a directory, refusing
+// symlinks. Returns the opened fd or an error.
+func unixOpenatDirectory(dirfd int, name string) (int, error) {
+	return unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+}
+
+// unlinkIfSafe unlinks name under dirfd if it is a regular file or a
+// symlink (both are safe to unlink; a symlinked directory would have
+// been caught by unixOpenatDirectory above).
+func unlinkIfSafe(dirfd int, name string) {
+	var st unix.Stat_t
+	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG && st.Mode&unix.S_IFMT != unix.S_IFLNK {
+		return
+	}
+	_ = unix.Unlinkat(dirfd, name, 0)
+}
+
+// escapeSystemdSpecifiers doubles every % so account-supplied values do not
+// expand as systemd specifiers (%u, %h, %I etc.) when placed in the unit file.
+func escapeSystemdSpecifiers(s string) string {
+	return strings.ReplaceAll(s, "%", "%%")
+}
+
+const pamCronConfig = `# jabali tenant cron jobs: sets the login uid only (no logind session).
+auth     required  pam_deny.so
+account  required  pam_permit.so
+session  optional  pam_loginuid.so
+`
+
+// ensurePAMCronConfig writes /etc/pam.d/jabali-cron if it does not exist
+// or its content differs from the expected config.
+func ensurePAMCronConfig(ctx context.Context) error {
+	existing, err := os.ReadFile(pamCronConfigPath)
+	if err == nil && string(existing) == pamCronConfig {
+		return nil
+	}
+	slog.WarnContext(ctx, "writing PAM cron config", "path", pamCronConfigPath)
+	if err := writeFileAtomically(pamCronConfigPath, []byte(pamCronConfig), 0644); err != nil {
+		return fmt.Errorf("write %s: %w", pamCronConfigPath, err)
+	}
+	return nil
+}
+
 // buildCronServiceContent generates the systemd service unit content. GH #1435:
 // a job may carry several validated commands; each renders as its own ExecStart=
 // line. Type=oneshot runs them in order and stops at the first failure — so a
 // tenant can run an ordered sequence (generate then import) in one unit.
-func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, username string, ownedDocroots []string) string {
+func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, username string, ownedDocroots []string, groupName string) string {
 	// One ExecStart= per command; systemd parses whitespace-separated,
 	// single-quoted tokens into argv. A newline never appears inside a token
 	// (cronvalidate rejects control chars per line), so no ExecStart= line can
@@ -302,7 +338,7 @@ func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, u
 			if i > 0 {
 				b.WriteByte(' ')
 			}
-			b.WriteString(singleQuote(token))
+			b.WriteString(escapeSystemdSpecifiers(singleQuote(token)))
 		}
 		execLines = append(execLines, b.String())
 
@@ -336,7 +372,7 @@ func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, u
 	// systemd [Unit] condition (GH #403). This REPLACES the former
 	// `ExecStartPre=/usr/local/libexec/jabali/cron-precheck <docroot>` bash
 	// helper: that helper spawned a `bash` execve on EVERY cron fire, run
-	// inside the tenant's lingering user@<uid>.service (auid=tenant), which
+	// inside the tenant's per-user systemd manager, which
 	// the M33 `jabali_susp_exec` auditd rule tagged -> a tenant with several
 	// crons tripped the "Suspicious exec burst" detector with jabali's own
 	// machinery. ConditionPathIsDirectory does the same docroot check in the
@@ -344,7 +380,7 @@ func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, u
 	// same outcome as the precheck's exit 1, without an audited shell.
 	condDocroot := ""
 	for _, od := range condDocroots {
-		condDocroot += "ConditionPathIsDirectory=" + od + "\n"
+		condDocroot += "ConditionPathIsDirectory=" + escapeSystemdSpecifiers(od) + "\n"
 	}
 
 	// ExecSearchPath puts the per-user wrapper dir FIRST in systemd's binary
@@ -380,22 +416,28 @@ func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, u
 	searchPath := binDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 	// SyslogIdentifier= tags every line the job writes, so Run now and the
 	// log find a last line written without a newline, which journald can't
-	// tie to the unit (GH #2120; see userCronScope).
+	// tie to the unit (GH #2120; see systemCronScope).
 	return fmt.Sprintf(`[Unit]
 Description=Jabali cron job %s (%s)
-After=default.target
+After=network-online.target
+Wants=network-online.target
 StartLimitIntervalSec=1
 StartLimitBurst=1
 %s
 [Service]
 Type=oneshot
 RemainAfterExit=no
+User=%s
+Group=%s
+Slice=jabali-user-%s.slice
 ExecSearchPath=%s
 Environment=PATH=%s
-WorkingDirectory=%%h
+WorkingDirectory=~
 SyslogIdentifier=%s
+PAMName=jabali-cron
 %s
-`, jobID, name, condDocroot,
+`, jobID, escapeSystemdSpecifiers(name), condDocroot,
+		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), escapeSystemdSpecifiers(username),
 		searchPath,
 		searchPath,
 		cronSyslogIdentifier(jobID),
@@ -437,108 +479,26 @@ func singleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
-// checkUserLinger verifies the user has loginctl enable-linger set.
-func checkUserLinger(ctx context.Context, username string) error {
-	// Check if user's linger session exists at /var/lib/systemd/linger/<username>
-	lingerPath := filepath.Join("/var/lib/systemd/linger", username)
-	_, err := os.Stat(lingerPath)
-	return err
-}
-
-// ensureUserManager makes `systemctl --user` usable for username:
-//  1. enable-linger (idempotent) so the user manager persists + the
-//     runtime dir is created.
-//  2. start user@<uid>.service synchronously so /run/user/<uid>/bus
-//     exists right now (enable-linger alone can be async).
-//
-// Both are no-ops when already in place.
-// ensureSystemBus makes sure the D-Bus system bus socket exists, starting
-// dbus.socket/dbus.service if not (the agent runs as root). On minimal
-// LXC/OpenVZ images dbus.socket is static and isn't pulled in at boot, so the
-// socket can be missing after a reboot even though install.sh activated it once
-// — every cron op then fails "Failed to connect to system scope bus" (GH #296).
-// Returns a clear, actionable error when the bus genuinely can't be brought up.
-func ensureSystemBus(ctx context.Context) error {
-	const sock = "/run/dbus/system_bus_socket"
-	if _, err := os.Stat(sock); err == nil {
-		return nil
-	}
-	_ = execCommandContext(ctx, "systemctl", "start", "dbus.socket", "dbus.service").Run()
-	for i := 0; i < 5; i++ {
-		if _, err := os.Stat(sock); err == nil {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("system D-Bus is unavailable (%s missing) and could not be started — cron needs a running system bus; on a minimal LXC/OpenVZ image enable it with `systemctl enable --now dbus.socket`", sock)
-}
-
-func ensureUserManager(ctx context.Context, username string, uid int, runtimeDir string) error {
-	// The user manager and `systemd-run --machine` both reach the user's
-	// systemd over the SYSTEM bus — make sure it's up first (GH #296).
-	if err := ensureSystemBus(ctx); err != nil {
-		return err
-	}
-	if err := checkUserLinger(ctx, username); err != nil {
-		if out, lErr := execCommandContext(ctx, "loginctl", "enable-linger", username).CombinedOutput(); lErr != nil {
-			return fmt.Errorf("enable-linger: %v: %s", lErr, strings.TrimSpace(string(out)))
-		}
-	}
-	// Start (idempotent) the user manager so the bus socket is present.
-	if _, err := os.Stat(filepath.Join(runtimeDir, "bus")); err != nil {
-		if out, sErr := execCommandContext(ctx, "systemctl", "start",
-			fmt.Sprintf("user@%d.service", uid)).CombinedOutput(); sErr != nil {
-			return fmt.Errorf("start user@%d.service: %v: %s", uid, sErr, strings.TrimSpace(string(out)))
-		}
-	}
-	return nil
-}
-
-// systemctlUserExec runs `systemctl --user <args>` as the target user.
-//
-// `sudo -u <user>` RESETS the environment (env_reset is the sudoers
-// default), so setting cmd.Env is useless — the vars are stripped before
-// systemctl runs and it reports "Failed to connect to user scope bus …
-// $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined". Pass the
-// two vars the user-bus connection needs THROUGH sudo via the `env`
-// command so they land in the child's environment:
-//
-//	XDG_RUNTIME_DIR=/run/user/<uid>
-//	DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus
-//
-// This is the bug that left every migrated user's cron timer unscheduled
-// (panel row enabled, but `systemctl --user list-timers` empty).
-func systemctlUserExec(ctx context.Context, username string, runtimeDir string, args ...string) error {
-	full := []string{
-		"-u", username,
-		"env",
-		"XDG_RUNTIME_DIR=" + runtimeDir,
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtimeDir + "/bus",
-		"systemctl", "--user",
-	}
-	full = append(full, args...)
-	cmd := execCommandContext(ctx, "sudo", full...)
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
-}
-
 func cronTimerHealthy(props map[string]string) bool {
 	return props["ActiveState"] == "active" && props["UnitFileState"] == "enabled"
 }
 
 var rootCronUnitDir = "/etc/systemd/system"
 
+var pamCronConfigPath = "/etc/pam.d/jabali-cron"
+
 // applyRootCron renders + installs a SYSTEM-scoped systemd timer for
 // an admin-created root cron. The unit lives under /etc/systemd/system/
 // and runs as root (no User= directive). Idempotent: returns no_change
 // when the on-disk files already match.
 func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
+	// Refuse when the unit already exists and belongs to a tenant.
+	if owner, exists, oerr := tenantCronUnitOwner(p.JobID); oerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read unit: %v", oerr)}
+	} else if exists && owner != "" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "job id is in use by a tenant job"}
+	}
+
 	// Re-run validation that the user-path also enforces. We do NOT
 	// call cronvalidate.ValidateCommand with OwnedDocroots because
 	// root crons don't have a tenant docroot; the validator's

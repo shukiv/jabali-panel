@@ -79,7 +79,7 @@ func runCronHTTPTrigger(ctx context.Context, rawURL string) error {
 	// Resolve A + AAAA. Reject if resolution fails OR if ANY resolved
 	// address is non-routable (a domain split between a public and a
 	// private/loopback IP is exactly the rebind/SSRF shape we refuse).
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	addrs, err := curlLookupIP(ctx, host)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", host, err)
 	}
@@ -131,7 +131,7 @@ func runCronHTTPTrigger(ctx context.Context, rawURL string) error {
 	}
 	cargs = append(cargs, rawURL)
 
-	c := exec.CommandContext(ctx, "curl", cargs...)
+	c := curlCmd(ctx, curlPath, cargs...)
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	if err := c.Run(); err != nil {
@@ -139,3 +139,9 @@ func runCronHTTPTrigger(ctx context.Context, rawURL string) error {
 	}
 	return nil
 }
+
+var curlPath = "/usr/bin/curl"
+
+var curlCmd = exec.CommandContext
+
+var curlLookupIP = net.DefaultResolver.LookupIPAddr
