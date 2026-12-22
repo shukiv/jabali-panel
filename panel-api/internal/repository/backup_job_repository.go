@@ -112,6 +112,11 @@ type BackupJobRepository interface {
 	// whose snapshots are no longer in that destination's repository. No
 	// statuses, no rows.
 	ListFinishedBackupsForDestination(ctx context.Context, destinationID string, statuses []string, before time.Time) ([]models.BackupJob, error)
+	// ListAccountBackupsBefore returns the user's account_backup jobs
+	// (kind=account_backup, status in succeeded/partial, non-empty
+	// snapshot_id, created_at before cutoff), newest first. The malware
+	// backup-restore plan uses it to find candidates per flagged path.
+	ListAccountBackupsBefore(ctx context.Context, userID string, cutoff time.Time) ([]models.BackupJob, error)
 }
 
 // BackupRunSummary aggregates one logical scheduler tick (run_id) into
@@ -675,6 +680,21 @@ func (r *backupJobRepo) ListFinishedBackupsForDestination(ctx context.Context, d
 			statuses,
 			before).
 		Order("created_at ASC").
+		Find(&rows).Error; err != nil {
+		return nil, translate(err)
+	}
+	return rows, nil
+}
+
+// ListAccountBackupsBefore implements BackupJobRepository.
+func (r *backupJobRepo) ListAccountBackupsBefore(ctx context.Context, userID string, cutoff time.Time) ([]models.BackupJob, error) {
+	var rows []models.BackupJob
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ? AND kind = ? AND status IN ? AND snapshot_id != '' AND created_at < ?",
+			userID, models.BackupJobKindAccountBackup,
+			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial},
+			cutoff).
+		Order("created_at DESC").
 		Find(&rows).Error; err != nil {
 		return nil, translate(err)
 	}

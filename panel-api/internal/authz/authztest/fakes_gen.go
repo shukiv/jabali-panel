@@ -403,6 +403,11 @@ func (f *fakeBackupJobRepository) ListByStatusSince(a0 context.Context, a1 strin
 	return
 }
 
+func (f *fakeBackupJobRepository) ListAccountBackupsBefore(a0 context.Context, a1 string, a2 time.Time) (r0 []models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "ListAccountBackupsBefore", []string{"ctx", "userID", "cutoff"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) ListFinishedBackupsForDestination(a0 context.Context, a1 string, a2 []string, a3 time.Time) (r0 []models.BackupJob, r1 error) {
 	f.w.call("BackupJobRepository", "ListFinishedBackupsForDestination", []string{"ctx", "destinationID", "statuses", "before"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return

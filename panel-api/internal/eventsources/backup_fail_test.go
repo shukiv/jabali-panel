@@ -92,6 +92,14 @@ func (f *fakeBackupJobs) ListByStatusSince(_ context.Context, status string, sin
 	return out, nil
 }
 
+func (f *fakeBackupJobs) ListAccountBackupsBefore(_ context.Context, _ string, _ time.Time) ([]models.BackupJob, error) {
+	return nil, nil
+}
+
+func (f *fakeBackupJobs) ListFinishedBackupsForDestination(context.Context, string, []string, time.Time) ([]models.BackupJob, error) {
+	return nil, nil
+}
+
 func TestBackupFail_FiresOnFailedRow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC)
@@ -154,8 +162,4 @@ func TestBackupFail_SkipsRowsOutsideLookback(t *testing.T) {
 	}
 	backupFailPass(context.Background(), d)
 	require.Equal(t, 0, pub.Count())
-}
-
-func (f *fakeBackupJobs) ListFinishedBackupsForDestination(context.Context, string, []string, time.Time) ([]models.BackupJob, error) {
-	return nil, nil
 }
