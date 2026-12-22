@@ -37,7 +37,7 @@ func TestApplyUserEgress_SendsLoopbackAppPorts(t *testing.T) {
 		{Port: 20001, Username: "alice", Kind: models.PortOwnerPythonApp},
 		{Port: 10003, Kind: models.PortOwnerDockerApp},
 	}})
-	r.applyUserEgress(context.Background(), nil, nil)
+	r.applyUserEgress(context.Background(), nil, nil, nil)
 
 	if len(ag.calls) != 1 || ag.calls[0].method != "user.egress.apply" {
 		t.Fatalf("calls = %+v, want one user.egress.apply", ag.calls)
@@ -56,7 +56,7 @@ func TestApplyUserEgress_SendsLoopbackAppPorts(t *testing.T) {
 // protection on the host until the next tick.
 func TestApplyUserEgress_LoopbackPortsReadFailureSkipsApply(t *testing.T) {
 	r, ag := loopbackFixture(&fakeLoopbackPolicyRepo{err: errors.New("db down")})
-	r.applyUserEgress(context.Background(), nil, nil)
+	r.applyUserEgress(context.Background(), nil, nil, nil)
 	if len(ag.calls) != 0 {
 		t.Fatalf("agent called %d times after a failed read, want 0", len(ag.calls))
 	}

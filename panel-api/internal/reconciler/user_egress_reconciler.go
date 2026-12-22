@@ -33,21 +33,24 @@ var (
 // 1000s/sec) and persists per-tick delta as drop_count_24h. The column
 // name is historical; the value is "drops since last tick" which is
 // what the burst-source signal cares about.
-func (r *Reconciler) reconcileUserEgress(ctx context.Context) []string {
+func (r *Reconciler) reconcileUserEgress(ctx context.Context) ([]string, map[string]bool) {
 	if r.userEgressPolicies == nil {
-		return nil
+		return nil, nil
 	}
 	r.seedUserEgressPolicies(ctx)
 	policies, err := r.userEgressPolicies.ListAllForReconcile(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list policies", "error", err)
-		return []string{"egress_not_applied: " + err.Error()}
+		return []string{"egress_not_applied: " + err.Error()}, nil
 	}
 	defaults := r.readUserEgressDefaults(ctx)
+	var warnings []string
+	var containedIDs map[string]bool
 	if len(policies) == 0 {
-		return r.applyUserEgress(ctx, nil, defaults)
+		warnings = r.applyUserEgress(ctx, nil, defaults, &containedIDs)
+	} else {
+		warnings = r.applyUserEgress(ctx, policies, defaults, &containedIDs)
 	}
-	warnings := r.applyUserEgress(ctx, policies, defaults)
 	// Build username→user_id map once from the same policies the apply
 	// pass already fetched. Avoids N FindByUsername round-trips per tick.
 	usernameToID := make(map[string]string, len(policies))
@@ -55,7 +58,7 @@ func (r *Reconciler) reconcileUserEgress(ctx context.Context) []string {
 		usernameToID[p.Username] = p.UserID
 	}
 	r.readUserEgressCounters(ctx, usernameToID)
-	return warnings
+	return warnings, containedIDs
 }
 
 // seedUserEgressPolicies gives every hosting user without a policy row one,
@@ -124,18 +127,20 @@ func (r *Reconciler) readUserEgressDefaults(ctx context.Context) map[string]any 
 	return out
 }
 
-func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) []string {
-	return r.applyUserEgressWithResult(ctx, policies, defaults)
+func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any, containedIDs *map[string]bool) []string {
+	return r.applyUserEgressWithResult(ctx, policies, defaults, containedIDs)
 }
 
 // applyUserEgressWithResult is applyUserEgress that also reports each contained
 // user the agent reports as fail-open (C2a).
-func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) []string {
+func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any, containedIDs *map[string]bool) []string {
 	users := make([]map[string]any, 0, len(policies))
 	containedByUser := map[string]bool{}
+	containedSet := map[string]bool{}
 	for _, p := range policies {
 		if p.ContainedEgress {
 			containedByUser[p.Username] = true
+			containedSet[p.UserID] = true
 		}
 		// Defence in depth: the agent rejects unknown states.
 		// C2a: a contained user passes through even when its saved state is
@@ -155,6 +160,9 @@ func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []r
 				"user_id", p.UserID, "error", cidrErr)
 		}
 		users = append(users, payload)
+	}
+	if containedIDs != nil {
+		*containedIDs = containedSet
 	}
 	// The loopback app ports ride every apply. A failed read skips this tick
 	// and leaves the host's ruleset as it is: an apply without them would lift
@@ -196,6 +204,8 @@ func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []r
 					warnings = append(warnings, "egress_fail_open("+name+")")
 				}
 			}
+		} else {
+			warnings = append(warnings, "egress_result_unreadable")
 		}
 	}
 	return warnings

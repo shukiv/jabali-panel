@@ -34,10 +34,33 @@ func (r *Reconciler) ApplyContainment(ctx context.Context) []string {
 	defer r.containMu.Unlock()
 
 	var warnings []string
-	egressWarnings := r.reconcileUserEgress(ctx)
+	egressWarnings, containedIDs := r.reconcileUserEgress(ctx)
 	warnings = append(warnings, egressWarnings...)
 	w := r.reconcileContainment(ctx)
 	warnings = append(warnings, w...)
+
+	if r.accountContainments != nil && containedIDs != nil {
+		rows, err := r.accountContainments.ListAll(ctx)
+		if err != nil {
+			warnings = append(warnings, "egress_not_applied: could not check contained users for an egress policy: "+err.Error())
+		} else {
+			for _, row := range rows {
+				if !row.Egress {
+					continue
+				}
+				if !containedIDs[row.UserID] {
+					name := row.UserID
+					if r.users != nil {
+						if u, uErr := r.users.FindByID(ctx, row.UserID); uErr == nil && u.Username != nil && *u.Username != "" {
+							name = *u.Username
+						}
+					}
+					warnings = append(warnings, "egress_not_applied: "+name+" has no egress policy")
+				}
+			}
+		}
+	}
+
 	return warnings
 }
 
@@ -67,60 +90,85 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 
 	// --- resolver sync ---
 	var resolverBlockedErr error
-	users := make([]map[string]any, 0)
+	hasEgressRow := false
 	for _, row := range rows {
-		if !row.Egress {
-			continue
+		if row.Egress {
+			hasEgressRow = true
+			break
 		}
-		if r.users == nil {
-			continue
-		}
-		u, uErr := r.users.FindByID(ctx, row.UserID)
-		if uErr != nil {
-			if !errors.Is(uErr, repository.ErrNotFound) {
-				resolverBlockedErr = uErr
-			}
-			r.log.Warn("containment: skipping contained user for resolver sync — user lookup error",
-				"user_id", row.UserID, "error", uErr)
-			continue
-		}
-		if u.Username == nil || *u.Username == "" || u.LinuxUID == nil {
-			id := row.UserID
-			name := id
-			if u.Username != nil && *u.Username != "" {
-				name = *u.Username
-			}
-			warnings = append(warnings, "resolver_block_not_applied: "+name+" has no uid")
-			r.log.Warn("containment: skipping contained user for resolver sync — missing uid or username",
-				"user_id", row.UserID)
-			continue
-		}
-		users = append(users, map[string]any{
-			"uid":      *u.LinuxUID,
-			"username": *u.Username,
-		})
 	}
+	if hasEgressRow && r.users == nil {
+		warnings = append(warnings, "resolver_block_not_applied: users repository not wired")
+	} else if r.users != nil {
+		users := make([]map[string]any, 0)
+		for _, row := range rows {
+			if !row.Egress {
+				continue
+			}
+			u, uErr := r.users.FindByID(ctx, row.UserID)
+			if uErr != nil {
+				if !errors.Is(uErr, repository.ErrNotFound) {
+					resolverBlockedErr = uErr
+				}
+				r.log.Warn("containment: skipping contained user for resolver sync — user lookup error",
+					"user_id", row.UserID, "error", uErr)
+				continue
+			}
+			if u.Username == nil || *u.Username == "" || u.LinuxUID == nil {
+				id := row.UserID
+				name := id
+				if u.Username != nil && *u.Username != "" {
+					name = *u.Username
+				}
+				warnings = append(warnings, "resolver_block_not_applied: "+name+" has no uid")
+				r.log.Warn("containment: skipping contained user for resolver sync — missing uid or username",
+					"user_id", row.UserID)
+				continue
+			}
+			users = append(users, map[string]any{
+				"uid":      *u.LinuxUID,
+				"username": *u.Username,
+			})
+		}
 
-	if resolverBlockedErr != nil {
-		r.log.Warn("containment: skipping resolver sync — user lookup failed", "error", resolverBlockedErr)
-		warnings = append(warnings, "resolver_block_not_applied: "+resolverBlockedErr.Error())
-	} else {
-		resolverPayload := map[string]any{"users": users}
-		resolverJSON, _ := json.Marshal(resolverPayload)
-		resolverSum := fmt.Sprintf("%x", sha256.Sum256(resolverJSON))
+		if resolverBlockedErr != nil {
+			r.log.Warn("containment: skipping resolver sync — user lookup failed", "error", resolverBlockedErr)
+			warnings = append(warnings, "resolver_block_not_applied: "+resolverBlockedErr.Error())
+		} else {
+			resolverPayload := map[string]any{"users": users}
+			resolverJSON, _ := json.Marshal(resolverPayload)
+			resolverSum := fmt.Sprintf("%x", sha256.Sum256(resolverJSON))
 
-		sendResolver := resolverSum != r.containResolverSum || time.Since(r.containResolverAt) > containResync
+			sendResolver := resolverSum != r.containResolverSum || time.Since(r.containResolverAt) > containResync
 
-		if sendResolver {
-			dispatchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			_, agentErr := r.agent.Call(dispatchCtx, "contain.resolver.sync", resolverPayload)
-			cancel()
-			if agentErr != nil {
-				r.log.Warn("containment: resolver sync failed", "error", agentErr)
-				warnings = append(warnings, "resolver_block_not_applied: "+agentErr.Error())
-			} else {
-				r.containResolverSum = resolverSum
-				r.containResolverAt = time.Now()
+			if sendResolver {
+				dispatchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				raw, agentErr := r.agent.Call(dispatchCtx, "contain.resolver.sync", resolverPayload)
+				cancel()
+				if agentErr != nil {
+					r.log.Warn("containment: resolver sync failed", "error", agentErr)
+					warnings = append(warnings, "resolver_block_not_applied: "+agentErr.Error())
+				} else {
+					var hasWarnings bool
+					if len(raw) > 0 {
+						var resp struct {
+							Warnings []string `json:"warnings"`
+						}
+						if err := json.Unmarshal(raw, &resp); err == nil {
+							for _, w := range resp.Warnings {
+								warnings = append(warnings, "resolver_block_not_applied: "+w)
+							}
+							hasWarnings = len(resp.Warnings) > 0
+						} else {
+							warnings = append(warnings, "resolver_block_not_applied: unreadable agent response")
+							hasWarnings = true
+						}
+					}
+					if !hasWarnings {
+						r.containResolverSum = resolverSum
+						r.containResolverAt = time.Now()
+					}
+				}
 			}
 		}
 	}
@@ -191,11 +239,14 @@ func (r *Reconciler) collectContainedMailDomains(ctx context.Context, rows []mod
 		if !row.Mail {
 			continue
 		}
-		domains, _, listErr := r.domains.ListByUserID(ctx, row.UserID, repository.ListOptions{Limit: 10000})
+		domains, total, listErr := r.domains.ListByUserID(ctx, row.UserID, repository.ListOptions{Limit: 10000})
 		if listErr != nil {
 			r.log.Warn("containment: list domains for contained user failed",
 				"user_id", row.UserID, "error", listErr)
 			return nil, leftOut, fmt.Errorf("list domains for user %s: %w", row.UserID, listErr)
+		}
+		if total > int64(len(domains)) {
+			return nil, leftOut, fmt.Errorf("domains for user %s exceed 10000", row.UserID)
 		}
 		for _, d := range domains {
 			domainLeftOut, aErr := r.addMailDomain(ctx, d.ID, d.Name, seen, true)

@@ -1274,7 +1274,31 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// C2a: the containMu pairs the egress pass with the containment pass so
 	// a Contain call and a loop pass can never interleave.
 	r.containMu.Lock()
-	r.reconcileUserEgress(ctx)
+	egressWarnings, containedIDs := r.reconcileUserEgress(ctx)
+	for _, w := range egressWarnings {
+		r.log.Warn("user-egress reconcile warning", "warning", w)
+	}
+	if r.accountContainments != nil && containedIDs != nil {
+		rows, err := r.accountContainments.ListAll(ctx)
+		if err != nil {
+			r.log.Warn("containment: could not check contained users for an egress policy", "error", err)
+		} else {
+			for _, row := range rows {
+				if !row.Egress {
+					continue
+				}
+				if !containedIDs[row.UserID] {
+					name := row.UserID
+					if r.users != nil {
+						if u, uErr := r.users.FindByID(ctx, row.UserID); uErr == nil && u.Username != nil && *u.Username != "" {
+							name = *u.Username
+						}
+					}
+					r.log.Warn("containment: egress policy missing for contained user", "user_id", row.UserID, "name", name)
+				}
+			}
+		}
+	}
 	r.reconcileContainment(ctx)
 	r.containMu.Unlock()
 	// GH #1798: the jabali-ping group (who may open ICMP ping sockets) follows

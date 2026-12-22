@@ -117,13 +117,6 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 		return Result{}, fmt.Errorf("%w: %s", ErrEffectNotSupported, unsup)
 	}
 
-	now := time.Now().UTC()
-
-	row, err := d.Containments.Get(ctx, user.ID)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return Result{}, fmt.Errorf("get containment: %w", err)
-	}
-
 	if req.Effects.Egress && d.EgressPolicies != nil {
 		state, _ := egressops.SeedState(egressops.DefaultModePath)
 		if err := d.EgressPolicies.EnsureDefault(ctx, user.ID, state); err != nil {
@@ -131,38 +124,27 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 		}
 	}
 
-	if row != nil {
-		row.Egress = row.Egress || req.Effects.Egress
-		row.Cron = row.Cron || req.Effects.Cron
-		row.Mail = row.Mail || req.Effects.Mail
-		row.SiteOffline = row.SiteOffline || req.Effects.SiteOffline
-		row.Docker = row.Docker || req.Effects.Docker
-		row.Reason = req.Reason
-		row.Source = req.Source
-		row.ContainedBy = req.ContainedBy
-		row.MalwareEventID = req.MalwareEventID
-		row.MalwareQuarantineID = req.MalwareQuarantineID
-		row.UpdatedAt = now
-	} else {
-		row = &models.AccountContainment{
-			UserID:              user.ID,
-			Reason:              req.Reason,
-			ContainedBy:         req.ContainedBy,
-			Source:              req.Source,
-			MalwareEventID:      req.MalwareEventID,
-			MalwareQuarantineID: req.MalwareQuarantineID,
-			Egress:              req.Effects.Egress,
-			Cron:                req.Effects.Cron,
-			Mail:                req.Effects.Mail,
-			SiteOffline:         req.Effects.SiteOffline,
-			Docker:              req.Effects.Docker,
-			ContainedAt:         now,
-			UpdatedAt:           now,
-		}
+	now := time.Now().UTC()
+
+	row := &models.AccountContainment{
+		UserID:              user.ID,
+		Reason:              req.Reason,
+		ContainedBy:         req.ContainedBy,
+		Source:              req.Source,
+		MalwareEventID:      req.MalwareEventID,
+		MalwareQuarantineID: req.MalwareQuarantineID,
+		Egress:              req.Effects.Egress,
+		Cron:                req.Effects.Cron,
+		Mail:                req.Effects.Mail,
+		SiteOffline:         req.Effects.SiteOffline,
+		Docker:              req.Effects.Docker,
+		ContainedAt:         now,
+		UpdatedAt:           now,
 	}
 
-	if err := d.Containments.Upsert(ctx, row); err != nil {
-		return Result{}, fmt.Errorf("upsert containment: %w", err)
+	result, err := d.Containments.MergeEffects(ctx, row)
+	if err != nil {
+		return Result{}, fmt.Errorf("merge containment effects: %w", err)
 	}
 
 	var warnings []string
@@ -172,7 +154,7 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 		warnings = []string{"apply_skipped: not wired"}
 	}
 
-	return Result{Containment: row, Warnings: warnings}, nil
+	return Result{Containment: result, Warnings: warnings}, nil
 }
 
 func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (Result, error) {
@@ -180,61 +162,44 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		return Result{}, ErrNoUser
 	}
 
+	var ce *repository.ClearableEffects
+	if effects != nil {
+		ce = &repository.ClearableEffects{
+			Egress:      effects.Egress,
+			Cron:        effects.Cron,
+			Mail:        effects.Mail,
+			SiteOffline: effects.SiteOffline,
+			Docker:      effects.Docker,
+		}
+	}
+
+	released, err := d.Containments.ClearEffects(ctx, user.ID, ce)
+	if err != nil {
+		return Result{}, fmt.Errorf("clear containment effects: %w", err)
+	}
+
+	if released {
+		var warnings []string
+		if d.Apply != nil {
+			warnings = d.Apply(ctx)
+		} else {
+			warnings = []string{"apply_skipped: not wired"}
+		}
+		return Result{Released: true, Warnings: warnings}, nil
+	}
+
+	if effects == nil {
+		// Not contained; nothing to do.
+		return Result{}, nil
+	}
+
+	// Partial release — fetch the remaining row.
 	row, err := d.Containments.Get(ctx, user.ID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return Result{}, nil
 		}
-		return Result{}, fmt.Errorf("get containment: %w", err)
-	}
-
-	if effects == nil {
-		if err := d.Containments.Delete(ctx, user.ID); err != nil {
-			return Result{}, fmt.Errorf("delete containment: %w", err)
-		}
-		var warnings []string
-		if d.Apply != nil {
-			warnings = d.Apply(ctx)
-		} else {
-			warnings = []string{"apply_skipped: not wired"}
-		}
-		return Result{Released: true, Warnings: warnings}, nil
-	}
-
-	now := time.Now().UTC()
-
-	if effects.Egress {
-		row.Egress = false
-	}
-	if effects.Cron {
-		row.Cron = false
-	}
-	if effects.Mail {
-		row.Mail = false
-	}
-	if effects.SiteOffline {
-		row.SiteOffline = false
-	}
-	if effects.Docker {
-		row.Docker = false
-	}
-	row.UpdatedAt = now
-
-	if !row.Egress && !row.Cron && !row.Mail && !row.SiteOffline && !row.Docker {
-		if err := d.Containments.Delete(ctx, user.ID); err != nil {
-			return Result{}, fmt.Errorf("delete containment: %w", err)
-		}
-		var warnings []string
-		if d.Apply != nil {
-			warnings = d.Apply(ctx)
-		} else {
-			warnings = []string{"apply_skipped: not wired"}
-		}
-		return Result{Released: true, Warnings: warnings}, nil
-	}
-
-	if err := d.Containments.Upsert(ctx, row); err != nil {
-		return Result{}, fmt.Errorf("upsert containment: %w", err)
+		return Result{}, fmt.Errorf("get containment after partial release: %w", err)
 	}
 
 	var warnings []string

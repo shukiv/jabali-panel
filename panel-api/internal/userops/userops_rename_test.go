@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -333,6 +334,55 @@ func (r *cascadeContainmentRepo) Upsert(_ context.Context, c *models.AccountCont
 	return nil
 }
 
+func (r *cascadeContainmentRepo) MergeEffects(_ context.Context, row *models.AccountContainment) (*models.AccountContainment, error) {
+	if r.row != nil {
+		row.Egress = r.row.Egress || row.Egress
+		row.Mail = r.row.Mail || row.Mail
+		row.Cron = r.row.Cron || row.Cron
+		row.SiteOffline = r.row.SiteOffline || row.SiteOffline
+		row.Docker = r.row.Docker || row.Docker
+		row.ContainedAt = r.row.ContainedAt
+	}
+	copy := *row
+	r.row = &copy
+	return &copy, nil
+}
+
+func (r *cascadeContainmentRepo) ClearEffects(_ context.Context, userID string, effects *repository.ClearableEffects) (bool, error) {
+	if effects == nil {
+		had := r.row != nil
+		r.row = nil
+		return had, nil
+	}
+	if r.row == nil {
+		return false, nil
+	}
+	if effects.Egress {
+		r.row.Egress = false
+	}
+	if effects.Cron {
+		r.row.Cron = false
+	}
+	if effects.Mail {
+		r.row.Mail = false
+	}
+	if effects.SiteOffline {
+		r.row.SiteOffline = false
+	}
+	if effects.Docker {
+		r.row.Docker = false
+	}
+	if !r.row.Egress && !r.row.Cron && !r.row.Mail && !r.row.SiteOffline && !r.row.Docker {
+		r.row = nil
+		return true, nil
+	}
+	return false, nil
+}
+
+func (r *cascadeContainmentRepo) ListAll(_ context.Context) ([]models.AccountContainment, error) {
+	return nil, nil
+}
+
 // cascadeDeleteUsers records Delete calls.
 type cascadeDeleteUsers struct {
 	repository.UserRepository
@@ -373,68 +423,6 @@ func (a *cascadeAgent) Call(_ context.Context, method string, _ any) (json.RawMe
 	return json.RawMessage(`{}`), nil
 }
 
-func TestDeleteCascade_ContainedRestoresOnFailure(t *testing.T) {
-	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	contRepo := &cascadeContainmentRepo{
-		row: &models.AccountContainment{
-			UserID: "u1", Reason: "malware", Source: "auto",
-			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
-		},
-	}
-	applyCalls := 0
-	applyWarns := 0
-	agent := &cascadeAgent{
-		failFor: map[string]error{"user.delete": errors.New("agent refused")},
-	}
-
-	target := &models.User{
-		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
-	}
-
-	err := DeleteCascade(context.Background(), Deps{
-		Users:               &cascadeDeleteFailedUsers{deleteErr: errors.New("agent refused")},
-		Agent:               agent,
-		AccountContainments: contRepo,
-		ApplyContainment: func(ctx context.Context) []string {
-			applyCalls++
-			applyWarns++
-			return nil
-		},
-	}, DeleteDeps{SyncOSTeardown: true}, target, "admin-actor")
-
-	var osErr *OSTeardownError
-	if !errors.As(err, &osErr) {
-		t.Fatalf("expected OSTeardownError, got %v", err)
-	}
-	if contRepo.getCalls < 1 {
-		t.Fatal("Get was never called")
-	}
-	if contRepo.delCalls < 1 {
-		t.Fatal("Delete was never called — row must be deleted before user.delete")
-	}
-	if applyCalls < 2 {
-		t.Fatalf("Apply must run before user.delete AND after restore: got %d calls", applyCalls)
-	}
-	if contRepo.upsCalls < 1 {
-		t.Fatal("row must be restored after failed user.delete")
-	}
-	if contRepo.upsLast == nil {
-		t.Fatal("restored row is nil")
-	}
-	if contRepo.upsLast.UserID != "u1" {
-		t.Fatalf("restored row has wrong user_id: %q", contRepo.upsLast.UserID)
-	}
-	if contRepo.upsLast.Reason != "malware" {
-		t.Fatalf("restored row has wrong reason: %q", contRepo.upsLast.Reason)
-	}
-	if !contRepo.upsLast.Egress || !contRepo.upsLast.Mail {
-		t.Fatalf("restored row must keep original effects: egress=%v mail=%v", contRepo.upsLast.Egress, contRepo.upsLast.Mail)
-	}
-	if !contRepo.upsLast.ContainedAt.Equal(now) {
-		t.Fatalf("restored row contained_at changed: was %v, now %v", now, contRepo.upsLast.ContainedAt)
-	}
-}
-
 type cascadeTeardowns struct {
 	repository.UserTeardownRepository
 	deleteAndEnsureCalled bool
@@ -450,7 +438,7 @@ func (r *cascadeTeardowns) MarkAttempt(_ context.Context, _ string, _ string) er
 	return nil
 }
 
-func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
+func TestDeleteCascade_SyncContained_TeardownFailKeepsRowAndNoApply(t *testing.T) {
 	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	contRepo := &cascadeContainmentRepo{
 		row: &models.AccountContainment{
@@ -459,7 +447,101 @@ func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
 		},
 	}
 	applyCalls := 0
+	agent := &cascadeAgent{
+		failFor: map[string]error{"user.delete": errors.New("agent refused")},
+	}
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+	delUsers := &cascadeDeleteUsers{}
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               delUsers,
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyCalls++
+			return nil
+		},
+	}, DeleteDeps{SyncOSTeardown: true}, target, "admin-actor")
+
+	var osErr *OSTeardownError
+	if !errors.As(err, &osErr) {
+		t.Fatalf("expected OSTeardownError, got %v", err)
+	}
+	if contRepo.getCalls < 1 {
+		t.Fatal("Get was never called")
+	}
+	if contRepo.delCalls > 0 {
+		t.Fatal("Delete must not be called — row stays untouched")
+	}
+	if contRepo.upsCalls > 0 {
+		t.Fatal("row must not be restored — it was never deleted")
+	}
+	if applyCalls > 0 {
+		t.Fatalf("Apply must NOT run when user.delete fails, got %d calls", applyCalls)
+	}
+	if len(delUsers.deletedIDs) > 0 {
+		t.Fatal("user row must not be deleted when teardown fails")
+	}
+}
+
+func TestDeleteCascade_SyncContained_TeardownSuccessDeletesRowAndApplies(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	contRepo := &cascadeContainmentRepo{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "auto",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		},
+	}
+	applyCalls := 0
+	agent := &cascadeAgent{} // no failures
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+	delUsers := &cascadeDeleteUsers{}
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               delUsers,
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyCalls++
+			return nil
+		},
+	}, DeleteDeps{SyncOSTeardown: true}, target, "admin-actor")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(delUsers.deletedIDs) != 1 || delUsers.deletedIDs[0] != "u1" {
+		t.Fatalf("user row must be deleted: %v", delUsers.deletedIDs)
+	}
+	if contRepo.getCalls < 1 {
+		t.Fatal("Get was never called")
+	}
+	if contRepo.delCalls > 0 {
+		t.Fatal("row must not be explicitly deleted — FK cascade handles it")
+	}
+	if applyCalls != 1 {
+		t.Fatalf("Apply must run once after row delete, got %d calls", applyCalls)
+	}
+}
+
+func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	contRepo := &cascadeContainmentRepo{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "auto",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		},
+	}
+	var applyCalls int
+	var applyMu sync.Mutex
 	teardowns := &cascadeTeardowns{}
+	applyDone := make(chan struct{})
 
 	target := &models.User{
 		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
@@ -472,7 +554,10 @@ func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
 		Agent:               agent,
 		AccountContainments: contRepo,
 		ApplyContainment: func(ctx context.Context) []string {
+			applyMu.Lock()
 			applyCalls++
+			applyMu.Unlock()
+			close(applyDone)
 			return nil
 		},
 		UserTeardowns: teardowns,
@@ -484,17 +569,74 @@ func TestDeleteCascade_AsyncNoContainmentRestore(t *testing.T) {
 	if !teardowns.deleteAndEnsureCalled {
 		t.Fatal("DeleteUserAndEnsure should be called")
 	}
-	if contRepo.getCalls != 1 {
-		t.Fatalf("async path must Get the containment row, got %d calls", contRepo.getCalls)
+	// Wait for the goroutine's ApplyContainment to run.
+	select {
+	case <-applyDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ApplyContainment never ran inside the goroutine")
 	}
-	if contRepo.delCalls > 0 {
-		t.Fatal("async path must not Delete the containment row")
+	applyMu.Lock()
+	c := applyCalls
+	applyMu.Unlock()
+	if c != 1 {
+		t.Fatalf("Apply must run exactly once after async OS teardown succeeds, got %d calls", c)
 	}
-	if contRepo.upsCalls > 0 {
-		t.Fatal("async path must not Upsert the containment row")
+}
+
+func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	contRepo := &cascadeContainmentRepo{
+		row: &models.AccountContainment{
+			UserID: "u1", Reason: "malware", Source: "auto",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		},
 	}
-	if applyCalls != 1 {
-		t.Fatalf("ApplyContainment must run once after row delete for contained user, got %d", applyCalls)
+	var applyCalls int
+	var applyMu sync.Mutex
+	teardowns := &cascadeTeardowns{}
+
+	target := &models.User{
+		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
+	}
+	delUsers := &cascadeDeleteUsers{}
+	agent := &cascadeAgent{
+		failFor: map[string]error{"user.delete": errors.New("teardown failed")},
+	}
+
+	err := DeleteCascade(context.Background(), Deps{
+		Users:               delUsers,
+		Agent:               agent,
+		AccountContainments: contRepo,
+		ApplyContainment: func(ctx context.Context) []string {
+			applyMu.Lock()
+			applyCalls++
+			applyMu.Unlock()
+			return nil
+		},
+		UserTeardowns: teardowns,
+	}, DeleteDeps{SyncOSTeardown: false}, target, "admin-actor")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !teardowns.deleteAndEnsureCalled {
+		t.Fatal("DeleteUserAndEnsure should be called")
+	}
+	// Wait for the goroutine to run.
+	deadline := time.Now().Add(time.Second)
+	for agent.calls == nil || len(agent.calls) == 0 {
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Wait a little longer for teardown failure handling.
+	time.Sleep(50 * time.Millisecond)
+	applyMu.Lock()
+	c := applyCalls
+	applyMu.Unlock()
+	if c > 0 {
+		t.Fatalf("Apply must NOT run when async teardown fails, got %d calls", c)
 	}
 }
 

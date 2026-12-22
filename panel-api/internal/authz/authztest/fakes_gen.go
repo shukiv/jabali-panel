@@ -169,6 +169,16 @@ func (f *fakeAccountContainmentRepository) Upsert(a0 context.Context, a1 *models
 	return
 }
 
+func (f *fakeAccountContainmentRepository) MergeEffects(a0 context.Context, a1 *models.AccountContainment) (r0 *models.AccountContainment, r1 error) {
+	f.w.call("AccountContainmentRepository", "MergeEffects", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) ClearEffects(a0 context.Context, a1 string, a2 *repository.ClearableEffects) (r0 bool, r1 error) {
+	f.w.call("AccountContainmentRepository", "ClearEffects", []string{"ctx", "userID", "effects"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 type fakeAccountSkeletonRepository struct{ w *World }
 
 var _ repository.AccountSkeletonRepository = (*fakeAccountSkeletonRepository)(nil)

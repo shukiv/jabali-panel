@@ -56,6 +56,69 @@ func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContain
 	return out, nil
 }
 
+func (m *memContainmentRepo) MergeEffects(_ context.Context, row *models.AccountContainment) (*models.AccountContainment, error) {
+	existing, ok := m.rows[row.UserID]
+	if ok {
+		row.Egress = existing.Egress || row.Egress
+		row.Cron = existing.Cron || row.Cron
+		row.Mail = existing.Mail || row.Mail
+		row.SiteOffline = existing.SiteOffline || row.SiteOffline
+		row.Docker = existing.Docker || row.Docker
+		row.ContainedAt = existing.ContainedAt
+	} else {
+		if row.ContainedAt.IsZero() {
+			row.ContainedAt = time.Now()
+		}
+	}
+	copy := *row
+	m.rows[row.UserID] = &copy
+	return &copy, nil
+}
+
+func (m *memContainmentRepo) ClearEffects(_ context.Context, userID string, effects *repository.ClearableEffects) (bool, error) {
+	if effects == nil {
+		_, ok := m.rows[userID]
+		delete(m.rows, userID)
+		return ok, nil
+	}
+	r, ok := m.rows[userID]
+	if !ok {
+		return false, nil
+	}
+	anyCleared := false
+	if effects.Egress && r.Egress {
+		r.Egress = false
+		anyCleared = true
+	}
+	if effects.Cron && r.Cron {
+		r.Cron = false
+		anyCleared = true
+	}
+	if effects.Mail && r.Mail {
+		r.Mail = false
+		anyCleared = true
+	}
+	if effects.SiteOffline && r.SiteOffline {
+		r.SiteOffline = false
+		anyCleared = true
+	}
+	if effects.Docker && r.Docker {
+		r.Docker = false
+		anyCleared = true
+	}
+	if !anyCleared {
+		return false, nil
+	}
+	r.UpdatedAt = time.Now()
+	if !r.Egress && !r.Cron && !r.Mail && !r.SiteOffline && !r.Docker {
+		delete(m.rows, userID)
+		return true, nil
+	}
+	return false, nil
+}
+
+var _ repository.AccountContainmentRepository = (*memContainmentRepo)(nil)
+
 type memEgressPolicyRepo struct {
 	ensureDefaults []struct {
 		userID string

@@ -66,6 +66,57 @@ func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContain
 	return out, nil
 }
 
+func (m *memContainmentRepo) MergeEffects(_ context.Context, row *models.AccountContainment) (*models.AccountContainment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.rows[row.UserID]
+	if ok {
+		row.Egress = existing.Egress || row.Egress
+		row.Cron = existing.Cron || row.Cron
+		row.Mail = existing.Mail || row.Mail
+		row.SiteOffline = existing.SiteOffline || row.SiteOffline
+		row.Docker = existing.Docker || row.Docker
+		row.ContainedAt = existing.ContainedAt
+	}
+	copy := *row
+	m.rows[row.UserID] = &copy
+	return &copy, nil
+}
+
+func (m *memContainmentRepo) ClearEffects(_ context.Context, userID string, effects *repository.ClearableEffects) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if effects == nil {
+		_, ok := m.rows[userID]
+		delete(m.rows, userID)
+		return ok, nil
+	}
+	r, ok := m.rows[userID]
+	if !ok {
+		return false, nil
+	}
+	if effects.Egress {
+		r.Egress = false
+	}
+	if effects.Cron {
+		r.Cron = false
+	}
+	if effects.Mail {
+		r.Mail = false
+	}
+	if effects.SiteOffline {
+		r.SiteOffline = false
+	}
+	if effects.Docker {
+		r.Docker = false
+	}
+	if !r.Egress && !r.Cron && !r.Mail && !r.SiteOffline && !r.Docker {
+		delete(m.rows, userID)
+		return true, nil
+	}
+	return false, nil
+}
+
 var _ repository.AccountContainmentRepository = (*memContainmentRepo)(nil)
 
 type testDomains struct {
@@ -1089,4 +1140,301 @@ func TestCollectContainedMailDomains_AliasOfRefusedDomain(t *testing.T) {
 	if len(names) != 1 || names[0] != "alias.example.com" {
 		t.Fatalf("expected alias of refused domain to be sent, got %v", names)
 	}
+}
+
+func TestReconcileContainment_ResolverSyncWithWarningDoesNotStoreSum(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	un1 := "alice"
+	users.put(&models.User{ID: "u1", Username: &un1, LinuxUID: uint32p(1001)})
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"users": 1, "warnings": []string{"dbus reload failed: test"}})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "resolver_block_not_applied: dbus reload failed") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected resolver_block_not_applied warning, got %v", warnings)
+	}
+
+	if r.containResolverSum != "" {
+		t.Fatal("containResolverSum must not be stored when there are warnings")
+	}
+
+	mock.Reset()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r.containMu.Lock()
+	r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	callCount := 0
+	for _, c := range mock.Calls() {
+		if c.Command == "contain.resolver.sync" {
+			callCount++
+		}
+	}
+	if callCount != 1 {
+		t.Fatalf("after warning, next pass must call contain.resolver.sync again, got %d calls", callCount)
+	}
+}
+
+func TestReconcileContainment_ResolverCleanResponseStoresSum(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	un1 := "alice"
+	users.put(&models.User{ID: "u1", Username: &un1, LinuxUID: uint32p(1001)})
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", map[string]any{"users": 1})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	for _, w := range warnings {
+		if strings.Contains(w, "resolver_block_not_applied") {
+			t.Fatalf("unexpected warning: %s", w)
+		}
+	}
+
+	if r.containResolverSum == "" {
+		t.Fatal("containResolverSum must be stored on clean response")
+	}
+
+	mock.Reset()
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r.containMu.Lock()
+	r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	for _, c := range mock.Calls() {
+		if c.Command == "contain.resolver.sync" {
+			t.Fatal("contain.resolver.sync must not be called again within 10 min for same sum")
+		}
+	}
+}
+
+func TestReconcileContainment_ResolverUnreadableResponseWarning(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	un1 := "alice"
+	users.put(&models.User{ID: "u1", Username: &un1, LinuxUID: uint32p(1001)})
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("contain.resolver.sync", json.RawMessage(`"invalid"`))
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "resolver_block_not_applied: unreadable agent response") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected unreadable agent response warning, got %v", warnings)
+	}
+}
+
+func TestReconcileContainment_UsersNotWiredNoResolverCall(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               nil,
+		agent:               mock,
+	}
+	r.log = discardLogger()
+
+	r.containMu.Lock()
+	warnings := r.reconcileContainment(context.Background())
+	r.containMu.Unlock()
+
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "resolver_block_not_applied: users repository not wired") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected users repository not wired warning, got %v", warnings)
+	}
+
+	for _, c := range mock.Calls() {
+		if c.Command == "contain.resolver.sync" {
+			t.Fatal("contain.resolver.sync must not be called when users repo is not wired")
+		}
+	}
+}
+
+func TestCollectContainedMailDomains_ExceedsListByUserIDLimit(t *testing.T) {
+	cont := newMemCont()
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Mail: true, Egress: true, Reason: "x", Source: "auto", ContainedAt: now, UpdatedAt: now}
+
+	fakeDomains := &testDomainsWithTotal{
+		byUser: map[string]testDomainsTotalEntry{
+			"u1": {
+				domains: make([]models.Domain, 10000),
+				total:   10001,
+			},
+		},
+	}
+	for i := 0; i < 10000; i++ {
+		fakeDomains.byUser["u1"].domains[i] = models.Domain{ID: fmt.Sprintf("d%d", i), Name: fmt.Sprintf("dom%d.example.com", i)}
+	}
+
+	r := &Reconciler{
+		accountContainments: cont,
+		domains:             fakeDomains,
+	}
+	r.log = discardLogger()
+
+	_, _, err := r.collectContainedMailDomains(context.Background(), []models.AccountContainment{*cont.rows["u1"]})
+	if err == nil {
+		t.Fatal("expected error when total > len(domains)")
+	}
+	if !strings.Contains(err.Error(), "exceed 10000") {
+		t.Fatalf("expected 'exceed 10000' in error, got %q", err.Error())
+	}
+}
+
+type testDomainsTotalEntry struct {
+	domains []models.Domain
+	total   int64
+}
+
+type testDomainsWithTotal struct {
+	repository.DomainRepository
+	byUser map[string]testDomainsTotalEntry
+}
+
+func (d *testDomainsWithTotal) ListByUserID(_ context.Context, userID string, _ repository.ListOptions) ([]models.Domain, int64, error) {
+	entry := d.byUser[userID]
+	return entry.domains, entry.total, nil
+}
+
+func TestApplyContainment_EgressNotAppliedForMissingPolicy(t *testing.T) {
+	cont := newMemCont()
+	users := newContainTestUserRepo()
+	un1 := "alice"
+	users.put(&models.User{ID: "u1", Username: &un1, LinuxUID: uint32p(1001)})
+
+	now := time.Now()
+	cont.rows["u1"] = &models.AccountContainment{UserID: "u1", Egress: true, Reason: "x", Source: "manual", ContainedAt: now, UpdatedAt: now}
+
+	mock := agent.NewMockClient()
+	mock.On("user.egress.apply", map[string]any{"ok": true})
+	mock.On("contain.resolver.sync", map[string]any{"ok": true})
+
+	r := &Reconciler{
+		accountContainments: cont,
+		users:               users,
+		agent:               mock,
+		userEgressPolicies:  &fakeEgressPolicyRepoForApply{},
+	}
+	r.log = discardLogger()
+
+	warnings := r.ApplyContainment(context.Background())
+
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "egress_not_applied:") && strings.Contains(w, "has no egress policy") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected egress_not_applied warning for contained user with missing policy, got %v", warnings)
+	}
+}
+
+func TestApplyUserEgress_UnreadableResponseWarning(t *testing.T) {
+	mock := agent.NewMockClient()
+	mock.On("user.egress.apply", json.RawMessage(`"invalid"`))
+
+	r := &Reconciler{
+		userEgressPolicies: &fakeEgressPolicyRepoForApply{},
+		agent:              mock,
+	}
+	r.log = discardLogger()
+
+	warnings, _ := r.reconcileUserEgress(context.Background())
+
+	found := false
+	for _, w := range warnings {
+		if w == "egress_result_unreadable" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected egress_result_unreadable warning, got %v", warnings)
+	}
+}
+
+type fakeEgressPolicyRepoForApply struct {
+	repository.UserEgressPolicyRepository
+}
+
+func (f *fakeEgressPolicyRepoForApply) SeedMissing(context.Context, string, time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeEgressPolicyRepoForApply) ListAllForReconcile(context.Context) ([]repository.PolicyForReconcile, error) {
+	return nil, nil
+}
+
+func (f *fakeEgressPolicyRepoForApply) ListLoopbackAppPorts(context.Context) ([]repository.LoopbackAppPort, error) {
+	return nil, nil
 }
