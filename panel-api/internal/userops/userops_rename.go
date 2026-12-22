@@ -30,13 +30,17 @@ type RenameDeps struct {
 	Databases     repository.DatabaseRepository
 	DatabaseUsers repository.DatabaseUserRepository
 	DBUserGrants  repository.DatabaseUserGrantRepository
+	// CronJobs rewrites the account's cron job commands from /home/<old> to
+	// /home/<new> before persisting the panel username. Nil skips the step.
+	CronJobs repository.CronJobRepository
 }
 
 // RenameUser renames a tenant's Linux/login username in place (GH #1238).
 //
 // uid is the stable anchor, so no file re-chown is needed — the agent's
 // user.rename does usermod -l / -d -m; here the panel repoints the DB (username
-// + every docroot's /home/<old> prefix), re-keys the Kratos login identifier, and
+// + every docroot's /home/<old> prefix), rewrites the account's cron job commands
+// from /home/<old> to /home/<new>, re-keys the Kratos login identifier, and
 // reconciles the owned domains so their vhosts re-render under the new path/pool.
 //
 // v1 REFUSES a rename when the tenant has FTP/SFTP subaccounts (their jails are
@@ -45,10 +49,10 @@ type RenameDeps struct {
 // shadow roles are re-prefixed; MariaDB has no RENAME DATABASE, so the agent
 // moves base tables to the new database name.
 //
-// Idempotent + abort-with-resume: the OS account, docroots, and DB artifacts
-// are renamed before the panel username is persisted. A failure before that
-// persistence leaves the old username available for the same command to resume;
-// the agent no-ops and completed docroot / DB steps are safe to repeat.
+// Idempotent + abort-with-resume: the OS account, docroots, cron job commands,
+// and DB artifacts are renamed before the panel username is persisted. A failure
+// before that persistence leaves the old username available for the same command
+// to resume; the agent no-ops and completed docroot / DB steps are safe to repeat.
 func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User, newName string) error {
 	if target == nil {
 		return fmt.Errorf("rename: nil target user")
@@ -125,6 +129,25 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 	// resumes when the same rename is run again (every step is idempotent). ---
 	if err := renameUserDBArtifacts(ctx, d, rd, target, old, newName); err != nil {
 		return err
+	}
+	if rd.CronJobs != nil {
+		jobs, err := rd.CronJobs.ListByUserID(ctx, target.ID)
+		if err != nil {
+			return fmt.Errorf("rename: rewrite cron job commands (run the same rename again to finish): %w", err)
+		}
+		for _, job := range jobs {
+			rewritten := rewriteHomePrefix(job.Command, old, newName)
+			if rewritten == job.Command {
+				continue
+			}
+			if len(rewritten) > 1024 {
+				return fmt.Errorf("rename: cron job %q command exceeds 1024 bytes after rewrite", job.ID)
+			}
+			job.Command = rewritten
+			if err := rd.CronJobs.Update(ctx, job); err != nil {
+				return fmt.Errorf("rename: rewrite cron job commands (run the same rename again to finish): %w", err)
+			}
+		}
 	}
 	if err := d.Users.UpdateUsername(ctx, target.ID, newName); err != nil {
 		return fmt.Errorf("rename: persist new username (the account, docroots, and databases are already renamed; run the same rename again to finish): %w", err)

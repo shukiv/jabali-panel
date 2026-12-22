@@ -59,8 +59,10 @@ domain's Python apps, Git repository settings and Composer project folder
 setting belong to the old owner and are deleted. A Docker app of the old owner
 is unlinked from the domain and keeps its data; a server-level one stays. The
 admin can also **rename a tenant's username in place** — the panel
-re-prefixes that user's MariaDB databases, DB users, and PostgreSQL shadow roles
-to match. If a rename stops part-way, running the same rename again finishes it.
+rewrites the docroots from `/home/<old>` to `/home/<new>`, rewrites the
+account's cron job commands the same way, re-prefixes that user's MariaDB
+databases, DB users, and PostgreSQL shadow roles to match. If a rename stops
+part-way, running the same rename again finishes it.
 
 ### Add a new IPv4 to the pool
 
