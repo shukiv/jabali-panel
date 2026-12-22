@@ -35,6 +35,7 @@ func repairSetup(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := wpSite(t, files)
 	prevRoot, prevLookup, prevChown, prevFchown := wpRepairQuarantineRoot, wpRepairLookupUser, wpRepairChown, wpRepairFchown
+	prevHeldFchown := wpHeldFchown
 	wpRepairQuarantineRoot = filepath.Join(t.TempDir(), "quarantine")
 	uid, gid := repairAccountIDs()
 	wpRepairLookupUser = func(string) (*user.User, error) {
@@ -47,11 +48,18 @@ func repairSetup(t *testing.T, files map[string]string) string {
 		}
 		return f.Chown(uid, gid)
 	}
+	wpHeldFchown = func(f *os.File, uid, gid int) error {
+		if uid == 0 && gid == 0 {
+			return f.Chown(os.Getuid(), os.Getgid())
+		}
+		return f.Chown(uid, gid)
+	}
 	t.Cleanup(func() {
 		wpRepairQuarantineRoot = prevRoot
 		wpRepairLookupUser = prevLookup
 		wpRepairChown = prevChown
 		wpRepairFchown = prevFchown
+		wpHeldFchown = prevHeldFchown
 	})
 	return root
 }
@@ -712,5 +720,107 @@ func TestWPRepair_MissingFileBehindInvalidFolder(t *testing.T) {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("expected no folder at %s, got %v", p, err)
 		}
+	}
+}
+
+// The file's folder is moved away and a relative symlink to another folder of
+// the install is put in its place, after the folder was opened: nothing may
+// be written through the link.
+func TestWPRepair_FolderSwappedForARelativeSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/sub/a.php": "old", "wp-includes/other/keep.php": "keep"})
+	inc := filepath.Join(root, "wp-includes")
+	prev := wpHeldBeforeSwap
+	t.Cleanup(func() { wpHeldBeforeSwap = prev })
+	done := false
+	wpHeldBeforeSwap = func() {
+		if done {
+			return
+		}
+		done = true
+		if err := os.Rename(filepath.Join(inc, "sub"), filepath.Join(inc, "moved")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink("other", filepath.Join(inc, "sub")); err != nil {
+			t.Error(err)
+		}
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/sub/a.php", []byte("official"), agentwire.WPIssueModified))
+	if err != nil || got.Files[0].Outcome != agentwire.WPRepairRefused || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("want refused with unsafe_path, got %+v %v", got, err)
+	}
+	for dir, want := range map[string]string{"other": "keep.php", "moved": "a.php"} {
+		entries, err := os.ReadDir(filepath.Join(inc, dir))
+		if err != nil || len(entries) != 1 || entries[0].Name() != want {
+			t.Errorf("%s must hold only %s, found %v (%v)", dir, want, entries, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(inc, "moved", "a.php")); string(b) != "old" {
+		t.Errorf("file = %q", b)
+	}
+}
+
+// A file rewritten in place with the same size and its mtime set back still
+// counts as changed: the account can set mtime but not ctime.
+func TestWPHeldSame_CtimChanged(t *testing.T) {
+	dirPath := t.TempDir()
+	name := "target.txt"
+	content := []byte("original")
+	if err := os.WriteFile(filepath.Join(dirPath, name), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(dirPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	_, seen, err := wpHeldRead(dir, name, -1, int64(len(content)))
+	if err != nil || seen == nil {
+		t.Fatalf("wpHeldRead: %v %v", seen, err)
+	}
+
+	rewrite := []byte("changed!")
+	if len(rewrite) != len(content) {
+		t.Fatal("rewrite must be the same length")
+	}
+
+	time.Sleep(10 * time.Millisecond)
+
+	if err := os.WriteFile(filepath.Join(dirPath, name), rewrite, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var now unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Ctim == now.Ctim {
+		t.Fatal("ctime did not change after rewrite: the filesystem resolution is too coarse for this test")
+	}
+
+	atime := time.Unix(seen.Atim.Sec, seen.Atim.Nsec)
+	mtime := time.Unix(seen.Mtim.Sec, seen.Mtim.Nsec)
+	if err := os.Chtimes(filepath.Join(dirPath, name), atime, mtime); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := wpHeldSame(dir, name, seen, nil); !errors.Is(err, errWPHeldChanged) {
+		t.Fatalf("wpHeldSame after rewrite + mtime restore: want errWPHeldChanged, got %v", err)
+	}
+}
+
+// A missing core file is not created through a folder that is a symlink, even
+// one that stays inside the install.
+func TestWPRepair_MissingFileUnderARelativeSymlink(t *testing.T) {
+	root := repairSetup(t, map[string]string{"wp-includes/version.php": versionPHP, "wp-includes/other/keep.php": "keep"})
+	inc := filepath.Join(root, "wp-includes")
+	if err := os.Symlink("other", filepath.Join(inc, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repairCall(t, repairParams(root, "wp-includes/sub/new.php", []byte("official"), agentwire.WPIssueMissing))
+	if err != nil || got.Files[0].Reason != agentwire.WPRepairUnsafePath {
+		t.Fatalf("want refused with unsafe_path, got %+v %v", got, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(inc, "other")); err != nil || len(entries) != 1 {
+		t.Errorf("a file was written through the symlink: %v (%v)", entries, err)
 	}
 }

@@ -39,6 +39,7 @@ var (
 	wpRepairLookupUser               = user.Lookup
 	wpRepairChown                    = os.Chown
 	wpRepairFchown                   = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	wpHeldFchown                     = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 	wpRepairAfterMkdir               = func(parent int, name string) {}
 	wpRepairQuarantineMu       sync.Mutex
 )
@@ -270,6 +271,15 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 	quarantineUsed, usageErr := wpRepairQuarantineUsage(wpRepairQuarantineRoot, p.OSUser, p.RepairID)
 	rep := agentwire.WPIntegrityRepairReport{Files: make([]agentwire.WPRepairFileResult, 0, len(p.Files))}
 	var quarantine string
+	// held is the folder of the file in hand; it is closed at the next file.
+	var held *os.File
+	closeHeld := func() {
+		if held != nil {
+			_ = held.Close()
+			held = nil
+		}
+	}
+	defer closeHeld()
 	for _, f := range p.Files {
 		res := agentwire.WPRepairFileResult{Path: f.Path, Outcome: agentwire.WPRepairRefused}
 		refuse := func(reason string) { res.Reason = reason }
@@ -290,74 +300,45 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 			continue
 		}
 		target := filepath.Join(root, filepath.FromSlash(f.Path))
-		li, statErr := scope.ExistsInScope(target)
-		if wpRefused(statErr) {
-			refuse(agentwire.WPRepairUnsafePath)
+		// The file's folder is opened once, inside the install, and held: the
+		// file is read, compared and replaced through it, never by path.
+		closeHeld()
+		dir, leaf, openErr := scope.OpenParentInScope(target)
+		if errors.Is(openErr, unix.ENOENT) && f.Expect == agentwire.WPIssueMissing && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
+			if openErr = wpRepairMkdirs(home, filepath.Dir(target), uid, gid); openErr == nil {
+				dir, leaf, openErr = scope.OpenParentInScope(target)
+			}
+		}
+		if openErr != nil {
+			if wpRefused(openErr) {
+				refuse(agentwire.WPRepairUnsafePath)
+			} else {
+				refuse(agentwire.WPRepairChanged)
+			}
 			rep.Files = append(rep.Files, res)
 			continue
 		}
-		if statErr != nil {
-			refuse(agentwire.WPRepairChanged)
+		held = dir
+		old, oldStat, readErr := wpHeldRead(dir, leaf, -1, wpRepairMaxOriginalBytes)
+		if readErr != nil {
+			switch {
+			case wpRefused(readErr), errors.Is(readErr, errWPHeldNotRegular):
+				refuse(agentwire.WPRepairNotRegular)
+			case errors.Is(readErr, errWPHeldTooLarge):
+				refuse(agentwire.WPRepairTooLarge)
+			default:
+				refuse(agentwire.WPRepairChanged)
+			}
 			rep.Files = append(rep.Files, res)
 			continue
 		}
-		if li != nil && !li.Mode.IsRegular() {
-			refuse(agentwire.WPRepairNotRegular)
-			rep.Files = append(rep.Files, res)
-			continue
-		}
-		var old []byte
-		var oldStat syscall.Stat_t
-		if li == nil {
+		if oldStat == nil {
 			if f.Expect != agentwire.WPIssueMissing {
 				refuse(agentwire.WPRepairChanged)
 				rep.Files = append(rep.Files, res)
 				continue
 			}
 		} else {
-			if li.Size > wpRepairMaxOriginalBytes {
-				refuse(agentwire.WPRepairTooLarge)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			file, oerr := scope.OpenInScope(target, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-			if wpRefused(oerr) {
-				refuse(agentwire.WPRepairUnsafePath)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			if oerr != nil {
-				refuse(agentwire.WPRepairChanged)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			st, serr := file.Stat()
-			if serr != nil || !st.Mode().IsRegular() {
-				_ = file.Close()
-				refuse(agentwire.WPRepairNotRegular)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			if rawStat, ok := st.Sys().(*syscall.Stat_t); ok {
-				oldStat = *rawStat
-			} else {
-				_ = file.Close()
-				refuse(agentwire.WPRepairQuarantineFailed)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			old, oerr = io.ReadAll(io.LimitReader(file, wpRepairMaxOriginalBytes+1))
-			_ = file.Close()
-			if oerr != nil {
-				refuse(agentwire.WPRepairQuarantineFailed)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			if len(old) > wpRepairMaxOriginalBytes {
-				refuse(agentwire.WPRepairTooLarge)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
 			oldMD5 := md5.Sum(old)
 			if hex.EncodeToString(oldMD5[:]) == f.MD5 {
 				res.Outcome = agentwire.WPRepairAlreadyOK
@@ -394,9 +375,12 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				continue
 			}
 		}
-		parent := filepath.Dir(target)
-		if li == nil && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
-			if e := wpRepairMkdirs(home, parent, uid, gid); e != nil {
+		// OpenParentInScope resolves relative symlinks that stay inside the
+		// install, so it can hand back a folder reached through a link.
+		// wpRepairMkdirs walks the same path with O_NOFOLLOW and refuses
+		// the link before anything is written.
+		if oldStat == nil && (strings.HasPrefix(f.Path, "wp-admin/") || strings.HasPrefix(f.Path, "wp-includes/")) {
+			if e := wpRepairMkdirs(home, filepath.Dir(target), uid, gid); e != nil {
 				if wpRefused(e) {
 					refuse(agentwire.WPRepairUnsafePath)
 				} else {
@@ -406,65 +390,23 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 				continue
 			}
 		}
-		latest, latestErr := scope.ExistsInScope(target)
-		if wpRefused(latestErr) {
-			refuse(agentwire.WPRepairUnsafePath)
-			rep.Files = append(rep.Files, res)
-			continue
+		// Before the swap the file must still be the one read above, and the
+		// folder must still be the one its path leads to.
+		still := func() error {
+			now, _, err := scope.OpenParentInScope(target)
+			if err != nil {
+				return err
+			}
+			defer now.Close()
+			a, aerr := dir.Stat()
+			b, berr := now.Stat()
+			if aerr != nil || berr != nil || !os.SameFile(a, b) {
+				return errWPHeldUnsafe
+			}
+			return nil
 		}
-		if latestErr != nil {
-			refuse(agentwire.WPRepairChanged)
-			rep.Files = append(rep.Files, res)
-			continue
-		}
-		if li == nil {
-			if latest != nil {
-				if latest.Mode.IsRegular() {
-					refuse(agentwire.WPRepairChanged)
-				} else {
-					refuse(agentwire.WPRepairNotRegular)
-				}
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-		} else {
-			if latest == nil {
-				refuse(agentwire.WPRepairChanged)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			if !latest.Mode.IsRegular() {
-				refuse(agentwire.WPRepairNotRegular)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			current, e := scope.OpenInScope(target, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-			if wpRefused(e) {
-				refuse(agentwire.WPRepairUnsafePath)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			if e != nil {
-				refuse(agentwire.WPRepairChanged)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			currentBytes, e := io.ReadAll(io.LimitReader(current, wpRepairMaxOriginalBytes+1))
-			_ = current.Close()
-			if e != nil {
-				refuse(agentwire.WPRepairChanged)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-			oldSum, currentSum := md5.Sum(old), md5.Sum(currentBytes)
-			if len(currentBytes) > wpRepairMaxOriginalBytes || oldSum != currentSum {
-				refuse(agentwire.WPRepairChanged)
-				rep.Files = append(rep.Files, res)
-				continue
-			}
-		}
-		if e := wpRepairWrite(scope, target, p.RepairID, f.Content, uid, gid); e != nil {
-			if wpRefused(e) {
+		if e := wpHeldWrite(dir, leaf, p.RepairID, f.Content, uid, gid, 0o644, oldStat, still); e != nil {
+			if wpRefused(e) || errors.Is(e, errWPHeldUnsafe) {
 				refuse(agentwire.WPRepairUnsafePath)
 			} else {
 				refuse(agentwire.WPRepairChanged)
@@ -472,7 +414,7 @@ func wpIntegrityRepairHandler(_ context.Context, raw json.RawMessage) (any, erro
 			rep.Files = append(rep.Files, res)
 			continue
 		}
-		if li == nil {
+		if oldStat == nil {
 			res.Outcome = agentwire.WPRepairCreated
 		} else {
 			res.Outcome = agentwire.WPRepairReplaced
@@ -553,7 +495,14 @@ func wpRepairMkdirs(home, dir string, uid, gid int) error {
 
 // wpRepairStore returns the bytes written even if a later step fails, since
 // the original or partial copy remains on disk in that case.
-func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Size]byte) (int64, error) {
+func wpRepairStore(base, rel string, data []byte, st *unix.Stat_t, sum [md5.Size]byte) (int64, error) {
+	return wpRepairStoreEntry(base, rel, data, wpRepairManifest{Path: rel, Mode: st.Mode, UID: st.Uid, GID: st.Gid, MD5: hex.EncodeToString(sum[:]), Size: int64(len(data)), Time: time.Now().UTC().Format(time.RFC3339)})
+}
+
+// wpRepairStoreEntry copies data to base/files/rel (root, 0600, fsynced) and
+// appends manifest as one line of base/manifest.jsonl. Shared with the
+// restore of a flagged file from a backup, which records a sha256 instead.
+func wpRepairStoreEntry(base, rel string, data []byte, manifest any) (int64, error) {
 	dest := filepath.Join(base, "files", filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return 0, err
@@ -603,7 +552,6 @@ func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Si
 	if err = f.Close(); err != nil {
 		return stored, err
 	}
-	manifest := wpRepairManifest{Path: rel, Mode: st.Mode, UID: st.Uid, GID: st.Gid, MD5: hex.EncodeToString(sum[:]), Size: int64(len(data)), Time: time.Now().UTC().Format(time.RFC3339)}
 	mb, err := json.Marshal(manifest)
 	if err != nil {
 		return stored, err
@@ -619,50 +567,130 @@ func wpRepairStore(base, rel string, data []byte, st syscall.Stat_t, sum [md5.Si
 	return stored, m.Sync()
 }
 
-func wpRepairWrite(scope interface {
-	CreateExclInScope(string, os.FileMode) (*os.File, error)
-	RemoveInScope(string, bool) error
-	RenameInScope(string, string) error
-}, target, id string, content []byte, uid, gid int) error {
-	parent := filepath.Dir(target)
-	name := filepath.Base(target)
+// The wpHeld helpers read and replace one file through its folder's open file
+// descriptor, never by path: a tenant who swaps a folder on the path for a
+// symlink after the folder was opened can't move the read or the write.
+
+var (
+	errWPHeldUnsafe     = errors.New("the file or its folder is not the account's own")
+	errWPHeldNotRegular = errors.New("not a regular file")
+	errWPHeldTooLarge   = errors.New("the file is too large")
+	errWPHeldChanged    = errors.New("the file changed")
+	// wpHeldBeforeSwap runs right before the last checks of a swap (tests).
+	wpHeldBeforeSwap = func() {}
+)
+
+// wpHeldRead returns name in dir and its stat; st is nil when name is absent.
+// name must be a regular file of at most max bytes, owned by uid (any owner
+// when uid is negative). A symlink is refused (ELOOP, see wpRefused).
+func wpHeldRead(dir *os.File, name string, uid int, max int64) (data []byte, st *unix.Stat_t, err error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	st = &unix.Stat_t{}
+	if err := unix.Fstat(fd, st); err != nil {
+		return nil, nil, fmt.Errorf("stat %s: %w", name, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil, nil, errWPHeldNotRegular
+	}
+	if uid >= 0 && st.Uid != uint32(uid) {
+		return nil, nil, errWPHeldUnsafe
+	}
+	data, err = io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	if int64(len(data)) > max {
+		return nil, nil, errWPHeldTooLarge
+	}
+	return data, st, nil
+}
+
+// wpHeldSame checks that name in dir is still the file seen (absent when seen
+// is nil) and, with still, that the folder is where the caller opened it.
+// Ctim is compared because a user can set mtime but not ctime.
+func wpHeldSame(dir *os.File, name string, seen *unix.Stat_t, still func() error) error {
+	wpHeldBeforeSwap()
+	if still != nil {
+		if err := still(); err != nil {
+			return err
+		}
+	}
+	var now unix.Stat_t
+	err := unix.Fstatat(int(dir.Fd()), name, &now, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		if seen == nil {
+			return nil
+		}
+		return errWPHeldChanged
+	}
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", name, err)
+	}
+	if seen == nil || now.Dev != seen.Dev || now.Ino != seen.Ino || now.Size != seen.Size || now.Mtim != seen.Mtim || now.Ctim != seen.Ctim {
+		return errWPHeldChanged
+	}
+	return nil
+}
+
+// wpHeldWrite puts content at name in dir: a temporary file made there
+// O_EXCL|O_NOFOLLOW, handed to uid:gid with mode, then renamed over name if
+// wpHeldSame still holds. The temporary file is removed on any failure.
+func wpHeldWrite(dir *os.File, name, id string, content []byte, uid, gid int, mode os.FileMode, seen *unix.Stat_t, still func() error) error {
+	d := int(dir.Fd())
 	for n := 0; n < 100; n++ {
-		tmp := filepath.Join(parent, fmt.Sprintf(".jabali-repair-%s-%d", id, n))
-		f, err := scope.CreateExclInScope(tmp, 0o600)
-		if errors.Is(err, os.ErrExist) {
+		tmp := fmt.Sprintf(".jabali-repair-%s-%d", id, n)
+		fd, err := unix.Openat(d, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if errors.Is(err, unix.EEXIST) {
 			continue
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("create the temporary file: %w", err)
 		}
-		cleanup := func() { _ = f.Close(); _ = scope.RemoveInScope(tmp, false) }
-		if _, err = f.Write(content); err != nil {
-			cleanup()
-			return err
+		f := os.NewFile(uintptr(fd), tmp)
+		if _, err = f.Write(content); err == nil {
+			err = f.Sync()
 		}
-		if err = f.Sync(); err != nil {
-			cleanup()
-			return err
+		if err == nil {
+			err = wpHeldFchown(f, uid, gid)
 		}
-		if err = f.Chown(uid, gid); err != nil {
-			cleanup()
-			return err
+		if err == nil {
+			err = f.Chmod(mode)
 		}
-		if err = f.Chmod(0o644); err != nil {
-			cleanup()
-			return err
+		if cerr := f.Close(); err == nil {
+			err = cerr
 		}
-		if err = f.Close(); err != nil {
-			_ = scope.RemoveInScope(tmp, false)
-			return err
+		if err == nil {
+			err = wpHeldSame(dir, name, seen, still)
 		}
-		if err = scope.RenameInScope(tmp, filepath.Join(parent, name)); err != nil {
-			_ = scope.RemoveInScope(tmp, false)
-			return err
+		if err == nil {
+			err = unix.Renameat(d, tmp, d, name)
+		}
+		if err != nil {
+			_ = unix.Unlinkat(d, tmp, 0)
+			return fmt.Errorf("write %s: %w", name, err)
 		}
 		return nil
 	}
 	return fmt.Errorf("could not allocate repair temporary file")
+}
+
+// wpHeldRemove removes name from dir if wpHeldSame still holds.
+func wpHeldRemove(dir *os.File, name string, seen *unix.Stat_t, still func() error) error {
+	if err := wpHeldSame(dir, name, seen, still); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+		return fmt.Errorf("remove %s: %w", name, err)
+	}
+	return nil
 }
 
 func init() { Default.Register(agentwire.WPIntegrityRepairCmd, wpIntegrityRepairHandler) }

@@ -175,11 +175,42 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 	// Clean up any cron units left for this account under /etc/systemd/system.
 	removeUserCronUnits(ctx, p.Username)
 
+	// Remove the account's malware restore folder (plans and stored originals).
+	malRestoreRemoveUserDir(ctx, p.Username)
+
 	return userDeleteResponse{
 		Username:       p.Username,
 		RemovedHome:    p.RemoveHome,
 		SliceLeftovers: sliceLeftovers,
 	}, nil
+}
+
+// malRestoreRemoveUserDir removes the per-user folder under malRestoreRoot
+// after userdel succeeded. Only a real directory is removed; a symlink or a
+// file is left and logged. A failure is logged and does not fail the delete.
+func malRestoreRemoveUserDir(ctx context.Context, username string) {
+	if !usernameRegex.MatchString(username) {
+		return
+	}
+	p := filepath.Join(malRestoreRoot, username)
+	if filepath.Clean(p) != p || filepath.Dir(p) != filepath.Clean(malRestoreRoot) {
+		return
+	}
+	st, err := os.Lstat(p)
+	if err != nil {
+		return
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		slog.WarnContext(ctx, "backup restore staging is a symlink, not removed", "path", p, "username", username)
+		return
+	}
+	if !st.IsDir() {
+		slog.WarnContext(ctx, "backup restore staging is not a directory, not removed", "path", p, "username", username)
+		return
+	}
+	if err := os.RemoveAll(p); err != nil {
+		slog.WarnContext(ctx, "removing backup restore staging failed", "path", p, "username", username, "err", err)
+	}
 }
 
 var loginDefsPath = "/etc/login.defs"
