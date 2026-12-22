@@ -93,6 +93,26 @@ func TestCanRepairSiteFiles(t *testing.T) {
 	}
 }
 
+func TestCanCleanSiteDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		caller Caller
+		want   bool
+	}{
+		{"admin", Caller{IsAdmin: true}, true},
+		{"admin acting as owner", Caller{ImpersonatedBy: "admin", ImpersonatorIsAdmin: true}, true},
+		{"owner", Caller{UserID: "owner"}, false},
+		{"reseller acting as owner", Caller{ImpersonatedBy: "reseller"}, false},
+		{"missing impersonator", Caller{ImpersonatorIsAdmin: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CanCleanSiteDatabase(tc.caller); got != tc.want {
+				t.Fatalf("CanCleanSiteDatabase()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestListScope(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

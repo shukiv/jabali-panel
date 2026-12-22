@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -113,6 +113,9 @@ func RegisterApplicationRoutes(g *gin.RouterGroup, cfg ApplicationHandlerConfig)
 	apps.GET("/:id/integrity-repair/preview", wp.previewIntegrityRepair)
 	apps.POST("/:id/integrity-repair", integrityLimit, wp.startIntegrityRepair)
 	apps.GET("/:id/integrity-repair", wp.getIntegrityRepair)
+	apps.POST("/:id/db-clean/plan", integrityLimit, wp.dbClean("plan", wp.dbCleanPlan))
+	apps.POST("/:id/db-clean/apply", integrityLimit, wp.dbClean("apply", wp.dbCleanApply))
+	apps.POST("/:id/db-clean/undo", integrityLimit, wp.dbClean("undo", wp.dbCleanUndo))
 }
 
 type applicationsHandler struct{ cfg ApplicationHandlerConfig }

@@ -112,9 +112,14 @@ func AuditRecord(rec audit.Recorder) gin.HandlerFunc {
 			}
 		}
 
+		// Some operations share a stable action name with their CLI equivalent.
+		action := c.GetString("audit_action")
+		if action == "" {
+			action = c.Request.Method + " " + route
+		}
 		event := audit.APIMutation(
 			actorUserID, actorKind, subject,
-			c.Request.Method+" "+route,
+			action,
 			targetType, targetID, result,
 			clientIP(c), ginctx.RequestID(c),
 		)

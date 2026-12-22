@@ -3,7 +3,6 @@
 package app
 
 import (
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"os"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/apps"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
@@ -1830,6 +1830,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			deps.DatabaseUserGrants != nil && deps.Domains != nil && deps.Users != nil && deps.Agent != nil {
 			appCfg := api.ApplicationHandlerConfig{
 				ApplicationInstalls:     deps.WordPressInstalls,
+				SSLCerts:                deps.SSLCerts,
 				Databases:               deps.Databases,
 				DatabaseUsers:           deps.DatabaseUsers,
 				DatabaseGrants:          deps.DatabaseUserGrants,
