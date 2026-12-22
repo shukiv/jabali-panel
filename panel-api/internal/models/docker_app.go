@@ -64,7 +64,7 @@ type DockerApp struct {
 	DataBytes           int64      `gorm:"column:data_bytes;type:bigint;not null;default:0" json:"data_bytes"`
 	SizeCheckedAt       *time.Time `gorm:"column:size_checked_at;type:timestamp;null" json:"size_checked_at"`
 	// ContainStopped (C2a) marks the app as stopped by containment.
-	ContainStopped bool `gorm:"column:contain_stopped;type:tinyint(1);not null" json:"contain_stopped"`
+	ContainStopped bool `gorm:"column:contain_stopped;type:tinyint(1);not null" json:"-"` // C2a: not in API responses until the UI needs it
 
 	CreatedAt time.Time `gorm:"type:timestamp;not null;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt time.Time `gorm:"type:timestamp;not null;default:CURRENT_TIMESTAMP;onUpdate:CURRENT_TIMESTAMP" json:"updated_at"`
