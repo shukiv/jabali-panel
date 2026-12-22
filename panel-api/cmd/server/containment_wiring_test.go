@@ -40,3 +40,28 @@ func TestCreateDepsCarryTheContainmentReader(t *testing.T) {
 		}
 	}
 }
+
+// The reconciler reads the containment record before it applies an app and
+// re-holds site_offline accounts each pass: serve must hand it the reader.
+func TestServeWiresTheContainmentReaderIntoTheReconciler(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "serve.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "WithAccountContainments" && len(call.Args) == 1 {
+			if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "AccountContainments" {
+				found = true
+			}
+		}
+		return true
+	})
+	if !found {
+		t.Fatal("serve.go does not call rec.WithAccountContainments(deps.AccountContainments)")
+	}
+}

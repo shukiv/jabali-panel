@@ -16,6 +16,12 @@ func TestContainmentReaderIsWiredIntoEveryHandlerConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// config type -> the field that carries the containment reader
+	wiredKeys := map[string]string{
+		"DomainHandlerConfig":    "Containments",
+		"PythonAppHandlerConfig": "Containments",
+		"AutomationConfig":       "AccountContainments",
+	}
 	seen := map[string]int{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
@@ -23,23 +29,27 @@ func TestContainmentReaderIsWiredIntoEveryHandlerConfig(t *testing.T) {
 			return true
 		}
 		sel, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || (sel.Sel.Name != "DomainHandlerConfig" && sel.Sel.Name != "PythonAppHandlerConfig") {
+		if !ok {
+			return true
+		}
+		key := wiredKeys[sel.Sel.Name]
+		if key == "" {
 			return true
 		}
 		seen[sel.Sel.Name]++
 		for _, el := range lit.Elts {
 			kv, _ := el.(*ast.KeyValueExpr)
-			if kv == nil || kv.Key.(*ast.Ident).Name != "Containments" {
+			if kv == nil || kv.Key.(*ast.Ident).Name != key {
 				continue
 			}
 			if v, ok := kv.Value.(*ast.SelectorExpr); ok && v.Sel.Name == "AccountContainments" {
 				return true
 			}
 		}
-		t.Errorf("%s literal at %v does not set Containments: deps.AccountContainments", sel.Sel.Name, lit.Pos())
+		t.Errorf("%s literal at %v does not set %s: deps.AccountContainments", sel.Sel.Name, lit.Pos(), key)
 		return true
 	})
-	if seen["DomainHandlerConfig"] < 2 || seen["PythonAppHandlerConfig"] < 1 {
+	if seen["DomainHandlerConfig"] < 2 || seen["PythonAppHandlerConfig"] < 1 || seen["AutomationConfig"] < 1 {
 		t.Errorf("expected the domain (x2) and python app configs in app.go, saw %v", seen)
 	}
 }
