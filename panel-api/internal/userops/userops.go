@@ -46,12 +46,14 @@ type MailCredentialSweeper interface {
 // + BcryptCost are required; Agent / Kratos / Packages are
 // optional (callbacks gracefully skip when nil).
 type Deps struct {
-	AppSecSync func(ctx context.Context, name string) error
-	Users      repository.UserRepository
-	Packages   repository.PackageRepository
-	Resellers  repository.ResellerRepository
-	Domains    repository.DomainRepository
-	DockerApps repository.DockerAppRepository
+	AccountContainments repository.AccountContainmentRepository
+	ApplyContainment    func(ctx context.Context) []string
+	AppSecSync          func(ctx context.Context, name string) error
+	Users               repository.UserRepository
+	Packages            repository.PackageRepository
+	Resellers           repository.ResellerRepository
+	Domains             repository.DomainRepository
+	DockerApps          repository.DockerAppRepository
 	// DomainTeardowns persists the JAB-236 tombstones that make domain
 	// deletion durable. Optional: nil keeps the pre-tombstone behaviour
 	// (teardown attempted once, not retried).

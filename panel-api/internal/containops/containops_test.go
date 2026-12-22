@@ -1,0 +1,357 @@
+package containops
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+)
+
+func mustUser(username string, uid uint32, isAdmin bool) *models.User {
+	return &models.User{
+		ID:       "user_" + username,
+		Username: &username,
+		LinuxUID: &uid,
+		IsAdmin:  isAdmin,
+	}
+}
+
+type memContainmentRepo struct {
+	rows map[string]*models.AccountContainment
+}
+
+func newMemContainmentRepo() *memContainmentRepo {
+	return &memContainmentRepo{rows: map[string]*models.AccountContainment{}}
+}
+
+func (m *memContainmentRepo) Get(_ context.Context, userID string) (*models.AccountContainment, error) {
+	r, ok := m.rows[userID]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return r, nil
+}
+
+func (m *memContainmentRepo) Upsert(_ context.Context, c *models.AccountContainment) error {
+	m.rows[c.UserID] = c
+	return nil
+}
+
+func (m *memContainmentRepo) Delete(_ context.Context, userID string) error {
+	delete(m.rows, userID)
+	return nil
+}
+
+func (m *memContainmentRepo) ListAll(_ context.Context) ([]models.AccountContainment, error) {
+	var out []models.AccountContainment
+	for _, r := range m.rows {
+		out = append(out, *r)
+	}
+	return out, nil
+}
+
+func TestContain_Refusals(t *testing.T) {
+	repo := newMemContainmentRepo()
+	d := Deps{Containments: repo}
+	req := ContainRequest{Reason: "malware", Effects: Effects{Egress: true}, Source: "manual"}
+
+	t.Run("nil user", func(t *testing.T) {
+		_, err := Contain(context.Background(), d, nil, req)
+		if !errors.Is(err, ErrNoUser) {
+			t.Fatalf("expected ErrNoUser, got %v", err)
+		}
+	})
+
+	t.Run("admin", func(t *testing.T) {
+		u := mustUser("admin", 1000, true)
+		_, err := Contain(context.Background(), d, u, req)
+		if !errors.Is(err, ErrAdminUser) {
+			t.Fatalf("expected ErrAdminUser, got %v", err)
+		}
+	})
+
+	t.Run("reseller account can be contained", func(t *testing.T) {
+		un := "reseller1"
+		u := &models.User{ID: "r1", Username: &un, LinuxUID: uint32p(1001), IsAdmin: false}
+		result, err := Contain(context.Background(), d, u, req)
+		if err != nil {
+			t.Fatalf("reseller should be containable: %v", err)
+		}
+		if result.Containment == nil {
+			t.Fatal("expected a row")
+		}
+	})
+
+	t.Run("no username", func(t *testing.T) {
+		u := &models.User{ID: "no_un", LinuxUID: uint32p(1002)}
+		_, err := Contain(context.Background(), d, u, req)
+		if !errors.Is(err, ErrNoUsername) {
+			t.Fatalf("expected ErrNoUsername, got %v", err)
+		}
+	})
+
+	t.Run("no linux_uid", func(t *testing.T) {
+		un := "noid"
+		u := &models.User{ID: "noid", Username: &un}
+		_, err := Contain(context.Background(), d, u, req)
+		if !errors.Is(err, ErrNoLinuxUID) {
+			t.Fatalf("expected ErrNoLinuxUID, got %v", err)
+		}
+	})
+
+	t.Run("reserved name", func(t *testing.T) {
+		for _, name := range []string{"root", "mysql"} {
+			if !accountguard.IsReservedAccount(name) {
+				continue
+			}
+			u := &models.User{ID: "reserved", Username: &name, LinuxUID: uint32p(1)}
+			_, err := Contain(context.Background(), d, u, req)
+			if !errors.Is(err, ErrReservedAccount) {
+				t.Fatalf("expected ErrReservedAccount for %q, got %v", name, err)
+			}
+		}
+	})
+
+	t.Run("empty reason", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "", Effects: Effects{Egress: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrNoReason) {
+			t.Fatalf("expected ErrNoReason, got %v", err)
+		}
+	})
+
+	t.Run("reason over 500", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		long := strings.Repeat("x", 501)
+		r2 := ContainRequest{Reason: long, Effects: Effects{Egress: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrReasonTooLong) {
+			t.Fatalf("expected ErrReasonTooLong, got %v", err)
+		}
+	})
+
+	t.Run("no effect", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "test", Effects: Effects{}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrNoEffectSet) {
+			t.Fatalf("expected ErrNoEffectSet, got %v", err)
+		}
+	})
+
+	t.Run("cron not supported", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "test", Effects: Effects{Cron: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrEffectNotSupported) {
+			t.Fatalf("expected ErrEffectNotSupported, got %v", err)
+		}
+	})
+
+	t.Run("site_offline not supported", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "test", Effects: Effects{SiteOffline: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrEffectNotSupported) {
+			t.Fatalf("expected ErrEffectNotSupported, got %v", err)
+		}
+	})
+
+	t.Run("docker not supported", func(t *testing.T) {
+		u := mustUser("alice", 1000, false)
+		r2 := ContainRequest{Reason: "test", Effects: Effects{Docker: true}, Source: "manual"}
+		_, err := Contain(context.Background(), d, u, r2)
+		if !errors.Is(err, ErrEffectNotSupported) {
+			t.Fatalf("expected ErrEffectNotSupported, got %v", err)
+		}
+	})
+
+	t.Run("refusals write no row", func(t *testing.T) {
+		rows, _ := repo.ListAll(context.Background())
+		before := len(rows)
+		u := mustUser("alice", 1000, false)
+		_, _ = Contain(context.Background(), d, u, ContainRequest{Reason: "", Effects: Effects{Egress: true}, Source: "manual"})
+		rows, _ = repo.ListAll(context.Background())
+		if len(rows) != before {
+			t.Fatalf("refusal should not create a row: was %d, now %d", before, len(rows))
+		}
+	})
+}
+
+func TestContain_ORMerge(t *testing.T) {
+	repo := newMemContainmentRepo()
+	applyCalls := 0
+	d := Deps{
+		Containments: repo,
+		Apply: func(ctx context.Context) []string {
+			applyCalls++
+			return nil
+		},
+	}
+
+	u := mustUser("alice", 1000, false)
+
+	// First contain: egress only
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := repo.Get(context.Background(), u.ID)
+	if !r1.Egress {
+		t.Fatal("egress should be true")
+	}
+	if r1.Mail {
+		t.Fatal("mail should be false after first contain")
+	}
+	firstContainedAt := r1.ContainedAt
+
+	// Second contain: add mail — should OR-merge, keep contained_at
+	_, err = Contain(context.Background(), d, u, ContainRequest{Reason: "test2", Effects: Effects{Mail: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, _ := repo.Get(context.Background(), u.ID)
+	if !r2.Egress {
+		t.Fatal("egress should still be true after merge")
+	}
+	if !r2.Mail {
+		t.Fatal("mail should be true after second contain")
+	}
+	if !r2.ContainedAt.Equal(firstContainedAt) {
+		t.Fatalf("contained_at changed: was %v, now %v", firstContainedAt, r2.ContainedAt)
+	}
+}
+
+func TestContain_ApplyWarnings(t *testing.T) {
+	repo := newMemContainmentRepo()
+	d := Deps{
+		Containments: repo,
+		Apply: func(ctx context.Context) []string {
+			return []string{"warn1", "warn2"}
+		},
+	}
+	u := mustUser("alice", 1000, false)
+	result, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.Warnings, []string{"warn1", "warn2"}) {
+		t.Fatalf("warnings not passed through: %v", result.Warnings)
+	}
+}
+
+func TestContain_ApplySkipped(t *testing.T) {
+	repo := newMemContainmentRepo()
+	d := Deps{Containments: repo}
+	u := mustUser("alice", 1000, false)
+	result, err := Contain(context.Background(), d, u, ContainRequest{Reason: "test", Effects: Effects{Egress: true}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0] != "apply_skipped: not wired" {
+		t.Fatalf("expected apply_skipped warning, got %v", result.Warnings)
+	}
+}
+
+func TestRelease(t *testing.T) {
+	t.Run("one effect", func(t *testing.T) {
+		repo := newMemContainmentRepo()
+		now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		repo.rows["u1"] = &models.AccountContainment{
+			UserID: "u1", Reason: "test", Source: "manual",
+			Egress: true, Mail: true, ContainedAt: now, UpdatedAt: now,
+		}
+		d := Deps{Containments: repo}
+		u := mustUser("alice", 1000, false)
+		u.ID = "u1"
+		result, err := Release(context.Background(), d, u, &Effects{Egress: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Released {
+			t.Fatal("should not be released — mail still set")
+		}
+		r, _ := repo.Get(context.Background(), "u1")
+		if r.Egress {
+			t.Fatal("egress should be cleared")
+		}
+		if !r.Mail {
+			t.Fatal("mail should remain")
+		}
+	})
+
+	t.Run("all effects", func(t *testing.T) {
+		repo := newMemContainmentRepo()
+		repo.rows["u1"] = &models.AccountContainment{
+			UserID: "u1", Reason: "test", Source: "manual",
+			Egress: true, ContainedAt: time.Now(), UpdatedAt: time.Now(),
+		}
+		d := Deps{Containments: repo}
+		u := mustUser("alice", 1000, false)
+		u.ID = "u1"
+		result, err := Release(context.Background(), d, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Released {
+			t.Fatal("should be released (nil = all)")
+		}
+		_, err = repo.Get(context.Background(), "u1")
+		if !errors.Is(err, repository.ErrNotFound) {
+			t.Fatal("row should be deleted")
+		}
+	})
+
+	t.Run("not contained", func(t *testing.T) {
+		repo := newMemContainmentRepo()
+		d := Deps{Containments: repo}
+		u := mustUser("alice", 1000, false)
+		result, err := Release(context.Background(), d, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Released {
+			t.Fatal("should not report Released for non-contained user")
+		}
+	})
+
+	t.Run("nil user", func(t *testing.T) {
+		repo := newMemContainmentRepo()
+		d := Deps{Containments: repo}
+		_, err := Release(context.Background(), d, nil, nil)
+		if !errors.Is(err, ErrNoUser) {
+			t.Fatalf("expected ErrNoUser, got %v", err)
+		}
+	})
+}
+
+func TestGet(t *testing.T) {
+	repo := newMemContainmentRepo()
+	d := Deps{Containments: repo}
+
+	r, err := Get(context.Background(), d, "missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r != nil {
+		t.Fatal("expected nil for missing")
+	}
+
+	repo.rows["u1"] = &models.AccountContainment{UserID: "u1", Reason: "test", Source: "manual", Egress: true, ContainedAt: time.Now(), UpdatedAt: time.Now()}
+	r, err = Get(context.Background(), d, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r == nil || r.UserID != "u1" {
+		t.Fatal("expected row")
+	}
+}
+
+func uint32p(v uint32) *uint32 { return &v }

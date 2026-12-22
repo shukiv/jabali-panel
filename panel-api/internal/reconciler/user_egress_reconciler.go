@@ -128,10 +128,23 @@ func (r *Reconciler) readUserEgressDefaults(ctx context.Context) map[string]any 
 }
 
 func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) {
+	r.applyUserEgressWithResult(ctx, policies, defaults)
+}
+
+// applyUserEgressWithResult is applyUserEgress that also reports each contained
+// user the agent reports as fail-open (C2a).
+func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) []string {
 	users := make([]map[string]any, 0, len(policies))
+	containedByUser := map[string]bool{}
 	for _, p := range policies {
+		if p.ContainedEgress {
+			containedByUser[p.Username] = true
+		}
 		// Defence in depth: the agent rejects unknown states.
-		if p.State != models.UserEgressStateOff &&
+		// C2a: a contained user passes through even when its saved state is
+		// unknown — containment overrides the saved state.
+		if !p.ContainedEgress &&
+			p.State != models.UserEgressStateOff &&
 			p.State != models.UserEgressStateLearning &&
 			p.State != models.UserEgressStateEnforced {
 			continue
@@ -152,7 +165,7 @@ func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.
 	appPorts, err := r.userEgressPolicies.ListLoopbackAppPorts(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list loopback app ports failed, apply skipped this tick", "error", err)
-		return
+		return nil
 	}
 	dispatchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -163,12 +176,32 @@ func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.
 	if defaults != nil {
 		payload["defaults"] = defaults
 	}
-	_, agentErr := r.agent.Call(dispatchCtx, "user.egress.apply", payload)
+	raw, agentErr := r.agent.Call(dispatchCtx, "user.egress.apply", payload)
 	if agentErr != nil {
 		r.log.Warn("user-egress reconcile: agent apply failed", "error", agentErr,
 			"user_count", len(users))
-		return
+		return nil
 	}
+
+	// C2a: parse fail-open usernames from the agent response. A fail-open
+	// contained user still has the row in the DB, but the firewall isn't
+	// enforcing it. Warning the operator keeps the admin from thinking the
+	// account is isolated when it is not.
+	var warnings []string
+	if len(raw) > 0 {
+		var resp struct {
+			UsersFailOpen []string `json:"users_fail_open"`
+		}
+		if err := json.Unmarshal(raw, &resp); err == nil {
+			for _, name := range resp.UsersFailOpen {
+				if containedByUser[name] {
+					r.log.Warn("user-egress: fail-open on a contained user", "username", name)
+					warnings = append(warnings, "egress_fail_open("+name+")")
+				}
+			}
+		}
+	}
+	return warnings
 }
 
 // buildLoopbackAppPortsPayload renders the loopback_app_ports list of the
@@ -198,7 +231,20 @@ func buildLoopbackAppPortsPayload(ports []repository.LoopbackAppPort) []map[stri
 // missing package grants neither. On a corrupt egress_ssh_out_cidrs the SSH-out
 // extras are DROPPED (fail closed) and the parse error is returned for the
 // caller to log — the payload is still valid and carries the base policy.
+//
+// C2a containment: when ContainedEgress is set, the saved state, extras, SSH-out
+// and ICMP are all ignored — the payload sends state "contained" with an empty
+// allowlist and ping off.
 func buildEgressUserPayload(p repository.PolicyForReconcile) (map[string]any, error) {
+	if p.ContainedEgress {
+		return map[string]any{
+			"username":      p.Username,
+			"state":         "contained",
+			"allowed_extra": []map[string]any{},
+			"allow_ping":    false,
+		}, nil
+	}
+
 	extras := make([]map[string]any, 0, len(p.AllowedExtra))
 	for _, e := range p.AllowedExtra {
 		row := map[string]any{

@@ -2,12 +2,15 @@ package userops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
+
+var ErrContainedCannotRename = errors.New("userops: release the containment first")
 
 // renameUsernameRegex mirrors the agent-side validation (POSIX username).
 var renameUsernameRegex = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -56,6 +59,13 @@ type RenameDeps struct {
 func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User, newName string) error {
 	if target == nil {
 		return fmt.Errorf("rename: nil target user")
+	}
+	if d.AccountContainments != nil {
+		if _, err := d.AccountContainments.Get(ctx, target.ID); err == nil {
+			return ErrContainedCannotRename
+		} else if !errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("rename: check containment: %w", err)
+		}
 	}
 	if target.IsAdmin || target.Username == nil || *target.Username == "" {
 		return fmt.Errorf("rename: only tenant accounts with a Linux username can be renamed")

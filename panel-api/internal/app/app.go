@@ -186,12 +186,13 @@ type Deps struct {
 	// disables the /admin/backup-destinations + /admin/backup-schedules
 	// routes (UI tabs hidden) and the in-process scheduler / copy
 	// worker / finalizer goroutines.
-	BackupDestinations repository.BackupDestinationRepository
-	BackupSchedules    repository.BackupScheduleRepository
-	MalwareQuarantine  repository.MalwareQuarantineRepository
-	MalwareEvents      repository.MalwareEventRepository
-	YARARules          repository.YARACustomRuleRepository
-	MalwareSettings    repository.MalwareSettingsRepository
+	BackupDestinations  repository.BackupDestinationRepository
+	BackupSchedules     repository.BackupScheduleRepository
+	MalwareQuarantine   repository.MalwareQuarantineRepository
+	MalwareEvents       repository.MalwareEventRepository
+	AccountContainments repository.AccountContainmentRepository
+	YARARules           repository.YARACustomRuleRepository
+	MalwareSettings     repository.MalwareSettingsRepository
 	// M33.2 mail YARA scanner — async tick walks Stalwart mailboxes via
 	// JMAP, scans attachments with yr, quarantines hits. Off by default;
 	// enabled via malware_settings.mail_scan_enabled. ADR-0079.

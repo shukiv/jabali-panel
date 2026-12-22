@@ -801,6 +801,30 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		return &DBCleanupError{Objects: undropped}
 	}
 
+	// C2a: a contained account's row must be deleted and the containment
+	// re-applied BEFORE the Linux account is removed, so the resolver list
+	// never names a deleted account. If user.delete fails after that, the
+	// row is restored so the account stays contained.
+	var keptContainment *models.AccountContainment
+	if d.AccountContainments != nil {
+		if row, cErr := d.AccountContainments.Get(ctx, target.ID); cErr == nil {
+			keptContainment = row
+			if delErr := d.AccountContainments.Delete(ctx, target.ID); delErr != nil {
+				logWarn(d, "cascade delete: could not delete containment row for apply",
+					"user_id", id, "err", delErr)
+			}
+			if d.ApplyContainment != nil {
+				warns := d.ApplyContainment(ctx)
+				for _, w := range warns {
+					logWarn(d, "cascade delete: containment apply before user.delete",
+						"user_id", id, "warning", w)
+				}
+			}
+		} else if !errors.Is(cErr, repository.ErrNotFound) {
+			logWarn(d, "cascade delete: check containment", "user_id", id, "err", cErr)
+		}
+	}
+
 	// Always-destructive OS teardown — the operator chose delete; the
 	// cascade follows. With SyncOSTeardown it runs here, before the row
 	// delete, so a failure keeps the row as the handle to run the delete
@@ -813,6 +837,17 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	}
 	if dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
 		if err := RemoveOSAccount(context.WithoutCancel(ctx), d.Agent, username, *target.LinuxUID, osTeardownSyncTimeout); err != nil {
+			if keptContainment != nil {
+				if upErr := d.AccountContainments.Upsert(ctx, keptContainment); upErr != nil {
+					logError(d, "cascade delete: restore containment row after failed delete",
+						"user_id", id, "err", upErr)
+				}
+				if d.ApplyContainment != nil {
+					d.ApplyContainment(ctx)
+				}
+				logWarn(d, "cascade delete: containment restored after failed user.delete — retry the delete",
+					"user_id", id)
+			}
 			logError(d, "cascade delete: OS account teardown failed — user row kept",
 				"user_id", id, "username", username, "err", err)
 			return &OSTeardownError{Username: username, Err: err}
@@ -846,6 +881,9 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		agentRef := d.Agent
 		uid := *target.LinuxUID
 		repo := d.UserTeardowns
+		containmentsRepo := d.AccountContainments
+		kc := keptContainment
+		applyFn := d.ApplyContainment
 		go func() {
 			err := RemoveOSAccount(context.Background(), agentRef, username, uid, osTeardownSyncTimeout)
 			if err == nil {
@@ -853,6 +891,17 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 					logWarn(d, "user teardown tombstone delete failed", "username", username, "err", derr)
 				}
 				return
+			}
+			if kc != nil && containmentsRepo != nil {
+				if upErr := containmentsRepo.Upsert(context.Background(), kc); upErr != nil {
+					logError(d, "cascade delete: restore containment row after failed delete",
+						"user_id", id, "err", upErr)
+				}
+				if applyFn != nil {
+					applyFn(context.Background())
+				}
+				logWarn(d, "cascade delete: containment restored after failed user.delete — retry the delete",
+					"user_id", id)
 			}
 			if merr := repo.MarkAttempt(context.Background(), username, err.Error()); merr != nil {
 				logWarn(d, "user teardown attempt record failed", "username", username, "err", merr)

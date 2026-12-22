@@ -470,6 +470,14 @@ type Reconciler struct {
 	// Optional; when nil the dispatch omits the aliases field and no
 	// alias SANs are added.
 	webDomainAliases repository.WebDomainAliasRepository
+
+	// C2a containment — repo + resolver/mail sync state.
+	accountContainments repository.AccountContainmentRepository
+	containMu           sync.Mutex
+	containResolverSum  string
+	containResolverAt   time.Time
+	containMailSum      string
+	containMailAt       time.Time
 	// M50 per-directory password protection repo. When nil, agent
 	// dispatch omits directory_privacy_rules → no htpasswd files
 	// written, no auth_basic location blocks rendered.
@@ -870,6 +878,13 @@ func (r *Reconciler) WithCronJobs(cronJobs repository.CronJobRepository) *Reconc
 	return r
 }
 
+// WithAccountContainments adds the account-containments repository (C2a).
+// Without it reconcileContainment is a no-op.
+func (r *Reconciler) WithAccountContainments(repo repository.AccountContainmentRepository) *Reconciler {
+	r.accountContainments = repo
+	return r
+}
+
 // Pause stops the reconciler from running its main loop. Used for SSO key rotation.
 func (r *Reconciler) Pause() {
 	r.paused.Store(true)
@@ -1256,7 +1271,12 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 
 	// M34: per-user PHP-FPM egress firewall. Cheap noop when the repo
 	// isn't wired (test fixtures) or when there are zero policies.
+	// C2a: the containMu pairs the egress pass with the containment pass so
+	// a Contain call and a loop pass can never interleave.
+	r.containMu.Lock()
 	r.reconcileUserEgress(ctx)
+	r.reconcileContainment(ctx)
+	r.containMu.Unlock()
 	// GH #1798: the jabali-ping group (who may open ICMP ping sockets) follows
 	// the package ping allowance. Ledger-gated no-op in steady state.
 	r.reconcilePingAccess(ctx)
