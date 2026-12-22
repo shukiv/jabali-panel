@@ -17,6 +17,7 @@ type fakeRegistry struct {
 	srv       *httptest.Server
 	anonymous bool
 	tags      []string
+	tagsFail  int // if non-zero, tags/list returns this status
 	digests   map[string]string
 	pageSize  int
 }
@@ -51,6 +52,10 @@ func newFakeRegistry(t *testing.T, anonymous bool, tags []string, digests map[st
 		json.NewEncoder(w).Encode(map[string]string{"token": "fake-token"})
 	})
 	f.mux.HandleFunc("/v2/acme/app/tags/list", func(w http.ResponseWriter, r *http.Request) {
+		if f.tagsFail != 0 {
+			http.Error(w, fmt.Sprintf("tags fail %d", f.tagsFail), f.tagsFail)
+			return
+		}
 		if !f.anonymous && r.Header.Get("Authorization") != "Bearer fake-token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
