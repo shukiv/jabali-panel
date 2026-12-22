@@ -84,7 +84,7 @@ import json, sys
 d = sys.argv[1]
 m = json.load(open(d + "/mtamail.json"))
 isa = m["isSenderAllowed"]
-W = "!key_exists(\x27jabali-contained\x27, sender_domain) && (!is_empty(authenticated_as) || !key_exists(\x27spam-block\x27, sender_domain))"
+W = "!key_exists(\x27jabali-contained\x27, sender_domain) && !key_exists(\x27jabali-contained\x27, strip_suffix(sender_domain, \x27.\x27)) && (!is_empty(authenticated_as) || !key_exists(\x27spam-block\x27, sender_domain))"
 bad = []
 if isa.get("match") != {}: bad.append("match not {}")
 if isa["else"] != W: bad.append("else not the contained-sender expression")
@@ -195,6 +195,15 @@ shipped
 converge_stalwart_contained_sender 8446 MySecretToken || true
 if grep -q 'MySecretToken' "$tmp/calls.log"; then
   echo "FAIL: token appeared in fake cli argv"
+  fail=1
+fi
+
+# 8. The written expression contains the strip_suffix clause.
+shipped
+converge_stalwart_contained_sender 8446 token || true
+isa_else=$(q 'import json,sys; m=json.load(open(sys.argv[1]+"/mtamail.json")); print(m["isSenderAllowed"]["else"])')
+if [[ "$isa_else" != *"strip_suffix(sender_domain, '.')"* ]]; then
+  echo "FAIL: written expression missing strip_suffix clause"
   fail=1
 fi
 

@@ -238,6 +238,9 @@ func TestMailContainedSync_RejectsBadInput(t *testing.T) {
 		`{"domains":["a.example\n"]}`,
 		`{"domains":["x'); drop"]}`,
 		`{"domains":["dup.example","Dup.Example"]}`,
+		`{"domains":[""]}`,
+		`{"domains":["."]}`,
+		`{"domains":["contained.example."]}`,
 	} {
 		_, err := mailContainedSyncHandler(context.Background(), json.RawMessage(params))
 		requireAgentErrorCode(t, err, agentwire.CodeInvalidArgument)
