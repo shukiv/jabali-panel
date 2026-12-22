@@ -62,6 +62,8 @@ Tunables persist to `server_settings` and are applied by the agent's `nginx.tuna
 
 The TLS curve policy is one line in `/etc/nginx/conf.d/jabali-ssl-curves.conf`, written by the agent under the same `nginx -t` gate and rollback. It is post-quantum or classical, following the switch above. If nginx rejects the post-quantum group, the agent retries once with the classical line and reports that post-quantum is not active. The reason goes to the panel log and to the `jabali settings` output; the Nginx page does not show it. `jabali update` never overwrites this file, so the choice survives updates.
 
+The `.mjs` MIME mapping is a `types` block in `/etc/nginx/conf.d/07-jabali-mime-mjs.conf`, written by the installer on every install and update. It adds `text/javascript mjs;` when the distro `/etc/nginx/mime.types` lacks the extension (Debian 13), and removes itself when the distro file gains it.
+
 ## Mail
 
 - **Mail hostname** — the name mail clients and webmail use, `mail.<panel-hostname>` by default. See [Mail Hostname](./mail-hostname.md).

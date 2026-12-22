@@ -8846,6 +8846,61 @@ install_nginx_server_names_hash() {
   fi
 }
 
+install_nginx_mjs_mime() {
+  # GH #2900: Debian 13's /etc/nginx/mime.types maps only `js` (not `mjs`)
+  # to JavaScript.  ES module files (.mjs) are served as
+  # application/octet-stream, and browsers refuse to run them.
+  # /etc/nginx/mime.types is a dpkg conffile owned by nginx-common, so
+  # jabali must not edit it.  Instead we drop a `types` block in conf.d
+  # (http scope, included after mime.types in Debian's nginx.conf) that
+  # adds text/javascript mjs to the map without replacing it.
+  _log "ensuring .mjs is served as text/javascript (GH #2900)"
+  local nginx_dir="${JABALI_NGINX_DIR:-/etc/nginx}"
+  local dst="$nginx_dir/conf.d/07-jabali-mime-mjs.conf"
+  local distro_mime="$nginx_dir/mime.types"
+
+  # If the distro mime.types already maps mjs (a non-comment line
+  # containing the word `mjs` as a whole token), remove our managed file
+  # and return — otherwise nginx warns "duplicate extension".
+  if grep -Eq '^[^#]*[[:space:]]mjs([[:space:];]|$)' "$distro_mime" 2>/dev/null; then
+    if [[ -f "$dst" ]]; then
+      _log "removing $dst: distro mime.types already maps .mjs"
+      rm -f "$dst"
+      if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx; then
+        systemctl reload nginx || _warn "nginx reload failed after removing $dst"
+      fi
+    fi
+    return 0
+  fi
+
+  # Idempotent: write only when content differs, so a second run changes
+  # nothing.
+  local content
+  content='# Managed by jabali (GH #2900). Do not edit — rewritten on every update.
+# Debian'\''s mime.types has no .mjs entry, so ES modules were served as
+# application/octet-stream and browsers refused to run them.
+types {
+    text/javascript mjs;
+}'
+  if [[ -f "$dst" ]] && printf '%s\n' "$content" | cmp -s - "$dst"; then
+    return 0
+  fi
+
+  printf '%s\n' "$content" > "$dst"
+  chmod 0644 "$dst"
+
+  if command -v nginx >/dev/null 2>&1 && ! nginx -t >/dev/null 2>&1; then
+    _warn "nginx -t failed after writing $dst — reverting"
+    rm -f "$dst"
+    nginx -t 2>&1 | tail -3 >&2 || true
+    return 0
+  fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx; then
+    systemctl reload nginx || _warn "nginx reload failed after writing $dst"
+  fi
+  _ok ".mjs served as text/javascript"
+}
+
 install_nginx_ssl_hardening() {
   # Seeds the nginx TLS curve policy. Post-quantum hybrid X25519MLKEM768 is
   # the default where OpenSSL 3.5+ supports it. Server Settings -> Nginx ->
@@ -20127,6 +20182,9 @@ EOF
   # (<slug>.<label>.jabalihosted.com). Idempotent; reverts itself if nginx -t
   # fails.
   install_nginx_server_names_hash
+  # GH #2900: Debian's mime.types has no .mjs entry — add one so ES modules
+  # are served as text/javascript.
+  install_nginx_mjs_mime
 
   # JAB-213 — free-hostname helper scripts + heartbeat units live under
   # install_jabali_slices, which the trimmed update path does NOT call. Without
@@ -20525,6 +20583,9 @@ main() {
   install_nginx_fastcgi_cache
   install_nginx_ssl_hardening
   install_nginx_server_names_hash
+  # GH #2900: Debian's mime.types has no .mjs entry — add one so ES modules
+  # are served as text/javascript.
+  install_nginx_mjs_mime
   harden_proc_hidepid
   install_nginx_tunables
   # M25 Step 4: install the nginx vhost on :8443 that terminates TLS and
