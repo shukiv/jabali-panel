@@ -147,6 +147,8 @@ class ListBaseRefTest(unittest.TestCase):
             f.write(
                 "image_channel: mariadb:11@sha256:be1ef4fe5f14589325c08a41c76334097ce66c86264b75e1d28342c742782a61\n"
             )
+        with open(os.path.join(apps, "app1", "icon.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n\x00\xff")
         subprocess.run(
             ["git", "add", "."], cwd=self.tmp, check=True
         )

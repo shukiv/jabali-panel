@@ -99,15 +99,16 @@ def get_base_images(root, ref):
         if not path:
             continue
         name = os.path.basename(path)
+        if name not in ("compose.yml.tmpl", "app.yaml"):
+            continue
         result2 = subprocess.run(
             ["git", "show", f"{ref}:{path}"],
             capture_output=True,
-            text=True,
             cwd=root,
         )
         if result2.returncode != 0:
             continue
-        content = result2.stdout
+        content = result2.stdout.decode("utf-8", errors="replace")
         if name == "compose.yml.tmpl":
             for m in IMAGE_RE.finditer(content):
                 refval = m.group(1)
