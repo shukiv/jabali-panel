@@ -154,7 +154,7 @@ func bkResticConfigWithPassword(repoURL, credentialsRef, passwordFile string, sf
 	// Built from typed inputs, never taken from the request (JAB-194).
 	cfg.ExtraOptions = bkResticOptions(repoURL, sftp)
 	if credentialsRef != "" {
-		env, err := backup.LoadEnvFile(credentialsRef)
+		env, err := bkLoadCredsEnv(credentialsRef)
 		if err != nil {
 			return cfg, fmt.Errorf("load creds %s: %w", credentialsRef, err)
 		}
@@ -560,7 +560,7 @@ func bkEnsureRepoReady(ctx context.Context, repoURL, credentialsRef, destKind, p
 	}
 	var extraEnv []string
 	if credentialsRef != "" {
-		env, err := backup.LoadEnvFile(credentialsRef)
+		env, err := bkLoadCredsEnv(credentialsRef)
 		if err != nil {
 			return fmt.Errorf("load creds: %w", err)
 		}

@@ -28,6 +28,47 @@ Backups → Destinations. The list of repositories the panel can write restic sn
 
 Each destination's restic repository password is stored AES-256-GCM-sealed on its row in the panel database. A destination whose password was never rotated uses the shared legacy password file. The UI never shows the password, and restic cannot read snapshots without it. To get a copy for emergency recovery, rotate it: `jabali backup destination rotate-password <id-or-name>` re-keys the repository, keeps every snapshot readable, and prints the new password once. Backups, restores and the nightly retention sweep all use the destination's own password from then on.
 
+## Credentials
+
+Backend credentials (access keys, secrets) are stored in files the panel writes and reads itself. Only these variables are accepted; any other variable is refused when saving and ignored when a backup runs.
+
+### AWS S3
+
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `AWS_SESSION_TOKEN`
+- `AWS_DEFAULT_REGION`
+- `AWS_REGION`
+
+### Backblaze B2
+
+- `B2_ACCOUNT_ID`
+- `B2_ACCOUNT_KEY`
+
+### Azure Blob
+
+- `AZURE_ACCOUNT_NAME`
+- `AZURE_ACCOUNT_KEY`
+- `AZURE_ACCOUNT_SAS`
+- `AZURE_ENDPOINT_SUFFIX`
+
+### Google Cloud Storage
+
+- `GOOGLE_PROJECT_ID`
+- `GOOGLE_APPLICATION_CREDENTIALS`
+- `GOOGLE_ACCESS_TOKEN`
+
+`GOOGLE_APPLICATION_CREDENTIALS` must name a service-account JSON key file owned by root, not writable by group or others, in directories owned by root that only root can write. Credential types other than `service_account` (such as `external_account`, `authorized_user`, or `impersonated_service_account`) are refused because they can make the Google auth library read other files, call other URLs, or run commands.
+
+### Restic REST server
+
+- `RESTIC_REST_USERNAME`
+- `RESTIC_REST_PASSWORD`
+
+### SFTP
+
+- `SSHPASS`
+
 ## Multi-destination by schedule
 
 A schedule may target multiple destinations. Restic writes to each in turn. Bandwidth and storage cost are paid once per destination; deduplication happens per repository, not across repositories.

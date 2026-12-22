@@ -89,3 +89,13 @@ func TestLoadEnvFile_RejectsLineWithoutEquals(t *testing.T) {
 	_, err := LoadEnvFile(path)
 	require.Error(t, err)
 }
+
+func TestLoadEnvFile_NoEqualsErrorUsesLineNumberNotContent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "env")
+	require.NoError(t, os.WriteFile(path, []byte("AWS_KEY=ok\nsecret-no-equals\n"), 0o600))
+	_, err := LoadEnvFile(path)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "line 2")
+	require.NotContains(t, err.Error(), "secret")
+}
