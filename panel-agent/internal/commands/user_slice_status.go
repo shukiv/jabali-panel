@@ -49,7 +49,7 @@ func userSliceStatusHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	sliceUnit := fmt.Sprintf("jabali-user-%s.slice", p.Username)
+	sliceUnit := agentwire.UserSliceName(p.Username)
 	fpmUnit := fmt.Sprintf("jabali-fpm@%s.service", p.Username)
 
 	resp := userSliceStatusResponse{Username: p.Username}

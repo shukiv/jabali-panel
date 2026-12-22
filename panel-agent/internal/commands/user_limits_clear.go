@@ -60,7 +60,7 @@ func userLimitsClearHandler(ctx context.Context, params json.RawMessage) (any, e
 	testMutex.Unlock()
 	root := systemdRootFn()
 
-	dropinPath := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice.d", p.Username), "limits.conf")
+	dropinPath := filepath.Join(root, agentwire.UserSliceName(p.Username)+".d", "limits.conf")
 	resp := &userLimitsClearResponse{Username: p.Username}
 
 	if err := os.Remove(dropinPath); err == nil {

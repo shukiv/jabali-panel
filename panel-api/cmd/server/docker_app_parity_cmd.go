@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
@@ -62,7 +64,7 @@ func cliApplyTenantValidate(ctx context.Context, app *models.DockerApp, params m
 	}
 	params["tenant_validate"] = true
 	params["tenant_caps"] = dockerapp.TenantCapAllowlist(entry.TenantCaps)
-	params["tenant_cgroup"] = "jabali-user-" + *u.Username + ".slice"
+	params["tenant_cgroup"] = agentwire.UserSliceName(*u.Username)
 	return nil
 }
 

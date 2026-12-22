@@ -32,6 +32,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/gin-gonic/gin"
 	"github.com/oklog/ulid/v2"
 
@@ -1041,7 +1043,7 @@ func (h *dockerAppHandler) tenantValidateParams(ctx context.Context, app *models
 		return false, nil, "", fmt.Errorf("cannot resolve tenant owner slice for app %s: %v", app.ID, uerr)
 	}
 	// Gitea #525: the exact owner slice the compose must declare.
-	return true, dockerapp.TenantCapAllowlist(entry.TenantCaps), "jabali-user-" + *u.Username + ".slice", nil
+	return true, dockerapp.TenantCapAllowlist(entry.TenantCaps), agentwire.UserSliceName(*u.Username), nil
 }
 
 // applyTenantValidateParams sets tenant_validate/tenant_caps/tenant_cgroup on an
@@ -1128,7 +1130,7 @@ func (h *dockerAppHandler) renderInstallCompose(ctx context.Context, app *models
 			return "", "", nil, fmt.Errorf("resolve tenant username for hardening: %v", uerr)
 		}
 		tenantHardening = &dockerapp.TenantHardening{
-			CgroupParent: "jabali-user-" + *u.Username + ".slice",
+			CgroupParent: agentwire.UserSliceName(*u.Username),
 			Caps:         dockerapp.TenantCapAllowlist(entry.TenantCaps),
 			PIDsLimit:    pids,
 		}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // appBuildStepTimeout caps one build command (a pip install, a manage.py
@@ -26,7 +28,7 @@ func runAsUserInSlice(ctx context.Context, appID, username, dir string, args ...
 	defer cancel()
 	full := []string{
 		"--scope", "--quiet", "--collect",
-		"--slice=jabali-user-" + username + ".slice",
+		"--slice=" + agentwire.UserSliceName(username),
 		"--unit=" + scope,
 		"--property=TimeoutStopSec=5",
 		"--", "sudo", "-u", username, "-H",

@@ -135,7 +135,7 @@ func phpPoolCPUHandler(ctx context.Context, params json.RawMessage) (any, error)
 	// Running units keep their old cap until set-property. A unit that is not
 	// running has no cgroup yet, and its drop-in applies when it starts.
 	for _, m := range p.Masters {
-		cgroup := filepath.Join(limitsCgroupParent, fmt.Sprintf("jabali-user-%s.slice", p.Username), fmt.Sprintf("jabali-fpm@%s.service", m.Slug))
+		cgroup := filepath.Join(limitsCgroupParent, agentwire.UserSliceName(p.Username), fmt.Sprintf("jabali-fpm@%s.service", m.Slug))
 		data, err := os.ReadFile(filepath.Join(cgroup, "cpu.max"))
 		if err != nil || cpuMaxMatches(strings.TrimSpace(string(data)), m.CPUQuotaPercent) {
 			continue

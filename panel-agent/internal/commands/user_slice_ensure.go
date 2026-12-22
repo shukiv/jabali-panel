@@ -143,7 +143,7 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 	root := systemdRootFn()
 
 	// Compute paths
-	sliceUnitPath := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice", p.Username))
+	sliceUnitPath := filepath.Join(root, agentwire.UserSliceName(p.Username))
 	fpmDropinDir := filepath.Join(root, fmt.Sprintf("jabali-fpm@%s.service.d", p.Username))
 	fpmDropinPath := filepath.Join(fpmDropinDir, "slice.conf")
 	loginDropinDir := filepath.Join(root, fmt.Sprintf("user@%d.service.d", uid))
@@ -256,10 +256,10 @@ TasksAccounting=yes
 
 func buildFPMDropinContent(username string) string {
 	return fmt.Sprintf(`[Service]
-Slice=jabali-user-%s.slice
+Slice=%s
 User=%s
 Group=%s
-`, username, username, username)
+`, agentwire.UserSliceName(username), username, username)
 }
 
 // filesMatch checks if a file exists and its content matches expected.

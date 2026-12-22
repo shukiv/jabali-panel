@@ -10,6 +10,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"strings"
 
 	"github.com/oklog/ulid/v2"
@@ -894,7 +896,7 @@ func renderForOwnerCLI(entry dockerapp.Entry, params dockerapp.RenderParams, ten
 		return composeYML, nil, err
 	}
 	params.TenantHardening = &dockerapp.TenantHardening{
-		CgroupParent: "jabali-user-" + tenantUsername + ".slice",
+		CgroupParent: agentwire.UserSliceName(tenantUsername),
 		Caps:         dockerapp.TenantCapAllowlist(entry.TenantCaps),
 		PIDsLimit:    params.PIDsLimit,
 	}

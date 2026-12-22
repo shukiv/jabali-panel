@@ -135,7 +135,7 @@ func userLimitsReportHandler(ctx context.Context, params json.RawMessage) (any, 
 		}
 	}
 
-	cgroupDir := fmt.Sprintf("/sys/fs/cgroup/jabali.slice/jabali-user.slice/jabali-user-%s.slice", p.Username)
+	cgroupDir := "/sys/fs/cgroup/jabali.slice/jabali-user.slice/" + agentwire.UserSliceName(p.Username)
 	if _, err := os.Stat(cgroupDir); err == nil {
 		resp.Memory = readMemoryReport(cgroupDir)
 		resp.CPU = readCPUReport(cgroupDir)

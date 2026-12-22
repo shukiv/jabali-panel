@@ -423,7 +423,7 @@ func gitLsRemoteArgv(osUser, gitBin, credFile, resolve, repoURL string) []string
 		"--quiet",
 		"--uid=" + osUser,
 		"--gid=" + osUser,
-		"--slice=jabali-user-" + osUser + ".slice",
+		"--slice=" + agentwire.UserSliceName(osUser),
 		"--pipe",
 		"--wait",
 		"--collect",

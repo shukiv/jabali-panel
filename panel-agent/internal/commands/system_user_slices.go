@@ -29,11 +29,11 @@ import (
 // snapshot. CPUPercent is averaged over the wallclock interval since
 // the previous sample.
 type UserSliceMetric struct {
-	Username      string  `json:"username"`
-	CPUPercent    float64 `json:"cpu_percent"`
-	MemoryBytes   uint64  `json:"memory_bytes"`
-	MemoryMaxBytes uint64 `json:"memory_max_bytes"` // 0 == "max" (unlimited)
-	Tasks         int     `json:"tasks"`
+	Username       string  `json:"username"`
+	CPUPercent     float64 `json:"cpu_percent"`
+	MemoryBytes    uint64  `json:"memory_bytes"`
+	MemoryMaxBytes uint64  `json:"memory_max_bytes"` // 0 == "max" (unlimited)
+	Tasks          int     `json:"tasks"`
 }
 
 // SystemUserSlicesResponse is the wire payload.
@@ -106,12 +106,10 @@ func systemUserSlicesHandler(_ context.Context, _ json.RawMessage) (any, error) 
 			continue
 		}
 		name := e.Name()
-		const prefix = "jabali-user-"
-		const suffix = ".slice"
-		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+		username, ok := agentwire.ParseUserSliceName(name)
+		if !ok {
 			continue
 		}
-		username := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
 
 		row := UserSliceMetric{Username: username}
 		dir := filepath.Join(userSliceCgroupRoot, name)

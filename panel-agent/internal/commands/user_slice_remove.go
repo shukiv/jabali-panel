@@ -77,7 +77,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	killTenantFtpSessionLeaf(ctx, runCmdFn, p.Username)
 
 	// Stop slice unit (ignore "not loaded" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-user-%s.slice", p.Username))
+	_, _, _ = runCmdFn(ctx, "systemctl", "stop", agentwire.UserSliceName(p.Username))
 
 	// Terminate the user's systemd --user session and all remaining processes
 	// (sd-pam, any shells). Without this userdel exits 8 ("user currently
@@ -85,7 +85,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	_, _, _ = runCmdFn(ctx, "loginctl", "terminate-user", p.Username)
 
 	// Remove unit files
-	sliceUnitPath := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice", p.Username))
+	sliceUnitPath := filepath.Join(root, agentwire.UserSliceName(p.Username))
 	fpmDropinDir := filepath.Join(root, fmt.Sprintf("jabali-fpm@%s.service.d", p.Username))
 	fpmDropinPath := filepath.Join(fpmDropinDir, "slice.conf")
 
@@ -146,7 +146,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 // next teardown retries.
 func killTenantFtpSessionLeaf(ctx context.Context, runCmdFn func(context.Context, string, ...string) ([]byte, []byte, error), username string) {
 	out, _, err := runCmdFn(ctx, "systemctl", "show",
-		fmt.Sprintf("jabali-user-%s.slice", username), "-p", "ControlGroup", "--value")
+		agentwire.UserSliceName(username), "-p", "ControlGroup", "--value")
 	if err != nil {
 		return
 	}

@@ -112,7 +112,7 @@ func buildSystemdRunCmd(ctx context.Context, osUser string, args ...string) *exe
 		"--quiet",
 		"--uid=" + osUser,
 		"--gid=" + osUser,
-		"--slice=jabali-user-" + osUser + ".slice",
+		"--slice=" + agentwire.UserSliceName(osUser),
 		// Pin PATH inside the transient unit. systemd-run does NOT
 		// inherit the agent's PATH; the manager default can omit
 		// /usr/local/bin on minimal builds, so a bare `wp` (symlink
