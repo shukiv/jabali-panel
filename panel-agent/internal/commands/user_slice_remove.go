@@ -79,6 +79,12 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	// Stop slice unit (ignore "not loaded" errors)
 	_, _, _ = runCmdFn(ctx, "systemctl", "stop", agentwire.UserSliceName(p.Username))
 
+	// The pre-escaping slice of a dash-named account, if still there.
+	legacySlice, hasLegacy := legacyUserSliceName(p.Username)
+	if hasLegacy {
+		_, _, _ = runCmdFn(ctx, "systemctl", "stop", legacySlice)
+	}
+
 	// Terminate the user's systemd --user session and all remaining processes
 	// (sd-pam, any shells). Without this userdel exits 8 ("user currently
 	// logged in") even after the FPM service is stopped.
@@ -106,6 +112,17 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		removeEmptyDir(fpmDropinDir)
 	}
 
+	// Legacy slice files, by exact name; the drop-in dir only when empty.
+	legacyRemoved := false
+	if hasLegacy {
+		legacyPath := filepath.Join(root, legacySlice)
+		legacyLimits := filepath.Join(legacyPath+".d", "limits.conf")
+		a := remove(legacyPath)
+		b := remove(legacyLimits)
+		legacyRemoved = a || b
+		removeEmptyDir(legacyPath + ".d")
+	}
+
 	// Remove login dropin if we resolved uid
 	loginDropinRemoved := false
 	if uid > 0 {
@@ -125,7 +142,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 
 	// Determine if anything was removed. Nothing was absent when a file is
 	// still there because its removal failed.
-	removed := sliceRemoved || fpmDropinRemoved || loginDropinRemoved
+	removed := sliceRemoved || fpmDropinRemoved || loginDropinRemoved || legacyRemoved
 	alreadyAbsent := !removed && len(failed) == 0
 
 	resp := &userSliceRemoveResponse{

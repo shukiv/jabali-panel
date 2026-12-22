@@ -437,7 +437,7 @@ SyslogIdentifier=%s
 PAMName=jabali-cron
 %s
 `, jobID, escapeSystemdSpecifiers(name), condDocroot,
-		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), agentwire.UserSliceName(username),
+		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), escapeSystemdSpecifiers(agentwire.UserSliceName(username)),
 		searchPath,
 		searchPath,
 		cronSyslogIdentifier(jobID),

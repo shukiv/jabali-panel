@@ -33,6 +33,9 @@ type userSliceEnsureResponse struct {
 	LoginDropinPath string `json:"login_dropin_path"`
 	UID             int    `json:"uid"`
 	NoChange        bool   `json:"no_change,omitempty"`
+	// LegacySlicePending is true while the pre-escaping slice of a dash-named
+	// account still holds tasks, so its cleanup is waiting for a later tick.
+	LegacySlicePending bool `json:"legacy_slice_pending,omitempty"`
 }
 
 // testMutex protects runCmd and systemdRoot variables for test isolation.
@@ -170,7 +173,24 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		changed = true
 	}
 
+	// A dash-named account that predates the escaped slice name keeps its
+	// limits: copy them into the new slice BEFORE anything points at it.
+	legacySlice, hasLegacy := legacyUserSliceName(p.Username)
+	if hasLegacy {
+		copied, err := copyLegacyLimits(root, legacySlice, agentwire.UserSliceName(p.Username))
+		if err != nil {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("failed to copy legacy slice limits: %v", err),
+			}
+		}
+		if copied {
+			changed = true
+		}
+	}
+
 	// Write FPM dropin
+	fpmChanged := false
 	if !filesMatch(fpmDropinPath, []byte(fpmDropinContent)) {
 		if err := os.MkdirAll(fpmDropinDir, 0755); err != nil {
 			return nil, &agentwire.AgentError{
@@ -185,6 +205,7 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 			}
 		}
 		changed = true
+		fpmChanged = true
 	}
 
 	// Remove the login drop-in and its dir (no per-user systemd manager).
@@ -232,14 +253,106 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
+	// The running master still sits in the old cgroup; restart it (only when
+	// it runs) so it moves into the new slice.
+	if fpmChanged {
+		if _, _, err := runCmdFn(ctx, "systemctl", "try-restart", "jabali-fpm@"+p.Username+".service"); err != nil {
+			slog.WarnContext(ctx, "try-restart of the FPM master failed", "username", p.Username, "err", err)
+		}
+	}
+
+	pending := false
+	if hasLegacy {
+		pending = cleanupLegacySlice(ctx, runCmdFn, root, legacySlice)
+	}
+
 	return &userSliceEnsureResponse{
-		Username:        p.Username,
-		SliceUnitPath:   sliceUnitPath,
-		FPMDropinPath:   fpmDropinPath,
-		LoginDropinPath: "",
-		UID:             uid,
-		NoChange:        !changed,
+		Username:           p.Username,
+		SliceUnitPath:      sliceUnitPath,
+		FPMDropinPath:      fpmDropinPath,
+		LoginDropinPath:    "",
+		UID:                uid,
+		NoChange:           !changed,
+		LegacySlicePending: pending,
 	}, nil
+}
+
+// legacyUserSliceName is the slice name accounts with a "-" had before names
+// were escaped. A dashless name has no legacy form. A legacy name has a raw
+// "-" after the prefix, so it can never equal any UserSliceName.
+func legacyUserSliceName(username string) (string, bool) {
+	if !strings.Contains(username, "-") {
+		return "", false
+	}
+	return "jabali-user-" + username + ".slice", true
+}
+
+// copyLegacyLimits copies the legacy slice's limits.conf byte for byte into
+// the new slice's drop-in dir when the legacy slice exists and the new
+// limits.conf does not. It never overwrites an existing new file.
+func copyLegacyLimits(root, legacy, current string) (bool, error) {
+	newPath := filepath.Join(root, current+".d", "limits.conf")
+	if _, err := os.Lstat(newPath); err == nil {
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	data, err := os.ReadFile(filepath.Join(root, legacy+".d", "limits.conf"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(newPath), 0755); err != nil {
+		return false, err
+	}
+	if err := writeFileAtomically(newPath, data, 0644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// cleanupLegacySlice removes the legacy slice once it holds no tasks. It
+// returns true while the legacy slice still has tasks or could not be checked
+// or removed, so the next tick tries again. Only the exact legacy file names
+// are touched, and the drop-in dir is removed only when empty.
+func cleanupLegacySlice(ctx context.Context, run func(context.Context, string, ...string) ([]byte, []byte, error), root, legacy string) (pending bool) {
+	slicePath := filepath.Join(root, legacy)
+	dropinDir := slicePath + ".d"
+	limitsPath := filepath.Join(dropinDir, "limits.conf")
+	if _, err := os.Lstat(slicePath); err != nil {
+		if _, lerr := os.Lstat(limitsPath); lerr != nil {
+			return false
+		}
+	}
+	out, _, err := run(ctx, "systemctl", "show", "-p", "TasksCurrent", "--value", legacy)
+	if err != nil {
+		return true
+	}
+	tasks := strings.TrimSpace(string(out))
+	if tasks != "0" {
+		// An inactive slice reports no counter; it holds no process either.
+		if tasks != "[not set]" && tasks != "18446744073709551615" {
+			return true
+		}
+		state, _, serr := run(ctx, "systemctl", "show", "-p", "ActiveState", "--value", legacy)
+		if serr != nil || strings.TrimSpace(string(state)) != "inactive" {
+			return true
+		}
+	}
+	if _, _, err := run(ctx, "systemctl", "stop", legacy); err != nil {
+		return true
+	}
+	for _, path := range []string{slicePath, limitsPath} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			slog.WarnContext(ctx, "legacy slice file not removed", "path", path, "err", err)
+			return true
+		}
+	}
+	_ = os.Remove(dropinDir) // not recursive: stays when it holds another file
+	_, _, _ = run(ctx, "systemctl", "daemon-reload")
+	return false
 }
 
 func buildSliceUnitContent(username string) string {

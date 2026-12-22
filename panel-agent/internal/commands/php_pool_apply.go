@@ -456,6 +456,8 @@ func ensureVersionedFPMDropin(ctx context.Context, slug, username string) error 
 	// started so systemd picks up Slice=/User=/Group=.
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
 		_ = execCommandContext(ctx, "systemctl", "daemon-reload").Run()
+		// A running master still sits in the old cgroup; restart only if it runs.
+		_ = execCommandContext(ctx, "systemctl", "try-restart", fmt.Sprintf("jabali-fpm@%s.service", slug)).Run()
 	}
 	return nil
 }
