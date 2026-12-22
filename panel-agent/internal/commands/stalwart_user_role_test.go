@@ -18,11 +18,12 @@ import (
 // impersonation) creates one for the mailbox through the master user, and
 // the panel removes them itself when it changes a password.
 
-// converge_stalwart_user_role_lockdown sends {base,passkeys}; a Stalwart
-// before 1.1 (no passkeys) gets {base} alone.
+// converge_stalwart_user_role_lockdown sends {base,passkeys,v13}; a Stalwart
+// before 1.3 gets {base,passkeys}, one before 1.1 (no passkeys) {base} alone.
 var (
 	shRoleBaseRe     = regexp.MustCompile(`local base='([^']*)'`)
 	shRolePasskeysRe = regexp.MustCompile(`local passkeys='([^']*)'`)
+	shRoleV13Re      = regexp.MustCompile(`local v13='([^']*)'`)
 )
 
 func userRolePermSet(t *testing.T, re *regexp.Regexp) map[string]bool {
@@ -42,12 +43,14 @@ func userRolePermSet(t *testing.T, re *regexp.Regexp) map[string]bool {
 	return set
 }
 
-// userRoleDisabledPermissions is the set a Stalwart with passkeys gets.
+// userRoleDisabledPermissions is the set a Stalwart 1.3 gets.
 func userRoleDisabledPermissions(t *testing.T) map[string]bool {
 	t.Helper()
 	got := userRolePermSet(t, shRoleBaseRe)
-	for p, v := range userRolePermSet(t, shRolePasskeysRe) {
-		got[p] = v
+	for _, re := range []*regexp.Regexp{shRolePasskeysRe, shRoleV13Re} {
+		for p, v := range userRolePermSet(t, re) {
+			got[p] = v
+		}
 	}
 	return got
 }
@@ -115,6 +118,45 @@ func TestUserRole_LeavesAppPasswordsEnabled(t *testing.T) {
 	for p, off := range userRoleDisabledPermissions(t) {
 		if off && strings.HasPrefix(p, "sysAppPassword") {
 			t.Errorf("User role disables %s: the panel's webmail sign-in creates an app password", p)
+		}
+	}
+}
+
+// Stalwart 1.3 adds booking pages, meeting polls and video providers. The
+// panel and webmail offer none of them, so mailboxes do not get them.
+func TestUserRole_DisablesBookingPollsAndVideo(t *testing.T) {
+	got := userRolePermSet(t, shRoleV13Re)
+	for _, p := range []string{
+		"sysBookingPageCreate", "sysBookingPageUpdate", "sysBookingPageDestroy", "sysBookingPageGet", "sysBookingPageQuery",
+		"sysBookingCreate", "sysBookingUpdate", "sysBookingDestroy", "sysBookingGet", "sysBookingQuery",
+		"sysBookingProfileGet", "sysBookingProfileUpdate", "sysBookingSlotGet", "sysBookingSlotQuery",
+		"calendarBookingPublish", "calendarBookingManageTemplates", "taskBookingMessage", "taskBookingTimeout",
+		"sysPollCreate", "sysPollUpdate", "sysPollDestroy", "sysPollGet", "sysPollQuery",
+		"sysPollResponseCreate", "sysPollResponseUpdate", "sysPollResponseDestroy", "sysPollResponseGet", "sysPollResponseQuery",
+		"calendarPollInvite", "calendarPollPublicLink", "taskPollMessage",
+		"sysVideoProviderCreate", "sysVideoProviderUpdate", "sysVideoProviderDestroy", "sysVideoProviderGet", "sysVideoProviderQuery",
+	} {
+		if !got[p] {
+			t.Errorf("User role does not disable %s", p)
+		}
+	}
+}
+
+// A Stalwart before 1.3 refuses the whole patch over the 1.3 names, so the
+// ladder's second step (base + passkeys) must not carry any of them.
+func TestUserRole_V13SetIsOnlyV13Names(t *testing.T) {
+	for _, re := range []*regexp.Regexp{shRoleBaseRe, shRolePasskeysRe} {
+		for p := range userRolePermSet(t, re) {
+			for _, pre := range []string{"sysBooking", "sysPoll", "sysVideoProvider", "calendarBooking", "calendarPoll", "taskBooking", "taskPoll"} {
+				if strings.HasPrefix(p, pre) {
+					t.Errorf("%s names %s: a Stalwart before 1.3 refuses the whole patch", re, p)
+				}
+			}
+		}
+	}
+	for p := range userRolePermSet(t, shRoleV13Re) {
+		if strings.HasPrefix(p, "sysPasskey") || strings.HasPrefix(p, "sysApiKey") || strings.HasPrefix(p, "jmap") || strings.HasPrefix(p, "dav") {
+			t.Errorf("v13 set names %s: the fallback would drop it", p)
 		}
 	}
 }
