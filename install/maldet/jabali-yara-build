@@ -18,6 +18,12 @@
 # signature-base's apt_* files (mostly Windows nation-state tooling) are left
 # out, except its webshell ones. If a build fails, the old file stays.
 #
+# compiled.yarc also gets one self-test rule, jabali_scan_selftest, in its own
+# namespace. It matches a fixed marker that only a self-test file holds: a scan
+# that reports it proves that yr ran and loaded this set. It is added only when
+# signature-base rules compiled, and never to the upload set. A rule file that
+# uses that rule name is skipped: yr reports a rule name without its namespace.
+#
 # Usage: jabali-yara-build [--sigbase DIR] [--admin DIR] [--rfxn FILE]
 #          [--out FILE] [--upload-out FILE|''] [--yr PATH]
 set -u
@@ -42,6 +48,8 @@ done
 
 log() { echo "jabali-yara-build: $*" >&2; }
 
+SELFTEST_RULE=jabali_scan_selftest
+
 if [ ! -x "$YR" ]; then
   log "$YR not found; maldet only reads compiled rules built by yr, nothing to build"
   exit 0
@@ -51,13 +59,18 @@ fi
 # root. An empty --include-dir makes every include fail to resolve (yr refuses
 # absolute and ../ paths there), so a rule file can never pull in another file.
 noinc=$(mktemp -d) || exit 1
-tmp=""
-trap 'rmdir "$noinc"; [ -n "$tmp" ] && rm -f "$tmp"' EXIT
+tmp="" selftest=""
+trap 'rmdir "$noinc"; [ -n "$tmp" ] && rm -f "$tmp"; [ -n "$selftest" ] && rm -f "$selftest"' EXIT
 cd "$noinc" || exit 1  # nor relative to the working directory
 
 sb=() admin=() rfxn=()
 skipped=0
-ok() { # ok <file>: yr compiles it on its own
+ok() { # ok <file>: yr compiles it on its own, and it leaves the self-test name alone
+  if grep -q "$SELFTEST_RULE" "$1"; then
+    log "skipped $1: it uses the rule name $SELFTEST_RULE, which the self-test rule owns"
+    skipped=$((skipped + 1))
+    return 1
+  fi
   "$YR" compile --include-dir "$noinc" -o /dev/null "$1" >/dev/null 2>&1 && return 0
   log "skipped $1: yr cannot compile it on its own"
   skipped=$((skipped + 1))
@@ -111,9 +124,27 @@ build() { # build <out> [ns:file...]: compile, check it loads, then swap it in
   log "built $out from $# rule files ($skipped skipped)"
 }
 
+# The self-test rule matches its marker as hex bytes, so the marker text is in
+# no rule file. Its file is outside $noinc: that directory must stay empty.
+selfrule=()
+if [ ${#sb[@]} -gt 0 ]; then
+  selftest=$(mktemp) || exit 1
+  cat >"$selftest" <<EOF
+rule $SELFTEST_RULE {
+  strings:
+    \$marker = { 4A 41 42 41 4C 49 2D 53 43 41 4E 2D 53 45 4C 46 54 45 53 54 2D 32 30 62 31 32 62 37 31 62 63 32 39 37 37 65 36 35 37 36 64 30 35 35 33 66 30 63 33 32 33 62 35 }
+  condition:
+    \$marker
+}
+EOF
+  selfrule=("jabali_selftest:$selftest")
+else
+  log "no signature-base rules compiled: the self-test rule is left out of $OUT"
+fi
+
 rc=0
 if [ -d "$(dirname "$OUT")" ]; then
-  build "$OUT" "${sb[@]}" "${admin[@]}" || rc=1
+  build "$OUT" "${sb[@]}" "${admin[@]}" "${selfrule[@]}" || rc=1
 else
   log "$(dirname "$OUT") missing (maldet not installed); not building $OUT"
 fi

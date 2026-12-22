@@ -12,7 +12,11 @@
 #      admin's rules;
 #   2. a failed combined compile keeps the previous compiled.yarc and leaves no
 #      temp file; no rules -> empty file; no yr -> nothing touched;
-#   3. install.sh installs + enables it from install_malware_stack (install and
+#   3. the self-test rule goes into compiled.yarc in its own namespace, never
+#      into the upload set, and only when signature-base rules compiled; a
+#      rule file that uses its name is skipped and named; its temp file is
+#      removed; the marker text is nowhere in the build script;
+#   4. install.sh installs + enables it from install_malware_stack (install and
 #      update) and no longer links directories into custom.yara.d.
 #
 # Run from repo root:
@@ -111,6 +115,27 @@ bash "$build" --sigbase "$sb" --admin "$admin" --out "$out" --upload-out "$up" -
 [[ "$(cat "$out")" == previous ]] || { echo "FAIL: missing yr must not touch compiled.yarc"; fail=1; }
 
 # --- 3 ---
+: >"$YRLOG"
+echo 'rule jabali_scan_selftest { condition: true }' >"$admin/clash.yar"
+runb || { echo "FAIL: build exited non-zero: $(cat "$tmp/err")"; fail=1; }
+self=$(sed -n 's/^jabali_selftest://p' "$out")
+[[ -n "$self" && "$(grep -c '^jabali_selftest:' "$out")" == 1 ]] || { echo "FAIL: compiled set lacks the self-test rule in namespace jabali_selftest"; fail=1; }
+if grep -q jabali_selftest "$up"; then echo "FAIL: the upload set must not hold the self-test rule"; fail=1; fi
+[[ -n "$self" && ! -e "$self" ]] || { echo "FAIL: the self-test rule temp file must be removed"; fail=1; }
+if grep -q clash "$out"; then echo "FAIL: an admin file that defines jabali_scan_selftest must be skipped"; fail=1; fi
+grep -q "skipped $admin/clash.yar" "$tmp/err" || { echo "FAIL: the skipped admin file that defines jabali_scan_selftest must be named in the log"; fail=1; }
+if grep -q 'include dir not empty' "$YRLOG"; then echo "FAIL: the self-test rule file must not sit in the --include-dir"; fail=1; fi
+unlink "$admin/clash.yar"
+# The rule holds the marker as hex bytes only.
+grep -qE '^ +\\\$marker = \{ ([0-9A-F]{2} ){53}\}$' "$build" || { echo "FAIL: the self-test rule must match 53 marker bytes written as hex"; fail=1; }
+marker_text="SCAN-SELF""TEST-20b1"
+if grep -q -- "$marker_text" "$build"; then echo "FAIL: the marker text must not appear in jabali-yara-build"; fail=1; fi
+# No signature-base file compiled -> no self-test rule (restore rounds then fail closed).
+bash "$build" --sigbase "$tmp/empty" --admin "$admin" --rfxn "$rfxn" --out "$out" --upload-out "$up" --yr "$tmp/yr" 2>"$tmp/err" || { echo "FAIL: admin-only build must exit 0"; fail=1; }
+grep -qxF "admin_mine:$admin/mine.yar" "$out" || { echo "FAIL: admin-only build lacks the admin rule"; fail=1; }
+if grep -q jabali_selftest "$out"; then echo "FAIL: without signature-base rules the self-test rule must be left out"; fail=1; fi
+
+# --- 4 ---
 body=$(awk 'on && /^[a-z_]+\(\) *\{/ {exit} /^install_malware_stack\(\)/ {on=1} on {print}' install.sh)
 grep -qF 'install/maldet/jabali-yara-build" /usr/local/libexec/jabali/jabali-yara-build' <<<"$body" || { echo "FAIL: install_malware_stack must install jabali-yara-build"; fail=1; }
 grep -qF 'systemctl enable --now jabali-yara-build.path' <<<"$body" || { echo "FAIL: install_malware_stack must enable jabali-yara-build.path"; fail=1; }

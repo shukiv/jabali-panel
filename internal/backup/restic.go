@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -100,6 +101,26 @@ func (realRunner) Run(ctx context.Context, name string, args []string, env []str
 	cmd.Stderr = &errb
 	err := cmd.Run()
 	return out.Bytes(), errb.Bytes(), err
+}
+
+// RunStream is realRunner's streaming form of Run: stdout goes to w as it
+// arrives instead of into a buffer. A write error from w ends the command.
+func (realRunner) RunStream(ctx context.Context, name string, args []string, env []string, w io.Writer) ([]byte, error) {
+	cmd := StopGracefully(exec.CommandContext(ctx, name, args...))
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	var errb bytes.Buffer
+	cmd.Stdout = w
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	return errb.Bytes(), err
+}
+
+// streamRunner is a Runner that can hand stdout to a writer. Test fakes that
+// only implement Run get their canned stdout fed through the same writer.
+type streamRunner interface {
+	RunStream(ctx context.Context, name string, args []string, env []string, w io.Writer) (stderr []byte, err error)
 }
 
 // Client is the typed restic CLI wrapper. Construct via New(cfg).
@@ -228,18 +249,18 @@ type BackupSummary struct {
 
 // BackupOpts controls one `restic backup` invocation.
 type BackupOpts struct {
-	Paths        []string  // file/dir paths; ignored when Stdin is set
-	Stdin        io.Reader // when non-nil, runs `--stdin --stdin-filename=<StdinName>`
-	StdinName    string    // virtual filename for stdin snapshots
-	Tags         []Tag     // appended via --tag flags
-	ExcludeFile  string    // path to --exclude-file
+	Paths       []string  // file/dir paths; ignored when Stdin is set
+	Stdin       io.Reader // when non-nil, runs `--stdin --stdin-filename=<StdinName>`
+	StdinName   string    // virtual filename for stdin snapshots
+	Tags        []Tag     // appended via --tag flags
+	ExcludeFile string    // path to --exclude-file
 	// ExtraExcludeFiles are additional --exclude-file paths appended after
 	// ExcludeFile. restic honours multiple --exclude-file flags; this lets a
 	// caller layer a per-account exclude list (e.g. a tenant's ~/.backupignore,
 	// GH #454) on top of the install-managed global list.
 	ExtraExcludeFiles []string
-	ExcludeArgs  []string  // additional --exclude=PATTERN
-	Hostname     string    // override --host (default: real hostname)
+	ExcludeArgs       []string // additional --exclude=PATTERN
+	Hostname          string   // override --host (default: real hostname)
 }
 
 // Backup runs `restic backup` with the given options. Returns the
@@ -378,6 +399,109 @@ func (c *Client) Dump(ctx context.Context, snapshotID, path string) ([]byte, err
 		return nil, err
 	}
 	return out, nil
+}
+
+// LsNode is one `restic ls --json` node.
+type LsNode struct {
+	Path  string    `json:"path"`
+	Name  string    `json:"name"`
+	Type  string    `json:"type"` // "file", "symlink", "dir", ...
+	Size  uint64    `json:"size"`
+	Mode  uint32    `json:"mode"` // as restic prints it (a Go os.FileMode number)
+	MTime time.Time `json:"mtime"`
+}
+
+// Bounds for LsPaths. A named directory makes restic print its children too,
+// so the output is read as a stream and only the asked nodes are kept.
+var lsMaxOutputBytes int64 = 64 << 20
+
+const lsMaxLineBytes = 64 << 10
+
+// snapshotIDRE is a restic snapshot id, short or full.
+var snapshotIDRE = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
+
+// lsCollector parses `restic ls --json` output line by line as it is written
+// and keeps the nodes whose path is in want. Over a bound it fails the write.
+type lsCollector struct {
+	want  map[string]bool
+	nodes []LsNode
+	line  []byte
+	total int64
+}
+
+func (l *lsCollector) Write(p []byte) (int, error) {
+	l.total += int64(len(p))
+	if l.total > lsMaxOutputBytes {
+		return 0, fmt.Errorf("restic ls: more than %d bytes of output", lsMaxOutputBytes)
+	}
+	for _, b := range p {
+		if b != '\n' {
+			if len(l.line) >= lsMaxLineBytes {
+				return 0, fmt.Errorf("restic ls: a line longer than %d bytes", lsMaxLineBytes)
+			}
+			l.line = append(l.line, b)
+			continue
+		}
+		l.flush()
+	}
+	return len(p), nil
+}
+
+// flush handles one complete line. The snapshot header line has no path that
+// can match (its struct_type is "snapshot"), and is skipped by that field.
+func (l *lsCollector) flush() {
+	line := l.line
+	l.line = l.line[:0]
+	var n struct {
+		LsNode
+		StructType string `json:"struct_type"`
+	}
+	if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &n) != nil {
+		return
+	}
+	if n.StructType == "snapshot" || !l.want[n.Path] {
+		return
+	}
+	l.want[n.Path] = false // one node per asked path
+	l.nodes = append(l.nodes, n.LsNode)
+}
+
+// LsPaths lists the named paths of a snapshot with one `restic ls --json` and
+// returns the node of each path the snapshot holds (name, type, size, mode,
+// mtime). A node is matched to an asked path by its exact `path`; a path that
+// is not in the snapshot is left out of the result. Paths must be absolute.
+func (c *Client) LsPaths(ctx context.Context, snapshot string, paths []string) ([]LsNode, error) {
+	if !snapshotIDRE.MatchString(snapshot) {
+		return nil, errors.New("ls: snapshot must be a restic snapshot id")
+	}
+	if len(paths) == 0 {
+		return nil, errors.New("ls: at least one path required")
+	}
+	col := &lsCollector{want: make(map[string]bool, len(paths))}
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("ls: path %q is not absolute", p)
+		}
+		col.want[p] = true
+	}
+	args := append(c.baseArgs(), "ls", "--json", snapshot)
+	args = append(args, paths...)
+	var stderr []byte
+	var err error
+	if sr, ok := c.cfg.Runner.(streamRunner); ok {
+		stderr, err = sr.RunStream(ctx, c.cfg.Bin, args, c.cfg.ExtraEnv, col)
+	} else {
+		var stdout []byte
+		stdout, stderr, err = c.cfg.Runner.Run(ctx, c.cfg.Bin, args, c.cfg.ExtraEnv, nil)
+		if err == nil {
+			_, err = col.Write(stdout)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("restic ls %s: %w (stderr: %s)", snapshot, err, strings.TrimSpace(string(stderr)))
+	}
+	col.flush() // a last line without a newline
+	return col.nodes, nil
 }
 
 // ForgetOpts maps to `restic forget` flags.
