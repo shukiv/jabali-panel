@@ -63,11 +63,12 @@ func (h *userHandler) rename(c *gin.Context) {
 	}
 
 	d := userops.Deps{
-		Users:        h.cfg.Repo,
-		Domains:      h.cfg.Domains,
-		KratosClient: h.cfg.KratosClient,
-		Agent:        h.cfg.Agent,
-		Log:          h.log(),
+		AccountContainments: h.cfg.AccountContainments,
+		Users:               h.cfg.Repo,
+		Domains:             h.cfg.Domains,
+		KratosClient:        h.cfg.KratosClient,
+		Agent:               h.cfg.Agent,
+		Log:                 h.log(),
 	}
 	rd := userops.RenameDeps{
 		FtpAccounts: h.cfg.FtpAccounts,

@@ -801,6 +801,24 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		return &DBCleanupError{Objects: undropped}
 	}
 
+	// C2a: check whether the user was contained before any row change, so
+	// ApplyContainment runs after the row is deleted (FK cascade removes the
+	// containment row). The sync path runs RemoveOSAccount first while the row
+	// still exists; a failure keeps the row untouched and returns
+	// *OSTeardownError. The async path enqueues a teardown and schedules
+	// ApplyContainment inside the goroutine after it succeeds.
+	var wasContained bool
+	if d.AccountContainments != nil {
+		if _, cErr := d.AccountContainments.Get(ctx, target.ID); cErr == nil {
+			wasContained = true
+		} else if !errors.Is(cErr, repository.ErrNotFound) {
+			// Fail safe: an unreadable row counts as contained, so the
+			// lists are re-applied once the account is gone.
+			logWarn(d, "cascade delete: check containment", "user_id", id, "err", cErr)
+			wasContained = true
+		}
+	}
+
 	// Always-destructive OS teardown — the operator chose delete; the
 	// cascade follows. With SyncOSTeardown it runs here, before the row
 	// delete, so a failure keeps the row as the handle to run the delete
@@ -841,14 +859,37 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		return fmt.Errorf("%w: delete user row: %v", ErrInternal, err)
 	}
 
+	// C2a: after the row is deleted (FK cascade removed the containment row),
+	// apply containment so the resolver/mail lists drop the account at once.
+	// Only for the sync path: the async path applies inside the goroutine after
+	// RemoveOSAccount succeeds.
+	if wasContained && d.ApplyContainment != nil && dd.SyncOSTeardown {
+		warns := d.ApplyContainment(ctx)
+		for _, w := range warns {
+			logWarn(d, "cascade delete: containment apply after row delete",
+				"user_id", id, "warning", w)
+		}
+	}
+
 	// Default: fire-and-forget after the row delete (see SyncOSTeardown).
 	if !dd.SyncOSTeardown && d.Agent != nil && username != "" && target.LinuxUID != nil {
 		agentRef := d.Agent
 		uid := *target.LinuxUID
 		repo := d.UserTeardowns
+		userWasContained := wasContained
+		applyFn := d.ApplyContainment
 		go func() {
 			err := RemoveOSAccount(context.Background(), agentRef, username, uid, osTeardownSyncTimeout)
 			if err == nil {
+				if userWasContained && applyFn != nil {
+					actx, acancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					warns := applyFn(actx)
+					acancel()
+					for _, w := range warns {
+						logWarn(d, "cascade delete: containment apply after async OS teardown",
+							"user_id", id, "warning", w)
+					}
+				}
 				if derr := repo.Delete(context.Background(), username); derr != nil {
 					logWarn(d, "user teardown tombstone delete failed", "username", username, "err", derr)
 				}

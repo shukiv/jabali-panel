@@ -98,18 +98,19 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 		kc = kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 	}
 	deps := userops.Deps{
-		AppSecSync:      cliAppSecSync,
-		Users:           users,
-		Packages:        repository.NewPackageRepository(sharedDB),
-		Resellers:       repository.NewResellerRepository(sharedDB),
-		Domains:         domainRepoFromDB(),
-		DockerApps:      repository.NewDockerAppRepository(sharedDB),
-		DomainTeardowns: repository.NewDomainTeardownRepository(sharedDB),
-		UserTeardowns:   repository.NewUserTeardownRepository(sharedDB),
-		PortAllocations: repository.NewPortAllocationRepository(sharedDB),
-		Agent:           caller,
-		KratosClient:    kc,
-		Log:             slog.Default(),
+		AccountContainments: repository.NewAccountContainmentRepository(sharedDB),
+		AppSecSync:          cliAppSecSync,
+		Users:               users,
+		Packages:            repository.NewPackageRepository(sharedDB),
+		Resellers:           repository.NewResellerRepository(sharedDB),
+		Domains:             domainRepoFromDB(),
+		DockerApps:          repository.NewDockerAppRepository(sharedDB),
+		DomainTeardowns:     repository.NewDomainTeardownRepository(sharedDB),
+		UserTeardowns:       repository.NewUserTeardownRepository(sharedDB),
+		PortAllocations:     repository.NewPortAllocationRepository(sharedDB),
+		Agent:               caller,
+		KratosClient:        kc,
+		Log:                 slog.Default(),
 	}
 	deleteDeps := cliDeleteDeps()
 	deleteDeps.CronJobs = repository.NewCronJobRepository(sharedDB)

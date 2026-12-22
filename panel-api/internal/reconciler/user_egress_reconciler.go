@@ -33,25 +33,24 @@ var (
 // 1000s/sec) and persists per-tick delta as drop_count_24h. The column
 // name is historical; the value is "drops since last tick" which is
 // what the burst-source signal cares about.
-func (r *Reconciler) reconcileUserEgress(ctx context.Context) {
+func (r *Reconciler) reconcileUserEgress(ctx context.Context) ([]string, map[string]bool) {
 	if r.userEgressPolicies == nil {
-		return
+		return nil, nil
 	}
 	r.seedUserEgressPolicies(ctx)
 	policies, err := r.userEgressPolicies.ListAllForReconcile(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list policies", "error", err)
-		return
+		return []string{"egress_not_applied: " + err.Error()}, nil
 	}
 	defaults := r.readUserEgressDefaults(ctx)
+	var warnings []string
+	var containedIDs map[string]bool
 	if len(policies) == 0 {
-		// No policies yet — emit an empty table so any prior table on
-		// disk gets cleared. This costs one nft reload per tick on a
-		// fresh install but keeps state convergent (DB is truth).
-		r.applyUserEgress(ctx, nil, defaults)
-		return
+		warnings = r.applyUserEgress(ctx, nil, defaults, &containedIDs)
+	} else {
+		warnings = r.applyUserEgress(ctx, policies, defaults, &containedIDs)
 	}
-	r.applyUserEgress(ctx, policies, defaults)
 	// Build username→user_id map once from the same policies the apply
 	// pass already fetched. Avoids N FindByUsername round-trips per tick.
 	usernameToID := make(map[string]string, len(policies))
@@ -59,6 +58,7 @@ func (r *Reconciler) reconcileUserEgress(ctx context.Context) {
 		usernameToID[p.Username] = p.UserID
 	}
 	r.readUserEgressCounters(ctx, usernameToID)
+	return warnings, containedIDs
 }
 
 // seedUserEgressPolicies gives every hosting user without a policy row one,
@@ -127,11 +127,26 @@ func (r *Reconciler) readUserEgressDefaults(ctx context.Context) map[string]any 
 	return out
 }
 
-func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any) {
+func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any, containedIDs *map[string]bool) []string {
+	return r.applyUserEgressWithResult(ctx, policies, defaults, containedIDs)
+}
+
+// applyUserEgressWithResult is applyUserEgress that also reports each contained
+// user the agent reports as fail-open (C2a).
+func (r *Reconciler) applyUserEgressWithResult(ctx context.Context, policies []repository.PolicyForReconcile, defaults map[string]any, containedIDs *map[string]bool) []string {
 	users := make([]map[string]any, 0, len(policies))
+	containedByUser := map[string]bool{}
+	containedSet := map[string]bool{}
 	for _, p := range policies {
+		if p.ContainedEgress {
+			containedByUser[p.Username] = true
+			containedSet[p.UserID] = true
+		}
 		// Defence in depth: the agent rejects unknown states.
-		if p.State != models.UserEgressStateOff &&
+		// C2a: a contained user passes through even when its saved state is
+		// unknown — containment overrides the saved state.
+		if !p.ContainedEgress &&
+			p.State != models.UserEgressStateOff &&
 			p.State != models.UserEgressStateLearning &&
 			p.State != models.UserEgressStateEnforced {
 			continue
@@ -146,13 +161,16 @@ func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.
 		}
 		users = append(users, payload)
 	}
+	if containedIDs != nil {
+		*containedIDs = containedSet
+	}
 	// The loopback app ports ride every apply. A failed read skips this tick
 	// and leaves the host's ruleset as it is: an apply without them would lift
 	// the protection until the next tick.
 	appPorts, err := r.userEgressPolicies.ListLoopbackAppPorts(ctx)
 	if err != nil {
 		r.log.Warn("user-egress reconcile: list loopback app ports failed, apply skipped this tick", "error", err)
-		return
+		return []string{"egress_not_applied: " + err.Error()}
 	}
 	dispatchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -163,12 +181,34 @@ func (r *Reconciler) applyUserEgress(ctx context.Context, policies []repository.
 	if defaults != nil {
 		payload["defaults"] = defaults
 	}
-	_, agentErr := r.agent.Call(dispatchCtx, "user.egress.apply", payload)
+	raw, agentErr := r.agent.Call(dispatchCtx, "user.egress.apply", payload)
 	if agentErr != nil {
 		r.log.Warn("user-egress reconcile: agent apply failed", "error", agentErr,
 			"user_count", len(users))
-		return
+		return []string{"egress_not_applied: " + agentErr.Error()}
 	}
+
+	// C2a: parse fail-open usernames from the agent response. A fail-open
+	// contained user still has the row in the DB, but the firewall isn't
+	// enforcing it. Warning the operator keeps the admin from thinking the
+	// account is isolated when it is not.
+	var warnings []string
+	if len(raw) > 0 {
+		var resp struct {
+			UsersFailOpen []string `json:"users_fail_open"`
+		}
+		if err := json.Unmarshal(raw, &resp); err == nil {
+			for _, name := range resp.UsersFailOpen {
+				if containedByUser[name] {
+					r.log.Warn("user-egress: fail-open on a contained user", "username", name)
+					warnings = append(warnings, "egress_fail_open("+name+")")
+				}
+			}
+		} else {
+			warnings = append(warnings, "egress_result_unreadable")
+		}
+	}
+	return warnings
 }
 
 // buildLoopbackAppPortsPayload renders the loopback_app_ports list of the
@@ -198,7 +238,20 @@ func buildLoopbackAppPortsPayload(ports []repository.LoopbackAppPort) []map[stri
 // missing package grants neither. On a corrupt egress_ssh_out_cidrs the SSH-out
 // extras are DROPPED (fail closed) and the parse error is returned for the
 // caller to log — the payload is still valid and carries the base policy.
+//
+// C2a containment: when ContainedEgress is set, the saved state, extras, SSH-out
+// and ICMP are all ignored — the payload sends state "contained" with an empty
+// allowlist and ping off.
 func buildEgressUserPayload(p repository.PolicyForReconcile) (map[string]any, error) {
+	if p.ContainedEgress {
+		return map[string]any{
+			"username":      p.Username,
+			"state":         "contained",
+			"allowed_extra": []map[string]any{},
+			"allow_ping":    false,
+		}, nil
+	}
+
 	extras := make([]map[string]any, 0, len(p.AllowedExtra))
 	for _, e := range p.AllowedExtra {
 		row := map[string]any{

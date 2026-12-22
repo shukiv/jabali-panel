@@ -31,6 +31,9 @@ type PolicyForReconcile struct {
 	EgressSSHOut      bool
 	EgressSSHOutCIDRs string
 	EgressICMP        bool
+	// ContainedEgress (C2a) flags a contained user whose egress must be set
+	// to the contained state regardless of the saved policy row.
+	ContainedEgress bool
 }
 
 // UserEgressPolicyRepository owns user_egress_policies. Admin handlers
@@ -198,6 +201,7 @@ func (r *userEgressPolicyRepo) ListAllForReconcile(ctx context.Context) ([]Polic
 		EgressSSHOut      bool
 		EgressSSHOutCIDRs string
 		EgressICMP        bool
+		ContainedEgress   bool
 	}
 	var rows []joined
 	// GH #1798: LEFT JOIN the user's hosting_package for its egress allowances.
@@ -213,9 +217,11 @@ func (r *userEgressPolicyRepo) ListAllForReconcile(ctx context.Context) ([]Polic
 			p.learning_started_at,
 			COALESCE(hp.egress_ssh_out, 0) AS egress_ssh_out,
 			COALESCE(hp.egress_ssh_out_cidrs, '') AS egress_ssh_out_cidrs,
-			COALESCE(hp.egress_icmp, 0) AS egress_icmp`).
+			COALESCE(hp.egress_icmp, 0) AS egress_icmp,
+			COALESCE(ac.egress, 0) AS contained_egress`).
 		Joins("INNER JOIN users u ON u.id = p.user_id").
 		Joins("LEFT JOIN hosting_packages hp ON hp.id = u.package_id").
+		Joins("LEFT JOIN account_containments ac ON ac.user_id = u.id").
 		Order("p.user_id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -242,6 +248,7 @@ func (r *userEgressPolicyRepo) ListAllForReconcile(ctx context.Context) ([]Polic
 			EgressSSHOut:      r.EgressSSHOut,
 			EgressSSHOutCIDRs: r.EgressSSHOutCIDRs,
 			EgressICMP:        r.EgressICMP,
+			ContainedEgress:   r.ContainedEgress,
 		})
 	}
 	return out, nil

@@ -562,6 +562,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// access seeds the singleton row if migration 000081 hasn't run.
 		deps.MalwareQuarantine = repository.NewMalwareQuarantineRepository(sharedDB)
 		deps.MalwareEvents = repository.NewMalwareEventRepository(sharedDB)
+		deps.AccountContainments = repository.NewAccountContainmentRepository(sharedDB)
 		deps.MalwareSettings = repository.NewMalwareSettingsRepository(sharedDB)
 		deps.YARARules = repository.NewYARACustomRuleRepository(sharedDB)
 		// M33.2 (ADR-0079): mail YARA scanner state + DLQ.
@@ -674,6 +675,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// domain.create server_name + the cert SAN set on every converge.
 		rec.WithWebDomainAliases(deps.WebDomainAliases)
 		rec.WithDomainDirectoryPrivacy(deps.DomainDirectoryPrivacy)
+		rec.WithAccountContainments(deps.AccountContainments)
 		// M30 (ADR-0075): backup-restore workflow rows.
 		deps.BackupJobs = repository.NewBackupJobRepository(sharedDB)
 		// GH #1993: account backups uploaded from another server.

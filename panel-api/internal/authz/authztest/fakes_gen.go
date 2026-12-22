@@ -16,6 +16,7 @@ import (
 func fakesFor(w *World) map[reflect.Type]any {
 	return map[reflect.Type]any{
 		reflect.TypeFor[repository.ARFReportRepository]():                 &fakeARFReportRepository{w},
+		reflect.TypeFor[repository.AccountContainmentRepository]():        &fakeAccountContainmentRepository{w},
 		reflect.TypeFor[repository.AccountSkeletonRepository]():           &fakeAccountSkeletonRepository{w},
 		reflect.TypeFor[repository.AdminerSSOTokenRepository]():           &fakeAdminerSSOTokenRepository{w},
 		reflect.TypeFor[repository.AutomationTokenRepository]():           &fakeAutomationTokenRepository{w},
@@ -141,6 +142,40 @@ func (f *fakeARFReportRepository) MostRecentReceivedAt(a0 context.Context) (r0 t
 
 func (f *fakeARFReportRepository) PruneOlderThan(a0 context.Context, a1 time.Time) (r0 int64, r1 error) {
 	f.w.call("ARFReportRepository", "PruneOlderThan", []string{"ctx", "cutoff"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+type fakeAccountContainmentRepository struct{ w *World }
+
+var _ repository.AccountContainmentRepository = (*fakeAccountContainmentRepository)(nil)
+
+func (f *fakeAccountContainmentRepository) Delete(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("AccountContainmentRepository", "Delete", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) Get(a0 context.Context, a1 string) (r0 *models.AccountContainment, r1 error) {
+	f.w.call("AccountContainmentRepository", "Get", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) ListAll(a0 context.Context) (r0 []models.AccountContainment, r1 error) {
+	f.w.call("AccountContainmentRepository", "ListAll", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) Upsert(a0 context.Context, a1 *models.AccountContainment) (r0 error) {
+	f.w.call("AccountContainmentRepository", "Upsert", []string{"ctx", "c"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) MergeEffects(a0 context.Context, a1 *models.AccountContainment) (r0 *models.AccountContainment, r1 error) {
+	f.w.call("AccountContainmentRepository", "MergeEffects", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeAccountContainmentRepository) ClearEffects(a0 context.Context, a1 string, a2 *repository.ClearableEffects) (r0 bool, r1 error) {
+	f.w.call("AccountContainmentRepository", "ClearEffects", []string{"ctx", "userID", "effects"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
 }
 
@@ -388,6 +423,11 @@ func (f *fakeBackupJobRepository) HasPendingForTarget(a0 context.Context, a1 str
 	return
 }
 
+func (f *fakeBackupJobRepository) ListAccountBackupsBefore(a0 context.Context, a1 string, a2 time.Time, a3 int) (r0 []models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "ListAccountBackupsBefore", []string{"ctx", "userID", "cutoff", "limit"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) ListAll(a0 context.Context, a1 int, a2 int) (r0 []models.BackupJob, r1 int64, r2 error) {
 	f.w.call("BackupJobRepository", "ListAll", []string{"ctx", "limit", "offset"}, []any{a0, a1, a2}, []any{&r0, &r1, &r2})
 	return
@@ -400,11 +440,6 @@ func (f *fakeBackupJobRepository) ListByRun(a0 context.Context, a1 string) (r0 [
 
 func (f *fakeBackupJobRepository) ListByStatusSince(a0 context.Context, a1 string, a2 time.Time, a3 int) (r0 []models.BackupJob, r1 error) {
 	f.w.call("BackupJobRepository", "ListByStatusSince", []string{"ctx", "status", "since", "limit"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
-	return
-}
-
-func (f *fakeBackupJobRepository) ListAccountBackupsBefore(a0 context.Context, a1 string, a2 time.Time, a3 int) (r0 []models.BackupJob, r1 error) {
-	f.w.call("BackupJobRepository", "ListAccountBackupsBefore", []string{"ctx", "userID", "cutoff", "limit"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return
 }
 
@@ -2335,13 +2370,13 @@ func (f *fakeMalwareEventRepository) Counts24h(a0 context.Context) (r0 int64, r1
 	return
 }
 
-func (f *fakeMalwareEventRepository) EarliestFileHit(a0 context.Context, a1 string, a2 string) (r0 *models.MalwareEvent, r1 error) {
-	f.w.call("MalwareEventRepository", "EarliestFileHit", []string{"ctx", "userID", "targetPath"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeMalwareEventRepository) Create(a0 context.Context, a1 *models.MalwareEvent) (r0 error) {
+	f.w.call("MalwareEventRepository", "Create", []string{"ctx", "ev"}, []any{a0, a1}, []any{&r0})
 	return
 }
 
-func (f *fakeMalwareEventRepository) Create(a0 context.Context, a1 *models.MalwareEvent) (r0 error) {
-	f.w.call("MalwareEventRepository", "Create", []string{"ctx", "ev"}, []any{a0, a1}, []any{&r0})
+func (f *fakeMalwareEventRepository) EarliestFileHit(a0 context.Context, a1 string, a2 string) (r0 *models.MalwareEvent, r1 error) {
+	f.w.call("MalwareEventRepository", "EarliestFileHit", []string{"ctx", "userID", "targetPath"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
 }
 

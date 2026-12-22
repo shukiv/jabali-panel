@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"time"
@@ -186,12 +187,13 @@ type Deps struct {
 	// disables the /admin/backup-destinations + /admin/backup-schedules
 	// routes (UI tabs hidden) and the in-process scheduler / copy
 	// worker / finalizer goroutines.
-	BackupDestinations repository.BackupDestinationRepository
-	BackupSchedules    repository.BackupScheduleRepository
-	MalwareQuarantine  repository.MalwareQuarantineRepository
-	MalwareEvents      repository.MalwareEventRepository
-	YARARules          repository.YARACustomRuleRepository
-	MalwareSettings    repository.MalwareSettingsRepository
+	BackupDestinations  repository.BackupDestinationRepository
+	BackupSchedules     repository.BackupScheduleRepository
+	MalwareQuarantine   repository.MalwareQuarantineRepository
+	MalwareEvents       repository.MalwareEventRepository
+	AccountContainments repository.AccountContainmentRepository
+	YARARules           repository.YARACustomRuleRepository
+	MalwareSettings     repository.MalwareSettingsRepository
 	// M33.2 mail YARA scanner — async tick walks Stalwart mailboxes via
 	// JMAP, scans attachments with yr, quarantines hits. Off by default;
 	// enabled via malware_settings.mail_scan_enabled. ADR-0079.
@@ -637,6 +639,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Log:              deps.Log,
 				// Suspend removes the user's mail app passwords at once.
 				MailCredentials: deps.MailCredentials,
+				// C2a containment: delete cascade.
+				AccountContainments: deps.AccountContainments,
+				ApplyContainment:    applyContainmentFromReconciler(deps.Reconciler),
 				// JAB-233: the exact deps the GUI domain handler uses (mirrors
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
@@ -917,6 +922,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				KratosClient: deps.KratosClient,
 				// Suspend removes the user's mail app passwords at once.
 				MailCredentials: deps.MailCredentials,
+				// C2a containment: delete cascade + rename guard.
+				AccountContainments: deps.AccountContainments,
+				ApplyContainment:    applyContainmentFromReconciler(deps.Reconciler),
 			}
 			api.RegisterUserRoutes(v1, userCfg)
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
@@ -2243,6 +2251,15 @@ func mailVhostReconciler(r *reconciler.Reconciler) api.MailVhostReconciler {
 		return nil
 	}
 	return r
+}
+
+// applyContainmentFromReconciler returns the reconciler's ApplyContainment
+// as a func, or nil when the reconciler isn't wired (C2a).
+func applyContainmentFromReconciler(r *reconciler.Reconciler) func(ctx context.Context) []string {
+	if r == nil {
+		return nil
+	}
+	return r.ApplyContainment
 }
 
 func automationOps(db *gorm.DB) repository.AutomationOperationRepository {

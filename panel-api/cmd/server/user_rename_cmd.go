@@ -20,10 +20,11 @@ func cliRenameDeps() userops.Deps {
 		kc = kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 	}
 	d := userops.Deps{
-		Users:        userRepo(),
-		Domains:      domainRepoFromDB(),
-		KratosClient: kc,
-		Log:          slog.Default(),
+		AccountContainments: repository.NewAccountContainmentRepository(sharedDB),
+		Users:               userRepo(),
+		Domains:             domainRepoFromDB(),
+		KratosClient:        kc,
+		Log:                 slog.Default(),
 	}
 	if sharedAgent != nil {
 		d.Agent = sharedAgent

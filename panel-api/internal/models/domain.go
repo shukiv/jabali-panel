@@ -703,6 +703,9 @@ type Domain struct {
 	// certificate, and a real-name vhost only the preview URL can reach.
 	OwnershipState
 
+	// ContainDisabled (C2a) marks a domain taken offline by containment.
+	ContainDisabled bool `gorm:"column:contain_disabled;type:tinyint(1);not null" json:"-"` // C2a: not in API responses until the UI needs it
+
 	CreatedAt time.Time `gorm:"type:datetime(6);not null" json:"created_at"`
 	UpdatedAt time.Time `gorm:"type:datetime(6);not null" json:"updated_at"`
 }
