@@ -207,6 +207,7 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		if err := writeAtomic(containResolverScriptPath, []byte(scriptContent), 0755); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write acl script: %v", err)}
 		}
+		markContainReloadPending(false, true)
 		scriptChanged = true
 	}
 

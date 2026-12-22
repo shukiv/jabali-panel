@@ -958,24 +958,59 @@ func TestContainResolverSync_SetfaclRemoveError(t *testing.T) {
 	assert.NoError(t, de, "dropin should be written even when setfacl -x fails")
 }
 
-func TestContainResolverSync_EarlyReturnAfterWriteKeepsReloadPending(t *testing.T) {
-	calls, _ := setupContainReloadTest(t)
-
-	// Script dir cannot be created (parent is a regular file): sync returns after the policy and drop-in writes.
+// breakContainScriptDir makes the script dir uncreatable (its parent is a regular file) and
+// returns a func that restores the real paths.
+func breakContainScriptDir(t *testing.T) func() {
+	t.Helper()
 	blocker := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(blocker, nil, 0600))
-	realScriptDir, realScriptPath := containResolverScriptDir, containResolverScriptPath
+	realDir, realPath := containResolverScriptDir, containResolverScriptPath
 	containResolverScriptDir = filepath.Join(blocker, "jabali")
 	containResolverScriptPath = filepath.Join(containResolverScriptDir, "acl")
-	_, ae := callContainResolverSync(t, containReloadAlice)
-	require.NotNil(t, ae)
-	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"), "early return skipped the reload")
+	return func() { containResolverScriptDir, containResolverScriptPath = realDir, realPath }
+}
 
-	containResolverScriptDir, containResolverScriptPath = realScriptDir, realScriptPath
-	*calls = nil
-	resp, ae := callContainResolverSync(t, containReloadAlice)
+func TestContainResolverSync_DBusReloadSurvivesScriptWriteFailure(t *testing.T) {
+	calls, _ := setupContainReloadTest(t)
+	_, ae := callContainResolverSync(t, containReloadAlice)
 	require.Nil(t, ae)
-	assert.False(t, resp.DBusChanged)
+	setContainReloadPending(false, false)
+	require.NoError(t, os.Remove(containResolverScriptPath))
+
+	// Policy changes (new user) and is written; the script write then fails: early return.
+	both := containResolverSyncParams{Users: []containResolverSyncUser{{UID: 1001, Username: "alice"}, {UID: 1002, Username: "bob"}}}
+	restore := breakContainScriptDir(t)
+	*calls = nil
+	_, ae = callContainResolverSync(t, both)
+	require.NotNil(t, ae)
+	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"))
+
+	restore()
+	*calls = nil
+	resp, ae := callContainResolverSync(t, both)
+	require.Nil(t, ae)
+	assert.False(t, resp.DBusChanged, "policy already on disk")
 	assert.Equal(t, 1, countCalls(*calls, "ReloadConfig"))
+}
+
+func TestContainResolverSync_DaemonReloadSurvivesScriptWriteFailure(t *testing.T) {
+	calls, _ := setupContainReloadTest(t)
+	_, ae := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, ae)
+	setContainReloadPending(false, false)
+	require.NoError(t, os.Remove(containResolverDropinPath))
+	require.NoError(t, os.Remove(containResolverScriptPath))
+
+	// Drop-in is rewritten; the script write then fails: early return.
+	restore := breakContainScriptDir(t)
+	*calls = nil
+	_, ae = callContainResolverSync(t, containReloadAlice)
+	require.NotNil(t, ae)
+	assert.Equal(t, 0, countCalls(*calls, "systemctl daemon-reload"))
+
+	restore()
+	*calls = nil
+	_, ae = callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, ae)
 	assert.Equal(t, 1, countCalls(*calls, "systemctl daemon-reload"))
 }
