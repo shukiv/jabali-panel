@@ -2335,6 +2335,11 @@ func (f *fakeMalwareEventRepository) Counts24h(a0 context.Context) (r0 int64, r1
 	return
 }
 
+func (f *fakeMalwareEventRepository) EarliestFileHit(a0 context.Context, a1 string, a2 string) (r0 *models.MalwareEvent, r1 error) {
+	f.w.call("MalwareEventRepository", "EarliestFileHit", []string{"ctx", "userID", "targetPath"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeMalwareEventRepository) Create(a0 context.Context, a1 *models.MalwareEvent) (r0 error) {
 	f.w.call("MalwareEventRepository", "Create", []string{"ctx", "ev"}, []any{a0, a1}, []any{&r0})
 	return
