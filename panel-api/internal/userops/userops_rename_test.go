@@ -407,13 +407,16 @@ func (u *cascadeDeleteFailedUsers) Update(_ context.Context, _ *models.User) err
 
 // cascadeAgent records methods and can be told to fail a specific one.
 type cascadeAgent struct {
+	mu       sync.Mutex // the async teardown goroutine calls Call
 	calls    []string
 	failFor  map[string]error
 	teardown func(string) // called when user.delete is attempted (for teardown log)
 }
 
 func (a *cascadeAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
+	a.mu.Lock()
 	a.calls = append(a.calls, method)
+	a.mu.Unlock()
 	if a.teardown != nil && method == "user.delete" {
 		a.teardown(method)
 	}
@@ -423,9 +426,44 @@ func (a *cascadeAgent) Call(_ context.Context, method string, _ any) (json.RawMe
 	return json.RawMessage(`{}`), nil
 }
 
+// calledMethod reports whether method is in calls.
+func calledMethod(calls []string, method string) bool {
+	for _, c := range calls {
+		if c == method {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshot returns a copy of the methods called so far.
+func (a *cascadeAgent) snapshot() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.calls...)
+}
+
 type cascadeTeardowns struct {
 	repository.UserTeardownRepository
 	deleteAndEnsureCalled bool
+	doneOnce              sync.Once
+	done                  chan struct{} // closed by the async goroutine's last step (Delete or MarkAttempt)
+}
+
+func (r *cascadeTeardowns) finish() {
+	if r.done != nil {
+		r.doneOnce.Do(func() { close(r.done) })
+	}
+}
+
+// waitDone waits for the async teardown goroutine to finish.
+func (r *cascadeTeardowns) waitDone(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("async teardown goroutine never finished")
+	}
 }
 
 func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32) error {
@@ -433,8 +471,12 @@ func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _
 	return nil
 }
 
-func (r *cascadeTeardowns) Delete(_ context.Context, _ string) error { return nil }
+func (r *cascadeTeardowns) Delete(_ context.Context, _ string) error {
+	r.finish()
+	return nil
+}
 func (r *cascadeTeardowns) MarkAttempt(_ context.Context, _ string, _ string) error {
+	r.finish()
 	return nil
 }
 
@@ -540,8 +582,9 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 	}
 	var applyCalls int
 	var applyMu sync.Mutex
-	teardowns := &cascadeTeardowns{}
+	teardowns := &cascadeTeardowns{done: make(chan struct{})}
 	applyDone := make(chan struct{})
+	var deleteSeen bool
 
 	target := &models.User{
 		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
@@ -556,6 +599,7 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 		ApplyContainment: func(ctx context.Context) []string {
 			applyMu.Lock()
 			applyCalls++
+			deleteSeen = calledMethod(agent.snapshot(), "user.delete")
 			applyMu.Unlock()
 			close(applyDone)
 			return nil
@@ -569,17 +613,20 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 	if !teardowns.deleteAndEnsureCalled {
 		t.Fatal("DeleteUserAndEnsure should be called")
 	}
-	// Wait for the goroutine's ApplyContainment to run.
+	teardowns.waitDone(t)
 	select {
 	case <-applyDone:
-	case <-time.After(2 * time.Second):
+	default:
 		t.Fatal("ApplyContainment never ran inside the goroutine")
 	}
 	applyMu.Lock()
-	c := applyCalls
+	c, seen := applyCalls, deleteSeen
 	applyMu.Unlock()
 	if c != 1 {
 		t.Fatalf("Apply must run exactly once after async OS teardown succeeds, got %d calls", c)
+	}
+	if !seen {
+		t.Fatal("Apply ran before user.delete: the account must stay contained until it is gone")
 	}
 }
 
@@ -593,7 +640,7 @@ func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
 	}
 	var applyCalls int
 	var applyMu sync.Mutex
-	teardowns := &cascadeTeardowns{}
+	teardowns := &cascadeTeardowns{done: make(chan struct{})}
 
 	target := &models.User{
 		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
@@ -622,16 +669,11 @@ func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
 	if !teardowns.deleteAndEnsureCalled {
 		t.Fatal("DeleteUserAndEnsure should be called")
 	}
-	// Wait for the goroutine to run.
-	deadline := time.Now().Add(time.Second)
-	for agent.calls == nil || len(agent.calls) == 0 {
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	// The goroutine's last step (MarkAttempt) closes done: no Apply can follow.
+	teardowns.waitDone(t)
+	if !calledMethod(agent.snapshot(), "user.delete") {
+		t.Fatal("the async teardown never called user.delete")
 	}
-	// Wait a little longer for teardown failure handling.
-	time.Sleep(50 * time.Millisecond)
 	applyMu.Lock()
 	c := applyCalls
 	applyMu.Unlock()
@@ -643,7 +685,7 @@ func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
 func TestDeleteCascade_AsyncUncontainedNoApply(t *testing.T) {
 	contRepo := &cascadeContainmentRepo{} // no row — not contained
 	applyCalls := 0
-	teardowns := &cascadeTeardowns{}
+	teardowns := &cascadeTeardowns{done: make(chan struct{})}
 
 	target := &models.User{
 		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
@@ -671,6 +713,7 @@ func TestDeleteCascade_AsyncUncontainedNoApply(t *testing.T) {
 	if contRepo.getCalls != 1 {
 		t.Fatalf("async path must Get the containment row even for uncontained, got %d calls", contRepo.getCalls)
 	}
+	teardowns.waitDone(t)
 	if applyCalls != 0 {
 		t.Fatalf("ApplyContainment must NOT run for uncontained user, got %d calls", applyCalls)
 	}
