@@ -20,7 +20,7 @@ import (
 // CIDRs or ports here — defence-in-depth lives in the API handler.
 type EgressUser struct {
 	Username string
-	State    string // "off" | "learning" | "enforced"
+	State    string // "off" | "learning" | "enforced" | "contained"
 	// UID is the OS uid. The output chain dispatches the user by `meta skuid`
 	// as well as by cgroup, so a tenant process OUTSIDE its slice — an SSH
 	// shell, which logind places in user-<uid>.slice/session-N.scope — still
@@ -511,6 +511,24 @@ func SlicePathFor(username string) string {
 func writeUserChain(b *strings.Builder, u EgressUser, d EgressDefaults) {
 	chainName := fmt.Sprintf("user_%s_%s", u.Username, u.State)
 	fmt.Fprintf(b, "\n  chain %s {\n", chainName)
+
+	if u.State == "contained" {
+		b.WriteString("    udp dport 53 reject\n")
+		b.WriteString("    tcp dport 53 reject\n")
+		b.WriteString("    ip daddr 127.0.0.0/8 tcp dport { 25, 465, 587, 8446 } reject with tcp reset\n")
+		b.WriteString("    ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset\n")
+		b.WriteString("    ip daddr 127.0.0.0/8 accept\n")
+		b.WriteString("    ip6 daddr ::1 accept\n")
+		// No FTP passive accept: a contained process could listen on a free
+		// port in the passive range, and a reply-direction accept would let
+		// an attacker's connection in — a bind shell / C2 channel. Plain FTP
+		// data stops while contained; SFTP and SSH keep working.
+		fmt.Fprintf(b, "    limit rate 5/minute log prefix \"jabali-egress-contain-%s \" group 0\n", u.Username)
+		fmt.Fprintf(b, "    meta l4proto tcp counter name user_%s_drops reject with tcp reset\n", u.Username)
+		fmt.Fprintf(b, "    counter name user_%s_drops reject with icmpx type admin-prohibited\n", u.Username)
+		b.WriteString("  }\n")
+		return
+	}
 
 	if len(d.Loopback4) > 0 {
 		b.WriteString("    ip daddr @default_loopback4 accept\n")
