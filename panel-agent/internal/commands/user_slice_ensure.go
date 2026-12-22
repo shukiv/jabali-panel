@@ -326,20 +326,8 @@ func cleanupLegacySlice(ctx context.Context, run func(context.Context, string, .
 			return false
 		}
 	}
-	out, _, err := run(ctx, "systemctl", "show", "-p", "TasksCurrent", "--value", legacy)
-	if err != nil {
+	if !legacySliceIdle(ctx, run, legacy) {
 		return true
-	}
-	tasks := strings.TrimSpace(string(out))
-	if tasks != "0" {
-		// An inactive slice reports no counter; it holds no process either.
-		if tasks != "[not set]" && tasks != "18446744073709551615" {
-			return true
-		}
-		state, _, serr := run(ctx, "systemctl", "show", "-p", "ActiveState", "--value", legacy)
-		if serr != nil || strings.TrimSpace(string(state)) != "inactive" {
-			return true
-		}
 	}
 	if _, _, err := run(ctx, "systemctl", "stop", legacy); err != nil {
 		return true
@@ -416,4 +404,25 @@ func ensureUserSliceAndMaskAfterRestore(ctx context.Context, username string) er
 	ensureParams, _ := json.Marshal(map[string]string{"username": username})
 	_, err := userSliceEnsureHandler(ctx, ensureParams)
 	return err
+}
+
+// legacySliceIdle reports whether the legacy slice, with every slice nested
+// under it, holds no task (a parent's TasksCurrent counts its children). A
+// failed query counts as not idle. Stopping a slice that is not idle would
+// also stop the nested slices of other accounts.
+func legacySliceIdle(ctx context.Context, run func(context.Context, string, ...string) ([]byte, []byte, error), legacy string) bool {
+	out, _, err := run(ctx, "systemctl", "show", "-p", "TasksCurrent", "--value", legacy)
+	if err != nil {
+		return false
+	}
+	tasks := strings.TrimSpace(string(out))
+	if tasks == "0" {
+		return true
+	}
+	// An inactive slice reports no counter; it holds no process either.
+	if tasks != "[not set]" && tasks != "18446744073709551615" {
+		return false
+	}
+	state, _, serr := run(ctx, "systemctl", "show", "-p", "ActiveState", "--value", legacy)
+	return serr == nil && strings.TrimSpace(string(state)) == "inactive"
 }

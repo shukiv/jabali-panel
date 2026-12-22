@@ -256,3 +256,15 @@ func fakeExec(calls *[]string) func(context.Context, string, ...string) *exec.Cm
 		return exec.CommandContext(ctx, "true")
 	}
 }
+
+func TestLegacyRemove_BusyLegacySliceNotStopped(t *testing.T) {
+	h := newLegacyHarness(t)
+	h.tasks = "3" // e.g. another account's slice nested under this one
+	h.write(t, "jabali-user-a-b.slice", "[Slice]\n")
+	params, _ := json.Marshal(userSliceRemoveParams{Username: "a-b"})
+	_, err := userSliceRemoveHandler(context.Background(), params)
+	require.NoError(t, err)
+	assert.False(t, h.has("systemctl stop jabali-user-a-b.slice"), "calls=%v", h.calls)
+	_, serr := os.Stat(filepath.Join(h.root, "jabali-user-a-b.slice"))
+	assert.True(t, os.IsNotExist(serr), "the account's own legacy file still goes")
+}

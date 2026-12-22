@@ -79,16 +79,19 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	// Stop slice unit (ignore "not loaded" errors)
 	_, _, _ = runCmdFn(ctx, "systemctl", "stop", agentwire.UserSliceName(p.Username))
 
-	// The pre-escaping slice of a dash-named account, if still there.
 	legacySlice, hasLegacy := legacyUserSliceName(p.Username)
-	if hasLegacy {
-		_, _, _ = runCmdFn(ctx, "systemctl", "stop", legacySlice)
-	}
 
 	// Terminate the user's systemd --user session and all remaining processes
 	// (sd-pam, any shells). Without this userdel exits 8 ("user currently
 	// logged in") even after the FPM service is stopped.
 	_, _, _ = runCmdFn(ctx, "loginctl", "terminate-user", p.Username)
+
+	// The pre-escaping slice of a dash-named account. Stopping it also stops
+	// every slice nested under it (other accounts' legacy slices), so stop it
+	// only when it is idle; systemd drops an empty slice by itself anyway.
+	if hasLegacy && legacySliceIdle(ctx, runCmdFn, legacySlice) {
+		_, _, _ = runCmdFn(ctx, "systemctl", "stop", legacySlice)
+	}
 
 	// Remove unit files
 	sliceUnitPath := filepath.Join(root, agentwire.UserSliceName(p.Username))
