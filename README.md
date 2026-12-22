@@ -242,7 +242,7 @@ operators can recover via `jabali` CLI without losing in-flight state.
 - PHP settings per account + per-domain (OPcache/JIT, Xdebug, Composer,
   extra extensions, env vars)
 - SSL management (Let's Encrypt + custom certificates)
-- Cron jobs (systemd-user timers + allowlist: php / wp / python / node)
+- Cron jobs (systemd timers + allowlist: php / wp / python / node)
 - Backups + restore (account_full) + restore-from-upload
 - Tenant-owned notification channels (when enabled by the admin)
 - Logs, statistics, bandwidth usage (daily nginx-log sync)
@@ -311,7 +311,7 @@ Service stack (single-node default):
 - **Kratos** (Unix socket admin + public, sole auth source — M20)
 - **CrowdSec** (LAPI socket + AppSec :7422 + nginx-bouncer Lua)
 - **Restic** (encrypted, dedup, backup destinations)
-- **systemd-user** (cron jobs as user-scope timers)
+- **systemd** (cron jobs as system timers that run as the account)
 
 ## Requirements
 

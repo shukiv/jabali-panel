@@ -26,14 +26,6 @@ The list shows every install: app, version, install path, last update, install s
 Per-row actions:
 
 - **Open Admin** — single-click sign-in to the app's admin panel via the self-deleting magic SSO file (60-second TTL).
-- **Update** — manual update to the latest upstream version. Pause your traffic-sensitive work first; some updates run migrations that briefly degrade the site.
-- **Clone** — currently WordPress-only. Other apps support clone via manual file copy + DB dump + URL search-replace.
-- **Delete** — destructive. Removes the install directory, drops the DB and DB user, removes the install record. Asks twice.
-
-## Auto-updates
-
-Per-install toggle. When on, a weekly systemd-user timer runs `wp core update && wp plugin update --all && wp theme update --all` (or the app's equivalent). Off by default; opt in per install once you trust the upstream release cadence.
-
 ## What if my app is not in the list
 
 The application registry is fixed at panel-release time (extending it requires a code change and a release). For apps not in the list, install manually:

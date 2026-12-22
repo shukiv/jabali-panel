@@ -78,7 +78,7 @@ This page groups the commands by area and shows the common tasks. The [CLI refer
 | Command | What it does |
 |---|---|
 | `jabali db` | Manage user databases (mariadb / postgres) |
-| `jabali cron` | Manage user cron jobs (systemd-user timers) |
+| `jabali cron` | Manage user cron jobs (systemd timers) |
 | `jabali ssh-key` | Manage user SSH authorized keys |
 | `jabali nspawn` | Manage SSH sandbox nspawn images |
 

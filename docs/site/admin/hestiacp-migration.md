@@ -24,7 +24,7 @@ The resulting archive lands under `/backup/<user>.<timestamp>.tar`.
 | PostgreSQL databases | Not migrated; the analysis and the migration report list each one. |
 | Email accounts | Created in Stalwart with generated passwords. |
 | Forwarders / autoresponders | Translated to Stalwart. |
-| Cron jobs | Translated to systemd-user timers via the allowlist filter. |
+| Cron jobs | Translated into panel cron jobs (systemd timers) via the allowlist filter. |
 
 ## What requires manual work
 

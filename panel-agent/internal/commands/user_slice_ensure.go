@@ -262,12 +262,6 @@ Group=%s
 `, username, username, username)
 }
 
-func buildLoginDropinContent(username string) string {
-	return fmt.Sprintf(`[Service]
-Slice=jabali-user-%s.slice
-`, username)
-}
-
 // filesMatch checks if a file exists and its content matches expected.
 func filesMatch(path string, expected []byte) bool {
 	content, err := os.ReadFile(path)

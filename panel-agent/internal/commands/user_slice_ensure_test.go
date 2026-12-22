@@ -230,7 +230,7 @@ func TestUserSliceEnsure_ShortCircuit_FilesMatch(t *testing.T) {
 
 	sliceContent := buildSliceUnitContent(username)
 	fpmContent := buildFPMDropinContent(username)
-	loginContent := buildLoginDropinContent(username)
+	loginContent := fmt.Sprintf("[Service]\nSlice=jabali-user-%s.slice\n", username)
 
 	require.NoError(t, os.WriteFile(sliceUnitPath, []byte(sliceContent), 0644))
 	require.NoError(t, os.WriteFile(fpmDropinPath, []byte(fpmContent), 0644))
@@ -370,16 +370,6 @@ func TestBuildFPMDropinContent(t *testing.T) {
 	assert.Contains(t, content, "Slice=jabali-user-testuser.slice")
 	assert.Contains(t, content, "User=testuser")
 	assert.Contains(t, content, "Group=testuser")
-}
-
-func TestBuildLoginDropinContent(t *testing.T) {
-	requireHostMutationAllowed(t)
-	t.Parallel()
-
-	content := buildLoginDropinContent("testuser")
-	assert.Contains(t, content, "Slice=jabali-user-testuser.slice")
-	// Should be in [Service] section, not [Slice]
-	assert.NotContains(t, content, "[Slice]")
 }
 
 // GH #410 follow-up: user.slice.ensure self-heals jabali-redis-clients

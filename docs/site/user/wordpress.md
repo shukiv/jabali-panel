@@ -26,14 +26,6 @@ In the Applications list, the WordPress install row has an **Open Admin** button
 3. The SSO file calls `wp_signon()` for the admin user, sets the auth cookie, redirects you to `/wp-admin/`, then `flock`s + `unlink`s itself.
 4. The TTL is 60 seconds; a systemd reaper sweeps any orphaned SSO files every 30 seconds.
 
-You arrive logged in. No password prompt.
-
-## Updating
-
-The Applications row shows the installed version and whether an upstream update is available. Click **Update** to run `wp core update`, `wp plugin update --all`, and `wp theme update --all` against this install.
-
-Updates may run database migrations; for high-traffic sites, schedule the update during a low-traffic window.
-
 ## Cloning
 
 WordPress supports clone-to-another-domain from the Applications page:

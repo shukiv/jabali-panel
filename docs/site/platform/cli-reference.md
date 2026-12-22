@@ -869,7 +869,7 @@ jabali backup scheduler tick
 
 ### `jabali cron`
 
-Manage user cron jobs (systemd-user timers)
+Manage user cron jobs (systemd timers)
 
 ```
 jabali cron

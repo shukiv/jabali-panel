@@ -15,7 +15,7 @@ Hosting customers log in at `/jabali-panel`. Pages:
 | Files | `/jabali-panel/files` | AntD-native file manager (no separate filebrowser daemon); chunked upload with cancel + live speed, async copy/move/extract progress. |
 | FTP Accounts | `/jabali-panel/ftp` | Create / reset / delete FTP/SFTP subaccounts scoped to a subdirectory (if admin enabled it for your package). |
 | SSH Keys | `/jabali-panel/ssh-keys` | Add / revoke SSH public keys (used for SFTP via `Match Group`). |
-| Cron | `/jabali-panel/cron` | Schedule allowlisted commands (`php`/`wp`/`python`/`node`, or an ordered sequence) as systemd-user timers. |
+| Cron | `/jabali-panel/cron` | Schedule allowlisted commands (`php`/`wp`/`python`/`node`, or an ordered sequence) as systemd timers. |
 | Applications | `/jabali-panel/applications` | One-click install for WP + 14 others on a domain or subdir. |
 | Backups | `/jabali-panel/backups` | Download your `account_full` backup; restore from a snapshot, or upload a backup archive and restore selected legs (files / DB / mail) yourself. |
 | Notifications | `/jabali-panel/notifications` | Your own notification channels + routing (when the admin has enabled tenant notifications). |

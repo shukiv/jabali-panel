@@ -25,7 +25,7 @@ The resulting tarballs land under `/home/admin/admin_backups/`.
 | MySQL databases | Restored. Each database gets its own database user, `<user>_<database>`, with a new password, and WordPress, Joomla, Drupal, Magento and ITFlow configs are pointed at it. DirectAdmin's own database users and their passwords are not carried over. |
 | Email accounts | Created in Stalwart; passwords reset (DirectAdmin uses Exim+Dovecot password hash formats Stalwart cannot import). |
 | Forwarders, autoresponders, catch-all | Translated to Stalwart equivalents. |
-| Cron jobs | Translated to systemd-user timers if the command is on the [Cron allowlist](../cron.md). |
+| Cron jobs | Translated into panel cron jobs (systemd timers) if the command is on the [Cron allowlist](../cron.md). |
 | FTP accounts | Mapped to SFTP via `Match Group`; passwords do not transfer. |
 
 ## Source-side prep

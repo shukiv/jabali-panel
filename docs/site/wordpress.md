@@ -45,10 +45,6 @@ Applications → Check files compares WordPress core and the plugins from WordPr
 
 Applications → Delete. Removes the install dir, drops the DB + DB user, removes the install record. Asks twice; destructive.
 
-## Auto-updates
-
-Per-install toggle. When on, the panel runs `wp core update && wp plugin update --all && wp theme update --all` weekly via a systemd-user timer owned by the WP install's Linux user.
-
 ## Caching (shipped)
 
 - **Per-domain nginx FastCGI page cache** — per-install toggle. Cookie/auth-aware bypass (never caches authenticated requests), per-domain TTL, `Vary`-aware, revalidates expired entries, and targeted + full purge.
