@@ -125,6 +125,9 @@ type AutomationConfig struct {
 	// C2a containment: repository + apply function for delete cascade.
 	AccountContainments repository.AccountContainmentRepository
 	ApplyContainment    func(ctx context.Context) []string
+	// WebDomainAliases: the delete of a mail-contained account records its
+	// aliases on the teardown tombstone (C2b-1).
+	WebDomainAliases repository.WebDomainAliasRepository
 }
 
 func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {

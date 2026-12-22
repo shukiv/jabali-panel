@@ -54,6 +54,11 @@ type Deps struct {
 	Resellers           repository.ResellerRepository
 	Domains             repository.DomainRepository
 	DockerApps          repository.DockerAppRepository
+	// WebDomainAliases adds a contained account's domain aliases to the mail
+	// names its delete tombstone keeps held (C2b-1). Required in production
+	// wherever a user can be deleted: a delete of a mail-contained account
+	// stops when it is nil.
+	WebDomainAliases repository.WebDomainAliasRepository
 	// DomainTeardowns persists the JAB-236 tombstones that make domain
 	// deletion durable. Optional: nil keeps the pre-tombstone behaviour
 	// (teardown attempted once, not retried).

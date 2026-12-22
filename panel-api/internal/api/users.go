@@ -103,6 +103,9 @@ type UserHandlerConfig struct {
 	// C2a containment: repository + apply function for delete cascade / rename guard.
 	AccountContainments repository.AccountContainmentRepository
 	ApplyContainment    func(ctx context.Context) []string
+	// WebDomainAliases: the delete of a mail-contained account records its
+	// aliases on the teardown tombstone (C2b-1).
+	WebDomainAliases repository.WebDomainAliasRepository
 }
 
 // kratosEnabled reports whether the Kratos client is wired up on this handler
@@ -725,6 +728,7 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		Resellers:           h.cfg.Resellers,
 		Domains:             h.cfg.Domains,
 		DockerApps:          h.cfg.DockerApps,
+		WebDomainAliases:    h.cfg.WebDomainAliases,
 		DomainTeardowns:     h.cfg.DomainTeardowns,
 		UserTeardowns:       h.cfg.UserTeardowns,
 		PortAllocations:     h.cfg.PortAllocations,

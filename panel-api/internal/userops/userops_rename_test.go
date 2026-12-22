@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -445,15 +446,34 @@ func (a *cascadeAgent) snapshot() []string {
 
 type cascadeTeardowns struct {
 	repository.UserTeardownRepository
+	mu                    sync.Mutex
 	deleteAndEnsureCalled bool
-	doneOnce              sync.Once
-	done                  chan struct{} // closed by the async goroutine's last step (Delete or MarkAttempt)
+	contain               *repository.TeardownContainment
+	events                []string
+	// closeOnDelete: the tombstone Delete is the goroutine's last step (an
+	// uncontained delete); otherwise the test closes done from the last step
+	// it expects (the Apply of a contained one), and MarkAttempt always does.
+	closeOnDelete bool
+	doneOnce      sync.Once
+	done          chan struct{}
 }
 
 func (r *cascadeTeardowns) finish() {
 	if r.done != nil {
 		r.doneOnce.Do(func() { close(r.done) })
 	}
+}
+
+func (r *cascadeTeardowns) event(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, name)
+}
+
+func (r *cascadeTeardowns) eventList() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.events...)
 }
 
 // waitDone waits for the async teardown goroutine to finish.
@@ -466,16 +486,23 @@ func (r *cascadeTeardowns) waitDone(t *testing.T) {
 	}
 }
 
-func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32, _ *repository.TeardownContainment) error {
+func (r *cascadeTeardowns) DeleteUserAndEnsure(_ context.Context, _, _ string, _ uint32, c *repository.TeardownContainment) error {
+	r.mu.Lock()
 	r.deleteAndEnsureCalled = true
+	r.contain = c
+	r.mu.Unlock()
 	return nil
 }
 
 func (r *cascadeTeardowns) Delete(_ context.Context, _ string) error {
-	r.finish()
+	r.event("tombstone_delete")
+	if r.closeOnDelete {
+		r.finish()
+	}
 	return nil
 }
 func (r *cascadeTeardowns) MarkAttempt(_ context.Context, _ string, _ string) error {
+	r.event("mark_attempt")
 	r.finish()
 	return nil
 }
@@ -593,6 +620,8 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 	agent := &cascadeAgent{} // no failures
 
 	err := DeleteCascade(context.Background(), Deps{
+		Domains:             &cascadeDomains{},
+		WebDomainAliases:    &cascadeAliases{},
 		Users:               delUsers,
 		Agent:               agent,
 		AccountContainments: contRepo,
@@ -601,7 +630,9 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 			applyCalls++
 			deleteSeen = calledMethod(agent.snapshot(), "user.delete")
 			applyMu.Unlock()
+			teardowns.event("apply")
 			close(applyDone)
+			teardowns.finish() // Apply is the goroutine's last step for a contained user
 			return nil
 		},
 		UserTeardowns: teardowns,
@@ -628,6 +659,11 @@ func TestDeleteCascade_AsyncContained_ApplyInsideGoroutineAfterTeardown(t *testi
 	if !seen {
 		t.Fatal("Apply ran before user.delete: the account must stay contained until it is gone")
 	}
+	// The tombstone is deleted first, so the apply already drops the account
+	// from the lists; the other order leaves it contained until the next pass.
+	if ev := teardowns.eventList(); len(ev) != 2 || ev[0] != "tombstone_delete" || ev[1] != "apply" {
+		t.Fatalf("goroutine order = %v, want [tombstone_delete apply]", ev)
+	}
 }
 
 func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
@@ -651,6 +687,8 @@ func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
 	}
 
 	err := DeleteCascade(context.Background(), Deps{
+		Domains:             &cascadeDomains{},
+		WebDomainAliases:    &cascadeAliases{},
 		Users:               delUsers,
 		Agent:               agent,
 		AccountContainments: contRepo,
@@ -685,7 +723,7 @@ func TestDeleteCascade_AsyncContained_TeardownFailNoApply(t *testing.T) {
 func TestDeleteCascade_AsyncUncontainedNoApply(t *testing.T) {
 	contRepo := &cascadeContainmentRepo{} // no row — not contained
 	applyCalls := 0
-	teardowns := &cascadeTeardowns{done: make(chan struct{})}
+	teardowns := &cascadeTeardowns{done: make(chan struct{}), closeOnDelete: true}
 
 	target := &models.User{
 		ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001),
@@ -714,7 +752,125 @@ func TestDeleteCascade_AsyncUncontainedNoApply(t *testing.T) {
 		t.Fatalf("async path must Get the containment row even for uncontained, got %d calls", contRepo.getCalls)
 	}
 	teardowns.waitDone(t)
+	if teardowns.contain != nil {
+		t.Fatalf("an uncontained delete must pass a nil containment, got %+v", teardowns.contain)
+	}
 	if applyCalls != 0 {
 		t.Fatalf("ApplyContainment must NOT run for uncontained user, got %d calls", applyCalls)
+	}
+}
+
+// fakes for the tombstone-carrying delete tests
+
+type cascadeDomains struct {
+	repository.DomainRepository
+	mu    sync.Mutex
+	calls int
+	list  []models.Domain
+	err   error
+}
+
+// ListByUserID returns the domains on the first call (the name collection at
+// the top of the delete) and none after, so the domain cascade has nothing to
+// delete.
+func (d *cascadeDomains) ListByUserID(_ context.Context, _ string, _ repository.ListOptions) ([]models.Domain, int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls++
+	if d.err != nil {
+		return nil, 0, d.err
+	}
+	if d.calls > 1 {
+		return nil, 0, nil
+	}
+	return d.list, int64(len(d.list)), nil
+}
+
+type cascadeAliases struct {
+	repository.WebDomainAliasRepository
+	byDomain map[string][]string
+}
+
+func (a *cascadeAliases) ListHostnamesByDomainID(_ context.Context, id string) ([]string, error) {
+	return a.byDomain[id], nil
+}
+
+func runAsyncContainedDelete(t *testing.T, row *models.AccountContainment, getErr error, d Deps) (*cascadeTeardowns, *cascadeAgent, error) {
+	t.Helper()
+	teardowns := &cascadeTeardowns{done: make(chan struct{})}
+	agent := &cascadeAgent{}
+	d.Users = &cascadeDeleteUsers{}
+	d.Agent = agent
+	d.UserTeardowns = teardowns
+	if getErr != nil {
+		d.AccountContainments = &cascadeContainmentErrRepo{err: getErr}
+	} else {
+		d.AccountContainments = &cascadeContainmentRepo{row: row}
+	}
+	d.ApplyContainment = func(context.Context) []string { teardowns.finish(); return nil }
+	target := &models.User{ID: "u1", Username: strptr("testuser"), LinuxUID: uidptr(1001)}
+	err := DeleteCascade(context.Background(), d, DeleteDeps{SyncOSTeardown: false}, target, "admin-actor")
+	return teardowns, agent, err
+}
+
+type cascadeContainmentErrRepo struct {
+	repository.AccountContainmentRepository
+	err error
+}
+
+func (r *cascadeContainmentErrRepo) Get(context.Context, string) (*models.AccountContainment, error) {
+	return nil, r.err
+}
+
+func TestDeleteCascade_AsyncContained_TombstoneCarriesEgressAndMailNames(t *testing.T) {
+	row := &models.AccountContainment{UserID: "u1", Reason: "malware", Source: "auto", Egress: true, Mail: true}
+	teardowns, _, err := runAsyncContainedDelete(t, row, nil, Deps{
+		Domains:          &cascadeDomains{list: []models.Domain{{ID: "d1", Name: "Shop.Example.com"}}},
+		WebDomainAliases: &cascadeAliases{byDomain: map[string][]string{"d1": {"www.shop.example.com"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	teardowns.waitDone(t)
+	c := teardowns.contain
+	if c == nil || !c.Egress {
+		t.Fatalf("tombstone containment = %+v, want egress", c)
+	}
+	want := []string{"shop.example.com", "www.shop.example.com"}
+	if !reflect.DeepEqual(c.MailDomains, want) {
+		t.Fatalf("tombstone mail names = %v, want %v", c.MailDomains, want)
+	}
+}
+
+func TestDeleteCascade_AsyncContained_MailNameFailureAbortsBeforeAnyChange(t *testing.T) {
+	row := &models.AccountContainment{UserID: "u1", Reason: "malware", Source: "auto", Egress: true, Mail: true}
+	teardowns, agent, err := runAsyncContainedDelete(t, row, nil, Deps{
+		Domains:          &cascadeDomains{err: errors.New("db down")},
+		WebDomainAliases: &cascadeAliases{},
+	})
+	if !errors.Is(err, ErrInternal) || !strings.Contains(err.Error(), "could not record the contained mail domains; retry the delete") {
+		t.Fatalf("err = %v", err)
+	}
+	if teardowns.deleteAndEnsureCalled || len(agent.snapshot()) != 0 {
+		t.Fatalf("the delete changed something: tombstone=%v agent=%v", teardowns.deleteAndEnsureCalled, agent.snapshot())
+	}
+}
+
+func TestDeleteCascade_AsyncContained_MailWithoutAliasRepoAborts(t *testing.T) {
+	row := &models.AccountContainment{UserID: "u1", Reason: "malware", Source: "auto", Mail: true}
+	teardowns, _, err := runAsyncContainedDelete(t, row, nil, Deps{Domains: &cascadeDomains{}})
+	if err == nil || teardowns.deleteAndEnsureCalled {
+		t.Fatalf("a delete without the alias repository must stop, err=%v tombstone=%v", err, teardowns.deleteAndEnsureCalled)
+	}
+}
+
+func TestDeleteCascade_AsyncContained_UnreadableRowCountsAsContainedEgress(t *testing.T) {
+	teardowns, _, err := runAsyncContainedDelete(t, nil, errors.New("db down"), Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	teardowns.waitDone(t)
+	if c := teardowns.contain; c == nil || !c.Egress || len(c.MailDomains) != 0 {
+		t.Fatalf("tombstone containment = %+v, want egress and no mail names", c)
 	}
 }

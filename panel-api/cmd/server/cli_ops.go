@@ -98,21 +98,7 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 	if sharedCfg.Auth.Kratos.PublicURL != "" {
 		kc = kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 	}
-	deps := userops.Deps{
-		AccountContainments: repository.NewAccountContainmentRepository(sharedDB),
-		AppSecSync:          cliAppSecSync,
-		Users:               users,
-		Packages:            repository.NewPackageRepository(sharedDB),
-		Resellers:           repository.NewResellerRepository(sharedDB),
-		Domains:             domainRepoFromDB(),
-		DockerApps:          repository.NewDockerAppRepository(sharedDB),
-		DomainTeardowns:     repository.NewDomainTeardownRepository(sharedDB),
-		UserTeardowns:       repository.NewUserTeardownRepository(sharedDB),
-		PortAllocations:     repository.NewPortAllocationRepository(sharedDB),
-		Agent:               caller,
-		KratosClient:        kc,
-		Log:                 slog.Default(),
-	}
+	deps := cliUserDeleteDeps(users, caller, kc)
 	deleteDeps := cliDeleteDeps()
 	deleteDeps.CronJobs = repository.NewCronJobRepository(sharedDB)
 	// purgeHome is always true for `jabali user delete` (destructive by
@@ -256,4 +242,27 @@ func deleteDomainDirect(ctx context.Context, domainID string) (d *models.Domain,
 		return nil, false, fmt.Errorf("delete domain: %w", err)
 	}
 	return d, teardownPending, nil
+}
+
+// cliUserDeleteDeps is the userops dependency set the CLI user delete runs
+// the cascade with. A field left nil here is a delete step silently skipped
+// (the C2b-1 alias list for a contained account's tombstone, for one), so
+// TestCLIUserDeleteDepsWired pins the ones a delete needs.
+func cliUserDeleteDeps(users repository.UserRepository, caller userops.AgentCaller, kc *kratosclient.Client) userops.Deps {
+	return userops.Deps{
+		AccountContainments: repository.NewAccountContainmentRepository(sharedDB),
+		AppSecSync:          cliAppSecSync,
+		Users:               users,
+		Packages:            repository.NewPackageRepository(sharedDB),
+		Resellers:           repository.NewResellerRepository(sharedDB),
+		Domains:             domainRepoFromDB(),
+		DockerApps:          repository.NewDockerAppRepository(sharedDB),
+		WebDomainAliases:    repository.NewWebDomainAliasRepository(sharedDB),
+		DomainTeardowns:     repository.NewDomainTeardownRepository(sharedDB),
+		UserTeardowns:       repository.NewUserTeardownRepository(sharedDB),
+		PortAllocations:     repository.NewPortAllocationRepository(sharedDB),
+		Agent:               caller,
+		KratosClient:        kc,
+		Log:                 slog.Default(),
+	}
 }

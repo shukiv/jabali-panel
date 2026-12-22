@@ -20,6 +20,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbshadow"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpops"
@@ -457,7 +458,65 @@ func suspendResellerForDelete(ctx context.Context, d Deps, target *models.User) 
 	return false, err
 }
 
+// containmentForDelete reports whether the target is contained and, when the
+// async delete will write a teardown tombstone, the containment the tombstone
+// carries. An unreadable row counts as contained (fail safe: egress on, no
+// mail names). A row holding mail needs the account's mail names, built with
+// the reconciler's builder; failing to build them returns an error so the
+// delete stops before anything is changed.
+func containmentForDelete(ctx context.Context, d Deps, dd DeleteDeps, target *models.User) (bool, *repository.TeardownContainment, error) {
+	if target == nil || d.AccountContainments == nil {
+		return false, nil, nil
+	}
+	row, err := d.AccountContainments.Get(ctx, target.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil, nil
+	}
+	if err != nil {
+		logWarn(d, "cascade delete: check containment — treating the account as contained", "user_id", target.ID, "err", err)
+		row = &models.AccountContainment{UserID: target.ID, Egress: true}
+	}
+	tombstone := !dd.SyncOSTeardown && target.Username != nil && *target.Username != "" && target.LinuxUID != nil
+	if !tombstone {
+		return true, nil, nil
+	}
+	contain := &repository.TeardownContainment{Egress: row.Egress}
+	if row.Mail {
+		var names []string
+		var leftOut []string
+		var nErr error
+		if d.Domains == nil || d.WebDomainAliases == nil {
+			nErr = errors.New("domain or alias repository is not wired")
+		} else {
+			names, leftOut, nErr = containops.MailDomainNames(ctx, containops.MailNameDeps{
+				Domains: d.Domains, Aliases: d.WebDomainAliases, Log: d.Log,
+			}, []string{target.ID})
+		}
+		if nErr != nil {
+			logError(d, "cascade delete: could not collect the contained mail domains — delete not started",
+				"user_id", target.ID, "err", nErr)
+			return false, nil, fmt.Errorf("%w: containment: could not record the contained mail domains; retry the delete (%v)", ErrInternal, nErr)
+		}
+		for _, lo := range leftOut {
+			logWarn(d, "cascade delete: contained mail domain left out of the tombstone", "user_id", target.ID, "name", lo)
+		}
+		contain.MailDomains = names
+	}
+	return true, contain, nil
+}
+
 func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.User, actor string) error {
+	// C2a/C2b-1: read the containment row before anything is changed. The FK
+	// cascade deletes it with the user row, so the async path copies what it
+	// holds onto the teardown tombstone: the account stays contained until its
+	// Linux account is gone. The mail names are collected here, before the
+	// domain cascade below deletes the domains they come from. A mail-name
+	// failure aborts the delete while nothing has been touched.
+	wasContained, tombstone, cErr := containmentForDelete(ctx, d, dd, target)
+	if cErr != nil {
+		return cErr
+	}
+
 	// The reseller's own packages go first, before any teardown below: their
 	// owner foreign key is RESTRICT, so a package left behind would fail the
 	// row delete after the account's files and services are already gone.
@@ -801,24 +860,6 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		return &DBCleanupError{Objects: undropped}
 	}
 
-	// C2a: check whether the user was contained before any row change, so
-	// ApplyContainment runs after the row is deleted (FK cascade removes the
-	// containment row). The sync path runs RemoveOSAccount first while the row
-	// still exists; a failure keeps the row untouched and returns
-	// *OSTeardownError. The async path enqueues a teardown and schedules
-	// ApplyContainment inside the goroutine after it succeeds.
-	var wasContained bool
-	if d.AccountContainments != nil {
-		if _, cErr := d.AccountContainments.Get(ctx, target.ID); cErr == nil {
-			wasContained = true
-		} else if !errors.Is(cErr, repository.ErrNotFound) {
-			// Fail safe: an unreadable row counts as contained, so the
-			// lists are re-applied once the account is gone.
-			logWarn(d, "cascade delete: check containment", "user_id", id, "err", cErr)
-			wasContained = true
-		}
-	}
-
 	// Always-destructive OS teardown — the operator chose delete; the
 	// cascade follows. With SyncOSTeardown it runs here, before the row
 	// delete, so a failure keeps the row as the handle to run the delete
@@ -852,7 +893,7 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		if d.UserTeardowns == nil {
 			return fmt.Errorf("%w: user teardown repository is not wired", ErrInternal)
 		}
-		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID, nil); err != nil {
+		if err := d.UserTeardowns.DeleteUserAndEnsure(ctx, id, username, *target.LinuxUID, tombstone); err != nil {
 			return fmt.Errorf("%w: delete user row and queue OS teardown: %v", ErrInternal, err)
 		}
 	} else if err := d.Users.Delete(ctx, id); err != nil {
@@ -881,6 +922,11 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		go func() {
 			err := RemoveOSAccount(context.Background(), agentRef, username, uid, osTeardownSyncTimeout)
 			if err == nil {
+				// The tombstone goes first, so the apply below already
+				// drops the account from the containment lists.
+				if derr := repo.Delete(context.Background(), username); derr != nil {
+					logWarn(d, "user teardown tombstone delete failed", "username", username, "err", derr)
+				}
 				if userWasContained && applyFn != nil {
 					actx, acancel := context.WithTimeout(context.Background(), 2*time.Minute)
 					warns := applyFn(actx)
@@ -889,9 +935,6 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 						logWarn(d, "cascade delete: containment apply after async OS teardown",
 							"user_id", id, "warning", w)
 					}
-				}
-				if derr := repo.Delete(context.Background(), username); derr != nil {
-					logWarn(d, "user teardown tombstone delete failed", "username", username, "err", derr)
 				}
 				return
 			}
