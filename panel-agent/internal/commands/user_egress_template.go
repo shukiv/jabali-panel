@@ -519,9 +519,10 @@ func writeUserChain(b *strings.Builder, u EgressUser, d EgressDefaults) {
 		b.WriteString("    ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset\n")
 		b.WriteString("    ip daddr 127.0.0.0/8 accept\n")
 		b.WriteString("    ip6 daddr ::1 accept\n")
-		if d.FTPPassive[0] > 0 {
-			fmt.Fprintf(b, "    tcp sport %d-%d ct direction reply accept\n", d.FTPPassive[0], d.FTPPassive[1])
-		}
+		// No FTP passive accept: a contained process could listen on a free
+		// port in the passive range, and a reply-direction accept would let
+		// an attacker's connection in — a bind shell / C2 channel. Plain FTP
+		// data stops while contained; SFTP and SSH keep working.
 		fmt.Fprintf(b, "    limit rate 5/minute log prefix \"jabali-egress-contain-%s \" group 0\n", u.Username)
 		fmt.Fprintf(b, "    meta l4proto tcp counter name user_%s_drops reject with tcp reset\n", u.Username)
 		fmt.Fprintf(b, "    counter name user_%s_drops reject with icmpx type admin-prohibited\n", u.Username)

@@ -34,18 +34,20 @@ func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 	smtpV6 := strings.Index(chain, "ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset")
 	lb4Accept := strings.Index(chain, "ip daddr 127.0.0.0/8 accept")
 	lb6Accept := strings.Index(chain, "ip6 daddr ::1 accept")
-	ftp := strings.Index(chain, "tcp sport 40000-40100 ct direction reply accept")
 	logPrefix := strings.Index(chain, `log prefix "jabali-egress-contain-mallory `)
 	counterTCP := strings.Index(chain, "meta l4proto tcp counter name user_mallory_drops reject with tcp reset")
 	counterICMP := strings.Index(chain, "counter name user_mallory_drops reject with icmpx type admin-prohibited")
 
-	order := []int{dns53, tcp53, smtpV4, smtpV6, lb4Accept, lb6Accept, ftp, logPrefix, counterTCP, counterICMP}
+	order := []int{dns53, tcp53, smtpV4, smtpV6, lb4Accept, lb6Accept, logPrefix, counterTCP, counterICMP}
 	for i := range order {
 		require.True(t, order[i] >= 0, "missing rule at position %d in chain:\n%s", i, chain)
 	}
 	for i := 1; i < len(order); i++ {
 		require.Less(t, order[i-1], order[i], "rule %d must come before rule %d", i-1, i)
 	}
+
+	// NO FTP passive accept (contained processes must not have a reply-direction accept).
+	require.NotContains(t, chain, "ct direction reply")
 
 	// NO default ports (not referenced from the contained chain).
 	require.NotContains(t, chain, "@default_ports_tcp")
@@ -57,7 +59,7 @@ func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 	require.NotContains(t, chain, "203.0.113.0/24")
 	// NO ping.
 	require.NotContains(t, chain, "echo-request")
-	// NO ct state.
+	// NO ct state besides ct direction reply (which is also excluded above).
 	require.NotContains(t, chain, "ct state")
 }
 
@@ -133,14 +135,15 @@ func TestRenderEgressNFT_ContainedNoDefaultPortsNoExtraNoPingNoCTState(t *testin
 	require.NotContains(t, out, "ct state")
 }
 
-func TestRenderEgressNFT_ContainedFTPPassiveWhenSet(t *testing.T) {
+func TestRenderEgressNFT_ContainedNoFTPPassiveEvenWhenSet(t *testing.T) {
 	always := func(string) bool { return true }
 	d := CanonicalDefaults()
 	d.FTPPassive = [2]int{40000, 40100}
 	users := []EgressUser{{Username: "mallory", State: "contained", UID: 5001}}
 	out := RenderEgressNFT(users, d, nil, always)
 
-	require.Contains(t, out, "tcp sport 40000-40100 ct direction reply accept")
+	require.NotContains(t, out, "ct direction reply")
+	require.NotContains(t, out, "tcp sport 40000-40100")
 }
 
 func TestRenderEgressNFT_ContainedNoFTPWhenNotSet(t *testing.T) {
