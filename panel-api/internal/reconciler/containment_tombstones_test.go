@@ -437,3 +437,43 @@ func TestContainmentResolver_EmptyAgentBodyIsUnreadableAndNotStored(t *testing.T
 		t.Fatalf("the unreadable answer must not store the sum; the next pass sends again (got %d calls)", n)
 	}
 }
+
+type tombAliasRepo struct {
+	repository.WebDomainAliasRepository
+	byHost map[string]bool
+	err    error
+}
+
+func (a *tombAliasRepo) FindByHostname(_ context.Context, host string) (*models.WebDomainAlias, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	if a.byHost[host] {
+		return &models.WebDomainAlias{Hostname: host}, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func TestContainmentTombstone_MailNameHeldAsAnotherTenantsAliasIsNotHeld(t *testing.T) {
+	row := models.UserTeardown{Username: "alice", LinuxUID: 1001, ContainMailDomains: []string{"a.example", "www.b.example"}}
+	f := newTombFixture(t, []models.UserTeardown{row}, nil)
+	f.r.webDomainAliases = &tombAliasRepo{byHost: map[string]bool{"www.b.example": true}}
+
+	f.r.ApplyContainment(context.Background())
+
+	if got := f.mailDomains(t); len(got) != 1 || got[0] != "a.example" {
+		t.Fatalf("mail list = %v, want only a.example", got)
+	}
+}
+
+func TestContainmentTombstone_AliasLookupErrorSendsNoMailList(t *testing.T) {
+	row := models.UserTeardown{Username: "alice", LinuxUID: 1001, ContainMailDomains: []string{"a.example"}}
+	f := newTombFixture(t, []models.UserTeardown{row}, nil)
+	f.r.webDomainAliases = &tombAliasRepo{err: errors.New("db down")}
+
+	warns := f.r.ApplyContainment(context.Background())
+
+	if _, n := f.agent.last("mail.contained.sync"); n != 0 || !hasWarning(warns, "mail_hold_not_applied") {
+		t.Fatalf("calls=%d warns=%v", n, warns)
+	}
+}

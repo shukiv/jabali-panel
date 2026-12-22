@@ -165,12 +165,13 @@ func (r *Reconciler) mailTombstoneNames(ctx context.Context, t containTombstones
 			if r.domains == nil {
 				return nil, leftOut, errors.New("domain repository not wired")
 			}
-			if _, fErr := r.domains.FindByName(ctx, name); fErr == nil {
+			live, lErr := r.tombstoneNameHasLiveOwner(ctx, name)
+			if lErr != nil {
+				return nil, leftOut, lErr
+			}
+			if live {
 				r.log.Info("containment: tombstone mail domain has a live owner — left out", "name", name)
 				delete(seen, name)
-				continue
-			} else if !errors.Is(fErr, repository.ErrNotFound) {
-				return nil, leftOut, fmt.Errorf("look up tombstone domain %s: %w", name, fErr)
 			}
 		}
 	}
@@ -179,4 +180,24 @@ func (r *Reconciler) mailTombstoneNames(ctx context.Context, t containTombstones
 	}
 	sort.Strings(names)
 	return names, leftOut, nil
+}
+
+// tombstoneNameHasLiveOwner reports whether a live domain row or a live alias
+// holds the name. The deleted account's own rows are gone, so a live one is
+// another tenant's.
+func (r *Reconciler) tombstoneNameHasLiveOwner(ctx context.Context, name string) (bool, error) {
+	if _, err := r.domains.FindByName(ctx, name); err == nil {
+		return true, nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return false, fmt.Errorf("look up tombstone domain %s: %w", name, err)
+	}
+	if r.webDomainAliases == nil {
+		return false, nil
+	}
+	if _, err := r.webDomainAliases.FindByHostname(ctx, name); err == nil {
+		return true, nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return false, fmt.Errorf("look up tombstone alias %s: %w", name, err)
+	}
+	return false, nil
 }
