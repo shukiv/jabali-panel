@@ -181,6 +181,7 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		if err := writeAtomic(containResolverPolicyPath, policyContent, 0644); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write dbus policy: %v", err)}
 		}
+		markContainReloadPending(true, false)
 	}
 
 	// Step 4: Drop-in and script.
@@ -193,6 +194,7 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		if err := writeAtomic(containResolverDropinPath, dropinContent, 0644); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write dropin: %v", err)}
 		}
+		markContainReloadPending(false, true)
 		dropinChanged = true
 	}
 
@@ -241,6 +243,19 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 		return &resp, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl failed: %v", aclErr)}
 	}
 	return &resp, nil
+}
+
+// markContainReloadPending marks a reload as owed right after its file was written, so an
+// early return before the reload step cannot lose it. daemon/dbus select which flag to set.
+func markContainReloadPending(dbus, daemon bool) {
+	containReloadMu.Lock()
+	if dbus {
+		containDBusReloadPending = true
+	}
+	if daemon {
+		containDaemonReloadPending = true
+	}
+	containReloadMu.Unlock()
 }
 
 func readContainList() []uint32 {

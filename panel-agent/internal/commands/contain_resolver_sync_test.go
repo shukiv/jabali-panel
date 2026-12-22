@@ -957,3 +957,25 @@ func TestContainResolverSync_SetfaclRemoveError(t *testing.T) {
 	_, de := os.Stat(containResolverDropinPath)
 	assert.NoError(t, de, "dropin should be written even when setfacl -x fails")
 }
+
+func TestContainResolverSync_EarlyReturnAfterWriteKeepsReloadPending(t *testing.T) {
+	calls, _ := setupContainReloadTest(t)
+
+	// Script dir cannot be created (parent is a regular file): sync returns after the policy and drop-in writes.
+	blocker := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(blocker, nil, 0600))
+	realScriptDir, realScriptPath := containResolverScriptDir, containResolverScriptPath
+	containResolverScriptDir = filepath.Join(blocker, "jabali")
+	containResolverScriptPath = filepath.Join(containResolverScriptDir, "acl")
+	_, ae := callContainResolverSync(t, containReloadAlice)
+	require.NotNil(t, ae)
+	assert.Equal(t, 0, countCalls(*calls, "ReloadConfig"), "early return skipped the reload")
+
+	containResolverScriptDir, containResolverScriptPath = realScriptDir, realScriptPath
+	*calls = nil
+	resp, ae := callContainResolverSync(t, containReloadAlice)
+	require.Nil(t, ae)
+	assert.False(t, resp.DBusChanged)
+	assert.Equal(t, 1, countCalls(*calls, "ReloadConfig"))
+	assert.Equal(t, 1, countCalls(*calls, "systemctl daemon-reload"))
+}
