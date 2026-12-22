@@ -2542,6 +2542,91 @@ paths:
                 enabled: { type: boolean }
       responses: { "200": { description: OK } }
 
+  /admin/security/malware/backup-restore/plan:
+    post:
+      tags: [Malware]
+      summary: Plan restoring flagged files from clean backups
+      description: >
+        Resolves quarantine and event ids into paths, finds candidate
+        account backups that ran before each path was flagged, and asks
+        the agent to stage and scan backup copies. The plan expires after
+        30 minutes. Returns per-path outcomes: restore (a clean copy is
+        kept), already_this_copy (the newest clean copy matches disk),
+        no_clean_copy (no backup gave a clean copy), or refused.
+
+        skipped_destinations lists candidate jobs whose backup destination
+        was unavailable or whose password could not be unsealed (with
+        reasons destination_unavailable or password_unavailable).
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quarantine_ids, event_ids]
+              properties:
+                quarantine_ids:
+                  type: array
+                  items: { type: string }
+                event_ids:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200": { description: Plan created }
+        "400": { description: invalid_request | backup_restore_one_account | record_not_restorable | too_many_paths }
+        "404": { description: record_not_found | user_not_found }
+        "409": { description: backup_restore_busy | user_not_provisioned }
+        "422": { description: backup_restore_refused | backup_restore_failed | backup_restore_timeout }
+
+  /admin/security/malware/backup-restore/apply:
+    post:
+      tags: [Malware]
+      summary: Apply a backup-restore plan
+      description: >
+        Writes the kept clean copies from a plan to the target files,
+        storing the originals first for undo. Each file is replaced only
+        if it is still in the state the plan saw.
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, plan_id]
+              properties:
+                user_id: { type: string }
+                plan_id: { type: string }
+      responses:
+        "200": { description: Apply complete }
+        "400": { description: invalid_request }
+        "404": { description: user_not_found }
+        "409": { description: backup_restore_busy | user_not_provisioned }
+        "422": { description: backup_restore_refused | backup_restore_failed | backup_restore_timeout }
+
+  /admin/security/malware/backup-restore/undo:
+    post:
+      tags: [Malware]
+      summary: Undo a backup-restore run
+      description: >
+        Puts back what an apply stored (or removes what it created),
+        each only if the file is still in the state apply left it.
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, run_id]
+              properties:
+                user_id: { type: string }
+                run_id: { type: string }
+      responses:
+        "200": { description: Undo complete }
+        "400": { description: invalid_request }
+        "404": { description: user_not_found }
+        "409": { description: backup_restore_busy | user_not_provisioned }
+        "422": { description: backup_restore_refused | backup_restore_failed | backup_restore_timeout }
+
 
   # --- CrowdSec ---
 

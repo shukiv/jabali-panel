@@ -1545,14 +1545,17 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			if deps.MalwareQuarantine != nil && deps.MalwareEvents != nil &&
 				deps.MalwareSettings != nil && deps.YARARules != nil {
 				api.RegisterSecurityMalwareRoutes(v1, api.SecurityMalwareHandlerConfig{
-					Agent:      deps.Agent,
-					Quarantine: deps.MalwareQuarantine,
-					Events:     deps.MalwareEvents,
-					Settings:   deps.MalwareSettings,
-					YARARules:  deps.YARARules,
-					Users:      deps.Users,
-					UserScans:  deps.MalwareUserScans,
-					Log:        deps.Log,
+					Agent:              deps.Agent,
+					Quarantine:         deps.MalwareQuarantine,
+					Events:             deps.MalwareEvents,
+					Settings:           deps.MalwareSettings,
+					YARARules:          deps.YARARules,
+					Users:              deps.Users,
+					UserScans:          deps.MalwareUserScans,
+					Log:                deps.Log,
+					BackupJobs:         deps.BackupJobs,
+					BackupDestinations: deps.BackupDestinations,
+					SSOKey:             deps.SSOKey,
 				})
 			}
 		}

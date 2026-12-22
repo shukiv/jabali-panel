@@ -3776,6 +3776,43 @@ jabali malware quarantine restore <id> [flags]
 
 - `--reason` — why the file is being restored (required, min 5 chars)
 
+#### `jabali malware restore-from-backup`
+
+Restore flagged files from clean backups (plan → apply → undo)
+
+```
+jabali malware restore-from-backup
+```
+
+##### `jabali malware restore-from-backup apply`
+
+Apply a backup-restore plan
+
+```
+jabali malware restore-from-backup apply <user-id> <plan-id>
+```
+
+##### `jabali malware restore-from-backup plan`
+
+Plan a restore of flagged files from backups (--quarantine <id,...> --event <id,...>)
+
+```
+jabali malware restore-from-backup plan [flags]
+```
+
+**Flags:**
+
+- `--event` — comma-separated event ids
+- `--quarantine` — comma-separated quarantine record ids
+
+##### `jabali malware restore-from-backup undo`
+
+Undo a backup-restore run
+
+```
+jabali malware restore-from-backup undo <user-id> <run-id>
+```
+
 #### `jabali malware scan`
 
 Start a malware scan of a path or a user's home

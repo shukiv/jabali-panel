@@ -242,8 +242,8 @@ func TestBackupJob_ListRuns_UserAndDestination(t *testing.T) {
 
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(DISTINCT run_id) FROM backup_jobs WHERE run_id IS NOT NULL")).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
-	mock.ExpectQuery(`(?s)CASE WHEN COUNT\(DISTINCT user_id\) = 1 THEN MAX\(user_id\) END\s+AS user_id.*` +
-		`CASE WHEN COUNT\(DISTINCT COALESCE\(destination_id, ''\)\) = 1 THEN MAX\(destination_id\) END\s+AS destination_id.*` +
+	mock.ExpectQuery(`(?s)CASE WHEN COUNT\(DISTINCT user_id\) = 1 THEN MAX\(user_id\) END\s+AS user_id.*`+
+		`CASE WHEN COUNT\(DISTINCT COALESCE\(destination_id, ''\)\) = 1 THEN MAX\(destination_id\) END\s+AS destination_id.*`+
 		`COUNT\(DISTINCT COALESCE\(destination_id, ''\)\)\s+AS destinations.*GROUP BY run_id`).
 		WithArgs(50, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"run_id", "kind", "user_id", "destination_id", "destinations"}).
@@ -296,5 +296,42 @@ func TestBackupJob_MarkCancelledIfActive_GuardsOnActiveStatus(t *testing.T) {
 	ok, err = repo.MarkCancelledIfActive(context.Background(), "j2", "cancelled by an administrator")
 	require.NoError(t, err)
 	require.False(t, ok, "a job that already ended is not sealed")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// MUST 3: bounded backup-job queries — ListAccountBackupsBefore accepts a
+// limit and passes it to the DB.
+func TestBackupJob_ListAccountBackupsBefore_Limited(t *testing.T) {
+	db, mock, raw := newMockBackupDB(t)
+	defer raw.Close()
+	repo := NewBackupJobRepository(db)
+
+	cutoff := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery("SELECT \\* FROM `backup_jobs` WHERE user_id = \\? AND kind = \\? AND status IN \\(\\?,\\?\\) AND snapshot_id != '' AND created_at < \\? ORDER BY created_at DESC LIMIT \\?").
+		WithArgs("userA", models.BackupJobKindAccountBackup,
+			models.BackupJobStatusSucceeded, models.BackupJobStatusPartial, cutoff, 5).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("j1").AddRow("j2"))
+
+	rows, err := repo.ListAccountBackupsBefore(context.Background(), "userA", cutoff, 5)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// MUST 3: limit=0 means no limit — used by existing callers that don't cap.
+func TestBackupJob_ListAccountBackupsBefore_NoLimit(t *testing.T) {
+	db, mock, raw := newMockBackupDB(t)
+	defer raw.Close()
+	repo := NewBackupJobRepository(db)
+
+	cutoff := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery("SELECT \\* FROM `backup_jobs` WHERE user_id = \\? AND kind = \\? AND status IN \\(\\?,\\?\\) AND snapshot_id != '' AND created_at < \\? ORDER BY created_at DESC").
+		WithArgs("userA", models.BackupJobKindAccountBackup,
+			models.BackupJobStatusSucceeded, models.BackupJobStatusPartial, cutoff).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("j1"))
+
+	rows, err := repo.ListAccountBackupsBefore(context.Background(), "userA", cutoff, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
