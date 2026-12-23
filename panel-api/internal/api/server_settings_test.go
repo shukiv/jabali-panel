@@ -718,3 +718,42 @@ func TestServerSettingsPatch_TenantBackupCron_Invalid(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &respBody))
 	assert.Equal(t, "invalid_cron", respBody["error"])
 }
+
+func patchAdminEmail(t *testing.T, stored string, payload map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	mockRepo := &mockServerSettingsRepo{}
+	mockRepo.getResult = &models.ServerSettings{ID: 1, Hostname: "good.example.com", PublicIPv4: "192.0.2.1", AdminEmail: stored, SSHPort: 22}
+	r := settingsRouter(true, mockRepo, agent.NewMockClient())
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+// GH #2942: a new or changed admin email must be fully qualified; a stored bad
+// one never blocks saving other settings.
+func TestServerSettingsPatch_AdminEmailMustBeFullyQualified(t *testing.T) {
+	t.Parallel()
+	rec := patchAdminEmail(t, "ops@example.com", map[string]any{"admin_email": "admin@pickinteri-jabali"})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "invalid_settings", body["error"])
+	assert.Equal(t, "admin_email: must be a fully qualified address (user@domain.tld)", body["detail"])
+}
+
+func TestServerSettingsPatch_StoredUnqualifiedAdminEmailDoesNotBlockOtherSaves(t *testing.T) {
+	t.Parallel()
+	rec := patchAdminEmail(t, "admin@pickinteri-jabali", map[string]any{"panel_brand_text": "Acme"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = patchAdminEmail(t, "admin@pickinteri-jabali", map[string]any{"admin_email": "admin@pickinteri-jabali", "panel_brand_text": "Acme"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+func TestServerSettingsPatch_AdminEmailBadToGoodSaves(t *testing.T) {
+	t.Parallel()
+	rec := patchAdminEmail(t, "admin@pickinteri-jabali", map[string]any{"admin_email": "ops@example.com"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}

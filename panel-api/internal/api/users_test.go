@@ -1304,17 +1304,21 @@ func TestUsers_List_ContainedReadErrorStill200(t *testing.T) {
 func TestUsers_Create_UnqualifiedEmailRejected(t *testing.T) {
 	t.Parallel()
 
-	repo := newMemUserRepo()
-	admin := makeUser(t, "admin@example.com", true, "adminpassword")
-	repo.seed(admin)
+	for _, addr := range []string{"alice@pickinteri-jabali", "a@b.c", "a@b.123", "a@[192.0.2.1]", "a@b.c1"} {
+		t.Run(addr, func(t *testing.T) {
+			repo := newMemUserRepo()
+			admin := makeUser(t, "admin@example.com", true, "adminpassword")
+			repo.seed(admin)
 
-	r := buildRouter(repo, &auth.AccessClaims{UserID: admin.ID, IsAdmin: true})
-	rec := doJSON(t, r, http.MethodPost, "/api/v1/users", map[string]any{
-		"email":    "alice@pickinteri-jabali",
-		"username": "alice",
-		"password": "password123",
-	})
-	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			r := buildRouter(repo, &auth.AccessClaims{UserID: admin.ID, IsAdmin: true})
+			rec := doJSON(t, r, http.MethodPost, "/api/v1/users", map[string]any{
+				"email":    addr,
+				"username": "alice",
+				"password": "password123",
+			})
+			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		})
+	}
 }
 
 func TestUsers_Patch_UnqualifiedEmailRejectedWhenChanged(t *testing.T) {

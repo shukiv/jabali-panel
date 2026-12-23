@@ -39,6 +39,10 @@ func TestReady(t *testing.T) {
 			s.AdminEmail = ""
 			return s, c, d
 		}, ErrPanelIdentityMissing},
+		{"admin email not fully qualified", func(s *models.ServerSettings, c *models.PanelCertificate, d *models.Domain) (*models.ServerSettings, *models.PanelCertificate, *models.Domain) {
+			s.AdminEmail = "admin@mx"
+			return s, c, d
+		}, ErrAdminEmailNotFullyQualified},
 		{"self-signed panel", func(s *models.ServerSettings, c *models.PanelCertificate, d *models.Domain) (*models.ServerSettings, *models.PanelCertificate, *models.Domain) {
 			c.UseLE = false
 			return s, c, d

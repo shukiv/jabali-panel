@@ -8397,8 +8397,9 @@ admin_email_stop_needed() {
 # admin_email_interactive — true when a terminal can be asked.
 admin_email_interactive() {
   [[ -z "${JABALI_NONINTERACTIVE:-}" ]] || return 1
-  if exec 3</dev/tty 2>/dev/null; then exec 3<&-; return 0; fi
-  return 1
+  # A subshell: `exec 3</dev/tty 2>/dev/null` in this shell would leave stderr
+  # on /dev/null for the rest of the install.
+  ( exec 3</dev/tty ) 2>/dev/null
 }
 
 # admin_email_preflight — runs BEFORE the installer changes anything on the host

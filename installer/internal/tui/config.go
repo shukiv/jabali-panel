@@ -6,6 +6,8 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 )
 
 // configField is one text input on the config screen, plus how it maps to an
@@ -164,8 +166,8 @@ func validateConfig(fields []configField, dnsOn bool) string {
 				return f.label + ": not a valid hostname"
 			}
 		case "JABALI_ADMIN_EMAIL":
-			if v != "" && !emailRe.MatchString(v) {
-				return f.label + ": not a valid email"
+			if v != "" && !emailaddr.FullyQualified(v) {
+				return f.label + ": not a fully qualified email (user@domain.tld)"
 			}
 		case "JABALI_ADMIN_USERNAME":
 			if v != "" && !usernameRe.MatchString(v) {
