@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -19,10 +20,34 @@ import (
 // and a containment read error refuses as well.
 func refuseDockerContained(c *gin.Context, repo repository.AccountContainmentRepository, userID *string) bool {
 	if err := containedErr(c.Request.Context(), repo, userID); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": containops.AccountContainedDetail})
+		if containRefusalIsContained(c.Request.Context(), derefUserID(userID), err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": containops.AccountContainedDetail})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		}
 		return true
 	}
 	return false
+}
+
+// containRefusalIsContained classifies a non-nil containops guard error: true
+// for ErrAccountContained (answer 409 account_contained), false for anything
+// else (answer an internal error; never say "contained" for an unread record).
+// The false case logs once with the owner and the error. The caller refuses
+// either way.
+func containRefusalIsContained(ctx context.Context, userID string, err error) bool {
+	if errors.Is(err, containops.ErrAccountContained) {
+		return true
+	}
+	slog.ErrorContext(ctx, "containment check failed: refusing", "user_id", userID, "err", err)
+	return false
+}
+
+func derefUserID(userID *string) string {
+	if userID == nil {
+		return ""
+	}
+	return *userID
 }
 
 // containedErr is the nil-safe form of containops.DockerGuard: a nil repo is an

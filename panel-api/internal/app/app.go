@@ -1580,6 +1580,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			}
 			api.RegisterBackupRoutes(v1, api.BackupHandlerConfig{
 				Agent:          deps.Agent,
+				Containments:   deps.AccountContainments,
 				Jobs:           deps.BackupJobs,
 				Destinations:   deps.BackupDestinations,
 				Users:          deps.Users,

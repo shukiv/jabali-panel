@@ -200,8 +200,8 @@ func TestDockerGuard(t *testing.T) {
 	if err := DockerGuard(ctx, repo, nil); err != nil {
 		t.Fatalf("admin app (nil owner) must pass: %v", err)
 	}
-	if err := DockerGuard(ctx, errGetter{}, &uid); !errors.Is(err, ErrAccountContained) {
-		t.Fatalf("a read error must refuse, got %v", err)
+	if err := DockerGuard(ctx, errGetter{}, &uid); !errors.Is(err, ErrContainmentUnreadable) || errors.Is(err, ErrAccountContained) {
+		t.Fatalf("a read error must refuse as unreadable, never as contained, got %v", err)
 	}
 }
 

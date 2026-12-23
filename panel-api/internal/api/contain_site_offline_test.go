@@ -37,8 +37,7 @@ func (f containFake) Get(_ context.Context, _ string) (*models.AccountContainmen
 
 func TestPythonAppControl_RefusedWhileContained(t *testing.T) {
 	for name, repo := range map[string]containFake{
-		"record":     {row: &models.AccountContainment{UserID: "u1", SiteOffline: true}},
-		"read error": {err: errors.New("db down")},
+		"record": {row: &models.AccountContainment{UserID: "u1", SiteOffline: true}},
 	} {
 		for _, action := range []string{"start", "restart"} {
 			ag := &pyControlFakeAgent{}
@@ -49,6 +48,18 @@ func TestPythonAppControl_RefusedWhileContained(t *testing.T) {
 			if len(ag.calls) != 0 {
 				t.Errorf("%s/%s: a refused app control must not reach the agent", name, action)
 			}
+		}
+	}
+	// A read error refuses too, but as an internal error: the account is not
+	// known to be contained.
+	for _, action := range []string{"start", "restart"} {
+		ag := &pyControlFakeAgent{}
+		w := controlPythonAppWith(t, ag, action, containFake{err: errors.New("db down")})
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "account_contained") || !strings.Contains(w.Body.String(), `"internal"`) {
+			t.Errorf("read error/%s: want 500 internal, got %d %s", action, w.Code, w.Body)
+		}
+		if len(ag.calls) != 0 {
+			t.Errorf("read error/%s: a refused app control must not reach the agent", action)
 		}
 	}
 	// stop is never refused, and a free account's start passes.
@@ -70,6 +81,10 @@ func TestDomainPatch_EnableRefusedWhileContained(t *testing.T) {
 		"marker":     {repo: containFake{}, marker: true},
 	}
 	for name, tc := range cases {
+		wantStatus, wantCode := http.StatusConflict, `"account_contained"`
+		if name == "read error" { // refused, but never called "contained"
+			wantStatus, wantCode = http.StatusInternalServerError, `"internal"`
+		}
 		gin.SetMode(gin.TestMode)
 		r := gin.New()
 		v1 := r.Group("/api/v1")
@@ -82,8 +97,9 @@ func TestDomainPatch_EnableRefusedWhileContained(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPatch, "/api/v1/domains/d1", bytes.NewBufferString(`{"is_enabled": true}`))
 		req.Header.Set("Content-Type", "application/json")
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"account_contained"`) {
-			t.Errorf("%s: want 409 account_contained, got %d %s", name, w.Code, w.Body)
+		if w.Code != wantStatus || !strings.Contains(w.Body.String(), wantCode) ||
+			(wantStatus != http.StatusConflict && strings.Contains(w.Body.String(), "account_contained")) {
+			t.Errorf("%s: want %d %s, got %d %s", name, wantStatus, wantCode, w.Code, w.Body)
 		}
 		if drepo.domains["d1"].IsEnabled {
 			t.Errorf("%s: the domain must stay disabled", name)
@@ -98,14 +114,18 @@ func TestCreateDomainOp_RefusedWhileContained(t *testing.T) {
 		"record":     {row: &models.AccountContainment{UserID: "u1", SiteOffline: true}},
 		"read error": {err: errors.New("db down")},
 	} {
+		wantStatus, wantCode := http.StatusConflict, "account_contained"
+		if name == "read error" { // refused, but never called "contained"
+			wantStatus, wantCode = http.StatusInternalServerError, "internal"
+		}
 		dom := newDCDomains()
 		h := &domainHandler{cfg: DomainHandlerConfig{Users: newAbUsers(owner), Domains: dom, Containments: repo}}
 		_, oerr := createDomainOp(context.Background(), h, createDomainInput{
 			OwnerID: owner.ID, Name: "shop.example.com",
 			MailProvider: models.MailProviderNone, SSLMode: models.SSLModeNone, SkipInlineSSL: true,
 		})
-		if oerr == nil || oerr.Status != http.StatusConflict || oerr.Code != "account_contained" {
-			t.Fatalf("%s: want 409 account_contained, got %+v", name, oerr)
+		if oerr == nil || oerr.Status != wantStatus || oerr.Code != wantCode {
+			t.Fatalf("%s: want %d %s, got %+v", name, wantStatus, wantCode, oerr)
 		}
 		if len(dom.created) != 0 {
 			t.Fatalf("%s: no domain may be stored", name)

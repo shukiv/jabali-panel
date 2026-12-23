@@ -1421,7 +1421,10 @@ func (h *dockerAppHandler) editDomainPorts(ctx context.Context, app *models.Dock
 	// C2b-4: the edit re-dispatches the install verb (brings the stack up);
 	// the CLI edit shares this function, so one guard covers both doors.
 	if cerr := containedErr(ctx, h.cfg.Containments, app.UserID); cerr != nil {
-		return &dockerEditError{http.StatusConflict, "account_contained", containops.AccountContainedDetail}
+		if containRefusalIsContained(ctx, derefUserID(app.UserID), cerr) {
+			return &dockerEditError{http.StatusConflict, "account_contained", containops.AccountContainedDetail}
+		}
+		return &dockerEditError{http.StatusInternalServerError, "internal", ""}
 	}
 	if app.Status == models.DockerAppStatusRunning {
 		return &dockerEditError{http.StatusConflict, "container_running", "stop the container before editing ports or domain"}

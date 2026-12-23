@@ -48,8 +48,8 @@ func TestCLIDockerGuard(t *testing.T) {
 	}
 
 	withContainments(t, stubContainments{err: errors.New("db down")})
-	if err := cliDockerGuard(ctx, &uid); err == nil || err.Error() != containops.AccountContainedDetail {
-		t.Fatalf("a containment read error must refuse, got %v", err)
+	if err := cliDockerGuard(ctx, &uid); err == nil || !errors.Is(err, containops.ErrContainmentUnreadable) || err.Error() == containops.AccountContainedDetail {
+		t.Fatalf("a containment read error must refuse as unreadable, never as contained, got %v", err)
 	}
 
 	withContainments(t, stubContainments{})
