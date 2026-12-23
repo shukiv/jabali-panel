@@ -7,12 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
-
-	"golang.org/x/net/idna"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -20,12 +17,6 @@ import (
 )
 
 const containResync = 10 * time.Minute
-
-// containedDomainRe is the exact pattern the agent uses to validate a
-// domain name in mail.contained.sync. A name that does not match is refused
-// by the agent and would make it refuse the entire list, so we must filter
-// them out on the panel side before sending.
-var containedDomainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$`)
 
 // ApplyContainment runs the egress pass and the containment resolver+mail sync
 // under containMu so an in-flight reconcile pass never interleaves with a
@@ -35,9 +26,14 @@ func (r *Reconciler) ApplyContainment(ctx context.Context) []string {
 	defer r.containMu.Unlock()
 
 	var warnings []string
-	egressWarnings, containedIDs := r.reconcileUserEgress(ctx)
+	// The tombstones are listed once and shared by the three lists.
+	tombs := r.loadContainTombstones(ctx)
+	if w := tombs.warning(); w != "" {
+		warnings = append(warnings, w)
+	}
+	egressWarnings, containedIDs := r.reconcileUserEgressWith(ctx, tombs)
 	warnings = append(warnings, egressWarnings...)
-	w := r.reconcileContainment(ctx)
+	w := r.reconcileContainmentWith(ctx, tombs)
 	warnings = append(warnings, w...)
 
 	if r.accountContainments != nil && containedIDs != nil {
@@ -70,6 +66,13 @@ func (r *Reconciler) ApplyContainment(ctx context.Context) []string {
 // list is empty. Skipped when the containment repo is not wired.
 // Caller must hold containMu.
 func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
+	return r.reconcileContainmentWith(ctx, r.loadContainTombstones(ctx))
+}
+
+// reconcileContainmentWith is reconcileContainment with the pass's tombstones:
+// a deleted account whose Linux account is not gone yet stays in the resolver
+// and mail lists. Caller must hold containMu.
+func (r *Reconciler) reconcileContainmentWith(ctx context.Context, tombs containTombstones) []string {
 	if r.accountContainments == nil || r.agent == nil {
 		return nil
 	}
@@ -82,7 +85,7 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 	warnings = append(warnings, r.holdSiteOffline(ctx, rows)...)
 
-	hasMail := false
+	hasMail := tombs.hasMail()
 	for _, row := range rows {
 		if row.Mail {
 			hasMail = true
@@ -92,14 +95,17 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 
 	// --- resolver sync ---
 	var resolverBlockedErr error
-	hasEgressRow := false
+	hasEgressRow := tombs.hasEgress()
 	for _, row := range rows {
 		if row.Egress {
 			hasEgressRow = true
 			break
 		}
 	}
-	if hasEgressRow && r.users == nil {
+	if tombs.err != nil {
+		// List rule: no resolver call while the tombstone list is unknown.
+		r.log.Warn("containment: skipping resolver sync — tombstones unreadable", "error", tombs.err)
+	} else if hasEgressRow && r.users == nil {
 		warnings = append(warnings, "resolver_block_not_applied: users repository not wired")
 	} else if r.users != nil {
 		users := make([]map[string]any, 0)
@@ -133,6 +139,13 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 			})
 		}
 
+		if resolverBlockedErr == nil {
+			add, tw, tErr := r.resolverTombstoneUsers(ctx, tombs, users)
+			warnings = append(warnings, tw...)
+			users = append(users, add...)
+			resolverBlockedErr = tErr
+		}
+
 		if resolverBlockedErr != nil {
 			r.log.Warn("containment: skipping resolver sync — user lookup failed", "error", resolverBlockedErr)
 			warnings = append(warnings, "resolver_block_not_applied: "+resolverBlockedErr.Error())
@@ -151,20 +164,20 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 					r.log.Warn("containment: resolver sync failed", "error", agentErr)
 					warnings = append(warnings, "resolver_block_not_applied: "+agentErr.Error())
 				} else {
+					// The agent always answers with a body; an empty one is as
+					// unreadable as bad JSON, so the sum is not stored.
 					var hasWarnings bool
-					if len(raw) > 0 {
-						var resp struct {
-							Warnings []string `json:"warnings"`
+					var resp struct {
+						Warnings []string `json:"warnings"`
+					}
+					if err := json.Unmarshal(raw, &resp); err == nil && len(raw) > 0 {
+						for _, w := range resp.Warnings {
+							warnings = append(warnings, "resolver_block_not_applied: "+w)
 						}
-						if err := json.Unmarshal(raw, &resp); err == nil {
-							for _, w := range resp.Warnings {
-								warnings = append(warnings, "resolver_block_not_applied: "+w)
-							}
-							hasWarnings = len(resp.Warnings) > 0
-						} else {
-							warnings = append(warnings, "resolver_block_not_applied: unreadable agent response")
-							hasWarnings = true
-						}
+						hasWarnings = len(resp.Warnings) > 0
+					} else {
+						warnings = append(warnings, "resolver_block_not_applied: unreadable agent response")
+						hasWarnings = true
 					}
 					if !hasWarnings {
 						r.containResolverSum = resolverSum
@@ -176,6 +189,9 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 
 	// --- mail hold sync ---
+	if tombs.err != nil {
+		return warnings
+	}
 	if r.serverSettings == nil {
 		return warnings
 	}
@@ -198,6 +214,28 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	}
 
 	mailNames, leftOut, mailErr := r.collectContainedMailDomains(ctx, rows)
+	if mailErr == nil {
+		var tombNames, tombLeft []string
+		tombNames, tombLeft, mailErr = r.mailTombstoneNames(ctx, tombs)
+		leftOut = append(leftOut, tombLeft...)
+		if mailErr == nil && len(tombNames) > 0 {
+			merged := map[string]bool{}
+			for _, n := range mailNames {
+				merged[n] = true
+			}
+			for _, n := range tombNames {
+				merged[n] = true
+			}
+			mailNames = mailNames[:0:0]
+			for n := range merged {
+				mailNames = append(mailNames, n)
+			}
+			sort.Strings(mailNames)
+			if len(mailNames) > containops.MaxMailNames {
+				mailErr = fmt.Errorf("too many domains: %d", len(mailNames))
+			}
+		}
+	}
 	for _, lo := range leftOut {
 		warnings = append(warnings, "mail_hold_not_applied: "+lo)
 	}
@@ -228,112 +266,19 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 	return warnings
 }
 
-// collectContainedMailDomains returns the lowercased, deduped, sorted domain
-// names whose owners have mail=1 containment, including their web-domain
-// aliases. At most 5000 names; more returns an error so the caller skips the
-// sync this pass. Names are filtered with the agent's exact validation pattern
-// and IDN U-labels are converted to A-labels. Names that cannot be accepted
-// are returned in leftOut so the caller can surface them as warnings without
-// blocking the sync.
+// collectContainedMailDomains returns the mail names of the accounts whose
+// containment holds mail, through the builder the delete path shares
+// (containops.MailDomainNames).
 func (r *Reconciler) collectContainedMailDomains(ctx context.Context, rows []models.AccountContainment) (names []string, leftOut []string, err error) {
-	seen := map[string]bool{}
+	var userIDs []string
 	for _, row := range rows {
-		if !row.Mail {
-			continue
-		}
-		domains, total, listErr := r.domains.ListByUserID(ctx, row.UserID, repository.ListOptions{Limit: 10000})
-		if listErr != nil {
-			r.log.Warn("containment: list domains for contained user failed",
-				"user_id", row.UserID, "error", listErr)
-			return nil, leftOut, fmt.Errorf("list domains for user %s: %w", row.UserID, listErr)
-		}
-		if total > int64(len(domains)) {
-			return nil, leftOut, fmt.Errorf("domains for user %s exceed 10000", row.UserID)
-		}
-		for _, d := range domains {
-			domainLeftOut, aErr := r.addMailDomain(ctx, d.ID, d.Name, seen, true)
-			leftOut = append(leftOut, domainLeftOut...)
-			if aErr != nil {
-				return nil, leftOut, aErr
-			}
+		if row.Mail {
+			userIDs = append(userIDs, row.UserID)
 		}
 	}
-
-	names = make([]string, 0, len(seen))
-	for n := range seen {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-
-	if len(names) > 5000 {
-		r.log.Warn("containment: too many contained mail domains — sending none; will retry next pass",
-			"count", len(names))
-		return nil, leftOut, fmt.Errorf("too many domains: %d", len(names))
-	}
-
-	return names, leftOut, nil
-}
-
-// addMailDomain lowercases a domain name, drops one trailing dot, converts
-// U-labels to A-labels via IDNA, and then filters through the agent's
-// exact validation pattern. Names that do not pass are appended to leftOut
-// so the caller can surface them as warnings; the rest of the list is still
-// sent. Repository errors (alias lookup) still block.
-// When expandAliases is true, web-domain aliases are also collected (only
-// for original domain names, not aliases themselves, to prevent recursion)
-// — even when the domain's own name is refused.
-func (r *Reconciler) addMailDomain(ctx context.Context, domainID, raw string, seen map[string]bool, expandAliases bool) (leftOut []string, err error) {
-	name := strings.ToLower(raw)
-	name = strings.TrimSuffix(name, ".")
-	// domainops.ValidateDomainName only accepts ASCII names (IDNs are stored
-	// as xn-- A-labels), so this conversion is defence for other sources
-	// such as web-domain aliases.
-	refused := false
-	if !isASCII(name) {
-		ascii, idnErr := idna.Lookup.ToASCII(name)
-		if idnErr != nil {
-			r.log.Warn("containment: skipping mail domain — IDN conversion failed",
-				"domain_id", domainID, "name", name, "error", idnErr)
-			leftOut = append(leftOut, name+" refused by name check (IDN: "+idnErr.Error()+")")
-			refused = true
-		} else {
-			name = ascii
-		}
-	}
-	if !refused && !containedDomainRe.MatchString(name) {
-		r.log.Warn("containment: skipping mail domain — refused by name check",
-			"domain_id", domainID, "name", name)
-		leftOut = append(leftOut, name+" refused by name check")
-		refused = true
-	}
-	if !refused && !seen[name] {
-		seen[name] = true
-	}
-	if expandAliases && r.webDomainAliases != nil {
-		aliases, aErr := r.webDomainAliases.ListHostnamesByDomainID(ctx, domainID)
-		if aErr != nil {
-			r.log.Warn("containment: list aliases for domain failed",
-				"domain_id", domainID, "error", aErr)
-			return leftOut, fmt.Errorf("list aliases for domain %s: %w", domainID, aErr)
-		}
-		for _, a := range aliases {
-			aliasLeftOut, aliasErr := r.addMailDomain(ctx, domainID, a, seen, false)
-			leftOut = append(leftOut, aliasLeftOut...)
-			if aliasErr != nil {
-				return leftOut, aliasErr
-			}
-		}
-	}
-	return leftOut, nil
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] > 127 {
-			return false
-		}
-	}
-	return true
+	return containops.MailDomainNames(ctx, containops.MailNameDeps{
+		Domains: r.domains, Aliases: r.webDomainAliases, Log: r.log,
+	}, userIDs)
 }
 
 // holdSiteOffline re-applies the site_offline hold of every contained account

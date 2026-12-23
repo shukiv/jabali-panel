@@ -4199,8 +4199,8 @@ func (f *fakeUserTeardownRepository) Delete(a0 context.Context, a1 string) (r0 e
 	return
 }
 
-func (f *fakeUserTeardownRepository) DeleteUserAndEnsure(a0 context.Context, a1 string, a2 string, a3 uint32) (r0 error) {
-	f.w.call("UserTeardownRepository", "DeleteUserAndEnsure", []string{"ctx", "userID", "username", "uid"}, []any{a0, a1, a2, a3}, []any{&r0})
+func (f *fakeUserTeardownRepository) DeleteUserAndEnsure(a0 context.Context, a1 string, a2 string, a3 uint32, a4 *repository.TeardownContainment) (r0 error) {
+	f.w.call("UserTeardownRepository", "DeleteUserAndEnsure", []string{"ctx", "userID", "username", "uid", "contain"}, []any{a0, a1, a2, a3, a4}, []any{&r0})
 	return
 }
 

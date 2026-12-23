@@ -642,6 +642,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// C2a containment: delete cascade.
 				AccountContainments: deps.AccountContainments,
 				ApplyContainment:    applyContainmentFromReconciler(deps.Reconciler),
+				WebDomainAliases:    deps.WebDomainAliases,
 				// JAB-233: the exact deps the GUI domain handler uses (mirrors
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
@@ -926,6 +927,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// C2a containment: delete cascade + rename guard.
 				AccountContainments: deps.AccountContainments,
 				ApplyContainment:    applyContainmentFromReconciler(deps.Reconciler),
+				WebDomainAliases:    deps.WebDomainAliases,
 			}
 			api.RegisterUserRoutes(v1, userCfg)
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {

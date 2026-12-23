@@ -135,7 +135,7 @@ type fakeUserTeardowns struct {
 	deleteErr  error
 }
 
-func (f *fakeUserTeardowns) DeleteUserAndEnsure(_ context.Context, id, username string, _ uint32) error {
+func (f *fakeUserTeardowns) DeleteUserAndEnsure(_ context.Context, id, username string, _ uint32, _ *repository.TeardownContainment) error {
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}

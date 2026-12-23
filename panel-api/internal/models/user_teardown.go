@@ -11,6 +11,11 @@ type UserTeardown struct {
 	LastError     string     `gorm:"column:last_error;type:varchar(1024);not null;default:''" json:"last_error"`
 	LastAttemptAt *time.Time `gorm:"column:last_attempt_at;type:datetime(6)" json:"last_attempt_at,omitempty"`
 	CreatedAt     time.Time  `gorm:"column:created_at;type:datetime(6);not null" json:"created_at"`
+	// ContainEgress and ContainMailDomains carry the containment the deleted
+	// user had (C2b-1), so the account stays contained until its Linux
+	// account is gone.
+	ContainEgress      bool     `gorm:"column:contain_egress;type:tinyint(1);not null" json:"contain_egress"`
+	ContainMailDomains []string `gorm:"column:contain_mail_domains;type:text;serializer:json" json:"contain_mail_domains,omitempty"`
 }
 
 func (UserTeardown) TableName() string { return "user_teardowns" }

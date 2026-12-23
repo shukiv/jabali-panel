@@ -1274,7 +1274,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// C2a: the containMu pairs the egress pass with the containment pass so
 	// a Contain call and a loop pass can never interleave.
 	r.containMu.Lock()
-	egressWarnings, containedIDs := r.reconcileUserEgress(ctx)
+	tombs := r.loadContainTombstones(ctx)
+	egressWarnings, containedIDs := r.reconcileUserEgressWith(ctx, tombs)
 	for _, w := range egressWarnings {
 		r.log.Warn("user-egress reconcile warning", "warning", w)
 	}
@@ -1299,7 +1300,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 			}
 		}
 	}
-	r.reconcileContainment(ctx)
+	r.reconcileContainmentWith(ctx, tombs)
 	r.containMu.Unlock()
 	// GH #1798: the jabali-ping group (who may open ICMP ping sockets) follows
 	// the package ping allowance. Ledger-gated no-op in steady state.

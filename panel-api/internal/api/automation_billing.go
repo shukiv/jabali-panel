@@ -79,6 +79,7 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 		Resellers:           cfg.Resellers,
 		Domains:             cfg.Domains,
 		DockerApps:          cfg.DockerApps,
+		WebDomainAliases:    cfg.WebDomainAliases,
 		DomainTeardowns:     cfg.DomainTeardowns,
 		UserTeardowns:       cfg.UserTeardowns,
 		PortAllocations:     cfg.PortAllocations,
