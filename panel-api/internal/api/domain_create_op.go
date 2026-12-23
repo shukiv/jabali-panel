@@ -214,6 +214,8 @@ func createDomainOpError(err error) *createDomainError {
 		return &createDomainError{http.StatusBadRequest, "admin_cannot_host", "admin users are panel-only — create a regular user to host domains"}
 	case errors.Is(err, containops.ErrAccountContained):
 		return &createDomainError{http.StatusConflict, "account_contained", err.Error()}
+	case errors.Is(err, containops.ErrContainmentUnreadable): // logged by createDomainOp
+		return &createDomainError{http.StatusInternalServerError, "internal", ""}
 	case errors.Is(err, domainops.ErrOwnerSuspended):
 		return &createDomainError{http.StatusConflict, "user_suspended", "user is suspended — unsuspend before adding domains"}
 	case errors.Is(err, domainops.ErrDomainQuotaExceeded):
@@ -294,6 +296,9 @@ func createDomainOp(ctx context.Context, h *domainHandler, in createDomainInput)
 		Ownership:        in.Ownership,
 	})
 	if err != nil {
+		if errors.Is(err, containops.ErrContainmentUnreadable) {
+			containRefusalIsContained(ctx, in.OwnerID, err) // logs the read error
+		}
 		return nil, createDomainOpError(err)
 	}
 

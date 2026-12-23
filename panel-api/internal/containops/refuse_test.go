@@ -29,8 +29,8 @@ func TestCheckSiteOnline(t *testing.T) {
 	if err := CheckSiteOnline(ctx, repo, "held"); !errors.Is(err, ErrAccountContained) {
 		t.Fatalf("site_offline must refuse: %v", err)
 	}
-	if err := CheckSiteOnline(ctx, errContainmentRepo{repo}, "free"); !errors.Is(err, ErrAccountContained) {
-		t.Fatalf("a read error counts as contained: %v", err)
+	if err := CheckSiteOnline(ctx, errContainmentRepo{repo}, "free"); !errors.Is(err, ErrContainmentUnreadable) || errors.Is(err, ErrAccountContained) {
+		t.Fatalf("a read error refuses as unreadable, never as contained: %v", err)
 	}
 }
 

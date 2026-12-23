@@ -222,7 +222,11 @@ func domainSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 		if wantEnabled && !d.IsEnabled {
 			if err := containops.CheckDomainEnable(ctx, cfg.AccountContainments, d); err != nil {
 				auditWrite(c, cfg.Audits, tok, action, "domain", id, models.AuditResultError)
-				autoErr(c, http.StatusConflict, "account_contained", err.Error())
+				if containRefusalIsContained(ctx, d.UserID, err) {
+					autoErr(c, http.StatusConflict, "account_contained", err.Error())
+				} else {
+					autoErr(c, http.StatusInternalServerError, "internal", "internal error")
+				}
 				return
 			}
 		}

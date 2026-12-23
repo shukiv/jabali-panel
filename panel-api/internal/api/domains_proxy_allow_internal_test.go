@@ -188,7 +188,7 @@ func TestRestoreWebCheck_ProxyAllowInternal(t *testing.T) {
 	} {
 		row := rdcRow("shop.org")
 		row.NginxRules = rules()
-		check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcProxySettings(tc.allow), nil, tc.source)
+		check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcProxySettings(tc.allow), nil, containFake{}, tc.source)
 		w, _ := check(context.Background(), row, "alice")
 		if kept := len(row.NginxRules) == 1; kept != tc.kept {
 			t.Errorf("allow=%v source=%v: kept=%v, want %v; warnings: %s", tc.allow, tc.source, kept, tc.kept, strings.Join(w, "; "))

@@ -199,6 +199,10 @@ func respondApplyEnvErr(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": containops.AccountContainedDetail})
 		return
 	}
+	if errors.Is(err, containops.ErrContainmentUnreadable) { // logged by applyEnv
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
 	if errors.Is(err, dockerapp.ErrNoUpdatePath) {
 		c.JSON(http.StatusConflict, gin.H{"error": "update_required", "detail": err.Error()})
 		return
@@ -225,7 +229,10 @@ func (e envRolledBackError) Error() string {
 func (h *dockerAppHandler) applyEnv(ctx context.Context, app *models.DockerApp, overrideEnv map[string]string) error {
 	// C2b-4: docker_app.update recreates the container (brings it up).
 	if cerr := containedErr(ctx, h.cfg.Containments, app.UserID); cerr != nil {
-		return containops.ErrAccountContained
+		if containRefusalIsContained(ctx, derefUserID(app.UserID), cerr) {
+			return containops.ErrAccountContained
+		}
+		return cerr
 	}
 	domain := h.installDomain(ctx, app.ID)
 	composeYML, envFile, tenantServices, err := h.renderInstallCompose(ctx, app, domain, overrideEnv, false)

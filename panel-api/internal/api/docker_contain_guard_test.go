@@ -86,11 +86,15 @@ func TestTenantDocker_ContainedDocker_StopStillWorksAndEgressOnlyDoesNotRefuse(t
 	}
 }
 
+// A read error refuses the start but says so honestly: 500, not "contained".
 func TestTenantDocker_ContainmentReadErrorRefusesStart(t *testing.T) {
 	mock := agent.NewMockClient().On("docker_app.start", map[string]any{"status": "ok"})
 	cfg := dockerCgroupCfg(t, mock, models.DockerAppStatusStopped)
 	cfg.Containments = &fakeContainments{err: errors.New("db down")}
-	requireContained409(t, "read error", postEmpty(tenantRouter(t, cfg, true), "/api/v1/docker-apps/a1/start"))
+	rec := postEmpty(tenantRouter(t, cfg, true), "/api/v1/docker-apps/a1/start")
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "account_contained") || !strings.Contains(rec.Body.String(), `"internal"`) {
+		t.Fatalf("read error: want 500 internal (never account_contained), got %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 type adminDockerRepo struct {

@@ -13,10 +13,15 @@ import (
 // offline: nothing may bring one online until the containment is lifted.
 var ErrAccountContained = errors.New("the account is contained: its sites and apps stay offline until the containment is lifted")
 
+// ErrContainmentUnreadable means the owner's containment record could not be
+// read. Callers refuse on it (fail safe) but must not claim the account is
+// contained: they answer an internal error, not account_contained.
+var ErrContainmentUnreadable = errors.New("could not read the account's containment")
+
 // CheckSiteOnline refuses with ErrAccountContained while userID's containment
 // holds site_offline. It reads the containment record, not row markers, so a
 // domain or app that carries no marker (a new one, one the tenant had turned
-// off) is refused too. A read error counts as contained.
+// off) is refused too. A read error refuses with ErrContainmentUnreadable.
 func CheckSiteOnline(ctx context.Context, repo repository.AccountContainmentRepository, userID string) error {
 	if repo == nil {
 		return nil // shortcut: unwired reader skips the check; the wiring tests cover production
@@ -26,7 +31,7 @@ func CheckSiteOnline(ctx context.Context, repo repository.AccountContainmentRepo
 	case errors.Is(err, repository.ErrNotFound):
 		return nil
 	case err != nil:
-		return fmt.Errorf("%w (could not read the containment: %v)", ErrAccountContained, err)
+		return fmt.Errorf("%w: %v", ErrContainmentUnreadable, err)
 	case row != nil && row.SiteOffline:
 		return ErrAccountContained
 	}

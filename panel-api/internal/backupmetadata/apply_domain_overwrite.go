@@ -43,6 +43,12 @@ func overwriteDomain(ctx context.Context, d Deps, r *ApplyResult, userID, bundle
 	probe := *existing
 	probe.NginxCustomDirectives = nil
 	probe.IsEnabled = dm.IsEnabled
+	// A domain a containment or a suspension holds off stays off: the bundle's
+	// enabled flag must not bring it online before the hold is released.
+	if existing.ContainDisabled || existing.AccountSuspended {
+		probe.IsEnabled = false
+		report("stays disabled while the account is contained or suspended; it comes back online when that is lifted")
+	}
 	probe.RedirectAllTo, probe.RedirectAllType = nonEmptyTrimmed(dm.RedirectAllTo), nonEmptyTrimmed(dm.RedirectAllType)
 	probe.IndexPriority = strings.TrimSpace(dm.IndexPriority)
 	mail := hasMailSettings(dm)

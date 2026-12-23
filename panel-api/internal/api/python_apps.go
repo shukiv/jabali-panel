@@ -418,7 +418,11 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 	}
 
 	if err := containops.CheckSiteOnline(ctx, h.cfg.Containments, domain.UserID); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+		if containRefusalIsContained(ctx, domain.UserID, err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		}
 		return
 	}
 
@@ -585,7 +589,11 @@ func (h *pythonAppHandler) control(c *gin.Context) {
 	}
 	if req.Action != "stop" {
 		if err := containops.CheckAppStart(c.Request.Context(), h.cfg.Containments, app); err != nil {
-			c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+			if containRefusalIsContained(c.Request.Context(), app.UserID, err) {
+				c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			}
 			return
 		}
 	}

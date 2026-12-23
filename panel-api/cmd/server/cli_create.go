@@ -442,6 +442,8 @@ func cliCreateError(err error, in cliDomainInput, owner *models.User) error {
 		return fmt.Errorf("admin users cannot host domains — create a regular user")
 	case errors.Is(err, containops.ErrAccountContained):
 		return fmt.Errorf("user %q: %w", ownerID, err)
+	case errors.Is(err, containops.ErrContainmentUnreadable):
+		return fmt.Errorf("user %q: %w", ownerID, err) // refused: never created on an unread record
 	case errors.Is(err, domainops.ErrOwnerSuspended):
 		return fmt.Errorf("user %q is suspended — unsuspend before adding domains", ownerID)
 	case errors.Is(err, domainops.ErrOwnerNoUsername):

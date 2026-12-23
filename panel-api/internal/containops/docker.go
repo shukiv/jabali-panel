@@ -28,7 +28,8 @@ type ContainmentGetter interface {
 // owner has a containment record with Docker set. It keys on the RECORD, not on
 // the per-app marker, so an app created or stopped before the containment is
 // refused too. A nil/empty owner (admin app) and a nil repo (unwired test
-// fixture) pass; any read error other than "not found" refuses (fail safe).
+// fixture) pass; any read error other than "not found" refuses with
+// ErrContainmentUnreadable (fail safe, never ErrAccountContained).
 func DockerGuard(ctx context.Context, repo ContainmentGetter, userID *string) error {
 	if repo == nil || userID == nil || *userID == "" {
 		return nil
@@ -38,7 +39,7 @@ func DockerGuard(ctx context.Context, repo ContainmentGetter, userID *string) er
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil
 		}
-		return fmt.Errorf("%w: containment read failed: %v", ErrAccountContained, err)
+		return fmt.Errorf("%w: %v", ErrContainmentUnreadable, err)
 	}
 	if row != nil && row.Docker {
 		return ErrAccountContained

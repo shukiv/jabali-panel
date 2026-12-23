@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpbasedir"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // errRestoreChecksUnwired refuses a restored domain when a store the checks
@@ -53,9 +55,10 @@ var errRestoreChecksUnwired = errors.New("the restore domain checks are not full
 // set those (tenant_domain_options_enabled).
 func RestoreDomainCheck(domains domainops.SuffixDomainFinder, aliases domainops.AliasHostnameFinder,
 	settings domainops.MailSettingsReader, previews domainops.PreviewDomainLister,
+	containments repository.AccountContainmentRepository,
 	source RestoreSource) func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
 	return func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
-		if domains == nil || aliases == nil || settings == nil {
+		if domains == nil || aliases == nil || settings == nil || containments == nil {
 			return nil, errRestoreChecksUnwired
 		}
 		if err := domainops.CheckName(ctx, domainops.NameCheckDeps{Domains: domains, Aliases: aliases, Settings: settings},
@@ -70,6 +73,16 @@ func RestoreDomainCheck(domains domainops.SuffixDomainFinder, aliases domainops.
 		}
 
 		var warnings []string
+		// A site_offline containment keeps the owner's sites offline: the row
+		// is restored held, as containment itself marks one, and comes back
+		// online on release. A read error refuses (never "contained").
+		switch cerr := containops.CheckSiteOnline(ctx, containments, row.UserID); {
+		case errors.Is(cerr, containops.ErrAccountContained):
+			row.IsEnabled, row.ContainDisabled = false, true
+			warnings = append(warnings, "domain restored offline: the account is contained (site offline); it comes back online when the containment is released")
+		case cerr != nil:
+			return nil, cerr
+		}
 		if row.NginxCustomDirectives != nil && strings.TrimSpace(*row.NginxCustomDirectives) != "" {
 			if msg := ValidateNginxDirectivesAdmin(*row.NginxCustomDirectives); msg != "" {
 				row.NginxCustomDirectives = nil

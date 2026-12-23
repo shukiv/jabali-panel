@@ -40,7 +40,10 @@ import (
 // backup routes. RestoreStaging is the local path the agent restores
 // stages into; download materializes from there.
 type BackupHandlerConfig struct {
-	Agent        agent.AgentInterface
+	Agent agent.AgentInterface
+	// Containments lets the restore keep a site_offline-contained account's
+	// restored domains offline. Required: nil refuses every restored domain.
+	Containments repository.AccountContainmentRepository
 	Jobs         repository.BackupJobRepository
 	Destinations repository.BackupDestinationRepository
 	Users        repository.UserRepository
@@ -1557,7 +1560,7 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		ServerSettings: h.cfg.ServerSettings,
 		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
-		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, source),
+		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source),
 		Untrusted:   source == RestoreFromUpload,
 		// A backup from this server's own destinations brings its
 		// certificates back; an uploaded file's only when the admin chose

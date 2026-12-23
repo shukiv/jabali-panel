@@ -1044,7 +1044,11 @@ func (h *domainHandler) update(c *gin.Context) {
 	if req.IsEnabled != nil && *req.IsEnabled != domain.IsEnabled {
 		if *req.IsEnabled {
 			if err := containops.CheckDomainEnable(ctx, h.cfg.Containments, domain); err != nil {
-				c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+				if containRefusalIsContained(ctx, domain.UserID, err) {
+					c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+				} else {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+				}
 				return
 			}
 		}

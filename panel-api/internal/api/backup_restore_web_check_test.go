@@ -28,7 +28,7 @@ func (o rdcOwnerOptions) Get(context.Context) (*models.ServerSettings, error) {
 }
 
 func webCheck(source RestoreSource, previews rdcPreviews) func(context.Context, *models.Domain, string) ([]string, error) {
-	return RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcOwnerOptions(true), previews, source)
+	return RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcOwnerOptions(true), previews, containFake{}, source)
 }
 
 func webRules() models.NginxRules {
@@ -237,7 +237,7 @@ func (r rwcRepoDomains) ListPreviewEnabled(ctx context.Context) ([]models.Domain
 func TestRestoreMetadataDeps_ChecksByWhereTheBackupComesFrom(t *testing.T) {
 	h := &backupHandler{cfg: BackupHandlerConfig{
 		Domains: rwcRepoDomains{rdcDomains: rdcDomains{}}, WebDomainAliases: rwcRepoAliases{rdcAliases: rdcAliases{}},
-		ServerSettings: rwcRepoSettings{rdcSettings: rdcOwnerOptions(true)},
+		ServerSettings: rwcRepoSettings{rdcSettings: rdcOwnerOptions(true)}, Containments: containFake{},
 	}}
 	for _, tc := range []struct {
 		name     string
@@ -276,7 +276,7 @@ func TestRestoreWebCheck_UploadNeedsOwnerDomainOptions(t *testing.T) {
 		row.NginxRules = webRules()
 		row.NginxSafeOptions = models.NginxSafeOptions{MaxBodyMB: 64}
 		row.NginxTenantDirectives = strp("expires 1h;")
-		check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, tc.settings, nil, tc.source)
+		check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, tc.settings, nil, containFake{}, tc.source)
 		w, err := check(context.Background(), row, "alice")
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)

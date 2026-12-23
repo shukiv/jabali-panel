@@ -13,7 +13,7 @@ import (
 // held to the rule the PHP settings page applies to it.
 
 func phpCheck(source RestoreSource) func(context.Context, *models.Domain, string) ([]string, error) {
-	return RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcOwnerOptions(true), nil, source)
+	return RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcOwnerOptions(true), nil, containFake{}, source)
 }
 
 func TestRestoreDomainCheck_KeepsValidPHPSettings(t *testing.T) {
