@@ -171,5 +171,5 @@ func TestCronRunNowDisabledTenant(t *testing.T) {
 	_, err := runNowAs(t, context.Background(), map[string]any{"username": "alice", "command": "python3 /home/alice/task.py"})
 	require.NoError(t, err)
 	require.Equal(t, "systemctl", env.calls[0][0])
-	require.Equal(t, []string{"systemd-run", "--scope", "--quiet", "--collect", "--slice=jabali-user-alice.slice", "--property=TimeoutStopSec=5", "--", "runuser", "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
+	require.Equal(t, []string{"systemd-run", "--scope", "--quiet", "--collect", "--slice=jabali-user-alice.slice", "--property=TimeoutStopSec=5", "--", runuserBin, "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
 }

@@ -85,3 +85,22 @@ func TestRunAsUserInDir_OutputIsCapped(t *testing.T) {
 		t.Fatalf("output is %d bytes, cap is %d", len(out), runOutputTailMax)
 	}
 }
+
+func TestCronRunNow_DirectRunNeverResolvesRunuserFromTheTenantPath(t *testing.T) {
+	f := &cronExecFake{showFails: true}
+	f.install(t)
+	out, err := runNowAs(t, context.Background(), nil)
+	if err != nil || out == nil {
+		t.Fatalf("run_now: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c[0] == "systemd-run" && !argsHave(c[1:], runuserBin) {
+			t.Fatalf("systemd-run must name runuser by absolute path: %q", c)
+		}
+		if c[0] == "runuser" {
+			t.Fatalf("runuser must not be started by bare name: %q", c)
+		}
+	}
+}

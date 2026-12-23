@@ -184,7 +184,7 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 				"--scope", "--quiet", "--collect",
 				"--slice=jabali-user-" + p.Username + ".slice",
 				"--property=TimeoutStopSec=5",
-				"--", "runuser",
+				"--", runuserBin,
 			}, args...)
 			name = "systemd-run"
 		}
@@ -211,6 +211,10 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 		Stderr:   strings.TrimSpace(stderr.text()),
 	}, nil
 }
+
+// runuserBin is absolute because systemd-run looks the program up in the
+// environment given to it, which carries the tenant's PATH.
+const runuserBin = "/usr/sbin/runuser"
 
 func init() {
 	Default.Register("cron.run_now", cronRunNowHandler)
