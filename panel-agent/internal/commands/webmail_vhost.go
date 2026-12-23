@@ -645,6 +645,8 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 	// Hash-gated write: if the on-disk content matches what we'd render,
 	// skip the write + reload. Matches writeVhost's idempotency contract.
 	existing, existingErr := os.ReadFile(configPath)
+	_, linkErr := os.Lstat(enabledPath)
+	linkedBefore := linkErr == nil
 	if existingErr == nil && bytes.Equal(existing, rendered.Bytes()) {
 		// Ensure the symlink exists even when the content hasn't changed —
 		// a prior vhost_remove may have torn it down.
@@ -683,17 +685,11 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 		// Roll back the vhost: nginx is currently happy because the bad
 		// file isn't loaded yet (we haven't reloaded after the rename).
 		// But leaving a bad file in sites-enabled would break the NEXT
-		// reload by anyone else. A vhost that was there before keeps its
-		// previous content (a re-render of a live vhost must not take it
-		// down); a new one is removed. Surface the error either way.
-		if existingErr == nil {
-			if werr := os.WriteFile(tmp, existing, 0644); werr == nil && os.Rename(tmp, configPath) == nil {
-				return nil, err
-			}
-			os.Remove(tmp)
-		}
-		os.Remove(enabledPath)
-		os.Remove(configPath)
+		// reload by anyone else. A vhost that was there before gets its
+		// previous content back and is re-tested (a re-render of a live vhost
+		// must not take it down); if the previous content is the cause, or
+		// there was none, it is removed. Surface the error either way.
+		restoreVhostAfterFailedTest(ctx, configPath, enabledPath, existing, existingErr == nil, linkedBefore)
 		return nil, err
 	}
 	return webmailVhostResponse{Ok: true, Path: configPath, Changed: true}, nil
