@@ -18820,13 +18820,14 @@ install_kratos() {
   fi
 
   # M25 Step 2+3 verification: both endpoints must be Unix sockets at
-  # /run/jabali-kratos/{admin,public}.sock with mode 0660 jabali:jabali-sockets,
+  # /run/jabali-kratos/{admin,public}.sock owned jabali:jabali-sockets (admin
+  # mode 0600 = owner-only, public mode 0660),
   # AND the legacy TCP listeners on 4433 + 4434 must be gone. The
   # verify_socket_perms + verify_no_all_interface_binds helpers were sourced
   # from install/scripts/socket-helpers.sh at the top of main(). If any
   # check fails the installer aborts loudly so the operator doesn't
   # discover a 502 from panel-api → Kratos in production.
-  if ! verify_socket_perms /run/jabali-kratos/admin.sock jabali jabali-sockets 660; then
+  if ! verify_socket_perms /run/jabali-kratos/admin.sock jabali jabali-sockets 600; then
     _die "Kratos admin socket has wrong perms — see message above"
   fi
   if ! verify_socket_perms /run/jabali-kratos/public.sock jabali jabali-sockets 660; then

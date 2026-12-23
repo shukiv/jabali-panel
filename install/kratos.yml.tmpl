@@ -57,9 +57,9 @@ serve:
     # binary) confirmed: `host: "unix:..."` + `socket.{mode,group}` are
     # honored. The socket file ends up owned by jabali (the User= in
     # the systemd unit) and group jabali-sockets (set via `socket.group`
-    # below). Mode 0660 means the panel-api process — running as jabali
-    # so already in the group — can connect; nothing else on the host
-    # has reach. The 127.0.0.1:4434 default is GONE (was an
+    # below). The admin socket is owner-only (mode 0600): only the jabali
+    # user (panel-api and its CLI) and root can connect; group members
+    # have no reach. The 127.0.0.1:4434 default is GONE (was an
     # unauthenticated admin-takeover surface on hosts without an
     # external firewall, per M25 motivation).
     #
@@ -69,7 +69,7 @@ serve:
     host: "unix:/run/jabali-kratos/admin.sock"
     port: 4434
     socket:
-      mode: 0660
+      mode: 0600
       group: "jabali-sockets"
 
 selfservice:
