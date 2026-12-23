@@ -1598,14 +1598,19 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 //     brand-new vhost so a rejected first render is not left half-applied.
 //   - Prior config existed: rewrite it atomically and restore the exact prior
 //     symlink state, then re-run `nginx -t`. The old config normally passes, so
-//     the domain keeps serving last-good. If it now fails too (e.g. a cert file
-//     the old config referenced has since vanished), there is no safe state to
-//     hold — remove both, matching the pre-fix behaviour for that case.
+//     the domain keeps serving last-good. If it now fails too, decide whose
+//     failure it is: run `nginx -t` once more with this domain unlinked. If that
+//     passes, this domain's own config is the cause (e.g. a cert file it
+//     references has vanished) and there is no safe state to hold — remove both.
+//     If it still fails, the config is broken elsewhere and this domain was not
+//     the cause: put it back exactly as it was and keep it, so one bad file
+//     never removes the other domains' vhosts one by one.
 //
 // The caller still returns the ORIGINAL nginxTestFailure, so the tenant sees the
 // bad-directive error rather than the retest output. Runs under nginxOpMu, held
 // by the caller. Returns true when a config was left in place (last-good
-// restored), false when both files were removed.
+// restored, or kept because the failure is elsewhere), false when both files
+// were removed.
 func restoreVhostAfterFailedTest(ctx context.Context, configPath, enabledPath string, existingBytes []byte, hadConfig, linkedBefore bool) bool {
 	if !hadConfig {
 		os.Remove(enabledPath)
@@ -1645,9 +1650,26 @@ func restoreVhostAfterFailedTest(ctx context.Context, configPath, enabledPath st
 	testCmd.Stdout = &discard
 	testCmd.Stderr = &discard
 	if err := testCmd.Run(); err != nil {
-		os.Remove(enabledPath)
-		os.Remove(configPath)
-		return false
+		// Failure path only: is this domain the cause? Test again without it.
+		if linkedBefore {
+			os.Remove(enabledPath)
+			again := execCommandContext(ctx, "nginx", "-t")
+			again.Stdout, again.Stderr = &discard, &discard
+			againErr := again.Run()
+			if againErr == nil {
+				// Passes without this domain: its own config is the problem.
+				os.Remove(configPath)
+				return false
+			}
+			// Still failing: restore the symlink as it was before this pass.
+			if lerr := os.Symlink(configPath, enabledPath); lerr != nil {
+				log.Printf("warning: restore vhost symlink %s: %v", enabledPath, lerr)
+			}
+		}
+		// Not linked before: the symlink is already gone, so the failed test above
+		// already ran without this domain.
+		log.Printf("warning: nginx configuration is already failing outside %s; keeping its restored config", configPath)
+		return true
 	}
 	return true
 }
