@@ -77,6 +77,7 @@
       "ssl": "SSL Manager",
       "php-settings": "PHP Settings",
       "cron": "Cron",
+      "workers": "Background workers",
       "backups": "Backups",
       "group": {
         "hosting": "Hosting",
@@ -2611,6 +2612,110 @@
     "error": {
       "unavailable": "Containment is not available on this server",
       "failed": "The request failed. Try again."
+    }
+  },
+  "workers": {
+    "title": "Background workers",
+    "create": "Create worker",
+    "search": "Search by name or command",
+    "about_title": "What are background workers?",
+    "about": "A background worker is a long-running process of your account, such as a queue consumer or a bot. It runs as your account, inside its resource limits, and is started again when it exits as its restart policy says. It stops while the account is suspended or contained. An account can have at most 10 workers.",
+    "saved": "Worker saved",
+    "restarted": "Worker restarted",
+    "deleted": "Worker deleted",
+    "delete_title": "Delete worker?",
+    "delete_confirm": "Delete the worker {{name}}? It is stopped and removed.",
+    "col": {
+      "name": "Name",
+      "command": "Command",
+      "status": "Status",
+      "restarts": "Restarts",
+      "enabled": "Enabled",
+      "last_error": "Last error",
+      "actions": "Actions"
+    },
+    "state": {
+      "running": "running",
+      "restarting": "restarting",
+      "failed": "failed",
+      "stopped": "stopped",
+      "disabled": "disabled"
+    },
+    "restart": {
+      "always": "Always",
+      "on-failure": "On failure",
+      "no": "Never"
+    },
+    "action": {
+      "edit": "Edit",
+      "restart": "Restart",
+      "logs": "Logs",
+      "delete": "Delete"
+    },
+    "drawer": {
+      "create_title": "Create worker",
+      "edit_title": "Edit {{name}}",
+      "create": "Create",
+      "update": "Update",
+      "cancel": "Cancel"
+    },
+    "form": {
+      "name": "Name",
+      "name_placeholder": "e.g., queue-consumer",
+      "name_required": "Please enter a name",
+      "name_max": "Name must be 100 characters or less",
+      "command": "Command",
+      "command_required": "Please enter a command",
+      "command_chars": "The command must be one line and must not contain #",
+      "command_help": "One line, split like a shell would split it (quotes group words). No # and no line breaks.",
+      "workdir": "Working directory",
+      "workdir_placeholder": "Your home folder",
+      "workdir_help": "Optional. Must be inside your home folder; empty means the home folder.",
+      "workdir_absolute": "Enter an absolute path, starting with /",
+      "env": "Environment",
+      "env_help": "Variables the process starts with. Values are stored encrypted and shown only to you.",
+      "env_name": "Name",
+      "env_value": "Value",
+      "env_add": "Add variable",
+      "env_readonly": "Values are shown only to the account owner; they are kept as they are.",
+      "env_remove": "Remove variable",
+      "env_name_required": "Enter a variable name",
+      "restart": "Restart policy",
+      "restart_help": "When the process exits: always start it again, only after a failure, or never.",
+      "restart_sec": "Restart delay (seconds)",
+      "restart_sec_range": "Enter a whole number from 1 to 3600",
+      "memory": "Memory limit (MB)",
+      "memory_range": "Enter a whole number from 16 to 1048576",
+      "cpu": "CPU limit (%)",
+      "cpu_range": "Enter a whole number from 1 to 6400",
+      "cpu_help": "Optional. 100 is one CPU core. Empty means no limit of its own; the account's limits still apply.",
+      "limit_help": "Optional. Empty means no limit of its own; the account's limits still apply.",
+      "enabled": "Enabled"
+    },
+    "logs": {
+      "title": "Logs: {{name}}",
+      "refresh": "Refresh",
+      "fetched": "Fetched at",
+      "empty": "No log lines in the last {{lines}}."
+    },
+    "errors": {
+      "generic": "The request failed. Try again.",
+      "shell_not_allowed": "Background workers need SSH access in your hosting package. Ask your host to add it.",
+      "name_invalid": "The name is not valid.",
+      "command_invalid": "The command is not valid.",
+      "workdir_invalid": "The working directory is not valid.",
+      "env_invalid": "The environment is not valid.",
+      "spec_invalid": "The worker settings are not valid.",
+      "restart_invalid": "The restart policy is not valid.",
+      "restart_sec_invalid": "The restart delay is not valid.",
+      "memory_invalid": "The memory limit is not valid.",
+      "cpu_invalid": "The CPU limit is not valid.",
+      "too_many_workers": "An account can have at most 10 workers.",
+      "name_taken": "A worker with this name already exists.",
+      "account_suspended": "The account is suspended.",
+      "account_contained": "The account is contained.",
+      "worker_disabled": "The worker is disabled.",
+      "not_found": "The worker no longer exists."
     }
   }
 }

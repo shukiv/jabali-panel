@@ -42,6 +42,7 @@ This is the table of contents for the tenant-facing documentation.
 - [SSH Keys](./ssh-keys.md) — manage SFTP keys.
 - [PHP Settings](./php-settings.md).
 - [Cron Jobs](./cron-jobs.md).
+- [Background workers](./background-workers.md).
 - [Applications](./applications.md) and [WordPress](./wordpress.md).
 
 ## Operations

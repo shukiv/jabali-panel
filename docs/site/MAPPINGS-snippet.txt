@@ -112,6 +112,7 @@
 { src: '/home/shuki/projects/jabali2/docs/site/user/catch-all.md',                   key: 'userCatchAll' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/cpanel-migration.md',            key: 'userCpanelMigration' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/cron-jobs.md',                   key: 'userCronJobs' },
+{ src: '/home/shuki/projects/jabali2/docs/site/user/background-workers.md',         key: 'userBackgroundWorkers' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/dashboard.md',                   key: 'userDashboard' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/databases.md',                   key: 'userDatabases' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/db-users.md',                    key: 'userDbUsers' },
