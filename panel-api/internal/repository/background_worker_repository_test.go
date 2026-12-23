@@ -82,3 +82,19 @@ func TestBackgroundWorkerLockOwner(t *testing.T) {
 	require.ErrorIs(t, repo.LockOwner(context.Background(), "gone"), ErrNotFound)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// SetLastError touches last_error alone: the apply outcome must not rewrite
+// the other columns from a stale copy of the row.
+func TestBackgroundWorkerSetLastError_OnlyThatColumn(t *testing.T) {
+	db, mock, raw := newMockCronDB(t)
+	defer raw.Close()
+	repo := NewBackgroundWorkerRepository(db)
+	msg := "unit failed"
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `background_workers` SET `last_error`=?,`updated_at`=? WHERE id = ?")).
+		WithArgs(&msg, sqlmock.AnyArg(), "w1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	require.NoError(t, repo.SetLastError(context.Background(), "w1", &msg))
+	require.NoError(t, mock.ExpectationsWereMet())
+}

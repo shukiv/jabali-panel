@@ -125,6 +125,14 @@ func (m *memRepo) Update(_ context.Context, w *models.BackgroundWorker) error {
 	m.rows[w.ID] = &c
 	return nil
 }
+func (m *memRepo) SetLastError(_ context.Context, id string, msg *string) error {
+	r, ok := m.rows[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	r.LastError = msg
+	return nil
+}
 func (m *memRepo) Delete(_ context.Context, id string) error { delete(m.rows, id); return nil }
 func (m *memRepo) Transaction(_ context.Context, fn func(repository.BackgroundWorkerRepository) error) error {
 	return fn(m)
@@ -365,3 +373,22 @@ func TestLogsLinesBounds(t *testing.T) {
 }
 
 func boolp(b bool) *bool { return &b }
+
+func TestScrub_BoundedAndSinglePass(t *testing.T) {
+	env := map[string]string{}
+	for i := 0; i < 64; i++ {
+		env["V"+strings.Repeat("A", i)] = "*"
+	}
+	env["TOKEN"] = secretValue
+	out := scrub(strings.Repeat("*"+secretValue, 100000), env)
+	require.LessOrEqual(t, len(out), 1024)
+	require.NotContains(t, out, secretValue)
+
+	// A value cut by the input cap leaves no fragment behind.
+	big := strings.Repeat("x", scrubInputMax-10) + secretValue
+	out = scrub(big, map[string]string{"TOKEN": secretValue})
+	require.NotContains(t, out, secretValue[:5])
+
+	// A longer value wins over one inside it.
+	require.Equal(t, "a ***", scrub("a abcdef", map[string]string{"S": "abcdef", "T": "abc"}))
+}

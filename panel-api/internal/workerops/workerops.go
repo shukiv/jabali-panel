@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -430,16 +431,17 @@ type Patch struct {
 
 // Update applies p to worker id with Create's validation, then re-applies it.
 // Enabling (or editing an enabled worker) needs RequireShell; disabling never
-// does. A hold read error changes nothing.
+// does. A hold read error changes nothing. The row is re-read and written
+// under the owner's row lock, so two edits cannot overwrite each other.
 func Update(ctx context.Context, d Deps, id string, p Patch) (*models.BackgroundWorker, error) {
 	if !d.wired() {
 		return nil, ErrDeps
 	}
-	old, err := d.Workers.FindByID(ctx, id)
+	first, err := d.Workers.FindByID(ctx, id)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	u, username, err := loadOwner(ctx, d.Users, old.UserID)
+	u, username, err := loadOwner(ctx, d.Users, first.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -447,72 +449,86 @@ func Update(ctx context.Context, d Deps, id string, p Patch) (*models.Background
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string(nil)
-	if p.Env != nil {
-		env = p.Env
-	} else if env, err = OpenEnv(d.SSOKey, old.EnvEnc); err != nil {
-		return nil, err
-	}
-	nw := *old // never mutate the row the caller holds until the write succeeds
-	in := Input{Name: old.Name, Workdir: old.Workdir, Env: env, Restart: old.Restart, RestartSec: old.RestartSec, MemoryMaxMB: old.MemoryMaxMB, CPUQuotaPct: old.CPUQuotaPct}
-	if p.Name != nil {
-		in.Name = *p.Name
-	}
-	if p.Workdir != nil {
-		in.Workdir = *p.Workdir
-	}
-	if p.Restart != nil {
-		in.Restart = *p.Restart
-	}
-	if p.RestartSec != nil {
-		in.RestartSec = *p.RestartSec
-	}
-	if p.MemoryMaxMB != nil {
-		in.MemoryMaxMB = zeroIsNil(*p.MemoryMaxMB)
-	}
-	if p.CPUQuotaPct != nil {
-		in.CPUQuotaPct = zeroIsNil(*p.CPUQuotaPct)
-	}
-	argv := old.Argv
-	if p.Command != nil {
-		if argv, err = parseCommand(*p.Command); err != nil {
-			return nil, err
-		}
-	}
-	c, err := validateParsed(in, argv, username, pkg)
-	if err != nil {
-		return nil, err
-	}
-	if p.Enabled != nil {
-		nw.Enabled = *p.Enabled
-	}
-	if nw.Enabled {
-		if err := RequireShell(ctx, d.Users, d.Packages, old.UserID); err != nil {
-			return nil, err
-		}
-	}
-	if p.Env != nil {
-		if nw.EnvEnc, err = SealEnv(d.SSOKey, c.Env); err != nil {
-			return nil, err
-		}
-	}
 	isHeld, err := held(ctx, d, u)
 	if err != nil {
 		return nil, err
 	}
-	nw.Name, nw.Argv, nw.Workdir = in.Name, c.Argv, c.Workdir
-	nw.Restart, nw.RestartSec = c.Restart, c.RestartSec
-	nw.MemoryMaxMB, nw.CPUQuotaPct = in.MemoryMaxMB, in.CPUQuotaPct
-	if err := d.Workers.Update(ctx, &nw); err != nil {
-		switch {
-		case errors.Is(err, repository.ErrConflict):
-			return nil, ErrNameTaken
-		case errors.Is(err, repository.ErrNotFound):
-			return nil, ErrWorkerNotFound
+	var nw models.BackgroundWorker
+	var env map[string]string
+	err = d.Workers.Transaction(ctx, func(tx repository.BackgroundWorkerRepository) error {
+		if err := tx.LockOwner(ctx, first.UserID); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrUserNotFound
+			}
+			return err
 		}
-		return nil, fmt.Errorf("workerops: update worker: %w", err)
+		old, err := tx.FindByID(ctx, id)
+		if err != nil {
+			return notFound(err)
+		}
+		nw = *old // the caller's row is never touched until the write succeeds
+		env = p.Env
+		if env == nil {
+			if env, err = OpenEnv(d.SSOKey, old.EnvEnc); err != nil {
+				return err
+			}
+		}
+		in := Input{Name: old.Name, Workdir: old.Workdir, Env: env, Restart: old.Restart, RestartSec: old.RestartSec, MemoryMaxMB: old.MemoryMaxMB, CPUQuotaPct: old.CPUQuotaPct}
+		if p.Name != nil {
+			in.Name = *p.Name
+		}
+		if p.Workdir != nil {
+			in.Workdir = *p.Workdir
+		}
+		if p.Restart != nil {
+			in.Restart = *p.Restart
+		}
+		if p.RestartSec != nil {
+			in.RestartSec = *p.RestartSec
+		}
+		if p.MemoryMaxMB != nil {
+			in.MemoryMaxMB = zeroIsNil(*p.MemoryMaxMB)
+		}
+		if p.CPUQuotaPct != nil {
+			in.CPUQuotaPct = zeroIsNil(*p.CPUQuotaPct)
+		}
+		argv := old.Argv
+		if p.Command != nil {
+			if argv, err = parseCommand(*p.Command); err != nil {
+				return err
+			}
+		}
+		c, err := validateParsed(in, argv, username, pkg)
+		if err != nil {
+			return err
+		}
+		if p.Enabled != nil {
+			nw.Enabled = *p.Enabled
+		}
+		if nw.Enabled {
+			if err := RequireShell(ctx, d.Users, d.Packages, old.UserID); err != nil {
+				return err
+			}
+		}
+		if p.Env != nil {
+			if nw.EnvEnc, err = SealEnv(d.SSOKey, c.Env); err != nil {
+				return err
+			}
+		}
+		nw.Name, nw.Argv, nw.Workdir = in.Name, c.Argv, c.Workdir
+		nw.Restart, nw.RestartSec = c.Restart, c.RestartSec
+		nw.MemoryMaxMB, nw.CPUQuotaPct = in.MemoryMaxMB, in.CPUQuotaPct
+		return tx.Update(ctx, &nw)
+	})
+	switch {
+	case errors.Is(err, repository.ErrConflict):
+		return nil, ErrNameTaken
+	case errors.Is(err, repository.ErrNotFound):
+		return nil, ErrWorkerNotFound
+	case err != nil:
+		return nil, err
 	}
-	return &nw, applyRow(ctx, d, &nw, username, isHeld, c.Env)
+	return &nw, applyRow(ctx, d, &nw, username, isHeld, env)
 }
 
 func zeroIsNil(v int) *int {
@@ -654,15 +670,29 @@ func Logs(ctx context.Context, d Deps, w *models.BackgroundWorker, lines int) (j
 // lastErrorMax is background_workers.last_error's VARCHAR(1024), in bytes.
 const lastErrorMax = 1024
 
+// scrubInputMax bounds the agent message scrub works on.
+const scrubInputMax = 64 << 10
+
 // applyRow sends worker.apply for w. The agent gets Enabled only when the row
 // is enabled, the owner's package has SSH now, and nothing holds the account;
-// the row itself is not changed by that. A failure keeps the row, stores a
-// scrubbed last_error and returns ErrAgentFailed; a success clears last_error.
-func applyRow(ctx context.Context, d Deps, w *models.BackgroundWorker, username string, isHeld bool, env map[string]string) error {
+// the row itself is not changed by that. The hold is read once more right
+// before the call (a read error sends a disabled apply and is returned). A
+// failure keeps the row, stores a scrubbed last_error (that column alone) and
+// returns ErrAgentFailed; a success clears last_error.
+func applyRow(ctx context.Context, d Deps, w *models.BackgroundWorker, username string, wasHeld bool, env map[string]string) error {
 	if env == nil {
 		var err error
 		if env, err = OpenEnv(d.SSOKey, w.EnvEnc); err != nil {
 			return err
+		}
+	}
+	var holdErr error
+	isHeld := wasHeld
+	if !isHeld {
+		if u, err := d.Users.FindByID(ctx, w.UserID); err != nil || u == nil {
+			isHeld, holdErr = true, fmt.Errorf("workerops: re-read user: %w", err)
+		} else if isHeld, err = held(ctx, d, u); err != nil {
+			holdErr = err
 		}
 	}
 	allow := cronops.ShellPolicy(ctx, d.Users, d.Packages, w.UserID, false).ShellScripts
@@ -672,28 +702,57 @@ func applyRow(ctx context.Context, d Deps, w *models.BackgroundWorker, username 
 	if callErr != nil {
 		msg := scrub(callErr.Error(), env)
 		w.LastError = &msg
-		_ = d.Workers.Update(ctx, w) // best effort: the apply error is the answer
+		_ = d.Workers.SetLastError(ctx, w.ID, &msg) // best effort: the apply error is the answer
 		return fmt.Errorf("%w: %s", ErrAgentFailed, msg)
+	}
+	if holdErr != nil {
+		return holdErr
 	}
 	if w.LastError != nil {
 		w.LastError = nil
-		if err := d.Workers.Update(ctx, w); err != nil {
+		if err := d.Workers.SetLastError(ctx, w.ID, nil); err != nil {
 			return fmt.Errorf("workerops: clear last_error: %w", err)
 		}
 	}
 	return nil
 }
 
-// scrub removes every env value from msg and cuts it to last_error's size on
-// a character boundary.
+// scrub removes every env value from msg in one pass (longest value first, so
+// a value inside another still goes) and cuts it to last_error's size on a
+// character boundary. The input is capped first; when it was, the tail an
+// unfinished value could sit in is cut too, so no fragment of one is kept.
 func scrub(msg string, env map[string]string) string {
+	truncated := len(msg) > scrubInputMax
+	if truncated {
+		msg = msg[:scrubInputMax]
+	}
+	seen := map[string]bool{}
+	var vals []string
 	for _, v := range env {
-		if v != "" {
-			msg = strings.ReplaceAll(msg, v, "***")
+		if v != "" && !seen[v] {
+			seen[v] = true
+			vals = append(vals, v)
 		}
 	}
-	if len(msg) > lastErrorMax {
-		msg = msg[:lastErrorMax]
+	if len(vals) > 0 {
+		sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
+		pairs := make([]string, 0, 2*len(vals))
+		for _, v := range vals {
+			pairs = append(pairs, v, "***")
+		}
+		msg = strings.NewReplacer(pairs...).Replace(msg)
+	}
+	limit := lastErrorMax
+	if truncated {
+		if limit = len(msg) - execspec.MaxEnvValue; limit <= 0 {
+			return "agent error (message too long)"
+		}
+		if limit > lastErrorMax {
+			limit = lastErrorMax
+		}
+	}
+	if len(msg) > limit {
+		msg = msg[:limit]
 		for len(msg) > 0 && !utf8.ValidString(msg) {
 			msg = msg[:len(msg)-1]
 		}
