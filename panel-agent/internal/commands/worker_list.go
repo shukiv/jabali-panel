@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-)
 
-type workerUserParams struct {
-	Username string `json:"username"`
-}
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+)
 
 type workerListResponse struct {
 	JobIDs []string `json:"job_ids"`
@@ -17,7 +15,7 @@ type workerListResponse struct {
 // workerListHandler returns the job ids of an account's worker units, for
 // the panel's orphan sweep.
 func workerListHandler(_ context.Context, params json.RawMessage) (any, error) {
-	var p workerUserParams
+	var p agentwire.WorkerUserParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}

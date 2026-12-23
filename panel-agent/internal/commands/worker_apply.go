@@ -8,24 +8,8 @@ import (
 	"os/user"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 )
-
-// workerApplyParams is worker.apply's input (GH #2878). Env values are
-// secrets: never log these params or echo a value in an error.
-type workerApplyParams struct {
-	JobID             string            `json:"job_id"`
-	Username          string            `json:"username"`
-	Argv              []string          `json:"argv"`
-	Env               map[string]string `json:"env"`
-	Workdir           string            `json:"workdir"`
-	Restart           string            `json:"restart"`
-	RestartSec        int               `json:"restart_sec"`
-	MemoryMaxMB       *int              `json:"memory_max_mb"`
-	CPUQuotaPct       *int              `json:"cpu_quota_pct"`
-	Enabled           bool              `json:"enabled"`
-	AllowShellScripts bool              `json:"allow_shell_scripts"`
-}
 
 type workerApplyResponse struct {
 	Changed     bool   `json:"changed"`
@@ -42,7 +26,7 @@ func workerInternal(format string, args ...any) error {
 
 // workerApplyCheck validates everything in p that needs no host lookup and
 // returns the encoded spec.
-func workerApplyCheck(p workerApplyParams) (string, error) {
+func workerApplyCheck(p agentwire.WorkerApplyParams) (string, error) {
 	switch p.Restart {
 	case "always", "on-failure", "no":
 	default:
@@ -76,7 +60,7 @@ func workerApplyCheck(p workerApplyParams) (string, error) {
 // start it if it isn't running. Otherwise disable and stop it first, before
 // any write, so a failed write never leaves it running; both files stay.
 func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p workerApplyParams
+	var p agentwire.WorkerApplyParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}

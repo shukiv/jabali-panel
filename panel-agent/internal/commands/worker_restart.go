@@ -15,7 +15,7 @@ type workerRestartResponse struct {
 // workerRestartHandler restarts a worker the host has enabled; a disabled
 // one (its package lost SSH, or the account turned it off) is refused.
 func workerRestartHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p workerJobParams
+	var p agentwire.WorkerJobParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}

@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-)
 
-type workerJobParams struct {
-	JobID    string `json:"job_id"`
-	Username string `json:"username"`
-}
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+)
 
 type workerRemoveResponse struct {
 	Removed bool `json:"removed"`
@@ -19,7 +16,7 @@ type workerRemoveResponse struct {
 // spec file (those exact names only) and reloads systemd. A unit that is
 // already gone is not an error.
 func workerRemoveHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p workerJobParams
+	var p agentwire.WorkerJobParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}
