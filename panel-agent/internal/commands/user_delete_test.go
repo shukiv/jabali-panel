@@ -2,10 +2,16 @@ package commands
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -144,27 +150,109 @@ func TestUserDeleteHandler_ValidUsername(t *testing.T) {
 	}
 }
 
-// TestUserDeleteHandler_Integration tests the full flow with actual system commands.
-// This test is skipped by default since it requires root and modifies the system.
+// jhtRun runs a command and fails the test with its output when it fails.
+func jhtRun(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(name, args...).CombinedOutput()
+	require.NoError(t, err, "%s %v: %s", name, args, out)
+	return strings.TrimSpace(string(out))
+}
+
+// jhtFreeUID returns the first UID at or above 60000 that no account holds.
+func jhtFreeUID(t *testing.T) uint32 {
+	t.Helper()
+	for uid := uint32(60000); uid < 65000; uid++ {
+		if _, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err != nil {
+			return uid
+		}
+	}
+	t.Fatal("no free uid at or above 60000")
+	return 0
+}
+
+// jhtRandomULID returns a random 26-character ULID-shaped job id.
+func jhtRandomULID(t *testing.T) string {
+	t.Helper()
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	b := make([]byte, 26)
+	_, err := rand.Read(b)
+	require.NoError(t, err)
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
+// TestUserDeleteHandler_Integration creates a real throwaway account with
+// files and units, deletes it through the handler, then creates an account
+// with the same name and checks nothing of the old one came back. It changes
+// the host (useradd, userdel, unit files), so it only runs where
+// JABALI_ALLOW_HOST_MUTATION=1 is set on a throwaway host as root.
 func TestUserDeleteHandler_Integration(t *testing.T) {
 	requireHostMutationAllowed(t)
-	t.Parallel()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to create and delete an account")
+	}
 
-	t.Skip("Integration test skipped: requires root and deletes system users")
+	suffix := make([]byte, 4)
+	_, err := rand.Read(suffix)
+	require.NoError(t, err)
+	name := "jhtdel" + hex.EncodeToString(suffix)
+	home := filepath.Join(userDeleteHomeRoot, name)
+	cronID := jhtRandomULID(t)
+	workerID := jhtRandomULID(t)
+	cronUnit := filepath.Join(rootCronUnitDir, "jabali-cron-"+cronID+".service")
+	workerUnit := workerUnitPath(workerID)
+	malDir := filepath.Join(malRestoreRoot, name)
 
-	// This would be a real test that creates and then deletes a user:
-	// First create a user, then delete it.
-	// params := userDeleteParams{
-	//     Username:   "test_jabali_user",
-	//     RemoveHome: true,
-	// }
-	// paramsJSON, _ := json.Marshal(params)
-	// data, err := userDeleteHandler(context.Background(), paramsJSON)
-	// require.NoError(t, err)
-	// var resp userDeleteResponse
-	// require.NoError(t, json.Unmarshal(data.([]byte), &resp))
-	// assert.Equal(t, "test_jabali_user", resp.Username)
-	// assert.True(t, resp.RemovedHome)
+	// created is set only once useradd succeeded, so cleanup never touches
+	// an account this test did not make.
+	created := false
+	t.Cleanup(func() {
+		if created {
+			_ = exec.Command("userdel", "--remove", name).Run()
+		}
+		_ = os.RemoveAll(home)
+		_ = os.Remove(cronUnit)
+		_ = os.Remove(workerUnit)
+		_ = os.Remove(workerSpecPath(workerID))
+		_ = os.RemoveAll(malDir)
+	})
+
+	createAccount := func() uint32 {
+		uid := jhtFreeUID(t)
+		jhtRun(t, "useradd", "-m", "-d", home, "-u", strconv.FormatUint(uint64(uid), 10), "-s", "/usr/sbin/nologin", name)
+		created = true
+		return uid
+	}
+	exists := func() bool { return exec.Command("id", "-u", name).Run() == nil }
+
+	uid := createAccount()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "marker.txt"), []byte("old"), 0o600))
+	require.NoError(t, os.WriteFile(cronUnit, []byte("[Service]\nUser="+name+"\nExecStart=/bin/true\n"), 0o644))
+	require.NoError(t, os.WriteFile(workerUnit, []byte("[Service]\nUser="+name+"\nExecStart=/bin/true\n"), 0o644))
+	require.NoError(t, os.MkdirAll(malDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(malDir, "plan.json"), []byte("{}"), 0o600))
+
+	params, err := json.Marshal(userDeleteParams{Username: name, RemoveHome: true, ExpectedUID: &uid})
+	require.NoError(t, err)
+	_, err = userDeleteHandler(context.Background(), params)
+	require.NoError(t, err)
+	created = false
+
+	assert.False(t, exists(), "the account must be gone")
+	assert.NoDirExists(t, home)
+	assert.NoFileExists(t, cronUnit)
+	assert.NoFileExists(t, workerUnit)
+	assert.NoDirExists(t, malDir)
+
+	// The same name again starts clean.
+	createAccount()
+	require.True(t, exists())
+	assert.NoFileExists(t, filepath.Join(home, "marker.txt"))
+	assert.NoFileExists(t, cronUnit)
+	assert.NoFileExists(t, workerUnit)
+	assert.NoDirExists(t, malDir)
 }
 
 // TODO: TestUserDeleteHandler_SliceRemoveInvoked
