@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/panelcert"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/services"
@@ -186,6 +187,15 @@ func (r *Reconciler) reconcileOnePanelCert(ctx context.Context, kind string, row
 	case models.PanelCertStatusIssued:
 		return
 	case models.PanelCertStatusFailed:
+		return
+	}
+
+	// GH #2942: Let's Encrypt refuses a contact address that is not fully
+	// qualified. Park the row with the fix named instead of calling the agent.
+	if !emailaddr.FullyQualified(adminEmail) {
+		reason := emailaddr.NotFullyQualifiedError(adminEmail).Error()
+		r.log.Warn("panel-cert: admin email is not fully qualified", "kind", kind, "name", name)
+		_ = r.panelCerts.MarkPendingRetryKind(ctx, kind, reason, 3*time.Hour)
 		return
 	}
 

@@ -121,3 +121,19 @@ func TestRequestAcmeSharedCert_RequiresAdminEmail(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "admin_email_required")
 }
+
+// GH #2942: Let's Encrypt refuses an unqualified contact address; nothing is queued.
+func TestRequestAcmeSharedCert_RefusesUnqualifiedAdminEmail(t *testing.T) {
+	shared := &fakeSharedRepo{}
+	zones := &acmeTestZoneRepo{byDomainID: map[string]*models.DNSZone{
+		"D1": {ID: "Z1", DomainID: "D1", Name: "example.com", IsEnabled: true},
+	}}
+	h := acmeTestHandler(zones, shared)
+	h.cfg.ServerSettings = &acmeTestSettingsRepo{srv: &models.ServerSettings{AdminEmail: "admin@host"}}
+	w := postAcme(t, h, `{"domain_id":"D1"}`)
+
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "admin_email_invalid")
+	require.Contains(t, w.Body.String(), "not a fully qualified address")
+	require.Empty(t, shared.created)
+}

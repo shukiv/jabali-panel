@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -255,7 +256,7 @@ func (h *resellerCustomerHandler) create(c *gin.Context) {
 		c.JSON(422, gin.H{"error": "invalid_customer"})
 		return
 	}
-	if _, err := mail.ParseAddress(req.Email); err != nil {
+	if _, err := mail.ParseAddress(req.Email); err != nil || !emailaddr.FullyQualified(req.Email) {
 		c.JSON(422, gin.H{"error": "invalid_email"})
 		return
 	}

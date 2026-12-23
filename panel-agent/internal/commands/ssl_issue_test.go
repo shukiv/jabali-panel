@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 )
 
 func TestSSLIssueValidation_InvalidDomain(t *testing.T) {
@@ -150,7 +151,7 @@ func TestSSLIssueValidation_ValidParams(t *testing.T) {
 			if !isAllowedWebroot(tt.webroot) {
 				t.Errorf("webroot validation failed for %q", tt.webroot)
 			}
-			if !emailRegex.MatchString(tt.email) {
+			if !emailaddr.FullyQualified(tt.email) {
 				t.Errorf("email validation failed for %q", tt.email)
 			}
 		})

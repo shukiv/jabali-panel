@@ -1298,3 +1298,49 @@ func TestUsers_List_ContainedReadErrorStill200(t *testing.T) {
 		assert.False(t, got, "user %s", uid)
 	}
 }
+
+// GH #2942: an address without a dotted domain and a real TLD is refused on
+// create and when it changes; a stored one that is left alone never blocks an edit.
+func TestUsers_Create_UnqualifiedEmailRejected(t *testing.T) {
+	t.Parallel()
+
+	repo := newMemUserRepo()
+	admin := makeUser(t, "admin@example.com", true, "adminpassword")
+	repo.seed(admin)
+
+	r := buildRouter(repo, &auth.AccessClaims{UserID: admin.ID, IsAdmin: true})
+	rec := doJSON(t, r, http.MethodPost, "/api/v1/users", map[string]any{
+		"email":    "alice@pickinteri-jabali",
+		"username": "alice",
+		"password": "password123",
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+}
+
+func TestUsers_Patch_UnqualifiedEmailRejectedWhenChanged(t *testing.T) {
+	t.Parallel()
+
+	repo := newMemUserRepo()
+	u := makeUser(t, "u@example.com", false, "password01")
+	repo.seed(u)
+
+	r := buildRouter(repo, &auth.AccessClaims{UserID: u.ID})
+	rec := doJSON(t, r, http.MethodPatch, "/api/v1/users/"+u.ID, map[string]any{"email": "u@host"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "invalid_email")
+}
+
+func TestUsers_Patch_StoredUnqualifiedEmailUnchangedStillSaves(t *testing.T) {
+	t.Parallel()
+
+	repo := newMemUserRepo()
+	u := makeUser(t, "u@host", false, "password01")
+	repo.seed(u)
+
+	r := buildRouter(repo, &auth.AccessClaims{UserID: u.ID})
+	rec := doJSON(t, r, http.MethodPatch, "/api/v1/users/"+u.ID, map[string]any{"email": "u@host", "name_first": "Ann"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = doJSON(t, r, http.MethodPatch, "/api/v1/users/"+u.ID, map[string]any{"name_first": "Bea"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}

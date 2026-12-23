@@ -55,3 +55,22 @@ func TestPanelCertFreshPendingACME_IsLeftToTheDispatchInFlight(t *testing.T) {
 		t.Fatalf("dispatched %d times over an issuance in flight", n)
 	}
 }
+
+// GH #2942: Let's Encrypt refuses an admin email that is not fully qualified.
+// The pass names the fix in the certificate status and never calls the agent.
+func TestPanelCertUnqualifiedAdminEmail_ParksWithTheFixAndSkipsTheAgent(t *testing.T) {
+	r, fa := issueQueueReconciler()
+	repo := r.panelCerts.(*fakePanelCertRepo)
+	row := issuedHostnameRow()
+	row.QueueIssue(time.Now())
+
+	r.reconcileOnePanelCert(context.Background(), models.PanelCertKindHostname, row, "admin@pickinteri-jabali", swIP)
+
+	if n, _ := countCalls(fa, "ssl.panel.issue"); n != 0 {
+		t.Fatalf("ssl.panel.issue called %d times with an unqualified admin email, want 0", n)
+	}
+	want := `the admin email "admin@pickinteri-jabali" is not a fully qualified address (user@domain.tld); set a real one in Server Settings → General`
+	if len(repo.retryReasons) != 1 || repo.retryReasons[0] != want {
+		t.Fatalf("retry reasons = %q, want [%q]", repo.retryReasons, want)
+	}
+}

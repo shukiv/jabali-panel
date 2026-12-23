@@ -162,7 +162,8 @@ type panelCertOpts struct {
 	certPath     string // "" = a path with no cert
 	noAgent      bool
 	noAdminEmail bool
-	mailOff      bool // the mail module is off (server_settings.mail_enabled=0)
+	adminEmail   string // overrides the default fully qualified address
+	mailOff      bool   // the mail module is off (server_settings.mail_enabled=0)
 }
 
 type panelCertFixture struct {
@@ -199,6 +200,9 @@ func newPanelCertFixture(t *testing.T, o panelCertOpts) *panelCertFixture {
 	}
 	settings := &models.ServerSettings{Hostname: "panel.example.com", AdminEmail: "admin@example.com", PublicIPv4: "203.0.113.10",
 		MailEnabled: !o.mailOff}
+	if o.adminEmail != "" {
+		settings.AdminEmail = o.adminEmail
+	}
 	if o.noAdminEmail {
 		settings.AdminEmail = ""
 	}

@@ -17,8 +17,19 @@ import (
 	"regexp"
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
+
+// ValidateAdminEmailChange requires a fully qualified admin email (user@domain.tld,
+// GH #2942) only when the value is being set or changed. A stored bad value must
+// not block saving unrelated settings, so an unchanged email always passes.
+func ValidateAdminEmailChange(before, after string) error {
+	if after == "" || after == before || emailaddr.FullyQualified(after) {
+		return nil
+	}
+	return fmt.Errorf("admin_email: must be a fully qualified address (user@domain.tld)")
+}
 
 // Validate does lenient input validation matching the installer. Both the REST
 // PATCH and the `jabali settings` CLI call it so they apply identical rules

@@ -16,6 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
@@ -385,6 +386,11 @@ func (h *userHandler) create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": err.Error()})
 		return
 	}
+	// GH #2942: the same refusal an invalid address gets from the binding tag.
+	if req.Email != "" && !emailaddr.FullyQualified(req.Email) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": "Key: 'createUserRequest.Email' Error:Field validation for 'Email' failed on the 'email' tag"})
+		return
+	}
 	res, err := userops.Create(c.Request.Context(), userops.Deps{
 		Users:        h.cfg.Repo,
 		Packages:     h.cfg.Packages,
@@ -535,6 +541,13 @@ func (h *userHandler) update(c *gin.Context) {
 	existing, err := h.cfg.Repo.FindByID(ctx, id)
 	if err != nil {
 		h.translateErr(c, err)
+		return
+	}
+
+	// GH #2942: a changed address must be fully qualified; an unchanged stored
+	// one never blocks an unrelated edit.
+	if req.Email != nil && *req.Email != "" && *req.Email != existing.Email && !emailaddr.FullyQualified(*req.Email) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_email", "detail": "email must be a valid address or empty"})
 		return
 	}
 

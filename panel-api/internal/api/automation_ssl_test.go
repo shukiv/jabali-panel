@@ -626,3 +626,14 @@ func TestAutomationSSLRenewPublicLookupsParallel(t *testing.T) {
 		t.Fatal("one public SAN must allow early renewal")
 	}
 }
+
+func TestAutomationSSLUnqualifiedAdminEmail(t *testing.T) {
+	f := newAutomationSSLFixture()
+	f.cfg.SSL.ServerSettings = &mockServerSettingsRepo{getResult: &models.ServerSettings{AdminEmail: "admin@host"}}
+	body := sslAutomationResponse(t, f.request("POST", "/issue", `{}`, billingTok()), 400, "")
+	msg, _ := body["message"].(string)
+	if body["error"] != "validation" || !strings.HasPrefix(msg, "invalid_admin_email: ") || !strings.Contains(msg, "not a fully qualified address") {
+		t.Fatalf("wrong mapping: %v", body)
+	}
+	f.noWrites(t)
+}

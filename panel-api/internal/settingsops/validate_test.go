@@ -64,3 +64,39 @@ func TestValidate_Rejects(t *testing.T) {
 		})
 	}
 }
+
+// GH #2942: the admin email must be fully qualified when it is set or changed;
+// a stored bad value never blocks saving unrelated settings.
+func TestValidateAdminEmailChange(t *testing.T) {
+	const msg = "admin_email: must be a fully qualified address (user@domain.tld)"
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		wantErr       bool
+	}{
+		{"set unqualified", "", "admin@pickinteri-jabali", true},
+		{"change good to unqualified", "ops@example.com", "admin@host", true},
+		{"unchanged stored bad value", "admin@host", "admin@host", false},
+		{"bad to good", "admin@host", "ops@example.com", false},
+		{"bad to another bad", "admin@host", "root@host", true},
+		{"clear", "ops@example.com", "", false},
+		{"set good", "", "ops@example.com", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateAdminEmailChange(tc.before, tc.after)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, msg)
+		})
+	}
+}
+
+func TestValidate_StoredUnqualifiedEmailDoesNotBlockOtherSaves(t *testing.T) {
+	s := base()
+	s.AdminEmail = "admin@host"
+	s.Hostname = "mx.example.com"
+	require.NoError(t, Validate(s))
+	require.NoError(t, ValidateAdminEmailChange(s.AdminEmail, s.AdminEmail))
+}

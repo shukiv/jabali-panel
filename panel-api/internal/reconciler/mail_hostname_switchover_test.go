@@ -84,6 +84,8 @@ func (f *fakeSwitchoverRepo) PinApplied(_ context.Context, name string) (bool, e
 
 type fakePanelCertRepo struct {
 	rows map[string]*models.PanelCertificate
+	// retryReasons records every MarkPendingRetryKind reason.
+	retryReasons []string
 }
 
 func (f *fakePanelCertRepo) Get(ctx context.Context) (*models.PanelCertificate, error) {
@@ -111,7 +113,8 @@ func (f *fakePanelCertRepo) MarkPendingRetry(context.Context, string, time.Durat
 func (f *fakePanelCertRepo) MarkIssuedKind(context.Context, string, time.Time, time.Time) error {
 	return nil
 }
-func (f *fakePanelCertRepo) MarkPendingRetryKind(context.Context, string, string, time.Duration) error {
+func (f *fakePanelCertRepo) MarkPendingRetryKind(_ context.Context, _ string, reason string, _ time.Duration) error {
+	f.retryReasons = append(f.retryReasons, reason)
 	return nil
 }
 

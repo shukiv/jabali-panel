@@ -1,6 +1,10 @@
 package commands
 
-import "testing"
+import (
+	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
+)
 
 // IDN TLDs travel in punycode (.рф = xn--p1ai, .ישראל = xn--4dbrk0ce). The
 // migration probe and the Let's Encrypt contact e-mail used a letters-only TLD
@@ -33,8 +37,8 @@ func TestSSLIssueEmailRegex_IDNTLD(t *testing.T) {
 		{"admin@example.xn--", false},
 		{"admin@example", false},
 	} {
-		if got := emailRegex.MatchString(tc.in); got != tc.want {
-			t.Errorf("emailRegex(%q) = %v, want %v", tc.in, got, tc.want)
+		if got := emailaddr.FullyQualified(tc.in); got != tc.want {
+			t.Errorf("FullyQualified(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
 }

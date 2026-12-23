@@ -92,3 +92,16 @@ func TestPanelCertIssue_TurnedDownKeepsTheAutoWindow(t *testing.T) {
 		t.Error("a turned-down request closed the window")
 	}
 }
+
+// GH #2942: an admin email that is not fully qualified is refused with the fix
+// named, before any Let's Encrypt attempt is queued.
+func TestPanelCertIssue_UnqualifiedAdminEmailIsRefused(t *testing.T) {
+	f := newPanelCertFixture(t, panelCertOpts{useLE: true, adminEmail: "admin@pickinteri-jabali"})
+	rec, _ := f.issue(t, models.PanelCertKindHostname)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "invalid_admin_email") || !strings.Contains(rec.Body.String(), "not a fully qualified address") {
+		t.Fatalf("body lacks the fix: %s", rec.Body.String())
+	}
+}

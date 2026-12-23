@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/certbot"
 )
 
@@ -43,9 +44,6 @@ type sslIssueResponse struct {
 // sslDomainRegex for validation: must be a valid FQDN (allows uppercase and mixed case for SSL certs).
 var sslDomainRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{1,253}$`)
 
-// emailRegex for basic email validation.
-var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.(?:[a-zA-Z]{2,}|[xX][nN]--[a-zA-Z0-9-]{1,59})$`)
-
 func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p sslIssueParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -72,7 +70,7 @@ func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 
 	// Validate email format
-	if !emailRegex.MatchString(p.Email) {
+	if !emailaddr.FullyQualified(p.Email) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid email %q: must be a valid email address", p.Email),
