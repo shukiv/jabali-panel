@@ -72,7 +72,10 @@ type UserDockerAppHandlerConfig struct {
 	// auto-create path (the GH #1789 follow-up). nil disables the check
 	// (fail-open only when the feature is unwired), matching AliasCollision.
 	WebDomainAliases repository.WebDomainAliasRepository
-	Log              *slog.Logger
+	// Containments (C2b-4) backs the account_contained refusal of install,
+	// start and restart for a contained(docker) owner.
+	Containments repository.AccountContainmentRepository
+	Log          *slog.Logger
 	// TenantFlagPath gates the whole surface. Empty = the production default.
 	TenantFlagPath string
 }
@@ -90,7 +93,7 @@ func RegisterUserDockerAppRoutes(g *gin.RouterGroup, cfg UserDockerAppHandlerCon
 	cfg.TenantFlagPath = tenantDockerFlagPath(cfg.TenantFlagPath)
 	h := &userDockerAppHandler{
 		cfg:   cfg,
-		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains}},
+		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains, Containments: cfg.Containments}},
 	}
 	grp := g.Group("/docker-apps")
 	grp.Use(h.requireTenantDockerEnabled)
@@ -319,6 +322,11 @@ func (h *userDockerAppHandler) lifecycle(statusOnSuccess string, composeArgs ...
 		// quota bypass. Gated BEFORE the agent block so it holds on every
 		// path; stop is never gated.
 		if statusOnSuccess == models.DockerAppStatusRunning {
+			// C2b-4: a contained(docker) owner's apps stay stopped; the guard
+			// reads the record, so it holds for an app without the marker.
+			if refuseDockerContained(c, h.cfg.Containments, app.UserID) {
+				return
+			}
 			if !h.dockerDiskGateForStart(c, ginctx.Claims(c).UserID) {
 				return
 			}
@@ -421,6 +429,10 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 	var req installRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": err.Error()})
+		return
+	}
+	// C2b-4: refuse before any row, port or domain is created.
+	if refuseDockerContained(c, h.cfg.Containments, &claims.UserID) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)

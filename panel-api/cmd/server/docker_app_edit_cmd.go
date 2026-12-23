@@ -158,5 +158,6 @@ func cliDockerEditConfig(cat *dockerapp.Catalog) api.DockerAppHandlerConfig {
 		WebDomainAliases: repository.NewWebDomainAliasRepository(sharedDB),
 		Agent:            sharedAgent,
 		Users:            userRepo(),
+		Containments:     repository.NewAccountContainmentRepository(sharedDB), // C2b-4
 	}
 }

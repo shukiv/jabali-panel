@@ -54,12 +54,13 @@ func dockerFixture(user *models.User) (*memDockerApps, *agent.MockClient, Deps) 
 	}}
 	ag := agent.NewMockClient().On("docker_app.stop", map[string]any{}).On("docker_app.start", map[string]any{})
 	users := &memUsers{u: user}
+	contained := newMemContainmentRepo()
 	d := Deps{
-		Containments: newMemContainmentRepo(),
+		Containments: contained,
 		Users:        users,
 		Apply:        func(context.Context) []string { return nil },
 		DockerStop:   NewDockerStop(apps, ag, nil),
-		DockerStart:  NewDockerStart(apps, ag, nil, OwnerSuspended(users), nil),
+		DockerStart:  NewDockerStart(apps, contained, ag, nil, OwnerSuspended(users), nil),
 	}
 	return apps, ag, d
 }
@@ -200,5 +201,22 @@ func TestDockerGuard(t *testing.T) {
 	}
 	if err := DockerGuard(ctx, errGetter{}, &uid); !errors.Is(err, ErrAccountContained) {
 		t.Fatalf("a read error must refuse, got %v", err)
+	}
+}
+
+func TestReleaseDocker_RecontainedMeanwhileStartsNothing(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	ctx := context.Background()
+	if _, err := Contain(ctx, d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	// The record is back (a new Contain raced the release) when DockerStart runs.
+	d.Containments.(*memContainmentRepo).rows[u.ID] = &models.AccountContainment{UserID: u.ID, Docker: true}
+	if w := d.DockerStart(ctx, u.ID); len(w) == 0 {
+		t.Fatal("want a refusal warning")
+	}
+	if callsOf(ag, "docker_app.start") != 0 || !apps.find("run").ContainStopped {
+		t.Fatal("a re-contained owner's app must stay stopped and marked")
 	}
 }

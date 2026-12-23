@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -194,6 +195,10 @@ func (h *dockerAppHandler) regenerateEnv(c *gin.Context) {
 // no image for any more (GH #1956) is the operator's to resolve, so it gets
 // a 409 that says how; anything else is the agent's.
 func respondApplyEnvErr(c *gin.Context, err error) {
+	if isAccountContained(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": containops.AccountContainedDetail})
+		return
+	}
 	if errors.Is(err, dockerapp.ErrNoUpdatePath) {
 		c.JSON(http.StatusConflict, gin.H{"error": "update_required", "detail": err.Error()})
 		return
@@ -218,6 +223,10 @@ func (e envRolledBackError) Error() string {
 // recreates the container via docker_app.update (which writes compose +
 // .env atomically, then recreates). Restores the running status on success.
 func (h *dockerAppHandler) applyEnv(ctx context.Context, app *models.DockerApp, overrideEnv map[string]string) error {
+	// C2b-4: docker_app.update recreates the container (brings it up).
+	if cerr := containedErr(ctx, h.cfg.Containments, app.UserID); cerr != nil {
+		return containops.ErrAccountContained
+	}
 	domain := h.installDomain(ctx, app.ID)
 	composeYML, envFile, tenantServices, err := h.renderInstallCompose(ctx, app, domain, overrideEnv, false)
 	if err != nil {

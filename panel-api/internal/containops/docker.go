@@ -101,7 +101,7 @@ type TenantGate func(ctx context.Context, app *models.DockerApp, params map[stri
 // stopped before the containment carry no marker and are never started. When
 // the owner is suspended nothing is started (suspension never restarts apps),
 // but the markers are still cleared.
-func NewDockerStart(apps repository.DockerAppRepository, ag agent.AgentInterface, gate TenantGate, isSuspended func(ctx context.Context, userID string) (bool, error), log *slog.Logger) func(ctx context.Context, userID string) []string {
+func NewDockerStart(apps repository.DockerAppRepository, containments ContainmentGetter, ag agent.AgentInterface, gate TenantGate, isSuspended func(ctx context.Context, userID string) (bool, error), log *slog.Logger) func(ctx context.Context, userID string) []string {
 	return func(ctx context.Context, userID string) []string {
 		list, err := apps.ListByUserID(ctx, userID)
 		if err != nil {
@@ -119,6 +119,13 @@ func NewDockerStart(apps repository.DockerAppRepository, ag agent.AgentInterface
 				continue
 			}
 			if !suspended && app.Status == models.DockerAppStatusStopped {
+				// A containment set again since the release must win: re-read
+				// the record right before each start (the reconciler stops
+				// anything that slips through on its next pass).
+				if gerr := DockerGuard(ctx, containments, &userID); gerr != nil {
+					warnings = append(warnings, "docker_start_refused: "+app.EffectiveSlug()+": "+gerr.Error())
+					continue
+				}
 				if w := startOne(ctx, apps, ag, gate, app, log); w != "" {
 					// A failed start keeps the marker so the operator can see
 					// which apps containment stopped.
@@ -147,7 +154,8 @@ func startOne(ctx context.Context, apps repository.DockerAppRepository, ag agent
 		logWarn(log, "containment: docker_app.start failed", "slug", app.EffectiveSlug(), "err", err)
 		return "docker_start_failed: " + app.EffectiveSlug() + ": " + err.Error()
 	}
-	if err := apps.UpdateStatus(actx, app.ID, models.DockerAppStatusRunning, nil); err != nil {
+	cleared := ""
+	if err := apps.UpdateStatus(actx, app.ID, models.DockerAppStatusRunning, &cleared); err != nil {
 		return "docker_status_failed: " + app.EffectiveSlug() + ": " + err.Error()
 	}
 	return ""

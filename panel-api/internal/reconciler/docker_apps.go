@@ -79,9 +79,19 @@ func (r *Reconciler) reconcileDockerApps(ctx context.Context) {
 	// than allowed. Stop the newest excess (keep the oldest N), fail-safe — we
 	// stop, never delete, so raising the limit lets the tenant start them again.
 	r.enforceDockerEntitlements(ctx, apps)
+	contained, containedOK := r.dockerContainedOwners(ctx)
 	for _, app := range apps {
 		if app == nil {
 			continue
+		}
+		if app.UserID != nil {
+			if !containedOK {
+				continue
+			}
+			if contained[*app.UserID] {
+				r.containDockerApp(ctx, app)
+				continue
+			}
 		}
 		r.reconcileOneDockerApp(ctx, app)
 	}

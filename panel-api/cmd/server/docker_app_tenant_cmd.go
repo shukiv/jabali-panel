@@ -192,6 +192,10 @@ func runTenantDockerInstall(ctx context.Context, slug, name, userRef, domain, up
 	if err != nil {
 		return err
 	}
+	// C2b-4: refuse before any row is created.
+	if gerr := cliDockerGuard(ctx, &user.ID); gerr != nil {
+		return gerr
+	}
 	if user.Username == nil || *user.Username == "" {
 		return fmt.Errorf("user %s has no Linux account; tenant Docker requires one", user.ID)
 	}
