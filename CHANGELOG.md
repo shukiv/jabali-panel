@@ -32,6 +32,16 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-23 — hotfix: `dd8d488b6`
+
+`stable` moved from `ff1886eb9` to `dd8d488b6`: 1 change.
+
+No migrations.
+
+- `dd8d488b6` Custom certificates: check the key pair for every key type and keep the previous certificate when nginx refuses an upload ([#2921](https://github.com/shukiv/jabali-panel/pull/2921), copied from `01ad08487`)
+
+Security fix; update promptly. An uploaded custom certificate is now checked and tested before the domain's current certificate is replaced. The panel and the server both check that the key matches the certificate, for every key type. If nginx refuses the new certificate, the upload is refused and the previous certificate stays in place, including a Let's Encrypt certificate and its renewal. Stable servers with Jabali panel self-update turned on install it at their next daily update; otherwise, or to install it now, run `jabali update`.
+
 ## 2026-12-23 — hotfix: `ff1886eb9`
 
 `stable` moved from `07acbac1f` to `ff1886eb9`: 1 change.
