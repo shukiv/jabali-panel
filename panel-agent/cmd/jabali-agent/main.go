@@ -65,6 +65,13 @@ func main() {
 		os.Exit(commands.RunGitDeploy(os.Args[2:]))
 	}
 
+	// auditd plugin (ADR-0085). The first token starts with "--" so an OLD
+	// binary fails flag parsing and exits 2 at once instead of starting a
+	// second agent daemon.
+	if len(os.Args) > 1 && os.Args[1] == "--audit-critical-filter" {
+		os.Exit(commands.RunAuditCriticalFilter(os.Args[2:]))
+	}
+
 	var (
 		socketPath = flag.String("socket", envOr("JABALI_AGENT_SOCKET", defaultSocketPath), "path to the unix socket to listen on")
 		socketGID  = flag.Int("gid", envInt("JABALI_AGENT_GID", -1), "chown socket to root:<gid> after bind; -1 to skip")
