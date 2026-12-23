@@ -710,3 +710,23 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
 func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
+
+// A tenant install carrying a memory value outside the accepted shapes must be
+// refused 400 invalid_resources before anything is persisted or dispatched.
+func TestTenantDocker_Install_RejectsInvalidResources400(t *testing.T) {
+	repo := &fakeDockerRepo{}
+	cfg := UserDockerAppHandlerConfig{Repo: repo, Catalog: tenantCatalog(t)}
+	r := tenantRouter(t, cfg, true)
+	for _, body := range []string{
+		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"memory_limit\":\"512m\\nx: y\"}",
+		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"cpu_limit\":\"0\"}",
+	} {
+		rec := post(r, body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_resources") {
+			t.Fatalf("invalid resources must 400 invalid_resources, got %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if repo.count != 0 || len(repo.owned) != 0 {
+		t.Fatal("nothing may be persisted for a refused request")
+	}
+}

@@ -546,10 +546,14 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 
 	// Per-app limits, clamped to the package memory ceiling.
 	mem := strings.TrimSpace(req.Memory)
+	cpu := strings.TrimSpace(req.CPULimit)
+	if err := dockerapp.ValidateResourceValues(mem, cpu); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
+		return
+	}
 	if mem == "" {
 		mem = entry.Resources.Memory
 	}
-	cpu := strings.TrimSpace(req.CPULimit)
 	if cpu == "" {
 		cpu = entry.Resources.CPU
 	}

@@ -562,6 +562,10 @@ func (h *dockerAppHandler) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_update_mode"})
 		return
 	}
+	if err := dockerapp.ValidateResourceValues(req.Memory, req.CPULimit); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
+		return
+	}
 	cpu := req.CPULimit
 	if cpu == "" {
 		cpu = entry.Resources.CPU
@@ -1276,6 +1280,17 @@ func (h *dockerAppHandler) update(c *gin.Context) {
 			return
 		}
 		app.UpdateMode = v
+	}
+	var reqCPU, reqMem string
+	if req.CPULimit != nil {
+		reqCPU = *req.CPULimit
+	}
+	if req.MemoryLimit != nil {
+		reqMem = *req.MemoryLimit
+	}
+	if err := dockerapp.ValidateResourceValues(reqMem, reqCPU); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
+		return
 	}
 	if req.CPULimit != nil {
 		app.CPULimit = req.CPULimit
