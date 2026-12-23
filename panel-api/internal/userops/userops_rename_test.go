@@ -874,3 +874,20 @@ func TestDeleteCascade_AsyncContained_UnreadableRowCountsAsContainedEgress(t *te
 		t.Fatalf("tombstone containment = %+v, want egress and no mail names", c)
 	}
 }
+
+func TestRenameUser_PoolShapedNames(t *testing.T) {
+	shaped := "a-s01hz3x5k7m9n2p4q6r8s0t1v2w"
+	ag := &renameAgent{}
+	d := Deps{Users: &renameUsers{existing: map[string]*models.User{}}, Domains: &renameDomains{}, Agent: ag}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+	err := RenameUser(context.Background(), d, rd, baseTarget(), shaped)
+	if !errors.Is(err, ErrReservedPoolSuffix) || ag.called {
+		t.Fatalf("new pool-shaped name: err=%v called=%v, want refusal before the agent", err, ag.called)
+	}
+	// An account that already has such a name can be renamed away.
+	old := baseTarget()
+	old.Username = strptr(shaped)
+	if err := RenameUser(context.Background(), d, rd, old, "bob"); err != nil {
+		t.Fatalf("rename away from a pool-shaped name: %v", err)
+	}
+}

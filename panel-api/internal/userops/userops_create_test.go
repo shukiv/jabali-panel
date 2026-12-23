@@ -154,3 +154,14 @@ func TestCreate_ReservedAccountRejectedBeforeInsert(t *testing.T) {
 		t.Fatalf("err=%v, stored=%+v, want rejection before insert", err, users.created)
 	}
 }
+
+func TestCreate_PoolShapedNameRejectedBeforeInsert(t *testing.T) {
+	name := "a-s01hz3x5k7m9n2p4q6r8s0t1v2w"
+	users := &createUsers{}
+	_, err := Create(context.Background(), createDeps(users, nil), CreateInput{
+		Email: "a@example.com", Password: "Str0ng-pass", Username: &name,
+	})
+	if !errors.Is(err, ErrInvalidUsername) || !errors.Is(err, ErrReservedPoolSuffix) || users.created != nil {
+		t.Fatalf("err=%v, stored=%+v, want rejection before insert", err, users.created)
+	}
+}

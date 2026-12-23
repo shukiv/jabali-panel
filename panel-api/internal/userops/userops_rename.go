@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -76,6 +77,9 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 	}
 	if !renameUsernameRegex.MatchString(newName) {
 		return fmt.Errorf("rename: invalid new username %q (must match ^[a-z_][a-z0-9_-]{0,31}$)", newName)
+	}
+	if agentwire.ReservedPoolSuffix(newName) {
+		return fmt.Errorf("rename: %w", ErrReservedPoolSuffix)
 	}
 	if target.LinuxUID == nil {
 		return fmt.Errorf("rename: %q has no linux_uid yet (account not fully provisioned)", old)

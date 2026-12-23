@@ -21,7 +21,7 @@ import (
 
 // dedicatedMasterSlugRE is a dedicated master slug: a valid pool slug with the
 // "-s<ULID>" tail that poolSlugRE accepts (decision 6: owner is checked exactly).
-var dedicatedMasterSlugRE = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,79}-s[0-9a-hjkmnp-tv-z]{26}$`)
+var dedicatedMasterSlugRE = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,79}` + agentwire.DedicatedSlugSuffixPattern + `$`)
 
 // dedicatedSlugOwnedBy reports whether slug is a dedicated master of username.
 func dedicatedSlugOwnedBy(slug, username string) bool {

@@ -8,6 +8,19 @@ import (
 // accountUsernameRE must match usernameRe in panel-api/internal/userops/userops.go.
 var accountUsernameRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
+// DedicatedSlugSuffixPattern is the "-s<ULID>" tail of a dedicated per-site PHP
+// master slug: "-s" and 26 lowercase Crockford base32 chars. The agent's slug
+// grammars are built from it, so they cannot drift from ReservedPoolSuffix.
+const DedicatedSlugSuffixPattern = `-s[0-9a-hjkmnp-tv-z]{26}`
+
+var reservedPoolSuffixRE = regexp.MustCompile(DedicatedSlugSuffixPattern + `$`)
+
+// ReservedPoolSuffix reports whether name ends like a dedicated PHP master slug.
+// A new account must not be named so: its name would parse as another account's
+// dedicated pool. It is checked at creation and rename only, never added to
+// IsAccountUsername, which must keep accepting accounts that already exist.
+func ReservedPoolSuffix(name string) bool { return reservedPoolSuffixRE.MatchString(name) }
+
 var poolVersionRE = regexp.MustCompile(`^\d+\.\d+$`)
 
 // IsAccountUsername reports whether s is a valid account username.

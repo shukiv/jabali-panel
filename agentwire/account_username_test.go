@@ -66,3 +66,38 @@ func TestPoolSlugVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedPoolSuffix(t *testing.T) {
+	ulid := "01hz3x5k7m9n2p4q6r8s0t1v2w" // 26 chars of the dedicated-slug alphabet
+	if len(ulid) != 26 {
+		t.Fatalf("fixture ulid has %d chars", len(ulid))
+	}
+	cases := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"user with a dedicated tail", "a-s" + ulid, true},
+		{"longer user", "bob-s" + ulid, true},
+		{"bare tail with a leading underscore", "_-s" + ulid, true},
+		{"25 chars", "a-s" + ulid[:25], false},
+		{"27 chars", "a-s" + ulid + "0", false},
+		{"uppercase ULID", "a-s" + strings.ToUpper(ulid), false},
+		{"letter l", "a-s" + ulid[:25] + "l", false},
+		{"letter o", "a-s" + ulid[:25] + "o", false},
+		{"letter i", "a-s" + ulid[:25] + "i", false},
+		{"letter u", "a-s" + ulid[:25] + "u", false},
+		{"no -s", "a-x" + ulid, false},
+		{"plain name", "alice", false},
+		{"empty", "", false},
+	}
+	for _, c := range cases {
+		if got := ReservedPoolSuffix(c.in); got != c.want {
+			t.Errorf("%s: ReservedPoolSuffix(%q) = %v, want %v", c.name, c.in, got, c.want)
+		}
+	}
+	// The name is still a valid account username: existing accounts keep parsing.
+	if !IsAccountUsername("a-s" + ulid) {
+		t.Errorf("IsAccountUsername must keep accepting a pool-shaped existing account")
+	}
+}

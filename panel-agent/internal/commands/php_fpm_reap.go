@@ -27,7 +27,7 @@ var systemReservedFPMSlugs = map[string]bool{
 // optional "-s<ULID>" is a dedicated per-site master (ULID lowercase, Crockford
 // alphabet, which the panel writes). shortcut: a username that itself ends in
 // "-s<26 ULID chars>" reads as a dedicated master of its prefix.
-var poolSlugRE = regexp.MustCompile(`^([a-z_][a-z0-9_-]{0,31}?)(?:-php[0-9]+\.[0-9]+)?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
+var poolSlugRE = regexp.MustCompile(`^([a-z_][a-z0-9_-]{0,31}?)(?:-php[0-9]+\.[0-9]+)?(?:` + agentwire.DedicatedSlugSuffixPattern + `)?$`)
 
 // usernameForSlug returns the owning username for a pool slug. "alice",
 // "alice-php8.2" and "alice-php8.2-s<ULID>" all map to "alice". A slug outside
@@ -45,7 +45,7 @@ func usernameForSlug(slug string) string {
 
 // dedicatedSlugSuffixRE is the "-s<ULID>" tail of a dedicated per-site master
 // slug (GH #2680). baseSlug strips it, leaving the default or versioned slug.
-var dedicatedSlugSuffixRE = regexp.MustCompile(`-s[0-9a-hjkmnp-tv-z]{26}$`)
+var dedicatedSlugSuffixRE = regexp.MustCompile(agentwire.DedicatedSlugSuffixPattern + `$`)
 
 // baseSlug returns a pool slug without its dedicated "-s<ULID>" tail.
 func baseSlug(slug string) string {

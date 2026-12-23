@@ -162,13 +162,15 @@ type CreateResult struct {
 var (
 	ErrDeps            = errors.New("userops: dependencies not wired")
 	ErrInvalidUsername = errors.New("userops: invalid username")
-	ErrInvalidPackage  = errors.New("userops: invalid package id")
-	ErrUsernameTaken   = errors.New("userops: username already exists")
-	ErrOSAccountExists = errors.New("userops: OS account already exists")
-	ErrEmailTaken      = errors.New("userops: email already exists")
-	ErrKratosFailed    = errors.New("userops: kratos identity create failed")
-	ErrInternal        = errors.New("userops: internal error")
-	ErrIdentityExists  = errors.New("userops: identity already exists")
+	// ErrReservedPoolSuffix: a new account name must not end like a dedicated PHP pool slug.
+	ErrReservedPoolSuffix = errors.New("this name is reserved: it ends like a PHP pool name")
+	ErrInvalidPackage     = errors.New("userops: invalid package id")
+	ErrUsernameTaken      = errors.New("userops: username already exists")
+	ErrOSAccountExists    = errors.New("userops: OS account already exists")
+	ErrEmailTaken         = errors.New("userops: email already exists")
+	ErrKratosFailed       = errors.New("userops: kratos identity create failed")
+	ErrInternal           = errors.New("userops: internal error")
+	ErrIdentityExists     = errors.New("userops: identity already exists")
 )
 
 var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -222,6 +224,9 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 	}
 	if *effectiveUsername == "" || !usernameRe.MatchString(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
+	}
+	if agentwire.ReservedPoolSuffix(*effectiveUsername) {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUsername, ErrReservedPoolSuffix)
 	}
 	if accountguard.IsReservedAccount(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, *effectiveUsername)
