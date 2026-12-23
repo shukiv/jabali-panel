@@ -138,3 +138,25 @@ func TestPythonAppRun_TimeoutReadsOutputAfterTheCopyEnded(t *testing.T) {
 		t.Fatal("the output written before the kill is lost")
 	}
 }
+
+// When Wait has not returned within the bound, the output buffer must not be
+// read at all: the copy may still be writing. Run with -race.
+func TestPythonAppRun_TimeoutWithoutWaitDoesNotReadOutput(t *testing.T) {
+	prevT, prevW, prevB, prevX := pythonRunTimeout, pythonRunKillWait, pythonRunKillWaitBound, execCommandContext
+	pythonRunTimeout, pythonRunKillWait, pythonRunKillWaitBound = 100*time.Millisecond, 3*time.Second, 100*time.Millisecond
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		// The kill ends the exec'd sleep; the background writer keeps the pipe open.
+		return exec.CommandContext(ctx, "sh", "-c", "(while echo x; do sleep 0.01; done) & exec sleep 100")
+	}
+	t.Cleanup(func() {
+		pythonRunTimeout, pythonRunKillWait, pythonRunKillWaitBound, execCommandContext = prevT, prevW, prevB, prevX
+	})
+
+	out, err := runAsUserInDir(context.Background(), "alice", "", "/usr/bin/true")
+	if err == nil || err.Error() != "timed out" {
+		t.Fatalf("err = %v, want timed out", err)
+	}
+	if out != "(output unavailable: timed out)" {
+		t.Fatalf("out = %q, want the unavailable marker", out)
+	}
+}

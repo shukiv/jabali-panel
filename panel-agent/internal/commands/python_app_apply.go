@@ -260,6 +260,8 @@ func renderPythonUnit(p pythonAppApplyParams, appRoot, envPath, start string) st
 var (
 	pythonRunTimeout  = 8 * time.Minute
 	pythonRunKillWait = 5 * time.Second
+	// Bounds the wait for done after the kill; a var so tests can shorten it.
+	pythonRunKillWaitBound = 5*time.Second + time.Second
 )
 
 // runAsUser runs a command as the hosting user via sudo, capturing output.
@@ -295,13 +297,14 @@ func runAsUserInDir(ctx context.Context, username, dir string, args ...string) (
 	select {
 	case <-time.After(pythonRunTimeout):
 		_ = cmd.Process.Kill()
-		// The output copy may still be writing: read once Wait has returned
-		// (WaitDelay bounds it), never before.
+		// The output copy may still be writing: the buffer is read only after
+		// Wait has returned (WaitDelay bounds it), never before.
 		select {
 		case <-done:
-		case <-time.After(pythonRunKillWait + time.Second):
+			return out.text(), fmt.Errorf("timed out")
+		case <-time.After(pythonRunKillWaitBound):
+			return "(output unavailable: timed out)", fmt.Errorf("timed out")
 		}
-		return out.text(), fmt.Errorf("timed out")
 	case err := <-done:
 		if errors.Is(err, exec.ErrWaitDelay) {
 			err = nil
