@@ -54,15 +54,18 @@ func TestResolveDocroot(t *testing.T) {
 			"/home/u/app/public", 1001, "",
 			`docroot "/home/u/public_html" is a link nginx will not serve through (owner uid 1000, target "/home/u/app/public" owned by uid 1001): replace it with a folder or a link the account owns`},
 		{"real folder owned by another uid", map[string]fakeLink{sodDoc: {1000, "/home/u/app/public", 1000, nil}},
-			"/home/u/app/public", 0, "", "owned by uid 0"},
+			"/home/u/app/public", 0, "",
+			`docroot "/home/u/public_html" points to "/home/u/app/public", outside the account's own folders ("/home/u/app/public" is owned by uid 0): replace it with a folder or a link to a folder the account owns`},
 		{"target outside the home", map[string]fakeLink{sodDoc: {1000, "/tmp/site", 1000, nil}},
 			"/tmp/site", 1000, "",
-			`docroot "/home/u/public_html" is a link nginx will not serve through (owner uid 1000, target "/tmp/site" owned by uid 1000): replace it with a folder or a link the account owns`},
+			`docroot "/home/u/public_html" points to "/tmp/site", outside the account's own folders ("/tmp/site" is owned by uid 1000): replace it with a folder or a link to a folder the account owns`},
 		{"/home/u2 is not /home/u", map[string]fakeLink{sodDoc: {1000, "/home/u2/x", 1000, nil}},
-			"/home/u2/x", 1000, "", `target "/home/u2/x"`},
+			"/home/u2/x", 1000, "",
+			`docroot "/home/u/public_html" points to "/home/u2/x", outside the account's own folders ("/home/u2/x" is owned by uid 1000): replace it with a folder or a link to a folder the account owns`},
 		{"tenant folder under a root-owned parent", map[string]fakeLink{sodDoc: {1000, "/home/u/.jabali/public", 1000, nil}},
-			"/home/u/.jabali/public", 1000, "", "owned by uid 0"},
-		{"dangling link", map[string]fakeLink{sodDoc: {1000, "", 0, os.ErrNotExist}}, "", 0, sodDoc, ""},
+			"/home/u/.jabali/public", 1000, "",
+			`docroot "/home/u/public_html" points to "/home/u/.jabali/public", outside the account's own folders ("/home/u/.jabali" is owned by uid 0): replace it with a folder or a link to a folder the account owns`},
+		{"missing path", map[string]fakeLink{sodDoc: {1000, "", 0, os.ErrNotExist}}, "", 0, sodDoc, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,6 +88,27 @@ func TestResolveDocroot(t *testing.T) {
 				t.Errorf("got path %q with an error", got)
 			}
 		})
+	}
+}
+
+// A real dangling link: pathLinkInfo reports isLink=true together with the
+// os.Stat error. fakeLinks cannot express that pair, so override it directly.
+func TestResolveDocroot_DanglingLink(t *testing.T) {
+	sameOwnerSeams(t, nil, "", 1000)
+	old := pathLinkInfo
+	pathLinkInfo = func(p string) (bool, uint32, string, uint32, error) {
+		if p == sodDoc {
+			return true, 1000, "", 0, os.ErrNotExist
+		}
+		return false, 1000, "", 0, nil
+	}
+	t.Cleanup(func() { pathLinkInfo = old })
+	got, err := resolveDocroot("u", sodDoc)
+	if err == nil || !strings.Contains(err.Error(), "is a link nginx will not serve through") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if got != "" {
+		t.Errorf("got path %q with an error", got)
 	}
 }
 

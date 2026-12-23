@@ -1823,23 +1823,23 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	for _, dir := range pathsUnderHome(p.Username, realDocRoot) {
 		df, derr := docScope.OpenDirInScope(dir)
 		if derr != nil {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %s: %v", dir, derr)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %q: %v", dir, derr)}
 		}
 		if realDocRoot != p.DocRoot {
 			// The path was chosen by the tenant: hand over only folders the
 			// tenant already owns, checked on the open fd.
 			if oerr := requireFdOwner(df, docUID); oerr != nil {
 				_ = df.Close()
-				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("docroot %q: %s: %v", p.DocRoot, dir, oerr)}
+				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("docroot %q: %q: %v", p.DocRoot, dir, oerr)}
 			}
 		}
 		if err := df.Chown(docUID, wwwGID); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %q: %v", dir, err)}
 		}
 		if err := df.Chmod(os.ModeSetgid | 0o750); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %q: %v", dir, err)}
 		}
 		_ = df.Close()
 	}
@@ -2286,6 +2286,9 @@ func resolveDocroot(username, docroot string) (string, error) {
 	refuse := func(uid, tuid uint32, target string) error {
 		return fmt.Errorf("docroot %q is a link nginx will not serve through (owner uid %d, target %q owned by uid %d): replace it with a folder or a link the account owns", docroot, uid, target, tuid)
 	}
+	outside := func(real, badPath string, uid uint32) error {
+		return fmt.Errorf("docroot %q points to %q, outside the account's own folders (%q is owned by uid %d): replace it with a folder or a link to a folder the account owns", docroot, real, badPath, uid)
+	}
 	tenant, err := docrootTenantUID(username)
 	if err != nil {
 		return "", fmt.Errorf("user %q not found: %w", username, err)
@@ -2302,14 +2305,14 @@ func resolveDocroot(username, docroot string) (string, error) {
 	real = filepath.Clean(real)
 	if !strings.HasPrefix(real, homeDir+"/") {
 		owner, _, _ := docrootDirOwner(real)
-		return "", refuse(links[0].uid, owner, real)
+		return "", outside(real, real, owner)
 	}
 	// Provisioning hands every folder from the real docroot up to the home to
 	// the tenant, so each must already be the tenant's own.
 	for p := real; p != homeDir; p = filepath.Dir(p) {
 		owner, isDir, err := docrootDirOwner(p)
 		if err != nil || !isDir || owner != tenant {
-			return "", refuse(links[0].uid, owner, real)
+			return "", outside(real, p, owner)
 		}
 	}
 	return real, nil
