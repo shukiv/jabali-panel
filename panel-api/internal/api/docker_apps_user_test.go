@@ -711,22 +711,33 @@ func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error    
 func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
-// A tenant install carrying a memory value outside the accepted shapes must be
-// refused 400 invalid_resources before anything is persisted or dispatched.
+// A tenant install carrying a memory or cpu value outside the accepted shapes
+// must be refused 400 invalid_resources before anything is persisted or
+// dispatched. The fixture is complete (user, package, domains, alias repo), so
+// without the check the request runs on to the alias guard and answers 409:
+// the 400 assertion is what fails, not a nil dereference.
 func TestTenantDocker_Install_RejectsInvalidResources400(t *testing.T) {
-	repo := &fakeDockerRepo{}
-	cfg := UserDockerAppHandlerConfig{Repo: repo, Catalog: tenantCatalog(t)}
-	r := tenantRouter(t, cfg, true)
 	for _, body := range []string{
 		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"memory_limit\":\"512m\\nx: y\"}",
 		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"cpu_limit\":\"0\"}",
 	} {
-		rec := post(r, body)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_resources") {
-			t.Fatalf("invalid resources must 400 invalid_resources, got %d %s", rec.Code, rec.Body.String())
+		repo := &fakeDockerRepo{}
+		mock := agent.NewMockClient()
+		cfg := UserDockerAppHandlerConfig{
+			Repo:             repo,
+			Catalog:          tenantCatalog(t),
+			Agent:            mock,
+			Users:            &fakeUserRepo{user: &models.User{ID: "u1", Username: uname("alice"), PackageID: uname("p1")}},
+			Packages:         &fakePkgRepo{pkg: &models.HostingPackage{ID: "p1", MaxDockerApps: 5}},
+			Domains:          &fakeDomainRepo{},
+			WebDomainAliases: aliasTestAliases{taken: map[string]bool{"x.example.com": true}},
 		}
-	}
-	if repo.count != 0 || len(repo.owned) != 0 {
-		t.Fatal("nothing may be persisted for a refused request")
+		rec := post(tenantRouter(t, cfg, true), body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_resources") {
+			t.Fatalf("%s: want 400 invalid_resources, got %d %s", body, rec.Code, rec.Body.String())
+		}
+		if repo.count != 0 || len(repo.owned) != 0 || len(mock.Calls()) != 0 {
+			t.Fatalf("%s: nothing may be persisted or dispatched (agent calls %d)", body, len(mock.Calls()))
+		}
 	}
 }
