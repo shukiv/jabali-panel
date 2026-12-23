@@ -401,3 +401,123 @@ func TestContain_UnwiredRoutesAnswer503(t *testing.T) {
 	rec := doJSON(t, r, http.MethodPost, "/api/v1/admin/users/"+admin.ID+"/contain", nil)
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
+
+// The detached Apply runs after the response is written: its context must not
+// be the request's, which the handler cancels on return.
+func TestContain_DetachedApplyContextOutlivesTheResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newMemUserRepo()
+	admin := makeUser(t, "admin@example.com", true, "adminpassword")
+	repo.seed(admin)
+	tenant := makeUser(t, "tenant@example.com", false, "tenantpassword")
+	name, uid := "tenant1", uint32(20001)
+	tenant.Username, tenant.LinuxUID = &name, &uid
+	repo.seed(tenant)
+
+	responded := make(chan struct{})
+	ctxErr := make(chan error, 1)
+	d := containops.Deps{
+		Containments: &memContainments{rows: map[string]*models.AccountContainment{}},
+		Users:        repo,
+		Apply: func(ctx context.Context) []string {
+			<-responded
+			ctxErr <- ctx.Err()
+			return nil
+		},
+	}
+	claims := &auth.AccessClaims{UserID: admin.ID, IsAdmin: true}
+	r := gin.New()
+	g := r.Group("/api/v1", func(c *gin.Context) { ginctx.SetClaims(c, claims); c.Next() })
+	api.RegisterUserRoutes(g, api.UserHandlerConfig{Repo: repo, Containment: d, Recorder: auditSink{make(chan *models.AuditEvent, 4)}})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users/"+tenant.ID+"/contain", strings.NewReader(goodContain))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	close(responded)
+	select {
+	case err := <-ctxErr:
+		assert.NoError(t, err, "the detached apply context was cancelled with the request")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the detached apply never ran")
+	}
+}
+
+// errContainments fails the reads or the writes of the containment row.
+type errContainments struct {
+	*memContainments
+	getErr, mergeErr error
+}
+
+func (e errContainments) Get(ctx context.Context, id string) (*models.AccountContainment, error) {
+	if e.getErr != nil {
+		return nil, e.getErr
+	}
+	return e.memContainments.Get(ctx, id)
+}
+
+func (e errContainments) MergeEffects(ctx context.Context, row *models.AccountContainment) (*models.AccountContainment, error) {
+	if e.mergeErr != nil {
+		return nil, e.mergeErr
+	}
+	return e.memContainments.MergeEffects(ctx, row)
+}
+
+// An unexpected containment error is a 500 with no error text; the error and
+// the user id go to the log.
+func TestContain_InternalErrorsAnswerBareInternalAndLog(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+		rows                     func(*memContainments) errContainments
+	}{
+		{"get", http.MethodGet, "containment", "", func(m *memContainments) errContainments {
+			return errContainments{memContainments: m, getErr: errors.New("db down: secret-dsn")}
+		}},
+		{"contain", http.MethodPost, "contain", goodContain, func(m *memContainments) errContainments {
+			return errContainments{memContainments: m, mergeErr: errors.New("db down: secret-dsn")}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newContainEnv(t, true)
+			var logs bytes.Buffer
+			repo := newMemUserRepo()
+			repo.seed(e.admin)
+			repo.seed(e.tenant)
+			gin.SetMode(gin.TestMode)
+			r := gin.New()
+			claims := &auth.AccessClaims{UserID: e.admin.ID, IsAdmin: true}
+			g := r.Group("/api/v1", func(c *gin.Context) { ginctx.SetClaims(c, claims); c.Next() })
+			api.RegisterUserRoutes(g, api.UserHandlerConfig{
+				Repo: repo, Recorder: auditSink{e.events}, Log: slog.New(slog.NewTextHandler(&logs, nil)),
+				Containment: containops.Deps{Containments: tc.rows(e.rows), Users: repo},
+			})
+			req := httptest.NewRequest(tc.method, "/api/v1/admin/users/"+e.tenant.ID+"/"+tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			assert.JSONEq(t, `{"error":"internal"}`, rec.Body.String())
+			assert.Contains(t, logs.String(), "level=ERROR")
+			assert.Contains(t, logs.String(), e.tenant.ID)
+			assert.Contains(t, logs.String(), "secret-dsn")
+		})
+	}
+}
+
+// A closing bracket or brace after the object is trailing data, not the end.
+func TestContain_TrailingCloserIs400(t *testing.T) {
+	e := newContainEnv(t, true)
+	path := "/api/v1/admin/users/" + e.tenant.ID
+	for name, body := range map[string]string{
+		"brace":   goodContain + `}`,
+		"bracket": goodContain + `]`,
+	} {
+		rec, out := e.do(t, http.MethodPost, path+"/contain", body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name+": "+rec.Body.String())
+		assert.Equal(t, "invalid_request", out["error"], name)
+	}
+	rec, _ := e.do(t, http.MethodPost, path+"/release", `{"effects":{"mail":true}}]`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "release")
+	assert.Empty(t, e.rows.rows)
+}

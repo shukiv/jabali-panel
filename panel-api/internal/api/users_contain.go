@@ -100,7 +100,9 @@ func decodeStrict(c *gin.Context, dst any) error {
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
-	if dec.More() {
+	// More() is false for a trailing "]" or "}", so ask for the next token: the
+	// body must end here.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected data after the JSON body")
 	}
 	return nil
@@ -139,11 +141,7 @@ func (h *userHandler) containTarget(c *gin.Context, ctx context.Context) (*model
 	id := c.Param("id")
 	user, err := h.cfg.Repo.FindByID(ctx, id)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		log := h.cfg.Log
-		if log == nil {
-			log = slog.Default()
-		}
-		log.Error("contain: user lookup failed", "user_id", id, "error", err)
+		h.logContainError("contain: user lookup failed", id, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
@@ -154,8 +152,18 @@ func (h *userHandler) containTarget(c *gin.Context, ctx context.Context) (*model
 	return user, true
 }
 
-// containFailure maps a containops error. Anything but a refusal is a 500.
-func containFailure(c *gin.Context, err error) {
+// logContainError logs one error line with the user id and the error.
+func (h *userHandler) logContainError(msg, userID string, err error) {
+	log := h.cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Error(msg, "user_id", userID, "error", err)
+}
+
+// containFailure maps a containops error. Anything but a refusal is a 500 with
+// no error text; the error goes to the log.
+func (h *userHandler) containFailure(c *gin.Context, userID string, err error) {
 	for _, refused := range []error{containops.ErrAdminUser, containops.ErrReservedAccount, containops.ErrNoUsername, containops.ErrNoLinuxUID} {
 		if errors.Is(err, refused) {
 			c.JSON(http.StatusConflict, gin.H{"error": "not_containable", "detail": err.Error()})
@@ -168,7 +176,8 @@ func containFailure(c *gin.Context, err error) {
 			return
 		}
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "contain_failed", "detail": err.Error()})
+	h.logContainError("contain: containment failed", userID, err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 }
 
 // detachApply copies d with Apply wrapped: the real Apply runs in its own
@@ -225,7 +234,8 @@ func (h *userHandler) getContainment(c *gin.Context) {
 	}
 	row, err := containops.Get(ctx, d, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "contain_failed", "detail": err.Error()})
+		h.logContainError("contain: read containment failed", c.Param("id"), err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"containment": row})
@@ -282,7 +292,7 @@ func (h *userHandler) contain(c *gin.Context) {
 		MalwareEventID: req.MalwareEventID, MalwareQuarantineID: req.MalwareQuarantineID,
 	})
 	if err != nil {
-		containFailure(c, err)
+		h.containFailure(c, user.ID, err)
 		return
 	}
 	meta := map[string]any{"effects": req.Effects.names(), "source": "manual", "warnings": nonNil(res.Warnings)}
@@ -340,7 +350,7 @@ func (h *userHandler) release(c *gin.Context) {
 
 	res, err := containops.Release(ctx, h.detachApply(d, c, "security.account.release.applied", user.ID), user, effects)
 	if err != nil {
-		containFailure(c, err)
+		h.containFailure(c, user.ID, err)
 		return
 	}
 	containMeta(c, map[string]any{"effects": names, "released": res.Released, "warnings": nonNil(res.Warnings)})
