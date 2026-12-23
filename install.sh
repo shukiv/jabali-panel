@@ -8370,10 +8370,10 @@ _derive_admin_username() {
 # GH #2942: the panel admin email is also the Let's Encrypt contact address, and
 # Let's Encrypt refuses one whose domain has no dot and a real TLD. This is the
 # same rule as internal/emailaddr (the panel and the agent).
-_ADMIN_EMAIL_FQ_RE='^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.([a-zA-Z]{2,}|[xX][nN]--[a-zA-Z0-9-]{1,59})$'
+_ADMIN_EMAIL_FQ_RE='^[A-Za-z0-9._%+-]+@([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+([a-zA-Z]{2,63}|[xX][nN]--[a-zA-Z0-9-]{1,59})$'
 
 admin_email_is_fq() {
-  [[ "${1:-}" =~ $_ADMIN_EMAIL_FQ_RE ]]
+  (( ${#1} <= 320 )) && [[ "${1:-}" =~ $_ADMIN_EMAIL_FQ_RE ]]
 }
 
 # admin_email_host — the hostname the derived default is built from.
@@ -8481,7 +8481,9 @@ prompt_admin_account() {
     return 0
   fi
   if admin_email_interactive; then
-    JABALI_ADMIN_EMAIL="$(admin_email_ask "$_def_host")"
+    # The ask runs in a subshell: its _die ends only that subshell, so stop here.
+    JABALI_ADMIN_EMAIL="$(admin_email_ask "$_def_host")" || exit 1
+    [[ -n "$JABALI_ADMIN_EMAIL" ]] || admin_email_stop_needed "$_def_host"
     export JABALI_ADMIN_EMAIL
     _log "panel admin login email set to $JABALI_ADMIN_EMAIL (applied at first boot)"
   fi
@@ -8516,7 +8518,8 @@ seed_admin_env() {
   admin_email="${JABALI_BOOTSTRAP_ADMIN_EMAIL:-${JABALI_ADMIN_EMAIL:-}}"
   if [[ -z "$admin_email" ]]; then
     if admin_email_interactive; then
-      admin_email="$(admin_email_ask "$_def_host")"
+      admin_email="$(admin_email_ask "$_def_host")" || exit 1
+      [[ -n "$admin_email" ]] || admin_email_stop_needed "$_def_host"
     else
       admin_email="$(admin_email_default)"
       [[ -n "$admin_email" ]] || admin_email_stop_needed "$_def_host"

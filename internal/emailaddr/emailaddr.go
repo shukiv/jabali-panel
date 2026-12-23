@@ -9,12 +9,12 @@ import (
 	"regexp"
 )
 
-// fullyQualified: a local part, "@", dotted labels and a TLD of 2+ letters or a
-// punycode (xn--) IDN TLD.
-var fullyQualified = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.(?:[a-zA-Z]{2,}|[xX][nN]--[a-zA-Z0-9-]{1,59})$`)
+// fullyQualified: a local part, "@", dotted labels (1-63 chars, no leading or
+// trailing hyphen) and a TLD of 2-63 letters or a punycode (xn--) IDN TLD.
+var fullyQualified = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|[xX][nN]--[a-zA-Z0-9-]{1,59})$`)
 
-// FullyQualified reports whether s is a user@domain.tld address.
-func FullyQualified(s string) bool { return fullyQualified.MatchString(s) }
+// FullyQualified reports whether s is a user@domain.tld address of at most 320 bytes.
+func FullyQualified(s string) bool { return len(s) <= 320 && fullyQualified.MatchString(s) }
 
 // NotFullyQualifiedError is the message shown where an address that is not
 // fully qualified reaches the panel certificate path.

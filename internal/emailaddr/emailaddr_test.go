@@ -24,6 +24,14 @@ func TestFullyQualified(t *testing.T) {
 		{"", false},
 		{"@example.com", false},
 		{"admin+tag@sub.example.com", true},
+		{"a@..com", false},
+		{"a@-x.com", false},
+		{"a@x-.com", false},
+		{"a@" + strings.Repeat("x", 64) + ".com", false},
+		{"a@" + strings.Repeat("x", 63) + ".com", true},
+		{strings.Repeat("a", 310) + "@b.example.com", false}, // 324 bytes
+		{"a@x.xn--p1ai", true},
+		{"first.last+tag@sub.example.org", true},
 	} {
 		if got := FullyQualified(tc.in); got != tc.want {
 			t.Errorf("FullyQualified(%q) = %v, want %v", tc.in, got, tc.want)

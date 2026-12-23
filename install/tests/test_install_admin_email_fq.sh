@@ -89,6 +89,37 @@ expect "seed writes the derived email" "$out" "JABALI_BOOTSTRAP_ADMIN_EMAIL=admi
 out=$(run seed_admin_env pickinteri-jabali ops@example.org)
 expect "seed writes the env email" "$out" "JABALI_BOOTSTRAP_ADMIN_EMAIL=ops@example.org"
 
+# The regex is not looser than the old CLI check: bad labels and over-long
+# addresses are not qualified.
+fq() { bash -c "$src"$'\nadmin_email_is_fq "$1"' _ "$1"; }
+for bad in 'a@..com' 'a@-x.com' 'a@x-.com' "a@$(printf 'x%.0s' {1..64}).com" "$(printf 'a%.0s' {1..310})@b.example.com"; do
+  fq "$bad" && { echo "FAIL: '${bad:0:40}' must not be fully qualified"; fail=1; }
+done
+for good in a@b.co a@x.xn--p1ai first.last+tag@sub.example.org; do
+  fq "$good" || { echo "FAIL: '$good' must be fully qualified"; fail=1; }
+done
+
+# A failed ask (tty read fails -> _die inside the command substitution) must stop
+# the install in the caller, not carry on with an empty email.
+for fn in prompt_admin_account seed_admin_env; do
+  rm -f "$tmp/.admin-seeded"; : >"$tmp/panel.env"
+  out=$(
+    exec 2>&1
+    set -euo pipefail
+    _log() { :; }; _ok() { :; }; _warn() { :; }
+    _die() { echo "DIE: $*" >&2; exit 1; }
+    eval "$src"
+    export ENV_FILE="$tmp/panel.env" JABALI_HOSTNAME=pickinteri-jabali
+    unset JABALI_NONINTERACTIVE JABALI_BOOTSTRAP_ADMIN_EMAIL JABALI_ADMIN_EMAIL
+    admin_email_interactive() { return 0; }
+    admin_email_ask() { admin_email_stop_needed "$1"; }
+    "$fn"
+    echo "CONTINUED email=${JABALI_ADMIN_EMAIL:-}"
+  ) 2>&1
+  expect "$fn failed ask stops with the message" "$out" "DIE: $stopmsg"
+  reject "$fn failed ask does not continue" "$out" "CONTINUED"
+done
+
 # The old fallback is gone.
 if grep -q "looks invalid — using" "$INSTALL_SH"; then
   echo "FAIL: the 'looks invalid — using admin@host' fallback is still in $INSTALL_SH"; fail=1
