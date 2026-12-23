@@ -146,14 +146,18 @@ if grep -qE -- '-S all|-S execve' <<<"$out"; then echo "FAIL: forbidden syscall 
 if grep -v '^#' <<<"$out" | grep -vE -- '^-w [^ ]+ -p wa -k jabali_|-k jabali_(modules|tmp_exec)$'; then echo "FAIL: unexpected rule line"; fail=1; fi
 
 # 7. jabali uid filter.
+# Render into a variable first: `render | grep -q` under pipefail fails at
+# random when grep exits early and render gets SIGPIPE.
 export FAKE_JABALI_UID=1001
-render_audit_watch_rules | grep -q -- '-F uid!=1001 -k jabali_tmp_exec' || { echo "FAIL: uid>=1000: no uid!= filter"; fail=1; }
+r=$(render_audit_watch_rules)
+grep -q -- '-F uid!=1001 -k jabali_tmp_exec' <<<"$r" || { echo "FAIL: uid>=1000: no uid!= filter"; fail=1; }
 export FAKE_JABALI_UID=990
-if render_audit_watch_rules | grep -- 'jabali_tmp_exec' | grep -qE 'uid!=(990|1001)'; then echo "FAIL: uid<1000: filter present"; fail=1; fi
+r=$(render_audit_watch_rules)
+if grep -- 'jabali_tmp_exec' <<<"$r" | grep -qE 'uid!=(990|1001)'; then echo "FAIL: uid<1000: filter present"; fail=1; fi
 for a in b64 b32; do
-  render_audit_watch_rules | grep -qx -- "-a always,exit -F arch=$a -F dir=/tmp -F perm=x -F uid>=1000 -k jabali_tmp_exec" || { echo "FAIL: tmp_exec $a rule"; fail=1; }
+  grep -qx -- "-a always,exit -F arch=$a -F dir=/tmp -F perm=x -F uid>=1000 -k jabali_tmp_exec" <<<"$r" || { echo "FAIL: tmp_exec $a rule"; fail=1; }
 done
-if render_audit_watch_rules | grep -q '4294967295'; then echo "FAIL: uid!=4294967295 still rendered"; fail=1; fi
+if grep -q '4294967295' <<<"$r"; then echo "FAIL: uid!=4294967295 still rendered"; fail=1; fi
 [[ $(render_audit_watch_rules | grep -c 'dir=/tmp ') == 2 ]] || { echo "FAIL: want 2 rules for /tmp"; fail=1; }
 
 # 7b. partial load is noticed.
