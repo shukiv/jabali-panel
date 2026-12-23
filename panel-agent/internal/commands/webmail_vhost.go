@@ -357,6 +357,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     default_type "text/plain";
     root {{.DocRoot}};
     try_files $uri =404;
+    disable_symlinks if_not_owner;{{/* no from=: every path component is checked */}}
   }
 
   location / {
@@ -643,7 +644,8 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 
 	// Hash-gated write: if the on-disk content matches what we'd render,
 	// skip the write + reload. Matches writeVhost's idempotency contract.
-	if existing, err := os.ReadFile(configPath); err == nil && bytes.Equal(existing, rendered.Bytes()) {
+	existing, existingErr := os.ReadFile(configPath)
+	if existingErr == nil && bytes.Equal(existing, rendered.Bytes()) {
 		// Ensure the symlink exists even when the content hasn't changed —
 		// a prior vhost_remove may have torn it down.
 		if _, err := os.Lstat(enabledPath); os.IsNotExist(err) {
@@ -681,7 +683,15 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 		// Roll back the vhost: nginx is currently happy because the bad
 		// file isn't loaded yet (we haven't reloaded after the rename).
 		// But leaving a bad file in sites-enabled would break the NEXT
-		// reload by anyone else. Safer to remove both and surface.
+		// reload by anyone else. A vhost that was there before keeps its
+		// previous content (a re-render of a live vhost must not take it
+		// down); a new one is removed. Surface the error either way.
+		if existingErr == nil {
+			if werr := os.WriteFile(tmp, existing, 0644); werr == nil && os.Rename(tmp, configPath) == nil {
+				return nil, err
+			}
+			os.Remove(tmp)
+		}
 		os.Remove(enabledPath)
 		os.Remove(configPath)
 		return nil, err
