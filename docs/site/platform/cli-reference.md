@@ -3903,6 +3903,7 @@ jabali malware settings set [flags]
 
 **Flags:**
 
+- `--auto-contain` — on|off (contain an account on a malware file hit; default off)
 - `--max-scan-mb` — max scan file size MB (1..10240) (default `0`)
 - `--notify-threshold` — info|warn|critical
 - `--realtime` — on|off (real-time monitor)

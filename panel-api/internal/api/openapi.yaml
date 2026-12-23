@@ -8549,7 +8549,7 @@ paths:
         "404": { description: User not found }
         "409": { description: The account cannot be contained (not_containable) }
         "422": { description: "invalid_request: the reason is missing or over 500 characters, no effect is on, or a malware id is malformed" }
-        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
+        "500": { description: "internal: the user lookup or the containment failed (no error text; see the server log)" }
 
   /admin/users/{id}/release:
     post:
@@ -8589,7 +8589,7 @@ paths:
         "404": { description: User not found }
         "409": { description: The account cannot be contained (not_containable) }
         "422": { description: "invalid_request: effects is given but turns no effect on" }
-        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
+        "500": { description: "internal: the user lookup or the containment failed (no error text; see the server log)" }
 
   /admin/users/{id}/reseller:
     get:

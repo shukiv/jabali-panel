@@ -2528,6 +2528,11 @@ func (f *fakeMalwareSettingsRepository) Get(a0 context.Context) (r0 *models.Malw
 	return
 }
 
+func (f *fakeMalwareSettingsRepository) SetAutoContain(a0 context.Context, a1 bool) (r0 error) {
+	f.w.call("MalwareSettingsRepository", "SetAutoContain", []string{"ctx", "on"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
 func (f *fakeMalwareSettingsRepository) Upsert(a0 context.Context, a1 *models.MalwareSettings) (r0 error) {
 	f.w.call("MalwareSettingsRepository", "Upsert", []string{"ctx", "s"}, []any{a0, a1}, []any{&r0})
 	return

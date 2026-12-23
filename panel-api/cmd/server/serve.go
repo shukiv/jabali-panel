@@ -1311,6 +1311,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if deps.MailScanState != nil && deps.MailScanFailures != nil &&
 		deps.MalwareSettings != nil && deps.MalwareEvents != nil &&
 		deps.MalwareQuarantine != nil {
+		// Containment stays unset on purpose: a mail hit belongs to the recipient.
 		ingestCfg := api.SecurityMalwareHandlerConfig{
 			Quarantine: deps.MalwareQuarantine,
 			Events:     deps.MalwareEvents,
