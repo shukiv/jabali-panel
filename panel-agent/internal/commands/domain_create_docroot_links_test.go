@@ -28,6 +28,9 @@ type fakeLink struct {
 func fakeLinks(t *testing.T, links map[string]fakeLink) *bytes.Buffer {
 	t.Helper()
 	oldInfo, oldOut := pathLinkInfo, log.Writer()
+	linkMismatchMu.Lock()
+	linkMismatchSeen = map[string]struct{}{}
+	linkMismatchMu.Unlock()
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	pathLinkInfo = func(p string) (bool, uint32, string, uint32, error) {

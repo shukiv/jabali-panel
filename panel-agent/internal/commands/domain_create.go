@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"text/template"
 
@@ -2222,6 +2223,27 @@ func logDocrootLinkOwners(domain, docroot string) {
 		if err != nil || !isLink || uid == tuid {
 			continue
 		}
+		if !firstLinkMismatch(fmt.Sprintf("%s|%s|%d|%d", domain, cur, uid, tuid)) {
+			continue
+		}
 		log.Printf("domain.create: %s: docroot path component %q is a link (uid %d) to %q (uid %d); nginx will not serve through it", domain, cur, uid, target, tuid)
 	}
+}
+
+// linkMismatchSeen holds the mismatches already logged by this process. The
+// reconciler calls domain.create every pass, so each one is logged once; the
+// agent restarts on update, so the next start reports them again.
+var (
+	linkMismatchMu   sync.Mutex
+	linkMismatchSeen = map[string]struct{}{}
+)
+
+func firstLinkMismatch(key string) bool {
+	linkMismatchMu.Lock()
+	defer linkMismatchMu.Unlock()
+	if _, ok := linkMismatchSeen[key]; ok {
+		return false
+	}
+	linkMismatchSeen[key] = struct{}{}
+	return true
 }
