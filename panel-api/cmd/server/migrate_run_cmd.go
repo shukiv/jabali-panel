@@ -1705,7 +1705,7 @@ func cpanelRestoreCallback(
 				serverIPv4 = s.PublicIPv4
 				dnsTTL = models.EffectiveDNSTTL(s) // GH #527: normalize migrated TTLs
 			}
-			dnsRes, derr := cpanel.ImportDNS(ctx, dnsZonesRepo, dnsRecordsRepo, domainsRepo, p.parsed, serverIPv4, dnsTTL)
+			dnsRes, derr := cpanel.ImportDNS(ctx, dnsZonesRepo, dnsRecordsRepo, domainsRepo, p.targetUserID, p.parsed, serverIPv4, dnsTTL)
 			if derr != nil {
 				return bytes, warnings, fmt.Errorf("dns: %w", derr)
 			}

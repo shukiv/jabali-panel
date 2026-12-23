@@ -350,6 +350,7 @@ func ImportDNS(
 	zonesRepo repository.DNSZoneRepository,
 	recordsRepo repository.DNSRecordRepository,
 	domainsRepo repository.DomainRepository,
+	targetUserID string,
 	parsed *ParsedTarball,
 	serverIPv4 string,
 	defaultTTL int,
@@ -359,6 +360,9 @@ func ImportDNS(
 	}
 	if parsed == nil {
 		return nil, fmt.Errorf("ImportDNS: parsed nil")
+	}
+	if targetUserID == "" {
+		return nil, fmt.Errorf("ImportDNS: target user empty")
 	}
 	res := &ImportDNSResult{}
 
@@ -384,11 +388,23 @@ func ImportDNS(
 		}
 		res.Skipped = append(res.Skipped, skipped...)
 
+		// The zone's $ORIGIN must match the file's own name: a zone file
+		// may only describe the domain it is named for.
+		if !strings.EqualFold(zone.Origin, base) {
+			res.Skipped = append(res.Skipped, "dns_skip:origin_mismatch:"+zone.Origin)
+			continue
+		}
+
 		// The import decided where this domain's DNS and mail live
 		// (ImportDomainsWith). DNS hosted elsewhere: no zone here. Mail
 		// provider "custom": its mail is elsewhere and the source's mail
 		// records are the domain's own, so they are kept.
 		dom, _ := domainsRepo.FindByName(ctx, zone.Origin)
+		// Only the import's target user's own domains are written to.
+		if dom != nil && dom.UserID != targetUserID {
+			res.Skipped = append(res.Skipped, "dns_skip:not_owner:"+zone.Origin)
+			continue
+		}
 		if dom != nil && dom.DNSDisabled {
 			res.Skipped = append(res.Skipped, "dns_skip:hosted_elsewhere:"+zone.Origin)
 			continue
@@ -499,6 +515,10 @@ func ImportDNS(
 		// re-compiles this table into PowerDNS on its next tick, so a PDNS-direct
 		// write is clobbered. Resolve the zone domain.create provisioned during
 		// ImportDomains; skip if it is not there yet.
+		if dom == nil {
+			res.Skipped = append(res.Skipped, "domain_not_found:"+zone.Origin)
+			continue
+		}
 		pz, _ := zonesRepo.FindByName(ctx, zone.Origin)
 		if pz == nil {
 			// JAB-28: the reconciler creates the dns_zone asynchronously on its
@@ -506,10 +526,6 @@ func ImportDNS(
 			// zone does not exist yet (manifest showed zone_not_provisioned, 0
 			// records). Create it here from the domain ImportDomains just made so
 			// the records land + the reconciler compiles them into PowerDNS.
-			if dom == nil {
-				res.Skipped = append(res.Skipped, "domain_not_found:"+zone.Origin)
-				continue
-			}
 			now := time.Now().UTC()
 			pz = &models.DNSZone{
 				ID:             ids.NewULID(),
