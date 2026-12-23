@@ -24,3 +24,19 @@ func TestContainmentDeps_MissingInputDoesNotPanic(t *testing.T) {
 		t.Fatalf("want zero Deps after a Build error, got %+v", d)
 	}
 }
+
+// Workers and packages feed the worker hold: without them the containment
+// routes stay off (fail closed) rather than leaving a contained account's
+// workers running.
+func TestContainmentDeps_MissingWorkerInputsDisableTheRoutes(t *testing.T) {
+	for name, mutate := range map[string]func(*Deps){
+		"BackgroundWorkers": func(d *Deps) { d.BackgroundWorkers = nil },
+		"Packages":          func(d *Deps) { d.Packages = nil },
+	} {
+		deps := fullDeps()
+		mutate(&deps)
+		if d := containmentDeps(deps); d.Containments != nil {
+			t.Errorf("%s nil: want zero Deps, got %+v", name, d)
+		}
+	}
+}
