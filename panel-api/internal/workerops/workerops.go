@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/google/shlex"
@@ -301,6 +302,21 @@ func OpenEnv(key *ssokey.Key, enc []byte) (map[string]string, error) {
 	return env, nil
 }
 
+var accountLocks sync.Map // user id -> *sync.Mutex
+
+// LockAccount serializes everything that changes one account's workers on the
+// host: create, update, delete, restart, and (piece 2c) suspend and contain.
+// It is held across the agent call, so an apply that was decided before a
+// delete or a hold cannot land after it. The lock is per process; the
+// reconciler (a later piece) is what cleans a unit left by a crash between
+// the row and the host.
+func LockAccount(userID string) (unlock func()) {
+	m, _ := accountLocks.LoadOrStore(userID, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // loadOwner reads the owning account. A missing user is ErrUserNotFound; any
 // other read error is returned wrapped (an internal error, never "not found").
 func loadOwner(ctx context.Context, users cronops.UserFinder, userID string) (*models.User, string, error) {
@@ -363,6 +379,7 @@ func Create(ctx context.Context, d Deps, userID string, in Input, enabled bool) 
 	if !d.wired() {
 		return nil, ErrDeps
 	}
+	defer LockAccount(userID)()
 	u, username, err := loadOwner(ctx, d.Users, userID)
 	if err != nil {
 		return nil, err
@@ -441,6 +458,7 @@ func Update(ctx context.Context, d Deps, id string, p Patch) (*models.Background
 	if err != nil {
 		return nil, notFound(err)
 	}
+	defer LockAccount(first.UserID)()
 	u, username, err := loadOwner(ctx, d.Users, first.UserID)
 	if err != nil {
 		return nil, err
@@ -453,6 +471,9 @@ func Update(ctx context.Context, d Deps, id string, p Patch) (*models.Background
 	if err != nil {
 		return nil, err
 	}
+	// Read before the transaction opens: nothing else may query while the
+	// owner's row is locked.
+	shellErr := RequireShell(ctx, d.Users, d.Packages, first.UserID)
 	var nw models.BackgroundWorker
 	var env map[string]string
 	err = d.Workers.Transaction(ctx, func(tx repository.BackgroundWorkerRepository) error {
@@ -505,10 +526,8 @@ func Update(ctx context.Context, d Deps, id string, p Patch) (*models.Background
 		if p.Enabled != nil {
 			nw.Enabled = *p.Enabled
 		}
-		if nw.Enabled {
-			if err := RequireShell(ctx, d.Users, d.Packages, old.UserID); err != nil {
-				return err
-			}
+		if nw.Enabled && shellErr != nil {
+			return shellErr
 		}
 		if p.Env != nil {
 			if nw.EnvEnc, err = SealEnv(d.SSOKey, c.Env); err != nil {
@@ -584,6 +603,10 @@ func Delete(ctx context.Context, d Deps, id string) error {
 	if err != nil {
 		return notFound(err)
 	}
+	defer LockAccount(w.UserID)()
+	if w, err = d.Workers.FindByID(ctx, id); err != nil { // gone while we waited
+		return notFound(err)
+	}
 	_, username, err := loadOwner(ctx, d.Users, w.UserID)
 	if err != nil {
 		return err
@@ -602,6 +625,11 @@ func Delete(ctx context.Context, d Deps, id string) error {
 func Restart(ctx context.Context, d Deps, w *models.BackgroundWorker) error {
 	if !d.wired() {
 		return ErrDeps
+	}
+	defer LockAccount(w.UserID)()
+	w, err := d.Workers.FindByID(ctx, w.ID) // the row as it is now
+	if err != nil {
+		return notFound(err)
 	}
 	if !w.Enabled {
 		return ErrWorkerDisabled

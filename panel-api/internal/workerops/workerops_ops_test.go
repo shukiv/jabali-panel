@@ -338,9 +338,13 @@ func TestRestart_GateAndHolds(t *testing.T) {
 	require.Equal(t, "worker.restart", ag.calls[n].Method)
 
 	n = len(ag.calls)
-	dis := *w
-	dis.Enabled = false
-	require.ErrorIs(t, Restart(ctx, d, &dis), ErrWorkerDisabled)
+	off, err := Update(ctx, d, w.ID, Patch{Enabled: boolp(false)})
+	require.NoError(t, err)
+	n = len(ag.calls)
+	require.ErrorIs(t, Restart(ctx, d, off), ErrWorkerDisabled)
+	_, err = Update(ctx, d, w.ID, Patch{Enabled: boolp(true)})
+	require.NoError(t, err)
+	n = len(ag.calls)
 
 	susp := owner(strp("p1"))
 	susp.Suspended = true
