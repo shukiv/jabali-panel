@@ -36,6 +36,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
@@ -625,7 +626,7 @@ func (h *adminMigrationsHandler) runImport(c *gin.Context) {
 	}
 	// Only an admin may confirm an adoption. The route group already requires
 	// one; this keeps the field safe if the route is ever opened wider.
-	if claims := ginctx.Claims(c); req.AdoptExistingUser && (claims == nil || !claims.IsAdmin) {
+	if claims := ginctx.Claims(c); req.AdoptExistingUser && (claims == nil || !authz.CanManageServer(authz.FromClaims(claims))) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden", "detail": "only an admin may set adopt_existing_user"})
 		return
 	}
