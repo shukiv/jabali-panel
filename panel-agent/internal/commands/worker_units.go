@@ -4,8 +4,8 @@ package commands
 // jabali-worker-<ULID>.service that runs `jabali-ssh-shell --exec-spec` as
 // the account, in the same sandbox as its SSH shell and cron jobs. The
 // command (argv, env, workdir) is in the root-only spec file
-// <workersDir>/<ULID>.spec, never in the unit: the 0644 unit file and
-// `systemctl show` are readable by every account's code.
+// <workersDir>/<ULID>.spec, never in the unit, so env values (secrets) stay
+// root-only at rest.
 
 import (
 	"context"
