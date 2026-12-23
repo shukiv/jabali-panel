@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -179,10 +180,15 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 		// Tenant jobs run in the tenant's slice, so its memory and CPU limits
 		// apply; the agent's own cgroup does not carry the job.
 		name := "runuser"
+		scopeUnit := ""
 		if p.Username != "root" {
+			// Its own unit, so stopping it below ends whatever the command
+			// left running.
+			scopeUnit = fmt.Sprintf("jabali-runnow-%s-%d.scope", p.Username, time.Now().UnixNano())
 			args = append([]string{
 				"--scope", "--quiet", "--collect",
 				"--slice=jabali-user-" + p.Username + ".slice",
+				"--unit=" + scopeUnit,
 				"--property=TimeoutStopSec=5",
 				"--", runuserBin,
 			}, args...)
@@ -193,7 +199,16 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 		cmd.Env = env
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
+		// A child that keeps the output open must not hold Run now past the
+		// scope's stop.
+		cmd.WaitDelay = 10 * time.Second
 		runErr := cmd.Run()
+		if scopeUnit != "" {
+			stopUnit(scopeUnit)
+		}
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			runErr = nil
+		}
 		if runErr != nil {
 			if exitErr, ok := runErr.(*exec.ExitError); ok {
 				exitCode = exitErr.ExitCode()
