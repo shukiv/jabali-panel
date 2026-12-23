@@ -223,3 +223,14 @@ recorded. Changes to the decisions above:
   Malware > Exec audit.
 - **Uninstall** also removes `jabali-watch.rules` and `zz-jabali-base.rules`;
   `auditd.conf` is left alone.
+- **Known limit: evidence can be flushed.** auditd keeps at most 256 MB
+  (32 MB x 8). A tenant who triggers audited events in a loop can rotate the
+  whole history out within minutes: measured on a 2-vCPU box, a tenant exec
+  loop from `/tmp` wrote about 0.57 MB/s (10,500 execs in 30 s, about 17 MB),
+  so 256 MB lasts about 7-8 minutes. Failed attempts are logged too (verified:
+  failed writes to `/etc/passwd`, `/etc/sudoers.d` and `/etc/systemd/system`,
+  and failed `init_module` / `finit_module` calls), so the low-volume keys can
+  be flooded as well. The System changes view shows it (`truncated` when the
+  64 MB scan cap is hit, `limited` when the limit cut results), but older
+  events may be gone from the box. Accepted for this slice; a separate
+  tamper-resistant record of the low-volume keys is planned as a follow-up.
