@@ -156,9 +156,10 @@ func ImportAppConfigs(
 			if _, err := os.Stat(victim); err != nil {
 				continue
 			}
-			// Recursive delete through the agent: it walks held directory
-			// fds and never follows a link, so a symlinked path component
-			// is refused (skipped here), not traversed. No local fallback.
+			// Recursive delete through the agent: it resolves the path
+			// beneath the account's own scope and walks held directory fds,
+			// so a link that stays inside the scope is followed and one that
+			// leads out of it is refused (skipped here). No local fallback.
 			_, derr := agentCli.Call(ctx, "files.delete", map[string]any{
 				"user_id":   targetUserID,
 				"username":  targetUsername,
