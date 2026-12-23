@@ -13,8 +13,13 @@ vi.mock("../../../lib/feedback", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../lib/feedback")>();
   return {
     ...actual,
+    // Getters, not a spread: a spread freezes the static Modal before
+    // FeedbackBridge binds the per-test App instance. The static Modal renders
+    // into a root nothing unmounts, and its scheduler work outlives jsdom.
     feedback: {
-      ...actual.feedback,
+      get modal() {
+        return actual.feedback.modal;
+      },
       message: { success: vi.fn(), error: vi.fn() },
     },
   };
