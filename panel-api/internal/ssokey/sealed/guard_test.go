@@ -30,8 +30,9 @@ var sealCallSites = map[string][]string{
 	"internal/reconciler/sendmail_cred_reconcile.go":         {"mailboxes.password_enc"},
 	"internal/repository/notification_channel_repository.go": {"notification_channels.config_json"},
 	"internal/sso/adminer.go":                                {"users.pgadmin_password_enc"},
+	"internal/workerops/workerops.go":                        {"background_workers.env_enc"},
 	"internal/sso/sso.go":                                    {"users.mysqladmin_password_enc"},
-	"internal/ssokey/sealed/registry.go":                     {"users.mysqladmin_password_enc", "users.pgadmin_password_enc", "automation_tokens.secret_enc", "backup_destinations.password_enc", "server_settings.cf_api_token_enc", "server_settings.smarthost_password_enc", "domain_git_repos.token_enc", "domain_git_webhooks.secret_enc", "user_cloudflare_tokens.token_enc", "mailboxes.password_enc", "notification_channels.config_json"},
+	"internal/ssokey/sealed/registry.go":                     {"users.mysqladmin_password_enc", "users.pgadmin_password_enc", "automation_tokens.secret_enc", "backup_destinations.password_enc", "server_settings.cf_api_token_enc", "server_settings.smarthost_password_enc", "domain_git_repos.token_enc", "domain_git_webhooks.secret_enc", "user_cloudflare_tokens.token_enc", "mailboxes.password_enc", "notification_channels.config_json", "background_workers.env_enc"},
 }
 
 func TestGuard_SealCallsRegistered(t *testing.T) {
