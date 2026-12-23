@@ -73,6 +73,12 @@ func TestCLICronDeps_AreWiredForContainment(t *testing.T) {
 	if d.Suspension == nil || d.Suspension.CronContained == nil {
 		t.Error("cliSuspendDeps: Suspension.CronContained is nil")
 	}
+	if d.Suspension.HoldWorkers == nil || d.Suspension.ReleaseWorkers == nil {
+		t.Error("cliSuspendDeps: the worker hooks are nil")
+	}
+	if !strings.Contains(stripLineComments(readGoSource(t, "serve.go")), "rec.WithBackgroundWorkers(deps.BackgroundWorkers, ssoKeyPtr)") {
+		t.Error("serve must hand the worker repository and the sso key to the reconciler's worker pass")
+	}
 	if !strings.Contains(stripLineComments(readGoSource(t, "serve.go")), "rec.WithAccountContainments(deps.AccountContainments)") {
 		t.Error("serve must hand the containment repository to the reconciler's cron pass")
 	}

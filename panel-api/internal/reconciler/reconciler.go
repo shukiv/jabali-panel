@@ -471,6 +471,10 @@ type Reconciler struct {
 	// alias SANs are added.
 	webDomainAliases repository.WebDomainAliasRepository
 
+	// GH #2878 — background workers and the key that opens their env.
+	bgWorkers   repository.BackgroundWorkerRepository
+	bgWorkerKey *ssokey.Key
+
 	// C2a containment — repo + resolver/mail sync state.
 	accountContainments repository.AccountContainmentRepository
 	containMu           sync.Mutex
@@ -1543,6 +1547,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 
 	r.processUserTeardowns(ctx)
 	r.reconcileCronJobs(ctx)
+	r.reconcileBackgroundWorkers(ctx)
 	// Reconcile cron jobs: apply enabled jobs, remove disabled jobs, cleanup orphans.
 
 	// M48 docker apps: dispatch installs + status-poll.
