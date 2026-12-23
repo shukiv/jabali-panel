@@ -336,3 +336,79 @@ func TestWorkerJobVerbsValidateIDs(t *testing.T) {
 		t.Errorf("commands ran: %v", env.joined())
 	}
 }
+
+// plantDeleteWorker puts a worker unit and spec for owner under the
+// user.delete test's systemd root and a temp workers dir.
+func plantDeleteWorker(t *testing.T, jobID, owner string) (unitPath, specPath string) {
+	t.Helper()
+	prev := workersDir
+	t.Cleanup(func() { workersDir = prev })
+	if workersDir == "/etc/jabali/workers" {
+		workersDir = t.TempDir()
+	}
+	unitPath = filepath.Join(systemdRoot(), "jabali-worker-"+jobID+".service")
+	specPath = filepath.Join(workersDir, jobID+".spec")
+	content := renderWorkerUnit(workerUnitOpts{JobID: jobID, Username: owner, Group: owner, SpecPath: specPath, Restart: "always", RestartSec: 5})
+	if err := os.WriteFile(unitPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, []byte("JABALI_EXEC_SPEC=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return unitPath, specPath
+}
+
+// user.delete stops and removes the account's workers before userdel, and
+// leaves another account's alone.
+func TestWorkerUserDeleteRemovesWorkersBeforeUserdel(t *testing.T) {
+	cmds := setupUserDeleteLockTest(t, false)
+	unit, spec := plantDeleteWorker(t, workerJob1, "alice")
+	otherUnit, otherSpec := plantDeleteWorker(t, workerJob2, "bob")
+	params, _ := json.Marshal(userDeleteParams{Username: "alice", RemoveHome: true, ExpectedUID: uint32Ptr(1001)})
+	if _, err := userDeleteHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	stop, userdel := -1, -1
+	for i, c := range *cmds {
+		if c == "systemctl stop jabali-worker-"+workerJob1+".service" {
+			stop = i
+		}
+		if strings.HasPrefix(c, "userdel ") {
+			userdel = i
+		}
+		if strings.Contains(c, workerJob2) {
+			t.Errorf("bob's worker touched: %s", c)
+		}
+	}
+	if stop < 0 || userdel < 0 || stop > userdel {
+		t.Fatalf("worker stop (%d) must come before userdel (%d): %v", stop, userdel, *cmds)
+	}
+	for _, f := range []string{unit, spec} {
+		if _, err := os.Lstat(f); !os.IsNotExist(err) {
+			t.Errorf("%s kept", f)
+		}
+	}
+	for _, f := range []string{otherUnit, otherSpec} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("bob's file gone: %v", err)
+		}
+	}
+}
+
+// A user.delete retry for an account userdel already removed still removes
+// its leftover workers.
+func TestWorkerUserDeleteMissingAccountRemovesWorkers(t *testing.T) {
+	setupUserDeleteLockTest(t, false)
+	currentOwnedUID = func(context.Context, string) (uint32, error) { return 0, os.ErrNotExist }
+	unit, spec := plantDeleteWorker(t, workerJob1, "alice")
+	params, _ := json.Marshal(userDeleteParams{Username: "alice", RemoveHome: true, ExpectedUID: uint32Ptr(1001)})
+	_, err := userDeleteHandler(context.Background(), params)
+	if err == nil || agentCode(t, err) != agentwire.CodeNotFound {
+		t.Fatalf("err = %v, want not_found", err)
+	}
+	for _, f := range []string{unit, spec} {
+		if _, err := os.Lstat(f); !os.IsNotExist(err) {
+			t.Errorf("%s kept", f)
+		}
+	}
+}

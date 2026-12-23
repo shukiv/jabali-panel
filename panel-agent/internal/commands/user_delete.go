@@ -78,6 +78,8 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		var ae *agentwire.AgentError
 		if errors.As(err, &ae) && ae.Code == agentwire.CodeNotFound {
 			reapUserFPMPools(ctx, p.Username)
+			// A retry after userdel still removes leftover workers (GH #2878).
+			removeUserWorkerUnits(ctx, p.Username)
 		}
 		return nil, err
 	}
@@ -101,6 +103,11 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 	// before userdel frees the UID, so no pip keeps running under a UID the
 	// system may later hand to a new account.
 	cancelPythonBuildsForUser(p.Username, 15*time.Second)
+
+	// GH #2878: stop and remove the account's background workers (run by
+	// User= name) before userdel, so none is left enabled to start later as
+	// whoever next takes the name.
+	removeUserWorkerUnits(ctx, p.Username)
 
 	// Remove the per-user slice BEFORE userdel so systemd can still resolve the UID
 	// while stopping user@<uid>.service.
@@ -174,8 +181,6 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Clean up any cron units left for this account under /etc/systemd/system.
 	removeUserCronUnits(ctx, p.Username)
-	// And its background workers (GH #2878), likewise run by User= name.
-	removeUserWorkerUnits(ctx, p.Username)
 
 	// Remove the account's malware restore folder (plans and stored originals).
 	malRestoreRemoveUserDir(ctx, p.Username)
