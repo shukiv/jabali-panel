@@ -1231,3 +1231,70 @@ func (r *memUserRepo) UpdateUsername(context.Context, string, string) error { re
 func (m *memUserRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+// ---------- LIST: contained flag ----------
+
+type listContainRepo struct {
+	repository.AccountContainmentRepository
+	rows []models.AccountContainment
+	err  error
+}
+
+func (f listContainRepo) ListAll(context.Context) ([]models.AccountContainment, error) {
+	return f.rows, f.err
+}
+
+// listContained lists three users (an admin and two tenants) with the given
+// containment repo and returns each user's `contained` flag by id.
+func listContained(t *testing.T, mk func(tenantID string) repository.AccountContainmentRepository) (flags map[string]bool, tenantID string) {
+	t.Helper()
+	repo := newMemUserRepo()
+	admin := makeUser(t, "admin@example.com", true, "adminpassword")
+	u1 := makeUser(t, "u1@example.com", false, "password01")
+	repo.seed(admin)
+	repo.seed(u1)
+	repo.seed(makeUser(t, "u2@example.com", false, "password02"))
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("/api/v1", func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: admin.ID, Email: admin.Email, IsAdmin: true})
+		c.Next()
+	})
+	api.RegisterUserRoutes(g, api.UserHandlerConfig{Repo: repo, BcryptCost: bcrypt.MinCost, AccountContainments: mk(u1.ID)})
+	rec := doJSON(t, r, http.MethodGet, "/api/v1/users", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp struct {
+		Data []struct {
+			ID        string `json:"id"`
+			Contained bool   `json:"contained"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Data, 3)
+	flags = map[string]bool{}
+	for _, u := range resp.Data {
+		flags[u.ID] = u.Contained
+	}
+	return flags, u1.ID
+}
+
+func TestUsers_List_ContainedFlag(t *testing.T) {
+	t.Parallel()
+	flags, id := listContained(t, func(tenantID string) repository.AccountContainmentRepository {
+		return listContainRepo{rows: []models.AccountContainment{{UserID: tenantID}}}
+	})
+	for uid, got := range flags {
+		assert.Equal(t, uid == id, got, "user %s", uid)
+	}
+}
+
+func TestUsers_List_ContainedReadErrorStill200(t *testing.T) {
+	t.Parallel()
+	flags, _ := listContained(t, func(string) repository.AccountContainmentRepository {
+		return listContainRepo{err: errors.New("db down")}
+	})
+	for uid, got := range flags {
+		assert.False(t, got, "user %s", uid)
+	}
+}

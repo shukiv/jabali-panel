@@ -258,6 +258,8 @@ type userListRow struct {
 	Resources      repository.UserResourceStats `json:"resources"`
 	IsReseller     bool                         `json:"is_reseller"`
 	ParentUsername *string                      `json:"parent_username"`
+	// Contained: the account has a containment record. Display only.
+	Contained bool `json:"contained"`
 }
 
 // ---------- handlers ----------
@@ -328,9 +330,10 @@ func (h *userHandler) list(c *gin.Context) {
 			parentNames[parents[i].ID] = parents[i].Username
 		}
 	}
+	contained := h.containedSet(c.Request.Context())
 	rows := make([]userListRow, len(users))
 	for i := range users {
-		row := userListRow{User: users[i], Resources: stats[users[i].ID], IsReseller: users[i].IsReseller}
+		row := userListRow{User: users[i], Resources: stats[users[i].ID], IsReseller: users[i].IsReseller, Contained: contained[users[i].ID]}
 		if users[i].ParentUserID != nil {
 			row.ParentUsername = parentNames[*users[i].ParentUserID]
 		}
@@ -342,6 +345,25 @@ func (h *userHandler) list(c *gin.Context) {
 		Page:     page,
 		PageSize: pageSize,
 	})
+}
+
+// containedSet is the ids of the accounts that have a containment record. It
+// only feeds a list badge, so a missing repo or a read error logs once and
+// returns an empty set instead of failing the list.
+func (h *userHandler) containedSet(ctx context.Context) map[string]bool {
+	set := map[string]bool{}
+	if h.cfg.AccountContainments == nil {
+		return set
+	}
+	rows, err := h.cfg.AccountContainments.ListAll(ctx)
+	if err != nil {
+		h.log().WarnContext(ctx, "users list: containment read failed", "error", err)
+		return set
+	}
+	for i := range rows {
+		set[rows[i].UserID] = true
+	}
+	return set
 }
 
 func (h *userHandler) get(c *gin.Context) {
