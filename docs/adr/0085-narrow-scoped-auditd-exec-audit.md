@@ -167,3 +167,70 @@ End-to-end on a test server (target after M39 ship):
 - WordPress wp-cron over 5 minutes produces 0 rows (no FP).
 - Webshell-style spawn (PHP invoking curl from a docroot) produces
   1 row tagged with the user's auid.
+
+## 2026-12 lean
+
+auditd is now safe to leave on, and a few high-value system changes are
+recorded. Changes to the decisions above:
+
+- **Bounded disk, never stops the box.** `install_audit_exec` calls
+  `converge_auditd_conf`, which pins nine keys in `/etc/audit/auditd.conf`
+  in place: `max_log_file = 32`, `num_logs = 8`, `max_log_file_action =
+  ROTATE` (256 MB at most; this replaces the "5 x 8 MB" risk note),
+  `space_left = 512` / `SYSLOG`, `admin_space_left = 256` / `SUSPEND`,
+  `disk_full_action = SUSPEND`, `disk_error_action = SYSLOG`. No action is
+  HALT, SINGLE or EXEC. It writes only on a difference (atomic rename, 0640)
+  and reloads with `auditctl --signal reload`, never a restart (the unit
+  refuses manual stop). Skipped in a container.
+- **Rules stay updatable.** `zz-jabali-base.rules` sets `-b 16384`,
+  `--backlog_wait_time 60000`, `-f 1`. Never `-f 2`, never `-e 2`; the
+  converger warns, by file name, when another file in `rules.d` sets either.
+- **Keyed watches** in `jabali-watch.rules`, rendered by
+  `render_audit_watch_rules` (a `-w` on a missing path can make augenrules
+  stop loading later rules, so only existing paths get a line; the one
+  exception is `/etc/ld.so.preload`, normally absent, which is watched when
+  `/etc` exists, because its creation is the signal): `jabali_identity`,
+  `jabali_privilege`, `jabali_login_config`, `jabali_preload`,
+  `jabali_cron`, `jabali_units`, `jabali_modules`, `jabali_tmp_exec`.
+  `jabali_tmp_exec` filters on `uid`, not `auid`, because PHP-FPM workers
+  have no login auid, and excludes the panel service user when its uid is
+  1000 or higher. It is one rule per arch (b64 and b32), since `perm=` needs
+  an arch; there is no `uid!=4294967295` (the unset value belongs to `auid`;
+  the kernel rejects it for `uid`). A box test on audit 4.0.2 found the first
+  version of these rules did not load, and `augenrules --load` failed without
+  notice, so `check_auditd_rules_loaded` now warns, with both counts, when
+  fewer `jabali_` rules are loaded than `jabali-*.rules` define. No `-S all`, no unfiltered open rule, no execve rule
+  without a path, dir or uid filter.
+- **The `jabali_susp_exec_phpcli` rule is dropped.** It duplicated the
+  `jabali_php_bypass` rule from `install_audit_php_bypass`. `security.audit.recent`
+  and `by_user` now also read `jabali_php_bypass`, so PHP CLI runs stay in the
+  exec trail.
+- **New read-only verb `security.audit.watch`** (agent) and
+  `GET /api/v1/admin/security/malware/audit/watch` (panel-api, admin only).
+  The agent parses audit.log with a field tokenizer: `comm`, `exe`, `cwd` and
+  PATH names are tenant-controlled, so `key`, `uid`, `euid`, `auid`, `exe`,
+  `success` and the event id come only from the SYSCALL record's own tokens
+  and the record's leading `msg=audit(...)` token, never from a match inside
+  the line. Each request scans at most 64 MiB (`truncated: true` when the cap
+  stops it) and returns no raw log lines.
+- **Why audit.log is read directly.** `ausearch` still prints
+  `<no matches>` on audit 4.0.2 with ENRICHED logs, so the verb keeps its own
+  tokenizer reader.
+- **"Expected" label.** A heuristic for the reader, not a control: root
+  (uid and euid 0) with no login session (auid unset) running one of a fixed
+  list of system tools. A root login session is never expected.
+- **UI.** A "System changes" card next to the exec table on Security >
+  Malware > Exec audit.
+- **Uninstall** also removes `jabali-watch.rules` and `zz-jabali-base.rules`;
+  `auditd.conf` is left alone.
+- **Known limit: evidence can be flushed.** auditd keeps at most 256 MB
+  (32 MB x 8). A tenant who triggers audited events in a loop can rotate the
+  whole history out within minutes: measured on a 2-vCPU box, a tenant exec
+  loop from `/tmp` wrote about 0.57 MB/s (10,500 execs in 30 s, about 17 MB),
+  so 256 MB lasts about 7-8 minutes. Failed attempts are logged too (verified:
+  failed writes to `/etc/passwd`, `/etc/sudoers.d` and `/etc/systemd/system`,
+  and failed `init_module` / `finit_module` calls), so the low-volume keys can
+  be flooded as well. The System changes view shows it (`truncated` when the
+  64 MB scan cap is hit, `limited` when the limit cut results), but older
+  events may be gone from the box. Accepted for this slice; a separate
+  tamper-resistant record of the low-volume keys is planned as a follow-up.

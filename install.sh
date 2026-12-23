@@ -13958,6 +13958,149 @@ cleanup_tetragon_legacy() {
   fi
 }
 
+# converge_auditd_conf — keep auditd's log footprint bounded and make sure it
+# never halts the box (2026-12 lean). Pins only the keys below, in place; every
+# other line of auditd.conf stays byte-identical. Prints CHANGED or UNCHANGED.
+# Reload uses `auditctl --signal reload` (never restart: the unit refuses
+# manual stop). 32 MB x 8 logs = 256 MB at most; no action is HALT/SINGLE/EXEC.
+converge_auditd_conf() {
+  local conf="${AUDITD_CONF:-/etc/audit/auditd.conf}"
+  if is_container; then
+    _log "skipping auditd.conf converger (container — host owns audit)"
+    return 0
+  fi
+  if [[ ! -f "$conf" ]]; then
+    _warn "auditd.conf converger: $conf missing — skipped"
+    return 0
+  fi
+  local spec="max_log_file=32;num_logs=8;max_log_file_action=ROTATE;space_left=512;space_left_action=SYSLOG;admin_space_left=256;admin_space_left_action=SUSPEND;disk_full_action=SUSPEND;disk_error_action=SYSLOG"
+  local dir _tf
+  dir=$(dirname "$conf")
+  _tf=$(mktemp "$dir/.auditd.conf.XXXXXX") || { _warn "auditd.conf converger: mktemp failed"; return 0; }
+  awk -v spec="$spec" '
+    BEGIN { n = split(spec, kv, ";"); for (i = 1; i <= n; i++) { split(kv[i], p, "="); want[p[1]] = p[2]; order[i] = p[1] } }
+    {
+      line = $0
+      if (line ~ /^[[:space:]]*[A-Za-z_]+[[:space:]]*=/) {
+        k = line; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*=.*/, "", k)
+        if (k in want) {
+          v = line; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+          if (tolower(v) != tolower(want[k])) line = k " = " want[k]
+          seen[k] = 1
+        }
+      }
+      print line
+    }
+    END { for (i = 1; i <= n; i++) if (!(order[i] in seen)) print order[i] " = " want[order[i]] }
+  ' "$conf" >"$_tf"
+  if cmp -s "$_tf" "$conf"; then
+    rm -f "$_tf"
+    echo UNCHANGED
+    return 0
+  fi
+  chmod 0640 "$_tf"
+  chown root:root "$_tf"
+  mv -f "$_tf" "$conf"
+  echo CHANGED
+  if systemctl is-active --quiet auditd 2>/dev/null; then
+    auditctl --signal reload >/dev/null 2>&1 || \
+      _warn "auditd: 'auditctl --signal reload' failed — new limits apply at the next auditd start"
+  fi
+  return 0
+}
+
+# converge_auditd_lean_rules — zz-jabali-base.rules (backlog + failure mode
+# never panics) and jabali-watch.rules (keyed watches). Rules must stay
+# updatable: never -e 2, never -f 2. Warns about such lines in other files.
+converge_auditd_lean_rules() {
+  local rules_dir="${AUDIT_RULES_DIR:-/etc/audit/rules.d}"
+  local changed=0 f _tf
+  _tf=$(mktemp)
+  printf -- '-b 16384\n--backlog_wait_time 60000\n-f 1\n' >"$_tf"
+  f="$rules_dir/zz-jabali-base.rules"
+  if [[ ! -f "$f" ]] || ! cmp -s "$_tf" "$f"; then
+    install -m 0640 "$_tf" "$f" && chown root:root "$f"
+    changed=1
+  fi
+  render_audit_watch_rules >"$_tf"
+  f="$rules_dir/jabali-watch.rules"
+  if [[ ! -f "$f" ]] || ! cmp -s "$_tf" "$f"; then
+    install -m 0640 "$_tf" "$f" && chown root:root "$f"
+    changed=1
+  fi
+  rm -f "$_tf"
+  for f in "$rules_dir"/*.rules; do
+    [[ -f "$f" ]] || continue
+    if grep -qE '^[[:space:]]*-[ef][[:space:]]+2([[:space:]]|$)' "$f" 2>/dev/null; then
+      _warn "auditd: $f sets '-e 2' or '-f 2' (immutable/panic) — Jabali never sets it; remove it so rules stay updatable"
+    fi
+  done
+  if (( changed )) && command -v augenrules >/dev/null 2>&1; then
+    augenrules --load >/dev/null 2>&1 || \
+      _warn "augenrules --load failed — auditd may need a restart"
+  fi
+  return 0
+}
+
+# check_auditd_rules_loaded — a partial `augenrules --load` is silent, so
+# compare the -w/-a lines in rules.d/jabali-*.rules with the jabali_ lines the
+# kernel reports. AUDIT_RULES_DIR overrides the directory (tests only).
+check_auditd_rules_loaded() {
+  local rules_dir="${AUDIT_RULES_DIR:-/etc/audit/rules.d}" want got
+  command -v auditctl >/dev/null 2>&1 || return 0
+  want=$(cat "$rules_dir"/jabali-*.rules 2>/dev/null | grep -cE '^-[wa] ' || true)
+  got=$(auditctl -l 2>/dev/null | grep -c 'jabali_' || true)
+  if (( got < want )); then
+    _warn "auditd: only $got of $want Jabali rules are loaded (rules.d/jabali-*.rules vs auditctl -l) — check 'augenrules --load' output"
+  fi
+  return 0
+}
+
+# render_audit_watch_rules — print the keyed watch rules. A -w on a missing
+# path can make augenrules stop loading later rules, so only existing paths
+# get a line. AUDIT_WATCH_ROOT prefixes the existence checks (tests only).
+render_audit_watch_rules() {
+  local root="${AUDIT_WATCH_ROOT:-}" key p d
+  echo "# Jabali keyed watches for high-value system changes (2026-12 lean, ADR-0085)."
+  echo "# Read-only view: Security > Malware > System changes."
+  local -a watch=(
+    "jabali_identity:/etc/passwd /etc/shadow /etc/group /etc/gshadow"
+    "jabali_privilege:/etc/sudoers /etc/sudoers.d"
+    "jabali_login_config:/etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/pam.d"
+    "jabali_preload:/etc/ld.so.preload"
+    "jabali_cron:/etc/crontab /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /var/spool/cron"
+    "jabali_units:/etc/systemd/system /etc/systemd/user /var/lib/systemd/linger"
+  )
+  local entry
+  for entry in "${watch[@]}"; do
+    key=${entry%%:*}
+    for p in ${entry#*:}; do
+      # /etc/ld.so.preload is normally absent and its creation is the signal:
+      # watch it whenever its parent exists (the kernel watches the parent).
+      if [[ -e "${root}${p}" ]] || { [[ "$key" == jabali_preload ]] && [[ -d "${root}$(dirname "$p")" ]]; }; then
+        printf -- '-w %s -p wa -k %s\n' "$p" "$key"
+      fi
+    done
+  done
+  echo '-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k jabali_modules'
+  echo '-a always,exit -F arch=b32 -S init_module,finit_module,delete_module -k jabali_modules'
+  # uid, not auid: PHP-FPM workers have no login auid. The panel's own service
+  # user is excluded when its uid is a tenant-range uid (>= 1000).
+  local juid extra=""
+  juid=$(id -u jabali 2>/dev/null || true)
+  if [[ "$juid" =~ ^[0-9]+$ ]] && (( juid >= 1000 )); then
+    extra=" -F uid!=${juid}"
+  fi
+  for d in /tmp /var/tmp /dev/shm; do
+    [[ -e "${root}${d}" ]] || continue
+    # No uid!=4294967295: the unset value applies to auid, uid is never unset,
+    # and the kernel rejects it (EINVAL). perm needs an arch, so one rule per arch.
+    printf -- '-a always,exit -F arch=b64 -F dir=%s -F perm=x -F uid>=1000%s -k jabali_tmp_exec\n' "$d" "$extra"
+    printf -- '-a always,exit -F arch=b32 -F dir=%s -F perm=x -F uid>=1000%s -k jabali_tmp_exec\n' "$d" "$extra"
+  done
+  return 0
+}
+
 # install_audit_exec — M39 (2026-04-30) narrow-scoped suspicious-binary
 # execve audit via auditd. Replaces the L3 forensic audit promise that
 # Tetragon was supposed to fill. NOT blanket "-S execve" — only 11
@@ -13968,6 +14111,9 @@ install_audit_exec() {
     _spin "apt install auditd + audispd-plugins" \
       apt-get install -y -qq --no-install-recommends auditd audispd-plugins
   fi
+
+  _log "auditd.conf: $(converge_auditd_conf)"
+  converge_auditd_lean_rules
 
   local rules_file=/etc/audit/rules.d/jabali-exec.rules
   local rules_tmp
@@ -13994,7 +14140,6 @@ install_audit_exec() {
 -a always,exit -F arch=b64 -S execve -F path=/usr/bin/socat    -F auid>=1000 -F auid!=4294967295 -k jabali_susp_exec
 -a always,exit -F arch=b64 -S execve -F path=/usr/bin/python3  -F auid>=1000 -F auid!=4294967295 -k jabali_susp_exec
 -a always,exit -F arch=b64 -S execve -F path=/usr/bin/perl     -F auid>=1000 -F auid!=4294967295 -k jabali_susp_exec
--a always,exit -F arch=b64 -S execve -F path=/usr/bin/php      -F auid>=1000 -F auid!=4294967295 -k jabali_susp_exec_phpcli
 
 # --- web workers (PHP-FPM, cron): uid>=1000, no auid constraint ---
 -a always,exit -F arch=b64 -S execve -F path=/bin/bash         -F uid>=1000 -F auid=4294967295 -k jabali_web_exec
@@ -14025,9 +14170,10 @@ AUDIT_RULES
       augenrules --load >/dev/null 2>&1 || \
         _warn "augenrules --load failed — auditd may need a restart"
     fi
-    _ok "auditd jabali-exec.rules installed (32 rules: susp_exec + web_exec + bin_tamper)"
+    _ok "auditd jabali-exec.rules installed (31 rules: susp_exec + web_exec + bin_tamper)"
   fi
   rm -f "$rules_tmp"
+  check_auditd_rules_loaded
 
   # Kernel cmdline: without audit=1, a host booted while systemd (PID 1)
   # held the audit netlink registers systemd/journald as the audit
@@ -20780,7 +20926,7 @@ This will remove:
   • /etc/profile.d/jabali-go.sh, /etc/apt/sources.list.d/sury-php.list + crowdsec.list
   • /etc/sysctl.d/60-jabali-{malware,tmp-hardening,ping}.conf, /etc/nftables.d/jabali-per-user-egress{,-boot}.nft
   • /etc/crowdsec/acquis.d/jabali-*.yaml, /etc/crowdsec/appsec-configs/jabali-appsec.yaml
-  • /etc/audit/rules.d/jabali-exec.rules
+  • /etc/audit/rules.d/{jabali-exec,jabali-watch,zz-jabali-base}.rules
   • AppArmor profiles for jabali daemons + stalwart-mail
   • PHP snuffleupagus ini files for every installed PHP minor
   • /var/lib/jabali-*, /var/lib/stalwart, /run/jabali*, /var/lib/aide/, /var/log/aide/
@@ -21013,6 +21159,8 @@ RESOLV
   rm -f  /etc/crowdsec/acquis.d/jabali-nginx-logs.yaml
   rm -f  /etc/crowdsec/acquis.d/jabali-sshd.yaml
   rm -f  /etc/audit/rules.d/jabali-exec.rules
+  rm -f  /etc/audit/rules.d/jabali-watch.rules
+  rm -f  /etc/audit/rules.d/zz-jabali-base.rules
   augenrules --load >/dev/null 2>&1 || true
   rm -rf /etc/goaccess
   rm -rf /etc/redis/redis.conf.d

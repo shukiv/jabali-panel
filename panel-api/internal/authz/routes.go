@@ -171,6 +171,7 @@ var RouteClasses = map[string]Class{
 	"GET /api/v1/admin/security/crowdsec/profiles":                      Server,
 	"GET /api/v1/admin/security/crowdsec/status":                        Server,
 	"GET /api/v1/admin/security/malware/audit/recent":                   Server,
+	"GET /api/v1/admin/security/malware/audit/watch":                    Server,
 	"GET /api/v1/admin/security/malware/events":                         Server,
 	"GET /api/v1/admin/security/malware/quarantine":                     Server,
 	"GET /api/v1/admin/security/malware/scan/:id/status":                Server,
