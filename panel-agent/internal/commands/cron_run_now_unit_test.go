@@ -64,7 +64,7 @@ func (f *cronExecFake) install(t *testing.T) {
 			script = f.startScript
 		case name == "journalctl" || (name == "sudo" && argsHave(args, "journalctl")):
 			script, arg = `printf '%s\n' "$1"`, f.journal
-		case name == "runuser":
+		case name == "runuser" || (name == "systemd-run" && argsHave(args, "runuser")):
 			script = "echo via-runuser"
 		}
 		f.mu.Unlock()
@@ -185,7 +185,7 @@ func TestCronRunNow_LongRunKeepsGoingInItsUnit(t *testing.T) {
 	if out["running"] != true {
 		t.Fatalf("a run that outlives the wait must be reported as running; got %v", out)
 	}
-	if f.ran("runuser", "") {
+	if f.ran("systemd-run", "runuser") {
 		t.Fatal("a job with an installed unit must run through the unit, not as a child of the call")
 	}
 	wantStart := "systemctl start " + cronUnitName(runNowTestJobID)
@@ -216,7 +216,7 @@ func TestCronRunNow_FinishedRunReportsExitCodeAndOutput(t *testing.T) {
 	if out["output"] != "importing\nTraceback: boom" {
 		t.Errorf("output: got %q want the run's journal lines", out["output"])
 	}
-	if f.ran("runuser", "") {
+	if f.ran("systemd-run", "runuser") {
 		t.Error("the run went through the unit; nothing may run it a second time")
 	}
 }
@@ -232,7 +232,7 @@ func TestCronRunNow_AlreadyRunningStartsNothing(t *testing.T) {
 	if out["already_running"] != true {
 		t.Fatalf("a running unit must answer already_running; got %v", out)
 	}
-	if f.ran("systemctl", "start") || f.ran("runuser", "") {
+	if f.ran("systemctl", "start") || f.ran("systemd-run", "runuser") {
 		t.Fatal("nothing may start while the job is already running")
 	}
 }
@@ -248,7 +248,7 @@ func TestCronRunNow_WithoutAUnitRunsTheCommandDirectly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("run_now: %v", err)
 			}
-			if !f.ran("runuser", "") || f.ran("systemctl", "start") {
+			if !f.ran("systemd-run", "runuser") || f.ran("systemctl", "start") {
 				t.Fatalf("expected the direct runuser path; calls=%q", f.calls)
 			}
 			if out["stdout"] != "via-runuser" {

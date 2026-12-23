@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -273,9 +272,9 @@ func runAsUserInDir(ctx context.Context, username, dir string, args ...string) (
 	full = append(full, args...)
 	cmd := execCommandContext(ctx, "sudo", full...)
 	cmd.Env = append(os.Environ(), "PIP_DISABLE_PIP_VERSION_CHECK=1")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	out := &tailWriter{max: runOutputTailMax}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	// pip installs can be slow on first run.
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
@@ -285,9 +284,9 @@ func runAsUserInDir(ctx context.Context, username, dir string, args ...string) (
 	select {
 	case <-time.After(8 * time.Minute):
 		_ = cmd.Process.Kill()
-		return out.String(), fmt.Errorf("timed out")
+		return out.text(), fmt.Errorf("timed out")
 	case err := <-done:
-		return out.String(), err
+		return out.text(), err
 	}
 }
 

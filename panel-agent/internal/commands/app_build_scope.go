@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,18 +39,18 @@ func runAsUserInSlice(ctx context.Context, appID, username, dir string, args ...
 	// timeout killed sudo, keeps its output open: wait for it at most 10s,
 	// then stopping the scope below ends it.
 	cmd.WaitDelay = 10 * time.Second
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	out := &tailWriter{max: runOutputTailMax}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	err := cmd.Run()
 	stopUnit(scope)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return out.String(), fmt.Errorf("timed out")
+		return out.text(), fmt.Errorf("timed out")
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
-	return out.String(), err
+	return out.text(), err
 }
 
 // stopAppBuildScopes ends every build command of an app that is still
