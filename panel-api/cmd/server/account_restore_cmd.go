@@ -41,6 +41,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // applyPanelMetadata parses the metadata.json bytes from the agent
@@ -218,6 +219,9 @@ func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountResto
 		return nil
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("lookup user: %w", err)
+	}
+	if err := userops.ValidateNewUsername(mu.Username); err != nil {
+		return fmt.Errorf("restore: the account name %q is not allowed: %w", mu.Username, err)
 	}
 	email := mu.Email
 	if email == "" {
@@ -458,6 +462,12 @@ Examples:
 			if resolvedName == "" || resolvedID == "" {
 				switch {
 				case targetUserID != "" && targetUsername != "":
+					// Disaster recovery rebuilds a missing row: a refused name stops before the agent runs.
+					if ex, ferr := repository.NewUserRepository(sharedDB).FindByID(ctx, targetUserID); ex == nil && errors.Is(ferr, repository.ErrNotFound) {
+						if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
+							return fmt.Errorf("restore: the account name %q is not allowed: %w", targetUsername, verr)
+						}
+					}
 					resolvedID = targetUserID
 					resolvedName = targetUsername
 				case username != "" || userID != "":

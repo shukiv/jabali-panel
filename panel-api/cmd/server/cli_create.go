@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailops"
@@ -123,8 +122,10 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 	if err != nil {
 		return nil, "", err
 	}
-	if effectiveUsername != nil && accountguard.IsReservedAccount(*effectiveUsername) {
-		return nil, "", fmt.Errorf("username %q is a reserved server account; choose another username", *effectiveUsername)
+	if effectiveUsername != nil {
+		if err := userops.ValidateNewUsername(*effectiveUsername); err != nil {
+			return nil, "", fmt.Errorf("the account name %q is not allowed: %w", *effectiveUsername, err)
+		}
 	}
 
 	users := userRepo()

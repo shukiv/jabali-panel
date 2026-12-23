@@ -175,6 +175,22 @@ var (
 
 var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
+// ValidateNewUsername is the one check for the name of an account about to be
+// created or renamed to. Every path that writes a new users row calls it before
+// any write. Errors wrap ErrInvalidUsername.
+func ValidateNewUsername(name string) error {
+	if name == "" || !usernameRe.MatchString(name) || !agentwire.IsAccountUsername(name) {
+		return fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
+	}
+	if agentwire.ReservedPoolSuffix(name) {
+		return fmt.Errorf("%w: %w", ErrInvalidUsername, ErrReservedPoolSuffix)
+	}
+	if accountguard.IsReservedAccount(name) {
+		return fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, name)
+	}
+	return nil
+}
+
 // Create produces a new panel user + (when wired) a Kratos identity
 // + (when SkipProvision=false and not admin) an OS account.
 // Pipeline matches the pre-extraction REST handler exactly:
@@ -222,14 +238,8 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		derived := UserFromEmail(in.Email)
 		effectiveUsername = &derived
 	}
-	if *effectiveUsername == "" || !usernameRe.MatchString(*effectiveUsername) {
-		return nil, fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
-	}
-	if agentwire.ReservedPoolSuffix(*effectiveUsername) {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidUsername, ErrReservedPoolSuffix)
-	}
-	if accountguard.IsReservedAccount(*effectiveUsername) {
-		return nil, fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, *effectiveUsername)
+	if err := ValidateNewUsername(*effectiveUsername); err != nil {
+		return nil, err
 	}
 
 	// Package validation — when supplied + Packages wired.
