@@ -103,6 +103,12 @@ func removeDomainCertArtifacts(ctx context.Context, domain string) {
 func removeInstallAsideDir(root, name string) {
 	nginxOpMu.Lock()
 	defer nginxOpMu.Unlock()
+	removeInstallAsideDirLocked(root, name)
+}
+
+// removeInstallAsideDirLocked is removeInstallAsideDir's body; the caller holds
+// nginxOpMu (domainWebTeardownHandler does, and the mutex is not reentrant).
+func removeInstallAsideDirLocked(root, name string) {
 	dir := asideDir(root, name)
 	fi, err := os.Lstat(dir)
 	if err != nil {
