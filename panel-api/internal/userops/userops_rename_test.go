@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -768,6 +769,7 @@ type cascadeDomains struct {
 	calls int
 	list  []models.Domain
 	err   error
+	total int64 // when set, reported as the total instead of len(list)
 }
 
 // ListByUserID returns the domains on the first call (the name collection at
@@ -782,6 +784,9 @@ func (d *cascadeDomains) ListByUserID(_ context.Context, _ string, _ repository.
 	}
 	if d.calls > 1 {
 		return nil, 0, nil
+	}
+	if d.total != 0 {
+		return d.list, d.total, nil
 	}
 	return d.list, int64(len(d.list)), nil
 }
@@ -850,6 +855,22 @@ func TestDeleteCascade_AsyncContained_MailNameFailureAbortsBeforeAnyChange(t *te
 	})
 	if !errors.Is(err, ErrInternal) || !strings.Contains(err.Error(), "could not record the contained mail domains; retry the delete") {
 		t.Fatalf("err = %v", err)
+	}
+	if teardowns.deleteAndEnsureCalled || len(agent.snapshot()) != 0 {
+		t.Fatalf("the delete changed something: tombstone=%v agent=%v", teardowns.deleteAndEnsureCalled, agent.snapshot())
+	}
+}
+
+func TestDeleteCascade_AsyncContained_TooManyMailNamesSaysHowToGetOut(t *testing.T) {
+	row := &models.AccountContainment{UserID: "u1", Reason: "malware", Source: "auto", Mail: true}
+	big := &cascadeDomains{list: make([]models.Domain, 1)}
+	big.total = containops.MaxMailNames + 1
+	teardowns, agent, err := runAsyncContainedDelete(t, row, nil, Deps{Domains: big, WebDomainAliases: &cascadeAliases{}})
+	if !errors.Is(err, ErrInternal) || !strings.Contains(err.Error(), "release its mail containment first, then delete") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "retry the delete") {
+		t.Fatalf("a retry cannot fix this: %v", err)
 	}
 	if teardowns.deleteAndEnsureCalled || len(agent.snapshot()) != 0 {
 		t.Fatalf("the delete changed something: tombstone=%v agent=%v", teardowns.deleteAndEnsureCalled, agent.snapshot())

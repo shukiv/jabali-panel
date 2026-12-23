@@ -104,7 +104,11 @@ func (s SiteEffects) hold(ctx context.Context, userID string, skipStopped bool) 
 		var res struct {
 			WasActive bool `json:"was_active"`
 		}
-		_ = json.Unmarshal(raw, &res)
+		if uErr := json.Unmarshal(raw, &res); uErr != nil {
+			// Unknown state: assume it ran, so release starts it again.
+			warns = append(warns, fmt.Sprintf("site_app_reply_unreadable(%s): %v", app.ID, uErr))
+			res.WasActive = true
+		}
 		if res.WasActive || app.SuspendStopped {
 			if err := s.Apps.SetContainStopped(ctx, app.ID, true); err != nil {
 				warns = append(warns, fmt.Sprintf("site_app_record_failed(%s): %v", app.ID, err))

@@ -3,6 +3,7 @@ package containops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -61,5 +62,29 @@ func TestCheckMailName(t *testing.T) {
 	}
 	if n, r := CheckMailName("nodot"); n != "" || r == "" {
 		t.Fatalf("got %q %q", n, r)
+	}
+}
+
+type bigMailDomains struct{ total int64 }
+
+func (b bigMailDomains) ListByUserID(context.Context, string, repository.ListOptions) ([]models.Domain, int64, error) {
+	return nil, b.total, nil
+}
+
+func TestMailDomainNames_PerUserLimitIsErrTooManyMailNames(t *testing.T) {
+	_, _, err := MailDomainNames(context.Background(), MailNameDeps{Domains: bigMailDomains{total: mailDomainListLimit + 1}}, []string{"u1"})
+	if !errors.Is(err, ErrTooManyMailNames) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestMailDomainNames_TotalLimitIsErrTooManyMailNames(t *testing.T) {
+	doms := make([]models.Domain, MaxMailNames+1)
+	for i := range doms {
+		doms[i] = models.Domain{ID: "d", Name: fmt.Sprintf("h%d.example.com", i)}
+	}
+	_, _, err := MailDomainNames(context.Background(), MailNameDeps{Domains: mailDomains{byUser: map[string][]models.Domain{"u1": doms}}}, []string{"u1"})
+	if !errors.Is(err, ErrTooManyMailNames) {
+		t.Fatalf("err=%v", err)
 	}
 }

@@ -492,6 +492,11 @@ func containmentForDelete(ctx context.Context, d Deps, dd DeleteDeps, target *mo
 				Domains: d.Domains, Aliases: d.WebDomainAliases, Log: d.Log,
 			}, []string{target.ID})
 		}
+		if errors.Is(nErr, containops.ErrTooManyMailNames) {
+			logError(d, "cascade delete: too many contained mail domain names — delete not started",
+				"user_id", target.ID, "err", nErr)
+			return false, nil, fmt.Errorf("%w: containment: the account has more mail domain names than its containment can record; release its mail containment first, then delete (%v)", ErrInternal, nErr)
+		}
 		if nErr != nil {
 			logError(d, "cascade delete: could not collect the contained mail domains — delete not started",
 				"user_id", target.ID, "err", nErr)
