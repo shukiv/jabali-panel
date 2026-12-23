@@ -12,8 +12,9 @@
 package commands
 
 import (
+	"bytes"
 	"context"
-	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -75,6 +76,21 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		}
 	}
 
+	liveDir := filepath.Join(sslLERoot, "live", p.Domain)
+	certPath := filepath.Join(liveDir, "fullchain.pem")
+	keyPath := filepath.Join(liveDir, "privkey.pem")
+
+	// The write, the config test and a possible restore are one critical
+	// section: another handler's `nginx -t` must never see the new files
+	// half-installed, and nobody may test between our write and our restore.
+	nginxOpMu.Lock()
+	defer nginxOpMu.Unlock()
+
+	// Keep what is serving now (reads follow symlinks, so a certbot lineage is
+	// captured too) BEFORE the lineage cleanup below can remove it.
+	prevCert, prevCertErr := os.ReadFile(certPath)
+	prevKey, prevKeyErr := os.ReadFile(keyPath)
+
 	// Switching a domain to a custom cert must de-track any certbot-managed
 	// lineage for it FIRST. Writing regular fullchain.pem/privkey.pem over the
 	// LE symlinks while leaving /etc/letsencrypt/renewal/<domain>.conf in place
@@ -84,28 +100,53 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 	// cert/key validation above, so a bad upload never destroys a working cert.
 	cleanupCertbotLineage(ctx, sslLERoot, p.Domain)
 
-	liveDir := filepath.Join(sslLERoot, "live", p.Domain)
 	if err := os.MkdirAll(liveDir, 0o755); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "mkdir live: " + err.Error()}
 	}
-	certPath := filepath.Join(liveDir, "fullchain.pem")
-	keyPath := filepath.Join(liveDir, "privkey.pem")
+
+	// restore puts the previous pair back, or removes the new files when there
+	// was none, so a rejected upload leaves the box as it was.
+	restore := func() {
+		if prevCertErr == nil {
+			_ = writeAtomic(certPath, prevCert, 0o644)
+		} else {
+			_ = os.Remove(certPath)
+		}
+		if prevKeyErr == nil {
+			_ = writeAtomic(keyPath, prevKey, 0o600)
+		} else {
+			_ = os.Remove(keyPath)
+		}
+	}
 
 	// Atomic write: temp + rename.
 	if err := writeAtomic(certPath, []byte(strings.TrimSpace(p.CertPEM)+"\n"), 0o644); err != nil {
+		restore()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "write cert: " + err.Error()}
 	}
 	if err := writeAtomic(keyPath, []byte(strings.TrimSpace(p.KeyPEM)+"\n"), 0o600); err != nil {
+		restore()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "write key: " + err.Error()}
 	}
 
-	// Reload nginx — best-effort. nginx -s reload skips on syntax error
-	// (nginx -t pre-check below catches that), and the existing daemon
-	// keeps serving with the previous cert. Operator can rerun the
-	// install after fixing the cert.
-	if testCmd := execCommandContext(ctx, "nginx", "-t"); testCmd.Run() == nil {
-		_ = execCommandContext(ctx, "nginx", "-s", "reload").Run()
+	// nginx loads every vhost's cert, so a rejected pair breaks the whole
+	// config, not just this domain. Test, and on failure put the old files back.
+	testCmd := execCommandContext(ctx, "nginx", "-t")
+	var testOut bytes.Buffer
+	testCmd.Stdout = &testOut
+	testCmd.Stderr = &testOut
+	if err := testCmd.Run(); err != nil {
+		restore()
+		// Confirm the restore brought nginx back to its earlier state.
+		if execCommandContext(ctx, "nginx", "-t").Run() != nil {
+			logNginxTestFailure("ssl.install_custom.restore", "nginx -t still fails after restoring the previous certificate files")
+		}
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeFailedPrecondition,
+			Message: "nginx rejected the certificate, previous files kept: " + trimNginxOutput(testOut.String()),
+		}
 	}
+	_ = execCommandContext(ctx, "nginx", "-s", "reload").Run()
 
 	return sslInstallCustomResponse{CertPath: certPath, KeyPath: keyPath}, nil
 }
@@ -153,46 +194,45 @@ func parseLeafCert(blob string) (*x509.Certificate, error) {
 	}
 }
 
-// validateKeyMatchesCert ensures the supplied key actually pairs with
-// the leaf cert (modulus / curve match) so we don't write a working
-// cert with an unrelated key.
+// trimNginxOutput keeps the first lines of nginx's own error text, capped, for
+// the caller. nginx names config paths and directives, never key material.
+func trimNginxOutput(out string) string {
+	out = strings.TrimSpace(out)
+	if lines := strings.Split(out, "\n"); len(lines) > 3 {
+		out = strings.Join(lines[:3], "\n")
+	}
+	if len(out) > 400 {
+		out = out[:400]
+	}
+	return out
+}
+
+// validateKeyMatchesCert ensures the supplied key actually pairs with the leaf
+// cert for every key type (RSA, ECDSA, Ed25519), so we never write a cert with
+// an unrelated key. Only the PEM types the installer has always accepted are
+// allowed; the match itself is crypto/tls's own pair check.
 func validateKeyMatchesCert(keyPEM string, leaf *x509.Certificate) error {
 	block, _ := pem.Decode([]byte(keyPEM))
 	if block == nil {
 		return fmt.Errorf("key_pem: no PEM block")
 	}
-	var key any
 	var err error
 	switch block.Type {
 	case "RSA PRIVATE KEY":
-		key, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+		_, err = x509.ParsePKCS1PrivateKey(block.Bytes)
 	case "EC PRIVATE KEY":
-		key, err = x509.ParseECPrivateKey(block.Bytes)
+		_, err = x509.ParseECPrivateKey(block.Bytes)
 	case "PRIVATE KEY":
-		key, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+		_, err = x509.ParsePKCS8PrivateKey(block.Bytes)
 	default:
 		return fmt.Errorf("key_pem: unsupported PEM type %q", block.Type)
 	}
 	if err != nil {
 		return fmt.Errorf("key_pem: parse %s: %w", block.Type, err)
 	}
-	switch leafPub := leaf.PublicKey.(type) {
-	case *rsa.PublicKey:
-		var priv *rsa.PrivateKey
-		switch k := key.(type) {
-		case *rsa.PrivateKey:
-			priv = k
-		default:
-			return fmt.Errorf("cert/key algo mismatch (leaf=RSA, key=%T)", k)
-		}
-		if priv.PublicKey.N.Cmp(leafPub.N) != 0 || priv.PublicKey.E != leafPub.E {
-			return fmt.Errorf("cert/key modulus mismatch")
-		}
-	default:
-		// EC + Ed25519 — skip strict equality; PEM parse + algo
-		// check above is enough for v1. nginx -t will catch any
-		// remaining mismatch.
-		_ = leafPub
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
+	if _, err := tls.X509KeyPair(certPEM, []byte(keyPEM)); err != nil {
+		return fmt.Errorf("key does not match the certificate (%s)", strings.TrimPrefix(err.Error(), "tls: "))
 	}
 	return nil
 }

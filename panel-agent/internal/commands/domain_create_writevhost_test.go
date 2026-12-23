@@ -81,14 +81,18 @@ func TestRestoreVhostAfterFailedTest(t *testing.T) {
 		}
 	})
 
-	t.Run("prior good but retest also fails -> both removed", func(t *testing.T) {
+	t.Run("prior good, retest fails only while linked -> both removed", func(t *testing.T) {
 		configPath, enabledPath := setup(t, true)
 
-		// Force the restored config's re-validation to fail (e.g. a referenced
-		// cert file has since vanished). No safe state to hold -> remove both.
+		// Force the restored config's re-validation to fail only while this
+		// domain is linked (e.g. a referenced cert file has since vanished): the
+		// domain is the cause, no safe state to hold -> remove both.
 		prev := execCommandContext
 		execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, "false")
+			if _, err := os.Lstat(enabledPath); err == nil {
+				return exec.CommandContext(ctx, "false")
+			}
+			return exec.CommandContext(ctx, "true")
 		}
 		t.Cleanup(func() { execCommandContext = prev })
 
@@ -139,4 +143,74 @@ func TestRestoreVhostAfterFailedTest(t *testing.T) {
 			t.Errorf("symlink kept though it was not linked before this pass")
 		}
 	})
+}
+
+// A failed re-test is only this domain's fault if the test passes without it.
+// When nginx -t fails with or without the domain, the breakage is elsewhere:
+// the domain's config and symlink must stay (and the function reports kept).
+func TestRestoreVhostAfterFailedTest_BrokenElsewhere_KeepsVhost(t *testing.T) {
+	const goodContent = "server { listen 80; # last-good\n}\n"
+	for _, linkedBefore := range []bool{true, false} {
+		base := t.TempDir()
+		configPath := filepath.Join(base, "example.com.conf")
+		enabledPath := filepath.Join(base, "example.com.link")
+		if err := os.WriteFile(configPath, []byte("bad\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(configPath, enabledPath); err != nil {
+			t.Fatal(err)
+		}
+		prev := execCommandContext
+		execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "false") // fails with and without the domain
+		}
+		kept := restoreVhostAfterFailedTest(context.Background(), configPath, enabledPath, []byte(goodContent), true, linkedBefore)
+		execCommandContext = prev
+
+		if !kept {
+			t.Errorf("linkedBefore=%v: kept = false though the failure is not this domain's", linkedBefore)
+		}
+		if b, err := os.ReadFile(configPath); err != nil || string(b) != goodContent {
+			t.Errorf("linkedBefore=%v: config not kept as last-good: %q %v", linkedBefore, b, err)
+		}
+		_, lerr := os.Lstat(enabledPath)
+		if linkedBefore && lerr != nil {
+			t.Errorf("symlink removed though it existed before: %v", lerr)
+		}
+		if !linkedBefore && lerr == nil {
+			t.Errorf("symlink present though it was not linked before")
+		}
+	}
+}
+
+// The domain IS the cause when nginx -t fails only while it is linked: the
+// removal of both files still happens.
+func TestRestoreVhostAfterFailedTest_FailsOnlyWhileLinked_Removes(t *testing.T) {
+	base := t.TempDir()
+	configPath := filepath.Join(base, "example.com.conf")
+	enabledPath := filepath.Join(base, "example.com.link")
+	if err := os.WriteFile(configPath, []byte("bad\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(configPath, enabledPath); err != nil {
+		t.Fatal(err)
+	}
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if _, err := os.Lstat(enabledPath); err == nil {
+			return exec.CommandContext(ctx, "false")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	if kept := restoreVhostAfterFailedTest(context.Background(), configPath, enabledPath, []byte("good\n"), true, true); kept {
+		t.Error("kept = true though the domain is the cause")
+	}
+	if _, err := os.Lstat(configPath); err == nil {
+		t.Error("config left in place")
+	}
+	if _, err := os.Lstat(enabledPath); err == nil {
+		t.Error("symlink left in place")
+	}
 }
