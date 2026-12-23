@@ -2585,7 +2585,7 @@
       "docker": "Stop Docker apps"
     },
     "effect_help": {
-      "egress": "The account's processes may reach only loopback and the DNS resolvers. All other outbound connections are dropped.",
+      "egress": "The account's processes may reach only loopback. DNS lookups fail and plain FTP transfers stop (use SFTP or the file manager). All other outbound connections are refused.",
       "cron": "The account's cron jobs are taken off the server, running jobs are stopped and a manual run is refused. The jobs keep their settings.",
       "mail": "Sending from the account's addresses is refused. Reading mail and inbound delivery go on.",
       "site_offline": "The account's domains are turned off and its apps are stopped. Files and databases stay as they are.",
