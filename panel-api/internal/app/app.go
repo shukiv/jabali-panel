@@ -453,6 +453,11 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 	// up RequireKratosSession.
 	api.RegisterNotificationsInternalRoutes(r.Group("/api/v1"), deps.NotificationQueue)
 
+	// The one containops.Deps for the admin contain / release routes and the
+	// malware auto-containment; zero (the routes answer 503, the hook skips)
+	// when an input is missing.
+	containDeps := containmentDeps(deps)
+
 	// M33 internal malware ingest — /api/v1/admin/security/malware/event.
 	// Mounted off the root router (not v1) so it bypasses the Kratos
 	// authMiddleware. Caller is the agent over the M25 unix socket;
@@ -470,6 +475,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			Users:      deps.Users,
 			UserScans:  deps.MalwareUserScans,
 			Log:        deps.Log,
+
+			Containment: containDeps,
+			Recorder:    deps.AuditRecorder,
 		})
 	}
 
@@ -899,9 +907,6 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					DiskSnapshots: repository.NewDiskUsageSnapshotRepository(deps.DB),
 				}
 			}
-			// The one containops.Deps for the admin contain / release routes;
-			// zero (the routes answer 503) when an input is missing.
-			containDeps := containmentDeps(deps)
 			userCfg := api.UserHandlerConfig{
 				Containment:     containDeps,
 				Recorder:        deps.AuditRecorder,
@@ -1583,6 +1588,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					BackupJobs:         deps.BackupJobs,
 					BackupDestinations: deps.BackupDestinations,
 					SSOKey:             deps.SSOKey,
+					Containment:        containDeps,
+					Recorder:           deps.AuditRecorder,
 				})
 			}
 		}
