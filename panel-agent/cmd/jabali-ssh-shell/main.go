@@ -31,9 +31,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -69,6 +73,14 @@ func main() {
 }
 
 func run() error {
+	// GH #2878: a background worker unit runs `jabali-ssh-shell --exec-spec`
+	// with its command in JABALI_EXEC_SPEC (from a root-only EnvironmentFile),
+	// so no argv or env value is in the unit. First, before the uid-0 branch:
+	// root must be refused here, not handed a login shell.
+	if len(os.Args) >= 2 && os.Args[1] == "--exec-spec" {
+		return runExecSpec(os.Args[2:])
+	}
+
 	// GH #1458: cron and run-now invoke `jabali-ssh-shell --exec <argv...>` to
 	// run one validated command inside the SAME per-user sandbox as SSH, so a
 	// cron that shells out (php passthru, python os.system, node child_process,
@@ -91,19 +103,72 @@ func run() error {
 		}
 		return execRootLoginShell()
 	}
+	return dispatchMode(execArgv, nil, execNologin)
+}
+
+// dispatchMode enters the sandbox the mode file names. spec is set for
+// --exec-spec (GH #2878); fail is what a bubblewrap setup error does.
+func dispatchMode(execArgv []string, spec *execspec.Spec, fail func(string) error) error {
 	mode, err := readMode()
 	if err != nil {
 		return execNologin(fmt.Sprintf("read mode: %v", err))
 	}
 	switch mode {
 	case modeBubblewrap:
-		return dispatchBubblewrap(execArgv)
+		return dispatchBubblewrap(execArgv, spec, fail)
 	case modeNspawn:
+		// nspawn has no worker support: dispatchNspawn ends in nologin.
 		return dispatchNspawn(execArgv)
 	default:
 		return execNologin(fmt.Sprintf("unrecognised mode %q in %s (allowed: %s, %s)",
 			mode, modeFile, modeBubblewrap, modeNspawn))
 	}
+}
+
+// runExecSpec runs a worker's spec in the account's sandbox. Every error is
+// returned as "exec-spec: <reason>" (main prints it and exits 1); nothing
+// runs outside the sandbox.
+func runExecSpec(extra []string) error {
+	raw, haveRaw := os.LookupEnv(execspec.EnvVar)
+	// Unset at once: nologin and every later exec pass os.Environ() on.
+	_ = os.Unsetenv(execspec.EnvVar)
+	spec, err := execSpecPreflight(extra, os.Getuid(), raw, haveRaw, currentUser)
+	if err != nil {
+		return execSpecFail(err.Error())
+	}
+	return dispatchMode(nil, &spec, execSpecFail)
+}
+
+func execSpecFail(reason string) error {
+	return fmt.Errorf("exec-spec: %s", reason)
+}
+
+// execSpecPreflight checks an --exec-spec call before anything runs: no
+// further args, never root, and a spec that decodes and validates against
+// the home in the passwd entry of the real uid (never $HOME).
+func execSpecPreflight(extra []string, uid int, raw string, haveRaw bool,
+	lookup func() (string, int, int, string, error)) (execspec.Spec, error) {
+	if len(extra) > 0 {
+		return execspec.Spec{}, errors.New("takes no arguments")
+	}
+	if uid == 0 {
+		return execspec.Spec{}, errors.New("refusing to run as root")
+	}
+	if !haveRaw {
+		return execspec.Spec{}, fmt.Errorf("%s is not set", execspec.EnvVar)
+	}
+	spec, err := execspec.Decode(raw)
+	if err != nil {
+		return execspec.Spec{}, err
+	}
+	_, _, _, home, err := lookup()
+	if err != nil {
+		return execspec.Spec{}, fmt.Errorf("resolve current user: %w", err)
+	}
+	if err := execspec.Validate(spec, home); err != nil {
+		return execspec.Spec{}, err
+	}
+	return spec, nil
 }
 
 // execArgvDirect resolves argv[0] on PATH and execs it (root --exec cron path,
@@ -172,34 +237,36 @@ func resolveBwrap() (string, error) {
 // dispatchBubblewrap builds the per-user jail and execs into it. execArgv is
 // nil for an SSH login (interactive shell or an sshd `-c` command); for a cron
 // / run-now invocation (GH #1458) it is the validated command run directly.
-func dispatchBubblewrap(execArgv []string) error {
+// spec, for --exec-spec (GH #2878), replaces execArgv. fail handles a setup
+// error: nologin for a login or --exec, an exec-spec error for a worker.
+func dispatchBubblewrap(execArgv []string, spec *execspec.Spec, fail func(string) error) error {
 	bw, err := resolveBwrap()
 	if err != nil {
-		return execNologin(err.Error())
+		return fail(err.Error())
 	}
 
 	name, _, _, home, err := currentUser()
 	if err != nil {
-		return execNologin(fmt.Sprintf("resolve current user: %v", err))
+		return fail(fmt.Sprintf("resolve current user: %v", err))
 	}
 	// Defense-in-depth: this wrapper is only ever a hosting user's login
 	// shell, whose home is /home/<user>. Refuse to bind anything else —
 	// a non-/home home (root, a system account) must never reach a shell
 	// through this path.
 	if home != "/home/"+name {
-		return execNologin(fmt.Sprintf("refusing sandbox: user %q home %q is not /home/%s", name, home, name))
+		return fail(fmt.Sprintf("refusing sandbox: user %q home %q is not /home/%s", name, home, name))
 	}
 	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
-		return execNologin(fmt.Sprintf("home %q missing or not a directory", home))
+		return fail(fmt.Sprintf("home %q missing or not a directory", home))
 	}
 
 	passwdData, err := filterPasswd(name)
 	if err != nil {
-		return execNologin(fmt.Sprintf("build filtered passwd: %v", err))
+		return fail(fmt.Sprintf("build filtered passwd: %v", err))
 	}
 	groupData, err := filterGroup(name)
 	if err != nil {
-		return execNologin(fmt.Sprintf("build filtered group: %v", err))
+		return fail(fmt.Sprintf("build filtered group: %v", err))
 	}
 
 	// Feed the filtered files to bwrap over pipe FDs (--ro-bind-data) so
@@ -208,26 +275,49 @@ func dispatchBubblewrap(execArgv []string) error {
 	// exec replaces us, and clear FD_CLOEXEC so the fds survive it.
 	passwdFD, f1, err := bindDataFD(passwdData)
 	if err != nil {
-		return execNologin(fmt.Sprintf("passwd bind-data fd: %v", err))
+		return fail(fmt.Sprintf("passwd bind-data fd: %v", err))
 	}
 	groupFD, f2, err := bindDataFD(groupData)
 	if err != nil {
-		return execNologin(fmt.Sprintf("group bind-data fd: %v", err))
+		return fail(fmt.Sprintf("group bind-data fd: %v", err))
 	}
 	keepAlive := []*os.File{f1, f2}
 
 	shell := pickShell()
-	inner := execArgv
-	if inner == nil {
-		inner = interactiveInner(shell, os.Args[1:])
+	var argv []string
+	if spec != nil {
+		// The spec's env reaches bwrap through --args on a memfd, never its
+		// command line: /proc/<pid>/cmdline and process lists show that.
+		envFD := -1
+		if len(spec.Env) > 0 {
+			data, err := envArgsData(spec.Env)
+			if err != nil {
+				return fail(err.Error())
+			}
+			f, err := envArgsFD(data)
+			if err != nil {
+				return fail(fmt.Sprintf("env args fd: %v", err))
+			}
+			keepAlive = append(keepAlive, f)
+			if err := clearCloexec(f.Fd()); err != nil {
+				return fail(fmt.Sprintf("env args fd: %v", err))
+			}
+			envFD = int(f.Fd())
+		}
+		argv = buildSpecBwrapArgv(name, home, passwdFD, groupFD, envFD, shell, sandboxSyslogOn(), *spec)
+	} else {
+		inner := execArgv
+		if inner == nil {
+			inner = interactiveInner(shell, os.Args[1:])
+		}
+		argv = buildBwrapArgv(name, home, passwdFD, groupFD, shell, sandboxSyslogOn(), inner)
 	}
-	argv := buildBwrapArgv(name, home, passwdFD, groupFD, shell, sandboxSyslogOn(), inner)
 
 	err = syscall.Exec(bw, argv, sandboxBwrapEnv())
 	// Exec only returns on failure. Reference keepAlive past the exec so
 	// the compiler/GC can't close the pipe fds before bwrap reads them.
 	runtimeKeepAlive(keepAlive)
-	return execNologin(fmt.Sprintf("exec bwrap: %v", err))
+	return fail(fmt.Sprintf("exec bwrap: %v", err))
 }
 
 // buildBwrapArgv assembles the bwrap command line. `inner` is the command to
@@ -237,6 +327,77 @@ func dispatchBubblewrap(execArgv []string) error {
 // The caller computes `inner`; buildBwrapArgv only assembles the jail around it.
 // syslog puts the system log socket at /dev/log (ADR-0177).
 func buildBwrapArgv(name, home string, passwdFD, groupFD uintptr, shell string, syslog bool, inner []string) []string {
+	return buildJailArgv(name, home, home, nil, passwdFD, groupFD, shell, syslog, inner)
+}
+
+// buildSpecBwrapArgv is the jail of a worker's --exec-spec (GH #2878): the
+// same as --exec's but started in the spec's workdir. envFD, unless -1, is
+// the memfd holding the spec's env (envArgsData), read with `--args` after
+// the fixed --setenv list, so the values are never on the command line.
+func buildSpecBwrapArgv(name, home string, passwdFD, groupFD uintptr, envFD int, shell string, syslog bool, spec execspec.Spec) []string {
+	var extra []string
+	if envFD >= 0 {
+		extra = []string{"--args", strconv.Itoa(envFD)}
+	}
+	return buildJailArgv(name, home, spec.Workdir, extra, passwdFD, groupFD, shell, syslog, spec.Argv)
+}
+
+// envArgsData is a spec's env as bwrap --args data: one NUL-separated
+// "--setenv NAME VALUE" triple per entry, in name order. A NUL inside a name
+// or value would split it into extra bwrap options, so it is refused here
+// too, whatever Validate said.
+func envArgsData(env map[string]string) ([]byte, error) {
+	names := make([]string, 0, len(env))
+	for k := range env {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var b []byte
+	for _, k := range names {
+		if strings.IndexByte(k, 0) >= 0 || strings.IndexByte(env[k], 0) >= 0 {
+			return nil, errors.New("env contains a NUL byte")
+		}
+		b = append(b, "--setenv\x00"...)
+		b = append(b, k...)
+		b = append(b, 0)
+		b = append(b, env[k]...)
+		b = append(b, 0)
+	}
+	return b, nil
+}
+
+// envArgsFD puts data in a memfd (MFD_CLOEXEC; the caller clears that just
+// before exec) at offset 0, where bwrap's --args reads it. A memfd, not a
+// pipe: the env can fill a pipe's buffer and nothing writes after exec.
+func envArgsFD(data []byte) (*os.File, error) {
+	fd, err := unix.MemfdCreate("jabali-exec-spec-env", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, fmt.Errorf("memfd_create: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), "jabali-exec-spec-env")
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// clearCloexec lets fd survive syscall.Exec.
+func clearCloexec(fd uintptr) error {
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
+		return fmt.Errorf("clear cloexec: %v", errno)
+	}
+	return nil
+}
+
+// buildJailArgv is the one bwrap command line builder: chdir is where the
+// inner command starts; extra are options added after the fixed --setenv
+// list, before `--` (nil for none).
+func buildJailArgv(name, home, chdir string, extra []string, passwdFD, groupFD uintptr, shell string, syslog bool, inner []string) []string {
 	argv := []string{
 		"bwrap",
 		"--ro-bind", "/usr", "/usr",
@@ -317,7 +478,7 @@ func buildBwrapArgv(name, home string, passwdFD, groupFD uintptr, shell string, 
 	}
 	argv = append(argv,
 		"--bind", home, home,
-		"--chdir", home,
+		"--chdir", chdir,
 		// Isolate everything, then re-share only the network so egress
 		// (git/composer/wp-cli) keeps working. PID-namespace isolation
 		// is what hides other tenants' processes.
@@ -338,6 +499,7 @@ func buildBwrapArgv(name, home string, passwdFD, groupFD uintptr, shell string, 
 	if lang := os.Getenv("LANG"); lang != "" {
 		argv = append(argv, "--setenv", "LANG", lang)
 	}
+	argv = append(argv, extra...)
 	argv = append(argv, "--")
 	argv = append(argv, inner...)
 	return argv

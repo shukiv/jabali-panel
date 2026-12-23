@@ -92,6 +92,7 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	// Remove every cron unit whose User= is the old name so nothing
 	// keeps running under a name another account can later take.
 	removeUserCronUnits(ctx, p.OldUsername)
+	removeUserWorkerUnits(ctx, p.OldUsername)
 	// Kill any remaining tenant processes so usermod -l is not refused
 	// ("user is currently used by process N"). uid-scoped: only the tenant's own
 	// processes, never the agent or panel. TERM, brief settle, then KILL.
