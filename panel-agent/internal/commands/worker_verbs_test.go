@@ -549,7 +549,7 @@ func TestWorkerUserCreateExistingAccountKeepsWorkers(t *testing.T) {
 // unit that names it cannot be removed.
 func TestWorkerUserCreateRefusesWhenStaleUnitStays(t *testing.T) {
 	env := newWorkerTestEnv(t)
-	plantWorkerUnit(t, env, workerJob1, "newuser")
+	unit := plantWorkerUnit(t, env, workerJob1, "newuser")
 	env.respond = func(call []string) (string, string) {
 		switch {
 		case call[0] == "id":
@@ -559,9 +559,15 @@ func TestWorkerUserCreateRefusesWhenStaleUnitStays(t *testing.T) {
 		}
 		return "", ""
 	}
-	_, err := userCreateHandler(context.Background(), userCreateRaw(t, "newuser"))
-	if err == nil || agentCode(t, err) != agentwire.CodeInternal {
-		t.Fatalf("err = %v, want internal", err)
+	// Twice: the unit stays on disk, so the second call is refused too.
+	for i := 0; i < 2; i++ {
+		_, err := userCreateHandler(context.Background(), userCreateRaw(t, "newuser"))
+		if err == nil || agentCode(t, err) != agentwire.CodeInternal {
+			t.Fatalf("call %d: err = %v, want internal", i+1, err)
+		}
+		if _, err := os.Stat(unit); err != nil {
+			t.Fatalf("call %d: the unit file is gone: %v", i+1, err)
+		}
 	}
 	if env.called("useradd") {
 		t.Errorf("useradd ran with a stale unit left: %v", env.joined())

@@ -339,6 +339,13 @@ func removeUserWorkerUnitsStrict(ctx context.Context, username string) error {
 	}
 	var failed []error
 	for _, id := range ids {
+		// Stop first and keep the files when it fails: removeWorkerUnit
+		// deletes them even then, and a retry that no longer finds the unit
+		// would let it run on as the new account.
+		if err := workerSystemctl(ctx, "stop", workerUnitName(id)); !workerUnitGone(err) {
+			failed = append(failed, fmt.Errorf("stop worker %s: %w", id, err))
+			continue
+		}
 		if _, err := removeWorkerUnit(ctx, id); err != nil {
 			failed = append(failed, fmt.Errorf("remove worker %s: %w", id, err))
 		}
