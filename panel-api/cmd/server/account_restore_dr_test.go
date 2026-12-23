@@ -41,8 +41,23 @@ func TestCheckDRTargetName_LookupErrorFailsClosed(t *testing.T) {
 	}
 }
 
-func TestCheckDRTargetName_ExistingRowPasses(t *testing.T) {
-	if err := checkDRTargetName(context.Background(), drUsers{u: &models.User{ID: "U1"}}, "U1", "root"); err != nil {
-		t.Fatalf("an existing row keeps its name: %v", err)
+func TestCheckDRTargetName_ExistingRowSameNamePasses(t *testing.T) {
+	shop1 := "shop1"
+	if err := checkDRTargetName(context.Background(), drUsers{u: &models.User{ID: "U1", Username: &shop1}}, "U1", "shop1"); err != nil {
+		t.Fatalf("an existing row with the same name must pass: %v", err)
+	}
+}
+
+// The flags must never restore a different Linux name onto an existing row.
+func TestCheckDRTargetName_ExistingRowDifferentNameRefused(t *testing.T) {
+	shop1 := "shop1"
+	for _, u := range []*models.User{{ID: "U1", Username: &shop1}, {ID: "U1"}} {
+		err := checkDRTargetName(context.Background(), drUsers{u: u}, "U1", "root")
+		if err == nil || !strings.Contains(err.Error(), `"root"`) {
+			t.Fatalf("want a name-mismatch error naming both values, got %v", err)
+		}
+		if u.Username != nil && !strings.Contains(err.Error(), *u.Username) {
+			t.Fatalf("error must name the row's username: %v", err)
+		}
 	}
 }
