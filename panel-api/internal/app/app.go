@@ -20,6 +20,8 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/eventsources"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
@@ -897,7 +899,37 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					DiskSnapshots: repository.NewDiskUsageSnapshotRepository(deps.DB),
 				}
 			}
+			// The one containops.Deps for the admin contain / release routes.
+			// Every input is required once the reconciler is wired (always, in
+			// production): a missing one stops the boot, never a half-wired
+			// containment.
+			var containDeps containops.Deps
+			if deps.Reconciler != nil {
+				containLog := deps.Log
+				if containLog == nil {
+					containLog = slog.Default()
+				}
+				cd, err := containwire.Build(containwire.Inputs{
+					Containments:   deps.AccountContainments,
+					EgressPolicies: deps.UserEgressPolicies,
+					Users:          deps.Users,
+					Domains:        deps.Domains,
+					PythonApps:     deps.PythonApps,
+					DockerApps:     deps.DockerApps,
+					CronJobs:       deps.CronJobs,
+					Agent:          deps.Agent,
+					Catalog:        deps.DockerCatalog,
+					Apply:          applyContainmentFromReconciler(deps.Reconciler),
+					Log:            containLog,
+				})
+				if err != nil {
+					panic("app.NewWithDeps: " + err.Error())
+				}
+				containDeps = cd
+			}
 			userCfg := api.UserHandlerConfig{
+				Containment:     containDeps,
+				Recorder:        deps.AuditRecorder,
 				AppSecSync:      appsecops.HostSync(wafDeps),
 				Repo:            deps.Users,
 				Agent:           deps.Agent,
