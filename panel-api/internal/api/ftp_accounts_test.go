@@ -1073,3 +1073,25 @@ func TestSyncHostAccess_CapOrderingOldestFirst(t *testing.T) {
 		t.Fatalf("newest (over-cap) account re-emitted by immediate sync: %v", got)
 	}
 }
+
+// A CR, LF or NUL in a subaccount password is refused before the lookup and
+// before any host call, with the module's validation shape.
+func TestFtpAPIPassword_RefusesLineBreaks(t *testing.T) {
+	repo := newFakeFtpRepo()
+	repo.rows["a1"] = &models.FtpAccount{ID: "a1", UserID: "u1", Username: "shop_x"}
+	mock := ftpMockAgent()
+	r := ftpTestRouter(t, repo, mock, ftpPkg(3))
+	for name, pw := range map[string]string{"LF": `Passw0rd-long-12\nsecond`, "CR": `Passw0rd-long-12\rsecond`, "NUL": `Passw0rd-long-12\u0000second`} {
+		rec := doReq(t, r, http.MethodPost, "/me/ftp-accounts/a1/password", `{"password":"`+pw+`"}`)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "line breaks or NUL") {
+			t.Fatalf("%s: got %d %s", name, rec.Code, rec.Body.String())
+		}
+		rec = doReq(t, r, http.MethodPost, "/me/ftp-accounts", `{"label":"x","home_path":"/home/shop/x","password":"`+pw+`"}`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s create: got %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if mockCalled(mock, "ftpaccount.set_password") != 0 || mockCalled(mock, "ftpaccount.create") != 0 {
+		t.Fatal("agent must not be called")
+	}
+}

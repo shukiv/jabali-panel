@@ -574,7 +574,7 @@ func writeResellerUserError(c *gin.Context, err error) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "package_not_allowed"})
 	case errors.Is(err, userops.ErrInvalidUsername):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_username"})
-	case errors.Is(err, userops.ErrPasswordTooLong):
+	case userops.IsPasswordRejected(err):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_password"})
 	default:
 		// Reuse the L2c reseller sentinel mapper for package allowlists,

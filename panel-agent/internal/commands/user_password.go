@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -56,28 +55,15 @@ func userPasswordHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, err
 	}
 
-	// Choose chpasswd mode. PasswordHash takes precedence — operator
-	// migration code can pass both (plaintext for kratos, hash for
-	// /etc/shadow); this handler only updates /etc/shadow so hash
-	// wins when present.
-	var (
-		args  []string
-		input string
-	)
+	// PasswordHash takes precedence — operator migration code can pass both
+	// (plaintext for kratos, hash for /etc/shadow); this handler only updates
+	// /etc/shadow so hash wins when present.
+	secret, encrypted := p.Password, false
 	if p.PasswordHash != "" {
-		args = []string{"-e"}
-		input = p.Username + ":" + p.PasswordHash + "\n"
-	} else {
-		args = nil
-		input = p.Username + ":" + p.Password + "\n"
+		secret, encrypted = p.PasswordHash, true
 	}
-	chpasswdCmd := execCommandContext(ctx, "chpasswd", args...)
-	chpasswdCmd.Stdin = strings.NewReader(input)
-	if err := chpasswdCmd.Run(); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("chpasswd failed: %v", err),
-		}
+	if aerr := runChpasswd(ctx, p.Username, secret, encrypted); aerr != nil {
+		return nil, aerr
 	}
 
 	return userPasswordResponse{
