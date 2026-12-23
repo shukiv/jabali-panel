@@ -836,3 +836,16 @@ func TestAutomationCapabilities_BillingActionsAdvertised(t *testing.T) {
 func (r *abUsers) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func TestAutomationUserCreate_PasswordLineBreak422(t *testing.T) {
+	users := newAbUsers()
+	body := `{"email":"a@example.com","password":"Passw0rd-long-12\nsecond"}` // gitleaks:allow (test data, not a secret)
+	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	w := abReq(r, http.MethodPost, "/users", body, billingTok())
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "line breaks or NUL") {
+		t.Fatalf("want 422 naming line breaks, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(users.created) != 0 {
+		t.Fatalf("no user may be created, got %+v", users.created)
+	}
+}

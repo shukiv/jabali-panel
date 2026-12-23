@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -35,6 +36,9 @@ func invalid(reason error, detail string) error {
 func ValidatePassword(password string) error {
 	if len(password) < PasswordMinLen || len(password) > PasswordMaxLen {
 		return invalid(ErrWeakPassword, fmt.Sprintf("password must be %d-%d characters", PasswordMinLen, PasswordMaxLen))
+	}
+	if strings.ContainsAny(password, "\r\n\x00") {
+		return invalid(ErrWeakPassword, "password must not contain line breaks or NUL")
 	}
 	return nil
 }

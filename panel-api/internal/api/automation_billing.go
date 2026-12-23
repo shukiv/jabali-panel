@@ -429,6 +429,8 @@ func mapUserOpsErr(c *gin.Context, err error) {
 		autoErr(c, http.StatusUnprocessableEntity, "unsupported", "password must be at most "+strconv.Itoa(userops.MaxPasswordBytes)+" bytes")
 	case errorsIsAny(err, userops.ErrKratosFailed, userops.ErrKratosSetPassword, userops.ErrKratosUnavailable):
 		autoErr(c, http.StatusBadGateway, "internal", "identity provider error")
+	case errorsIsAny(err, userops.ErrPasswordInvalid):
+		autoErr(c, http.StatusUnprocessableEntity, "unsupported", "password must not contain line breaks or NUL")
 	case errorsIsAny(err, userops.ErrNoKratosIdentity):
 		autoErr(c, http.StatusConflict, "conflict", "user has no identity-provider record")
 	case errorsIsAny(err, userops.ErrAgentPassword):

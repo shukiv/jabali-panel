@@ -293,38 +293,16 @@ func setFtpGroupMembership(ctx context.Context, username string, member bool) *a
 	return nil
 }
 
-// chpasswdStdin sets a password via chpasswd's stdin — the password must
-// never appear in argv (visible in /proc) or logs.
+// chpasswdStdin sets a plaintext password through runChpasswd.
 func chpasswdStdin(ctx context.Context, username, password string) *agentwire.AgentError {
-	cmd := execCommandContext(ctx, "chpasswd")
-	cmd.Stdin = strings.NewReader(username + ":" + password + "\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("chpasswd for %q failed: %v: %s", username, err, strings.TrimSpace(string(out))),
-		}
-	}
-	return nil
+	return runChpasswd(ctx, username, password, false)
 }
 
-// chpasswdEncrypted sets a PRE-HASHED password (an /etc/shadow crypt hash) via
-// `chpasswd -e`. Used to restore an FTP subaccount's original password (GH
-// #1361). The hash MUST already be validated (validShadowHash) — it is fed on
-// stdin as `user:hash`, so an unvalidated newline/':' would inject a second
-// shadow line.
+// chpasswdEncrypted sets a PRE-HASHED password (an /etc/shadow crypt hash)
+// through runChpasswd (`chpasswd -e`). Used to restore an FTP subaccount's
+// original password (GH #1361).
 func chpasswdEncrypted(ctx context.Context, username, hash string) *agentwire.AgentError {
-	if !validShadowHash(hash) {
-		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("refusing malformed shadow hash for %q", username)}
-	}
-	cmd := execCommandContext(ctx, "chpasswd", "-e")
-	cmd.Stdin = strings.NewReader(username + ":" + hash + "\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("chpasswd -e for %q failed: %v: %s", username, err, strings.TrimSpace(string(out))),
-		}
-	}
-	return nil
+	return runChpasswd(ctx, username, hash, true)
 }
 
 // setFtpAccountPassword sets the new account's password at create time. When

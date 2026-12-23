@@ -398,6 +398,8 @@ func userOpsRESTError(c *gin.Context, log *slog.Logger, err error) {
 		passwordTooLong(c)
 	case errors.Is(err, userops.ErrUsernameTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": "username_taken"})
+	case errors.Is(err, userops.ErrPasswordInvalid):
+		passwordRejected(c, err)
 	case errors.Is(err, userops.ErrOSAccountExists):
 		c.JSON(http.StatusConflict, gin.H{"error": "os_account_exists", "detail": fmt.Sprintf("an account named %s already exists on this server; choose another username", strings.TrimPrefix(err.Error(), userops.ErrOSAccountExists.Error()+": "))})
 	case errors.Is(err, userops.ErrEmailTaken):
@@ -430,9 +432,11 @@ func (h *userHandler) update(c *gin.Context) {
 	}
 	// Checked up front: the other fields are saved before the password is
 	// rotated, and a 400 must mean nothing was applied.
-	if req.Password != nil && userops.CheckPasswordLength(*req.Password) != nil {
-		passwordTooLong(c)
-		return
+	if req.Password != nil {
+		if err := userops.CheckPasswordLength(*req.Password); err != nil {
+			passwordRejected(c, err)
+			return
+		}
 	}
 
 	// GH #258: email is optional. An empty string clears it; a non-empty value
@@ -562,6 +566,8 @@ func (h *userHandler) update(c *gin.Context) {
 			switch {
 			case errors.Is(err, userops.ErrPasswordTooLong):
 				passwordTooLong(c)
+			case errors.Is(err, userops.ErrPasswordInvalid):
+				passwordRejected(c, err)
 			case errors.Is(err, userops.ErrNoKratosIdentity):
 				c.JSON(http.StatusConflict, gin.H{
 					"error":  "no_kratos_identity",
@@ -736,8 +742,8 @@ func (h *userHandler) reprovision(c *gin.Context) {
 	}
 	// Before the agent call: the OS account is created first, so a password
 	// bcrypt then refuses would leave it set up with no panel hash.
-	if userops.CheckPasswordLength(req.Password) != nil {
-		passwordTooLong(c)
+	if err := userops.CheckPasswordLength(req.Password); err != nil {
+		passwordRejected(c, err)
 		return
 	}
 

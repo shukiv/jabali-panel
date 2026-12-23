@@ -456,6 +456,9 @@ func TestResellerCustomerCreateValidatesPasswordAndNameRunes(t *testing.T) {
 		name, password, first, last, want string
 	}{
 		{name: "short password", password: "short", want: "invalid_password"},
+		{name: "password with LF", password: "Passw0rd-long-12\nsecond", want: "invalid_password"}, // gitleaks:allow (test data, not a secret)
+		{name: "password with CR", password: "Passw0rd-long-12\rsecond", want: "invalid_password"}, // gitleaks:allow (test data, not a secret)
+		{name: "password with NUL", password: "Passw0rd-long-12\x00second", want: "invalid_password"},
 		{name: "long first name", password: "valid-password", first: strings.Repeat("é", 101), want: "invalid_name"},
 		{name: "long last name", password: "valid-password", last: strings.Repeat("é", 101), want: "invalid_name"},
 	} {
