@@ -2,10 +2,16 @@ package repository
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // M49 (GH #170): the tenant-scoped reads must filter on user_id AND exclude the
@@ -120,4 +126,55 @@ func TestDockerApp_HostPortInUse_CountsEveryBindInterface(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inUse)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// C2b-4: contain_stopped is written by one dedicated UPDATE of that column,
+// true and false alike (a map/Updates form would drop the zero value), and the
+// generic Update (Save) never touches it, so a stale row cannot rewrite it.
+func TestDockerApp_SetContainStopped_WritesOnlyThatColumn(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		db, mock, raw := newMockPackageDB(t)
+		repo := NewDockerAppRepository(db)
+
+		mock.ExpectBegin()
+		mock.ExpectExec("^UPDATE `docker_apps` SET `contain_stopped`=\\? WHERE id = \\?$").
+			WithArgs(stopped, "a1").
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		require.NoError(t, repo.SetContainStopped(context.Background(), "a1", stopped))
+		require.NoError(t, mock.ExpectationsWereMet())
+		raw.Close()
+	}
+}
+
+func TestDockerApp_Update_NeverWritesContainStopped(t *testing.T) {
+	var seen []string
+	raw, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(_, actual string) error {
+		seen = append(seen, actual)
+		return nil
+	})))
+	require.NoError(t, err)
+	defer raw.Close()
+	mock.ExpectQuery("VERSION").WillReturnRows(sqlmock.NewRows([]string{"VERSION()"}).AddRow("10.11.6-MariaDB"))
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: raw}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	repo := NewDockerAppRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	app := &models.DockerApp{ID: "a1", Slug: "memos", Name: "notes", ContainStopped: true}
+	require.NoError(t, repo.Update(context.Background(), app))
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	var update string
+	for _, q := range seen {
+		if strings.HasPrefix(q, "UPDATE `docker_apps`") {
+			update = q
+		}
+	}
+	require.NotEmpty(t, update, "no UPDATE seen: %v", seen)
+	require.NotContains(t, update, "contain_stopped")
 }

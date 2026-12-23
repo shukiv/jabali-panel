@@ -80,6 +80,9 @@ func cliSetStopFirst(app *models.DockerApp, params map[string]any) {
 }
 
 func applyDockerEnvWithBase(ctx context.Context, repo repository.DockerAppRepository, app *models.DockerApp, baseEnv map[string]string) error {
+	if gerr := cliDockerGuard(ctx, app.UserID); gerr != nil {
+		return gerr
+	}
 	compose, envFile, tenantServices, err := renderInstallComposeCLI(ctx, repo, app, baseEnv, false)
 	if err != nil {
 		return err
@@ -320,6 +323,9 @@ func newDockerAppRestoreCmd() *cobra.Command {
 			app, err := repo.FindByID(ctx, args[0])
 			if err != nil {
 				return err
+			}
+			if gerr := cliDockerGuard(ctx, app.UserID); gerr != nil {
+				return gerr
 			}
 			params := map[string]any{"slug": app.EffectiveSlug(), "snapshot_id": args[1]}
 			if app.BackupDestinationID != nil {

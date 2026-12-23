@@ -38,6 +38,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/tenantcompose"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -77,7 +78,10 @@ type DockerAppHandlerConfig struct {
 	// Users resolves a tenant app's OS username for re-render hardening
 	// (Gitea #480). Optional; required only for tenant-owned app re-renders.
 	Users repository.UserRepository
-	Log   *slog.Logger
+	// Containments (C2b-4) backs the account_contained refusal of bring-ups
+	// for a contained(docker) owner. Nil only in unwired test fixtures.
+	Containments repository.AccountContainmentRepository
+	Log          *slog.Logger
 }
 
 type dockerAppHandler struct{ cfg DockerAppHandlerConfig }
@@ -1414,6 +1418,11 @@ func (e *dockerEditError) Error() string {
 // is never duplicated. reqDomain==nil → no domain change; empty reqPorts → keep
 // existing ports. Returns *dockerEditError on a mapped failure.
 func (h *dockerAppHandler) editDomainPorts(ctx context.Context, app *models.DockerApp, reqDomain *string, reqPorts []installPortRequest, userID string, isAdmin bool) error {
+	// C2b-4: the edit re-dispatches the install verb (brings the stack up);
+	// the CLI edit shares this function, so one guard covers both doors.
+	if cerr := containedErr(ctx, h.cfg.Containments, app.UserID); cerr != nil {
+		return &dockerEditError{http.StatusConflict, "account_contained", containops.AccountContainedDetail}
+	}
 	if app.Status == models.DockerAppStatusRunning {
 		return &dockerEditError{http.StatusConflict, "container_running", "stop the container before editing ports or domain"}
 	}
@@ -1741,6 +1750,9 @@ func (h *dockerAppHandler) lifecycle(action string) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
 			return
 		}
+		if action != "stop" && refuseDockerContained(c, h.cfg.Containments, app.UserID) {
+			return
+		}
 		verb := "docker_app." + action
 		if h.cfg.Agent == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unavailable"})
@@ -1806,6 +1818,9 @@ func (h *dockerAppHandler) updateImage(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
+		return
+	}
+	if refuseDockerContained(c, h.cfg.Containments, app.UserID) {
 		return
 	}
 	if h.cfg.Agent == nil {
@@ -2087,6 +2102,9 @@ func (h *dockerAppHandler) restoreBackup(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
+		return
+	}
+	if refuseDockerContained(c, h.cfg.Containments, app.UserID) {
 		return
 	}
 	if h.cfg.Agent == nil {

@@ -437,6 +437,12 @@ func newDockerAppLifecycleCmd(verb, short string) *cobra.Command {
 			// JAB-315: target EffectiveSlug so start/stop/restart hit this exact
 			// instance, not the base-slug container of a different install.
 			params := map[string]any{"slug": app.EffectiveSlug()}
+			// C2b-4: a contained(docker) owner's apps stay stopped.
+			if verb != "stop" {
+				if gerr := cliDockerGuard(ctx, app.UserID); gerr != nil {
+					return gerr
+				}
+			}
 			// start/restart/rebuild bring the on-disk compose up, so a tenant
 			// app goes through the tenant gate first, like the API doors (GH
 			// #1903). Stop is not a bring-up and never needs it.
@@ -580,6 +586,9 @@ func newDockerAppUpdateCmd() *cobra.Command {
 			app, err := repo.FindByID(ctx, args[0])
 			if err != nil {
 				return err
+			}
+			if gerr := cliDockerGuard(ctx, app.UserID); gerr != nil {
+				return gerr
 			}
 			// GH #1956: Update never moves an install across a major its app
 			// can't take in place. With no image for its version, refuse

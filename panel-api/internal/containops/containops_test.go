@@ -277,15 +277,6 @@ func TestContain_Refusals(t *testing.T) {
 		}
 	})
 
-	t.Run("docker not supported", func(t *testing.T) {
-		u := mustUser("alice", 1000, false)
-		r2 := ContainRequest{Reason: "test", Effects: Effects{Docker: true}, Source: "manual"}
-		_, err := Contain(context.Background(), d, u, r2)
-		if !errors.Is(err, ErrEffectNotSupported) {
-			t.Fatalf("expected ErrEffectNotSupported, got %v", err)
-		}
-	})
-
 	t.Run("refusals write no row", func(t *testing.T) {
 		rows, _ := repo.ListAll(context.Background())
 		before := len(rows)

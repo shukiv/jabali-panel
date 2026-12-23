@@ -43,6 +43,10 @@ type DockerAppRepository interface {
 	// (the per-user disk meter, M49).
 	SumDataBytesByUserID(ctx context.Context, userID string) (int64, error)
 	UpdateStatus(ctx context.Context, id, status string, lastError *string) error
+	// SetContainStopped writes the containment marker with one UPDATE of that
+	// column only. It is the ONLY writer of contain_stopped: Update (Save) omits
+	// the column so a stale row can never rewrite it.
+	SetContainStopped(ctx context.Context, id string, stopped bool) error
 	UpdateDataSize(ctx context.Context, id string, dataBytes int64) error
 	UpdateImageSHA(ctx context.Context, id, imageSHA string) error
 	UpdateCatalogVersion(ctx context.Context, id, version string) error
@@ -247,8 +251,15 @@ func (r *dockerAppRepo) MarkChecked(ctx context.Context, id string) error {
 		}).Error
 }
 
+func (r *dockerAppRepo) SetContainStopped(ctx context.Context, id string, stopped bool) error {
+	return r.db.WithContext(ctx).
+		Model(&models.DockerApp{}).
+		Where("id = ?", id).
+		UpdateColumn("contain_stopped", stopped).Error
+}
+
 func (r *dockerAppRepo) Update(ctx context.Context, app *models.DockerApp) error {
-	return r.db.WithContext(ctx).Save(app).Error
+	return r.db.WithContext(ctx).Omit("contain_stopped").Save(app).Error
 }
 
 func (r *dockerAppRepo) Delete(ctx context.Context, id string) error {

@@ -1936,36 +1936,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// docker_apps repo + catalog are not wired the route group
 		// stays unmounted and any /admin/docker-apps/* request 404s.
 		if deps.DockerApps != nil && deps.Agent != nil {
-			api.RegisterDockerAppRoutes(v1, api.DockerAppHandlerConfig{
-				Repo:            deps.DockerApps,
-				DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
-				Catalog:         deps.DockerCatalog,
-				ServerSettings:  deps.ServerSettings,
-				Domains:         deps.Domains,
-				// GH #1625: hijack guard on the docker-app domain auto-create path.
-				WebDomainAliases: deps.WebDomainAliases,
-				Agent:            deps.Agent,
-				Users:            deps.Users,
-				Log:              deps.Log,
-			})
+			api.RegisterDockerAppRoutes(v1, adminDockerAppConfig(deps))
 		}
 		// M49 (GH #170): tenant docker apps. Mounts /docker-apps on the
 		// authed base group; gated by the /etc/jabali/docker-tenant-enabled
 		// host flag (written by `jabali docker enable-tenant`).
 		if deps.DockerApps != nil && deps.DockerCatalog != nil && deps.Agent != nil {
-			api.RegisterUserDockerAppRoutes(v1, api.UserDockerAppHandlerConfig{
-				Repo:             deps.DockerApps,
-				DomainOwnership:  repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
-				Catalog:          deps.DockerCatalog,
-				Domains:          deps.Domains,
-				Agent:            deps.Agent,
-				Users:            deps.Users,
-				Packages:         deps.Packages,
-				ServerSettings:   deps.ServerSettings,
-				WebDomainAliases: deps.WebDomainAliases,
-				Log:              deps.Log,
-				TenantFlagPath:   deps.DockerTenantFlagPath,
-			})
+			api.RegisterUserDockerAppRoutes(v1, tenantDockerAppConfig(deps))
 		}
 		if deps.PythonApps != nil && deps.Agent != nil && deps.Domains != nil {
 			api.RegisterPythonAppRoutes(v1, api.PythonAppHandlerConfig{
@@ -2309,4 +2286,42 @@ func automationNotifier(q *notifications.Queue) api.AutomationNotifier {
 		return nil
 	}
 	return q
+}
+
+// adminDockerAppConfig is the admin docker-app handler config as production
+// builds it. A function so a test can build it and pin the wiring (C2b-4: the
+// containment reader was the field a handler config can silently lack).
+func adminDockerAppConfig(deps Deps) api.DockerAppHandlerConfig {
+	return api.DockerAppHandlerConfig{
+		Repo:            deps.DockerApps,
+		DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
+		Catalog:         deps.DockerCatalog,
+		ServerSettings:  deps.ServerSettings,
+		Domains:         deps.Domains,
+		// GH #1625: hijack guard on the docker-app domain auto-create path.
+		WebDomainAliases: deps.WebDomainAliases,
+		Agent:            deps.Agent,
+		Users:            deps.Users,
+		Containments:     deps.AccountContainments, // C2b-4
+		Log:              deps.Log,
+	}
+}
+
+// tenantDockerAppConfig is the tenant docker-app handler config as production
+// builds it (see adminDockerAppConfig).
+func tenantDockerAppConfig(deps Deps) api.UserDockerAppHandlerConfig {
+	return api.UserDockerAppHandlerConfig{
+		Repo:             deps.DockerApps,
+		DomainOwnership:  repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
+		Catalog:          deps.DockerCatalog,
+		Domains:          deps.Domains,
+		Agent:            deps.Agent,
+		Users:            deps.Users,
+		Packages:         deps.Packages,
+		ServerSettings:   deps.ServerSettings,
+		WebDomainAliases: deps.WebDomainAliases,
+		Containments:     deps.AccountContainments, // C2b-4
+		Log:              deps.Log,
+		TenantFlagPath:   deps.DockerTenantFlagPath,
+	}
 }

@@ -40,10 +40,9 @@ func (e Effects) any() bool {
 	return e.Egress || e.Cron || e.Mail || e.SiteOffline || e.Docker
 }
 
+// hasUnsupported names the first requested effect this build cannot apply.
+// Every effect is supported now; it stays as the gate for any new one.
 func (e Effects) hasUnsupported() string {
-	if e.Docker {
-		return "docker"
-	}
 	return ""
 }
 
@@ -87,6 +86,9 @@ type Deps struct {
 	// (suspendops.ReleaseRootCron). Called only when neither a suspension nor
 	// a cron containment still holds them.
 	ReleaseRootCron func(ctx context.Context, userID string) []string
+	// DockerStop / DockerStart carry the Docker effect (see docker.go).
+	DockerStop  func(ctx context.Context, userID string) []string
+	DockerStart func(ctx context.Context, userID string) []string
 }
 
 func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest) (Result, error) {
@@ -159,6 +161,9 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 	}
 	warnings = append(warnings, siteOffline(ctx, d, req.Effects, user.ID)...)
 	warnings = append(warnings, containCron(ctx, d, user, req.Effects)...)
+	if req.Effects.Docker {
+		warnings = append(warnings, dockerStop(ctx, d, user.ID)...)
+	}
 
 	return Result{Containment: result, Warnings: warnings}, nil
 }
@@ -194,6 +199,9 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 			warnings = []string{"apply_skipped: not wired"}
 		}
 		warnings = append(warnings, releaseCron(ctx, d, user, effects)...)
+		if clearsDocker(effects) {
+			warnings = append(warnings, dockerRelease(ctx, d, user.ID)...)
+		}
 		return Result{Released: true, Warnings: append(warnings, siteWarns...)}, nil
 	}
 
@@ -218,6 +226,9 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		warnings = []string{"apply_skipped: not wired"}
 	}
 	warnings = append(warnings, releaseCron(ctx, d, user, effects)...)
+	if clearsDocker(effects) {
+		warnings = append(warnings, dockerRelease(ctx, d, user.ID)...)
+	}
 
 	return Result{Containment: row, Warnings: append(warnings, siteWarns...)}, nil
 }
