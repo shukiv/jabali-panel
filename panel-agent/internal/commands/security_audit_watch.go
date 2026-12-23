@@ -32,14 +32,15 @@ import (
 )
 
 const (
-	auditWatchDefaultLimit = 100
-	auditWatchMaxLimit     = 500
-	auditWatchMaxWindow    = 7 * 24 * time.Hour
-	auditWatchScanCapBytes = 64 << 20
-	auditWatchMaxFields    = 512 // bytes per returned string
-	auditWatchMaxLine      = 64 << 10
-	auditWatchMaxPaths     = 20
-	auditWatchRotated      = 8 // audit.log.1 .. audit.log.8
+	auditWatchDefaultLimit         = 100
+	auditWatchMaxLimit             = 500
+	auditWatchMaxWindow            = 7 * 24 * time.Hour
+	auditWatchScanCapBytes         = 64 << 20
+	auditWatchCriticalScanCapBytes = 48 << 20
+	auditWatchMaxFields            = 512 // bytes per returned string
+	auditWatchMaxLine              = 64 << 10
+	auditWatchMaxPaths             = 20
+	auditWatchRotated              = 8 // audit.log.1 .. audit.log.8
 )
 
 // auditWatchKeys is the closed set of keys the verb will answer for.
@@ -50,10 +51,13 @@ var auditWatchKeys = []string{
 
 // Overridable in tests.
 var (
-	auditWatchLogPath            = auditLogPath
-	auditWatchScanCap      int64 = auditWatchScanCapBytes
-	auditWatchNow                = time.Now
-	auditWatchLookupUserID       = func(uid string) (string, bool) {
+	auditWatchLogPath       = auditLogPath
+	auditWatchScanCap int64 = auditWatchScanCapBytes
+	// audit-critical.log (see security_audit_critical.go) and its own cap.
+	auditWatchCriticalPath          = auditCriticalLogPath
+	auditWatchCriticalScanCap int64 = auditWatchCriticalScanCapBytes
+	auditWatchNow                   = time.Now
+	auditWatchLookupUserID          = func(uid string) (string, bool) {
 		u, err := user.LookupId(uid)
 		if err != nil {
 			return "", false
@@ -175,61 +179,27 @@ func mwAuditWatchHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 }
 
 // scanAuditWatch reads audit.log then audit.log.1..8 (newest first) while
-// their records can still be inside the window, within the scan cap.
+// their records can still be inside the window, within the scan cap. For the
+// keys the auditd plugin keeps (auditCriticalKeys) it then reads
+// audit-critical.log and .1..4, which still hold an event after audit.log has
+// rotated it away; an event found in both is returned once.
 func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, limit int) ([]auditWatchEvent, bool, bool, error) {
 	var all []auditWatchEvent
 	truncated, limited := false, false
-	remaining := auditWatchScanCap
 	cache := map[string]string{}
-
-	for i := 0; i <= auditWatchRotated; i++ {
-		if err := ctx.Err(); err != nil {
-			return nil, false, false, err
+	seen := map[string]bool{}
+	add := func(evs []auditWatchEvent, evicted, dedupe bool) {
+		if evicted {
+			limited = true
 		}
-		p := auditWatchLogPath
-		if i > 0 {
-			p = fmt.Sprintf("%s.%d", auditWatchLogPath, i)
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				if i == 0 {
-					continue
-				}
-				break
+		for _, e := range evs {
+			id := fmt.Sprintf("%d:%d", e.at.UnixNano(), e.serial)
+			if dedupe && seen[id] {
+				continue
 			}
-			return nil, false, false, fmt.Errorf("open %s: %w", p, err)
+			seen[id] = true
+			all = append(all, e)
 		}
-		st, err := f.Stat()
-		if err != nil {
-			f.Close()
-			return nil, false, false, fmt.Errorf("stat %s: %w", p, err)
-		}
-		// A rotated file's mtime is its newest record: older than the window
-		// means this and every older file is outside it.
-		if i > 0 && st.ModTime().Before(since) {
-			f.Close()
-			break
-		}
-		size := st.Size()
-		skipPartial := false
-		if size > remaining {
-			// Cap hit: read only the newest part of this file.
-			if _, err := f.Seek(size-remaining, io.SeekStart); err != nil {
-				f.Close()
-				return nil, false, false, fmt.Errorf("seek %s: %w", p, err)
-			}
-			size = remaining
-			truncated = true
-			skipPartial = true
-		}
-		remaining -= size
-		evs, err := scanAuditWatchFile(ctx, io.LimitReader(f, size), skipPartial, keys, since, cache)
-		f.Close()
-		if err != nil {
-			return nil, false, false, err
-		}
-		all = append(all, evs...)
 		sort.SliceStable(all, func(a, b int) bool {
 			if !all[a].at.Equal(all[b].at) {
 				return all[a].at.After(all[b].at)
@@ -240,11 +210,101 @@ func scanAuditWatch(ctx context.Context, keys map[string]bool, since time.Time, 
 			all = all[:limit]
 			limited = true
 		}
+	}
+
+	paths := make([]string, 0, auditWatchRotated+1)
+	for i := 0; i <= auditWatchRotated; i++ {
+		p := auditWatchLogPath
+		if i > 0 {
+			p = fmt.Sprintf("%s.%d", auditWatchLogPath, i)
+		}
+		paths = append(paths, p)
+	}
+	truncated, err := scanAuditWatchFiles(ctx, paths, auditWatchScanCap, keys, since, limit, cache, func(evs []auditWatchEvent, evicted bool) {
+		add(evs, evicted, false)
+	})
+	if err != nil {
+		return nil, false, false, err
+	}
+
+	critical := false
+	for k := range keys {
+		if auditCriticalKeys[k] {
+			critical = true
+			break
+		}
+	}
+	if critical {
+		paths = paths[:0]
+		for i := 0; i <= auditCriticalKeepRotated; i++ {
+			p := auditWatchCriticalPath
+			if i > 0 {
+				p = fmt.Sprintf("%s.%d", auditWatchCriticalPath, i)
+			}
+			paths = append(paths, p)
+		}
+		// Its own cap: hitting it is not the audit.log "truncated" case.
+		_, err := scanAuditWatchFiles(ctx, paths, auditWatchCriticalScanCap, keys, since, limit, cache, func(evs []auditWatchEvent, evicted bool) {
+			add(evs, evicted, true)
+		})
+		if err != nil {
+			return nil, false, false, err
+		}
+	}
+	return all, truncated, limited, nil
+}
+
+// scanAuditWatchFiles scans paths (newest first) within capBytes, handing each
+// file's events to add. A missing file is skipped. A rotated file's mtime is
+// its newest record: older than the window means this and every older file is
+// outside it. It reports whether the cap cut a file short.
+func scanAuditWatchFiles(ctx context.Context, paths []string, capBytes int64, keys map[string]bool, since time.Time, limit int, cache map[string]string, add func([]auditWatchEvent, bool)) (bool, error) {
+	truncated := false
+	remaining := capBytes
+	for i, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, fmt.Errorf("open %s: %w", p, err)
+		}
+		st, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return false, fmt.Errorf("stat %s: %w", p, err)
+		}
+		if i > 0 && st.ModTime().Before(since) {
+			f.Close()
+			break
+		}
+		size := st.Size()
+		skipPartial := false
+		if size > remaining {
+			// Cap hit: read only the newest part of this file.
+			if _, err := f.Seek(size-remaining, io.SeekStart); err != nil {
+				f.Close()
+				return false, fmt.Errorf("seek %s: %w", p, err)
+			}
+			size = remaining
+			truncated = true
+			skipPartial = true
+		}
+		remaining -= size
+		evs, evicted, err := scanAuditWatchFile(ctx, io.LimitReader(f, size), skipPartial, keys, since, cache, limit)
+		f.Close()
+		if err != nil {
+			return false, err
+		}
+		add(evs, evicted)
 		if remaining <= 0 {
 			break
 		}
 	}
-	return all, truncated, limited, nil
+	return truncated, nil
 }
 
 type auditWatchGroup struct {
@@ -255,35 +315,48 @@ type auditWatchGroup struct {
 
 type auditWatchPath struct{ name, nametype string }
 
-func scanAuditWatchFile(ctx context.Context, r io.Reader, skipPartial bool, keys map[string]bool, since time.Time, cache map[string]string) ([]auditWatchEvent, error) {
+// scanAuditWatchFile returns the matched events of one file. Records are
+// chronological, so only the newest 2*limit groups are kept (a flood of one
+// key cannot grow memory without bound); evicted reports that older ones were
+// dropped.
+func scanAuditWatchFile(ctx context.Context, r io.Reader, skipPartial bool, keys map[string]bool, since time.Time, cache map[string]string, limit int) ([]auditWatchEvent, bool, error) {
 	br := bufio.NewReaderSize(r, 256<<10)
 	groups := map[string]*auditWatchGroup{}
+	var order []string // group ids, oldest first
+	evicted := false
 	first := true
 	n := 0
 	for {
 		line, err := readAuditLine(br)
 		// After a mid-file seek the first line is a fragment: drop it.
 		if line != "" && !(first && skipPartial) {
-			handleAuditWatchLine(line, groups, keys, since, cache)
+			if id := handleAuditWatchLine(line, groups, keys, since, cache); id != "" {
+				order = append(order, id)
+				if len(order) > 2*limit {
+					delete(groups, order[0])
+					order = order[1:]
+					evicted = true
+				}
+			}
 		}
 		first = false
 		if n++; n%4096 == 0 {
 			if cerr := ctx.Err(); cerr != nil {
-				return nil, cerr
+				return nil, false, cerr
 			}
 		}
 		if err != nil {
 			if err == io.EOF {
 				break
 			}
-			return nil, fmt.Errorf("read audit log: %w", err)
+			return nil, false, fmt.Errorf("read audit log: %w", err)
 		}
 	}
 	out := make([]auditWatchEvent, 0, len(groups))
 	for _, g := range groups {
 		out = append(out, finishAuditWatchGroup(g))
 	}
-	return out, nil
+	return out, evicted, nil
 }
 
 // readAuditLine returns one line (without newline), dropping bytes beyond
@@ -304,15 +377,17 @@ func readAuditLine(br *bufio.Reader) (string, error) {
 	}
 }
 
-func handleAuditWatchLine(line string, groups map[string]*auditWatchGroup, keys map[string]bool, since time.Time, cache map[string]string) {
+// handleAuditWatchLine folds one record into groups. It returns the id of a
+// group it just created, else "".
+func handleAuditWatchLine(line string, groups map[string]*auditWatchGroup, keys map[string]bool, since time.Time, cache map[string]string) string {
 	typ, id, ts, toks, ok := parseAuditRecord(line)
 	if !ok {
-		return
+		return ""
 	}
 	switch typ {
 	case "SYSCALL":
 		if _, dup := groups[id]; dup || ts.Before(since) {
-			return
+			return ""
 		}
 		matched := ""
 		for _, k := range strings.Split(auditTokString(toks, "key"), "\x1f") {
@@ -322,9 +397,10 @@ func handleAuditWatchLine(line string, groups map[string]*auditWatchGroup, keys 
 			}
 		}
 		if matched == "" {
-			return
+			return ""
 		}
 		groups[id] = &auditWatchGroup{ev: buildAuditWatchEvent(toks, matched, ts, id, cache)}
+		return id
 	case "CWD":
 		if g := groups[id]; g != nil {
 			g.cwd = auditTokString(toks, "cwd")
@@ -337,6 +413,7 @@ func handleAuditWatchLine(line string, groups map[string]*auditWatchGroup, keys 
 			})
 		}
 	}
+	return ""
 }
 
 func buildAuditWatchEvent(toks []auditTok, key string, ts time.Time, id string, cache map[string]string) auditWatchEvent {

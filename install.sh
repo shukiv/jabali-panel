@@ -13963,6 +13963,7 @@ cleanup_tetragon_legacy() {
 # other line of auditd.conf stays byte-identical. Prints CHANGED or UNCHANGED.
 # Reload uses `auditctl --signal reload` (never restart: the unit refuses
 # manual stop). 32 MB x 8 logs = 256 MB at most; no action is HALT/SINGLE/EXEC.
+# q_depth 8192 holds a flood; an overflow only logs, never halts or suspends.
 converge_auditd_conf() {
   local conf="${AUDITD_CONF:-/etc/audit/auditd.conf}"
   if is_container; then
@@ -13973,7 +13974,7 @@ converge_auditd_conf() {
     _warn "auditd.conf converger: $conf missing — skipped"
     return 0
   fi
-  local spec="max_log_file=32;num_logs=8;max_log_file_action=ROTATE;space_left=512;space_left_action=SYSLOG;admin_space_left=256;admin_space_left_action=SUSPEND;disk_full_action=SUSPEND;disk_error_action=SYSLOG"
+  local spec="max_log_file=32;num_logs=8;max_log_file_action=ROTATE;space_left=512;space_left_action=SYSLOG;admin_space_left=256;admin_space_left_action=SUSPEND;disk_full_action=SUSPEND;disk_error_action=SYSLOG;q_depth=8192;overflow_action=SYSLOG"
   local dir _tf
   dir=$(dirname "$conf")
   _tf=$(mktemp "$dir/.auditd.conf.XXXXXX") || { _warn "auditd.conf converger: mktemp failed"; return 0; }
@@ -14038,6 +14039,71 @@ converge_auditd_lean_rules() {
   if (( changed )) && command -v augenrules >/dev/null 2>&1; then
     augenrules --load >/dev/null 2>&1 || \
       _warn "augenrules --load failed — auditd may need a restart"
+  fi
+  return 0
+}
+
+# converge_auditd_critical_plugin — auditd plugin that copies the critical
+# keyed events to the root-only /var/log/jabali/audit-critical.log, so a tenant
+# flooding audit.log cannot rotate a real root change away (ADR-0085). The
+# plugin is `jabali-agent --audit-critical-filter`; a binary that does not
+# support it (an older agent) gets no plugin conf, because auditd would
+# otherwise start a second agent daemon. Prints CHANGED or UNCHANGED.
+# JABALI_AGENT_BIN, AUDIT_PLUGINS_DIR and AUDIT_CRITICAL_LOG_DIR are for tests.
+converge_auditd_critical_plugin() {
+  local plugins_dir="${AUDIT_PLUGINS_DIR:-/etc/audit/plugins.d}"
+  local agent_bin="${JABALI_AGENT_BIN:-/usr/local/bin/jabali-agent}"
+  local log_dir="${AUDIT_CRITICAL_LOG_DIR:-/var/log/jabali}"
+  local conf="$plugins_dir/jabali-critical.conf" probe _tf
+  if is_container; then
+    _log "skipping auditd critical plugin (container — host owns audit)"
+    return 0
+  fi
+  probe=$(timeout 10 "$agent_bin" --audit-critical-filter --probe 2>/dev/null || true)
+  if [[ "$probe" != "audit-critical-filter ok" ]]; then
+    _warn "auditd critical plugin: $agent_bin does not support --audit-critical-filter yet — plugin not installed (update the agent, then re-run)"
+    if [[ -e "$conf" ]]; then
+      rm -f "$conf"
+      if systemctl is-active --quiet auditd 2>/dev/null; then
+        auditctl --signal reload >/dev/null 2>&1 || \
+          _warn "auditd: 'auditctl --signal reload' failed — the plugin is removed at the next auditd start"
+      fi
+    fi
+    return 0
+  fi
+  install -d -m 0750 -o root -g adm "$log_dir" 2>/dev/null || \
+    install -d -m 0750 -o root -g root "$log_dir"
+  mkdir -p "$plugins_dir"
+  _tf=$(mktemp "$plugins_dir/.jabali-critical.conf.XXXXXX") || { _warn "auditd critical plugin: mktemp failed"; return 0; }
+  printf '%s\n' \
+    "active = yes" \
+    "direction = out" \
+    "path = $agent_bin" \
+    "type = always" \
+    "args = --audit-critical-filter" \
+    "format = string" >"$_tf"
+  if cmp -s "$_tf" "$conf"; then
+    rm -f "$_tf"
+    echo UNCHANGED
+    return 0
+  fi
+  chmod 0640 "$_tf"
+  chown root:root "$_tf"
+  mv -f "$_tf" "$conf"
+  echo CHANGED
+  if systemctl is-active --quiet auditd 2>/dev/null; then
+    auditctl --signal reload >/dev/null 2>&1 || \
+      _warn "auditd: 'auditctl --signal reload' failed — the critical-events plugin starts at the next auditd start"
+    # auditd 4.0.2 sometimes reports the plugin as active after a reload but
+    # does not start it; say so instead of leaving the gap silent.
+    local i wait_s="${AUDIT_CRITICAL_WAIT:-10}" running=0
+    for ((i = 0; i <= wait_s; i++)); do
+      if pgrep -f -- '--audit-critical-filter' >/dev/null 2>&1; then running=1; break; fi
+      if (( i < wait_s )); then sleep 1; fi
+    done
+    if (( ! running )); then
+      _warn "auditd critical plugin: installed, but the filter is not running yet — it starts at the next auditd start (reboot)"
+    fi
   fi
   return 0
 }
@@ -14114,6 +14180,7 @@ install_audit_exec() {
 
   _log "auditd.conf: $(converge_auditd_conf)"
   converge_auditd_lean_rules
+  _log "auditd critical plugin: $(converge_auditd_critical_plugin)"
 
   local rules_file=/etc/audit/rules.d/jabali-exec.rules
   local rules_tmp
@@ -21161,6 +21228,7 @@ RESOLV
   rm -f  /etc/audit/rules.d/jabali-exec.rules
   rm -f  /etc/audit/rules.d/jabali-watch.rules
   rm -f  /etc/audit/rules.d/zz-jabali-base.rules
+  rm -f  /etc/audit/plugins.d/jabali-critical.conf
   augenrules --load >/dev/null 2>&1 || true
   rm -rf /etc/goaccess
   rm -rf /etc/redis/redis.conf.d

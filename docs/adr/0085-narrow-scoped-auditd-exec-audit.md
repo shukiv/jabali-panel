@@ -221,8 +221,24 @@ recorded. Changes to the decisions above:
   list of system tools. A root login session is never expected.
 - **UI.** A "System changes" card next to the exec table on Security >
   Malware > Exec audit.
-- **Uninstall** also removes `jabali-watch.rules` and `zz-jabali-base.rules`;
-  `auditd.conf` is left alone.
+- **A root-only record of the critical areas.** `auditd.conf` also pins
+  `q_depth = 8192` and `overflow_action = SYSLOG`. An auditd plugin
+  (`jabali-critical.conf`, written only when the installed agent answers
+  `--audit-critical-filter --probe`) runs the agent as a filter that copies
+  the events of the identity, privilege, login, preload, units and modules
+  keys to `/var/log/jabali/audit-critical.log` (0600, root-owned, up to
+  40 MB in 5 files, rotated by the filter). Only successful changes are
+  copied: failed attempts are free for a tenant, so they stay in `audit.log`
+  only (which a flood can rotate) and are neither written nor counted. Each
+  account may add 5 events a minute per program; each program run by root 60
+  a minute per area (critical key). Root and the other accounts have separate
+  bucket maps, each with its own cap and overflow bucket, so many non-root
+  keys cannot silence root. The rest are counted in one summary line per
+  minute. The System changes card reads this file when `audit.log`
+  no longer has an event, and keeps only the newest part of each file in
+  memory.
+- **Uninstall** also removes `jabali-watch.rules`, `zz-jabali-base.rules` and
+  the plugin conf; `auditd.conf` is left alone.
 - **Known limit: evidence can be flushed.** auditd keeps at most 256 MB
   (32 MB x 8). A tenant who triggers audited events in a loop can rotate the
   whole history out within minutes: measured on a 2-vCPU box, a tenant exec
