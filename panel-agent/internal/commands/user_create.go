@@ -77,6 +77,12 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("cannot create reserved server account %q", p.Username)}
 	}
 
+	if p.Password != "" {
+		if aerr := checkChpasswdInput(p.Username, p.Password, false); aerr != nil {
+			return nil, aerr
+		}
+	}
+
 	// Create user with home directory.
 	// #430: tenants are NOT added to the shared www-data group — that membership
 	// let one tenant read another's group-www-data docroot files. nginx reaches
@@ -97,13 +103,8 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Set password if provided.
 	if p.Password != "" {
-		chpasswdCmd := execCommandContext(ctx, "chpasswd")
-		chpasswdCmd.Stdin = strings.NewReader(p.Username + ":" + p.Password + "\n")
-		if err := chpasswdCmd.Run(); err != nil {
-			return nil, &agentwire.AgentError{
-				Code:    agentwire.CodeInternal,
-				Message: fmt.Sprintf("chpasswd failed: %v", err),
-			}
+		if aerr := runChpasswd(ctx, p.Username, p.Password, false); aerr != nil {
+			return nil, aerr
 		}
 	}
 

@@ -166,10 +166,8 @@ func applyOSUsersMerge(ctx context.Context, stageDir string) ([]string, []string
 			warnings = append(warnings, fmt.Sprintf("os_users: mkdir %s: %v", e.Home, merr))
 		}
 		if h := hashes[e.Name]; h != "" && h != "*" && h != "!" {
-			cmd := execCommandContext(ctx, "chpasswd", "-e")
-			cmd.Stdin = strings.NewReader(e.Name + ":" + h + "\n")
-			if out, cerr := cmd.CombinedOutput(); cerr != nil {
-				warnings = append(warnings, fmt.Sprintf("os_users: chpasswd %s: %v (%s)", e.Name, cerr, strings.TrimSpace(string(out))))
+			if aerr := runChpasswd(ctx, e.Name, h, true); aerr != nil {
+				warnings = append(warnings, fmt.Sprintf("os_users: chpasswd %s: %s", e.Name, aerr.Message))
 			}
 		}
 		applied = append(applied, fmt.Sprintf("os_users: user %s (uid %d)", e.Name, e.UID))
