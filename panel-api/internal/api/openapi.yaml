@@ -8545,9 +8545,11 @@ paths:
                 properties:
                   containment: { type: object }
                   warnings: { type: array, items: { type: string } }
-        "400": { description: Invalid request }
+        "400": { description: "invalid_request: malformed JSON, an unknown field, data after the body, or a body over 64 KiB" }
         "404": { description: User not found }
         "409": { description: The account cannot be contained (not_containable) }
+        "422": { description: "invalid_request: the reason is missing or over 500 characters, no effect is on, or a malware id is malformed" }
+        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
 
   /admin/users/{id}/release:
     post:
@@ -8583,9 +8585,11 @@ paths:
                   released: { type: boolean }
                   containment: { type: object, nullable: true }
                   warnings: { type: array, items: { type: string } }
-        "400": { description: Invalid request }
+        "400": { description: "invalid_request: malformed JSON, an unknown field, data after the body, or a body over 64 KiB" }
         "404": { description: User not found }
         "409": { description: The account cannot be contained (not_containable) }
+        "422": { description: "invalid_request: effects is given but turns no effect on" }
+        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
 
   /admin/users/{id}/reseller:
     get:

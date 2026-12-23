@@ -1,8 +1,11 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -242,14 +245,25 @@ func TestRelease_AllAndPartial(t *testing.T) {
 	assert.Equal(t, []any{}, out["warnings"])
 }
 
-func TestContain_BadInputIs400(t *testing.T) {
+// A malformed body is 400; a rule violation in a well-formed body is 422.
+func TestContain_BadInputIs400Or422(t *testing.T) {
 	e := newContainEnv(t, true)
 	path := "/api/v1/admin/users/" + e.tenant.ID
 	long := strings.Repeat("é", 501)
-	cases := map[string]string{
-		"not json":        `{`,
-		"unknown field":   `{"reason":"x","effects":{"egress":true},"extra":1}`,
-		"unknown effect":  `{"reason":"x","effects":{"egress":true,"nope":true}}`,
+	malformed := map[string]string{
+		"not json":       `{`,
+		"unknown field":  `{"reason":"x","effects":{"egress":true},"extra":1}`,
+		"unknown effect": `{"reason":"x","effects":{"egress":true,"nope":true}}`,
+		"trailing data":  `{"reason":"x","effects":{"egress":true}} {}`,
+		"empty body":     ``,
+	}
+	for name, body := range malformed {
+		rec, out := e.do(t, http.MethodPost, path+"/contain", body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name+": "+rec.Body.String())
+		assert.Equal(t, "invalid_request", out["error"], name)
+		assert.NotEmpty(t, out["detail"], name)
+	}
+	rules := map[string]string{
 		"no reason":       `{"effects":{"egress":true}}`,
 		"blank reason":    `{"reason":"   ","effects":{"egress":true}}`,
 		"long reason":     `{"reason":"` + long + `","effects":{"egress":true}}`,
@@ -257,23 +271,71 @@ func TestContain_BadInputIs400(t *testing.T) {
 		"all effects off": `{"reason":"x","effects":{"egress":false}}`,
 		"bad event id":    `{"reason":"x","effects":{"egress":true},"malware_event_id":"nope"}`,
 		"bad quarantine":  `{"reason":"x","effects":{"egress":true},"malware_quarantine_id":"01JM000000000000000000000!"}`,
-		"trailing data":   `{"reason":"x","effects":{"egress":true}} {}`,
 	}
-	for name, body := range cases {
+	for name, body := range rules {
 		rec, out := e.do(t, http.MethodPost, path+"/contain", body)
-		assert.Equal(t, http.StatusBadRequest, rec.Code, name+": "+rec.Body.String())
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, name+": "+rec.Body.String())
 		assert.Equal(t, "invalid_request", out["error"], name)
 		assert.NotEmpty(t, out["detail"], name)
 	}
 	assert.Empty(t, e.rows.rows)
 
-	for name, body := range map[string]string{
-		"unknown field": `{"effects":{"mail":true},"x":1}`,
-		"empty effects": `{"effects":{}}`,
-	} {
-		rec, _ := e.do(t, http.MethodPost, path+"/release", body)
-		assert.Equal(t, http.StatusBadRequest, rec.Code, "release "+name)
+	rec, _ := e.do(t, http.MethodPost, path+"/release", `{"effects":{"mail":true},"x":1}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "release unknown field")
+	rec, out := e.do(t, http.MethodPost, path+"/release", `{"effects":{}}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "release empty effects")
+	assert.Equal(t, "invalid_request", out["error"])
+}
+
+func TestContain_BodyOver64KiBIs400(t *testing.T) {
+	e := newContainEnv(t, true)
+	// Valid JSON once read in full; only the bound rejects it.
+	body := `{"reason":"x",` + strings.Repeat(" ", 70<<10) + `"effects":{"egress":true}}`
+	rec, out := e.do(t, http.MethodPost, "/api/v1/admin/users/"+e.tenant.ID+"/contain", body)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "invalid_request", out["error"])
+	assert.Empty(t, e.rows.rows)
+}
+
+// failingFind makes the user lookup fail with a database error.
+type failingFind struct {
+	*memUserRepo
+	err error
+}
+
+func (f failingFind) FindByID(context.Context, string) (*models.User, error) { return nil, f.err }
+
+// A repository error is a 500 with no error text, not "user not found".
+func TestContain_RepositoryErrorIs500AndLogged(t *testing.T) {
+	e := newContainEnv(t, true)
+	var logs bytes.Buffer
+	repo := failingFind{memUserRepo: newMemUserRepo(), err: errors.New("db down: secret-dsn")}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	claims := &auth.AccessClaims{UserID: e.admin.ID, IsAdmin: true}
+	g := r.Group("/api/v1", func(c *gin.Context) { ginctx.SetClaims(c, claims); c.Next() })
+	api.RegisterUserRoutes(g, api.UserHandlerConfig{
+		Repo: repo, Recorder: auditSink{e.events}, Log: slog.New(slog.NewTextHandler(&logs, nil)),
+		Containment: containops.Deps{Containments: e.rows, Users: repo.memUserRepo},
+	})
+	for _, p := range []string{"contain", "release", "containment"} {
+		method, body := http.MethodPost, goodContain
+		switch p {
+		case "containment":
+			method, body = http.MethodGet, ""
+		case "release":
+			body = ""
+		}
+		req := httptest.NewRequest(method, "/api/v1/admin/users/u-1/"+p, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, p)
+		assert.JSONEq(t, `{"error":"internal"}`, rec.Body.String(), p)
+		assert.NotContains(t, rec.Body.String(), "secret-dsn", p)
 	}
+	assert.Contains(t, logs.String(), "level=ERROR")
+	assert.Contains(t, logs.String(), "u-1")
+	assert.Contains(t, logs.String(), "db down: secret-dsn")
 }
 
 func TestContain_UnknownUserIs404(t *testing.T) {

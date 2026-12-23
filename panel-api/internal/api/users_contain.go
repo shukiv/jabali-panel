@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -19,12 +20,13 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // users_contain.go — admin contain / release of an account. The work lives in
 // containops.Contain/Release; the `jabali malware contain|release` CLI shares
-// it through containwire.Build. A bad request is a 400 (the one place this
-// differs from the 422 rule in CONVENTIONS: the request shape is the error).
+// it through containwire.Build. A malformed body is a 400; a rule violation
+// (reason, effects, ids) is a 422.
 
 const (
 	// ContainReasonMaxRunes bounds the operator's reason (the column is varchar(500)).
@@ -104,8 +106,14 @@ func decodeStrict(c *gin.Context, dst any) error {
 	return nil
 }
 
+// containBadRequest answers 400: the body is not readable JSON of the right shape.
 func containBadRequest(c *gin.Context, detail string) {
 	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": detail})
+}
+
+// containInvalid answers 422: the body parsed but breaks a rule.
+func containInvalid(c *gin.Context, detail string) {
+	c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_request", "detail": detail})
 }
 
 func nonNil(w []string) []string {
@@ -126,9 +134,19 @@ func (h *userHandler) containDeps(c *gin.Context) (containops.Deps, bool) {
 	return d, true
 }
 
-// containTarget loads the user or answers 404.
+// containTarget loads the user: 404 when there is none, 500 when the lookup failed.
 func (h *userHandler) containTarget(c *gin.Context, ctx context.Context) (*models.User, bool) {
-	user, err := h.cfg.Repo.FindByID(ctx, c.Param("id"))
+	id := c.Param("id")
+	user, err := h.cfg.Repo.FindByID(ctx, id)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		log := h.cfg.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Error("contain: user lookup failed", "user_id", id, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return nil, false
+	}
 	if err != nil || user == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return nil, false
@@ -146,7 +164,7 @@ func containFailure(c *gin.Context, err error) {
 	}
 	for _, bad := range []error{containops.ErrNoReason, containops.ErrReasonTooLong, containops.ErrNoEffectSet, containops.ErrEffectNotSupported, containops.ErrBadSource} {
 		if errors.Is(err, bad) {
-			containBadRequest(c, err.Error())
+			containInvalid(c, err.Error())
 			return
 		}
 	}
@@ -220,25 +238,26 @@ func (h *userHandler) contain(c *gin.Context) {
 		return
 	}
 	var req containRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<16)
 	if err := decodeStrict(c, &req); err != nil {
 		containBadRequest(c, "invalid JSON body: "+err.Error())
 		return
 	}
 	reason, err := ValidateContainReason(req.Reason)
 	if err != nil {
-		containBadRequest(c, err.Error())
+		containInvalid(c, err.Error())
 		return
 	}
 	if req.Effects == nil || len(req.Effects.names()) == 0 {
-		containBadRequest(c, "effects is required and must turn at least one effect on")
+		containInvalid(c, "effects is required and must turn at least one effect on")
 		return
 	}
 	if err := ValidateContainULID("malware_event_id", req.MalwareEventID); err != nil {
-		containBadRequest(c, err.Error())
+		containInvalid(c, err.Error())
 		return
 	}
 	if err := ValidateContainULID("malware_quarantine_id", req.MalwareQuarantineID); err != nil {
-		containBadRequest(c, err.Error())
+		containInvalid(c, err.Error())
 		return
 	}
 
@@ -301,7 +320,7 @@ func (h *userHandler) release(c *gin.Context) {
 	names := []string{"all"}
 	if req.Effects != nil {
 		if len(req.Effects.names()) == 0 {
-			containBadRequest(c, "effects must turn at least one effect on, or be left out to release everything")
+			containInvalid(c, "effects must turn at least one effect on, or be left out to release everything")
 			return
 		}
 		e := req.Effects.effects()
