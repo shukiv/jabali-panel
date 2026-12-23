@@ -2,7 +2,7 @@
 
 `/jabali-panel/workers`. A background worker is a long-running process of your account, such as a queue consumer or a bot. Unlike a [cron job](./cron-jobs.md), which starts at a time and ends, a worker is kept running: when it exits, it is started again as its restart policy says.
 
-A worker runs as your account, inside the same resource limits as the rest of the account. It stops while the account is suspended or contained, and starts again when that is lifted.
+A worker runs as your account, inside the same resource limits as the rest of the account. It stops while the account is suspended, or contained with the cron effect, and starts again when that is lifted.
 
 ## Requirements and limits
 
@@ -32,7 +32,7 @@ Each row shows the name, the command, the state, the number of restarts, the **E
 
 - **running**: the process is up.
 - **restarting**: it exited and is waiting to be started again.
-- **failed**: it failed and is not being started again.
+- **failed**: it failed and is not being started again. A worker that keeps exiting is stopped after 10 starts within 5 minutes and stays failed until you restart it or change it.
 - **stopped**: it is not running.
 - **disabled**: the worker is turned off.
 
@@ -48,4 +48,4 @@ Each row shows the name, the command, the state, the number of restarts, the **E
 
 ## Suspension and containment
 
-While the account is suspended or contained, its workers do not run. Creating, enabling or restarting a worker is refused with a message saying why. When the suspension or containment is lifted, the workers that are enabled start again.
+While the account is suspended, or contained with the cron effect, its workers do not run. Creating, enabling or restarting a worker is refused with a message saying why. When the suspension or containment is lifted, the workers that are enabled start again.
