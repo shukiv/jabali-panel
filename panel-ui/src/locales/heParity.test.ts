@@ -15,6 +15,8 @@ const prefixes = [
   "adminuseroverview.reseller.own_packages",
   "malwareRestore",
   "containment",
+  "workers",
+  "nav.user.workers",
 ];
 
 function atPath(value: LocaleValue, path: string): LocaleValue | undefined {
