@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,6 +56,7 @@ func TestWebmailVhostApply_FailedTestKeepsThePreviousVhost(t *testing.T) {
 	cap := wireNginxReload(t)
 	cfg := seedMailVhost(t, avail, enabl, "example.com")
 	cap.fail = errors.New("nginx -t: refused")
+	stubNginxT(t, func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, "true") }) // the restored vhost passes
 	if err := applyMailVhostWith(t, mailVhostParams("example.com")); err == nil {
 		t.Fatal("a refused nginx -t must surface")
 	}
@@ -82,5 +84,54 @@ func TestWebmailVhostApply_FailedTestDropsANewVhost(t *testing.T) {
 		if m, _ := filepath.Glob(filepath.Join(d, "*")); len(m) != 0 {
 			t.Fatalf("a refused new vhost must not stay in %s: %v", d, m)
 		}
+	}
+}
+
+// stubNginxT replaces the `nginx -t` the restore path runs.
+func stubNginxT(t *testing.T, cmd func(ctx context.Context) *exec.Cmd) {
+	t.Helper()
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd { return cmd(ctx) }
+	t.Cleanup(func() { execCommandContext = prev })
+}
+
+// When the previous content is itself what nginx refuses (the test fails
+// while the vhost is linked and passes without it), keeping it would wedge
+// every later reload on the host: the vhost is removed.
+func TestWebmailVhostApply_FailedTestRemovesAPreviousVhostThatIsTheCause(t *testing.T) {
+	avail, enabl := wireMailVhostPaths(t)
+	cap := wireNginxReload(t)
+	cfg := seedMailVhost(t, avail, enabl, "example.com")
+	link := filepath.Join(enabl, "example.com-mail.conf")
+	cap.fail = errors.New("nginx -t: refused")
+	stubNginxT(t, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "test", "!", "-e", link) // passes only while unlinked
+	})
+	if err := applyMailVhostWith(t, mailVhostParams("example.com")); err == nil {
+		t.Fatal("a refused nginx -t must surface")
+	}
+	for _, p := range []string{cfg, link} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Fatalf("%s left behind though the previous vhost is the cause", p)
+		}
+	}
+}
+
+// When nginx -t fails with or without the vhost, the breakage is elsewhere and
+// the previous vhost stays.
+func TestWebmailVhostApply_FailedTestKeepsAPreviousVhostWhenNginxIsBrokenElsewhere(t *testing.T) {
+	avail, enabl := wireMailVhostPaths(t)
+	cap := wireNginxReload(t)
+	cfg := seedMailVhost(t, avail, enabl, "example.com")
+	cap.fail = errors.New("nginx -t: refused")
+	stubNginxT(t, func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, "false") })
+	if err := applyMailVhostWith(t, mailVhostParams("example.com")); err == nil {
+		t.Fatal("a refused nginx -t must surface")
+	}
+	if got, err := os.ReadFile(cfg); err != nil || string(got) != staleMailVhost {
+		t.Fatalf("previous vhost not kept: err=%v content=%q", err, got)
+	}
+	if _, err := os.Lstat(filepath.Join(enabl, "example.com-mail.conf")); err != nil {
+		t.Fatalf("previous vhost no longer linked: %v", err)
 	}
 }
