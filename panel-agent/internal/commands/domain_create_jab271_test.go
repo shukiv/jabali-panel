@@ -66,9 +66,10 @@ func TestVhostJAB271_DirectTrustedRedirects80(t *testing.T) {
 	if !strings.Contains(p80, "return 301 https://") {
 		t.Fatal(":80 must 301 when RedirectHTTPS is set")
 	}
-	// disable_symlinks is servebody-unique (the ACME location also sets
-	// `root DocRoot`, so the bare root directive is not a safe marker).
-	if strings.Contains(p80, "disable_symlinks") {
+	// The docroot `location /` (try_files over the docroot) is servebody-only.
+	// The ACME location also sets `root DocRoot` and a disable_symlinks, so
+	// neither is a marker for the docroot being served.
+	if strings.Contains(p80, "try_files $uri $uri/") {
 		t.Fatal(":80 must NOT serve the docroot when force-redirecting")
 	}
 	if !strings.Contains(out, "listen 443 ssl") {

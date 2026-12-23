@@ -20,6 +20,7 @@ server {
         default_type "text/plain";
         root /home/u/public_html/example.com;
         try_files $uri =404;
+        disable_symlinks if_not_owner;
         # M50: if Directory Privacy with path "/" applied auth_basic at
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
