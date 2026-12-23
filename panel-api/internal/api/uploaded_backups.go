@@ -218,7 +218,7 @@ func (h *backupHandler) registerUploadedBackup(c *gin.Context) {
 			"detail": agentReason(err, "the file could not be read as a Jabali account backup")})
 		return
 	}
-	if err != nil || !restoreTargetUsernameRE.MatchString(ins.User.Username) {
+	if err != nil || !agentwire.IsAccountUsername(ins.User.Username) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "not_an_account_backup",
 			"detail": "the file is not a Jabali account backup this server can restore"})
 		return
@@ -297,7 +297,7 @@ func (h *backupHandler) restoreUploadedBackup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if !restoreTargetUsernameRE.MatchString(req.TargetUsername) {
+	if !agentwire.IsAccountUsername(req.TargetUsername) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_target_username"})
 		return
 	}

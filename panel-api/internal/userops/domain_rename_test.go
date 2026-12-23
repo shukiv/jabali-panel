@@ -977,10 +977,9 @@ func TestRenameDomain_NonWordPressAppNoRewrite(t *testing.T) {
 	}
 }
 
-// An owner whose name is outside the refresh verb's shape (a leading '_',
-// which provisioning allows) skips the rewrite with a warning rather than
-// sending a rejected call.
-func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerWarns(t *testing.T) {
+// A leading '_' is a valid account name and the refresh verb accepts it, so the
+// rename rewrites the WordPress URL as for anyone.
+func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerRewrites(t *testing.T) {
 	rec := &drRecorder{}
 	dom := drWebDomain()
 	uname := "_u1"
@@ -994,11 +993,11 @@ func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerWarns(t *testing.T)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(ag.refreshCalls) != 0 {
-		t.Fatalf("a leading-underscore owner must not send a refresh call, got %v", ag.refreshCalls)
+	if len(ag.refreshCalls) == 0 {
+		t.Fatal("a leading-underscore owner must get the URL rewrite")
 	}
-	if len(warnings) != 1 {
-		t.Fatalf("a leading-underscore owner must produce exactly one warning, got %v", warnings)
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", warnings)
 	}
 }
 

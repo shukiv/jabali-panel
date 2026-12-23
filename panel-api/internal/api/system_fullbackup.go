@@ -411,7 +411,7 @@ func (h *backupHandler) runFullRestore(containerPath, marker string, req fullRes
 			skipped = append(skipped, u.Username)
 			continue
 		}
-		if !restoreTargetUsernameRE.MatchString(u.Username) {
+		if !agentwire.IsAccountUsername(u.Username) {
 			packed = append(packed, u.Username+": invalid username — skipped")
 			continue
 		}
