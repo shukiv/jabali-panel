@@ -56,7 +56,7 @@ export function useAccountContainment(userId: string, enabled = true) {
     enabled: enabled && !!userId,
     queryFn: async () => {
       const { data } = await apiClient.get<{ containment: AccountContainment | null }>(
-        `/admin/users/${userId}/containment`,
+        `/admin/users/${encodeURIComponent(userId)}/containment`,
       );
       return data.containment;
     },
@@ -76,7 +76,7 @@ export function useContainAccount(userId: string) {
   const refresh = useRefresh(userId);
   return useMutation({
     mutationFn: async (body: ContainRequest) => {
-      const { data } = await apiClient.post<ContainResponse>(`/admin/users/${userId}/contain`, body);
+      const { data } = await apiClient.post<ContainResponse>(`/admin/users/${encodeURIComponent(userId)}/contain`, body);
       return data;
     },
     onSuccess: refresh,
@@ -89,7 +89,7 @@ export function useReleaseAccount(userId: string) {
   return useMutation({
     mutationFn: async (effects?: Partial<ContainmentEffects>) => {
       const { data } = await apiClient.post<ReleaseResponse>(
-        `/admin/users/${userId}/release`,
+        `/admin/users/${encodeURIComponent(userId)}/release`,
         effects ? { effects } : {},
       );
       return data;

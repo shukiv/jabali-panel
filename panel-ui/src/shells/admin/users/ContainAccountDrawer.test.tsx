@@ -63,7 +63,7 @@ describe("ContainAccountDrawer — not contained", () => {
 
     const reason = await screen.findByPlaceholderText("Why is this account being contained?");
     fireEvent.change(reason, { target: { value: "  webshell  " } });
-    fireEvent.click(box(/Stop mail/)); // default on → off
+    fireEvent.click(box(/Hold outgoing mail/)); // default on → off
     fireEvent.click(box(/Take sites offline/)); // default off → on
     fireEvent.click(screen.getByRole("button", { name: /Contain account/ }));
 
@@ -118,7 +118,7 @@ describe("ContainAccountDrawer — contained", () => {
     renderDrawer();
 
     await screen.findByText("webshell found");
-    fireEvent.click(box(/Stop mail/));
+    fireEvent.click(box(/Hold outgoing mail/));
     fireEvent.click(screen.getByRole("button", { name: "Release" }));
     const confirm = await screen.findAllByRole("button", { name: "Release" });
     fireEvent.click(confirm[confirm.length - 1]);

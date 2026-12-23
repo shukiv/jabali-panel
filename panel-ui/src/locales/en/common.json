@@ -2579,16 +2579,16 @@
     "effect": {
       "egress": "Block outbound traffic",
       "cron": "Stop cron jobs",
-      "mail": "Stop mail",
+      "mail": "Hold outgoing mail",
       "site_offline": "Take sites offline",
       "docker": "Stop Docker apps"
     },
     "effect_help": {
-      "egress": "The account's processes can no longer open outbound network connections.",
-      "cron": "The account's scheduled jobs stop running and cannot be changed.",
-      "mail": "The account's mailboxes stop sending and receiving, and its DNS mail records are held.",
-      "site_offline": "The account's sites answer with an offline page and its apps are stopped.",
-      "docker": "The account's Docker apps are stopped and cannot be started."
+      "egress": "The account's processes may reach only loopback and the DNS resolvers. All other outbound connections are dropped.",
+      "cron": "The account's cron jobs are taken off the server, running jobs are stopped and a manual run is refused. The jobs keep their settings.",
+      "mail": "Sending from the account's addresses is refused. Reading mail and inbound delivery go on.",
+      "site_offline": "The account's domains are turned off and its apps are stopped. Files and databases stay as they are.",
+      "docker": "The account's Docker apps are stopped and can't be started while this is on."
     },
     "docker_note": "A Docker app's own traffic is not contained by the outbound block, which is why stopping Docker apps is offered here.",
     "mail_note": "Forwarders and autoresponders of the account's domains also stop sending while mail is contained.",
