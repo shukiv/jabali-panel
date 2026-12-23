@@ -34,6 +34,7 @@ func (r *Reconciler) processUserTeardowns(ctx context.Context) {
 		if findErr == nil && live != nil {
 			r.log.Error("user teardowns: username exists again; dropping stale tombstone", "username", row.Username)
 			_ = r.userTeardowns.Delete(ctx, row.Username)
+			r.applyContainmentAfterTombstone(row)
 			continue
 		}
 		if findErr != nil && !errors.Is(findErr, repository.ErrNotFound) {
@@ -60,13 +61,7 @@ func (r *Reconciler) runUserTeardown(row models.UserTeardown) {
 		r.log.Info("user teardowns: host-side account teardown completed", "username", username)
 		// The tombstone is gone, so one apply now drops the account from the
 		// containment lists. A fresh context: the teardown spent the first.
-		if row.ContainEgress || len(row.ContainMailDomains) > 0 {
-			actx, acancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			for _, w := range r.ApplyContainment(actx) {
-				r.log.Warn("user teardowns: containment apply after teardown", "username", username, "warning", w)
-			}
-			acancel()
-		}
+		r.applyContainmentAfterTombstone(row)
 		return
 	}
 	if errors.As(err, &ae) && ae.Code == agentwire.CodePermissionDenied {
@@ -79,4 +74,18 @@ func (r *Reconciler) runUserTeardown(row models.UserTeardown) {
 		r.log.Warn("user teardowns: could not record failed attempt", "username", username, "err", merr)
 	}
 	r.log.Warn("user teardowns: retry failed", "username", username, "err", err)
+}
+
+// applyContainmentAfterTombstone re-applies containment once after a tombstone
+// that carried it is gone, so the lists drop it at once. A fresh context: the
+// caller's may be spent.
+func (r *Reconciler) applyContainmentAfterTombstone(row models.UserTeardown) {
+	if !row.ContainEgress && len(row.ContainMailDomains) == 0 {
+		return
+	}
+	actx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, w := range r.ApplyContainment(actx) {
+		r.log.Warn("user teardowns: containment apply after tombstone removal", "username", row.Username, "warning", w)
+	}
 }

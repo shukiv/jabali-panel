@@ -162,6 +162,10 @@ func (s *testServerSettings) Get(_ context.Context) (*models.ServerSettings, err
 type containTestUserRepo struct {
 	byID       map[string]*models.User
 	findByIDFn func(ctx context.Context, id string) (*models.User, error)
+	// liveNames: usernames FindByUsername finds; usernameErr is returned
+	// instead when set.
+	liveNames   map[string]bool
+	usernameErr error
 }
 
 func newContainTestUserRepo() *containTestUserRepo {
@@ -187,7 +191,13 @@ func (m *containTestUserRepo) Create(_ context.Context, _ *models.User) error {
 func (m *containTestUserRepo) FindByEmail(_ context.Context, _ string) (*models.User, error) {
 	return nil, repository.ErrNotFound
 }
-func (m *containTestUserRepo) FindByUsername(_ context.Context, _ string) (*models.User, error) {
+func (m *containTestUserRepo) FindByUsername(_ context.Context, name string) (*models.User, error) {
+	if m.usernameErr != nil {
+		return nil, m.usernameErr
+	}
+	if m.liveNames[name] {
+		return &models.User{ID: "live-" + name, Username: &name}, nil
+	}
 	return nil, repository.ErrNotFound
 }
 func (m *containTestUserRepo) FindByIDs(_ context.Context, _ []string) ([]models.User, error) {

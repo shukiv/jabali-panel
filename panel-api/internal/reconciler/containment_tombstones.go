@@ -114,6 +114,14 @@ func (r *Reconciler) resolverTombstoneUsers(ctx context.Context, t containTombst
 		if !row.ContainEgress || names[row.Username] || uids[row.LinuxUID] {
 			continue
 		}
+		live, lErr := r.tombstoneUsernameIsLive(ctx, row.Username)
+		if lErr != nil {
+			return nil, warnings, lErr
+		}
+		if live {
+			r.log.Info("containment: tombstone username is live again — left out", "username", row.Username)
+			continue
+		}
 		inspectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		raw, err := r.agent.Call(inspectCtx, "user.inspect", map[string]string{"username": row.Username})
 		cancel()
@@ -152,6 +160,17 @@ func (r *Reconciler) resolverTombstoneUsers(ctx context.Context, t containTombst
 func (r *Reconciler) mailTombstoneNames(ctx context.Context, t containTombstones) (names, leftOut []string, err error) {
 	seen := map[string]bool{}
 	for _, row := range t.rows {
+		if len(row.ContainMailDomains) == 0 {
+			continue
+		}
+		live, lErr := r.tombstoneUsernameIsLive(ctx, row.Username)
+		if lErr != nil {
+			return nil, leftOut, lErr
+		}
+		if live {
+			r.log.Info("containment: tombstone username is live again — mail names left out", "username", row.Username)
+			continue
+		}
 		for _, raw := range row.ContainMailDomains {
 			name, refusal := containops.CheckMailName(raw)
 			if refusal != "" {
@@ -198,6 +217,24 @@ func (r *Reconciler) tombstoneNameHasLiveOwner(ctx context.Context, name string)
 		return true, nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return false, fmt.Errorf("look up tombstone alias %s: %w", name, err)
+	}
+	return false, nil
+}
+
+// tombstoneUsernameIsLive reports whether a live panel user holds the
+// tombstone's username again. processUserTeardowns drops such a tombstone only
+// after its retry delay, so until then the new account must not inherit the
+// dead one's containment. Any answer but found/not found blocks the list.
+func (r *Reconciler) tombstoneUsernameIsLive(ctx context.Context, username string) (bool, error) {
+	if r.users == nil {
+		return false, errors.New("users repository not wired")
+	}
+	u, err := r.users.FindByUsername(ctx, username)
+	if err == nil && u != nil {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false, fmt.Errorf("look up tombstone user %s: %w", username, err)
 	}
 	return false, nil
 }

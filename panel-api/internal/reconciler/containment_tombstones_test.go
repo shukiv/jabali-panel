@@ -477,3 +477,87 @@ func TestContainmentTombstone_AliasLookupErrorSendsNoMailList(t *testing.T) {
 		t.Fatalf("calls=%d warns=%v", n, warns)
 	}
 }
+
+func (f *tombFixture) inspected(name string) bool {
+	f.agent.mu.Lock()
+	defer f.agent.mu.Unlock()
+	for _, c := range f.agent.calls {
+		if c.method == "user.inspect" && strings.Contains(string(c.params), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestContainmentTombstone_ResolverSkipsUsernameLiveAgain(t *testing.T) {
+	f := newTombFixture(t, []models.UserTeardown{aliceTombstone()}, nil)
+	f.agent.inspect["alice"] = 1001 // the new account would pass the uid check
+	f.users.liveNames = map[string]bool{"alice": true}
+
+	f.r.ApplyContainment(context.Background())
+
+	if f.inspected("alice") {
+		t.Fatal("a tombstone whose username is live again must not be inspected")
+	}
+	if got := f.resolverUsers(t); len(got) != 0 {
+		t.Fatalf("resolver = %v, want empty", got)
+	}
+}
+
+func TestContainmentTombstone_ResolverUsernameLookupErrorSendsNoResolverList(t *testing.T) {
+	f := newTombFixture(t, []models.UserTeardown{aliceTombstone()}, nil)
+	f.agent.inspect["alice"] = 1001
+	f.users.usernameErr = errors.New("db down")
+
+	warns := f.r.ApplyContainment(context.Background())
+
+	if _, n := f.agent.last("contain.resolver.sync"); n != 0 {
+		t.Fatal("resolver sync sent although the live-user check failed")
+	}
+	if !hasWarning(warns, "resolver_block_not_applied") {
+		t.Fatalf("missing warning: %v", warns)
+	}
+}
+
+func TestContainmentTombstone_MailSkipsUsernameLiveAgain(t *testing.T) {
+	rows := []models.UserTeardown{
+		{Username: "alice", LinuxUID: 1001, ContainMailDomains: []string{"a.example"}},
+		{Username: "carol", LinuxUID: 1003, ContainMailDomains: []string{"c.example"}},
+	}
+	f := newTombFixture(t, rows, nil)
+	f.users.liveNames = map[string]bool{"alice": true}
+
+	f.r.ApplyContainment(context.Background())
+
+	if got := f.mailDomains(t); len(got) != 1 || got[0] != "c.example" {
+		t.Fatalf("mail list = %v, want only carol's c.example", got)
+	}
+}
+
+func TestProcessUserTeardowns_LiveUsernameDropAppliesContainment(t *testing.T) {
+	f := newTombFixture(t, []models.UserTeardown{aliceTombstone()}, nil)
+	f.users.liveNames = map[string]bool{"alice": true}
+
+	f.r.processUserTeardowns(context.Background())
+
+	if len(f.tombs.deleted) != 1 {
+		t.Fatalf("stale tombstone not dropped: %v", f.tombs.deleted)
+	}
+	if _, n := f.agent.last("user.egress.apply"); n != 1 {
+		t.Fatalf("expected one containment apply after the drop, got %d", n)
+	}
+	if _, ok := f.egressUsers(t)["alice"]; ok {
+		t.Fatal("the dropped tombstone is still in the egress list")
+	}
+}
+
+func TestProcessUserTeardowns_LiveUsernameDropWithoutContainmentDoesNotApply(t *testing.T) {
+	f := newTombFixture(t, []models.UserTeardown{{Username: "bob", LinuxUID: 1002}}, nil)
+	f.users.liveNames = map[string]bool{"bob": true}
+
+	f.r.processUserTeardowns(context.Background())
+
+	if _, n := f.agent.last("user.egress.apply"); n != 0 {
+		t.Fatalf("got %d applies for an uncontained tombstone", n)
+	}
+}
