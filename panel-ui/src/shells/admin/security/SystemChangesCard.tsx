@@ -88,7 +88,15 @@ export function SystemChangesCard() {
         rowKey={(r, idx) => `${r.time}-${r.key}-${idx}`}
         dataSource={data?.events ?? []}
         loading={isLoading}
-        locale={{ emptyText: isError ? "—" : t("adminsecuritymalware.system_changes_none") }}
+        locale={{
+          emptyText: isError
+            ? "—"
+            : t(
+                data?.truncated
+                  ? "adminsecuritymalware.system_changes_none_truncated"
+                  : "adminsecuritymalware.system_changes_none",
+              ),
+        }}
         tableLayout="fixed"
         scroll={{ x: "max-content" }}
         size="small"

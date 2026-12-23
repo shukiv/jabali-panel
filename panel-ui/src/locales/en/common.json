@@ -1190,6 +1190,7 @@
     "system_changes_key_jabali_units": "Service units",
     "system_changes_limited": "More changes matched than are shown. Narrow the area filter to see the rest.",
     "system_changes_none": "No changes recorded in this range",
+    "system_changes_none_truncated": "No changes found in the part of the log that could be read",
     "system_changes_not_expected": "Review",
     "system_changes_program": "Program",
     "system_changes_range_24h": "24 h",

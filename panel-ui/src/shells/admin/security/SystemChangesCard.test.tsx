@@ -127,4 +127,19 @@ describe("SystemChangesCard", () => {
     renderCard();
     expect(await screen.findByText(/too large to scan in full/)).toBeInTheDocument();
   });
+
+  it("does not claim 'no changes' when the log was only read in part and nothing was found", async () => {
+    mocked.get.mockResolvedValue({ data: { ...EVENTS, events: [], truncated: true } });
+    renderCard();
+    expect(
+      await screen.findByText("No changes found in the part of the log that could be read"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No changes recorded in this range")).not.toBeInTheDocument();
+  });
+
+  it("keeps the normal empty text when the whole log was read", async () => {
+    mocked.get.mockResolvedValue({ data: { ...EVENTS, events: [], truncated: false } });
+    renderCard();
+    expect(await screen.findByText("No changes recorded in this range")).toBeInTheDocument();
+  });
 });
