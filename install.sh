@@ -14042,6 +14042,20 @@ converge_auditd_lean_rules() {
   return 0
 }
 
+# check_auditd_rules_loaded — a partial `augenrules --load` is silent, so
+# compare the -w/-a lines in rules.d/jabali-*.rules with the jabali_ lines the
+# kernel reports. AUDIT_RULES_DIR overrides the directory (tests only).
+check_auditd_rules_loaded() {
+  local rules_dir="${AUDIT_RULES_DIR:-/etc/audit/rules.d}" want got
+  command -v auditctl >/dev/null 2>&1 || return 0
+  want=$(cat "$rules_dir"/jabali-*.rules 2>/dev/null | grep -cE '^-[wa] ' || true)
+  got=$(auditctl -l 2>/dev/null | grep -c 'jabali_' || true)
+  if (( got < want )); then
+    _warn "auditd: only $got of $want Jabali rules are loaded (rules.d/jabali-*.rules vs auditctl -l) — check 'augenrules --load' output"
+  fi
+  return 0
+}
+
 # render_audit_watch_rules — print the keyed watch rules. A -w on a missing
 # path can make augenrules stop loading later rules, so only existing paths
 # get a line. AUDIT_WATCH_ROOT prefixes the existence checks (tests only).
@@ -14079,7 +14093,10 @@ render_audit_watch_rules() {
   fi
   for d in /tmp /var/tmp /dev/shm; do
     [[ -e "${root}${d}" ]] || continue
-    printf -- '-a always,exit -F dir=%s -F perm=x -F uid>=1000 -F uid!=4294967295%s -k jabali_tmp_exec\n' "$d" "$extra"
+    # No uid!=4294967295: the unset value applies to auid, uid is never unset,
+    # and the kernel rejects it (EINVAL). perm needs an arch, so one rule per arch.
+    printf -- '-a always,exit -F arch=b64 -F dir=%s -F perm=x -F uid>=1000%s -k jabali_tmp_exec\n' "$d" "$extra"
+    printf -- '-a always,exit -F arch=b32 -F dir=%s -F perm=x -F uid>=1000%s -k jabali_tmp_exec\n' "$d" "$extra"
   done
   return 0
 }
@@ -14153,9 +14170,10 @@ AUDIT_RULES
       augenrules --load >/dev/null 2>&1 || \
         _warn "augenrules --load failed — auditd may need a restart"
     fi
-    _ok "auditd jabali-exec.rules installed (32 rules: susp_exec + web_exec + bin_tamper)"
+    _ok "auditd jabali-exec.rules installed (31 rules: susp_exec + web_exec + bin_tamper)"
   fi
   rm -f "$rules_tmp"
+  check_auditd_rules_loaded
 
   # Kernel cmdline: without audit=1, a host booted while systemd (PID 1)
   # held the audit netlink registers systemd/journald as the audit

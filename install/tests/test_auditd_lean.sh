@@ -13,7 +13,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 fail=0
-for fn in converge_auditd_conf converge_auditd_lean_rules render_audit_watch_rules; do
+for fn in converge_auditd_conf converge_auditd_lean_rules render_audit_watch_rules check_auditd_rules_loaded; do
   src=$(awk -v f="$fn" '$0 ~ "^"f"\\(\\) \\{$" {p=1} p {print} p && /^\}$/ {exit}' install.sh)
   if [[ -z "$src" ]]; then echo "FAIL: $fn() not found in install.sh"; exit 1; fi
   eval "$src"
@@ -150,7 +150,21 @@ export FAKE_JABALI_UID=1001
 render_audit_watch_rules | grep -q -- '-F uid!=1001 -k jabali_tmp_exec' || { echo "FAIL: uid>=1000: no uid!= filter"; fail=1; }
 export FAKE_JABALI_UID=990
 if render_audit_watch_rules | grep -- 'jabali_tmp_exec' | grep -qE 'uid!=(990|1001)'; then echo "FAIL: uid<1000: filter present"; fail=1; fi
-render_audit_watch_rules | grep -q -- '-F uid>=1000 -F uid!=4294967295 -k jabali_tmp_exec' || { echo "FAIL: base tmp_exec filter"; fail=1; }
+for a in b64 b32; do
+  render_audit_watch_rules | grep -qx -- "-a always,exit -F arch=$a -F dir=/tmp -F perm=x -F uid>=1000 -k jabali_tmp_exec" || { echo "FAIL: tmp_exec $a rule"; fail=1; }
+done
+if render_audit_watch_rules | grep -q '4294967295'; then echo "FAIL: uid!=4294967295 still rendered"; fail=1; fi
+[[ $(render_audit_watch_rules | grep -c 'dir=/tmp ') == 2 ]] || { echo "FAIL: want 2 rules for /tmp"; fail=1; }
+
+# 7b. partial load is noticed.
+rm -f "$AUDIT_RULES_DIR"/*.rules
+printf -- '-w /etc/passwd -p wa -k jabali_identity\n-a always,exit -F arch=b64 -S execve -k jabali_susp_exec\n# c\n' >"$AUDIT_RULES_DIR/jabali-x.rules"
+mkfake auditctl 'if [[ "$1" == "-l" ]]; then for i in $(seq 1 "${FAKE_LOADED:-0}"); do echo "-w /x -p wa -k jabali_$i"; done; fi'
+: >"$tmp/warnings"; FAKE_LOADED=1 check_auditd_rules_loaded
+grep -q 'only 1 of 2' "$tmp/warnings" || { echo "FAIL: partial load: no warning with both counts"; fail=1; }
+: >"$tmp/warnings"; FAKE_LOADED=2 check_auditd_rules_loaded
+[[ ! -s "$tmp/warnings" ]] || { echo "FAIL: full load warned"; fail=1; }
+mkfake auditctl
 
 # 8. container: nothing happens.
 is_container() { return 0; }

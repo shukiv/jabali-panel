@@ -194,7 +194,12 @@ recorded. Changes to the decisions above:
   `jabali_cron`, `jabali_units`, `jabali_modules`, `jabali_tmp_exec`.
   `jabali_tmp_exec` filters on `uid`, not `auid`, because PHP-FPM workers
   have no login auid, and excludes the panel service user when its uid is
-  1000 or higher. No `-S all`, no unfiltered open rule, no execve rule
+  1000 or higher. It is one rule per arch (b64 and b32), since `perm=` needs
+  an arch; there is no `uid!=4294967295` (the unset value belongs to `auid`;
+  the kernel rejects it for `uid`). A box test on audit 4.0.2 found the first
+  version of these rules did not load, and `augenrules --load` failed without
+  notice, so `check_auditd_rules_loaded` now warns, with both counts, when
+  fewer `jabali_` rules are loaded than `jabali-*.rules` define. No `-S all`, no unfiltered open rule, no execve rule
   without a path, dir or uid filter.
 - **The `jabali_susp_exec_phpcli` rule is dropped.** It duplicated the
   `jabali_php_bypass` rule from `install_audit_php_bypass`. `security.audit.recent`
@@ -208,6 +213,9 @@ recorded. Changes to the decisions above:
   and the record's leading `msg=audit(...)` token, never from a match inside
   the line. Each request scans at most 64 MiB (`truncated: true` when the cap
   stops it) and returns no raw log lines.
+- **Why audit.log is read directly.** `ausearch` still prints
+  `<no matches>` on audit 4.0.2 with ENRICHED logs, so the verb keeps its own
+  tokenizer reader.
 - **"Expected" label.** A heuristic for the reader, not a control: root
   (uid and euid 0) with no login session (auid unset) running one of a fixed
   list of system tools. A root login session is never expected.
