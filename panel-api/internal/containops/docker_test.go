@@ -3,6 +3,7 @@ package containops
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -268,5 +269,30 @@ func TestContainDocker_SafetyNetStopFailureIsOnlyAWarning(t *testing.T) {
 	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
 	if err != nil || len(res.Warnings) != 1 || res.Warnings[0] != "docker_stop_failed: memos-b: boom" {
 		t.Fatalf("want one docker_stop_failed warning, got %v err=%v", res.Warnings, err)
+	}
+}
+
+func TestContainDocker_NotFoundStopOnNonLiveRowIsSilent(t *testing.T) {
+	notFound := &agent.AgentError{Code: agent.CodeNotFound, Message: "compose.yml missing"}
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	uid := u.ID
+	apps.apps = []*models.DockerApp{{ID: "fld", UserID: &uid, Slug: "memos", InstanceSlug: "memos-f", Status: models.DockerAppStatusFailed}}
+	ag.OnError("docker_app.stop", notFound)
+	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
+	if err != nil || len(res.Warnings) != 0 {
+		t.Fatalf("failed row + not_found: want no warning, got %v err=%v", res.Warnings, err)
+	}
+}
+
+func TestContainDocker_NotFoundStopOnLiveRowStillWarns(t *testing.T) {
+	notFound := &agent.AgentError{Code: agent.CodeNotFound, Message: "compose.yml missing"}
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	apps.apps = apps.apps[:1] // the running row
+	ag.OnError("docker_app.stop", notFound)
+	res, _ := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
+	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "docker_stop_failed: memos-a:") {
+		t.Fatalf("running row + not_found must warn, got %v", res.Warnings)
 	}
 }

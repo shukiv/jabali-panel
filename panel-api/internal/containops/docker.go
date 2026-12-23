@@ -79,6 +79,11 @@ func NewDockerStop(apps repository.DockerAppRepository, ag agent.AgentInterface,
 			live := NeedsContainStop(app.Status)
 			actx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			if _, err := ag.Call(actx, "docker_app.stop", map[string]any{"slug": app.EffectiveSlug()}); err != nil {
+				if !live && isAgentNotFound(err) {
+					// No compose.yml (e.g. a failed install): nothing is up.
+					cancel()
+					continue
+				}
 				warnings = append(warnings, "docker_stop_failed: "+app.EffectiveSlug()+": "+err.Error())
 				logWarn(log, "containment: docker_app.stop failed", "slug", app.EffectiveSlug(), "err", err)
 				cancel()
@@ -168,6 +173,11 @@ func startOne(ctx context.Context, apps repository.DockerAppRepository, ag agent
 		return "docker_status_failed: " + app.EffectiveSlug() + ": " + err.Error()
 	}
 	return ""
+}
+
+func isAgentNotFound(err error) bool {
+	var ae *agent.AgentError
+	return errors.As(err, &ae) && ae.Code == agent.CodeNotFound
 }
 
 func logWarn(log *slog.Logger, msg string, args ...any) {
