@@ -31,6 +31,16 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-23 — hotfix: `ff1886eb9`
+
+`stable` moved from `07acbac1f` to `ff1886eb9`: 1 change.
+
+No migrations.
+
+- `ff1886eb9` Refuse line breaks and NUL in credentials sent to host account tools ([#2918](https://github.com/shukiv/jabali-panel/pull/2918), copied from `693c0fe39`)
+
+Security fix; update promptly. A password or password hash that contains a line break or a NUL byte is now refused before it reaches the server's account tools: first by the panel, with a clear error (HTTP 400 on the user routes, 422 on the reseller, API and FTP routes), and again by the agent. Normal passwords, including ones with spaces or `:`, are unaffected.
+
 ## 2026-12-23 — hotfix: `07acbac1f`
 
 `stable` moved from `253fe9635` to `07acbac1f`: 1 change.
