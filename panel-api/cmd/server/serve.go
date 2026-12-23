@@ -692,6 +692,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		deps.PHPPoolIniOverrides = phpPoolIniOverrideRepo
 		deps.WordPressInstalls = wordpressInstallRepo
 		deps.CronJobs = cronJobsRepo
+		deps.BackgroundWorkers = repository.NewBackgroundWorkerRepository(sharedDB)
 		deps.DockerApps = dockerAppRepo
 		deps.PythonApps = pythonAppRepo
 		deps.DockerCatalog = dockerCatalog

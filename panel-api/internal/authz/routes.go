@@ -234,6 +234,7 @@ var RouteClasses = map[string]Class{
 	"GET /api/v1/admin/users/:id/ssh-forwarding":                        Users,
 	"GET /api/v1/admin/web-templates":                                   Server,
 	"GET /api/v1/admin/web-templates/:id":                               Server,
+	"GET /api/v1/admin/workers":                                         Users,
 	"GET /api/v1/automation/applications":                               Users,
 	"GET /api/v1/automation/capabilities":                               Server,
 	"GET /api/v1/automation/domains":                                    Users,

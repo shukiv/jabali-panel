@@ -5,6 +5,7 @@ DELETE /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200
 DELETE /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
 DELETE /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=500 internal  admin=500 internal
 DELETE /api/v1/ssh-keys/:id  A=404 key_not_found  B=204   admin=204 
+DELETE /api/v1/workers/:id  A=404 not_found  B=204   admin=204 
 GET /api/v1/admin/cron  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/files  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 GET /api/v1/admin/files/download  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
@@ -14,6 +15,7 @@ GET /api/v1/admin/files/jobs/:id  A=403 forbidden  B=403 forbidden  admin=403 st
 GET /api/v1/admin/files/preview  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 GET /api/v1/admin/files/tree  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 GET /api/v1/admin/files/upload-chunk-status  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
+GET /api/v1/admin/workers  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/cron  A=200   B=200   admin=200 
 GET /api/v1/cron/:id  A=404 not_found  B=200   admin=200 
 GET /api/v1/cron/:id/log  A=404 not_found  B=200   admin=200 
@@ -28,9 +30,14 @@ GET /api/v1/me/ftp-accounts  A=200   B=200   admin=200
 GET /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
 GET /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=422 not_files  admin=422 not_files
 GET /api/v1/ssh-keys  A=200   B=200   admin=200 
+GET /api/v1/workers  A=200   B=200   admin=200 
+GET /api/v1/workers/:id  A=404 not_found  B=200   admin=200 
+GET /api/v1/workers/:id/logs  A=404 not_found  B=200   admin=200 
+GET /api/v1/workers/status  A=200   B=200   admin=200 
 PATCH /api/v1/cron/:id  A=404 not_found  B=200   admin=200 
 PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
 PATCH /api/v1/shared-resources/:rid  A=404 resource_not_found  B=200   admin=200 
+PATCH /api/v1/workers/:id  A=404 not_found  B=200   admin=200 
 POST /api/v1/admin/files/archive  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/files/chmod  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/files/copy  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
@@ -56,5 +63,7 @@ POST /api/v1/files/write  A=400 invalid_request  B=400 invalid_request  admin=40
 POST /api/v1/me/ftp-accounts  A=403 ftp_accounts_not_in_package  B=403 ftp_accounts_not_in_package  admin=403 ftp_accounts_not_in_package
 POST /api/v1/me/ftp-accounts/:id/password  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
 POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body  admin=400 invalid_body
+POST /api/v1/workers  A=400 invalid_request  B=400 invalid_request  admin=400 invalid_request
+POST /api/v1/workers/:id/restart  A=404 not_found  B=409 worker_disabled  admin=409 worker_disabled
 PUT /api/v1/shared-resources/:rid/grants  A=404 resource_not_found  B=200   admin=200 
 PUT /api/v1/shared-resources/:rid/scanner  A=404 resource_not_found  B=500 internal  admin=500 internal

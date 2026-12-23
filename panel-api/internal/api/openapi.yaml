@@ -194,6 +194,8 @@ tags:
     description: A domain's webmail branding on mail.<domain> (GH #2502).
   - name: Whois
     description: Whois endpoints.
+  - name: Workers
+    description: Background workers, long-running commands kept alive in an account's SSH sandbox (GH #2878).
   - name: DDNS
     description: Dynamic-DNS shim — DynDNS v2 protocol-compatible.
   - name: Domains
@@ -320,6 +322,45 @@ components:
           enum: [invalid_request, not_found, base_not_allowed, invalid_name, above_base, not_finite, unlimited_not_allowed, package_in_use, name_taken, package_limit, quota_disk, quota_bandwidth, reseller_suspended, forbidden, internal]
         field: { type: string, description: "The JSON field name, with above_base, not_finite and unlimited_not_allowed." }
         users: { type: integer, description: "Accounts on the package, with package_in_use." }
+    BackgroundWorker:
+      type: object
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        name: { type: string }
+        argv: { type: array, items: { type: string } }
+        workdir: { type: string }
+        env_names: { type: array, items: { type: string }, description: "Names only. The values are returned only by the owner's own GET /workers/{id}, create and update." }
+        env: { type: object, additionalProperties: { type: string }, description: "Owner's own responses only (never to an admin or reseller acting on the account)." }
+        restart: { type: string, enum: [always, on-failure, "no"] }
+        restart_sec: { type: integer }
+        memory_max_mb: { type: integer, nullable: true }
+        cpu_quota_pct: { type: integer, nullable: true }
+        enabled: { type: boolean }
+        last_error: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BackgroundWorkerWrite:
+      type: object
+      description: "env replaces the whole environment on PATCH (an empty object clears it; absent keeps it). memory_max_mb and cpu_quota_pct of 0 remove the cap on PATCH."
+      properties:
+        name: { type: string }
+        command: { type: string }
+        workdir: { type: string, description: "Absolute, inside the account's home. Default: the home." }
+        env: { type: object, additionalProperties: { type: string } }
+        restart: { type: string, enum: [always, on-failure, "no"] }
+        restart_sec: { type: integer }
+        memory_max_mb: { type: integer, nullable: true }
+        cpu_quota_pct: { type: integer, nullable: true }
+        enabled: { type: boolean }
+        user_id: { type: string, description: "POST only. An admin, or a reseller for a customer, creates for that account." }
+    BackgroundWorkerList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/BackgroundWorker" } }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
     CronRunNowResult:
       type: object
       properties:
@@ -8799,6 +8840,141 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
 
+
+  /admin/workers:
+    get:
+      tags: [Workers]
+      summary: List every account's background workers
+      description: Env variable names only, never values.
+      security: [ { KratosSession: [] } ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackgroundWorkerList" }
+
+  /workers:
+    get:
+      tags: [Workers]
+      summary: List the caller's background workers
+      description: Env variable names only, never values.
+      security: [ { KratosSession: [] } ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackgroundWorkerList" }
+    post:
+      tags: [Workers]
+      summary: Create a background worker
+      description: |
+        A long-running command kept alive as a systemd service in the account's
+        SSH sandbox. Needs SSH in the account's hosting package; at most 10 per
+        account. A suspended or contained account gets the row, with the unit
+        kept off until the hold is lifted. API tokens with scopes cannot reach
+        /workers (full tokens can).
+        Errors: `invalid_request` (400); `name_invalid`, `command_invalid`, `workdir_invalid`, `env_invalid`, `spec_invalid`, `restart_invalid`, `restart_sec_invalid`, `memory_invalid`, `cpu_invalid` (422); `shell_not_allowed` (403: the account's package has no SSH); `too_many_workers`, `name_taken` (409); `agent_apply_failed` (502: the row is kept and `last_error` is set).
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackgroundWorkerWrite" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackgroundWorker" }
+        "403": { description: "`shell_not_allowed`" }
+        "409": { description: "`too_many_workers` or `name_taken`" }
+        "422": { description: "A validation code (see above)." }
+        "502": { description: "`agent_apply_failed`" }
+
+  /workers/status:
+    get:
+      tags: [Workers]
+      summary: Run state of the caller's workers
+      security: [ { KratosSession: [] } ]
+      responses:
+        "200": { description: "{ workers: [ { job_id, active_state, sub_state, result, n_restarts, exec_main_status, memory_current, active_enter_timestamp } ] }" }
+        "502": { description: "`agent_status_failed`" }
+
+  /workers/{id}:
+    get:
+      tags: [Workers]
+      summary: Get a background worker
+      description: The env values are included only for the account's own session.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackgroundWorker" }
+        "404": { description: "`not_found` (also another account's id)" }
+    patch:
+      tags: [Workers]
+      summary: Update a background worker
+      description: |
+        Absent fields keep their value. Enabling needs SSH in the package;
+        disabling never does.
+        Errors: `invalid_request` (400); `name_invalid`, `command_invalid`, `workdir_invalid`, `env_invalid`, `spec_invalid`, `restart_invalid`, `restart_sec_invalid`, `memory_invalid`, `cpu_invalid` (422); `shell_not_allowed` (403: the account's package has no SSH); `too_many_workers`, `name_taken` (409); `agent_apply_failed` (502: the row is kept and `last_error` is set).
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackgroundWorkerWrite" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackgroundWorker" }
+        "403": { description: "`shell_not_allowed`" }
+        "404": { description: "`not_found`" }
+        "409": { description: "`name_taken`" }
+        "422": { description: "A validation code (see above)." }
+        "502": { description: "`agent_apply_failed`" }
+    delete:
+      tags: [Workers]
+      summary: Delete a background worker
+      description: Removes the unit from the host first; the row is deleted only when that succeeded (`agent_remove_failed`, 502, keeps it).
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "204": { description: Deleted }
+        "404": { description: "`not_found`" }
+        "502": { description: "`agent_remove_failed`" }
+
+  /workers/{id}/restart:
+    post:
+      tags: [Workers]
+      summary: Restart a background worker
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "{ status: restarted }" }
+        "403": { description: "`shell_not_allowed`" }
+        "404": { description: "`not_found`" }
+        "409": { description: "`worker_disabled`, `account_suspended` or `account_contained`. Nothing reaches the host." }
+        "502": { description: "`agent_restart_failed`" }
+
+  /workers/{id}/logs:
+    get:
+      tags: [Workers]
+      summary: Recent log lines of a background worker
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: lines, schema: { type: integer, default: 100, maximum: 500 } }
+      responses:
+        "200": { description: "{ log: string }" }
+        "404": { description: "`not_found`" }
+        "502": { description: "`agent_logs_failed`" }
 
   # --- Whois (auto) ---
 

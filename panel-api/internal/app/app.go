@@ -143,6 +143,9 @@ type Deps struct {
 	// caller knowing about the registry.
 	Apps          *apps.Registry
 	CronJobs      repository.CronJobRepository
+	// BackgroundWorkers backs /workers (GH #2878). Nil leaves them unmounted;
+	// once set, AccountContainments is required (the routes panic without it).
+	BackgroundWorkers repository.BackgroundWorkerRepository
 	DockerApps    repository.DockerAppRepository
 	PythonApps    repository.PythonAppRepository
 	DockerCatalog *dockerapp.Catalog
@@ -1930,6 +1933,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages: deps.Packages, // GH #2290: shell scripts need SSH
 				// A containment holding the owner's cron keeps Run now off.
 				AccountContainments: deps.AccountContainments,
+			})
+		}
+
+		// Background workers (GH #2878). The containment repository is NOT part
+		// of the guard: RegisterWorkerRoutes panics without it, so a worker can
+		// never be started on an account a containment holds.
+		if deps.BackgroundWorkers != nil && deps.Users != nil && deps.Agent != nil {
+			api.RegisterWorkerRoutes(v1, api.WorkerHandlerConfig{
+				Workers:             deps.BackgroundWorkers,
+				Users:               deps.Users,
+				Agent:               deps.Agent,
+				AccountContainments: deps.AccountContainments,
+				Packages:            deps.Packages,
+				SSOKey:              deps.SSOKey,
+				Log:                 deps.Log,
 			})
 		}
 
