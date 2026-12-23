@@ -253,6 +253,9 @@ type migrationImportRunParams struct {
 	TargetEmail     string `json:"target_email,omitempty"`
 	TargetPassword  string `json:"target_password,omitempty"`
 	TargetPackageID string `json:"target_package_id,omitempty"`
+	// AdoptExistingUser is the admin's explicit confirmation to import into an
+	// account that already exists; it becomes the fixed --adopt-existing-user flag.
+	AdoptExistingUser bool `json:"adopt_existing_user,omitempty"`
 }
 
 // migrationResourceProps are the systemd resource controls every
@@ -329,6 +332,9 @@ func migrationImportRunHandler(ctx context.Context, raw json.RawMessage) (any, e
 	}
 	if p.TargetPackageID != "" {
 		cmdOpts = append(cmdOpts, "--target-package-id="+p.TargetPackageID)
+	}
+	if p.AdoptExistingUser {
+		cmdOpts = append(cmdOpts, "--adopt-existing-user")
 	}
 	args := importSystemdRunArgs(p.JobID, p.TargetUser, runProps, cmdOpts)
 	unit := fmt.Sprintf("jabali-migrate-import-%s.service", p.JobID)

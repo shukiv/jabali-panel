@@ -36,6 +36,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
@@ -53,6 +54,12 @@ type AdminMigrationsHandlerConfig struct {
 	SizeCache repository.MigrationAccountSizeCacheRepository
 	Settings  repository.ServerSettingsRepository
 	Agent     agent.AgentInterface
+	// Users resolves the import's target account so an existing one is refused
+	// before the agent is called. nil skips that early check; the import
+	// command enforces the same rule.
+	Users interface {
+		FindByUsername(ctx context.Context, username string) (*models.User, error)
+	}
 }
 
 // RegisterAdminMigrationRoutes mounts /admin/migrations* on g.
@@ -584,6 +591,9 @@ type runImportRequest struct {
 	TargetEmail     string `json:"target_email"`
 	TargetPassword  string `json:"target_password"`
 	TargetPackageID string `json:"target_package_id"`
+	// AdoptExistingUser is the admin's explicit confirmation to import into
+	// an account that already exists and that this job did not create.
+	AdoptExistingUser bool `json:"adopt_existing_user"`
 }
 
 func (h *adminMigrationsHandler) runImport(c *gin.Context) {
@@ -613,13 +623,47 @@ func (h *adminMigrationsHandler) runImport(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unconfigured"})
 		return
 	}
-	h.callAgent(c, "migration.import_run", map[string]any{
+	// Only an admin may confirm an adoption. The route group already requires
+	// one; this keeps the field safe if the route is ever opened wider.
+	if claims := ginctx.Claims(c); req.AdoptExistingUser && (claims == nil || !claims.IsAdmin) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden", "detail": "only an admin may set adopt_existing_user"})
+		return
+	}
+	if h.cfg.Users != nil {
+		u, uErr := h.cfg.Users.FindByUsername(c.Request.Context(), req.TargetUser)
+		switch {
+		case uErr == nil && u != nil:
+			if !migrate.AcceptExistingTarget(job, u.ID, req.AdoptExistingUser) {
+				c.JSON(http.StatusConflict, gin.H{
+					"error":   string(migrate.ConflictTargetUserExists),
+					"detail":  "account " + req.TargetUser + " already exists and this migration job did not create it; confirm to import into it",
+					"account": req.TargetUser,
+				})
+				return
+			}
+			if !migrate.TargetCreatedByJob(job, u.ID) {
+				c.Set("audit_action", "migration.adopt_existing_user")
+				c.Set("audit_target", job.ID)
+				c.Set("audit_target_type", "migration_job")
+				ginctx.SetAuditMeta(c, map[string]any{"job_id": job.ID, "account": req.TargetUser, "user_id": u.ID})
+			}
+		case uErr != nil && !errors.Is(uErr, repository.ErrNotFound):
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+	}
+	params := map[string]any{
 		"job_id":            id,
 		"target_user":       req.TargetUser,
 		"target_email":      req.TargetEmail,
 		"target_password":   req.TargetPassword,
 		"target_package_id": req.TargetPackageID,
-	}, 10*time.Second)
+	}
+	if req.AdoptExistingUser {
+		// The import command audits the adoption itself when it uses the flag.
+		params["adopt_existing_user"] = true
+	}
+	h.callAgent(c, "migration.import_run", params, 10*time.Second)
 }
 
 // callAgent — copy of admin_updates.go pattern. Hoisted as a method

@@ -23,21 +23,22 @@ var inheritedFromDraft = map[string]string{
 // perChild — fields the child must own rather than inherit. The reason matters:
 // several of these would be actively wrong if copied.
 var perChild = map[string]string{
-	"ID":           "new identity",
-	"BatchID":      "set to the new batch",
-	"SourceKind":   "supplied and validated by the request",
-	"SourceHost":   "supplied and validated by the request",
-	"SourceUser":   "this is the account being migrated — the whole point of the fan-out",
-	"TargetUserID": "resolved per account from account_targets",
-	"State":        "children start pending or draft depending on secret inheritance",
-	"ManifestJSON": "the draft's discovery OUTPUT describes a different subscription",
-	"LastError":    "belongs to this child's own run",
-	"StartedAt":    "this child has not started",
-	"EndedAt":      "this child has not ended",
-	"CreatedAt":    "stamped on insert",
-	"UpdatedAt":    "stamped on insert",
-	"DestUser":     "destination binding is resolved per account later",
-	"DestDomain":   "destination binding is resolved per account later",
+	"ID":                "new identity",
+	"BatchID":           "set to the new batch",
+	"SourceKind":        "supplied and validated by the request",
+	"SourceHost":        "supplied and validated by the request",
+	"SourceUser":        "this is the account being migrated — the whole point of the fan-out",
+	"TargetUserID":      "resolved per account from account_targets",
+	"TargetUserCreated": "a child never created its mapped account; only the run that creates the user sets it",
+	"State":             "children start pending or draft depending on secret inheritance",
+	"ManifestJSON":      "the draft's discovery OUTPUT describes a different subscription",
+	"LastError":         "belongs to this child's own run",
+	"StartedAt":         "this child has not started",
+	"EndedAt":           "this child has not ended",
+	"CreatedAt":         "stamped on insert",
+	"UpdatedAt":         "stamped on insert",
+	"DestUser":          "destination binding is resolved per account later",
+	"DestDomain":        "destination binding is resolved per account later",
 }
 
 // TestBulkChildJobFieldsAreClassified is the exhaustiveness check Go will not

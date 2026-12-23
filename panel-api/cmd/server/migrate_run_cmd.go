@@ -89,17 +89,62 @@ func accountMetaUser(sourceKind, sourceUser string) string {
 	return sourceUser
 }
 
+// targetUserBinder is the one write adoptOrRefuseExistingTarget makes.
+type targetUserBinder interface {
+	UpdateTargetUser(ctx context.Context, id, targetUserID string) error
+}
+
+// auditAdoptExistingUser writes the CLI audit entry for an adoption, naming
+// the job and the account.
+func auditAdoptExistingUser(ctx context.Context, job *models.MigrationJob, user *models.User, account string) {
+	cliAuditOKMeta(ctx, "migration.adopt_existing_user", "migration_job", job.ID, &user.ID, map[string]any{
+		"job_id": job.ID, "account": account, "user_id": user.ID,
+	})
+}
+
+// adoptOrRefuseExistingTarget decides an import into an account that already
+// exists. It is allowed when this job created the account (a re-run or resume),
+// or when the admin passed --adopt-existing-user; otherwise it returns the
+// target_user_exists refusal before anything has changed. An adoption is
+// audited and binds the job row to that account, so validate accepts exactly it.
+func adoptOrRefuseExistingTarget(
+	ctx context.Context,
+	jobs targetUserBinder,
+	job *models.MigrationJob,
+	user *models.User,
+	account string,
+	adopt bool,
+	audit func(context.Context, *models.MigrationJob, *models.User, string),
+) error {
+	if migrate.TargetCreatedByJob(job, user.ID) {
+		return nil
+	}
+	if !adopt {
+		return fmt.Errorf("%s: destination account %q already exists and this migration job did not create it; "+
+			"pick another --target-user, or pass --adopt-existing-user to confirm importing into that account",
+			migrate.ConflictTargetUserExists, account)
+	}
+	audit(ctx, job, user, account)
+	if err := jobs.UpdateTargetUser(ctx, job.ID, user.ID); err != nil {
+		return fmt.Errorf("bind migration job to adopted user %q: %w", account, err)
+	}
+	job.TargetUserID, job.TargetUserCreated = &user.ID, false
+	return nil
+}
+
 func newMigrateImportCmd() *cobra.Command {
 	var jobID, targetUser, targetEmail, targetPassword, targetPackageID string
 	var keepStaging bool
 	var allowDegraded bool
 	var preserveSourceState bool
+	var adoptExisting bool
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Run (or resume) a migration job through the four-stage pipeline",
 		Long: `Walks the named migration_jobs row through analyze → fix_perms →
-validate → restore. The destination jabali user must already
-exist (pre-create via the admin UI or jabali user CLI).
+validate → restore. Without --target-user the destination defaults to the
+source user. A destination account that already exists is refused unless this
+job created it (a re-run or resume) or --adopt-existing-user confirms it.
 
 The cpmove tarball must already be extracted at:
   /var/lib/jabali-migrations/<job-id>/extracted/cp/<source-user>/
@@ -284,6 +329,13 @@ failed stage. Already-done stages are skipped.`,
 			if err != nil {
 				return failJob(err)
 			}
+			if user != nil {
+				// Before any change: refuse an account this job did not create
+				// unless the admin confirmed it; an adoption is audited.
+				if err := adoptOrRefuseExistingTarget(ctx, jobsRepo, job, user, targetUser, adoptExisting, auditAdoptExistingUser); err != nil {
+					return failJob(err)
+				}
+			}
 			if user == nil {
 				targetPassword = createPassword
 				// Auto-create when operator supplied --target-email
@@ -372,25 +424,14 @@ failed stage. Already-done stages are skipped.`,
 				} else if meta != nil && meta.PasswordHash != "" && userops.CheckPasswordChars(meta.PasswordHash) == nil && sharedAgent != nil && preserveCreds {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: source shadow-hash restore skipped; OS account UID is not recorded as created by the panel\n")
 				}
-				// Stamp migration_jobs.target_user_id so the
-				// validate stage's acceptExistingUserID gate
-				// recognises the auto-created user + doesn't
-				// flag target_user_exists.
-				if uErr := jobsRepo.UpdateTargetUser(ctx, job.ID, user.ID); uErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(),
-						"warning: stamp job.target_user_id: %v (validate may false-positive)\n", uErr)
-				} else {
-					job.TargetUserID = &user.ID
+				// Record, in one write, that THIS job created the user. It is
+				// the only proof that lets a resume reuse the account without
+				// --adopt-existing-user, so a failure here must stop the run.
+				if uErr := jobsRepo.MarkTargetUserCreated(ctx, job.ID, user.ID); uErr != nil {
+					return failJob(fmt.Errorf("record that this job created destination user %q: %w "+
+						"(the user exists; a re-run needs --adopt-existing-user)", targetUser, uErr))
 				}
-			} else {
-				// Pre-existing user (operator pre-created via
-				// admin UI or 'jabali user create'). Stamp row
-				// so validate recognises it as ours.
-				if job.TargetUserID == nil || *job.TargetUserID != user.ID {
-					if uErr := jobsRepo.UpdateTargetUser(ctx, job.ID, user.ID); uErr == nil {
-						job.TargetUserID = &user.ID
-					}
-				}
+				job.TargetUserID, job.TargetUserCreated = &user.ID, true
 			}
 			if user.Username == nil {
 				return failJob(fmt.Errorf("destination user %s has no Linux username", user.ID))
@@ -778,7 +819,7 @@ failed stage. Already-done stages are skipped.`,
 				Agent: sharedAgent,
 				StageCallbacks: map[string]migrate.StageCallback{
 					migrate.StageAnalyze:  cpanelAnalyzeCallback(jobsRepo),
-					migrate.StageValidate: validateStageCallback(usersRepo, domainsRepo, *user.Username),
+					migrate.StageValidate: validateStageCallback(usersRepo, domainsRepo, *user.Username, adoptExisting),
 					migrate.StageRestore: cpanelRestoreCallback(
 						sshRepo, cronsRepo, dbsRepo, dbUsersRepo, dbGrantsRepo, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, dnsZonesRepo, dnsRecordsRepo, usersRepo, sslCertsRepo, kc, preserveSourceState,
 					),
@@ -889,6 +930,7 @@ failed stage. Already-done stages are skipped.`,
 	cmd.Flags().StringVar(&jobID, "job-id", "", "migration_jobs.id (ULID) — required")
 	cmd.Flags().BoolVar(&keepStaging, "keep-staging", false, "do NOT delete /var/lib/jabali-migrations/<job-id>/ after run (debug aid)")
 	cmd.Flags().BoolVar(&allowDegraded, "allow-degraded", false, "exit 0 even if the restore ends degraded (a core area — DB/mail/health — failed)")
+	cmd.Flags().BoolVar(&adoptExisting, "adopt-existing-user", false, "confirm importing into a destination account that already exists and that this job did not create. Audited. Without it such an import is refused.")
 	cmd.Flags().BoolVar(&preserveSourceState, "preserve-source-state", false, "keep imported source state ACTIVE (mail forwarders/catchalls/filters/autoresponders, and — as later PRs land — credentials/SSL/SSH). Default OFF: imported artifacts land inert and the operator re-activates trusted ones in the panel. Only use for trusted same-owner migrations.")
 	cmd.Flags().StringVar(&targetUser, "target-user", "", "destination jabali username — auto-created if --target-email + --target-password supplied")
 	cmd.Flags().StringVar(&targetEmail, "target-email", "", "destination user email (only used when auto-creating)")
@@ -1144,7 +1186,7 @@ func shouldDowngradeToDegraded(state string, criticals []string) bool {
 // validateStageCallback bridges the runner's StageCallback shape
 // to migrate.Validate. Reports projection counts via warnings;
 // blockers fail the stage so the runner halts before restore.
-func validateStageCallback(users repository.UserRepository, domains repository.DomainRepository, targetUsername string) migrate.StageCallback {
+func validateStageCallback(users repository.UserRepository, domains repository.DomainRepository, targetUsername string, adoptExisting bool) migrate.StageCallback {
 	return func(ctx context.Context, job *models.MigrationJob, payload any) (int64, []string, error) {
 		p, ok := payload.(*cpanelRunPayload)
 		if !ok {
@@ -1193,13 +1235,12 @@ func validateStageCallback(users repository.UserRepository, domains repository.D
 				mf.Databases = append(mf.Databases, migrate.DatabaseSpec{Engine: "mysql", Name: name})
 			}
 		}
-		// Target-user-exists conflict suppressed when
-		// migration_jobs.target_user_id is set — auto-create flow
-		// ('jabali migrate import --target-email + --target-
-		// password') minted the user before the runner began, so
-		// finding it now isn't a conflict, it's our user.
+		// target_user_exists is suppressed only for the account this job
+		// created, or one the admin explicitly adopted. A bare
+		// target_user_id proves neither: a wizard mapping or a name match
+		// stamps it too.
 		acceptUserID := ""
-		if job.TargetUserID != nil {
+		if job.TargetUserID != nil && migrate.AcceptExistingTarget(job, *job.TargetUserID, adoptExisting) {
 			acceptUserID = *job.TargetUserID
 		}
 		// GH #646: a refresh job legitimately targets its own already-present

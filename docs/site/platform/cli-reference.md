@@ -3979,8 +3979,11 @@ Run (or resume) a migration job through the four-stage pipeline
 jabali migrate import [flags]
 ```
 
+An import into an account that already exists is refused (`target_user_exists`) unless this job created that account (a re-run or resume) or you pass `--adopt-existing-user`. With no `--target-user` the destination defaults to the source user, so a same-named account on the panel is refused too.
+
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create. Audited (`migration.adopt_existing_user`). Without it such an import is refused.
 - `--allow-degraded` — exit 0 even if the restore ends degraded (a core area — DB/mail/health — failed)
 - `--job-id` — migration_jobs.id (ULID) — required
 - `--keep-staging` — do NOT delete /var/lib/jabali-migrations/<job-id>/ after run (debug aid)
@@ -4060,6 +4063,7 @@ jabali migrate restore [flags]
 
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create (audited); without it such a restore is refused
 - `--cpanel` — source is a cPanel cpmove / WHM pkgacct tarball
 - `--directadmin` — source is a DirectAdmin user backup (user.<reseller>.<user>.tar.zst / .tar.gz / .tar)
 - `--file` — path to the cpmove tarball (cpmove-<user>.tar.gz) — required
