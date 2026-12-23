@@ -114,8 +114,8 @@ func TestAuditCriticalSpoofedKeyInTenantFieldsIsNotForwarded(t *testing.T) {
 func TestAuditCriticalNonRootRateLimitAndSummary(t *testing.T) {
 	h := newCritHarness(t)
 	for i := 1; i <= 100; i++ {
-		// the exe changes on every event: it must not raise the limit
-		h.feed(critEvent(auditSample{at: h.clock, serial: i, uid: "1000", exe: fmt.Sprintf(`"/tmp/x%d"`, i)}))
+		// non-root buckets are per uid and program (a successful write needs a privileged exe)
+		h.feed(critEvent(auditSample{at: h.clock, serial: i, uid: "1000", exe: `"/usr/bin/chfn"`}))
 	}
 	got := h.content(t)
 	if n := countLines(got, "type=SYSCALL"); n != 5 {
@@ -155,7 +155,7 @@ func TestAuditCriticalRootBucketPerExe(t *testing.T) {
 		t.Error("root useradd event lost behind the logind flood")
 	}
 	h.f.flushSummaries()
-	want := fmt.Sprintf("jabali_critical_summary time=%d uid=0 exe=\"/usr/lib/systemd/systemd-logind\" suppressed=40 window=60\n", h.clock.Unix())
+	want := fmt.Sprintf("jabali_critical_summary time=%d uid=0 exe=\"/usr/lib/systemd/systemd-logind\" key=jabali_identity suppressed=40 window=60\n", h.clock.Unix())
 	if !strings.HasSuffix(h.content(t), want) {
 		t.Errorf("summary missing: %q", h.content(t))
 	}
@@ -178,21 +178,87 @@ func TestAuditCriticalSummaryExeCannotBreakLine(t *testing.T) {
 	}
 }
 
+// critUserEvent is a successful SYSCALL of a non-root uid (one line, no EOE).
+func critUserEvent(at time.Time, uid, serial int) string {
+	return fmt.Sprintf("type=SYSCALL msg=audit(%d.123:%d): arch=c000003e success=yes auid=%d uid=%d comm=\"sh\" exe=\"/usr/bin/sh\" key=\"jabali_identity\"", at.Unix(), serial, uid, uid)
+}
+
 func TestAuditCriticalBucketMapIsBounded(t *testing.T) {
 	h := newCritHarness(t)
 	for uid := 2000; uid < 7000; uid++ {
-		line := fmt.Sprintf("type=SYSCALL msg=audit(%d.123:%d): arch=c000003e success=yes auid=%d uid=%d comm=\"sh\" exe=\"/usr/bin/sh\" key=\"jabali_identity\"", h.clock.Unix(), uid, uid, uid)
-		h.f.handle(line)
+		h.f.handle(critUserEvent(h.clock, uid, uid))
 	}
-	if len(h.f.buckets) > auditCriticalMaxBuckets {
-		t.Fatalf("bucket map = %d", len(h.f.buckets))
+	// every key until the cap is written, then the overflow bucket lets 5 through
+	if n, want := countLines(h.content(t), "type=SYSCALL"), auditCriticalMaxBuckets+auditCriticalUserLimit; n != want {
+		t.Fatalf("written = %d, want %d", n, want)
 	}
-	if h.f.overflow == nil {
-		t.Fatal("no overflow bucket")
+	h.f.flushSummaries()
+	want := fmt.Sprintf("jabali_critical_summary time=%d uid=overflow suppressed=%d window=60\n", h.clock.Unix(), 5000-auditCriticalMaxBuckets-auditCriticalUserLimit)
+	if !strings.HasSuffix(h.content(t), want) {
+		t.Errorf("overflow summary missing: %q", h.content(t)[len(h.content(t))-200:])
 	}
-	// the overflow bucket forwards 5 events a window and counts the rest
-	if want := 5000 - auditCriticalMaxBuckets - auditCriticalUserLimit; h.f.overflow.suppressed != want {
-		t.Errorf("overflow suppressed = %d, want %d", h.f.overflow.suppressed, want)
+}
+
+// failedEvent is a whole event whose syscall failed (success=no).
+func failedEvent(s auditSample) string {
+	return strings.Replace(critEvent(s), "success=yes", "success=no", 1)
+}
+
+func TestAuditCriticalFailedEventsDoNotUseUpSuccessfulBucket(t *testing.T) {
+	h := newCritHarness(t)
+	for i := 1; i <= 5; i++ {
+		h.feed(failedEvent(auditSample{at: h.clock, serial: i, uid: "1001", exe: `"/tmp/x"`}))
+	}
+	h.feed(critEvent(auditSample{at: h.clock, serial: 10, uid: "1001", euid: "0", exe: `"/usr/bin/chfn"`}))
+	if countLines(h.content(t), `exe="/usr/bin/chfn"`) != 1 {
+		t.Fatalf("successful change hidden behind failed attempts: %q", h.content(t))
+	}
+}
+
+func TestAuditCriticalFailedEventsAreNeverWrittenOrSummarised(t *testing.T) {
+	h := newCritHarness(t)
+	for i := 1; i <= 100; i++ {
+		h.feed(failedEvent(auditSample{at: h.clock, serial: i, uid: "1001", exe: `"/tmp/x"`}))
+		h.feed(failedEvent(auditSample{at: h.clock, serial: 1000 + i, uid: "0", exe: fmt.Sprintf(`"/tmp/r%d"`, i)}))
+	}
+	h.f.flushSummaries()
+	if got := h.content(t); got != "" {
+		t.Fatalf("failed events produced output: %q", got)
+	}
+	if _, err := os.Stat(h.path); err == nil {
+		t.Error("file created for failed events only")
+	}
+}
+
+func TestAuditCriticalUserKeysCannotSilenceRoot(t *testing.T) {
+	h := newCritHarness(t)
+	for uid := 2000; uid < 2000+auditCriticalMaxBuckets+1; uid++ {
+		h.f.handle(critUserEvent(h.clock, uid, uid))
+	}
+	root := auditSample{at: h.clock, uid: "0", exe: `"/usr/sbin/useradd"`}
+	for i := 1; i <= 61; i++ {
+		root.serial = 100000 + i
+		h.feed(critEvent(root))
+	}
+	// the first 60 are written, the 61st is over the root limit (not the account limit of 5)
+	if n := countLines(h.content(t), `exe="/usr/sbin/useradd"`); n != 60 {
+		t.Fatalf("root events written = %d, want 60", n)
+	}
+	h.f.flushSummaries()
+	if !strings.Contains(h.content(t), `uid=0 exe="/usr/sbin/useradd" key=jabali_identity suppressed=1 window=60`) {
+		t.Errorf("root summary missing: %q", h.content(t))
+	}
+}
+
+func TestAuditCriticalRootAreaDoesNotHideAnotherArea(t *testing.T) {
+	h := newCritHarness(t)
+	for i := 1; i <= 60; i++ {
+		h.feed(critEvent(auditSample{at: h.clock, serial: i, uid: "0", key: `"jabali_units"`, exe: `"/usr/local/bin/jabali-agent"`}))
+	}
+	h.feed(critEvent(auditSample{at: h.clock, serial: 100, uid: "0", key: `"jabali_identity"`, exe: `"/usr/local/bin/jabali-agent"`}))
+	got := h.content(t)
+	if countLines(got, `key="jabali_identity"`) != 1 || countLines(got, `key="jabali_units"`) != 60 {
+		t.Fatalf("identity event hidden behind units events: %d identity, %d units", countLines(got, `key="jabali_identity"`), countLines(got, `key="jabali_units"`))
 	}
 }
 

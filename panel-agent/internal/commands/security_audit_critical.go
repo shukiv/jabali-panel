@@ -1,8 +1,9 @@
 // security_audit_critical — `jabali-agent --audit-critical-filter`, an auditd
 // plugin (ADR-0085, "2026-12 lean"). auditd writes every audit record to its
 // stdin; the filter copies the events of the critical keys to a root-only
-// file, with a per-account rate limit, so a tenant that floods audit.log
-// cannot rotate the evidence of a real root change away.
+// file, with rate limits, so a tenant that floods audit.log cannot rotate the
+// evidence of a real root change away. Only successful changes are copied:
+// failed attempts are free for a tenant and stay in audit.log only.
 //
 // Records are read with parseAuditRecord only. Everything in a record except
 // the leading type=/msg=audit(...) tokens and the SYSCALL record's own
@@ -32,8 +33,8 @@ const (
 	auditCriticalMaxBytes     = 8 << 20 // per file
 	auditCriticalKeepRotated  = 4       // .1 .. .4
 	auditCriticalWindow       = 60 * time.Second
-	auditCriticalUserLimit    = 5  // events per window per non-root uid
-	auditCriticalRootLimit    = 60 // events per window per root program
+	auditCriticalUserLimit    = 5  // events per window per non-root uid and program
+	auditCriticalRootLimit    = 60 // events per window per root program and key
 	auditCriticalMaxBuckets   = 4096
 	auditCriticalMaxOpenIDs   = 1024
 	auditCriticalReopenPeriod = 60 * time.Second
@@ -56,7 +57,9 @@ var (
 
 type auditCriticalBucket struct {
 	uid, exe   string
+	key        string // first critical key; root buckets only
 	root       bool
+	overflow   bool
 	count      int
 	suppressed int
 }
@@ -68,27 +71,30 @@ type auditCriticalFilter struct {
 	now      func() time.Time
 	stderr   io.Writer
 
-	f          *os.File
-	size       int64
-	lastFailAt time.Time // last failed open or write, for the retry pause
-	failed     bool
-	lastCheck  time.Time // last time the open file was compared with the path
-	windowEnd  time.Time
-	buckets    map[string]*auditCriticalBucket
-	overflow   *auditCriticalBucket
-	open       map[string]bool
-	openOrder  []string
+	f            *os.File
+	size         int64
+	lastFailAt   time.Time // last failed open or write, for the retry pause
+	failed       bool
+	lastCheck    time.Time // last time the open file was compared with the path
+	windowEnd    time.Time
+	rootBuckets  map[string]*auditCriticalBucket
+	userBuckets  map[string]*auditCriticalBucket
+	rootOverflow *auditCriticalBucket
+	userOverflow *auditCriticalBucket
+	open         map[string]bool
+	openOrder    []string
 }
 
 func newAuditCriticalFilter() *auditCriticalFilter {
 	return &auditCriticalFilter{
-		path:     auditCriticalPath,
-		maxBytes: auditCriticalMaxFileBytes,
-		ownerUID: auditCriticalOwnerUID,
-		now:      auditCriticalNow,
-		stderr:   os.Stderr,
-		buckets:  map[string]*auditCriticalBucket{},
-		open:     map[string]bool{},
+		path:        auditCriticalPath,
+		maxBytes:    auditCriticalMaxFileBytes,
+		ownerUID:    auditCriticalOwnerUID,
+		now:         auditCriticalNow,
+		stderr:      os.Stderr,
+		rootBuckets: map[string]*auditCriticalBucket{},
+		userBuckets: map[string]*auditCriticalBucket{},
+		open:        map[string]bool{},
 	}
 }
 
@@ -172,36 +178,51 @@ func (a *auditCriticalFilter) handle(line string) {
 	}
 }
 
-// forwardSyscall: the SYSCALL record's key is one of the critical keys and
-// the account's bucket still has room in this window.
+// forwardSyscall: the SYSCALL record succeeded, its key is one of the critical
+// keys and the event's bucket still has room in this window.
+//
+// A failed call (success is not exactly "yes") is neither forwarded nor
+// counted: a tenant makes those for free, and they must not use up the
+// bucket of a successful change (a setuid helper run by the tenant shows
+// uid=tenant, euid=0, success=yes) or create root buckets (a container's root
+// without a user namespace fails with EPERM under a tenant-chosen exe).
+//
+// Successful events are bucketed apart. Root: per program and critical key,
+// so one chatty program or area cannot hide another. Any other uid: per uid
+// and program; a successful write to these root-owned paths needs a
+// privileged binary, so the exe is not tenant-chosen, and the map cap bounds
+// the buckets anyway. Each map has its own cap and overflow bucket, so
+// non-root keys can never silence root.
 func (a *auditCriticalFilter) forwardSyscall(toks []auditTok) bool {
-	keyed := false
+	if auditTokRaw(toks, "success") != "yes" {
+		return false
+	}
+	var key string
 	for _, k := range strings.Split(auditTokString(toks, "key"), "\x1f") {
 		if auditCriticalKeys[k] {
-			keyed = true
+			key = k
 			break
 		}
 	}
-	if !keyed {
+	if key == "" {
 		return false
 	}
-	// A root bucket is per program; any other account is per uid and never
-	// per exe or comm, which a tenant controls.
 	uid, uidOK := parseAuditUint(auditTokRaw(toks, "uid"))
+	exe := auditTokString(toks, "exe")
 	var b *auditCriticalBucket
 	limit := auditCriticalUserLimit
 	if uidOK && uid == 0 {
-		exe := auditTokString(toks, "exe")
-		b = a.bucket("0|"+exe, &auditCriticalBucket{uid: "0", exe: exe, root: true})
-		if !b.isOverflow() {
-			limit = auditCriticalRootLimit
-		}
+		limit = auditCriticalRootLimit
+		b = bucketIn(&a.rootBuckets, &a.rootOverflow, exe+"\x00"+key,
+			&auditCriticalBucket{uid: "0", exe: exe, key: key, root: true},
+			&auditCriticalBucket{uid: "overflow-root", root: true, overflow: true})
 	} else {
 		name := "?"
 		if uidOK {
 			name = strconv.FormatInt(uid, 10)
 		}
-		b = a.bucket("u|"+name, &auditCriticalBucket{uid: name})
+		b = bucketIn(&a.userBuckets, &a.userOverflow, name+"\x00"+exe,
+			&auditCriticalBucket{uid: name}, &auditCriticalBucket{uid: "overflow", overflow: true})
 	}
 	b.count++
 	if b.count > limit {
@@ -211,21 +232,20 @@ func (a *auditCriticalFilter) forwardSyscall(toks []auditTok) bool {
 	return true
 }
 
-func (b *auditCriticalBucket) isOverflow() bool { return b.uid == "overflow" }
-
-// bucket returns the counter for key; past auditCriticalMaxBuckets new keys
-// share one overflow bucket with the non-root limit.
-func (a *auditCriticalFilter) bucket(key string, fresh *auditCriticalBucket) *auditCriticalBucket {
-	if b, ok := a.buckets[key]; ok {
+// bucketIn returns the counter for key in m; past auditCriticalMaxBuckets new
+// keys share one overflow bucket (created on first use), which has the same
+// limit as the buckets of its map.
+func bucketIn(m *map[string]*auditCriticalBucket, overflow **auditCriticalBucket, key string, fresh, over *auditCriticalBucket) *auditCriticalBucket {
+	if b, ok := (*m)[key]; ok {
 		return b
 	}
-	if len(a.buckets) >= auditCriticalMaxBuckets {
-		if a.overflow == nil {
-			a.overflow = &auditCriticalBucket{uid: "overflow"}
+	if len(*m) >= auditCriticalMaxBuckets {
+		if *overflow == nil {
+			*overflow = over
 		}
-		return a.overflow
+		return *overflow
 	}
-	a.buckets[key] = fresh
+	(*m)[key] = fresh
 	return fresh
 }
 
@@ -264,18 +284,25 @@ func (a *auditCriticalFilter) rollWindow() {
 }
 
 func (a *auditCriticalFilter) flushSummaries() {
-	all := make([]*auditCriticalBucket, 0, len(a.buckets)+1)
-	for _, b := range a.buckets {
-		all = append(all, b)
+	all := make([]*auditCriticalBucket, 0, len(a.rootBuckets)+len(a.userBuckets)+2)
+	for _, m := range []map[string]*auditCriticalBucket{a.rootBuckets, a.userBuckets} {
+		for _, b := range m {
+			all = append(all, b)
+		}
 	}
-	if a.overflow != nil {
-		all = append(all, a.overflow)
+	for _, b := range []*auditCriticalBucket{a.rootOverflow, a.userOverflow} {
+		if b != nil {
+			all = append(all, b)
+		}
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].uid != all[j].uid {
 			return all[i].uid < all[j].uid
 		}
-		return all[i].exe < all[j].exe
+		if all[i].exe != all[j].exe {
+			return all[i].exe < all[j].exe
+		}
+		return all[i].key < all[j].key
 	})
 	ts := a.now().Unix()
 	for _, b := range all {
@@ -286,12 +313,16 @@ func (a *auditCriticalFilter) flushSummaries() {
 		fmt.Fprintf(&sb, "jabali_critical_summary time=%d uid=%s", ts, b.uid)
 		if b.root {
 			sb.WriteString(" exe=" + strconv.Quote(clampAuditField(b.exe)))
+			if b.key != "" {
+				sb.WriteString(" key=" + b.key)
+			}
 		}
 		fmt.Fprintf(&sb, " suppressed=%d window=%d", b.suppressed, int(auditCriticalWindow/time.Second))
 		a.write(sb.String())
 	}
-	a.buckets = map[string]*auditCriticalBucket{}
-	a.overflow = nil
+	a.rootBuckets = map[string]*auditCriticalBucket{}
+	a.userBuckets = map[string]*auditCriticalBucket{}
+	a.rootOverflow, a.userOverflow = nil, nil
 }
 
 func (a *auditCriticalFilter) close() {
