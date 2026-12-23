@@ -110,14 +110,27 @@ func Converge(ctx context.Context, d Deps, w *models.BackgroundWorker, st OwnerS
 	if err != nil {
 		return false, notFound(err)
 	}
-	env, err := OpenEnv(d.SSOKey, cur.EnvEnc)
-	if err != nil {
-		return false, err
+	on := cur.Enabled && st.AllowShell && !st.Held
+	env, envErr := OpenEnv(d.SSOKey, cur.EnvEnc)
+	if envErr != nil && on {
+		return false, envErr
 	}
 	p := ApplyParams(cur, st.Username, env, st.AllowShell)
-	p.Enabled = cur.Enabled && st.AllowShell && !st.Held
-	if onHost && sentMatches(cur.ID, p) {
+	p.Enabled = on
+	// A held account's stop is sent on every pass: it is idempotent and never
+	// restarts anything, and the record of what was sent cannot say what
+	// another process (the CLI's suspend, a failed release) did to the host
+	// since. Anything else is sent only when it changed.
+	if onHost && !st.Held && sentMatches(cur.ID, p) {
 		return false, nil
+	}
+	if envErr != nil {
+		// Stopping matters more than the spec's env: the next apply that can
+		// read the env writes it back.
+		if err := callApply(ctx, d, cur, p, nil); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if err := applyRow(ctx, d, cur, st.Username, st.Held, env); err != nil {
 		return false, err

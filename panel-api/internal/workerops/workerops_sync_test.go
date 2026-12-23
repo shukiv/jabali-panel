@@ -154,12 +154,39 @@ func TestConverge_SendsOnlyWhatChanged(t *testing.T) {
 	require.Empty(t, ag.calls)
 }
 
-func TestConverge_HeldIsDisabled(t *testing.T) {
+// A held account's stop goes out on every pass, whatever was sent before.
+func TestConverge_HeldIsDisabledEveryPass(t *testing.T) {
 	d, _, ag := memDeps(false)
 	w := seed(t, d, nil)
 	ag.calls = nil
-	applied, err := Converge(context.Background(), d, w, OwnerState{Username: "alice", AllowShell: true, Held: true}, true)
+	st := OwnerState{Username: "alice", AllowShell: true, Held: true}
+	for i := 0; i < 2; i++ {
+		applied, err := Converge(context.Background(), d, w, st, true)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.False(t, ag.lastApply(t).Enabled)
+	}
+	require.Len(t, applies(ag), 2)
+}
+
+// A worker that must be off is stopped even when its env cannot be opened;
+// one that would start is not.
+func TestConverge_UnreadableEnvStillStops(t *testing.T) {
+	d, repo, ag := memDeps(true)
+	w := seed(t, d, map[string]string{"TOKEN": secretValue})
+	d.SSOKey = nil // the key is gone: env_enc cannot be opened
+	ag.calls = nil
+	ctx := context.Background()
+
+	_, err := Converge(ctx, d, w, OwnerState{Username: "alice", AllowShell: true}, true)
+	require.Error(t, err, "would start: refused")
+	require.Empty(t, ag.calls)
+
+	applied, err := Converge(ctx, d, w, OwnerState{Username: "alice", AllowShell: true, Held: true}, true)
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.False(t, ag.lastApply(t).Enabled)
+	p := ag.lastApply(t)
+	require.False(t, p.Enabled)
+	require.Nil(t, p.Env)
+	require.NotNil(t, repo.rows[w.ID].EnvEnc, "the row keeps its sealed env")
 }
