@@ -399,7 +399,7 @@ func TestWorkerUserDeleteRemovesWorkersBeforeUserdel(t *testing.T) {
 // its leftover workers.
 func TestWorkerUserDeleteMissingAccountRemovesWorkers(t *testing.T) {
 	setupUserDeleteLockTest(t, false)
-	currentOwnedUID = func(context.Context, string) (uint32, error) { return 0, os.ErrNotExist }
+	currentOwnedUID = func(context.Context, string) (uint32, error) { return 0, errUserNotFound }
 	unit, spec := plantDeleteWorker(t, workerJob1, "alice")
 	params, _ := json.Marshal(userDeleteParams{Username: "alice", RemoveHome: true, ExpectedUID: uint32Ptr(1001)})
 	_, err := userDeleteHandler(context.Background(), params)

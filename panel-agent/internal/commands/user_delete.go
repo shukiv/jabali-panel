@@ -80,6 +80,10 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 			reapUserFPMPools(ctx, p.Username)
 			// A retry after userdel still removes leftover workers (GH #2878).
 			removeUserWorkerUnits(ctx, p.Username)
+			// Username-keyed leftovers only: nothing here may use the old UID,
+			// which can already belong to another account.
+			removeUserCronUnits(ctx, p.Username)
+			malRestoreRemoveUserDir(ctx, p.Username)
 		}
 		return nil, err
 	}
@@ -231,7 +235,10 @@ func verifyOwnedUser(ctx context.Context, username string, expected *uint32) (ui
 	}
 	uid, err := currentOwnedUID(ctx, username)
 	if err != nil {
-		return 0, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: fmt.Sprintf("user %q does not exist", username)}
+		if errors.Is(err, errUserNotFound) {
+			return 0, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: fmt.Sprintf("user %q does not exist", username)}
+		}
+		return 0, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("look up user %q: %v", username, err)}
 	}
 	uidMin := readUIDMin()
 	if uid != *expected {
@@ -243,13 +250,24 @@ func verifyOwnedUser(ctx context.Context, username string, expected *uint32) (ui
 	return uid, nil
 }
 
+// errUserNotFound is returned by currentOwnedUID only when id ran and reported
+// that the account does not exist.
+var errUserNotFound = errors.New("user not found")
+
 var currentOwnedUID = func(ctx context.Context, username string) (uint32, error) {
 	uidOutput, err := execCommandContext(ctx, "id", "-u", username).Output()
 	if err != nil {
-		return 0, err
+		var exitErr *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return 0, errUserNotFound
+		}
+		return 0, fmt.Errorf("id -u: %w", err)
 	}
 	uid, err := strconv.ParseUint(strings.TrimSpace(string(uidOutput)), 10, 32)
-	return uint32(uid), err
+	if err != nil {
+		return 0, fmt.Errorf("parse id output: %w", err)
+	}
+	return uint32(uid), nil
 }
 
 func readUIDMin() uint32 {
