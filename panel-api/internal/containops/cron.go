@@ -31,13 +31,21 @@ func containCron(ctx context.Context, d Deps, user *models.User, e Effects) []st
 	if !e.Cron {
 		return nil
 	}
+	var warns []string
 	if d.HoldCron == nil {
-		return []string{"cron_hold_skipped: not wired"}
+		warns = append(warns, "cron_hold_skipped: not wired")
+	} else {
+		warns = append(warns, d.HoldCron(ctx, user.ID, *user.Username)...)
 	}
-	return d.HoldCron(ctx, user.ID, *user.Username)
+	// The account's background workers stop with its cron; one missing seam
+	// must not skip the other.
+	if d.HoldWorkers == nil {
+		return append(warns, "worker_hold_skipped: not wired")
+	}
+	return append(warns, d.HoldWorkers(ctx, user.ID, *user.Username)...)
 }
 
-// releaseCron starts the account's old root cron jobs again when the release
+// releaseCron starts the account's old root cron jobs and background workers again when the release
 // cleared the cron effect and nothing else holds them: not a suspension, not
 // a cron containment. User-manager timers come back through the reconciler.
 func releaseCron(ctx context.Context, d Deps, user *models.User, e *Effects) []string {
@@ -62,10 +70,16 @@ func releaseCron(ctx context.Context, d Deps, user *models.User, e *Effects) []s
 	if u.Suspended {
 		return nil
 	}
+	var warns []string
 	if d.ReleaseRootCron == nil {
-		return []string{"cron_root_release_skipped: not wired"}
+		warns = append(warns, "cron_root_release_skipped: not wired")
+	} else {
+		warns = append(warns, d.ReleaseRootCron(ctx, user.ID)...)
 	}
-	return d.ReleaseRootCron(ctx, user.ID)
+	if d.ReleaseWorkers == nil {
+		return append(warns, "worker_release_skipped: not wired")
+	}
+	return append(warns, d.ReleaseWorkers(ctx, user.ID)...)
 }
 
 // CronHeldFunc adapts CronHeld to the func suspendops.Deps.CronContained

@@ -606,6 +606,8 @@ func (u cronStubUsers) FindByID(_ context.Context, id string) (*models.User, err
 type cronCalls struct {
 	hold    []string
 	release []string
+	wHold   []string
+	wRel    []string
 }
 
 func cronDeps(repo repository.AccountContainmentRepository, users UsersRepo, c *cronCalls) Deps {
@@ -620,6 +622,14 @@ func cronDeps(repo repository.AccountContainmentRepository, users UsersRepo, c *
 		ReleaseRootCron: func(_ context.Context, id string) []string {
 			c.release = append(c.release, id)
 			return []string{"cron_root_release_failed: y"}
+		},
+		HoldWorkers: func(_ context.Context, id, name string) []string {
+			c.wHold = append(c.wHold, id+"/"+name)
+			return []string{"worker_hold_failed: z"}
+		},
+		ReleaseWorkers: func(_ context.Context, id string) []string {
+			c.wRel = append(c.wRel, id)
+			return []string{"worker_release_failed: w"}
 		},
 	}
 }
@@ -745,5 +755,118 @@ func TestRelease_CronWithoutUsersReaderTrustsTheCallersCopy(t *testing.T) {
 		if got, want := len(c.release), map[bool]int{false: 1, true: 0}[suspended]; got != want {
 			t.Errorf("suspended=%v: ReleaseRootCron calls = %d, want %d", suspended, got, want)
 		}
+	}
+}
+
+func TestContain_CronHoldsWorkersAfterTheTimers(t *testing.T) {
+	u := mustUser("alice", 1001, false)
+	var c cronCalls
+	d := cronDeps(newMemContainmentRepo(), nil, &c)
+	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "r", Source: "manual", Effects: Effects{Cron: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.wHold, []string{"user_alice/alice"}) {
+		t.Errorf("HoldWorkers calls = %v", c.wHold)
+	}
+	var got []string
+	for _, w := range res.Warnings {
+		if w == "cron_hold_failed: x" || w == "worker_hold_failed: z" {
+			got = append(got, w)
+		}
+	}
+	if !reflect.DeepEqual(got, []string{"cron_hold_failed: x", "worker_hold_failed: z"}) {
+		t.Errorf("warnings = %v", res.Warnings)
+	}
+}
+
+func TestContain_NoCronEffectDoesNotHoldWorkers(t *testing.T) {
+	var c cronCalls
+	d := cronDeps(newMemContainmentRepo(), nil, &c)
+	if _, err := Contain(context.Background(), d, mustUser("alice", 1001, false), ContainRequest{Reason: "r", Source: "manual", Effects: Effects{Egress: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.wHold) != 0 || len(c.hold) != 0 {
+		t.Errorf("hold called: workers %v cron %v", c.wHold, c.hold)
+	}
+}
+
+func TestContain_WorkersNotWiredWarns(t *testing.T) {
+	d := cronDeps(newMemContainmentRepo(), nil, &cronCalls{})
+	d.HoldWorkers = nil
+	res, err := Contain(context.Background(), d, mustUser("alice", 1001, false), ContainRequest{Reason: "r", Source: "manual", Effects: Effects{Cron: true}})
+	if err != nil || !slices.Contains(res.Warnings, "worker_hold_skipped: not wired") {
+		t.Errorf("err %v warnings %v", err, res.Warnings)
+	}
+}
+
+func TestContain_MissingCronSeamStillHoldsWorkers(t *testing.T) {
+	var c cronCalls
+	d := cronDeps(newMemContainmentRepo(), nil, &c)
+	d.HoldCron = nil
+	res, err := Contain(context.Background(), d, mustUser("alice", 1001, false), ContainRequest{Reason: "r", Source: "manual", Effects: Effects{Cron: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.wHold) != 1 || !slices.Contains(res.Warnings, "cron_hold_skipped: not wired") {
+		t.Errorf("workers %v warnings %v", c.wHold, res.Warnings)
+	}
+}
+
+func TestRelease_WorkersFollowRootCronGating(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		row     *models.AccountContainment
+		effects *Effects
+		susp    bool
+		repo    func(repository.AccountContainmentRepository) repository.AccountContainmentRepository
+		want    int
+	}{
+		{"release all", &models.AccountContainment{Cron: true}, nil, false, nil, 1},
+		{"cron effect", &models.AccountContainment{Cron: true}, &Effects{Cron: true}, false, nil, 1},
+		{"other effect, cron stays held", &models.AccountContainment{Cron: true, Egress: true}, &Effects{Egress: true}, false, nil, 0},
+		{"suspended", &models.AccountContainment{Cron: true}, &Effects{Cron: true}, true, nil, 0},
+		{"containment unreadable", &models.AccountContainment{Cron: true}, &Effects{Cron: true}, false,
+			func(r repository.AccountContainmentRepository) repository.AccountContainmentRepository {
+				return errGetRepo{r.(*memContainmentRepo)}
+			}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := mustUser("alice", 1001, false)
+			u.Suspended = tc.susp
+			repo := newMemContainmentRepo()
+			tc.row.UserID = u.ID
+			repo.rows[u.ID] = tc.row
+			var c cronCalls
+			var rr repository.AccountContainmentRepository = repo
+			if tc.repo != nil {
+				rr = tc.repo(rr)
+			}
+			d := cronDeps(rr, cronStubUsers{u.ID: u}, &c)
+			res, err := Release(context.Background(), d, u, tc.effects)
+			if tc.name == "containment unreadable" {
+				_ = err // the release itself may fail on the read; only the workers matter here
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.wRel) != tc.want {
+				t.Errorf("ReleaseWorkers calls = %v, want %d", c.wRel, tc.want)
+			}
+			if tc.want == 1 && !slices.Contains(res.Warnings, "worker_release_failed: w") {
+				t.Errorf("warnings = %v", res.Warnings)
+			}
+		})
+	}
+}
+
+func TestRelease_WorkersNotWiredWarns(t *testing.T) {
+	u := mustUser("alice", 1001, false)
+	repo := newMemContainmentRepo()
+	repo.rows[u.ID] = &models.AccountContainment{UserID: u.ID, Cron: true}
+	d := cronDeps(repo, cronStubUsers{u.ID: u}, &cronCalls{})
+	d.ReleaseWorkers = nil
+	res, err := Release(context.Background(), d, u, &Effects{Cron: true})
+	if err != nil || !slices.Contains(res.Warnings, "worker_release_skipped: not wired") {
+		t.Errorf("err %v warnings %v", err, res.Warnings)
 	}
 }

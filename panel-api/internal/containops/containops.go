@@ -86,6 +86,11 @@ type Deps struct {
 	// (suspendops.ReleaseRootCron). Called only when neither a suspension nor
 	// a cron containment still holds them.
 	ReleaseRootCron func(ctx context.Context, userID string) []string
+	// HoldWorkers stops the account's background workers (workerops.HoldWorkers).
+	HoldWorkers func(ctx context.Context, userID, username string) []string
+	// ReleaseWorkers applies them again (workerops.ReleaseWorkers), which starts
+	// nothing while a suspension or a cron containment still holds.
+	ReleaseWorkers func(ctx context.Context, userID string) []string
 	// DockerStop / DockerStart carry the Docker effect (see docker.go).
 	DockerStop  func(ctx context.Context, userID string) []string
 	DockerStart func(ctx context.Context, userID string) []string

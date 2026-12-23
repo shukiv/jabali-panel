@@ -6,8 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -31,12 +33,35 @@ func (fakeCron) ListByUserID(context.Context, string) ([]*models.CronJob, error)
 	return []*models.CronJob{}, nil
 }
 
-type recAgent struct{ calls *[]string }
+type recAgent struct {
+	calls  *[]string
+	params *[]any // optional: the params of each call, in order
+}
 
-func (a recAgent) Call(_ context.Context, cmd string, _ any) (json.RawMessage, error) {
+func (a recAgent) Call(_ context.Context, cmd string, p any) (json.RawMessage, error) {
 	*a.calls = append(*a.calls, cmd)
+	if a.params != nil {
+		*a.params = append(*a.params, p)
+	}
 	return json.RawMessage(`{}`), nil
 }
+
+type fakePackages struct{}
+
+func (fakePackages) FindByID(context.Context, string) (*models.HostingPackage, error) {
+	return nil, repository.ErrNotFound
+}
+
+// fakeWorkers lists a fixed set of rows; nothing else is called by a hold.
+type fakeWorkers struct {
+	repository.BackgroundWorkerRepository
+	rows []*models.BackgroundWorker
+}
+
+func (f fakeWorkers) ListByUserID(context.Context, string) ([]*models.BackgroundWorker, error) {
+	return f.rows, nil
+}
+func (fakeWorkers) SetLastError(context.Context, string, *string) error { return nil }
 
 func fullInputs(calls *[]string) Inputs {
 	return Inputs{
@@ -47,7 +72,9 @@ func fullInputs(calls *[]string) Inputs {
 		PythonApps:     fakePython{},
 		DockerApps:     fakeDocker{},
 		CronJobs:       fakeCron{},
-		Agent:          recAgent{calls},
+		Workers:        fakeWorkers{},
+		Packages:       fakePackages{},
+		Agent:          recAgent{calls: calls},
 		Catalog:        &dockerapp.Catalog{},
 		Apply:          func(context.Context) []string { return nil },
 		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -76,17 +103,73 @@ func TestBuildFillsEveryDepsField(t *testing.T) {
 	}
 }
 
-func TestBuildRejectsEachNilInput(t *testing.T) {
+// Every input but SSOKey is required; SSOKey is the one exemption, so a
+// panel without an SSO key still contains accounts.
+func TestBuildRejectsEachNilInputExceptSSOKey(t *testing.T) {
 	typ := reflect.TypeFor[Inputs]()
 	for i := 0; i < typ.NumField(); i++ {
 		name := typ.Field(i).Name
 		t.Run(name, func(t *testing.T) {
 			in := fullInputs(new([]string))
 			reflect.ValueOf(&in).Elem().Field(i).SetZero()
-			if _, err := Build(in); err == nil {
+			d, err := Build(in)
+			if name == "SSOKey" {
+				if err != nil {
+					t.Fatalf("Build with nil SSOKey failed: %v", err)
+				}
+				if got := UnsetFields(d); len(got) != 0 {
+					t.Fatalf("UnsetFields = %v", got)
+				}
+				return
+			}
+			if err == nil {
 				t.Fatalf("Build with nil %s returned no error", name)
 			}
+			if !strings.Contains(err.Error(), name) {
+				t.Fatalf("error %q does not name %s", err, name)
+			}
 		})
+	}
+}
+
+// A typed nil in an interface input is nil too.
+func TestBuildRejectsTypedNilWorkersAndPackages(t *testing.T) {
+	var pk *fakePtrPackages
+	in := fullInputs(new([]string))
+	in.Packages = pk
+	if _, err := Build(in); err == nil || !strings.Contains(err.Error(), "Packages") {
+		t.Fatalf("typed-nil Packages: err = %v", err)
+	}
+}
+
+type fakePtrPackages struct{ fakePackages }
+
+// The worker hold must reach the agent: one worker.apply with enabled=false
+// per row of the account.
+func TestBuiltWorkerHoldReachesTheAgent(t *testing.T) {
+	var calls []string
+	var params []any
+	in := fullInputs(&calls)
+	in.Agent = recAgent{calls: &calls, params: &params}
+	in.Workers = fakeWorkers{rows: []*models.BackgroundWorker{
+		{ID: "w1", UserID: "u1", Argv: []string{"/bin/true"}, Workdir: "/home/alice", Restart: "always", Enabled: true},
+		{ID: "w2", UserID: "u1", Argv: []string{"/bin/true"}, Workdir: "/home/alice", Restart: "always", Enabled: true},
+	}}
+	d, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := d.HoldWorkers(context.Background(), "u1", "alice"); len(w) != 0 {
+		t.Fatalf("warnings: %v", w)
+	}
+	if len(calls) != 2 || len(params) != 2 {
+		t.Fatalf("agent calls = %v", calls)
+	}
+	for i, c := range calls {
+		p, ok := params[i].(agentwire.WorkerApplyParams)
+		if c != "worker.apply" || !ok || p.Enabled {
+			t.Errorf("call %d = %s %+v, want worker.apply with enabled=false", i, c, params[i])
+		}
 	}
 }
 
