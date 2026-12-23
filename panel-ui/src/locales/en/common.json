@@ -2566,5 +2566,51 @@
       "restored": "Restored",
       "removed": "Removed"
     }
+  },
+  "containment": {
+    "title": "Contain account: {{user}}",
+    "action": {
+      "contain": "Contain account",
+      "manage": "Containment",
+      "badge": "Contained"
+    },
+    "reason": "Reason",
+    "reason_placeholder": "Why is this account being contained?",
+    "effect": {
+      "egress": "Block outbound traffic",
+      "cron": "Stop cron jobs",
+      "mail": "Hold outgoing mail",
+      "site_offline": "Take sites offline",
+      "docker": "Stop Docker apps"
+    },
+    "effect_help": {
+      "egress": "The account's processes may reach only loopback and the DNS resolvers. All other outbound connections are dropped.",
+      "cron": "The account's cron jobs are taken off the server, running jobs are stopped and a manual run is refused. The jobs keep their settings.",
+      "mail": "Sending from the account's addresses is refused. Reading mail and inbound delivery go on.",
+      "site_offline": "The account's domains are turned off and its apps are stopped. Files and databases stay as they are.",
+      "docker": "The account's Docker apps are stopped and can't be started while this is on."
+    },
+    "docker_note": "A Docker app's own traffic is not contained by the outbound block, which is why stopping Docker apps is offered here.",
+    "mail_note": "Forwarders and autoresponders of the account's domains also stop sending while mail is contained.",
+    "submit": "Contain account",
+    "source": "Source",
+    "source_manual": "Manual",
+    "source_auto": "Automatic",
+    "by": "Contained by",
+    "since": "Contained at",
+    "event": "Malware event",
+    "quarantine": "Quarantined file",
+    "effects": "Active effects",
+    "release_title": "Release",
+    "release_help": "Tick the effects to release. With none ticked, every effect is released.",
+    "release": "Release",
+    "release_confirm": "Release this account?",
+    "add_title": "Add effects",
+    "add": "Add effects",
+    "apply_pending": "The outbound, DNS and mail holds are still being applied in the background. They take effect shortly.",
+    "error": {
+      "unavailable": "Containment is not available on this server",
+      "failed": "The request failed. Try again."
+    }
   }
 }

@@ -11,7 +11,7 @@ import { useState } from "react";
 import { useTabParam } from "../../../hooks/useTabParam";
 import { Badge, Button, Card, Input, Segmented, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
-import { ContainerOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, GlobalOutlined, LoginOutlined, MailOutlined, PauseCircleOutlined, PlayCircleOutlined, SafetyOutlined, SaveOutlined, SearchOutlined, TeamOutlined } from "@icons";
+import { ContainerOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, GlobalOutlined, LockOutlined, LoginOutlined, MailOutlined, PauseCircleOutlined, PlayCircleOutlined, SafetyOutlined, SaveOutlined, SearchOutlined, TeamOutlined } from "@icons";
 import { RowActions, type RowAction } from "../../../components/RowActions";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -34,6 +34,7 @@ import { UserReset2FAAction } from "./UserReset2FAAction";
 import { UserResetPasswordAction } from "./UserResetPasswordAction";
 import { UserSuspendAction } from "./UserSuspendAction";
 import { UserRenameAction } from "./UserRenameAction";
+import { ContainAccountDrawer } from "./ContainAccountDrawer";
 import { AdminSessionsPage } from "../sessions/AdminSessionsPage";
 import { Timestamp } from "../../../components/Timestamp";
 
@@ -48,6 +49,8 @@ type User = {
   is_reseller?: boolean;
   parent_username?: string | null;
   suspended?: boolean;
+  // The account has a containment record (GET /users).
+  contained?: boolean;
   suspended_at?: string | null;
   suspend_reason?: string;
   // Hosting package the user is provisioned against; NULL for admins.
@@ -104,6 +107,7 @@ function UserRowActions({
   const [suspendOpen, setSuspendOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [containOpen, setContainOpen] = useState(false);
 
   // ADR-0128 — start act-as, then full-reload into the user shell so /me
   // (now carrying the grant header) returns the target and every admin-scoped
@@ -152,6 +156,17 @@ function UserRowActions({
           },
         ]
       : []),
+    ...(!user.is_admin
+      ? [
+          {
+            key: "contain",
+            label: user.contained ? t("containment.action.manage") : t("containment.action.contain"),
+            icon: <LockOutlined />,
+            danger: !user.contained,
+            onClick: () => setContainOpen(true),
+          },
+        ]
+      : []),
     { key: "delete", label: t("users.actions.delete"), icon: <DeleteOutlined />, danger: true, onClick: () => setDeleteOpen(true) },
   ];
 
@@ -186,6 +201,14 @@ function UserRowActions({
           userLabel={userLabel(user)}
           open={renameOpen}
           onClose={() => setRenameOpen(false)}
+        />
+      )}
+      {!user.is_admin && (
+        <ContainAccountDrawer
+          userId={user.id}
+          userLabel={userLabel(user)}
+          open={containOpen}
+          onClose={() => setContainOpen(false)}
         />
       )}
       <UserDeleteAction
@@ -313,6 +336,7 @@ function UsersShellTable({
                 {v || record.id.substring(0, 8)}
               </Link>
               {record.is_reseller && <Tag color="blue">Reseller</Tag>}
+              {record.contained && <Tag color="red">{t("containment.action.badge")}</Tag>}
             </Space>
             {record.parent_username && <Typography.Text type="secondary">→ {record.parent_username}</Typography.Text>}
           </Space>

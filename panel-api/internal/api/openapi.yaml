@@ -8821,7 +8821,7 @@ paths:
       responses:
         "200":
           description: The users
-          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: "#/components/schemas/User" } }, total: { type: integer }, page: { type: integer }, page_size: { type: integer } } } } }
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { allOf: [ { $ref: "#/components/schemas/User" }, { type: object, properties: { contained: { type: boolean, description: "The account has a containment record. Display only." } } } ] } }, total: { type: integer }, page: { type: integer }, page_size: { type: integer } } } } }
     post:
       tags: [Users]
       summary: Create user
