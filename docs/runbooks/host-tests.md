@@ -52,13 +52,19 @@ state, so as root they fail for reasons that have nothing to do with the code.
    package folder of that source copy.
 
 3. **Copy `commands.test`, `src.tgz` and `ci-skip-names.txt`** to the server,
-   then run as root:
+   then run as root. Create a throwaway tenant first, so the two tests that
+   need an existing hosting account run too. Keep the default umask (022):
+   several tests check the modes of the folders they create.
 
    ```
    mkdir -p /root/ht/src && tar -xzf /root/ht/src.tgz -C /root/ht/src
+   T=ht$(head -c3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+   ( umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > /root/ht/tpw )
+   jabali user create --username "$T" --password-stdin < /root/ht/tpw
    cd /root/ht/src/panel-agent/internal/commands
    RUN=$(paste -sd'|' /root/ht/ci-skip-names.txt)
-   JABALI_ALLOW_HOST_MUTATION=1 /root/ht/commands.test -test.v -test.count=1 \
+   JABALI_ALLOW_HOST_MUTATION=1 JABALI_TEST_TENANT="$T" JABALI_FMTEST_USER="$T" \
+     /root/ht/commands.test -test.v -test.count=1 \
      -test.timeout 50m -test.run "^(${RUN})$" > /root/ht/host-tests.log 2>&1
    echo "rc=$?"
    grep -c -- '^--- PASS' /root/ht/host-tests.log
@@ -78,14 +84,15 @@ state, so as root they fail for reasons that have nothing to do with the code.
 ### What still skips, and where it runs
 
 Run as root on the nspawn test server (no quotas, AppArmor, auditd or
-Docker), these still skip with the variable set. The reasons are the tests'
+Docker), these skip with the variable set. The two tenant tests run once
+step 3's tenant is set; the rest still skip. The reasons are the tests'
 own skip messages:
 
 | Tests | Why they skip there | Where they run |
 |---|---|---|
 | 16 FTP tests: `TestFtpAccountCreate_*`, `TestFtpAccountDelete_*`, `TestFtpAccountList_*`, `TestFtpAccountSetPassword_*`, `TestFtpReownOrphans_*`, `TestReownDeletedAccountFiles_*` | they need a regular user (uid 1000 or more, home under `/home`) and refuse root | GitHub CI, whose runner is a regular user; they have no host guard. Generate the list as a regular user and they are not in it |
-| `TestFtpAccountLifecycle_Host` | as root it needs `JABALI_TEST_TENANT=<an existing tenant>` | the test server, once a tenant is created for it (not run yet) |
-| `TestFilesWriteHandler_NewFileGroupWwwData` | it needs `JABALI_FMTEST_USER=<an existing hosting user>`, root and the `www-data` group | the test server, once a tenant is created for it (not run yet) |
+| `TestFtpAccountLifecycle_Host` | as root it needs `JABALI_TEST_TENANT=<an existing tenant>` | the test server, with the tenant from step 3 |
+| `TestFilesWriteHandler_NewFileGroupWwwData` | it needs `JABALI_FMTEST_USER=<an existing hosting user>`, root and the `www-data` group | the test server, with the tenant from step 3 |
 | `TestPgReown_RealPostgres`, `..._DatabaseWithEventTriggersIsLeftAlone`, `..._TenantFunctionsNeverRunAsSuperuser` | `JABALI_TEST_PG_BIN` must name a folder of PostgreSQL binaries | any machine with PostgreSQL installed |
 | `TestHomeOwnership_PutsBackWhatItSaved`, `TestHomeOwnership_NeverPutsBackAnotherOwner`, `TestAccountRestore_HomeKeepsItsOwnerAndMode` | the user running them has no supplementary group (root there has none) | as a user that belongs to a second group |
 | `TestDomain{Create,Delete,Enable,Disable}Handler_RequiresRootNginx`, `TestNginx{Test,Reload}Handler_Success` | an unconditional `t.Skip("requires root + nginx")` | nowhere: placeholders |
@@ -101,3 +108,8 @@ tests generated as root (so the 16 FTP tests were in it): 84 PASS, 0 FAIL,
 is among the passes: it creates a throwaway account with files and units,
 deletes it through the agent, and checks that an account created later with
 the same name finds none of them.
+
+A later run with step 3's tenant set and a list of 113 (the four slice tests
+no longer need the guard): 82 PASS, 0 FAIL, 31 SKIP. A first try of it with
+`umask 077` left on failed two mode checks ("mode 700, want 755"); that is
+the umask, not the code.
