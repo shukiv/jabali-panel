@@ -28,7 +28,7 @@ func phpOpcacheResetHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "malformed JSON body"}
 	}
-	if !phpPoolUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username format"}
 	}
 	// The slug becomes a systemd instance name — validate as a safe path/instance

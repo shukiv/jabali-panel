@@ -36,7 +36,7 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 
 	// Validate username format.
-	if !phpPoolUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: "invalid username format",

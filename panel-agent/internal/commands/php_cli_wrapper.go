@@ -33,6 +33,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // userCLIPHPBinDir returns the per-user wrapper bin dir for a username.
@@ -114,7 +116,7 @@ func ensureRootDir(dir string) error {
 // header). A user without a root-owned /home/<user> directory (no home, or a
 // tenant-writable/symlinked home) is refused rather than written into.
 func ensureUserCLIPHP(username, version string) error {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return fmt.Errorf("ensureUserCLIPHP: invalid username %q", username)
 	}
 	if _, err := lookupOSUser(username); err != nil {
@@ -352,7 +354,7 @@ func replaceCLISymlink(link, target string) error {
 // Removes only the `php` symlink (and only if it IS a symlink), leaving an
 // empty .jabali/bin behind harmlessly.
 func removeUserCLIPHP(username string) error {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return fmt.Errorf("removeUserCLIPHP: invalid username %q", username)
 	}
 	link := filepath.Join(userCLIPHPBinDir(username), "php")

@@ -47,7 +47,7 @@ func userLimitsClearHandler(ctx context.Context, params json.RawMessage) (any, e
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid username %q", p.Username),

@@ -37,6 +37,7 @@ import (
 	"strings"
 	"syscall"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
@@ -90,8 +91,8 @@ func backupRestoreSelectiveHandler(ctx context.Context, raw json.RawMessage) (an
 	// destination path, where a "../" component would turn a root rsync
 	// --delete into an arbitrary-directory mirror. Every sibling backup
 	// handler already validates with this same regex.
-	if !backupUsernameRE.MatchString(p.TargetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if !agentwire.IsAccountUsername(p.TargetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 	if len(p.Databases) == 0 && !p.RestoreHome && len(p.Mailboxes) == 0 && len(p.Domains) == 0 {
 		return nil, bkInvalidArg("select at least one database, mailbox, domain, and/or home")

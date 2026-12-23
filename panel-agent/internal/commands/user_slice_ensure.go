@@ -16,10 +16,6 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
-// userSliceUsernameRegex validates the strict username format: ^[a-z][a-z0-9_-]{0,31}$
-// (no leading underscore, unlike the general POSIX regex)
-var userSliceUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-
 // userSliceEnsureParams is the input shape for user.slice.ensure.
 type userSliceEnsureParams struct {
 	Username string `json:"username"`
@@ -68,12 +64,11 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Validate username format: ^[a-z][a-z0-9_-]{0,31}$
-	// (note: slightly stricter than usernameRegex which allows leading _)
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	// Validate username format: ^[a-z_][a-z0-9_-]{0,31}$
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
-			Message: fmt.Sprintf("invalid username %q: must match ^[a-z][a-z0-9_-]{0,31}$", p.Username),
+			Message: fmt.Sprintf("invalid username %q: must match ^[a-z_][a-z0-9_-]{0,31}$", p.Username),
 		}
 	}
 

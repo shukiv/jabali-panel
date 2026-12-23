@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // nextcloud_nginx.go — the per-install nginx drop-in for Nextcloud
@@ -163,8 +165,8 @@ func domainFPMPool(domain, osUser string) (fpmPool, error) {
 			return fpmPool{}, fmt.Errorf("unexpected PHP version directory %q", ver)
 		}
 		return fpmPool{Socket: socket, PHPVersion: ver}, nil
-	case strings.HasPrefix(slug, osUser+"-php"):
-		ver := strings.TrimPrefix(slug, osUser+"-php")
+	case agentwire.PoolSlugOwnedBy(slug, osUser):
+		ver, _ := agentwire.PoolSlugVersion(slug, osUser)
 		if _, _, ok := splitPHPVersion(ver); !ok {
 			return fpmPool{}, fmt.Errorf("unexpected pool slug %q", slug)
 		}

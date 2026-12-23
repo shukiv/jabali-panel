@@ -1,16 +1,11 @@
 package agentwire
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
 const (
 	userSlicePrefix = "jabali-user-"
 	userSliceSuffix = ".slice"
 )
-
-var userSliceNameRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // UserSliceName returns "jabali-user-<u>.slice" with every "-" in u written
 // as `\x2d`. systemd reads a raw "-" in a slice name as nesting, so it is escaped.
@@ -31,7 +26,7 @@ func ParseUserSliceName(name string) (username string, ok bool) {
 		return "", false
 	}
 	u := strings.ReplaceAll(mid, `\x2d`, "-")
-	if strings.Contains(u, `\`) || !userSliceNameRE.MatchString(u) {
+	if strings.Contains(u, `\`) || !IsAccountUsername(u) {
 		return "", false
 	}
 	return u, true

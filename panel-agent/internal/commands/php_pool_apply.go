@@ -134,15 +134,11 @@ type phpPoolSpecTemplate struct {
 // phpVersionRegex validates PHP version format: X.Y where X and Y are digits.
 var phpVersionRegex = regexp.MustCompile(`^\d+\.\d+$`)
 
-// phpPoolUsernameRegex validates PHP pool username format: must start with lowercase
-// letter, contain only lowercase letters, digits, underscores, max 32 chars.
-var phpPoolUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-
 // phpPoolSlugRegex validates a pool slug (GH #329). Superset of the username
 // regex that also permits the "-php<X.Y>" versioned suffix (dot + hyphen).
 // Panel constructs slugs as "<user>-php<version>"; the regex is defense in
 // depth against a malformed slug ever reaching a filesystem path.
-var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
+var phpPoolSlugRegex = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,79}$`)
 
 // adminValueAllowlist is the set of allowed php_admin_value directives. The
 // list lives in internal/phpinidirectives, which panel-api checks too before
@@ -503,7 +499,7 @@ func checkUserHomeExists(username string) *agentwire.AgentError {
 // only the last component is created (Mkdir, never a missing home) and the
 // owner is set with Lchown.
 func ensureUserLogsDir(username string) (string, error) {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return "", fmt.Errorf("invalid username %q", username)
 	}
 	u, err := lookupOSUser(username)
@@ -578,7 +574,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Validate username.
-	if !phpPoolUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: "invalid username format",

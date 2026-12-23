@@ -26,10 +26,6 @@ import (
 // security_malware.go (Crockford base32, 26 chars).
 var ulidRE = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 
-// backupUsernameRE mirrors usernameRE in security_malware.go. Linux
-// username constraint, used to build /home/<u> paths.
-var backupUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-
 // backupDomainNameRE constrains a domain name that flows into a restic --include
 // path + rsync destination (GH #1359 per-domain docroot restore): lowercase DNS
 // labels only, so no '/', '..', or leading '-' can escape ~/domains/<domain>.

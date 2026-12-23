@@ -39,11 +39,11 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Validate username format: ^[a-z][a-z0-9_-]{0,31}$
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	// Validate username format: ^[a-z_][a-z0-9_-]{0,31}$
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
-			Message: fmt.Sprintf("invalid username %q: must match ^[a-z][a-z0-9_-]{0,31}$", p.Username),
+			Message: fmt.Sprintf("invalid username %q: must match ^[a-z_][a-z0-9_-]{0,31}$", p.Username),
 		}
 	}
 
@@ -109,7 +109,12 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		return removed
 	}
 
+	sliceLimits := filepath.Join(sliceUnitPath+".d", "limits.conf")
 	sliceRemoved := remove(sliceUnitPath)
+	if remove(sliceLimits) {
+		sliceRemoved = true
+	}
+	removeEmptyDir(sliceUnitPath + ".d")
 	fpmDropinRemoved := remove(fpmDropinPath)
 	if fpmDropinRemoved {
 		removeEmptyDir(fpmDropinDir)

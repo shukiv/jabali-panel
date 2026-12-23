@@ -62,7 +62,7 @@ type sendmailCredEnsureResponse struct {
 }
 
 func validateSendmailTarget(username, domain string) (*user.User, error) {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
 	}
 	if !sendmailDomainRe.MatchString(domain) || strings.Contains(domain, "..") {
@@ -149,7 +149,7 @@ func sendmailCredRemoveHandler(ctx context.Context, params json.RawMessage) (any
 	}
 	// The user may already be deleted when the domain cascade runs — validate
 	// shapes only, don't require the OS user to still exist.
-	if !phpPoolUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username"}
 	}
 	if !sendmailDomainRe.MatchString(p.Domain) || strings.Contains(p.Domain, "..") {

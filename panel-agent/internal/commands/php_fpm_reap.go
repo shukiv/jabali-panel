@@ -22,11 +22,12 @@ var systemReservedFPMSlugs = map[string]bool{
 }
 
 // poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
-// username: usernames cannot contain "-" or "." (phpPoolUsernameRegex), so the
-// split is unambiguous. An optional "-php<X.Y>" is a versioned master; an
+// username, the shortest prefix that leaves a valid tail, so "<user>-php<X.Y>"
+// splits at the version. An optional "-php<X.Y>" is a versioned master; an
 // optional "-s<ULID>" is a dedicated per-site master (ULID lowercase, Crockford
-// alphabet, which the panel writes).
-var poolSlugRE = regexp.MustCompile(`^([a-z][a-z0-9_]{0,31})(?:-php[0-9]+\.[0-9]+)?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
+// alphabet, which the panel writes). shortcut: a username that itself ends in
+// "-s<26 ULID chars>" reads as a dedicated master of its prefix.
+var poolSlugRE = regexp.MustCompile(`^([a-z_][a-z0-9_-]{0,31}?)(?:-php[0-9]+\.[0-9]+)?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
 
 // usernameForSlug returns the owning username for a pool slug. "alice",
 // "alice-php8.2" and "alice-php8.2-s<ULID>" all map to "alice". A slug outside
@@ -136,7 +137,9 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 // (GH #686: the stale version-pin file otherwise inflated the PHP Manager
 // "FPM workers" count).
 func reapUserFPMPools(ctx context.Context, username string) {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	// A name that parses as another owner's dedicated master ("a-s<ULID>") is
+	// refused: reaping it would tear down that owner's pool.
+	if !agentwire.IsAccountUsername(username) || usernameForSlug(username) != username {
 		return
 	}
 	// Default pool.

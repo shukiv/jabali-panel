@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpbasedir"
 )
 
@@ -106,7 +107,7 @@ func poolOpenBasedirForVhost(p *domainCreateParams) (string, error) {
 		slug = s
 	}
 	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") ||
-		(slug != p.Username && !strings.HasPrefix(slug, p.Username+"-php")) {
+		!agentwire.PoolSlugOwnedBy(slug, p.Username) {
 		return "", fmt.Errorf("pool slug %q does not belong to user %q", slug, p.Username)
 	}
 	matches, _ := filepath.Glob(filepath.Join(poolConfDirGlob, "jabali-"+slug+".conf"))

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -61,8 +62,8 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	if !ulidRE.MatchString(req.UserID) {
 		return nil, bkInvalidArg("user_id must be a 26-char ULID")
 	}
-	if !backupUsernameRE.MatchString(req.Username) {
-		return nil, bkInvalidArg("username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if !agentwire.IsAccountUsername(req.Username) {
+		return nil, bkInvalidArg("username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 	for _, mb := range req.Mailboxes {
 		local, domain, ok := splitMailbox(mb)

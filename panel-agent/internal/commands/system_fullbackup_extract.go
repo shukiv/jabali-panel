@@ -115,7 +115,7 @@ func containerInnerArchives(stage string, man fullContainerManifest) (users []ex
 			}
 			continue
 		}
-		if !backupUsernameRE.MatchString(e.Username) {
+		if !agentwire.IsAccountUsername(e.Username) {
 			continue
 		}
 		inner := filepath.Join(stage, "users", e.Username+".tar.zst")

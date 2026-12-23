@@ -42,7 +42,7 @@ func userSliceStatusHandler(ctx context.Context, params json.RawMessage) (any, e
 	// malicious caller passing "$(rm -rf /)" as a username and having it
 	// interpolated into unit names. This is defence-in-depth; the regex
 	// prevents path characters that systemd wouldn't accept anyway.
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid username %q", p.Username),
