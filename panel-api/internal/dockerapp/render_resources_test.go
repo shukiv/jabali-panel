@@ -1,6 +1,7 @@
 package dockerapp
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,20 @@ func TestRender_AcceptsValidResourceValues(t *testing.T) {
 	}
 	if out, err := renderWithResources(t, "1024", ""); err != nil || !strings.Contains(out, "1024m") {
 		t.Errorf(`memory "1024" must become 1024m: %v`, err)
+	}
+}
+
+func TestValidateResourceValues_WrapsSentinel(t *testing.T) {
+	for _, tc := range []struct{ mem, cpu, want string }{
+		{"2 g", "", "2 g"},
+		{"", "1,5", "1,5"},
+	} {
+		err := ValidateResourceValues(tc.mem, tc.cpu)
+		if !errors.Is(err, ErrInvalidResources) {
+			t.Fatalf("(%q,%q): err %v, want ErrInvalidResources", tc.mem, tc.cpu, err)
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("(%q,%q): err %q does not name the value", tc.mem, tc.cpu, err)
+		}
 	}
 }

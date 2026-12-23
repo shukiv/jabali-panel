@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -45,15 +46,18 @@ var (
 	validCPULimitRe    = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 )
 
+// ErrInvalidResources marks a memory or cpu limit the renderer refuses.
+var ErrInvalidResources = errors.New("invalid resource limits")
+
 // ValidateResourceValues reports whether a memory and a cpu limit are safe to
 // render. Empty means "no limit set" and is allowed; a value of zero is not
 // (docker may read 0 as unlimited). Render and the HTTP doors share it.
 func ValidateResourceValues(memory, cpu string) error {
 	if memory != "" && (!validMemoryLimitRe.MatchString(memory) || !positiveNumber(memory)) {
-		return fmt.Errorf("invalid memory limit %q", memory)
+		return fmt.Errorf("%w: invalid memory limit %q", ErrInvalidResources, memory)
 	}
 	if cpu != "" && (!validCPULimitRe.MatchString(cpu) || !positiveNumber(cpu)) {
-		return fmt.Errorf("invalid cpu limit %q", cpu)
+		return fmt.Errorf("%w: invalid cpu limit %q", ErrInvalidResources, cpu)
 	}
 	return nil
 }
