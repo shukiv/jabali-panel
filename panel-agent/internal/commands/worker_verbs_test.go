@@ -54,6 +54,11 @@ func TestWorkerRemove(t *testing.T) {
 		}
 	}
 
+	// A pending marker goes with them.
+	if err := os.WriteFile(filepath.Join(env.specDir, workerJob2+".pending"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// Again, with systemd saying the unit is gone: done, nothing removed.
 	env.calls = nil
 	env.respond = func(call []string) (string, string) {
@@ -80,8 +85,10 @@ func TestWorkerRemove(t *testing.T) {
 	if _, err := workerCall(t, workerRemoveHandler, workerJobParams{JobID: workerJob2, Username: "alice"}); err == nil {
 		t.Fatal("stop failure not reported")
 	}
-	if _, err := os.Lstat(filepath.Join(env.specDir, workerJob2+".spec")); !os.IsNotExist(err) {
-		t.Error("spec kept after a stop failure")
+	for _, f := range []string{workerJob2 + ".spec", workerJob2 + ".pending"} {
+		if _, err := os.Lstat(filepath.Join(env.specDir, f)); !os.IsNotExist(err) {
+			t.Errorf("%s kept after a stop failure", f)
+		}
 	}
 }
 

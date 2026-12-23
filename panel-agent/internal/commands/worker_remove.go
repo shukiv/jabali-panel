@@ -3,9 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 )
 
 type workerJobParams struct {
@@ -32,26 +30,9 @@ func workerRemoveHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, err
 	}
 
-	name := workerUnitName(p.JobID)
-	stopErr := workerSystemctl(ctx, "stop", name)
-	disableErr := workerSystemctl(ctx, "disable", name)
-
-	removed := false
-	for _, path := range []string{workerUnitPath(p.JobID), workerSpecPath(p.JobID)} {
-		switch err := os.Remove(path); {
-		case err == nil:
-			removed = true
-		case !errors.Is(err, os.ErrNotExist):
-			return nil, workerInternal("remove %s: %v", path, err)
-		}
-	}
-	if err := workerSystemctl(ctx, "daemon-reload"); err != nil {
+	removed, err := removeWorkerUnit(ctx, p.JobID)
+	if err != nil {
 		return nil, workerInternal("%v", err)
-	}
-	for _, err := range []error{stopErr, disableErr} {
-		if !workerUnitGone(err) {
-			return nil, workerInternal("%v", err)
-		}
 	}
 	return &workerRemoveResponse{Removed: removed}, nil
 }

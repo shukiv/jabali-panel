@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/user"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -72,8 +73,8 @@ func workerApplyCheck(p workerApplyParams) (string, error) {
 // workerApplyHandler installs or updates a worker: spec file, then unit;
 // daemon-reload when either changed. Enabled with shell scripts allowed
 // (the package includes SSH): enable it and restart it if it changed, else
-// start it if it isn't running. Otherwise disable and stop it, keeping both
-// files.
+// start it if it isn't running. Otherwise disable and stop it first, before
+// any write, so a failed write never leaves it running; both files stay.
 func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p workerApplyParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -95,6 +96,17 @@ func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 	if _, err := workerOwnerCheck(p.JobID, p.Username); err != nil {
 		return nil, err
+	}
+	name := workerUnitName(p.JobID)
+	on := p.Enabled && p.AllowShellScripts
+	if !on {
+		disableErr := workerSystemctl(ctx, "disable", name)
+		stopErr := workerSystemctl(ctx, "stop", name)
+		for _, err := range []error{disableErr, stopErr} {
+			if !workerUnitGone(err) {
+				return nil, workerInternal("%v", err)
+			}
+		}
 	}
 
 	group := p.Username
@@ -123,7 +135,15 @@ func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error
 	if err != nil {
 		return nil, workerInternal("write unit: %v", err)
 	}
-	changed := specChanged || unitChanged
+	// The pending marker stays until systemd has the change: an apply that
+	// failed after its writes is redone in full by the next, identical one.
+	_, perr := os.Lstat(workerPendingPath(p.JobID))
+	changed := specChanged || unitChanged || perr == nil
+	if changed {
+		if err := os.WriteFile(workerPendingPath(p.JobID), nil, 0o600); err != nil {
+			return nil, workerInternal("write pending marker: %v", err)
+		}
+	}
 
 	if err := ensurePAMCronConfig(ctx); err != nil {
 		return nil, workerInternal("ensure PAM config: %v", err)
@@ -134,29 +154,27 @@ func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error
 		}
 	}
 
-	name := workerUnitName(p.JobID)
-	if p.Enabled && p.AllowShellScripts {
+	if on {
 		if err := workerSystemctl(ctx, "enable", name); err != nil {
 			return nil, workerInternal("%v", err)
 		}
+		// reset-failed first: after a crash loop hit the start limit, systemd
+		// refuses manual starts too.
 		if changed {
-			// A changed worker starts afresh even after a crash loop hit the
-			// start limit, which refuses manual starts too.
 			_ = workerSystemctl(ctx, "reset-failed", name)
 			if err := workerSystemctl(ctx, "restart", name); err != nil {
 				return nil, workerInternal("%v", err)
 			}
 		} else if st := workerActiveState(ctx, p.JobID); st != "active" && st != "activating" && st != "reloading" {
+			_ = workerSystemctl(ctx, "reset-failed", name)
 			if err := workerSystemctl(ctx, "start", name); err != nil {
 				return nil, workerInternal("%v", err)
 			}
 		}
-	} else {
-		if err := workerSystemctl(ctx, "disable", name); err != nil {
-			return nil, workerInternal("%v", err)
-		}
-		if err := workerSystemctl(ctx, "stop", name); err != nil {
-			return nil, workerInternal("%v", err)
+	}
+	if changed {
+		if err := os.Remove(workerPendingPath(p.JobID)); err != nil && !os.IsNotExist(err) {
+			return nil, workerInternal("remove pending marker: %v", err)
 		}
 	}
 	return &workerApplyResponse{Changed: changed, ActiveState: workerActiveState(ctx, p.JobID)}, nil

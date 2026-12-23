@@ -174,6 +174,8 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Clean up any cron units left for this account under /etc/systemd/system.
 	removeUserCronUnits(ctx, p.Username)
+	// And its background workers (GH #2878), likewise run by User= name.
+	removeUserWorkerUnits(ctx, p.Username)
 
 	// Remove the account's malware restore folder (plans and stored originals).
 	malRestoreRemoveUserDir(ctx, p.Username)

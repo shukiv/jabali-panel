@@ -328,6 +328,9 @@ func TestWorkerApply_EnabledCommands(t *testing.T) {
 	if !env.called("systemctl start "+unit) || env.called("systemctl restart") {
 		t.Errorf("unchanged stopped worker: %v", env.joined())
 	}
+	if got := env.joined(); !(len(got) >= 3 && got[len(got)-3] == "systemctl reset-failed "+unit && got[len(got)-2] == "systemctl start "+unit) {
+		t.Errorf("start must follow reset-failed (a start-limit hit refuses it): %v", got)
+	}
 
 	// A changed spec (env only) restarts it.
 	env.calls = nil
@@ -561,5 +564,130 @@ func TestWorkerVerbsRegistered(t *testing.T) {
 		if !have[c] {
 			t.Errorf("%s not registered", c)
 		}
+	}
+}
+
+// Off: stop and disable come before any write, so a write that fails never
+// leaves running a worker that should be off.
+func TestWorkerApply_OffStopsBeforeAnyWrite(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	unit := "jabali-worker-" + workerJob1 + ".service"
+	if err := os.WriteFile(env.specDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := baseApply(workerJob1, "alice")
+	p.AllowShellScripts = false
+	if _, err := applyWorker(t, p); err == nil {
+		t.Fatal("applied with no spec dir")
+	}
+	want := []string{"systemctl disable " + unit, "systemctl stop " + unit}
+	if got := env.joined(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+
+	// A real stop failure is reported before anything is written.
+	env2 := newWorkerTestEnv(t)
+	env2.respond = func(call []string) (string, string) {
+		if call[1] == "stop" {
+			return "", "Job failed: timeout"
+		}
+		return "", ""
+	}
+	if _, err := applyWorker(t, p); err == nil {
+		t.Fatal("stop failure not reported")
+	}
+	if _, err := os.Stat(env2.specDir); err == nil {
+		t.Error("files written after a failed stop")
+	}
+}
+
+// An apply that fails after its writes leaves a pending marker; the next,
+// identical apply redoes the reload and restart instead of reporting no change.
+func TestWorkerApply_FailedApplyIsRedone(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	unit := "jabali-worker-" + workerJob1 + ".service"
+	pending := filepath.Join(env.specDir, workerJob1+".pending")
+	env.respond = func(call []string) (string, string) {
+		if call[1] == "restart" {
+			return "", "Job failed"
+		}
+		return "", ""
+	}
+	if _, err := applyWorker(t, baseApply(workerJob1, "alice")); err == nil {
+		t.Fatal("restart failure not reported")
+	}
+	if fi, err := os.Stat(pending); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("no 0600 pending marker after a failed apply: %v", err)
+	}
+
+	env.calls, env.respond = nil, activeState("active")
+	res, err := applyWorker(t, baseApply(workerJob1, "alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || !env.called("systemctl daemon-reload") || !env.called("systemctl restart "+unit) {
+		t.Errorf("retry not redone: %+v %v", res, env.joined())
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Error("pending marker kept after a good apply")
+	}
+
+	// Once done, an identical apply is a no-op again.
+	env.calls = nil
+	if res, err := applyWorker(t, baseApply(workerJob1, "alice")); err != nil || res.Changed || env.called("systemctl restart") {
+		t.Errorf("third apply: %+v %v %v", res, err, env.joined())
+	}
+}
+
+// A wrong-typed env never brings its value back in the error.
+func TestWorkerApply_BadEnvJSONDoesNotEchoValue(t *testing.T) {
+	newWorkerTestEnv(t)
+	for _, raw := range []string{
+		`{"job_id":"` + workerJob1 + `","username":"alice","env":{"TOKEN":{"x":"MARKER-SECRET"}}}`,
+		`{"job_id":"` + workerJob1 + `","username":"alice","env":"MARKER-SECRET"}`,
+		`{"job_id":"` + workerJob1 + `","username":"alice","env":{"TOKEN":["MARKER-SECRET"]}}`,
+		`{"job_id":"` + workerJob1 + `","username":"alice","env":{"TOKEN":MARKER-SECRET}}`,
+	} {
+		_, err := workerApplyHandler(context.Background(), json.RawMessage(raw))
+		if err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+		if strings.Contains(err.Error(), "MARKER") {
+			t.Errorf("error echoes the value: %v", err)
+		}
+	}
+}
+
+// user.delete and user.rename remove the account's workers by User=, so
+// none starts later under a name another account takes.
+func TestWorkerRemoveUserWorkerUnits(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	for _, id := range []string{workerJob1, workerJob2} {
+		if _, err := applyWorker(t, baseApply(id, "alice")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := applyWorker(t, baseApply(workerJob3, "bob")); err != nil {
+		t.Fatal(err)
+	}
+	env.calls = nil
+	removeUserWorkerUnits(context.Background(), "alice")
+	for _, id := range []string{workerJob1, workerJob2} {
+		for _, f := range []string{filepath.Join(env.sysDir, "jabali-worker-"+id+".service"), filepath.Join(env.specDir, id+".spec")} {
+			if _, err := os.Lstat(f); !os.IsNotExist(err) {
+				t.Errorf("%s kept", f)
+			}
+		}
+		if !env.called("systemctl stop jabali-worker-" + id + ".service") {
+			t.Errorf("%s not stopped: %v", id, env.joined())
+		}
+	}
+	for _, f := range []string{filepath.Join(env.sysDir, "jabali-worker-"+workerJob3+".service"), filepath.Join(env.specDir, workerJob3+".spec")} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("bob's file gone: %v", err)
+		}
+	}
+	if env.called("systemctl stop jabali-worker-" + workerJob3) {
+		t.Error("bob's worker stopped")
 	}
 }

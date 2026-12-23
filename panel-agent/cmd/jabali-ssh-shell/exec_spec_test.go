@@ -288,3 +288,16 @@ func TestExecSpec_RunUnsetsVarAndPrefixesErrors(t *testing.T) {
 		})
 	}
 }
+
+// run() sends --exec-spec to runExecSpec before the uid-0 and login
+// branches: with an extra argument it is refused, never a login shell. (It
+// returns before any exec.)
+func TestExecSpec_RunRoutesExecSpecFirst(t *testing.T) {
+	prev := os.Args
+	t.Cleanup(func() { os.Args = prev })
+	os.Args = []string{"jabali-ssh-shell", "--exec-spec", "extra"}
+	err := run()
+	if err == nil || !strings.HasPrefix(err.Error(), "exec-spec: ") {
+		t.Fatalf("run() = %v, want an exec-spec: error", err)
+	}
+}

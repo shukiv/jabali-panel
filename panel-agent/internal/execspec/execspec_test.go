@@ -198,3 +198,21 @@ func TestExecSpecEncode_RefusesOverLimit(t *testing.T) {
 		t.Fatal("a spec over 64 KiB encoded")
 	}
 }
+
+// A wrong-typed value never comes back in a decode error.
+func TestExecSpecDecode_ErrorsDoNotEchoValues(t *testing.T) {
+	for _, raw := range []string{
+		`{"v":1,"argv":["php"],"env":{"TOKEN":{"x":"MARKER-SECRET"}},"workdir":"/home/u"}`,
+		`{"v":1,"argv":["php"],"env":"MARKER-SECRET","workdir":"/home/u"}`,
+		`{"v":1,"argv":["php"],"env":{"TOKEN":MARKER-SECRET},"workdir":"/home/u"}`,
+		`{"v":1,"argv":["php"],"env":{"TOKEN":["MARKER-SECRET"]},"workdir":"/home/u"}`,
+	} {
+		_, err := Decode(b64(raw))
+		if err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+		if strings.Contains(err.Error(), "MARKER") {
+			t.Errorf("error echoes the value: %v", err)
+		}
+	}
+}

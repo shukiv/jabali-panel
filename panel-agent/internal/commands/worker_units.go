@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -30,6 +31,9 @@ func workerUnitName(jobID string) string { return workerUnitPrefix + jobID + ".s
 func workerUnitPath(jobID string) string { return filepath.Join(systemdRoot(), workerUnitName(jobID)) }
 
 func workerSpecPath(jobID string) string { return filepath.Join(workersDir, jobID+".spec") }
+
+// workerPendingPath marks a change systemd has not taken yet (see worker.apply).
+func workerPendingPath(jobID string) string { return filepath.Join(workersDir, jobID+".pending") }
 
 // workerAccount checks the username every worker verb takes: the tenant
 // shape, not root, an existing account, uid 1000 or above.
@@ -254,6 +258,49 @@ func workerActiveState(ctx context.Context, jobID string) string {
 		return ""
 	}
 	return props["ActiveState"]
+}
+
+// removeWorkerUnit stops and disables a worker, deletes its unit, spec and
+// pending marker (those exact names) and reloads systemd. removed says
+// whether any file was there. A unit systemd no longer knows is not an
+// error; another stop or disable failure is returned after the cleanup.
+func removeWorkerUnit(ctx context.Context, jobID string) (removed bool, err error) {
+	name := workerUnitName(jobID)
+	stopErr := workerSystemctl(ctx, "stop", name)
+	disableErr := workerSystemctl(ctx, "disable", name)
+	for _, path := range []string{workerUnitPath(jobID), workerSpecPath(jobID), workerPendingPath(jobID)} {
+		switch err := os.Remove(path); {
+		case err == nil:
+			removed = removed || path != workerPendingPath(jobID)
+		case !errors.Is(err, os.ErrNotExist):
+			return removed, fmt.Errorf("remove %s: %w", path, err)
+		}
+	}
+	if err := workerSystemctl(ctx, "daemon-reload"); err != nil {
+		return removed, err
+	}
+	for _, err := range []error{stopErr, disableErr} {
+		if !workerUnitGone(err) {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
+// removeUserWorkerUnits removes every worker unit whose User= is username,
+// so none keeps running, or starts at boot, under a name another account
+// can later take (user.delete, user.rename).
+func removeUserWorkerUnits(ctx context.Context, username string) {
+	ids, err := listWorkerJobIDs(username)
+	if err != nil {
+		slog.Default().Warn("removeUserWorkerUnits: list error", "error", err)
+		return
+	}
+	for _, id := range ids {
+		if _, err := removeWorkerUnit(ctx, id); err != nil {
+			slog.Default().Warn("removeUserWorkerUnits: removal error", "job_id", id, "error", err)
+		}
+	}
 }
 
 // workerUnitGone reports whether a systemctl failure only says the unit is
