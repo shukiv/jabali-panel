@@ -2566,5 +2566,51 @@
       "restored": "Restored",
       "removed": "Removed"
     }
+  },
+  "containment": {
+    "title": "Contain account: {{user}}",
+    "action": {
+      "contain": "Contain account",
+      "manage": "Containment",
+      "badge": "Contained"
+    },
+    "reason": "Reason",
+    "reason_placeholder": "Why is this account being contained?",
+    "effect": {
+      "egress": "Block outbound traffic",
+      "cron": "Stop cron jobs",
+      "mail": "Stop mail",
+      "site_offline": "Take sites offline",
+      "docker": "Stop Docker apps"
+    },
+    "effect_help": {
+      "egress": "The account's processes can no longer open outbound network connections.",
+      "cron": "The account's scheduled jobs stop running and cannot be changed.",
+      "mail": "The account's mailboxes stop sending and receiving, and its DNS mail records are held.",
+      "site_offline": "The account's sites answer with an offline page and its apps are stopped.",
+      "docker": "The account's Docker apps are stopped and cannot be started."
+    },
+    "docker_note": "A Docker app's own traffic is not contained by the outbound block, which is why stopping Docker apps is offered here.",
+    "mail_note": "Forwarders and autoresponders of the account's domains also stop sending while mail is contained.",
+    "submit": "Contain account",
+    "source": "Source",
+    "source_manual": "Manual",
+    "source_auto": "Automatic",
+    "by": "Contained by",
+    "since": "Contained at",
+    "event": "Malware event",
+    "quarantine": "Quarantined file",
+    "effects": "Active effects",
+    "release_title": "Release",
+    "release_help": "Tick the effects to release. With none ticked, every effect is released.",
+    "release": "Release",
+    "release_confirm": "Release this account?",
+    "add_title": "Add effects",
+    "add": "Add effects",
+    "apply_pending": "The outbound, DNS and mail holds are still being applied in the background. They take effect shortly.",
+    "error": {
+      "unavailable": "Containment is not available on this server",
+      "failed": "The request failed. Try again."
+    }
   }
 }

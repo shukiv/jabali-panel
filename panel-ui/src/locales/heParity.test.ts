@@ -14,6 +14,7 @@ const prefixes = [
   "userdashboard.reseller_hint",
   "adminuseroverview.reseller.own_packages",
   "malwareRestore",
+  "containment",
 ];
 
 function atPath(value: LocaleValue, path: string): LocaleValue | undefined {
