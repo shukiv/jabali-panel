@@ -103,8 +103,8 @@ type nodeRuntimeEnv struct {
 }
 
 // setupNodeRuntime points the runtime at temp dirs, the stub transport and
-// the test key, and records systemctl calls (other commands, gpgv among
-// them, run for real).
+// the test key, and records systemctl calls without running them (other commands,
+// gpgv among them, run for real).
 func setupNodeRuntime(t *testing.T) *nodeRuntimeEnv {
 	t.Helper()
 	needGpgv(t)
@@ -128,6 +128,8 @@ func setupNodeRuntime(t *testing.T) *nodeRuntimeEnv {
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		if name == "systemctl" || name == "systemd-run" {
 			env.systemd = append(env.systemd, append([]string{name}, args...))
+			// Record only: never reach the host's systemd.
+			return gpgvOnly(ctx, "true")
 		}
 		return gpgvOnly(ctx, name, args...)
 	}
