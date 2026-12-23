@@ -28,7 +28,7 @@ TasksMax=<max_tasks>
 
 Only non-zero limits are written; a limit of 0 means unlimited and leaves its line out. With every limit at 0 the drop-in is removed. The reconciler re-applies the drop-in on every tick.
 
-The slice holds **everything** the account runs: PHP-FPM masters and workers, Python and Node.js apps and their builds, and cron jobs.
+The slice holds **everything** the account runs: PHP-FPM masters and workers, Python and Node.js apps and their builds, cron jobs and background workers. A background worker's own memory and CPU limits cannot be set above the package's.
 
 ### Max tasks
 
@@ -39,6 +39,7 @@ The slice holds **everything** the account runs: PHP-FPM masters and workers, Py
 - each Node.js app: about 7 (node starts worker threads), or about 19 for the `npm` app type, which keeps npm running next to the app;
 - a Python or Node.js app's build while it runs: pip or npm and the processes it starts;
 - cron jobs while they run.
+- each background worker: its process plus any processes and threads it starts (up to 10 workers per account).
 
 Lowering the limit does not stop processes that are already running; it only stops new ones from starting. When the slice is full, systemd logs `Failed to spawn executor: Resource temporarily unavailable`, PHP-FPM pools, Python apps and Node.js apps fail to start, and running on-demand pools time out because they cannot start a worker. The pool's or app's error then says the account has reached its Max tasks limit and shows the count. To check by hand:
 
