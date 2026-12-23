@@ -19,6 +19,7 @@ import {
   ThunderboltOutlined,
   CloudServerOutlined,
   CodeOutlined,
+  CpuOutlined,
   SquareTerminalOutlined,
   DownloadOutlined,
   FileTextOutlined,
@@ -400,6 +401,12 @@ export const userNav: NavItem[] = [
     path: "/jabali-panel/cron",
   },
   {
+    key: "workers",
+    label: "nav.user.workers",
+    icon: navIcon(CpuOutlined),
+    path: "/jabali-panel/workers",
+  },
+  {
     key: "backups",
     label: "nav.user.backups",
     icon: navIcon(SaveOutlined),
@@ -442,7 +449,7 @@ export const userNavGroups: NavGroup[] = [
     key: "hosting",
     label: "nav.user.group.hosting",
     collapsible: false,
-    itemKeys: ["domains", "mail", "dns", "databases", "cron", "backups"],
+    itemKeys: ["domains", "mail", "dns", "databases", "cron", "workers", "backups"],
   },
   {
     key: "services",

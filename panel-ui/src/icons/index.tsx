@@ -98,6 +98,7 @@ import {
   Search,
   Send,
   Server,
+  Cpu,
   Settings,
   ShieldCheck,
   SquarePlus,
@@ -200,6 +201,7 @@ export const TeamOutlined = shim(Users);
 export const UsergroupAddOutlined = shim(UserPlus);
 export const CloudServerOutlined = shim(Waypoints);
 export const ServerOutlined = shim(Server);
+export const CpuOutlined = shim(Cpu);
 export const ChartBarOutlined = shim(ChartBar);
 export const ThunderboltOutlined = shim(Zap);
 export const FlaskConicalOutlined = shim(FlaskConical);

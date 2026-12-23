@@ -112,6 +112,7 @@ const UserAPITokensPage = lazy(() => import("./shells/user/api-tokens/UserAPITok
 const MyNotificationsPage = lazy(() => import("./shells/user/notifications/MyNotificationsPage").then((m) => ({ default: m.MyNotificationsPage })));
 const APIDocsPage = lazy(() => import("./shells/shared/APIDocsPage").then((m) => ({ default: m.APIDocsPage })));
 const UserCronList = lazy(() => import("./shells/user/cron/UserCronList").then((m) => ({ default: m.UserCronList })));
+const UserWorkersPage = lazy(() => import("./shells/user/workers/UserWorkersPage").then((m) => ({ default: m.UserWorkersPage })));
 const AdminCronList = lazy(() => import("./shells/admin/cron/AdminCronList").then((m) => ({ default: m.AdminCronList })));
 // GH #1387 foundation slice: per-domain Mail Domains summary list.
 const MailDomainsPage = lazy(() => import("./shells/user/mail/MailDomainsPage").then((m) => ({ default: m.MailDomainsPage })));
@@ -453,6 +454,7 @@ const ThemedApp = () => {
             <Route path="api-docs" element={<APIDocsPage />} />
             <Route path="notifications" element={<MyNotificationsPage />} />
             <Route path="cron" element={<UserCronList />} />
+            <Route path="workers" element={<UserWorkersPage />} />
             <Route path="backups" element={<UserBackupsPage />} />
             {/* GH #1387: the flat Mail page is retired — Mail now lands on the
                 per-domain Mail Domains list; old mail/:tab links redirect there. */}
