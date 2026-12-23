@@ -235,6 +235,9 @@ grep -q 'rm -f  /etc/audit/plugins.d/jabali-critical.conf' install.sh || { echo 
 grep -q 'rm -f  /etc/audit/rules.d/jabali-watch.rules' install.sh || { echo "FAIL: uninstall misses jabali-watch.rules"; fail=1; }
 grep -q 'rm -f  /etc/audit/rules.d/zz-jabali-base.rules' install.sh || { echo "FAIL: uninstall misses zz-jabali-base.rules"; fail=1; }
 
+# logrotate must not rotate audit-critical.log: the filter rotates it itself.
+if grep -qE '^/var/log/jabali/\*\.log' install/logrotate/jabali; then echo "FAIL: logrotate globs /var/log/jabali/*.log (would rotate audit-critical.log)"; fail=1; fi
+
 bash -n install.sh || { echo "FAIL: bash -n install.sh"; fail=1; }
 
 if (( fail )); then echo "FAIL: test_auditd_lean"; exit 1; fi

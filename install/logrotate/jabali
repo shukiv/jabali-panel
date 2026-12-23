@@ -34,7 +34,9 @@
 # it early if something (a module-install retry loop, GH #2056) floods it.
 # nocreate because install.sh creates install.log, mode 0600, when it next
 # runs; no process keeps it open, so no copytruncate.
-/var/log/jabali/*.log {
+# Explicit file, not a glob: audit-critical.log in the same directory is
+# rotated by the auditd filter itself (ADR-0085); logrotate must not move it.
+/var/log/jabali/install.log {
     weekly
     maxsize 50M
     rotate 8
