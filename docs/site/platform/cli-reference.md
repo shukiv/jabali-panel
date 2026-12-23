@@ -3718,6 +3718,33 @@ Malware scan / quarantine / YARA / settings (incident response)
 jabali malware
 ```
 
+#### `jabali malware contain`
+
+Contain an account: egress, cron and mail by default (user = email, username or id)
+
+```
+jabali malware contain <user> [flags]
+```
+
+**Flags:**
+
+- `--docker` — also stop the account's Docker apps
+- `--event` — malware event id this containment answers
+- `--no-cron` — leave the account's cron jobs alone
+- `--no-egress` — leave outbound traffic alone
+- `--no-mail` — leave outgoing mail alone
+- `--quarantine` — malware quarantine id this containment answers
+- `--reason` — why the account is contained (required, at most 500 characters)
+- `--site-offline` — also take the account's domains and apps offline
+
+#### `jabali malware containment`
+
+Show an account's containment
+
+```
+jabali malware containment <user>
+```
+
 #### `jabali malware events`
 
 List malware detection events
@@ -3775,6 +3802,22 @@ jabali malware quarantine restore <id> [flags]
 **Flags:**
 
 - `--reason` — why the file is being restored (required, min 5 chars)
+
+#### `jabali malware release`
+
+Release an account's containment: everything, or only the effects named
+
+```
+jabali malware release <user> [flags]
+```
+
+**Flags:**
+
+- `--cron` — release the cron hold
+- `--docker` — start the Docker apps the containment stopped
+- `--egress` — release the egress hold
+- `--mail` — release the mail hold
+- `--site-offline` — bring the domains and apps back
 
 #### `jabali malware restore-from-backup`
 

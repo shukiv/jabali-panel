@@ -18,8 +18,10 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -112,6 +114,13 @@ type UserHandlerConfig struct {
 	// WebDomainAliases: the delete of a mail-contained account records its
 	// aliases on the teardown tombstone (C2b-1).
 	WebDomainAliases repository.WebDomainAliasRepository
+
+	// Containment is the one containops.Deps (containwire.Build) behind the
+	// admin contain / release routes; unset, those routes answer 503.
+	Containment containops.Deps
+	// Recorder takes the audit event the detached containment apply writes
+	// when it finishes. Optional.
+	Recorder audit.Recorder
 }
 
 // kratosEnabled reports whether the Kratos client is wired up on this handler
@@ -171,6 +180,11 @@ func RegisterUserRoutes(g *gin.RouterGroup, cfg UserHandlerConfig) {
 	// bulk-disable owned domains. See users_suspend.go.
 	g.POST("/admin/users/:id/suspend", middleware.RequireAdmin(), h.suspend)
 	g.POST("/admin/users/:id/unsuspend", middleware.RequireAdmin(), h.unsuspend)
+
+	// Account containment (users_contain.go).
+	g.GET("/admin/users/:id/containment", middleware.RequireAdmin(), h.getContainment)
+	g.POST("/admin/users/:id/contain", middleware.RequireAdmin(), h.contain)
+	g.POST("/admin/users/:id/release", middleware.RequireAdmin(), h.release)
 
 	// GH #1229: admin opt-in for a user's SSH TCP forwarding (VS Code
 	// Remote-SSH). Admin-only to flip; the tenant can read their own status.

@@ -20,6 +20,8 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/eventsources"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
@@ -897,7 +899,12 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					DiskSnapshots: repository.NewDiskUsageSnapshotRepository(deps.DB),
 				}
 			}
+			// The one containops.Deps for the admin contain / release routes;
+			// zero (the routes answer 503) when an input is missing.
+			containDeps := containmentDeps(deps)
 			userCfg := api.UserHandlerConfig{
+				Containment:     containDeps,
+				Recorder:        deps.AuditRecorder,
 				AppSecSync:      appsecops.HostSync(wafDeps),
 				Repo:            deps.Users,
 				Agent:           deps.Agent,
@@ -2260,6 +2267,38 @@ func mailVhostReconciler(r *reconciler.Reconciler) api.MailVhostReconciler {
 		return nil
 	}
 	return r
+}
+
+// containmentDeps builds the one containops.Deps for the admin contain /
+// release routes. Every input is required once the reconciler is wired
+// (always, in production). A missing one is logged and leaves the Deps zero,
+// so the routes answer 503 containment_unavailable; the boot goes on.
+func containmentDeps(deps Deps) containops.Deps {
+	if deps.Reconciler == nil {
+		return containops.Deps{}
+	}
+	log := deps.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	cd, err := containwire.Build(containwire.Inputs{
+		Containments:   deps.AccountContainments,
+		EgressPolicies: deps.UserEgressPolicies,
+		Users:          deps.Users,
+		Domains:        deps.Domains,
+		PythonApps:     deps.PythonApps,
+		DockerApps:     deps.DockerApps,
+		CronJobs:       deps.CronJobs,
+		Agent:          deps.Agent,
+		Catalog:        deps.DockerCatalog,
+		Apply:          applyContainmentFromReconciler(deps.Reconciler),
+		Log:            log,
+	})
+	if err != nil {
+		log.Error("account containment routes disabled: " + err.Error())
+		return containops.Deps{}
+	}
+	return cd
 }
 
 // applyContainmentFromReconciler returns the reconciler's ApplyContainment

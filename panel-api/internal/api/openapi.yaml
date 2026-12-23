@@ -8491,6 +8491,106 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
 
+  /admin/users/{id}/containment:
+    get:
+      tags: [Users]
+      summary: Get an account's containment (null when it is not contained)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: The containment row or null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  containment: { type: object, nullable: true }
+        "404": { description: User not found }
+
+  /admin/users/{id}/contain:
+    post:
+      tags: [Users]
+      summary: Contain an account (egress, cron, mail, site offline, Docker)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason, effects]
+              properties:
+                reason: { type: string, maxLength: 500 }
+                effects:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    egress: { type: boolean }
+                    cron: { type: boolean }
+                    mail: { type: boolean }
+                    site_offline: { type: boolean }
+                    docker: { type: boolean }
+                malware_event_id: { type: string, minLength: 26, maxLength: 26 }
+                malware_quarantine_id: { type: string, minLength: 26, maxLength: 26 }
+      responses:
+        "200":
+          description: The containment row and the warnings of each effect
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  containment: { type: object }
+                  warnings: { type: array, items: { type: string } }
+        "400": { description: "invalid_request: malformed JSON, an unknown field, data after the body, or a body over 64 KiB" }
+        "404": { description: User not found }
+        "409": { description: The account cannot be contained (not_containable) }
+        "422": { description: "invalid_request: the reason is missing or over 500 characters, no effect is on, or a malware id is malformed" }
+        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
+
+  /admin/users/{id}/release:
+    post:
+      tags: [Users]
+      summary: Release an account's containment, all or per effect
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                effects:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    egress: { type: boolean }
+                    cron: { type: boolean }
+                    mail: { type: boolean }
+                    site_offline: { type: boolean }
+                    docker: { type: boolean }
+      responses:
+        "200":
+          description: Whether the containment ended, what is left of it, and the warnings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  released: { type: boolean }
+                  containment: { type: object, nullable: true }
+                  warnings: { type: array, items: { type: string } }
+        "400": { description: "invalid_request: malformed JSON, an unknown field, data after the body, or a body over 64 KiB" }
+        "404": { description: User not found }
+        "409": { description: The account cannot be contained (not_containable) }
+        "422": { description: "invalid_request: effects is given but turns no effect on" }
+        "500": { description: "internal: the user lookup failed (contain_failed: the containment itself failed)" }
+
   /admin/users/{id}/reseller:
     get:
       tags: [Users]
