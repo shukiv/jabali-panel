@@ -2,6 +2,7 @@ package containops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -25,6 +26,10 @@ const (
 	MaxMailNames        = 5000
 	mailDomainListLimit = 10000
 )
+
+// ErrTooManyMailNames means a contained user has more mail domain names than
+// one containment list can hold; retrying never helps.
+var ErrTooManyMailNames = errors.New("too many mail domain names to record")
 
 // MailDomainLister is the slice of DomainRepository MailDomainNames needs.
 type MailDomainLister interface {
@@ -70,7 +75,7 @@ func MailDomainNames(ctx context.Context, d MailNameDeps, userIDs []string) (nam
 			return nil, leftOut, fmt.Errorf("list domains for user %s: %w", userID, listErr)
 		}
 		if total > int64(len(domains)) {
-			return nil, leftOut, fmt.Errorf("domains for user %s exceed %d", userID, mailDomainListLimit)
+			return nil, leftOut, fmt.Errorf("domains for user %s exceed %d: %w", userID, mailDomainListLimit, ErrTooManyMailNames)
 		}
 		for _, dom := range domains {
 			domainLeftOut, aErr := addMailDomain(ctx, d, dom.ID, dom.Name, seen, true)
@@ -90,7 +95,7 @@ func MailDomainNames(ctx context.Context, d MailNameDeps, userIDs []string) (nam
 	if len(names) > MaxMailNames {
 		d.warn("containment: too many contained mail domains — sending none; will retry next pass",
 			"count", len(names))
-		return nil, leftOut, fmt.Errorf("too many domains: %d", len(names))
+		return nil, leftOut, fmt.Errorf("too many domains: %d: %w", len(names), ErrTooManyMailNames)
 	}
 	return names, leftOut, nil
 }

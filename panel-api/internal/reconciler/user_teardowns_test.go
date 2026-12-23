@@ -118,7 +118,8 @@ func TestProcessUserTeardownsSuccessDeletesTombstone(t *testing.T) {
 func TestProcessUserTeardownsLiveUsernameDropsWithoutAgent(t *testing.T) {
 	tombs := &userTeardownRepoFake{rows: []models.UserTeardown{{Username: "alice", LinuxUID: 1001}}}
 	ag := &userTeardownAgentFake{}
-	u := &models.User{ID: "u1", Username: strptr("alice")}
+	other := uint32(2002)
+	u := &models.User{ID: "u1", Username: strptr("alice"), LinuxUID: &other}
 	r := newUserTeardownReconciler(ag, tombs, u)
 	r.processUserTeardowns(context.Background())
 	if ag.callCount() != 0 || len(tombs.deleted) != 1 {
@@ -163,3 +164,57 @@ func TestProcessUserTeardownsOnlyOneInflight(t *testing.T) {
 }
 
 var _ repository.UserTeardownRepository = (*userTeardownRepoFake)(nil)
+
+func TestProcessUserTeardownsLiveUsernameWithoutUIDKeepsTombstone(t *testing.T) {
+	tombs := &userTeardownRepoFake{rows: []models.UserTeardown{{Username: "alice", LinuxUID: 1001, ContainEgress: true}}}
+	ag := &userTeardownAgentFake{}
+	r := newUserTeardownReconciler(ag, tombs, &models.User{ID: "u1", Username: strptr("alice")})
+	r.processUserTeardowns(context.Background())
+	rows, _ := tombs.List(context.Background())
+	if len(rows) != 1 || len(tombs.deleted) != 0 || ag.callCount() != 0 {
+		t.Fatalf("rows=%v deleted=%v calls=%d", rows, tombs.deleted, ag.callCount())
+	}
+}
+
+func TestProcessUserTeardownsLiveUsernameSameUIDKeepsTombstone(t *testing.T) {
+	tombs := &userTeardownRepoFake{rows: []models.UserTeardown{{Username: "alice", LinuxUID: 1001, ContainEgress: true}}}
+	ag := &userTeardownAgentFake{}
+	same := uint32(1001)
+	r := newUserTeardownReconciler(ag, tombs, &models.User{ID: "u1", Username: strptr("alice"), LinuxUID: &same})
+	r.processUserTeardowns(context.Background())
+	rows, _ := tombs.List(context.Background())
+	if len(rows) != 1 || len(tombs.deleted) != 0 || ag.callCount() != 0 {
+		t.Fatalf("rows=%v deleted=%v calls=%d", rows, tombs.deleted, ag.callCount())
+	}
+}
+
+func TestProcessUserTeardownsLiveUsernameOtherUIDDropsTombstone(t *testing.T) {
+	tombs := &userTeardownRepoFake{rows: []models.UserTeardown{{Username: "alice", LinuxUID: 1001, ContainEgress: true}}}
+	ag := &userTeardownAgentFake{}
+	other := uint32(2002)
+	r := newUserTeardownReconciler(ag, tombs, &models.User{ID: "u1", Username: strptr("alice"), LinuxUID: &other})
+	r.processUserTeardowns(context.Background())
+	rows, _ := tombs.List(context.Background())
+	if len(rows) != 0 || len(tombs.deleted) != 1 || ag.callCount() != 0 {
+		t.Fatalf("rows=%v deleted=%v calls=%d", rows, tombs.deleted, ag.callCount())
+	}
+}
+
+func TestProcessUserTeardownsRefusalKeepsContainedTombstone(t *testing.T) {
+	for name, row := range map[string]models.UserTeardown{
+		"egress": {Username: "alice", LinuxUID: 1001, ContainEgress: true},
+		"mail":   {Username: "alice", LinuxUID: 1001, ContainMailDomains: []string{"a.example"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tombs := &userTeardownRepoFake{rows: []models.UserTeardown{row}}
+			ag := &userTeardownAgentFake{err: &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: "uid mismatch"}}
+			r := newUserTeardownReconciler(ag, tombs)
+			r.processUserTeardowns(context.Background())
+			waitTeardown(t, func() bool { tombs.mu.Lock(); defer tombs.mu.Unlock(); return len(tombs.attempts) == 1 })
+			rows, _ := tombs.List(context.Background())
+			if len(rows) != 1 || len(tombs.deleted) != 0 {
+				t.Fatalf("contained tombstone dropped: rows=%v deleted=%v", rows, tombs.deleted)
+			}
+		})
+	}
+}

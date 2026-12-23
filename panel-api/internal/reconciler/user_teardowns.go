@@ -31,6 +31,14 @@ func (r *Reconciler) processUserTeardowns(ctx context.Context) {
 			continue
 		}
 		live, findErr := r.users.FindByUsername(ctx, row.Username)
+		if findErr == nil && live != nil && live.LinuxUID == nil {
+			r.log.Warn("user teardowns: username in use by an account without a uid yet; tombstone kept", "username", row.Username)
+			continue
+		}
+		if findErr == nil && live != nil && *live.LinuxUID == row.LinuxUID {
+			r.log.Error("user teardowns: username re-created with the tombstone's uid; tombstone kept, check the account", "username", row.Username)
+			continue
+		}
 		if findErr == nil && live != nil {
 			r.log.Error("user teardowns: username exists again; dropping stale tombstone", "username", row.Username)
 			_ = r.userTeardowns.Delete(ctx, row.Username)
@@ -65,6 +73,13 @@ func (r *Reconciler) runUserTeardown(row models.UserTeardown) {
 		return
 	}
 	if errors.As(err, &ae) && ae.Code == agentwire.CodePermissionDenied {
+		if row.ContainEgress || len(row.ContainMailDomains) > 0 {
+			if merr := r.userTeardowns.MarkAttempt(context.Background(), username, err.Error()); merr != nil {
+				r.log.Warn("user teardowns: could not record failed attempt", "username", username, "err", merr)
+			}
+			r.log.Error("user teardowns: agent refused to remove a contained account; tombstone kept so its containment still holds", "username", username, "err", err)
+			return
+		}
 		_ = r.userTeardowns.Delete(context.Background(), username)
 		r.log.Error("user teardowns: agent refused to remove account; leaving it in place", "username", username, "err", err)
 		r.log.Info("audit", "event", "os_account_left_in_place", "reason", err.Error(), "user_id", "", "username", username)

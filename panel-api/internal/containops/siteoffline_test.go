@@ -67,6 +67,13 @@ func (f *fakeSiteAgent) Call(_ context.Context, method string, params any) (json
 	return b, nil
 }
 
+// garbageSiteAgent answers app.suspend with a body that is not JSON.
+type garbageSiteAgent struct{}
+
+func (garbageSiteAgent) Call(context.Context, string, any) (json.RawMessage, error) {
+	return json.RawMessage("not json"), nil
+}
+
 type fakeSiteUsers struct{ suspended bool }
 
 func (f fakeSiteUsers) FindByID(_ context.Context, id string) (*models.User, error) {
@@ -178,5 +185,17 @@ func TestNewSiteEffects_ReturnsBothFuncs(t *testing.T) {
 	off, on := NewSiteEffects(SiteEffects{})
 	if off == nil || on == nil {
 		t.Fatal("NewSiteEffects returned a nil func")
+	}
+}
+
+func TestSiteOffline_UnreadableSuspendReplyCountsAsWasActive(t *testing.T) {
+	site, _, apps, _ := newSite(false)
+	site.Agent = garbageSiteAgent{}
+	w := site.Offline(context.Background(), "u")
+	if !apps.apps["running"].ContainStopped {
+		t.Fatal("an app with an unreadable reply must be marked contain_stopped")
+	}
+	if !strings.Contains(strings.Join(w, ";"), "site_app_reply_unreadable(running)") {
+		t.Fatalf("warnings: %v", w)
 	}
 }

@@ -166,6 +166,9 @@ type containTestUserRepo struct {
 	// instead when set.
 	liveNames   map[string]bool
 	usernameErr error
+	// liveUIDs overrides the uid of a live name (a nil value = no uid yet);
+	// a live name not listed gets uid 9999.
+	liveUIDs map[string]*uint32
 }
 
 func newContainTestUserRepo() *containTestUserRepo {
@@ -196,7 +199,12 @@ func (m *containTestUserRepo) FindByUsername(_ context.Context, name string) (*m
 		return nil, m.usernameErr
 	}
 	if m.liveNames[name] {
-		return &models.User{ID: "live-" + name, Username: &name}, nil
+		uid := uint32(9999)
+		uidp := &uid
+		if v, ok := m.liveUIDs[name]; ok {
+			uidp = v
+		}
+		return &models.User{ID: "live-" + name, Username: &name, LinuxUID: uidp}, nil
 	}
 	return nil, repository.ErrNotFound
 }
