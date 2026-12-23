@@ -73,27 +73,15 @@ func zoneHasWWWRecord(zonePath, domainName string) bool {
 	return false
 }
 
-// ImportDomains creates panel domain rows + nginx vhosts for every
-// zone file found in the parsed tarball. If a domain's mail directory
-// exists under the tarball's MailRoot, email is enabled on the spot so
-// the ImportMailboxes stage that follows can deliver into Stalwart.
+// ImportDomainsWith creates panel domain rows + nginx vhosts for every zone
+// file found in the parsed tarball. If a domain's mail directory exists under
+// the tarball's MailRoot, email is enabled on the spot so the ImportMailboxes
+// stage that follows can deliver into Stalwart. It also asks where each
+// domain's DNS and mail live (SourceHosting); a nil hosting keeps both here.
 //
-// Idempotent: existing domains (matched by name) are skipped rather
-// than duplicated.
-func ImportDomains(
-	ctx context.Context,
-	domainsRepo repository.DomainRepository,
-	agentCli agent.AgentInterface,
-	parsed *ParsedTarball,
-	targetUserID string,
-	targetUsername string,
-) (*DomainImportResult, error) {
-	return ImportDomainsWith(ctx, domainsRepo, agentCli, parsed, targetUserID, targetUsername, nil)
-}
-
-// ImportDomainsWith is ImportDomains that also asks where each domain's DNS
-// and mail live (SourceHosting). A nil hosting keeps DNS and mail here, as
-// ImportDomains always did.
+// Every name first passes the create-time guards (see DomainGuards, required):
+// a refused name gets no vhost, row or zone. Idempotent: existing domains
+// (matched by name) are skipped rather than duplicated.
 func ImportDomainsWith(
 	ctx context.Context,
 	domainsRepo repository.DomainRepository,
@@ -102,9 +90,13 @@ func ImportDomainsWith(
 	targetUserID string,
 	targetUsername string,
 	hosting *SourceHosting,
+	guards *DomainGuards,
 ) (*DomainImportResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("ImportDomains: parsed nil")
+	}
+	if err := guards.validate(); err != nil {
+		return nil, fmt.Errorf("ImportDomains: %w", err)
 	}
 	res := &DomainImportResult{}
 	mailDomains := scanMailDomains(parsed)
@@ -223,6 +215,14 @@ func ImportDomainsWith(
 					}
 				}
 			}
+		}
+
+		// The name comes from the backup: run the create-time name guards
+		// before any vhost, row or zone exists.
+		if reason, gerr := checkImportDomain(ctx, domainsRepo, guards, domainName, targetUserID); gerr != nil {
+			res.Skipped = append(res.Skipped, refusedEntry(reason, domainName, gerr))
+			res.Failed = append(res.Failed, fmt.Sprintf("%s (%v)", domainName, gerr))
+			continue
 		}
 
 		domainID := ids.NewULID()
