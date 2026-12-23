@@ -13,12 +13,15 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/workerops"
 )
 
-// Inputs is everything Build needs. Every field is required.
+// Inputs is everything Build needs. Every field is required except SSOKey.
 type Inputs struct {
 	Containments   repository.AccountContainmentRepository
 	EgressPolicies containops.EgressPolicyRepo
@@ -27,8 +30,13 @@ type Inputs struct {
 	PythonApps     repository.PythonAppRepository
 	DockerApps     repository.DockerAppRepository
 	CronJobs       repository.CronJobRepository
-	Agent          agent.AgentInterface
-	Catalog        *dockerapp.Catalog
+	Workers        repository.BackgroundWorkerRepository
+	Packages       cronops.PackageFinder
+	// SSOKey seals worker env; nil means no key is configured. The ONLY Inputs
+	// field that may be nil.
+	SSOKey  *ssokey.Key
+	Agent   agent.AgentInterface
+	Catalog *dockerapp.Catalog
 	// Apply converges the egress, resolver and mail holds from the database.
 	Apply func(ctx context.Context) []string
 	Log   *slog.Logger
@@ -64,8 +72,11 @@ func UnsetFields(d containops.Deps) []string { return unset(d) }
 
 // Build returns a fully wired Deps, or an error naming the first nil input.
 func Build(in Inputs) (containops.Deps, error) {
-	if missing := unset(in); len(missing) > 0 {
-		return containops.Deps{}, fmt.Errorf("containwire: input %s is nil", missing[0])
+	for _, name := range unset(in) {
+		if name == "SSOKey" { // the one optional input: no key configured is a valid state
+			continue
+		}
+		return containops.Deps{}, fmt.Errorf("containwire: input %s is nil", name)
 	}
 
 	siteOffline, siteOnline := containops.NewSiteEffects(containops.SiteEffects{
@@ -84,6 +95,8 @@ func Build(in Inputs) (containops.Deps, error) {
 		CronContained: containops.CronHeldFunc(in.Containments),
 	}
 
+	wd := workerops.Deps{Users: in.Users, Packages: in.Packages, Workers: in.Workers, SSOKey: in.SSOKey, Agent: in.Agent, Containments: in.Containments}
+
 	d := containops.Deps{
 		Containments:   in.Containments,
 		EgressPolicies: in.EgressPolicies,
@@ -98,7 +111,9 @@ func Build(in Inputs) (containops.Deps, error) {
 		ReleaseRootCron: func(ctx context.Context, userID string) []string {
 			return suspendops.ReleaseRootCron(ctx, susp, userID)
 		},
-		DockerStop: containops.NewDockerStop(in.DockerApps, in.Agent, in.Log),
+		HoldWorkers:    workerops.HoldFunc(wd),
+		ReleaseWorkers: workerops.ReleaseFunc(wd),
+		DockerStop:     containops.NewDockerStop(in.DockerApps, in.Agent, in.Log),
 		DockerStart: containops.NewDockerStart(in.DockerApps, in.Containments, in.Agent,
 			api.TenantValidateGate(in.Catalog, in.Users), containops.OwnerSuspended(in.Users), in.Log),
 	}
