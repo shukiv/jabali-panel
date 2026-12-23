@@ -80,6 +80,18 @@ export function ContainAccountDrawer({ userId, userLabel, open, onClose, malware
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // The drawer stays mounted per row: every open starts from a clean form.
+  useEffect(() => {
+    if (!open) return;
+    setReason("");
+    setEffects(DEFAULT_EFFECTS);
+    setDockerTouched(false);
+    setReleaseSel({});
+    setAddSel({});
+    setWarnings([]);
+    setError(null);
+  }, [open]);
+
   const notContained = !current.isLoading && !row;
   // Docker apps of this account decide the Docker default (an app's own traffic
   // is not covered by the egress hold).
@@ -95,8 +107,8 @@ export function ContainAccountDrawer({ userId, userLabel, open, onClose, malware
   });
   const hasDocker = (dockerApps.data?.length ?? 0) > 0;
   useEffect(() => {
-    if (!dockerTouched) setEffects((e) => ({ ...e, docker: hasDocker }));
-  }, [hasDocker, dockerTouched]);
+    if (open && !dockerTouched) setEffects((e) => ({ ...e, docker: hasDocker }));
+  }, [open, hasDocker, dockerTouched]);
 
   const fail = (err: unknown) => setError(errorText(err, t));
   const reasonOk = reason.trim().length > 0 && reason.length <= REASON_MAX;
