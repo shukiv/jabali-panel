@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -31,7 +32,22 @@ func cronopsCLIDeps() cronops.Deps {
 		CronJobs: cronJobRepoFromDB(),
 		Agent:    sharedAgent,
 		Packages: repository.NewPackageRepository(sharedDB),
+
+		Containments: repository.NewAccountContainmentRepository(sharedDB),
 	}
+}
+
+// refuseContainedCron refuses a run for an account whose cron a containment
+// holds. A containment that can't be read refuses too: nothing runs.
+func refuseContainedCron(ctx context.Context, repo repository.AccountContainmentRepository, job *models.CronJob) error {
+	held, err := containops.CronHeld(ctx, repo, job.UserID)
+	if err != nil {
+		return fmt.Errorf("read containment: %w", err)
+	}
+	if held {
+		return fmt.Errorf("cron job %s: %s", job.ID, containops.CronContainedDetail)
+	}
+	return nil
 }
 
 func newCronCmd() *cobra.Command {
@@ -382,6 +398,9 @@ setuid/setgid drop — and is stopped when the command's 5-minute limit ends.`,
 			}
 			if u.Suspended {
 				return fmt.Errorf("cron job %s belongs to a suspended account: its cron jobs don't run until the suspension is lifted", job.ID)
+			}
+			if err := refuseContainedCron(ctx, repository.NewAccountContainmentRepository(sharedDB), job); err != nil {
+				return err
 			}
 			// cron.run_now requires the command + the user's owned
 			// docroots (the agent re-validates before exec). The CLI

@@ -52,6 +52,8 @@ func buildAppDeps() (api.ApplicationHandlerConfig, error) {
 		// cron and its background jobs never run. The HTTP path wires this;
 		// the CLI path forgot (the #754 dual-path class).
 		CronJobs: repository.NewCronJobRepository(sharedDB),
+		// An app's cron jobs stay off while a containment holds the cron.
+		AccountContainments: repository.NewAccountContainmentRepository(sharedDB),
 		// GH #1650: a CLI-installed Flarum gets its scoped WAF exclusion too.
 		CRSExclusions:    repository.NewCRSRuleExclusionRepository(sharedDB),
 		CRSHostModes:     repository.NewCRSHostModeRepository(sharedDB),

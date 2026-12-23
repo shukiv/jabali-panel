@@ -77,6 +77,9 @@ type ApplicationHandlerConfig struct {
 	// CronJobs lets app installers (ITFlow #206) create + tear down the
 	// app-managed cron jobs an app needs. Optional; nil disables auto-cron.
 	CronJobs repository.CronJobRepository
+	// AccountContainments keeps an app's cron jobs off while a containment
+	// holds the owner's cron.
+	AccountContainments repository.AccountContainmentRepository
 	// CRSExclusions and CRSHostModes let a Flarum install register its scoped
 	// CRS 920450 exclusion and apply it live, and a Flarum delete remove it
 	// (GH #1650). Optional: nil skips both.

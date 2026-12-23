@@ -41,9 +41,6 @@ func (e Effects) any() bool {
 }
 
 func (e Effects) hasUnsupported() string {
-	if e.Cron {
-		return "cron"
-	}
 	if e.Docker {
 		return "docker"
 	}
@@ -84,6 +81,12 @@ type Deps struct {
 	// brings back what only the containment held. See NewSiteEffects.
 	SiteOffline func(ctx context.Context, userID string) []string
 	SiteOnline  func(ctx context.Context, userID string) []string
+	// HoldCron takes the account's cron timers off the host (suspendops.HoldCron).
+	HoldCron func(ctx context.Context, userID, username string) []string
+	// ReleaseRootCron starts the account's old root cron jobs again
+	// (suspendops.ReleaseRootCron). Called only when neither a suspension nor
+	// a cron containment still holds them.
+	ReleaseRootCron func(ctx context.Context, userID string) []string
 }
 
 func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest) (Result, error) {
@@ -155,6 +158,7 @@ func Contain(ctx context.Context, d Deps, user *models.User, req ContainRequest)
 		warnings = []string{"apply_skipped: not wired"}
 	}
 	warnings = append(warnings, siteOffline(ctx, d, req.Effects, user.ID)...)
+	warnings = append(warnings, containCron(ctx, d, user, req.Effects)...)
 
 	return Result{Containment: result, Warnings: warnings}, nil
 }
@@ -189,6 +193,7 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 		} else {
 			warnings = []string{"apply_skipped: not wired"}
 		}
+		warnings = append(warnings, releaseCron(ctx, d, user, effects)...)
 		return Result{Released: true, Warnings: append(warnings, siteWarns...)}, nil
 	}
 
@@ -212,6 +217,7 @@ func Release(ctx context.Context, d Deps, user *models.User, effects *Effects) (
 	} else {
 		warnings = []string{"apply_skipped: not wired"}
 	}
+	warnings = append(warnings, releaseCron(ctx, d, user, effects)...)
 
 	return Result{Containment: row, Warnings: append(warnings, siteWarns...)}, nil
 }

@@ -1151,7 +1151,7 @@ func createITFlowCrons(ctx context.Context, args itflowKickArgs, cfg Application
 		return
 	}
 	installPath := appInstallPath(args.DocRoot, args.Subdirectory)
-	deps := cronops.Deps{Users: cfg.Users, Domains: cfg.Domains, CronJobs: cfg.CronJobs, Agent: cfg.Agent}
+	deps := cfg.cronopsDeps()
 	for _, c := range itflowCronSpec {
 		cmd := fmt.Sprintf("php %s/cron/%s", installPath, c.file)
 		if _, err := cronops.Create(ctx, deps, cronops.CreateInput{
@@ -1249,7 +1249,7 @@ func createOsTicketCron(ctx context.Context, args osticketKickArgs, cfg Applicat
 		return
 	}
 	installPath := appInstallPath(args.DocRoot, "")
-	deps := cronops.Deps{Users: cfg.Users, Domains: cfg.Domains, CronJobs: cfg.CronJobs, Agent: cfg.Agent}
+	deps := cfg.cronopsDeps()
 	cmd := fmt.Sprintf("php %s/api/cron.php", installPath)
 	if _, err := cronops.Create(ctx, deps, cronops.CreateInput{
 		UserID:   args.UserID,
@@ -1358,7 +1358,7 @@ func createNextcloudCron(ctx context.Context, args nextcloudKickArgs, cfg Applic
 	if cfg.CronJobs == nil || cfg.Users == nil || cfg.Domains == nil {
 		return
 	}
-	deps := cronops.Deps{Users: cfg.Users, Domains: cfg.Domains, CronJobs: cfg.CronJobs, Agent: cfg.Agent}
+	deps := cfg.cronopsDeps()
 	cmd := nextcloudCronCommand(appInstallPath(args.DocRoot, ""), phpVersion)
 	if _, err := cronops.Create(ctx, deps, cronops.CreateInput{
 		UserID:   args.UserID,
@@ -1431,7 +1431,7 @@ func createAppCrons(ctx context.Context, cfg ApplicationHandlerConfig, userID, a
 	if len(specs) == 0 || userID == "" || cfg.CronJobs == nil || cfg.Users == nil || cfg.Domains == nil {
 		return
 	}
-	deps := cronops.Deps{Users: cfg.Users, Domains: cfg.Domains, CronJobs: cfg.CronJobs, Agent: cfg.Agent}
+	deps := cfg.cronopsDeps()
 	for _, c := range specs {
 		if _, err := cronops.Create(ctx, deps, cronops.CreateInput{
 			UserID:   userID,
@@ -1953,4 +1953,12 @@ func createOpenEMRInstallAndKickAgent(parentCtx context.Context, args openEMRKic
 		version = v
 	}
 	cfg.ApplicationInstalls.UpdateStatus(ctx, args.InstallID, "ready", nil, &version)
+}
+
+// cronopsDeps is the Cron Job Intake wiring the app installers use.
+func (cfg ApplicationHandlerConfig) cronopsDeps() cronops.Deps {
+	return cronops.Deps{
+		Users: cfg.Users, Domains: cfg.Domains, CronJobs: cfg.CronJobs, Agent: cfg.Agent,
+		Containments: cfg.AccountContainments,
+	}
 }

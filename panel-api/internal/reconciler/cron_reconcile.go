@@ -38,6 +38,23 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 		return
 	}
 
+	// An account whose cron a containment holds is kept like a suspended one.
+	// A containment list that can't be read leaves this pass alone: the
+	// timers stay as they are, and nothing is installed.
+	containedCron := map[string]bool{}
+	if r.accountContainments != nil {
+		rows, err := r.accountContainments.ListAll(ctx)
+		if err != nil {
+			r.log.Warn("reconcile: skipping cron jobs pass — containments unreadable", "err", err)
+			return
+		}
+		for _, row := range rows {
+			if row.Cron {
+				containedCron[row.UserID] = true
+			}
+		}
+	}
+
 	byUser := make(map[string][]*models.CronJob, 16)
 	for _, job := range jobs {
 		byUser[job.UserID] = append(byUser[job.UserID], job)
@@ -78,11 +95,11 @@ func (r *Reconciler) reconcileCronJobs(ctx context.Context) {
 			delete(onDisk, job.ID)
 		}
 
-		// A suspended account's jobs run nowhere: every timer comes off and
-		// none is installed, whatever its row says. The rows keep their
-		// enabled flag, so the jobs come back as they were once the
-		// suspension is lifted.
-		if u.Suspended {
+		// A suspended or cron-contained account's jobs run nowhere: every
+		// timer comes off and none is installed, whatever its row says. The
+		// rows keep their enabled flag, so the jobs come back as they were
+		// once neither the suspension nor the containment holds.
+		if u.Suspended || containedCron[userID] {
 			for _, job := range userJobs {
 				// Not counted in removed: it runs on every pass while the
 				// suspension lasts, and is a no-op once the timer is gone.

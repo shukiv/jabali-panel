@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
@@ -47,6 +48,9 @@ func cliSuspendDeps() userops.Deps {
 			CronJobs: repository.NewCronJobRepository(sharedDB),
 			DBUsers:  repository.NewDatabaseUserRepository(sharedDB),
 			Apps:     repository.NewPythonAppRepository(sharedDB),
+			// A lifted suspension leaves the old root cron jobs held while a
+			// containment still holds the account's cron.
+			CronContained: containops.CronHeldFunc(repository.NewAccountContainmentRepository(sharedDB)),
 		}
 		d.MailCredentials = mailcreds.Sweeper{
 			Registry: stalwartadmin.NewClient(),

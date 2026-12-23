@@ -16,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -33,6 +34,9 @@ type CronHandlerConfig struct {
 	// when its package includes SSH (GH #2290). Optional; nil keeps the
 	// closed list.
 	Packages repository.PackageRepository
+	// AccountContainments: a containment holding the owner's cron keeps the
+	// job from being installed or run on demand.
+	AccountContainments repository.AccountContainmentRepository
 }
 
 // cronopsDeps adapts the handler config to the cronops seam.
@@ -43,6 +47,8 @@ func (h *cronHandler) cronopsDeps() cronops.Deps {
 		CronJobs: h.cfg.CronJobs,
 		Agent:    h.cfg.Agent,
 		Packages: h.cfg.Packages,
+
+		Containments: h.cfg.AccountContainments,
 	}
 }
 
@@ -509,6 +515,20 @@ func (h *cronHandler) runNow(c *gin.Context) {
 	if owner != nil && owner.Suspended {
 		c.JSON(http.StatusConflict, gin.H{"error": "account_suspended", "detail": "the account is suspended: its cron jobs don't run until the suspension is lifted"})
 		return
+	}
+	if h.cfg.AccountContainments != nil {
+		held, err := containops.CronHeld(ctx, h.cfg.AccountContainments, job.UserID)
+		if err != nil {
+			if h.cfg.Log != nil {
+				h.cfg.Log.Error("cron run-now: read containment", "user_id", job.UserID, "err", err)
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if held {
+			c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": containops.CronContainedDetail})
+			return
+		}
 	}
 	username, runAsRoot, ok := h.jobAccount(ctx, c, job)
 	if !ok {

@@ -33,6 +33,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cronops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -134,11 +135,13 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 	// Provision systemd timers for restored cron jobs
 	if r.CronJobs > 0 && meta.User.ID != "" {
 		if username := getUsernameFromMeta(&meta); username != "" {
-			skipped, timerErr := provisionRestoredCronTimers(ctx, meta.User.ID, username, deps, repository.NewPackageRepository(sharedDB))
+			skipped, timerErr := provisionRestoredCronTimers(ctx, meta.User.ID, username, deps, repository.NewPackageRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB))
 			for _, id := range skipped {
 				fmt.Fprintf(w, "  WARNING: cron job %s runs a shell script and the account's package has no SSH; its timer starts once the package includes SSH\n", id)
 			}
-			if timerErr != nil {
+			if errors.Is(timerErr, errRestoreCronHeld) || errors.Is(timerErr, errRestoreCronStateUnreadable) {
+				fmt.Fprintf(w, "  WARNING: cron timers not provisioned: %v\n", timerErr)
+			} else if timerErr != nil {
 				fmt.Fprintf(w, "  WARNING: cron timer provisioning failed: %v\n", timerErr)
 			} else {
 				fmt.Fprintf(w, "✓ cron timers provisioned for %d jobs\n", r.CronJobs-len(skipped))
@@ -755,7 +758,27 @@ func getUsernameFromMeta(meta *internalbackup.AccountMetadata) string {
 // A job that runs the account's shell script gets no timer while the
 // account's package has no SSH (GH #2290); its id is returned in skipped,
 // and the reconciler installs the timer once the package includes SSH.
-func provisionRestoredCronTimers(ctx context.Context, userID, username string, deps backupmetadata.Deps, pkgs cronops.PackageFinder) (skipped []string, err error) {
+var (
+	errRestoreCronHeld            = errors.New("the account is suspended or contained; the reconciler installs them once neither holds")
+	errRestoreCronStateUnreadable = errors.New("account state unreadable")
+)
+
+func errRestoreOwnerMissing(u *models.User) error {
+	if u == nil {
+		return errors.New("owner not found")
+	}
+	return nil
+}
+
+// restoreCronAgent builds the agent client the timers are provisioned with;
+// a variable so tests can inject a fake.
+var restoreCronAgent = func() interface {
+	Call(ctx context.Context, method string, params any) (json.RawMessage, error)
+} {
+	return agent.NewClient(agent.Config{Timeout: 30 * time.Second})
+}
+
+func provisionRestoredCronTimers(ctx context.Context, userID, username string, deps backupmetadata.Deps, pkgs cronops.PackageFinder, containments repository.AccountContainmentRepository) (skipped []string, err error) {
 	if deps.CronJobs == nil {
 		return nil, fmt.Errorf("cron job repository not available")
 	}
@@ -778,6 +801,24 @@ func provisionRestoredCronTimers(ctx context.Context, userID, username string, d
 		return nil, nil // No enabled jobs to provision
 	}
 
+	// A suspended or cron-contained account gets no timers (a restore is how
+	// a contained account is cleaned); the reconciler installs them once
+	// neither holds. Any doubt about either state means no install.
+	if deps.Users == nil || containments == nil {
+		return nil, fmt.Errorf("%w (not wired)", errRestoreCronStateUnreadable)
+	}
+	owner, uErr := deps.Users.FindByID(ctx, userID)
+	if uErr != nil || owner == nil {
+		return nil, fmt.Errorf("%w (%v)", errRestoreCronStateUnreadable, errors.Join(uErr, errRestoreOwnerMissing(owner)))
+	}
+	held, cErr := containops.CronHeld(ctx, containments, userID)
+	if cErr != nil {
+		return nil, fmt.Errorf("%w (%v)", errRestoreCronStateUnreadable, cErr)
+	}
+	if owner.Suspended || held {
+		return nil, errRestoreCronHeld
+	}
+
 	// Build owned docroots list for security context
 	var docroots []string
 	if deps.Domains != nil {
@@ -794,7 +835,7 @@ func provisionRestoredCronTimers(ctx context.Context, userID, username string, d
 	}
 
 	// Create agent client for provisioning
-	ag := agent.NewClient(agent.Config{Timeout: 30 * time.Second})
+	ag := restoreCronAgent()
 	pol := cronops.ShellPolicy(ctx, deps.Users, pkgs, userID, false)
 
 	// Provision each enabled cron job

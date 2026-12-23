@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
@@ -36,6 +37,8 @@ func (h *userHandler) suspendDeps() userops.Deps {
 			CronJobs: h.cfg.CronJobs,
 			DBUsers:  h.cfg.DatabaseUsers,
 			Apps:     h.cfg.PythonApps,
+
+			CronContained: containops.CronHeldFunc(h.cfg.AccountContainments),
 		},
 	}
 }

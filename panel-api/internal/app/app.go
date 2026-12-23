@@ -1853,6 +1853,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Agent:                   deps.Agent,
 				Apps:                    deps.Apps,
 				CronJobs:                deps.CronJobs,
+				AccountContainments:     deps.AccountContainments,
 				CRSExclusions:           repository.NewCRSRuleExclusionRepository(deps.DB),
 				CRSHostModes:            repository.NewCRSHostModeRepository(deps.DB),
 				Redis:                   deps.Redis,
@@ -1924,6 +1925,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Agent:    deps.Agent,
 				Log:      deps.Log,
 				Packages: deps.Packages, // GH #2290: shell scripts need SSH
+				// A containment holding the owner's cron keeps Run now off.
+				AccountContainments: deps.AccountContainments,
 			})
 		}
 
