@@ -31,6 +31,16 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-23 — hotfix: `07acbac1f`
+
+`stable` moved from `253fe9635` to `07acbac1f`: 1 change.
+
+No migrations.
+
+- `07acbac1f` Mail: Stalwart 1.3.2, since 1.2.2 was withdrawn upstream (GH #2903) ([#2904](https://github.com/shukiv/jabali-panel/pull/2904), copied from `f081ef50b`)
+
+Stalwart withdrew 1.2.2, so new installs failed at the mail step until this move. On the first update with it, a server on Stalwart 1.2.2 downloads and checksum-verifies 1.3.2 and restarts Stalwart once (mail pauses for the few seconds of the restart). That restart adds Stalwart 1.3's permissions to its default roles, and jabali then switches booking pages, meeting polls and video providers off for mailboxes.
+
 ## 2026-12-20 — hotfix: `253fe9635`
 
 `stable` moved from `952453ee2` to `253fe9635`: 2 changes.
