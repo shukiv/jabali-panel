@@ -614,6 +614,7 @@ func Delete(ctx context.Context, d Deps, id string) error {
 	if _, err := d.Agent.Call(ctx, "worker.remove", agentwire.WorkerJobParams{JobID: w.ID, Username: username}); err != nil {
 		return fmt.Errorf("%w: %w", ErrAgentFailed, err)
 	}
+	forgetSent(w.ID)
 	if err := d.Workers.Delete(ctx, w.ID); err != nil {
 		return fmt.Errorf("workerops: delete worker row: %w", err)
 	}
@@ -726,12 +727,8 @@ func applyRow(ctx context.Context, d Deps, w *models.BackgroundWorker, username 
 	allow := cronops.ShellPolicy(ctx, d.Users, d.Packages, w.UserID, false).ShellScripts
 	p := ApplyParams(w, username, env, allow)
 	p.Enabled = w.Enabled && allow && !isHeld
-	_, callErr := d.Agent.Call(ctx, "worker.apply", p)
-	if callErr != nil {
-		msg := scrub(callErr.Error(), env)
-		w.LastError = &msg
-		_ = d.Workers.SetLastError(ctx, w.ID, &msg) // best effort: the apply error is the answer
-		return fmt.Errorf("%w: %s", ErrAgentFailed, msg)
+	if callErr := callApply(ctx, d, w, p, env); callErr != nil {
+		return callErr
 	}
 	if holdErr != nil {
 		return holdErr
@@ -742,6 +739,22 @@ func applyRow(ctx context.Context, d Deps, w *models.BackgroundWorker, username 
 			return fmt.Errorf("workerops: clear last_error: %w", err)
 		}
 	}
+	return nil
+}
+
+// callApply sends p. A failure stores a scrubbed last_error (that column
+// alone), forgets what was last sent (the host state is unknown now, so the
+// reconciler sends again) and returns ErrAgentFailed; a success records p as
+// what the host has.
+func callApply(ctx context.Context, d Deps, w *models.BackgroundWorker, p agentwire.WorkerApplyParams, env map[string]string) error {
+	if _, err := d.Agent.Call(ctx, "worker.apply", p); err != nil {
+		forgetSent(w.ID)
+		msg := scrub(err.Error(), env)
+		w.LastError = &msg
+		_ = d.Workers.SetLastError(ctx, w.ID, &msg) // best effort: the apply error is the answer
+		return fmt.Errorf("%w: %s", ErrAgentFailed, msg)
+	}
+	rememberSent(w.ID, p)
 	return nil
 }
 

@@ -1,0 +1,165 @@
+package workerops
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+)
+
+func applies(ag *fakeAgent) []agentwire.WorkerApplyParams {
+	var out []agentwire.WorkerApplyParams
+	for _, c := range ag.calls {
+		if c.Method == "worker.apply" {
+			out = append(out, c.Params.(agentwire.WorkerApplyParams))
+		}
+	}
+	return out
+}
+
+func enabledApplies(ag *fakeAgent) int {
+	n := 0
+	for _, p := range applies(ag) {
+		if p.Enabled {
+			n++
+		}
+	}
+	return n
+}
+
+func twoWorkers(t *testing.T, d Deps) []*models.BackgroundWorker {
+	t.Helper()
+	ctx := context.Background()
+	a, err := Create(ctx, d, "u1", goodInput(), true)
+	require.NoError(t, err)
+	in := goodInput()
+	in.Name = "second"
+	b, err := Create(ctx, d, "u1", in, true)
+	require.NoError(t, err)
+	return []*models.BackgroundWorker{a, b}
+}
+
+func TestHoldWorkers_AppliesEveryRowDisabled(t *testing.T) {
+	d, repo, ag := memDeps(false)
+	rows := twoWorkers(t, d)
+	ag.calls = nil
+	require.Empty(t, HoldWorkers(context.Background(), d, "u1", "alice"))
+	got := applies(ag)
+	require.Len(t, got, 2)
+	for _, p := range got {
+		require.False(t, p.Enabled)
+		require.Equal(t, "alice", p.Username)
+	}
+	for _, w := range rows {
+		require.True(t, repo.rows[w.ID].Enabled, "the row keeps its enabled flag")
+	}
+}
+
+func TestHoldWorkers_WarnsAndKeepsGoing(t *testing.T) {
+	d, _, ag := memDeps(false)
+	twoWorkers(t, d)
+	ag.calls = nil
+	ag.fail = map[string]error{"worker.apply": errLookupDown}
+	warns := HoldWorkers(context.Background(), d, "u1", "alice")
+	require.Len(t, warns, 2)
+	require.Len(t, applies(ag), 2, "a failing row does not stop the others")
+}
+
+func TestReleaseWorkers(t *testing.T) {
+	susp := owner(strp("p1"))
+	susp.Suspended = true
+	for name, tc := range map[string]struct {
+		mut  func(*Deps)
+		want int
+	}{
+		"free":            {func(*Deps) {}, 2},
+		"still suspended": {func(d *Deps) { d.Users = fakeUsers{susp} }, 0},
+		"still contained": {func(d *Deps) { d.Containments = fakeContain{row: &models.AccountContainment{Cron: true}} }, 0},
+		"hold unreadable": {func(d *Deps) { d.Containments = fakeContain{err: errLookupDown} }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, _, ag := memDeps(false)
+			twoWorkers(t, d)
+			tc.mut(&d)
+			ag.calls = nil
+			warns := ReleaseWorkers(context.Background(), d, "u1")
+			require.Equal(t, tc.want, enabledApplies(ag))
+			if name == "hold unreadable" {
+				require.NotEmpty(t, warns)
+				require.Len(t, applies(ag), 2, "a read error sends a disabled apply")
+			}
+		})
+	}
+}
+
+func TestHoldAndReleaseNeedWiring(t *testing.T) {
+	require.Equal(t, []string{"worker_hold_skipped: not wired"}, HoldWorkers(context.Background(), Deps{}, "u1", "alice"))
+	require.Equal(t, []string{"worker_release_skipped: not wired"}, ReleaseWorkers(context.Background(), Deps{}, "u1"))
+}
+
+func TestConverge_SendsOnlyWhatChanged(t *testing.T) {
+	d, repo, ag := memDeps(false)
+	w := seed(t, d, nil)
+	ctx := context.Background()
+	st := OwnerState{Username: "alice", AllowShell: true}
+	ag.calls = nil
+
+	// Create already sent exactly these params: a pass sends nothing.
+	applied, err := Converge(ctx, d, w, st, true)
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Empty(t, ag.calls)
+
+	// Not on the host list: sent again.
+	applied, err = Converge(ctx, d, w, st, false)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Len(t, applies(ag), 1)
+
+	// A changed row: one apply, then quiet.
+	repo.rows[w.ID].RestartSec = 9
+	applied, _ = Converge(ctx, d, w, st, true)
+	require.True(t, applied)
+	applied, _ = Converge(ctx, d, w, st, true)
+	require.False(t, applied)
+	require.Len(t, applies(ag), 2)
+
+	// The gate flipping off (the package loses SSH) turns the unit off, once.
+	d.Packages = fakePkgs{&models.HostingPackage{SSHEnabled: false}}
+	applied, _ = Converge(ctx, d, w, OwnerState{Username: "alice"}, true)
+	require.True(t, applied)
+	require.False(t, applies(ag)[2].Enabled)
+	applied, _ = Converge(ctx, d, w, OwnerState{Username: "alice"}, true)
+	require.False(t, applied)
+	d.Packages = fakePkgs{&models.HostingPackage{SSHEnabled: true}}
+
+	// A failed apply is retried.
+	ag.fail = map[string]error{"worker.apply": errLookupDown}
+	_, err = Converge(ctx, d, w, st, true)
+	require.ErrorIs(t, err, ErrAgentFailed)
+	ag.fail = nil
+	applied, err = Converge(ctx, d, w, st, true)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	// A row deleted since the pass listed it is left alone.
+	delete(repo.rows, w.ID)
+	ag.calls = nil
+	applied, err = Converge(ctx, d, w, st, false)
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Empty(t, ag.calls)
+}
+
+func TestConverge_HeldIsDisabled(t *testing.T) {
+	d, _, ag := memDeps(false)
+	w := seed(t, d, nil)
+	ag.calls = nil
+	applied, err := Converge(context.Background(), d, w, OwnerState{Username: "alice", AllowShell: true, Held: true}, true)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.False(t, ag.lastApply(t).Enabled)
+}

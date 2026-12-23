@@ -191,6 +191,15 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 		{ID: "job2", UserID: "u-bob", Enabled: false},
 		{ID: "job3", UserID: "u-bob", Enabled: true, RunAsRoot: true}, // an old root job
 	}}, CronContained: func(context.Context, string) (bool, error) { return false, nil }}
+	var workerCalls []string
+	d.HoldWorkers = func(_ context.Context, id, name string) []string {
+		workerCalls = append(workerCalls, "hold "+id+" "+name)
+		return nil
+	}
+	d.ReleaseWorkers = func(_ context.Context, id string) []string {
+		workerCalls = append(workerCalls, "release "+id)
+		return nil
+	}
 	ctx := context.Background()
 
 	warns := Hold(ctx, d, "u-bob", "bob")
@@ -215,6 +224,9 @@ func TestHoldThenRelease_UndoesOnlyWhatTheHoldChanged(t *testing.T) {
 	ag.calls = nil
 	if warns := Release(ctx, d, "u-bob", "bob"); len(warns) != 0 {
 		t.Errorf("release warnings = %v", warns)
+	}
+	if !reflect.DeepEqual(workerCalls, []string{"hold u-bob bob", "release u-bob"}) {
+		t.Errorf("worker hooks = %v", workerCalls)
 	}
 	sort.Strings(ag.calls)
 	want := []string{"app.resume app-run", "cron.hold_root", "unlock mariadb bob_db", "unlock mariadb bob_mysqladmin", "unlock postgres bob_pg", "unlock postgres bob_pgadmin"}
@@ -415,5 +427,26 @@ func TestReleaseRootCron_StartsEnabledRootJobsOnly(t *testing.T) {
 	}}}
 	if warns := ReleaseRootCron(context.Background(), d, "u"); len(warns) != 0 || !reflect.DeepEqual(ag.calls, []string{"cron.hold_root"}) {
 		t.Errorf("calls %v, warnings %v", ag.calls, warns)
+	}
+}
+
+// A hold or release with no worker hook says so, and its warnings from the
+// hook come through.
+func TestHoldAndRelease_WorkerHookWarnings(t *testing.T) {
+	d := Deps{Agent: &fakeAgent{}}
+	ctx := context.Background()
+	if warns := Hold(ctx, d, "u", "alice"); !contains(warns, "worker_hold_skipped: not wired") {
+		t.Errorf("hold warnings = %v", warns)
+	}
+	if warns := Release(ctx, d, "u", "alice"); !contains(warns, "worker_release_skipped: not wired") {
+		t.Errorf("release warnings = %v", warns)
+	}
+	d.HoldWorkers = func(context.Context, string, string) []string { return []string{"worker_hold_failed(x): down"} }
+	d.ReleaseWorkers = func(context.Context, string) []string { return []string{"worker_release_failed(x): down"} }
+	if warns := Hold(ctx, d, "u", "alice"); !contains(warns, "worker_hold_failed(x): down") {
+		t.Errorf("hold warnings = %v", warns)
+	}
+	if warns := Release(ctx, d, "u", "alice"); !contains(warns, "worker_release_failed(x): down") {
+		t.Errorf("release warnings = %v", warns)
 	}
 }

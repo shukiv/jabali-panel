@@ -24,6 +24,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
@@ -99,6 +100,11 @@ type UserHandlerConfig struct {
 
 	// CronJobs: a suspension takes the account's cron timers off at once.
 	CronJobs repository.CronJobRepository
+
+	// BackgroundWorkers and SSOKey: a suspension stops the account's
+	// background workers, and a lifted one starts them again (GH #2878).
+	BackgroundWorkers repository.BackgroundWorkerRepository
+	SSOKey            *ssokey.Key
 
 	// C2a containment: repository + apply function for delete cascade / rename guard.
 	AccountContainments repository.AccountContainmentRepository

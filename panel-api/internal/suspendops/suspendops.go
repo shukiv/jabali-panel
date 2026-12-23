@@ -68,6 +68,12 @@ type Deps struct {
 	// which a lifted suspension must then leave held. Nil keeps the old root
 	// jobs held on release (fail closed).
 	CronContained func(ctx context.Context, userID string) (bool, error)
+	// HoldWorkers stops the owner's background workers (workerops.HoldWorkers);
+	// ReleaseWorkers applies them again, which starts none while a suspension
+	// or a cron containment still holds the account
+	// (workerops.ReleaseWorkers). A nil hook skips its step with a warning.
+	HoldWorkers    func(ctx context.Context, userID, username string) []string
+	ReleaseWorkers func(ctx context.Context, userID string) []string
 }
 
 func (d Deps) log() *slog.Logger {
@@ -84,7 +90,10 @@ func Hold(ctx context.Context, d Deps, userID, username string) []string {
 	warns = append(warns, HoldCron(ctx, d, userID, username)...)
 	warns = append(warns, HoldApps(ctx, d, userID)...)
 	warns = append(warns, HoldDB(ctx, d, userID, username)...)
-	return warns
+	if d.HoldWorkers == nil {
+		return append(warns, "worker_hold_skipped: not wired")
+	}
+	return append(warns, d.HoldWorkers(ctx, userID, username)...)
 }
 
 // Release undoes what holds recorded on the owner's rows, unlocks the
@@ -112,7 +121,10 @@ func Release(ctx context.Context, d Deps, userID, username string) []string {
 	}
 	warns = append(warns, setShadowsLocked(ctx, d.Agent, username, false)...)
 	warns = append(warns, releaseRootCronUnlessContained(ctx, d, userID)...)
-	return warns
+	if d.ReleaseWorkers == nil {
+		return append(warns, "worker_release_skipped: not wired")
+	}
+	return append(warns, d.ReleaseWorkers(ctx, userID)...)
 }
 
 // releaseRootCronUnlessContained starts the old root jobs again, unless a

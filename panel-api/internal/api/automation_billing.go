@@ -29,6 +29,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/workerops"
 )
 
 // automationUserRow is the thin, secrets-free user shape for the
@@ -95,7 +96,17 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 			Apps:     cfg.PythonApps,
 
 			CronContained: containops.CronHeldFunc(cfg.AccountContainments),
+
+			HoldWorkers:    workerops.HoldFunc(billingWorkerDeps(cfg)),
+			ReleaseWorkers: workerops.ReleaseFunc(billingWorkerDeps(cfg)),
 		},
+	}
+}
+
+func billingWorkerDeps(cfg AutomationConfig) workerops.Deps {
+	return workerops.Deps{
+		Users: cfg.Users, Packages: cfg.Packages, Workers: cfg.BackgroundWorkers,
+		SSOKey: cfg.Key, Agent: cfg.Agent, Containments: cfg.AccountContainments,
 	}
 }
 

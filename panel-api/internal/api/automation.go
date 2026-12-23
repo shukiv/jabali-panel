@@ -121,6 +121,9 @@ type AutomationConfig struct {
 	// them to the reconciler's sweep.
 	CronJobs   repository.CronJobRepository
 	PythonApps repository.PythonAppRepository
+	// BackgroundWorkers: a suspension stops the account's background workers
+	// (GH #2878); the env is opened with Key.
+	BackgroundWorkers repository.BackgroundWorkerRepository
 
 	// C2a containment: repository + apply function for delete cascade.
 	AccountContainments repository.AccountContainmentRepository

@@ -9,6 +9,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/workerops"
 )
 
 // users_suspend.go — admin suspend/unsuspend. The multi-step cascade (DB flag,
@@ -39,7 +40,19 @@ func (h *userHandler) suspendDeps() userops.Deps {
 			Apps:     h.cfg.PythonApps,
 
 			CronContained: containops.CronHeldFunc(h.cfg.AccountContainments),
+
+			HoldWorkers:    workerops.HoldFunc(h.workerDeps()),
+			ReleaseWorkers: workerops.ReleaseFunc(h.workerDeps()),
 		},
+	}
+}
+
+// workerDeps is what a suspension needs to stop and start the account's
+// background workers.
+func (h *userHandler) workerDeps() workerops.Deps {
+	return workerops.Deps{
+		Users: h.cfg.Repo, Packages: h.cfg.Packages, Workers: h.cfg.BackgroundWorkers,
+		SSOKey: h.cfg.SSOKey, Agent: h.cfg.Agent, Containments: h.cfg.AccountContainments,
 	}
 }
 
