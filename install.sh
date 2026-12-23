@@ -8367,6 +8367,94 @@ _derive_admin_username() {
 
 # ---------- step 6b: seed admin credentials ---------------------------------
 
+# GH #2942: the panel admin email is also the Let's Encrypt contact address, and
+# Let's Encrypt refuses one whose domain has no dot and a real TLD. This is the
+# same rule as internal/emailaddr (the panel and the agent).
+_ADMIN_EMAIL_FQ_RE='^[A-Za-z0-9._%+-]+@([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+([a-zA-Z]{2,63}|[xX][nN]--[a-zA-Z0-9-]{1,59})$'
+
+admin_email_is_fq() {
+  (( ${#1} <= 320 )) && [[ "${1:-}" =~ $_ADMIN_EMAIL_FQ_RE ]]
+}
+
+# admin_email_host — the hostname the derived default is built from.
+admin_email_host() {
+  printf '%s' "${JABALI_HOSTNAME:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)}"
+}
+
+# admin_email_default — prints admin@<hostname> ONLY when it is fully
+# qualified; prints nothing otherwise.
+admin_email_default() {
+  local _e="admin@$(admin_email_host)"
+  if admin_email_is_fq "$_e"; then printf '%s' "$_e"; fi
+  return 0
+}
+
+# admin_email_stop_needed <hostname> — the one stop message.
+admin_email_stop_needed() {
+  _die "panel admin email needed: set JABALI_ADMIN_EMAIL=you@example.com (this server's hostname \"$1\" is not fully qualified)"
+}
+
+# admin_email_interactive — true when a terminal can be asked.
+admin_email_interactive() {
+  [[ -z "${JABALI_NONINTERACTIVE:-}" ]] || return 1
+  # A subshell: `exec 3</dev/tty 2>/dev/null` in this shell would leave stderr
+  # on /dev/null for the rest of the install.
+  ( exec 3</dev/tty ) 2>/dev/null
+}
+
+# admin_email_preflight — runs BEFORE the installer changes anything on the host
+# (right after preflight): stops an unattended install that cannot get a fully
+# qualified admin email, and one whose env value is set but invalid. A terminal
+# install is asked later by prompt_admin_account. No-op when the box was already
+# seeded (re-run / update).
+admin_email_preflight() {
+  [[ -f /etc/jabali/.admin-seeded ]] && return 0
+  grep -q '^JABALI_BOOTSTRAP_ADMIN_EMAIL=' "${ENV_FILE:-/nonexistent}" 2>/dev/null && return 0
+  local _given="${JABALI_BOOTSTRAP_ADMIN_EMAIL:-${JABALI_ADMIN_EMAIL:-}}"
+  if [[ -n "$_given" ]]; then
+    admin_email_is_fq "$_given" \
+      || _die "panel admin email '$_given' is not a fully qualified address (user@domain.tld): set JABALI_ADMIN_EMAIL=you@example.com"
+    return 0
+  fi
+  admin_email_interactive && return 0
+  [[ -n "$(admin_email_default)" ]] && return 0
+  admin_email_stop_needed "$(admin_email_host)"
+}
+
+# admin_email_ask <hostname> — ask on the terminal until the answer is fully
+# qualified; the derived default is offered only when it passes. Prints the answer.
+admin_email_ask() {
+  local _host="$1" _def _ans
+  _def="$(admin_email_default)"
+  exec 3</dev/tty
+  while :; do
+    {
+      printf '\n'
+      printf '  +-------------------------------------------------------+\n'
+      printf '  |  PANEL ADMIN ACCOUNT (first install only)             |\n'
+      printf '  +-------------------------------------------------------+\n'
+      printf '  This is the email you will use to LOG IN to the jabali\n'
+      printf '  web panel at https://%s:8443/\n' "$_host"
+      printf '  It is also the Let'"'"'s Encrypt contact address, so it must be a\n'
+      printf '  fully qualified address (user@domain.tld).\n'
+      if [[ -n "$_def" ]]; then
+        printf '  Press Enter to accept the default.\n\n'
+        printf 'Panel admin login email [%s]: ' "$_def"
+      else
+        printf '\nPanel admin login email: '
+      fi
+    } > /dev/tty
+    read -r _ans <&3 || { exec 3<&-; admin_email_stop_needed "$_host"; }
+    _ans="${_ans:-$_def}"
+    if admin_email_is_fq "$_ans"; then
+      exec 3<&-
+      printf '%s' "$_ans"
+      return 0
+    fi
+    printf "  '%s' is not a fully qualified address (user@domain.tld). Try again.\n" "$_ans" > /dev/tty
+  done
+}
+
 # prompt_admin_account — collect the panel admin LOGIN email up-front,
 # right after the hostname prompt, so the operator answers every
 # interactive question before the long unattended phase instead of being
@@ -8380,36 +8468,22 @@ prompt_admin_account() {
   [[ -f /etc/jabali/.admin-seeded ]] && return 0
   grep -q '^JABALI_BOOTSTRAP_ADMIN_EMAIL=' "${ENV_FILE:-/nonexistent}" 2>/dev/null && return 0
 
-  local _def_host _def_email _ans _email_re='^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
-  _def_host="${JABALI_HOSTNAME:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)}"
-  _def_email="admin@${_def_host}"
+  local _def_host _def_email
+  _def_host="$(admin_email_host)"
+  _def_email="$(admin_email_default)"
   # Non-interactive (TUI installer owns the terminal): use the default email
   # instead of opening /dev/tty, which would block behind the TUI screen.
   if [[ -n "${JABALI_NONINTERACTIVE:-}" ]]; then
+    [[ -n "$_def_email" ]] || admin_email_stop_needed "$_def_host"
     JABALI_ADMIN_EMAIL="$_def_email"
     export JABALI_ADMIN_EMAIL
     _log "panel admin login email set to $JABALI_ADMIN_EMAIL (non-interactive default)"
     return 0
   fi
-  if exec 3</dev/tty 2>/dev/null; then
-    {
-      printf '\n'
-      printf '  +-------------------------------------------------------+\n'
-      printf '  |  PANEL ADMIN ACCOUNT (first install only)             |\n'
-      printf '  +-------------------------------------------------------+\n'
-      printf '  This is the email you will use to LOG IN to the jabali\n'
-      printf '  web panel at https://%s:8443/\n' "$_def_host"
-      printf '  It is NOT an SSL / ACME / Let'"'"'s Encrypt contact address.\n'
-      printf '  Press Enter to accept the default.\n\n'
-      printf 'Panel admin login email [%s]: ' "$_def_email"
-    } > /dev/tty
-    read -r _ans <&3 || true
-    exec 3<&-
-    JABALI_ADMIN_EMAIL="${_ans:-$_def_email}"
-    if [[ ! "$JABALI_ADMIN_EMAIL" =~ $_email_re ]]; then
-      _warn "admin email '$JABALI_ADMIN_EMAIL' looks invalid — using $_def_email"
-      JABALI_ADMIN_EMAIL="$_def_email"
-    fi
+  if admin_email_interactive; then
+    # The ask runs in a subshell: its _die ends only that subshell, so stop here.
+    JABALI_ADMIN_EMAIL="$(admin_email_ask "$_def_host")" || exit 1
+    [[ -n "$JABALI_ADMIN_EMAIL" ]] || admin_email_stop_needed "$_def_host"
     export JABALI_ADMIN_EMAIL
     _log "panel admin login email set to $JABALI_ADMIN_EMAIL (applied at first boot)"
   fi
@@ -8434,44 +8508,26 @@ seed_admin_env() {
     return
   fi
 
-  # Admin email: env override > interactive /dev/tty prompt > a sane
-  # default of admin@<hostname>. NEVER admin@jabali.local — `.local` is
-  # an invalid ACME account email AND mismatched bootstrap email caused
-  # the mx 502 crash-loop (BootstrapAdmin then re-mints + 409s).
-  local _def_host admin_email _email_re='^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
-  _def_host="$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)"
+  # Admin email: env override > interactive /dev/tty prompt > admin@<hostname>
+  # when that is fully qualified. NEVER admin@jabali.local — `.local` is an
+  # invalid ACME account email AND mismatched bootstrap email caused the mx 502
+  # crash-loop (BootstrapAdmin then re-mints + 409s). Nothing is substituted for
+  # an address that is not fully qualified: the install stops instead (GH #2942).
+  local _def_host admin_email
+  _def_host="$(admin_email_host)"
   admin_email="${JABALI_BOOTSTRAP_ADMIN_EMAIL:-${JABALI_ADMIN_EMAIL:-}}"
   if [[ -z "$admin_email" ]]; then
-    local _def_email="admin@${_def_host}"
-    if [[ -n "${JABALI_NONINTERACTIVE:-}" ]]; then
-      admin_email="$_def_email"
-    elif exec 3</dev/tty 2>/dev/null; then
-      local _ans
-      # Unambiguous wording + a visually separated banner so this is
-      # never mistaken for the SSL/ACME contact email that the cert
-      # steps just printed right above it.
-      {
-        printf '\n'
-        printf '  +-------------------------------------------------------+\n'
-        printf '  |  PANEL ADMIN ACCOUNT (first install only)             |\n'
-        printf '  +-------------------------------------------------------+\n'
-        printf '  This is the email you will use to LOG IN to the jabali\n'
-        printf '  web panel at https://%s:8443/\n' "$_def_host"
-        printf '  It is NOT an SSL / ACME / Let'"'"'s Encrypt contact address.\n'
-        printf '  Press Enter to accept the default.\n\n'
-        printf 'Panel admin login email [%s]: ' "$_def_email"
-      } > /dev/tty
-      read -r _ans <&3 || true
-      exec 3<&-
-      admin_email="${_ans:-$_def_email}"
+    if admin_email_interactive; then
+      admin_email="$(admin_email_ask "$_def_host")" || exit 1
+      [[ -n "$admin_email" ]] || admin_email_stop_needed "$_def_host"
     else
-      admin_email="$_def_email"
+      admin_email="$(admin_email_default)"
+      [[ -n "$admin_email" ]] || admin_email_stop_needed "$_def_host"
       _log "no TTY — admin email defaulting to $admin_email (override: JABALI_BOOTSTRAP_ADMIN_EMAIL)"
     fi
   fi
-  if [[ ! "$admin_email" =~ $_email_re ]]; then
-    _warn "admin email '$admin_email' looks invalid — using admin@${_def_host}"
-    admin_email="admin@${_def_host}"
+  if ! admin_email_is_fq "$admin_email"; then
+    _die "panel admin email '$admin_email' is not a fully qualified address (user@domain.tld): set JABALI_ADMIN_EMAIL=you@example.com"
   fi
   # Login username: the installer's (JABALI_ADMIN_USERNAME, set by the TUI)
   # when it is a valid username, else the one derived from the email. Always
@@ -20604,6 +20660,9 @@ main() {
   fi
   # Requirement checks before anything on the system changes (GH #2612).
   preflight
+  # GH #2942: stop here, before anything on the host changes, when an
+  # unattended install has no fully qualified admin email to use.
+  admin_email_preflight
   # From here on the panel's module repair waits for this run (see
   # INSTALLER_MARKER).
   mark_installer_running

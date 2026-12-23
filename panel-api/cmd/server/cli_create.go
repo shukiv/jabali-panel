@@ -14,6 +14,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailops"
@@ -487,15 +488,10 @@ var cliUsernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 func cliValidUsername(s string) bool { return cliUsernameRe.MatchString(s) }
 
-// cliEmailRe — pragmatic email shape: local-part allowed alphanumerics
-// + . _ % + -, exactly one '@', domain must match cliDomainNameRe shape.
-// Stricter than RFC 5322 but covers ≥99% of real addresses without a
-// 6KB regex; downstream Kratos applies its own validation if this passes.
-var cliEmailRe = regexp.MustCompile(
-	`^[A-Za-z0-9._%+\-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|[xX][nN]--[a-zA-Z0-9-]{1,59})$`)
-
+// cliValidEmail: the shared fully-qualified rule (internal/emailaddr) plus the
+// RFC 5321 length cap; downstream Kratos applies its own validation after this.
 func cliValidEmail(s string) bool {
-	return len(s) <= 320 && cliEmailRe.MatchString(s)
+	return len(s) <= 320 && emailaddr.FullyQualified(s)
 }
 
 // cliDomainQuotaError maps a domainops quota rejection to the message

@@ -29,6 +29,10 @@ Identical to a tenant domain: HTTP-01 over the existing port-80 vhost for the pa
 
 certbot's own systemd timer (`certbot.timer`) handles renewal. The deploy hook runs the three-service reload automatically.
 
+## Admin email
+
+Let's Encrypt registers the panel certificate under the admin email (Server Settings → General), so it must be fully qualified: `user@domain.tld`, with a dot and a real top-level domain. `admin@my-server` is refused. When the admin email is not fully qualified, the panel does not contact Let's Encrypt. The Panel SSL tab says: `the admin email "admin@my-server" is not a fully qualified address (user@domain.tld); set a real one in Server Settings → General`. Set a real address there and click **Issue / retry**. A server that was installed with such an address keeps working until you change it: the other settings still save.
+
 ## Failure handling
 
 If issuance fails, the panel:

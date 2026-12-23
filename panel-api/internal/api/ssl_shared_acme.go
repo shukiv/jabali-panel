@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -68,6 +69,9 @@ func (h *sslHandler) requestAcmeSharedCert(c *gin.Context) {
 	if h.cfg.ServerSettings != nil {
 		if srv, serr := h.cfg.ServerSettings.Get(ctx); serr != nil || srv == nil || strings.TrimSpace(srv.AdminEmail) == "" {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "admin_email_required", "detail": "set the admin email in server settings — Let's Encrypt requires a contact address"})
+			return
+		} else if !emailaddr.FullyQualified(strings.TrimSpace(srv.AdminEmail)) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "admin_email_invalid", "detail": emailaddr.NotFullyQualifiedError(srv.AdminEmail).Error()})
 			return
 		}
 	}

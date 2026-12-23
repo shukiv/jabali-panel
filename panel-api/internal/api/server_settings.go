@@ -953,6 +953,10 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_settings", "detail": err.Error()})
 		return
 	}
+	if err := settingsops.ValidateAdminEmailChange(before.AdminEmail, current.AdminEmail); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_settings", "detail": err.Error()})
+		return
+	}
 
 	// GH #2056: mail's install needs DNS. Refuse to turn mail on while DNS is
 	// off (settingsops owns the rule), or while DNS isn't installed and running

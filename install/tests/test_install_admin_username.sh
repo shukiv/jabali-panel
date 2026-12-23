@@ -14,8 +14,8 @@ fail=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-src=""
-for fn in _derive_admin_username seed_admin_env; do
+src="$(grep -m1 '^_ADMIN_EMAIL_FQ_RE=' "$INSTALL_SH")"$'\n'
+for fn in _derive_admin_username admin_email_is_fq admin_email_host admin_email_default admin_email_stop_needed admin_email_interactive seed_admin_env; do
   body=$(awk -v f="$fn() {" '$0 == f, /^\}$/' "$INSTALL_SH")
   if [[ -z "$body" ]]; then
     echo "FAIL: $fn not defined in $INSTALL_SH"
@@ -33,7 +33,7 @@ run_seed() {
   : >"$tmp/panel.env"
   (
     set -euo pipefail
-    _log() { :; }; _ok() { :; }; _warn() { echo "WARN: $*" >>"$tmp/warn"; }
+    _log() { :; }; _ok() { :; }; _die() { echo "DIE: $*" >&2; exit 1; }; _warn() { echo "WARN: $*" >>"$tmp/warn"; }
     eval "$src"
     ENV_FILE="$tmp/panel.env" JABALI_NONINTERACTIVE=1 JABALI_ADMIN_EMAIL="$1" JABALI_ADMIN_USERNAME="$2"
     export ENV_FILE JABALI_NONINTERACTIVE JABALI_ADMIN_EMAIL JABALI_ADMIN_USERNAME

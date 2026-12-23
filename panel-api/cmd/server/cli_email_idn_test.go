@@ -14,6 +14,7 @@ func TestCLIValidEmail_IDNTLD(t *testing.T) {
 		{"owner@xn----7sbbhn.xn--4dbrk0ce", true},
 		{"owner@example.xn--", false},
 		{"owner@example.123", false},
+		{"owner@host", false}, // GH #2942: no dotted domain
 	} {
 		if got := cliValidEmail(tc.in); got != tc.want {
 			t.Errorf("cliValidEmail(%q) = %v, want %v", tc.in, got, tc.want)

@@ -143,6 +143,9 @@ func runSettingsSetWithRepo(cmd *cobra.Command, args []string, repo repository.S
 	if err := settingsops.Validate(s); err != nil {
 		return fmt.Errorf("invalid settings: %w", err)
 	}
+	if err := settingsops.ValidateAdminEmailChange(before.AdminEmail, s.AdminEmail); err != nil {
+		return fmt.Errorf("invalid settings: %w", err)
+	}
 
 	// REST precondition: tenant Docker requires the marketplace engine.
 	if s.DockerAppsForUsersEnabled && !before.DockerAppsForUsersEnabled && !s.DockerMarketplaceEnabled {

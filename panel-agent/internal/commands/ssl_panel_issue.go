@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/certbot"
 )
 
@@ -116,7 +117,7 @@ func sslPanelIssueHandler(ctx context.Context, params json.RawMessage) (any, err
 			}
 		}
 	}
-	if !emailRegex.MatchString(p.Email) {
+	if !emailaddr.FullyQualified(p.Email) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid email %q", p.Email),

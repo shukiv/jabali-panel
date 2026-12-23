@@ -158,3 +158,19 @@ func TestAdminUsername(t *testing.T) {
 		}
 	}
 }
+
+// GH #2942: the admin email is the Let's Encrypt contact address, so the
+// configuration screen refuses one that is not fully qualified.
+func TestValidateConfig_AdminEmailMustBeFullyQualified(t *testing.T) {
+	f := newConfigFields("")
+	f[0].input.SetValue("panel.example.com")
+	f[1].input.SetValue("admin@pickinteri-jabali")
+	e := validateConfig(f, false)
+	if !strings.Contains(e, "fully qualified") {
+		t.Errorf("unqualified admin email accepted or wrong message: %q", e)
+	}
+	f[1].input.SetValue("admin@example.com")
+	if e := validateConfig(f, false); e != "" {
+		t.Errorf("qualified admin email rejected: %s", e)
+	}
+}

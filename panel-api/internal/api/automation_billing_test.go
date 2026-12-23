@@ -860,3 +860,17 @@ func TestAutomationUserCreate_PasswordLineBreak422(t *testing.T) {
 		t.Fatalf("no user may be created, got %+v", users.created)
 	}
 }
+
+// GH #2942: the billing automation refuses an unqualified address like an invalid one.
+func TestAutomationUserCreate_UnqualifiedEmail422(t *testing.T) {
+	users := newAbUsers()
+	body := `{"email":"a@host","password":"longenough1","username":"newuser"}`
+	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	w := abReq(r, http.MethodPost, "/users", body, billingTok())
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unqualified email: want 422, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(users.created) != 0 {
+		t.Fatal("an account was created under an unqualified address")
+	}
+}

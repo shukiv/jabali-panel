@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -74,6 +75,9 @@ func issueSSLOp(ctx context.Context, cfg SSLHandlerConfig, domain *models.Domain
 
 	if settings.AdminEmail == "" {
 		return sslOpResult{}, &sslOpError{Status: http.StatusBadRequest, Code: "missing_admin_email", Detail: "server_settings.admin_email must be configured to enable SSL"}
+	}
+	if !emailaddr.FullyQualified(settings.AdminEmail) {
+		return sslOpResult{}, &sslOpError{Status: http.StatusBadRequest, Code: "invalid_admin_email", Detail: emailaddr.NotFullyQualifiedError(settings.AdminEmail).Error()}
 	}
 
 	// Check if an issued cert already exists with >30d to expiry

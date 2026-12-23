@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
@@ -211,7 +212,7 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 		}
 		req.Email = strings.TrimSpace(req.Email)
 		if req.Email != "" {
-			if _, err := mail.ParseAddress(req.Email); err != nil {
+			if _, err := mail.ParseAddress(req.Email); err != nil || !emailaddr.FullyQualified(req.Email) {
 				autoErr(c, http.StatusUnprocessableEntity, "unsupported", "email must be a valid address")
 				return
 			}

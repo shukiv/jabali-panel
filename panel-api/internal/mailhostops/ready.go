@@ -8,14 +8,17 @@ import (
 	"errors"
 	"strings"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // Readiness failures. Each message is shown to the admin as is.
 var (
 	ErrPanelIdentityMissing = errors.New("set the panel hostname and admin email before changing the mail hostname")
-	ErrLetsEncryptOff       = errors.New("the panel uses a self-signed certificate; turn on Let's Encrypt for the panel before changing the mail hostname")
-	ErrPanelMailOff         = errors.New("enable email and webmail on the panel hostname's domain before changing the mail hostname")
+	// GH #2942: Let's Encrypt refuses a contact address that is not fully qualified.
+	ErrAdminEmailNotFullyQualified = errors.New("the admin email is not a fully qualified address (user@domain.tld); set a real one in Server Settings → General")
+	ErrLetsEncryptOff              = errors.New("the panel uses a self-signed certificate; turn on Let's Encrypt for the panel before changing the mail hostname")
+	ErrPanelMailOff                = errors.New("enable email and webmail on the panel hostname's domain before changing the mail hostname")
 )
 
 // Ready reports whether the panel can move its mail hostname. It needs:
@@ -31,6 +34,9 @@ var (
 func Ready(s *models.ServerSettings, hostCert *models.PanelCertificate, panelPrimary *models.Domain) error {
 	if s == nil || s.Hostname == "" || s.AdminEmail == "" {
 		return ErrPanelIdentityMissing
+	}
+	if !emailaddr.FullyQualified(s.AdminEmail) {
+		return ErrAdminEmailNotFullyQualified
 	}
 	if hostCert == nil || !hostCert.UseLE {
 		return ErrLetsEncryptOff

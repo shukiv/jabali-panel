@@ -813,3 +813,19 @@ func TestResellerCustomerRoutesRejectSuspendedReseller(t *testing.T) {
 		})
 	}
 }
+
+// GH #2942: a reseller cannot create a customer under an unqualified address.
+func TestResellerCustomerCreateRejectsUnqualifiedEmail(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{}}
+	r, _, packageID := resellerCreateRoute(t, core, &resellerCreateRouteAgent{})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers", strings.NewReader(`{"email":"alice@host","username":"alice","password":"valid-password","package_id":"`+packageID+`"}`))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"error":"invalid_email"`) {
+		t.Fatalf("status=%d body=%s, want 422 invalid_email", rec.Code, rec.Body.String())
+	}
+	if core.created != nil {
+		t.Fatal("a customer was created under an unqualified address")
+	}
+}

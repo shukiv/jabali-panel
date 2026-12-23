@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/emailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/panelcert"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
@@ -268,6 +269,10 @@ func (h *adminPanelCertHandler) issue(c *gin.Context) {
 	}
 	if settings.AdminEmail == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing_admin_email", "details": "set Server Settings → General → Admin email first (required for Let's Encrypt registration)"})
+		return
+	}
+	if !emailaddr.FullyQualified(settings.AdminEmail) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_admin_email", "details": emailaddr.NotFullyQualifiedError(settings.AdminEmail).Error()})
 		return
 	}
 	// The admin took the Let's Encrypt attempt over: a failure now parks it
