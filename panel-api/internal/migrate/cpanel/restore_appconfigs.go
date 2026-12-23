@@ -156,23 +156,18 @@ func ImportAppConfigs(
 			if _, err := os.Stat(victim); err != nil {
 				continue
 			}
-			// Best-effort RemoveAll via agent.files.delete (operator
-			// scoped, audited). Direct os.RemoveAll would write as
-			// jabali user; agent dispatch makes sure the per-user
-			// scope guard runs + the audit log records the wipe.
+			// Recursive delete through the agent: it walks held directory
+			// fds and never follows a link, so a symlinked path component
+			// is refused (skipped here), not traversed. No local fallback.
 			_, derr := agentCli.Call(ctx, "files.delete", map[string]any{
-				"user_id":  targetUserID,
-				"username": targetUsername,
-				"path":     victim,
+				"user_id":   targetUserID,
+				"username":  targetUsername,
+				"path":      victim,
+				"recursive": true,
 			})
 			if derr != nil {
-				// Fall back to direct RemoveAll — this code path
-				// runs as the panel-api user which has rwx on
-				// /home/<user>/... via the www-data group.
-				if rmErr := os.RemoveAll(victim); rmErr != nil {
-					res.Skipped = append(res.Skipped, fmt.Sprintf("cache_clear_skip:%s:%v", victim, rmErr))
-					continue
-				}
+				res.Skipped = append(res.Skipped, fmt.Sprintf("cache_clear_skip:%s:%v", victim, derr))
+				continue
 			}
 			res.CachesCleared++
 		}
