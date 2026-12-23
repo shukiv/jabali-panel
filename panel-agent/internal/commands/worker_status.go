@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 type workerStatus struct {
@@ -31,7 +33,7 @@ var workerStatusProps = []string{"Id", "ActiveState", "SubState", "Result", "NRe
 // workerStatusHandler reports every worker of an account from one
 // `systemctl show` of all its units.
 func workerStatusHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p workerUserParams
+	var p agentwire.WorkerUserParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}

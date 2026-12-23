@@ -36,7 +36,7 @@ import (
 	"strings"
 	"syscall"
 
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 	"golang.org/x/sys/unix"
 )
 

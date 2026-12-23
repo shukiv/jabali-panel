@@ -41,6 +41,7 @@ var Registry = []Entry{
 	{Table: "user_cloudflare_tokens", IDColumn: "user_id", Column: "token_enc", Kind: Raw},
 	{Table: "mailboxes", IDColumn: "id", Column: "password_enc", Kind: Raw},
 	{Table: "notification_channels", IDColumn: "id", Column: "config_json", Kind: JSONFields},
+	{Table: "background_workers", IDColumn: "id", Column: "env_enc", Kind: Raw},
 }
 
 type Row struct {

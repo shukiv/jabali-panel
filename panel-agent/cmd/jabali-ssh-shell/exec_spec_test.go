@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 )
 
 // mainExecArgvGolden is buildBwrapArgv's output for a --exec cron command as

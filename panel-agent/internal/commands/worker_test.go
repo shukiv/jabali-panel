@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 )
 
 const (
@@ -99,8 +99,8 @@ func activeState(state string) func([]string) (string, string) {
 	}
 }
 
-func baseApply(jobID, username string) workerApplyParams {
-	return workerApplyParams{
+func baseApply(jobID, username string) agentwire.WorkerApplyParams {
+	return agentwire.WorkerApplyParams{
 		JobID:             jobID,
 		Username:          username,
 		Argv:              []string{"php", "artisan", "queue:work"},
@@ -113,7 +113,7 @@ func baseApply(jobID, username string) workerApplyParams {
 	}
 }
 
-func applyWorker(t *testing.T, p workerApplyParams) (*workerApplyResponse, error) {
+func applyWorker(t *testing.T, p agentwire.WorkerApplyParams) (*workerApplyResponse, error) {
 	t.Helper()
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -399,28 +399,28 @@ func TestWorkerApply_DisabledStopsWithoutStart(t *testing.T) {
 func TestWorkerApply_Validation(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		mut  func(*workerApplyParams)
+		mut  func(*agentwire.WorkerApplyParams)
 		code string
 	}{
-		{"bad job id", func(p *workerApplyParams) { p.JobID = "../ssh" }, agentwire.CodeInvalidArgument},
-		{"lowercase job id", func(p *workerApplyParams) { p.JobID = strings.ToLower(workerJob1) }, agentwire.CodeInvalidArgument},
-		{"bad username", func(p *workerApplyParams) { p.Username = "Alice;" }, agentwire.CodeInvalidArgument},
-		{"root", func(p *workerApplyParams) { p.Username = "root"; p.Workdir = "/root" }, agentwire.CodeInvalidArgument},
-		{"unknown account", func(p *workerApplyParams) { p.Username = "carol"; p.Workdir = "/home/carol" }, agentwire.CodeNotFound},
-		{"uid below 1000", func(p *workerApplyParams) { p.Username = "sysacct"; p.Workdir = "/home/sysacct" }, agentwire.CodeInvalidArgument},
-		{"restart enum", func(p *workerApplyParams) { p.Restart = "on-abnormal" }, agentwire.CodeInvalidArgument},
-		{"restart empty", func(p *workerApplyParams) { p.Restart = "" }, agentwire.CodeInvalidArgument},
-		{"restart_sec 0", func(p *workerApplyParams) { p.RestartSec = 0 }, agentwire.CodeInvalidArgument},
-		{"restart_sec 3601", func(p *workerApplyParams) { p.RestartSec = 3601 }, agentwire.CodeInvalidArgument},
-		{"memory 15", func(p *workerApplyParams) { p.MemoryMaxMB = intp(15) }, agentwire.CodeInvalidArgument},
-		{"memory 1048577", func(p *workerApplyParams) { p.MemoryMaxMB = intp(1048577) }, agentwire.CodeInvalidArgument},
-		{"cpu 0", func(p *workerApplyParams) { p.CPUQuotaPct = intp(0) }, agentwire.CodeInvalidArgument},
-		{"cpu 6401", func(p *workerApplyParams) { p.CPUQuotaPct = intp(6401) }, agentwire.CodeInvalidArgument},
-		{"argv empty", func(p *workerApplyParams) { p.Argv = nil }, agentwire.CodeInvalidArgument},
-		{"env HOME", func(p *workerApplyParams) { p.Env = map[string]string{"HOME": "/home/bob"} }, agentwire.CodeInvalidArgument},
-		{"workdir in another home", func(p *workerApplyParams) { p.Workdir = "/home/bob/app" }, agentwire.CodeInvalidArgument},
-		{"workdir dotdot", func(p *workerApplyParams) { p.Workdir = "/home/alice/../bob" }, agentwire.CodeInvalidArgument},
-		{"spec over 64 KiB", func(p *workerApplyParams) {
+		{"bad job id", func(p *agentwire.WorkerApplyParams) { p.JobID = "../ssh" }, agentwire.CodeInvalidArgument},
+		{"lowercase job id", func(p *agentwire.WorkerApplyParams) { p.JobID = strings.ToLower(workerJob1) }, agentwire.CodeInvalidArgument},
+		{"bad username", func(p *agentwire.WorkerApplyParams) { p.Username = "Alice;" }, agentwire.CodeInvalidArgument},
+		{"root", func(p *agentwire.WorkerApplyParams) { p.Username = "root"; p.Workdir = "/root" }, agentwire.CodeInvalidArgument},
+		{"unknown account", func(p *agentwire.WorkerApplyParams) { p.Username = "carol"; p.Workdir = "/home/carol" }, agentwire.CodeNotFound},
+		{"uid below 1000", func(p *agentwire.WorkerApplyParams) { p.Username = "sysacct"; p.Workdir = "/home/sysacct" }, agentwire.CodeInvalidArgument},
+		{"restart enum", func(p *agentwire.WorkerApplyParams) { p.Restart = "on-abnormal" }, agentwire.CodeInvalidArgument},
+		{"restart empty", func(p *agentwire.WorkerApplyParams) { p.Restart = "" }, agentwire.CodeInvalidArgument},
+		{"restart_sec 0", func(p *agentwire.WorkerApplyParams) { p.RestartSec = 0 }, agentwire.CodeInvalidArgument},
+		{"restart_sec 3601", func(p *agentwire.WorkerApplyParams) { p.RestartSec = 3601 }, agentwire.CodeInvalidArgument},
+		{"memory 15", func(p *agentwire.WorkerApplyParams) { p.MemoryMaxMB = intp(15) }, agentwire.CodeInvalidArgument},
+		{"memory 1048577", func(p *agentwire.WorkerApplyParams) { p.MemoryMaxMB = intp(1048577) }, agentwire.CodeInvalidArgument},
+		{"cpu 0", func(p *agentwire.WorkerApplyParams) { p.CPUQuotaPct = intp(0) }, agentwire.CodeInvalidArgument},
+		{"cpu 6401", func(p *agentwire.WorkerApplyParams) { p.CPUQuotaPct = intp(6401) }, agentwire.CodeInvalidArgument},
+		{"argv empty", func(p *agentwire.WorkerApplyParams) { p.Argv = nil }, agentwire.CodeInvalidArgument},
+		{"env HOME", func(p *agentwire.WorkerApplyParams) { p.Env = map[string]string{"HOME": "/home/bob"} }, agentwire.CodeInvalidArgument},
+		{"workdir in another home", func(p *agentwire.WorkerApplyParams) { p.Workdir = "/home/bob/app" }, agentwire.CodeInvalidArgument},
+		{"workdir dotdot", func(p *agentwire.WorkerApplyParams) { p.Workdir = "/home/alice/../bob" }, agentwire.CodeInvalidArgument},
+		{"spec over 64 KiB", func(p *agentwire.WorkerApplyParams) {
 			p.Env = map[string]string{}
 			for i := 0; i < 9; i++ {
 				p.Env["V"+string(rune('A'+i))] = strings.Repeat("x", 8000)
@@ -452,11 +452,11 @@ func TestWorkerApply_Validation(t *testing.T) {
 
 	// The bounds themselves pass.
 	newWorkerTestEnv(t)
-	for _, mut := range []func(*workerApplyParams){
-		func(p *workerApplyParams) { p.RestartSec = 1; p.Restart = "always" },
-		func(p *workerApplyParams) { p.RestartSec = 3600; p.Restart = "no" },
-		func(p *workerApplyParams) { p.MemoryMaxMB, p.CPUQuotaPct = intp(16), intp(1) },
-		func(p *workerApplyParams) { p.MemoryMaxMB, p.CPUQuotaPct = intp(1048576), intp(6400) },
+	for _, mut := range []func(*agentwire.WorkerApplyParams){
+		func(p *agentwire.WorkerApplyParams) { p.RestartSec = 1; p.Restart = "always" },
+		func(p *agentwire.WorkerApplyParams) { p.RestartSec = 3600; p.Restart = "no" },
+		func(p *agentwire.WorkerApplyParams) { p.MemoryMaxMB, p.CPUQuotaPct = intp(16), intp(1) },
+		func(p *agentwire.WorkerApplyParams) { p.MemoryMaxMB, p.CPUQuotaPct = intp(1048576), intp(6400) },
 	} {
 		p := baseApply(workerJob1, "alice")
 		mut(&p)

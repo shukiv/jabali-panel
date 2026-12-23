@@ -31,7 +31,7 @@ func TestWorkerRemove(t *testing.T) {
 	}
 	env.calls = nil
 
-	res, err := workerCall(t, workerRemoveHandler, workerJobParams{JobID: workerJob1, Username: "alice"})
+	res, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestWorkerRemove(t *testing.T) {
 		}
 		return "", ""
 	}
-	res, err = workerCall(t, workerRemoveHandler, workerJobParams{JobID: workerJob1, Username: "alice"})
+	res, err = workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"})
 	if err != nil {
 		t.Fatalf("second remove: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestWorkerRemove(t *testing.T) {
 		}
 		return "", ""
 	}
-	if _, err := workerCall(t, workerRemoveHandler, workerJobParams{JobID: workerJob2, Username: "alice"}); err == nil {
+	if _, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob2, Username: "alice"}); err == nil {
 		t.Fatal("stop failure not reported")
 	}
 	for _, f := range []string{workerJob2 + ".spec", workerJob2 + ".pending"} {
@@ -108,21 +108,21 @@ func TestWorkerOwnerCheck(t *testing.T) {
 	if _, err := applyWorker(t, baseApply(workerJob1, "alice")); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
 		t.Errorf("apply: %v", err)
 	}
-	if _, err := workerCall(t, workerRemoveHandler, workerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
+	if _, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
 		t.Errorf("remove: %v", err)
 	}
-	if _, err := workerCall(t, workerRestartHandler, workerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
+	if _, err := workerCall(t, workerRestartHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
 		t.Errorf("restart: %v", err)
 	}
-	res, err := workerCall(t, workerLogsHandler, workerLogsParams{JobID: workerJob1, Username: "alice", Lines: 50})
+	res, err := workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: workerJob1, Username: "alice", Lines: 50})
 	if err != nil || res.(*workerLogsResponse).Log != "" {
 		t.Errorf("logs: %+v %v", res, err)
 	}
-	res, err = workerCall(t, workerStatusHandler, workerUserParams{Username: "alice"})
+	res, err = workerCall(t, workerStatusHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil || len(res.(*workerStatusResponse).Workers) != 0 {
 		t.Errorf("status: %+v %v", res, err)
 	}
-	res, err = workerCall(t, workerListHandler, workerUserParams{Username: "alice"})
+	res, err = workerCall(t, workerListHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil || len(res.(*workerListResponse).JobIDs) != 0 {
 		t.Errorf("list: %+v %v", res, err)
 	}
@@ -147,7 +147,7 @@ func TestWorkerRestart(t *testing.T) {
 		}
 		return "", ""
 	}
-	res, err := workerCall(t, workerRestartHandler, workerJobParams{JobID: workerJob1, Username: "alice"})
+	res, err := workerCall(t, workerRestartHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestWorkerRestart(t *testing.T) {
 		}
 		return "", ""
 	}
-	if _, err := workerCall(t, workerRestartHandler, workerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
+	if _, err := workerCall(t, workerRestartHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
 		t.Errorf("disabled restart: %v", err)
 	}
 	if env.called("systemctl restart") {
@@ -174,7 +174,7 @@ func TestWorkerRestart(t *testing.T) {
 	}
 
 	// No unit: not found.
-	if _, err := workerCall(t, workerRestartHandler, workerJobParams{JobID: workerJob2, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeNotFound {
+	if _, err := workerCall(t, workerRestartHandler, agentwire.WorkerJobParams{JobID: workerJob2, Username: "alice"}); err == nil || agentCode(t, err) != agentwire.CodeNotFound {
 		t.Errorf("missing restart: %v", err)
 	}
 }
@@ -183,7 +183,7 @@ func TestWorkerStatus(t *testing.T) {
 	env := newWorkerTestEnv(t)
 
 	// None: no systemctl call (a bare show describes the manager), [] not null.
-	res, err := workerCall(t, workerStatusHandler, workerUserParams{Username: "alice"})
+	res, err := workerCall(t, workerStatusHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestWorkerStatus(t *testing.T) {
 			"\n" +
 			"Id=" + u1 + "\nActiveState=active\nSubState=running\nResult=success\nNRestarts=2\nExecMainStatus=0\nMemoryCurrent=12345678\nActiveEnterTimestamp=Tue 2026-12-22 10:11:12 UTC\n", ""
 	}
-	res, err = workerCall(t, workerStatusHandler, workerUserParams{Username: "alice"})
+	res, err = workerCall(t, workerStatusHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestWorkerLogs(t *testing.T) {
 	env.respond = func(call []string) (string, string) {
 		return "2026-12-22T10:11:12+0000 host jabali-worker-x[42]: processing job 7\n", ""
 	}
-	res, err := workerCall(t, workerLogsHandler, workerLogsParams{JobID: workerJob1, Username: "alice", Lines: 200})
+	res, err := workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: workerJob1, Username: "alice", Lines: 200})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,12 +246,12 @@ func TestWorkerLogs(t *testing.T) {
 	}
 
 	for _, n := range []int{0, -1, 501} {
-		if _, err := workerCall(t, workerLogsHandler, workerLogsParams{JobID: workerJob1, Username: "alice", Lines: n}); err == nil || agentCode(t, err) != agentwire.CodeInvalidArgument {
+		if _, err := workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: workerJob1, Username: "alice", Lines: n}); err == nil || agentCode(t, err) != agentwire.CodeInvalidArgument {
 			t.Errorf("lines=%d: %v", n, err)
 		}
 	}
 	for _, n := range []int{1, 500} {
-		if _, err := workerCall(t, workerLogsHandler, workerLogsParams{JobID: workerJob1, Username: "alice", Lines: n}); err != nil {
+		if _, err := workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: workerJob1, Username: "alice", Lines: n}); err != nil {
 			t.Errorf("lines=%d refused: %v", n, err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestWorkerLogs(t *testing.T) {
 	// No unit: empty, no journal read (a removed job's ULID may be another
 	// account's).
 	env.calls = nil
-	res, err = workerCall(t, workerLogsHandler, workerLogsParams{JobID: workerJob2, Username: "alice", Lines: 10})
+	res, err = workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: workerJob2, Username: "alice", Lines: 10})
 	if err != nil || res.(*workerLogsResponse).Log != "" || len(env.calls) != 0 {
 		t.Errorf("missing unit: %+v %v %v", res, err, env.joined())
 	}
@@ -267,7 +267,7 @@ func TestWorkerLogs(t *testing.T) {
 
 func TestWorkerList(t *testing.T) {
 	env := newWorkerTestEnv(t)
-	res, err := workerCall(t, workerListHandler, workerUserParams{Username: "alice"})
+	res, err := workerCall(t, workerListHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestWorkerList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	res, err = workerCall(t, workerListHandler, workerUserParams{Username: "alice"})
+	res, err = workerCall(t, workerListHandler, agentwire.WorkerUserParams{Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestWorkerList(t *testing.T) {
 	}
 
 	for _, u := range []string{"root", "Bad", "sysacct"} {
-		if _, err := workerCall(t, workerListHandler, workerUserParams{Username: u}); err == nil {
+		if _, err := workerCall(t, workerListHandler, agentwire.WorkerUserParams{Username: u}); err == nil {
 			t.Errorf("list for %q accepted", u)
 		}
 	}
@@ -318,7 +318,7 @@ func TestWorkerList(t *testing.T) {
 func TestWorkerJobVerbsValidateIDs(t *testing.T) {
 	env := newWorkerTestEnv(t)
 	for _, h := range []Handler{workerRemoveHandler, workerRestartHandler} {
-		for _, p := range []workerJobParams{
+		for _, p := range []agentwire.WorkerJobParams{
 			{JobID: "../../ssh", Username: "alice"},
 			{JobID: workerJob1, Username: "root"},
 			{JobID: workerJob1, Username: "sysacct"},
@@ -329,7 +329,7 @@ func TestWorkerJobVerbsValidateIDs(t *testing.T) {
 			}
 		}
 	}
-	if _, err := workerCall(t, workerLogsHandler, workerLogsParams{JobID: "x", Username: "alice", Lines: 10}); err == nil {
+	if _, err := workerCall(t, workerLogsHandler, agentwire.WorkerLogsParams{JobID: "x", Username: "alice", Lines: 10}); err == nil {
 		t.Error("logs accepted a bad job id")
 	}
 	if len(env.calls) != 0 {

@@ -7,13 +7,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-)
 
-type workerLogsParams struct {
-	JobID    string `json:"job_id"`
-	Username string `json:"username"`
-	Lines    int    `json:"lines"`
-}
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+)
 
 type workerLogsResponse struct {
 	Log string `json:"log"`
@@ -24,7 +20,7 @@ type workerLogsResponse struct {
 // unit, never the identifier alone (any account can `logger -t` one). A unit
 // that is missing or another account's gives an empty log.
 func workerLogsHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p workerLogsParams
+	var p agentwire.WorkerLogsParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, workerInvalid(fmt.Sprintf("failed to parse params: %v", err))
 	}
