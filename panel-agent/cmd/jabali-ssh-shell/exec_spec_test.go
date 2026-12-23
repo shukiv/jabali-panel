@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -70,18 +71,19 @@ func TestExecSpec_ExecArgvUnchangedFromMain(t *testing.T) {
 	}
 }
 
-// The worker jail is --exec's, except the start directory and the spec's env,
-// set after the fixed --setenv list in name order, then `--` and the argv.
+// The worker jail is --exec's, except the start directory and `--args <fd>`
+// (the spec's env, on a memfd) after the fixed --setenv list, then `--` and
+// the argv. No env value is on the command line.
 func TestExecSpec_BwrapArgvForSpec(t *testing.T) {
 	t.Setenv("TERM", "")
 	t.Setenv("LANG", "C.UTF-8")
 	spec := execspec.Spec{
 		V:       1,
 		Argv:    []string{"php", "artisan", "queue:work"},
-		Env:     map[string]string{"ZED": "z", "APP_ENV": "production", "PATH": "/custom/bin"},
+		Env:     map[string]string{"ZED": "z-value-1", "APP_ENV": "production-value-2", "DB_PASSWORD": "hunter2 = secret"},
 		Workdir: "/home/alice/app",
 	}
-	got := buildSpecBwrapArgv("alice", "/home/alice", 7, 8, "/bin/bash", false, spec)
+	got := buildSpecBwrapArgv("alice", "/home/alice", 7, 8, 9, "/bin/bash", false, spec)
 
 	// Expected: the --exec golden with exactly these changes.
 	dash := len(mainExecArgvGolden) - 3 // index of "--" before the golden's two-word argv
@@ -96,18 +98,102 @@ func TestExecSpec_BwrapArgvForSpec(t *testing.T) {
 	}
 	want = append(want,
 		"--setenv", "LANG", "C.UTF-8",
-		"--setenv", "APP_ENV", "production",
-		"--setenv", "PATH", "/custom/bin",
-		"--setenv", "ZED", "z",
+		"--args", "9",
 		"--",
 		"php", "artisan", "queue:work",
 	)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("spec argv:\n got %q\nwant %q", got, want)
 	}
+	joined := strings.Join(got, "\x00")
+	for _, v := range spec.Env {
+		if strings.Contains(joined, v) {
+			t.Errorf("env value %q is in bwrap's argv", v)
+		}
+	}
 	// The home bind stays the home, whatever the workdir.
 	if !strings.Contains(strings.Join(got, " "), "--bind /home/alice /home/alice --chdir /home/alice/app") {
 		t.Errorf("bind/chdir wrong: %q", got)
+	}
+
+	// No env: no --args.
+	spec.Env = nil
+	got = buildSpecBwrapArgv("alice", "/home/alice", 7, 8, -1, "/bin/bash", false, spec)
+	if strings.Contains(strings.Join(got, " "), "--args") {
+		t.Errorf("--args without env: %q", got)
+	}
+	if got[len(got)-4] != "--" {
+		t.Errorf("argv must follow `--`: %q", got[len(got)-5:])
+	}
+}
+
+// The --args data is one NUL-separated --setenv triple per entry, in name
+// order; values keep spaces, "=" and quotes, and 8 KiB round-trips.
+func TestExecSpec_EnvArgsData(t *testing.T) {
+	big := strings.Repeat("v", 8192)
+	env := map[string]string{"ZED": "z", "APP_ENV": "a b=c 'q' \"d\"", "BIG": big, "EMPTY": ""}
+	got, err := envArgsData(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--setenv\x00APP_ENV\x00a b=c 'q' \"d\"\x00" +
+		"--setenv\x00BIG\x00" + big + "\x00" +
+		"--setenv\x00EMPTY\x00\x00" +
+		"--setenv\x00ZED\x00z\x00"
+	if string(got) != want {
+		t.Fatalf("args data = %q\nwant %q", got, want)
+	}
+	// Parsed the way bwrap does (split on NUL), it gives back the env.
+	parts := strings.Split(strings.TrimSuffix(string(got), "\x00"), "\x00")
+	if len(parts)%3 != 0 {
+		t.Fatalf("not triples: %q", parts)
+	}
+	back := map[string]string{}
+	for i := 0; i < len(parts); i += 3 {
+		if parts[i] != "--setenv" {
+			t.Fatalf("part %d = %q", i, parts[i])
+		}
+		back[parts[i+1]] = parts[i+2]
+	}
+	if !reflect.DeepEqual(back, env) {
+		t.Fatalf("round trip = %q, want %q", back, env)
+	}
+	// A NUL would smuggle extra bwrap options in.
+	for _, bad := range []map[string]string{{"A": "x\x00--bind\x00/\x00/"}, {"A\x00B": "x"}} {
+		if _, err := envArgsData(bad); err == nil {
+			t.Errorf("NUL accepted: %q", bad)
+		}
+	}
+}
+
+// The memfd holds the data from offset 0, larger than a pipe buffer, and
+// survives exec only once clearCloexec ran.
+func TestExecSpec_EnvArgsFD(t *testing.T) {
+	data := []byte(strings.Repeat("--setenv\x00A\x00"+strings.Repeat("x", 8000)+"\x00", 10)) // ~80 KiB
+	f, err := envArgsFD(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	flags, _, errno := syscallFcntlGetFD(f.Fd())
+	if errno != 0 {
+		t.Fatalf("fcntl getfd: %v", errno)
+	}
+	if flags&1 == 0 {
+		t.Error("memfd made without FD_CLOEXEC")
+	}
+	if err := clearCloexec(f.Fd()); err != nil {
+		t.Fatal(err)
+	}
+	if flags, _, _ = syscallFcntlGetFD(f.Fd()); flags&1 != 0 {
+		t.Error("FD_CLOEXEC still set after clearCloexec")
+	}
+	got, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("memfd content differs (%d bytes, want %d)", len(got), len(data))
 	}
 }
 

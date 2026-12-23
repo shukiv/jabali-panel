@@ -37,6 +37,7 @@ import (
 	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-agent/internal/execspec"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -285,7 +286,25 @@ func dispatchBubblewrap(execArgv []string, spec *execspec.Spec, fail func(string
 	shell := pickShell()
 	var argv []string
 	if spec != nil {
-		argv = buildSpecBwrapArgv(name, home, passwdFD, groupFD, shell, sandboxSyslogOn(), *spec)
+		// The spec's env reaches bwrap through --args on a memfd, never its
+		// command line: /proc/<pid>/cmdline and process lists show that.
+		envFD := -1
+		if len(spec.Env) > 0 {
+			data, err := envArgsData(spec.Env)
+			if err != nil {
+				return fail(err.Error())
+			}
+			f, err := envArgsFD(data)
+			if err != nil {
+				return fail(fmt.Sprintf("env args fd: %v", err))
+			}
+			keepAlive = append(keepAlive, f)
+			if err := clearCloexec(f.Fd()); err != nil {
+				return fail(fmt.Sprintf("env args fd: %v", err))
+			}
+			envFD = int(f.Fd())
+		}
+		argv = buildSpecBwrapArgv(name, home, passwdFD, groupFD, envFD, shell, sandboxSyslogOn(), *spec)
 	} else {
 		inner := execArgv
 		if inner == nil {
@@ -312,15 +331,73 @@ func buildBwrapArgv(name, home string, passwdFD, groupFD uintptr, shell string, 
 }
 
 // buildSpecBwrapArgv is the jail of a worker's --exec-spec (GH #2878): the
-// same as --exec's but started in the spec's workdir, with the spec's env
-// set for the inner process after the fixed list, sorted by name.
-func buildSpecBwrapArgv(name, home string, passwdFD, groupFD uintptr, shell string, syslog bool, spec execspec.Spec) []string {
-	return buildJailArgv(name, home, spec.Workdir, spec.Env, passwdFD, groupFD, shell, syslog, spec.Argv)
+// same as --exec's but started in the spec's workdir. envFD, unless -1, is
+// the memfd holding the spec's env (envArgsData), read with `--args` after
+// the fixed --setenv list, so the values are never on the command line.
+func buildSpecBwrapArgv(name, home string, passwdFD, groupFD uintptr, envFD int, shell string, syslog bool, spec execspec.Spec) []string {
+	var extra []string
+	if envFD >= 0 {
+		extra = []string{"--args", strconv.Itoa(envFD)}
+	}
+	return buildJailArgv(name, home, spec.Workdir, extra, passwdFD, groupFD, shell, syslog, spec.Argv)
+}
+
+// envArgsData is a spec's env as bwrap --args data: one NUL-separated
+// "--setenv NAME VALUE" triple per entry, in name order. A NUL inside a name
+// or value would split it into extra bwrap options, so it is refused here
+// too, whatever Validate said.
+func envArgsData(env map[string]string) ([]byte, error) {
+	names := make([]string, 0, len(env))
+	for k := range env {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var b []byte
+	for _, k := range names {
+		if strings.IndexByte(k, 0) >= 0 || strings.IndexByte(env[k], 0) >= 0 {
+			return nil, errors.New("env contains a NUL byte")
+		}
+		b = append(b, "--setenv\x00"...)
+		b = append(b, k...)
+		b = append(b, 0)
+		b = append(b, env[k]...)
+		b = append(b, 0)
+	}
+	return b, nil
+}
+
+// envArgsFD puts data in a memfd (MFD_CLOEXEC; the caller clears that just
+// before exec) at offset 0, where bwrap's --args reads it. A memfd, not a
+// pipe: the env can fill a pipe's buffer and nothing writes after exec.
+func envArgsFD(data []byte) (*os.File, error) {
+	fd, err := unix.MemfdCreate("jabali-exec-spec-env", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, fmt.Errorf("memfd_create: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), "jabali-exec-spec-env")
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// clearCloexec lets fd survive syscall.Exec.
+func clearCloexec(fd uintptr) error {
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
+		return fmt.Errorf("clear cloexec: %v", errno)
+	}
+	return nil
 }
 
 // buildJailArgv is the one bwrap command line builder: chdir is where the
-// inner command starts, env the extra variables it gets (nil for none).
-func buildJailArgv(name, home, chdir string, env map[string]string, passwdFD, groupFD uintptr, shell string, syslog bool, inner []string) []string {
+// inner command starts; extra are options added after the fixed --setenv
+// list, before `--` (nil for none).
+func buildJailArgv(name, home, chdir string, extra []string, passwdFD, groupFD uintptr, shell string, syslog bool, inner []string) []string {
 	argv := []string{
 		"bwrap",
 		"--ro-bind", "/usr", "/usr",
@@ -422,14 +499,7 @@ func buildJailArgv(name, home, chdir string, env map[string]string, passwdFD, gr
 	if lang := os.Getenv("LANG"); lang != "" {
 		argv = append(argv, "--setenv", "LANG", lang)
 	}
-	names := make([]string, 0, len(env))
-	for k := range env {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		argv = append(argv, "--setenv", k, env[k])
-	}
+	argv = append(argv, extra...)
 	argv = append(argv, "--")
 	argv = append(argv, inner...)
 	return argv
