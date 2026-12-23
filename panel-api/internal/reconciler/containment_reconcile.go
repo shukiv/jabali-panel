@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -79,6 +80,7 @@ func (r *Reconciler) reconcileContainment(ctx context.Context) []string {
 		r.log.Warn("containment: list contained accounts failed", "error", err)
 		return []string{"containment_not_applied: " + err.Error()}
 	}
+	warnings = append(warnings, r.holdSiteOffline(ctx, rows)...)
 
 	hasMail := false
 	for _, row := range rows {
@@ -332,4 +334,22 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// holdSiteOffline re-applies the site_offline hold of every contained account
+// on each pass, so a domain a backup restore, a stale update or the quota
+// release switched on, or an app started during an apply, goes offline again.
+// Caller must hold containMu.
+func (r *Reconciler) holdSiteOffline(ctx context.Context, rows []models.AccountContainment) []string {
+	site := containops.SiteEffects{Domains: r.domains, Apps: r.pythonApps, Agent: r.agent, Users: r.users}
+	var warnings []string
+	for _, row := range rows {
+		if !row.SiteOffline {
+			continue
+		}
+		for _, w := range site.Hold(ctx, row.UserID) {
+			warnings = append(warnings, "site_offline_hold("+row.UserID+"): "+w)
+		}
+	}
+	return warnings
 }

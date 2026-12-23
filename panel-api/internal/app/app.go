@@ -652,6 +652,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					// holds assert:domain_ownership.
 					DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
 					PortAllocations: repository.NewPortAllocationRepository(deps.DB),
+					Containments:    deps.AccountContainments,
 					Users:           deps.Users,
 					Packages:        deps.Packages,
 					Agent:           deps.Agent,
@@ -978,6 +979,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// ownership state writes.
 				DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
+				Containments:    deps.AccountContainments,
 				// JAB-236: durable delete — tombstone before the row goes.
 				DomainTeardowns: deps.DomainTeardowns,
 				// GH #2680: a delete re-renders the owner's PHP pools.
@@ -1962,14 +1964,15 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.PythonApps != nil && deps.Agent != nil && deps.Domains != nil {
 			api.RegisterPythonAppRoutes(v1, api.PythonAppHandlerConfig{
-				Apps:       deps.PythonApps,
-				Domains:    deps.Domains,
-				Users:      deps.Users,
-				Packages:   deps.Packages,
-				Settings:   deps.ServerSettings,
-				Agent:      deps.Agent,
-				Reconciler: deps.Reconciler,
-				Catalog:    deps.PyFrameworks,
+				Apps:         deps.PythonApps,
+				Domains:      deps.Domains,
+				Containments: deps.AccountContainments,
+				Users:        deps.Users,
+				Packages:     deps.Packages,
+				Settings:     deps.ServerSettings,
+				Agent:        deps.Agent,
+				Reconciler:   deps.Reconciler,
+				Catalog:      deps.PyFrameworks,
 			})
 			// Discussion #2701 (ADR-0182): the Node.js majors apps can run on.
 			api.RegisterAdminNodeVersionRoutes(v1, api.AdminNodeVersionsConfig{

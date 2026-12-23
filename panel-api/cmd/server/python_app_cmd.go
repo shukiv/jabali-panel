@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -161,6 +162,9 @@ func newPythonAppControlCmd(verb, short string) *cobra.Command {
 				}
 				if u, err := userRepo().FindByID(ctx, app.UserID); err == nil && u != nil && u.Suspended {
 					return fmt.Errorf("app %s belongs to a suspended account: its apps stay stopped until the suspension is lifted", args[0])
+				}
+				if err := containops.CheckAppStart(ctx, repository.NewAccountContainmentRepository(sharedDB), app); err != nil {
+					return fmt.Errorf("app %s: %w", args[0], err)
 				}
 			}
 			raw, err := sharedAgent.Call(ctx, "app.python.control",

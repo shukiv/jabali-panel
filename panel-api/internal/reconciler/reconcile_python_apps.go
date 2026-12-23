@@ -8,6 +8,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -72,6 +73,13 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 	if user.Suspended {
 		return
 	}
+	// A contained app stays stopped the same way: the containment starts it
+	// again when it is lifted.
+	// The record is read too, so an app with no marker is held and a read
+	// error holds it.
+	if containops.CheckAppStart(ctx, r.accountContainments, app) != nil {
+		return
+	}
 
 	// JAB-164: one-shot framework scaffold (starter project + pinned deps +
 	// generated secrets) before the first apply. Gated on scaffolded_at so it
@@ -131,10 +139,15 @@ func (r *Reconciler) reconcileOnePythonApp(ctx context.Context, app *models.Pyth
 	// GH #2289: the pass reads the rows once, and the app may have been
 	// deleted, its unit removed, since. Applied now, the unit would come back
 	// with no row to own it, so make sure the row is still there.
-	if _, err := r.pythonApps.FindByID(ctx, app.ID); err != nil {
+	fresh, err := r.pythonApps.FindByID(ctx, app.ID)
+	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
 			r.log.Warn("pyapp: re-reading the app failed — apply skipped this pass", "id", app.ID, "err", err)
 		}
+		return
+	}
+	// A containment may have started since the pass read its rows.
+	if containops.CheckAppStart(ctx, r.accountContainments, fresh) != nil {
 		return
 	}
 	raw, err := r.agent.Call(ctx, method, params)

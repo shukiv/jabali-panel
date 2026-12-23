@@ -78,6 +78,15 @@ type DomainRepository interface {
 	// UnsuspendByUserID restores marked domains unless bandwidth suspension
 	// still owns their disabled state, then clears the account marker on all rows.
 	UnsuspendByUserID(ctx context.Context, userID string) (int64, error)
+	// ContainDisableByUserID takes every domain of the user offline for an
+	// account containment and marks it contain_disabled. A dedicated setter:
+	// Update's Select allowlist would drop the column. Rows already off for
+	// another hold are marked too, so each hold sees every row.
+	ContainDisableByUserID(ctx context.Context, userID string) (int64, error)
+	// ContainReleaseByUserID re-enables the contained domains no other hold
+	// (account suspension, bandwidth quota) still owns, then clears
+	// contain_disabled on all the user's rows.
+	ContainReleaseByUserID(ctx context.Context, userID string) (int64, error)
 	Delete(ctx context.Context, id string) error
 	CountByUserID(ctx context.Context, userID string) (int64, error)
 	// CreateWithinCap inserts d only while its owner has fewer than maxDomains
@@ -680,7 +689,7 @@ func (r *domainRepo) Transaction(ctx context.Context, fn func(DomainRepository) 
 func (r *domainRepo) SuspendByUserID(ctx context.Context, userID string) (int64, error) {
 	res := r.db.WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("user_id = ? AND is_enabled = ?", userID, true).
+		Where("user_id = ? AND (is_enabled = ? OR contain_disabled = ? OR is_quota_suspended = ?)", userID, true, true, true).
 		Updates(map[string]any{
 			"is_enabled":        false,
 			"account_suspended": true,
@@ -698,7 +707,7 @@ func (r *domainRepo) UnsuspendByUserID(ctx context.Context, userID string) (int6
 		return 0, translate(tx.Error)
 	}
 	enabled := tx.Model(&models.Domain{}).
-		Where("user_id = ? AND account_suspended = ? AND is_quota_suspended = ?", userID, true, false).
+		Where("user_id = ? AND account_suspended = ? AND is_quota_suspended = ? AND contain_disabled = ?", userID, true, false, false).
 		Updates(map[string]any{"is_enabled": true, "account_suspended": false, "updated_at": time.Now().UTC()})
 	if enabled.Error != nil {
 		_ = tx.Rollback().Error
@@ -707,6 +716,46 @@ func (r *domainRepo) UnsuspendByUserID(ctx context.Context, userID string) (int6
 	cleared := tx.Model(&models.Domain{}).
 		Where("user_id = ? AND account_suspended = ?", userID, true).
 		Updates(map[string]any{"account_suspended": false, "updated_at": time.Now().UTC()})
+	if cleared.Error != nil {
+		_ = tx.Rollback().Error
+		return 0, translate(cleared.Error)
+	}
+	if err := tx.Commit().Error; err != nil {
+		return 0, translate(err)
+	}
+	return enabled.RowsAffected, nil
+}
+
+func (r *domainRepo) ContainDisableByUserID(ctx context.Context, userID string) (int64, error) {
+	res := r.db.WithContext(ctx).
+		Model(&models.Domain{}).
+		Where("user_id = ? AND (is_enabled = ? OR account_suspended = ? OR is_quota_suspended = ?)", userID, true, true, true).
+		Updates(map[string]any{
+			"is_enabled":       false,
+			"contain_disabled": true,
+			"updated_at":       time.Now().UTC(),
+		})
+	if res.Error != nil {
+		return 0, translate(res.Error)
+	}
+	return res.RowsAffected, nil
+}
+
+func (r *domainRepo) ContainReleaseByUserID(ctx context.Context, userID string) (int64, error) {
+	tx := r.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return 0, translate(tx.Error)
+	}
+	enabled := tx.Model(&models.Domain{}).
+		Where("user_id = ? AND contain_disabled = ? AND account_suspended = ? AND is_quota_suspended = ?", userID, true, false, false).
+		Updates(map[string]any{"is_enabled": true, "updated_at": time.Now().UTC()})
+	if enabled.Error != nil {
+		_ = tx.Rollback().Error
+		return 0, translate(enabled.Error)
+	}
+	cleared := tx.Model(&models.Domain{}).
+		Where("user_id = ? AND contain_disabled = ?", userID, true).
+		Updates(map[string]any{"contain_disabled": false, "updated_at": time.Now().UTC()})
 	if cleared.Error != nil {
 		_ = tx.Rollback().Error
 		return 0, translate(cleared.Error)

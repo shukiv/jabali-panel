@@ -579,6 +579,7 @@ func resolveOrCreateDestDomain(ctx context.Context, job *models.MigrationJob) {
 			DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
 			SharedCerts:  sharedCertRepoFromDB(),
 			Ports:        repository.NewPortAllocationRepository(sharedDB),
+			Containments: repository.NewAccountContainmentRepository(sharedDB),
 		}
 		res, err := domainops.Create(ctx, deps, domainops.CreateHooks{AppSecSync: cliAppSecSync}, migrationDestDomainInput(uid, dom))
 		if err != nil {

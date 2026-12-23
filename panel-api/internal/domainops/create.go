@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -237,6 +238,9 @@ type CreateDeps struct {
 	// Ownership reads the proof-required switch (GH #1816). Nil means proof
 	// is required: the switch fails closed.
 	Ownership OwnershipPolicyReader
+	// Containments refuses a create while the owner's containment holds the
+	// account's sites offline (containops.ErrAccountContained). Nil skips it.
+	Containments repository.AccountContainmentRepository
 }
 
 // CreateHooks are the post-create fast paths an adapter can run. A nil hook
@@ -382,6 +386,9 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 		return nil, &kindError{kind: ErrOwnerLookup, cause: err}
 	}
 	if err := CheckOwnerEligible(owner); err != nil {
+		return nil, err
+	}
+	if err := containops.CheckSiteOnline(ctx, d.Containments, owner.ID); err != nil {
 		return nil, err
 	}
 	if err := CheckDomainQuota(ctx, QuotaDeps{Domains: d.Domains, Packages: d.Packages}, owner); err != nil {

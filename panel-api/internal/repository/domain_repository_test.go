@@ -72,14 +72,14 @@ func TestDomain_UpdateEmailState_SwitchToJabali(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestDomain_SuspendByUserIDMarksOnlyEnabledRows(t *testing.T) {
+func TestDomain_SuspendByUserIDMarksEnabledAndContainedRows(t *testing.T) {
 	gdb, mock, raw := newMockDB(t)
 	defer raw.Close()
 	repo := repository.NewDomainRepository(gdb)
 
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `domains` SET").
-		WithArgs(true, false, sqlmock.AnyArg(), "u1", true).
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE user_id = \\? AND \\(is_enabled = \\? OR contain_disabled = \\? OR is_quota_suspended = \\?\\)").
+		WithArgs(true, false, sqlmock.AnyArg(), "u1", true, true, true).
 		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
 	n, err := repo.SuspendByUserID(context.Background(), "u1")
@@ -88,16 +88,16 @@ func TestDomain_SuspendByUserIDMarksOnlyEnabledRows(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestDomain_UnsuspendByUserIDPreservesQuotaSuspensions(t *testing.T) {
+func TestDomain_UnsuspendByUserIDPreservesQuotaAndContainHolds(t *testing.T) {
 	gdb, mock, raw := newMockDB(t)
 	defer raw.Close()
 	repo := repository.NewDomainRepository(gdb)
 
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `domains` SET").
-		WithArgs(false, true, sqlmock.AnyArg(), "u1", true, false).
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE user_id = \\? AND account_suspended = \\? AND is_quota_suspended = \\? AND contain_disabled = \\?").
+		WithArgs(false, true, sqlmock.AnyArg(), "u1", true, false, false).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("UPDATE `domains` SET").
+	mock.ExpectExec("UPDATE `domains` SET .* WHERE user_id = \\? AND account_suspended = \\?").
 		WithArgs(false, sqlmock.AnyArg(), "u1", true).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()

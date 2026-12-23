@@ -88,8 +88,9 @@ func (f *fakeDBUsers) ListSuspendLocked(context.Context) ([]models.DatabaseUser,
 }
 
 type fakeApps struct {
-	apps  []*models.PythonApp
-	flags map[string]bool
+	apps    []*models.PythonApp
+	flags   map[string]bool
+	contain map[string]bool
 }
 
 func (f *fakeApps) ListByUser(_ context.Context, userID string) ([]*models.PythonApp, error) {
@@ -98,6 +99,7 @@ func (f *fakeApps) ListByUser(_ context.Context, userID string) ([]*models.Pytho
 		if a.UserID == userID {
 			c := *a
 			c.SuspendStopped = f.flags[a.ID]
+			c.ContainStopped = f.contain[a.ID]
 			out = append(out, &c)
 		}
 	}
@@ -115,7 +117,10 @@ func (f *fakeApps) ListSuspendStopped(context.Context) ([]*models.PythonApp, err
 	var out []*models.PythonApp
 	for _, a := range f.apps {
 		if f.flags[a.ID] {
-			out = append(out, a)
+			c := *a
+			c.SuspendStopped = true
+			c.ContainStopped = f.contain[a.ID]
+			out = append(out, &c)
 		}
 	}
 	return out, nil
@@ -288,5 +293,62 @@ func TestSuspendStopsCronBeforeRemovingServiceFiles(t *testing.T) {
 	d := Deps{Agent: ag, CronJobs: fakeCron{jobs: []*models.CronJob{job}}}
 	if warns := HoldCron(context.Background(), d, "u", "alice"); len(warns) != 0 || !job.Enabled || !reflect.DeepEqual(ag.calls, []string{"cron.stop_runs", "cron.remove job"}) {
 		t.Fatalf("hold calls %v, warnings %v, enabled %v", ag.calls, warns, job.Enabled)
+	}
+}
+
+// A containment and a suspension never undo each other: an app both hold
+// comes back only when neither does.
+func TestStartApps_LayeringWithContainment(t *testing.T) {
+	ag := &fakeAgent{}
+	apps := &fakeApps{
+		apps:    []*models.PythonApp{{ID: "a1", UserID: "u"}},
+		flags:   map[string]bool{"a1": true},
+		contain: map[string]bool{"a1": true},
+	}
+	d := Deps{Agent: ag, Apps: apps}
+
+	// Unsuspend while contained: the app stays stopped, the containment owns it.
+	Release(context.Background(), d, "u", "alice")
+	if contains(ag.calls, "app.resume a1") {
+		t.Fatalf("a contained app must not start on unsuspend: %v", ag.calls)
+	}
+	if apps.flags["a1"] || !apps.contain["a1"] {
+		t.Fatalf("suspend_stopped must hand over to the containment: flags %v contain %v", apps.flags, apps.contain)
+	}
+}
+
+// ReleaseStale is the reconciler's every-pass release: it must keep a
+// contained app stopped as well.
+func TestReleaseStale_KeepsContainedAppStopped(t *testing.T) {
+	ag := &fakeAgent{}
+	apps := &fakeApps{
+		apps:    []*models.PythonApp{{ID: "a1", UserID: "u"}, {ID: "a2", UserID: "u"}},
+		flags:   map[string]bool{"a1": true, "a2": true},
+		contain: map[string]bool{"a1": true},
+	}
+	ReleaseStale(context.Background(), Deps{Agent: ag, Apps: apps}, fakeUsers{"u": {ID: "u"}})
+	if contains(ag.calls, "app.resume a1") {
+		t.Fatalf("contained app started by ReleaseStale: %v", ag.calls)
+	}
+	if !contains(ag.calls, "app.resume a2") {
+		t.Fatalf("an app only the suspension held must start: %v", ag.calls)
+	}
+	if apps.flags["a1"] || apps.flags["a2"] {
+		t.Fatalf("suspend_stopped must be cleared on both: %v", apps.flags)
+	}
+}
+
+// An app a containment stopped is recorded by a suspension too, even though
+// it is no longer active.
+func TestHoldApps_RecordsContainStoppedApp(t *testing.T) {
+	ag := &fakeAgent{}
+	apps := &fakeApps{
+		apps:    []*models.PythonApp{{ID: "a1", UserID: "u", Status: models.PythonAppStatusStopped}},
+		flags:   map[string]bool{},
+		contain: map[string]bool{"a1": true},
+	}
+	HoldApps(context.Background(), Deps{Agent: ag, Apps: apps}, "u")
+	if !apps.flags["a1"] {
+		t.Fatalf("suspension must record a contain-stopped app: %v", apps.flags)
 	}
 }

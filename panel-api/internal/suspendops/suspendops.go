@@ -192,7 +192,9 @@ func HoldApps(ctx context.Context, d Deps, userID string) []string {
 			WasActive bool `json:"was_active"`
 		}
 		_ = json.Unmarshal(raw, &res)
-		if res.WasActive && !app.SuspendStopped {
+		// An app a containment stopped was running before it: record it too, so
+		// a release of the containment alone leaves it stopped while suspended.
+		if (res.WasActive || app.ContainStopped) && !app.SuspendStopped {
 			if err := d.Apps.SetSuspendStopped(ctx, app.ID, true); err != nil {
 				warns = append(warns, fmt.Sprintf("app_record_failed(%s): %v", app.ID, err))
 			}
@@ -351,10 +353,18 @@ func unlockRows(ctx context.Context, d Deps, rows []models.DatabaseUser) []strin
 	return warns
 }
 
-// startApps starts the apps a hold stopped and clears their record.
+// startApps starts the apps a hold stopped and clears their record. An app
+// an account containment also holds stays stopped: the containment now owns
+// it and starts it when it is released.
 func startApps(ctx context.Context, d Deps, apps []*models.PythonApp) []string {
 	var warns []string
 	for _, app := range apps {
+		if app.ContainStopped {
+			if err := d.Apps.SetSuspendStopped(ctx, app.ID, false); err != nil {
+				warns = append(warns, fmt.Sprintf("app_record_failed(%s): %v", app.ID, err))
+			}
+			continue
+		}
 		if _, err := d.Agent.Call(ctx, "app.resume", map[string]any{"app_id": app.ID}); err != nil {
 			warns = append(warns, fmt.Sprintf("app_start_failed(%s): %v", app.ID, err))
 			continue

@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -218,6 +219,13 @@ func domainSuspendHandler(cfg AutomationConfig, suspend bool) gin.HandlerFunc {
 			return
 		}
 		wantEnabled := !suspend
+		if wantEnabled && !d.IsEnabled {
+			if err := containops.CheckDomainEnable(ctx, cfg.AccountContainments, d); err != nil {
+				auditWrite(c, cfg.Audits, tok, action, "domain", id, models.AuditResultError)
+				autoErr(c, http.StatusConflict, "account_contained", err.Error())
+				return
+			}
+		}
 		if d.IsEnabled == wantEnabled { // idempotent no-op
 			auditWrite(c, cfg.Audits, tok, action, "domain", id, models.AuditResultOK)
 			autoOK(c, "domain "+d.Name+" already "+verbDone(suspend, "suspended", "active"))

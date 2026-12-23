@@ -21,6 +21,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -36,6 +37,9 @@ import (
 type DomainHandlerConfig struct {
 	AppSec  appsecops.Deps
 	Domains repository.DomainRepository
+	// Containments refuses to enable a domain, or create one, while the
+	// owner's containment holds the account's sites offline.
+	Containments repository.AccountContainmentRepository
 	// DomainTeardowns persists the JAB-236 tombstones: delete writes one
 	// BEFORE the row goes, so the host-side teardown survives a panel
 	// restart and gets retried by the reconciler until it succeeds.
@@ -1038,6 +1042,12 @@ func (h *domainHandler) update(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	if req.IsEnabled != nil && *req.IsEnabled != domain.IsEnabled {
+		if *req.IsEnabled {
+			if err := containops.CheckDomainEnable(ctx, h.cfg.Containments, domain); err != nil {
+				c.JSON(http.StatusConflict, gin.H{"error": "account_contained", "detail": err.Error()})
+				return
+			}
+		}
 		domain.IsEnabled = *req.IsEnabled
 	}
 
