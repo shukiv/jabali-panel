@@ -707,3 +707,73 @@ func TestWorkerRemoveUserWorkerUnits(t *testing.T) {
 		t.Error("bob's worker stopped")
 	}
 }
+
+// A stop never waits on the spec: a disabled apply whose spec no longer
+// validates still stops the unit, leaves its files as they were, and then
+// reports the spec error.
+func TestWorkerApply_DisabledStopsBeforeSpecValidation(t *testing.T) {
+	unit := "jabali-worker-" + workerJob1 + ".service"
+	for _, c := range []struct {
+		name string
+		mut  func(*agentwire.WorkerApplyParams)
+	}{
+		{"workdir outside the home", func(p *agentwire.WorkerApplyParams) { p.Workdir = "/home/bob/app" }},
+		{"memory out of range", func(p *agentwire.WorkerApplyParams) { p.MemoryMaxMB = intp(15) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newWorkerTestEnv(t)
+			path := plantWorkerUnit(t, env, workerJob1, "alice")
+			specPath := filepath.Join(env.specDir, workerJob1+".spec")
+			if err := os.MkdirAll(env.specDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(specPath, []byte("old spec"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			unitBefore, _ := os.ReadFile(path)
+			p := baseApply(workerJob1, "alice")
+			p.Enabled = false
+			c.mut(&p)
+			_, err := applyWorker(t, p)
+			if err == nil || agentCode(t, err) != agentwire.CodeInvalidArgument {
+				t.Fatalf("err = %v, want invalid_argument", err)
+			}
+			if !env.called("systemctl disable "+unit) || !env.called("systemctl stop "+unit) {
+				t.Errorf("no disable+stop: %v", env.joined())
+			}
+			if after, _ := os.ReadFile(path); string(after) != string(unitBefore) {
+				t.Error("unit changed")
+			}
+			if after, _ := os.ReadFile(specPath); string(after) != "old spec" {
+				t.Error("spec changed")
+			}
+		})
+	}
+}
+
+// An enabled apply with a bad spec still runs no systemctl at all.
+func TestWorkerApply_EnabledBadSpecRunsNothing(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	p := baseApply(workerJob1, "alice")
+	p.Workdir = "/home/bob/app"
+	if _, err := applyWorker(t, p); err == nil || agentCode(t, err) != agentwire.CodeInvalidArgument {
+		t.Fatalf("err = %v, want invalid_argument", err)
+	}
+	if len(env.calls) != 0 {
+		t.Errorf("commands ran: %v", env.joined())
+	}
+}
+
+// A disabled apply for another account's unit is refused before any stop.
+func TestWorkerApply_DisabledRefusesAnotherAccountsJob(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	plantWorkerUnit(t, env, workerJob1, "bob")
+	p := baseApply(workerJob1, "alice")
+	p.Enabled = false
+	if _, err := applyWorker(t, p); err == nil || agentCode(t, err) != agentwire.CodeFailedPrecondition {
+		t.Fatalf("err = %v, want failed_precondition", err)
+	}
+	if len(env.calls) != 0 {
+		t.Errorf("commands ran: %v", env.joined())
+	}
+}

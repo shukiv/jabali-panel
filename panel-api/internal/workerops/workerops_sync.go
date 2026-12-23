@@ -121,6 +121,7 @@ func Converge(ctx context.Context, d Deps, w *models.BackgroundWorker, st OwnerS
 	// restarts anything, and the record of what was sent cannot say what
 	// another process (the CLI's suspend, a failed release) did to the host
 	// since. Anything else is sent only when it changed.
+	// shortcut: re-sent every pass, 2 systemctl calls per held worker per minute; add the unit's active state to worker.list if many held workers ever make the pass slow
 	if onHost && !st.Held && sentMatches(cur.ID, p) {
 		return false, nil
 	}
