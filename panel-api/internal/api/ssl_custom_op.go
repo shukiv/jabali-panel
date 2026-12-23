@@ -8,9 +8,11 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -91,6 +93,12 @@ func InstallCustomDomainCert(ctx context.Context, d CustomCertDeps, domain *mode
 	}
 	if leaf.VerifyHostname(domain.Name) != nil {
 		return nil, fmt.Errorf("%w: %s", ErrCustomCertMismatch, domain.Name)
+	}
+
+	// The key must pair with the leaf for every key type (RSA, ECDSA, Ed25519);
+	// refuse a mismatched pair before any agent call. Key material is not echoed.
+	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
+		return nil, fmt.Errorf("%w: key does not match the certificate (%s)", ErrCustomCertInvalid, strings.TrimPrefix(err.Error(), "tls: "))
 	}
 
 	// Agent install. The agent re-validates the pair and writes them 0600 under

@@ -54,9 +54,15 @@ If issuance fails, the panel falls back to a self-signed cert so the UI stays re
 
 Besides Let's Encrypt, a domain can use an **uploaded custom certificate**
 (cert + key + chain). The **Domain Certificate Lifecycle** op manages
-install / replace / removal with a forward-recovery finalize, and de-tracks the
-Let's Encrypt lineage first so a custom cert doesn't clobber it (or vice-versa on
-removal).
+install / replace / removal with a forward-recovery finalize.
+
+Before anything is written, the panel and the server both check that the key
+matches the certificate, for every key type. The new certificate is then tested
+with `nginx -t`. If nginx refuses it, the upload is refused with nginx's error
+for this domain, and the previous certificate stays in place, including a Let's Encrypt
+certificate and its renewal. Only after nginx has accepted and reloaded the new
+certificate is the domain's Let's Encrypt lineage removed, so a custom cert
+doesn't clobber it (or vice-versa on removal).
 
 ## Cross-user view (admin) — Certificate console
 

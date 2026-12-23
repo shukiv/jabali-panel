@@ -20,6 +20,13 @@ import (
 
 func selfSignedCertPEM(t *testing.T, dnsName string) string {
 	t.Helper()
+	c, _ := selfSignedPairPEM(t, dnsName)
+	return c
+}
+
+// selfSignedPairPEM returns a matching RSA cert + PKCS#1 key PEM pair.
+func selfSignedPairPEM(t *testing.T, dnsName string) (certPEM, keyPEM string) {
+	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("gen key: %v", err)
@@ -39,7 +46,8 @@ func selfSignedCertPEM(t *testing.T, dnsName string) string {
 	if err := pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	return buf.String()
+	keyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}))
+	return buf.String(), keyPEM
 }
 
 type ccAgent struct {
@@ -104,11 +112,11 @@ func ccDeps(ag *ccAgent, dom *ccDomains, ssl *ccSSL) CustomCertDeps {
 }
 
 func TestInstallCustomDomainCert_HappyPath(t *testing.T) {
-	certPEM := selfSignedCertPEM(t, "site.example.com")
+	certPEM, keyPEM := selfSignedPairPEM(t, "site.example.com")
 	ag, dom, ssl, sch := &ccAgent{}, &ccDomains{}, &ccSSL{}, &ccScheduler{}
 
 	res, err := InstallCustomDomainCert(context.Background(), ccDeps(ag, dom, ssl),
-		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, "KEY", sch)
+		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, keyPEM, sch)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -133,11 +141,11 @@ func TestInstallCustomDomainCert_HappyPath(t *testing.T) {
 // context: mode-write fails once, the retry succeeds, the install still reports
 // success.
 func TestInstallCustomDomainCert_FinalizeRetrySucceeds(t *testing.T) {
-	certPEM := selfSignedCertPEM(t, "site.example.com")
+	certPEM, keyPEM := selfSignedPairPEM(t, "site.example.com")
 	ag, dom, ssl := &ccAgent{}, &ccDomains{failModeTimes: 1}, &ccSSL{}
 
 	res, err := InstallCustomDomainCert(context.Background(), ccDeps(ag, dom, ssl),
-		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, "KEY", nil)
+		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, keyPEM, nil)
 	if err != nil {
 		t.Fatalf("a single transient finalize failure must be retried, got %v", err)
 	}
@@ -157,11 +165,11 @@ func TestInstallCustomDomainCert_FinalizeRetrySucceeds(t *testing.T) {
 // must NEVER try to remove the just-installed files: the only agent call is the
 // install itself.
 func TestInstallCustomDomainCert_FinalizeExhausted_NeverRemoves(t *testing.T) {
-	certPEM := selfSignedCertPEM(t, "site.example.com")
+	certPEM, keyPEM := selfSignedPairPEM(t, "site.example.com")
 	ag, dom, ssl := &ccAgent{}, &ccDomains{failModeTimes: 99}, &ccSSL{}
 
 	res, err := InstallCustomDomainCert(context.Background(), ccDeps(ag, dom, ssl),
-		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, "KEY", nil)
+		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, keyPEM, nil)
 	if !errors.Is(err, ErrCustomCertFinalize) {
 		t.Fatalf("expected ErrCustomCertFinalize, got %v", err)
 	}
@@ -177,9 +185,9 @@ func TestInstallCustomDomainCert_FinalizeExhausted_NeverRemoves(t *testing.T) {
 }
 
 func TestInstallCustomDomainCert_NilScheduler_NoPanic(t *testing.T) {
-	certPEM := selfSignedCertPEM(t, "site.example.com")
+	certPEM, keyPEM := selfSignedPairPEM(t, "site.example.com")
 	if _, err := InstallCustomDomainCert(context.Background(), ccDeps(&ccAgent{}, &ccDomains{}, &ccSSL{}),
-		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, "KEY", nil); err != nil {
+		&models.Domain{ID: "d1", Name: "site.example.com"}, certPEM, keyPEM, nil); err != nil {
 		t.Fatalf("nil scheduler must be a no-op, got %v", err)
 	}
 }
