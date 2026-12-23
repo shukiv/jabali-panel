@@ -153,6 +153,7 @@ const workerUnitGolden = `[Unit]
 Description=Jabali background worker 01JFWZ2X8M3N4P5Q6R7S8T9V0W
 After=network-online.target mariadb.service redis-server.service
 Wants=network-online.target
+ConditionPathExists=/etc/pam.d/jabali-cron
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -177,6 +178,9 @@ WantedBy=multi-user.target
 `
 
 func TestWorkerUnitGolden(t *testing.T) {
+	prevPAM := pamCronConfigPath
+	pamCronConfigPath = "/etc/pam.d/jabali-cron" // another test may leave a temp path behind
+	t.Cleanup(func() { pamCronConfigPath = prevPAM })
 	if got := workerSpecPath(workerJob1); got != "/etc/jabali/workers/"+workerJob1+".spec" {
 		t.Fatalf("production spec path = %q", got)
 	}
@@ -196,6 +200,18 @@ func TestWorkerUnitGolden(t *testing.T) {
 	got := renderWorkerUnit(opts)
 	if strings.Contains(got, "MemoryMax=") || !strings.Contains(got, "\nCPUQuota=150%\n") {
 		t.Fatalf("only CPUQuota should be set:\n%s", got)
+	}
+}
+
+// A worker must not start without its PAM file (else pam.d/other pulls it out of its cgroup).
+func TestWorkerUnitConditionsOnPAMFile(t *testing.T) {
+	prevPAM := pamCronConfigPath
+	pamCronConfigPath = "/etc/pam.d/jabali-cron" // another test may leave a temp path behind
+	t.Cleanup(func() { pamCronConfigPath = prevPAM })
+	got := renderWorkerUnit(workerUnitOpts{JobID: workerJob1, Username: "alice", Group: "alice", SpecPath: "/x.spec", Restart: "no", RestartSec: 1})
+	unit, _, _ := strings.Cut(got, "\n[Service]")
+	if want := "\nConditionPathExists=/etc/pam.d/jabali-cron\n"; strings.Count(unit, want) != 1 {
+		t.Fatalf("[Unit] lacks exactly one %q:\n%s", strings.TrimSpace(want), got)
 	}
 }
 

@@ -139,7 +139,10 @@ type workerUnitOpts struct {
 }
 
 // renderWorkerUnit renders a worker's system unit. User=, Group= and Slice=
-// are built as cron.apply builds them for a tenant cron job.
+// are built as cron.apply builds them for a tenant cron job. ConditionPathExists
+// keeps a unit started at boot or by Restart= from running without its PAM file:
+// PAM would fall back to pam.d/other, whose pam_systemd moves the process out of
+// the worker's cgroup.
 func renderWorkerUnit(o workerUnitOpts) string {
 	var limits strings.Builder
 	if o.MemoryMaxMB != nil {
@@ -152,6 +155,7 @@ func renderWorkerUnit(o workerUnitOpts) string {
 Description=Jabali background worker %s
 After=network-online.target mariadb.service redis-server.service
 Wants=network-online.target
+ConditionPathExists=%s
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -174,6 +178,7 @@ SyslogIdentifier=%s
 [Install]
 WantedBy=multi-user.target
 `, o.JobID,
+		pamCronConfigPath,
 		escapeSystemdSpecifiers(o.Username), escapeSystemdSpecifiers(o.Group), escapeSystemdSpecifiers(o.Username),
 		escapeSystemdSpecifiers(o.SpecPath),
 		cronSandboxWrapper,
