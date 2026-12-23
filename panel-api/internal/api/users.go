@@ -181,6 +181,11 @@ func RegisterUserRoutes(g *gin.RouterGroup, cfg UserHandlerConfig) {
 	g.POST("/admin/users/:id/suspend", middleware.RequireAdmin(), h.suspend)
 	g.POST("/admin/users/:id/unsuspend", middleware.RequireAdmin(), h.unsuspend)
 
+	// Account containment (users_contain.go).
+	g.GET("/admin/users/:id/containment", middleware.RequireAdmin(), h.getContainment)
+	g.POST("/admin/users/:id/contain", middleware.RequireAdmin(), h.contain)
+	g.POST("/admin/users/:id/release", middleware.RequireAdmin(), h.release)
+
 	// GH #1229: admin opt-in for a user's SSH TCP forwarding (VS Code
 	// Remote-SSH). Admin-only to flip; the tenant can read their own status.
 	g.GET("/admin/users/:id/ssh-forwarding", middleware.RequireAdmin(), h.getSSHForwarding)

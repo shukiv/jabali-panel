@@ -17,6 +17,7 @@ DELETE /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden  admin=40
 DELETE /api/v1/users/:id  A=403 forbidden  B=403 forbidden  admin=200 
 DELETE /api/v1/users/:id/limit-overrides  A=403 forbidden  B=403 forbidden  admin=204 
 GET /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=200 
+GET /api/v1/admin/users/:id/containment  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress/drop-events  A=403 forbidden  B=403 forbidden  admin=200 
 GET /api/v1/admin/users/:id/egress/drops-24h  A=403 forbidden  B=403 forbidden  admin=200 
@@ -85,7 +86,9 @@ PATCH /api/v1/reseller/packages/:id  A=403 forbidden  B=403 forbidden  admin=403
 PATCH /api/v1/users/:id  A=403 forbidden  B=200   admin=200 
 POST /api/v1/admin/users/:id/2fa/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
 POST /api/v1/admin/users/:id/backups  A=403 forbidden  B=403 forbidden  admin=201 
+POST /api/v1/admin/users/:id/contain  A=403 forbidden  B=403 forbidden  admin=400 invalid_request
 POST /api/v1/admin/users/:id/password/reset  A=403 forbidden  B=403 forbidden  admin=422 user_has_no_kratos_identity
+POST /api/v1/admin/users/:id/release  A=403 forbidden  B=403 forbidden  admin=200 
 POST /api/v1/admin/users/:id/rename  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/users/:id/reseller  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
 POST /api/v1/admin/users/:id/reseller/customers  A=403 forbidden  B=403 forbidden  admin=403 stepup_unavailable
