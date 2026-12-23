@@ -1,0 +1,204 @@
+package containops
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+)
+
+// memDockerApps is an in-memory DockerAppRepository: only the methods the
+// docker effect uses are real, the embedded nil interface panics on the rest.
+type memDockerApps struct {
+	repository.DockerAppRepository
+	apps []*models.DockerApp
+}
+
+func (m *memDockerApps) ListByUserID(_ context.Context, uid string) ([]*models.DockerApp, error) {
+	var out []*models.DockerApp
+	for _, a := range m.apps {
+		if a.UserID != nil && *a.UserID == uid {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (m *memDockerApps) find(id string) *models.DockerApp {
+	for _, a := range m.apps {
+		if a.ID == id {
+			return a
+		}
+	}
+	return nil
+}
+
+func (m *memDockerApps) UpdateStatus(_ context.Context, id, status string, _ *string) error {
+	m.find(id).Status = status
+	return nil
+}
+
+func (m *memDockerApps) SetContainStopped(_ context.Context, id string, v bool) error {
+	m.find(id).ContainStopped = v
+	return nil
+}
+
+func dockerFixture(user *models.User) (*memDockerApps, *agent.MockClient, Deps) {
+	uid := user.ID
+	apps := &memDockerApps{apps: []*models.DockerApp{
+		{ID: "run", UserID: &uid, Slug: "memos", InstanceSlug: "memos-a", Status: models.DockerAppStatusRunning},
+		{ID: "stp", UserID: &uid, Slug: "memos", InstanceSlug: "memos-b", Status: models.DockerAppStatusStopped},
+	}}
+	ag := agent.NewMockClient().On("docker_app.stop", map[string]any{}).On("docker_app.start", map[string]any{})
+	users := &memUsers{u: user}
+	d := Deps{
+		Containments: newMemContainmentRepo(),
+		Users:        users,
+		Apply:        func(context.Context) []string { return nil },
+		DockerStop:   NewDockerStop(apps, ag, nil),
+		DockerStart:  NewDockerStart(apps, ag, nil, OwnerSuspended(users), nil),
+	}
+	return apps, ag, d
+}
+
+type memUsers struct{ u *models.User }
+
+func (m *memUsers) FindByID(context.Context, string) (*models.User, error) { return m.u, nil }
+
+func callsOf(ag *agent.MockClient, cmd string) int {
+	n := 0
+	for _, c := range ag.Calls() {
+		if c.Command == cmd {
+			n++
+		}
+	}
+	return n
+}
+
+func TestContainDocker_StopsRunningAppsOnly(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	_, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
+	if err != nil {
+		t.Fatalf("Contain{Docker} must be supported, got %v", err)
+	}
+	if errors.Is(err, ErrEffectNotSupported) {
+		t.Fatal("docker still reported unsupported")
+	}
+	if got := callsOf(ag, "docker_app.stop"); got != 1 {
+		t.Fatalf("want 1 docker_app.stop, got %d", got)
+	}
+	run, stp := apps.find("run"), apps.find("stp")
+	if !run.ContainStopped || run.Status != models.DockerAppStatusStopped {
+		t.Fatalf("running app: marker=%v status=%s", run.ContainStopped, run.Status)
+	}
+	if stp.ContainStopped {
+		t.Fatal("an already-stopped app must carry no marker")
+	}
+}
+
+func TestContainDocker_StopFailureIsAWarningAndKeepsNoMarker(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	ag.OnError("docker_app.stop", errors.New("boom"))
+	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
+	if err != nil {
+		t.Fatalf("a failed stop must not abort: %v", err)
+	}
+	if len(res.Warnings) == 0 || apps.find("run").ContainStopped {
+		t.Fatalf("want a warning and no marker, got %v marker=%v", res.Warnings, apps.find("run").ContainStopped)
+	}
+}
+
+func TestReleaseDocker_StartsMarkedAppsOnly(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	ctx := context.Background()
+	if _, err := Contain(ctx, d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Release(ctx, d, u, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := callsOf(ag, "docker_app.start"); got != 1 {
+		t.Fatalf("want exactly the marked app started, got %d starts", got)
+	}
+	if apps.find("run").Status != models.DockerAppStatusRunning || apps.find("run").ContainStopped {
+		t.Fatalf("marked app not restarted/cleared: %+v", apps.find("run"))
+	}
+	if apps.find("stp").Status != models.DockerAppStatusStopped {
+		t.Fatal("the app stopped before containment must stay stopped")
+	}
+}
+
+func TestReleaseDocker_SuspendedOwnerStartsNothingButClearsMarkers(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	u.Suspended = true
+	apps, ag, d := dockerFixture(u)
+	ctx := context.Background()
+	if _, err := Contain(ctx, d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Release(ctx, d, u, &Effects{Docker: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := callsOf(ag, "docker_app.start"); got != 0 {
+		t.Fatalf("suspended owner: want 0 starts, got %d", got)
+	}
+	if apps.find("run").ContainStopped || apps.find("run").Status != models.DockerAppStatusStopped {
+		t.Fatalf("marker must clear and the app stay stopped: %+v", apps.find("run"))
+	}
+}
+
+func TestReleaseDocker_PartialReleaseOfOtherEffectLeavesAppsStopped(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	ctx := context.Background()
+	if _, err := Contain(ctx, d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true, Egress: true}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Release(ctx, d, u, &Effects{Egress: true}); err != nil {
+		t.Fatal(err)
+	}
+	if callsOf(ag, "docker_app.start") != 0 || !apps.find("run").ContainStopped {
+		t.Fatal("releasing egress only must not start Docker apps or clear markers")
+	}
+	if _, err := Release(ctx, d, u, &Effects{Docker: true}); err != nil {
+		t.Fatal(err)
+	}
+	if callsOf(ag, "docker_app.start") != 1 {
+		t.Fatal("releasing docker must start the marked app")
+	}
+}
+
+type errGetter struct{}
+
+func (errGetter) Get(context.Context, string) (*models.AccountContainment, error) {
+	return nil, errors.New("db down")
+}
+
+func TestDockerGuard(t *testing.T) {
+	ctx := context.Background()
+	uid := "u1"
+	repo := newMemContainmentRepo()
+	if err := DockerGuard(ctx, repo, &uid); err != nil {
+		t.Fatalf("not contained: %v", err)
+	}
+	repo.rows[uid] = &models.AccountContainment{UserID: uid, Egress: true}
+	if err := DockerGuard(ctx, repo, &uid); err != nil {
+		t.Fatalf("egress-only containment must not refuse Docker: %v", err)
+	}
+	repo.rows[uid].Docker = true
+	if err := DockerGuard(ctx, repo, &uid); !errors.Is(err, ErrAccountContained) {
+		t.Fatalf("want ErrAccountContained, got %v", err)
+	}
+	if err := DockerGuard(ctx, repo, nil); err != nil {
+		t.Fatalf("admin app (nil owner) must pass: %v", err)
+	}
+	if err := DockerGuard(ctx, errGetter{}, &uid); !errors.Is(err, ErrAccountContained) {
+		t.Fatalf("a read error must refuse, got %v", err)
+	}
+}

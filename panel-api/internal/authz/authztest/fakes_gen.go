@@ -1195,6 +1195,11 @@ func (f *fakeDockerAppRepository) MarkChecked(a0 context.Context, a1 string) (r0
 	return
 }
 
+func (f *fakeDockerAppRepository) SetContainStopped(a0 context.Context, a1 string, a2 bool) (r0 error) {
+	f.w.call("DockerAppRepository", "SetContainStopped", []string{"ctx", "id", "stopped"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
 func (f *fakeDockerAppRepository) SumDataBytesByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
 	f.w.call("DockerAppRepository", "SumDataBytesByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
