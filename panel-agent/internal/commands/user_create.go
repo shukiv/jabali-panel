@@ -83,6 +83,12 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
+	// GH #2878: a worker unit left by an earlier account of this name (a
+	// delete or rename that failed half-way) must never run as the new one.
+	// After the checks above, so a create call for a live account removes
+	// nothing.
+	removeUserWorkerUnits(ctx, p.Username)
+
 	// Create user with home directory.
 	// #430: tenants are NOT added to the shared www-data group — that membership
 	// let one tenant read another's group-www-data docroot files. nginx reaches

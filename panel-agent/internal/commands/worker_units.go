@@ -93,14 +93,14 @@ func workerOwnerCheck(jobID, username string) (exists bool, err error) {
 	return exists, nil
 }
 
-// listWorkerJobIDs returns the job ids of the account's worker units, by
-// the User= of each regular jabali-worker-<ULID>.service file, in name order.
-func listWorkerJobIDs(username string) ([]string, error) {
-	ids := []string{}
+// scanWorkerUnits walks the systemd root and returns every regular
+// jabali-worker-<ULID>.service file with the User= it names, in name order.
+func scanWorkerUnits() ([]agentwire.WorkerUnit, error) {
+	units := []agentwire.WorkerUnit{}
 	entries, err := os.ReadDir(systemdRoot())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return ids, nil
+			return units, nil
 		}
 		return nil, err
 	}
@@ -118,8 +118,25 @@ func listWorkerJobIDs(username string) ([]string, error) {
 		if err != nil {
 			continue
 		}
-		if userLineForUnit(data) == username {
-			ids = append(ids, id)
+		units = append(units, agentwire.WorkerUnit{JobID: id, Username: userLineForUnit(data)})
+	}
+	return units, nil
+}
+
+// listAllWorkerUnits returns every worker unit on the host and its owner.
+func listAllWorkerUnits() ([]agentwire.WorkerUnit, error) { return scanWorkerUnits() }
+
+// listWorkerJobIDs returns the job ids of the account's worker units, by
+// the User= of each regular jabali-worker-<ULID>.service file, in name order.
+func listWorkerJobIDs(username string) ([]string, error) {
+	ids := []string{}
+	units, err := scanWorkerUnits()
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range units {
+		if u.Username == username {
+			ids = append(ids, u.JobID)
 		}
 	}
 	return ids, nil
