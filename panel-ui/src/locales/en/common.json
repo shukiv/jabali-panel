@@ -2677,6 +2677,7 @@
       "env_name": "Name",
       "env_value": "Value",
       "env_add": "Add variable",
+      "env_readonly": "Values are shown only to the account owner; they are kept as they are.",
       "env_remove": "Remove variable",
       "env_name_required": "Enter a variable name",
       "restart": "Restart policy",

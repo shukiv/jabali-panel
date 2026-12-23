@@ -148,3 +148,23 @@ describe("WorkerDrawer edit", () => {
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty("cpu_quota_pct");
   });
 });
+
+describe("WorkerDrawer edit without visible env values", () => {
+  it("shows the names read-only and never sends env", async () => {
+    const onSaved = vi.fn();
+    const hidden = worker({ env_names: ["DB_PASS"] });
+    api.get.mockResolvedValue({ data: hidden });
+    renderWithClient(<WorkerDrawer open onClose={noop} onSaved={onSaved} existing={hidden} />);
+    await waitFor(() => expect(field("name").value).toBe("queue"));
+    expect(screen.getByText("DB_PASS")).toBeInTheDocument();
+    expect(field("env_0_name")).toBeNull();
+    expect(field("env_0_value")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add variable/ })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByText("Always"));
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ restart: "always" });
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty("env");
+  });
+});
