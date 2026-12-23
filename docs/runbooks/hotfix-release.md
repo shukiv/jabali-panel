@@ -84,7 +84,9 @@ git log --oneline -1 stable
    gh run list --workflow release-hotfix.yml
    ```
 
-   Wait until both runs are green.
+   Wait until both runs are green. Then run the host tests on the hotfix commit
+   ([host-tests.md](host-tests.md)): CI skips them. Any FAIL blocks the
+   promotion; note the counts for the changelog entry.
 
 5. **Sign the release** if release signing is in force (ADR-0162), on the
    machine that holds the key:
