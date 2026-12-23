@@ -115,7 +115,10 @@ func installFixture(t *testing.T, nginxOK *bool, reloads *int) string {
 		mu.Lock()
 		defer mu.Unlock()
 		if name == "nginx" && len(args) > 0 && args[0] == "-t" && !*nginxOK {
-			return exec.CommandContext(ctx, "sh", "-c", "echo 'nginx: [emerg] SSL_CTX_use_PrivateKey failed' >&2; exit 1")
+			// Output names this domain's own file and another tenant's vhost.
+			script := "echo 'nginx: [emerg] cannot load " + root + "/live/a.example.com/fullchain.pem' >&2; " +
+				"echo 'in /etc/nginx/sites-enabled/other-tenant.conf:7' >&2; exit 1"
+			return exec.CommandContext(ctx, "sh", "-c", script)
 		}
 		if name == "nginx" && len(args) > 0 && args[0] == "-s" {
 			*reloads++
@@ -156,7 +159,8 @@ func TestSSLInstallCustom_NginxRejects_KeepsPreviousFiles(t *testing.T) {
 	if err == nil {
 		t.Fatal("handler returned success though nginx -t failed")
 	}
-	if !strings.Contains(err.Error(), "nginx") || strings.Contains(err.Error(), "PRIVATE KEY-----") {
+	if !strings.Contains(err.Error(), "fullchain.pem") || strings.Contains(err.Error(), "other-tenant") ||
+		strings.Contains(err.Error(), "PRIVATE KEY-----") {
 		t.Errorf("unexpected error text: %v", err)
 	}
 	gotCert, _ := os.ReadFile(filepath.Join(live, "fullchain.pem"))

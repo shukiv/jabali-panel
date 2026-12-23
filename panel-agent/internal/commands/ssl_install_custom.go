@@ -141,10 +141,12 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		if execCommandContext(ctx, "nginx", "-t").Run() != nil {
 			logNginxTestFailure("ssl.install_custom.restore", "nginx -t still fails after restoring the previous certificate files")
 		}
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeFailedPrecondition,
-			Message: "nginx rejected the certificate, previous files kept: " + trimNginxOutput(testOut.String()),
+		logNginxTestFailure("ssl.install_custom", testOut.String())
+		msg := "nginx rejected the certificate, previous files kept"
+		if own := ownNginxLines(testOut.String(), liveDir); own != "" {
+			msg += ": " + own
 		}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: msg}
 	}
 	_ = execCommandContext(ctx, "nginx", "-s", "reload").Run()
 
@@ -194,17 +196,24 @@ func parseLeafCert(blob string) (*x509.Certificate, error) {
 	}
 }
 
-// trimNginxOutput keeps the first lines of nginx's own error text, capped, for
-// the caller. nginx names config paths and directives, never key material.
-func trimNginxOutput(out string) string {
-	out = strings.TrimSpace(out)
-	if lines := strings.Split(out, "\n"); len(lines) > 3 {
-		out = strings.Join(lines[:3], "\n")
+// ownNginxLines keeps only the lines of nginx's error text that mention this
+// domain's own live directory, trimmed and capped. The full output can name
+// other tenants' vhosts, so it goes to the server log only (logNginxTestFailure).
+func ownNginxLines(out, liveDir string) string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && strings.Contains(l, liveDir) {
+			keep = append(keep, l)
+		}
+		if len(keep) == 3 {
+			break
+		}
 	}
-	if len(out) > 400 {
-		out = out[:400]
+	msg := strings.Join(keep, "\n")
+	if len(msg) > 400 {
+		msg = msg[:400]
 	}
-	return out
+	return msg
 }
 
 // validateKeyMatchesCert ensures the supplied key actually pairs with the leaf
