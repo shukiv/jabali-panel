@@ -217,3 +217,83 @@ func TestSSLInstallCustom_MismatchedECPair_Refused(t *testing.T) {
 		t.Errorf("files written for a refused pair (stat err=%v)", err)
 	}
 }
+
+// lineageFixture builds a certbot lineage for domain d under root: archive
+// files, live symlinks into archive, and a renewal conf.
+func leFixture(t *testing.T, root, d string) {
+	t.Helper()
+	arch := filepath.Join(root, "archive", d)
+	live := filepath.Join(root, "live", d)
+	for _, dir := range []string{arch, live, filepath.Join(root, "renewal")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for src, dst := range map[string]string{"fullchain1.pem": "fullchain.pem", "privkey1.pem": "privkey.pem"} {
+		if err := os.WriteFile(filepath.Join(arch, src), []byte("le "+src+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../archive/"+d+"/"+src, filepath.Join(live, dst)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "renewal", d+".conf"), []byte("# lineage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func noBackupDirs(t *testing.T, root string) {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(root, ".jabali-custom-*"))
+	if len(m) != 0 {
+		t.Errorf("backup dir left behind: %v", m)
+	}
+}
+
+func TestSSLInstallCustom_NginxRejects_KeepsLetsEncryptLineage(t *testing.T) {
+	ok, reloads := false, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	leFixture(t, root, d)
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	if _, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM)); err == nil {
+		t.Fatal("handler returned success though nginx -t failed")
+	}
+	for src, dst := range map[string]string{"fullchain1.pem": "fullchain.pem", "privkey1.pem": "privkey.pem"} {
+		link := filepath.Join(root, "live", d, dst)
+		got, err := os.Readlink(link)
+		if err != nil || got != "../../archive/"+d+"/"+src {
+			t.Errorf("%s: symlink lost or retargeted (%q, %v)", dst, got, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(root, "archive", d, src)); string(b) != "le "+src+"\n" {
+			t.Errorf("archive %s changed: %q", src, b)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "renewal", d+".conf")); string(b) != "# lineage\n" {
+		t.Errorf("renewal conf changed: %q", b)
+	}
+	noBackupDirs(t, root)
+}
+
+func TestSSLInstallCustom_Success_DropsLetsEncryptLineage(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	leFixture(t, root, d)
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	if _, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM)); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	for _, f := range []string{"fullchain.pem", "privkey.pem"} {
+		fi, err := os.Lstat(filepath.Join(root, "live", d, f))
+		if err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s is not a regular file (%v)", f, err)
+		}
+	}
+	for _, p := range []string{filepath.Join("renewal", d+".conf"), filepath.Join("archive", d)} {
+		if _, err := os.Lstat(filepath.Join(root, p)); !os.IsNotExist(err) {
+			t.Errorf("%s still there (err=%v)", p, err)
+		}
+	}
+	noBackupDirs(t, root)
+}

@@ -87,26 +87,39 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 	defer nginxOpMu.Unlock()
 
 	// Keep what is serving now (reads follow symlinks, so a certbot lineage is
-	// captured too) BEFORE the lineage cleanup below can remove it.
+	// captured too) BEFORE the lineage is moved aside below.
 	prevCert, prevCertErr := os.ReadFile(certPath)
 	prevKey, prevKeyErr := os.ReadFile(keyPath)
 
-	// Switching a domain to a custom cert must de-track any certbot-managed
-	// lineage for it FIRST. Writing regular fullchain.pem/privkey.pem over the
-	// LE symlinks while leaving /etc/letsencrypt/renewal/<domain>.conf in place
-	// makes `certbot renew` load the lineage, hit the now-non-symlink file, and
-	// abort the ENTIRE run with "expected ... cert.pem to be a symlink" — so
-	// every domain on the box stops auto-renewing (GH #738). Runs only after
-	// cert/key validation above, so a bad upload never destroys a working cert.
-	cleanupCertbotLineage(ctx, sslLERoot, p.Domain)
+	// Switching a domain to a custom cert must take any certbot-managed
+	// lineage out of certbot's sight. Writing regular fullchain.pem/privkey.pem
+	// over the LE symlinks while leaving /etc/letsencrypt/renewal/<domain>.conf
+	// in place makes `certbot renew` load the lineage, hit the now-non-symlink
+	// file, and abort the ENTIRE run with "expected ... cert.pem to be a
+	// symlink" — so every domain on the box stops auto-renewing (GH #738).
+	// The lineage is MOVED aside, not deleted: if nginx rejects the upload it
+	// is moved back as it was, so a rejected upload never costs the domain its
+	// renewals. Runs only after cert/key validation above.
+	lineage, err := moveLineageAside(sslLERoot, p.Domain)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "set certbot lineage aside: " + err.Error()}
+	}
 
 	if err := os.MkdirAll(liveDir, 0o755); err != nil {
+		lineage.rollback()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "mkdir live: " + err.Error()}
 	}
 
-	// restore puts the previous pair back, or removes the new files when there
-	// was none, so a rejected upload leaves the box as it was.
+	// restore puts the box back as it was. With a moved-aside lineage that is
+	// the exact renames in reverse (symlinks stay symlinks); otherwise the
+	// previous regular files are written back, or the new ones removed when
+	// there were none.
 	restore := func() {
+		if lineage != nil {
+			_ = os.RemoveAll(liveDir)
+			lineage.rollback()
+			return
+		}
 		if prevCertErr == nil {
 			_ = writeAtomic(certPath, prevCert, 0o644)
 		} else {
@@ -148,14 +161,76 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: msg}
 	}
+	// Accepted: the old lineage is dropped for good, what `certbot delete` did.
+	lineage.discard()
 	_ = execCommandContext(ctx, "nginx", "-s", "reload").Run()
 
 	return sslInstallCustomResponse{CertPath: certPath, KeyPath: keyPath}, nil
 }
 
+// lineageBackup holds a certbot lineage moved out of the way. nil means the
+// domain had no lineage; every method is a no-op on nil.
+type lineageBackup struct {
+	dir   string
+	moves [][2]string // {original, moved-to}, in the order they were moved
+}
+
+// moveLineageAside renames root/live/<domain>, root/archive/<domain> and
+// root/renewal/<domain>.conf (whichever exist) into a fresh 0700 directory
+// under root, so the rename stays on one filesystem and symlinks keep their
+// targets. certbot only reads renewal/*.conf, so a `.jabali-custom-*` dir at
+// the root is not seen by `certbot renew`. Returns nil when there is no
+// renewal conf (the domain was never certbot-managed).
+func moveLineageAside(root, domain string) (*lineageBackup, error) {
+	renewalConf := filepath.Join(root, "renewal", domain+".conf")
+	if _, err := os.Stat(renewalConf); err != nil {
+		return nil, nil
+	}
+	dir, err := os.MkdirTemp(root, ".jabali-custom-")
+	if err != nil {
+		return nil, err
+	}
+	b := &lineageBackup{dir: dir}
+	for i, src := range []string{
+		filepath.Join(root, "live", domain),
+		filepath.Join(root, "archive", domain),
+		renewalConf,
+	} {
+		if _, err := os.Lstat(src); err != nil {
+			continue
+		}
+		dst := filepath.Join(dir, fmt.Sprint(i))
+		if err := os.Rename(src, dst); err != nil {
+			b.rollback()
+			return nil, fmt.Errorf("move %s aside: %w", src, err)
+		}
+		b.moves = append(b.moves, [2]string{src, dst})
+	}
+	return b, nil
+}
+
+// rollback moves everything back exactly where it was and drops the backup dir.
+func (b *lineageBackup) rollback() {
+	if b == nil {
+		return
+	}
+	for i := len(b.moves) - 1; i >= 0; i-- {
+		_ = os.Rename(b.moves[i][1], b.moves[i][0])
+	}
+	_ = os.Remove(b.dir)
+}
+
+// discard deletes the moved-aside lineage for good.
+func (b *lineageBackup) discard() {
+	if b == nil {
+		return
+	}
+	_ = os.RemoveAll(b.dir)
+}
+
 // cleanupCertbotLineage de-tracks any certbot-managed lineage named `domain`
 // under `root` before a custom cert is dropped into root/live/<domain>/. See
-// the call site (GH #738): an orphaned root/renewal/<domain>.conf pointing at
+// GH #738: an orphaned root/renewal/<domain>.conf pointing at
 // non-symlink live files makes `certbot renew` abort box-wide. `certbot delete`
 // removes the live symlinks, archive, and renewal conf as a unit; if certbot is
 // absent — or the lineage is already half-broken and `certbot delete` itself
