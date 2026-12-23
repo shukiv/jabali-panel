@@ -142,4 +142,33 @@ describe("ContainAccountDrawer — contained", () => {
     const note = await screen.findByText(/still being applied in the background/);
     expect(note.closest(".ant-alert")).toHaveClass("ant-alert-info");
   });
+
+});
+
+describe("ContainAccountDrawer — reopening", () => {
+  it("starts fresh each time it opens", async () => {
+    serve(null);
+    mocked.post.mockResolvedValue({ data: { containment: { ...ROW }, warnings: ["apply_pending: egress still applying"] } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (open: boolean) => (
+      <QueryClientProvider client={qc}>
+        <App>
+          <ContainAccountDrawer userId="u1" userLabel="alice" open={open} onClose={() => {}} />
+        </App>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(true));
+
+    fireEvent.change(await screen.findByPlaceholderText("Why is this account being contained?"), {
+      target: { value: "webshell" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Contain account/ }));
+    expect(await screen.findByText(/still being applied in the background/)).toBeInTheDocument();
+
+    rerender(tree(false));
+    rerender(tree(true));
+
+    expect(await screen.findByPlaceholderText("Why is this account being contained?")).toHaveValue("");
+    expect(screen.queryByText(/still being applied in the background/)).not.toBeInTheDocument();
+  });
 });
