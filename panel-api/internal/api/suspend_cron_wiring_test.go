@@ -6,6 +6,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
 
 type cronContainmentStub struct {
@@ -42,6 +43,19 @@ func TestSuspendDeps_CarryTheCronContainmentCheck(t *testing.T) {
 		}
 		if held, err := tc.fn(context.Background(), "u1"); err != nil || !held {
 			t.Errorf("%s: CronContained = (%v, %v), want (true, nil)", tc.name, held, err)
+		}
+	}
+}
+
+// Both suspend doors carry the worker hooks. A nil hook would leave a
+// suspended account's background workers running.
+func TestSuspendDeps_CarryTheWorkerHooks(t *testing.T) {
+	for name, sd := range map[string]*suspendops.Deps{
+		"admin suspend":      (&userHandler{cfg: UserHandlerConfig{}}).suspendDeps().Suspension,
+		"automation suspend": billingUserOpsDeps(AutomationConfig{}).Suspension,
+	} {
+		if sd == nil || sd.HoldWorkers == nil || sd.ReleaseWorkers == nil {
+			t.Errorf("%s: suspendops.Deps worker hooks are not wired", name)
 		}
 	}
 }

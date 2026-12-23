@@ -141,13 +141,16 @@ type Deps struct {
 	// builds a default-populated registry when this is nil so the
 	// existing test wiring (`Deps{}`) keeps working without each
 	// caller knowing about the registry.
-	Apps          *apps.Registry
-	CronJobs      repository.CronJobRepository
-	DockerApps    repository.DockerAppRepository
-	PythonApps    repository.PythonAppRepository
-	DockerCatalog *dockerapp.Catalog
-	PyFrameworks  *pyframeworks.Catalog
-	SSHKeys       repository.SSHKeyRepository
+	Apps     *apps.Registry
+	CronJobs repository.CronJobRepository
+	// BackgroundWorkers backs /workers (GH #2878). Nil leaves them unmounted;
+	// once set, AccountContainments is required (the routes panic without it).
+	BackgroundWorkers repository.BackgroundWorkerRepository
+	DockerApps        repository.DockerAppRepository
+	PythonApps        repository.PythonAppRepository
+	DockerCatalog     *dockerapp.Catalog
+	PyFrameworks      *pyframeworks.Catalog
+	SSHKeys           repository.SSHKeyRepository
 	// FtpAccounts backs the tenant FTP/SFTP subaccount routes (GH #1053).
 	FtpAccounts    repository.FtpAccountRepository
 	LimitOverrides repository.UserLimitOverrideRepository
@@ -621,22 +624,24 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// ADR-0164 billing endpoints: account lifecycle shares the
 				// userops write path with the GUI handlers; usage reads stay
 				// snapshot/bw_daily-only (never the agent).
-				Packages:         deps.Packages,
-				Resellers:        repository.NewResellerRepository(deps.DB),
-				Databases:        deps.Databases,
-				DatabaseUsers:    deps.DatabaseUsers,
-				FtpAccounts:      deps.FtpAccounts,
-				DockerApps:       deps.DockerApps,
-				CronJobs:         deps.CronJobs,
-				PythonApps:       deps.PythonApps,
-				KratosClient:     deps.KratosClient,
-				LimitsReconciler: automationLimitsReconciler(deps.Reconciler),
-				DomainTeardowns:  deps.DomainTeardowns,
-				UserTeardowns:    deps.UserTeardowns,
-				PortAllocations:  repository.NewPortAllocationRepository(deps.DB),
-				DiskSnapshots:    repository.NewDiskUsageSnapshotRepository(deps.DB),
-				BWDaily:          deps.BWDaily,
-				Log:              deps.Log,
+				Packages:      deps.Packages,
+				Resellers:     repository.NewResellerRepository(deps.DB),
+				Databases:     deps.Databases,
+				DatabaseUsers: deps.DatabaseUsers,
+				FtpAccounts:   deps.FtpAccounts,
+				DockerApps:    deps.DockerApps,
+				CronJobs:      deps.CronJobs,
+				PythonApps:    deps.PythonApps,
+				KratosClient:  deps.KratosClient,
+				// A suspension stops the account's background workers.
+				BackgroundWorkers: deps.BackgroundWorkers,
+				LimitsReconciler:  automationLimitsReconciler(deps.Reconciler),
+				DomainTeardowns:   deps.DomainTeardowns,
+				UserTeardowns:     deps.UserTeardowns,
+				PortAllocations:   repository.NewPortAllocationRepository(deps.DB),
+				DiskSnapshots:     repository.NewDiskUsageSnapshotRepository(deps.DB),
+				BWDaily:           deps.BWDaily,
+				Log:               deps.Log,
 				// Suspend removes the user's mail app passwords at once.
 				MailCredentials: deps.MailCredentials,
 				// C2a containment: delete cascade.
@@ -906,18 +911,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				ResourceStats: repository.NewUserResourceStatsRepository(deps.DB),
 				FtpAccounts:   deps.FtpAccounts,
 				// GH #1238: the rename preflight refuses a tenant with Python apps.
-				PythonApps:      repository.NewPythonAppRepository(deps.DB),
-				DockerApps:      deps.DockerApps,
-				CronJobs:        deps.CronJobs,
-				DomainTeardowns: deps.DomainTeardowns,
-				UserTeardowns:   deps.UserTeardowns,
-				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
-				Mailboxes:       deps.Mailboxes,
-				Packages:        deps.Packages,
-				Resellers:       resellerRepo,
-				Reconciler:      deps.Reconciler,
-				Log:             deps.Log,
-				Redis:           deps.Redis,
+				PythonApps: repository.NewPythonAppRepository(deps.DB),
+				DockerApps: deps.DockerApps,
+				CronJobs:   deps.CronJobs,
+				// A suspension stops the account's background workers.
+				BackgroundWorkers: deps.BackgroundWorkers,
+				SSOKey:            deps.SSOKey,
+				DomainTeardowns:   deps.DomainTeardowns,
+				UserTeardowns:     deps.UserTeardowns,
+				PortAllocations:   repository.NewPortAllocationRepository(deps.DB),
+				Mailboxes:         deps.Mailboxes,
+				Packages:          deps.Packages,
+				Resellers:         resellerRepo,
+				Reconciler:        deps.Reconciler,
+				Log:               deps.Log,
+				Redis:             deps.Redis,
 				// GH #1229: audit the admin SSH-forwarding toggle.
 				AuditEvents: repository.NewAuditEventRepository(deps.DB),
 				// M20: atomic Kratos identity creation on POST /users.
@@ -1930,6 +1938,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages: deps.Packages, // GH #2290: shell scripts need SSH
 				// A containment holding the owner's cron keeps Run now off.
 				AccountContainments: deps.AccountContainments,
+			})
+		}
+
+		// Background workers (GH #2878). The containment repository is NOT part
+		// of the guard: RegisterWorkerRoutes panics without it, so a worker can
+		// never be started on an account a containment holds.
+		if deps.BackgroundWorkers != nil && deps.Users != nil && deps.Agent != nil {
+			api.RegisterWorkerRoutes(v1, api.WorkerHandlerConfig{
+				Workers:             deps.BackgroundWorkers,
+				Users:               deps.Users,
+				Agent:               deps.Agent,
+				AccountContainments: deps.AccountContainments,
+				Packages:            deps.Packages,
+				SSOKey:              deps.SSOKey,
+				Log:                 deps.Log,
 			})
 		}
 

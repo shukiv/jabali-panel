@@ -321,6 +321,7 @@ func createDeps(repo repository.BackgroundWorkerRepository, key *ssokey.Key) Dep
 		Users:    fakeUsers{owner(strp("p1"))},
 		Packages: fakePkgs{&models.HostingPackage{SSHEnabled: true}},
 		Workers:  repo, SSOKey: key,
+		Agent: &fakeAgent{}, Containments: fakeContain{},
 	}
 }
 
@@ -424,4 +425,40 @@ func TestCreate_Refusals(t *testing.T) {
 	d.Users = fakeUsers{&models.User{ID: "u1"}}
 	_, err = Create(context.Background(), d, "u1", goodInput(), true)
 	require.ErrorIs(t, err, ErrNoAccount)
+}
+
+// ---- 2a fixes: lookups fail closed ----
+
+var errLookupDown = errors.New("lookup backend down")
+
+type errPkgs struct{}
+
+func (errPkgs) FindByID(context.Context, string) (*models.HostingPackage, error) {
+	return nil, errLookupDown
+}
+
+type errUsers struct{}
+
+func (errUsers) FindByID(context.Context, string) (*models.User, error) { return nil, errLookupDown }
+
+func TestCreate_PackageReadErrorStoresNothing(t *testing.T) {
+	repo, mock, raw := mockRepo(t)
+	defer raw.Close()
+	d := createDeps(repo, nil)
+	d.Packages = errPkgs{}
+	_, err := Create(context.Background(), d, "u1", goodInput(), true)
+	require.ErrorIs(t, err, errLookupDown, "a package read error is an internal error, not a gate answer")
+	require.NotErrorIs(t, err, ErrShellNotAllowed)
+	require.NoError(t, mock.ExpectationsWereMet(), "no transaction opened, no row stored")
+}
+
+func TestCreate_UserLookupErrorIsInternal(t *testing.T) {
+	repo, mock, raw := mockRepo(t)
+	defer raw.Close()
+	d := createDeps(repo, nil)
+	d.Users = errUsers{}
+	_, err := Create(context.Background(), d, "u1", goodInput(), true)
+	require.ErrorIs(t, err, errLookupDown)
+	require.NotErrorIs(t, err, ErrUserNotFound)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

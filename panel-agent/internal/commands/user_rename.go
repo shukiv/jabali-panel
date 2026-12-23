@@ -77,6 +77,12 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: fmt.Sprintf("target user %q already exists", p.NewUsername)}
 	}
 
+	// GH #2878: a worker unit that still names the new username would run as
+	// the renamed account; clear them first, and refuse when one stays.
+	if err := removeUserWorkerUnitsStrict(ctx, p.NewUsername); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("clear old worker units of the new name: %v", err)}
+	}
+
 	// --- Quiesce every name-keyed per-user service under the OLD name, while the
 	// old name still resolves (slice removal needs the UID resolvable) ---
 	reapUserFPMPools(ctx, p.OldUsername)

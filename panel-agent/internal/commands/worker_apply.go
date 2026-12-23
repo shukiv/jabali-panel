@@ -58,7 +58,10 @@ func workerApplyCheck(p agentwire.WorkerApplyParams) (string, error) {
 // daemon-reload when either changed. Enabled with shell scripts allowed
 // (the package includes SSH): enable it and restart it if it changed, else
 // start it if it isn't running. Otherwise disable and stop it first, before
-// any write, so a failed write never leaves it running; both files stay.
+// the spec and account checks and any write, so a spec that no longer
+// validates (the home moved, a limit out of range) or a failed write never
+// leaves it running; both files stay as they were. Only the id, name and
+// owner checks come before the stop: a unit of another account is untouched.
 func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p agentwire.WorkerApplyParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -69,14 +72,6 @@ func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 	if !usernameRe.MatchString(p.Username) || p.Username == "root" {
 		return nil, workerInvalid("invalid username")
-	}
-	b64, err := workerApplyCheck(p)
-	if err != nil {
-		return nil, err
-	}
-	u, err := workerAccount(p.Username)
-	if err != nil {
-		return nil, err
 	}
 	if _, err := workerOwnerCheck(p.JobID, p.Username); err != nil {
 		return nil, err
@@ -91,6 +86,14 @@ func workerApplyHandler(ctx context.Context, params json.RawMessage) (any, error
 				return nil, workerInternal("%v", err)
 			}
 		}
+	}
+	b64, err := workerApplyCheck(p)
+	if err != nil {
+		return nil, err
+	}
+	u, err := workerAccount(p.Username)
+	if err != nil {
+		return nil, err
 	}
 
 	group := p.Username

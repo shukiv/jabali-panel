@@ -93,14 +93,17 @@ func workerOwnerCheck(jobID, username string) (exists bool, err error) {
 	return exists, nil
 }
 
-// listWorkerJobIDs returns the job ids of the account's worker units, by
-// the User= of each regular jabali-worker-<ULID>.service file, in name order.
-func listWorkerJobIDs(username string) ([]string, error) {
-	ids := []string{}
+// scanWorkerUnits walks the systemd root and returns every regular
+// jabali-worker-<ULID>.service file with the User= it names, in name order.
+//
+// A unit file that cannot be read is skipped, unless strict: then it is an
+// error, for callers that must not miss a unit (a name about to be reused).
+func scanWorkerUnits(strict bool) ([]agentwire.WorkerUnit, error) {
+	units := []agentwire.WorkerUnit{}
 	entries, err := os.ReadDir(systemdRoot())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return ids, nil
+			return units, nil
 		}
 		return nil, err
 	}
@@ -116,10 +119,34 @@ func listWorkerJobIDs(username string) ([]string, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(systemdRoot(), name))
 		if err != nil {
+			if strict {
+				return nil, fmt.Errorf("read %s: %w", name, err)
+			}
 			continue
 		}
-		if userLineForUnit(data) == username {
-			ids = append(ids, id)
+		units = append(units, agentwire.WorkerUnit{JobID: id, Username: userLineForUnit(data)})
+	}
+	return units, nil
+}
+
+// listAllWorkerUnits returns every worker unit on the host and its owner.
+func listAllWorkerUnits() ([]agentwire.WorkerUnit, error) { return scanWorkerUnits(false) }
+
+// listWorkerJobIDs returns the job ids of the account's worker units, by
+// the User= of each regular jabali-worker-<ULID>.service file, in name order.
+func listWorkerJobIDs(username string) ([]string, error) {
+	return listWorkerJobIDsStrict(username, false)
+}
+
+func listWorkerJobIDsStrict(username string, strict bool) ([]string, error) {
+	ids := []string{}
+	units, err := scanWorkerUnits(strict)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range units {
+		if u.Username == username {
+			ids = append(ids, u.JobID)
 		}
 	}
 	return ids, nil
@@ -294,18 +321,36 @@ func removeWorkerUnit(ctx context.Context, jobID string) (removed bool, err erro
 
 // removeUserWorkerUnits removes every worker unit whose User= is username,
 // so none keeps running, or starts at boot, under a name another account
-// can later take (user.delete, user.rename).
+// can later take (user.delete, user.rename). Best effort: failures are logged.
 func removeUserWorkerUnits(ctx context.Context, username string) {
-	ids, err := listWorkerJobIDs(username)
-	if err != nil {
-		slog.Default().Warn("removeUserWorkerUnits: list error", "error", err)
-		return
+	if err := removeUserWorkerUnitsStrict(ctx, username); err != nil {
+		slog.Default().Warn("removeUserWorkerUnits: incomplete", "error", err)
 	}
+}
+
+// removeUserWorkerUnitsStrict is removeUserWorkerUnits for a name about to be
+// given to an account (user.create, user.rename): it returns an error when
+// the units cannot be listed or read, or one cannot be removed, so the caller
+// can refuse instead of letting an old unit run as the new account.
+func removeUserWorkerUnitsStrict(ctx context.Context, username string) error {
+	ids, err := listWorkerJobIDsStrict(username, true)
+	if err != nil {
+		return fmt.Errorf("list worker units: %w", err)
+	}
+	var failed []error
 	for _, id := range ids {
+		// Stop first and keep the files when it fails: removeWorkerUnit
+		// deletes them even then, and a retry that no longer finds the unit
+		// would let it run on as the new account.
+		if err := workerSystemctl(ctx, "stop", workerUnitName(id)); !workerUnitGone(err) {
+			failed = append(failed, fmt.Errorf("stop worker %s: %w", id, err))
+			continue
+		}
 		if _, err := removeWorkerUnit(ctx, id); err != nil {
-			slog.Default().Warn("removeUserWorkerUnits: removal error", "job_id", id, "error", err)
+			failed = append(failed, fmt.Errorf("remove worker %s: %w", id, err))
 		}
 	}
+	return errors.Join(failed...)
 }
 
 // workerUnitGone reports whether a systemctl failure only says the unit is

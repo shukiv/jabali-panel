@@ -412,3 +412,195 @@ func TestWorkerUserDeleteMissingAccountRemovesWorkers(t *testing.T) {
 		}
 	}
 }
+
+// worker.list with all:true returns every worker unit and the account its
+// file names, and not a symlink, a non-ULID name or a cron unit.
+func TestWorkerListAll(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	res, err := workerCall(t, workerListHandler, agentwire.WorkerListParams{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(res); string(b) != `{"units":[]}` {
+		t.Errorf("empty list = %s", b)
+	}
+
+	plantWorkerUnit(t, env, workerJob2, "alice")
+	plantWorkerUnit(t, env, workerJob1, "bob")
+	plantWorkerUnit(t, env, workerJob3, "gone-account")
+	for name, content := range map[string]string{
+		"jabali-worker-notaulid.service":                 "[Service]\nUser=alice\n",
+		"jabali-cron-01JFWZ2X8M3N4P5Q6R7S8T9V1B.service": "[Service]\nUser=alice\n",
+	} {
+		if err := os.WriteFile(filepath.Join(env.sysDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err = workerCall(t, workerListHandler, agentwire.WorkerListParams{All: true, Username: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, u := range res.(*workerListAllResponse).Units {
+		got = append(got, u.JobID+"="+u.Username)
+	}
+	want := []string{workerJob1 + "=bob", workerJob2 + "=alice", workerJob3 + "=gone-account"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("units = %v, want %v", got, want)
+	}
+	if len(env.calls) != 0 {
+		t.Errorf("list ran commands: %v", env.joined())
+	}
+}
+
+// A unit whose owner account no longer exists (a rename or delete that failed
+// half-way) is removed by that owner's name. A job that has no such unit, a
+// unit of another name, and a system account are still refused.
+func TestWorkerRemoveUnitOfGoneAccount(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	plantWorkerUnit(t, env, workerJob1, "gone-account")
+	plantWorkerUnit(t, env, workerJob2, "bob")
+	if _, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob2, Username: "gone-account"}); err == nil {
+		t.Error("removed a unit that names another account")
+	}
+	if _, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob3, Username: "gone-account"}); err == nil {
+		t.Error("removed a job that has no unit, for an account that is gone")
+	}
+	if _, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "root"}); err == nil {
+		t.Error("removed as root")
+	}
+	if len(env.calls) != 0 {
+		t.Fatalf("commands ran for a refused removal: %v", env.joined())
+	}
+	res, err := workerCall(t, workerRemoveHandler, agentwire.WorkerJobParams{JobID: workerJob1, Username: "gone-account"})
+	if err != nil || !res.(*workerRemoveResponse).Removed {
+		t.Fatalf("remove = %+v, %v", res, err)
+	}
+	if _, err := os.Lstat(filepath.Join(env.sysDir, "jabali-worker-"+workerJob1+".service")); !os.IsNotExist(err) {
+		t.Errorf("unit kept (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.sysDir, "jabali-worker-"+workerJob2+".service")); err != nil {
+		t.Errorf("bob's unit gone: %v", err)
+	}
+}
+
+func userCreateRaw(t *testing.T, name string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(userCreateParams{Username: name, HomeDir: "/home/" + name, Shell: sshTenantShell})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// user.create removes a stale worker unit that names the new account before
+// the account exists, and leaves every other account's units alone.
+func TestWorkerUserCreateRemovesStaleUnit(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	stale := plantWorkerUnit(t, env, workerJob1, "newuser")
+	other := plantWorkerUnit(t, env, workerJob2, "bob")
+	env.respond = func(call []string) (string, string) {
+		if call[0] == "id" || call[0] == "useradd" {
+			return "", "no such user"
+		}
+		return "", ""
+	}
+	_, _ = userCreateHandler(context.Background(), userCreateRaw(t, "newuser")) // stops at useradd
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale unit kept (%v)", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("bob's unit gone: %v", err)
+	}
+	stop, useradd := -1, -1
+	for i, c := range env.joined() {
+		if c == "systemctl stop jabali-worker-"+workerJob1+".service" {
+			stop = i
+		}
+		if strings.HasPrefix(c, "useradd ") {
+			useradd = i
+		}
+		if strings.Contains(c, workerJob2) {
+			t.Errorf("bob's worker touched: %s", c)
+		}
+	}
+	if stop < 0 || useradd < 0 || stop > useradd {
+		t.Errorf("worker removal (%d) must come before useradd (%d): %v", stop, useradd, env.joined())
+	}
+}
+
+// user.create for an account that exists is refused before any worker is
+// touched.
+func TestWorkerUserCreateExistingAccountKeepsWorkers(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	unit := plantWorkerUnit(t, env, workerJob1, "alice") // `id alice` succeeds
+	if _, err := userCreateHandler(context.Background(), userCreateRaw(t, "alice")); err == nil {
+		t.Fatal("create for an existing account accepted")
+	}
+	if _, err := os.Stat(unit); err != nil {
+		t.Errorf("a live account's unit was removed: %v", err)
+	}
+	if env.called("systemctl") {
+		t.Errorf("systemctl ran: %v", env.joined())
+	}
+}
+
+// user.create and user.rename do not give a name to an account while a worker
+// unit that names it cannot be removed.
+func TestWorkerUserCreateRefusesWhenStaleUnitStays(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	unit := plantWorkerUnit(t, env, workerJob1, "newuser")
+	env.respond = func(call []string) (string, string) {
+		switch {
+		case call[0] == "id":
+			return "", "no such user"
+		case call[0] == "systemctl" && call[1] == "stop":
+			return "", "Job failed: timeout"
+		}
+		return "", ""
+	}
+	// Twice: the unit stays on disk, so the second call is refused too.
+	for i := 0; i < 2; i++ {
+		_, err := userCreateHandler(context.Background(), userCreateRaw(t, "newuser"))
+		if err == nil || agentCode(t, err) != agentwire.CodeInternal {
+			t.Fatalf("call %d: err = %v, want internal", i+1, err)
+		}
+		if _, err := os.Stat(unit); err != nil {
+			t.Fatalf("call %d: the unit file is gone: %v", i+1, err)
+		}
+	}
+	if env.called("useradd") {
+		t.Errorf("useradd ran with a stale unit left: %v", env.joined())
+	}
+}
+
+func TestWorkerUserRenameClearsUnitsOfTheNewName(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	plantWorkerUnit(t, env, workerJob1, "newname")
+	other := plantWorkerUnit(t, env, workerJob2, "alice")
+	env.respond = func(call []string) (string, string) {
+		switch {
+		case call[0] == "id" && call[1] == "newname":
+			return "", "no such user"
+		case call[0] == "systemctl" && call[1] == "stop":
+			return "", "Job failed: timeout"
+		}
+		return "", ""
+	}
+	raw, _ := json.Marshal(userRenameParams{OldUsername: "alice", NewUsername: "newname", UID: 1001})
+	_, err := userRenameHandler(context.Background(), raw)
+	if err == nil || agentCode(t, err) != agentwire.CodeInternal {
+		t.Fatalf("err = %v, want internal", err)
+	}
+	if env.called("usermod") {
+		t.Errorf("usermod ran with a stale unit left: %v", env.joined())
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("alice's own unit was removed: %v", err)
+	}
+	for _, c := range env.joined() {
+		if strings.Contains(c, workerJob2) {
+			t.Errorf("alice's worker touched: %s", c)
+		}
+	}
+}

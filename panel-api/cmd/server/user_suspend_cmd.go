@@ -16,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/workerops"
 )
 
 // user_suspend_cmd.go — `jabali user suspend/unsuspend <id>` (JAB-127). Shares
@@ -52,10 +53,31 @@ func cliSuspendDeps() userops.Deps {
 			// containment still holds the account's cron.
 			CronContained: containops.CronHeldFunc(repository.NewAccountContainmentRepository(sharedDB)),
 		}
+		// A suspension stops the account's background workers, and a lifted
+		// one starts them again unless a containment still holds them.
+		wd := cliWorkerDeps()
+		d.Suspension.HoldWorkers = workerops.HoldFunc(wd)
+		d.Suspension.ReleaseWorkers = workerops.ReleaseFunc(wd)
 		d.MailCredentials = mailcreds.Sweeper{
 			Registry: stalwartadmin.NewClient(),
 			Logins:   repository.NewMailLoginRepository(sharedDB),
 		}
+	}
+	return d
+}
+
+// cliWorkerDeps wires workerops from the shared CLI singletons.
+func cliWorkerDeps() workerops.Deps {
+	d := workerops.Deps{
+		Users:        userRepo(),
+		Packages:     repository.NewPackageRepository(sharedDB),
+		Workers:      repository.NewBackgroundWorkerRepository(sharedDB),
+		SSOKey:       ssoKeyForCLI(),
+		Containments: repository.NewAccountContainmentRepository(sharedDB),
+	}
+	// Guard the typed-nil trap: only set Agent when the shared client exists.
+	if sharedAgent != nil {
+		d.Agent = sharedAgent
 	}
 	return d
 }

@@ -106,6 +106,7 @@ POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body
 POST /api/v1/sso/adminer  A=403 forbidden  B=403 forbidden
 POST /api/v1/sso/phpmyadmin  A=403 forbidden  B=403 forbidden
 POST /api/v1/webhooks/git/:hookId  A=404 webhook_not_found  B=404 webhook_not_found
+POST /api/v1/workers  A=400 invalid_request  B=400 invalid_request
 PUT /api/v1/domains/:id/disclaimer  A=404 not_found  B=403 email_not_enabled
 PUT /api/v1/me/backup-schedule  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled

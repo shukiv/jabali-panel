@@ -88,6 +88,7 @@ func fullDeps() Deps {
 		WordPressInstalls:      repository.NewWordPressInstallRepository(db),
 		ManagedIPs:             repository.NewManagedIPRepository(db),
 		CronJobs:               repository.NewCronJobRepository(db),
+		BackgroundWorkers:      repository.NewBackgroundWorkerRepository(db),
 		DockerApps:             repository.NewDockerAppRepository(db),
 		PythonApps:             repository.NewPythonAppRepository(db),
 		SSHKeys:                repository.NewSSHKeyRepository(db),

@@ -139,6 +139,8 @@ func TestResolveUserScope(t *testing.T) {
 		{"GET", "/api/v1/logs/access", "read:logs", true},
 		{"GET", "/api/v1/me/backups", "read:backups", true},
 		// fail-closed
+		{"GET", "/api/v1/workers", "", false},
+		{"POST", "/api/v1/workers/:id/restart", "", false},
 		{"GET", "/api/v1/me/api-tokens", "", false},
 		{"GET", "/api/v1/branding", "", false},
 		{"GET", "/api/v1/domains/:id/unmapped-feature", "", false},

@@ -22,6 +22,9 @@ type BackgroundWorkerRepository interface {
 	// Update writes every editable column of w (a fixed list, so a new column
 	// is never dropped silently). ErrNotFound when the row is gone.
 	Update(ctx context.Context, w *models.BackgroundWorker) error
+	// SetLastError writes only last_error (nil clears it), so an apply
+	// outcome never overwrites a concurrent edit of the other columns.
+	SetLastError(ctx context.Context, id string, msg *string) error
 	Delete(ctx context.Context, id string) error
 	// Transaction runs fn on a repository bound to one transaction.
 	Transaction(ctx context.Context, fn func(BackgroundWorkerRepository) error) error
@@ -111,6 +114,10 @@ func (r *backgroundWorkerRepo) Update(ctx context.Context, w *models.BackgroundW
 		}
 	}
 	return nil
+}
+
+func (r *backgroundWorkerRepo) SetLastError(ctx context.Context, id string, msg *string) error {
+	return translate(r.db.WithContext(ctx).Model(&models.BackgroundWorker{}).Where("id = ?", id).Update("last_error", msg).Error)
 }
 
 func (r *backgroundWorkerRepo) Delete(ctx context.Context, id string) error {

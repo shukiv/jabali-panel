@@ -21,6 +21,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.AdminerSSOTokenRepository]():           &fakeAdminerSSOTokenRepository{w},
 		reflect.TypeFor[repository.AutomationTokenRepository]():           &fakeAutomationTokenRepository{w},
 		reflect.TypeFor[repository.BWDailyRepository]():                   &fakeBWDailyRepository{w},
+		reflect.TypeFor[repository.BackgroundWorkerRepository]():          &fakeBackgroundWorkerRepository{w},
 		reflect.TypeFor[repository.BackupDestinationRepository]():         &fakeBackupDestinationRepository{w},
 		reflect.TypeFor[repository.BackupJobRepository]():                 &fakeBackupJobRepository{w},
 		reflect.TypeFor[repository.BackupScheduleRepository]():            &fakeBackupScheduleRepository{w},
@@ -307,6 +308,60 @@ func (f *fakeBWDailyRepository) SumPerDayForDomain(a0 context.Context, a1 string
 
 func (f *fakeBWDailyRepository) Upsert(a0 context.Context, a1 *models.BWDaily) (r0 error) {
 	f.w.call("BWDailyRepository", "Upsert", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+type fakeBackgroundWorkerRepository struct{ w *World }
+
+var _ repository.BackgroundWorkerRepository = (*fakeBackgroundWorkerRepository)(nil)
+
+func (f *fakeBackgroundWorkerRepository) CountByUserID(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("BackgroundWorkerRepository", "CountByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) Create(a0 context.Context, a1 *models.BackgroundWorker) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "Create", []string{"ctx", "w"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) Delete(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "Delete", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) FindByID(a0 context.Context, a1 string) (r0 *models.BackgroundWorker, r1 error) {
+	f.w.call("BackgroundWorkerRepository", "FindByID", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) ListAll(a0 context.Context) (r0 []*models.BackgroundWorker, r1 error) {
+	f.w.call("BackgroundWorkerRepository", "ListAll", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) ListByUserID(a0 context.Context, a1 string) (r0 []*models.BackgroundWorker, r1 error) {
+	f.w.call("BackgroundWorkerRepository", "ListByUserID", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) LockOwner(a0 context.Context, a1 string) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "LockOwner", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) SetLastError(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "SetLastError", []string{"ctx", "id", "msg"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) Transaction(a0 context.Context, a1 func(repository.BackgroundWorkerRepository) error) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "Transaction", []string{"ctx", "fn"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackgroundWorkerRepository) Update(a0 context.Context, a1 *models.BackgroundWorker) (r0 error) {
+	f.w.call("BackgroundWorkerRepository", "Update", []string{"ctx", "w"}, []any{a0, a1}, []any{&r0})
 	return
 }
 

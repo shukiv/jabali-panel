@@ -25,8 +25,22 @@ type WorkerJobParams struct {
 	Username string `json:"username"`
 }
 
-// WorkerUserParams is the input of worker.status and worker.list.
+// WorkerUserParams is the input of worker.status.
 type WorkerUserParams struct {
+	Username string `json:"username"`
+}
+
+// WorkerListParams is worker.list's input: one account's units, or with All
+// every worker unit on the host (Username is then ignored).
+type WorkerListParams struct {
+	Username string `json:"username"`
+	All      bool   `json:"all,omitempty"`
+}
+
+// WorkerUnit is one entry of worker.list's all-units answer: a worker unit
+// and the account its unit file names in User=.
+type WorkerUnit struct {
+	JobID    string `json:"job_id"`
 	Username string `json:"username"`
 }
 
