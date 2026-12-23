@@ -22,6 +22,9 @@ type legacyHarness struct {
 	calls []string
 	tasks string
 	showE error
+	// cg is the ControlGroup path shown for a slice; cgE fails that query.
+	cg  string
+	cgE error
 }
 
 func newLegacyHarness(t *testing.T, users ...string) *legacyHarness {
@@ -42,6 +45,11 @@ func newLegacyHarness(t *testing.T, users ...string) *legacyHarness {
 			return []byte("1500\n"), nil, nil
 		case name == "id":
 			return []byte("x jabali-redis-clients\n"), nil, nil
+		case name == "systemctl" && len(args) > 2 && args[0] == "show" && args[2] == "ControlGroup":
+			if h.cgE != nil {
+				return nil, nil, h.cgE
+			}
+			return []byte(h.cg + "\n"), nil, nil
 		case name == "systemctl" && len(args) > 0 && args[0] == "show":
 			if h.showE != nil {
 				return nil, nil, h.showE
@@ -267,4 +275,79 @@ func TestLegacyRemove_BusyLegacySliceNotStopped(t *testing.T) {
 	assert.False(t, h.has("systemctl stop jabali-user-a-b.slice"), "calls=%v", h.calls)
 	_, serr := os.Stat(filepath.Join(h.root, "jabali-user-a-b.slice"))
 	assert.True(t, os.IsNotExist(serr), "the account's own legacy file still goes")
+}
+
+// legacyCgroup builds a fake cgroup tree: the legacy slice dir holds the given
+// children (dirs) and points the harness and legacyCgroupRoot at it.
+func legacyCgroup(t *testing.T, h *legacyHarness, children ...string) {
+	t.Helper()
+	croot := t.TempDir()
+	h.cg = "/jabali.slice/jabali-user.slice/jabali-user-a-b.slice"
+	for _, c := range children {
+		require.NoError(t, os.MkdirAll(filepath.Join(croot, h.cg, c), 0755))
+	}
+	old := legacyCgroupRoot
+	legacyCgroupRoot = croot
+	t.Cleanup(func() { legacyCgroupRoot = old })
+}
+
+func (h *legacyHarness) restarts() []string {
+	var out []string
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "systemctl try-restart ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestLegacyEnsure_BusySliceRestartsOnlyFPMMasters(t *testing.T) {
+	h := newLegacyHarness(t, "a-b")
+	h.tasks = "3"
+	h.write(t, "jabali-user-a-b.slice", "[Slice]\n")
+	legacyCgroup(t, h, "jabali-fpm@a-b.service", "jabali-fpm@a-b-php83.service",
+		"jabali-user-a-b-c.slice", "docker-x.scope", "jabali-cron-01ABC.service")
+	// The drop-in is already current, so no restart comes from the write path.
+	h.write(t, "jabali-fpm@a-b.service.d/slice.conf", buildFPMDropinContent("a-b"))
+	res := ensureJSON(t, "a-b")
+	assert.Equal(t, true, res["legacy_slice_pending"])
+	assert.ElementsMatch(t, []string{
+		"systemctl try-restart jabali-fpm@a-b.service",
+		"systemctl try-restart jabali-fpm@a-b-php83.service",
+	}, h.restarts())
+}
+
+func TestLegacyEnsure_ControlGroupQueryFails(t *testing.T) {
+	h := newLegacyHarness(t, "a-b")
+	h.tasks = "3"
+	h.write(t, "jabali-user-a-b.slice", "[Slice]\n")
+	legacyCgroup(t, h, "jabali-fpm@a-b.service")
+	h.cgE = assert.AnError
+	h.write(t, "jabali-fpm@a-b.service.d/slice.conf", buildFPMDropinContent("a-b"))
+	res := ensureJSON(t, "a-b")
+	assert.Equal(t, true, res["legacy_slice_pending"])
+	assert.Empty(t, h.restarts())
+}
+
+func TestLegacyEnsure_IdleSliceSkipsFPMRestart(t *testing.T) {
+	h := newLegacyHarness(t, "a-b") // tasks "0": idle
+	h.write(t, "jabali-user-a-b.slice", "[Slice]\n")
+	legacyCgroup(t, h, "jabali-fpm@a-b.service")
+	h.write(t, "jabali-fpm@a-b.service.d/slice.conf", buildFPMDropinContent("a-b"))
+	res := ensureJSON(t, "a-b")
+	assert.Nil(t, res["legacy_slice_pending"])
+	assert.Empty(t, h.restarts())
+	assert.False(t, h.has("systemctl show -p ControlGroup --value jabali-user-a-b.slice"))
+}
+
+func TestLegacyEnsure_DashlessUserNoControlGroupLookup(t *testing.T) {
+	h := newLegacyHarness(t, "ab")
+	h.tasks = "3"
+	legacyCgroup(t, h, "jabali-fpm@ab.service")
+	h.write(t, "jabali-fpm@ab.service.d/slice.conf", buildFPMDropinContent("ab"))
+	ensureJSON(t, "ab")
+	for _, c := range h.calls {
+		assert.False(t, strings.HasPrefix(c, "systemctl show"), "unexpected lookup: %s", c)
+	}
+	assert.Empty(t, h.restarts())
 }

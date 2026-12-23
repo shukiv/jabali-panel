@@ -264,6 +264,11 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 	pending := false
 	if hasLegacy {
 		pending = cleanupLegacySlice(ctx, runCmdFn, root, legacySlice)
+		if pending {
+			// The master may still sit in the legacy cgroup when the
+			// try-restart above failed or the agent stopped before it ran.
+			restartLegacyFPMMasters(ctx, runCmdFn, legacySlice)
+		}
 	}
 
 	return &userSliceEnsureResponse{
@@ -341,6 +346,37 @@ func cleanupLegacySlice(ctx context.Context, run func(context.Context, string, .
 	_ = os.Remove(dropinDir) // not recursive: stays when it holds another file
 	_, _, _ = run(ctx, "systemctl", "daemon-reload")
 	return false
+}
+
+// legacyCgroupRoot is the cgroup2 mount; a var so tests can swap it.
+var legacyCgroupRoot = "/sys/fs/cgroup"
+
+var legacyFPMUnitRegex = regexp.MustCompile(`^jabali-fpm@[A-Za-z0-9_.@-]+\.service$`)
+
+// restartLegacyFPMMasters try-restarts every FPM unit that sits directly in
+// the busy legacy slice's cgroup, once per call, so it lands in the escaped
+// slice its drop-in names. Nested .slice dirs belong to other accounts and
+// every other unit kind is left alone. Failures are warnings only.
+func restartLegacyFPMMasters(ctx context.Context, run func(context.Context, string, ...string) ([]byte, []byte, error), legacy string) {
+	out, _, err := run(ctx, "systemctl", "show", "-p", "ControlGroup", "--value", legacy)
+	cg := strings.TrimSpace(string(out))
+	if err != nil || cg == "" {
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(legacyCgroupRoot, filepath.Clean("/"+cg)))
+	if err != nil {
+		slog.WarnContext(ctx, "legacy slice cgroup not listed", "slice", legacy, "err", err)
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || !legacyFPMUnitRegex.MatchString(name) {
+			continue
+		}
+		if _, _, rerr := run(ctx, "systemctl", "try-restart", name); rerr != nil {
+			slog.WarnContext(ctx, "try-restart of a legacy-slice FPM master failed", "unit", name, "err", rerr)
+		}
+	}
 }
 
 func buildSliceUnitContent(username string) string {
