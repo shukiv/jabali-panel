@@ -52,7 +52,8 @@ state, so as root they fail for reasons that have nothing to do with the code.
    package folder of that source copy.
 
 3. **Copy `commands.test`, `src.tgz` and `ci-skip-names.txt`** to the server,
-   then run as root. Create a throwaway tenant first, so the two tests that
+   then run as root. The log's first line names the commit and the binary,
+   so a log can be traced on its own. Create a throwaway tenant first, so the two tests that
    need an existing hosting account run too. Keep the default umask (022):
    several tests check the modes of the folders they create.
 
@@ -63,9 +64,10 @@ state, so as root they fail for reasons that have nothing to do with the code.
    jabali user create --username "$T" --password-stdin < /root/ht/tpw
    cd /root/ht/src/panel-agent/internal/commands
    RUN=$(paste -sd'|' /root/ht/ci-skip-names.txt)
+   echo "commit <commit> binary $(sha256sum /root/ht/commands.test | cut -c1-16)" > /root/ht/host-tests.log
    JABALI_ALLOW_HOST_MUTATION=1 JABALI_TEST_TENANT="$T" JABALI_FMTEST_USER="$T" \
      /root/ht/commands.test -test.v -test.count=1 \
-     -test.timeout 50m -test.run "^(${RUN})$" > /root/ht/host-tests.log 2>&1
+     -test.timeout 50m -test.run "^(${RUN})$" >> /root/ht/host-tests.log 2>&1
    echo "rc=$?"
    grep -c -- '^--- PASS' /root/ht/host-tests.log
    grep -c -- '^--- SKIP' /root/ht/host-tests.log
