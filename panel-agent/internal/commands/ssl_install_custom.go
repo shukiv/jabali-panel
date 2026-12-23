@@ -100,7 +100,7 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 	// The lineage is MOVED aside, not deleted: if nginx rejects the upload it
 	// is moved back as it was, so a rejected upload never costs the domain its
 	// renewals. Runs only after cert/key validation above.
-	lineage, err := moveLineageAside(sslLERoot, p.Domain)
+	lineage, err := moveLineageAside(ctx, sslLERoot, p.Domain)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "set certbot lineage aside: " + err.Error()}
 	}
@@ -161,9 +161,14 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: msg}
 	}
-	// Accepted: the old lineage is dropped for good, what `certbot delete` did.
+	// A reload that fails is treated like a rejected upload: put the old state
+	// back. Only a pair nginx both accepted and reloaded drops the old lineage
+	// for good (what `certbot delete` did).
+	if err := execCommandContext(ctx, "nginx", "-s", "reload").Run(); err != nil {
+		restore()
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "nginx reload failed, previous files kept: " + err.Error()}
+	}
 	lineage.discard()
-	_ = execCommandContext(ctx, "nginx", "-s", "reload").Run()
 
 	return sslInstallCustomResponse{CertPath: certPath, KeyPath: keyPath}, nil
 }
@@ -175,41 +180,97 @@ type lineageBackup struct {
 	moves [][2]string // {original, moved-to}, in the order they were moved
 }
 
+// lineagePaths lists a domain's lineage paths under root, paired with their
+// fixed names inside the aside dir.
+func lineagePaths(root, domain string) [][2]string {
+	return [][2]string{
+		{filepath.Join(root, "live", domain), "live"},
+		{filepath.Join(root, "archive", domain), "archive"},
+		{filepath.Join(root, "renewal", domain+".conf"), "renewal.conf"},
+	}
+}
+
+// asideDir is the per-domain aside directory, inside root so every rename
+// stays on one filesystem. certbot only reads renewal/*.conf, so a
+// `.jabali-custom-*` dir at the root is not seen by `certbot renew`. The name
+// is fixed per domain so a crashed run's leftover can be found again.
+func asideDir(root, domain string) string {
+	return filepath.Join(root, ".jabali-custom-"+domain)
+}
+
 // moveLineageAside renames root/live/<domain>, root/archive/<domain> and
-// root/renewal/<domain>.conf (whichever exist) into a fresh 0700 directory
-// under root, so the rename stays on one filesystem and symlinks keep their
-// targets. certbot only reads renewal/*.conf, so a `.jabali-custom-*` dir at
-// the root is not seen by `certbot renew`. Returns nil when there is no
-// renewal conf (the domain was never certbot-managed).
-func moveLineageAside(root, domain string) (*lineageBackup, error) {
+// root/renewal/<domain>.conf (whichever exist) into a fresh 0700 aside dir, so
+// symlinks keep their targets. Returns nil when there is no renewal conf (the
+// domain was never certbot-managed). A leftover aside dir from a crashed run is
+// settled first (recoverLeftoverLineage). Caller holds nginxOpMu.
+func moveLineageAside(ctx context.Context, root, domain string) (*lineageBackup, error) {
+	if err := recoverLeftoverLineage(ctx, root, domain); err != nil {
+		return nil, err
+	}
 	renewalConf := filepath.Join(root, "renewal", domain+".conf")
 	if _, err := os.Stat(renewalConf); err != nil {
 		return nil, nil
 	}
-	dir, err := os.MkdirTemp(root, ".jabali-custom-")
-	if err != nil {
+	dir := asideDir(root, domain)
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
 	b := &lineageBackup{dir: dir}
-	for i, src := range []string{
-		filepath.Join(root, "live", domain),
-		filepath.Join(root, "archive", domain),
-		renewalConf,
-	} {
-		if _, err := os.Lstat(src); err != nil {
+	for _, p := range lineagePaths(root, domain) {
+		if _, err := os.Lstat(p[0]); err != nil {
 			continue
 		}
-		dst := filepath.Join(dir, fmt.Sprint(i))
-		if err := os.Rename(src, dst); err != nil {
+		dst := filepath.Join(dir, p[1])
+		if err := os.Rename(p[0], dst); err != nil {
 			b.rollback()
-			return nil, fmt.Errorf("move %s aside: %w", src, err)
+			return nil, fmt.Errorf("move %s aside: %w", p[0], err)
 		}
-		b.moves = append(b.moves, [2]string{src, dst})
+		b.moves = append(b.moves, [2]string{p[0], dst})
 	}
 	return b, nil
 }
 
-// rollback moves everything back exactly where it was and drops the backup dir.
+// recoverLeftoverLineage settles an aside dir left by a crashed install. A
+// finished install always removes its aside dir, so a leftover means the run
+// died part-way. The current live/<domain> is kept only if it is a regular
+// pair that passes tls's key-pair check AND `nginx -t`; a pair written but not
+// yet tested must never win by being newer. Otherwise it is removed and the
+// lineage is restored by rename, never deleted. The leftover is deleted only
+// after the kept state passed both checks.
+func recoverLeftoverLineage(ctx context.Context, root, domain string) error {
+	dir := asideDir(root, domain)
+	if _, err := os.Lstat(dir); err != nil {
+		return nil
+	}
+	live := filepath.Join(root, "live", domain)
+	cert, key := filepath.Join(live, "fullchain.pem"), filepath.Join(live, "privkey.pem")
+	fi, errC := os.Lstat(cert)
+	_, errK := tls.LoadX509KeyPair(cert, key)
+	if errC == nil && fi.Mode().IsRegular() && errK == nil &&
+		execCommandContext(ctx, "nginx", "-t").Run() == nil {
+		return os.RemoveAll(dir)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "live")); err == nil {
+		if err := os.RemoveAll(live); err != nil {
+			return fmt.Errorf("clear half-written %s: %w", live, err)
+		}
+	}
+	for _, p := range lineagePaths(root, domain) {
+		src := filepath.Join(dir, p[1])
+		if _, err := os.Lstat(src); err != nil {
+			continue
+		}
+		if _, err := os.Lstat(p[0]); err == nil {
+			continue // newer state at that path stays
+		}
+		if err := os.Rename(src, p[0]); err != nil {
+			return fmt.Errorf("restore %s: %w", p[0], err)
+		}
+	}
+	return os.RemoveAll(dir)
+}
+
+// rollback moves everything back exactly where it was and drops the aside dir.
 func (b *lineageBackup) rollback() {
 	if b == nil {
 		return

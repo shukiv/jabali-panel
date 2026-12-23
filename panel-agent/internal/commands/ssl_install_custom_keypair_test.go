@@ -297,3 +297,127 @@ func TestSSLInstallCustom_Success_DropsLetsEncryptLineage(t *testing.T) {
 	}
 	noBackupDirs(t, root)
 }
+
+func TestSSLInstallCustom_LeftoverAside_RestoredBeforeInstall(t *testing.T) {
+	ok, reloads := false, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	leFixture(t, root, d)
+	// Simulate a crash after the lineage was set aside: live/archive/renewal
+	// sit in the aside dir and nothing is at the original paths.
+	if _, err := moveLineageAside(context.Background(), root, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "live", d)); !os.IsNotExist(err) {
+		t.Fatalf("setup: live still there (%v)", err)
+	}
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	// nginx rejects, so the lineage must be back after: restored first, then
+	// moved aside again and rolled back by the failed install.
+	if _, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM)); err == nil {
+		t.Fatal("handler returned success though nginx -t failed")
+	}
+	if got, err := os.Readlink(filepath.Join(root, "live", d, "fullchain.pem")); err != nil || got != "../../archive/"+d+"/fullchain1.pem" {
+		t.Errorf("lineage not restored (%q, %v)", got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "renewal", d+".conf")); string(b) != "# lineage\n" {
+		t.Errorf("renewal conf not restored: %q", b)
+	}
+	noBackupDirs(t, root)
+}
+
+func TestSSLInstallCustom_ReloadFails_RestoresLineage(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	inner := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "nginx" && len(args) > 0 && args[0] == "-s" {
+			return exec.CommandContext(ctx, "false")
+		}
+		return inner(ctx, name, args...)
+	}
+	const d = "a.example.com"
+	leFixture(t, root, d)
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	if _, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM)); err == nil {
+		t.Fatal("handler returned success though reload failed")
+	}
+	if _, err := os.Readlink(filepath.Join(root, "live", d, "privkey.pem")); err != nil {
+		t.Errorf("symlink not restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "renewal", d+".conf")); err != nil {
+		t.Errorf("renewal conf not restored: %v", err)
+	}
+	noBackupDirs(t, root)
+}
+
+// crashFixture leaves a lineage in the aside dir and a current pair in live/<d>.
+func crashFixture(t *testing.T, root, d string, certPEM, keyPEM string) {
+	t.Helper()
+	leFixture(t, root, d)
+	if _, err := moveLineageAside(context.Background(), root, d); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(root, "live", d)
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "fullchain.pem"), []byte(certPEM), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "privkey.pem"), []byte(keyPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoverLeftoverLineage_MismatchedCurrentPair_Restored(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	_, certPEM, _ := genPair(t, kindEC, d)
+	_, _, otherKey := genPair(t, kindEC, d)
+	crashFixture(t, root, d, certPEM, otherKey)
+	if err := recoverLeftoverLineage(context.Background(), root, d); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(filepath.Join(root, "live", d, "fullchain.pem")); err != nil || got != "../../archive/"+d+"/fullchain1.pem" {
+		t.Errorf("lineage not restored (%q, %v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "renewal", d+".conf")); err != nil {
+		t.Errorf("renewal conf not restored: %v", err)
+	}
+	noBackupDirs(t, root)
+}
+
+func TestRecoverLeftoverLineage_ValidPairButNginxRejects_Restored(t *testing.T) {
+	ok, reloads := false, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	crashFixture(t, root, d, certPEM, keyPEM)
+	if err := recoverLeftoverLineage(context.Background(), root, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Readlink(filepath.Join(root, "live", d, "privkey.pem")); err != nil {
+		t.Errorf("lineage not restored: %v", err)
+	}
+	noBackupDirs(t, root)
+}
+
+func TestRecoverLeftoverLineage_ValidPairNginxOK_KeptAsideDeleted(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	const d = "a.example.com"
+	_, certPEM, keyPEM := genPair(t, kindEC, d)
+	crashFixture(t, root, d, certPEM, keyPEM)
+	if err := recoverLeftoverLineage(context.Background(), root, d); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "live", d, "fullchain.pem")); string(b) != certPEM {
+		t.Error("current pair not kept")
+	}
+	if _, err := os.Stat(filepath.Join(root, "renewal", d+".conf")); !os.IsNotExist(err) {
+		t.Errorf("renewal conf came back (%v)", err)
+	}
+	noBackupDirs(t, root)
+}
