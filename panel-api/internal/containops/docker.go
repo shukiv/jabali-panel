@@ -12,10 +12,9 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// ErrAccountContained is returned when a Docker app of a contained(docker)
-// owner is asked to install, start, restart or update. The API maps it to
-// HTTP 409 account_contained; the CLI prints AccountContainedDetail.
-var ErrAccountContained = errors.New("account_contained")
+// DockerGuard returns ErrAccountContained (refuse.go) when a Docker app of a
+// contained(docker) owner is asked to install, start, restart or update. The
+// API maps it to HTTP 409 account_contained; the CLI prints AccountContainedDetail.
 
 // AccountContainedDetail is the human text of the refusal.
 const AccountContainedDetail = "the account is contained: its Docker apps stay stopped until the containment is released"
