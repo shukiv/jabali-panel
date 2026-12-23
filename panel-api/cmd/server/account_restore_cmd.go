@@ -463,10 +463,8 @@ Examples:
 				switch {
 				case targetUserID != "" && targetUsername != "":
 					// Disaster recovery rebuilds a missing row: a refused name stops before the agent runs.
-					if ex, ferr := repository.NewUserRepository(sharedDB).FindByID(ctx, targetUserID); ex == nil && errors.Is(ferr, repository.ErrNotFound) {
-						if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
-							return fmt.Errorf("restore: the account name %q is not allowed: %w", targetUsername, verr)
-						}
+					if err := checkDRTargetName(ctx, repository.NewUserRepository(sharedDB), targetUserID, targetUsername); err != nil {
+						return err
 					}
 					resolvedID = targetUserID
 					resolvedName = targetUsername
@@ -872,4 +870,29 @@ func provisionRestoredCronTimers(ctx context.Context, userID, username string, d
 	}
 
 	return skipped, nil
+}
+
+// drTargetFinder is the one lookup checkDRTargetName needs.
+type drTargetFinder interface {
+	FindByID(ctx context.Context, id string) (*models.User, error)
+}
+
+// checkDRTargetName gates the disaster-recovery restore (--target-user-id +
+// --target-username) before the agent runs. A missing row is rebuilt, so its
+// name must pass the new-account rules; an existing row keeps its own name. Any
+// other lookup error fails closed: the name check cannot be skipped by a
+// database that does not answer.
+func checkDRTargetName(ctx context.Context, users drTargetFinder, targetUserID, targetUsername string) error {
+	_, err := users.FindByID(ctx, targetUserID)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, repository.ErrNotFound):
+		if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
+			return fmt.Errorf("restore: the account name %q is not allowed: %w", targetUsername, verr)
+		}
+		return nil
+	default:
+		return fmt.Errorf("restore: look up target user %q: %w", targetUserID, err)
+	}
 }
