@@ -2197,9 +2197,29 @@ func (h *meBackupHandler) create(c *gin.Context) {
 				params[k] = v
 			}
 		}
-		if _, err := h.cfg.Agent.Call(ctx, "backup.create", params); err != nil {
+		call := func() error {
+			_, err := h.cfg.Agent.Call(ctx, "backup.create", params)
+			return err
+		}
+		var callErr error
+		if dest != nil {
+			// Send the destination's own repo password, as the admin path does.
+			// Without it the agent uses the shared legacy password and cannot
+			// open (or wrongly initialises) a repo with its own password.
+			// backup.create is async: the agent owns the tempfile (JAB-302).
+			callErr = backupwrapperhelpers.WithDestPasswordFileAsync(ctx, dest, h.cfg.Agent, h.cfg.SSOKey,
+				func(passwordFile string) error {
+					if passwordFile != "" {
+						params["password_file"] = passwordFile
+					}
+					return call()
+				})
+		} else {
+			callErr = call()
+		}
+		if callErr != nil {
 			_ = h.cfg.Jobs.MarkFinished(c.Request.Context(), job.ID, models.BackupJobStatusFailed,
-				"", "", 0, 0, nil, nil, err.Error())
+				"", "", 0, 0, nil, nil, callErr.Error())
 			c.JSON(http.StatusBadGateway, gin.H{"status": "error", "error": "agent_call_failed"})
 			return
 		}
