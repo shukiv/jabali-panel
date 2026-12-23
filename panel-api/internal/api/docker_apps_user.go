@@ -443,6 +443,12 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_domain", "detail": verr.Error()})
 		return
 	}
+	// Resource limits are substituted unquoted into the compose YAML: refuse a
+	// malformed value before anything else runs (render re-checks).
+	if err := dockerapp.ValidateResourceValues(strings.TrimSpace(req.Memory), strings.TrimSpace(req.CPULimit)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
+		return
+	}
 
 	entry, ok := h.cfg.Catalog.Get(req.Slug)
 	allowSet, allowAll := h.tenantAllowSet(c.Request.Context(), claims.UserID)
@@ -547,10 +553,6 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 	// Per-app limits, clamped to the package memory ceiling.
 	mem := strings.TrimSpace(req.Memory)
 	cpu := strings.TrimSpace(req.CPULimit)
-	if err := dockerapp.ValidateResourceValues(mem, cpu); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
-		return
-	}
 	if mem == "" {
 		mem = entry.Resources.Memory
 	}
