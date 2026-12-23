@@ -59,8 +59,12 @@ func NeedsContainStop(status string) bool {
 	return false
 }
 
-// NewDockerStop builds Deps.DockerStop: stop each live Docker app of the owner
-// and mark it contain_stopped. Failures are returned as warnings.
+// NewDockerStop builds Deps.DockerStop. It sends docker_app.stop for every app
+// of the owner except pending (never installed) and deleted: a stopped or failed
+// row can still have its stack up (failed update, stale status). Only rows that
+// were live (NeedsContainStop) get contain_stopped and status stopped, so a
+// release never starts an app the user had stopped. For the other rows the stop
+// is a safety net. Failures are returned as warnings, never abort.
 func NewDockerStop(apps repository.DockerAppRepository, ag agent.AgentInterface, log *slog.Logger) func(ctx context.Context, userID string) []string {
 	return func(ctx context.Context, userID string) []string {
 		list, err := apps.ListByUserID(ctx, userID)
@@ -69,13 +73,18 @@ func NewDockerStop(apps repository.DockerAppRepository, ag agent.AgentInterface,
 		}
 		var warnings []string
 		for _, app := range list {
-			if !NeedsContainStop(app.Status) {
+			if app.Status == models.DockerAppStatusPending || app.Status == models.DockerAppStatusDeleted {
 				continue
 			}
+			live := NeedsContainStop(app.Status)
 			actx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			if _, err := ag.Call(actx, "docker_app.stop", map[string]any{"slug": app.EffectiveSlug()}); err != nil {
 				warnings = append(warnings, "docker_stop_failed: "+app.EffectiveSlug()+": "+err.Error())
 				logWarn(log, "containment: docker_app.stop failed", "slug", app.EffectiveSlug(), "err", err)
+				cancel()
+				continue
+			}
+			if !live {
 				cancel()
 				continue
 			}

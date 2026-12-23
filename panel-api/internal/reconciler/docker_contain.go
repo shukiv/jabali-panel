@@ -33,6 +33,8 @@ func (r *Reconciler) dockerContainedOwners(ctx context.Context) (owners map[stri
 // containDockerApp stops a contained(docker) owner's app that is still up and
 // marks it contain_stopped. It never installs or updates it, and an app that
 // is already stopped (or never installed) is left exactly as it is.
+// Per pass only live statuses are stopped: stopping every stopped/failed app on
+// every pass is too heavy; Contain (containops.NewDockerStop) stops them once.
 func (r *Reconciler) containDockerApp(ctx context.Context, a *models.DockerApp) {
 	if !containops.NeedsContainStop(a.Status) {
 		return

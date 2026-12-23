@@ -89,8 +89,8 @@ func TestContainDocker_StopsRunningAppsOnly(t *testing.T) {
 	if errors.Is(err, ErrEffectNotSupported) {
 		t.Fatal("docker still reported unsupported")
 	}
-	if got := callsOf(ag, "docker_app.stop"); got != 1 {
-		t.Fatalf("want 1 docker_app.stop, got %d", got)
+	if got := callsOf(ag, "docker_app.stop"); got != 2 {
+		t.Fatalf("want a stop for the running app and the stopped one (safety net), got %d", got)
 	}
 	run, stp := apps.find("run"), apps.find("stp")
 	if !run.ContainStopped || run.Status != models.DockerAppStatusStopped {
@@ -218,5 +218,55 @@ func TestReleaseDocker_RecontainedMeanwhileStartsNothing(t *testing.T) {
 	}
 	if callsOf(ag, "docker_app.start") != 0 || !apps.find("run").ContainStopped {
 		t.Fatal("a re-contained owner's app must stay stopped and marked")
+	}
+}
+
+func TestContainDocker_StopsEveryAppButMarksOnlyLiveOnes(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	uid := u.ID
+	apps.apps = append(apps.apps,
+		&models.DockerApp{ID: "fld", UserID: &uid, Slug: "memos", InstanceSlug: "memos-f", Status: models.DockerAppStatusFailed},
+		&models.DockerApp{ID: "pnd", UserID: &uid, Slug: "memos", InstanceSlug: "memos-p", Status: models.DockerAppStatusPending},
+		&models.DockerApp{ID: "del", UserID: &uid, Slug: "memos", InstanceSlug: "memos-d", Status: models.DockerAppStatusDeleted},
+	)
+	if _, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	stopped := map[string]bool{}
+	for _, c := range ag.Calls() {
+		if c.Command == "docker_app.stop" {
+			stopped[string(c.Params)] = true
+		}
+	}
+	for _, slug := range []string{"memos-a", "memos-b", "memos-f"} {
+		if !stopped[`{"slug":"`+slug+`"}`] {
+			t.Errorf("want docker_app.stop for %s, got %v", slug, stopped)
+		}
+	}
+	if len(stopped) != 3 {
+		t.Errorf("pending and deleted must get no agent call, got %v", stopped)
+	}
+	if !apps.find("run").ContainStopped || apps.find("run").Status != models.DockerAppStatusStopped {
+		t.Error("running app: want marker + stopped")
+	}
+	for _, id := range []string{"stp", "fld"} {
+		if apps.find(id).ContainStopped {
+			t.Errorf("%s must not get the marker", id)
+		}
+	}
+	if apps.find("fld").Status != models.DockerAppStatusFailed || apps.find("stp").Status != models.DockerAppStatusStopped {
+		t.Error("stopped/failed rows keep their status")
+	}
+}
+
+func TestContainDocker_SafetyNetStopFailureIsOnlyAWarning(t *testing.T) {
+	u := mustUser("alice", 1000, false)
+	apps, ag, d := dockerFixture(u)
+	apps.apps = apps.apps[1:] // only the stopped row
+	ag.OnError("docker_app.stop", errors.New("boom"))
+	res, err := Contain(context.Background(), d, u, ContainRequest{Reason: "x", Effects: Effects{Docker: true}, Source: "manual"})
+	if err != nil || len(res.Warnings) != 1 || res.Warnings[0] != "docker_stop_failed: memos-b: boom" {
+		t.Fatalf("want one docker_stop_failed warning, got %v err=%v", res.Warnings, err)
 	}
 }
