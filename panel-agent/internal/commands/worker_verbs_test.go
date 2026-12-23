@@ -544,3 +544,57 @@ func TestWorkerUserCreateExistingAccountKeepsWorkers(t *testing.T) {
 		t.Errorf("systemctl ran: %v", env.joined())
 	}
 }
+
+// user.create and user.rename do not give a name to an account while a worker
+// unit that names it cannot be removed.
+func TestWorkerUserCreateRefusesWhenStaleUnitStays(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	plantWorkerUnit(t, env, workerJob1, "newuser")
+	env.respond = func(call []string) (string, string) {
+		switch {
+		case call[0] == "id":
+			return "", "no such user"
+		case call[0] == "systemctl" && call[1] == "stop":
+			return "", "Job failed: timeout"
+		}
+		return "", ""
+	}
+	_, err := userCreateHandler(context.Background(), userCreateRaw(t, "newuser"))
+	if err == nil || agentCode(t, err) != agentwire.CodeInternal {
+		t.Fatalf("err = %v, want internal", err)
+	}
+	if env.called("useradd") {
+		t.Errorf("useradd ran with a stale unit left: %v", env.joined())
+	}
+}
+
+func TestWorkerUserRenameClearsUnitsOfTheNewName(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	plantWorkerUnit(t, env, workerJob1, "newname")
+	other := plantWorkerUnit(t, env, workerJob2, "alice")
+	env.respond = func(call []string) (string, string) {
+		switch {
+		case call[0] == "id" && call[1] == "newname":
+			return "", "no such user"
+		case call[0] == "systemctl" && call[1] == "stop":
+			return "", "Job failed: timeout"
+		}
+		return "", ""
+	}
+	raw, _ := json.Marshal(userRenameParams{OldUsername: "alice", NewUsername: "newname", UID: 1001})
+	_, err := userRenameHandler(context.Background(), raw)
+	if err == nil || agentCode(t, err) != agentwire.CodeInternal {
+		t.Fatalf("err = %v, want internal", err)
+	}
+	if env.called("usermod") {
+		t.Errorf("usermod ran with a stale unit left: %v", env.joined())
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("alice's own unit was removed: %v", err)
+	}
+	for _, c := range env.joined() {
+		if strings.Contains(c, workerJob2) {
+			t.Errorf("alice's worker touched: %s", c)
+		}
+	}
+}
