@@ -367,3 +367,55 @@ func TestAuditCriticalProbe(t *testing.T) {
 		t.Error("unknown argument accepted")
 	}
 }
+
+func TestAuditCriticalRemovedFileIsRecreated(t *testing.T) {
+	h := newCritHarness(t)
+	h.feed(critEvent(auditSample{at: h.clock, serial: 1, exe: `"/usr/bin/a"`}))
+	if err := os.Remove(h.path); err != nil {
+		t.Fatal(err)
+	}
+	// inside the minute the removal is not noticed yet
+	h.clock = h.clock.Add(30 * time.Second)
+	h.feed(critEvent(auditSample{at: h.clock, serial: 2, exe: `"/usr/bin/b"`}))
+	if _, err := os.Stat(h.path); err == nil {
+		t.Fatal("file reappeared before the check interval")
+	}
+	h.clock = h.clock.Add(31 * time.Second)
+	h.feed(critEvent(auditSample{at: h.clock, serial: 3, exe: `"/usr/bin/c"`}))
+	got := h.content(t)
+	if countLines(got, `exe="/usr/bin/c"`) != 1 || countLines(got, `exe="/usr/bin/a"`) != 0 {
+		t.Fatalf("recreated file = %q", got)
+	}
+	if st, _ := os.Stat(h.path); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", st.Mode().Perm())
+	}
+}
+
+func TestAuditCriticalReplacedBySymlinkIsNotFollowed(t *testing.T) {
+	h := newCritHarness(t)
+	h.feed(critEvent(auditSample{at: h.clock, serial: 1}))
+	target := filepath.Join(filepath.Dir(h.path), "victim")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(h.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, h.path); err != nil {
+		t.Fatal(err)
+	}
+	h.clock = h.clock.Add(61 * time.Second)
+	in := critEvent(auditSample{at: h.clock, serial: 2}) + critEvent(auditSample{at: h.clock, serial: 3, exe: `"/usr/bin/b"`})
+	if rc := h.f.run(strings.NewReader(in), nil); rc != 0 {
+		t.Fatalf("exit = %d", rc)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep\n" {
+		t.Errorf("symlink target changed: %q", b)
+	}
+	if h.f.f != nil {
+		t.Error("file still open after the replacement")
+	}
+	if strings.Count(h.stderr.String(), "\n") != 1 {
+		t.Errorf("stderr = %q, want one message", h.stderr.String())
+	}
+}

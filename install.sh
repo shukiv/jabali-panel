@@ -14094,6 +14094,16 @@ converge_auditd_critical_plugin() {
   if systemctl is-active --quiet auditd 2>/dev/null; then
     auditctl --signal reload >/dev/null 2>&1 || \
       _warn "auditd: 'auditctl --signal reload' failed — the critical-events plugin starts at the next auditd start"
+    # auditd 4.0.2 sometimes reports the plugin as active after a reload but
+    # does not start it; say so instead of leaving the gap silent.
+    local i wait_s="${AUDIT_CRITICAL_WAIT:-10}" running=0
+    for ((i = 0; i <= wait_s; i++)); do
+      if pgrep -f -- '--audit-critical-filter' >/dev/null 2>&1; then running=1; break; fi
+      if (( i < wait_s )); then sleep 1; fi
+    done
+    if (( ! running )); then
+      _warn "auditd critical plugin: installed, but the filter is not running yet — it starts at the next auditd start (reboot)"
+    fi
   fi
   return 0
 }

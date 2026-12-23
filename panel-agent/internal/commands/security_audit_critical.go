@@ -72,6 +72,7 @@ type auditCriticalFilter struct {
 	size       int64
 	lastFailAt time.Time // last failed open or write, for the retry pause
 	failed     bool
+	lastCheck  time.Time // last time the open file was compared with the path
 	windowEnd  time.Time
 	buckets    map[string]*auditCriticalBucket
 	overflow   *auditCriticalBucket
@@ -304,6 +305,7 @@ func (a *auditCriticalFilter) close() {
 // cannot be opened or written the line is dropped; the open is retried at
 // most once per auditCriticalReopenPeriod and the problem is reported once.
 func (a *auditCriticalFilter) write(line string) {
+	a.dropIfReplaced()
 	if a.f == nil {
 		if !a.lastFailAt.IsZero() && a.now().Sub(a.lastFailAt) < auditCriticalReopenPeriod {
 			return
@@ -325,6 +327,21 @@ func (a *auditCriticalFilter) write(line string) {
 	if err != nil {
 		a.close()
 		a.fail("write %s: %v", a.path, err)
+	}
+}
+
+// dropIfReplaced closes the open file when the path no longer names it (the
+// file was removed, renamed or replaced), so the next step reopens the path
+// instead of appending to a dead inode. Checked at most once a minute.
+func (a *auditCriticalFilter) dropIfReplaced() {
+	if a.f == nil || a.now().Sub(a.lastCheck) < auditCriticalReopenPeriod {
+		return
+	}
+	a.lastCheck = a.now()
+	cur, err := os.Lstat(a.path)
+	open, err2 := a.f.Stat()
+	if err != nil || err2 != nil || !os.SameFile(cur, open) {
+		a.close()
 	}
 }
 
@@ -357,7 +374,7 @@ func (a *auditCriticalFilter) openFile() error {
 			return err
 		}
 	}
-	a.f, a.size, a.failed = f, st.Size(), false
+	a.f, a.size, a.failed, a.lastCheck = f, st.Size(), false, a.now()
 	return nil
 }
 

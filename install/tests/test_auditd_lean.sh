@@ -33,6 +33,7 @@ mkfake auditctl
 mkfake augenrules
 mkfake systemctl 'exit 0'
 mkfake chown
+mkfake pgrep 'exit "${FAKE_PGREP_RC:-0}"'
 # install -d would chown to root: the fake only creates the directory.
 mkfake install 'if [[ "$1" == -d ]]; then mkdir -p "${@: -1}"; else exec /usr/bin/install "$@"; fi'
 mkfake id 'echo "${FAKE_JABALI_UID:-990}"'
@@ -41,6 +42,7 @@ export PATH="$tmp/bin:$PATH"
 export AUDITD_CONF="$tmp/etc/audit/auditd.conf"
 export AUDIT_RULES_DIR="$tmp/etc/audit/rules.d"
 export AUDIT_WATCH_ROOT="$tmp/root"
+export AUDIT_CRITICAL_WAIT=0
 export AUDIT_PLUGINS_DIR="$tmp/etc/audit/plugins.d"
 export AUDIT_CRITICAL_LOG_DIR="$tmp/var/log/jabali"
 export JABALI_AGENT_BIN="$tmp/bin/jabali-agent"
@@ -200,6 +202,22 @@ out=$(converge_auditd_critical_plugin)
 [[ "$before" == "$(stat -c '%i %Y' "$conf")" ]] || { echo "FAIL: plugin second run rewrote the conf"; fail=1; }
 if grep -q reload "$tmp/calls.log"; then echo "FAIL: plugin second run reloaded"; fail=1; fi
 [[ ! -s "$tmp/warnings" ]] || { echo "FAIL: supporting binary warned"; fail=1; }
+
+# after a reload the filter process must exist, else a warning says so.
+rm -f "$conf"; : >"$tmp/warnings"
+FAKE_PGREP_RC=0 converge_auditd_critical_plugin >/dev/null
+[[ ! -s "$tmp/warnings" ]] || { echo "FAIL: filter running but warned: $(cat "$tmp/warnings")"; fail=1; }
+rm -f "$conf"; : >"$tmp/warnings"
+out=$(FAKE_PGREP_RC=1 converge_auditd_critical_plugin)
+[[ "$out" == CHANGED ]] || { echo "FAIL: no filter process: printed '$out'"; fail=1; }
+grep -q 'filter is not running yet' "$tmp/warnings" || { echo "FAIL: no warning when the filter is not running"; fail=1; }
+# no wait and no warning when auditd is not active.
+rm -f "$conf"; : >"$tmp/warnings"
+mkfake systemctl 'exit 3'
+FAKE_PGREP_RC=1 converge_auditd_critical_plugin >/dev/null
+[[ ! -s "$tmp/warnings" ]] || { echo "FAIL: warned though auditd is not active"; fail=1; }
+mkfake systemctl 'exit 0'
+FAKE_PGREP_RC=0 converge_auditd_critical_plugin >/dev/null
 
 # an old agent (probe exits 2): the conf is removed and a warning names it.
 mkfake jabali-agent 'exit 2'
