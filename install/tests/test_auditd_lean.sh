@@ -13,7 +13,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 fail=0
-for fn in converge_auditd_conf converge_auditd_lean_rules render_audit_watch_rules check_auditd_rules_loaded; do
+for fn in converge_auditd_conf converge_auditd_critical_plugin converge_auditd_lean_rules render_audit_watch_rules check_auditd_rules_loaded; do
   src=$(awk -v f="$fn" '$0 ~ "^"f"\\(\\) \\{$" {p=1} p {print} p && /^\}$/ {exit}' install.sh)
   if [[ -z "$src" ]]; then echo "FAIL: $fn() not found in install.sh"; exit 1; fi
   eval "$src"
@@ -33,12 +33,17 @@ mkfake auditctl
 mkfake augenrules
 mkfake systemctl 'exit 0'
 mkfake chown
+# install -d would chown to root: the fake only creates the directory.
+mkfake install 'if [[ "$1" == -d ]]; then mkdir -p "${@: -1}"; else exec /usr/bin/install "$@"; fi'
 mkfake id 'echo "${FAKE_JABALI_UID:-990}"'
 export PATH="$tmp/bin:$PATH"
 
 export AUDITD_CONF="$tmp/etc/audit/auditd.conf"
 export AUDIT_RULES_DIR="$tmp/etc/audit/rules.d"
 export AUDIT_WATCH_ROOT="$tmp/root"
+export AUDIT_PLUGINS_DIR="$tmp/etc/audit/plugins.d"
+export AUDIT_CRITICAL_LOG_DIR="$tmp/var/log/jabali"
+export JABALI_AGENT_BIN="$tmp/bin/jabali-agent"
 
 cat >"$AUDITD_CONF" <<'CONF'
 #
@@ -77,8 +82,8 @@ out=$(converge_auditd_conf)
 [[ "$out" == CHANGED ]] || { echo "FAIL: first run printed '$out'"; fail=1; }
 for l in "max_log_file = 32" "num_logs = 8" "max_log_file_action = ROTATE" "space_left = 512" \
   "space_left_action = SYSLOG" "admin_space_left = 256" "admin_space_left_action = SUSPEND" \
-  "disk_full_action = SUSPEND" "disk_error_action = SYSLOG"; do want "$AUDITD_CONF" "$l"; done
-pinned='^(max_log_file|num_logs|max_log_file_action|space_left|space_left_action|admin_space_left|admin_space_left_action|disk_full_action|disk_error_action) ='
+  "disk_full_action = SUSPEND" "disk_error_action = SYSLOG" "q_depth = 8192" "overflow_action = SYSLOG"; do want "$AUDITD_CONF" "$l"; done
+pinned='^(max_log_file|num_logs|max_log_file_action|space_left|space_left_action|admin_space_left|admin_space_left_action|disk_full_action|disk_error_action|q_depth|overflow_action) ='
 if ! diff <(grep -vE "$pinned" "$tmp/orig.conf") <(grep -vE "$pinned" "$AUDITD_CONF") >/dev/null; then
   echo "FAIL: non-pinned lines changed"; fail=1
 fi
@@ -170,16 +175,63 @@ grep -q 'only 1 of 2' "$tmp/warnings" || { echo "FAIL: partial load: no warning 
 [[ ! -s "$tmp/warnings" ]] || { echo "FAIL: full load warned"; fail=1; }
 mkfake auditctl
 
+# 8b. critical plugin: written only when the agent supports the filter.
+conf="$AUDIT_PLUGINS_DIR/jabali-critical.conf"
+mkfake jabali-agent 'if [[ "$*" == "--audit-critical-filter --probe" ]]; then echo "audit-critical-filter ok"; else exit 2; fi'
+: >"$tmp/calls.log"; : >"$tmp/warnings"
+out=$(converge_auditd_critical_plugin)
+[[ "$out" == CHANGED ]] || { echo "FAIL: plugin first run printed '$out'"; fail=1; }
+[[ "$(cat "$conf")" == "active = yes
+direction = out
+path = $JABALI_AGENT_BIN
+type = always
+args = --audit-critical-filter
+format = string" ]] || { echo "FAIL: plugin conf content"; fail=1; }
+[[ $(stat -c %a "$conf") == 640 ]] || { echo "FAIL: plugin conf mode not 0640"; fail=1; }
+grep -q 'chown root:root' "$tmp/calls.log" || { echo "FAIL: plugin conf chown root:root not called"; fail=1; }
+grep -q 'auditctl --signal reload' "$tmp/calls.log" || { echo "FAIL: no reload after plugin change"; fail=1; }
+if grep -qE 'systemctl (restart|stop)|service auditd' "$tmp/calls.log"; then echo "FAIL: auditd restarted"; fail=1; fi
+[[ -d "$AUDIT_CRITICAL_LOG_DIR" ]] || { echo "FAIL: log dir not created"; fail=1; }
+if compgen -G "$AUDIT_PLUGINS_DIR/.jabali-critical.conf.*" >/dev/null; then echo "FAIL: plugin temp file left behind"; fail=1; fi
+: >"$tmp/calls.log"
+before=$(stat -c '%i %Y' "$conf")
+out=$(converge_auditd_critical_plugin)
+[[ "$out" == UNCHANGED ]] || { echo "FAIL: plugin second run printed '$out'"; fail=1; }
+[[ "$before" == "$(stat -c '%i %Y' "$conf")" ]] || { echo "FAIL: plugin second run rewrote the conf"; fail=1; }
+if grep -q reload "$tmp/calls.log"; then echo "FAIL: plugin second run reloaded"; fail=1; fi
+[[ ! -s "$tmp/warnings" ]] || { echo "FAIL: supporting binary warned"; fail=1; }
+
+# an old agent (probe exits 2): the conf is removed and a warning names it.
+mkfake jabali-agent 'exit 2'
+: >"$tmp/warnings"
+converge_auditd_critical_plugin >/dev/null || { echo "FAIL: old agent aborted"; fail=1; }
+[[ ! -e "$conf" ]] || { echo "FAIL: conf kept for an agent without the filter"; fail=1; }
+grep -q 'audit-critical-filter' "$tmp/warnings" || { echo "FAIL: old agent gave no warning"; fail=1; }
+rm -f "$AUDIT_PLUGINS_DIR"/jabali-critical.conf
+: >"$tmp/warnings"
+out=$(converge_auditd_critical_plugin)
+[[ -z "$out" && ! -e "$conf" ]] || { echo "FAIL: old agent, no conf: wrote '$out'"; fail=1; }
+mkfake jabali-agent 'echo "something else"'
+converge_auditd_critical_plugin >/dev/null
+[[ ! -e "$conf" ]] || { echo "FAIL: conf written for a wrong probe answer"; fail=1; }
+rm -f "$JABALI_AGENT_BIN"
+converge_auditd_critical_plugin >/dev/null
+[[ ! -e "$conf" ]] || { echo "FAIL: conf written for a missing binary"; fail=1; }
+
 # 8. container: nothing happens.
 is_container() { return 0; }
 sed -i 's/^num_logs = .*/num_logs = 3/' "$AUDITD_CONF"
 [[ -z "$(converge_auditd_conf)" ]] || { echo "FAIL: container printed a result"; fail=1; }
 grep -qx 'num_logs = 3' "$AUDITD_CONF" || { echo "FAIL: container: conf touched"; fail=1; }
+mkfake jabali-agent 'echo "audit-critical-filter ok"'
+[[ -z "$(converge_auditd_critical_plugin)" && ! -e "$conf" ]] || { echo "FAIL: container: plugin conf written"; fail=1; }
 is_container() { return 1; }
 
 # 9. wiring.
 grep -q 'converge_auditd_conf)"' install.sh || { echo "FAIL: install_audit_exec never calls converge_auditd_conf"; fail=1; }
 grep -q '^  converge_auditd_lean_rules$' install.sh || { echo "FAIL: install_audit_exec never calls converge_auditd_lean_rules"; fail=1; }
+grep -q 'converge_auditd_critical_plugin)"' install.sh || { echo "FAIL: install_audit_exec never calls converge_auditd_critical_plugin"; fail=1; }
+grep -q 'rm -f  /etc/audit/plugins.d/jabali-critical.conf' install.sh || { echo "FAIL: uninstall misses jabali-critical.conf"; fail=1; }
 grep -q 'rm -f  /etc/audit/rules.d/jabali-watch.rules' install.sh || { echo "FAIL: uninstall misses jabali-watch.rules"; fail=1; }
 grep -q 'rm -f  /etc/audit/rules.d/zz-jabali-base.rules' install.sh || { echo "FAIL: uninstall misses zz-jabali-base.rules"; fail=1; }
 
