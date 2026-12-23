@@ -233,6 +233,10 @@ func main() {
 	// every server, with no operator step. Write-on-diff; best-effort.
 	commands.ApplyAppSecBeforePlugin(ctx, log)
 
+	// A custom-certificate install the previous agent died in the middle of is
+	// settled now, not at that domain's next install. Best-effort.
+	commands.RecoverCustomCertInstalls(ctx, log)
+
 	if err := srv.Serve(ctx); err != nil {
 		log.Error("agent serve failed", "err", err)
 		os.Exit(1)

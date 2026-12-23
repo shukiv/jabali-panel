@@ -19,11 +19,13 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -105,8 +107,24 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "set certbot lineage aside: " + err.Error()}
 	}
 
+	// Without a lineage the previous pair lives only in memory; keep a record
+	// on disk so a crash after the write below can still be settled at start.
+	var recDir string
+	if lineage == nil {
+		recDir, err = writeNoLineageRecord(sslLERoot, p.Domain, prevCert, prevCertErr == nil, prevKey, prevKeyErr == nil)
+		if err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "record previous certificate: " + err.Error()}
+		}
+	}
+	dropRecord := func() {
+		if recDir != "" {
+			_ = os.RemoveAll(recDir)
+		}
+	}
+
 	if err := os.MkdirAll(liveDir, 0o755); err != nil {
 		lineage.rollback()
+		dropRecord()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "mkdir live: " + err.Error()}
 	}
 
@@ -120,15 +138,21 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 			lineage.rollback()
 			return
 		}
+		var e1, e2 error
 		if prevCertErr == nil {
-			_ = writeAtomic(certPath, prevCert, 0o644)
+			e1 = writeAtomic(certPath, prevCert, 0o644)
 		} else {
-			_ = os.Remove(certPath)
+			e1 = removeIfExists(certPath)
 		}
 		if prevKeyErr == nil {
-			_ = writeAtomic(keyPath, prevKey, 0o600)
+			e2 = writeAtomic(keyPath, prevKey, 0o600)
 		} else {
-			_ = os.Remove(keyPath)
+			e2 = removeIfExists(keyPath)
+		}
+		// The record stays when the old files did not come back: the next
+		// start settles it.
+		if e1 == nil && e2 == nil {
+			dropRecord()
 		}
 	}
 
@@ -169,6 +193,7 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "nginx reload failed, previous files kept: " + err.Error()}
 	}
 	lineage.discard()
+	dropRecord()
 
 	return sslInstallCustomResponse{CertPath: certPath, KeyPath: keyPath}, nil
 }
@@ -230,24 +255,97 @@ func moveLineageAside(ctx context.Context, root, domain string) (*lineageBackup,
 	return b, nil
 }
 
+// noLineageMarker names the file that marks an aside dir as the no-lineage
+// form: no certbot paths inside, only prev-fullchain.pem / prev-privkey.pem
+// (each present only when that file existed before the install). It is written
+// last, so its presence means the record is complete.
+const noLineageMarker = "no-lineage"
+
+// writeNoLineageRecord creates the aside dir (0700; an existing one is an
+// error) and records the pair that is serving now. On any failure the dir is
+// removed and nothing live has been touched. Caller holds nginxOpMu.
+func writeNoLineageRecord(root, domain string, cert []byte, haveCert bool, key []byte, haveKey bool) (string, error) {
+	dir := asideDir(root, domain)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	fail := func(err error) (string, error) {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	if haveCert {
+		if err := writeAtomic(filepath.Join(dir, "prev-fullchain.pem"), cert, 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	if haveKey {
+		if err := writeAtomic(filepath.Join(dir, "prev-privkey.pem"), key, 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	if err := writeAtomic(filepath.Join(dir, noLineageMarker), nil, 0o600); err != nil {
+		return fail(err)
+	}
+	return dir, nil
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 // recoverLeftoverLineage settles an aside dir left by a crashed install. A
 // finished install always removes its aside dir, so a leftover means the run
-// died part-way. The current live/<domain> is kept only if it is a regular
-// pair that passes tls's key-pair check AND `nginx -t`; a pair written but not
-// yet tested must never win by being newer. Otherwise it is removed and the
-// lineage is restored by rename, never deleted. The leftover is deleted only
-// after the kept state passed both checks.
+// died part-way. The current live/<domain> is kept only if both files are
+// regular files (not links), the pair passes tls's key-pair check AND
+// `nginx -t`; a pair written but not yet tested must never win by being newer.
+// Otherwise a lineage-form aside dir is put back by rename, never deleted, and
+// a no-lineage one gets its recorded files written back (or the live files
+// removed when there was none). The leftover is deleted only after that.
 func recoverLeftoverLineage(ctx context.Context, root, domain string) error {
 	dir := asideDir(root, domain)
-	if _, err := os.Lstat(dir); err != nil {
+	di, err := os.Lstat(dir)
+	if err != nil {
 		return nil
+	}
+	if !di.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
 	}
 	live := filepath.Join(root, "live", domain)
 	cert, key := filepath.Join(live, "fullchain.pem"), filepath.Join(live, "privkey.pem")
-	fi, errC := os.Lstat(cert)
-	_, errK := tls.LoadX509KeyPair(cert, key)
-	if errC == nil && fi.Mode().IsRegular() && errK == nil &&
-		execCommandContext(ctx, "nginx", "-t").Run() == nil {
+	if regularFile(cert) && regularFile(key) {
+		if _, err := tls.LoadX509KeyPair(cert, key); err == nil &&
+			execCommandContext(ctx, "nginx", "-t").Run() == nil {
+			return os.RemoveAll(dir)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, noLineageMarker)); err == nil {
+		for _, f := range []struct {
+			live, prev string
+			mode       os.FileMode
+		}{
+			{cert, filepath.Join(dir, "prev-fullchain.pem"), 0o644},
+			{key, filepath.Join(dir, "prev-privkey.pem"), 0o600},
+		} {
+			b, err := os.ReadFile(f.prev)
+			switch {
+			case err == nil:
+				if err := os.MkdirAll(live, 0o755); err != nil {
+					return fmt.Errorf("restore %s: %w", f.live, err)
+				}
+				if err := writeAtomic(f.live, b, f.mode); err != nil {
+					return fmt.Errorf("restore %s: %w", f.live, err)
+				}
+			case os.IsNotExist(err):
+				if err := removeIfExists(f.live); err != nil {
+					return fmt.Errorf("remove %s: %w", f.live, err)
+				}
+			default:
+				return fmt.Errorf("read %s: %w", f.prev, err)
+			}
+		}
 		return os.RemoveAll(dir)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "live")); err == nil {
@@ -268,6 +366,53 @@ func recoverLeftoverLineage(ctx context.Context, root, domain string) error {
 		}
 	}
 	return os.RemoveAll(dir)
+}
+
+func regularFile(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// RecoverCustomCertInstalls settles the aside dirs that custom-certificate
+// installs left when the agent died mid-install, at start instead of at that
+// domain's next install. One ReadDir of the LE root; names that do not pass the
+// domain check and anything that is not a real directory are left alone.
+// Best-effort: errors are logged, never fatal. It does not reload nginx; the
+// next reload picks up whatever state the recovery leaves.
+func RecoverCustomCertInstalls(ctx context.Context, log *slog.Logger) {
+	nginxOpMu.Lock()
+	defer nginxOpMu.Unlock()
+	entries, err := os.ReadDir(sslLERoot)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Warn("custom cert recovery: list root", "err", err)
+		}
+		return
+	}
+	const prefix = ".jabali-custom-"
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		domain := strings.TrimPrefix(name, prefix)
+		if !sslInstallDomainRegex.MatchString(domain) {
+			log.Warn("custom cert recovery: skipping entry with an invalid name", "name", name)
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(sslLERoot, name)); err != nil || !fi.IsDir() {
+			log.Warn("custom cert recovery: skipping entry that is not a directory", "domain", domain)
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		err := recoverLeftoverLineage(cctx, sslLERoot, domain)
+		cancel()
+		if err != nil {
+			log.Error("custom cert recovery failed", "domain", domain, "err", err)
+			continue
+		}
+		log.Info("settled an interrupted custom certificate install", "domain", domain)
+	}
 }
 
 // rollback moves everything back exactly where it was and drops the aside dir.
