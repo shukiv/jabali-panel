@@ -118,7 +118,6 @@ func TestUserSliceEnsure_UserNotFound(t *testing.T) {
 }
 
 func TestUserSliceEnsure_HappyPath_FilesWritten(t *testing.T) {
-	requireHostMutationAllowed(t)
 	setupUserSliceEnsureLifecycle(t, "testuser")
 	// Note: no t.Parallel() due to global mock state
 
@@ -176,13 +175,17 @@ func TestUserSliceEnsure_HappyPath_FilesWritten(t *testing.T) {
 	assert.Contains(t, string(fpmContent), "User=testuser")
 	assert.Contains(t, string(fpmContent), "Group=testuser")
 
-	loginContent, err := os.ReadFile(result.LoginDropinPath)
+	// The per-user login drop-in is gone: no per-user systemd manager.
+	assert.Empty(t, result.LoginDropinPath)
+	assert.NoDirExists(t, filepath.Join(tmpdir, "user@1000.service.d"))
+
+	// user@<uid>.service is masked.
+	target, err := os.Readlink(filepath.Join(tmpdir, "user@1000.service"))
 	require.NoError(t, err)
-	assert.Contains(t, string(loginContent), "Slice=jabali-user-testuser.slice")
+	assert.Equal(t, "/dev/null", target)
 }
 
 func TestUserSliceEnsure_ShortCircuit_FilesMatch(t *testing.T) {
-	requireHostMutationAllowed(t)
 	setupUserSliceEnsureLifecycle(t, "testuser2")
 	// Note: no t.Parallel() due to global mock state
 
@@ -208,6 +211,9 @@ func TestUserSliceEnsure_ShortCircuit_FilesMatch(t *testing.T) {
 			reloadCalled = true
 			return nil, nil, nil
 		}
+		if name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
+			return nil, nil, fmt.Errorf("inactive")
+		}
 		return nil, nil, nil
 	}
 
@@ -219,22 +225,19 @@ func TestUserSliceEnsure_ShortCircuit_FilesMatch(t *testing.T) {
 	// Pre-create files with expected content
 	username := "testuser2"
 	fpmDropinDir := filepath.Join(tmpdir, fmt.Sprintf("jabali-fpm@%s.service.d", username))
-	loginDropinDir := filepath.Join(tmpdir, "user@1001.service.d")
 
 	require.NoError(t, os.MkdirAll(fpmDropinDir, 0755))
-	require.NoError(t, os.MkdirAll(loginDropinDir, 0755))
 
 	sliceUnitPath := filepath.Join(tmpdir, fmt.Sprintf("jabali-user-%s.slice", username))
 	fpmDropinPath := filepath.Join(fpmDropinDir, "slice.conf")
-	loginDropinPath := filepath.Join(loginDropinDir, "jabali.conf")
 
 	sliceContent := buildSliceUnitContent(username)
 	fpmContent := buildFPMDropinContent(username)
-	loginContent := fmt.Sprintf("[Service]\nSlice=jabali-user-%s.slice\n", username)
 
 	require.NoError(t, os.WriteFile(sliceUnitPath, []byte(sliceContent), 0644))
 	require.NoError(t, os.WriteFile(fpmDropinPath, []byte(fpmContent), 0644))
-	require.NoError(t, os.WriteFile(loginDropinPath, []byte(loginContent), 0644))
+	// The converged state also has user@<uid>.service masked.
+	require.NoError(t, os.Symlink("/dev/null", filepath.Join(tmpdir, "user@1001.service")))
 
 	// First call should short-circuit
 	reloadCalled = false
@@ -264,7 +267,6 @@ func TestUserSliceEnsure_InvalidParams(t *testing.T) {
 }
 
 func TestUserSliceEnsure_ReloadFailure(t *testing.T) {
-	requireHostMutationAllowed(t)
 	setupUserSliceEnsureLifecycle(t, "testuser")
 	// Note: no t.Parallel() due to global mock state
 
@@ -306,7 +308,7 @@ func TestUserSliceEnsure_ReloadFailure(t *testing.T) {
 	var aerr *agentwire.AgentError
 	require.ErrorAs(t, err, &aerr)
 	assert.Equal(t, agentwire.CodeInternal, aerr.Code)
-	assert.Contains(t, aerr.Message, "failed to reload systemd daemon")
+	assert.Contains(t, aerr.Message, "daemon-reload")
 }
 
 func TestFileMatch(t *testing.T) {
@@ -375,7 +377,7 @@ func TestBuildFPMDropinContent(t *testing.T) {
 // GH #410 follow-up: user.slice.ensure self-heals jabali-redis-clients
 // membership so migrated/reprovisioned tenants can reach the Redis socket.
 func TestUserSliceEnsure_RedisGroupSelfHeal(t *testing.T) {
-	requireHostMutationAllowed(t)
+	setupUserSliceEnsureLifecycle(t, "testuser")
 	run := func(t *testing.T, idNGOut string) []string {
 		t.Helper()
 		tmpdir := t.TempDir()
