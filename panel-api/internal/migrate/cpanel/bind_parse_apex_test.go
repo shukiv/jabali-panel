@@ -388,3 +388,42 @@ func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) 
 func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
 	return nil, nil
 }
+
+// Records written under an earlier $ORIGIN are not imported into the zone.
+func TestImportDNS_DropsRecordsFromEarlierOrigin(t *testing.T) {
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "a.example.db")
+	body := "$ORIGIN victim.example.\nx IN A 192.0.2.1\n$ORIGIN a.example.\nwww IN A 192.0.2.2\n"
+	if err := os.WriteFile(zonePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"a.example": {ID: "za", Name: "a.example"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, domains("a.example"), testUser, &ParsedTarball{ZoneFiles: []string{zonePath}}, "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := createdNames(recs)
+	if len(recs.created) != 1 || !got["www/A"] || !hasNote(res.Skipped, "dns_skip:out_of_zone:a.example") {
+		t.Errorf("created=%v notes=%q; want only www and the out_of_zone note", recs.created, res.Skipped)
+	}
+}
+
+// An absolute owner outside the zone is not imported; in-zone records are.
+func TestImportDNS_DropsAbsoluteOwnerOutsideZone(t *testing.T) {
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "a.example.db")
+	body := "$ORIGIN a.example.\ny.victim.example. IN A 192.0.2.1\nwww IN A 192.0.2.2\n"
+	if err := os.WriteFile(zonePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"a.example": {ID: "za", Name: "a.example"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, domains("a.example"), testUser, &ParsedTarball{ZoneFiles: []string{zonePath}}, "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs.created) != 1 || !createdNames(recs)["www/A"] || !hasNote(res.Skipped, "dns_skip:out_of_zone:a.example") {
+		t.Errorf("created=%v notes=%q; want only www and the out_of_zone note", recs.created, res.Skipped)
+	}
+}
