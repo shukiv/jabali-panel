@@ -879,13 +879,20 @@ type drTargetFinder interface {
 
 // checkDRTargetName gates the disaster-recovery restore (--target-user-id +
 // --target-username) before the agent runs. A missing row is rebuilt, so its
-// name must pass the new-account rules; an existing row keeps its own name. Any
+// name must pass the new-account rules; an existing row must already carry exactly that name. Any
 // other lookup error fails closed: the name check cannot be skipped by a
 // database that does not answer.
 func checkDRTargetName(ctx context.Context, users drTargetFinder, targetUserID, targetUsername string) error {
-	_, err := users.FindByID(ctx, targetUserID)
+	row, err := users.FindByID(ctx, targetUserID)
 	switch {
 	case err == nil:
+		if row == nil || row.Username == nil || *row.Username != targetUsername {
+			have := ""
+			if row != nil && row.Username != nil {
+				have = *row.Username
+			}
+			return fmt.Errorf("restore: target user %q has the account name %q, not %q", targetUserID, have, targetUsername)
+		}
 		return nil
 	case errors.Is(err, repository.ErrNotFound):
 		if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
