@@ -32,6 +32,17 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-24 — hotfix: `3b8daa9f5`
+
+`stable` moved from `ce333f309` to `3b8daa9f5`: 4 changes.
+
+No migrations.
+
+- `195ae2c2a` Backup: home and app-data backups read through a mount that follows no links ([#2949](https://github.com/shukiv/jabali-panel/pull/2949), copied from `55df128e6`)
+- `fb482be3f` test: list the integration test's snapshot without LsPaths on the hotfix branch
+- `0efb22a8b` Backup: the no-link-follow mount check finds its mount by id, so homes under a linked parent and folders that are mount points back up ([#2950](https://github.com/shukiv/jabali-panel/pull/2950), copied from `b2f4009c1`)
+- `3b8daa9f5` test: list the new integration subtests' snapshot without LsPaths on the hotfix branch
+
 ## 2026-12-24 — hotfix: `ce333f309`
 
 `stable` moved from `dd8d488b6` to `ce333f309`: 2 changes.
