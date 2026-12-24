@@ -53,6 +53,12 @@ type cronRunNowResponse struct {
 	AlreadyRunning bool `json:"already_running,omitempty"`
 }
 
+// cronDenyGroupMember reports whether a tenant account is in the suspend deny
+// group. A package var so tests need no real account.
+var cronDenyGroupMember = func(ctx context.Context, username string) (bool, *agentwire.AgentError) {
+	return isUserInGroup(ctx, username, denyGroupName)
+}
+
 // cronRunNowHandler runs a cron job's command ONCE, immediately, in the
 // owning user's context.
 //
@@ -127,6 +133,20 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	} else if exists && owner != p.Username {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "job id belongs to another account"}
+	}
+
+	// A suspension can land after the panel read account_suspended: user.suspend
+	// puts the account in the deny group before the cron hold, so a member is
+	// suspended whatever the flag said. Checked before both run paths; an
+	// unknown membership refuses too.
+	if !p.RunAsRoot {
+		member, gErr := cronDenyGroupMember(ctx, p.Username)
+		if gErr != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("check suspension: %s", gErr.Message)}
+		}
+		if member {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the account is suspended: its cron jobs don't run until the suspension is lifted"}
+		}
 	}
 
 	// Tenant cron jobs run as system units under /etc/systemd/system.
