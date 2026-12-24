@@ -9,16 +9,17 @@
 //         audience's own preference key.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickStartGuide, type QuickStartAudience } from "./QuickStartGuide";
 import { QuickStartModal as AdminQuickStart } from "../../shells/admin/QuickStartModal";
 import { QuickStartModal as UserQuickStart } from "../../shells/user/QuickStartModal";
 
 // apiClient is the only side-effecting seam; control it per test.
-const { getMock, putMock } = vi.hoisted(() => ({
+const { getMock, putMock, authUser } = vi.hoisted(() => ({
   getMock: vi.fn(),
   putMock: vi.fn(),
+  authUser: { id: "u1" },
 }));
 vi.mock("../../apiClient", () => ({
   apiClient: { get: getMock, put: putMock },
@@ -26,7 +27,7 @@ vi.mock("../../apiClient", () => ({
 
 // A signed-in user is required for the effect to fire; the id value is opaque.
 vi.mock("../../auth/AuthContext", () => ({
-  useAuth: () => ({ user: { id: "u1" } }),
+  useAuth: () => ({ user: { id: authUser.id } }),
 }));
 
 const audience = (prefKey = "quickstart_test"): QuickStartAudience => ({
@@ -61,6 +62,12 @@ beforeEach(() => {
   getMock.mockReset();
   putMock.mockReset();
   putMock.mockResolvedValue({});
+  window.localStorage.clear();
+  authUser.id = "u1";
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("QuickStartGuide display policy (AC1)", () => {
@@ -155,6 +162,80 @@ describe("QuickStartGuide persistence (AC3)", () => {
     expect(putMock).toHaveBeenCalledWith("/me/ui-prefs/quickstart_admin", {
       value: "1",
     });
+  });
+});
+
+// Browser-side memory of the dismissal, so a failed server save (demo mode
+// answers every write 403, or the network drops) does not bring the guide back.
+describe("QuickStartGuide browser-side dismissal", () => {
+  const key = "jabali:quickstart:u1:quickstart_test";
+
+  it("'Never show again' writes localStorage and still saves server-side", async () => {
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    renderGuide();
+    await screen.findByText(/Welcome to Jabali Panel/);
+    fireEvent.click(screen.getByText(/Never show again/));
+    expect(window.localStorage.getItem(key)).toBe("1");
+    expect(putMock).toHaveBeenCalledWith("/me/ui-prefs/quickstart_test", {
+      value: "1",
+    });
+  });
+
+  it("stays closed without asking the server when localStorage is set", async () => {
+    window.localStorage.setItem(key, "1");
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    renderGuide();
+    await flush();
+    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+    expect(getMock).not.toHaveBeenCalled();
+  });
+
+  it("stays closed after remount when the server save failed", async () => {
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    putMock.mockRejectedValue(new Error("demo_mode"));
+    const first = renderGuide();
+    await screen.findByText(/Welcome to Jabali Panel/);
+    fireEvent.click(screen.getByText(/Never show again/));
+    await flush();
+    first.unmount();
+
+    renderGuide();
+    await flush();
+    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+  });
+
+  it("'I'll read later' writes no localStorage and the guide reopens", async () => {
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    const first = renderGuide();
+    await screen.findByText(/Welcome to Jabali Panel/);
+    fireEvent.click(screen.getByText(/read later/));
+    expect(window.localStorage.getItem(key)).toBeNull();
+    first.unmount();
+
+    renderGuide();
+    expect(await screen.findByText(/Welcome to Jabali Panel/)).toBeInTheDocument();
+  });
+
+  it("is per user: another user on the same browser still sees the guide", async () => {
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    const first = renderGuide();
+    await screen.findByText(/Welcome to Jabali Panel/);
+    fireEvent.click(screen.getByText(/Never show again/));
+    first.unmount();
+
+    authUser.id = "u2";
+    renderGuide();
+    expect(await screen.findByText(/Welcome to Jabali Panel/)).toBeInTheDocument();
+  });
+
+  it("falls back to the server lookup when localStorage throws", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    renderGuide();
+    expect(await screen.findByText(/Welcome to Jabali Panel/)).toBeInTheDocument();
+    expect(getMock).toHaveBeenCalled();
   });
 });
 
