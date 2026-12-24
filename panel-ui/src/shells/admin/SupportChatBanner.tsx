@@ -17,10 +17,29 @@ type NoticeSettings = {
   support_chat_notice_dismissed?: boolean;
 };
 
+// The server flag is the source of truth, but a read-only or failed save would
+// bring the banner back on every visit, so the close is also kept in this
+// browser. Storage errors (private mode, blocked) count as "not set".
+const DISMISSED_KEY = "jabali:support-chat-notice-dismissed";
+const readLocalDismissed = (): boolean => {
+  try {
+    return window.localStorage.getItem(DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const writeLocalDismissed = () => {
+  try {
+    window.localStorage.setItem(DISMISSED_KEY, "1");
+  } catch {
+    /* not persisted; the server flag still applies */
+  }
+};
+
 export const SupportChatBanner = () => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState(readLocalDismissed);
   const settings = useQuery({
     queryKey: ["support-chat-notice"],
     queryFn: async () => (await apiClient.get<NoticeSettings>("/admin/settings")).data,
@@ -36,11 +55,15 @@ export const SupportChatBanner = () => {
 
   const dismiss = async () => {
     setClosed(true);
+    writeLocalDismissed();
     try {
       await apiClient.patch("/admin/settings", { support_chat_notice_dismissed: true });
       void queryClient.invalidateQueries({ queryKey: ["support-chat-notice"] });
     } catch {
-      feedback.message.error(t("dashboard.support_chat_notice.dismiss_error", "Couldn't save that the banner was closed. It will show again."));
+      feedback.message.error(t(
+          "dashboard.support_chat_notice.dismiss_error_local",
+          "Couldn't save that the banner was closed for every admin. It stays closed in this browser.",
+        ));
     }
   };
 

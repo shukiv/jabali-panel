@@ -228,7 +228,8 @@
       "body": "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Jabali Panel and stays off until you turn it on.",
       "action": "Open settings",
       "close": "Close",
-      "dismiss_error": "Couldn't save that the banner was closed. It will show again."
+      "dismiss_error": "Couldn't save that the banner was closed. It will show again.",
+      "dismiss_error_local": "Couldn't save that the banner was closed for every admin. It stays closed in this browser."
     }
   },
   "users": {
