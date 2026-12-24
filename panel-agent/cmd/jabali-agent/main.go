@@ -64,6 +64,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "git-deploy" {
 		os.Exit(commands.RunGitDeploy(os.Args[2:]))
 	}
+	// Backups read tenant trees through this helper (backup_nosymfollow.go).
+	if len(os.Args) > 1 && os.Args[1] == "backup-nsexec" {
+		os.Exit(commands.RunBackupNSExec(os.Args[2:]))
+	}
 
 	// auditd plugin (ADR-0085). The first token starts with "--" so an OLD
 	// binary fails flag parsing and exits 2 at once instead of starting a
