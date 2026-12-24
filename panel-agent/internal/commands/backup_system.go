@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -200,9 +201,10 @@ func runSystemBackupOrchestrator(ctx context.Context, req systemBackupParams) er
 	// cron, hostname) are intentionally NOT captured — restore target
 	// is a fresh OS the operator already configured; we only own the
 	// jabali plane.
+	dataPaths := expandDataStatePaths()
 	manifest.Stages = append(manifest.Stages,
-		runSystemMultiPathStage(ctx, c, req.JobID, host, req.ScheduleID, backup.StageDataState,
-			expandDataStatePaths(), nil))
+		runSystemMultiPathStage(ctx, dataStateClient(cfg, c, dataPaths), req.JobID, host, req.ScheduleID, backup.StageDataState,
+			dataPaths, nil))
 
 	// Sum stage byte counts into the top-level ManifestRestic so the
 	// panel-side finalizer can record total bytes_added/bytes_total per
@@ -1212,6 +1214,17 @@ func expandServiceConfigPaths() []string {
 	return out
 }
 
+// dataStateClient returns the client for the data_state stage: when the
+// stage reads the docker-apps tree (tenant-writable) it runs restic through the
+// no-link-follow helper; the other data_state paths are root-owned and not
+// tenant-writable, so normal mounts are fine.
+func dataStateClient(cfg backup.ResticConfig, c *backup.Client, paths []string) *backup.Client {
+	if !slices.Contains(paths, dockerAppDataRoot) {
+		return c
+	}
+	return nosymfollowClient(cfg, dockerAppDataRoot)
+}
+
 // expandDataStatePaths returns runtime-data directories that aren't
 // part of the panel-plane MariaDB dump but still hold jabali state:
 // crowdsec decisions DB (jabali-installed bouncers + scenarios), redis
@@ -1228,7 +1241,7 @@ func expandDataStatePaths() []string {
 		// Without this a server migration restored only the docker_apps DB
 		// rows + re-provisioned EMPTY containers; the actual app volumes never
 		// transferred (GH #297). Stat-guarded, so absent on non-docker hosts.
-		"/var/lib/jabali/docker-apps",
+		dockerAppDataRoot,
 	} {
 		if _, err := os.Stat(p); err == nil {
 			out = append(out, p)
