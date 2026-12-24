@@ -78,6 +78,7 @@ func billingUserOpsDeps(cfg AutomationConfig) userops.Deps {
 		AppSecSync:          cfg.AppSecSync,
 		Users:               cfg.Users,
 		Packages:            cfg.Packages,
+		FtpAccounts:         cfg.FtpAccounts,
 		Resellers:           cfg.Resellers,
 		Domains:             cfg.Domains,
 		DockerApps:          cfg.DockerApps,

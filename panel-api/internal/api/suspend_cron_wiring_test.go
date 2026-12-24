@@ -7,6 +7,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 type cronContainmentStub struct {
@@ -59,3 +60,26 @@ func TestSuspendDeps_CarryTheWorkerHooks(t *testing.T) {
 		}
 	}
 }
+
+// Both suspend doors carry the FTP and package repositories, so a suspend or
+// unsuspend re-renders the account's FTP/SFTP access at once. Nil ones make
+// userops skip that sync and leave the aliases stale until the reconciler.
+func TestSuspendDeps_CarryTheFtpSyncRepos(t *testing.T) {
+	for name, d := range map[string]userops.Deps{
+		"admin suspend": (&userHandler{cfg: UserHandlerConfig{
+			FtpAccounts: &suspendFtpStub{}, Packages: &suspendPkgStub{},
+		}}).suspendDeps(),
+		"automation suspend": billingUserOpsDeps(AutomationConfig{
+			FtpAccounts: &suspendFtpStub{}, Packages: &suspendPkgStub{},
+		}),
+	} {
+		if d.FtpAccounts == nil || d.Packages == nil {
+			t.Errorf("%s: FtpAccounts = %v, Packages = %v, want both wired", name, d.FtpAccounts, d.Packages)
+		}
+	}
+}
+
+type suspendFtpStub struct {
+	repository.FtpAccountRepository
+}
+type suspendPkgStub struct{ repository.PackageRepository }

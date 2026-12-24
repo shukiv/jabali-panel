@@ -27,3 +27,23 @@ func TestCLISuspendDeps_WiresTheMailCredentialsSweeper(t *testing.T) {
 		t.Fatalf("MailCredentials = %#v without a database, want nil", d.MailCredentials)
 	}
 }
+
+// A CLI suspend/unsuspend re-renders the account's FTP/SFTP access at once,
+// like the admin API: userops.Suspend/Unsuspend skip that sync when the FTP
+// and package repositories are nil. Not parallel: it swaps the package database.
+func TestCLISuspendDeps_WiresTheFtpSyncRepos(t *testing.T) {
+	savedCfg, savedDB := sharedCfg, sharedDB
+	t.Cleanup(func() { sharedCfg, sharedDB = savedCfg, savedDB })
+	sharedCfg = nil
+
+	sharedDB = &gorm.DB{}
+	d := cliSuspendDeps()
+	if d.FtpAccounts == nil || d.Packages == nil {
+		t.Fatalf("FtpAccounts = %v, Packages = %v, want both wired", d.FtpAccounts, d.Packages)
+	}
+
+	sharedDB = nil
+	if d := cliSuspendDeps(); d.FtpAccounts != nil || d.Packages != nil {
+		t.Fatalf("FtpAccounts = %v, Packages = %v without a database, want nil", d.FtpAccounts, d.Packages)
+	}
+}
