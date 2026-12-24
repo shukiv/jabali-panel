@@ -117,7 +117,7 @@ func TestTbdSFTPPortValue(t *testing.T) {
 
 func TestTbdValidSFTPFields(t *testing.T) {
 	for in, want := range map[string]string{
-		"backup": "", "a.b_c-d": "", "a-b": "", "-oProxyCommand=x": "invalid_user", strings.Repeat("u", 64): "",
+		"backup": "", "a.b_c-d": "", "a-b": "", "-oProxyCommand=x": "invalid_user", "-oProxyCommand": "invalid_user", "-x": "invalid_user", strings.Repeat("u", 64): "",
 		"": "invalid_user", strings.Repeat("u", 65): "invalid_user", "a b": "invalid_user", "a@b": "invalid_user", "a;b": "invalid_user",
 	} {
 		if got := tbdValidSFTPUser(in); got != want {
