@@ -13,31 +13,56 @@ import (
 // repository location and internal paths, so tenant routes show one of these
 // fixed texts and the raw text stays in the admin views and the logs.
 const (
-	tenantBackupReadText    = "The backup could not be read. Your administrator can see the details."
-	tenantReadWarningPrefix = "could not read "
-	tenantBackupFailedText  = models.TenantBackupFailedText
-	backupWholeHomeText     = models.BackupWholeHomeText
-	backupRepoBusyText      = models.BackupRepoBusyText
+	tenantBackupReadText      = "The backup could not be read. Your administrator can see the details."
+	tenantReadWarningPrefix   = "could not read "
+	tenantBackupFailedText    = models.TenantBackupFailedText
+	backupWholeHomeText       = models.BackupWholeHomeText
+	backupRepoBusyText        = models.BackupRepoBusyText
+	tenantWarningsDroppedText = "Some items had problems. Your administrator can see the details."
 )
 
 func tenantBackupError(s string) string { return models.TenantBackupErrorText(s) }
 
-// tenantWarningOK keeps only the tenant's own read warnings and the two
-// tenant-readable texts; nothing that carries restic output.
-func tenantWarningOK(s string) bool {
+// tenantWarningText returns the text a tenant may see for one warning, or
+// false to drop it. It is an allowlist (fail closed): the tenant's own read
+// warnings, the two fixed texts (emitted as the constant, never the wrapper),
+// and the agent/panel restore notes, none of which carry restic output.
+func tenantWarningText(s string) (string, bool) {
 	if strings.Contains(s, "stderr:") || strings.Contains(s, "restic ") {
-		return false
+		return "", false
 	}
-	return strings.HasPrefix(s, tenantReadWarningPrefix) ||
-		strings.Contains(s, backupWholeHomeText) || strings.Contains(s, backupRepoBusyText)
+	switch {
+	case strings.Contains(s, backupWholeHomeText):
+		return backupWholeHomeText, true
+	case strings.Contains(s, backupRepoBusyText):
+		return backupRepoBusyText, true
+	case strings.HasPrefix(s, tenantReadWarningPrefix),
+		strings.HasSuffix(s, " — skipped"),
+		strings.Contains(s, " — skipped ("),
+		strings.HasSuffix(s, " — skip"),
+		s == "nothing selected matched the backup — nothing to do",
+		s == "restore failed — the panel log has the detail",
+		strings.HasPrefix(s, "overwrite=false: "),
+		strings.HasPrefix(s, "db ") && strings.Contains(s, " (postgres): no database user is granted on it"):
+		return s, true
+	}
+	return "", false
 }
 
+// filterTenantWarnings drops what a tenant must not see and, if anything was
+// dropped, adds one fixed note so the tenant still learns something went wrong.
 func filterTenantWarnings(in []string) []string {
 	out := make([]string, 0, len(in))
+	dropped := false
 	for _, w := range in {
-		if tenantWarningOK(w) {
-			out = append(out, w)
+		if t, ok := tenantWarningText(w); ok {
+			out = append(out, t)
+		} else {
+			dropped = true
 		}
+	}
+	if dropped {
+		out = append(out, tenantWarningsDroppedText)
 	}
 	return out
 }

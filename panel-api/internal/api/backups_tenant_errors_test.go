@@ -101,7 +101,7 @@ func TestMeBackupList_ErrorsAndWarningsAreFixed(t *testing.T) {
 	if out.Data[0].ErrorText != tenantBackupFailedText {
 		t.Errorf("raw error: %q", out.Data[0].ErrorText)
 	}
-	if string(out.Data[0].WarningsJSON) != `["could not read /home/u/x"]` {
+	if string(out.Data[0].WarningsJSON) != `["could not read /home/u/x","`+tenantWarningsDroppedText+`"]` {
 		t.Errorf("warnings: %s", out.Data[0].WarningsJSON)
 	}
 	if out.Data[1].ErrorText != backupRepoBusyText {
@@ -150,7 +150,7 @@ func TestTenantManifestJSON_TopLevelWarningsAndNeverRaw(t *testing.T) {
 	if err := json.Unmarshal(got, &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Warnings) != 1 || m.Warnings[0] != "could not read /home/u/x" {
+	if len(m.Warnings) != 2 || m.Warnings[0] != "could not read /home/u/x" || m.Warnings[1] != tenantWarningsDroppedText {
 		t.Errorf("top-level warnings: %s", got)
 	}
 	if _, ok := m.Stages[0]["warnings"]; ok {
@@ -163,7 +163,72 @@ func TestTenantManifestJSON_TopLevelWarningsAndNeverRaw(t *testing.T) {
 		t.Errorf("non-JSON must not pass through: %q", got)
 	}
 	got = tenantManifestJSON(json.RawMessage(`{"stages":"x","warnings":["restic ..."]}`))
-	if string(got) != `{"warnings":[]}` {
+	if string(got) != `{"warnings":["`+tenantWarningsDroppedText+`"]}` {
 		t.Errorf("bad stages: %s", got)
+	}
+}
+
+func TestFilterTenantWarnings_KeepsNotesAndSummarisesDropped(t *testing.T) {
+	keep := []string{
+		`database "x" is not in this backup — skipped`,
+		"mail is not in this backup — skipped",
+		"mail a@b.test: not found in this backup — skipped",
+		"domain d.test: not in this backup — skipped",
+		"the home stage (which holds domain files) is not in this backup — skipped",
+		"nothing selected matched the backup — nothing to do",
+		"restore failed — the panel log has the detail",
+		"overwrite=false: nothing applied. Restore overwrites live data; re-send with overwrite=true to apply.",
+		"overwrite=false: DNS not applied. re-send with overwrite=true",
+		"dns d.test: A record — skipped",
+		"db app (postgres): no database user is granted on it, grant one",
+		`db "x": not one of your databases — skipped (create it first, then restore)`,
+		"database x not present — skipped (component not installed)",
+		"mail: no mailboxes for your domains in this archive — skip",
+		"could not read /home/u/x",
+	}
+	if got := filterTenantWarnings(keep); strings.Join(got, "|") != strings.Join(keep, "|") {
+		t.Errorf("allowlisted notes changed or note added: %q", got)
+	}
+	raw := "restic dump: exit 1 (stderr: Fatal: sftp:backup@storage.example:/srv)"
+	got := filterTenantWarnings([]string{keep[0], raw})
+	if len(got) != 2 || got[0] != keep[0] || got[1] != tenantWarningsDroppedText {
+		t.Errorf("dropped item: %q", got)
+	}
+	got = filterTenantWarnings([]string{raw, "mail import: boom", keep[0]})
+	if n := strings.Count(strings.Join(got, "|"), tenantWarningsDroppedText); n != 1 {
+		t.Errorf("note must appear once, got %d: %q", n, got)
+	}
+	if got := filterTenantWarnings([]string{keep[0]}); len(got) != 1 {
+		t.Errorf("no dropped item, no note: %q", got)
+	}
+	// the refusal runs first: a skipped note carrying restic output is dropped
+	got = filterTenantWarnings([]string{"db x — skipped (stderr: storage.example)", "mail — skip restic y"})
+	if len(got) != 1 || got[0] != tenantWarningsDroppedText {
+		t.Errorf("stderr/restic must be refused first: %q", got)
+	}
+}
+
+func TestFilterTenantWarnings_FixedTextNotWrapper(t *testing.T) {
+	for _, c := range []string{backupWholeHomeText, backupRepoBusyText} {
+		got := filterTenantWarnings([]string{"home: /srv/restic/repo " + c + " (wrapped)"})
+		if len(got) != 1 || got[0] != c {
+			t.Errorf("want exactly the fixed text, got %q", got)
+		}
+	}
+}
+
+func TestTenantWarningsJSON_SelectiveRestoreObject(t *testing.T) {
+	got := tenantWarningsJSON(json.RawMessage(`{"applied":["a"],"skipped":["b"],"warnings":["mail is not in this backup — skipped","restic x (stderr: y)"]}`))
+	var o struct {
+		Applied, Skipped, Warnings []string
+	}
+	if err := json.Unmarshal(got, &o); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Applied) != 1 || o.Applied[0] != "a" || len(o.Skipped) != 1 || o.Skipped[0] != "b" {
+		t.Errorf("applied/skipped changed: %s", got)
+	}
+	if len(o.Warnings) != 2 || o.Warnings[0] != "mail is not in this backup — skipped" || o.Warnings[1] != tenantWarningsDroppedText {
+		t.Errorf("warnings: %s", got)
 	}
 }
