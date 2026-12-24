@@ -15941,6 +15941,13 @@ install_stalwart() {
     _die "unsubstituted mustaches in $stalwart_config — template drift?"
   fi
   _ok "Stalwart datastore config at $stalwart_config"
+  # The render above drops cacheSize; put it back now, so a module repair that
+  # re-runs install_stalwart alone does not leave Stalwart on RAM-sized caches.
+  local _sw_avail _sw_cache
+  if _sw_avail="$(stalwart_available_bytes)"; then
+    read -r _sw_cache _ < <(stalwart_memory_budget_bytes "$_sw_avail")
+    converge_stalwart_cache_size_config "$_sw_cache" || true
+  fi
 
   # stalwart.env — systemd EnvironmentFile. Populated with
   # STALWART_RECOVERY_ADMIN=admin:<stalwart-admin.token> so Stalwart
@@ -16905,6 +16912,60 @@ stalwart_cache_sizes_mb() {
   printf '%s %s %s\n' "$((320 * budget / 1344))" "$((512 * budget / 1344))" "$((512 * budget / 1344))"
 }
 
+# stalwart_memory_budget_bytes <available bytes> — prints "<cacheSize>
+# <maxBufferedMemory>" in bytes for Stalwart's RocksDB block cache and its
+# buffered-memory limit.
+#
+# Stalwart 1.3 sizes both from the memory it can see: the lowest memory.max or
+# memory.high on its cgroup path, else physical RAM. Jabali sets both
+# explicitly from the same limit, so the sizes stay inside the bound even where
+# Stalwart cannot read its cgroup (for example a profile without the read
+# rules, or a host whose cgroup layout differs). They are Stalwart 1.3's own
+# defaults applied to that limit: the cache is an eighth of the memory, at
+# least the lower of 256 MiB and a quarter of it, at most 8 GiB; buffered
+# memory is a quarter of it. Pure integer arithmetic.
+stalwart_memory_budget_bytes() {
+  local avail="$1" cache floor buffered
+  cache=$((avail / 8))
+  floor=$((avail / 4))
+  (( floor > 268435456 )) && floor=268435456
+  (( cache < floor )) && cache=$floor
+  (( cache > 8589934592 )) && cache=8589934592
+  buffered=$((avail / 4))
+  printf '%s %s\n' "$cache" "$buffered"
+}
+
+# stalwart_available_bytes — the memory limit Stalwart sees: the lowest of MemTotal and the MemoryHigh and MemoryMax of
+# jabali-stalwart.service and jabali.slice. "infinity", empty, 0 and non-numbers
+# are ignored. When no unit value is readable (unit not installed yet), the
+# MemoryHigh that bound_stalwart_memory is about to set stands in, still capped
+# by MemTotal. Prints bytes; returns 1 when MemTotal is unreadable.
+# JABALI_MEMINFO and JABALI_SYSTEMCTL are test overrides.
+stalwart_available_bytes() {
+  local meminfo="${JABALI_MEMINFO:-/proc/meminfo}"
+  local sysctl_bin="${JABALI_SYSTEMCTL:-systemctl}"
+  local mem_kb avail unit v seen=0 high_mb max_mb fallback
+  mem_kb=$(awk '/^MemTotal:/ {print $2}' "$meminfo" 2>/dev/null || echo 0)
+  mem_kb=${mem_kb:-0}
+  (( mem_kb > 0 )) || return 1
+  avail=$((mem_kb * 1024))
+  for unit in jabali-stalwart.service jabali.slice; do
+    while IFS= read -r v; do
+      [[ "$v" =~ ^[0-9]{1,18}$ ]] || continue
+      v=$((10#$v))
+      (( v > 0 )) || continue
+      seen=1
+      (( v < avail )) && avail=$v
+    done < <("$sysctl_bin" show -p MemoryHigh -p MemoryMax --value "$unit" 2>/dev/null || true)
+  done
+  if (( ! seen )); then
+    read -r high_mb max_mb < <(stalwart_mem_bounds_mb "$((mem_kb / 1024))")
+    fallback=$((high_mb * 1048576))
+    (( fallback < avail )) && avail=$fallback
+  fi
+  printf '%s\n' "$avail"
+}
+
 # converge_stalwart_user_role_lockdown <jmap port> <admin token> — GH #1581.
 #
 # Stalwart's built-in "User" role enables jmapPrincipalQuery plus the WebDAV
@@ -17103,6 +17164,126 @@ PY
       _warn "Stalwart cache sizes not converged: ${out}"
       return 1 ;;
   esac
+}
+
+# converge_stalwart_cache_size_config <bytes> — sets "cacheSize" in Stalwart's
+# bootstrap config (JABALI_STALWART_CONFIG, default /etc/stalwart/config.json)
+# when it is a RocksDb store descriptor. Any other shape, or an unreadable file,
+# is left alone with a warning. Other keys, the mode and the owner are kept.
+# Prints nothing; returns 1 when it could not converge.
+converge_stalwart_cache_size_config() {
+  local want="$1"
+  local config="${JABALI_STALWART_CONFIG:-/etc/stalwart/config.json}"
+  [[ -f "$config" ]] || return 0
+  local out rc=0
+  out="$(python3 - "$config" "$want" 2>&1 <<'PY'
+import json, os, stat, sys, tempfile
+
+path, want = sys.argv[1], int(sys.argv[2])
+try:
+    # O_NOFOLLOW: a symlink planted where config.json should be is refused.
+    rfd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(rfd) as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a regular file")
+        cfg = json.load(f)
+except (OSError, ValueError) as e:
+    print("ERROR cannot read %s: %s" % (path, e)); sys.exit(1)
+if not isinstance(cfg, dict) or cfg.get("@type") != "RocksDb":
+    print("OTHER"); sys.exit(0)
+if cfg.get("cacheSize") == want:
+    print("UNCHANGED"); sys.exit(0)
+cfg["cacheSize"] = want
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".config.json.")
+try:
+    with os.fdopen(fd, "w") as f:
+        # Owner and mode set on the open descriptor, never through a path.
+        os.fchown(f.fileno(), st.st_uid, st.st_gid)
+        os.fchmod(f.fileno(), st.st_mode & 0o7777)
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+except OSError as e:
+    try: os.unlink(tmp)
+    except OSError: pass
+    print("ERROR %s" % e); sys.exit(1)
+print("CHANGED")
+PY
+  )" || rc=$?
+  case "$rc:$out" in
+    0:CHANGED*)   _ok "Stalwart RocksDB cacheSize set to ${want} bytes; takes effect at the Stalwart restart" ;;
+    0:UNCHANGED*) ;;
+    0:OTHER*)     _warn "Stalwart config ${config} is not a RocksDb store — cacheSize left alone"; return 1 ;;
+    *)            _warn "Stalwart cacheSize not converged: ${out}"; return 1 ;;
+  esac
+}
+
+# converge_stalwart_memory_budget <jmap port> <admin token> — sets Stalwart's
+# maxBufferedMemory (x:SystemSettings) and RocksDB cacheSize (bootstrap config)
+# from stalwart_memory_budget_bytes of the limit Stalwart sees
+# (stalwart_available_bytes). A server with no default domain yet keeps
+# Stalwart's own maxBufferedMemory: SystemSettings refuses an update without
+# one. Both take effect at the Stalwart restart that _install_stalwart_apply_plan does
+# right after the convergers. Returns 1 when it could not converge.
+converge_stalwart_memory_budget() {
+  local jmap_port="${1:-8446}"
+  local admin_token="${2:-}"
+  local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  if [[ -z "$admin_token" ]]; then
+    admin_token="$(cat /etc/jabali-panel/stalwart-admin.token 2>/dev/null || true)"
+  fi
+  if [[ -z "$admin_token" ]]; then
+    _warn "Stalwart admin token missing — skipping the memory budget"
+    return 1
+  fi
+  local avail cache buffered
+  if ! avail="$(stalwart_available_bytes)"; then
+    _warn "cannot read MemTotal — skipping the Stalwart memory budget"
+    return 1
+  fi
+  read -r cache buffered < <(stalwart_memory_budget_bytes "$avail")
+
+  _log "converging the Stalwart memory budget (limit ${avail} bytes)"
+  local rc=0 out
+  out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    python3 - "$cli" "$buffered" 2>&1 <<'PY'
+import json, subprocess, sys
+
+cli, want = sys.argv[1], int(sys.argv[2])
+
+
+def cli_run(*args):
+    r = subprocess.run([cli, *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("stalwart-cli %s failed: %s" % (" ".join(args[:2]), (r.stderr or r.stdout).strip()[:300]))
+    return r.stdout
+
+
+try:
+    cur = json.loads(cli_run("get", "x:SystemSettings", "--json"))
+    if not cur.get("defaultHostname") or not cur.get("defaultDomainId"):
+        print("SKIPPED")
+    elif cur.get("maxBufferedMemory") == want:
+        print("UNCHANGED")
+    else:
+        cli_run("update", "x:SystemSettings", "--json", json.dumps({"maxBufferedMemory": want}))
+        print("CHANGED")
+except Exception as e:  # noqa: BLE001 - report any failure to the shell
+    print("ERROR %s" % e)
+    sys.exit(1)
+PY
+  )" || rc=$?
+  case "$rc:$out" in
+    0:SKIPPED*)   _log "Stalwart SystemSettings has no default domain yet — leaving maxBufferedMemory to Stalwart (it sizes it from its own memory limit)" ;;
+    0:UNCHANGED*) _ok "Stalwart maxBufferedMemory already set (${buffered} bytes)" ;;
+    0:CHANGED*)   _ok "Stalwart maxBufferedMemory set (${buffered} bytes); takes effect at the Stalwart restart" ;;
+    *)            _warn "Stalwart maxBufferedMemory not converged: ${out}"; rc=1 ;;
+  esac
+  converge_stalwart_cache_size_config "$cache" || rc=1
+  return "$rc"
 }
 
 # converge_stalwart_smtp25_tls — turns TLS on for the apply plan's port 25
@@ -17398,6 +17579,10 @@ _install_stalwart_apply_plan() {
   # Stalwart 1.0's big caches sized to the memory bound. Needs the restart at
   # the end of this function.
   converge_stalwart_cache_sizes "$jmap_port" "$admin_token" || true
+  # Stalwart's RocksDB cache and buffered memory set from the same bound, so
+  # they stay inside it even where Stalwart cannot read its cgroup. Needs the
+  # restart at the end of this function.
+  converge_stalwart_memory_budget "$jmap_port" "$admin_token" || true
   # STARTTLS on the plan's port 25 listener, which serves port 25 where IPv6
   # is off. Needs the restart at the end of this function.
   converge_stalwart_smtp25_tls "$jmap_port" "$admin_token" || true

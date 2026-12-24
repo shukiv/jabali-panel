@@ -84,6 +84,25 @@ profile stalwart-mail /opt/stalwart/stalwart {
   deny /home/** rwlkx,
   deny /root/** rwlkx,
 
+  # Stalwart sizes its RocksDB cache and its buffered-memory limit from the
+  # memory limit of its own service: it finds its cgroup in /proc/<pid>/cgroup
+  # and reads memory.max / memory.high up its cgroup path. Read only, and only
+  # these files (the unit is always in jabali.slice).
+  @{PROC}/@{pid}/cgroup r,
+  /sys/fs/cgroup/jabali.slice/memory.{max,high} r,
+  /sys/fs/cgroup/jabali.slice/jabali-stalwart.service/memory.{max,high} r,
+
+  # Start-up probes Stalwart makes and does without: its CPU quota, the mount
+  # table, block-device queue sizes, the THP mode, a random UUID, thread names.
+  # Denied on purpose; a deny rule is not logged, so they don't count as
+  # violations for jabali-apparmor-flip-mature.
+  deny @{PROC}/@{pid}/mountinfo r,
+  deny @{PROC}/@{pid}/task/[0-9]*/comm rw,
+  deny /sys/fs/cgroup/{,**/}cpu.max r,
+  deny @{PROC}/sys/kernel/random/uuid r,
+  deny @{sys}/kernel/mm/transparent_hugepage/enabled r,
+  deny @{sys}/devices/**/queue/{max_sectors_kb,logical_block_size} r,
+
   # Site-specific rules, kept across updates: jabali update overwrites this
   # file but not /etc/apparmor.d/local/usr.local.bin.stalwart-mail. After editing that
   # file, reload with: apparmor_parser -r /etc/apparmor.d/usr.local.bin.stalwart-mail
