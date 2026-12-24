@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -831,5 +832,33 @@ func TestTBD_PatchEmptyPrefixAndRegionClearAbsentKeeps(t *testing.T) {
 	}
 	if r := f.repo.rows[0]; r.S3Prefix != "" || r.S3Region != "" {
 		t.Fatalf("empty prefix/region must clear: %q %q", r.S3Prefix, r.S3Region)
+	}
+}
+
+// The bundle's own type has no place for a tenant destination or a sealed
+// backup credential: no field anywhere in AccountMetadata is named for one.
+func TestTBD_AccountMetadataTypeHasNoDestinationField(t *testing.T) {
+	seen := map[reflect.Type]bool{}
+	var walk func(rt reflect.Type, path string)
+	walk = func(rt reflect.Type, path string) {
+		for rt.Kind() == reflect.Ptr || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array || rt.Kind() == reflect.Map {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct || seen[rt] {
+			return
+		}
+		seen[rt] = true
+		for i := 0; i < rt.NumField(); i++ {
+			f := rt.Field(i)
+			name := strings.ToLower(f.Name + " " + f.Tag.Get("json"))
+			if strings.Contains(name, "destination") || strings.Contains(name, "repo_password") || strings.Contains(name, "repopassword") {
+				t.Fatalf("AccountMetadata%s.%s looks like a backup destination or its credential", path, f.Name)
+			}
+			walk(f.Type, path+"."+f.Name)
+		}
+	}
+	walk(reflect.TypeOf(internalbackup.AccountMetadata{}), "")
+	if len(seen) < 3 {
+		t.Fatalf("walked only %d struct types; the check is not looking at the bundle", len(seen))
 	}
 }
