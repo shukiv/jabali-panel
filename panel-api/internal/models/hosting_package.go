@@ -69,6 +69,9 @@ type HostingPackage struct {
 	// mangle nothing here, but keep it consistent with the sibling backup fields.
 	MaxBackupSchedules            uint32 `gorm:"column:max_backup_schedules;type:int unsigned;not null" json:"max_backup_schedules"`
 	AllowedBackupDestinationKinds string `gorm:"column:allowed_backup_destination_kinds;type:varchar(255);not null;default:''" json:"allowed_backup_destination_kinds"`
+	// TenantBackupDestinationKinds (GH #2907) is the CSV of kinds (sftp, s3) a
+	// tenant on this package may add as its own backup destination. '' = none.
+	TenantBackupDestinationKinds string `gorm:"column:tenant_backup_destination_kinds;type:varchar(32);not null;default:''" json:"tenant_backup_destination_kinds"`
 	// BackupRetentionPolicy (GH #454) chooses the behaviour when a tenant hits
 	// MaxBackups: "reject" (default, safe) blocks the new backup and notifies;
 	// "prune" auto-forgets the oldest OWNED backup to make room, then creates,
@@ -305,6 +308,39 @@ func (p HostingPackage) AllowsBackupKind(kind string) bool {
 		return false
 	}
 	for _, a := range p.AllowedBackupKinds() {
+		if a == k {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowedTenantBackupKinds parses TenantBackupDestinationKinds into the valid
+// kinds (sftp, s3), deduped; anything else in the stored CSV is ignored.
+func (p HostingPackage) AllowedTenantBackupKinds() []string {
+	out := []string{}
+	for _, part := range strings.Split(p.TenantBackupDestinationKinds, ",") {
+		k := strings.ToLower(strings.TrimSpace(part))
+		if !IsValidTenantBackupKind(k) {
+			continue
+		}
+		dup := false
+		for _, o := range out {
+			dup = dup || o == k
+		}
+		if !dup {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// AllowsTenantBackupKind reports whether a tenant on this package may add a
+// destination of kind (GH #2907). An empty list allows none; only sftp and s3
+// can ever be allowed.
+func (p HostingPackage) AllowsTenantBackupKind(kind string) bool {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	for _, a := range p.AllowedTenantBackupKinds() {
 		if a == k {
 			return true
 		}

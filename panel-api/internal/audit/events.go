@@ -142,6 +142,21 @@ func DomainOwnership(adminUserID, subjectUserID, action, targetType, targetID, s
 	}
 }
 
+// TenantBackupDestination — a tenant created, changed or removed one of its
+// own backup destinations (GH #2907). action is "tenant_backup_destination."
+// + create|update|delete. meta carries the destination's id, name and kind
+// only — never an endpoint, host, key name or any secret. Under act-as the
+// caller passes the real admin as actorUserID, as the API-mutation audit does.
+func TenantBackupDestination(actorUserID, actorKind, subjectUserID, action, destID, name, kind, sourceIP, requestID string) *models.AuditEvent {
+	return &models.AuditEvent{
+		ActorUserID: sp(actorUserID), ActorKind: actorKind,
+		SubjectUserID: sp(subjectUserID), Action: action,
+		TargetType: "tenant_backup_destination", TargetID: destID, Result: models.AuditResultOK,
+		SourceIP: sp(sourceIP), RequestID: sp(requestID),
+		Meta: metaJSON(map[string]any{"id": destID, "name": name, "kind": kind}),
+	}
+}
+
 // DomainOwnershipSystem is an ownership change the panel made on its own
 // (GH #1816): a DNS proof accepted, the parent rule applied, or a name nobody
 // proved removed. It has no actor user; subjectUserID is the name's owner, so

@@ -227,6 +227,9 @@ type Deps struct {
 	// UserCloudflareTokens holds tenants' own Cloudflare DNS-01 tokens
 	// (GH #2032). Nil leaves /me/cloudflare-token unmounted.
 	UserCloudflareTokens repository.UserCloudflareTokenRepository
+	// UserBackupDestinations holds tenants' own backup destinations
+	// (GH #2907). Nil leaves /me/backup-destinations unmounted.
+	UserBackupDestinations repository.UserBackupDestinationRepository
 	// WebmailSSOMinter signs the JWT consumed by Bulwark's
 	// /api/auth/impersonate endpoint (M6.6). Nil disables /sso/webmail
 	// — handler surfaces 503 in that case. Loaded by serve.go from
@@ -2066,6 +2069,20 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				SSOKey:          deps.SSOKey,
 				Log:             deps.Log,
 				StrictRateLimit: rl.StrictPerActor(),
+			})
+		}
+
+		// GH #2907: a tenant's own remote backup destinations (storage + API;
+		// nothing connects to them yet).
+		if deps.UserBackupDestinations != nil && deps.Users != nil && deps.Packages != nil {
+			api.RegisterUserBackupDestinationRoutes(v1, api.UserBackupDestinationsHandlerConfig{
+				Repo:      deps.UserBackupDestinations,
+				Users:     deps.Users,
+				Packages:  deps.Packages,
+				SSOKey:    deps.SSOKey,
+				Audit:     deps.AuditRecorder,
+				Log:       deps.Log,
+				RateLimit: rl.StrictPerActor(),
 			})
 		}
 

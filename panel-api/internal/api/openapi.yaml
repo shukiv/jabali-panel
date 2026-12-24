@@ -1164,6 +1164,98 @@ paths:
       summary: Set your scheduled-backup content, destination, and on/off
       responses: { "200": { description: OK } }
 
+  /me/backup-destinations:
+    get:
+      tags: [Backups]
+      summary: List your own backup destinations (GH #2907)
+      description: |
+        The caller's own SFTP (key-only) and S3-compatible destinations, with
+        allowed_kinds (what the hosting package allows now; sftp only with the
+        package's outbound SSH) and max (5). Secrets, the repository password
+        and the host key are never returned: has_secret, has_repo_password and
+        host_key_fingerprint say what is stored.
+      security: [ { KratosSession: [] } ]
+      responses:
+        "200": { description: "{ data: [destination], total, allowed_kinds: [sftp|s3], max }" }
+    post:
+      tags: [Backups]
+      summary: Add one of your own backup destinations (GH #2907)
+      description: |
+        kind sftp needs sftp { host, user, path, key_name } (port 22 only; the
+        key is the file ~/.ssh/<key_name> in your account); kind s3 needs
+        s3 { endpoint (https, port 443 only), bucket, access_key_id } and the
+        secret. repo_password (12 to 256 characters) is the restic repository
+        password. All secrets are write-only. A kind the package does not
+        allow is refused. Up to 5 per account.
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind, repo_password]
+              properties:
+                name: { type: string, maxLength: 64 }
+                kind: { type: string, enum: [sftp, s3] }
+                sftp:
+                  type: object
+                  properties:
+                    host: { type: string }
+                    port: { type: integer, enum: [22] }
+                    user: { type: string }
+                    path: { type: string }
+                    key_name: { type: string }
+                s3:
+                  type: object
+                  properties:
+                    endpoint: { type: string }
+                    bucket: { type: string }
+                    prefix: { type: string }
+                    region: { type: string }
+                    access_key_id: { type: string }
+                secret: { type: string, description: "S3 secret access key; write-only" }
+                repo_password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "201": { description: The new destination }
+        "400": { description: invalid_request (malformed JSON) }
+        "422": { description: "invalid_name | invalid_kind | kind_not_allowed | ssh_egress_required | invalid_host | blocked_host | invalid_port | port_not_allowed | invalid_user | invalid_path | invalid_key_name | invalid_endpoint | invalid_bucket | invalid_prefix | invalid_region | invalid_access_key | secret_required | invalid_secret | repo_password_required | invalid_repo_password" }
+        "409": { description: "limit_reached | name_taken" }
+        "429": { description: Rate limited }
+  /me/backup-destinations/{id}:
+    patch:
+      tags: [Backups]
+      summary: Change one of your own backup destinations (GH #2907)
+      description: |
+        Partial. An absent or empty secret or repo_password keeps the stored
+        one. kind cannot change. Changing the SFTP host or user drops the
+        pinned host key. A host key can never be set here.
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: The destination }
+        "400": { description: invalid_request (malformed JSON) }
+        "422": { description: Same codes as POST }
+        "404": { description: not_found (also another account's id) }
+        "409": { description: name_taken }
+        "429": { description: Rate limited }
+    delete:
+      tags: [Backups]
+      summary: Remove one of your own backup destinations (GH #2907)
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed }
+        "404": { description: not_found (also another account's id) }
+        "429": { description: Rate limited }
+
   /me/backup-schedules:
     get:
       tags: [Backups]

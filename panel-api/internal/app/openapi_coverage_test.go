@@ -84,7 +84,9 @@ func fullDeps() Deps {
 		PHPPoolIniOverrides:       repository.NewPHPPoolIniOverrideRepository(db),
 		PHPPerformanceModes:       repository.NewPHPPerformanceModeRepository(db),
 		// GH #2032
-		UserCloudflareTokens:   repository.NewUserCloudflareTokenRepository(db),
+		UserCloudflareTokens: repository.NewUserCloudflareTokenRepository(db),
+		// GH #2907
+		UserBackupDestinations: repository.NewUserBackupDestinationRepository(db),
 		WordPressInstalls:      repository.NewWordPressInstallRepository(db),
 		ManagedIPs:             repository.NewManagedIPRepository(db),
 		CronJobs:               repository.NewCronJobRepository(db),

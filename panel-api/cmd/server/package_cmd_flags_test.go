@@ -40,6 +40,7 @@ var packageFieldFlag = map[string]string{
 	"max_backup_schedules":             "max-backup-schedules",
 	"allowed_backup_destination_kinds": "backup-kinds",
 	"backup_retention_policy":          "backup-retention",
+	"tenant_backup_destination_kinds":  "tenant-backup-kinds", // GH #2907
 	"ssh_enabled":                      "ssh",
 	"cgi_enabled":                      "cgi",
 	"php_exec_enabled":                 "php-exec",

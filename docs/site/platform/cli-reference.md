@@ -4512,6 +4512,7 @@ jabali package create [flags]
 - `--redis-keys-per-call` — most keys one Redis key browser API call may list or delete for users on this package (100 to 5000, default 500) (default `500`)
 - `--scheduled-backups` — allow tenant scheduled backups
 - `--ssh` — enable SSH access
+- `--tenant-backup-kinds` — CSV of kinds (sftp, s3) a tenant may add as its own backup destination (empty=none)
 - `--webmail` — enable webmail (Bulwark UI) for this package (default `true`)
 - `--webmail-branding` — let users on this package brand the webmail of their domains (mail.<domain>): its name, logos, favicon and links
 - `--website-mail` — let the sites on this package send email with PHP mail()
@@ -4577,6 +4578,7 @@ jabali package edit <package-id> [flags]
 - `--redis-keys-per-call` — most keys one Redis key browser API call may list or delete for users on this package (100 to 5000); unchanged unless given (default `0`)
 - `--scheduled-backups` — tenant scheduled backups (true/false)
 - `--ssh` — SSH access (true/false)
+- `--tenant-backup-kinds` — CSV of kinds (sftp, s3) a tenant may add as its own backup destination (empty=none)
 - `--webmail` — webmail Bulwark UI (true/false)
 - `--webmail-branding` — let users on this package brand the webmail of their domains (mail.<domain>): its name, logos, favicon and links (true/false)
 - `--website-mail` — sites may send email with PHP mail() (true/false)

@@ -379,7 +379,10 @@ func TestResellerPackageListIsAnEmptyArrayWhenTheResellerOwnsNone(t *testing.T) 
 // 12. Fields a reseller may not set change nothing.
 func TestResellerPackagePrivilegeFieldsInTheBodyChangeNothing(t *testing.T) {
 	env := newRPEnv(t)
-	extra := `"cpu_quota_percent":999,"memory_limit_mb":99999,"php_disabled_functions":"","egress_ssh_out_cidrs":["0.0.0.0/0"],"owner_reseller_id":"` + rpResellerB + `","id":"` + rpMissing + `"`
+	// GH #2907: the tenant backup destination kinds follow the base package; a
+	// reseller asking for sftp on top of the base's s3 gets s3.
+	env.store.admin[rpBase].TenantBackupDestinationKinds = "s3"
+	extra := `"cpu_quota_percent":999,"memory_limit_mb":99999,"php_disabled_functions":"","egress_ssh_out_cidrs":["0.0.0.0/0"],"tenant_backup_destination_kinds":"sftp,s3","owner_reseller_id":"` + rpResellerB + `","id":"` + rpMissing + `"`
 	w := env.do("POST", "", `{"base_package_id":"`+rpBase+`","name":"Sneaky",`+extra+`}`)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	created := env.store.owned[rpJSON(t, w)["id"].(string)]
@@ -390,6 +393,7 @@ func TestResellerPackagePrivilegeFieldsInTheBodyChangeNothing(t *testing.T) {
 	require.EqualValues(t, base.MemoryLimitMB, created.MemoryLimitMB)
 	require.Equal(t, "exec", *created.PHPDisabledFunctions)
 	require.JSONEq(t, `["203.0.113.0/24"]`, created.EgressSSHOutCIDRs)
+	require.Equal(t, "s3", created.TenantBackupDestinationKinds, "a reseller cannot widen the base's tenant destination kinds")
 
 	before := *env.store.owned[rpPkgA]
 	w = env.do("PATCH", "/"+rpPkgA, `{"base_package_id":"`+rpBaseOther+`",`+extra+`}`)

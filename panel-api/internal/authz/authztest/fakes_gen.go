@@ -90,6 +90,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.UpdateStateRepository]():               &fakeUpdateStateRepository{w},
 		reflect.TypeFor[repository.UploadedBackupRepository]():            &fakeUploadedBackupRepository{w},
 		reflect.TypeFor[repository.UserAPITokenRepository]():              &fakeUserAPITokenRepository{w},
+		reflect.TypeFor[repository.UserBackupDestinationRepository]():     &fakeUserBackupDestinationRepository{w},
 		reflect.TypeFor[repository.UserCloudflareTokenRepository]():       &fakeUserCloudflareTokenRepository{w},
 		reflect.TypeFor[repository.UserEgressDropSampleRepository]():      &fakeUserEgressDropSampleRepository{w},
 		reflect.TypeFor[repository.UserEgressPolicyRepository]():          &fakeUserEgressPolicyRepository{w},
@@ -3974,6 +3975,35 @@ func (f *fakeUserAPITokenRepository) ListByUser(a0 context.Context, a1 string) (
 
 func (f *fakeUserAPITokenRepository) Revoke(a0 context.Context, a1 string, a2 time.Time) (r0 error) {
 	f.w.call("UserAPITokenRepository", "Revoke", []string{"ctx", "id", "at"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+type fakeUserBackupDestinationRepository struct{ w *World }
+
+var _ repository.UserBackupDestinationRepository = (*fakeUserBackupDestinationRepository)(nil)
+
+func (f *fakeUserBackupDestinationRepository) Create(a0 context.Context, a1 *models.UserBackupDestination, a2 int) (r0 error) {
+	f.w.call("UserBackupDestinationRepository", "Create", []string{"ctx", "row", "max"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserBackupDestinationRepository) Delete(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("UserBackupDestinationRepository", "Delete", []string{"ctx", "userID", "id"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserBackupDestinationRepository) Get(a0 context.Context, a1 string, a2 string) (r0 *models.UserBackupDestination, r1 error) {
+	f.w.call("UserBackupDestinationRepository", "Get", []string{"ctx", "userID", "id"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeUserBackupDestinationRepository) List(a0 context.Context, a1 string) (r0 []models.UserBackupDestination, r1 error) {
+	f.w.call("UserBackupDestinationRepository", "List", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeUserBackupDestinationRepository) Update(a0 context.Context, a1 *models.UserBackupDestination) (r0 error) {
+	f.w.call("UserBackupDestinationRepository", "Update", []string{"ctx", "row"}, []any{a0, a1}, []any{&r0})
 	return
 }
 

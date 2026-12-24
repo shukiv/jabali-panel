@@ -95,6 +95,7 @@ type packageCreateFlags struct {
 	maxBackups, maxBackupSchedules uint32
 	scheduledBackups               bool
 	backupKinds, backupRetention   string
+	tenantBackupKinds              string // GH #2907
 
 	sshEnabled, cgiEnabled, phpExec bool
 	webmailEnabled                  bool // GH #1628; defaults ON
@@ -169,6 +170,7 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		MaxBackupSchedules:            f.maxBackupSchedules,
 		ScheduledBackupsEnabled:       f.scheduledBackups,
 		AllowedBackupDestinationKinds: f.backupKinds,
+		TenantBackupDestinationKinds:  f.tenantBackupKinds,
 		BackupRetentionPolicy:         f.backupRetention,
 
 		SSHEnabled:     f.sshEnabled,
@@ -221,6 +223,11 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		return nil, fmt.Errorf("invalid backup kinds: %w", err)
 	}
 	p.AllowedBackupDestinationKinds = normKinds
+	normTenantKinds, err := models.NormalizeTenantBackupKindsCSV(p.TenantBackupDestinationKinds)
+	if err != nil {
+		return nil, fmt.Errorf("invalid tenant backup kinds: %w", err)
+	}
+	p.TenantBackupDestinationKinds = normTenantKinds
 	// nspawn image: empty → server default (NULL). A non-empty value is pinned
 	// and pattern-checked by packageops.Validate.
 	if v := strings.TrimSpace(f.nspawnImage); v != "" {
@@ -315,6 +322,7 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", models.NewPackageMaxBackupSchedules, "max tenant scheduled backups")
 	fl.BoolVar(&f.scheduledBackups, "scheduled-backups", false, "allow tenant scheduled backups")
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds (empty=none)")
+	fl.StringVar(&f.tenantBackupKinds, "tenant-backup-kinds", "", "CSV of kinds (sftp, s3) a tenant may add as its own backup destination (empty=none)")
 	fl.StringVar(&f.backupRetention, "backup-retention", models.BackupRetentionReject, "retention policy at the cap: reject or prune")
 	fl.BoolVar(&f.sshEnabled, "ssh", false, "enable SSH access")
 	fl.BoolVar(&f.cgiEnabled, "cgi", false, "enable CGI")
@@ -363,6 +371,7 @@ type packageEditFlags struct {
 
 	maxBackups, maxBackupSchedules uint32
 	backupKinds, backupRetention   string
+	tenantBackupKinds              string // GH #2907
 
 	fpmMaxChildren, fpmWorkerMemMB                  uint32
 	fpmSiteMaxChildren                              uint32
@@ -495,6 +504,14 @@ func applyPackageEditFlags(changed func(string) bool, p *models.HostingPackage, 
 			return false, fmt.Errorf("invalid backup kinds: %w", err)
 		}
 		p.AllowedBackupDestinationKinds = nk
+		dirty = true
+	}
+	if changed("tenant-backup-kinds") {
+		nk, err := models.NormalizeTenantBackupKindsCSV(f.tenantBackupKinds)
+		if err != nil {
+			return false, fmt.Errorf("invalid tenant backup kinds: %w", err)
+		}
+		p.TenantBackupDestinationKinds = nk
 		dirty = true
 	}
 	if changed("backup-retention") {
@@ -681,6 +698,7 @@ func registerPackageEditFlags(cmd *cobra.Command, f *packageEditFlags) {
 	fl.Uint32Var(&f.maxBackups, "max-backups", 0, "tenant backup retention cap")
 	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", 0, "max tenant scheduled backups")
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds")
+	fl.StringVar(&f.tenantBackupKinds, "tenant-backup-kinds", "", "CSV of kinds (sftp, s3) a tenant may add as its own backup destination (empty=none)")
 	fl.StringVar(&f.backupRetention, "backup-retention", "", "retention policy at the cap: reject or prune")
 	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap")
 	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default rule; else 1 to the cap)")
