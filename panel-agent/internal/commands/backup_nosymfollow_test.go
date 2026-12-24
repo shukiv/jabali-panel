@@ -492,8 +492,12 @@ func TestBackupHome_ClientUsesNosymfollowRunner(t *testing.T) {
 	if strings.Count(body, "backup.New(") != 1 || strings.Count(body, ".Backup(") != 1 {
 		t.Fatal("backupHomeHandler must build exactly one client, the nosymfollow one, for its one Backup")
 	}
-	if !strings.Contains(body, `homePath := filepath.Join("/home", req.Username)`) {
+	if !strings.Contains(body, `homePath := filepath.Join(backupHomeRoot, req.Username)`) {
 		t.Fatal("the runner root must be the account home the backup reads")
+	}
+	picks, err := os.ReadFile("backup_home_picks.go")
+	if err != nil || !strings.Contains(string(picks), `var backupHomeRoot = "/home"`) {
+		t.Fatal(`backupHomeRoot must default to "/home"`)
 	}
 }
 
