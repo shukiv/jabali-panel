@@ -230,9 +230,6 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 			return nil, fmt.Errorf("sshd -t validation failed: %s: %w", strings.TrimSpace(string(out)), err)
 		}
 	}
-	if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
-		return nil, aerr
-	}
 	// The desired content is now validated and durably on disk. Advance the
 	// high-water HERE, before the reload — a reload failure must not leave newer
 	// on-disk content unprotected against an older in-flight sync overwriting
@@ -249,6 +246,10 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 		if out, err := execCommandContext(ctx, "systemctl", "reload", unit).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("systemctl reload %s: %s: %w", unit, strings.TrimSpace(string(out)), err)
 		}
+	}
+	// Only now, with the new blocks live in sshd, may aliases leave the deny group.
+	if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
+		return nil, aerr
 	}
 	return ftpSSHDSyncResponse{Accounts: len(p.Accounts), Changed: true}, nil
 }
