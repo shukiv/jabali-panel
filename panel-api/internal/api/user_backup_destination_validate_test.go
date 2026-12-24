@@ -117,7 +117,7 @@ func TestTbdSFTPPortValue(t *testing.T) {
 
 func TestTbdValidSFTPFields(t *testing.T) {
 	for in, want := range map[string]string{
-		"backup": "", "a.b_c-d": "", strings.Repeat("u", 64): "",
+		"backup": "", "a.b_c-d": "", "a-b": "", "-oProxyCommand=x": "invalid_user", strings.Repeat("u", 64): "",
 		"": "invalid_user", strings.Repeat("u", 65): "invalid_user", "a b": "invalid_user", "a@b": "invalid_user", "a;b": "invalid_user",
 	} {
 		if got := tbdValidSFTPUser(in); got != want {
@@ -125,7 +125,7 @@ func TestTbdValidSFTPFields(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"backups": "", "/backups": "", "/backups/site-1/": "", "a/b.c/d_e": "",
+		"backups": "", "a-b/c-d": "", "/-x": "invalid_path", "backups/-oFoo": "invalid_path", "/backups": "", "/backups/site-1/": "", "a/b.c/d_e": "",
 		"": "invalid_path", "/": "invalid_path", "//a": "invalid_path", "a//b": "invalid_path",
 		"/a/../b": "invalid_path", "..": "invalid_path", "/a/./b": "invalid_path", "a b": "invalid_path",
 		"/a;b": "invalid_path", "/a\nb": "invalid_path", "/" + strings.Repeat("a", 255): "invalid_path",
@@ -135,7 +135,7 @@ func TestTbdValidSFTPFields(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"id_ed25519": "", "backup.key": "", strings.Repeat("k", 64): "",
+		"id_ed25519": "", "backup.key": "", "a-b": "", "-x": "invalid_key_name", strings.Repeat("k", 64): "",
 		"": "invalid_key_name", ".": "invalid_key_name", "..": "invalid_key_name",
 		"../id": "invalid_key_name", "a/b": "invalid_key_name", strings.Repeat("k", 65): "invalid_key_name", "a b": "invalid_key_name",
 	} {
@@ -208,7 +208,7 @@ func TestTbdValidS3Fields(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"": "", "site": "", "a/b/c": "", "a.b_c-d/e": "",
+		"": "", "site": "", "a-b/c-d": "", "-x": "invalid_prefix", "a/-b": "invalid_prefix", "a/b/c": "", "a.b_c-d/e": "",
 		"/a": "invalid_prefix", "a/": "invalid_prefix", "a//b": "invalid_prefix", "../a": "invalid_prefix",
 		"a/../b": "invalid_prefix", "a/./b": "invalid_prefix", ".": "invalid_prefix", "a b": "invalid_prefix",
 		strings.Repeat("a", 201): "invalid_prefix",

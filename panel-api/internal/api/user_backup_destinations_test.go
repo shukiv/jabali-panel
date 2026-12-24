@@ -312,8 +312,8 @@ func TestTBD_CreateValidationCodes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTBDFixture()
 			code, out, raw := f.do(t, http.MethodPost, "", as(tc.uid), tc.body)
-			if code != http.StatusBadRequest || errCode(out) != tc.want {
-				t.Fatalf("got %d %s, want 400 %s", code, raw, tc.want)
+			if code != http.StatusUnprocessableEntity || errCode(out) != tc.want {
+				t.Fatalf("got %d %s, want 422 %s", code, raw, tc.want)
 			}
 			if len(f.repo.rows) != 0 {
 				t.Fatal("a refused create stored a row")
@@ -496,14 +496,14 @@ func TestTBD_RowsOfARemovedKindStayListedAndDeletable(t *testing.T) {
 		t.Fatalf("list: %d %s", code, raw)
 	}
 	code, out, _ = f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"name": "new"})
-	if code != http.StatusBadRequest || errCode(out) != "kind_not_allowed" {
+	if code != http.StatusUnprocessableEntity || errCode(out) != "kind_not_allowed" {
 		t.Fatalf("PATCH: %d %v", code, out)
 	}
 	// Outbound SSH taken away: the same refusal for an sftp row.
 	f.pkgs.byID["p-both"].TenantBackupDestinationKinds = "sftp,s3"
 	f.pkgs.byID["p-both"].EgressSSHOut = false
 	code, out, _ = f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"name": "new"})
-	if code != http.StatusBadRequest || errCode(out) != "ssh_egress_required" {
+	if code != http.StatusUnprocessableEntity || errCode(out) != "ssh_egress_required" {
 		t.Fatalf("PATCH without egress: %d %v", code, out)
 	}
 	if code, _, _ := f.do(t, http.MethodDelete, "/"+id, as("ua"), nil); code != http.StatusNoContent {
@@ -587,7 +587,7 @@ func TestTBD_PatchKeepsAndReplacesSecrets(t *testing.T) {
 			t.Fatalf("%s: a secret changed", name)
 		}
 	}
-	if code, _, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"secret": "short secret"}); code != http.StatusBadRequest {
+	if code, _, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"secret": "short secret"}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("a bad new secret: %d", code)
 	}
 	if code, _, raw := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"secret": "NEW-SECRET-VALUE-1"}); code != http.StatusOK {
@@ -601,14 +601,14 @@ func TestTBD_PatchKeepsAndReplacesSecrets(t *testing.T) {
 		t.Fatalf("secret opens to %q", p)
 	}
 	// kind is not patchable; an sftp row takes no secret.
-	if code, out, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"kind": "sftp"}); code != http.StatusBadRequest || errCode(out) != "invalid_kind" {
+	if code, out, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"kind": "sftp"}); code != http.StatusUnprocessableEntity || errCode(out) != "invalid_kind" {
 		t.Fatalf("kind change: %d %v", code, out)
 	}
 	if code, out, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), map[string]any{"kind": "s3", "name": "same-kind-ok"}); code != http.StatusOK {
 		t.Fatalf("same kind sent: %d %v", code, out)
 	}
 	_, out, _ = f.do(t, http.MethodPost, "", as("ua"), sftpBody())
-	if code, out, _ := f.do(t, http.MethodPatch, "/"+out["id"].(string), as("ua"), map[string]any{"secret": "a-password-12345"}); code != http.StatusBadRequest || errCode(out) != "invalid_secret" {
+	if code, out, _ := f.do(t, http.MethodPatch, "/"+out["id"].(string), as("ua"), map[string]any{"secret": "a-password-12345"}); code != http.StatusUnprocessableEntity || errCode(out) != "invalid_secret" {
 		t.Fatalf("sftp secret: %d %v", code, out)
 	}
 }
@@ -806,7 +806,7 @@ func TestTBD_PatchWithTheFullObject(t *testing.T) {
 	}
 	body := full("other.example.com")
 	body["kind"] = "s3"
-	if code, out, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), body); code != http.StatusBadRequest || errCode(out) != "invalid_kind" {
+	if code, out, _ := f.do(t, http.MethodPatch, "/"+id, as("ua"), body); code != http.StatusUnprocessableEntity || errCode(out) != "invalid_kind" {
 		t.Fatalf("different kind: %d %v", code, out)
 	}
 }

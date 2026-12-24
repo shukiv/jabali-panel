@@ -399,12 +399,12 @@ func (h *tbdHandler) create(c *gin.Context) {
 	}
 	name := strings.TrimSpace(deref(in.Name))
 	if code := tbdValidName(name); code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	kind := deref(in.Kind)
 	if !models.IsValidTenantBackupKind(kind) {
-		tbdErr(c, http.StatusBadRequest, "invalid_kind")
+		tbdErr(c, http.StatusUnprocessableEntity, "invalid_kind")
 		return
 	}
 	pkg, ok := h.plan(c, uid)
@@ -412,7 +412,7 @@ func (h *tbdHandler) create(c *gin.Context) {
 		return
 	}
 	if code := tbdGate(pkg, kind); code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	row := &models.UserBackupDestination{ID: ids.NewULID(), UserID: uid, Name: name, Kind: kind}
@@ -423,12 +423,12 @@ func (h *tbdHandler) create(c *gin.Context) {
 		code = tbdApplyS3(row, in.S3, true)
 	}
 	if code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	secret, repoPW, code := tbdCheckSecrets(kind, &in, true)
 	if code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	if secret != "" {
@@ -471,7 +471,7 @@ func (h *tbdHandler) update(c *gin.Context) {
 		return
 	}
 	if in.Kind != nil && *in.Kind != cur.Kind {
-		tbdErr(c, http.StatusBadRequest, "invalid_kind")
+		tbdErr(c, http.StatusUnprocessableEntity, "invalid_kind")
 		return
 	}
 	pkg, ok := h.plan(c, uid)
@@ -479,14 +479,14 @@ func (h *tbdHandler) update(c *gin.Context) {
 		return
 	}
 	if code := tbdGate(pkg, cur.Kind); code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	upd := *cur
 	if in.Name != nil {
 		upd.Name = strings.TrimSpace(*in.Name)
 		if code := tbdValidName(upd.Name); code != "" {
-			tbdErr(c, http.StatusBadRequest, code)
+			tbdErr(c, http.StatusUnprocessableEntity, code)
 			return
 		}
 	}
@@ -497,12 +497,12 @@ func (h *tbdHandler) update(c *gin.Context) {
 		code = tbdApplyS3(&upd, in.S3, false)
 	}
 	if code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	secret, repoPW, code := tbdCheckSecrets(cur.Kind, &in, false)
 	if code != "" {
-		tbdErr(c, http.StatusBadRequest, code)
+		tbdErr(c, http.StatusUnprocessableEntity, code)
 		return
 	}
 	if secret != "" {

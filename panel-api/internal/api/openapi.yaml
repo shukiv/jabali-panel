@@ -1218,7 +1218,8 @@ paths:
                 repo_password: { type: string, minLength: 12, maxLength: 256 }
       responses:
         "201": { description: The new destination }
-        "400": { description: "invalid_request | invalid_name | invalid_kind | kind_not_allowed | ssh_egress_required | invalid_host | blocked_host | invalid_port | port_not_allowed | invalid_user | invalid_path | invalid_key_name | invalid_endpoint | invalid_bucket | invalid_prefix | invalid_region | invalid_access_key | secret_required | invalid_secret | repo_password_required | invalid_repo_password" }
+        "400": { description: invalid_request (malformed JSON) }
+        "422": { description: "invalid_name | invalid_kind | kind_not_allowed | ssh_egress_required | invalid_host | blocked_host | invalid_port | port_not_allowed | invalid_user | invalid_path | invalid_key_name | invalid_endpoint | invalid_bucket | invalid_prefix | invalid_region | invalid_access_key | secret_required | invalid_secret | repo_password_required | invalid_repo_password" }
         "409": { description: "limit_reached | name_taken" }
         "429": { description: Rate limited }
   /me/backup-destinations/{id}:
@@ -1239,7 +1240,8 @@ paths:
             schema: { type: object }
       responses:
         "200": { description: The destination }
-        "400": { description: Same codes as POST }
+        "400": { description: invalid_request (malformed JSON) }
+        "422": { description: Same codes as POST }
         "404": { description: not_found (also another account's id) }
         "409": { description: name_taken }
         "429": { description: Rate limited }

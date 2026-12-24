@@ -81,7 +81,7 @@ GET /api/v1/users/:id  A=403 forbidden  B=200   admin=200
 GET /api/v1/users/:id/redis-access  A=403 forbidden  B=403 forbidden  admin=500 internal
 GET /api/v1/users/:id/redis-access/keys  A=403 forbidden  B=403 forbidden  admin=500 internal
 GET /api/v1/users/:id/usage  A=403 forbidden  B=200   admin=200 
-PATCH /api/v1/me/backup-destinations/:id  A=404 not_found  B=400 kind_not_allowed  admin=400 kind_not_allowed
+PATCH /api/v1/me/backup-destinations/:id  A=404 not_found  B=422 kind_not_allowed  admin=422 kind_not_allowed
 PATCH /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 PATCH /api/v1/reseller/customers/:id  A=403 forbidden  B=403 forbidden  admin=403 forbidden
@@ -100,7 +100,7 @@ POST /api/v1/admin/users/:id/suspend  A=403 forbidden  B=403 forbidden  admin=20
 POST /api/v1/admin/users/:id/unsuspend  A=403 forbidden  B=403 forbidden  admin=200 
 POST /api/v1/logs/access  A=400 invalid request  B=400 invalid request  admin=400 invalid request
 POST /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
-POST /api/v1/me/backup-destinations  A=400 invalid_name  B=400 invalid_name  admin=400 invalid_name
+POST /api/v1/me/backup-destinations  A=422 invalid_name  B=422 invalid_name  admin=422 invalid_name
 POST /api/v1/me/backup-schedules  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled  admin=403 scheduled_backups_not_enabled
 POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included  admin=201 
 POST /api/v1/me/backups/:id/cancel  A=404 not_found  B=409 job_not_active  admin=404 not_found

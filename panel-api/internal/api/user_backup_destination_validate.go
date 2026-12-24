@@ -40,10 +40,11 @@ func tbdValidName(name string) string {
 	return ""
 }
 
-// tbdNoDotSegments reports whether no "/"-separated segment is "." or "..".
+// tbdNoDotSegments reports whether no "/"-separated segment is "." or ".."
+// or starts with "-" (it could be read as an option later).
 func tbdNoDotSegments(p string) bool {
 	for _, seg := range strings.Split(p, "/") {
-		if seg == "." || seg == ".." {
+		if seg == "." || seg == ".." || strings.HasPrefix(seg, "-") {
 			return false
 		}
 	}
@@ -104,7 +105,7 @@ func tbdSFTPPortValue(port *int) (int, string) {
 }
 
 func tbdValidSFTPUser(u string) string {
-	if !tbdUserRe.MatchString(u) {
+	if !tbdUserRe.MatchString(u) || u[0] == '-' {
 		return "invalid_user"
 	}
 	return ""
@@ -118,7 +119,7 @@ func tbdValidSFTPPath(p string) string {
 }
 
 func tbdValidKeyName(n string) string {
-	if !tbdKeyNameRe.MatchString(n) || n == "." || n == ".." {
+	if !tbdKeyNameRe.MatchString(n) || n == "." || n == ".." || n[0] == '-' {
 		return "invalid_key_name"
 	}
 	return ""
