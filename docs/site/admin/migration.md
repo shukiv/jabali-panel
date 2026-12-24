@@ -21,6 +21,19 @@ Each phase logs to a structured per-job journal viewable from `/jabali-admin/mig
 
 For a live pull from DirectAdmin, CloudPanel, CyberPanel or Plesk, Jabali builds the export on the source server in a private temporary folder with a unique name, readable only by root, and removes that folder when the export ends. The export archive is a unique root-only file in `/tmp` on the source; Jabali deletes it after downloading it, and also when the download fails.
 
+## Apps on imported accounts
+
+An import registers the WordPress, Joomla, Drupal and Magento sites of each imported account as apps, so they show in the panel. The import prints a line such as `apps: 3 found, 3 registered`.
+
+Accounts imported before 2026-11-23 have no app rows. Run the scan once per account. Running it again is safe: an app that is already registered is skipped.
+
+```bash
+jabali app scan --user <username>
+
+# every account that has a username
+jabali user list --json | jq -r '.users[].username // empty' | xargs -n1 jabali app scan --user
+```
+
 ## Page surface
 
 - **Incoming archives** — files uploaded but not yet started.
