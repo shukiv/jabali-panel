@@ -592,7 +592,7 @@ func TestNSExecIntegration_NosymfollowMount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restic backup through the helper: %v", err)
 	}
-	nodes, err := plain.LsPaths(ctx, sum.SnapshotID, []string{root + "/f", root + "/lnk", root + "/d2", root + "/d2/marker"})
+	nodes, err := hotfixLsPaths(ctx, cfg, sum.SnapshotID, []string{root + "/f", root + "/lnk", root + "/d2", root + "/d2/marker"})
 	must(err)
 	types := map[string]string{}
 	for _, n := range nodes {
