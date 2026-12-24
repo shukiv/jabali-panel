@@ -32,6 +32,15 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2026-12-24 — hotfix: `ce333f309`
+
+`stable` moved from `dd8d488b6` to `ce333f309`: 2 changes.
+
+No migrations.
+
+- `fbb42c231` Backup: folder backups filter the whole home; refuse old folder-selection backups on download and restore ([#2948](https://github.com/shukiv/jabali-panel/pull/2948), copied from `6be161d53`)
+- `ce333f309` test: declare the folder-backup test doubles on the hotfix branch
+
 ## 2026-12-23 — hotfix: `dd8d488b6`
 
 `stable` moved from `ff1886eb9` to `dd8d488b6`: 1 change.
