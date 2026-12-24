@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 )
+
+var snapshotByIDRE = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 
 // SnapshotByID returns the one snapshot with the given id (full or short hex).
 func (c *Client) SnapshotByID(ctx context.Context, id string) (*Snapshot, error) {
-	if !snapshotIDRE.MatchString(id) {
+	if !snapshotByIDRE.MatchString(id) {
 		return nil, errors.New("snapshot id must be 8-64 hex characters")
 	}
 	out, _, err := c.run(ctx, []string{"snapshots", "--json", id}, nil)

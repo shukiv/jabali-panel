@@ -23,7 +23,7 @@ func TestSnapshotByID(t *testing.T) {
 }
 
 func TestSnapshotByID_Refuses(t *testing.T) {
-	for _, id := range []string{"", "abc", "ABCDEF01", "abcdef0g", "--help", strings.Repeat("a", 65)} {
+	for _, id := range []string{"", "abc", "ABCDEF01", "abcdef0g", "abcdef0", "abcdef0z1", "--help", strings.Repeat("a", 65)} {
 		r := &fakeRunner{stdout: []byte(`[]`)}
 		if _, err := newClient(t, r).SnapshotByID(context.Background(), id); err == nil {
 			t.Errorf("id %q accepted", id)
