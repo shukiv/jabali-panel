@@ -353,6 +353,9 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 // or a warning string. NO --delete: a file the tenant created after the backup
 // stays put; the backup's files are written over the top.
 func applySelectiveHome(ctx context.Context, stagingRoot, username string, st *backup.ManifestStage, c *backup.Client) string {
+	if err := guardHomeSnapshot(ctx, c, st.SnapshotID); err != nil {
+		return "home: " + err.Error()
+	}
 	target := filepath.Join(stagingRoot, "home")
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return "home: mkdir staging: " + err.Error()
@@ -401,6 +404,9 @@ func applySelectiveHome(ctx context.Context, stagingRoot, username string, st *b
 // again. Per-domain failures are collected as warnings so one bad domain
 // doesn't sink the rest.
 func applySelectiveDomains(ctx context.Context, stagingRoot, username string, domains []string, st *backup.ManifestStage, c *backup.Client, deleteExtra bool) (applied, warnings []string) {
+	if err := guardHomeSnapshot(ctx, c, st.SnapshotID); err != nil {
+		return nil, []string{"domains: " + err.Error()}
+	}
 	target := filepath.Join(stagingRoot, "domains")
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return nil, []string{"domains: mkdir staging: " + err.Error()}
