@@ -192,6 +192,18 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 
 	path := getSSHXferDropinPath()
 	desired := renderXferDropin(p.Accounts)
+
+	// Every panel-owned alias without a Match block here falls back to sshd's
+	// global defaults (keys read from a tenant-writable home, forwarding on),
+	// so it is held in the deny group. Add BEFORE a block goes away; remove
+	// only AFTER the block is written and validated.
+	toDeny, toAllow := ftpSyncDenyPlan(ctx, seen)
+	added, aerr := addAliasesToDenyGroup(ctx, toDeny)
+	if aerr != nil {
+		removeAliasesFromDenyGroup(ctx, added)
+		return nil, aerr
+	}
+
 	prev, readErr := os.ReadFile(path)
 	if readErr == nil && string(prev) == desired {
 		// Already at the desired content: this generation is applied (no-op).
@@ -199,10 +211,14 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 		if p.Generation > lastXferSyncGen {
 			lastXferSyncGen = p.Generation
 		}
+		if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
+			return nil, aerr
+		}
 		return ftpSSHDSyncResponse{Accounts: len(p.Accounts), Changed: false}, nil
 	}
 
 	if err := atomicWrite(path, desired); err != nil {
+		removeAliasesFromDenyGroup(ctx, added)
 		return nil, err
 	}
 	// sshd -t validates main config + every drop-in. On failure restore
@@ -210,8 +226,12 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 	if os.Getenv("JABALI_SSHD_TEST_SKIP_VALIDATE") == "" {
 		if out, err := execCommandContext(ctx, "sshd", "-t").CombinedOutput(); err != nil {
 			restoreFile(path, prev)
+			removeAliasesFromDenyGroup(ctx, added)
 			return nil, fmt.Errorf("sshd -t validation failed: %s: %w", strings.TrimSpace(string(out)), err)
 		}
+	}
+	if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
+		return nil, aerr
 	}
 	// The desired content is now validated and durably on disk. Advance the
 	// high-water HERE, before the reload — a reload failure must not leave newer

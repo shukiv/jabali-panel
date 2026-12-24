@@ -46,12 +46,12 @@ func TestSSHSuspended_JoinsBeforeSFTPGroup(t *testing.T) {
 	if err := suspendedReconcile(t, true, ag); err != nil {
 		t.Fatal(err)
 	}
-	join, sftp := methodIndex(ag, "ssh.user.join_suspended_group"), methodIndex(ag, "ssh.user.join_sftp_group")
+	join, sftp := methodIndex(ag, "ssh.user.join_deny_group"), methodIndex(ag, "ssh.user.join_sftp_group")
 	if join < 0 || sftp < 0 || join > sftp {
-		t.Fatalf("suspended user: join_suspended_group at %d must come before join_sftp_group at %d", join, sftp)
+		t.Fatalf("suspended user: join_deny_group at %d must come before join_sftp_group at %d", join, sftp)
 	}
-	if methodIndex(ag, "ssh.user.leave_suspended_group") >= 0 {
-		t.Fatal("suspended user must not leave the suspended group")
+	if methodIndex(ag, "ssh.user.leave_deny_group") >= 0 {
+		t.Fatal("suspended user must never leave the deny group")
 	}
 }
 
@@ -60,19 +60,19 @@ func TestSSHSuspended_NotSuspendedLeaves(t *testing.T) {
 	if err := suspendedReconcile(t, false, ag); err != nil {
 		t.Fatal(err)
 	}
-	leave, sftp := methodIndex(ag, "ssh.user.leave_suspended_group"), methodIndex(ag, "ssh.user.join_sftp_group")
+	leave, sftp := methodIndex(ag, "ssh.user.leave_deny_group"), methodIndex(ag, "ssh.user.join_sftp_group")
 	if leave < 0 || sftp < 0 || leave > sftp {
-		t.Fatalf("active user: leave_suspended_group at %d must come before join_sftp_group at %d", leave, sftp)
+		t.Fatalf("active user: leave_deny_group at %d must come before join_sftp_group at %d", leave, sftp)
 	}
-	if methodIndex(ag, "ssh.user.join_suspended_group") >= 0 {
+	if methodIndex(ag, "ssh.user.join_deny_group") >= 0 {
 		t.Fatal("active user must not join the suspended group")
 	}
 }
 
 func TestSSHSuspended_FailingJoinFailsThePass(t *testing.T) {
-	ag := &fakeAgent{failMethod: "ssh.user.join_suspended_group"}
+	ag := &fakeAgent{failMethod: "ssh.user.join_deny_group"}
 	err := suspendedReconcile(t, true, ag)
-	if err == nil || !strings.Contains(err.Error(), "ssh.user.join_suspended_group") {
+	if err == nil || !strings.Contains(err.Error(), "ssh.user.join_deny_group") {
 		t.Fatalf("a failing join must fail the pass, got %v", err)
 	}
 	if methodIndex(ag, "ssh.user.join_sftp_group") >= 0 {

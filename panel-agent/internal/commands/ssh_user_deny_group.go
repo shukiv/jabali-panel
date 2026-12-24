@@ -10,20 +10,20 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
-// ssh.user.join_suspended_group / ssh.user.leave_suspended_group — manage
-// membership in jabali-suspended. sshd refuses every login (password, key,
+// ssh.user.join_deny_group / ssh.user.leave_deny_group — manage
+// membership in jabali-ssh-deny. sshd refuses every login (password, key,
 // SFTP) for members of this group (DenyGroups in
-// /etc/ssh/sshd_config.d/00-jabali-suspended.conf). The reconciler keeps the
+// /etc/ssh/sshd_config.d/00-jabali-ssh-deny.conf). The reconciler keeps the
 // group in sync with users.suspended.
 
-const suspendedGroupName = "jabali-suspended"
+const denyGroupName = "jabali-ssh-deny"
 
-type sshUserSuspendedGroupParams struct {
+type sshUserDenyGroupParams struct {
 	Username    string  `json:"username"`
 	ExpectedUID *uint32 `json:"expected_uid,omitempty"`
 }
 
-type sshUserSuspendedGroupResponse struct {
+type sshUserDenyGroupResponse struct {
 	Username      string `json:"username"`
 	Joined        bool   `json:"joined,omitempty"`
 	Left          bool   `json:"left,omitempty"`
@@ -31,12 +31,12 @@ type sshUserSuspendedGroupResponse struct {
 	NotMember     bool   `json:"not_member,omitempty"`
 }
 
-// addToSuspendedGroup creates the group when missing (hosts where install.sh
+// addToDenyGroup creates the group when missing (hosts where install.sh
 // has not run yet) and adds the user. Both steps are idempotent.
-func addToSuspendedGroup(ctx context.Context, username string) *agentwire.AgentError {
+func addToDenyGroup(ctx context.Context, username string) *agentwire.AgentError {
 	for _, argv := range [][]string{
-		{"groupadd", "-r", "-f", suspendedGroupName},
-		{"usermod", "-aG", suspendedGroupName, username},
+		{"groupadd", "-r", "-f", denyGroupName},
+		{"usermod", "-aG", denyGroupName, username},
 	} {
 		cmd := execCommandContext(ctx, argv[0], argv[1:]...)
 		var stderr bytes.Buffer
@@ -51,10 +51,10 @@ func addToSuspendedGroup(ctx context.Context, username string) *agentwire.AgentE
 	return nil
 }
 
-// removeFromSuspendedGroup runs gpasswd -d and treats "not a member" and a
+// removeFromDenyGroup runs gpasswd -d and treats "not a member" and a
 // missing group as already done.
-func removeFromSuspendedGroup(ctx context.Context, username string) *agentwire.AgentError {
-	cmd := execCommandContext(ctx, "gpasswd", "-d", username, suspendedGroupName)
+func removeFromDenyGroup(ctx context.Context, username string) *agentwire.AgentError {
+	cmd := execCommandContext(ctx, "gpasswd", "-d", username, denyGroupName)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -64,14 +64,14 @@ func removeFromSuspendedGroup(ctx context.Context, username string) *agentwire.A
 		}
 		return &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("gpasswd -d %s %s: %v (stderr: %s)", username, suspendedGroupName, err, msg),
+			Message: fmt.Sprintf("gpasswd -d %s %s: %v (stderr: %s)", username, denyGroupName, err, msg),
 		}
 	}
 	return nil
 }
 
-func sshUserJoinSuspendedGroupHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p sshUserSuspendedGroupParams
+func sshUserJoinDenyGroupHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	var p sshUserDenyGroupParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -84,21 +84,21 @@ func sshUserJoinSuspendedGroupHandler(ctx context.Context, params json.RawMessag
 	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
 		return nil, aerr
 	}
-	isMember, gErr := isUserInGroup(ctx, p.Username, suspendedGroupName)
+	isMember, gErr := isUserInGroup(ctx, p.Username, denyGroupName)
 	if gErr != nil {
 		return nil, gErr
 	}
 	if isMember {
-		return &sshUserSuspendedGroupResponse{Username: p.Username, AlreadyMember: true}, nil
+		return &sshUserDenyGroupResponse{Username: p.Username, AlreadyMember: true}, nil
 	}
-	if aerr := addToSuspendedGroup(ctx, p.Username); aerr != nil {
+	if aerr := addToDenyGroup(ctx, p.Username); aerr != nil {
 		return nil, aerr
 	}
-	return &sshUserSuspendedGroupResponse{Username: p.Username, Joined: true}, nil
+	return &sshUserDenyGroupResponse{Username: p.Username, Joined: true}, nil
 }
 
-func sshUserLeaveSuspendedGroupHandler(ctx context.Context, params json.RawMessage) (any, error) {
-	var p sshUserSuspendedGroupParams
+func sshUserLeaveDenyGroupHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	var p sshUserDenyGroupParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -111,20 +111,20 @@ func sshUserLeaveSuspendedGroupHandler(ctx context.Context, params json.RawMessa
 	if aerr := requireTenantAccount(ctx, p.Username, p.ExpectedUID); aerr != nil {
 		return nil, aerr
 	}
-	isMember, gErr := isUserInGroup(ctx, p.Username, suspendedGroupName)
+	isMember, gErr := isUserInGroup(ctx, p.Username, denyGroupName)
 	if gErr != nil {
 		return nil, gErr
 	}
 	if !isMember {
-		return &sshUserSuspendedGroupResponse{Username: p.Username, NotMember: true}, nil
+		return &sshUserDenyGroupResponse{Username: p.Username, NotMember: true}, nil
 	}
-	if aerr := removeFromSuspendedGroup(ctx, p.Username); aerr != nil {
+	if aerr := removeFromDenyGroup(ctx, p.Username); aerr != nil {
 		return nil, aerr
 	}
-	return &sshUserSuspendedGroupResponse{Username: p.Username, Left: true}, nil
+	return &sshUserDenyGroupResponse{Username: p.Username, Left: true}, nil
 }
 
 func init() {
-	Default.Register("ssh.user.join_suspended_group", sshUserJoinSuspendedGroupHandler)
-	Default.Register("ssh.user.leave_suspended_group", sshUserLeaveSuspendedGroupHandler)
+	Default.Register("ssh.user.join_deny_group", sshUserJoinDenyGroupHandler)
+	Default.Register("ssh.user.leave_deny_group", sshUserLeaveDenyGroupHandler)
 }

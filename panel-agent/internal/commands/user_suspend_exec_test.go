@@ -48,12 +48,12 @@ func suspendParams(t *testing.T, user string) []byte {
 	return raw
 }
 
-func TestUserSuspend_JoinsSuspendedGroupKeepsSFTP(t *testing.T) {
+func TestUserSuspend_JoinsDenyGroupKeepsSFTP(t *testing.T) {
 	calls := fakeSuspendExec(t, nil)
 	_, err := userSuspendHandler(context.Background(), suspendParams(t, "tenant"))
 	require.NoError(t, err)
-	require.True(t, sawSuspendCall(*calls, "groupadd -r -f jabali-suspended"), "%v", *calls)
-	require.True(t, sawSuspendCall(*calls, "usermod -aG jabali-suspended tenant"), "%v", *calls)
+	require.True(t, sawSuspendCall(*calls, "groupadd -r -f jabali-ssh-deny"), "%v", *calls)
+	require.True(t, sawSuspendCall(*calls, "usermod -aG jabali-ssh-deny tenant"), "%v", *calls)
 	require.True(t, sawSuspendCall(*calls, "usermod -L tenant"), "%v", *calls)
 	require.True(t, sawSuspendCall(*calls, "loginctl terminate-user tenant"), "%v", *calls)
 	require.False(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-sftp"), "must stay in jabali-sftp: %v", *calls)
@@ -84,81 +84,81 @@ func TestUserSuspend_RefusesReservedAccount(t *testing.T) {
 	require.Empty(t, *calls)
 }
 
-func TestUserUnsuspend_LeavesSuspendedGroupLeavesSFTPAlone(t *testing.T) {
+func TestUserUnsuspend_LeavesDenyGroupLeavesSFTPAlone(t *testing.T) {
 	calls := fakeSuspendExec(t, nil)
 	_, err := userUnsuspendHandler(context.Background(), suspendParams(t, "tenant"))
 	require.NoError(t, err)
-	require.True(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-suspended"), "%v", *calls)
+	require.True(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-ssh-deny"), "%v", *calls)
 	require.True(t, sawSuspendCall(*calls, "usermod -U tenant"), "%v", *calls)
 	require.False(t, sawSuspendCall(*calls, "usermod -aG jabali-sftp tenant"), "%v", *calls)
 }
 
 func TestUserUnsuspend_NotAMemberIsFine(t *testing.T) {
 	fakeSuspendExec(t, map[string]string{
-		"gpasswd": "echo \"gpasswd: user 'tenant' is not a member of 'jabali-suspended'\" >&2; exit 3",
+		"gpasswd": "echo \"gpasswd: user 'tenant' is not a member of 'jabali-ssh-deny'\" >&2; exit 3",
 	})
 	res, err := userUnsuspendHandler(context.Background(), suspendParams(t, "tenant"))
 	require.NoError(t, err)
 	require.True(t, res.(*userSuspendResponse).PasswordUnlocked)
 }
 
-func suspendedGroupParams(t *testing.T, user string, uid *uint32) []byte {
+func denyGroupParams(t *testing.T, user string, uid *uint32) []byte {
 	t.Helper()
-	raw, err := json.Marshal(sshUserSuspendedGroupParams{Username: user, ExpectedUID: uid})
+	raw, err := json.Marshal(sshUserDenyGroupParams{Username: user, ExpectedUID: uid})
 	require.NoError(t, err)
 	return raw
 }
 
-func TestSuspendedGroupCommands_JoinThenLeave(t *testing.T) {
+func TestDenyGroupCommands_JoinThenLeave(t *testing.T) {
 	setTenantGuardUID(t, 1001)
 	uid := uint32(1001)
 	calls := fakeSuspendExec(t, map[string]string{"id -nG": "echo tenant"})
-	res, err := sshUserJoinSuspendedGroupHandler(context.Background(), suspendedGroupParams(t, "tenant", &uid))
+	res, err := sshUserJoinDenyGroupHandler(context.Background(), denyGroupParams(t, "tenant", &uid))
 	require.NoError(t, err)
-	require.True(t, res.(*sshUserSuspendedGroupResponse).Joined)
-	require.True(t, sawSuspendCall(*calls, "groupadd -r -f jabali-suspended"), "%v", *calls)
-	require.True(t, sawSuspendCall(*calls, "usermod -aG jabali-suspended tenant"), "%v", *calls)
+	require.True(t, res.(*sshUserDenyGroupResponse).Joined)
+	require.True(t, sawSuspendCall(*calls, "groupadd -r -f jabali-ssh-deny"), "%v", *calls)
+	require.True(t, sawSuspendCall(*calls, "usermod -aG jabali-ssh-deny tenant"), "%v", *calls)
 
 	// Not a member: leave is a no-op.
 	*calls = nil
-	res, err = sshUserLeaveSuspendedGroupHandler(context.Background(), suspendedGroupParams(t, "tenant", &uid))
+	res, err = sshUserLeaveDenyGroupHandler(context.Background(), denyGroupParams(t, "tenant", &uid))
 	require.NoError(t, err)
-	require.True(t, res.(*sshUserSuspendedGroupResponse).NotMember)
-	require.False(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-suspended"))
+	require.True(t, res.(*sshUserDenyGroupResponse).NotMember)
+	require.False(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-ssh-deny"))
 }
 
-func TestSuspendedGroupCommands_Idempotent(t *testing.T) {
+func TestDenyGroupCommands_Idempotent(t *testing.T) {
 	setTenantGuardUID(t, 1001)
 	uid := uint32(1001)
-	calls := fakeSuspendExec(t, map[string]string{"id -nG": "echo tenant jabali-suspended"})
-	res, err := sshUserJoinSuspendedGroupHandler(context.Background(), suspendedGroupParams(t, "tenant", &uid))
+	calls := fakeSuspendExec(t, map[string]string{"id -nG": "echo tenant jabali-ssh-deny"})
+	res, err := sshUserJoinDenyGroupHandler(context.Background(), denyGroupParams(t, "tenant", &uid))
 	require.NoError(t, err)
-	require.True(t, res.(*sshUserSuspendedGroupResponse).AlreadyMember)
-	require.False(t, sawSuspendCall(*calls, "usermod -aG jabali-suspended tenant"))
+	require.True(t, res.(*sshUserDenyGroupResponse).AlreadyMember)
+	require.False(t, sawSuspendCall(*calls, "usermod -aG jabali-ssh-deny tenant"))
 
-	res, err = sshUserLeaveSuspendedGroupHandler(context.Background(), suspendedGroupParams(t, "tenant", &uid))
+	res, err = sshUserLeaveDenyGroupHandler(context.Background(), denyGroupParams(t, "tenant", &uid))
 	require.NoError(t, err)
-	require.True(t, res.(*sshUserSuspendedGroupResponse).Left)
-	require.True(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-suspended"))
+	require.True(t, res.(*sshUserDenyGroupResponse).Left)
+	require.True(t, sawSuspendCall(*calls, "gpasswd -d tenant jabali-ssh-deny"))
 }
 
-func TestSuspendedGroupCommands_RefuseBadInput(t *testing.T) {
+func TestDenyGroupCommands_RefuseBadInput(t *testing.T) {
 	setTenantGuardUID(t, 1001)
 	wrong := uint32(1002)
 	calls := fakeSuspendExec(t, nil)
 	for name, h := range map[string]func(context.Context, json.RawMessage) (any, error){
-		"join":  sshUserJoinSuspendedGroupHandler,
-		"leave": sshUserLeaveSuspendedGroupHandler,
+		"join":  sshUserJoinDenyGroupHandler,
+		"leave": sshUserLeaveDenyGroupHandler,
 	} {
-		_, err := h(context.Background(), suspendedGroupParams(t, "tenant", &wrong))
+		_, err := h(context.Background(), denyGroupParams(t, "tenant", &wrong))
 		ae, ok := err.(*agentwire.AgentError)
 		require.True(t, ok, name)
 		require.Equal(t, agentwire.CodeFailedPrecondition, ae.Code, name+" uid mismatch")
 
-		_, err = h(context.Background(), suspendedGroupParams(t, "bad user", nil))
+		_, err = h(context.Background(), denyGroupParams(t, "bad user", nil))
 		ae, ok = err.(*agentwire.AgentError)
 		require.True(t, ok, name)
 		require.Equal(t, agentwire.CodeInvalidArgument, ae.Code, name+" bad username")
 	}
-	require.False(t, sawSuspendCall(*calls, "usermod -aG jabali-suspended tenant"))
+	require.False(t, sawSuspendCall(*calls, "usermod -aG jabali-ssh-deny tenant"))
 }

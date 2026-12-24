@@ -1,8 +1,8 @@
 package commands
 
 // user.suspend / user.unsuspend — OS-side complement to the panel
-// suspend cascade. Suspend adds the user to jabali-suspended (sshd's
-// DenyGroups in /etc/ssh/sshd_config.d/00-jabali-suspended.conf refuses
+// suspend cascade. Suspend adds the user to jabali-ssh-deny (sshd's
+// DenyGroups in /etc/ssh/sshd_config.d/00-jabali-ssh-deny.conf refuses
 // every login, keys and SFTP included), runs `usermod -L` so password auth
 // and su are rejected as well, and ends the user's open sessions. The user
 // stays in jabali-sftp: its SFTP-only limits stay in force while suspended
@@ -30,13 +30,13 @@ type userSuspendParams struct {
 }
 
 type userSuspendResponse struct {
-	Username              string `json:"username"`
-	SuspendedGroupAdded   bool   `json:"suspended_group_added,omitempty"`
-	PasswordLocked        bool   `json:"password_locked,omitempty"`
-	SessionsTerminated    bool   `json:"sessions_terminated,omitempty"`
-	SuspendedGroupRemoved bool   `json:"suspended_group_removed,omitempty"`
-	PasswordUnlocked      bool   `json:"password_unlocked,omitempty"`
-	Note                  string `json:"note,omitempty"`
+	Username           string `json:"username"`
+	DenyGroupAdded     bool   `json:"deny_group_added,omitempty"`
+	PasswordLocked     bool   `json:"password_locked,omitempty"`
+	SessionsTerminated bool   `json:"sessions_terminated,omitempty"`
+	DenyGroupRemoved   bool   `json:"deny_group_removed,omitempty"`
+	PasswordUnlocked   bool   `json:"password_unlocked,omitempty"`
+	Note               string `json:"note,omitempty"`
 }
 
 func userSuspendHandler(ctx context.Context, params json.RawMessage) (any, error) {
@@ -58,11 +58,11 @@ func userSuspendHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 	resp := &userSuspendResponse{Username: p.Username}
 
-	// 1. Join jabali-suspended: sshd refuses members of it.
-	if aerr := addToSuspendedGroup(ctx, p.Username); aerr != nil {
+	// 1. Join jabali-ssh-deny: sshd refuses members of it.
+	if aerr := addToDenyGroup(ctx, p.Username); aerr != nil {
 		return nil, aerr
 	}
-	resp.SuspendedGroupAdded = true
+	resp.DenyGroupAdded = true
 
 	// 2. usermod -L locks the password (prefixes shadow hash with !).
 	// Reversible via -U on unsuspend. Idempotent: locking a locked
@@ -108,12 +108,12 @@ func userUnsuspendHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 	resp := &userSuspendResponse{Username: p.Username}
 
-	// 1. Leave jabali-suspended. jabali-sftp is left alone: the
+	// 1. Leave jabali-ssh-deny. jabali-sftp is left alone: the
 	// reconciler owns it from the package.
-	if aerr := removeFromSuspendedGroup(ctx, p.Username); aerr != nil {
+	if aerr := removeFromDenyGroup(ctx, p.Username); aerr != nil {
 		return nil, aerr
 	}
-	resp.SuspendedGroupRemoved = true
+	resp.DenyGroupRemoved = true
 
 	var stderr bytes.Buffer
 	// 2. usermod -U unlocks (strips the leading !).

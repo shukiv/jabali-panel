@@ -57,7 +57,7 @@ func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin
 		// opt-in leaves the hash unchanged and the reconcile is skipped.
 		"fwd=" + strconv.FormatBool(forwardingEnabled),
 		"pin=" + pin,
-		// Suspension gates sshd (jabali-suspended group), so a flip must
+		// Suspension gates sshd (jabali-ssh-deny group), so a flip must
 		// force a re-apply on the next tick.
 		"susp=" + strconv.FormatBool(suspended),
 		"n=" + strconv.Itoa(len(sorted)),
@@ -197,17 +197,17 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 			"user_id", userID, "username", *user.Username, "error", err)
 	}
 
-	// Suspended users are refused by sshd through jabali-suspended. This is
+	// Suspended users are refused by sshd through jabali-ssh-deny. This is
 	// the gate, so a failure fails the pass instead of being logged.
-	suspendedMethod := "ssh.user.leave_suspended_group"
+	denyMethod := "ssh.user.leave_deny_group"
 	if user.Suspended {
-		suspendedMethod = "ssh.user.join_suspended_group"
+		denyMethod = "ssh.user.join_deny_group"
 	}
-	if _, err := r.agent.Call(ctx, suspendedMethod, tenantSSHParams(user, nil)); err != nil {
+	if _, err := r.agent.Call(ctx, denyMethod, tenantSSHParams(user, nil)); err != nil {
 		if refused(err) {
 			return nil
 		}
-		return fmt.Errorf("%s: %w", suspendedMethod, err)
+		return fmt.Errorf("%s: %w", denyMethod, err)
 	}
 
 	// Group membership gates SSH access mode:
