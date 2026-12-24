@@ -292,12 +292,9 @@ func TestMigrationRefreshBackup_NeverWritesThroughALink(t *testing.T) {
 	if body, _ := os.ReadFile(dump); string(body) != "-- dump\n" {
 		t.Fatalf("dump body %q", body)
 	}
-	if len(b.calls) != 2 || b.calls[0] != "cp -al -- /proc/self/fd/3/. ." {
+	// The snapshot is linked in-process by descriptor: no cp is run.
+	if len(b.calls) != 1 || !strings.HasPrefix(b.calls[0], "mysqldump ") {
 		t.Fatalf("calls %q", b.calls)
-	}
-	b.wantPinned(t, 0)
-	if n := len(b.cmds[0].ExtraFiles); n != 1 {
-		t.Fatalf("cp must get the held docroot as fd 3, got %d extra files", n)
 	}
 	snap := b.aliceDoc + ".pre-refresh-" + stamp
 	if fi, err := os.Lstat(snap); err != nil || !fi.IsDir() {
@@ -306,7 +303,7 @@ func TestMigrationRefreshBackup_NeverWritesThroughALink(t *testing.T) {
 }
 
 // A link at the snapshot's name, made before the backup or swapped in while
-// cp runs, is never copied into.
+// the dump runs, is never copied into.
 func TestMigrationRefreshBackup_TheSnapshotIsTheFolderItMade(t *testing.T) {
 	const stamp = "20261106-120001"
 	t.Run("a link already at the name", func(t *testing.T) {
@@ -321,12 +318,12 @@ func TestMigrationRefreshBackup_TheSnapshotIsTheFolderItMade(t *testing.T) {
 			t.Fatalf("the link target got %d entries", len(ents))
 		}
 	})
-	t.Run("swapped for a link while cp runs", func(t *testing.T) {
+	t.Run("swapped for a link after the copy", func(t *testing.T) {
 		b := newRefreshBox(t)
 		out := t.TempDir()
 		snap := b.aliceDoc + ".pre-refresh-" + stamp
 		b.onExec = func(name string) string {
-			if name != "cp" {
+			if name != "mysqldump" {
 				return ""
 			}
 			if err := os.Rename(snap, snap+".moved"); err != nil {
@@ -335,17 +332,55 @@ func TestMigrationRefreshBackup_TheSnapshotIsTheFolderItMade(t *testing.T) {
 			if err := os.Symlink(out, snap); err != nil {
 				t.Fatal(err)
 			}
-			return "echo copied > marker"
+			return "true"
+		}
+		if err := os.WriteFile(filepath.Join(b.aliceDoc, "index.php"), []byte("<?php"), 0o644); err != nil {
+			t.Fatal(err)
 		}
 		err := b.call(t, migrationRefreshBackupHandler, map[string]string{"docroot": b.aliceDoc, "os_user": "alice", "db_name": "alice_wp", "stamp": stamp})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if ents, _ := os.ReadDir(out); len(ents) != 0 {
-			t.Fatalf("cp followed the link: %d entries", len(ents))
+			t.Fatalf("the swapped link got %d entries", len(ents))
 		}
-		if body, _ := os.ReadFile(filepath.Join(snap+".moved", "marker")); string(body) != "copied\n" {
-			t.Fatalf("cp did not run in the folder it made: %q", body)
+		if body, _ := os.ReadFile(filepath.Join(snap+".moved", "index.php")); string(body) != "<?php" {
+			t.Fatalf("the copy is not in the folder it made: %q", body)
+		}
+	})
+	t.Run("swapped for a link during the copy", func(t *testing.T) {
+		b := newRefreshBox(t)
+		out := t.TempDir()
+		snap := b.aliceDoc + ".pre-refresh-" + stamp
+		if err := os.MkdirAll(filepath.Join(b.aliceDoc, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(b.aliceDoc, "sub", "index.php"), []byte("<?php"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		first := true
+		beforeLinkDescend = func(int, string) {
+			if !first {
+				return
+			}
+			first = false
+			if err := os.Rename(snap, snap+".moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(out, snap); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { beforeLinkDescend = nil })
+		err := b.call(t, migrationRefreshBackupHandler, map[string]string{"docroot": b.aliceDoc, "os_user": "alice", "db_name": "alice_wp", "stamp": stamp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ents, _ := os.ReadDir(out); len(ents) != 0 {
+			t.Fatalf("the swapped link got %d entries", len(ents))
+		}
+		if body, _ := os.ReadFile(filepath.Join(snap+".moved", "sub", "index.php")); string(body) != "<?php" {
+			t.Fatalf("the copy is not in the folder it made: %q", body)
 		}
 	})
 	t.Run("a docroot straight in the home", func(t *testing.T) {
@@ -424,6 +459,25 @@ func TestResolveRefreshTenant_AcceptsAPleskSlugUser(t *testing.T) {
 	for _, bad := range []string{"_lead", "Shop_example", "shop.example", "shop/example"} {
 		if _, err := resolveRefreshTenant(bad); err == nil || err.Error() != "invalid os_user" {
 			t.Errorf("resolveRefreshTenant(%q) = %v, want invalid os_user", bad, err)
+		}
+	}
+}
+
+// A cancelled context stops the snapshot and the folder it made is removed.
+func TestMigrationRefreshBackup_ACancelledContextLeavesNoSnapshot(t *testing.T) {
+	b := newRefreshBox(t)
+	const stamp = "20261106-120002"
+	raw, _ := json.Marshal(map[string]string{"docroot": b.aliceDoc, "os_user": "alice", "db_name": "alice_wp", "stamp": stamp})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := migrationRefreshBackupHandler(ctx, raw)
+	// csInternal flattens the cause to text.
+	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("want a cancelled error, got %v", err)
+	}
+	for _, p := range []string{b.aliceDoc + ".pre-refresh-" + stamp, filepath.Join(filepath.Dir(b.aliceDoc), "pre-refresh-"+stamp+".sql")} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s must be gone: %v", p, err)
 		}
 	}
 }

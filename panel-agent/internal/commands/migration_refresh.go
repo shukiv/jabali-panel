@@ -190,7 +190,7 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	//     anything already at its name, a link included, and the tenant can't
 	//     put anything inside it;
 	//   - the dump is created new (O_EXCL, O_NOFOLLOW);
-	//   - cp copies the held docroot into the held snapshot folder.
+	//   - linkTree links the held docroot into the held snapshot folder.
 	parent, err := t.scope.OpenDirInScope(filepath.Dir(docroot))
 	if err != nil {
 		return nil, csInvalidArg("docroot's folder: " + err.Error())
@@ -229,18 +229,14 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	}
 	f := os.NewFile(uintptr(fd), dumpPath)
 	defer f.Close()
-	// The held docroot is the child's fd 3.
-	cp := execCommandContext(ctx, "cp", "-al", "--", "/proc/self/fd/3/.", ".")
-	cp.ExtraFiles = []*os.File{src}
-	cp.Dir = fdDir(snap)
 	// Undo on failure, with its own context: ctx may be what just ran out.
 	undo := func() {
 		_ = unix.Unlinkat(pfd, dumpName, 0)
 		_ = t.scope.RemoveAllInScope(context.Background(), snapshot)
 	}
-	if out, cErr := cp.CombinedOutput(); cErr != nil {
+	if lErr := linkTree(ctx, int(src.Fd()), int(snap.Fd())); lErr != nil {
 		undo()
-		return nil, csInternal("docroot snapshot", fmt.Errorf("%v: %s", cErr, string(out)))
+		return nil, csInternal("docroot snapshot", lErr)
 	}
 	dump := execCommandContext(ctx, "mysqldump", "--single-transaction", "--quick", "--lock-tables=0", "--", p.DBName)
 	dump.Stdout = f
