@@ -6,7 +6,7 @@
 //	/proc/self/exe backup-nsexec --root <dir> -- restic <args...>
 //
 // in a new mount namespace. The helper (RunBackupNSExec) binds <dir> over
-// itself with MOUNT_ATTR_NOSYMFOLLOW, checks the result in
+// itself with MOUNT_ATTR_NOSYMFOLLOW, checks the result (found by mount id) in
 // /proc/self/mountinfo and execs restic. lstat and readlink still work on that
 // mount, so restic records links as links; it only cannot walk through one.
 // Everything else restic needs (binary, repository, cache, credentials,
@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -139,11 +140,17 @@ func RunBackupNSExec(args []string) int {
 	if err := mountNosymfollow(root); err != nil {
 		return nsexecFail(err)
 	}
+	// The topmost mount at root is now the new copy; its id picks the
+	// mountinfo entries to check, whatever path mountinfo prints for them.
+	mntID, err := mountID(root)
+	if err != nil {
+		return nsexecFail(err)
+	}
 	mi, err := os.ReadFile(nsexecMountinfo)
 	if err != nil {
 		return nsexecFail(fmt.Errorf("read mountinfo: %w", err))
 	}
-	if err := verifyNosymfollow(mi, root); err != nil {
+	if err := verifyNosymfollow(mi, mntID); err != nil {
 		return nsexecFail(err)
 	}
 	err = syscall.Exec(abs, append([]string{bin}, binArgs...), os.Environ())
@@ -199,7 +206,7 @@ func validateNSExecRoot(root string) error {
 		return fmt.Errorf("root %q is not a clean absolute path", root)
 	}
 	dir, base := filepath.Dir(root), filepath.Base(root)
-	home := dir == "/home" && backupUsernameRE.MatchString(base)
+	home := dir == backupHomeRoot && backupUsernameRE.MatchString(base)
 	app := dir == dockerAppDataRoot && dockerAppSlugRE.MatchString(base)
 	if !home && !app {
 		return fmt.Errorf("root %q is neither an account home nor an app data dir", root)
@@ -276,11 +283,13 @@ func mountAPIError(op, root string, err error) error {
 	return fmt.Errorf("%s %s: %w", op, root, err)
 }
 
-// mountinfoEntry is one /proc/self/mountinfo line: the mount point (field 5)
-// and the per-mount options (field 6).
+// mountinfoEntry is one /proc/self/mountinfo line: the mount id (field 1),
+// its parent's id (field 2), the mount point (field 5) and the per-mount
+// options (field 6).
 type mountinfoEntry struct {
-	point string
-	opts  []string
+	id, parent uint64
+	point      string
+	opts       []string
 }
 
 func parseMountinfo(mi []byte) ([]mountinfoEntry, error) {
@@ -293,35 +302,90 @@ func parseMountinfo(mi []byte) ([]mountinfoEntry, error) {
 		if len(f) < 6 {
 			return nil, fmt.Errorf("malformed mountinfo line %q", line)
 		}
+		id, err := strconv.ParseUint(f[0], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("malformed mountinfo line %q: mount id: %w", line, err)
+		}
+		parent, err := strconv.ParseUint(f[1], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("malformed mountinfo line %q: parent id: %w", line, err)
+		}
 		// unescapeMountinfo is in ftp_account_jail.go.
-		out = append(out, mountinfoEntry{point: unescapeMountinfo(f[4]), opts: strings.Split(f[5], ",")})
+		out = append(out, mountinfoEntry{id: id, parent: parent, point: unescapeMountinfo(f[4]), opts: strings.Split(f[5], ",")})
 	}
 	return out, nil
 }
 
-// verifyNosymfollow requires a mount at root, and nosymfollow on every mount
-// at root or under it.
-func verifyNosymfollow(mi []byte, root string) error {
+// verifyNosymfollow requires the mount with id mntID, and every mount below
+// it (parent chain reaching mntID), to have nosymfollow. It compares ids, not
+// paths: mountinfo shows resolved paths and still lists mounts the new one
+// shadows, and neither matters here.
+func verifyNosymfollow(mi []byte, mntID uint64) error {
 	entries, err := parseMountinfo(mi)
 	if err != nil {
 		return err
 	}
-	found := false
+	byID := make(map[uint64]mountinfoEntry, len(entries))
 	for _, e := range entries {
-		if e.point != root && !strings.HasPrefix(e.point, root+"/") {
-			continue
+		if _, dup := byID[e.id]; dup {
+			return fmt.Errorf("mountinfo lists mount id %d twice", e.id)
 		}
-		if e.point == root {
-			found = true
+		byID[e.id] = e
+	}
+	top, ok := byID[mntID]
+	if !ok {
+		return fmt.Errorf("no mount with id %d", mntID)
+	}
+	if !hasMountOpt(top.opts, "nosymfollow") {
+		return fmt.Errorf("mount at %s lacks nosymfollow", top.point)
+	}
+	for _, e := range entries {
+		below, err := mountBelow(byID, e, mntID)
+		if err != nil {
+			return err
 		}
-		if !hasMountOpt(e.opts, "nosymfollow") {
+		if below && !hasMountOpt(e.opts, "nosymfollow") {
 			return fmt.Errorf("mount at %s lacks nosymfollow", e.point)
 		}
 	}
-	if !found {
-		return fmt.Errorf("no mount at %s", root)
-	}
 	return nil
+}
+
+// mountBelow reports whether e's parent chain reaches mntID. A chain that
+// loops is an error.
+func mountBelow(byID map[uint64]mountinfoEntry, e mountinfoEntry, mntID uint64) (bool, error) {
+	seen := map[uint64]bool{e.id: true}
+	for cur := e; ; {
+		if cur.parent == mntID {
+			return true, nil
+		}
+		next, ok := byID[cur.parent]
+		if !ok {
+			return false, nil
+		}
+		if seen[next.id] {
+			return false, fmt.Errorf("mountinfo parent chain of %s loops", e.point)
+		}
+		seen[next.id] = true
+		cur = next
+	}
+}
+
+// mountID returns the kernel mount id of the topmost mount at root.
+func mountID(root string) (uint64, error) {
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, fmt.Errorf("open %s: %w", root, err)
+	}
+	defer unix.Close(fd)
+	var stx unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &stx); err != nil {
+		return 0, fmt.Errorf("statx %s: %w", root, err)
+	}
+	if stx.Mask&unix.STATX_MNT_ID == 0 {
+		return 0, fmt.Errorf("kernel does not report the mount id of %s", root)
+	}
+	return stx.Mnt_id, nil
 }
 
 func hasMountOpt(opts []string, want string) bool {
