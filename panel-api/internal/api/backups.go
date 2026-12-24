@@ -517,6 +517,31 @@ func normalizeBackupContent(c string) string {
 	return c
 }
 
+// validBackupFolders checks the folder picks of a folders backup: the agent
+// repeats these checks and is the authority, this refuses an obviously bad
+// list before a job exists.
+func validBackupFolders(folders []string) (string, bool) {
+	if len(folders) > 100 {
+		return "at most 100 folders", false
+	}
+	for _, f := range folders {
+		if f == "" || len(f) > 4096 {
+			return "each folder must be 1-4096 bytes", false
+		}
+		for _, r := range f {
+			if r < 0x20 || r == 0x7f {
+				return "a folder has a control character", false
+			}
+		}
+		for _, part := range strings.Split(f, "/") {
+			if part == ".." {
+				return "a folder has a '..' component", false
+			}
+		}
+	}
+	return "", true
+}
+
 func validBackupCompression(c string) bool {
 	switch c {
 	case "", "off", "auto", "max":
@@ -546,6 +571,10 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 	}
 	if !validBackupContent(req.Content) || !validBackupCompression(req.Compression) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "invalid_option", "detail": "content must be full/files/database/folders; compression must be off/auto/max"})
+		return
+	}
+	if detail, ok := validBackupFolders(req.Folders); !ok {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": "error", "error": "invalid_folders", "detail": detail})
 		return
 	}
 	dest, derr := h.resolveDest(c, req.DestinationID)
@@ -2088,6 +2117,10 @@ func (h *meBackupHandler) create(c *gin.Context) {
 	}
 	if !validBackupContent(req.Content) || !validBackupCompression(req.Compression) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "invalid_option", "detail": "content must be full/files/database/folders; compression must be off/auto/max"})
+		return
+	}
+	if detail, ok := validBackupFolders(req.Folders); !ok {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": "error", "error": "invalid_folders", "detail": detail})
 		return
 	}
 	// GH #454: resolve + gate the backup destination. The package's allowed
