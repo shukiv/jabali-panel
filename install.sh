@@ -10918,14 +10918,35 @@ ensure_ssh_deny_group() {
 }
 
 # ensure_sftp_sshd_dropin — update-path converger for jabali-sftp.conf
-# (install_sftp_sshd_config runs on fresh install only). On a sshd -t failure
-# the PREVIOUS file is restored, never deleted: removing it drops the SFTP
-# chroot for every jabali-sftp member.
+# (install_sftp_sshd_config runs on fresh install only). The file is MANAGED:
+# system.set_ssh_config rewrites it with the admin's PasswordAuthentication
+# choice, so it is edited IN PLACE (one line inserted) and never replaced by
+# the static template. Absent file: nothing to do (fresh install writes it).
+# On a sshd -t failure the previous content is put back, never deleted:
+# removing the file drops the SFTP chroot for every jabali-sftp member.
 ensure_sftp_sshd_dropin() {
-  local src="${REPO_DIR:-/opt/jabali-panel}/install/ssh/jabali-sftp.conf"
-  local dst=/etc/ssh/sshd_config.d/jabali-sftp.conf
-  [[ -f "$src" ]] || return 0
-  _install_sshd_dropin "$src" "$dst" && _ok "SFTP sshd drop-in current"
+  local dst=/etc/ssh/sshd_config.d/jabali-sftp.conf prev new
+  [[ -f "$dst" ]] || return 0
+  if awk '/^Match /{m=($0=="Match Group jabali-sftp")} m && /^[[:space:]]*AllowStreamLocalForwarding[[:space:]]/{f=1} END{exit !f}' "$dst"; then
+    return 0
+  fi
+  prev="$(mktemp)"; new="$(mktemp)"
+  cp -p "$dst" "$prev"
+  awk '/^Match /{m=($0=="Match Group jabali-sftp")} {print} m && !d && /^[[:space:]]*AllowTcpForwarding[[:space:]]+no[[:space:]]*$/{print "    AllowStreamLocalForwarding no"; d=1}' "$dst" >"$new"
+  if cmp -s "$new" "$dst"; then
+    rm -f "$prev" "$new"
+    return 0
+  fi
+  cat "$new" >"$dst"
+  if ! sshd -t 2>/dev/null; then
+    cat "$prev" >"$dst"
+    rm -f "$prev" "$new"
+    _warn "sshd -t rejected $dst — previous content restored"
+    return 0
+  fi
+  rm -f "$prev" "$new"
+  _sshd_reload_for_dropin || _warn "updated $dst but sshd reload failed — applies on next sshd restart"
+  _ok "SFTP sshd drop-in: AllowStreamLocalForwarding no added"
   return 0
 }
 

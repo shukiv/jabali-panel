@@ -85,13 +85,33 @@ echo "# stale" >"$dst_deny"; SSHD_T_RC=1 run_deny
 rm -f "$dst_deny"; SSHD_T_RC=1 run_deny
 [[ ! -e "$dst_deny" ]] || { echo "FAIL: rejected deny drop-in left behind"; fail=1; }
 
-# SFTP: old content, sshd -t fails -> old content restored, NOT deleted.
-echo "# old sftp conf" >"$dst_sftp"; SSHD_T_RC=1 run_sftp
-[[ "$(cat "$dst_sftp" 2>/dev/null)" == "# old sftp conf" ]] || { echo "FAIL: jabali-sftp.conf not restored (deleting it drops the SFTP chroot)"; fail=1; }
-# SFTP: sshd -t passes -> new content, reload attempted.
+# SFTP: the file is managed (admin's PasswordAuthentication choice), so the
+# converger edits it in place and never copies the static template over it.
+cat >"$dst_sftp" <<'FIXTURE'
+Match Group jabali-sftp
+    ForceCommand internal-sftp
+    AllowTcpForwarding no
+    X11Forwarding no
+    PasswordAuthentication yes
+    KbdInteractiveAuthentication yes
+FIXTURE
+cp "$dst_sftp" "$tmpdir/sftp.orig"
+# sshd -t fails -> previous content restored byte for byte.
+: >"$log"; SSHD_T_RC=1 run_sftp
+cmp -s "$tmpdir/sftp.orig" "$dst_sftp" || { echo "FAIL: jabali-sftp.conf not restored after sshd -t failure"; fail=1; }
+# sshd -t passes -> line added, nothing else touched, reload attempted.
 : >"$log"; SSHD_T_RC=0 run_sftp
-cmp -s "$sftp" "$dst_sftp" || { echo "FAIL: jabali-sftp.conf not updated"; fail=1; }
+grep -qE '^    AllowStreamLocalForwarding no$' "$dst_sftp" || { echo "FAIL: AllowStreamLocalForwarding no not added"; fail=1; }
+grep -qE '^    PasswordAuthentication yes$' "$dst_sftp" || { echo "FAIL: admin PasswordAuthentication yes was changed"; fail=1; }
+diff <(grep -v AllowStreamLocalForwarding "$dst_sftp") "$tmpdir/sftp.orig" >/dev/null || { echo "FAIL: converger touched more than one line"; fail=1; }
 grep -q 'systemctl reload' "$log" || { echo "FAIL: no reload after sftp drop-in change"; fail=1; }
+# Second run is a no-op (no reload, no change).
+cp "$dst_sftp" "$tmpdir/sftp.after"; : >"$log"; SSHD_T_RC=0 run_sftp
+cmp -s "$tmpdir/sftp.after" "$dst_sftp" || { echo "FAIL: second run changed the file"; fail=1; }
+if grep -q 'systemctl reload' "$log"; then echo "FAIL: second run reloaded sshd"; fail=1; fi
+# Absent file: nothing created.
+rm -f "$dst_sftp"; SSHD_T_RC=0 run_sftp
+[[ ! -e "$dst_sftp" ]] || { echo "FAIL: converger created jabali-sftp.conf (fresh install owns that)"; fail=1; }
 
 # --- 5. Both install paths call the convergers. ---
 main_src=$(awk '/^main\(\) \{$/,/^\}$/' install.sh)
