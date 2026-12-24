@@ -160,6 +160,8 @@ There is no `jabali` command for this: only `install.sh --uninstall`.
 ## Known good install paths
 
 - KVM / QEMU on a clean Debian 13 cloud image — works.
+- Proxmox VE (KVM) guest — works.
+- Xen HVM guest (XCP-ng) — works.
 - LXC unprivileged — not supported (cgroup v2 host requirements).
 - LXD privileged on a recent host — works.
 - Docker / nspawn — not supported as the panel host (the panel itself uses systemd-machined for some operations).
