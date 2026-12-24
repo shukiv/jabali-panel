@@ -5,16 +5,20 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
@@ -26,12 +30,19 @@ import (
 // the test binary has this hook; the agent binary never reads the variable.
 const nsexecTestBinEnv = "JABALI_TEST_NSEXEC_ALLOWED_BIN"
 
+// nsexecTestHomeEnv sets the home parent the child accepts, so the test can
+// root the helper under a parent that is a link. Same rules as above.
+const nsexecTestHomeEnv = "JABALI_TEST_NSEXEC_HOME_ROOT"
+
 // The runner starts /proc/self/exe backup-nsexec. In tests that is this
 // binary: dispatch to the helper before the test framework runs anything.
 func init() {
 	if len(os.Args) > 1 && os.Args[1] == "backup-nsexec" {
 		if b := os.Getenv(nsexecTestBinEnv); b != "" {
 			nsexecAllowedBin = b
+		}
+		if h := os.Getenv(nsexecTestHomeEnv); h != "" {
+			backupHomeRoot = h
 		}
 		os.Exit(RunBackupNSExec(os.Args[2:]))
 	}
@@ -403,7 +414,7 @@ func TestMountinfo_AcceptsRootAndSubmountsWithNosymfollow(t *testing.T) {
 		"90 22 8:1 /home/u /home/u rw,nosuid,nodev,nosymfollow,relatime - ext4 /dev/sda1 rw\n" +
 		"91 90 0:40 / /home/u/sub rw,nosuid,nodev,nosymfollow - tmpfs tmpfs rw\n" +
 		`92 90 0:41 / /home/u/a\040b rw,nosymfollow - tmpfs tmpfs rw` + "\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err != nil {
+	if err := verifyNosymfollow([]byte(mi), 90); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -412,49 +423,107 @@ func TestMountinfo_RefusesSubmountWithoutNosymfollow(t *testing.T) {
 	mi := miBase +
 		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
 		"91 90 0:40 / /home/u/sub rw,nosuid,nodev - tmpfs tmpfs rw\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err == nil || !strings.Contains(err.Error(), "/home/u/sub") {
+	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "/home/u/sub") {
 		t.Fatalf("err = %v", err)
 	}
-	// An escaped mount point is compared unescaped.
+	// An escaped mount point is named unescaped.
 	mi = miBase +
 		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
 		`91 90 0:40 / /home/u/a\040b rw - tmpfs tmpfs rw` + "\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err == nil || !strings.Contains(err.Error(), "/home/u/a b") {
+	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "/home/u/a b") {
 		t.Fatalf("escaped: err = %v", err)
 	}
-}
-
-func TestMountinfo_RefusesRootMountWithoutNosymfollow(t *testing.T) {
-	// The original mount shadowed by the new one still lacks the flag.
-	mi := miBase +
-		"80 22 8:2 / /home/u rw,relatime - ext4 /dev/sda2 rw\n" +
-		"90 22 8:2 / /home/u rw,nosymfollow - ext4 /dev/sda2 rw\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err == nil {
-		t.Fatal("a mount at root without nosymfollow was accepted")
+	// A grandchild counts too.
+	mi = miBase +
+		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
+		"91 90 0:40 / /home/u/sub rw,nosymfollow - tmpfs tmpfs rw\n" +
+		"92 91 0:41 / /home/u/sub/deep rw - tmpfs tmpfs rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "/home/u/sub/deep") {
+		t.Fatalf("grandchild: err = %v", err)
 	}
 }
 
-func TestMountinfo_RefusesNoRootMount(t *testing.T) {
-	if err := verifyNosymfollow([]byte(miBase), "/home/u"); err == nil || !strings.Contains(err.Error(), "no mount at /home/u") {
+func TestMountinfo_RefusesTopMountWithoutNosymfollow(t *testing.T) {
+	mi := miBase + "90 22 8:2 / /home/u rw,relatime - ext4 /dev/sda2 rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "/home/u lacks nosymfollow") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func TestMountinfo_SiblingPrefixIsNotRoot(t *testing.T) {
-	mi := miBase + "90 22 8:1 /home/u2 /home/u2 rw,relatime - ext4 /dev/sda1 rw\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err == nil || !strings.Contains(err.Error(), "no mount at") {
-		t.Fatalf("a sibling mount counted as root: %v", err)
+func TestMountinfo_RefusesMissingMountID(t *testing.T) {
+	if err := verifyNosymfollow([]byte(miBase), 90); err == nil || !strings.Contains(err.Error(), "no mount with id 90") {
+		t.Fatalf("err = %v", err)
 	}
-	mi += "91 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err != nil {
-		t.Fatalf("a sibling without nosymfollow refused root: %v", err)
+}
+
+// A root that is already a mount point, or holds mounts, leaves the shadowed
+// originals in mountinfo without the flag. Only the new copy and what hangs
+// under it count.
+const miShadow = "1912 324 0:50 / /d rw - tmpfs tmpfs rw\n" +
+	"1913 1912 0:51 / /d/sub rw - tmpfs tmpfs rw\n" +
+	"1914 1912 0:50 / /d rw,nosymfollow - tmpfs tmpfs rw\n" +
+	"1915 1914 0:51 / /d/sub rw,nosymfollow - tmpfs tmpfs rw\n"
+
+func TestMountinfo_IgnoresShadowedOriginals(t *testing.T) {
+	if err := verifyNosymfollow([]byte(miBase+miShadow), 1914); err != nil {
+		t.Fatalf("shadowed originals refused the new copy: %v", err)
+	}
+	mi := miBase + miShadow + "1916 1914 0:52 / /d/sub2 rw - tmpfs tmpfs rw\n"
+	if err := verifyNosymfollow([]byte(mi), 1914); err == nil || !strings.Contains(err.Error(), "/d/sub2") {
+		t.Fatalf("child of the new copy without nosymfollow: %v", err)
+	}
+}
+
+func TestMountinfo_IgnoresSiblingTree(t *testing.T) {
+	mi := miBase +
+		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
+		"95 22 8:1 /home/v /home/v rw - ext4 /dev/sda1 rw\n" +
+		"96 95 0:40 / /home/v/sub rw - tmpfs tmpfs rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err != nil {
+		t.Fatalf("a sibling tree without nosymfollow refused root: %v", err)
+	}
+}
+
+// The kernel prints the root of a mount tree as its own parent.
+func TestMountinfo_SelfParentIsTreeTopNotLoop(t *testing.T) {
+	mi := "20 20 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n" +
+		"90 20 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
+		"91 90 0:40 / /home/u/sub rw,nosymfollow - tmpfs tmpfs rw\n" +
+		"95 20 8:1 /home/v /home/v rw - ext4 /dev/sda1 rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err != nil {
+		t.Fatalf("self-parent root or sibling refused: %v", err)
+	}
+}
+
+func TestMountinfo_RefusesParentLoop(t *testing.T) {
+	mi := miBase +
+		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
+		"70 71 0:40 / /x rw,nosymfollow - tmpfs tmpfs rw\n" +
+		"71 70 0:41 / /y rw,nosymfollow - tmpfs tmpfs rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "loops") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestMountinfo_RefusesMalformedLine(t *testing.T) {
-	mi := miBase + "90 22 8:1 /home/u\n"
-	if err := verifyNosymfollow([]byte(mi), "/home/u"); err == nil {
-		t.Fatal("malformed line accepted")
+	for _, bad := range []string{
+		"90 22 8:1 /home/u\n",
+		"x 22 8:1 / /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n",
+		"90 y 8:1 / /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n",
+	} {
+		if err := verifyNosymfollow([]byte(miBase+bad), 90); err == nil {
+			t.Fatalf("malformed line accepted: %q", bad)
+		}
+	}
+}
+
+func TestMountID_ReportsARealMount(t *testing.T) {
+	id, err := mountID(t.TempDir())
+	if err != nil {
+		t.Skipf("statx unavailable here: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("mount id 0")
 	}
 }
 
@@ -609,6 +678,34 @@ func TestNSExecIntegration_NosymfollowMount(t *testing.T) {
 		t.Fatalf("dump f: %q %v", content, err)
 	}
 
+	t.Run("root under a linked parent", func(t *testing.T) {
+		base := t.TempDir()
+		must(os.Mkdir(filepath.Join(base, "real"), 0o755))
+		must(os.Mkdir(filepath.Join(base, "real", "u"), 0o711))
+		must(os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "home")))
+		lroot := filepath.Join(base, "home", "u")
+		if err := nsexecShapeBackup(lroot, []string{nsexecTestHomeEnv + "=" + filepath.Join(base, "home")}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("root and a folder in it are mount points", func(t *testing.T) {
+		mroot := "/home/jabali-nsm" + hex.EncodeToString(rnd)
+		must(os.Mkdir(mroot, 0o711))
+		t.Cleanup(func() { _ = os.Remove(mroot) })
+		prep := func() error {
+			if err := unix.Mount("tmpfs", mroot, "tmpfs", 0, ""); err != nil {
+				return err
+			}
+			if err := os.Mkdir(filepath.Join(mroot, "sub"), 0o755); err != nil {
+				return err
+			}
+			return unix.Mount("tmpfs", filepath.Join(mroot, "sub"), "tmpfs", 0, "")
+		}
+		if err := nsexecShapeBackup(mroot, nil, prep); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	// Nothing leaked into this process's mount namespace.
 	mi, err := os.ReadFile("/proc/self/mountinfo")
 	must(err)
@@ -619,4 +716,93 @@ func TestNSExecIntegration_NosymfollowMount(t *testing.T) {
 			t.Fatalf("mount at %s leaked into the parent namespace", e.point)
 		}
 	}
+}
+
+// nsexecShapeBackup backs mroot up through the helper and checks the links
+// inside stay links and nothing outside is read. prep, if set, runs first in a
+// mount namespace of its own (its mounts never reach the host) and the
+// backup starts from that same thread, so the helper sees the mounts.
+func nsexecShapeBackup(mroot string, env []string, prep func() error) error {
+	outside, err := os.MkdirTemp("", "nst-outside")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(outside)
+	if err := os.WriteFile(filepath.Join(outside, "marker"), []byte("nst-marker-content"), 0o644); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "nst-repo")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	done := make(chan error, 1)
+	go func() {
+		// The thread is never unlocked, so Go ends it with the goroutine
+		// and its namespace goes with it.
+		runtime.LockOSThread()
+		done <- func() error {
+			ctx := context.Background()
+			dirs := []string{mroot}
+			if prep != nil {
+				if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+					return fmt.Errorf("unshare: %w", err)
+				}
+				if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+					return fmt.Errorf("make / private: %w", err)
+				}
+				if err := prep(); err != nil {
+					return fmt.Errorf("prep: %w", err)
+				}
+				dirs = append(dirs, filepath.Join(mroot, "sub"))
+			}
+			for _, d := range dirs {
+				if err := os.WriteFile(filepath.Join(d, "f"), []byte("file-f"), 0o644); err != nil {
+					return err
+				}
+				if err := os.Symlink(outside, filepath.Join(d, "lnk")); err != nil {
+					return err
+				}
+			}
+			pw := filepath.Join(tmp, "pw")
+			if err := os.WriteFile(pw, []byte("nst-test-password\n"), 0o600); err != nil {
+				return err
+			}
+			cfg := backup.ResticConfig{
+				Repo:         filepath.Join(tmp, "repo"),
+				PasswordFile: pw,
+				ExtraEnv:     append([]string{"RESTIC_CACHE_DIR=" + filepath.Join(tmp, "cache")}, env...),
+			}
+			plain := backup.New(cfg)
+			if err := plain.Init(ctx); err != nil {
+				return err
+			}
+			sum, err := nosymfollowClient(cfg, mroot).Backup(ctx, backup.BackupOpts{Paths: []string{mroot}})
+			if err != nil {
+				return fmt.Errorf("restic backup through the helper: %w", err)
+			}
+			var want []string
+			for _, d := range dirs {
+				want = append(want, d+"/f", d+"/lnk", d+"/lnk/marker")
+			}
+			nodes, err := plain.LsPaths(ctx, sum.SnapshotID, want)
+			if err != nil {
+				return err
+			}
+			types := map[string]string{}
+			for _, n := range nodes {
+				types[n.Path] = n.Type
+			}
+			for _, d := range dirs {
+				if types[d+"/f"] != "file" || types[d+"/lnk"] != "symlink" {
+					return fmt.Errorf("snapshot nodes = %v", types)
+				}
+				if _, ok := types[d+"/lnk/marker"]; ok {
+					return fmt.Errorf("snapshot holds %s/lnk/marker, read through a link", d)
+				}
+			}
+			return nil
+		}()
+	}()
+	return <-done
 }
