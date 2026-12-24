@@ -20,6 +20,7 @@ import { SupportChatBanner } from "./SupportChatBanner";
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
 const mockPatch = apiClient.patch as ReturnType<typeof vi.fn>;
 
+const KEY = "jabali:support-chat-notice-dismissed";
 const TITLE = 'New: "Ask Jabali" AI support chat';
 
 const renderBanner = (settings: object) => {
@@ -37,7 +38,10 @@ const renderBanner = (settings: object) => {
 const off = { support_chat_admin: false, support_chat_clients: false, support_chat_notice_dismissed: false };
 
 describe("SupportChatBanner", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
 
   it("tells admins about the chat while it is off, with a way to the settings", async () => {
     renderBanner(off);
@@ -76,6 +80,40 @@ describe("SupportChatBanner", () => {
       </QueryClientProvider>,
     );
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it("renders nothing when this browser remembers the close", async () => {
+    window.localStorage.setItem(KEY, "1");
+    renderBanner(off);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it("closing it also remembers that in this browser", async () => {
+    mockPatch.mockResolvedValue({ data: {} });
+    renderBanner(off);
+    await screen.findByText(TITLE);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(window.localStorage.getItem(KEY)).toBe("1");
+  });
+
+  it("a failed save says so and the banner stays closed after a reload", async () => {
+    mockPatch.mockRejectedValue(new Error("403"));
+    const first = renderBanner(off);
+    await screen.findByText(TITLE);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Couldn't save that the banner was closed for every admin. It stays closed in this browser.",
+      ),
+    );
+    first.unmount();
+    // The server still says "not dismissed".
+    renderBanner(off);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(TITLE)).toBeNull();
   });

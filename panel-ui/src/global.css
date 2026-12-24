@@ -417,3 +417,11 @@ body.imp-active .ant-drawer .ant-drawer-content {
 .tenant-sidebar.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item {
   padding-inline-start: 24px !important;
 }
+
+/* antd renders a Table's empty placeholder (our emptyText + CTA) under the
+ * spinner for the whole first load, so "No X yet" flashes before the rows
+ * arrive. Hide it while the table's Spin is spinning; the row height
+ * stays, so nothing jumps when the data lands. */
+.ant-spin-spinning .ant-table-placeholder > td {
+  visibility: hidden;
+}

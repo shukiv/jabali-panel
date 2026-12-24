@@ -214,8 +214,10 @@ export const AdminBackupsPage = () => {
   const runOwnerLabel = (r: BackupRun): string =>
     r.user_id ? ownerLabel(r.kind, r.user_id) : runScopeSummary(r.total, r.accounts ?? 0) || "System";
 
-  const reload = async () => {
-    setLoading(true);
+  // silent = the background poll: no spinner, and no error toast (a flaky
+  // network would otherwise toast every 3-8 s); the last data stays shown.
+  const reload = async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const resp = await apiClient.get<RunsEnvelope>(
         "/admin/backup-runs?page_size=1000",
@@ -252,9 +254,9 @@ export const AdminBackupsPage = () => {
         });
       }
     } catch (err) {
-      feedback.message.error(extractApiError(err, "Load failed"));
+      if (!silent) feedback.message.error(extractApiError(err, "Load failed"));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -271,7 +273,7 @@ export const AdminBackupsPage = () => {
     if (activeTab !== "backups") return;
     const interval = hasActive ? 3000 : 8000;
     const t = window.setInterval(() => {
-      void reload();
+      void reload({ silent: true });
     }, interval);
     return () => window.clearInterval(t);
   }, [activeTab, hasActive]);
