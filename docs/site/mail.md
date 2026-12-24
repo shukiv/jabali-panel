@@ -383,6 +383,10 @@ Stalwart signs in to its admin interface with OAuth, and it recognises that inte
 
 Signing in shows Stalwart's consent screen for Jabali WebAdmin: allow it. Only the admin interface (`/admin`) is set up on this port, not Stalwart's account portal (`/account`).
 
+## Stalwart's memory
+
+Jabali caps Stalwart's memory with a systemd drop-in, `/etc/systemd/system/jabali-stalwart.service.d/20-jabali-memory.conf`: `MemoryHigh` is a quarter of the server's RAM (512 MiB to 4 GiB) and `MemoryMax` two fifths (768 MiB to 6 GiB). Stalwart's caches are sized to fit: its message caches share 35% of `MemoryHigh`, never more than Stalwart's defaults, and its RocksDB block cache (`cacheSize` in `/etc/stalwart/config.json`) and `maxBufferedMemory` get an eighth and a quarter of the lowest memory limit on Stalwart's service, the proportions Stalwart uses itself. `jabali update` sets these again every time, so a value changed by hand in Stalwart is replaced at the next update. On a server whose Stalwart has no default domain yet, `maxBufferedMemory` is left to Stalwart, which sizes it from the same limit.
+
 ## Moving to Stalwart 1.0
 
 Stalwart 1.0 can't open a 0.16 mail store. So `jabali update` moves a server from 0.16 to 1.0 by copying the data with Stalwart's migration tool:
