@@ -389,6 +389,14 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 			})
 			continue
 		}
+		if st.Name == backup.StageHome {
+			if gerr := guardHomeSnapshot(ctx, c, st.SnapshotID); gerr != nil {
+				out.Stages = append(out.Stages, backupRestoreStage{
+					Name: st.Name, Status: backup.StageStatusFailed, Error: gerr.Error(),
+				})
+				continue
+			}
+		}
 		target := filepath.Join(restoreStagingRoot(),
 			req.JobID, st.Name)
 		if err := os.MkdirAll(target, 0o750); err != nil {

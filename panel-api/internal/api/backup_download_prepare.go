@@ -36,6 +36,15 @@ import (
 // always uses restoreUploadDir.
 var downloadPrepMarkerDir = restoreUploadDir
 
+// panelProcessStart marks this panel process. A prepare recorded before it was
+// made by an earlier process, so it is never reused (an update restarts the
+// panel, and the download re-materializes under the current checks).
+var panelProcessStart = time.Now()
+
+// downloadsRoot is where the agent materializes a job's download, one folder
+// per job id. A package var only so tests can redirect it.
+var downloadsRoot = "/var/lib/jabali-backups/downloads"
+
 func downloadPrepMarkerPath(jobID string) string {
 	return filepath.Join(downloadPrepMarkerDir, "dlprep-"+jobID+".json")
 }
@@ -68,6 +77,10 @@ func consumePreparedDir(jobID string) string {
 	}
 	var o downloadPrepOutcome
 	if json.Unmarshal(b, &o) != nil || o.Status != "ready" || o.Path == "" {
+		return ""
+	}
+	if o.TS < panelProcessStart.Unix() || filepath.Clean(o.Path) != filepath.Join(downloadsRoot, jobID) {
+		_ = os.Remove(marker)
 		return ""
 	}
 	fi, serr := os.Stat(o.Path)

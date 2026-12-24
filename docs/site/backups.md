@@ -53,6 +53,12 @@ Admins can enable **opt-in automatic daily local backups for all users**
 is backed up daily to the local destination on a staggered window, giving a
 baseline safety net without configuring a per-user schedule.
 
+## Folder backups
+
+A folder backup saves only the folders picked under the account's home. A picked folder that is a link is saved as the link, not what it points to.
+
+Folder backups made by older versions can't be downloaded or restored: delete them and make them again.
+
 ## system_backup contents
 
 7 stages:

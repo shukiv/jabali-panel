@@ -162,6 +162,9 @@ func packOneJob(ctx context.Context, j fullpkgJob, tmpDir, innerTar string) erro
 	if len(snaps) == 0 {
 		return fmt.Errorf("no snapshots for job %s", j.JobID)
 	}
+	if err := refuseOldHomeSnapshots(snaps); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(tmpDir, 0o750); err != nil {
 		return err
 	}
