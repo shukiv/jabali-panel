@@ -287,6 +287,56 @@ func TestSuspend_CallsSyncFtpHostAccess(t *testing.T) {
 	}
 }
 
+// agentCalled reports whether the recording agent saw method.
+func agentCalled(ag *recordingAgent, method string) bool {
+	for _, c := range ag.calls {
+		if c.method == method {
+			return true
+		}
+	}
+	return false
+}
+
+// A failed sshd re-render never undoes or blocks the suspension: the
+// reconciler converges the FTP access on its next pass.
+func TestSuspend_SshdSyncFailureKeepsTheSuspension(t *testing.T) {
+	users := &fakeSuspendUsers{}
+	ag := &recordingAgent{failOn: map[string]error{"ftpaccount.sshd_sync": errors.New("sshd reload failed")}}
+	d := Deps{Users: users, FtpAccounts: &fakeFtpAccounts{}, Agent: ag}
+	u := &models.User{ID: "u1", Username: strptr("alice")}
+
+	if _, err := Suspend(context.Background(), d, u, "test"); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	if users.setSuspendCalls != 1 || !users.lastSetVal || users.lastSetID != u.ID {
+		t.Errorf("SetSuspended: calls=%d val=%v id=%q, want 1 call (true, %q)", users.setSuspendCalls, users.lastSetVal, users.lastSetID, u.ID)
+	}
+	for _, m := range []string{"user.suspend", "ftpaccount.lock_tenant", "ftpaccount.sshd_sync"} {
+		if !agentCalled(ag, m) {
+			t.Errorf("agent call %q missing", m)
+		}
+	}
+}
+
+func TestUnsuspend_SshdSyncFailureKeepsTheUnsuspension(t *testing.T) {
+	users := &fakeSuspendUsers{}
+	ag := &recordingAgent{failOn: map[string]error{"ftpaccount.sshd_sync": errors.New("sshd reload failed")}}
+	d := Deps{Users: users, FtpAccounts: &fakeFtpAccounts{}, Agent: ag}
+	u := &models.User{ID: "u1", Username: strptr("alice"), Suspended: true}
+
+	if _, err := Unsuspend(context.Background(), d, u); err != nil {
+		t.Fatalf("Unsuspend: %v", err)
+	}
+	if users.setSuspendCalls != 1 || users.lastSetVal || users.lastSetID != u.ID {
+		t.Errorf("SetSuspended: calls=%d val=%v id=%q, want 1 call (false, %q)", users.setSuspendCalls, users.lastSetVal, users.lastSetID, u.ID)
+	}
+	for _, m := range []string{"user.unsuspend", "ftpaccount.sshd_sync"} {
+		if !agentCalled(ag, m) {
+			t.Errorf("agent call %q missing", m)
+		}
+	}
+}
+
 func TestUnsuspend_CallsSyncFtpHostAccess(t *testing.T) {
 	// AC4/AC5: Unsuspend must call SyncFtpHostAccess (which renders sshd_sync)
 	// so the unsuspension's eligibility expansion takes effect immediately.

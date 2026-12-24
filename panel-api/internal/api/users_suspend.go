@@ -29,6 +29,8 @@ func (h *userHandler) suspendDeps() userops.Deps {
 		Resellers:    h.cfg.Resellers,
 		Domains:      h.cfg.Domains,
 		DockerApps:   h.cfg.DockerApps,
+		FtpAccounts:  h.cfg.FtpAccounts,
+		Packages:     h.cfg.Packages,
 		Agent:        h.cfg.Agent,
 		KratosClient: h.cfg.KratosClient,
 		Log:          slog.Default(),

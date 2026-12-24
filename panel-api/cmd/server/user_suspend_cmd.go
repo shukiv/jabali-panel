@@ -45,6 +45,9 @@ func cliSuspendDeps() userops.Deps {
 	// A suspension removes the user's mail app passwords and API keys at
 	// once, like the admin API (the panel's reconciler is the backstop).
 	if sharedDB != nil {
+		// The FTP/SFTP alias sshd re-render a suspend/unsuspend does at once.
+		d.FtpAccounts = repository.NewFtpAccountRepository(sharedDB)
+		d.Packages = repository.NewPackageRepository(sharedDB)
 		d.Suspension = &suspendops.Deps{
 			CronJobs: repository.NewCronJobRepository(sharedDB),
 			DBUsers:  repository.NewDatabaseUserRepository(sharedDB),
