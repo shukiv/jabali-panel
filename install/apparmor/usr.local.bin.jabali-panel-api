@@ -299,6 +299,9 @@ profile jabali-panel flags=(attach_disconnected) {
   /sys/fs/cgroup/system.slice/jabali-panel.service/   r,
   /sys/fs/cgroup/system.slice/jabali-panel.service/** r,
 
+  # cscli lists the hugepage sizes and does without; denied on purpose, not logged.
+  deny /sys/kernel/mm/hugepages/ r,
+
   /proc/                       r,
   /proc/loadavg                r,
   /proc/sys/net/core/somaxconn r,
