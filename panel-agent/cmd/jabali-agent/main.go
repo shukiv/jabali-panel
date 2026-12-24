@@ -64,6 +64,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "git-deploy" {
 		os.Exit(commands.RunGitDeploy(os.Args[2:]))
 	}
+	// Backups read tenant trees through this helper (backup_nosymfollow.go).
+	if len(os.Args) > 1 && os.Args[1] == "backup-nsexec" {
+		os.Exit(commands.RunBackupNSExec(os.Args[2:]))
+	}
 
 	var (
 		socketPath = flag.String("socket", envOr("JABALI_AGENT_SOCKET", defaultSocketPath), "path to the unix socket to listen on")

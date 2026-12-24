@@ -79,6 +79,7 @@ func backupHomeHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, bkInternal("restic config", cerr)
 	}
 	cfg.Compression = req.Compression
+	cfg.Runner = nosymfollowRunner(homePath)
 	c := backup.New(cfg)
 	tags := backup.AccountBackupTags(req.JobID, req.UserID, req.ScheduleID, backup.StageHome)
 
