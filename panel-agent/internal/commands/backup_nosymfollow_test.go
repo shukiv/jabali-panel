@@ -785,7 +785,7 @@ func nsexecShapeBackup(mroot string, env []string, prep func() error) error {
 			for _, d := range dirs {
 				want = append(want, d+"/f", d+"/lnk", d+"/lnk/marker")
 			}
-			nodes, err := plain.LsPaths(ctx, sum.SnapshotID, want)
+			nodes, err := hotfixLsPaths(ctx, cfg, sum.SnapshotID, want)
 			if err != nil {
 				return err
 			}
