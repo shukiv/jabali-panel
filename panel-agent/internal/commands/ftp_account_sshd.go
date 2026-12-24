@@ -197,10 +197,13 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 	// global defaults (keys read from a tenant-writable home, forwarding on),
 	// so it is held in the deny group. Add BEFORE a block goes away; remove
 	// only AFTER the block is written and validated.
-	toDeny, toAllow := ftpSyncDenyPlan(ctx, seen)
-	added, aerr := addAliasesToDenyGroup(ctx, toDeny)
-	if aerr != nil {
-		removeAliasesFromDenyGroup(ctx, added)
+	// A failed sync never takes a deny back: an alias in toDeny has no block in
+	// the desired set, so staying denied fails closed.
+	toDeny, toAllow, perr := ftpSyncDenyPlan(seen)
+	if perr != nil {
+		return nil, perr
+	}
+	if aerr := addAliasesToDenyGroup(ctx, toDeny); aerr != nil {
 		return nil, aerr
 	}
 
@@ -218,7 +221,6 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 	}
 
 	if err := atomicWrite(path, desired); err != nil {
-		removeAliasesFromDenyGroup(ctx, added)
 		return nil, err
 	}
 	// sshd -t validates main config + every drop-in. On failure restore
@@ -226,7 +228,6 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 	if os.Getenv("JABALI_SSHD_TEST_SKIP_VALIDATE") == "" {
 		if out, err := execCommandContext(ctx, "sshd", "-t").CombinedOutput(); err != nil {
 			restoreFile(path, prev)
-			removeAliasesFromDenyGroup(ctx, added)
 			return nil, fmt.Errorf("sshd -t validation failed: %s: %w", strings.TrimSpace(string(out)), err)
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // passwdWithAliases writes a passwd file with one tenant and the given
@@ -130,7 +132,7 @@ func TestFtpSSHDSync_Ordering(t *testing.T) {
 	}
 }
 
-func TestFtpSSHDSync_ValidationFailureRestoresMembership(t *testing.T) {
+func TestFtpSSHDSync_ValidationFailureKeepsDenies(t *testing.T) {
 	path := xferEnv(t)
 	t.Setenv("JABALI_SSHD_TEST_SKIP_VALIDATE", "")
 	passwdWithAliases(t, "shop_a", "shop_b")
@@ -147,6 +149,10 @@ func TestFtpSSHDSync_ValidationFailureRestoresMembership(t *testing.T) {
 	}
 	if has(*calls, "gpasswd -d shop_b") >= 0 {
 		t.Fatalf("shop_b must stay denied after a failed sync: %v", *calls)
+	}
+	// A failed sync never takes a deny back: shop_a stays in the group.
+	if has(*calls, "usermod -aG "+denyGroupName+" shop_a") < 0 || has(*calls, "gpasswd -d shop_a") >= 0 {
+		t.Fatalf("shop_a must be added and stay denied after a failed sync: %v", *calls)
 	}
 }
 
@@ -166,5 +172,33 @@ func TestFtpLockTenant_AddsEveryAliasToDenyGroup(t *testing.T) {
 		if add < 0 || lock < 0 || add > lock {
 			t.Errorf("%s: deny group (%d) must come before usermod -L (%d): %v", a, add, lock, *calls)
 		}
+	}
+}
+
+func TestFtpSSHDSync_UnreadablePasswdFailsBeforeWriting(t *testing.T) {
+	path := xferEnv(t)
+	prev := ftpSyncPasswdPath
+	ftpSyncPasswdPath = filepath.Join(t.TempDir(), "absent-passwd")
+	t.Cleanup(func() { ftpSyncPasswdPath = prev })
+	denyExec(t, path, nil, false)
+	_, err := ftpSSHDSyncHandler(context.Background(), syncParams(t, "shop_a"))
+	ae, ok := err.(*agentwire.AgentError)
+	if !ok || ae.Code != agentwire.CodeInternal {
+		t.Fatalf("got %v, want an internal AgentError", err)
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		t.Fatal("the drop-in must not be written when passwd cannot be read")
+	}
+}
+
+func TestRenderSftpDropin_ClosesStreamLocalForwarding(t *testing.T) {
+	for _, pw := range []bool{false, true} {
+		out := renderSftpDropin(pw)
+		if !strings.Contains(out, "\n    AllowStreamLocalForwarding no\n") {
+			t.Fatalf("managed sftp drop-in lacks AllowStreamLocalForwarding no (pw=%v)", pw)
+		}
+	}
+	if !strings.Contains(renderSftpDropin(true), "PasswordAuthentication yes") {
+		t.Fatal("password setting must still follow Server Settings")
 	}
 }

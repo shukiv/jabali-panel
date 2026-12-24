@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sort"
 
@@ -15,10 +16,10 @@ var ftpSyncPasswdPath = "/etc/passwd"
 // ftpSyncDenyPlan splits every panel-owned alias on the host by whether the
 // desired set renders a Match block for it: aliases without one belong in the
 // deny group, aliases with one must not be in it.
-func ftpSyncDenyPlan(_ context.Context, rendered map[string]struct{}) (toDeny, toAllow []string) {
+func ftpSyncDenyPlan(rendered map[string]struct{}) (toDeny, toAllow []string, aerr *agentwire.AgentError) {
 	passwd, err := os.ReadFile(ftpSyncPasswdPath)
 	if err != nil {
-		return nil, nil
+		return nil, nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read passwd: %v", err)}
 	}
 	owned, _ := classifyFtpAliases(string(passwd))
 	for _, a := range owned {
@@ -30,23 +31,20 @@ func ftpSyncDenyPlan(_ context.Context, rendered map[string]struct{}) (toDeny, t
 	}
 	sort.Strings(toDeny)
 	sort.Strings(toAllow)
-	return toDeny, toAllow
+	return toDeny, toAllow, nil
 }
 
-// addAliasesToDenyGroup adds each alias that is not yet a member and returns
-// the ones it added, so a failed sync can put membership back as it was.
-func addAliasesToDenyGroup(ctx context.Context, names []string) ([]string, *agentwire.AgentError) {
-	var added []string
+// addAliasesToDenyGroup adds each alias that is not yet a member.
+func addAliasesToDenyGroup(ctx context.Context, names []string) *agentwire.AgentError {
 	for _, n := range names {
 		if in, _ := isUserInGroup(ctx, n, denyGroupName); in {
 			continue
 		}
 		if aerr := addToDenyGroup(ctx, n); aerr != nil {
-			return added, aerr
+			return aerr
 		}
-		added = append(added, n)
 	}
-	return added, nil
+	return nil
 }
 
 // removeAliasesFromDenyGroup removes each alias that is a member.
