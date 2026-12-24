@@ -359,6 +359,10 @@ func mountBelow(byID map[uint64]mountinfoEntry, e mountinfoEntry, mntID uint64) 
 		if cur.parent == mntID {
 			return true, nil
 		}
+		if cur.parent == cur.id {
+			// The kernel prints a mount tree's top as its own parent.
+			return false, nil
+		}
 		next, ok := byID[cur.parent]
 		if !ok {
 			return false, nil

@@ -484,11 +484,22 @@ func TestMountinfo_IgnoresSiblingTree(t *testing.T) {
 	}
 }
 
+// The kernel prints the root of a mount tree as its own parent.
+func TestMountinfo_SelfParentIsTreeTopNotLoop(t *testing.T) {
+	mi := "20 20 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n" +
+		"90 20 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
+		"91 90 0:40 / /home/u/sub rw,nosymfollow - tmpfs tmpfs rw\n" +
+		"95 20 8:1 /home/v /home/v rw - ext4 /dev/sda1 rw\n"
+	if err := verifyNosymfollow([]byte(mi), 90); err != nil {
+		t.Fatalf("self-parent root or sibling refused: %v", err)
+	}
+}
+
 func TestMountinfo_RefusesParentLoop(t *testing.T) {
 	mi := miBase +
 		"90 22 8:1 /home/u /home/u rw,nosymfollow - ext4 /dev/sda1 rw\n" +
-		"97 98 0:40 / /x rw,nosymfollow - tmpfs tmpfs rw\n" +
-		"98 97 0:41 / /y rw,nosymfollow - tmpfs tmpfs rw\n"
+		"70 71 0:40 / /x rw,nosymfollow - tmpfs tmpfs rw\n" +
+		"71 70 0:41 / /y rw,nosymfollow - tmpfs tmpfs rw\n"
 	if err := verifyNosymfollow([]byte(mi), 90); err == nil || !strings.Contains(err.Error(), "loops") {
 		t.Fatalf("err = %v", err)
 	}
