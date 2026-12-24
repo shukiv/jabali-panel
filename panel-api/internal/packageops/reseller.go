@@ -37,7 +37,7 @@ var ResellerFieldClasses = map[string]FieldClass{
 	"MaxDockerApps": Copied, "MaxPythonApps": Copied, "DockerAppSlugs": Copied, "MaxBackups": Copied, "ScheduledBackupsEnabled": Copied,
 	"MaxBackupSchedules": Copied, "AllowedBackupDestinationKinds": Copied, "BackupRetentionPolicy": Copied, "CGIEnabled": Copied,
 	"WebmailEnabled": Copied, "PHPExecEnabled": Copied, "WebsiteSendsEmail": Copied, "WebmailBrandingEnabled": Copied, "RedisKeysPerCall": Copied,
-	"PHPDisabledFunctions": Copied, "EgressSSHOut": Copied, "EgressSSHOutCIDRs": Copied, "EgressICMP": Copied,
+	"PHPDisabledFunctions": Copied, "EgressSSHOut": Copied, "EgressSSHOutCIDRs": Copied, "TenantBackupDestinationKinds": Copied, "EgressICMP": Copied,
 	"FpmMaxChildrenCap": Copied, "FpmWorkerMemMb": Copied, "FpmUserCanEdit": Copied, "FpmAdvancedMode": Copied,
 	"FpmVersionDefaults": Copied, "FpmSiteMaxChildren": Copied, "PHPSettingsPolicy": Copied, "NspawnImageVersion": Copied,
 }

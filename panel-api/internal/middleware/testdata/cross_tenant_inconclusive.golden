@@ -73,6 +73,7 @@ POST /api/v1/files/upload-chunk  A=400 missing_upload_params  B=400 missing_uplo
 POST /api/v1/files/write  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/logs/access  A=400 invalid request  B=400 invalid request
 POST /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
+POST /api/v1/me/backup-destinations  A=400 invalid_name  B=400 invalid_name
 POST /api/v1/me/backup-schedules  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included
 POST /api/v1/me/backups/restore-upload  A=400 invalid_upload_id  B=400 invalid_upload_id

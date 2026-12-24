@@ -93,6 +93,9 @@ func Validate(p *models.HostingPackage) error {
 	if _, err := models.NormalizeBackupKindsCSV(p.AllowedBackupDestinationKinds); err != nil {
 		return err
 	}
+	if _, err := models.NormalizeTenantBackupKindsCSV(p.TenantBackupDestinationKinds); err != nil {
+		return err
+	}
 	if p.NspawnImageVersion != nil && !isImageNamePattern(*p.NspawnImageVersion) {
 		return fmt.Errorf("%w: %q (must match [a-z0-9-]+)", ErrInvalidNspawnImage, *p.NspawnImageVersion)
 	}

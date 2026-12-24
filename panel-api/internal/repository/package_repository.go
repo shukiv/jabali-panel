@@ -210,6 +210,8 @@ func (r *packageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPac
 			// reported success but reverted on reload (same silent-drop scar).
 			"max_backups", "max_backup_schedules", "scheduled_backups_enabled",
 			"allowed_backup_destination_kinds", "backup_retention_policy",
+			// GH #2907: tenant destination kinds (same silent-drop scar otherwise).
+			"tenant_backup_destination_kinds",
 			// GH #1701: per-package PHP settings policy.
 			"php_settings_policy",
 			// GH #1701: per-package disabled PHP functions (php_exec_enabled above

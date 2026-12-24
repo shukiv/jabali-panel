@@ -39,6 +39,8 @@ var Registry = []Entry{
 	{Table: "domain_git_repos", IDColumn: "domain_id", Column: "token_enc", Kind: Raw},
 	{Table: "domain_git_webhooks", IDColumn: "domain_id", Column: "secret_enc", Kind: Raw},
 	{Table: "user_cloudflare_tokens", IDColumn: "user_id", Column: "token_enc", Kind: Raw},
+	{Table: "user_backup_destinations", IDColumn: "id", Column: "secret_enc", Kind: Raw},
+	{Table: "user_backup_destinations", IDColumn: "id", Column: "repo_password_enc", Kind: Raw},
 	{Table: "mailboxes", IDColumn: "id", Column: "password_enc", Kind: Raw},
 	{Table: "notification_channels", IDColumn: "id", Column: "config_json", Kind: JSONFields},
 	{Table: "background_workers", IDColumn: "id", Column: "env_enc", Kind: Raw},

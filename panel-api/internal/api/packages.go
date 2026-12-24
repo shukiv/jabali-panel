@@ -101,10 +101,12 @@ type createPackageRequest struct {
 	MaxBackupSchedules            *uint32 `json:"max_backup_schedules"`
 	ScheduledBackupsEnabled       bool    `json:"scheduled_backups_enabled"`
 	AllowedBackupDestinationKinds string  `json:"allowed_backup_destination_kinds"`
-	BackupRetentionPolicy         *string `json:"backup_retention_policy"`
-	SSHEnabled                    bool    `json:"ssh_enabled"`
-	CGIEnabled                    bool    `json:"cgi_enabled"`
-	PHPExecEnabled                bool    `json:"php_exec_enabled"`
+	// TenantBackupDestinationKinds (GH #2907): CSV of sftp, s3 a tenant may add.
+	TenantBackupDestinationKinds string  `json:"tenant_backup_destination_kinds"`
+	BackupRetentionPolicy        *string `json:"backup_retention_policy"`
+	SSHEnabled                   bool    `json:"ssh_enabled"`
+	CGIEnabled                   bool    `json:"cgi_enabled"`
+	PHPExecEnabled               bool    `json:"php_exec_enabled"`
 	// PHPDisabledFunctions (GH #1701): the package's disable_functions list.
 	// nil = the lockdown default (or none, when php_exec_enabled is set). Wins
 	// over php_exec_enabled when both are sent.
@@ -166,10 +168,12 @@ type updatePackageRequest struct {
 	MaxBackupSchedules            *uint32 `json:"max_backup_schedules"`
 	ScheduledBackupsEnabled       *bool   `json:"scheduled_backups_enabled"`
 	AllowedBackupDestinationKinds *string `json:"allowed_backup_destination_kinds"`
-	BackupRetentionPolicy         *string `json:"backup_retention_policy"`
-	SSHEnabled                    *bool   `json:"ssh_enabled"`
-	CGIEnabled                    *bool   `json:"cgi_enabled"`
-	PHPExecEnabled                *bool   `json:"php_exec_enabled"`
+	// GH #2907: nil keeps the stored value.
+	TenantBackupDestinationKinds *string `json:"tenant_backup_destination_kinds"`
+	BackupRetentionPolicy        *string `json:"backup_retention_policy"`
+	SSHEnabled                   *bool   `json:"ssh_enabled"`
+	CGIEnabled                   *bool   `json:"cgi_enabled"`
+	PHPExecEnabled               *bool   `json:"php_exec_enabled"`
 	// PHPDisabledFunctions (GH #1701): a string sets the list, null resets it
 	// to the lockdown default, and omitting it leaves it unchanged. Raw JSON
 	// so null and omitted stay apart. Wins over php_exec_enabled.
@@ -286,6 +290,13 @@ func (h *packageHandler) create(c *gin.Context) {
 		return
 	}
 	req.AllowedBackupDestinationKinds = normKinds
+	// GH #2907: tenant destination kinds (sftp, s3 only).
+	normTenantKinds, tkErr := models.NormalizeTenantBackupKindsCSV(req.TenantBackupDestinationKinds)
+	if tkErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_tenant_backup_kinds", "detail": tkErr.Error()})
+		return
+	}
+	req.TenantBackupDestinationKinds = normTenantKinds
 	if !models.IsValidBackupRetentionPolicy(d.BackupRetentionPolicy) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_backup_retention_policy", "detail": "must be reject or prune"})
 		return
@@ -339,6 +350,7 @@ func (h *packageHandler) create(c *gin.Context) {
 		MaxBackupSchedules:            d.MaxBackupSchedules,
 		ScheduledBackupsEnabled:       req.ScheduledBackupsEnabled,
 		AllowedBackupDestinationKinds: req.AllowedBackupDestinationKinds,
+		TenantBackupDestinationKinds:  req.TenantBackupDestinationKinds,
 		BackupRetentionPolicy:         d.BackupRetentionPolicy,
 
 		SSHEnabled: req.SSHEnabled,
@@ -501,6 +513,14 @@ func (h *packageHandler) update(c *gin.Context) {
 			return
 		}
 		pkg.AllowedBackupDestinationKinds = normKinds
+	}
+	if req.TenantBackupDestinationKinds != nil {
+		normTK, tkErr := models.NormalizeTenantBackupKindsCSV(*req.TenantBackupDestinationKinds)
+		if tkErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_tenant_backup_kinds", "detail": tkErr.Error()})
+			return
+		}
+		pkg.TenantBackupDestinationKinds = normTK
 	}
 	if req.BackupRetentionPolicy != nil {
 		if !models.IsValidBackupRetentionPolicy(*req.BackupRetentionPolicy) {

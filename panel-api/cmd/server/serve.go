@@ -472,6 +472,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		userCFTokens := repository.NewUserCloudflareTokenRepository(sharedDB)
 		rec.WithCloudflareTokens(userCFTokens)
 		deps.UserCloudflareTokens = userCFTokens
+		// GH #2907 — tenants' own backup destinations.
+		deps.UserBackupDestinations = repository.NewUserBackupDestinationRepository(sharedDB)
 		// JAB-236 — retry engine for durable domain deletion.
 		rec.WithDomainTeardowns(deps.DomainTeardowns)
 		rec.WithUserTeardowns(deps.UserTeardowns)
