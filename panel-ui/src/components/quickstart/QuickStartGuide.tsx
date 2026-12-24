@@ -41,6 +41,12 @@ const hexAlpha = (hex: string, alpha: number) => {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
+// Browser-side copy of the dismissal, so a failed server save (demo mode
+// answers every write 403, or the network drops) doesn't bring the guide back.
+// Per user, like the server pref (GH #218), so a shared browser doesn't leak it.
+const localKey = (userId: string, prefKey: string) =>
+  `jabali:quickstart:${userId}:${prefKey}`;
+
 export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) {
   const { token } = theme.useToken();
   const borderBase = token.colorBorderSecondary;
@@ -52,6 +58,11 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
 
   useEffect(() => {
     if (!user?.id) return;
+    try {
+      if (window.localStorage.getItem(localKey(user.id, audience.prefKey)) === "1") return;
+    } catch {
+      /* storage blocked: fall through to the server lookup */
+    }
     let cancelled = false;
     // Server-side dismissal (GH #218) so it survives browsers that clear
     // storage on close. On error, leave the modal closed — don't pester.
@@ -70,6 +81,13 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
 
   const dismissForever = () => {
     setOpen(false);
+    if (user?.id) {
+      try {
+        window.localStorage.setItem(localKey(user.id, audience.prefKey), "1");
+      } catch {
+        /* storage blocked: ignore */
+      }
+    }
     // Fire-and-forget persist; failure just means it may reappear later.
     apiClient.put(`/me/ui-prefs/${audience.prefKey}`, { value: "1" }).catch(() => {});
   };
