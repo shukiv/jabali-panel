@@ -681,6 +681,9 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 	})
 }
 
+// listForUser returns raw rows, error text included, which is right for admins only.
+// If this route ever opens to resellers (authz class Users), map the rows with
+// tenantBackupJobView first, as the /me list does.
 func (h *backupHandler) listForUser(c *gin.Context) {
 	userID := c.Param("id")
 	limit, offset := backupsPagination(c, 50, 200)
