@@ -119,8 +119,13 @@ func buildSystemdRunCmd(ctx context.Context, osUser string, args ...string) *exe
 		// at /usr/local/bin/wp) intermittently failed with
 		// "Failed to find executable wp: No such file or directory".
 		// The explicit PATH also lets wp-cli's #!/usr/bin/env php
-		// shebang resolve the php alternative.
-		"--setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		// shebang resolve php. The user's CLI PHP wrapper dir leads, in the
+		// same order as the SSH shell and cron (GH #184), so `env php` gets
+		// the user's pinned version, not the host default. args[0] is
+		// resolved below from the agent's PATH, so the primary binary never
+		// comes from that dir; the unit runs as the tenant, so this grants
+		// nothing the tenant's own shell lacks.
+		"--setenv=PATH=" + userCLIPHPBinDir(osUser) + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"--pipe",
 		"--wait",
 		"--collect",
