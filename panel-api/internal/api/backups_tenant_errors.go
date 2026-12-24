@@ -13,27 +13,14 @@ import (
 // repository location and internal paths, so tenant routes show one of these
 // fixed texts and the raw text stays in the admin views and the logs.
 const (
-	tenantBackupFailedText  = "The backup failed. Your administrator can see the details."
 	tenantBackupReadText    = "The backup could not be read. Your administrator can see the details."
-	backupWholeHomeText     = "this backup was made from a folder selection by an older version and can't be downloaded or restored; delete it and make a new backup"
-	backupRepoBusyText      = "the backup repository is busy (another backup, restore, or cleanup is running) — try again in a few minutes"
 	tenantReadWarningPrefix = "could not read "
+	tenantBackupFailedText  = models.TenantBackupFailedText
+	backupWholeHomeText     = models.BackupWholeHomeText
+	backupRepoBusyText      = models.BackupRepoBusyText
 )
 
-// tenantBackupError maps a stored error text to what a tenant may see: the
-// whole-home refusal and the "repository is busy" text are written for the
-// tenant and stay; anything else becomes the fixed text.
-func tenantBackupError(s string) string {
-	switch {
-	case s == "":
-		return ""
-	case strings.Contains(s, backupWholeHomeText):
-		return backupWholeHomeText
-	case strings.Contains(s, backupRepoBusyText):
-		return backupRepoBusyText
-	}
-	return tenantBackupFailedText
-}
+func tenantBackupError(s string) string { return models.TenantBackupErrorText(s) }
 
 // tenantWarningOK keeps only the tenant's own read warnings and the two
 // tenant-readable texts; nothing that carries restic output.
@@ -81,34 +68,57 @@ func tenantWarningsJSON(raw json.RawMessage) json.RawMessage {
 	return b
 }
 
-// tenantManifestJSON applies the same rules to the per-stage error and
-// warnings of a stored manifest/restore result.
+// tenantManifestJSON applies the same rules to a stored manifest/restore result:
+// top-level warnings, and each stage's error and warnings. It never returns the
+// raw input: anything that does not parse is dropped.
 func tenantManifestJSON(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return raw
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil
 	}
-	var stages []map[string]json.RawMessage
-	if json.Unmarshal(m["stages"], &stages) != nil {
-		return raw
-	}
-	for _, st := range stages {
-		var e string
-		if json.Unmarshal(st["error"], &e) == nil && e != "" {
-			st["error"], _ = json.Marshal(tenantBackupError(e))
-		}
+	if w, ok := m["warnings"]; ok {
 		var ws []string
-		if json.Unmarshal(st["warnings"], &ws) == nil {
-			st["warnings"], _ = json.Marshal(filterTenantWarnings(ws))
+		if json.Unmarshal(w, &ws) == nil {
+			m["warnings"], _ = json.Marshal(filterTenantWarnings(ws))
+		} else {
+			delete(m, "warnings")
 		}
 	}
-	m["stages"], _ = json.Marshal(stages)
+	if st, ok := m["stages"]; ok {
+		var stages []map[string]json.RawMessage
+		if json.Unmarshal(st, &stages) != nil {
+			delete(m, "stages")
+		} else {
+			for _, s := range stages {
+				if s == nil {
+					continue
+				}
+				if e, ok := s["error"]; ok {
+					var es string
+					if json.Unmarshal(e, &es) == nil {
+						s["error"], _ = json.Marshal(tenantBackupError(es))
+					} else {
+						delete(s, "error")
+					}
+				}
+				if w, ok := s["warnings"]; ok {
+					var ws []string
+					if json.Unmarshal(w, &ws) == nil {
+						s["warnings"], _ = json.Marshal(filterTenantWarnings(ws))
+					} else {
+						delete(s, "warnings")
+					}
+				}
+			}
+			m["stages"], _ = json.Marshal(stages)
+		}
+	}
 	b, err := json.Marshal(m)
 	if err != nil {
-		return raw
+		return nil
 	}
 	return b
 }

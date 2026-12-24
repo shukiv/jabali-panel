@@ -140,3 +140,30 @@ func TestMeBackupPrepareStatus_ErrorIsFixedText(t *testing.T) {
 		t.Errorf("admin prepare-status must stay raw: %s", b)
 	}
 }
+
+func TestTenantManifestJSON_TopLevelWarningsAndNeverRaw(t *testing.T) {
+	got := tenantManifestJSON(json.RawMessage(`{"warnings":["could not read /home/u/x","restic backup: exit 3 (stderr: Fatal: unable to open repository at sftp:backup@storage.example:/srv/restic)"],"stages":[{"name":"home","error":"restic x (stderr: storage.example)","warnings":"bad"}]}`))
+	var m struct {
+		Warnings []string `json:"warnings"`
+		Stages   []map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(got, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Warnings) != 1 || m.Warnings[0] != "could not read /home/u/x" {
+		t.Errorf("top-level warnings: %s", got)
+	}
+	if _, ok := m.Stages[0]["warnings"]; ok {
+		t.Errorf("wrong-typed stage warnings must be dropped: %s", got)
+	}
+	if strings.Contains(string(got), "storage.example") {
+		t.Errorf("leak: %s", got)
+	}
+	if got := tenantManifestJSON(json.RawMessage(`not json`)); string(got) != "" {
+		t.Errorf("non-JSON must not pass through: %q", got)
+	}
+	got = tenantManifestJSON(json.RawMessage(`{"stages":"x","warnings":["restic ..."]}`))
+	if string(got) != `{"warnings":[]}` {
+		t.Errorf("bad stages: %s", got)
+	}
+}
