@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -33,8 +34,14 @@ func TestConsumePreparedDir(t *testing.T) {
 	old := downloadPrepMarkerDir
 	downloadPrepMarkerDir = dir
 	t.Cleanup(func() { downloadPrepMarkerDir = old })
+	oldRoot := downloadsRoot
+	downloadsRoot = dir
+	t.Cleanup(func() { downloadsRoot = oldRoot })
 
 	write := func(jobID string, o downloadPrepOutcome) {
+		if o.TS == 0 {
+			o.TS = time.Now().Unix()
+		}
 		b, _ := json.Marshal(o)
 		if err := os.WriteFile(downloadPrepMarkerPath(jobID), b, 0o600); err != nil {
 			t.Fatal(err)
@@ -47,7 +54,7 @@ func TestConsumePreparedDir(t *testing.T) {
 	}
 
 	// Ready with a real dir → returns it AND removes the marker (one-shot).
-	ready := filepath.Join(dir, "mat")
+	ready := filepath.Join(dir, "j1")
 	if err := os.Mkdir(ready, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +80,59 @@ func TestConsumePreparedDir(t *testing.T) {
 	}
 
 	// Ready but the dir is gone → "" and the stale marker is dropped.
-	write("j3", downloadPrepOutcome{Status: "ready", Path: filepath.Join(dir, "gone")})
+	write("j3", downloadPrepOutcome{Status: "ready", Path: filepath.Join(dir, "j3")})
 	if p := consumePreparedDir("j3"); p != "" {
 		t.Errorf("stale ready: got %q, want empty", p)
 	}
 	if _, err := os.Stat(downloadPrepMarkerPath("j3")); !os.IsNotExist(err) {
 		t.Error("a stale ready marker should be removed")
+	}
+}
+
+func TestConsumePreparedDir_RefusesOldOrMisplacedPrepare(t *testing.T) {
+	dir := t.TempDir()
+	oldM, oldR := downloadPrepMarkerDir, downloadsRoot
+	downloadPrepMarkerDir, downloadsRoot = dir, filepath.Join(dir, "downloads")
+	t.Cleanup(func() { downloadPrepMarkerDir, downloadsRoot = oldM, oldR })
+	for _, j := range []string{"old", "ok", "outside", "other"} {
+		if err := os.MkdirAll(filepath.Join(downloadsRoot, j), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(jobID, path string, ts int64) {
+		b, _ := json.Marshal(downloadPrepOutcome{Status: "ready", TS: ts, Path: path})
+		if err := os.WriteFile(downloadPrepMarkerPath(jobID), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().Unix()
+
+	write("old", filepath.Join(downloadsRoot, "old"), panelProcessStart.Unix()-10)
+	if p := consumePreparedDir("old"); p != "" {
+		t.Errorf("prepare from an earlier process reused: %q", p)
+	}
+	if _, err := os.Stat(downloadPrepMarkerPath("old")); !os.IsNotExist(err) {
+		t.Error("old marker not removed")
+	}
+
+	write("ok", filepath.Join(downloadsRoot, "ok"), now)
+	if p := consumePreparedDir("ok"); p != filepath.Join(downloadsRoot, "ok") {
+		t.Errorf("current prepare: %q", p)
+	}
+
+	write("outside", dir, now)
+	if p := consumePreparedDir("outside"); p != "" {
+		t.Errorf("path outside the downloads root: %q", p)
+	}
+	if _, err := os.Stat(downloadPrepMarkerPath("outside")); !os.IsNotExist(err) {
+		t.Error("outside marker not removed")
+	}
+
+	write("other", filepath.Join(downloadsRoot, "ok"), now)
+	if p := consumePreparedDir("other"); p != "" {
+		t.Errorf("another job's dir: %q", p)
+	}
+	if _, err := os.Stat(downloadPrepMarkerPath("other")); !os.IsNotExist(err) {
+		t.Error("other-job marker not removed")
 	}
 }

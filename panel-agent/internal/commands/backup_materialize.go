@@ -104,6 +104,10 @@ func backupMaterializeHandler(ctx context.Context, raw json.RawMessage) (any, er
 	if len(snaps) == 0 {
 		return nil, fmt.Errorf("no snapshots for job %s", p.JobID)
 	}
+	if err := refuseOldHomeSnapshots(snaps); err != nil {
+		_ = os.RemoveAll(target)
+		return nil, err
+	}
 	stages := make([]string, 0, len(snaps))
 	for _, s := range snaps {
 		stage := stageFromTags(s.Tags)

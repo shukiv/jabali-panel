@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
@@ -27,26 +26,6 @@ const HomeExcludeFile = "/etc/jabali-panel/restic-excludes.list"
 // root (GH #454). Patterns use restic's --exclude-file syntax; the tenant edits
 // it via the backup UI or drops it in like a .gitignore.
 const BackupIgnoreFile = ".backupignore"
-
-// homeBackupIgnoreFile returns <home>/.backupignore when it is a usable regular
-// file. It rejects a symlink, directory, or absurdly large file: the file is
-// user-writable and the backup agent reads it as root, so a symlink must never
-// redirect that read, and an exclude list is tiny. Absent/unusable => ("", false)
-// and the backup proceeds with only the global list.
-func homeBackupIgnoreFile(homePath string) (string, bool) {
-	p := filepath.Join(homePath, BackupIgnoreFile)
-	fi, err := os.Lstat(p)
-	if err != nil {
-		return "", false
-	}
-	if !fi.Mode().IsRegular() {
-		return "", false
-	}
-	if fi.Size() > 256*1024 {
-		return "", false
-	}
-	return p, true
-}
 
 type backupHomeParams struct {
 	JobID          string            `json:"job_id"`
@@ -86,7 +65,7 @@ func backupHomeHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, bkInvalidArg("username must match ^[a-z][a-z0-9_-]{0,31}$")
 	}
 
-	homePath := filepath.Join("/home", req.Username)
+	homePath := filepath.Join(backupHomeRoot, req.Username)
 	if _, err := os.Stat(homePath); err != nil {
 		return nil, bkInvalidArg(fmt.Sprintf("user home not found: %s", homePath))
 	}
@@ -103,51 +82,22 @@ func backupHomeHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	c := backup.New(cfg)
 	tags := backup.AccountBackupTags(req.JobID, req.UserID, req.ScheduleID, backup.StageHome)
 
-	// Restrict to selected folders when requested; each must resolve inside
-	// the account home (no escape). Missing folders are skipped (non-fatal).
-	paths := []string{homePath}
-	if len(req.Folders) > 0 {
-		paths = paths[:0]
-		for _, f := range req.Folders {
-			clean := filepath.Clean(f)
-			full := clean
-			if !filepath.IsAbs(clean) {
-				full = filepath.Join(homePath, clean)
-			}
-			if full != homePath && !strings.HasPrefix(full, homePath+string(os.PathSeparator)) {
-				return nil, bkInvalidArg(fmt.Sprintf("folder %q escapes the account home", f))
-			}
-			if _, err := os.Stat(full); err != nil {
-				continue
-			}
-			paths = append(paths, full)
-		}
-		if len(paths) == 0 {
-			return nil, bkInvalidArg("no valid folders to back up")
-		}
-	}
-	opts := backup.BackupOpts{
-		Paths: paths,
-		Tags:  tags,
-	}
-	if _, err := os.Stat(HomeExcludeFile); err == nil {
-		opts.ExcludeFile = HomeExcludeFile
-	}
-	// GH #454: layer the tenant's own ~/.backupignore on top of the global
-	// list so they can skip regenerable dirs (cache/, node_modules/, vendor/,
-	// *.log, …). Only a real regular file is honoured (see homeBackupIgnoreFile).
-	if userIgnore, ok := homeBackupIgnoreFile(homePath); ok {
-		opts.ExtraExcludeFiles = append(opts.ExtraExcludeFiles, userIgnore)
+	// Folder picks become exclude patterns over the home (see
+	// buildHomeBackupOpts); the home is always the only restic target.
+	opts, cleanup, oerr := buildHomeBackupOpts(homePath, req.Folders, HomeExcludeFile, tags)
+	defer cleanup()
+	if oerr != nil {
+		return nil, oerr
 	}
 	summary, err := c.Backup(ctx, opts)
 	if err != nil {
 		return nil, bkInternal("restic backup", err)
 	}
 	return backupHomeResult{
-		SnapshotID:   summary.SnapshotID,
-		BytesAdded:   summary.DataAdded,
-		BytesTotal:   summary.TotalBytesProcessed,
-		Warnings:     summary.Warnings,
+		SnapshotID: summary.SnapshotID,
+		BytesAdded: summary.DataAdded,
+		BytesTotal: summary.TotalBytesProcessed,
+		Warnings:   summary.Warnings,
 	}, nil
 }
 

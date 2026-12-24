@@ -151,6 +151,13 @@ func restoreAccounts(ctx context.Context, c *backup.Client, jobID, stagingRoot s
 			if st.SnapshotID == "" || st.Status != backup.StageStatusOK {
 				continue
 			}
+			if st.Name == backup.StageHome {
+				if gerr := guardHomeSnapshot(ctx, c, st.SnapshotID); gerr != nil {
+					warnings = append(warnings,
+						fmt.Sprintf("user-id=%s stage=%s: %v", plan.UserID, st.Name, gerr))
+					continue
+				}
+			}
 			tgt := filepath.Join(userStaging, st.Name)
 			if err := os.MkdirAll(tgt, 0o750); err != nil {
 				warnings = append(warnings,
