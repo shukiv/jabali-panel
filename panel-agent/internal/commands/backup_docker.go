@@ -81,10 +81,10 @@ func backupDockerHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 		return nil, bkInternal("restic config", cerr)
 	}
 	cfg.Compression = req.Compression
-	c := backup.New(cfg)
 
 	out := backupDockerResult{Snapshots: make([]backupDockerStageSnapshot, 0, len(req.DockerApps))}
 	for _, slug := range req.DockerApps {
+		c := nosymfollowClient(cfg, filepath.Join(dockerAppDataRoot, slug))
 		snap, err := snapshotOneDockerApp(ctx, c, req.JobID, req.UserID, req.ScheduleID, slug)
 		if err != nil {
 			out.Snapshots = append(out.Snapshots, backupDockerStageSnapshot{App: slug, Error: err.Error()})

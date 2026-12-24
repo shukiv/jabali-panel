@@ -6,6 +6,9 @@ Two backup kinds:
 - **system_backup** — the whole panel host (panel DB × 3 + OS users + every site).
 
 Both are restic-backed (deduplicated, encrypted at rest, multi-destination).
+Home and app-data backups read files without following links, and need Linux
+5.14 or later. A home or app folder with another filesystem mounted inside it
+can't be backed up; the error names the mount.
 
 Beyond the scheduled restic snapshots, Jabali also supports **portable container
 backups** (a single downloadable archive) and **restore-from-upload**, so an
