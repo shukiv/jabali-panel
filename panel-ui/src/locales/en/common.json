@@ -2608,7 +2608,7 @@
     "release_confirm": "Release this account?",
     "add_title": "Add effects",
     "add": "Add effects",
-    "apply_pending": "The outbound, DNS and mail holds are still being applied in the background. They take effect shortly.",
+    "apply_pending": "The outbound, DNS and mail changes are still being applied in the background. They take effect shortly.",
     "error": {
       "unavailable": "Containment is not available on this server",
       "failed": "The request failed. Try again."
