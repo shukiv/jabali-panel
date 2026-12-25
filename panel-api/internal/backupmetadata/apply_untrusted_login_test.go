@@ -2,6 +2,7 @@ package backupmetadata
 
 import (
 	"context"
+	"errors"
 	"os"
 	"regexp"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // An account Apply creates from an uploaded file's bundle (Deps.Untrusted) is a
@@ -27,6 +29,8 @@ type ulKratos struct {
 	passwordless  int
 	imports       int
 	conflictOnNew bool // a create answers ErrIdentityExisted, as a 409 does
+	deleted       []string
+	deleteErr     error
 }
 
 func (k *ulKratos) CreateIdentityWithPassword(_ context.Context, _ kratosclient.AdminTraits, hash string) (string, error) {
@@ -49,6 +53,10 @@ func (k *ulKratos) ImportIdentities(_ context.Context, ids []kratosclient.Export
 }
 func (k *ulKratos) IdentityIDByEmail(_ context.Context, email string) (string, error) {
 	return k.existing[email], nil
+}
+func (k *ulKratos) DeleteIdentity(_ context.Context, id string) error {
+	k.deleted = append(k.deleted, id)
+	return k.deleteErr
 }
 func (k *ulKratos) IdentityHasPassword(context.Context, string) (bool, error) { return true, nil }
 
@@ -135,6 +143,7 @@ func TestUntrusted_NormalBcryptKeepsThePassword(t *testing.T) {
 func TestUntrusted_HashThisServerDoesNotAcceptGivesAnIdentityWithoutPassword(t *testing.T) {
 	good := bcryptAtCost(t, 10)
 	for name, hash := range map[string]string{
+		"a bcrypt hash of cost 13": bcryptAtCost(t, 13),
 		"a bcrypt hash of cost 31": "$2a$31$" + good[7:],
 		"argon2id":                 "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$" + strings.Repeat("a", 43),
 		"md5 crypt":                "$1$saltsalt$" + strings.Repeat("a", 22),
@@ -239,4 +248,47 @@ func TestUntrusted_BundleUIDIsNotRecorded(t *testing.T) {
 			t.Errorf("untrusted=%v: row uid %v", untrusted, f.users.created[0].LinuxUID)
 		}
 	}
+}
+
+// Cost 12 is the Kratos cost: kept. (Cost 13, above it, is in the table of
+// TestUntrusted_HashThisServerDoesNotAcceptGivesAnIdentityWithoutPassword.)
+func TestUntrusted_BcryptAtTheKratosCostKeepsThePassword(t *testing.T) {
+	hash := bcryptAtCost(t, KratosBcryptCost)
+	k := &ulKratos{}
+	f, r := ulApply(t, k, ulMeta(hash), nil)
+	if len(k.withPassword) != 1 || k.passwordless != 0 || !r.LoginRestored || f.users.created[0].PasswordHash != hash {
+		t.Fatalf("with password %v, without %d, restored %v, row %+v", k.withPassword, k.passwordless, r.LoginRestored, f.users.created)
+	}
+}
+
+// failingCreate is a user repo whose Create fails, so no row is stored.
+type failingCreate struct{ *rpUsers }
+
+func (failingCreate) Create(context.Context, *models.User) error {
+	return errors.New("duplicate username")
+}
+
+// An identity created for an account whose row then can't be stored is removed.
+func TestUntrusted_IdentityIsRemovedWhenTheRowCannotBeStored(t *testing.T) {
+	for name, delErr := range map[string]error{"removed": nil, "removal fails": errors.New("kratos down")} {
+		k := &ulKratos{deleteErr: delErr}
+		_, r := ulApply(t, k, ulMeta(bcryptAtCost(t, 10)), func(d *Deps) { d.Users = failingCreate{d.Users.(*rpUsers)} })
+		if len(k.deleted) != 1 || k.deleted[0] != "id-new" {
+			t.Fatalf("%s: deleted %v, want the created identity once", name, k.deleted)
+		}
+		joined := strings.Join(r.Errors, ";")
+		if !strings.Contains(joined, "duplicate username") || r.UserCreated {
+			t.Errorf("%s: errors %v, created %v", name, r.Errors, r.UserCreated)
+		}
+		if mentions := strings.Contains(joined, "id-new was created and could not be removed"); mentions != (delErr != nil) {
+			t.Errorf("%s: the identity id in the error = %v, want %v (%v)", name, mentions, delErr != nil, r.Errors)
+		}
+	}
+}
+
+// withDefaultPackage gives deps what creating an uploaded file's account needs:
+// a package to put it on (the server's default).
+func withDefaultPackage(d *Deps) {
+	d.Packages = rpPackages{byID: map[string]*models.HostingPackage{rpDefaultPkg: {ID: rpDefaultPkg, Name: "Default"}}}
+	d.ServerSettings = rpSettings{def: rpStr(rpDefaultPkg)}
 }

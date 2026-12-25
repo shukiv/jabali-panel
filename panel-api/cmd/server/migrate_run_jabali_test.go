@@ -25,6 +25,8 @@ type jiJobs struct {
 	repository.MigrationJobRepository
 }
 
+func (jiJobs) UpdateDestUser(context.Context, string, string) error              { return nil }
+func (jiJobs) UpdateDestDomain(context.Context, string, string) error            { return nil }
 func (jiJobs) UpdateState(context.Context, string, string, *string) error        { return nil }
 func (jiJobs) CreateStage(context.Context, *models.MigrationStage) error         { return nil }
 func (jiJobs) UpdateStage(context.Context, string, string, int64, *string) error { return nil }

@@ -236,6 +236,7 @@ func TestApply_GrantsAttachToTheAccountsOwnDatabaseOfTheSameName(t *testing.T) {
 		m.AppInstalls = []internalbackup.MetadataAppInstall{{ID: "ai1", DomainID: "d-here", DBID: &dbID, AppType: "wordpress"}}
 		d := f.deps()
 		d.Untrusted = untrusted
+		withDefaultPackage(&d)
 
 		r := Apply(context.Background(), m, d)
 
