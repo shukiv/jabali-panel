@@ -803,3 +803,158 @@ func TestRevokeIdentitySessions_EmptyIDShortCircuits(t *testing.T) {
 		t.Errorf("empty id triggered %d HTTP calls (want 0)", hits)
 	}
 }
+
+const adoptTestHash = "$2a$12$F1rL1qVOFx9r1z4L5QhqQOqzxN3V5K9X2Y8Z1A2B3C4D5E6F7G8H9I"
+
+// conflictServer answers the create with 409 and the lookup with listBody.
+// It records every GET /admin/identities query.
+func conflictServer(t *testing.T, listBody string, queries *[]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
+			*queries = append(*queries, r.URL.RawQuery)
+			_, _ = w.Write([]byte(listBody))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+}
+
+func TestCreateIdentity409_ResolvesByUsername(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"id-alice","traits":{"email":"shared@example.com","username":"alice"}}]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "shared@example.com", Username: "alice"}, adoptTestHash)
+	if !errors.Is(err, ErrIdentityExisted) || id != "id-alice" {
+		t.Fatalf("id=%q err=%v, want id-alice + ErrIdentityExisted", id, err)
+	}
+	if len(queries) != 1 || queries[0] != "credentials_identifier=alice" {
+		t.Fatalf("list queries = %v, want exactly one credentials_identifier=alice (no email scan)", queries)
+	}
+}
+
+func TestCreateIdentity409_UsernameTraitMismatchIsPlainError(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"id-bob","traits":{"email":"shared@example.com","username":"bob"}}]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "shared@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want plain error", id, err)
+	}
+}
+
+func TestCreateIdentity409_NotFoundIsPlainError(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "a@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want plain error", id, err)
+	}
+}
+
+func TestCreateIdentity409_EmptyUsernameDoesNoLookup(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"x","traits":{"email":"a@example.com"}}]`, &queries)
+	defer srv.Close()
+	_, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "a@example.com"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) {
+		t.Fatalf("err=%v, want plain error", err)
+	}
+	if len(queries) != 0 {
+		t.Fatalf("lookup made without a username: %v", queries)
+	}
+}
+
+func TestAdoptIdentity_PatchesTraitsAndPasswordThenRevokesSessions(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	var patchBody []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/admin/identities/id-1":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &patchBody)
+			_, _ = w.Write([]byte(`{"id":"id-1"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/admin/identities/id-1/sessions":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash,
+		AdminTraits{Email: "new@example.com", Username: "alice", IsAdmin: true})
+	if err != nil {
+		t.Fatalf("AdoptIdentity: %v", err)
+	}
+	want := []string{"PATCH /admin/identities/id-1", "DELETE /admin/identities/id-1/sessions"}
+	if strings.Join(calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	if len(patchBody) != 2 {
+		t.Fatalf("patch ops = %v, want 2", patchBody)
+	}
+	if patchBody[0]["op"] != "replace" || patchBody[0]["path"] != "/traits" {
+		t.Fatalf("op0 = %v", patchBody[0])
+	}
+	tr, _ := patchBody[0]["value"].(map[string]any)
+	if tr["email"] != "new@example.com" || tr["username"] != "alice" || tr["is_admin"] != true {
+		t.Fatalf("traits = %v", tr)
+	}
+	if patchBody[1]["op"] != "add" || patchBody[1]["path"] != "/credentials/password/config/hashed_password" || patchBody[1]["value"] != adoptTestHash {
+		t.Fatalf("op1 = %v", patchBody[1])
+	}
+}
+
+func TestAdoptIdentity_SessionRevokeFailureIsAnError(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			_, _ = w.Write([]byte(`{"id":"id-1"}`))
+			return
+		}
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	if err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"}); err == nil {
+		t.Fatal("want error when sessions can't be revoked")
+	}
+}
+
+// Kratos re-validates traits on PATCH: a 400 is a failed adoption and no
+// session is revoked.
+func TestAdoptIdentity_PatchRejectedMakesNoSessionRequest(t *testing.T) {
+	t.Parallel()
+	var sessionCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/sessions") {
+			sessionCalls++
+		}
+		if r.Method == http.MethodPatch {
+			http.Error(w, `{"error":{"code":400}}`, http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"})
+	if err == nil {
+		t.Fatal("want error on 400")
+	}
+	if sessionCalls != 0 {
+		t.Fatalf("sessions request made after rejected patch: %d", sessionCalls)
+	}
+}

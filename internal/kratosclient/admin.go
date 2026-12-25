@@ -77,14 +77,13 @@ func (c *Client) CreateIdentityWithPassword(ctx context.Context, traits AdminTra
 
 	if resp.StatusCode != http.StatusCreated {
 		errBody, _ := io.ReadAll(resp.Body)
-		// 409 = duplicate traits. Look up the existing identity by
-		// email + return its id so the caller can stamp the panel
-		// row without manually cleaning Kratos. This is the
-		// migration-rerun + rebuild-kratos-orphan path: a previous
-		// destroy left the Kratos row behind, fresh create errors
-		// here. Caller wants the existing id, not a new one.
-		if resp.StatusCode == http.StatusConflict && traits.Email != "" {
-			if id, lookupErr := c.IdentityIDByEmail(ctx, traits.Email); lookupErr == nil && id != "" {
+		// 409 = the username (the Kratos login identifier) is taken.
+		// Look up the identity holding it and return its id so the
+		// caller can decide whether to adopt it. Never resolve by
+		// email: emails are shared between accounts, so an email match
+		// can be a different identity than the one that collided.
+		if resp.StatusCode == http.StatusConflict && traits.Username != "" {
+			if id, lookupErr := c.IdentityIDByUsername(ctx, traits.Username); lookupErr == nil && id != "" {
 				return id, ErrIdentityExisted
 			}
 		}
@@ -103,16 +102,103 @@ func (c *Client) CreateIdentityWithPassword(ctx context.Context, traits AdminTra
 }
 
 // ErrIdentityExisted is returned by CreateIdentityWithPassword when
-// Kratos rejected the create with 409 conflict (duplicate trait) but
-// we successfully looked up the existing identity by email. The
-// returned id IS valid + the caller should stamp the panel row.
-// Distinguished from a "real" error so callers can fast-path the
-// reuse without parsing strings.
+// Kratos rejected the create with 409 conflict (the username is taken)
+// and we found the identity holding that username. The returned id is
+// that identity, but it is NOT yet safe to use: the caller must check
+// no other panel account is linked to it, then call AdoptIdentity so
+// it takes the new account's password and its old sessions end.
 var ErrIdentityExisted = fmt.Errorf("kratos identity already exists for traits")
+
+// IdentityIDByUsername returns the id of the identity holding username as
+// its login identifier. Kratos matches credentials_identifier exactly (after
+// normalising); we additionally require traits.username to equal the request.
+// "" + nil when none or username is empty (no request is made); an error when
+// more than one identity comes back or the trait does not match.
+func (c *Client) IdentityIDByUsername(ctx context.Context, username string) (string, error) {
+	wanted := lc(username)
+	if wanted == "" {
+		return "", nil
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.adminURL+"/admin/identities?credentials_identifier="+url.QueryEscape(username), nil)
+	if err != nil {
+		return "", fmt.Errorf("identityidbyusername: request: %w", err)
+	}
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("identityidbyusername: do: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("identityidbyusername: status %d: %s", resp.StatusCode, string(errBody))
+	}
+	var ids []AdminIdentity
+	if err := json.NewDecoder(resp.Body).Decode(&ids); err != nil {
+		return "", fmt.Errorf("identityidbyusername: decode: %w", err)
+	}
+	switch len(ids) {
+	case 0:
+		return "", nil
+	case 1:
+		if lc(ids[0].Traits.Username) != wanted {
+			return "", fmt.Errorf("identityidbyusername: identity %s has username %q, want %q", ids[0].ID, ids[0].Traits.Username, wanted)
+		}
+		return ids[0].ID, nil
+	default:
+		return "", fmt.Errorf("identityidbyusername: %d identities match %q", len(ids), wanted)
+	}
+}
+
+// AdoptIdentity makes an existing identity the sign-in identity of a new
+// account: one PATCH replaces its traits (so no stale email or is_admin
+// stays on it) and sets the new bcrypt hash, then every open session of the
+// identity is revoked (a session opened with the old password must not map
+// to the new account). Callers must have checked that no other panel
+// account is linked to identityID.
+func (c *Client) AdoptIdentity(ctx context.Context, identityID, passwordHash string, traits AdminTraits) error {
+	if identityID == "" {
+		return fmt.Errorf("adoptidentity: identityID is empty")
+	}
+	if len(passwordHash) < 59 {
+		return fmt.Errorf("adoptidentity: bcrypt hash looks invalid (got %d chars, want 60)", len(passwordHash))
+	}
+	patch := []map[string]any{
+		{"op": "replace", "path": "/traits", "value": traits},
+		{"op": "add", "path": "/credentials/password/config/hashed_password", "value": passwordHash},
+	}
+	body, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("adoptidentity: marshal: %w", err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPatch,
+		c.adminURL+"/admin/identities/"+url.PathEscape(identityID), bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("adoptidentity: request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json-patch+json")
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("adoptidentity: do: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("adoptidentity: %w", ErrIdentityNotFound)
+	}
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("adoptidentity: status %d: %s", resp.StatusCode, string(errBody))
+	}
+	if err := c.RevokeIdentitySessions(ctx, identityID); err != nil {
+		return fmt.Errorf("adoptidentity: %w", err)
+	}
+	return nil
+}
 
 // IdentityIDByEmail returns the Kratos identity id whose primary
 // trait email matches. Scans pages until found; "" + nil when no
-// match. Used by CreateIdentityWithPassword's 409 conflict path.
+// match. Emails are shared between accounts, so a match is not proof of
+// ownership; the create's 409 path no longer uses it.
 func (c *Client) IdentityIDByEmail(ctx context.Context, email string) (string, error) {
 	wanted := lc(email)
 	if wanted == "" {
