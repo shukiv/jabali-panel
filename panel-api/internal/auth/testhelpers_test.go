@@ -22,6 +22,8 @@ type fakeUserRepo struct {
 	mu      sync.Mutex
 	byEmail map[string]*models.User
 	byID    map[string]*models.User
+	// owners maps a Kratos identity id to the panel user linked to it.
+	owners map[string]*models.User
 }
 
 func newFakeUserRepo() *fakeUserRepo {
@@ -60,7 +62,12 @@ func (f *fakeUserRepo) FindByEmail(_ context.Context, email string) (*models.Use
 	return nil, repository.ErrNotFound
 }
 
-func (f *fakeUserRepo) FindByKratosIdentityID(_ context.Context, _ string) (*models.User, error) {
+func (f *fakeUserRepo) FindByKratosIdentityID(_ context.Context, id string) (*models.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.owners[id]; ok {
+		return u, nil
+	}
 	return nil, repository.ErrNotFound
 }
 
@@ -96,7 +103,9 @@ func (f *fakeUserRepo) Update(_ context.Context, u *models.User) error {
 	return nil
 }
 
-func (f *fakeUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error { return nil }
+func (f *fakeUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error {
+	return nil
+}
 
 func (f *fakeUserRepo) UpdateCLIPHPVersion(context.Context, string, *string) error { return nil }
 

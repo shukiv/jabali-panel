@@ -22,6 +22,7 @@ import (
 type KratosIdentityWriter interface {
 	CreateIdentityWithPassword(ctx context.Context, traits kratosclient.AdminTraits, passwordHash string) (string, error)
 	DeleteIdentity(ctx context.Context, identityID string) error
+	AdoptIdentity(ctx context.Context, identityID, passwordHash string, traits kratosclient.AdminTraits) error
 }
 
 // BootstrapOptions captures the inputs to BootstrapAdmin.
@@ -142,21 +143,36 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 		IsAdmin:  u.IsAdmin,
 	}
 	identityID, err := opt.Kratos.CreateIdentityWithPassword(ctx, traits, u.PasswordHash)
-	// ErrIdentityExisted (Kratos 409) returns a VALID existing identity
-	// id — Kratos already had an identity for these traits (stale
-	// bootstrap env after a hostname change, migration rerun, or a
-	// prior destroy that left the Kratos row behind). Adopt it: stamp
-	// the panel row with the existing id instead of rolling back and
-	// crash-looping the panel on every boot. Idempotent. Incident
-	// 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
+	// ErrIdentityExisted (Kratos 409) returns the existing identity that
+	// holds this username (stale bootstrap env after a hostname change,
+	// migration rerun, or a prior destroy that left the Kratos row behind).
+	// Adopt it instead of rolling back and crash-looping the panel on every
+	// boot, but only when no panel account is linked to it, and only by
+	// giving it this admin's traits and password and ending its sessions.
+	// Incident 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
 	// lingered while the real admin was admin@jabali.com → panel-api
 	// exit 1 every boot → 502 until the env was hand-fixed.
-	if err != nil && !errors.Is(err, kratosclient.ErrIdentityExisted) {
+	unwind := func(cause error) (BootstrapResult, error) {
 		if delErr := users.Delete(ctx, u.ID); delErr != nil {
-			slog.Error("bootstrap: kratos create failed AND panel rollback also failed — orphan panel row",
-				"user_id", u.ID, "email", u.Email, "kratos_err", err, "rollback_err", delErr)
+			slog.Error("bootstrap: kratos identity failed AND panel rollback also failed — orphan panel row",
+				"user_id", u.ID, "email", u.Email, "kratos_err", cause, "rollback_err", delErr)
 		}
-		return BootstrapResult{}, fmt.Errorf("auth: create kratos identity: %w", err)
+		return BootstrapResult{}, cause
+	}
+	if err != nil && !errors.Is(err, kratosclient.ErrIdentityExisted) {
+		return unwind(fmt.Errorf("auth: create kratos identity: %w", err))
+	}
+	if err != nil {
+		owner, oErr := users.FindByKratosIdentityID(ctx, identityID)
+		switch {
+		case oErr == nil && owner != nil:
+			return unwind(fmt.Errorf("auth: a sign-in identity with this username belongs to another account (%s)", owner.ID))
+		case oErr != nil && !errors.Is(oErr, repository.ErrNotFound):
+			return unwind(fmt.Errorf("auth: check the existing identity's account: %w", oErr))
+		}
+		if aErr := opt.Kratos.AdoptIdentity(ctx, identityID, u.PasswordHash, traits); aErr != nil {
+			return unwind(fmt.Errorf("auth: adopt the existing kratos identity: %w", aErr))
+		}
 	}
 
 	// LinkKratosIdentity is the narrow write path — Update() deliberately

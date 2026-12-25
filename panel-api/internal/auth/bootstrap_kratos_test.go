@@ -8,8 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -17,14 +18,19 @@ import (
 // Captures calls so assertions can inspect the exact request payload the
 // bootstrap path produces (email, is_admin, hash prefix).
 type fakeKratos struct {
-	createdID         string
-	existedID         string
-	createErr         error
-	deleteCalled      bool
-	deleteErr         error
-	lastTraits        kratosclient.AdminTraits
-	lastPasswordHash  string
-	lastDeleteID      string
+	createdID        string
+	existedID        string
+	createErr        error
+	deleteCalled     bool
+	deleteErr        error
+	lastTraits       kratosclient.AdminTraits
+	lastPasswordHash string
+	lastDeleteID     string
+	adoptErr         error
+	adoptCalls       int
+	adoptedID        string
+	adoptedHash      string
+	adoptedTraits    kratosclient.AdminTraits
 }
 
 func (f *fakeKratos) CreateIdentityWithPassword(_ context.Context, traits kratosclient.AdminTraits, hash string) (string, error) {
@@ -37,6 +43,12 @@ func (f *fakeKratos) CreateIdentityWithPassword(_ context.Context, traits kratos
 		return "", f.createErr
 	}
 	return f.createdID, nil
+}
+
+func (f *fakeKratos) AdoptIdentity(_ context.Context, id, hash string, traits kratosclient.AdminTraits) error {
+	f.adoptCalls++
+	f.adoptedID, f.adoptedHash, f.adoptedTraits = id, hash, traits
+	return f.adoptErr
 }
 
 func (f *fakeKratos) DeleteIdentity(_ context.Context, id string) error {
@@ -162,4 +174,46 @@ func TestBootstrapAdmin_Kratos_AdoptsExistingIdentity(t *testing.T) {
 	require.NoError(t, ferr, "panel row must be kept + linked, NOT rolled back")
 	require.NotNil(t, u.KratosIdentityID, "panel row must be linked to the adopted identity")
 	assert.Equal(t, "kratos-uuid-pre-existing", *u.KratosIdentityID)
+
+	require.Equal(t, 1, k.adoptCalls, "the adopted identity must be given the new row's password and traits")
+	assert.Equal(t, "kratos-uuid-pre-existing", k.adoptedID)
+	assert.Equal(t, u.PasswordHash, k.adoptedHash, "adoption sets the new admin's hash, not the identity's old password")
+	assert.Equal(t, "admin@jabali.local", k.adoptedTraits.Email)
+	assert.True(t, k.adoptedTraits.IsAdmin)
+}
+
+// An identity another panel account is linked to is never adopted: the
+// bootstrap fails, the new row is rolled back and nothing is linked.
+func TestBootstrapAdmin_Kratos_IdentityOwnedByAnotherRowIsRefused(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	users.owners = map[string]*models.User{"kratos-uuid-pre-existing": {ID: "u-other"}}
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing"}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "belongs to another account")
+	assert.Zero(t, k.adoptCalls, "another account's identity must not be touched")
+	assert.False(t, k.deleteCalled, "another account's identity must not be deleted")
+	_, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
+	assert.ErrorIs(t, ferr, repository.ErrNotFound, "panel row must be rolled back")
+}
+
+func TestBootstrapAdmin_Kratos_AdoptFailureRollsBack(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing", adoptErr: errors.New("kratos 400: bad traits")}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.Equal(t, 1, k.adoptCalls)
+	assert.False(t, k.deleteCalled, "the pre-existing identity must not be deleted")
+	_, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
+	assert.ErrorIs(t, ferr, repository.ErrNotFound, "panel row must be rolled back")
 }
