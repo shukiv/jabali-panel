@@ -198,7 +198,7 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 				Message: "public_ip is required for DNS pre-check (or set skip_dns)",
 			}
 		}
-		dns := scanMailSANDNS(ctx, allSANs, p.PublicIP, nil)
+		dns := scanMailSANDNS(ctx, allSANs, p.PublicIP, mailSANPublicLookup)
 		// Only mail.<d> (allSANs[0]) is mandatory — it is the live
 		// mail endpoint the cert protects. If it doesn't resolve to
 		// us there is nothing to issue for, so park in dns_missing.
@@ -344,6 +344,10 @@ func lineageDirFromCertPath(certPath string) string {
 var (
 	newMailIssueRunner        = func() panelCertIssuer { return certbot.NewRunner() }
 	runMailDomainDeployHookFn = runPanelCertDeployHook
+	// mailSANPublicLookup is nil in production (scanMailSANDNS then uses the
+	// public resolvers); tests stub DNS through it.
+	mailSANPublicLookup sanPublicLookup
+	mailIssueNow        = time.Now
 )
 
 // runPanelCertDeployHook invokes the install.sh-shipped deploy-hook
