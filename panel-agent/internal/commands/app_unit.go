@@ -79,6 +79,8 @@ func renderAppUnit(u appUnitSpec) string {
 	// system service on it (tenant PHP is denied it by the jabali-fpm-app
 	// AppArmor profile). "-" keeps the unit starting where the bus is absent.
 	b.WriteString("InaccessiblePaths=-/run/dbus/system_bus_socket\n")
+	// Apps never use the PHP-FPM socket directory either.
+	b.WriteString("InaccessiblePaths=-/run/php\n")
 	if u.MemoryLimit != "" {
 		fmt.Fprintf(&b, "MemoryMax=%s\n", u.MemoryLimit)
 	}
