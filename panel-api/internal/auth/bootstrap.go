@@ -22,7 +22,7 @@ import (
 type KratosIdentityWriter interface {
 	CreateIdentityWithPassword(ctx context.Context, traits kratosclient.AdminTraits, passwordHash string) (string, error)
 	DeleteIdentity(ctx context.Context, identityID string) error
-	AdoptIdentity(ctx context.Context, identityID, passwordHash string, traits kratosclient.AdminTraits) error
+	ReplaceOrphanIdentity(ctx context.Context, holderID string, traits kratosclient.AdminTraits, passwordHash string) (string, error)
 }
 
 // BootstrapOptions captures the inputs to BootstrapAdmin.
@@ -146,9 +146,10 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 	// ErrIdentityExisted (Kratos 409) returns the existing identity that
 	// holds this username (stale bootstrap env after a hostname change,
 	// migration rerun, or a prior destroy that left the Kratos row behind).
-	// Adopt it instead of rolling back and crash-looping the panel on every
-	// boot, but only when no panel account is linked to it, and only by
-	// giving it this admin's traits and password and ending its sessions.
+	// Replace it instead of rolling back and crash-looping the panel on every
+	// boot, but only when no panel account is linked to it: an orphan grants
+	// no panel access, so it is deleted (with every credential and session)
+	// and a fresh identity is created with this admin's traits and password.
 	// Incident 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
 	// lingered while the real admin was admin@jabali.com → panel-api
 	// exit 1 every boot → 502 until the env was hand-fixed.
@@ -170,9 +171,11 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 		case oErr != nil && !errors.Is(oErr, repository.ErrNotFound):
 			return unwind(fmt.Errorf("auth: check the existing identity's account: %w", oErr))
 		}
-		if aErr := opt.Kratos.AdoptIdentity(ctx, identityID, u.PasswordHash, traits); aErr != nil {
-			return unwind(fmt.Errorf("auth: adopt the existing kratos identity: %w", aErr))
+		newID, rErr := opt.Kratos.ReplaceOrphanIdentity(ctx, identityID, traits, u.PasswordHash)
+		if rErr != nil {
+			return unwind(fmt.Errorf("auth: replace the existing kratos identity: %w", rErr))
 		}
+		identityID = newID
 	}
 
 	// LinkKratosIdentity is the narrow write path — Update() deliberately

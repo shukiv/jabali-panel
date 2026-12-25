@@ -24,6 +24,8 @@ type fakeUserRepo struct {
 	byID    map[string]*models.User
 	// owners maps a Kratos identity id to the panel user linked to it.
 	owners map[string]*models.User
+	// linkErr makes LinkKratosIdentity fail.
+	linkErr error
 }
 
 func newFakeUserRepo() *fakeUserRepo {
@@ -112,6 +114,9 @@ func (f *fakeUserRepo) UpdateCLIPHPVersion(context.Context, string, *string) err
 func (f *fakeUserRepo) LinkKratosIdentity(_ context.Context, userID, kratosID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.linkErr != nil {
+		return f.linkErr
+	}
 	u, ok := f.byID[userID]
 	if !ok {
 		return repository.ErrNotFound
