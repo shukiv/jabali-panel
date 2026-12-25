@@ -753,13 +753,17 @@ func TestUserDeleteStopsPoolSocketsBeforeUserdel(t *testing.T) {
 		execCommandContext, systemdRoot, currentOwnedUID, loginDefsPath = prevExec, prevRoot, prevLookup, prevDefs
 		userPhpverDir, phpDefensePoolRulesDir, phpEtcRoot, poolApplyLockDir, malRestoreRoot = prevPhpver, prevRules, prevEtc, prevLocks, prevMal
 	})
+	// The default pool and a versioned one (found by its master config).
 	seedPoolUnits(t, "alice", sockSiteA)
+	seedPoolUnits(t, "alice-php8.2", sockSiteB)
+	if err := os.WriteFile(filepath.Join(root, "alice-php8.2.conf"), []byte("[global]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	params, _ := json.Marshal(userDeleteParams{Username: "alice", RemoveHome: true, ExpectedUID: uint32Ptr(1001)})
 	if _, err := userDeleteHandler(context.Background(), params); err != nil {
 		t.Fatalf("user.delete: %v", err)
 	}
-	stop := indexOfLine(calls, "systemctl stop jabali-fpm@alice.service jabali-fpm@alice.socket "+siteSocketUnit("alice", sockSiteA))
 	userdel := -1
 	for i, c := range calls {
 		if strings.HasPrefix(c, "userdel ") {
@@ -767,10 +771,13 @@ func TestUserDeleteStopsPoolSocketsBeforeUserdel(t *testing.T) {
 			break
 		}
 	}
-	if stop < 0 || userdel < 0 || stop > userdel {
-		t.Fatalf("the pool's master and sockets must stop before userdel: stop=%d userdel=%d calls=%q", stop, userdel, calls)
+	for slug, id := range map[string]string{"alice": sockSiteA, "alice-php8.2": sockSiteB} {
+		stop := indexOfLine(calls, "systemctl stop jabali-fpm@"+slug+".service jabali-fpm@"+slug+".socket "+siteSocketUnit(slug, id))
+		if stop < 0 || userdel < 0 || stop > userdel {
+			t.Errorf("%s's master and sockets must stop before userdel: stop=%d userdel=%d calls=%q", slug, stop, userdel, calls)
+		}
+		assertPoolUnitsGone(t, slug, id)
 	}
-	assertPoolUnitsGone(t, "alice", sockSiteA)
 }
 
 // --- Backfill -------------------------------------------------------------
