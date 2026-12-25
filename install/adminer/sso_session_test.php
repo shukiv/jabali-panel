@@ -116,8 +116,8 @@ req(['server'=>'']);
 check('driver: ?server= with pgsql creds refused', StubSSO::$denied);
 req(['pgsql'=>''], ['auth'=>['driver'=>'sqlite','server'=>'x']]);
 check('driver: POST auth[driver]=sqlite with pgsql creds refused', StubSSO::$denied);
-req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql']]);
-check('driver: POST auth[driver]=pgsql allowed', !StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'server'=>'/run/postgresql', 'username'=>'alice_pgadmin']]);
+check('driver: POST auth[driver]=pgsql with the full login allowed', !StubSSO::$denied);
 //    no creds at all: still no foreign driver key
 $_SESSION = [];
 req(['sqlite'=>'']);
@@ -197,6 +197,34 @@ req(['pgsql'=>''], ['auth'=>array_merge($base, ['server'=>['/run/postgresql']])]
 check('creds: auth[server] array refused', StubSSO::$denied);
 req(['pgsql'=>''], ['auth'=>$base]);
 check('creds: exact auto-submit fields allowed', !StubSSO::$denied);
+
+// 13b. With creds, missing fields refuse; a username in the URL is the validated login.
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql']]);
+check('creds: POST auth with only driver refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'username'=>'alice_pgadmin']]);
+check('creds: POST auth missing server refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'server'=>'/run/postgresql']]);
+check('creds: POST auth missing username refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'server'=>'/run/postgresql', 'username'=>'alice_pgadmin']]);
+check('creds: the exact auto-submit fields allowed', !StubSSO::$denied);
+$_SESSION['jabali_adminer_creds'] = ['driver'=>'pgsql', 'username'=>'alice_pgadmin', 'password'=>'pa', 'db'=>'alice_db'];
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'server'=>'', 'username'=>'alice_pgadmin']]);
+check('creds: no server key + auth server "" allowed', !StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>['driver'=>'pgsql', 'server'=>'x', 'username'=>'alice_pgadmin']]);
+check('creds: no server key + auth server "x" refused', StubSSO::$denied);
+$_SESSION['jabali_adminer_creds'] = $base + ['server'=>'/run/postgresql'];
+req(['pgsql'=>'h', 'username'=>'alice_pgadmin']);
+check('creds: ?pgsql=h&username=alice_pgadmin allowed', !StubSSO::$denied);
+req(['pgsql'=>'h', 'username'=>'bob']);
+check('creds: ?pgsql=h&username=bob refused', StubSSO::$denied);
+req(['username'=>'alice_pgadmin']);
+check('creds: ?username= without the driver key refused', StubSSO::$denied);
+req(['username'=>['x'], 'pgsql'=>'h']);
+check('creds: ?username[]=x&pgsql=h refused', StubSSO::$denied);
+req(['token'=>$TA, 'engine'=>'postgres', 'db'=>'alice_db']);
+check('creds: landing ?token=&engine=&db= allowed', !StubSSO::$denied);
+req(['file'=>'default.css']);
+check('creds: ?file=default.css allowed', !StubSSO::$denied);
 
 // 14. Logout is done by the plugin.
 req(['token'=>$TA]);

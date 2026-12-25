@@ -31,8 +31,8 @@ for f in index.php jabali-sso-plugin.php; do
     fail=1
   fi
 done
-if grep -nE '(^|[[:space:]])(chown|chmod)[[:space:]]' <<<"$fn"; then
-  echo "FAIL: converge_adminer_plugin must not chown or chmod anything"
+if grep -vF 'chmod 0644 "${tmp}"' <<<"$fn" | grep -nE '(^|[[:space:]])(chown|chmod)[[:space:]]'; then
+  echo "FAIL: converge_adminer_plugin must not chown or chmod anything (except the snippet's own temp file)"
   fail=1
 fi
 if grep -qE 'curl|wget' <<<"$fn"; then
@@ -50,7 +50,7 @@ for caller in install_adminer provision_new_software; do
   fi
 done
 
-snip=$(awk '/jabali-adminer\.conf" <<'"'"'NGINXEOF'"'"'$/{on=1; next} on && /^NGINXEOF$/{exit} on' install.sh)
+snip=$(awk '/cat > "\$\{tmp\}" <<'"'"'NGINXEOF'"'"'$/{on=1; next} on && /^NGINXEOF$/{exit} on' install.sh)
 if ! grep -qF 'location ~ ^/jabali-adminer/index\.php$ {' <<<"$snip"; then
   echo "FAIL: snippet must run PHP for /jabali-adminer/index.php only"
   fail=1

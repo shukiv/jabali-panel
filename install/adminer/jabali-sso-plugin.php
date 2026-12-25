@@ -126,15 +126,25 @@ class JabaliAdminerSSO {
                 return false;
             }
         }
+        // A login POST must carry the validated login in full: a missing key is a mismatch.
         if (array_key_exists('auth', $_POST)) {
             $a = $_POST['auth'];
             if (!is_array($a)) {
                 return false;
             }
-            foreach (['driver', 'server', 'username'] as $k) {
-                if (array_key_exists($k, $a) && (!is_string($a[$k]) || $a[$k] !== (string)$c[$k])) {
+            $login = ['driver' => (string)$c['driver'], 'server' => (string)($c['server'] ?? ''), 'username' => (string)$c['username']];
+            foreach ($login as $k => $v) {
+                if (!array_key_exists($k, $a) || !is_string($a[$k]) || $a[$k] !== $v) {
                     return false;
                 }
+            }
+        }
+        // A username in the URL must be the validated one, with its driver key: when
+        // credentials() answers null Adminer builds its own login from the request.
+        if (array_key_exists('username', $_GET)) {
+            if (!is_string($_GET['username']) || $_GET['username'] !== (string)$c['username']
+                || !array_key_exists($want, $_GET)) {
+                return false;
             }
         }
         return true;

@@ -9979,16 +9979,21 @@ _pma_php_version() {
 # `jabali update` (only when Adminer is installed). It never changes the owner
 # or mode of the Adminer directory itself.
 converge_adminer_plugin() {
-  local adminer_dir="/var/www/jabali-adminer"
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
   [[ -d "${adminer_dir}" ]] || return 0
 
   install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"             "${adminer_dir}/index.php"
   install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
 
   # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
-  local nginx_inc_dir="/etc/nginx/snippets"
-  mkdir -p "${nginx_inc_dir}"
-  cat > "${nginx_inc_dir}/jabali-adminer.conf" <<'NGINXEOF'
+  # Written only when it changed; a snippet that fails `nginx -t` is rolled back,
+  # so it can never block later nginx reloads.
+  local snip_dir="${JABALI_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
+  local snip="${snip_dir}/jabali-adminer.conf"
+  mkdir -p "${snip_dir}"
+  local tmp bak=""
+  tmp="$(mktemp "${snip_dir}/.jabali-adminer.XXXXXX")"
+  cat > "${tmp}" <<'NGINXEOF'
 # Jabali Adminer (M37 Phase 4) — engine-aware DB admin via SSO.
 # `^~` prefix wins over the SPA `location /` catch-all. `root`
 # (not alias) keeps $document_root in scope so FPM
@@ -10013,11 +10018,31 @@ location ^~ /jabali-adminer/ {
 }
 NGINXEOF
 
+  if [[ -f "${snip}" ]] && cmp -s "${tmp}" "${snip}"; then
+    rm -f "${tmp}"
+    _ok "Adminer sign-on plugin in place, nginx snippet unchanged"
+    return 0
+  fi
+
+  if [[ -f "${snip}" ]]; then
+    bak="$(mktemp "${snip_dir}/.jabali-adminer.bak.XXXXXX")"
+    cp -p "${snip}" "${bak}"
+  fi
+  chmod 0644 "${tmp}"
+  mv -f "${tmp}" "${snip}"
+
   if nginx -t >/dev/null 2>&1; then
+    [[ -z "${bak}" ]] || rm -f "${bak}"
     systemctl reload nginx 2>/dev/null || true
     _ok "Adminer sign-on plugin and nginx snippet in place"
   else
-    _warn "nginx -t failed after Adminer update — review /etc/nginx/snippets/jabali-adminer.conf"
+    if [[ -n "${bak}" ]]; then
+      mv -f "${bak}" "${snip}"
+    else
+      # The panel vhost hard-includes this path: leave an empty file, not a missing one.
+      : > "${snip}"
+    fi
+    _warn "nginx -t failed after the Adminer snippet update; the old snippet was kept (${snip})"
   fi
 }
 
