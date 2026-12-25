@@ -231,6 +231,15 @@ func (r *Reconciler) reconcileOneMailCert(ctx context.Context, row *models.MailC
 			r.log.Warn("mail-cert MarkIssued failed", "id", row.ID, "error", err)
 			return
 		}
+		if resp.Detail != "" {
+			// On disk but the deploy hook failed: stay issued and show why.
+			// The agent retries the hook on the next reissue.
+			if err := r.mailCerts.UpdateStatus(ctx, row.ID, models.MailCertStatusIssued, &resp.Detail); err != nil {
+				r.log.Warn("mail-cert last_error update failed", "id", row.ID, "error", err)
+			}
+			r.log.Warn("mail-cert issued but deploy hook failed", "id", row.ID, "domain", domainName, "detail", resp.Detail)
+			return
+		}
 		r.log.Info("mail-cert issued", "id", row.ID, "domain", domainName, "expires_at", expiresAt)
 	case "dns_missing":
 		detail := resp.Detail

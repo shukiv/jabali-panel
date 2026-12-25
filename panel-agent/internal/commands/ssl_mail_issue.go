@@ -293,17 +293,22 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 
 	// certbot kept an existing still-valid certificate (res.Skipped): nothing
 	// changed on disk, so the deploy hook (which restarts the mail server)
-	// does not run. The reply carries the existing certificate's lineage and
-	// dates, exactly as for a fresh issue. Mirrors ssl.panel.issue.
-	if res.Skipped {
-		return sslMailIssueResponse{
-			Outcome:     "issued",
-			Domain:      p.Domain,
-			SANs:        effectiveSANs,
-			LineagePath: lineageDirFromCertPath(res.CertPath),
-			IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
-			ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
-		}, nil
+	// does not run, unless an earlier run left a hook-pending marker: then
+	// Stalwart never got the certificate and the hook runs now. The reply
+	// carries the existing certificate's lineage and dates, exactly as for a
+	// fresh issue. Mirrors ssl.panel.issue.
+	runHook := !res.Skipped || mailCertHookPending(p.DomainID)
+
+	resp := sslMailIssueResponse{
+		Outcome:     "issued",
+		Domain:      p.Domain,
+		SANs:        effectiveSANs,
+		LineagePath: lineageDirFromCertPath(res.CertPath),
+		IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
+		ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	if !runHook {
+		return resp, nil
 	}
 
 	// Trigger deploy-hook so Stalwart picks up the new cert. Pass
@@ -312,28 +317,16 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// subprocess names the Stalwart Certificate entry uniquely per
 	// tenant domain.
 	if hookErr := runMailDomainDeployHookFn(ctx, "mail-domain", res.CertPath, p.DomainID); hookErr != nil {
-		// Non-fatal: the cert IS issued + on disk; the hook will
-		// run again on certbot's renewal timer. Surface so the
-		// reconciler can warn.
-		return sslMailIssueResponse{
-			Outcome:     "issued",
-			Domain:      p.Domain,
-			SANs:        effectiveSANs,
-			LineagePath: lineageDirFromCertPath(res.CertPath),
-			IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
-			ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
-			Detail:      fmt.Sprintf("issued but deploy-hook failed: %v", hookErr),
-		}, nil
+		// Non-fatal: the cert IS issued + on disk. Remember the failure so the
+		// next reissue (which certbot reports as Skipped) runs the hook again.
+		resp.Detail = fmt.Sprintf("issued but deploy-hook failed: %v", hookErr)
+		if mErr := setMailCertHookPending(p.DomainID); mErr != nil {
+			resp.Detail += fmt.Sprintf("; could not record a retry marker: %v", mErr)
+		}
+		return resp, nil
 	}
-
-	return sslMailIssueResponse{
-		Outcome:     "issued",
-		Domain:      p.Domain,
-		SANs:        effectiveSANs,
-		LineagePath: lineageDirFromCertPath(res.CertPath),
-		IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
-		ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
-	}, nil
+	clearMailCertHookPending(p.DomainID)
+	return resp, nil
 }
 
 // lineageDirFromCertPath strips /fullchain.pem off a certbot
