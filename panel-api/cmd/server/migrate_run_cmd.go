@@ -34,6 +34,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -163,7 +164,8 @@ failed stage. Already-done stages are skipped.`,
 			// hit a create-conflict and land the data ORPHANED (no panel rows / no
 			// vhost) — the drill's #1 failure. Do NOT move this after L~214.
 			if job.SourceKind == models.MigrationSourceJabali {
-				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo, targetUser, keepStaging); err != nil {
+				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo,
+					repository.NewDatabaseRepository(sharedDB), repository.NewDockerAppRepository(sharedDB), targetUser, keepStaging); err != nil {
 					return failJob(err)
 				}
 				return nil
@@ -913,10 +915,12 @@ func runJabaliImport(
 	jobsRepo repository.MigrationJobRepository,
 	usersRepo repository.UserRepository,
 	domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository,
+	dockerAppsRepo repository.DockerAppRepository,
 	targetUserFlag string,
 	keepStaging bool,
 ) error {
-	localDir := filepath.Join("/var/lib/jabali-migrations", job.ID)
+	localDir := filepath.Join(jabaliMigrationsRoot, job.ID)
 	repoDir := filepath.Join(localDir, "repo")
 	pwPath := filepath.Join(localDir, "source-restic.password")
 	if _, err := os.Stat(repoDir); err != nil {
@@ -948,7 +952,14 @@ func runJabaliImport(
 		Name: "jabali-migrate-" + job.ID,
 	}
 
-	ag := agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+	ag := jabaliImportAgent()
+
+	// The pulled repository is whatever the source server built, so the agent
+	// restores it confined like an uploaded backup file. An agent that doesn't
+	// know the confinement would restore it unconfined: refuse (fail closed).
+	if !api.AgentHasCapability(ctx, ag, api.CapRestoreRepoConfinement) {
+		return errors.New("jabali import: the server agent must be updated before a Jabali repository can be imported safely")
+	}
 
 	// 1. List the account's manifest snapshots in the pulled repo, opening it
 	//    with the SOURCE box password via password_file (no rekey).
@@ -1009,6 +1020,9 @@ func runJabaliImport(
 	restoreJobID := ids.NewULID()
 	params := buildRestoreParams(restoreJobID, snapshotID, sourceULID, targetUser, true, picked)
 	params["password_file"] = pwPath // open the foreign-password repo (no rekey)
+	if err := jabaliImportConfineParams(ctx, ag, domainsRepo, dbsRepo, dockerAppsRepo, repoDir, pwPath, snapshotID, sourceULID, params); err != nil {
+		return fmt.Errorf("jabali import: %w", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"→ jabali account-restore job=%s target_user=%s(id=%s) snapshot=%s\n",
 		restoreJobID, targetUser, sourceULID, snapshotID)
@@ -1019,6 +1033,12 @@ func runJabaliImport(
 		return fmt.Errorf("jabali import: agent backup.restore: %w", err)
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "✓ agent backup.restore returned")
+	var confined struct {
+		UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	}
+	if jerr := json.Unmarshal(rawRestore, &confined); jerr != nil || !confined.UploadConfinementEnforced {
+		return errors.New("jabali import: the agent did not confirm the confined restore; the import is not trusted")
+	}
 
 	// 4. Reconstruct the panel-DB rows from the meta stage. WITHOUT this the data
 	//    lands on disk but no panel rows exist (orphaned) — the account-restore CLI
@@ -1076,6 +1096,60 @@ func runJabaliImport(
 			fmt.Fprintf(cmd.OutOrStdout(), "staging dir %s removed (pass --keep-staging to retain)\n", localDir)
 		}
 	}
+	return nil
+}
+
+// jabaliMigrationsRoot is where the pull stage stages a job; tests swap it.
+var jabaliMigrationsRoot = "/var/lib/jabali-migrations"
+
+// jabaliImportAgent is the agent client the Jabali import uses; tests swap it.
+var jabaliImportAgent = func() agent.AgentInterface {
+	return agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+}
+
+// jabaliImportConfineParams adds the confinement of an uploaded backup file to
+// the backup.restore params of a Jabali import: the same builder, for an
+// account that is new here, so it owns nothing and every database, docker app
+// and domain that exists on this server is someone else's. Mail is restored
+// only for the manifest's domains that don't exist here yet. A lookup that
+// fails refuses the import rather than send a partial list.
+func jabaliImportConfineParams(ctx context.Context, ag agent.AgentInterface, domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository, dockerAppsRepo repository.DockerAppRepository,
+	repoDir, pwPath, snapshotID, sourceULID string, params map[string]any) error {
+	if err := api.UploadRestoreParams(ctx, sourceULID, dbsRepo, domainsRepo, dockerAppsRepo, params); err != nil {
+		return err
+	}
+	raw, err := ag.Call(ctx, "backup.manifest_read", map[string]any{
+		"repo_url":             repoDir,
+		"password_file":        pwPath,
+		"manifest_snapshot_id": snapshotID,
+	})
+	if err != nil {
+		return fmt.Errorf("read the manifest's domains: %w", err)
+	}
+	var man struct {
+		Domains []string `json:"domains"`
+	}
+	if err := json.Unmarshal(raw, &man); err != nil {
+		return fmt.Errorf("decode the manifest's domains: %w", err)
+	}
+	allowed := []string{}
+	for _, d := range man.Domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		_, ferr := domainsRepo.FindByName(ctx, d)
+		switch {
+		case ferr == nil:
+			// exists here: its mail is not the source's to write
+		case errors.Is(ferr, repository.ErrNotFound):
+			allowed = append(allowed, d)
+		default:
+			return fmt.Errorf("look up domain %s: %w", d, ferr)
+		}
+	}
+	params["allowed_mail_domains"] = allowed
 	return nil
 }
 

@@ -73,10 +73,29 @@ func agentHasCapability(ctx context.Context, ag agent.AgentInterface, name strin
 // to the backup.restore_from_tar params p. A lookup that fails refuses the
 // restore rather than send a partial list.
 func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID string, p map[string]any) error {
-	if targetID == "" || cfg.Databases == nil || cfg.Domains == nil || cfg.DockerApps == nil {
+	return UploadRestoreParams(ctx, targetID, cfg.Databases, cfg.Domains, cfg.DockerApps, p)
+}
+
+// CapRestoreRepoConfinement is the agent.version capability for a confined
+// backup.restore of a repository another server built: a Jabali-to-Jabali
+// migration sends the same params as an upload restore, so the source's
+// manifest can't name what it writes.
+const CapRestoreRepoConfinement = "restore_repo_confinement"
+
+// AgentHasCapability reports whether the agent lists capability name.
+func AgentHasCapability(ctx context.Context, ag agent.AgentInterface, name string) bool {
+	return agentHasCapability(ctx, ag, name)
+}
+
+// UploadRestoreParams is the one builder of the confinement params (see
+// BackupHandlerConfig.uploadRestoreParams), for callers outside the API, such
+// as the migration command, that hold the repositories directly.
+func UploadRestoreParams(ctx context.Context, targetID string, databases repository.DatabaseRepository,
+	domains repository.DomainRepository, dockerApps repository.DockerAppRepository, p map[string]any) error {
+	if targetID == "" || databases == nil || domains == nil || dockerApps == nil {
 		return errors.New("the restore can't check what this account owns on this server")
 	}
-	dbs, _, err := cfg.Databases.List(ctx, repository.ListOptions{})
+	dbs, _, err := databases.List(ctx, repository.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list databases: %w", err)
 	}
@@ -88,7 +107,7 @@ func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID
 			foreignDBs = append(foreignDBs, d.Name)
 		}
 	}
-	doms, _, err := cfg.Domains.ListByUserID(ctx, targetID, repository.ListOptions{})
+	doms, _, err := domains.ListByUserID(ctx, targetID, repository.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list the account's domains: %w", err)
 	}
@@ -96,7 +115,7 @@ func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID
 	for _, d := range doms {
 		ownedDomains = append(ownedDomains, d.Name)
 	}
-	apps, err := cfg.DockerApps.ListAll(ctx)
+	apps, err := dockerApps.ListAll(ctx)
 	if err != nil {
 		return fmt.Errorf("list docker apps: %w", err)
 	}
