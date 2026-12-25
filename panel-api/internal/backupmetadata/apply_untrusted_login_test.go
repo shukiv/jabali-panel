@@ -157,7 +157,7 @@ func TestUntrusted_HashThisServerDoesNotAcceptGivesAnIdentityWithoutPassword(t *
 		if len(f.users.created) != 1 || f.users.created[0].PasswordHash != "!" {
 			t.Errorf("%s: panel hash %+v, want \"!\"", name, f.users.created)
 		}
-		if r.LoginRestored || !strings.Contains(r.LoginNote, "reset link") {
+		if r.LoginRestored || !strings.Contains(r.LoginNote, "reset link") || !strings.Contains(r.LoginNote, "--link") {
 			t.Errorf("%s: restored=%v note %q, want the reset-link note", name, r.LoginRestored, r.LoginNote)
 		}
 	}
@@ -180,8 +180,8 @@ func TestUntrusted_ExistingIdentityIsLeftAlone(t *testing.T) {
 		if name == "found by email" && len(k.withPassword)+k.passwordless != 0 {
 			t.Errorf("%s: a create was tried although the identity exists", name)
 		}
-		if r.LoginRestored || !strings.Contains(r.LoginNote, "reset link") || strings.Contains(r.LoginNote, "restored") {
-			t.Errorf("%s: restored=%v note %q, want not restored and the reset-link note", name, r.LoginRestored, r.LoginNote)
+		if r.LoginRestored || !strings.Contains(r.LoginNote, "no sign-in identity was created") || !strings.Contains(r.LoginNote, "jabali admin rebuild-kratos") || strings.Contains(r.LoginNote, "--link") || strings.Contains(r.LoginNote, "restored") {
+			t.Errorf("%s: restored=%v note %q, want not restored and the rebuild-kratos note without --link", name, r.LoginRestored, r.LoginNote)
 		}
 		if len(f.users.created) != 1 || f.users.created[0].KratosIdentityID != nil || f.users.created[0].PasswordHash != "!" {
 			t.Errorf("%s: the row is linked to or carries a hash for the existing identity: %+v", name, f.users.created)
@@ -283,6 +283,22 @@ func TestUntrusted_IdentityIsRemovedWhenTheRowCannotBeStored(t *testing.T) {
 		if mentions := strings.Contains(joined, "id-new was created and could not be removed"); mentions != (delErr != nil) {
 			t.Errorf("%s: the identity id in the error = %v, want %v (%v)", name, mentions, delErr != nil, r.Errors)
 		}
+	}
+}
+
+// An identity that already existed is never deleted when the row fails.
+func TestUntrusted_ExistingIdentityIsNotDeletedWhenTheRowCannotBeStored(t *testing.T) {
+	k := &ulKratos{existing: map[string]string{"web1@example.com": "id-existing"}}
+	_, r := ulApply(t, k, ulMeta(bcryptAtCost(t, 10)), func(d *Deps) { d.Users = failingCreate{d.Users.(*rpUsers)} })
+	if len(k.deleted) != 0 {
+		t.Fatalf("deleted %v, want no delete of the existing identity", k.deleted)
+	}
+	joined := strings.Join(r.Errors, ";")
+	if !strings.Contains(joined, "duplicate username") || r.UserCreated {
+		t.Errorf("errors %v, created %v", r.Errors, r.UserCreated)
+	}
+	if strings.Contains(joined, "could not be removed") {
+		t.Errorf("error mentions a removal: %v", r.Errors)
 	}
 }
 
