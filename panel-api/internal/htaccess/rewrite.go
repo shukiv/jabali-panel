@@ -67,6 +67,13 @@ func convertRewriteRule(res *Result, st *state, args []string, ln line) {
 		res.warnSec(ln.num, ln.text, reason+rawRecipe(p, flags.nocase, "return "+code+";", ""))
 		return
 	}
+	// [P] fetches the substitution from a backend. As an nginx rewrite, an
+	// http:// target is a redirect: it would send the visitor to the backend's
+	// own address.
+	if flags.proxy {
+		res.warn(ln.num, ln.text, "RewriteRule [P] proxies the request to a backend, which a rewrite rule can't do — not converted; an administrator can add a proxy rule for the path instead")
+		return
+	}
 	if sub == "-" && flags.redirect {
 		res.warn(ln.num, ln.text, "RewriteRule - [R] redirects to the same URL — not converted")
 		return
@@ -87,6 +94,10 @@ func convertRewriteRule(res *Result, st *state, args []string, ln line) {
 	if !ok {
 		res.warn(ln.num, ln.text, "could not rebase RewriteRule pattern to a full URI")
 		return
+	}
+	// nginx's rewrite has no case-insensitive form of its own.
+	if flags.nocase {
+		nginxPattern = "(?i)" + nginxPattern
 	}
 
 	// nginx's rewrite flags only issue 301/302; turning [R=307] into a 302
@@ -518,8 +529,11 @@ type rewriteFlags struct {
 	gone         bool
 	qsa          bool
 	nocase       bool
+	proxy        bool
 }
 
+// parseRewriteFlags reads the [flags] of a RewriteRule. As in mod_rewrite, each
+// flag has a short and a long name, both matched in any case.
 func parseRewriteFlags(toks []string) rewriteFlags {
 	var f rewriteFlags
 	if len(toks) == 0 {
@@ -530,29 +544,41 @@ func parseRewriteFlags(toks []string) rewriteFlags {
 	raw = strings.TrimPrefix(raw, "[")
 	raw = strings.TrimSuffix(raw, "]")
 	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		switch {
-		case part == "L":
+		name, val, _ := strings.Cut(strings.TrimSpace(part), "=")
+		switch strings.ToLower(name) {
+		case "l", "last":
 			f.last = true
-		case part == "F", part == "forbidden":
+		case "f", "forbidden":
 			f.forbidden = true
-		case part == "G", part == "gone":
+		case "g", "gone":
 			f.gone = true
-		case part == "QSA", part == "qsappend":
+		case "qsa", "qsappend":
 			f.qsa = true
-		case part == "NC", part == "nocase":
+		case "nc", "nocase":
 			f.nocase = true
-		case part == "R", strings.HasPrefix(part, "R="), part == "redirect":
+		case "p", "proxy":
+			f.proxy = true
+		case "r", "redirect":
 			f.redirect = true
-			f.redirectCode = 302
-			if strings.HasPrefix(part, "R=") {
-				if c, err := strconv.Atoi(strings.TrimPrefix(part, "R=")); err == nil {
-					f.redirectCode = c
-				}
-			}
+			f.redirectCode = rewriteRedirectCode(val)
 		}
 	}
 	return f
+}
+
+// rewriteRedirectCode is the status of [R=val]: a number, or one of the names
+// permanent, temp and seeother. Anything else is mod_rewrite's default, 302.
+func rewriteRedirectCode(val string) int {
+	switch strings.ToLower(val) {
+	case "permanent":
+		return 301
+	case "seeother":
+		return 303
+	}
+	if c, err := strconv.Atoi(val); err == nil {
+		return c
+	}
+	return 302
 }
 
 func parseRedirectStatus(s string) (int, bool) {

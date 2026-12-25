@@ -196,6 +196,50 @@ func TestRewriteRuleExternalRedirect(t *testing.T) {
 	}
 }
 
+// mod_rewrite matches flags in any case, each with a short and a long name, and
+// takes a name as well as a number for the redirect status.
+func TestRewriteRuleFlagSpellings(t *testing.T) {
+	for _, tc := range []struct{ flags, wantPattern, wantFlag string }{
+		{"[R=301,L]", "^/old$", "permanent"},
+		{"[r=301,l]", "^/old$", "permanent"},
+		{"[redirect=301,last]", "^/old$", "permanent"},
+		{"[R=permanent,L]", "^/old$", "permanent"},
+		{"[R=temp,L]", "^/old$", "redirect"},
+		{"[R,L]", "^/old$", "redirect"},
+		{"[L]", "^/old$", "last"},
+		{"[R=301,NC,L]", "(?i)^/old$", "permanent"},
+		{"[nocase,last]", "(?i)^/old$", "last"},
+	} {
+		r := Convert("RewriteRule ^old$ /new "+tc.flags, "/")
+		ru, ok := firstRule(r, "rewrite")
+		if !ok {
+			t.Errorf("%s: expected rewrite, got %+v", tc.flags, r)
+			continue
+		}
+		if ru.Pattern != tc.wantPattern || ru.Flag != tc.wantFlag {
+			t.Errorf("%s: got pattern %q flag %q, want %q %q", tc.flags, ru.Pattern, ru.Flag, tc.wantPattern, tc.wantFlag)
+		}
+	}
+	// 303 is not a status nginx's rewrite can send.
+	if r := Convert("RewriteRule ^old$ /new [R=seeother,L]", "/"); len(r.Rules) != 0 || len(r.Warnings) != 1 {
+		t.Errorf("[R=seeother]: want no rule and one warning, got %+v", r)
+	}
+}
+
+// nginx turns a rewrite to an http:// target into a redirect, so a converted
+// [P] rule would send visitors to the backend's own address.
+func TestRewriteRuleProxyNotConverted(t *testing.T) {
+	for _, flags := range []string{"[P,L]", "[p]", "[proxy]"} {
+		r := Convert("RewriteRule ^(.*)$ http://127.0.0.1:3000/$1 "+flags, "/")
+		if len(r.Rules) != 0 {
+			t.Errorf("%s: a proxied rule must not become a redirect, got %+v", flags, r.Rules)
+		}
+		if len(r.Warnings) != 1 {
+			t.Errorf("%s: want one warning, got %+v", flags, r.Warnings)
+		}
+	}
+}
+
 func TestRewriteRuleInternalRebaseSubdir(t *testing.T) {
 	// .htaccess living under /shop/ rewriting product URLs.
 	r := Convert(`RewriteRule ^item/([0-9]+)$ product.php?id=$1 [L]`, "/shop/")
@@ -441,12 +485,14 @@ RewriteRule \.(jpg|png)$ - [F]`
 }
 
 func TestForbidRuleNotSilentlyDropped(t *testing.T) {
-	r := Convert(`RewriteRule ^secret/ - [F]`, "/")
-	if len(r.Rules) != 0 {
-		t.Errorf("[F] has no typed equivalent, should emit no rule")
-	}
-	if !hasSecurityWarning(r) {
-		t.Errorf("[F] (forbid) dropped → must be a SECURITY warning, not silent")
+	for _, flag := range []string{"[F]", "[f]", "[forbidden]", "[Forbidden]", "[G]", "[g]"} {
+		r := Convert(`RewriteRule ^secret/ - `+flag, "/")
+		if len(r.Rules) != 0 {
+			t.Errorf("%s has no typed equivalent, should emit no rule", flag)
+		}
+		if !hasSecurityWarning(r) {
+			t.Errorf("%s dropped → must be a SECURITY warning, not silent", flag)
+		}
 	}
 }
 
