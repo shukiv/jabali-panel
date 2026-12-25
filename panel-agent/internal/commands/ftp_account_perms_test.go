@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +33,7 @@ func recordFtpExec(t *testing.T, aclOut string) *[]string {
 
 func TestFtpGrantACLDropsOther(t *testing.T) {
 	calls := recordFtpExec(t, "")
-	if aerr := ftpGrantACL(context.Background(), "/jail/data", 1000000001, 1001); aerr != nil {
+	if aerr := ftpGrantACL(context.Background(), "/home/bob/ftp/printer", 1000000001, 1001, 1002); aerr != nil {
 		t.Fatal(aerr)
 	}
 	if len(*calls) != 2 {
@@ -40,7 +41,7 @@ func TestFtpGrantACLDropsOther(t *testing.T) {
 	}
 	for i, flag := range []string{"-R", "-dR"} {
 		c := (*calls)[i]
-		if !strings.HasPrefix(c, "setfacl "+flag+" -m ") || !strings.Contains(c, "o::---") {
+		if !strings.Contains(c, " setfacl "+flag+" -m ") || !strings.Contains(c, "o::---") {
 			t.Errorf("call %d = %q, want setfacl %s with o::---", i, c, flag)
 		}
 	}
@@ -347,5 +348,78 @@ func TestIsolatedEnsureJailConvergesWhenMounted(t *testing.T) {
 func TestFtpACLSpecIsNumeric(t *testing.T) {
 	if got, want := ftpACLSpec(1000000001, 1001), "u:"+strconv.Itoa(1000000001)+":rwX,u:1001:rwX,o::---"; got != want {
 		t.Fatalf("spec = %q, want %q", got, want)
+	}
+}
+
+// recordFtpGrant swaps execCommandContext for a recorder that runs the command
+// run returns.
+func recordFtpGrant(t *testing.T, run func(ctx context.Context) *exec.Cmd) *[]string {
+	t.Helper()
+	var calls []string
+	orig := execCommandContext
+	t.Cleanup(func() { execCommandContext = orig })
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		return run(ctx)
+	}
+	return &calls
+}
+
+func TestFtpGrantACLRunsAsTenant(t *testing.T) {
+	var cmds []*exec.Cmd
+	calls := recordFtpGrant(t, func(ctx context.Context) *exec.Cmd {
+		c := exec.CommandContext(ctx, "true")
+		cmds = append(cmds, c)
+		return c
+	})
+	if aerr := ftpGrantACL(context.Background(), "/home/bob/ftp/printer", 1000000001, 1001, 1002); aerr != nil {
+		t.Fatal(aerr)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("want 2 calls, got %v", *calls)
+	}
+	for i, flag := range []string{"-R", "-dR"} {
+		c := (*calls)[i]
+		if !strings.HasPrefix(c, "setpriv --reuid=1001 --regid=1002 --clear-groups -- setfacl "+flag+" -m ") {
+			t.Errorf("call %d = %q, want setpriv as tenant uid/gid with --clear-groups", i, c)
+		}
+		if !strings.HasSuffix(c, " -- /home/bob/ftp/printer") {
+			t.Errorf("call %d = %q, want -- then the tenant-side path", i, c)
+		}
+		if strings.HasPrefix(c, "setfacl ") {
+			t.Errorf("call %d runs setfacl directly", i)
+		}
+		env := cmds[i].Env
+		if len(env) != 2 || env[0] != "PATH=/usr/sbin:/usr/bin:/sbin:/bin" || env[1] != "LC_ALL=C" {
+			t.Errorf("call %d env = %v, want only PATH and LC_ALL", i, env)
+		}
+	}
+}
+
+func TestFtpGrantACLNonZeroExitIsWarning(t *testing.T) {
+	var logs strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	recordFtpGrant(t, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", "echo 'setfacl: x: Operation not permitted' >&2; exit 1")
+	})
+	if aerr := ftpGrantACL(context.Background(), "/home/bob/ftp/printer", 1000000001, 1001, 1002); aerr != nil {
+		t.Fatalf("non-zero exit must not fail the create: %v", aerr)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 2 {
+		t.Errorf("want one warning per setfacl call (2), got %d: %s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "Operation not permitted") {
+		t.Errorf("warning lacks stderr: %s", logs.String())
+	}
+}
+
+func TestFtpGrantACLExecFailureIsError(t *testing.T) {
+	recordFtpGrant(t, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "/nonexistent/setpriv-missing")
+	})
+	if aerr := ftpGrantACL(context.Background(), "/home/bob/ftp/printer", 1000000001, 1001, 1002); aerr == nil {
+		t.Fatal("exec failure must fail the grant")
 	}
 }
