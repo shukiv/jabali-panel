@@ -114,7 +114,7 @@ func (r *Reconciler) reconcileMailCertificates(ctx context.Context) {
 // mailCertRenewWindow: renew when <30d to expiry. Matches the panel-
 // cert reconciler's window so operators only have to remember one
 // number.
-const mailCertRenewWindow = 30 * 24 * time.Hour
+const mailCertRenewWindow = models.MailCertRenewWindow
 
 // mailCertNewOrderSoftCap — gate the reconciler from dispatching
 // first-issuance attempts past this number in any rolling 7d window.

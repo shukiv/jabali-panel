@@ -15,6 +15,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -163,6 +164,15 @@ func (h *domainMailCertHandler) reissue(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	// A valid certificate outside the renewal window renews by itself;
+	// re-issuing it would change nothing.
+	if row.ValidAndNotDue(time.Now()) {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "already_issued",
+			"message": "the certificate is valid and renews automatically",
+		})
 		return
 	}
 	// Clear backoff + flip to pending. The next reconciler tick picks

@@ -436,6 +436,9 @@ func newMailCertReissueCmd() *cobra.Command {
 			if err != nil || row == nil {
 				return fmt.Errorf("no mail certificate for %s (enable it first)", dom.Name)
 			}
+			if row.ValidAndNotDue(time.Now()) {
+				return fmt.Errorf("the certificate for %s is valid and renews automatically", dom.Name)
+			}
 			if err := repo.UpdateStatus(ctx, row.ID, models.MailCertStatusPending, nil); err != nil {
 				cliAuditErr(ctx, "mail_cert.reissue", "domain", dom.ID, nil)
 				return fmt.Errorf("reissue mail cert: %w", err)
