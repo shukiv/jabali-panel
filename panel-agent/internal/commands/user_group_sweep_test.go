@@ -15,6 +15,11 @@ import (
 	"time"
 )
 
+// The cgroup path of alice's PHP-FPM unit: its drop-in sets
+// Slice=jabali-user-alice.slice, which systemd nests under jabali.slice and
+// jabali-user.slice.
+const sweepAliceFPM = "/jabali.slice/jabali-user.slice/jabali-user-alice.slice/jabali-fpm@alice.service"
+
 const (
 	sweepTestGID      = 4242
 	sweepTestAliceUID = 2001
@@ -109,6 +114,16 @@ func (e *sweepEnv) writeProc(pid, uid int, groups []int, cgroup string) {
 	}
 }
 
+// writeProcGid is writeProc with the group only on the Gid: line.
+func (e *sweepEnv) writeProcGid(pid, uid, gid int, cgroup string) {
+	e.t.Helper()
+	e.writeProc(pid, uid, []int{uid}, cgroup)
+	status := fmt.Sprintf("Name:\tx\nState:\tS (sleeping)\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nGroups:\t%d \n", uid, uid, uid, uid, uid, uid, gid, uid, uid)
+	if err := os.WriteFile(filepath.Join(e.proc, strconv.Itoa(pid), "status"), []byte(status), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *sweepEnv) rmProc(pid int) { _ = os.RemoveAll(filepath.Join(e.proc, strconv.Itoa(pid))) }
 
 func (e *sweepEnv) run(names ...string) (*userGroupSweepResponse, error) {
@@ -123,7 +138,7 @@ func (e *sweepEnv) run(names ...string) (*userGroupSweepResponse, error) {
 
 func TestUserGroupSweep_RestartsTheUnitAndSignalsNothing(t *testing.T) {
 	e := newSweepEnv(t)
-	e.writeProc(300, sweepTestAliceUID, []int{sweepTestAliceUID, sweepTestGID}, "/system.slice/jabali-fpm@alice.service")
+	e.writeProc(300, sweepTestAliceUID, []int{sweepTestAliceUID, sweepTestGID}, sweepAliceFPM)
 	e.onCmd = func(a []string) {
 		if a[0] == "systemctl" {
 			e.rmProc(300)
@@ -146,7 +161,7 @@ func TestUserGroupSweep_RestartsTheUnitAndSignalsNothing(t *testing.T) {
 
 func TestUserGroupSweep_SignalsWhatRestartLeft_TermThenKill(t *testing.T) {
 	e := newSweepEnv(t)
-	e.writeProc(300, sweepTestAliceUID, []int{sweepTestGID}, "/system.slice/jabali-fpm@alice.service")
+	e.writeProc(300, sweepTestAliceUID, []int{sweepTestGID}, sweepAliceFPM)
 	e.writeProc(301, sweepTestAliceUID, []int{sweepTestGID}, "/user.slice/session-1.scope") // no service unit
 	r, err := e.run("alice")
 	if err != nil {
@@ -155,7 +170,7 @@ func TestUserGroupSweep_SignalsWhatRestartLeft_TermThenKill(t *testing.T) {
 	if len(r.RestartedUnits) != 1 {
 		t.Fatalf("restarted = %v", r.RestartedUnits)
 	}
-	want := "300:terminated,300:killed,301:terminated,301:killed"
+	want := "300:terminated,301:terminated,300:killed,301:killed"
 	if got := strings.Join(e.signals, ","); got != want {
 		t.Fatalf("signals = %s, want %s", got, want)
 	}
@@ -245,5 +260,83 @@ func TestUserGroupSweep_RemovesMembershipOnce(t *testing.T) {
 	r, err = e.run("alice", "bob")
 	if err != nil || len(r.Removed) != 0 || len(e.cmds) != 0 {
 		t.Fatalf("second call: %v %v %v", r, err, e.cmds)
+	}
+}
+
+func TestUserGroupSweep_SharedSystemUnitIsSignalledNotRestarted(t *testing.T) {
+	e := newSweepEnv(t)
+	e.writeProc(320, sweepTestAliceUID, []int{sweepTestGID}, "/system.slice/ssh.service")
+	e.writeProc(321, sweepTestAliceUID, []int{sweepTestGID}, "/user.slice/user-2001.slice/user@2001.service/app.slice/x.service")
+	e.writeProc(322, sweepTestAliceUID, []int{sweepTestGID}, "/jabali.slice/jabali-user.slice/jabali-user-bob.slice/jabali-fpm@bob.service")
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.cmds) != 0 || len(r.RestartedUnits) != 0 {
+		t.Fatalf("restarted a unit that is not alice's: cmds=%v units=%v", e.cmds, r.RestartedUnits)
+	}
+	if got := strings.Join(e.signals, ","); got != "320:terminated,321:terminated,322:terminated,320:killed,321:killed,322:killed" {
+		t.Fatalf("signals = %s", got)
+	}
+}
+
+func TestUserGroupSweep_OwnSliceUnitIsRestarted(t *testing.T) {
+	e := newSweepEnv(t)
+	e.writeProc(330, sweepTestAliceUID, []int{sweepTestGID}, sweepAliceFPM)
+	e.writeProc(331, sweepTestAliceUID, []int{sweepTestGID}, "/jabali.slice/jabali-user.slice/jabali-user-alice.slice/jabali-app-x.service")
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.RestartedUnits, ","); got != "jabali-app-x.service,jabali-fpm@alice.service" {
+		t.Fatalf("restarted = %s", got)
+	}
+}
+
+func TestUserGroupSweep_GidLineCounts(t *testing.T) {
+	e := newSweepEnv(t)
+	e.writeProcGid(340, sweepTestAliceUID, sweepTestGID, "/user.slice/session-1.scope")
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.SignalledPIDs) != 1 || r.SignalledPIDs[0] != 340 {
+		t.Fatalf("signalled = %v, signals = %v", r.SignalledPIDs, e.signals)
+	}
+}
+
+func TestUserGroupSweep_OneTermPassOneWaitThenKillOnlyTheStubborn(t *testing.T) {
+	e := newSweepEnv(t)
+	for _, pid := range []int{350, 351, 352} {
+		e.writeProc(pid, sweepTestAliceUID, []int{sweepTestGID}, "/user.slice/session-1.scope")
+	}
+	var order []string
+	e.onKill = func(pid int, sig syscall.Signal) {
+		if sig == syscall.SIGTERM && pid != 351 {
+			e.rmProc(pid)
+		}
+	}
+	sweepSleep = func(_ context.Context, d time.Duration) {
+		if len(order) == 0 || order[len(order)-1] != "wait" {
+			order = append(order, "wait")
+		}
+		e.now = e.now.Add(d)
+	}
+	start := e.now
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(e.signals, ","); got != "350:terminated,351:terminated,352:terminated,351:killed" {
+		t.Fatalf("signals = %s", got)
+	}
+	if len(order) != 1 {
+		t.Fatalf("waits = %v, want one", order)
+	}
+	if d := e.now.Sub(start); d > sweepTermGrace+time.Second {
+		t.Fatalf("waited %v, want at most one grace", d)
+	}
+	if len(r.SignalledPIDs) != 3 {
+		t.Fatalf("signalled = %v", r.SignalledPIDs)
 	}
 }

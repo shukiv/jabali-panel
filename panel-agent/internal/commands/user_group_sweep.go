@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -25,8 +24,8 @@ import (
 // (#430). The self-heal in user.slice.ensure edits /etc/group only; a process
 // started while the membership existed keeps the group in its supplementary
 // groups for its whole life. This verb removes the membership and then ends
-// the processes that still carry the group: restart their unit first, signal
-// only what is left.
+// the processes that still carry the group: restart the account's own unit
+// first, signal only what is left.
 
 // sweepWebGroup is the shared group no hosting account may belong to.
 const sweepWebGroup = "www-data"
@@ -163,11 +162,7 @@ func userGroupSweepHandler(ctx context.Context, params json.RawMessage) (any, er
 	sort.Strings(resp.RestartedUnits)
 
 	// Signal what is left.
-	for _, c := range sweepScan(uids, gid) {
-		if sweepTerminate(ctx, c, uids, gid) {
-			resp.SignalledPIDs = append(resp.SignalledPIDs, c.pid)
-		}
-	}
+	resp.SignalledPIDs = append(resp.SignalledPIDs, sweepSignal(ctx, sweepScan(uids, gid), uids, gid)...)
 	return resp, nil
 }
 
@@ -195,7 +190,8 @@ func sweepGroupMembers(file, group string) map[string]bool {
 }
 
 // sweepStatus reads /proc/<pid>/status: real uid, whether the process holds
-// gid, and whether it is gone or a zombie.
+// gid (real, effective, saved, fs or supplementary), and whether it is gone
+// or a zombie.
 func sweepStatus(pid int, gid int) (uid int, hasGroup, alive bool) {
 	b, err := os.ReadFile(filepath.Join(sweepProcRoot, strconv.Itoa(pid), "status"))
 	if err != nil {
@@ -211,12 +207,10 @@ func sweepStatus(pid int, gid int) (uid int, hasGroup, alive bool) {
 					uid = v
 				}
 			}
+		case strings.HasPrefix(line, "Gid:"):
+			hasGroup = sweepHasGID(line[4:], gid) || hasGroup
 		case strings.HasPrefix(line, "Groups:"):
-			for _, g := range strings.Fields(line[7:]) {
-				if v, err := strconv.Atoi(g); err == nil && v == gid {
-					hasGroup = true
-				}
-			}
+			hasGroup = sweepHasGID(line[7:], gid) || hasGroup
 		case strings.HasPrefix(line, "State:"):
 			if strings.Contains(line, "Z") {
 				alive = false
@@ -224,6 +218,15 @@ func sweepStatus(pid int, gid int) (uid int, hasGroup, alive bool) {
 		}
 	}
 	return uid, hasGroup, alive
+}
+
+func sweepHasGID(fields string, gid int) bool {
+	for _, g := range strings.Fields(fields) {
+		if v, err := strconv.Atoi(g); err == nil && v == gid {
+			return true
+		}
+	}
+	return false
 }
 
 // sweepScan lists processes of a listed account that hold gid.
@@ -242,73 +245,122 @@ func sweepScan(uids map[int]string, gid int) []sweepProc {
 		if !alive || !has {
 			continue
 		}
-		if _, listed := uids[uid]; !listed {
+		account, listed := uids[uid]
+		if !listed {
 			continue
 		}
-		out = append(out, sweepProc{pid: pid, uid: uid, unit: sweepUnitOf(pid)})
+		out = append(out, sweepProc{pid: pid, uid: uid, unit: sweepUnitOf(pid, account)})
 	}
 	return out
 }
 
-// sweepUnitOf returns the systemd service unit a pid runs in, or "".
-func sweepUnitOf(pid int) string {
+// sweepUnitOf returns the service unit a pid runs in when, and only when, the
+// unit belongs to the account: the v2 cgroup path lies under the account's own
+// slice (jabali-user-<account>.slice) and ends in a .service. A shared system
+// unit, a session scope or a user manager returns "": the process is then
+// signalled, never restarted through its unit.
+func sweepUnitOf(pid int, account string) string {
 	b, err := os.ReadFile(filepath.Join(sweepProcRoot, strconv.Itoa(pid), "cgroup"))
 	if err != nil {
 		return ""
 	}
+	slice := "jabali-user-" + account + ".slice"
 	for _, line := range strings.Split(string(b), "\n") {
-		i := strings.LastIndex(line, ":")
-		if i < 0 {
+		cg, ok := strings.CutPrefix(line, "0::")
+		if !ok {
 			continue
 		}
-		// A unit under a per-user manager is not the system manager's to restart.
-		if strings.Contains(line[i+1:], "user@") {
+		segs := strings.Split(strings.Trim(cg, "/"), "/")
+		unit := segs[len(segs)-1]
+		if len(segs) < 2 || !sweepUnitRe.MatchString(unit) {
 			return ""
 		}
-		base := path.Base(line[i+1:])
-		if sweepUnitRe.MatchString(base) {
-			return base
+		for _, s := range segs[:len(segs)-1] {
+			if strings.HasPrefix(s, "user@") {
+				return ""
+			}
 		}
+		for _, s := range segs[:len(segs)-1] {
+			if s == slice {
+				return unit
+			}
+		}
+		return ""
 	}
 	return ""
 }
 
-// sweepTerminate ends one process through a pidfd, so a reused pid is never
-// hit: the uid and group are checked again after the pidfd is open.
-func sweepTerminate(ctx context.Context, c sweepProc, uids map[int]string, gid int) bool {
-	fd, err := sweepPidfdOpen(c.pid)
-	if err != nil {
-		return false
-	}
-	defer sweepPidfdClose(fd)
+// sweepTarget is one signalled process with its pidfd kept open.
+type sweepTarget struct {
+	c  sweepProc
+	fd int
+}
 
-	still := func() bool {
+// sweepSignal ends the processes in two passes: SIGTERM to every one through a
+// pidfd (uid and group are checked again after the pidfd is open, so a reused
+// pid is never hit), one shared wait, then SIGKILL to those still holding the
+// group. It returns the pids that got SIGTERM.
+func sweepSignal(ctx context.Context, procs []sweepProc, uids map[int]string, gid int) []int {
+	var targets []sweepTarget
+	defer func() {
+		for _, t := range targets {
+			sweepPidfdClose(t.fd)
+		}
+	}()
+	still := func(c sweepProc) bool {
 		uid, has, alive := sweepStatus(c.pid, gid)
 		_, listed := uids[uid]
 		return alive && has && listed && uid == c.uid
 	}
-	if !still() {
-		return false
-	}
-	account := uids[c.uid]
-	if err := sweepPidfdKill(fd, syscall.SIGTERM); err != nil {
-		slog.Warn("user.group_sweep: SIGTERM failed", "account", account, "pid", c.pid, "unit", c.unit, "err", err)
-		return false
-	}
-	slog.Info("user.group_sweep: sent SIGTERM to a process holding the web server group", "account", account, "pid", c.pid, "unit", c.unit)
 
+	var termed []int
+	for _, c := range procs {
+		fd, err := sweepPidfdOpen(c.pid)
+		if err != nil {
+			continue
+		}
+		targets = append(targets, sweepTarget{c: c, fd: fd})
+		if !still(c) {
+			continue
+		}
+		if err := sweepPidfdKill(fd, syscall.SIGTERM); err != nil {
+			slog.Warn("user.group_sweep: SIGTERM failed", "account", uids[c.uid], "pid", c.pid, "unit", c.unit, "err", err)
+			continue
+		}
+		slog.Info("user.group_sweep: sent SIGTERM to a process holding the web server group", "account", uids[c.uid], "pid", c.pid, "unit", c.unit)
+		termed = append(termed, c.pid)
+	}
+	if len(termed) == 0 {
+		return termed
+	}
+
+	signalled := map[int]bool{}
+	for _, p := range termed {
+		signalled[p] = true
+	}
+	anyLeft := func() bool {
+		for _, t := range targets {
+			if signalled[t.c.pid] && still(t.c) {
+				return true
+			}
+		}
+		return false
+	}
 	deadline := sweepNow().Add(sweepTermGrace)
-	for still() && ctx.Err() == nil && sweepNow().Before(deadline) {
+	for anyLeft() && ctx.Err() == nil && sweepNow().Before(deadline) {
 		sweepSleep(ctx, 100*time.Millisecond)
 	}
-	if still() {
-		if err := sweepPidfdKill(fd, syscall.SIGKILL); err != nil {
-			slog.Warn("user.group_sweep: SIGKILL failed", "account", account, "pid", c.pid, "unit", c.unit, "err", err)
-		} else {
-			slog.Info("user.group_sweep: sent SIGKILL to a process holding the web server group", "account", account, "pid", c.pid, "unit", c.unit)
+	for _, t := range targets {
+		if !signalled[t.c.pid] || !still(t.c) {
+			continue
 		}
+		if err := sweepPidfdKill(t.fd, syscall.SIGKILL); err != nil {
+			slog.Warn("user.group_sweep: SIGKILL failed", "account", uids[t.c.uid], "pid", t.c.pid, "unit", t.c.unit, "err", err)
+			continue
+		}
+		slog.Info("user.group_sweep: sent SIGKILL to a process holding the web server group", "account", uids[t.c.uid], "pid", t.c.pid, "unit", t.c.unit)
 	}
-	return true
+	return termed
 }
 
 func init() {
