@@ -514,21 +514,38 @@ func clipBytes(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "")
 }
 
-// limitedBuffer keeps the first max bytes written to it.
+// limitedBuffer keeps the first max bytes written to it and discards the
+// rest. Write always reports the full length it was given: a short write
+// would make os/exec close the pipe and kill the child that is only talkative.
 type limitedBuffer struct {
-	max int
-	buf bytes.Buffer
+	max       int
+	buf       bytes.Buffer
+	truncated bool
+	// onFull, when set, runs once, on the first write that discards bytes.
+	onFull func()
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.buf.Len(); room > 0 {
-		if len(p) > room {
-			p = p[:room]
-		}
-		b.buf.Write(p)
+	n := len(p)
+	room := b.max - b.buf.Len()
+	if room < 0 {
+		room = 0
 	}
-	return len(p), nil
+	if n > room {
+		p = p[:room]
+		if !b.truncated {
+			b.truncated = true
+			if b.onFull != nil {
+				b.onFull()
+			}
+		}
+	}
+	b.buf.Write(p)
+	return n, nil
 }
+
+// Truncated reports whether any bytes were discarded.
+func (b *limitedBuffer) Truncated() bool { return b.truncated }
 
 // --- git.ls_remote ---
 
