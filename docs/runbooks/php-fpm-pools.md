@@ -274,7 +274,7 @@ journalctl -u jabali-agent | grep -i 'socket'   # why a pool did not move
 
 A socket unit goes to `failed` when its pool's master keeps failing to start
 (its trigger limit is 20 starts in 10 s; the service's start limit is 5 in
-10 s). The master's own journal names the reason: usually a bad pool setting.
+60 s). The master's own journal names the reason: usually a bad pool setting.
 
 ### Fix
 
@@ -288,6 +288,30 @@ systemctl restart 'jabali-fpm@<pool>.service'
 A pool the agent did not move moves at the next agent start
 (`systemctl restart jabali-agent`) or at the next PHP settings save for the
 account.
+
+#### A pool that cannot start
+
+Before the agent starts, restarts or reloads a pool's master it runs
+`php-fpm<version> -t` on the pool's config. A pool that fails the test is not
+started:
+
+- If its master is running, it is left as it is and keeps serving with its old
+  config. If the failing config came from a settings save, the agent puts the
+  previous files back, so what is on disk passes the test.
+- If its master is not running, the agent stops the pool's sockets, so its
+  sites answer 502 at once and do not wait for a timeout.
+
+The pool then shows status `error` in the panel, with the first `ERROR:` line
+of the test as its message. Fix the setting and save the pool again: the apply
+tests the config and starts the pool. A master that systemd gave up on
+(`failed`) is started again by an apply at most once every 10 minutes; a
+call inside that time returns "php-fpm master failed recently; next retry
+after <time>" and starts nothing. To test by hand:
+
+```bash
+PHP_INI_SCAN_DIR=":/etc/php/<version>/jabali-ext/<pool>" \
+  /usr/sbin/php-fpm<version> -t --fpm-config /etc/jabali-panel/fpm/<pool>.conf
+```
 
 #### Rollback: take the pools off socket units
 

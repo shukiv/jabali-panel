@@ -12,6 +12,8 @@ Each panel user gets a private PHP-FPM pool socket at `/run/php/jabali-<user>/fp
 
 While a pool's master restarts, systemd keeps its sockets open: new requests wait and are then served, instead of failing with 502.
 
+Before a pool's master is started, restarted or reloaded, the agent tests the pool's config. A pool that fails the test is not started and shows the error; if its master is not running, its sockets are stopped, so its sites answer 502 at once. Fix the setting and save the pool to start it again. A master that systemd gave up on is started again at most once every 10 minutes.
+
 Per-user pools mean:
 
 - Per-user OPcache (no cross-tenant cache poisoning).
