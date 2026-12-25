@@ -4,18 +4,14 @@
 // Why one file: they share the same slug-validation + dir-lookup
 // pattern; splitting would just duplicate the prelude.
 //
-// logs  — tail the compose project's logs. One-shot snapshot, no
+// logs is a one-shot snapshot of the compose project's logs, with no
+// streaming. The UI calls it every 5s for a near-live view.
 //
-//	streaming. UI calls every 5s for a near-live view.
-//
-// exec  — admin-only single-command exec in the first service
-//
-//	container. NOT a TTY/shell. The blueprint defers
-//	interactive shells (xterm.js + websocket) to a later
-//	phase because the agent's NDJSON UDS transport is
-//	one-shot request/response and adapting it to a bidi
-//	stream is a separate design task. For now the operator
-//	can pipe commands one at a time.
+// exec runs one admin-only command in the first service container. It is
+// not a TTY or shell. The blueprint defers interactive shells (xterm.js and
+// a websocket) to a later phase, because the agent's NDJSON UDS transport
+// is one-shot request/response and adapting it to a bidirectional stream is
+// a separate design task. For now the operator pipes commands one at a time.
 package commands
 
 import (
