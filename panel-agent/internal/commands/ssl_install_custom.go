@@ -58,6 +58,9 @@ func sslInstallCustomHandler(ctx context.Context, params json.RawMessage) (any, 
 			Code: agentwire.CodeInvalidArgument, Message: "invalid domain: " + p.Domain,
 		}
 	}
+	if reason := perDomainLineageRefusal(sslLERoot, p.Domain); reason != "" {
+		return nil, lineageRefusedError(p.Domain, reason)
+	}
 	if strings.TrimSpace(p.CertPEM) == "" || strings.TrimSpace(p.KeyPEM) == "" {
 		return nil, &agentwire.AgentError{
 			Code: agentwire.CodeInvalidArgument, Message: "cert_pem + key_pem required",

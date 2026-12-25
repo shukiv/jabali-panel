@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // ssl.mail.delete — GH #1387 mail-only domain delete.
@@ -58,8 +61,25 @@ func sslMailDeleteHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	certName := "mail." + p.Domain
 	if p.LineagePath != "" {
 		if b := filepath.Base(p.LineagePath); b != "" && b != "." && b != "/" {
+			if !sslDomainRegex.MatchString(b) || validateDomainNameForShell(b) != nil {
+				return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("invalid lineage name %q", b)}
+			}
 			certName = b
 		}
+	}
+
+	// Never delete a lineage a server certificate or another vhost still uses.
+	if reason := perDomainLineageRefusal(sslLERoot, certName); reason != "" {
+		return sslMailDeleteResponse{CertName: certName, Reason: reason}, nil
+	}
+	// The domain's own vhosts are ignored: when the panel's vhost removal
+	// failed they still name the lineage, and this delete is what ends it.
+	own := map[string]bool{}
+	for _, suffix := range []string{".conf", "-mail.conf", "-mta-sts.conf", "-dockerapp.conf"} {
+		own[p.Domain+suffix] = true
+	}
+	if file := nginxReferencesLineageIgnoring(strings.ToLower(certName), own); file != "" {
+		return sslMailDeleteResponse{CertName: certName, Reason: "nginx still references it in " + file}, nil
 	}
 
 	cleanupCertbotLineage(ctx, sslLERoot, certName)

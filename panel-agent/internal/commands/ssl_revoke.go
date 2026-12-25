@@ -13,6 +13,9 @@ import (
 type sslRevokeParams struct {
 	Domain string `json:"domain"`
 	Reason string `json:"reason"`
+	// Shared is set only by the shared-certificate callers, whose lineage
+	// legitimately carries a wildcard.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // sslRevokeResponse is the output shape for ssl.revoke.
@@ -48,14 +51,21 @@ func sslRevokeHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	if !validReasons[p.Reason] {
 		return nil, &agentwire.AgentError{
-			Code: agentwire.CodeInvalidArgument,
+			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid reason %q: must be one of unspecified, keycompromise, affiliationchanged, superseded, cessationofoperation", p.Reason),
 		}
 	}
 
+	refusal := panelLineageRefusal(sslLERoot, p.Domain)
+	if !p.Shared {
+		refusal = perDomainLineageRefusal(sslLERoot, p.Domain)
+	}
+	if refusal != "" {
+		return nil, lineageRefusedError(p.Domain, refusal)
+	}
+
 	// Run certbot revoke
-	runner := certbot.NewRunner()
-	_, err := runner.Revoke(p.Domain, p.Reason)
+	_, err := revokeLineage(p.Domain, p.Reason)
 
 	if err != nil {
 		return nil, &agentwire.AgentError{
@@ -67,6 +77,11 @@ func sslRevokeHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	return sslRevokeResponse{
 		Revoked: true,
 	}, nil
+}
+
+// revokeLineage runs certbot. A var so a test can see what it is handed.
+var revokeLineage = func(domain, reason string) (*certbot.Result, error) {
+	return certbot.NewRunner().Revoke(domain, reason)
 }
 
 func init() {

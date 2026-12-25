@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -86,6 +87,12 @@ func domainDeleteHandler(ctx context.Context, params json.RawMessage) (any, erro
 func removeDomainCertArtifacts(ctx context.Context, domain string) {
 	_ = os.RemoveAll(filepath.Join(baseSelfSignDir, domain))
 	for _, name := range []string{domain, "mail." + domain} {
+		// A name a server certificate also uses (wildcard.<d> for a shared
+		// certificate, the panel hostname) is not this domain's to delete.
+		if reason := perDomainLineageRefusal(sslLERoot, name); reason != "" {
+			slog.Info("domain teardown leaves a certificate lineage alone", "lineage", name, "reason", reason)
+			continue
+		}
 		cleanupCertbotLineage(ctx, sslLERoot, name)
 		removeUntrackedLineage(sslLERoot, name)
 	}

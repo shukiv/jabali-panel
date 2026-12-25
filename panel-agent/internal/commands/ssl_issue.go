@@ -87,6 +87,10 @@ func sslIssueHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
+	if reason := perDomainLineageRefusal(sslLERoot, p.Domain); reason != "" {
+		return nil, lineageRefusedError(p.Domain, reason)
+	}
+
 	// GH #887: on a fresh domain — especially a subdomain whose document root
 	// the panel provisions asynchronously — the webroot may not exist yet on an
 	// early ACME attempt. certbot's webroot plugin would fail with a raw
