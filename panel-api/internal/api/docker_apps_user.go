@@ -818,9 +818,11 @@ func (h *userDockerAppHandler) usage(c *gin.Context) {
 	})
 }
 
-// userLogCalls bounds the log reads one user has running at once: each holds
-// a compose process and up to 8 MiB on the agent.
-var userLogCalls = hostreserve.NewKeyedSemaphore(2, 0)
+// userLogCalls bounds the owner log reads running at once: 2 per user and 6
+// server-wide. Each holds a compose process and up to 8 MiB on the agent plus
+// a JSON copy here, and many accounts (a reseller working as its customers)
+// could otherwise run 2 x N at once.
+var userLogCalls = hostreserve.NewKeyedSemaphore(2, 6)
 
 // logs streams the owner's app container logs (read-only). Owner-scoped.
 func (h *userDockerAppHandler) logs(c *gin.Context) {
@@ -830,7 +832,7 @@ func (h *userDockerAppHandler) logs(c *gin.Context) {
 	}
 	release, ok := userLogCalls.TryAcquire(ginctx.Claims(c).UserID)
 	if !ok {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too_many_requests", "detail": "two log requests are already running; wait for one to finish"})
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too_many_requests", "detail": "too many log requests are running; try again in a moment"})
 		return
 	}
 	defer release()
