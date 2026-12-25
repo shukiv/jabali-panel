@@ -4259,7 +4259,7 @@ ensure_mariadb_socket_acl_for_jabali() {
 
   # tmpfiles.d so the ACL reapplies on boot (tmpfs wipes ACLs).
   local tmpfiles=/etc/tmpfiles.d/jabali-mariadb-socket-acl.conf
-  local desired=$'# Managed by jabali install.sh — M25.1 socket ACL fallback.\nA+ /run/mysqld         - - - - u:'"$SERVICE_USER"':rx\n'
+  local desired=$'# Managed by jabali install.sh — M25.1 socket ACL fallback.\nA+ /run/mysqld         - - - - u:'"$SERVICE_USER"':rx'$'\n'
   if [[ ! -f "$tmpfiles" ]] || ! cmp -s <(printf '%s' "$desired") "$tmpfiles"; then
     printf '%s' "$desired" > "$tmpfiles"
     systemd-tmpfiles --create "$tmpfiles" 2>/dev/null || true
