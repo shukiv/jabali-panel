@@ -2,15 +2,19 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 )
 
 // repair_fpm — GH #889/#953 self-diagnosis. A per-user PHP-FPM master
-// (jabali-fpm@<user>.service) that crash-loops never binds its socket, so nginx
-// answers /run/php/jabali-<user>/fpm.sock "No such file or directory" and the
-// site 500/502s. The exit reason lives in `journalctl -u jabali-fpm@<user>` —
+// (jabali-fpm@<user>.service) that crash-loops serves nothing. systemd holds
+// the pool's sockets (jabali-fpm@<user>.socket and its site socket units), so
+// nginx's requests wait in the socket's queue and end in a 504; a pool whose
+// master still binds its own socket answers "No such file or directory" (502)
+// instead. The exit reason lives in `journalctl -u jabali-fpm@<user>` —
 // which every such report currently costs a round-trip to ask the reporter to
 // paste. This detector enumerates every down master and names the likely cause
 // in one `jabali repair --diagnose`, no username needed.
@@ -39,6 +43,43 @@ var fpmDiagShow = func(unit string) (string, error) {
 		"-p", "ActiveState", "-p", "SubState", "-p", "Result",
 		"-p", "ExecMainStatus", "-p", "NRestarts").Output()
 	return string(out), err
+}
+
+// fpmDiagListFailedSockets lists the pool socket units in a failed state (a
+// trigger or start limit hit). Such a socket refuses its sites' connections
+// until the pool's master starts again.
+var fpmDiagListFailedSockets = func() (string, error) {
+	out, err := exec.Command("systemctl", "list-units", "jabali-fpm@*.socket", "jabali-fpm-site-*.socket",
+		"--all", "--state=failed", "--no-legend", "--plain", "--no-pager").Output()
+	return string(out), err
+}
+
+// fpmDiagPinDir holds one version pin per pool; fpmDiagSystemdDir holds each
+// pool's sockets.conf drop-in, which puts the pool on socket units.
+var (
+	fpmDiagPinDir     = "/etc/jabali-panel/user-phpver"
+	fpmDiagSystemdDir = "/etc/systemd/system"
+)
+
+// fpmLegacySocketPools lists the pinned pools without sockets.conf: their
+// masters still bind their own sockets. The agent moves every pool when it
+// starts; one left here did not move (the agent log says why).
+func fpmLegacySocketPools() []string {
+	entries, err := os.ReadDir(fpmDiagPinDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		dropin := filepath.Join(fpmDiagSystemdDir, "jabali-fpm@"+e.Name()+".service.d", "sockets.conf")
+		if _, err := os.Lstat(dropin); os.IsNotExist(err) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // fpmDiagJournal returns the unit's recent log lines (message text only, -o cat).
@@ -166,7 +207,8 @@ func fpmMasterDiagnostic(username string) (unhealthy bool, reason string) {
 }
 
 // detectFPMMastersDown enumerates every jabali-fpm@<user> master and reports the
-// unhealthy ones with their cause. Read-only.
+// unhealthy ones with their cause, the failed pool socket units, and the pools
+// not on socket units. Read-only.
 func detectFPMMastersDown(_ repairCtx) (bool, string, error) {
 	list, err := fpmDiagListMasters()
 	if err != nil {
@@ -175,6 +217,19 @@ func detectFPMMastersDown(_ repairCtx) (bool, string, error) {
 		return false, "no per-user PHP-FPM masters found", nil
 	}
 	var down []string
+	if failed, err := fpmDiagListFailedSockets(); err == nil {
+		for _, line := range strings.Split(failed, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || !strings.HasSuffix(fields[0], ".socket") ||
+				!(strings.HasPrefix(fields[0], "jabali-fpm@") || strings.HasPrefix(fields[0], "jabali-fpm-site-")) {
+				continue
+			}
+			down = append(down, fields[0]+" [failed] — refuses its sites' connections until the pool's master starts again (systemctl restart the pool's jabali-fpm@ service; journalctl -u "+fields[0]+")")
+		}
+	}
+	for _, slug := range fpmLegacySocketPools() {
+		down = append(down, "jabali-fpm@"+slug+".service — its master binds its own sockets: the pool has no sockets.conf (the agent moves it when it starts; its log names the reason it did not)")
+	}
 	for _, line := range strings.Split(list, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -196,6 +251,6 @@ func detectFPMMastersDown(_ repairCtx) (bool, string, error) {
 		return false, "all per-user PHP-FPM masters healthy", nil
 	}
 	sort.Strings(down)
-	return true, fmt.Sprintf("%d PHP-FPM master(s) unhealthy:\n    - %s",
+	return true, fmt.Sprintf("%d PHP-FPM pool problem(s):\n    - %s",
 		len(down), strings.Join(down, "\n    - ")), nil
 }

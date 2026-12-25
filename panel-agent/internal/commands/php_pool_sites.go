@@ -1,10 +1,7 @@
 package commands
 
 import (
-	"log/slog"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/template"
 )
@@ -22,9 +19,6 @@ type poolSite struct {
 
 // maxUnixSocketPath is the sun_path limit (108 bytes, NUL included) on Linux.
 const maxUnixSocketPath = 108
-
-// siteSocketRE matches a per-site socket file name as siteSocketPath writes it.
-var siteSocketRE = regexp.MustCompile(`^s-[0-9a-hjkmnp-tv-z]{26}\.sock$`)
 
 // siteSocketPath is the per-site socket: next to the account socket, named by
 // the lower-case site ID. The ID is validated by the caller.
@@ -96,28 +90,4 @@ func renderPoolSectionsEx(tmpl *template.Template, account phpPoolSpecTemplate, 
 		}
 	}
 	return sb.String(), kept, added, nil
-}
-
-// pruneSiteSockets removes per-site socket files in dir that are not in keep
-// (full socket paths). Best effort: a leftover socket is only a stale file, and
-// the next apply tries again.
-func pruneSiteSockets(dir string, keep []string) {
-	keepNames := map[string]bool{}
-	for _, k := range keep {
-		keepNames[filepath.Base(k)] = true
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		slog.Warn("php pool: list site sockets", "dir", dir, "err", err)
-		return
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !siteSocketRE.MatchString(name) || keepNames[name] {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-			slog.Warn("php pool: remove stale site socket", "file", name, "err", err)
-		}
-	}
 }

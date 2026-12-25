@@ -39,7 +39,10 @@ type userSliceEnsureResponse struct {
 var testMutex sync.Mutex
 
 // runCmd can be overridden in tests. In production, it dispatches to the OS.
-var runCmd = func(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+var runCmd = runExec
+
+// runExec runs a command through execCommandContext and returns its output.
+func runExec(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	cmd := execCommandContext(ctx, name, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -80,11 +80,9 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	// Any slug that is not the bare username owns a drop-in dir of its own.
 	isVersioned := usernameForSlug(slug) != slug
 
-	// Stop + disable the FPM master.
+	// Stop + disable the FPM master, with the sockets systemd holds for it.
+	stopPoolUnits(ctx, runExec, slug)
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
-		svc := fmt.Sprintf("jabali-fpm@%s.service", slug)
-		_ = execCommandContext(ctx, "systemctl", "stop", svc).Run()
-		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", svc).Run()
 		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)

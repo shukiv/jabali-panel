@@ -63,6 +63,14 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 	isVersioned := slug != p.Username
 
+	// Stop + disable the slug's FPM master with the sockets systemd holds for
+	// it, before its files go: a master started on traffic in between would
+	// find its pool half removed.
+	stopPoolUnits(ctx, runExec, slug)
+	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
+		revertDedicatedUnit(ctx, slug)
+	}
+
 	// Glob delete pool files for this slug across all versions.
 	pattern := fmt.Sprintf("/etc/php/*/fpm/pool.d/jabali-%s.conf", slug)
 	matches, err := filepath.Glob(pattern)
@@ -116,13 +124,6 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 		_ = removeUserCLIPHP(p.Username)
 	}
 
-	// Stop + disable the slug's FPM service (if loaded).
-	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
-		serviceName := fmt.Sprintf("jabali-fpm@%s.service", slug)
-		_ = execCommandContext(ctx, "systemctl", "stop", serviceName).Run()
-		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", serviceName).Run()
-		revertDedicatedUnit(ctx, slug)
-	}
 	removePoolRuntimeDir(slug)
 
 	// The pool's own PHP Defense rules, if its package lifted the exec bans
