@@ -269,6 +269,10 @@ type backupRestoreParams struct {
 	// (recon mode). Default true → home+db are applied onto the live
 	// system before the call returns.
 	ApplyStaged *bool `json:"apply_staged,omitempty"`
+	// FTPPasswords: in mode=upload, stage the file's FTP subaccount passwords
+	// (stageUploadedFtpPasswords). The caller sets it only for an account this
+	// restore created. Ignored in any other mode.
+	FTPPasswords bool `json:"ftp_passwords,omitempty"`
 	// The confinement params of backup.restore_from_tar (mode, allowed_*,
 	// foreign_*, owned_*, keep_existing, skip_postgres) are read by
 	// restoreEnforcementFromParams, so the field list lives in one place.
@@ -333,6 +337,23 @@ type backupRestoreResult struct {
 	// UploadConfinementEnforced echoes that the restore ran in mode=upload.
 	// A caller that asked for it refuses a reply without it.
 	UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	// The upload-mode claims (uploadClaimsReply), the same keys
+	// backup.restore_from_tar returns. Nil, and so absent from the reply, in
+	// any other mode.
+	*uploadClaimsReply
+}
+
+// newBackupRestoreResult starts the reply of a restore under enf. Only an
+// upload-mode restore carries the claims, each of its lists present even when
+// empty: a reply without them is an agent that predates them.
+func newBackupRestoreResult(jobID string, user backup.ManifestUser, enf restoreEnforcement) backupRestoreResult {
+	out := backupRestoreResult{JobID: jobID, User: user, UploadConfinementEnforced: enf.upload()}
+	if enf.upload() {
+		out.uploadClaimsReply = &uploadClaimsReply{
+			ArchiveMariaDBs: []string{}, ArchivePostgresDBs: []string{}, FTPPasswordsStaged: []string{},
+		}
+	}
+	return out
 }
 
 type backupRestoreStage struct {
@@ -405,7 +426,7 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 		return nil, bkInternal("parse manifest", err)
 	}
 
-	out := backupRestoreResult{JobID: req.JobID, User: manifest.User, UploadConfinementEnforced: enf.upload()}
+	out := newBackupRestoreResult(req.JobID, manifest.User, enf)
 
 	// Pull the metadata.json bytes from the stage=meta snapshot up
 	// front so the CLI can apply panel_state rows even when the live
@@ -476,13 +497,22 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 		out.RestoredPostgresDBs = pgDBs
 		out.Applied = applied
 		out.Warnings = warnings
+		if enf.upload() {
+			out.setClaims(enf.Claims)
+		}
 		// GH #1361: stage each FTP subaccount's captured /etc/shadow hash for
 		// the reconciler to apply when it recreates the account from the
 		// restored row (panel-side applyRestoreMetadata rebuilds the row after
 		// this call returns, so the files sit waiting — never a race). A bad
 		// row is skipped with a warning; the account still restores, it just
 		// needs a password reset.
-		if len(out.Metadata) > 0 {
+		if enf.upload() {
+			// An uploaded file's FTP passwords: only the ones of this account's
+			// own new subaccounts, and only when this restore created it.
+			if req.FTPPasswords {
+				out.FTPPasswordsStaged, out.Applied, out.Warnings = stageUploadedFtp(out.Metadata, req.TargetUsername, time.Now(), out.Applied, out.Warnings)
+			}
+		} else if len(out.Metadata) > 0 {
 			var meta backup.AccountMetadata
 			if jerr := json.Unmarshal(out.Metadata, &meta); jerr == nil {
 				if staged, skipped := stageFtpRestoreCredentials(&meta, time.Now()); staged > 0 || len(skipped) > 0 {
