@@ -73,7 +73,9 @@ if ! grep -Fq 'for _stale_pool in /etc/php/*/fpm/pool.d/jabali-pma.conf' <<<"$po
   echo "FAIL: pool does not remove obsolete PHP-versioned pma pool configs"
   fail=1
 fi
-if ! grep -Fq 'ExecStart=/usr/sbin/php-fpm${pma_phpver}' <<<"$pool" \
+# ExecStart goes through the fpm-listen-fds wrapper; the selected version must
+# still be the php-fpm binary it execs.
+if ! grep -E '^ExecStart=(/usr/local/libexec/jabali/fpm-listen-fds pma )?/usr/sbin/php-fpm\$\{pma_phpver\}( |$)' <<<"$pool" >/dev/null \
    || ! grep -Fq 'systemctl restart jabali-fpm@pma.service' <<<"$pool"; then
   echo "FAIL: selected PHP version is not applied by restarting the pma unit"
   fail=1

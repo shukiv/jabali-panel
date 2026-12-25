@@ -26,19 +26,22 @@ fail=0
 failed() { echo "FAIL: $*"; fail=1; }
 
 body() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' install.sh; }
+# grep without -q reads all input: with pipefail, -q exiting early SIGPIPEs awk and flips the result.
+gq() { grep "$@" >/dev/null; }
 
 # 1 + 2: static.
-body install_adminer | grep -q 'chown -R www-data:www-data' && failed "1: install_adminer still chowns the docroot to www-data"
-body install_adminer | grep -q 'converge_adminer_docroot_perms' || failed "1: install_adminer does not call the converger"
+body install_adminer | gq 'chown -R www-data:www-data' && failed "1: install_adminer still chowns the docroot to www-data"
+body install_adminer | gq 'converge_adminer_docroot_perms' || failed "1: install_adminer does not call the converger"
 [[ $(body install_adminer | grep -c -- '-m 0640 -o root -g www-data') -eq 2 ]] || failed "1: index.php / sso plugin not installed root:www-data 0640"
 for f in converge_adminer_docroot_perms converge_hostname_docroot_perms converge_phpmyadmin_tree_perms; do
   [[ -n "$(body "$f")" ]] || failed "2: $f missing"
 done
-body converge_adminer_docroot_perms | grep -q 'root:www-data 0750 0640' || failed "2: Adminer converger is not root:www-data 0750/0640"
-body provision_new_software | grep -q 'converge_adminer_docroot_perms' || failed "2: provision_new_software does not call the Adminer converger"
-body provision_new_software | grep -q 'converge_hostname_docroot_perms' || failed "2: provision_new_software does not call the hostname converger"
-body install_phpmyadmin | grep -q -- 'tar --no-same-owner' || failed "2: phpMyAdmin extracted with the archive's owners"
-body install_phpmyadmin | grep -q 'converge_phpmyadmin_tree_perms' || failed "2: install_phpmyadmin does not call its converger"
+body converge_adminer_docroot_perms | gq 'root:www-data 0750 0640' || failed "2: Adminer converger is not root:www-data 0750/0640"
+body provision_new_software | gq 'converge_adminer_docroot_perms' || failed "2: provision_new_software does not call the Adminer converger"
+body provision_new_software | gq 'converge_hostname_docroot_perms' || failed "2: provision_new_software does not call the hostname converger"
+body provision_new_software | gq 'reconstruct_server_env_from_db' || failed "2: provision_new_software does not read the hostname from the DB when JABALI_SRV_HOSTNAME is unset (update path)"
+body install_phpmyadmin | gq -- 'tar --no-same-owner' || failed "2: phpMyAdmin extracted with the archive's owners"
+body install_phpmyadmin | gq 'converge_phpmyadmin_tree_perms' || failed "2: install_phpmyadmin does not call its converger"
 
 # 3: behaviour. Load only the helpers.
 mkdir -p "$work/bin"

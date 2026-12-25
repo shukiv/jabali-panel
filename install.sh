@@ -20402,7 +20402,11 @@ provision_new_software() {
   # Root-owned code for the rest of the www-data admin pool; install_adminer
   # runs only from main(), so existing hosts get its permissions here.
   converge_adminer_docroot_perms
-  [[ -n "${JABALI_SRV_HOSTNAME:-}" ]] && converge_hostname_docroot_perms "/var/www/${JABALI_SRV_HOSTNAME}"
+  # `jabali update` sources install.sh without the installer's prompts, so the
+  # hostname comes from the server_settings row (subshell: other JABALI_SRV_*
+  # stay unset here; a non-hostname value is ignored, it becomes a path).
+  _pns_host="${JABALI_SRV_HOSTNAME:-$(reconstruct_server_env_from_db; printf '%s' "${JABALI_SRV_HOSTNAME:-}")}"
+  [[ "$_pns_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] && converge_hostname_docroot_perms "/var/www/${_pns_host}"
 
   # GH#114: if /etc/nginx/conf.d/jabali-bulwark-upstream.conf goes missing
   # (an update dropped it), the per-domain *-mail.conf vhosts proxy_pass to
