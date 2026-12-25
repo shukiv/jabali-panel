@@ -3851,7 +3851,7 @@ func (r *Reconciler) reconcileSSLForDomain(ctx context.Context, domain *models.D
 	case models.SSLModeNone:
 		// The MTA-STS site names this domain's certificate: take it down
 		// before the certificate goes, or nginx fails to load it.
-		if !r.disableMTAStsBeforeCertLoss(ctx, domain) {
+		if !r.disableMTAStsBeforeCertLoss(ctx, domain, cert != nil && cert.Status != models.SSLStatusRevoked) {
 			break
 		}
 		// No certificate: drop any cert so createDomainOnAgent stops
