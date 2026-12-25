@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -397,14 +398,14 @@ func archiveEntry(ctx context.Context, tw *tar.Writer, scope *filesafe.Scope, pa
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		rf, oerr := scope.OpenInScope(path, os.O_RDONLY, 0)
+		// Re-confirm regular via the fd (a swap to a fifo/device after stat):
+		// the open is non-blocking and the type is checked on the descriptor.
+		rf, oerr := openRegularInScope(scope, path, os.O_RDONLY, 0)
 		if oerr != nil {
+			if errors.Is(oerr, errNotRegular) || errors.Is(oerr, errIsDirectory) {
+				return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("not a regular file after open: %q", path)}
+			}
 			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %q: %v", path, oerr)}
-		}
-		// Re-confirm regular via the fd (a swap to a fifo/device after stat).
-		if fi, fstatErr := rf.Stat(); fstatErr != nil || !fi.Mode().IsRegular() {
-			_ = rf.Close()
-			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("not a regular file after open: %q", path)}
 		}
 		// Write EXACTLY hdr.Size bytes so the tar entry stays valid even if the
 		// file grew/shrank after stat (GH #655: explicit per-entry close).
