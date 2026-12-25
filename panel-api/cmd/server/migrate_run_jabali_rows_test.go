@@ -127,3 +127,21 @@ func (r *jrDBs) Create(_ context.Context, d *models.Database) error {
 	r.created = append(r.created, d.Name)
 	return nil
 }
+
+// The bundle's username is replaced by the one the account was created under.
+func TestRunJabaliImport_MetadataTakesTheCreatedUsername(t *testing.T) {
+	reply := jrReply("SRCULID")
+	reply["metadata"].(map[string]any)["user"].(map[string]any)["username"] = "root"
+	c, err := jrRun(t, reply, "")
+	if err != nil || c.called != 1 {
+		t.Fatalf("err = %v, rebuild ran %d time(s)", err, c.called)
+	}
+	var m struct {
+		User struct {
+			ID, Username string
+		} `json:"user"`
+	}
+	if jerr := json.Unmarshal(c.raw, &m); jerr != nil || m.User.Username != "newacct" || m.User.ID != "SRCULID" {
+		t.Fatalf("metadata user = %+v (%v), want newacct under SRCULID", m.User, jerr)
+	}
+}

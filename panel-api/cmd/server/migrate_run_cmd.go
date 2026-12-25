@@ -1059,15 +1059,24 @@ func runJabaliImport(
 		case cerr != nil:
 			fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel rows not rebuilt: %v\n", cerr)
 		case len(resp.Metadata) > 0:
-			if perr := metadataIsOfAccount(resp.Metadata, sourceULID); perr != nil {
+			pinned, perr := pinMetadataToAccount(resp.Metadata, sourceULID, targetUser)
+			if perr != nil {
 				return fmt.Errorf("jabali import: panel rows not rebuilt: %w", perr)
 			}
+			resp.Metadata = pinned
 			applyImportedMetadata(ctx, cmd, resp.Metadata, claims)
 		case resp.User.ID != "":
-			if resp.User.IsAdmin {
+			pkgID := importFallbackPackage(ctx, targetPackageID)
+			switch {
+			case resp.User.IsAdmin:
 				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: the repository's account is an administrator")
-			} else if cerr := ensurePanelUserRow(ctx, cmd, resp.User, importFallbackPackage(ctx, targetPackageID)); cerr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+			case pkgID == "":
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: no package was chosen and the server has no default package")
+			default:
+				resp.User.ID, resp.User.Username = sourceULID, targetUser
+				if cerr := ensurePanelUserRow(ctx, cmd, resp.User, pkgID); cerr != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+				}
 			}
 		}
 		for _, w := range resp.Warnings {
@@ -2884,22 +2893,32 @@ func migrationPackageID(ctx context.Context, target string, settings interface {
 // it to see what the rebuild is given.
 var applyImportedMetadata = applyPanelMetadataWith
 
-// metadataIsOfAccount refuses a bundle that is not the imported account's: its
-// user id is the one the restore created the account under. A bundle of another
-// id would have its rows, and SSH keys, applied to that account instead.
-func metadataIsOfAccount(raw json.RawMessage, accountID string) error {
-	var m struct {
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
+// pinMetadataToAccount refuses a bundle that is not the imported account's and
+// sets its username to the one the account was created under. The bundle's user
+// id is the id the restore created the account under: a bundle of another id
+// would have its rows, and SSH keys, applied to that account instead.
+func pinMetadataToAccount(raw json.RawMessage, accountID, username string) (json.RawMessage, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil, fmt.Errorf("the repository's panel metadata can't be read: %w", err)
 	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("the repository's panel metadata can't be read: %w", err)
+	var user map[string]json.RawMessage
+	if err := json.Unmarshal(top["user"], &user); err != nil {
+		return nil, fmt.Errorf("the repository's panel metadata has no account: %w", err)
 	}
-	if m.User.ID != accountID {
-		return errors.New("the repository's panel metadata is of another account than the one restored")
+	var id string
+	if err := json.Unmarshal(user["id"], &id); err != nil || id != accountID {
+		return nil, errors.New("the repository's panel metadata is of another account than the one restored")
 	}
-	return nil
+	name, err := json.Marshal(username)
+	if err != nil {
+		return nil, err
+	}
+	user["username"] = name
+	if top["user"], err = json.Marshal(user); err != nil {
+		return nil, err
+	}
+	return json.Marshal(top)
 }
 
 // importFallbackPackage is the package of a user row rebuilt without metadata:
