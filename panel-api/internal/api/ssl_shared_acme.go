@@ -91,6 +91,9 @@ func (h *sslHandler) requestAcmeSharedCert(c *gin.Context) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if h.sharedCertNameClash(c, cert) {
+		return
+	}
 	if err := h.cfg.SharedCerts.Create(ctx, cert); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return

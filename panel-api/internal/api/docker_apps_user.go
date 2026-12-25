@@ -37,6 +37,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -72,6 +73,8 @@ type UserDockerAppHandlerConfig struct {
 	// auto-create path (the GH #1789 follow-up). nil disables the check
 	// (fail-open only when the feature is unwired), matching AliasCollision.
 	WebDomainAliases repository.WebDomainAliasRepository
+	// SharedCerts: see DockerAppHandlerConfig.
+	SharedCerts repository.SharedCertificateRepository
 	// Containments (C2b-4) backs the account_contained refusal of install,
 	// start and restart for a contained(docker) owner.
 	Containments repository.AccountContainmentRepository
@@ -93,7 +96,7 @@ func RegisterUserDockerAppRoutes(g *gin.RouterGroup, cfg UserDockerAppHandlerCon
 	cfg.TenantFlagPath = tenantDockerFlagPath(cfg.TenantFlagPath)
 	h := &userDockerAppHandler{
 		cfg:   cfg,
-		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains, Containments: cfg.Containments}},
+		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains, SharedCerts: cfg.SharedCerts, Containments: cfg.Containments}},
 	}
 	grp := g.Group("/docker-apps")
 	grp.Use(h.requireTenantDockerEnabled)
@@ -658,6 +661,13 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 				return
 			} else if clash {
 				h.failInstall(c, app.ID, "domain_conflicts_mail_hostname", errors.New("the name conflicts with the panel's hostname or mail hostname"))
+				return
+			}
+			if clash, cerr := domainops.SharedCertLineageCollision(ctx, h.cfg.SharedCerts, req.Domain); cerr != nil {
+				h.failInstall(c, app.ID, "db_shared_cert_lookup", errors.New("could not verify the name against the server certificates"))
+				return
+			} else if clash {
+				h.failInstall(c, app.ID, "domain_conflicts_server_certificate", errors.New("this name is reserved by a server certificate"))
 				return
 			}
 			// GH #1789: this tenant self-service install auto-creates a domain

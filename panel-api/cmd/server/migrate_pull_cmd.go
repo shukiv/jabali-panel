@@ -571,15 +571,16 @@ func resolveOrCreateDestDomain(ctx context.Context, job *models.MigrationJob) {
 		// The siteurl is the source site's, which the tenant controls, so the
 		// create runs every rule the tenant REST create door runs.
 		deps := domainops.CreateDeps{
-			Domains:      domainRepoFromDB(),
-			Users:        repository.NewUserRepository(sharedDB),
-			Aliases:      repository.NewWebDomainAliasRepository(sharedDB),
-			Packages:     packageRepoFromDB(),
-			Settings:     serverSettingsRepoFromDB(),
-			DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
-			SharedCerts:  sharedCertRepoFromDB(),
-			Ports:        repository.NewPortAllocationRepository(sharedDB),
-			Containments: repository.NewAccountContainmentRepository(sharedDB),
+			Domains:        domainRepoFromDB(),
+			Users:          repository.NewUserRepository(sharedDB),
+			Aliases:        repository.NewWebDomainAliasRepository(sharedDB),
+			Packages:       packageRepoFromDB(),
+			Settings:       serverSettingsRepoFromDB(),
+			DNSTemplates:   repository.NewDNSTemplateRepository(sharedDB),
+			SharedCerts:    sharedCertRepoFromDB(),
+			SharedLineages: sharedCertRepoFromDB(),
+			Ports:          repository.NewPortAllocationRepository(sharedDB),
+			Containments:   repository.NewAccountContainmentRepository(sharedDB),
 		}
 		res, err := domainops.Create(ctx, deps, domainops.CreateHooks{AppSecSync: cliAppSecSync}, migrationDestDomainInput(uid, dom))
 		if err != nil {

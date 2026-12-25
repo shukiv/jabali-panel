@@ -228,7 +228,10 @@ type CreateDeps struct {
 	// whenever WebTemplates is set.
 	ValidateWebDirectives func(directives string) string
 	SharedCerts           SharedCertLister
-	Ports                 repository.PortAllocationRepository
+	// SharedLineages reads the shared certificates, whose lineage names a
+	// domain may not take. Nil means unwired.
+	SharedLineages SharedCertLineageLister
+	Ports          repository.PortAllocationRepository
 	// Agent answers the reverse-proxy port probe. Leave it nil when the
 	// caller's client pointer is nil (a nil *agent.Client in the interface is
 	// not a nil interface).
@@ -298,6 +301,8 @@ type NameCheckDeps struct {
 	Domains  SuffixDomainFinder
 	Aliases  AliasHostnameFinder
 	Settings MailSettingsReader
+	// SharedLineages: see CreateDeps.
+	SharedLineages SharedCertLineageLister
 }
 
 // CheckName runs the create-time name guards, in this order: the name is a
@@ -346,6 +351,13 @@ func CheckName(ctx context.Context, d NameCheckDeps, name, ownerID string, actor
 	} else if clash {
 		return ErrDomainConflictsMailHostname
 	}
+	// A shared certificate's lineage name is not a tenant's to take. Fail
+	// closed on a lookup error.
+	if clash, err := SharedCertLineageCollision(ctx, d.SharedLineages, name); err != nil {
+		return &kindError{kind: ErrSharedCertLineageLookup, cause: err}
+	} else if clash {
+		return ErrDomainConflictsSharedCert
+	}
 	return nil
 }
 
@@ -360,7 +372,7 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 		log = slog.Default()
 	}
 
-	if err := CheckName(ctx, NameCheckDeps{Domains: d.Domains, Aliases: d.Aliases, Settings: d.Settings},
+	if err := CheckName(ctx, NameCheckDeps{Domains: d.Domains, Aliases: d.Aliases, Settings: d.Settings, SharedLineages: d.SharedLineages},
 		in.Name, in.OwnerID, in.ActorIsAdmin); err != nil {
 		return nil, err
 	}

@@ -305,14 +305,15 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 	// Encrypt; a DNS-only domain is forced to none.
 	owners := &cliOwnerFinder{}
 	deps := domainops.CreateDeps{
-		Domains:      domainRepoFromDB(),
-		Users:        owners,
-		Aliases:      repository.NewWebDomainAliasRepository(sharedDB),
-		Packages:     packageRepoFromDB(),
-		Settings:     serverSettingsRepoFromDB(),
-		DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
-		SharedCerts:  sharedCertRepoFromDB(),
-		Ports:        repository.NewPortAllocationRepository(sharedDB),
+		Domains:        domainRepoFromDB(),
+		Users:          owners,
+		Aliases:        repository.NewWebDomainAliasRepository(sharedDB),
+		Packages:       packageRepoFromDB(),
+		Settings:       serverSettingsRepoFromDB(),
+		DNSTemplates:   repository.NewDNSTemplateRepository(sharedDB),
+		SharedCerts:    sharedCertRepoFromDB(),
+		SharedLineages: sharedCertRepoFromDB(),
+		Ports:          repository.NewPortAllocationRepository(sharedDB),
 		// GH #1816: the CLI acts as admin, so its creates are verified; the
 		// switch only decides whether the method is admin or policy_off.
 		Ownership:    repository.NewDomainOwnershipRepository(sharedDB),

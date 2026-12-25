@@ -43,6 +43,16 @@ func (f rdcAliases) FindByHostname(_ context.Context, host string) (*models.WebD
 
 type rdcSettings struct{}
 
+// rdcShared is the shared-certificate reader the restore checks take.
+type rdcShared struct {
+	rows []models.SharedCertificate
+	err  error
+}
+
+func (s rdcShared) ListAll(context.Context) ([]models.SharedCertificate, error) {
+	return s.rows, s.err
+}
+
 func (rdcSettings) Get(context.Context) (*models.ServerSettings, error) {
 	return &models.ServerSettings{Hostname: "panel.example.net"}, nil
 }
@@ -51,7 +61,7 @@ func rdcCheck() func(context.Context, *models.Domain, string) ([]string, error) 
 	return RestoreDomainCheck(
 		rdcDomains{"other.com": {ID: "d-o", Name: "other.com", UserID: "u-other"}},
 		rdcAliases{"aliased.com": {ID: "a1", DomainID: "d-x", Hostname: "aliased.com"}},
-		rdcSettings{}, nil, containFake{}, RestoreFromOwnBackup,
+		rdcSettings{}, rdcShared{}, nil, containFake{}, RestoreFromOwnBackup,
 	)
 }
 
@@ -100,7 +110,7 @@ func TestRestoreDomainCheck_RefusesWhatCreateRefuses(t *testing.T) {
 
 // Missing stores refuse rather than silently skip a guard.
 func TestRestoreDomainCheck_UnwiredRefuses(t *testing.T) {
-	check := RestoreDomainCheck(rdcDomains{}, nil, rdcSettings{}, nil, containFake{}, RestoreFromOwnBackup)
+	check := RestoreDomainCheck(rdcDomains{}, nil, rdcSettings{}, rdcShared{}, nil, containFake{}, RestoreFromOwnBackup)
 	if _, err := check(context.Background(), rdcRow("site.org"), "alice"); !errors.Is(err, errRestoreChecksUnwired) {
 		t.Fatalf("want errRestoreChecksUnwired, got %v", err)
 	}

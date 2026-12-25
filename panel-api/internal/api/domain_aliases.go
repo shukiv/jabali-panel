@@ -43,6 +43,9 @@ type DomainAliasHandlerConfig struct {
 	Aliases  repository.WebDomainAliasRepository
 	Certs    repository.SSLCertificateRepository
 	Settings repository.ServerSettingsRepository
+	// SharedCerts backs the guard on hostnames a shared certificate's lineage
+	// uses. Nil means unwired.
+	SharedCerts repository.SharedCertificateRepository
 	// Reconciler hook so a CRUD mutation kicks an immediate domain
 	// converge (re-render server_name + reissue the cert) instead of
 	// waiting for the next tick.
@@ -263,6 +266,9 @@ func (h *domainAliasHandler) validateAliasHostname(ctx context.Context, dom *mod
 	if h.cfg.Settings != nil {
 		d.Settings = h.cfg.Settings
 	}
+	if h.cfg.SharedCerts != nil {
+		d.SharedCerts = h.cfg.SharedCerts
+	}
 	return checkAliasHostname(ctx, d, dom, raw)
 }
 
@@ -272,6 +278,8 @@ type aliasHostnameDeps struct {
 	Domains  domainops.SuffixDomainFinder
 	Aliases  domainops.AliasHostnameFinder
 	Settings domainops.MailSettingsReader
+	// SharedCerts may be nil: the shared-certificate guard is then skipped.
+	SharedCerts domainops.SharedCertLineageLister
 }
 
 // checkAliasHostname is the alias page's hostname rule (GH #1625), shared
@@ -313,6 +321,13 @@ func checkAliasHostname(ctx context.Context, h aliasHostnameDeps, dom *models.Do
 				return "", http.StatusConflict, "alias_reserved_panel", "that hostname is reserved by the panel"
 			}
 		}
+	}
+	// The lineage name of a shared certificate (wildcard.<d> for *.<d>). Fails
+	// closed like the check above.
+	if clash, err := domainops.SharedCertLineageCollision(ctx, h.SharedCerts, host); err != nil {
+		return "", http.StatusInternalServerError, "db_shared_cert_lookup", "could not verify the hostname against the server certificates"
+	} else if clash {
+		return "", http.StatusConflict, "alias_reserved_certificate", "this name is reserved by a server certificate"
 	}
 	// Bare apex of any domain on the server (own primary already caught).
 	if existing, err := h.Domains.FindByName(ctx, host); err == nil && existing != nil {
