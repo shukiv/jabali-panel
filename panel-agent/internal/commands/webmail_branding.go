@@ -47,22 +47,6 @@ type webmailBrandingApplyParams struct {
 	Domains   []webmailDomainBranding `json:"domains"`
 }
 
-// bulwarkDomainBranding is one DOMAIN_BRANDING entry, in Bulwark's names. A
-// field left out falls back to the server-wide value.
-type bulwarkDomainBranding struct {
-	Host                  string `json:"host"`
-	AppName               string `json:"appName,omitempty"`
-	LoginCompanyName      string `json:"loginCompanyName,omitempty"`
-	LoginWebsiteURL       string `json:"loginWebsiteUrl,omitempty"`
-	LoginPrivacyPolicyURL string `json:"loginPrivacyPolicyUrl,omitempty"`
-	LoginImprintURL       string `json:"loginImprintUrl,omitempty"`
-	LoginLogoLightURL     string `json:"loginLogoLightUrl,omitempty"`
-	LoginLogoDarkURL      string `json:"loginLogoDarkUrl,omitempty"`
-	AppLogoLightURL       string `json:"appLogoLightUrl,omitempty"`
-	AppLogoDarkURL        string `json:"appLogoDarkUrl,omitempty"`
-	FaviconURL            string `json:"faviconUrl,omitempty"`
-}
-
 // validate checks every value again: panel-api checked them when they were
 // saved and before sending, and each one ends up in webmail's environment
 // and pages.
@@ -117,6 +101,14 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
+	// Linux refuses to start webmail once one environment string is over
+	// 128 KiB, so a file with a longer DOMAIN_BRANDING line is never
+	// written: the previous one stays and webmail keeps running. panel-api
+	// leaves out whole accounts' entries to stay under the budget.
+	if size := agentwire.WebmailBrandingLineSize(p.Domains); size > agentwire.WebmailBrandingEnvBudget {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf(
+			"webmail branding is %d bytes, over the budget of %d bytes; not applied", size, agentwire.WebmailBrandingEnvBudget)}
+	}
 	changed, err := writeFileIfChanged(webmailBrandingEnvFile, []byte(body), 0o644)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
@@ -152,41 +144,17 @@ func renderWebmailBrandingEnv(appName, company, lightURL, darkURL string, domain
 			b.WriteString(kv[0] + "=" + systemdEnvQuote(kv[1]) + "\n")
 		}
 	}
-	entries := make([]bulwarkDomainBranding, 0, len(domains))
-	for _, d := range domains {
-		entries = append(entries, bulwarkDomainBranding{
-			Host:                  d.Host,
-			AppName:               d.AppName,
-			LoginCompanyName:      d.CompanyName,
-			LoginWebsiteURL:       d.WebsiteURL,
-			LoginPrivacyPolicyURL: d.PrivacyURL,
-			LoginImprintURL:       d.ImprintURL,
-			LoginLogoLightURL:     d.LogoLightURL,
-			LoginLogoDarkURL:      d.LogoDarkURL,
-			AppLogoLightURL:       d.LogoLightURL,
-			AppLogoDarkURL:        d.LogoDarkURL,
-			FaviconURL:            d.FaviconURL,
-		})
+	line, err := agentwire.WebmailBrandingEnvLine(domains)
+	if err != nil {
+		return "", err
 	}
-	var js bytes.Buffer
-	enc := json.NewEncoder(&js)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(entries); err != nil {
-		return "", fmt.Errorf("encode DOMAIN_BRANDING: %w", err)
-	}
-	b.WriteString("DOMAIN_BRANDING=" + systemdEnvQuote(strings.TrimSpace(js.String())) + "\n")
+	b.WriteString(line + "\n")
 	return b.String(), nil
 }
 
-// systemdEnvQuote is a value for a systemd EnvironmentFile line: in double
-// quotes, with the backslash, the double quote, $ and ` escaped. systemd
-// reads what is inside double quotes as is apart from those escapes, so a
-// JSON value (full of double quotes) or a name with an apostrophe arrives
-// unchanged. Values never hold a newline (validate refuses control
-// characters, and JSON encodes them).
-func systemdEnvQuote(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`").Replace(s) + `"`
-}
+// systemdEnvQuote is a value for a systemd EnvironmentFile line
+// (agentwire.SystemdEnvQuote).
+func systemdEnvQuote(s string) string { return agentwire.SystemdEnvQuote(s) }
 
 // writeFileIfChanged writes data to path through a temporary file, unless
 // the file already holds exactly that. It reports whether it wrote.
