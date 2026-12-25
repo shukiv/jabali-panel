@@ -372,7 +372,8 @@ func (h *backupHandler) restoreUploadedAccount(ctx context.Context, tarPath, use
 	uploaded := first.uploaded(userCreated)
 	uploaded.keepExisting, uploaded.overwriteRows = keepExisting, mode == uploadOverwrite
 	uploaded.keepCertificates = !skips.certificates
-	uploaded.skipMail, uploaded.skipPostgres, uploaded.skipDNS = skips.mail, skips.postgres, skips.dns
+	uploaded.skipMail, uploaded.skipPostgres = skips.mail, skips.postgres
+	uploaded.skipDNS = skips.dns
 	out.MetadataErrors = applyUploadedMetadata(h, ctx, first.Metadata, targetID, uploaded)
 	// GH #1993: the restored PostgreSQL databases' users get their access
 	// again, and the first takes over the restored objects.
