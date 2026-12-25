@@ -22,10 +22,12 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // mtaStsCallTimeout caps the per-attempt agent call. The agent's
@@ -51,6 +53,11 @@ func (r *Reconciler) reconcileMTAStsForDomain(ctx context.Context, domain *model
 	}
 	switch {
 	case domain.MTASTSEnabled && domain.MTASTSAppliedId != domain.MTASTSId:
+		r.applyMTASts(ctx, domain)
+	case domain.MTASTSEnabled && r.mtaStsCertMoved(ctx, domain):
+		// The site was rendered with a certificate path that is no longer the
+		// domain's current one: re-render it, or take it down when the domain
+		// has no certificate any more.
 		r.applyMTASts(ctx, domain)
 	case !domain.MTASTSEnabled && domain.MTASTSAppliedId != 0:
 		r.disableMTASts(ctx, domain)
@@ -101,6 +108,7 @@ func (r *Reconciler) applyMTASts(ctx context.Context, domain *models.Domain) {
 		r.log.Debug("mta-sts apply pending", "domain", domain.Name, "err", err)
 		return
 	}
+	r.mtaStsCertPaths.Store(domain.ID, *cert.CertPath)
 	if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, domain.MTASTSId); err != nil {
 		r.log.Warn("mta-sts applied_id stamp failed", "domain", domain.Name, "err", err)
 		return
@@ -134,20 +142,62 @@ func (r *Reconciler) sweepMTAStsSite(ctx context.Context, site string, hasRow fu
 	return true
 }
 
-func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) {
+// mtaStsCertMoved reports whether the domain's MTA-STS site, applied by this
+// process, was rendered with a certificate path other than the domain's
+// current one. A site applied before this process started has no recorded
+// path and is left alone (no nginx reload in the steady state).
+func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain) bool {
+	v, ok := r.mtaStsCertPaths.Load(domain.ID)
+	if !ok || r.sslCerts == nil {
+		return false
+	}
+	cert, err := r.sslCerts.FindByDomainID(ctx, domain.ID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false
+	}
+	if cert == nil || cert.CertPath == nil || cert.KeyPath == nil {
+		// No certificate to name any more: take the site down so nginx never
+		// loads a block that points at a missing file. It is applied again
+		// when the domain has a certificate.
+		r.disableMTASts(ctx, domain)
+		domain.MTASTSAppliedId = 0
+		return false
+	}
+	return *cert.CertPath != v.(string)
+}
+
+// disableMTAStsBeforeCertLoss takes the domain's MTA-STS site down before its
+// certificate is removed or its recorded certificate path stops existing, so
+// the site never names a deleted certificate. It reports false when the site
+// could not be removed; the caller then leaves the certificate alone and the
+// next pass tries again.
+func (r *Reconciler) disableMTAStsBeforeCertLoss(ctx context.Context, domain *models.Domain) bool {
+	if r.agent == nil || (!domain.MTASTSEnabled && domain.MTASTSAppliedId == 0) {
+		return true
+	}
+	if !r.disableMTASts(ctx, domain) {
+		return false
+	}
+	domain.MTASTSAppliedId = 0
+	return true
+}
+
+func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) bool {
 	cctx, cancel := context.WithTimeout(ctx, mtaStsCallTimeout)
 	defer cancel()
 	if _, err := r.agent.Call(cctx, "mail.mtasts.disable", map[string]any{
 		"domain": domain.Name,
 	}); err != nil {
 		r.log.Warn("mta-sts disable failed", "domain", domain.Name, "err", err)
-		return
+		return false
 	}
+	r.mtaStsCertPaths.Delete(domain.ID)
 	if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, 0); err != nil {
 		r.log.Warn("mta-sts applied_id clear failed", "domain", domain.Name, "err", err)
-		return
+		return false
 	}
 	r.log.Info("mta-sts: disabled", "domain", domain.Name)
+	return true
 }
 
 // mtaStsMXForDomain returns the host to publish in the policy's `mx:` line and
