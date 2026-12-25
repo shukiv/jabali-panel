@@ -94,6 +94,9 @@ func renderAppUnit(u appUnitSpec) string {
 	return b.String()
 }
 
+// appUnitDir is where applyAppUnit writes units; a variable so tests can point it elsewhere.
+var appUnitDir = pythonAppUnitDir
+
 // applyAppUnit writes the app's EnvironmentFile and unit, reloads systemd when
 // the unit changed, enables the unit and restarts it when anything changed,
 // then reports whether it is active.
@@ -115,7 +118,7 @@ func applyAppUnit(ctx context.Context, appID, envPath, envContent, unitContent s
 	// systemd unit — always write so it exists; a changed (or absent) unit
 	// also needs a daemon-reload before restart.
 	unit := pythonAppUnitName(appID)
-	unitPath := filepath.Join(pythonAppUnitDir, unit)
+	unitPath := filepath.Join(appUnitDir, unit)
 	unitChanged := false
 	if prev, rerr := os.ReadFile(unitPath); os.IsNotExist(rerr) || string(prev) != unitContent {
 		unitChanged = true

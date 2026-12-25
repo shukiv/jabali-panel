@@ -13,14 +13,14 @@ import (
 // is rewritten and the app restarted once; the next apply leaves it alone.
 func TestApplyAppUnit_StaleUnitRestartsOnce(t *testing.T) {
 	dir := t.TempDir()
-	prevDir, prevExec := pythonAppUnitDir, execCommandContext
-	pythonAppUnitDir = dir
+	prevDir, prevExec := appUnitDir, execCommandContext
+	appUnitDir = dir
 	var calls []string
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		return exec.CommandContext(ctx, "true")
 	}
-	t.Cleanup(func() { pythonAppUnitDir, execCommandContext = prevDir, prevExec })
+	t.Cleanup(func() { appUnitDir, execCommandContext = prevDir, prevExec })
 
 	envPath := filepath.Join(dir, "app.env")
 	unit := renderAppUnit(appUnitSpec{Runtime: "node", AppID: "01ABC", Username: "alice", AppRoot: "/home/alice/app", EnvPath: envPath, Start: "/usr/bin/true"})
