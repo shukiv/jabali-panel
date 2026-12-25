@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -54,7 +55,10 @@ func removeCreatedIdentity(ctx context.Context, d Deps, id string, cause error) 
 	if !ok {
 		return fmt.Errorf("%w; identity %s was created and could not be removed: this server's Kratos client cannot delete it", cause, id)
 	}
-	if derr := del.DeleteIdentity(ctx, id); derr != nil {
+	// Detached from ctx: a cancelled request must not leave the identity behind.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if derr := del.DeleteIdentity(dctx, id); derr != nil {
 		return fmt.Errorf("%w; identity %s was created and could not be removed: %v", cause, id, derr)
 	}
 	return cause

@@ -292,3 +292,24 @@ func withDefaultPackage(d *Deps) {
 	d.Packages = rpPackages{byID: map[string]*models.HostingPackage{rpDefaultPkg: {ID: rpDefaultPkg, Name: "Default"}}}
 	d.ServerSettings = rpSettings{def: rpStr(rpDefaultPkg)}
 }
+
+// A cancelled request still removes the identity it created.
+func TestUntrusted_IdentityIsRemovedEvenWhenTheRequestIsCancelled(t *testing.T) {
+	k := &ulKratos{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := removeCreatedIdentity(ctx, Deps{KratosClient: &ctxKratos{ulKratos: k}}, "id-new", errors.New("create: boom"))
+	if len(k.deleted) != 1 || strings.Contains(err.Error(), "could not be removed") {
+		t.Fatalf("deleted %v, err %v", k.deleted, err)
+	}
+}
+
+// ctxKratos fails DeleteIdentity when its context is done.
+type ctxKratos struct{ *ulKratos }
+
+func (c *ctxKratos) DeleteIdentity(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.ulKratos.DeleteIdentity(ctx, id)
+}
