@@ -46,6 +46,9 @@ var sweepProtectedAccounts = map[string]struct{}{
 // sweepMinUID: an account below it is a system account, never a hosting one.
 const sweepMinUID = 1000
 
+// sweepMaxRestarts caps unit restarts per call; the rest wait for the next call.
+const sweepMaxRestarts = 20
+
 // sweepTermGrace is how long a process gets after SIGTERM before SIGKILL.
 const sweepTermGrace = 10 * time.Second
 
@@ -79,6 +82,7 @@ type userGroupSweepResponse struct {
 	Removed        []string `json:"removed"`
 	RestartedUnits []string `json:"restarted_units"`
 	SignalledPIDs  []int    `json:"signalled_pids"`
+	Skipped        []string `json:"skipped"`
 }
 
 type sweepProc struct {
@@ -100,29 +104,38 @@ func userGroupSweepHandler(ctx context.Context, params json.RawMessage) (any, er
 	// Validate the whole list before anything runs.
 	uids := map[int]string{} // uid -> account
 	var names []string
+	skipped := []string{}
 	seen := map[string]bool{}
+	// A malformed name refuses the whole call; an account that must not be
+	// touched is skipped so one odd account cannot stop the sweep for the rest.
 	for _, n := range p.Usernames {
 		if !usernameRegex.MatchString(n) {
 			return nil, sweepInvalid("invalid username %q", n)
 		}
-		if _, protected := sweepProtectedAccounts[n]; protected {
-			return nil, sweepInvalid("account %q is not a hosting account", n)
-		}
+	}
+	for _, n := range p.Usernames {
 		if seen[n] {
 			continue
 		}
 		seen[n] = true
+		if _, protected := sweepProtectedAccounts[n]; protected {
+			slog.Warn("user.group_sweep: skipping an account that is not a hosting account", "account", n)
+			skipped = append(skipped, n)
+			continue
+		}
 		uid, err := sweepLookupUID(n)
 		if err != nil {
 			continue // not on this host
 		}
 		if uid < sweepMinUID {
-			return nil, sweepInvalid("account %q has uid %d below %d", n, uid, sweepMinUID)
+			slog.Warn("user.group_sweep: skipping an account with a system uid", "account", n, "uid", uid)
+			skipped = append(skipped, n)
+			continue
 		}
 		uids[uid] = n
 		names = append(names, n)
 	}
-	resp := &userGroupSweepResponse{Removed: []string{}, RestartedUnits: []string{}, SignalledPIDs: []int{}}
+	resp := &userGroupSweepResponse{Removed: []string{}, RestartedUnits: []string{}, SignalledPIDs: []int{}, Skipped: skipped}
 	if len(names) == 0 {
 		return resp, nil
 	}
@@ -145,10 +158,16 @@ func userGroupSweepHandler(ctx context.Context, params json.RawMessage) (any, er
 		return resp, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("resolve group %s: %v", sweepWebGroup, err)}
 	}
 
-	// Restart units first.
+	// Restart units first, at most sweepMaxRestarts per call. A unit past the
+	// cap is left for the next call, and its processes are not signalled now.
 	restarted := map[string]bool{}
+	deferred := map[string]bool{}
 	for _, c := range sweepScan(uids, gid) {
-		if c.unit == "" || restarted[c.unit] {
+		if c.unit == "" || restarted[c.unit] || deferred[c.unit] {
+			continue
+		}
+		if len(restarted) >= sweepMaxRestarts {
+			deferred[c.unit] = true
 			continue
 		}
 		restarted[c.unit] = true
@@ -160,9 +179,18 @@ func userGroupSweepHandler(ctx context.Context, params json.RawMessage) (any, er
 		resp.RestartedUnits = append(resp.RestartedUnits, c.unit)
 	}
 	sort.Strings(resp.RestartedUnits)
+	if len(deferred) > 0 {
+		slog.Info("user.group_sweep: restart cap reached, units left for the next call", "deferred", len(deferred), "cap", sweepMaxRestarts)
+	}
 
-	// Signal what is left.
-	resp.SignalledPIDs = append(resp.SignalledPIDs, sweepSignal(ctx, sweepScan(uids, gid), uids, gid)...)
+	// Signal what is left, except processes of units still waiting for a restart.
+	var left []sweepProc
+	for _, c := range sweepScan(uids, gid) {
+		if !deferred[c.unit] {
+			left = append(left, c)
+		}
+	}
+	resp.SignalledPIDs = append(resp.SignalledPIDs, sweepSignal(ctx, left, uids, gid)...)
 	return resp, nil
 }
 

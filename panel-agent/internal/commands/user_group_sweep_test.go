@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // The cgroup path of alice's PHP-FPM unit: its drop-in sets
@@ -43,7 +46,7 @@ type sweepEnv struct {
 func newSweepEnv(t *testing.T) *sweepEnv {
 	t.Helper()
 	e := &sweepEnv{t: t, proc: t.TempDir(), group: filepath.Join(t.TempDir(), "group"), now: time.Unix(1_000_000, 0)}
-	uids := map[string]int{"alice": sweepTestAliceUID, "bob": sweepTestBobUID, "svc": 500}
+	uids := map[string]int{"alice": sweepTestAliceUID, "bob": sweepTestBobUID, "svc": 500, "lowtenant": 600, "jabali": sweepTestJabali, "root": 0, "www-data": 33, "jabali-mail": 996, "jabali-webmail": 997, "jabali-mailrelay": 998}
 	prev := []any{sweepProcRoot, sweepGroupFile, sweepLookupGID, sweepLookupUID, sweepNow, sweepSleep, sweepPidfdOpen, sweepPidfdKill, sweepPidfdClose, execCommandContext}
 	sweepProcRoot, sweepGroupFile = e.proc, e.group
 	sweepLookupGID = func(string) (int, error) { return sweepTestGID, nil }
@@ -229,16 +232,87 @@ func TestUserGroupSweep_OnlyListedAccountsWithTheGroup(t *testing.T) {
 	}
 }
 
-func TestUserGroupSweep_RefusesProtectedAccounts(t *testing.T) {
-	for _, bad := range []string{"jabali", "root", "www-data", "jabali-mail", "jabali-webmail", "jabali-mailrelay", "svc", "Bad Name"} {
+func TestUserGroupSweep_RefusesInvalidNames(t *testing.T) {
+	for _, bad := range []string{"../x", "Bad Name", "a;b", ""} {
 		e := newSweepEnv(t)
-		e.writeProc(312, sweepTestJabali, []int{sweepTestGID}, "/system.slice/jabali-panel-api.service")
-		if _, err := e.run("alice", bad); err == nil {
-			t.Errorf("%q accepted", bad)
+		e.setGroup("www-data:x:4242:alice")
+		e.writeProc(312, sweepTestAliceUID, []int{sweepTestGID}, sweepAliceFPM)
+		_, err := e.run("alice", bad)
+		var ae *agentwire.AgentError
+		if !errors.As(err, &ae) || ae.Code != agentwire.CodeInvalidArgument {
+			t.Errorf("%q: err = %v, want CodeInvalidArgument", bad, err)
 		}
 		if len(e.cmds) != 0 || len(e.signals) != 0 {
 			t.Errorf("%q: ran %v %v", bad, e.cmds, e.signals)
 		}
+	}
+}
+
+func TestUserGroupSweep_SkipsProtectedAndLowUIDInsteadOfRefusing(t *testing.T) {
+	// The protected names need a uid so only the name rule can skip them.
+	for _, odd := range []string{"jabali", "root", "www-data", "jabali-mail", "jabali-webmail", "jabali-mailrelay", "svc"} {
+		e := newSweepEnv(t)
+		e.setGroup("www-data:x:4242:" + odd + ",alice")
+		r, err := e.run(odd, "alice")
+		if err != nil {
+			t.Fatalf("%q: %v", odd, err)
+		}
+		if len(r.Skipped) != 1 || r.Skipped[0] != odd {
+			t.Errorf("%q: skipped = %v", odd, r.Skipped)
+		}
+		if len(r.Removed) != 1 || r.Removed[0] != "alice" {
+			t.Errorf("%q: removed = %v, want [alice]", odd, r.Removed)
+		}
+		for _, c := range e.cmds {
+			if strings.HasPrefix(c, "gpasswd -d "+odd+" ") {
+				t.Errorf("%q: ran %q", odd, c)
+			}
+		}
+	}
+}
+
+func TestUserGroupSweep_NothingSkippedIsAnEmptySlice(t *testing.T) {
+	e := newSweepEnv(t)
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Skipped == nil || len(r.Skipped) != 0 {
+		t.Fatalf("skipped = %#v, want non-nil empty", r.Skipped)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"skipped":[]`) {
+		t.Fatalf("json = %s", b)
+	}
+}
+
+func TestUserGroupSweep_RestartsAreCappedAndDeferredUnitsAreNotSignalled(t *testing.T) {
+	e := newSweepEnv(t)
+	for i := 0; i < 25; i++ {
+		cg := fmt.Sprintf("/jabali.slice/jabali-user.slice/jabali-user-alice.slice/jabali-app-%02d.service", i)
+		e.writeProc(400+i, sweepTestAliceUID, []int{sweepTestGID}, cg)
+	}
+	e.onCmd = func(a []string) {
+		if a[0] == "systemctl" && len(a) == 3 {
+			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(a[2], "jabali-app-"), ".service"))
+			e.rmProc(400 + n)
+		}
+	}
+	r, err := e.run("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.RestartedUnits) != sweepMaxRestarts || len(e.cmds) != sweepMaxRestarts {
+		t.Fatalf("restarted = %d, cmds = %d, want %d", len(r.RestartedUnits), len(e.cmds), sweepMaxRestarts)
+	}
+	if len(e.signals) != 0 || len(r.SignalledPIDs) != 0 {
+		t.Fatalf("processes of deferred units were signalled: %v", e.signals)
+	}
+	// The next call picks up the rest.
+	e.cmds = nil
+	r, err = e.run("alice")
+	if err != nil || len(r.RestartedUnits) != 5 {
+		t.Fatalf("second call: %v %v", r, err)
 	}
 }
 
@@ -338,5 +412,20 @@ func TestUserGroupSweep_OneTermPassOneWaitThenKillOnlyTheStubborn(t *testing.T) 
 	}
 	if len(r.SignalledPIDs) != 3 {
 		t.Fatalf("signalled = %v", r.SignalledPIDs)
+	}
+}
+
+func TestUserGroupSweep_LowUIDTenantIsSkippedNormalOneSwept(t *testing.T) {
+	e := newSweepEnv(t)
+	e.setGroup("www-data:x:4242:lowtenant,alice")
+	r, err := e.run("lowtenant", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Skipped) != 1 || r.Skipped[0] != "lowtenant" {
+		t.Fatalf("skipped = %v", r.Skipped)
+	}
+	if len(e.cmds) != 1 || e.cmds[0] != "gpasswd -d alice www-data" {
+		t.Fatalf("cmds = %v", e.cmds)
 	}
 }

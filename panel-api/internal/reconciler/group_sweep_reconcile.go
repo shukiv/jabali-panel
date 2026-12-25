@@ -57,12 +57,13 @@ func (r *Reconciler) reconcileGroupSweep(ctx context.Context) {
 		Removed        []string `json:"removed"`
 		RestartedUnits []string `json:"restarted_units"`
 		SignalledPIDs  []int    `json:"signalled_pids"`
+		Skipped        []string `json:"skipped"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return
 	}
-	if len(res.Removed)+len(res.RestartedUnits)+len(res.SignalledPIDs) > 0 {
+	if len(res.Removed)+len(res.RestartedUnits)+len(res.SignalledPIDs)+len(res.Skipped) > 0 {
 		r.log.Info("group sweep: accounts kept out of the web server group",
-			"removed", res.Removed, "restarted_units", res.RestartedUnits, "signalled_pids", res.SignalledPIDs)
+			"removed", res.Removed, "restarted_units", res.RestartedUnits, "signalled_pids", res.SignalledPIDs, "skipped", res.Skipped)
 	}
 }
