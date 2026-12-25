@@ -68,7 +68,10 @@ func (f *resellerCreateFake) CreateCustomer(_ context.Context, resellerID string
 type fakeKratosAdmin struct {
 	mu        sync.Mutex
 	patchCode int
-	patches   map[string]string // identity id → patch body
+	// sessionsCode is the answer to DELETE .../sessions (default 204).
+	sessionsCode int
+	patches      map[string]string // identity id → patch body
+	revoked      []string          // identity ids whose sessions were deleted
 }
 
 func (k *fakeKratosAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +81,14 @@ func (k *fakeKratosAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
 		w.WriteHeader(http.StatusConflict)
 	case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "existing-1", "traits": map[string]any{"email": "carol@example.com"}}})
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "existing-1", "traits": map[string]any{"email": "carol@example.com", "username": "carol"}}})
+	case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/sessions"):
+		k.revoked = append(k.revoked, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/admin/identities/"), "/sessions"))
+		code := k.sessionsCode
+		if code == 0 {
+			code = http.StatusNoContent
+		}
+		w.WriteHeader(code)
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/admin/identities/"):
 		b, _ := io.ReadAll(r.Body)
 		k.patches[strings.TrimPrefix(r.URL.Path, "/admin/identities/")] = string(b)
@@ -128,6 +138,25 @@ func TestCreate_AdoptedIdentityGetsTheNewPassword(t *testing.T) {
 	}
 	if !strings.Contains(patch, "/credentials/password/config/hashed_password") || !strings.Contains(patch, created.PasswordHash) {
 		t.Fatalf("patch %s should set the new account's hash", patch)
+	}
+	if !strings.Contains(patch, `"/traits"`) || !strings.Contains(patch, `"username":"carol"`) {
+		t.Fatalf("patch %s should replace the traits", patch)
+	}
+	if len(k.revoked) != 1 || k.revoked[0] != "existing-1" {
+		t.Fatalf("sessions revoked for %v, want [existing-1]", k.revoked)
+	}
+}
+
+// A session opened on the adopted identity must not outlive the adoption:
+// if the sessions can't be ended the account isn't created.
+func TestCreate_AdoptedIdentitySessionRevokeFailureRollsBack(t *testing.T) {
+	k := &fakeKratosAdmin{patches: map[string]string{}, sessionsCode: http.StatusInternalServerError}
+	users, _, err := adoptCreate(t, k)
+	if err == nil {
+		t.Fatal("create succeeded although the identity's sessions stayed open")
+	}
+	if !users.deleted || users.linked != "" {
+		t.Fatalf("deleted=%v linked=%q, want the panel row rolled back and nothing linked", users.deleted, users.linked)
 	}
 }
 
