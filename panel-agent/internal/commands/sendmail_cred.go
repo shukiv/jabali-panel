@@ -59,6 +59,10 @@ type sendmailCredEnsureParams struct {
 type sendmailCredEnsureResponse struct {
 	Ok      bool `json:"ok"`
 	Changed bool `json:"changed"`
+	// RemovedOther reports that another user's cred file for this domain was
+	// removed (the domain changed owner); the caller renews the relay
+	// password and ensures again.
+	RemovedOther bool `json:"removed_other,omitempty"`
 }
 
 func validateSendmailTarget(username, domain string) (*user.User, error) {
@@ -131,7 +135,8 @@ func sendmailCredEnsureHandler(ctx context.Context, params json.RawMessage) (any
 	if err := ensureDefaultCredSymlink(dir, p.Domain+".cred", p.MakeDefault); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("default symlink: %v", err)}
 	}
-	return sendmailCredEnsureResponse{Ok: true, Changed: changed}, nil
+	removedOther := reapSendmailCredForDomain(p.Domain, p.Username) > 0
+	return sendmailCredEnsureResponse{Ok: true, Changed: changed, RemovedOther: removedOther}, nil
 }
 
 type sendmailCredRemoveParams struct {
@@ -210,17 +215,37 @@ func ensureDefaultCredSymlink(dir, credName string, force bool) error {
 // Best-effort by design: a leftover cred file is inert once the mailbox row
 // (its authentication) is gone with the domain.
 func removeSendmailCredForDomain(domain string) {
+	reapSendmailCredForDomain(domain, "")
+}
+
+// reapSendmailCredForDomain removes <domain>.cred from every user subtree
+// except keepUser's, re-points each such user's default.cred, and returns how
+// many cred files it removed. Links are never followed: a user directory or a
+// cred file that is not a plain directory/file is left alone.
+func reapSendmailCredForDomain(domain, keepUser string) int {
 	if !sendmailDomainRe.MatchString(domain) || strings.Contains(domain, "..") {
-		return
+		return 0
 	}
 	credName := domain + ".cred"
-	matches, err := filepath.Glob(filepath.Join(sendmailCredRootDir(), "*", credName))
+	root := sendmailCredRootDir()
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		return
+		return 0
 	}
-	for _, m := range matches {
-		dir := filepath.Dir(m)
-		_ = os.Remove(m)
+	removed := 0
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == keepUser { // IsDir is false for a symlink
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		credPath := filepath.Join(dir, credName)
+		if fi, lerr := os.Lstat(credPath); lerr != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if os.Remove(credPath) != nil {
+			continue
+		}
+		removed++
 		defPath := filepath.Join(dir, "default.cred")
 		if target, rerr := os.Readlink(defPath); rerr == nil && target == credName {
 			_ = os.Remove(defPath)
@@ -233,6 +258,7 @@ func removeSendmailCredForDomain(domain string) {
 			_ = os.Remove(dir)
 		}
 	}
+	return removed
 }
 
 func listCredFiles(dir string) []string {

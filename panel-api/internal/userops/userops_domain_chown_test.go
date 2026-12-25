@@ -69,6 +69,8 @@ type chownAgent struct {
 	called     bool
 	lastMethod string
 	lastParams map[string]any
+	// sendmailParams are the params of the last sendmail.* call.
+	sendmailParams map[string]any
 	// calls is every call as "method" or "method:app_id".
 	calls []string
 	// failMethod makes calls to that method fail.
@@ -76,11 +78,20 @@ type chownAgent struct {
 }
 
 func (a *chownAgent) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
-	a.called = true
-	a.lastMethod = method
+	// The website-mail calls come after the file move; lastMethod/lastParams
+	// keep describing the move.
+	sendmail := strings.HasPrefix(method, "sendmail.")
+	if !sendmail {
+		a.called = true
+		a.lastMethod = method
+	}
 	call := method
 	if m, ok := params.(map[string]any); ok {
-		a.lastParams = m
+		if sendmail {
+			a.sendmailParams = m
+		} else {
+			a.lastParams = m
+		}
 		if id, ok := m["app_id"].(string); ok {
 			call += ":" + id
 		}
@@ -289,7 +300,7 @@ func TestChangeDomainOwner_StopsThePythonApps(t *testing.T) {
 	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
-	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2"}
+	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2", "sendmail.cred.remove"}
 	if !reflect.DeepEqual(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
@@ -326,7 +337,7 @@ func TestChangeDomainOwner_PythonAppRemoveFailureIsNotFatal(t *testing.T) {
 	if !doms.transferCalled || domain.UserID != "new" {
 		t.Errorf("owner change not kept: TransferOwner=%v owner=%q", doms.transferCalled, domain.UserID)
 	}
-	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2"}
+	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2", "sendmail.cred.remove"}
 	if !reflect.DeepEqual(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
@@ -374,8 +385,8 @@ func TestChangeDomainOwner_RenewsTheWebsiteMailLogin(t *testing.T) {
 	if !reflect.DeepEqual(ag.calls, []string{"domain.reown", "sendmail.cred.remove"}) {
 		t.Fatalf("agent calls = %v", ag.calls)
 	}
-	if ag.lastParams["username"] != "alice" || ag.lastParams["domain"] != "site.example" {
-		t.Errorf("cred.remove params = %v, want the old owner and the domain", ag.lastParams)
+	if ag.sendmailParams["username"] != "alice" || ag.sendmailParams["domain"] != "site.example" {
+		t.Errorf("cred.remove params = %v, want the old owner and the domain", ag.sendmailParams)
 	}
 	if len(relay.PasswordEnc) != 0 || relay.PasswordHash != "h1" {
 		t.Errorf("relay row: want sealed password cleared, hash kept; got enc=%q hash=%q", relay.PasswordEnc, relay.PasswordHash)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -116,7 +117,13 @@ func (r *Reconciler) reconcileSendmailCreds(ctx context.Context) {
 }
 
 func (r *Reconciler) ensureSendmailCred(ctx context.Context, d *models.Domain, mailHost string, usernames map[string]string) error {
-	fingerprintWant := sendmailFingerprint(d.Name, mailHost)
+	// The owner is part of the fingerprint, so a changed owner is noticed on
+	// the next pass without a panel restart.
+	username, ok, err := r.sendmailOwner(ctx, d, usernames)
+	if err != nil {
+		return err
+	}
+	fingerprintWant := sendmailFingerprint(d.Name, mailHost, username)
 	r.sendmailMu.Lock()
 	done := r.sendmailDone[d.ID]
 	r.sendmailMu.Unlock()
@@ -124,10 +131,6 @@ func (r *Reconciler) ensureSendmailCred(ctx context.Context, d *models.Domain, m
 		return nil
 	}
 
-	username, ok, err := r.sendmailOwner(ctx, d, usernames)
-	if err != nil {
-		return err
-	}
 	if !ok {
 		r.sendmailMu.Lock()
 		r.sendmailDone[d.ID] = fingerprintWant
@@ -153,15 +156,8 @@ func (r *Reconciler) ensureSendmailCred(ctx context.Context, d *models.Domain, m
 		return nil
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if _, err := r.agent.Call(cctx, "sendmail.cred.ensure", map[string]any{
-		"username": username,
-		"domain":   d.Name,
-		"email":    email, // may be the jabali-noreply@ fallback — must match the mailbox row
-		"password": password,
-		"host":     mailHost,
-	}); err != nil {
+	removedOther, err := r.callCredEnsure(ctx, username, d.Name, email, password, mailHost)
+	if err != nil {
 		// A DB username with no OS account is a permanent condition from
 		// this loop's perspective — cache it (one warn per boot) instead of
 		// retry-warning every tick. Anything else stays retryable.
@@ -176,10 +172,67 @@ func (r *Reconciler) ensureSendmailCred(ctx context.Context, d *models.Domain, m
 		return fmt.Errorf("agent cred ensure: %w", err)
 	}
 
+	if removedOther {
+		// The domain changed owner and the agent removed the previous
+		// owner's cred file, so the password it held must stop working: renew
+		// it (mail server first), then hand the new one to the new owner.
+		if err := r.renewRelayPasswordAfterOwnerChange(ctx, d, username, email, mailHost); err != nil {
+			return err
+		}
+	}
+
 	r.sendmailMu.Lock()
 	r.sendmailDone[d.ID] = fingerprintWant
 	r.sendmailMu.Unlock()
 	return nil
+}
+
+// callCredEnsure runs sendmail.cred.ensure and reports whether the agent
+// removed another owner's cred file for the domain.
+func (r *Reconciler) callCredEnsure(ctx context.Context, username, domain, email, password, mailHost string) (bool, error) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := r.agent.Call(cctx, "sendmail.cred.ensure", map[string]any{
+		"username": username,
+		"domain":   domain,
+		"email":    email, // may be the jabali-noreply@ fallback — must match the mailbox row
+		"password": password,
+		"host":     mailHost,
+	})
+	if err != nil {
+		return false, err
+	}
+	var resp struct {
+		RemovedOther bool `json:"removed_other"`
+	}
+	_ = json.Unmarshal(raw, &resp)
+	return resp.RemovedOther, nil
+}
+
+// renewRelayPasswordAfterOwnerChange gives the relay mailbox a new password
+// and writes it for the current owner. If the renewal fails, the owner's cred
+// file (which held the previous password) is removed again and the sealed
+// password is cleared, so the next pass renews before it writes anything.
+func (r *Reconciler) renewRelayPasswordAfterOwnerChange(ctx context.Context, d *models.Domain, username, email, mailHost string) error {
+	mb, err := r.mailboxes.FindByEmail(ctx, email)
+	if err == nil && mb != nil && mb.SendOnly {
+		var password string
+		if password, err = r.rotateRelayPassword(ctx, mb, email); err == nil {
+			if _, err = r.callCredEnsure(ctx, username, d.Name, email, password, mailHost); err != nil {
+				return fmt.Errorf("agent cred ensure after rotate: %w", err)
+			}
+			return nil
+		}
+	} else if err == nil {
+		return nil // not a relay row: nothing of ours to renew
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, _ = r.agent.Call(cctx, "sendmail.cred.remove", map[string]any{"username": username, "domain": d.Name})
+	cancel()
+	if mb != nil && mb.SendOnly {
+		_ = r.mailboxes.UpdatePasswordHashAndEnc(ctx, mb.ID, mb.PasswordHash, nil)
+	}
+	return fmt.Errorf("renew relay password after owner change: %w", err)
 }
 
 // sendmailPackageAllows reports whether d's owner may send website mail
@@ -384,8 +437,8 @@ func (r *Reconciler) createRelayMailbox(ctx context.Context, d *models.Domain, l
 // the cred file. Password changes always pass through this reconciler
 // itself, which clears the entry by writing a new fingerprint check path
 // (rotate happens before the fingerprint is stored).
-func sendmailFingerprint(domain, host string) string {
-	sum := sha256.Sum256([]byte(domain + "\x00" + host))
+func sendmailFingerprint(domain, host, username string) string {
+	sum := sha256.Sum256([]byte(domain + "\x00" + host + "\x00" + username))
 	return hex.EncodeToString(sum[:8])
 }
 

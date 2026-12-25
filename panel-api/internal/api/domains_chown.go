@@ -97,7 +97,7 @@ func (h *domainHandler) chown(c *gin.Context) {
 		FtpAccounts: h.cfg.FtpAccounts,
 		Log:         slog.Default(),
 	}
-	cd := userops.ChownDeps{AppInstalls: h.cfg.AppInstalls, PythonApps: h.cfg.PythonApps}
+	cd := userops.ChownDeps{AppInstalls: h.cfg.AppInstalls, PythonApps: h.cfg.PythonApps, Mailboxes: h.cfg.Mailboxes}
 	// Unlike rename (which leaves the reconciler nil and waits for the periodic
 	// pass), chown wires it: Reconciler.Schedule is a non-blocking enqueue, so
 	// the docroot/PHP-pool rebind + vhost re-render happen promptly without the
