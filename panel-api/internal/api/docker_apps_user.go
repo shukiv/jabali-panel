@@ -34,6 +34,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/oklog/ulid/v2"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
@@ -817,12 +818,22 @@ func (h *userDockerAppHandler) usage(c *gin.Context) {
 	})
 }
 
+// userLogCalls bounds the log reads one user has running at once: each holds
+// a compose process and up to 8 MiB on the agent.
+var userLogCalls = hostreserve.NewKeyedSemaphore(2, 0)
+
 // logs streams the owner's app container logs (read-only). Owner-scoped.
 func (h *userDockerAppHandler) logs(c *gin.Context) {
 	app := h.loadOwned(c)
 	if app == nil {
 		return
 	}
+	release, ok := userLogCalls.TryAcquire(ginctx.Claims(c).UserID)
+	if !ok {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too_many_requests", "detail": "two log requests are already running; wait for one to finish"})
+		return
+	}
+	defer release()
 	if h.cfg.Agent == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unavailable"})
 		return
