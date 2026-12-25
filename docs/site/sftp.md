@@ -116,7 +116,8 @@ see it:
 - **Operator-tunable server limits**: max sessions, per-IP limit, transfer rate.
 - **WebDAV** access on a subaccount — a per-subaccount `jabali-webdav`
   worker, so the same scoped directory is reachable over WebDAV as well as
-  FTP/SFTP.
+  FTP/SFTP. Opening a file from `/dav/` in a browser downloads it instead of
+  showing it.
 
 The panel surfaces **observed-vs-desired** FTP state so drift between the DB rows
 and the live system is visible rather than silent.
