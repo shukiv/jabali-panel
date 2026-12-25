@@ -395,7 +395,18 @@ func ensureTenantOwnedDir(tenant *ftpTenant, homePath string) *agentwire.AgentEr
 	if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, gid); err != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("create+chown home %q (confined): %v", homePath, err)}
 	}
-	if err := scope.ChmodInScope(homePath, mode); err != nil {
+	// Chmod the descriptor of a re-opened DIRECTORY that the tenant owns: a leaf
+	// swapped for a file or a foreign directory after the mkdir is refused.
+	df, err := scope.OpenDirInScope(homePath)
+	if err != nil {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open home %q (confined): %v", homePath, err)}
+	}
+	defer df.Close()
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(df.Fd()), &st); err != nil || int(st.Uid) != tenant.UID {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("home %q changed owner during create — refusing", homePath)}
+	}
+	if err := syscall.Fchmod(int(df.Fd()), uint32(mode)); err != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod home %q (confined): %v", homePath, err)}
 	}
 	return nil
