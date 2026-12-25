@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -39,6 +40,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 const (
@@ -321,14 +323,23 @@ func migrationImportHomeHandler(ctx context.Context, raw json.RawMessage) (any, 
 	// (in the www-data group) can traverse + read. Same trick the
 	// install.sh user-create script + reconciler use on fresh
 	// /home/<user>/ trees.
-	_ = execCommandContext(subctx, "find", chownTarget, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
-	_ = execCommandContext(subctx, "find", chownTarget, "-type", "f", "-exec", "chmod", "g+r", "{}", "+").Run()
+	addImportedGroupAccess(homeAnchor, chownTarget)
 
 	return migrationImportHomeResult{
 		BytesCopied: bytesCopied,
 		Files:       files,
 		DestPath:    u.HomeDir,
 	}, nil
+}
+
+// addImportedGroupAccess gives the www-data group read and traverse access to
+// an imported tree (g+rx on directories, g+r on files). The tree comes from the
+// migration source, so the walk is by file descriptor from anchor and never
+// follows a link. Best effort: a failure is logged, not returned.
+func addImportedGroupAccess(anchor, tree string) {
+	if err := fsperm.AddModeTree(anchor, tree, 0o050, 0o040); err != nil {
+		slog.Warn("migration: group access on imported tree failed", "tree", tree, "err", err)
+	}
 }
 
 // parseRsyncStats pulls byte + file counts from `rsync --info=stats2`

@@ -236,14 +236,17 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
 			Message: fmt.Sprintf("dest_user %q not found: %v", p.DestUser, ulkErr)}
 	}
-	chown := execCommandContext(subctx, "chown", "-R",
-		fmt.Sprintf("%d:%d", uid, gid), p.DestPath)
-	if cout, cerr := chown.CombinedOutput(); cerr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-			Message: fmt.Sprintf("chown: %v: %s", cerr, truncate(string(cout), 1024))}
+	// Same symlink-safe fd walk as migration.import_home: anchored at the dest
+	// user's home, which the tenant can't replace.
+	homeAnchor := homeRoot
+	if resolved, err := filepath.EvalSymlinks(homeRoot); err == nil {
+		homeAnchor = resolved
 	}
-	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
-	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "f", "-exec", "chmod", "g+r", "{}", "+").Run()
+	if cerr := chownTreeRecursive(homeAnchor, p.DestPath, uid, gid); cerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
+			Message: fmt.Sprintf("chown: %v", cerr)}
+	}
+	addImportedGroupAccess(homeAnchor, p.DestPath)
 
 	res := migrationRsyncRemoteHomeResult{
 		BytesCopied: bytesCopied,
