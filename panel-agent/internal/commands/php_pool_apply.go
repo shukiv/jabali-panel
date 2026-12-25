@@ -927,6 +927,8 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// fpm-exec adds /etc/php/<ver>/jabali-ext/<slug> to PHP_INI_SCAN_DIR, so an
 	// ini dropped there enables Xdebug for THIS pool only. Refuse to enable when
 	// xdebug.so is missing (a bad zend_extension line crash-loops the master).
+	// The per-slug ini files the next three steps write, as they are now.
+	iniSnaps := snapshotPoolIniFiles(p.PHPVersion, slug)
 	xdebugChanged, xderr := applyPoolXdebug(p.PHPVersion, slug, p.Username, p.XdebugEnabled)
 	if xderr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: xderr.Error()}
@@ -966,7 +968,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	allSites := unionIDs(heldSites, listenSites, wantSites)
 	// What this apply rewrites, as it is now: put back if the new render fails
 	// its config test, so what is on disk always passes it.
-	snaps := snapshotPoolFiles(slug, poolConfigPath, allSites)
+	snaps := append(snapshotPoolFiles(slug, poolConfigPath, allSites), iniSnaps...)
 	if !socketMode {
 		if err := stripMasterPIDLine(slug); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
@@ -1091,6 +1093,30 @@ func snapshotPoolFiles(slug, poolConfigPath string, siteIDs []string) []fileSnap
 	return snapshotFiles(paths...)
 }
 
+// snapshotPoolIniFiles reads the per-slug ini files a php.pool.apply can write
+// or remove under /etc/php/<ver>/jabali-ext/<slug>/: Xdebug, PHP Defense and
+// the OPcache startup ini, for the apply's version and for any other version
+// that has one.
+func snapshotPoolIniFiles(version, slug string) []fileSnapshot {
+	names := []string{poolXdebugIniName, phpDefensePoolIniName, phpPoolOpcacheIniName}
+	var paths []string
+	for _, name := range names {
+		paths = append(paths, filepath.Join(phpEtcRoot, version, "jabali-ext", slug, name))
+		if others, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "jabali-ext", slug, name)); err == nil {
+			paths = append(paths, others...)
+		}
+	}
+	seen := map[string]bool{}
+	uniq := paths[:0]
+	for _, p := range paths {
+		if !seen[p] {
+			seen[p] = true
+			uniq = append(uniq, p)
+		}
+	}
+	return snapshotFiles(uniq...)
+}
+
 // rollbackPoolFiles puts the snapshots back and, when a unit file changed,
 // reloads systemd. The master is not touched. Errors are logged: the
 // config-test error is what the caller returns.
@@ -1110,13 +1136,16 @@ func rollbackPoolFiles(ctx context.Context, slug string, snaps []fileSnapshot) {
 	}
 }
 
+// poolXdebugIniName is the per-slug Xdebug ini.
+const poolXdebugIniName = "20-xdebug.ini"
+
 // applyPoolXdebug writes or removes the per-slug Xdebug ini (GH #1332 item 9),
 // returning whether the on-disk state changed (so the caller can force a full
 // restart). Safe modes only — develop/coverage/profile, never remote
 // step-debug; profiler output goes to the tenant's ~/logs.
 func applyPoolXdebug(version, slug, username string, enabled bool) (bool, error) {
-	dir := filepath.Join("/etc/php", version, "jabali-ext", slug)
-	ini := filepath.Join(dir, "20-xdebug.ini")
+	dir := filepath.Join(phpEtcRoot, version, "jabali-ext", slug)
+	ini := filepath.Join(dir, poolXdebugIniName)
 	_, statErr := os.Stat(ini)
 	isOn := statErr == nil
 

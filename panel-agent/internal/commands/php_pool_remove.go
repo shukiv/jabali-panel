@@ -125,6 +125,7 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 	}
 
 	removePoolRuntimeDir(slug)
+	removePoolPhpver(slug)
 
 	// The pool's own PHP Defense rules, if its package lifted the exec bans
 	// (GH #1701).

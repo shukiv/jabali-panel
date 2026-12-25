@@ -5,9 +5,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -34,6 +37,79 @@ var fpmConfigTestFn = runFPMConfigTest
 // fpmGateNow is the gate's clock; tests replace it.
 var fpmGateNow = time.Now
 
+// fpmOwner is the account a pool master runs as: the user and primary group of
+// its unit's User=, and the supplementary groups systemd gives it.
+type fpmOwner struct {
+	UID, GID uint32
+	Groups   []uint32
+}
+
+// fpmOwnerLookup finds the OS account username; tests replace it.
+var fpmOwnerLookup = func(username string) (fpmOwner, error) {
+	u, err := lookupOSUser(username)
+	if err != nil {
+		return fpmOwner{}, err
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return fpmOwner{}, fmt.Errorf("uid of %s: %w", username, err)
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return fpmOwner{}, fmt.Errorf("gid of %s: %w", username, err)
+	}
+	o := fpmOwner{UID: uint32(uid), GID: uint32(gid)}
+	ids, err := u.GroupIds()
+	if err != nil {
+		return fpmOwner{}, fmt.Errorf("groups of %s: %w", username, err)
+	}
+	for _, id := range ids {
+		g, err := strconv.ParseUint(id, 10, 32)
+		if err != nil {
+			return fpmOwner{}, fmt.Errorf("group id %q of %s: %w", id, username, err)
+		}
+		o.Groups = append(o.Groups, uint32(g))
+	}
+	return o, nil
+}
+
+// fpmErrorLogDir holds the masters' error logs, /var/log/php-fpm-<slug>.log;
+// a var so tests can point it at a temp dir.
+var fpmErrorLogDir = "/var/log"
+
+// fpmFchown and fpmRunConfTest are the seams tests replace.
+var fpmFchown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+
+var fpmRunConfTest = func(cmd *exec.Cmd) ([]byte, error) { return cmd.CombinedOutput() }
+
+// ensureFPMErrorLog makes the master's error log the way fpm-pre-start does:
+// missing, it is created (0640, the owner's uid and primary gid); a regular
+// file is left, pre-start fixes its owner and mode at start; anything else
+// fails the test.
+func ensureFPMErrorLog(slug string, o fpmOwner) error {
+	path := filepath.Join(fpmErrorLogDir, "php-fpm-"+slug+".log")
+	fi, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("error log is not a regular file: %s", path)
+		}
+		return nil
+	case !os.IsNotExist(err):
+		return fmt.Errorf("error log %s: %w", path, err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o640)
+	if err != nil {
+		return fmt.Errorf("create error log %s: %w", path, err)
+	}
+	defer f.Close()
+	if err := fpmFchown(f, int(o.UID), int(o.GID)); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("own error log %s: %w", path, err)
+	}
+	return nil
+}
+
 var fpmFailedStarts = struct {
 	sync.Mutex
 	last map[string]time.Time
@@ -57,6 +133,18 @@ func runFPMConfigTest(ctx context.Context, slug string) error {
 	if !phpVersionRegex.MatchString(version) {
 		return fmt.Errorf("invalid php version %q in the pin of %s", version, slug)
 	}
+	// The test runs as the account the unit's User= names, as the master does:
+	// it opens the log files the config names, and must not do that as root.
+	owner, err := fpmOwnerLookup(usernameForSlug(slug))
+	if err != nil {
+		return fmt.Errorf("pool user of %s: %w", slug, err)
+	}
+	if owner.UID == 0 || owner.GID == 0 {
+		return fmt.Errorf("pool user of %s has uid %d gid %d; the config test is not run as root", slug, owner.UID, owner.GID)
+	}
+	if err := ensureFPMErrorLog(slug, owner); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := execCommandContext(ctx, phpFPMBinaryPath(version), "-t", "--fpm-config", filepath.Join(fpmConfigRoot(), slug+".conf"))
@@ -64,7 +152,8 @@ func runFPMConfigTest(ctx context.Context, slug string) error {
 		"PATH=/usr/sbin:/usr/bin:/sbin:/bin",
 		"PHP_INI_SCAN_DIR=:/etc/php/" + version + "/jabali-ext/" + slug,
 	}
-	out, runErr := cmd.CombinedOutput()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: owner.UID, Gid: owner.GID, Groups: owner.Groups}}
+	out, runErr := fpmRunConfTest(cmd)
 	if runErr == nil {
 		return nil
 	}
@@ -135,7 +224,10 @@ func gateFPMStart(ctx context.Context, slug string) error {
 		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid slug format"}
 	}
 	if err := fpmConfigTestFn(ctx, slug); err != nil {
-		if poolMasterState(ctx, slug) != "active" {
+		// A master that is reloading or refreshing is running too.
+		switch poolMasterState(ctx, slug) {
+		case "active", "reloading", "refreshing":
+		default:
 			stopPoolSockets(ctx, slug)
 		}
 		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fpmConfTestPrefix + err.Error()}

@@ -114,7 +114,7 @@ func TestRunFPMConfigTestArgvAndEnv(t *testing.T) {
 	phpFPMBinaryPath = func(v string) string { return "/usr/sbin/php-fpm" + v }
 	// The real test drops to the pool's user; this one runs the stub shell as
 	// the current user.
-	_, _ = stubConfTestRun(t, fpmOwner{UID: 1234, GID: 5678}, nil)
+	_, _ = stubConfTestSeams(t, fpmOwner{UID: 1234, GID: 5678}, nil)
 	fpmRunConfTest = func(cmd *exec.Cmd) ([]byte, error) { cmd.SysProcAttr = nil; return cmd.CombinedOutput() }
 
 	err := runFPMConfigTest(context.Background(), "alice")

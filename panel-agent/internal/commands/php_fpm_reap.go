@@ -67,6 +67,22 @@ func removePoolRuntimeDir(slug string) {
 	_ = os.RemoveAll(filepath.Join(root, "jabali-"+slug))
 }
 
+// fpmRuntimeDir holds the version file fpm-pre-start writes for each slug
+// (root-owned, 0444); a var so tests can point it at a temp dir.
+var fpmRuntimeDir = "/run/jabali-fpm"
+
+// removePoolPhpver removes /run/jabali-fpm/<slug>.phpver, by that exact name:
+// only a regular file, never through a link.
+func removePoolPhpver(slug string) {
+	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
+		return
+	}
+	path := filepath.Join(fpmRuntimeDir, slug+".phpver")
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		_ = os.Remove(path)
+	}
+}
+
 // reapFPMPoolArtifacts stops+disables the slug's FPM master and removes its
 // on-disk artifacts (pool.d confs, per-user fpm conf, version-pin file, and —
 // for a versioned slug — its systemd drop-in dir). Best-effort: every step
@@ -86,6 +102,7 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)
+	removePoolPhpver(slug)
 
 	// pool.d confs across all installed PHP versions.
 	if matches, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", fmt.Sprintf("jabali-%s.conf", slug))); err == nil {

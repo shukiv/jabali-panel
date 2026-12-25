@@ -28,8 +28,13 @@ type confTestRun struct {
 // runner. The runner records the credential the command would run with.
 func stubConfTestRun(t *testing.T, owner fpmOwner, lookupErr error) (*confTestRun, string) {
 	t.Helper()
-	fs := newPHPPoolApplyTestFS(t)
-	_ = fs
+	newPHPPoolApplyTestFS(t)
+	return stubConfTestSeams(t, owner, lookupErr)
+}
+
+// stubConfTestSeams is stubConfTestRun on the fs the test already made.
+func stubConfTestSeams(t *testing.T, owner fpmOwner, lookupErr error) (*confTestRun, string) {
+	t.Helper()
 	rec := &confTestRun{}
 	logDir := t.TempDir()
 	prevDir, prevLookup, prevChown, prevRun := fpmErrorLogDir, fpmOwnerLookup, fpmFchown, fpmRunConfTest
@@ -56,16 +61,6 @@ func stubConfTestRun(t *testing.T, owner fpmOwner, lookupErr error) (*confTestRu
 	return rec, logDir
 }
 
-func countPrefix(calls []string, prefix string) int {
-	n := 0
-	for _, c := range calls {
-		if strings.HasPrefix(c, prefix) {
-			n++
-		}
-	}
-	return n
-}
-
 func pinSlug(t *testing.T, slug, version string) {
 	t.Helper()
 	if err := writeVersionPinFile(slug, version); err != nil {
@@ -79,7 +74,7 @@ func TestConfTestRunsAsPoolOwner(t *testing.T) {
 	for _, c := range []struct{ slug, user string }{
 		{"bob", "bob"},
 		{"bob-php8.5", "bob"},
-		{"bob-s0123456789abcdefghjkmnpqr", "bob"},
+		{"bob-s0123456789abcdefghjkmnpqrs", "bob"},
 	} {
 		pinSlug(t, c.slug, "8.4")
 		rec.cred, rec.users = nil, nil
@@ -301,7 +296,7 @@ func TestReapDeletesPhpver(t *testing.T) {
 	prev := userPhpverDir
 	userPhpverDir = t.TempDir()
 	t.Cleanup(func() { userPhpverDir = prev })
-	slugs := []string{"alice", "alice-php8.2", "alice-s0123456789abcdefghjkmnpqr", "alice-php8.2-s0123456789abcdefghjkmnpqr"}
+	slugs := []string{"alice", "alice-php8.2", "alice-s0123456789abcdefghjkmnpqrs", "alice-php8.2-s0123456789abcdefghjkmnpqrs"}
 	for _, slug := range slugs {
 		if err := os.WriteFile(filepath.Join(dir, slug+".phpver"), []byte("8.4"), 0o444); err != nil {
 			t.Fatal(err)
