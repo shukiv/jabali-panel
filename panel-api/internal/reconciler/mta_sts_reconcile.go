@@ -174,9 +174,10 @@ func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain)
 func (r *Reconciler) disableMTAStsBeforeCertLoss(ctx context.Context, domain *models.Domain, certLive bool) bool {
 	// An applied id of 0 normally means nothing is applied (the id is stamped
 	// only after nginx accepted the site). An apply whose outcome the panel
-	// never saw can still have left the site, so while MTA-STS is on and a
-	// certificate is about to go, the idempotent disable runs once anyway.
-	if r.agent == nil || (domain.MTASTSAppliedId == 0 && !(certLive && domain.MTASTSEnabled)) {
+	// never saw can still have left the site, so while a live
+	// certificate is about to go, the idempotent disable runs once anyway (the
+	// certificate is removed once, so this is one reload, not one per pass).
+	if r.agent == nil || (domain.MTASTSAppliedId == 0 && !certLive) {
 		return true
 	}
 	if !r.disableMTASts(ctx, domain) {
