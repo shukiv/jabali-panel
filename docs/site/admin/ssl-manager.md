@@ -37,6 +37,8 @@ See also: [Panel Certificate](./panel-certificate.md), [SSL](../ssl.md).
 
 Domains with per-domain mail TLS enabled appear in the list as `mail.<domain>` rows, owned by the domain's owner, next to their website certificate. Each row shows the certificate status and last error and offers a **Reissue** action that re-requests the Let's Encrypt certificate Stalwart presents for `mail.<domain>` (SMTP/IMAP/submission). The panel's own mail hostname (`mail.<panel-hostname>`) is covered by the [Panel Certificate](./panel-certificate.md) and is not duplicated here.
 
+**Reissue** only applies while a mail certificate is pending or failed, or inside its 30-day renewal window; a valid certificate renews automatically and a reissue request is refused. An unchanged certificate does not restart the mail server.
+
 For the certbot HTTP-01 challenge to succeed, `mail.<domain>` must resolve to the server and port 80 must be reachable. The shared mail ACME webroot is `/var/www/jabali-acme` (provisioned by install.sh and on every `jabali update`).
 
 ## Rate limit visibility
