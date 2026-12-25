@@ -13,12 +13,20 @@ import (
 // rewrite rule that fails the tenant check, so a rule saved before the check
 // existed stops rendering. The skip is logged by domain id and rule index (never
 // the rule text) and the owner is told once per domain; the owner is told again
-// only after the rules were all fine in between.
+// only after the rules were all fine in between. A domain with no known owner is
+// checked like a tenant's, with nobody to notify.
 func (r *Reconciler) tenantRuleDirectives(ctx context.Context, domain *models.Domain, owner *models.User) string {
-	if owner == nil || owner.IsAdmin {
+	if owner != nil && owner.IsAdmin {
 		return nginxrules.Compile(domain)
 	}
 	safe, skipped := nginxrules.WithoutUnsafeTenantRewrites(domain)
+	if owner == nil {
+		if len(skipped) == 0 {
+			return nginxrules.Compile(domain)
+		}
+		r.log.Warn("tenant rewrite rule not applied", "domain_id", domain.ID, "rule_indexes", skipped)
+		return nginxrules.Compile(safe)
+	}
 	r.rewriteNotifyMu.Lock()
 	_, told := r.rewriteNotified[domain.ID]
 	switch {

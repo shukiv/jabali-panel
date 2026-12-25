@@ -70,3 +70,12 @@ func TestTenantRuleDirectives_ResellerIsSkipped(t *testing.T) {
 		t.Fatalf("reseller domain: %q, notices %d", out, len(sent))
 	}
 }
+
+func TestTenantRuleDirectives_UnknownOwnerIsSkippedWithoutNotice(t *testing.T) {
+	var sent []notifications.Envelope
+	r := rewriteTestReconciler(&sent)
+	out := r.tenantRuleDirectives(context.Background(), badRewriteDomain(), nil)
+	if strings.Contains(out, "/x/$1") || len(sent) != 0 {
+		t.Fatalf("unknown owner: %q, notices %d", out, len(sent))
+	}
+}
