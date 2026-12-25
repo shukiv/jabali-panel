@@ -9,7 +9,7 @@ import (
 // A tenant's rewrite target is a plain path on the same site.
 func TestValidateTenantNginxRules_RewriteTarget(t *testing.T) {
 	refused := []string{
-		"../x", "/../x", "/a/../x", "/a/%2e%2e/x", "/%2E%2e/x", "/.%2e/x",
+		"../x", "/../x", "/a/../x", "/a/%2e%2e/x", "/%2E%2e/x", "/.%2e/x", "/a%2f..%2fx",
 		"$arg_p", "/x$http_x", "/x$cookie_c", "/x$args", "/x$",
 		"/a b", "/a;b", "/a{b", "/a\"b", "/a'b", "/a\\b", "/a\tb", "",
 	}
