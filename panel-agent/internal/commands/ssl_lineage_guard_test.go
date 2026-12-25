@@ -184,19 +184,68 @@ func TestGuard_DomainDeleteStillRemovesOrdinaryLineage(t *testing.T) {
 	}
 }
 
-func TestGuard_UnreadableCertIsStillCleanable(t *testing.T) {
+// A certbot lineage whose certificate cannot be read is refused: nobody can
+// tell whether it is shared. Every lineage file stays.
+func TestGuard_UnparsableCertIsRefused(t *testing.T) {
 	e := newGuardEnv(t, false)
 	snap := e.plant(t, "broken.test", "broken.test")
 	for p := range snap {
-		if strings.HasSuffix(p, ".pem") {
-			if err := os.WriteFile(p, []byte("not a cert"), 0o644); err != nil {
+		if strings.HasSuffix(p, "/cert.pem") {
+			snap[p] = []byte("not a cert")
+			if err := os.WriteFile(p, snap[p], 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
+	if got := perDomainLineageRefusal(e.root, "broken.test"); got != "certificate could not be read" {
+		t.Fatalf("reason = %q", got)
+	}
 	removeDomainCertArtifacts(context.Background(), "broken.test")
-	if _, err := os.Stat(filepath.Join(e.root, "renewal", "broken.test.conf")); !os.IsNotExist(err) {
-		t.Fatalf("a lineage with an unparsable cert must stay cleanable, stat err = %v", err)
+	assertUntouched(t, snap)
+	_, certPEM, keyPEM := genPair(t, kindEC, "broken.test")
+	_, err := sslInstallCustomHandler(context.Background(), mustJSON(t, sslInstallCustomParams{
+		Domain: "broken.test", CertPEM: certPEM, KeyPEM: keyPEM,
+	}))
+	assertRefused(t, err)
+	assertUntouched(t, snap)
+}
+
+func TestGuard_UnreadableCertFileIsRefused(t *testing.T) {
+	e := newGuardEnv(t, false)
+	e.plant(t, "dir.test", "dir.test")
+	cert := filepath.Join(e.root, "live", "dir.test", "cert.pem")
+	if err := os.Remove(cert); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cert, 0o755); err != nil { // exists, but ReadFile fails
+		t.Fatal(err)
+	}
+	if got := perDomainLineageRefusal(e.root, "dir.test"); got != "certificate could not be read" {
+		t.Fatalf("reason = %q", got)
+	}
+	removeDomainCertArtifacts(context.Background(), "dir.test")
+	if _, err := os.Stat(filepath.Join(e.root, "renewal", "dir.test.conf")); err != nil {
+		t.Fatalf("renewal conf must stay: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "archive", "dir.test", "cert1.pem")); err != nil {
+		t.Fatalf("archive must stay: %v", err)
+	}
+}
+
+// A delete that stopped half way (live files gone, conf left) must be able to
+// finish on a retry.
+func TestGuard_NoLiveFilesIsCleanable(t *testing.T) {
+	e := newGuardEnv(t, false)
+	e.plant(t, "half.test", "half.test")
+	if err := os.RemoveAll(filepath.Join(e.root, "live", "half.test")); err != nil {
+		t.Fatal(err)
+	}
+	if got := perDomainLineageRefusal(e.root, "half.test"); got != "" {
+		t.Fatalf("must not be refused, got %q", got)
+	}
+	removeDomainCertArtifacts(context.Background(), "half.test")
+	if _, err := os.Stat(filepath.Join(e.root, "renewal", "half.test.conf")); !os.IsNotExist(err) {
+		t.Fatalf("renewal conf should be removed, stat err = %v", err)
 	}
 }
 
