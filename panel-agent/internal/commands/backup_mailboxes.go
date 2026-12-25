@@ -89,7 +89,7 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		}, nil
 	}
 
-	if _, err := bkResticBin(); err != nil {
+	if _, err := mailResticBinFn(); err != nil {
 		return nil, bkInternal("restic missing", err)
 	}
 	stagingDir := filepath.Join(backupStagingRoot, req.JobID, "mail")
@@ -122,7 +122,7 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	for _, mb := range req.Mailboxes {
 		tags = append(tags, backup.Tag("mailbox="+mb))
 	}
-	summary, err := c.Backup(ctx, backup.BackupOpts{
+	summary, err := mailResticBackupFn(ctx, c, backup.BackupOpts{
 		Paths: []string{stagingDir},
 		Tags:  tags,
 	})
@@ -139,6 +139,15 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	return res, nil
 }
+
+// Seams for the restic calls of the mail stage (tests lay out the snapshot
+// themselves so they need no restic binary).
+var (
+	mailResticBinFn    = bkResticBin
+	mailResticBackupFn = func(ctx context.Context, c *backup.Client, o backup.BackupOpts) (*backup.BackupSummary, error) {
+		return c.Backup(ctx, o)
+	}
+)
 
 func splitMailbox(mb string) (local, domain string, ok bool) {
 	at := strings.LastIndex(mb, "@")

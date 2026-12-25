@@ -223,18 +223,67 @@ func TestExportMailbox_FolderErrorKeepsTheOtherFolders(t *testing.T) {
 	}
 }
 
+// fakeRestic replaces the three restic calls of the mail stage with a
+// directory copy: "backup" stores the staged tree under a snapshot id,
+// "restore" lays it back under Target at the same absolute path, as restic
+// does. It returns the snapshot id the next backup will get.
+func fakeRestic(t *testing.T) string {
+	t.Helper()
+	store := t.TempDir()
+	const snap = "snap-fake-1"
+	prevBin, prevBackup, prevRestore := mailResticBinFn, mailResticBackupFn, mailResticRestoreFn
+	mailResticBinFn = func() (string, error) { return "restic", nil }
+	mailResticBackupFn = func(_ context.Context, _ *backup.Client, o backup.BackupOpts) (*backup.BackupSummary, error) {
+		for _, p := range o.Paths {
+			if err := copyTree(p, filepath.Join(store, snap, p)); err != nil {
+				return nil, err
+			}
+		}
+		return &backup.BackupSummary{SnapshotID: snap}, nil
+	}
+	mailResticRestoreFn = func(_ context.Context, _ *backup.Client, o backup.RestoreOpts) error {
+		if o.SnapshotID != snap {
+			return os.ErrNotExist
+		}
+		return copyTree(filepath.Join(store, snap), o.Target)
+	}
+	t.Cleanup(func() { mailResticBinFn, mailResticBackupFn, mailResticRestoreFn = prevBin, prevBackup, prevRestore })
+	return snap
+}
+
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		out := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(out, 0o750)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(out, b, 0o640)
+	})
+}
+
+// One mailbox of three fails to export: the stage stays ok with its snapshot,
+// names only that mailbox, and the restore (selective and full) brings back the
+// other two. Needs no restic binary.
 func TestMailStage_OneOfThreeMailboxesFails(t *testing.T) {
 	stalwartState(t, "active")
 	useTempStaging(t)
 	startFakeStalwart(t, map[string][]fakeFolder{
 		"alice": threeFolders(false), "bob": threeFolders(true), "carol": threeFolders(false),
 	})
-	repo, pw := localRepo(t)
+	snap := fakeRestic(t)
 	all := []string{"alice@example.org", "bob@example.org", "carol@example.org"}
 
-	st := runMailStage(context.Background(), mailStageReq(repo, pw, all...))
+	st := runMailStage(context.Background(), mailStageReq("repo", "pw", all...))
 
-	if st.Status != backup.StageStatusOK || st.SnapshotID == "" {
+	if st.Status != backup.StageStatusOK || st.SnapshotID != snap {
 		t.Fatalf("stage must stay ok with its snapshot so the exported mailboxes restore: status %q snapshot %q", st.Status, st.SnapshotID)
 	}
 	if len(st.Warnings) != 1 || !strings.Contains(st.Warnings[0], "bob@example.org") ||
@@ -245,7 +294,52 @@ func TestMailStage_OneOfThreeMailboxesFails(t *testing.T) {
 		t.Errorf("FailedItems = %v, want [bob@example.org]", st.FailedItems)
 	}
 
-	// backup.status reports the stage so the job finishes as partial.
+	// Selective restore of all three from the snapshot: every mailbox with an
+	// exported tree comes back; bob lost only the folder the warning names.
+	imported := stubImport(t)
+	c := backup.New(backup.ResticConfig{Repo: "repo", PasswordFile: "pw"})
+	_, warnings := applySelectiveMail(context.Background(), t.TempDir(), all, &st, c)
+	sort.Strings(*imported)
+	if got := strings.Join(*imported, ","); got != strings.Join(all, ",") {
+		t.Errorf("selective restore imported %v (warnings %v), want %v", *imported, warnings, all)
+	}
+
+	// Full restore of the same snapshot.
+	root := t.TempDir()
+	// restic keeps the backup-time path; the full restore expects the tree at
+	// <root>/mail/run/jabali-backup/<job>/mail (backupStagingRoot is a temp dir here).
+	raw := t.TempDir()
+	if err := mailResticRestoreFn(context.Background(), c, backup.RestoreOpts{SnapshotID: snap, Target: raw}); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(backupStagingRoot, partialJobID, "mail")
+	if err := copyTree(filepath.Join(raw, staged), filepath.Join(root, "mail", "run", "jabali-backup", partialJobID, "mail")); err != nil {
+		t.Fatal(err)
+	}
+	*imported = nil
+	me := currentUsername(t)
+	results := []backupRestoreStage{{Name: backup.StageMail, Status: backup.StageStatusOK}}
+	applyAccountRestore(context.Background(), root, me, backup.ManifestUser{Username: me}, []backup.ManifestStage{st}, results, restoreEnforcement{})
+	sort.Strings(*imported)
+	if got := strings.Join(*imported, ","); got != strings.Join(all, ",") {
+		t.Errorf("full restore imported %v, want %v", *imported, all)
+	}
+}
+
+// backup.status reads the stored manifest back from a real repository, so this
+// part needs the restic binary.
+func TestMailStage_OneOfThreeMailboxesFails_StatusListsMailAsFailed(t *testing.T) {
+	if _, err := exec.LookPath("restic"); err != nil {
+		t.Skip("restic not installed")
+	}
+	stalwartState(t, "active")
+	useTempStaging(t)
+	startFakeStalwart(t, map[string][]fakeFolder{
+		"alice": threeFolders(false), "bob": threeFolders(true), "carol": threeFolders(false),
+	})
+	repo, pw := localRepo(t)
+	st := runMailStage(context.Background(), mailStageReq(repo, pw, "alice@example.org", "bob@example.org", "carol@example.org"))
+
 	cfg, _ := bkResticConfigWithPassword(repo, "", pw, nil)
 	c := backup.New(cfg)
 	mj, _ := json.Marshal(backup.AccountManifest{
@@ -269,15 +363,6 @@ func TestMailStage_OneOfThreeMailboxesFails(t *testing.T) {
 	}
 	if !hasWarning(res.Warnings, "bob@example.org") {
 		t.Errorf("status warnings %v should name bob", res.Warnings)
-	}
-
-	// Selective restore of all three from the real snapshot: every mailbox with
-	// an exported tree comes back (bob lost only the folder the warning names).
-	imported := stubImport(t)
-	_, warnings := applySelectiveMail(context.Background(), t.TempDir(), all, &st, c)
-	sort.Strings(*imported)
-	if got := strings.Join(*imported, ","); got != strings.Join(all, ",") {
-		t.Errorf("selective restore imported %v (warnings %v), want %v", *imported, warnings, all)
 	}
 }
 
