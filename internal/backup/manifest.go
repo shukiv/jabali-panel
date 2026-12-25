@@ -23,29 +23,29 @@ var ErrManifestMalformed = errors.New("backup manifest: malformed payload")
 // this snapshot first, validates schema_version, then resolves the
 // per-stage snapshot IDs by `--tag job-id=<manifest.job_id>`.
 type AccountManifest struct {
-	SchemaVersion int               `json:"schema_version"`
-	Kind          string            `json:"kind"` // "account_backup"
-	JobID         string            `json:"job_id"`
-	CreatedAt     time.Time         `json:"created_at"`
-	Source        ManifestSource    `json:"source"`
-	User          ManifestUser      `json:"user"`
-	Restic        ManifestRestic    `json:"restic"`
-	Stages        []ManifestStage   `json:"stages"`
-	Warnings      []string          `json:"warnings,omitempty"`
+	SchemaVersion int             `json:"schema_version"`
+	Kind          string          `json:"kind"` // "account_backup"
+	JobID         string          `json:"job_id"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Source        ManifestSource  `json:"source"`
+	User          ManifestUser    `json:"user"`
+	Restic        ManifestRestic  `json:"restic"`
+	Stages        []ManifestStage `json:"stages"`
+	Warnings      []string        `json:"warnings,omitempty"`
 }
 
 // SystemManifest is the per-system_backup manifest. Stored as a
 // stdin-piped restic snapshot tagged kind=system_backup stage=manifest.
 type SystemManifest struct {
-	SchemaVersion      int                 `json:"schema_version"`
-	Kind               string              `json:"kind"` // "system_backup"
-	JobID              string              `json:"job_id"`
-	CreatedAt          time.Time           `json:"created_at"`
-	Source             ManifestSource      `json:"source"`
-	Restic             ManifestRestic      `json:"restic"`
-	Stages             []ManifestStage     `json:"stages"`
-	LinkedAccountJobs  []string            `json:"linked_account_jobs,omitempty"`
-	Warnings           []string            `json:"warnings,omitempty"`
+	SchemaVersion     int             `json:"schema_version"`
+	Kind              string          `json:"kind"` // "system_backup"
+	JobID             string          `json:"job_id"`
+	CreatedAt         time.Time       `json:"created_at"`
+	Source            ManifestSource  `json:"source"`
+	Restic            ManifestRestic  `json:"restic"`
+	Stages            []ManifestStage `json:"stages"`
+	LinkedAccountJobs []string        `json:"linked_account_jobs,omitempty"`
+	Warnings          []string        `json:"warnings,omitempty"`
 }
 
 // ManifestSource captures where the snapshot came from. `panel_sha` is
@@ -61,11 +61,11 @@ type ManifestSource struct {
 // manifest. Restore uses ID for lookup and Username for create-on-miss
 // fallback.
 type ManifestUser struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	Email        string `json:"email,omitempty"`
-	UIDAtSource  uint32 `json:"uid_at_source,omitempty"`
-	IsAdmin      bool   `json:"is_admin"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
+	UIDAtSource uint32 `json:"uid_at_source,omitempty"`
+	IsAdmin     bool   `json:"is_admin"`
 }
 
 // ManifestRestic carries restic-specific metadata. SnapshotID identifies

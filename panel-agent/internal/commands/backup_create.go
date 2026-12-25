@@ -410,7 +410,7 @@ func runDatabaseStage(ctx context.Context, req backupCreateParams) []backup.Mani
 		JobID: req.JobID, UserID: req.UserID, Username: req.Username,
 		Databases: req.Databases, DatabasesPostgres: req.DatabasesPostgres,
 		ScheduleID: req.ScheduleID,
-		RepoURL: req.RepoURL, CredentialsRef: req.CredentialsRef,
+		RepoURL:    req.RepoURL, CredentialsRef: req.CredentialsRef,
 		SFTP: req.SFTP, Compression: req.Compression,
 		// See runHomeStage: a per-destination password must reach the
 		// stage or it falls back to the legacy shared file.
