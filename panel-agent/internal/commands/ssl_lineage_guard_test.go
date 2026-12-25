@@ -413,3 +413,32 @@ func TestGuard_SharedRevokeInvokesCertbot(t *testing.T) {
 		t.Fatalf("shared revoke refused: %v", err)
 	}
 }
+
+// A wildcard certificate an owner uploaded has no renewal conf: it is the
+// owner's own, so it can be replaced and goes with the domain.
+func TestGuard_UploadedWildcardStaysManageable(t *testing.T) {
+	setup := func(t *testing.T) (*guardEnv, map[string][]byte) {
+		e := newGuardEnv(t, false)
+		snap := e.plant(t, "d.test", "d.test", "*.d.test")
+		if err := os.Remove(filepath.Join(e.root, "renewal", "d.test.conf")); err != nil {
+			t.Fatal(err)
+		}
+		return e, snap
+	}
+	t.Run("install_custom replaces it", func(t *testing.T) {
+		_, _ = setup(t)
+		_, certPEM, keyPEM := genPair(t, kindEC, "d.test")
+		if _, err := sslInstallCustomHandler(context.Background(), mustJSON(t, sslInstallCustomParams{
+			Domain: "d.test", CertPEM: certPEM, KeyPEM: keyPEM,
+		})); err != nil {
+			t.Fatalf("install refused: %v", err)
+		}
+	})
+	t.Run("domain delete removes it", func(t *testing.T) {
+		e, _ := setup(t)
+		removeDomainCertArtifacts(context.Background(), "d.test")
+		if _, err := os.Stat(filepath.Join(e.root, "live", "d.test")); !os.IsNotExist(err) {
+			t.Fatalf("live dir should be removed, stat err = %v", err)
+		}
+	})
+}
