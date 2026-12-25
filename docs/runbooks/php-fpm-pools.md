@@ -306,10 +306,14 @@ of the test as its message. Fix the setting and save the pool again: the apply
 tests the config and starts the pool. A master that systemd gave up on
 (`failed`) is started again by an apply at most once every 10 minutes; a
 call inside that time returns "php-fpm master failed recently; next retry
-after <time>" and starts nothing. To test by hand:
+after <time>" and starts nothing. To test by hand, test as the pool's user,
+not as root: a test run as root would create the log files the config names.
+The pool's error log, `/var/log/php-fpm-<pool>.log`, must exist first (it does
+once the pool has started; otherwise create it the way fpm-pre-start does).
 
 ```bash
-PHP_INI_SCAN_DIR=":/etc/php/<version>/jabali-ext/<pool>" \
+runuser -u <pool user> -- env -i PATH=/usr/sbin:/usr/bin \
+  PHP_INI_SCAN_DIR=":/etc/php/<version>/jabali-ext/<pool>" \
   /usr/sbin/php-fpm<version> -t --fpm-config /etc/jabali-panel/fpm/<pool>.conf
 ```
 
