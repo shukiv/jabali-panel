@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ import (
 //     own primary group — kernel identity separation from the tenant AND from
 //     sibling subaccounts;
 //   - a ROOT-OWNED jail dir (/var/lib/jabali-ftp-jails/<tenant>/<label>,
-//     root:root 0755) whose ONLY writable content is the selected sub-tree,
+//     root:<sub gid> 0750, under a 0711 root:root chain) whose ONLY writable content is the selected sub-tree,
 //     bind-mounted in at a root-owned mountpoint. The jail satisfies sshd's
 //     root-owned-chroot-chain rule AND vsftpd's secure-chroot rule, so it is
 //     the chroot for BOTH protocols; `..` from the mountpoint hits the empty
@@ -50,6 +51,64 @@ import (
 // ftpJailRootDefault is the parent of every per-subaccount jail. Root-owned,
 // outside any tenant-writable tree.
 const ftpJailRootDefault = "/var/lib/jabali-ftp-jails"
+
+// ftpJailChown is the chown seam for the jail chain (tests run unprivileged).
+var ftpJailChown = os.Chown
+
+// ftpACLSpec is the setfacl entry list for an isolated sub-tree: the sub-uid and
+// tenant-uid get rwX, everyone else nothing (o::---, also in the default ACL, so
+// new files are never other-readable whatever the writer's umask).
+func ftpACLSpec(subUID uint32, tenantUID int) string {
+	return fmt.Sprintf("u:%d:rwX,u:%d:rwX,o::---", subUID, tenantUID)
+}
+
+// ftpGrantACL applies the access and default ACLs on the jail-side mountpoint.
+func ftpGrantACL(ctx context.Context, mountpoint string, subUID uint32, tenantUID int) *agentwire.AgentError {
+	spec := ftpACLSpec(subUID, tenantUID)
+	for _, flag := range []string{"-R", "-dR"} {
+		if out, err := execCommandContext(ctx, "setfacl", flag, "-m", spec, mountpoint).CombinedOutput(); err != nil {
+			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl %s %q: %v: %s", flag, mountpoint, err, strings.TrimSpace(string(out)))}
+		}
+	}
+	return nil
+}
+
+// ftpSubaccountGID returns the primary gid of an isolated subaccount.
+func ftpSubaccountGID(username string) (int, error) {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return 0, fmt.Errorf("lookup %q: %w", username, err)
+	}
+	gid, err := strconv.Atoi(u.Gid)
+	if err != nil {
+		return 0, fmt.Errorf("gid of %q: %w", username, err)
+	}
+	return gid, nil
+}
+
+// ftpApplyJailModes sets the jail chain: <root> and <root>/<tenant> root:root
+// 0711 (traverse only), the <label> jail dir root:<subGID> 0750 (the sub-account
+// enters through its own group; still root-owned and not group/other-writable,
+// so sshd/vsftpd accept it as a chroot). The data mountpoint is left alone:
+// once mounted it is the tenant's directory.
+func ftpApplyJailModes(jail string, subGID int) error {
+	tenantDir := filepath.Dir(jail)
+	for _, d := range []string{filepath.Dir(tenantDir), tenantDir} {
+		if err := ftpJailChown(d, 0, 0); err != nil {
+			return fmt.Errorf("chown jail chain %q: %w", d, err)
+		}
+		if err := os.Chmod(d, 0o711); err != nil {
+			return fmt.Errorf("chmod jail chain %q: %w", d, err)
+		}
+	}
+	if err := ftpJailChown(jail, 0, subGID); err != nil {
+		return fmt.Errorf("chown jail %q: %w", jail, err)
+	}
+	if err := os.Chmod(jail, 0o750); err != nil {
+		return fmt.Errorf("chmod jail %q: %w", jail, err)
+	}
+	return nil
+}
 
 // ftpJailMountpoint is the fixed name of the bind-mount target inside each
 // jail. The session start dir is always "/<ftpJailMountpoint>".
@@ -217,9 +276,6 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	if err := os.Chown(jail, 0, 0); err != nil {
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown jail %q root: %v", jail, err)})
 	}
-	if err := os.Chmod(jail, 0o755); err != nil {
-		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod jail %q: %v", jail, err)})
-	}
 	// Mountpoint must be root-owned too: a failed/absent mount then exposes an
 	// EMPTY root-owned dir, never tenant data by accident (fail-closed).
 	if err := os.Chown(mountpoint, 0, 0); err != nil {
@@ -275,6 +331,14 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("useradd (isolated) %q: %v: %s", p.Username, err, strings.TrimSpace(string(out)))})
 	}
 	undo = append(undo, func() { _ = execCommandContext(ctx, "userdel", "-f", p.Username).Run() })
+	// Jail chain modes: 0711 root:root above, root:<sub gid> 0750 on the jail.
+	subGID, gerr := ftpSubaccountGID(p.Username)
+	if gerr != nil {
+		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: gerr.Error()})
+	}
+	if err := ftpApplyJailModes(jail, subGID); err != nil {
+		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()})
+	}
 
 	// 4. ACLs on the JAIL-SIDE mountpoint (never the tenant pathname). The jail
 	// chain is root-owned so the argument cannot be swapped, and the mount has
@@ -284,12 +348,8 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 	// ACLs (-d) make new files inherit both. Uppercase X = execute only where
 	// already applicable (dirs / already-exec files). GNU setfacl -R skips
 	// symlinks encountered during recursion by default.
-	spec := fmt.Sprintf("u:%d:rwX,u:%d:rwX", p.UID, tenant.UID)
-	if out, err := execCommandContext(ctx, "setfacl", "-R", "-m", spec, mountpoint).CombinedOutput(); err != nil {
-		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl -R %q: %v: %s", mountpoint, err, strings.TrimSpace(string(out)))})
-	}
-	if out, err := execCommandContext(ctx, "setfacl", "-dR", "-m", spec, mountpoint).CombinedOutput(); err != nil {
-		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl -dR %q: %v: %s", mountpoint, err, strings.TrimSpace(string(out)))})
+	if aerr := ftpGrantACL(ctx, mountpoint, p.UID, tenant.UID); aerr != nil {
+		return fail(aerr)
 	}
 
 	// 5. Per-uid quota (the split cap). setquota block counts are 1KB units.
@@ -435,12 +495,33 @@ func ftpEnsureJailHandler(ctx context.Context, params json.RawMessage) (any, err
 				"account", p.Username, "want_home", want, "err", err, "output", strings.TrimSpace(string(out)))
 		}
 	}
-	mountpoint := filepath.Join(p.JailPath, ftpJailMountpoint)
-	mounted, err := isPathMounted(mountpoint)
+	subGID, gerr := ftpSubaccountGID(p.Username)
+	if gerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: gerr.Error()}
+	}
+	return ensureIsolatedJail(ctx, tenant, p.HomePath, p.JailPath, subGID)
+}
+
+// ftpIsPathMounted is the mount probe seam for ensureIsolatedJail.
+var ftpIsPathMounted = isPathMounted
+
+// ensureIsolatedJail re-applies the jail modes, converges the exposed tree's
+// permissions, then (re)establishes the bind mount when it is missing.
+func ensureIsolatedJail(ctx context.Context, tenant *ftpTenant, homePath, jailPath string, subGID int) (any, error) {
+	mountpoint := filepath.Join(jailPath, ftpJailMountpoint)
+	// Jail chain modes first, on every tick: it fixes jails made with 0755.
+	// Best effort — a failure is retried next tick and never blocks the mount.
+	if err := ftpApplyJailModes(jailPath, subGID); err != nil {
+		slog.Warn("ftp: jail chain modes not applied (retried next tick)", "jail", jailPath, "err", err)
+	}
+	mounted, err := ftpIsPathMounted(mountpoint)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("check mount %q: %v", mountpoint, err)}
 	}
 	if mounted {
+		// Converge BEFORE the early return so the reconciler tick reaches
+		// jails that are already mounted. Only the jail-side path is touched.
+		ftpConvergeMountedTree(ctx, tenant, homePath, mountpoint)
 		return map[string]any{"mounted": true, "changed": false}, nil
 	}
 	// Jail dir persists on disk across reboots; ensure the skeleton then rebind
@@ -449,23 +530,101 @@ func ftpEnsureJailHandler(ctx context.Context, params json.RawMessage) (any, err
 	if err := os.MkdirAll(mountpoint, 0o755); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("ensure jail %q: %v", mountpoint, err)}
 	}
-	_ = os.Chown(p.JailPath, 0, 0)
-	_ = os.Chmod(p.JailPath, 0o755)
-	_ = os.Chown(mountpoint, 0, 0)
+	_ = ftpJailChown(mountpoint, 0, 0)
 	scope, serr := filesafe.NewScope(tenant.Username, tenant.Username, []string{tenant.HomeDir})
 	if serr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("home scope: %v", serr)}
 	}
-	srcFd, oerr := scope.OpenDirInScope(p.HomePath)
+	srcFd, oerr := scope.OpenDirInScope(homePath)
 	if oerr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("confined open of selected dir %q: %v", p.HomePath, oerr)}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("confined open of selected dir %q: %v", homePath, oerr)}
 	}
 	err = syscall.Mount(fmt.Sprintf("/proc/self/fd/%d", srcFd.Fd()), mountpoint, "", syscall.MS_BIND, "")
 	srcFd.Close()
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("re-bind jail %q: %v", mountpoint, err)}
 	}
+	ftpConvergeMountedTree(ctx, tenant, homePath, mountpoint)
 	return map[string]any{"mounted": true, "changed": true}, nil
+}
+
+// ftpWebGroup owns files under a docroot (see domain creation).
+const ftpWebGroup = "www-data"
+
+// ftpUnderDocroot reports whether the selected folder lives under a docroot:
+// itself or its nearest existing parent in the tenant home is setgid with the
+// web group. Read through the confined scope; nothing is changed through it.
+func ftpUnderDocroot(tenant *ftpTenant, homePath string) bool {
+	web, err := lookupGroup(ftpWebGroup)
+	if err != nil {
+		return false
+	}
+	scope, serr := filesafe.NewScope(tenant.Username, tenant.Username, []string{tenant.HomeDir})
+	if serr != nil {
+		return false
+	}
+	if gid, setgid, ok := ftpScopeDirGroup(scope, homePath); ok && setgid && gid == web {
+		return true
+	}
+	gid, setgid, ok := ftpNearestDirGroup(scope, tenant.HomeDir, filepath.Dir(homePath))
+	return ok && setgid && gid == web
+}
+
+// ftpConvergeMountedTree strips other-access from an already-built isolated
+// tree (best effort, logged, retried next tick).
+func ftpConvergeMountedTree(ctx context.Context, tenant *ftpTenant, homePath, mountpoint string) {
+	if ftpDefaultACLHasNoOther(ctx, mountpoint) {
+		return
+	}
+	if err := ftpConvergeACL(ctx, mountpoint, ftpUnderDocroot(tenant, homePath)); err != nil {
+		slog.Warn("ftp: isolated tree permissions not converged (retried next tick)", "mountpoint", mountpoint, "err", err)
+	}
+}
+
+// ftpDefaultACLHasNoOther reports whether the mountpoint's default ACL already
+// carries other::--- (the converge is then a no-op).
+func ftpDefaultACLHasNoOther(ctx context.Context, mountpoint string) bool {
+	out, err := execCommandContext(ctx, "getfacl", "-d", "--omit-header", mountpoint).Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "other::---" {
+			return true
+		}
+	}
+	return false
+}
+
+// ftpConvergeACL drops other-access under the jail-side mountpoint (root-owned
+// chain, inode pinned by the mount — never the tenant pathname). Under a docroot
+// the web group and setgid directories are restored FIRST so nginx keeps reading.
+// chmod runs before setfacl: setfacl recomputes the ACL mask, so the sub-account
+// and tenant entries keep rwx (a chmod after it would shrink the mask).
+func ftpConvergeACL(ctx context.Context, mountpoint string, underDocroot bool) error {
+	run := func(name string, args ...string) error {
+		if out, err := execCommandContext(ctx, name, args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	top := os.FileMode(0o750)
+	if underDocroot {
+		if err := run("chgrp", "-R", "-h", "-P", ftpWebGroup, mountpoint); err != nil {
+			return err
+		}
+		if err := run("find", mountpoint, "-xdev", "-type", "d", "-exec", "chmod", "g+s", "{}", "+"); err != nil {
+			return err
+		}
+		top |= os.ModeSetgid
+	}
+	if err := os.Chmod(mountpoint, top); err != nil {
+		return fmt.Errorf("chmod %q: %w", mountpoint, err)
+	}
+	if err := run("setfacl", "-R", "-P", "-m", "o::---", mountpoint); err != nil {
+		return err
+	}
+	return run("setfacl", "-dR", "-P", "-m", "o::---", mountpoint)
 }
 
 // teardownIsolatedJail unmounts and removes a subaccount jail. Used by the

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -376,10 +377,62 @@ func ensureTenantOwnedDir(tenant *ftpTenant, homePath string) *agentwire.AgentEr
 	if serr != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("home scope for %q: %v", tenant.HomeDir, serr)}
 	}
-	if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, tenant.GID); err != nil {
+	// An existing folder keeps its group and mode; only a new one is shaped.
+	if gid, _, ok := ftpScopeDirGroup(scope, homePath); ok {
+		if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, gid); err != nil {
+			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown home %q (confined): %v", homePath, err)}
+		}
+		return nil
+	}
+	gid, mode := tenant.GID, os.FileMode(0o750)
+	if pgid, setgid, ok := ftpNearestDirGroup(scope, tenant.HomeDir, filepath.Dir(homePath)); ok && setgid {
+		// Under a docroot (tenant:www-data, setgid): keep the web group so
+		// nginx can still read static files in the new folder.
+		gid, mode = pgid, 0o2750 // raw bits: ChmodInScope passes the mode to fchmod(2)
+	}
+	// Intermediate folders are created 0755 (as before); only the leaf is
+	// narrowed, so the new folder is never readable by other tenants.
+	if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, gid); err != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("create+chown home %q (confined): %v", homePath, err)}
 	}
+	if err := scope.ChmodInScope(homePath, mode); err != nil {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod home %q (confined): %v", homePath, err)}
+	}
 	return nil
+}
+
+// ftpScopeDirGroup reports the group of the directory at path and whether it
+// is setgid, read through the openat2-confined scope (never a root pathname
+// walk). ok is false when the directory cannot be opened (absent, symlink, ...).
+func ftpScopeDirGroup(scope *filesafe.Scope, path string) (gid int, setgid, ok bool) {
+	f, err := scope.OpenDirInScope(path)
+	if err != nil {
+		return 0, false, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, false, false
+	}
+	st, isStat := fi.Sys().(*syscall.Stat_t)
+	if !isStat {
+		return 0, false, false
+	}
+	return int(st.Gid), fi.Mode()&os.ModeSetgid != 0, true
+}
+
+// ftpNearestDirGroup walks up from dir to the nearest existing directory
+// inside the tenant home (never above it) and reports its group and setgid bit.
+func ftpNearestDirGroup(scope *filesafe.Scope, home, dir string) (gid int, setgid, ok bool) {
+	home = filepath.Clean(home)
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if gid, setgid, ok = ftpScopeDirGroup(scope, d); ok {
+			return gid, setgid, true
+		}
+		if d == home || d == "/" || d == "." {
+			return 0, false, false
+		}
+	}
 }
 
 func ftpAccountCreateHandler(ctx context.Context, params json.RawMessage) (any, error) {
