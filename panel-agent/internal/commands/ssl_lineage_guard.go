@@ -48,9 +48,16 @@ func lineageRefusal(root, name string, wildcardRule bool) string {
 	return ""
 }
 
-// lineageHasWildcardSAN reports whether the lineage's current certificate has a
-// "*." SAN. Unreadable or unparsable certificates report false.
+// lineageHasWildcardSAN reports whether the certbot-managed lineage's current
+// certificate has a "*." SAN. Unreadable or unparsable certificates report
+// false. A lineage with no renewal conf is a certificate its owner uploaded
+// (ssl.install_custom writes plain files): that wildcard is the owner's own,
+// so it stays replaceable and is removed with the domain. Shared and panel
+// wildcard certificates are always issued by certbot, so they have a conf.
 func lineageHasWildcardSAN(root, name string) bool {
+	if _, err := os.Stat(filepath.Join(root, "renewal", name+".conf")); err != nil {
+		return false
+	}
 	for _, f := range []string{"cert.pem", "fullchain.pem"} {
 		data, err := os.ReadFile(filepath.Join(root, "live", name, f))
 		if err != nil {
