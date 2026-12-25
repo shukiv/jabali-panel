@@ -31,6 +31,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
 
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -1073,7 +1074,7 @@ func runJabaliImport(
 			case pkgID == "":
 				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: no package was chosen and the server has no default package")
 			default:
-				resp.User.ID, resp.User.Username = sourceULID, targetUser
+				resp.User.ID, resp.User.Username, resp.User.UIDAtSource = sourceULID, targetUser, 0
 				if cerr := ensurePanelUserRow(ctx, cmd, resp.User, pkgID); cerr != nil {
 					fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
 				}
@@ -2898,27 +2899,17 @@ var applyImportedMetadata = applyPanelMetadataWith
 // id is the id the restore created the account under: a bundle of another id
 // would have its rows, and SSH keys, applied to that account instead.
 func pinMetadataToAccount(raw json.RawMessage, accountID, username string) (json.RawMessage, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
+	// The typed form is what the rebuild reads, so what is checked here is what
+	// it will use; keys it does not know are dropped.
+	var meta internalbackup.AccountMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
 		return nil, fmt.Errorf("the repository's panel metadata can't be read: %w", err)
 	}
-	var user map[string]json.RawMessage
-	if err := json.Unmarshal(top["user"], &user); err != nil {
-		return nil, fmt.Errorf("the repository's panel metadata has no account: %w", err)
-	}
-	var id string
-	if err := json.Unmarshal(user["id"], &id); err != nil || id != accountID {
+	if meta.User.ID != accountID {
 		return nil, errors.New("the repository's panel metadata is of another account than the one restored")
 	}
-	name, err := json.Marshal(username)
-	if err != nil {
-		return nil, err
-	}
-	user["username"] = name
-	if top["user"], err = json.Marshal(user); err != nil {
-		return nil, err
-	}
-	return json.Marshal(top)
+	meta.User.Username = &username
+	return json.Marshal(&meta)
 }
 
 // importFallbackPackage is the package of a user row rebuilt without metadata:

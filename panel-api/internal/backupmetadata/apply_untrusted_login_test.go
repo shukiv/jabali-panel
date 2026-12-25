@@ -226,3 +226,17 @@ func TestKratosBcryptCostMatchesTheKratosTemplate(t *testing.T) {
 		t.Fatalf("the template's bcrypt cost is %d, KratosBcryptCost is %d", got, KratosBcryptCost)
 	}
 }
+
+// The uid in an uploaded file's bundle is not recorded: it is whatever the
+// file's author wrote.
+func TestUntrusted_BundleUIDIsNotRecorded(t *testing.T) {
+	uid := uint32(0)
+	for _, untrusted := range []bool{true, false} {
+		m := ulMeta("")
+		m.User.LinuxUID = &uid
+		f, _ := ulApply(t, &ulKratos{}, m, func(d *Deps) { d.Untrusted = untrusted })
+		if len(f.users.created) != 1 || (f.users.created[0].LinuxUID == nil) != untrusted {
+			t.Errorf("untrusted=%v: row uid %v", untrusted, f.users.created[0].LinuxUID)
+		}
+	}
+}

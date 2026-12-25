@@ -1315,7 +1315,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		PasswordHash:          pwd,
 		IsAdmin:               false,
 		PackageID:             pkg.id,
-		LinuxUID:              m.User.LinuxUID,
+		LinuxUID:              linuxUIDFromBundle(m, d),
 		MysqladminUsername:    m.User.MysqladminUsername,
 		MysqladminPasswordEnc: m.User.MysqladminPasswordEnc,
 		KratosIdentityID:      kratosIdentityID,
@@ -1777,4 +1777,15 @@ func parseMetaTime(s string) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// linuxUIDFromBundle is the uid recorded on a created account's row: the
+// bundle's own, except for an uploaded file's, whose uid is whatever its
+// author wrote. The row then has none and takes the uid of the system account
+// the agent created.
+func linuxUIDFromBundle(m *internalbackup.AccountMetadata, d Deps) *uint32 {
+	if d.Untrusted {
+		return nil
+	}
+	return m.User.LinuxUID
 }
