@@ -3381,6 +3381,38 @@ install_run_php_apt_hook() {
   install -m 0644 -o root -g root "$src" "$dst" || _warn "could not install $dst"
 }
 
+# install_run_php_tmpfiles — every php<ver>-fpm package ships a tmpfiles entry,
+# /usr/lib/tmpfiles.d/php<ver>-fpm.conf, which makes /run/php owned by
+# www-data at boot and when the package is installed or upgraded (its postinst
+# applies the entry by that name). For each one this writes
+# /etc/tmpfiles.d/php<ver>-fpm.conf, which takes its place: /run/php
+# root:root 0755. The pools' socket directories in it are made by fpm-sockdir.
+# The agent's php.version.install writes the same file for a version it
+# installs, before apt runs. Fresh install (main) and jabali update
+# (provision_new_software) both call it. Idempotent; never fails the caller.
+install_run_php_tmpfiles() {
+  local src name dst tmp
+  local want='# Managed by jabali. Takes the place of the php-fpm package'"'"'s file of the
+# same name in /usr/lib/tmpfiles.d: /run/php stays root:root 0755.
+d /run/php 0755 root root -'
+  for src in /usr/lib/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$src" ]] || continue
+    name=${src##*/}
+    [[ "$name" =~ ^php[0-9]+\.[0-9]+-fpm\.conf$ ]] || continue
+    dst="/etc/tmpfiles.d/$name"
+    cmp -s <(printf '%s\n' "$want") "$dst" && continue
+    install -d -m 0755 /etc/tmpfiles.d
+    tmp="$dst.jabali-new"
+    if printf '%s\n' "$want" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dst"; then
+      _ok "/run/php stays root-owned after php-fpm updates ($dst)"
+    else
+      rm -f "$tmp"
+      _warn "could not write $dst — /run/php is made root-owned again only on PHP-FPM starts and apt runs"
+    fi
+  done
+  return 0
+}
+
 # ensure_security_feed_timer — install jabali-security-feed.timer, which runs
 # `jabali security feed-check` hourly. A Jabali security advisory then makes
 # this server act within the hour instead of at its next daily run: install
@@ -3463,6 +3495,10 @@ install_jabali_slices() {
   install -m 0755 "$REPO_DIR/install/systemd/fpm-pre-start" /usr/local/libexec/jabali/fpm-pre-start
   install -m 0755 "$REPO_DIR/install/systemd/fpm-exec" /usr/local/libexec/jabali/fpm-exec
   install -m 0755 "$REPO_DIR/install/systemd/fpm-post-start" /usr/local/libexec/jabali/fpm-post-start
+  # Pool sockets held by systemd: the socket units' ExecStartPre (fpm-sockdir)
+  # and the wrapper that hands the sockets to php-fpm (fpm-listen-fds).
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-sockdir" /usr/local/libexec/jabali/fpm-sockdir
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-listen-fds" /usr/local/libexec/jabali/fpm-listen-fds
   # JAB-213: free-hostname heartbeat helper (always installed; the timer below
   # is only enabled when the box actually uses a free jabalihosted.com name).
   install -m 0755 "$REPO_DIR/install/hostname/jabali-hostname-heartbeat.sh" /usr/local/libexec/jabali/jabali-hostname-heartbeat.sh
@@ -3480,6 +3516,9 @@ install_jabali_slices() {
   install -m 0644 "$REPO_DIR/install/systemd/jabali.slice" /etc/systemd/system/jabali.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-user.slice" /etc/systemd/system/jabali-user.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.service" /etc/systemd/system/jabali-fpm@.service
+  # The account socket of each pool (the agent writes the site socket units
+  # and each pool's sockets.conf drop-in).
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.socket" /etc/systemd/system/jabali-fpm@.socket
   # GH #1146: per-subaccount WebDAV worker + its activation socket (templates
   # only; the agent writes per-instance drop-ins on webdav_access grant). Core,
   # not gated on the ftp module — WebDAV is HTTPS-served and also covers SFTP
@@ -9784,7 +9823,9 @@ install_phpmyadmin_fpm_pool() {
   # graceful CDN-failure skip and the panel vhost's placeholder include.
   if [[ ! -d "$pma_root" ]]; then
     _warn "phpMyAdmin not installed ($pma_root absent) — skipping its FPM pool (panel works without it; re-run after 'jabali update' once phpMyAdmin is reachable)"
-    systemctl stop jabali-fpm@pma.service 2>/dev/null || true
+    # The service and the socket systemd holds for it, in one stop: traffic on
+    # a socket whose service is stopped would start the service again.
+    systemctl stop jabali-fpm@pma.service jabali-fpm@pma.socket 2>/dev/null || true
     rm -f /etc/php/*/fpm/pool.d/jabali-pma.conf 2>/dev/null || true
     return 0
   fi
@@ -9872,9 +9913,10 @@ POOLEOF
   # Write per-pool FPM master config: /etc/jabali-panel/fpm/pma.conf
   _log "writing per-pool FPM master config"
   mkdir -p /etc/jabali-panel/fpm
+  # No pid file: /run/php/jabali-pma is root-owned (fpm-sockdir), and systemd
+  # tracks the master itself.
   cat > /etc/jabali-panel/fpm/pma.conf <<FPMEOF
 [global]
-pid = /run/php/jabali-pma/fpm.pid
 error_log = /var/log/php-fpm-pma.log
 daemonize = no
 process_control_timeout = 10s
@@ -9893,7 +9935,9 @@ FPMEOF
   fi
   _ok "FPM error log pre-created"
 
-  # Create systemd drop-in for the FPM service (sets Slice)
+  # Create systemd drop-in for the FPM service (sets Slice). systemd holds the
+  # pool's socket (jabali-fpm@pma.socket, listed in sockets.conf below);
+  # fpm-listen-fds hands it to php-fpm, which binds nothing itself.
   _log "creating systemd drop-in for jabali-fpm@pma.service"
   mkdir -p /etc/systemd/system/jabali-fpm@pma.service.d
   cat > /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf <<DROPINEOF
@@ -9901,11 +9945,18 @@ FPMEOF
 User=www-data
 Group=www-data
 ExecStart=
-ExecStart=/usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
+ExecStart=/usr/local/libexec/jabali/fpm-listen-fds pma /usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
 SyslogIdentifier=php-fpm-pma
 Slice=jabali.slice
 DROPINEOF
   chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf
+  cat > /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf <<'SOCKETSEOF'
+# Managed by jabali (install_phpmyadmin_fpm_pool in install.sh): systemd holds
+# this pool's socket, and the master inherits it.
+[Service]
+Sockets=jabali-fpm@pma.socket
+SOCKETSEOF
+  chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf
   _ok "systemd drop-in created"
 
   # Reload systemd and start the service
@@ -20063,6 +20114,7 @@ provision_new_software() {
   # PHP and the other vendor packages current (CVE-2026-109618 /
   # CVE-2026-109619 were fixed in the October 21 PHP releases).
   install_run_php_apt_hook
+  install_run_php_tmpfiles
   ensure_security_updates 1
   ensure_security_feed_timer
   ensure_node_runtime_timer
@@ -20245,11 +20297,24 @@ provision_new_software() {
     fi
     install -d -m 0755 /usr/local/libexec/jabali
     local _h
-    for _h in fpm-pre-start fpm-exec fpm-post-start cron-precheck; do
+    for _h in fpm-pre-start fpm-exec fpm-post-start fpm-sockdir fpm-listen-fds cron-precheck; do
       if [[ -f "$REPO_DIR/install/systemd/$_h" ]]; then
         install -m 0755 "$REPO_DIR/install/systemd/$_h" "/usr/local/libexec/jabali/$_h"
       fi
     done
+    # The FPM template units, with the helpers above: the phpMyAdmin pool
+    # (below) and the new agent move each pool's sockets to
+    # jabali-fpm@<pool>.socket, which runs fpm-sockdir, and the service's
+    # stop settings go with it. update.go's unit sync copies them again later.
+    local _u _units=0
+    for _u in jabali-fpm@.service jabali-fpm@.socket; do
+      if [[ -f "$REPO_DIR/install/systemd/$_u" ]] && ! cmp -s "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u"; then
+        install -m 0644 "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u" && _units=1
+      fi
+    done
+    if ((_units)); then
+      systemctl daemon-reload 2>/dev/null || _warn "provision: systemctl daemon-reload failed after the FPM template units changed"
+    fi
   fi
 
   # GH#111: install_php / install_phpmyadmin* run only in fresh-install
@@ -20277,6 +20342,8 @@ provision_new_software() {
         || _warn "provision: php${_pv} package install had issues"
     done
     declare -f install_php >/dev/null 2>&1 && install_php
+    # Versions installed just above have a tmpfiles entry now.
+    install_run_php_tmpfiles
     # Order matters (GH #217): phpMyAdmin must extract to
     # /opt/phpmyadmin/current BEFORE its FPM pool starts, else the pool's
     # chdir target is missing. The pool is also self-gating on that dir.
@@ -21022,6 +21089,7 @@ main() {
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
   install_run_php_apt_hook  # /run/php root-owned again after every apt run
+  install_run_php_tmpfiles  # ... and after a php-fpm package applies its tmpfiles entry
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
   ensure_security_feed_timer  # hourly security advisory check
   ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
@@ -21327,8 +21395,14 @@ EOF
     systemctl disable "$svc" 2>/dev/null || true
   done
 
-  # All jabali-fpm@<user>.service instances (per-user slices).
+  # All jabali-fpm@<user>.service instances (per-user slices), after the pool
+  # sockets systemd holds for them: traffic on a socket whose service is
+  # stopped would start the service again.
   local unit
+  while read -r unit; do
+    [[ -n "$unit" ]] || continue
+    systemctl stop "$unit" 2>/dev/null || true
+  done < <(systemctl list-units --type=socket --all --no-legend 'jabali-fpm@*.socket' 'jabali-fpm-site-*.socket' 2>/dev/null | awk '{print $1}')
   while read -r unit; do
     [[ -n "$unit" ]] || continue
     systemctl stop    "$unit" 2>/dev/null || true
@@ -21345,6 +21419,8 @@ EOF
   rm -f  /etc/systemd/system/jabali-sso-reaper.service
   rm -f  /etc/systemd/system/jabali-sso-reaper.timer
   rm -f  /etc/systemd/system/jabali-fpm@.service
+  rm -f  /etc/systemd/system/jabali-fpm@.socket
+  rm -f  /etc/systemd/system/jabali-fpm-site-*.socket
   rm -f  /etc/systemd/system/jabali.slice
   rm -f  /etc/systemd/system/jabali-user.slice
   rm -rf /etc/systemd/system/jabali-fpm@*
@@ -21486,6 +21562,10 @@ RESOLV
   rm -f  /etc/apt/apt.conf.d/99jabali-service-refresh
   rm -f  /usr/local/sbin/jabali-service-refresh
   rm -f  /etc/apt/apt.conf.d/90jabali-run-php
+  local _tf
+  for _tf in /etc/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$_tf" ]] && grep -q '^# Managed by jabali\.' "$_tf" && rm -f "$_tf"
+  done
   rm -f  /etc/apt/sources.list.d/crowdsec.list
   rm -f  /etc/apt/keyrings/crowdsec.gpg
   rm -f  /etc/sysctl.d/60-jabali-malware.conf

@@ -23,6 +23,14 @@ ExecStart=/usr/local/libexec/jabali/fpm-exec %i
 # socket ACL as the pool's own user (#430).
 ExecStartPost=+/usr/local/libexec/jabali/fpm-post-start %i
 ExecReload=/bin/kill -USR2 $MAINPID
+# A stop is php-fpm's graceful stop: SIGQUIT to the master only, which lets
+# running requests finish (up to process_control_timeout, 10 s) and then
+# ends its workers. Other processes in the unit (a sendmail started from PHP)
+# get no SIGQUIT; whatever is left after the stop gets SIGKILL. A pool whose
+# sockets systemd holds keeps them open meanwhile, so new connections wait.
+KillMode=mixed
+KillSignal=SIGQUIT
+TimeoutStopSec=30s
 Restart=on-failure
 RestartSec=5s
 

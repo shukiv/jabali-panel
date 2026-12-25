@@ -42,6 +42,9 @@ profile jabali-fpm-app /usr/local/libexec/jabali/fpm-exec flags=(attach_disconne
   /usr/bin/cat rix,
   /run/jabali-fpm/*.phpver r,
   /usr/sbin/php-fpm* rix,
+  # A pool whose sockets systemd holds: fpm-exec hands them to php-fpm
+  # through this wrapper (bash builtins only).
+  /usr/local/libexec/jabali/fpm-listen-fds rix,
 
   # PHP runtime + per-user pool config.
   /etc/php/** r,
