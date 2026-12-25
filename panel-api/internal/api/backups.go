@@ -1590,14 +1590,12 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source),
-		Untrusted:   source == RestoreFromUpload,
 		// A backup from this server's own destinations brings its
-		// certificates back; an uploaded file's only when the admin chose
-		// to keep them (GH #1993, JAB-54).
-		RestoreCertificates: uploaded == nil || uploaded.keepCertificates,
-		// Both doors restore the domains' DNS records once Apply is done
-		// (RestoreBundleDNS), unless the upload leaves them out.
-		RestoresDNS: uploaded == nil || !uploaded.skipDNS,
+		// certificates back and its domains' DNS records (RestoreBundleDNS,
+		// once Apply is done). An uploaded file's settings are
+		// UploadedClaims.ApplyTo (GH #1993, JAB-54).
+		RestoreCertificates: true,
+		RestoresDNS:         true,
 
 		// GH #1993: a restored web domain alias passes the alias page's checks.
 		WebDomainAliases: h.cfg.WebDomainAliases,
@@ -1606,21 +1604,7 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		WebmailBranding: h.cfg.WebmailBranding,
 	}
 	if uploaded != nil {
-		deps.RestoredDatabases = stringSet(uploaded.databases)
-		deps.RestoredDockerSlugs = stringSet(uploaded.dockerSlugs)
-		deps.KeepExisting = uploaded.keepExisting
-		// Left nil when the agent didn't name them: the file then grants
-		// access to no database.
-		if uploaded.archiveMariaDBs != nil {
-			deps.ArchiveMariaDBs = stringSet(uploaded.archiveMariaDBs)
-		}
-		if uploaded.archivePostgresDBs != nil {
-			deps.ArchivePostgresDBs = stringSet(uploaded.archivePostgresDBs)
-		}
-		deps.OverwriteRows = uploaded.overwriteRows
-		deps.SkipMail, deps.SkipPostgres = uploaded.skipMail, uploaded.skipPostgres
-		deps.FtpPasswordsStaged = stringSet(uploaded.ftpPasswordsStaged)
-		deps.AccountCreated = uploaded.accountCreated
+		uploaded.ApplyTo(&deps)
 	}
 	if h.cfg.Mailboxes != nil {
 		deps.MailboxSettings = restoreMailboxSettings{mailboxes: h.cfg.Mailboxes, agent: h.cfg.Agent}

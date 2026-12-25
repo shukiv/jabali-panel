@@ -165,7 +165,7 @@ failed stage. Already-done stages are skipped.`,
 			// vhost) — the drill's #1 failure. Do NOT move this after L~214.
 			if job.SourceKind == models.MigrationSourceJabali {
 				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo,
-					repository.NewDatabaseRepository(sharedDB), repository.NewDockerAppRepository(sharedDB), targetUser, keepStaging); err != nil {
+					repository.NewDatabaseRepository(sharedDB), repository.NewDockerAppRepository(sharedDB), targetUser, targetPackageID, keepStaging); err != nil {
 					return failJob(err)
 				}
 				return nil
@@ -918,6 +918,7 @@ func runJabaliImport(
 	dbsRepo repository.DatabaseRepository,
 	dockerAppsRepo repository.DockerAppRepository,
 	targetUserFlag string,
+	targetPackageID string,
 	keepStaging bool,
 ) error {
 	localDir := filepath.Join(jabaliMigrationsRoot, job.ID)
@@ -1020,6 +1021,7 @@ func runJabaliImport(
 	restoreJobID := ids.NewULID()
 	params := buildRestoreParams(restoreJobID, snapshotID, sourceULID, targetUser, true, picked)
 	params["password_file"] = pwPath // open the foreign-password repo (no rekey)
+	params["ftp_passwords"] = true   // this restore creates the account: its FTP passwords are the file's
 	if err := jabaliImportConfineParams(ctx, ag, domainsRepo, dbsRepo, dockerAppsRepo, repoDir, pwPath, snapshotID, sourceULID, params); err != nil {
 		return fmt.Errorf("jabali import: %w", err)
 	}
@@ -1042,7 +1044,9 @@ func runJabaliImport(
 
 	// 4. Reconstruct the panel-DB rows from the meta stage. WITHOUT this the data
 	//    lands on disk but no panel rows exist (orphaned) — the account-restore CLI
-	//    runs the same step after its agent call, and so must we.
+	//    runs the same step after its agent call, and so must we. The repository is
+	//    the source server's work, so its rows are rebuilt as an uploaded file's:
+	//    untrusted, a plain tenant, and only for what the agent restored.
 	var resp struct {
 		User     accountRestoreUserBlock `json:"user"`
 		Metadata json.RawMessage         `json:"metadata"`
@@ -1050,10 +1054,19 @@ func runJabaliImport(
 		Warnings []string                `json:"warnings"`
 	}
 	if jerr := json.Unmarshal(rawRestore, &resp); jerr == nil {
-		if len(resp.Metadata) > 0 {
-			applyPanelMetadata(ctx, cmd, resp.Metadata)
-		} else if resp.User.ID != "" {
-			if cerr := ensurePanelUserRow(ctx, cmd, resp.User); cerr != nil {
+		claims, cerr := api.ImportedClaims(rawRestore, targetPackageID)
+		switch {
+		case cerr != nil:
+			fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel rows not rebuilt: %v\n", cerr)
+		case len(resp.Metadata) > 0:
+			if perr := metadataIsOfAccount(resp.Metadata, sourceULID); perr != nil {
+				return fmt.Errorf("jabali import: panel rows not rebuilt: %w", perr)
+			}
+			applyImportedMetadata(ctx, cmd, resp.Metadata, claims)
+		case resp.User.ID != "":
+			if resp.User.IsAdmin {
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: the repository's account is an administrator")
+			} else if cerr := ensurePanelUserRow(ctx, cmd, resp.User, importFallbackPackage(ctx, targetPackageID)); cerr != nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
 			}
 		}
@@ -2865,4 +2878,36 @@ func migrationPackageID(ctx context.Context, target string, settings interface {
 		return "", false, nil
 	}
 	return *s.DefaultPackageID, true, nil
+}
+
+// applyImportedMetadata rebuilds the panel rows of a Jabali import; tests swap
+// it to see what the rebuild is given.
+var applyImportedMetadata = applyPanelMetadataWith
+
+// metadataIsOfAccount refuses a bundle that is not the imported account's: its
+// user id is the one the restore created the account under. A bundle of another
+// id would have its rows, and SSH keys, applied to that account instead.
+func metadataIsOfAccount(raw json.RawMessage, accountID string) error {
+	var m struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("the repository's panel metadata can't be read: %w", err)
+	}
+	if m.User.ID != accountID {
+		return errors.New("the repository's panel metadata is of another account than the one restored")
+	}
+	return nil
+}
+
+// importFallbackPackage is the package of a user row rebuilt without metadata:
+// the one the admin picked, else the server's default package, else none.
+func importFallbackPackage(ctx context.Context, target string) string {
+	id, _, err := migrationPackageID(ctx, target, repository.NewServerSettingsRepository(sharedDB))
+	if err != nil {
+		return ""
+	}
+	return id
 }

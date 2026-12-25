@@ -47,10 +47,22 @@ import (
 // reply and runs backupmetadata.Apply with the full set of repos.
 // Prints a summary table so the operator sees what was reinstated.
 func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMessage) {
+	applyPanelMetadataWith(ctx, cmd, raw, nil)
+}
+
+// applyPanelMetadataWith is applyPanelMetadata for a bundle from a repository
+// another server built when claims is not nil (a Jabali import): it is rebuilt
+// as an uploaded file's is, untrusted and for what the agent restored
+// (api.UploadedClaims.ApplyTo). Nil is this server's own backup.
+func applyPanelMetadataWith(ctx context.Context, cmd *cobra.Command, raw json.RawMessage, claims *api.UploadedClaims) {
 	var meta internalbackup.AccountMetadata
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		fmt.Fprintf(cmd.OutOrStdout(), "WARNING: failed to parse metadata bundle: %v\n", err)
 		return
+	}
+	source := api.RestoreFromOwnBackup
+	if claims != nil {
+		source = api.RestoreFromUpload
 	}
 	deps := backupmetadata.Deps{
 		Users:          repository.NewUserRepository(sharedDB),
@@ -85,7 +97,7 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: api.RestoreDomainCheck(repository.NewDomainRepository(sharedDB),
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB),
-			repository.NewDomainRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), api.RestoreFromOwnBackup),
+			repository.NewDomainRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), source),
 		// A restored mailbox's address comes off Stalwart's registry first.
 		MailAddresses: mailaddrowner.Releaser{Registry: stalwartadmin.NewClient()},
 		// The CLI restores from this server's own backup destinations, so the
@@ -100,6 +112,9 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB)),
 		// Each domain's webmail branding (GH #2502).
 		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
+	}
+	if claims != nil {
+		claims.ApplyTo(&deps)
 	}
 	r := backupmetadata.Apply(ctx, &meta, deps)
 	w := cmd.OutOrStdout()
@@ -212,7 +227,7 @@ type accountRestoreUserBlock struct {
 // manifest carries no email (older snapshots) so the NOT NULL +
 // uniqueIndex doesn't reject. Operator must set a real password via
 // Kratos recovery — `jabali user password <username> --link`.
-func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountRestoreUserBlock) error {
+func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountRestoreUserBlock, packageID string) error {
 	users := repository.NewUserRepository(sharedDB)
 	if existing, err := users.FindByID(ctx, mu.ID); err == nil && existing != nil {
 		return nil
@@ -233,6 +248,9 @@ func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountResto
 		PasswordHash: "!", // locked — Kratos recovery sets the real value
 		CreatedAt:    now,
 		UpdatedAt:    now,
+	}
+	if packageID != "" {
+		u.PackageID = &packageID
 	}
 	if mu.UIDAtSource != 0 {
 		uid := mu.UIDAtSource
@@ -508,7 +526,7 @@ Examples:
 
 			handleRestoreReply(cmd.OutOrStdout(), raw, applyFlag,
 				func(meta json.RawMessage) { applyPanelMetadata(ctx, cmd, meta) },
-				func(u accountRestoreUserBlock) error { return ensurePanelUserRow(ctx, cmd, u) })
+				func(u accountRestoreUserBlock) error { return ensurePanelUserRow(ctx, cmd, u, "") })
 			if applyFlag {
 				regrantRestoredPostgresCLI(ctx, cmd.OutOrStdout(), ag, raw, resolvedID)
 			}
