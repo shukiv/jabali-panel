@@ -8,7 +8,11 @@ import "strings"
 const (
 	TenantBackupFailedText = "The backup failed. Your administrator can see the details."
 	BackupWholeHomeText    = "this backup was made from a folder selection by an older version and can't be downloaded or restored; delete it and make a new backup"
-	BackupRepoBusyText     = "the backup repository is busy (another backup, restore, or cleanup is running) — try again in a few minutes"
+	// TenantBackupMailPartialText stands for every mail warning of an account
+	// backup (a mailbox that could not be exported, or no mail export because
+	// the mail server was down); the mailbox names and causes stay admin-side.
+	TenantBackupMailPartialText = "Some mail could not be fully backed up. Your administrator can see the details."
+	BackupRepoBusyText          = "the backup repository is busy (another backup, restore, or cleanup is running) — try again in a few minutes"
 )
 
 // TenantBackupErrorText maps a stored error text to what a tenant may see: the

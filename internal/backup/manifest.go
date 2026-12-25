@@ -88,12 +88,20 @@ type ManifestStage struct {
 	SnapshotID string   `json:"snapshot_id,omitempty"` // restic snap ID for this stage
 	Items      []string `json:"items,omitempty"`       // dbs[], zones[], mailboxes[]
 	Warnings   []string `json:"warnings,omitempty"`
+	// FailedItems names the Items that could not be fully captured while the
+	// stage itself still holds a snapshot (mail: mailboxes whose export hit an
+	// error). Readers that do not know the field ignore it.
+	FailedItems []string `json:"failed_items,omitempty"`
 	// BytesAdded/Total mirror restic's --json summary for the stage.
 	// BytesAdded = new unique data after dedup; BytesTotal = logical
 	// bytes scanned. Sum across stages = top-level ManifestRestic.
 	BytesAdded uint64 `json:"bytes_added,omitempty"`
 	BytesTotal uint64 `json:"bytes_total,omitempty"`
 }
+
+// MailExportFailedWarning starts the warning of a mailbox whose export hit an
+// error; the mailbox address and the detail follow.
+const MailExportFailedWarning = "mailbox_export_failed:"
 
 // Stage status values.
 const (

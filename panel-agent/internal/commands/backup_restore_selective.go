@@ -339,7 +339,7 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 		// GH #954: scope filesafe to this restore's staging dir (see
 		// backup_restore.go) — the tree lives under restore-staging, not a
 		// migration root, so migrationStagingRoots refused every open.
-		n, _, _, ierr := importOneMailbox(ctx, mb, md, []string{stagingRoot})
+		n, _, _, ierr := importOneMailboxFn(ctx, mb, md, []string{stagingRoot})
 		if ierr != nil {
 			warnings = append(warnings, "mail "+mb+": import: "+ierr.Error())
 			continue

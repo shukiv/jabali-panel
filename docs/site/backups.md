@@ -38,6 +38,8 @@ Multiple destinations per backup are supported — restic writes to each.
 - Schedules become `systemd` system timers managed by the agent.
 - A server with no enabled schedule, or no enabled destination, takes no backups at all. The Server Status page, the dashboard's Alerts tab and the admin header badge then show the warning "no backups are scheduled" until both are set up.
 
+An account backup that could not export all of an account's mail finishes as "partial" and names the mailboxes; the mailboxes that were exported can still be restored.
+
 Retention policies use restic's `--keep-daily`, `--keep-weekly` and `--keep-monthly` rules, applied once a day to whole backups: a backup's snapshots are kept or forgotten together, so a restore point is never partial. See [Backup Schedules](./admin/backup-schedules.md#retention-application).
 
 The dispatcher runs jobs with a **per-destination slot cap and a circuit

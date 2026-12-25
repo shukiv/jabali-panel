@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -18,6 +20,7 @@ const (
 	tenantBackupFailedText    = models.TenantBackupFailedText
 	backupWholeHomeText       = models.BackupWholeHomeText
 	backupRepoBusyText        = models.BackupRepoBusyText
+	tenantMailPartialText     = models.TenantBackupMailPartialText
 	tenantWarningsDroppedText = "Some items had problems. Your administrator can see the details."
 )
 
@@ -28,6 +31,11 @@ func tenantBackupError(s string) string { return models.TenantBackupErrorText(s)
 // warnings, the two fixed texts (emitted as the constant, never the wrapper),
 // and the agent/panel restore notes, none of which carry restic output.
 func tenantWarningText(s string) (string, bool) {
+	// The agent's mail warnings name mailboxes and carry mail-server errors:
+	// the tenant gets the fixed text instead (emitted whole).
+	if strings.Contains(s, backup.MailExportFailedWarning) || strings.Contains(s, "mailbox_export_skipped:") {
+		return tenantMailPartialText, true
+	}
 	if strings.Contains(s, "stderr:") || strings.Contains(s, "restic ") {
 		return "", false
 	}
@@ -56,6 +64,9 @@ func filterTenantWarnings(in []string) []string {
 	dropped := false
 	for _, w := range in {
 		if t, ok := tenantWarningText(w); ok {
+			if t == tenantMailPartialText && slices.Contains(out, t) {
+				continue // one note however many mailboxes failed
+			}
 			out = append(out, t)
 		} else {
 			dropped = true
