@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func modeOf(t *testing.T, path string) uint32 {
@@ -124,5 +125,57 @@ func TestChmodTree_RootMustBeUnderTheAnchor(t *testing.T) {
 	home, other := t.TempDir(), t.TempDir()
 	if err := ChmodTree(home, other, 0o2750, 0o640); err == nil {
 		t.Error("a root outside the anchor was accepted")
+	}
+}
+
+func TestAddModeTree_OrsBitsWithoutFollowingLinks(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "site")
+	file := filepath.Join(root, "sub", "a.txt")
+	write(t, file)
+	chmod(t, root, 0o700)
+	chmod(t, filepath.Dir(file), 0o700)
+	chmod(t, file, 0o600)
+	fifo := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outDir, outFile := outsideTree(t)
+	chmod(t, outDir, 0o700)
+	chmod(t, outFile, 0o600)
+	for _, l := range []struct{ target, link string }{
+		{outDir, filepath.Join(root, "dir-link")},
+		{outFile, filepath.Join(root, "sub", "file-link")},
+	} {
+		if err := os.Symlink(l.target, l.link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- AddModeTree(home, root, 0o050, 0o040) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("AddModeTree hung")
+	}
+	for _, d := range []string{root, filepath.Dir(file)} {
+		if got := modeOf(t, d); got != 0o750 {
+			t.Errorf("%s: mode %o, want 750", d, got)
+		}
+	}
+	if got := modeOf(t, file); got != 0o640 {
+		t.Errorf("%s: mode %o, want 640", file, got)
+	}
+	if got := modeOf(t, fifo); got != 0o600 {
+		t.Errorf("a FIFO was changed: mode %o, want 600", got)
+	}
+	for p, want := range map[string]uint32{outDir: 0o700, outFile: 0o600} {
+		if got := modeOf(t, p); got != want {
+			t.Errorf("%s outside the tree was changed through a link: mode %o, want %o", p, got, want)
+		}
 	}
 }

@@ -207,12 +207,41 @@ func ChmodTree(anchor, root string, dirMode, fileMode uint32) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return walkChmod(fd, dirMode, fileMode)
+	return walkChmod(fd, func(_ uint32, isDir bool) uint32 {
+		if isDir {
+			return dirMode
+		}
+		return fileMode
+	})
 }
 
-// walkChmod chmods the directory at dfd and, recursively, what is in it.
-func walkChmod(dfd int, dirMode, fileMode uint32) error {
-	if err := unix.Fchmod(dfd, dirMode); err != nil {
+// AddModeTree ORs dirAdd into the mode of root and every directory under it,
+// and fileAdd into every regular file, AS ROOT over a tenant-writable tree.
+// It walks like ChmodTree (same anchor rule, links skipped, FIFOs, devices
+// and sockets left alone); the current mode is read from the same
+// descriptor that is then chmodded.
+func AddModeTree(anchor, root string, dirAdd, fileAdd uint32) error {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return walkChmod(fd, func(cur uint32, isDir bool) uint32 {
+		if isDir {
+			return cur | dirAdd
+		}
+		return cur | fileAdd
+	})
+}
+
+// walkChmod chmods the directory at dfd and, recursively, what is in it. next
+// maps an entry's current permission bits to the ones to set.
+func walkChmod(dfd int, next func(cur uint32, isDir bool) uint32) error {
+	var dst unix.Stat_t
+	if err := unix.Fstat(dfd, &dst); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	if err := unix.Fchmod(dfd, next(dst.Mode&0o7777, true)); err != nil {
 		return fmt.Errorf("fchmod: %w", err)
 	}
 	names, err := readEntryNames(dfd)
@@ -233,13 +262,13 @@ func walkChmod(dfd int, dirMode, fileMode uint32) error {
 			if oerr != nil {
 				continue // no longer a directory: skip, never follow
 			}
-			err = walkChmod(cfd, dirMode, fileMode)
+			err = walkChmod(cfd, next)
 			unix.Close(cfd)
 			if err != nil {
 				return err
 			}
 		case unix.S_IFREG:
-			if err := chmodRegularAt(dfd, name, fileMode); err != nil {
+			if err := chmodRegularAt(dfd, name, next); err != nil {
 				return err
 			}
 		}
@@ -250,7 +279,7 @@ func walkChmod(dfd int, dirMode, fileMode uint32) error {
 // chmodRegularAt chmods the regular file name in the directory dfd through an
 // O_NOFOLLOW descriptor. O_NONBLOCK keeps a FIFO raced in from blocking the
 // open; anything that is not a regular file by then is left alone.
-func chmodRegularAt(dfd int, name string, mode uint32) error {
+func chmodRegularAt(dfd int, name string, next func(cur uint32, isDir bool) uint32) error {
 	fd, err := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) {
 		return nil // swapped for a symlink, or gone
@@ -266,7 +295,7 @@ func chmodRegularAt(dfd int, name string, mode uint32) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return nil
 	}
-	if err := unix.Fchmod(fd, mode); err != nil {
+	if err := unix.Fchmod(fd, next(st.Mode&0o7777, false)); err != nil {
 		return fmt.Errorf("fchmod %s: %w", name, err)
 	}
 	return nil
