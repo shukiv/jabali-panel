@@ -105,6 +105,7 @@
 
 // ====== User subpages ======
 { src: '/home/shuki/projects/jabali2/docs/site/user/activity.md',                    key: 'userActivity' },
+{ src: '/home/shuki/projects/jabali2/docs/site/user/api-docs.md',                    key: 'userApiDocs' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/applications.md',                key: 'userApplications' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/autoresponders.md',              key: 'userAutoresponders' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/backup-download.md',             key: 'userBackupDownload' },
@@ -118,6 +119,7 @@
 { src: '/home/shuki/projects/jabali2/docs/site/user/db-users.md',                    key: 'userDbUsers' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/directadmin-migration.md',       key: 'userDirectadminMigration' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/disclaimer.md',                  key: 'userDisclaimer' },
+{ src: '/home/shuki/projects/jabali2/docs/site/user/disk-usage.md',                  key: 'userDiskUsage' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/dns-records.md',                 key: 'userDnsRecords' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/dnssec.md',                      key: 'userDnssec' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/domains.md',                     key: 'userDomains' },
@@ -125,6 +127,7 @@
 { src: '/home/shuki/projects/jabali2/docs/site/user/email.md',                       key: 'userEmail' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/files.md',                       key: 'userFiles' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/forwarders.md',                  key: 'userForwarders' },
+{ src: '/home/shuki/projects/jabali2/docs/site/user/ftp-accounts.md',                key: 'userFtpAccounts' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/home.md',                        key: 'userHome' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/index.md',                       key: 'userIndex' },
 { src: '/home/shuki/projects/jabali2/docs/site/user/login.md',                       key: 'userLogin' },

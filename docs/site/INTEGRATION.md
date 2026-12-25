@@ -507,6 +507,9 @@ Keys follow camelCase with the leading prefix `admin` / `user`:
 | `site/user/php-settings.md` | `userPhpSettings` | `/docs/user/php-settings/` |
 | `site/user/files.md` | `userFiles` | `/docs/user/files/` |
 | `site/user/ssh-keys.md` | `userSshKeys` | `/docs/user/ssh-keys/` |
+| `site/user/ftp-accounts.md` | `userFtpAccounts` | `/docs/user/ftp-accounts/` |
+| `site/user/disk-usage.md` | `userDiskUsage` | `/docs/user/disk-usage/` |
+| `site/user/api-docs.md` | `userApiDocs` | `/docs/user/api-docs/` |
 | `site/user/cron-jobs.md` | `userCronJobs` | `/docs/user/cron-jobs/` |
 | `site/user/background-workers.md` | `userBackgroundWorkers` | `/docs/user/background-workers/` |
 | `site/user/applications.md` | `userApplications` | `/docs/user/applications/` |
@@ -614,7 +617,7 @@ In `src/layouts/DocsLayout.astro`, the sidebar should mirror the page-level IA f
 - Domains & DNS — `userDomains`, `userDnsRecords`, `userDnssec`, `userSsl`
 - Mail — `userEmail`, `userMailboxes`, `userForwarders`, `userAutoresponders`, `userCatchAll`, `userDisclaimer`, `userSharedFolders`, `userEmailLogs`
 - Data — `userDatabases`, `userDbUsers`, `userPostgresql`
-- Files & Code — `userFiles`, `userSshKeys`, `userPhpSettings`, `userCronJobs`, `userBackgroundWorkers`
+- Files & Code — `userFiles`, `userDiskUsage`, `userSshKeys`, `userFtpAccounts`, `userApiDocs`, `userPhpSettings`, `userCronJobs`, `userBackgroundWorkers`
 - Apps — `userApplications`, `userWordpress`
 - Operations — `userBackups`, `userBackupDownload`, `userLogs`, `userActivity`
 - Migration — `userCpanelMigration`, `userDirectadminMigration`

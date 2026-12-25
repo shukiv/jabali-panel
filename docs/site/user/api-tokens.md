@@ -9,5 +9,4 @@ full access, or send one or more `scopes` for limited access. When using the
 operator CLI, pass `--full` for full access or one or more `--scope` flags for
 limited access. Full access must be chosen explicitly when creating a token.
 
-Tokens created before this change keep working with their existing access.
 The token secret is shown only once when it is created; save it somewhere safe.
