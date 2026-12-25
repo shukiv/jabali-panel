@@ -45,6 +45,7 @@ export function catalogIconUrl(slug: string): string {
 export interface LogsResponse {
   slug: string;
   logs: string;
+  truncated?: boolean;
 }
 
 export async function fetchLogs(id: string, lines = 200): Promise<LogsResponse> {
