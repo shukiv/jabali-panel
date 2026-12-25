@@ -256,7 +256,7 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	runner := certbot.NewRunner()
+	runner := newMailIssueRunner()
 	res, err := runner.Issue(effectiveSANs[0], p.Webroot, p.Email, p.Staging, effectiveSANs[1:])
 	if err != nil {
 		// Surface the actual LE failure reason, not just "exit status 1".
@@ -291,12 +291,27 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}, nil
 	}
 
+	// certbot kept an existing still-valid certificate (res.Skipped): nothing
+	// changed on disk, so the deploy hook (which restarts the mail server)
+	// does not run. The reply carries the existing certificate's lineage and
+	// dates, exactly as for a fresh issue. Mirrors ssl.panel.issue.
+	if res.Skipped {
+		return sslMailIssueResponse{
+			Outcome:     "issued",
+			Domain:      p.Domain,
+			SANs:        effectiveSANs,
+			LineagePath: lineageDirFromCertPath(res.CertPath),
+			IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
+			ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
+		}, nil
+	}
+
 	// Trigger deploy-hook so Stalwart picks up the new cert. Pass
 	// the domain_id through JABALI_MAIL_DOMAIN_ID so the hook routes
 	// to the mail-domain branch (step 4) and the push-cert
 	// subprocess names the Stalwart Certificate entry uniquely per
 	// tenant domain.
-	if hookErr := runPanelCertDeployHook(ctx, "mail-domain", res.CertPath, p.DomainID); hookErr != nil {
+	if hookErr := runMailDomainDeployHookFn(ctx, "mail-domain", res.CertPath, p.DomainID); hookErr != nil {
 		// Non-fatal: the cert IS issued + on disk; the hook will
 		// run again on certbot's renewal timer. Surface so the
 		// reconciler can warn.
@@ -330,6 +345,13 @@ func lineageDirFromCertPath(certPath string) string {
 	}
 	return certPath
 }
+
+// newMailIssueRunner returns the certbot runner and runMailDomainDeployHookFn
+// runs the deploy hook; both are seams for tests.
+var (
+	newMailIssueRunner        = func() panelCertIssuer { return certbot.NewRunner() }
+	runMailDomainDeployHookFn = runPanelCertDeployHook
+)
 
 // runPanelCertDeployHook invokes the install.sh-shipped deploy-hook
 // with the JABALI_PANEL_CERT_KIND env var set so it routes to the
