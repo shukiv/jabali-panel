@@ -170,6 +170,7 @@ KillMode=control-group
 TimeoutStopSec=30
 NoNewPrivileges=yes
 InaccessiblePaths=-/run/dbus/system_bus_socket
+InaccessiblePaths=-/run/php
 PAMName=jabali-cron
 SyslogIdentifier=jabali-worker-01JFWZ2X8M3N4P5Q6R7S8T9V0W
 
@@ -775,5 +776,50 @@ func TestWorkerApply_DisabledRefusesAnotherAccountsJob(t *testing.T) {
 	}
 	if len(env.calls) != 0 {
 		t.Errorf("commands ran: %v", env.joined())
+	}
+}
+
+func TestRenderWorkerUnit_NoPHPSocketDir(t *testing.T) {
+	unit := renderWorkerUnit(workerUnitOpts{JobID: workerJob1, Username: "alice", Group: "alice", SpecPath: "/x.spec", Restart: "no", RestartSec: 1})
+	for _, want := range []string{"\nInaccessiblePaths=-/run/php\n", "\nInaccessiblePaths=-/run/dbus/system_bus_socket\n"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("worker unit missing %q:\n%s", want, unit)
+		}
+	}
+}
+
+// A worker unit on disk from before the PHP socket directory was hidden is
+// rewritten and restarted by the next apply, once.
+func TestWorkerApply_StaleUnitRestartsOnce(t *testing.T) {
+	env := newWorkerTestEnv(t)
+	unit := "jabali-worker-" + workerJob1 + ".service"
+	env.respond = activeState("active")
+	if _, err := applyWorker(t, baseApply(workerJob1, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(env.sysDir, unit)
+	cur, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := strings.Replace(string(cur), "InaccessiblePaths=-/run/php\n", "", 1)
+	if stale == string(cur) {
+		t.Fatal("rendered worker unit has no /run/php line")
+	}
+	if err := os.WriteFile(path, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env.calls = nil
+	res, err := applyWorker(t, baseApply(workerJob1, "alice"))
+	if err != nil || !res.Changed || !env.called("systemctl restart "+unit) {
+		t.Fatalf("stale unit: %+v %v %v", res, err, env.joined())
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(cur) {
+		t.Fatalf("unit not rewritten:\n%s", got)
+	}
+	env.calls = nil
+	if res, err := applyWorker(t, baseApply(workerJob1, "alice")); err != nil || res.Changed || env.called("systemctl restart") {
+		t.Fatalf("second apply: %+v %v %v", res, err, env.joined())
 	}
 }
