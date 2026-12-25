@@ -118,6 +118,7 @@ export const EVENT_KIND_CATEGORY: Record<string, EventCategoryId> = {
   "mail.dmarc.report_received": "mail",
   "mail.tls.report_received": "mail",
   "mail.feedback.received": "mail",
+  "webmail.branding.too_large": "mail",
 
   // Security (intrusion/abuse, privileged access, integrity, malware, egress/exec)
   "crowdsec.ban.spike": "security",
