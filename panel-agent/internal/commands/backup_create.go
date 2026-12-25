@@ -600,6 +600,9 @@ func runMailStage(ctx context.Context, req backupCreateParams) backup.ManifestSt
 		st.Status = backup.StageStatusSkipped
 		if res.Reason != "" {
 			st.Warnings = []string{"mailbox_export_skipped:" + res.Reason}
+			if res.Reason == "stalwart_down" {
+				st.Warnings = []string{backup.MailStalwartDownWarning}
+			}
 		}
 		// The account has mailboxes but none was exported because the mail
 		// server was down: that backup has no mail, so it is not a clean one.

@@ -103,6 +103,11 @@ type ManifestStage struct {
 // error; the mailbox address and the detail follow.
 const MailExportFailedWarning = "mailbox_export_failed:"
 
+// MailStalwartDownWarning is the warning of an account backup whose mailboxes
+// were not exported because the mail server was down. (The warning for an
+// account with no mailboxes is a normal skip and is a different string.)
+const MailStalwartDownWarning = "mailbox_export_skipped:stalwart_down"
+
 // Stage status values.
 const (
 	StageStatusOK      = "ok"

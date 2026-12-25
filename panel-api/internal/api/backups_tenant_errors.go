@@ -33,7 +33,7 @@ func tenantBackupError(s string) string { return models.TenantBackupErrorText(s)
 func tenantWarningText(s string) (string, bool) {
 	// The agent's mail warnings name mailboxes and carry mail-server errors:
 	// the tenant gets the fixed text instead (emitted whole).
-	if strings.Contains(s, backup.MailExportFailedWarning) || strings.Contains(s, "mailbox_export_skipped:") {
+	if strings.Contains(s, backup.MailExportFailedWarning) || strings.Contains(s, backup.MailStalwartDownWarning) {
 		return tenantMailPartialText, true
 	}
 	if strings.Contains(s, "stderr:") || strings.Contains(s, "restic ") {
