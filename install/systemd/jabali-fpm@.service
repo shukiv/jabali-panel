@@ -1,6 +1,11 @@
 [Unit]
 Description=PHP-FPM master for jabali user %i
 After=network.target
+# A master that keeps failing ends in "failed" (5 starts in 60 s). Its socket
+# units then fail and RemoveOnStop removes the files, so nginx answers 502 at
+# once instead of waiting on a socket nothing serves.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 # Type=simple because php-fpm does NOT implement sd_notify (review F1).

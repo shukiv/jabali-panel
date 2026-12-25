@@ -13,7 +13,8 @@
 #      TriggerLimitIntervalSec=10s / TriggerLimitBurst=20 (finite), no %I, no
 #      [Install], no Accept=yes.
 #   2. jabali-fpm@.service: KillMode=mixed, KillSignal=SIGQUIT,
-#      TimeoutStopSec=30s; ExecStartPost (pools not moved yet) stays.
+#      TimeoutStopSec=30s; ExecStartPost (pools not moved yet) stays;
+#      [Unit] has StartLimitIntervalSec=60 and StartLimitBurst=5.
 #   3. The jabali-fpm-app profile lets fpm-exec run fpm-listen-fds (rix).
 #   4. fpm-exec, run with stubs: with LISTEN_FDS it runs
 #      fpm-listen-fds <user> php-fpm<ver> with the same arguments as without.
@@ -81,6 +82,11 @@ svc=install/systemd/jabali-fpm@.service
 for line in 'KillMode=mixed' 'KillSignal=SIGQUIT' 'TimeoutStopSec=30s' \
   'ExecStartPost=+/usr/local/libexec/jabali/fpm-post-start %i'; do
   grep -qxF -- "$line" "$svc" || failed "$svc lacks: $line"
+done
+# A master that keeps failing must end in "failed", so its sockets go.
+svc_unit=$(awk '/^\[/ {p = ($0 == "[Unit]")} p' "$svc")
+for line in 'StartLimitIntervalSec=60' 'StartLimitBurst=5'; do
+  grep -qxF -- "$line" <<<"$svc_unit" || failed "$svc [Unit] lacks: $line"
 done
 
 # 3. The profile.
