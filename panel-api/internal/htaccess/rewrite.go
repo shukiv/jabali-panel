@@ -357,7 +357,18 @@ func convertHeader(res *Result, args []string, ln line) {
 		res.warn(ln.num, ln.text, "header name has unexpected characters — not converted")
 		return
 	}
-	value := strings.Join(args[i+1:], " ")
+	// The last argument may be a condition: the header is then sent only on
+	// some responses, and add_header has no such condition. It is not part of
+	// the value.
+	if last := args[len(args)-1]; len(args) > i+2 && isHeaderCondition(last) {
+		res.warn(ln.num, ln.text, "the header is sent only when a condition holds ("+last+"), and a header rule applies to every response — not converted; add the header in the panel without the condition if that is safe for this site")
+		return
+	}
+	value, ok := literalHeaderValue(strings.Join(args[i+1:], " "))
+	if !ok {
+		res.warn(ln.num, ln.text, "the header value is computed for each request (a %{…} or % format, or expr=) and has no typed equivalent — not converted")
+		return
+	}
 	alwaysPtr := &always
 	res.addRule(models.NginxRule{
 		Type:   "custom_header",
@@ -365,6 +376,34 @@ func convertHeader(res *Result, args []string, ln line) {
 		Value:  value,
 		Always: alwaysPtr,
 	})
+}
+
+// isHeaderCondition reports whether s is mod_headers' optional last argument
+// (early, env=[!]name or expr=expression), which Apache matches in any case.
+func isHeaderCondition(s string) bool {
+	l := strings.ToLower(s)
+	return l == "early" || strings.HasPrefix(l, "env=") || strings.HasPrefix(l, "expr=")
+}
+
+// literalHeaderValue returns the text mod_headers sends for value, or false
+// when it depends on the request: an expr= value or a format such as
+// %{NAME}e, %t or %D. "%%", and a "%" that ends the value, are a plain "%".
+func literalHeaderValue(value string) (string, bool) {
+	if strings.HasPrefix(value, "expr=") {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		b.WriteByte(value[i])
+		if value[i] != '%' || i == len(value)-1 {
+			continue
+		}
+		if value[i+1] != '%' {
+			return "", false
+		}
+		i++
+	}
+	return b.String(), true
 }
 
 // convertPHP handles php_value/php_flag -> php_setting (fastcgi PHP_VALUE).

@@ -249,6 +249,68 @@ func TestHeaderAlways(t *testing.T) {
 	}
 }
 
+// The optional last argument of Header (env=, expr=, early) says when the
+// header is sent. It must not end up inside the value: browsers ignore an HSTS
+// header whose value is "max-age=31536000; includeSubDomains env=HTTPS".
+func TestHeaderWithConditionNotConverted(t *testing.T) {
+	for _, in := range []string{
+		`Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS`,
+		`Header set X-Robots-Tag "noindex" env=!LIVE`,
+		`Header set X-Robots-Tag noindex ENV=staging`,
+		`Header set Cache-Control "no-store" "expr=%{REQUEST_STATUS} == 404"`,
+		`Header add X-Early "1" early`,
+	} {
+		r := Convert(in, "/")
+		if len(r.Rules) != 0 {
+			t.Errorf("%s: a conditional header must not become an unconditional rule, got %+v", in, r.Rules)
+		}
+		if len(r.Warnings) != 1 {
+			t.Errorf("%s: want one warning, got %+v", in, r.Warnings)
+		}
+	}
+}
+
+func TestHeaderComputedValueNotConverted(t *testing.T) {
+	for _, in := range []string{
+		`Header set Access-Control-Allow-Origin "%{ORIGIN}e"`,
+		`Header set X-Request-Time "%t %D"`,
+		`Header set X-Host "expr=%{HTTP_HOST}"`,
+	} {
+		r := Convert(in, "/")
+		if len(r.Rules) != 0 {
+			t.Errorf("%s: a computed value must not be sent literally, got %+v", in, r.Rules)
+		}
+		if len(r.Warnings) != 1 {
+			t.Errorf("%s: want one warning, got %+v", in, r.Warnings)
+		}
+	}
+}
+
+func TestHeaderLiteralValues(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`Header set X-Discount "50%%"`, "50%"},
+		{`Header set X-Discount "50%"`, "50%"},
+		{`Header set X-Discount "50%% off"`, "50% off"},
+		// A value that only looks like a condition is still the value.
+		{`Header set X-Mode early`, "early"},
+		{`Header set X-Mode env=prod`, "env=prod"},
+		{`Header set Content-Security-Policy "default-src 'self'; img-src *"`, "default-src 'self'; img-src *"},
+	} {
+		r := Convert(tc.in, "/")
+		ru, ok := firstRule(r, "custom_header")
+		if !ok {
+			t.Errorf("%s: expected custom_header, got %+v", tc.in, r)
+			continue
+		}
+		if ru.Value != tc.want {
+			t.Errorf("%s: value = %q, want %q", tc.in, ru.Value, tc.want)
+		}
+		if len(r.Warnings) != 0 {
+			t.Errorf("%s: unexpected warnings %+v", tc.in, r.Warnings)
+		}
+	}
+}
+
 func TestHeaderUnsetWarns(t *testing.T) {
 	r := Convert(`Header unset X-Powered-By`, "/")
 	if len(r.Rules) != 0 {
