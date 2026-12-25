@@ -33,3 +33,16 @@ func TestRenderPythonUnit_NoSystemBus(t *testing.T) {
 		t.Errorf("[Service] does not make the system bus inaccessible:\n%s", svc)
 	}
 }
+
+// TestRenderAppUnit_NoPHPSocketDir asserts app units cannot see the PHP-FPM
+// socket directory and still hide the system bus.
+func TestRenderAppUnit_NoPHPSocketDir(t *testing.T) {
+	for _, rt := range []string{"python", "node"} {
+		unit := renderAppUnit(appUnitSpec{Runtime: rt, AppID: "01ABC", Username: "alice", AppRoot: "/home/alice/app", EnvPath: "/etc/x.env", Start: "/usr/bin/true"})
+		for _, want := range []string{"\nInaccessiblePaths=-/run/php\n", "\nInaccessiblePaths=-/run/dbus/system_bus_socket\n"} {
+			if !strings.Contains(unit, want) {
+				t.Errorf("%s unit missing %q:\n%s", rt, want, unit)
+			}
+		}
+	}
+}
