@@ -18,8 +18,8 @@ fail=0
 fn=$(awk '/^converge_adminer_plugin\(\) \{$/,/^\}$/' install.sh)
 if [[ -z "$fn" ]]; then
   echo "FAIL: converge_adminer_plugin not found in install.sh"
-  exit 1
-fi
+  fail=1
+else
 
 if ! grep -qE '\[\[ -d "\$\{adminer_dir\}" \]\] \|\| return 0' <<<"$fn"; then
   echo "FAIL: converge_adminer_plugin must return early when the Adminer dir is missing"
@@ -38,6 +38,8 @@ fi
 if grep -qE 'curl|wget' <<<"$fn"; then
   echo "FAIL: converge_adminer_plugin must not download anything"
   fail=1
+fi
+
 fi
 
 for caller in install_adminer provision_new_software; do

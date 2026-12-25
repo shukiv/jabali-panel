@@ -14,8 +14,10 @@ class StubSSO extends JabaliAdminerSSO {
     public static $map = [];
     public static $calls = 0;
     public static $denied = false;
-    public static $driver = null;   // stands in for \Adminer\DRIVER
+    public static $driver = 'pgsql';   // stands in for \Adminer\DRIVER (null = undefined)
+    public static $loggedOut = false;
     protected function deny() { self::$denied = true; }
+    protected function logoutPage() { self::$loggedOut = true; }
     protected function requestDriver() { return self::$driver; }
     protected function validateToken($token) {
         self::$calls++;
@@ -42,7 +44,7 @@ function check($label, $cond) {
 // Simulate one HTTP request: set superglobals, build a fresh plugin (as Adminer
 // does per request), return credentials().
 function req($get, $post = []) {
-    $_GET = $get; $_POST = $post; StubSSO::$denied = false;
+    $_GET = $get; $_POST = $post; StubSSO::$denied = false; StubSSO::$loggedOut = false;
     $p = new StubSSO('/run/jabali-panel/api.sock');
     return $p->credentials();
 }
@@ -140,7 +142,7 @@ StubSSO::$driver = 'server';
 $p = new StubSSO('/x');
 check('DRIVER mismatch: credentials() null', $p->credentials() === null);
 check('DRIVER mismatch: login(nonce) false', $p->login('alice_pgadmin', $nonce) === false);
-StubSSO::$driver = null;
+StubSSO::$driver = 'pgsql';
 
 // 10. HC12: the password never reaches the page; login takes the nonce only.
 check('loginForm: real password not in output', strpos($nonceForm, 'value="pa"') === false);
@@ -167,6 +169,61 @@ check('no nonce: loginForm creates one', !empty($_SESSION['jabali_adminer_nonce'
 check('no nonce: password not in form', strpos($out, 'value="pb"') === false);
 req([], ['logout'=>1]);
 check('logout unsets nonce', !isset($_SESSION['jabali_adminer_nonce']));
+
+// 12. No creds -> nothing that logs in or connects.
+$_SESSION = [];
+req(['username'=>'x']);
+check('nocreds: ?username=x refused', StubSSO::$denied);
+req([], ['auth'=>['server'=>'h', 'username'=>'u', 'password'=>'p']]);
+check('nocreds: POST auth (array) refused', StubSSO::$denied);
+req([], ['auth'=>'x']);
+check('nocreds: POST auth (string) refused', StubSSO::$denied);
+req(['pgsql'=>'h', 'username'=>'x']);
+check('nocreds: ?pgsql=h&username=x refused', StubSSO::$denied);
+req([]);
+check('nocreds: [] allowed', !StubSSO::$denied);
+req(['file'=>'default.css']);
+check('nocreds: ?file=default.css allowed', !StubSSO::$denied);
+$ent = req(['token'=>$TA]);
+check('nocreds: valid ?token= entry allowed, creds returned', !StubSSO::$denied && $ent && $ent[1] === 'alice_pgadmin');
+
+// 13. With creds: the POST login must be the validated login.
+$base = ['driver'=>'pgsql', 'server'=>'/run/postgresql', 'username'=>'alice_pgadmin', 'password'=>'x', 'db'=>'alice_db'];
+req(['pgsql'=>''], ['auth'=>array_merge($base, ['server'=>'evil.example:5432'])]);
+check('creds: auth[server] differs refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>array_merge($base, ['username'=>'postgres'])]);
+check('creds: auth[username] differs refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>array_merge($base, ['server'=>['/run/postgresql']])]);
+check('creds: auth[server] array refused', StubSSO::$denied);
+req(['pgsql'=>''], ['auth'=>$base]);
+check('creds: exact auto-submit fields allowed', !StubSSO::$denied);
+
+// 14. Logout is done by the plugin.
+req(['token'=>$TA]);
+$_SESSION['pwds'] = 1; $_SESSION['db'] = 1; $_SESSION['dbs'] = 1; $_SESSION['queries'] = 1;
+req(['pgsql'=>'h', 'username'=>'alice_pgadmin'], ['logout'=>1]);
+$gone = true;
+foreach (['jabali_adminer_creds','jabali_adminer_token','jabali_adminer_nonce','pwds','db','dbs','queries'] as $k) {
+    if (isset($_SESSION[$k])) $gone = false;
+}
+check('logout: all seven session keys gone', $gone);
+check('logout: logout page sent', StubSSO::$loggedOut);
+check('logout: deny not called', !StubSSO::$denied);
+
+// 15. DRIVER undefined fails closed.
+req(['token'=>$TA]);
+StubSSO::$driver = null;
+$p = new StubSSO('/x');
+$_SESSION['jabali_adminer_nonce'] = str_repeat('1', 64);
+check('DRIVER undefined: login(nonce) false', $p->login('alice_pgadmin', str_repeat('1', 64)) === false);
+StubSSO::$driver = 'pgsql';
+
+// 16. No creds: standard form not shown.
+$_SESSION = []; $_GET = []; $_POST = [];
+$p = new StubSSO('/x');
+ob_start(); $r = $p->loginForm(); $out = ob_get_clean();
+check('nocreds: loginForm returns true', $r === true);
+check('nocreds: loginForm prints no <input', strpos($out, '<input') === false);
 
 echo ($fail === 0 ? "ALL SSO SESSION CHECKS PASSED\n" : "FAILURES: $fail\n");
 exit($fail === 0 ? 0 : 1);

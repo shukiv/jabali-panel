@@ -62,10 +62,14 @@ class JabaliAdminerSSO {
         // GH #1406: Adminer's Logout ($_POST['logout']) clears Adminer's own
         // auth but NOT our cached SSO creds — so the plugin would re-authenticate
         // on the post-logout redirect and Logout would appear to do nothing.
-        // Drop our creds (and the validated-token marker) here, before Adminer
-        // runs, so Logout actually ends the session.
+        // The plugin does Logout itself: it clears our keys and Adminer's session
+        // keys, answers, and stops. Adminer's own logout path is not used, because
+        // when its CSRF check fails it goes on to the connect block.
         if (!empty($_POST['logout'])) {
-            unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token'], $_SESSION['jabali_adminer_nonce']);
+            unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token'], $_SESSION['jabali_adminer_nonce'],
+                $_SESSION['pwds'], $_SESSION['db'], $_SESSION['dbs'], $_SESSION['queries']);
+            $this->logoutPage();
+            return;
         }
 
         if (!$this->requestAllowed()) {
@@ -110,16 +114,27 @@ class JabaliAdminerSSO {
             }
         }
         $c = $this->fetchCreds();
-        if ($c !== null) {
-            $want = (string)$c['driver'];
-            foreach ($found as $k) {
-                if ($k !== $want) {
+        if ($c === null) {
+            // Adminer connects before it calls login(), using its own defaults when
+            // no hook answers. Without validated creds, refuse anything that would
+            // log in or connect.
+            return !array_key_exists('auth', $_POST) && !array_key_exists('username', $_GET);
+        }
+        $want = (string)$c['driver'];
+        foreach ($found as $k) {
+            if ($k !== $want) {
+                return false;
+            }
+        }
+        if (array_key_exists('auth', $_POST)) {
+            $a = $_POST['auth'];
+            if (!is_array($a)) {
+                return false;
+            }
+            foreach (['driver', 'server', 'username'] as $k) {
+                if (array_key_exists($k, $a) && (!is_string($a[$k]) || $a[$k] !== (string)$c[$k])) {
                     return false;
                 }
-            }
-            if (isset($_POST['auth']) && (!is_array($_POST['auth']) || (array_key_exists('driver', $_POST['auth'])
-                && $_POST['auth']['driver'] !== $want))) {
-                return false;
             }
         }
         return true;
@@ -129,7 +144,15 @@ class JabaliAdminerSSO {
     protected function deny() {
         http_response_code(403);
         header('Content-Type: text/plain; charset=utf-8');
-        echo "This database login does not allow that.\n";
+        echo "This Adminer session is not allowed. Open Adminer again from the Jabali panel.\n";
+        exit;
+    }
+
+    /** Answer a Logout and stop. Protected so a test can observe it without exiting. */
+    protected function logoutPage() {
+        http_response_code(200);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Logged out. Open Adminer again from the Jabali panel.\n";
         exit;
     }
 
@@ -140,7 +163,7 @@ class JabaliAdminerSSO {
 
     private function driverMatches($c) {
         $d = $this->requestDriver();
-        return $d === null || $d === (string)$c['driver'];
+        return $d !== null && $d === (string)$c['driver'];
     }
 
     /**
@@ -262,13 +285,15 @@ class JabaliAdminerSSO {
     /**
      * Replace Adminer's login form with a hidden auto-submitting
      * form. Returning truthy stops Adminer (and later plugins) from
-     * rendering the default form below. When there are no creds to
-     * inject, return null so Adminer's standard form renders and the
-     * user can see what failed.
+     * rendering the default form below. With no creds, Adminer's standard
+     * form is not shown: it can no longer be used (see requestAllowed()).
      */
     public function loginForm() {
         $c = $this->fetchCreds();
-        if ($c === null) return null;
+        if ($c === null) {
+            echo '<p>Open Adminer from the Databases page of the Jabali panel.</p>';
+            return true;
+        }
 
         $h = function ($v) {
             return htmlspecialchars((string)$v, ENT_QUOTES);

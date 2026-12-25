@@ -36,6 +36,8 @@ Each row has an **Open phpMyAdmin** (MariaDB) or **Open Adminer** (PostgreSQL) b
 You arrive already logged in to phpMyAdmin (MariaDB) / Adminer (PostgreSQL) with the DB user's privileges.
 
 The Adminer session is limited to the database and engine the link was made for.
+Adminer opens only from the panel's **Open Adminer** button; its own login form is turned off.
+After you log out or the session ends, open it again from the panel.
 
 ## Download + Restore from file
 
