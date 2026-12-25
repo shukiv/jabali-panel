@@ -77,7 +77,7 @@ type DockerAppHandlerConfig struct {
 	// SharedCerts backs the guard on names a shared certificate's lineage
 	// uses. Nil means unwired.
 	SharedCerts repository.SharedCertificateRepository
-	Agent            agent.AgentInterface
+	Agent       agent.AgentInterface
 	// Users resolves a tenant app's OS username for re-render hardening
 	// (Gitea #480). Optional; required only for tenant-owned app re-renders.
 	Users repository.UserRepository
