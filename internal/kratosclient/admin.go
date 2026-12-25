@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,8 +106,7 @@ func (c *Client) CreateIdentityWithPassword(ctx context.Context, traits AdminTra
 // Kratos rejected the create with 409 conflict (the username is taken)
 // and we found the identity holding that username. The returned id is
 // that identity, but it is NOT yet safe to use: the caller must check
-// no other panel account is linked to it, then call AdoptIdentity so
-// it takes the new account's password and its old sessions end.
+// no other panel account is linked to it, then call ReplaceOrphanIdentity.
 var ErrIdentityExisted = fmt.Errorf("kratos identity already exists for traits")
 
 // IdentityIDByUsername returns the id of the identity holding username as
@@ -150,52 +150,37 @@ func (c *Client) IdentityIDByUsername(ctx context.Context, username string) (str
 	}
 }
 
-// AdoptIdentity makes an existing identity the sign-in identity of a new
-// account: one PATCH replaces its traits (so no stale email or is_admin
-// stays on it) and sets the new bcrypt hash, then every open session of the
-// identity is revoked (a session opened with the old password must not map
-// to the new account). Callers must have checked that no other panel
-// account is linked to identityID.
-func (c *Client) AdoptIdentity(ctx context.Context, identityID, passwordHash string, traits AdminTraits) error {
-	if identityID == "" {
-		return fmt.Errorf("adoptidentity: identityID is empty")
+// ReplaceOrphanIdentity replaces the identity holding a username (found by
+// IdentityIDByUsername after a create conflict) with a fresh one. The caller
+// must have checked that no panel account is linked to holderID: an orphan
+// grants no panel access, so deleting it loses nothing, and the one delete
+// removes every credential (password, passkey, webauthn, totp, lookup_secret,
+// oidc, ...), its metadata, addresses and sessions: nothing old survives into
+// the new account. The new identity gets traits and passwordHash. If that
+// create fails, ErrIdentityExisted included, it is an error: no retry and no
+// adoption. Returns the new identity id.
+func (c *Client) ReplaceOrphanIdentity(ctx context.Context, holderID string, traits AdminTraits, passwordHash string) (string, error) {
+	if holderID == "" {
+		return "", fmt.Errorf("replaceorphanidentity: holder id is empty")
 	}
 	if len(passwordHash) < 59 {
-		return fmt.Errorf("adoptidentity: bcrypt hash looks invalid (got %d chars, want 60)", len(passwordHash))
+		return "", fmt.Errorf("replaceorphanidentity: bcrypt hash looks invalid (got %d chars, want 60)", len(passwordHash))
 	}
-	patch := []map[string]any{
-		{"op": "replace", "path": "/traits", "value": traits},
-		{"op": "add", "path": "/credentials/password/config/hashed_password", "value": passwordHash},
+	if err := c.DeleteIdentity(ctx, holderID); err != nil {
+		return "", fmt.Errorf("replaceorphanidentity: delete holder: %w", err)
 	}
-	body, err := json.Marshal(patch)
+	// Drop cached whoami results so a session on the old identity stops
+	// working at once, not when the cache TTL expires.
+	c.InvalidateIdentity(holderID)
+	id, err := c.CreateIdentityWithPassword(ctx, traits, passwordHash)
+	if errors.Is(err, ErrIdentityExisted) {
+		// Not wrapped with %w: callers must not read this as a reusable id.
+		return "", fmt.Errorf("replaceorphanidentity: the username is taken again after deleting %s (%v)", holderID, err)
+	}
 	if err != nil {
-		return fmt.Errorf("adoptidentity: marshal: %w", err)
+		return "", fmt.Errorf("replaceorphanidentity: create: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPatch,
-		c.adminURL+"/admin/identities/"+url.PathEscape(identityID), bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("adoptidentity: request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json-patch+json")
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return fmt.Errorf("adoptidentity: do: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("adoptidentity: %w", ErrIdentityNotFound)
-	}
-	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("adoptidentity: status %d: %s", resp.StatusCode, string(errBody))
-	}
-	// Drop cached whoami results after the revoke (also when it fails) so
-	// the old sessions stop working at once, not when the cache TTL expires.
-	defer c.InvalidateIdentity(identityID)
-	if err := c.RevokeIdentitySessions(ctx, identityID); err != nil {
-		return fmt.Errorf("adoptidentity: %w", err)
-	}
-	return nil
+	return id, nil
 }
 
 // IdentityIDByEmail returns the Kratos identity id whose primary

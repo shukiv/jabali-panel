@@ -878,105 +878,107 @@ func TestCreateIdentity409_EmptyUsernameDoesNoLookup(t *testing.T) {
 	}
 }
 
-func TestAdoptIdentity_PatchesTraitsAndPasswordThenRevokesSessions(t *testing.T) {
+func TestReplaceOrphanIdentity_DeletesHolderThenCreatesFresh(t *testing.T) {
 	t.Parallel()
 	var calls []string
-	var patchBody []map[string]any
+	var created map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		switch {
-		case r.Method == http.MethodPatch && r.URL.Path == "/admin/identities/id-1":
-			b, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(b, &patchBody)
-			_, _ = w.Write([]byte(`{"id":"id-1"}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/admin/identities/id-1/sessions":
+		case r.Method == http.MethodDelete && r.URL.Path == "/admin/identities/holder-1":
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &created)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"new-1"}`))
 		default:
 			http.Error(w, "unexpected", http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
-	err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash,
-		AdminTraits{Email: "new@example.com", Username: "alice", IsAdmin: true})
-	if err != nil {
-		t.Fatalf("AdoptIdentity: %v", err)
+	c := newAdminClient(srv)
+	c.cache = NewCache(10, time.Minute)
+	c.cache.Set("cookie-old", &Identity{ID: "holder-1"})
+
+	id, err := c.ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Email: "new@example.com", Username: "alice", IsAdmin: true}, adoptTestHash)
+	if err != nil || id != "new-1" {
+		t.Fatalf("id=%q err=%v, want new-1", id, err)
 	}
-	want := []string{"PATCH /admin/identities/id-1", "DELETE /admin/identities/id-1/sessions"}
-	if strings.Join(calls, "|") != strings.Join(want, "|") {
-		t.Fatalf("calls = %v, want %v", calls, want)
+	if strings.Join(calls, "|") != "DELETE /admin/identities/holder-1|POST /admin/identities" {
+		t.Fatalf("calls = %v, want the holder DELETE then one create", calls)
 	}
-	if len(patchBody) != 2 {
-		t.Fatalf("patch ops = %v, want 2", patchBody)
+	tr, _ := created["traits"].(map[string]any)
+	if tr["username"] != "alice" || tr["email"] != "new@example.com" || tr["is_admin"] != true {
+		t.Fatalf("create traits = %v", tr)
 	}
-	if patchBody[0]["op"] != "replace" || patchBody[0]["path"] != "/traits" {
-		t.Fatalf("op0 = %v", patchBody[0])
+	creds, _ := json.Marshal(created["credentials"])
+	if !strings.Contains(string(creds), adoptTestHash) {
+		t.Fatalf("create credentials %s should carry the new hash", creds)
 	}
-	tr, _ := patchBody[0]["value"].(map[string]any)
-	if tr["email"] != "new@example.com" || tr["username"] != "alice" || tr["is_admin"] != true {
-		t.Fatalf("traits = %v", tr)
-	}
-	if patchBody[1]["op"] != "add" || patchBody[1]["path"] != "/credentials/password/config/hashed_password" || patchBody[1]["value"] != adoptTestHash {
-		t.Fatalf("op1 = %v", patchBody[1])
+	if _, ok := c.cache.Get("cookie-old"); ok {
+		t.Fatal("a cached session on the deleted identity survived")
 	}
 }
 
-func TestAdoptIdentity_SessionRevokeFailureIsAnError(t *testing.T) {
+// A second conflict is a failure: no retry, no adoption of the new holder.
+func TestReplaceOrphanIdentity_SecondConflictIsAnErrorWithoutRetry(t *testing.T) {
 	t.Parallel()
+	var deletes, posts int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch {
-			_, _ = w.Write([]byte(`{"id":"id-1"}`))
-			return
+		switch {
+		case r.Method == http.MethodDelete:
+			deletes++
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost:
+			posts++
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
+			_, _ = w.Write([]byte(`[{"id":"holder-2","traits":{"username":"alice"}}]`))
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	id, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Email: "a@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want a plain error", id, err)
+	}
+	if deletes != 1 || posts != 1 {
+		t.Fatalf("deletes=%d posts=%d, want exactly 1 and 1", deletes, posts)
+	}
+}
+
+func TestReplaceOrphanIdentity_DeleteFailureMakesNoCreate(t *testing.T) {
+	t.Parallel()
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
 		}
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	if err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"}); err == nil {
-		t.Fatal("want error when sessions can't be revoked")
+	if _, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Username: "alice"}, adoptTestHash); err == nil {
+		t.Fatal("want error when the holder can't be deleted")
+	}
+	if posts != 0 {
+		t.Fatalf("create made after a failed delete: %d", posts)
 	}
 }
 
-// Kratos re-validates traits on PATCH: a 400 is a failed adoption and no
-// session is revoked.
-func TestAdoptIdentity_PatchRejectedMakesNoSessionRequest(t *testing.T) {
+func TestReplaceOrphanIdentity_BadHashDeletesNothing(t *testing.T) {
 	t.Parallel()
-	var sessionCalls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/sessions") {
-			sessionCalls++
-		}
-		if r.Method == http.MethodPatch {
-			http.Error(w, `{"error":{"code":400}}`, http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++ }))
 	defer srv.Close()
-	err := newAdminClient(srv).AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"})
-	if err == nil {
-		t.Fatal("want error on 400")
+	if _, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1", AdminTraits{Username: "a"}, "short"); err == nil {
+		t.Fatal("want error")
 	}
-	if sessionCalls != 0 {
-		t.Fatalf("sessions request made after rejected patch: %d", sessionCalls)
-	}
-}
-
-func TestAdoptIdentity_DropsCachedWhoami(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch {
-			_, _ = w.Write([]byte(`{"id":"id-1"}`))
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-	c := newAdminClient(srv)
-	c.cache = NewCache(10, time.Minute)
-	c.cache.Set("cookie-old", &Identity{ID: "id-1"})
-	if err := c.AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"}); err != nil {
-		t.Fatalf("AdoptIdentity: %v", err)
-	}
-	if _, ok := c.cache.Get("cookie-old"); ok {
-		t.Fatal("a cached session on the adopted identity survived the adoption")
+	if calls != 0 {
+		t.Fatalf("%d requests made with an invalid hash", calls)
 	}
 }
