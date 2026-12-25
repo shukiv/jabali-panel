@@ -112,6 +112,10 @@ parallel to the static-files mapping: `media_url` → `media_root` gets its
 own nginx `alias` rule (1-hour cache, vs 30-day for static assets), so
 user-uploaded media is served without going through the WSGI/ASGI worker.
 
+## Docker app logs
+
+The log view of a Docker app shows at most 8 MiB; longer output is cut and marked "Output truncated". Lower the line count to see the rest.
+
 ## Node.js apps
 
 Node.js apps run on the Application Manager next to Python apps,
