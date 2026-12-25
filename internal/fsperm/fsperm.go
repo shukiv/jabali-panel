@@ -425,3 +425,83 @@ func walkChown(dfd, uid, gid int) error {
 	}
 	return nil
 }
+
+// RemapOwnerTree gives root and every entry under it the owner that remap
+// returns for the entry's current uid and gid, AS ROOT over a tree that may
+// be tenant-writable. remap returns -1 for a half it leaves alone, and -1 for
+// both to skip the entry. A symlink is changed itself, never followed.
+//
+// root is reached from anchor as for ChownTree, and the walk is by file
+// descriptor like walkChown. A failed chown does not stop the walk: the
+// entries that were changed are counted, and the failures come back joined
+// in one error next to that count.
+func RemapOwnerTree(anchor, root string, remap func(uid, gid int) (newUID, newGID int)) (int, error) {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return 0, err
+	}
+	defer unix.Close(fd)
+	var changed int
+	var errs []error
+	err = walkRemap(fd, root, remap, &changed, &errs)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	return changed, errors.Join(errs...)
+}
+
+func remapEntry(st *unix.Stat_t, name string, remap func(uid, gid int) (int, int), apply func(uid, gid int) error, changed *int, errs *[]error) {
+	nu, ng := remap(int(st.Uid), int(st.Gid))
+	if nu < 0 && ng < 0 {
+		return
+	}
+	if err := apply(nu, ng); err != nil {
+		if !errors.Is(err, unix.ENOENT) {
+			*errs = append(*errs, fmt.Errorf("chown %s: %w", name, err))
+		}
+		return
+	}
+	*changed++
+}
+
+func walkRemap(dfd int, path string, remap func(uid, gid int) (int, int), changed *int, errs *[]error) error {
+	var dst unix.Stat_t
+	if err := unix.Fstat(dfd, &dst); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	remapEntry(&dst, path, remap, func(u, g int) error { return unix.Fchown(dfd, u, g) }, changed, errs)
+	names, err := readEntryNames(dfd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name == "." || name == ".." {
+			continue
+		}
+		var cst unix.Stat_t
+		if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue // vanished — skip
+		}
+		if cst.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if beforeDescend != nil {
+				beforeDescend(dfd, name)
+			}
+			if cfd, oerr := unix.Openat(dfd, name, openFlags, 0); oerr == nil {
+				err = walkRemap(cfd, filepath.Join(path, name), remap, changed, errs)
+				unix.Close(cfd)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			// raced to a link or a file: change the entry itself below.
+			if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				continue
+			}
+		}
+		remapEntry(&cst, filepath.Join(path, name), remap, func(u, g int) error {
+			return unix.Fchownat(dfd, name, u, g, unix.AT_SYMLINK_NOFOLLOW)
+		}, changed, errs)
+	}
+	return nil
+}
