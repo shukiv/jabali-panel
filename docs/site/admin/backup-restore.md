@@ -462,9 +462,10 @@ it into the target account only:
   gets a new sign-in. It keeps the old password only when the backup's hash
   is a normal bcrypt hash at a cost this server accepts. With any other hash,
   or when a sign-in with the same email already exists here (it is left
-  untouched), the account has no password and needs a reset link:
-  `jabali user password <username> --link`. The report's `login:` line says
-  which. Two-factor sign-in is never carried over.
+  untouched), the account has no password. An identity without a password
+  needs a reset link (`jabali user password <username> --link`); when the
+  report says no identity was created, run `jabali admin rebuild-kratos`. The
+  report's `login:` line says which. Two-factor sign-in is never carried over.
 - **Role and package** — an account the restore creates is always a plain
   customer, not placed under a reseller (an administrator account is
   refused). Its package is the server's default package (Server Settings →

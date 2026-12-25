@@ -80,6 +80,12 @@ func resetLinkNote(why, username string) string {
 	return fmt.Sprintf("%s — issue a reset link: jabali user password %s --link", why, username)
 }
 
+// noIdentityNote is the login note of an account for which no identity was
+// created: a reset link can't be issued, rebuild-kratos is the step that works.
+func noIdentityNote(why string) string {
+	return why + " — no sign-in identity was created — run jabali admin rebuild-kratos (it creates an identity only for accounts that have none or a broken one and prints a temporary password)"
+}
+
 // createUploadedIdentity creates the sign-in identity of the account an
 // uploaded file's bundle created, and only ever that: the traits come from the
 // new panel row, the password from the file's hash when loginHashUsable. An
@@ -89,7 +95,7 @@ func createUploadedIdentity(ctx context.Context, d Deps, traits kratosclient.Adm
 		return identityOutcome{}
 	}
 	reset := func(why string) identityOutcome {
-		return identityOutcome{note: resetLinkNote(why, traits.Username)}
+		return identityOutcome{note: noIdentityNote(why)}
 	}
 	existing, err := d.KratosClient.IdentityIDByEmail(ctx, traits.Email)
 	if err != nil {

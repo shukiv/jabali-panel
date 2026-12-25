@@ -23,7 +23,7 @@ The account's panel entries are rebuilt the same way, from what the source says 
 - Its package is the one you pass with `--target-package-id`, otherwise the server's default package (Server Settings → General). The package named in the backup is not used. Without either, the import stops before creating the account.
 - Domains, databases, mailboxes and the other entries are registered only for what was actually restored.
 - Certificates are issued fresh on this server, not copied from the backup.
-- Sign-in is kept when the old password hash is a normal one: bcrypt, at a cost this server accepts. The user signs in with the old password. With any other kind of hash, or when a sign-in with the same email already exists on this server (it is left untouched), the account arrives without a password and needs a reset link: `jabali user password <username> --link`. The migration report's `login:` line says which.
+- Sign-in is kept when the old password hash is a normal one: bcrypt, at a cost this server accepts. The user signs in with the old password. With any other kind of hash, or when a sign-in with the same email already exists on this server (it is left untouched), the account arrives without a password. An identity without a password needs a reset link (`jabali user password <username> --link`); when the report says no identity was created, run `jabali admin rebuild-kratos`. The migration report's `login:` line says which.
 - Two-factor sign-in is not carried over. If the source account used it, the report says so, and the user sets it up again after signing in.
 
 ## Using a different destination username
