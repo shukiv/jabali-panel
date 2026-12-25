@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newAdminClient(server *httptest.Server) *Client {
@@ -956,5 +957,26 @@ func TestAdoptIdentity_PatchRejectedMakesNoSessionRequest(t *testing.T) {
 	}
 	if sessionCalls != 0 {
 		t.Fatalf("sessions request made after rejected patch: %d", sessionCalls)
+	}
+}
+
+func TestAdoptIdentity_DropsCachedWhoami(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			_, _ = w.Write([]byte(`{"id":"id-1"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c := newAdminClient(srv)
+	c.cache = NewCache(10, time.Minute)
+	c.cache.Set("cookie-old", &Identity{ID: "id-1"})
+	if err := c.AdoptIdentity(context.Background(), "id-1", adoptTestHash, AdminTraits{Username: "a"}); err != nil {
+		t.Fatalf("AdoptIdentity: %v", err)
+	}
+	if _, ok := c.cache.Get("cookie-old"); ok {
+		t.Fatal("a cached session on the adopted identity survived the adoption")
 	}
 }

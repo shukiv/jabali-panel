@@ -189,6 +189,9 @@ func (c *Client) AdoptIdentity(ctx context.Context, identityID, passwordHash str
 		errBody, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("adoptidentity: status %d: %s", resp.StatusCode, string(errBody))
 	}
+	// Drop cached whoami results so the old sessions stop working at once,
+	// not when the cache TTL expires.
+	c.InvalidateIdentity(identityID)
 	if err := c.RevokeIdentitySessions(ctx, identityID); err != nil {
 		return fmt.Errorf("adoptidentity: %w", err)
 	}
