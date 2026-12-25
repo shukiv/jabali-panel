@@ -653,7 +653,6 @@ func applyAccountRestore(
 		args := []string{
 			"--user-group",
 			"--home-dir", homeDir,
-			"--groups", "www-data",
 			"--shell", "/bin/bash",
 			"--no-create-home", // home dir comes from the home stage rsync
 		}

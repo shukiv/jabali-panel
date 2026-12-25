@@ -203,6 +203,10 @@ type membershipAdd struct {
 //	jabali-sockets  the panel-api internal sockets and the Redis socket
 //	jabali-mail     the Stalwart admin token and database password
 //	pdns            the PowerDNS config carrying its database password
+//	www-data        the shared web server group: docroots and homes are
+//	                group www-data, so a hosting account in it could read
+//	                every account's files (#430). install.sh adds only the
+//	                panel service user (installerGroupMembers).
 //
 // The system backup captures these groups' /etc/group lines, member lists
 // included. A restore must not re-add those members: a backup taken on a host
@@ -214,6 +218,13 @@ var installerManagedGroups = map[string]struct{}{
 	"jabali-sockets": {},
 	"jabali-mail":    {},
 	"pdns":           {},
+	"www-data":       {},
+}
+
+// installerGroupMembers are the members install.sh itself puts in an
+// installer-managed group; a restore may still add them.
+var installerGroupMembers = map[string]map[string]struct{}{
+	"www-data": {"jabali": {}},
 }
 
 // planMembershipRestores decides which source memberships the restore
@@ -226,6 +237,10 @@ func planMembershipRestores(groups []wantedGroup, userExists, groupExists func(s
 				continue
 			}
 			if _, managed := installerManagedGroups[g.name]; managed {
+				if _, installer := installerGroupMembers[g.name][m]; installer {
+					adds = append(adds, membershipAdd{group: g.name, member: m})
+					continue
+				}
 				warnings = append(warnings, fmt.Sprintf(
 					"os_users: membership of %q in group %q not restored — install.sh manages that group's members (JAB-357)", m, g.name))
 				continue
