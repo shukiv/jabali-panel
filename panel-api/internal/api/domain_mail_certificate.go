@@ -166,12 +166,12 @@ func (h *domainMailCertHandler) reissue(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	// A valid certificate outside the renewal window renews by itself;
-	// re-issuing it would change nothing.
-	if row.ValidAndNotDue(time.Now()) {
+	// A fresh, valid certificate is not reissued again within the cooldown:
+	// at most one mail-server restart per domain per day.
+	if row.ReissueRefused(time.Now()) {
 		c.JSON(http.StatusConflict, gin.H{
 			"error":   "already_issued",
-			"message": "the certificate is valid and renews automatically",
+			"message": "the certificate was issued less than 24 hours ago and renews automatically",
 		})
 		return
 	}

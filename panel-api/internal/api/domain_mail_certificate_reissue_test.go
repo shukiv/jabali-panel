@@ -53,7 +53,8 @@ func doReissue(t *testing.T, row *models.MailCertificate) (*httptest.ResponseRec
 
 func TestMailCertReissue_IssuedNotDueIsRefused(t *testing.T) {
 	exp := time.Now().Add(60 * 24 * time.Hour)
-	w, repo, kicks := doReissue(t, &models.MailCertificate{ID: "c1", DomainID: "d1", Status: models.MailCertStatusIssued, ExpiresAt: &exp})
+	issued := time.Now().Add(-23 * time.Hour)
+	w, repo, kicks := doReissue(t, &models.MailCertificate{ID: "c1", DomainID: "d1", Status: models.MailCertStatusIssued, ExpiresAt: &exp, IssuedAt: &issued})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("want 409, got %d: %s", w.Code, w.Body.String())
 	}
@@ -80,5 +81,17 @@ func TestMailCertReissue_IssuedInsideRenewWindowReissues(t *testing.T) {
 	w, _, kicks := doReissue(t, &models.MailCertificate{ID: "c1", DomainID: "d1", Status: models.MailCertStatusIssued, ExpiresAt: &exp})
 	if w.Code != http.StatusOK || kicks != 1 {
 		t.Fatalf("want 200 + kick, got %d kicks=%d", w.Code, kicks)
+	}
+}
+
+func TestMailCertReissue_IssuedNotDueOlderThanCooldownReissues(t *testing.T) {
+	exp := time.Now().Add(60 * 24 * time.Hour)
+	issued := time.Now().Add(-25 * time.Hour)
+	w, repo, kicks := doReissue(t, &models.MailCertificate{ID: "c1", DomainID: "d1", Status: models.MailCertStatusIssued, ExpiresAt: &exp, IssuedAt: &issued})
+	if w.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(repo.updated) != 1 || repo.updated[0] != models.MailCertStatusPending || kicks != 1 {
+		t.Fatalf("want one pending update and one kick: updated=%v kicks=%d", repo.updated, kicks)
 	}
 }

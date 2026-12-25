@@ -6,30 +6,17 @@ import "time"
 // (ADR-0066) on purpose so the same verbs work for the panel
 // hostname cert AND per-domain mail certs.
 //
-// pending      → row just created (domain opted in). Reconciler will
-//
-//	dispatch ssl.mail.issue on the next tick.
-//
-// dns_missing  → agent reported the 4 SAN hostnames (mail/autoconfig/
-//
-//	mta-sts/autodiscover) do not all resolve to the panel
-//	IP. Reconciler re-checks once per hour.
-//
-// issuing      → agent is mid-flight on certbot certonly. Should be
-//
-//	short-lived; watchdog re-flips to failed after a
-//	stale window.
-//
-// issued       → certbot returned a fresh lineage; deploy-hook
-//
-//	copied the cert into Stalwart. expires_at carries
-//	the LE notAfter.
-//
-// failed       → certbot returned a real error (rate-limit, HTTP-01
-//
-//	fail, etc). next_retry_at gates 3h backoff.
-//
-// disabled     → operator opted out; reconciler ignores.
+//   - pending: row just created (domain opted in). The reconciler
+//     dispatches ssl.mail.issue on the next tick.
+//   - dns_missing: the agent reported that the mail SAN hostnames do not
+//     resolve to the panel IP. The reconciler re-checks every few minutes.
+//   - issuing: the agent is mid-flight on certbot certonly. Short-lived;
+//     the watchdog flips it to failed after a stale window.
+//   - issued: certbot returned a lineage and the deploy hook copied the
+//     cert into Stalwart. expires_at carries the LE notAfter.
+//   - failed: certbot returned a real error (rate limit, HTTP-01 failure,
+//     etc). next_retry_at gates the 3h backoff.
+//   - disabled: operator opted out; the reconciler ignores the row.
 const (
 	MailCertStatusPending    = "pending"
 	MailCertStatusDNSMissing = "dns_missing"
@@ -43,10 +30,19 @@ const (
 // than this long left. Matches the panel-cert reconciler's window.
 const MailCertRenewWindow = 30 * 24 * time.Hour
 
-// ValidAndNotDue reports whether the certificate is issued and still outside
-// the renewal window, so a re-issue would change nothing.
-func (c *MailCertificate) ValidAndNotDue(now time.Time) bool {
-	return c.Status == MailCertStatusIssued && c.ExpiresAt != nil && c.ExpiresAt.Sub(now) > MailCertRenewWindow
+// MailCertReissueCooldown: a manual reissue of an issued, not-due certificate
+// is refused for this long after issue. The SAN set is chosen from DNS at
+// issue time, so after the cooldown a reissue can widen it; with unchanged
+// SANs certbot keeps the certificate and nothing restarts.
+const MailCertReissueCooldown = 24 * time.Hour
+
+// ReissueRefused reports whether a manual reissue should be refused: the
+// certificate is issued, outside the renewal window, and was issued less
+// than MailCertReissueCooldown ago.
+func (c *MailCertificate) ReissueRefused(now time.Time) bool {
+	return c.Status == MailCertStatusIssued && c.ExpiresAt != nil &&
+		c.ExpiresAt.Sub(now) > MailCertRenewWindow &&
+		c.IssuedAt != nil && now.Sub(*c.IssuedAt) < MailCertReissueCooldown
 }
 
 // MailCertificate tracks per-domain mail TLS state. See M6.6
