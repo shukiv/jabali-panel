@@ -32,7 +32,7 @@ func TestHelperOutputChild(t *testing.T) {
 		_, _ = os.Stdout.Write([]byte(strings.Repeat("o", 200<<10)))
 	case "multibyte":
 		// 3-byte runes: a cap that is not a multiple of 3 splits one.
-		_, _ = os.Stdout.Write([]byte(strings.Repeat("€", 1<<20)))
+		_, _ = os.Stdout.Write([]byte(strings.Repeat("€", 4<<20)))
 	}
 	os.Exit(0)
 }
@@ -86,9 +86,13 @@ func TestLimitedBuffer_ChildOverCapSucceeds(t *testing.T) {
 
 func TestDockerAppLogs_CapsOutputAndStopsCompose(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "finished")
+	// composeCommand rebuilds the child's env from this process's, so the helper
+	// settings go there.
+	t.Setenv("OUTPUT_CAP_HELPER", "flood")
+	t.Setenv("OUTPUT_CAP_MARKER", marker)
 	prev := execCommandContext
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		return helperCmd(ctx, "flood", "OUTPUT_CAP_MARKER="+marker)
+		return helperCmd(ctx, "flood")
 	}
 	t.Cleanup(func() { execCommandContext = prev })
 
@@ -113,6 +117,7 @@ func TestDockerAppLogs_CapsOutputAndStopsCompose(t *testing.T) {
 }
 
 func TestDockerAppLogs_TrimsSplitRune(t *testing.T) {
+	t.Setenv("OUTPUT_CAP_HELPER", "multibyte")
 	prev := execCommandContext
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		return helperCmd(ctx, "multibyte")
