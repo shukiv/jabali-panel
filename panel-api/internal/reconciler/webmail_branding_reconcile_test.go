@@ -2,12 +2,17 @@ package reconciler
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webmailbranding"
 )
@@ -213,5 +218,206 @@ func TestWebmailBranding_StandbySendsNothing(t *testing.T) {
 	r.drainOne(context.Background())
 	if n := countAgentCalls(ag, "webmail.branding.apply"); n != 0 {
 		t.Fatalf("a DR standby sent webmail its branding (%d calls)", n)
+	}
+}
+
+// brandingRows is n rows of one owner with a lot of branding each (about 1.7
+// KiB per entry once rendered), for the domains <prefix>0.com … .
+func brandingRows(owner, prefix string, n int) []repository.WebmailBrandingRow {
+	link := "https://customer.example/" + strings.Repeat("p", 480)
+	var rows []repository.WebmailBrandingRow
+	for i := 0; i < n; i++ {
+		rows = append(rows, repository.WebmailBrandingRow{
+			DomainWebmailBranding: models.DomainWebmailBranding{
+				DomainID: fmt.Sprintf("%s-%d", prefix, i), AppName: "A Mail", CompanyName: strings.Repeat("c", 128),
+				WebsiteURL: link, PrivacyURL: link, ImprintURL: link,
+			},
+			DomainName: fmt.Sprintf("%s%d.com", prefix, i), UserID: owner, Applies: true,
+		})
+	}
+	return rows
+}
+
+type brandingNotices struct {
+	mu   sync.Mutex
+	sent []notifications.Envelope
+}
+
+func (b *brandingNotices) publish(_ context.Context, e notifications.Envelope) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = append(b.sent, e)
+	return nil
+}
+
+// count is the notices sent so far to userID ("" is the administrator).
+func (b *brandingNotices) count(userID string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, e := range b.sent {
+		if e.EventKind == webmailBrandingNoticeKind && e.UserID == userID {
+			n++
+		}
+	}
+	return n
+}
+
+func sentBrandingHosts(t *testing.T, ag *fakeAgent) map[string]bool {
+	t.Helper()
+	ag.mu.Lock()
+	defer ag.mu.Unlock()
+	var last []webmailbranding.AgentDomain
+	for _, c := range ag.calls {
+		if c.method == "webmail.branding.apply" {
+			last = c.params.(map[string]any)["domains"].([]webmailbranding.AgentDomain)
+		}
+	}
+	out := map[string]bool{}
+	for _, d := range last {
+		out[d.Host] = true
+	}
+	return out
+}
+
+type brandingPass struct {
+	r *Reconciler
+}
+
+func (p brandingPass) run() {
+	ctx, rr := ensureRun(context.Background(), RunNormal)
+	p.r.reconcileWebmailBranding(ctx)
+	rr.finish()
+}
+
+// runAfterInterval is a pass once the least time between sends has passed.
+func (p brandingPass) runAfterInterval() {
+	p.r.webmailBrandingSent.Add(-int64(webmailBrandingMinInterval))
+	p.run()
+}
+
+// Webmail's environment has room for only so much branding. When the
+// entries are over it, one account's entries are left out whole, the largest
+// account first, and everyone else's branding, changes included, still goes
+// out. That account's owner and the administrator are told once each, and
+// passes that change nothing tell no one again.
+func TestReconcileWebmailBranding_OversizeAccountLeftOutOthersSent(t *testing.T) {
+	r, ag, repo, _, _ := brandingFixture(t)
+	notes := &brandingNotices{}
+	r.webmailBrandingPublish = notes.publish
+	// 90 entries of ~1.7 KiB are over the budget by themselves.
+	repo.rows = append(brandingRows("big-owner", "big", 90), repository.WebmailBrandingRow{
+		DomainWebmailBranding: models.DomainWebmailBranding{DomainID: "small-1", AppName: "B Mail"},
+		DomainName:            "small.com", UserID: "small-owner", Applies: true,
+	})
+	pass := brandingPass{r}
+
+	pass.run()
+	hosts := sentBrandingHosts(t, ag)
+	if len(hosts) != 1 || !hosts["mail.small.com"] {
+		t.Fatalf("sent %d hosts %v, want only mail.small.com", len(hosts), hosts)
+	}
+	if notes.count("big-owner") != 1 || notes.count("") != 1 || notes.count("small-owner") != 0 || len(notes.sent) != 2 {
+		t.Fatalf("notices = %+v, want one to the dropped account's owner and one to the administrator", notes.sent)
+	}
+	for _, e := range notes.sent {
+		for _, banned := range []string{"big-owner", "small-owner", "big0.com"} {
+			if strings.Contains(e.Title+e.Body, banned) {
+				t.Fatalf("notice %q names %q", e.Title+" / "+e.Body, banned)
+			}
+		}
+	}
+
+	// The account that fits changes its branding: that goes out.
+	repo.rows[len(repo.rows)-1].AppName = "B Mail 2"
+	pass.runAfterInterval()
+	if n := countAgentCalls(ag, "webmail.branding.apply"); n != 2 {
+		t.Fatalf("the other account's change was not sent (%d calls)", n)
+	}
+	// A pass with nothing changed sends nothing and tells no one again.
+	pass.runAfterInterval()
+	pass.runAfterInterval()
+	if n := countAgentCalls(ag, "webmail.branding.apply"); n != 2 {
+		t.Fatalf("an unchanged pass sent again (%d calls)", n)
+	}
+	if notes.count("big-owner") != 1 || notes.count("") != 1 || len(notes.sent) != 2 {
+		t.Fatalf("notices repeated: %+v", notes.sent)
+	}
+}
+
+// What is left out is worked out on every pass, nothing is remembered: an
+// account that shrinks under the budget is sent again and its notices are
+// cleared (the administrator's too once nothing is left out); if it grows
+// again, it is left out and told again.
+func TestReconcileWebmailBranding_DroppedAccountReturnsWhenItFits(t *testing.T) {
+	r, ag, repo, _, _ := brandingFixture(t)
+	notes := &brandingNotices{}
+	r.webmailBrandingPublish = notes.publish
+	small := repository.WebmailBrandingRow{
+		DomainWebmailBranding: models.DomainWebmailBranding{DomainID: "small-1", AppName: "B Mail"},
+		DomainName:            "small.com", UserID: "small-owner", Applies: true,
+	}
+	big := brandingRows("big-owner", "big", 90)
+	repo.rows = append(append([]repository.WebmailBrandingRow{}, big...), small)
+	pass := brandingPass{r}
+
+	pass.run()
+	if hosts := sentBrandingHosts(t, ag); len(hosts) != 1 {
+		t.Fatalf("first pass sent %v, want only the small account", hosts)
+	}
+	if !r.webmailBrandingNoticed["user:big-owner"] || !r.webmailBrandingNoticed["admin"] {
+		t.Fatalf("notice state = %v", r.webmailBrandingNoticed)
+	}
+
+	// The owner removes most of it: 10 entries fit next to the small one.
+	repo.rows = append(append([]repository.WebmailBrandingRow{}, big[:10]...), small)
+	pass.runAfterInterval()
+	hosts := sentBrandingHosts(t, ag)
+	if len(hosts) != 11 || !hosts["mail.big0.com"] || !hosts["mail.small.com"] {
+		t.Fatalf("after shrinking, sent %d hosts, want the 10 entries back and the small one", len(hosts))
+	}
+	if len(r.webmailBrandingNoticed) != 0 {
+		t.Fatalf("notices not cleared once everything fits: %v", r.webmailBrandingNoticed)
+	}
+	if len(notes.sent) != 2 {
+		t.Fatalf("clearing sent notices: %+v", notes.sent)
+	}
+
+	// It grows again: left out again, told again.
+	repo.rows = append(append([]repository.WebmailBrandingRow{}, big...), small)
+	pass.runAfterInterval()
+	if hosts := sentBrandingHosts(t, ag); len(hosts) != 1 || !hosts["mail.small.com"] {
+		t.Fatalf("after growing, sent %v", hosts)
+	}
+	if notes.count("big-owner") != 2 || notes.count("") != 2 {
+		t.Fatalf("notices = %+v, want the owner and the administrator told again", notes.sent)
+	}
+}
+
+// When the agent refuses the branding as too large although the panel
+// thought it fit (an older agent, another budget), the administrator is told
+// once, however often the send is tried, and the notice is cleared when a
+// send is taken again.
+func TestReconcileWebmailBranding_AgentRefusalNoticedOnce(t *testing.T) {
+	r, ag, _, _, _ := brandingFixture(t)
+	notes := &brandingNotices{}
+	r.webmailBrandingPublish = notes.publish
+	ag.set(func(f *fakeAgent) {
+		f.errByMethod = map[string]error{"webmail.branding.apply": &agentwire.AgentError{
+			Code: agentwire.CodeFailedPrecondition, Message: "webmail branding is too large"}}
+	})
+	pass := brandingPass{r}
+	for i := 0; i < 3; i++ {
+		pass.runAfterInterval()
+	}
+	if notes.count("") != 1 || len(notes.sent) != 1 {
+		t.Fatalf("notices = %+v, want one to the administrator", notes.sent)
+	}
+	ag.set(func(f *fakeAgent) { f.errByMethod = nil })
+	for i := 0; i < 5 && len(r.webmailBrandingNoticed) != 0; i++ {
+		pass.runAfterInterval()
+	}
+	if len(r.webmailBrandingNoticed) != 0 {
+		t.Fatalf("the notice stayed after a send was taken: %v", r.webmailBrandingNoticed)
 	}
 }
