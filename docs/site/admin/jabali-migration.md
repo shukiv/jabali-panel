@@ -15,6 +15,17 @@ The backup comes from another server, so Jabali treats it like a backup file you
 
 Each refusal shows as a warning in the migration report, with the name and the reason.
 
+## The account and its sign-in
+
+The account's panel entries are rebuilt the same way, from what the source says but never trusted blindly:
+
+- The account always arrives as a plain customer. An administrator or reseller on the source becomes an ordinary account (an administrator account is refused), and it is not placed under a reseller.
+- Its package is the one you pass with `--target-package-id`, otherwise the server's default package (Server Settings → General). The package named in the backup is not used. Without either, the import stops before creating the account.
+- Domains, databases, mailboxes and the other entries are registered only for what was actually restored.
+- Certificates are issued fresh on this server, not copied from the backup.
+- Sign-in is kept when the old password hash is a normal one: bcrypt, at a cost this server accepts. The user signs in with the old password. With any other kind of hash, or when a sign-in with the same email already exists on this server (it is left untouched), the account arrives without a password and needs a reset link: `jabali user password <username> --link`. The migration report's `login:` line says which.
+- Two-factor sign-in is not carried over. If the source account used it, the report says so, and the user sets it up again after signing in.
+
 ## Using a different destination username
 
 By default the destination username is the source username. With `--target-user` you can pick another. Databases on the source are named `<source user>_<name>`, so they no longer match the new `<destination user>_` prefix and the import refuses them with a warning. Jabali does not rename databases. To keep them, either migrate with the same username, or restore the dumps by hand into databases named `<destination user>_<name>`.
