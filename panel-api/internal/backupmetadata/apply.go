@@ -1323,7 +1323,11 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		UpdatedAt:             now,
 	}
 	if err := users.Create(ctx, row); err != nil {
-		return false, "", login, fmt.Errorf("create: %w", err)
+		cerr := fmt.Errorf("create: %w", err)
+		if d.Untrusted {
+			cerr = removeCreatedIdentity(ctx, d, login.id, cerr)
+		}
+		return false, "", identityOutcome{}, cerr
 	}
 	if pkg.warning != "" && d.Audit != nil {
 		meta, _ := json.Marshal(pkg.audit)

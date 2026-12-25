@@ -36,6 +36,30 @@ type passwordlessIdentityCreator interface {
 	CreateIdentityWithoutPassword(ctx context.Context, traits kratosclient.AdminTraits) (string, error)
 }
 
+// identityDeleter is implemented by a Kratos client that can delete an
+// identity (kratosclient.Client does). Optional, like passwordlessIdentityCreator.
+type identityDeleter interface {
+	DeleteIdentity(ctx context.Context, identityID string) error
+}
+
+// removeCreatedIdentity deletes the identity this run created for an account
+// whose row could not be stored, so none is left holding the file's email and
+// password. cause is the error that stopped the account; the result is it, with
+// the identity's id when the identity could not be removed.
+func removeCreatedIdentity(ctx context.Context, d Deps, id string, cause error) error {
+	if id == "" {
+		return cause
+	}
+	del, ok := d.KratosClient.(identityDeleter)
+	if !ok {
+		return fmt.Errorf("%w; identity %s was created and could not be removed: this server's Kratos client cannot delete it", cause, id)
+	}
+	if derr := del.DeleteIdentity(ctx, id); derr != nil {
+		return fmt.Errorf("%w; identity %s was created and could not be removed: %v", cause, id, derr)
+	}
+	return cause
+}
+
 // identityOutcome is what creating the sign-in identity of an account from an
 // uploaded file did.
 type identityOutcome struct {
