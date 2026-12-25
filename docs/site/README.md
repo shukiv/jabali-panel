@@ -44,7 +44,7 @@ Comprehensive English docs for the current (Go) generation of Jabali Panel. Desi
 | [platform/health-monitor.md](./platform/health-monitor.md) | `/health`, `/health/agent` and the automation status endpoints. |
 | [platform/monitoring.md](./platform/monitoring.md) | Audit + notifications + Prometheus. |
 | [admin/](./admin/) | **57 admin subpages** — one per route / feature on the `/jabali-admin/*` URL tree. Mirrors the legacy site's `/docs/admin/*` granularity. |
-| [user/](./user/) | **34 tenant subpages** — one per route / feature on the `/jabali-panel/*` URL tree. Mirrors the legacy site's `/docs/user/*` granularity. |
+| [user/](./user/) | **41 tenant subpages** — one per route / feature on the `/jabali-panel/*` URL tree. Mirrors the legacy site's `/docs/user/*` granularity. |
 | [INTEGRATION.md](./INTEGRATION.md) | How the docs team lands this content into the jabali-panel.com Astro site: `sync-docs.mjs` MAPPINGS, ui.ts placeholder bootstrap, Astro page wiring, translation flow, sidebar IA. |
 | [MAPPINGS-snippet.txt](./MAPPINGS-snippet.txt) | Copy-paste-ready full MAPPINGS list for `sync-docs.mjs` covering every top-level page, platform page, admin subpage, and user subpage. |
 

@@ -13,7 +13,9 @@ Hosting customers log in at `/jabali-panel`. Pages:
 | Databases | `/jabali-panel/databases` | Your MariaDB / PostgreSQL DBs + DB users (tabbed). SSO into phpMyAdmin (MariaDB) / Adminer (PostgreSQL); per-database Download + Restore-from-file. |
 | PHP Settings | `/jabali-panel/php-settings` | Per-user + per-domain `memory_limit`, `upload_max_filesize`, `display_errors`, OPcache/JIT, Xdebug, Composer version, extra extensions (within your package's allowed range). |
 | Files | `/jabali-panel/files` | AntD-native file manager (no separate filebrowser daemon); chunked upload with cancel + live speed, async copy/move/extract progress. |
-| FTP Accounts | `/jabali-panel/ftp` | Create / reset / delete FTP/SFTP subaccounts scoped to a subdirectory (if admin enabled it for your package). |
+| FTP Accounts | `/jabali-panel/ftp-accounts` | Create / reset / delete FTP/SFTP subaccounts scoped to a subdirectory (if your package includes them). See [FTP / SFTP Accounts](user/ftp-accounts.md). |
+| Disk Usage | `/jabali-panel/disk-usage` | Files, email and database usage against your quota. See [Disk Usage](user/disk-usage.md). |
+| API Docs | `/jabali-panel/api-docs` | Browsable API reference. See [API Docs](user/api-docs.md). |
 | SSH Keys | `/jabali-panel/ssh-keys` | Add / revoke SSH public keys (used for SFTP via `Match Group`). |
 | Cron | `/jabali-panel/cron` | Schedule allowlisted commands (`php`/`wp`/`python`/`node`, or an ordered sequence) as systemd timers. |
 | Applications | `/jabali-panel/applications` | One-click install for WP + 14 others on a domain or subdir. |

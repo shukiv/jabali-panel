@@ -5,7 +5,7 @@
 ## Cards
 
 - **Account summary** — display name, primary domain, package name.
-- **Disk usage** — used / quota in MiB plus a progress bar; turns amber at 80%, red at 95%.
+- **Disk usage** — used / quota in MiB plus a progress bar; turns amber at 80%, red at 95%. For the breakdown by files, email and databases, see [Disk Usage](./disk-usage.md).
 - **Bandwidth this month** — used / quota in GiB plus the current billing month's reset date.
 - **Mailboxes** — count / limit; click to jump to [Mailboxes](./mailboxes.md).
 - **Databases** — count / limit; click to jump to [Databases](./databases.md).

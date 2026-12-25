@@ -10,6 +10,7 @@ This is the table of contents for the tenant-facing documentation.
 - [Dashboard](./dashboard.md) — the page you land on after login.
 - [Profile](./profile.md) — name, password, 2FA, notifications, backup, usage.
 - [API Tokens](./api-tokens.md) — create and manage personal API tokens.
+- [API Docs](./api-docs.md) — browse the API reference.
 - [Customers (resellers)](./customers.md) — manage accounts created under your reseller account.
 
 ## Domains and DNS
@@ -39,7 +40,9 @@ This is the table of contents for the tenant-facing documentation.
 ## Files and code
 
 - [Files](./files.md) — in-panel file manager.
+- [Disk Usage](./disk-usage.md) — where your storage goes.
 - [SSH Keys](./ssh-keys.md) — manage SFTP keys.
+- [FTP / SFTP Accounts](./ftp-accounts.md) — extra logins scoped to a folder.
 - [PHP Settings](./php-settings.md).
 - [Cron Jobs](./cron-jobs.md).
 - [Background workers](./background-workers.md).

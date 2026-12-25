@@ -93,7 +93,7 @@ extra login users scoped to a subdirectory of the account. The whole surface is
 **admin opt-in** (an admin enables it and sets a per-package cap) before tenants
 see it:
 
-- **Tenant self-service** page to add / reset / delete subaccounts, with a
+- **Tenant self-service** page ([FTP / SFTP Accounts](user/ftp-accounts.md)) to add / reset / delete subaccounts, with a
   **password generator** on the create + reset forms.
 - **Isolation modes**: a lighter **same-uid alias** (shares the account's uid),
   or **true separate-uid isolation** — a dedicated system user in its own jail

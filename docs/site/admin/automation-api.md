@@ -101,7 +101,7 @@ route's scope answers `403`.
 
 ## Endpoints
 
-Every route, with its scope, body and responses, is in the panel's API docs:
+Every route, with its scope, body and responses, is in the panel's API docs, which also open as a page at `/jabali-admin/api-docs` (the page is described in [API Docs](../user/api-docs.md)):
 **Personal API Tokens → Automation API**, also at `/api/v1/_meta/openapi.json`.
 Pick **Automation** in the list of sections on the left, or type a path or a
 word in **Search all endpoints** to search every section at once. The API's
