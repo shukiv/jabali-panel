@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/gin-gonic/gin"
 
@@ -2856,8 +2855,8 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 			if strings.Contains(rep, "://") || strings.HasPrefix(rep, "//") {
 				return fmt.Errorf("rule %d: rewrite target must be a local path (no scheme or host)", i)
 			}
-			if !tenantRewriteTargetOK(rep) {
-				return fmt.Errorf("rule %d: rewrite target must be a path on this site (starts with /, no \"..\", only $1–$9)", i)
+			if why := nginxrules.TenantRewriteRefusal(rep, r.Flag); why != "" {
+				return fmt.Errorf("rule %d: %s", i, why)
 			}
 			// JAB-72: tenants get a stricter pattern length cap than admins.
 			if err := validateRewritePattern(r.Pattern, 128); err != nil {
@@ -2872,42 +2871,6 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 		}
 	}
 	return validateNginxRules(rules)
-}
-
-// tenantRewriteTargetOK reports whether a tenant rewrite replacement is a plain
-// path on the same site: it starts with "/", has no ".." segment (as written or
-// percent-decoded), uses only $1-$9 as variables, and holds no whitespace or
-// any of ; { } " ' \.
-func tenantRewriteTargetOK(rep string) bool {
-	if !strings.HasPrefix(rep, "/") || strings.ContainsAny(rep, ";{}\"'\\") {
-		return false
-	}
-	for _, r := range rep {
-		if unicode.IsSpace(r) {
-			return false
-		}
-	}
-	for i := 0; i < len(rep); i++ {
-		if rep[i] == '$' && (i+1 >= len(rep) || rep[i+1] < '1' || rep[i+1] > '9') {
-			return false
-		}
-	}
-	path, _, _ := strings.Cut(rep, "?")
-	for _, seg := range strings.Split(path, "/") {
-		if seg == ".." {
-			return false
-		}
-		dec, err := url.PathUnescape(seg)
-		if err != nil {
-			return false
-		}
-		for _, d := range strings.Split(dec, "/") {
-			if d == ".." {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func IsValidIndexPriority(s string) bool {

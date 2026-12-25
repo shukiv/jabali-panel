@@ -382,6 +382,12 @@ type Reconciler struct {
 	// feature regardless of server_settings toggle.
 	bwDaily           repository.BWDailyRepository
 	notificationQueue *notifications.Queue
+	// rewriteNotified holds the domain ids whose owner was already told a
+	// rewrite rule is not applied; see tenantRuleDirectives.
+	rewriteNotifyMu sync.Mutex
+	rewriteNotified map[string]struct{}
+	// rewriteNotifySink replaces the notification queue (tests).
+	rewriteNotifySink func(ctx context.Context, env notifications.Envelope)
 	// M28 — operator-editable page templates. Used only to pipe the
 	// domain_default_index body into the agent's domain.create call
 	// so a fresh docroot gets the customised welcome page rather than
@@ -2954,7 +2960,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	params["path_info"] = domain.NginxSafeOptions.PathInfo
 
 	params["redirect_directives"] = redirects.Compile(domain)
-	params["rule_directives"] = nginxrules.Compile(domain)
+	params["rule_directives"] = r.tenantRuleDirectives(ctx, domain, user)
 	// GH #1999: the front_controller rule changes the fallback of the vhost's
 	// own `location /`, so it travels as its own param. "" keeps the default.
 	params["php_fallback"] = nginxrules.FrontController(domain)
