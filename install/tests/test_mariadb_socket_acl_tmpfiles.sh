@@ -32,14 +32,14 @@ mkdir -p "$tmp/bin"
 for c in setfacl systemd-tmpfiles; do printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/$c"; chmod +x "$tmp/bin/$c"; done
 export PATH="$tmp/bin:$PATH"
 _warn() { :; }
-SERVICE_USER=jabali
+SERVICE_USER=root
 
 $fn
 if [[ -f "$file" ]]; then ok "tmpfiles file written"; else bad "tmpfiles file missing"; fi
 
 if grep -qF '\n' "$file"; then bad "file contains a literal backslash-n"; else ok "no literal backslash-n"; fi
 if [[ "$(wc -l <"$file")" == 2 && -z "$(tail -c1 "$file")" ]]; then ok "two lines, ends with newline"; else bad "expected 2 newline-terminated lines"; fi
-if [[ "$(sed -n 2p "$file")" == 'A+ /run/mysqld         - - - - u:jabali:rx' ]]; then ok "ACL line exact"; else bad "ACL line differs: $(sed -n 2p "$file")"; fi
+if [[ "$(sed -n 2p "$file")" == 'A+ /run/mysqld         - - - - u:root:rx' ]]; then ok "ACL line exact"; else bad "ACL line differs: $(sed -n 2p "$file")"; fi
 
 touch -d '2000-01-01' "$file"
 before=$(stat -c %Y "$file")
