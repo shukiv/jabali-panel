@@ -180,14 +180,22 @@ func (r *Reconciler) disableMTAStsBeforeCertLoss(ctx context.Context, domain *mo
 	if r.agent == nil || (domain.MTASTSAppliedId == 0 && !certLive) {
 		return true
 	}
-	if !r.disableMTASts(ctx, domain) {
+	if !r.agentDisableMTASts(ctx, domain) {
 		return false
 	}
-	domain.MTASTSAppliedId = 0
+	if domain.MTASTSAppliedId != 0 {
+		if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, 0); err != nil {
+			r.log.Warn("mta-sts applied_id clear failed", "domain", domain.Name, "err", err)
+			return false
+		}
+		domain.MTASTSAppliedId = 0
+	}
 	return true
 }
 
-func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) bool {
+// agentDisableMTASts removes the site on the agent and forgets the recorded
+// certificate path; it does not touch the applied id.
+func (r *Reconciler) agentDisableMTASts(ctx context.Context, domain *models.Domain) bool {
 	cctx, cancel := context.WithTimeout(ctx, mtaStsCallTimeout)
 	defer cancel()
 	if _, err := r.agent.Call(cctx, "mail.mtasts.disable", map[string]any{
@@ -197,6 +205,13 @@ func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) b
 		return false
 	}
 	r.mtaStsCertPaths.Delete(domain.ID)
+	return true
+}
+
+func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) bool {
+	if !r.agentDisableMTASts(ctx, domain) {
+		return false
+	}
 	if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, 0); err != nil {
 		r.log.Warn("mta-sts applied_id clear failed", "domain", domain.Name, "err", err)
 		return false
