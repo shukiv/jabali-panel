@@ -15,6 +15,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"golang.org/x/sys/unix"
 )
 
 // GH #1145 / JAB-252 + JAB-253 — TRUE (separate-uid) isolation for an FTP/SFTP
@@ -551,38 +552,37 @@ func ensureIsolatedJail(ctx context.Context, tenant *ftpTenant, homePath, jailPa
 // ftpWebGroup owns files under a docroot (see domain creation).
 const ftpWebGroup = "www-data"
 
-// ftpUnderDocroot reports whether the selected folder lives under a docroot:
-// itself or its nearest existing parent in the tenant home is setgid with the
-// web group. Read through the confined scope; nothing is changed through it.
-func ftpUnderDocroot(tenant *ftpTenant, homePath string) bool {
+// ftpUnderDocroot reports whether the selected folder lives under a docroot
+// (itself or its nearest existing parent in the tenant home is setgid with the
+// web group) and returns the web group's gid. Read through the confined scope;
+// nothing is changed through it.
+func ftpUnderDocroot(tenant *ftpTenant, homePath string) (int, bool) {
 	web, err := lookupGroup(ftpWebGroup)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	scope, serr := filesafe.NewScope(tenant.Username, tenant.Username, []string{tenant.HomeDir})
 	if serr != nil {
-		return false
+		return 0, false
 	}
 	if gid, setgid, ok := ftpScopeDirGroup(scope, homePath); ok && setgid && gid == web {
-		return true
+		return web, true
 	}
 	gid, setgid, ok := ftpNearestDirGroup(scope, tenant.HomeDir, filepath.Dir(homePath))
-	return ok && setgid && gid == web
+	return web, ok && setgid && gid == web
 }
 
 // ftpConvergeMountedTree strips other-access from an already-built isolated
-// tree (best effort, logged, retried next tick).
+// folder (best effort, logged, retried next tick).
 func ftpConvergeMountedTree(ctx context.Context, tenant *ftpTenant, homePath, mountpoint string) {
-	if ftpDefaultACLHasNoOther(ctx, mountpoint) {
-		return
-	}
-	if err := ftpConvergeACL(ctx, mountpoint, ftpUnderDocroot(tenant, homePath)); err != nil {
+	webGID, underDocroot := ftpUnderDocroot(tenant, homePath)
+	if err := ftpConvergeACL(ctx, mountpoint, webGID, underDocroot); err != nil {
 		slog.Warn("ftp: isolated tree permissions not converged (retried next tick)", "mountpoint", mountpoint, "err", err)
 	}
 }
 
 // ftpDefaultACLHasNoOther reports whether the mountpoint's default ACL already
-// carries other::--- (the converge is then a no-op).
+// carries other::---.
 func ftpDefaultACLHasNoOther(ctx context.Context, mountpoint string) bool {
 	out, err := execCommandContext(ctx, "getfacl", "-d", "--omit-header", mountpoint).Output()
 	if err != nil {
@@ -596,35 +596,53 @@ func ftpDefaultACLHasNoOther(ctx context.Context, mountpoint string) bool {
 	return false
 }
 
-// ftpConvergeACL drops other-access under the jail-side mountpoint (root-owned
-// chain, inode pinned by the mount — never the tenant pathname). Under a docroot
-// the web group and setgid directories are restored FIRST so nginx keeps reading.
-// chmod runs before setfacl: setfacl recomputes the ACL mask, so the sub-account
-// and tenant entries keep rwx (a chmod after it would shrink the mask).
-func ftpConvergeACL(ctx context.Context, mountpoint string, underDocroot bool) error {
-	run := func(name string, args ...string) error {
-		if out, err := execCommandContext(ctx, name, args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(out)))
-		}
+// ftpFchown is the fchown(2) seam for ftpConvergeACL (a test cannot chown to
+// the web group without root).
+var ftpFchown = unix.Fchown
+
+// ftpConvergeACL drops other-access on the jail-side mountpoint ITSELF and
+// nothing below it. The tenant and the sub-account write the tree, so root must
+// not walk it by path (a swapped-in symlink would redirect chmod/chown/setfacl).
+// The mountpoint is root-owned and a live mount point, so it cannot be swapped:
+// it is opened O_NOFOLLOW|O_DIRECTORY and changed through that descriptor.
+// Other tenants stop at this folder (no other bits); nginx traverses it through
+// the web group and reads inner files through their own bits; new files get
+// o::--- from the folder's default ACL. Under a docroot the group becomes the
+// web group with setgid. chmod runs before setfacl: setfacl recomputes the ACL
+// mask, so the sub-account and tenant entries keep rwx (a chmod after it would
+// shrink the mask).
+func ftpConvergeACL(ctx context.Context, mountpoint string, webGID int, underDocroot bool) error {
+	fd, err := unix.Open(mountpoint, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %q: %w", mountpoint, err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("stat %q: %w", mountpoint, err)
+	}
+	mode := uint32(0o750)
+	if underDocroot {
+		mode |= unix.S_ISGID
+	}
+	groupOK := !underDocroot || (int(st.Gid) == webGID && st.Mode&unix.S_ISGID != 0)
+	if st.Mode&0o007 == 0 && groupOK && ftpDefaultACLHasNoOther(ctx, mountpoint) {
 		return nil
 	}
-	top := os.FileMode(0o750)
 	if underDocroot {
-		if err := run("chgrp", "-R", "-h", "-P", ftpWebGroup, mountpoint); err != nil {
-			return err
+		if err := ftpFchown(fd, -1, webGID); err != nil {
+			return fmt.Errorf("chgrp %q: %w", mountpoint, err)
 		}
-		if err := run("find", mountpoint, "-xdev", "-type", "d", "-exec", "chmod", "g+s", "{}", "+"); err != nil {
-			return err
-		}
-		top |= os.ModeSetgid
 	}
-	if err := os.Chmod(mountpoint, top); err != nil {
+	if err := unix.Fchmod(fd, mode); err != nil {
 		return fmt.Errorf("chmod %q: %w", mountpoint, err)
 	}
-	if err := run("setfacl", "-R", "-P", "-m", "o::---", mountpoint); err != nil {
-		return err
+	for _, args := range [][]string{{"-m", "o::---", mountpoint}, {"-d", "-m", "o::---", mountpoint}} {
+		if out, err := execCommandContext(ctx, "setfacl", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("setfacl: %w: %s", err, strings.TrimSpace(string(out)))
+		}
 	}
-	return run("setfacl", "-dR", "-P", "-m", "o::---", mountpoint)
+	return nil
 }
 
 // teardownIsolatedJail unmounts and removes a subaccount jail. Used by the
