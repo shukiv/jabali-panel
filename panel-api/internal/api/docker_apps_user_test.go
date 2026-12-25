@@ -710,3 +710,52 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
 func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
+
+// blockingLogsAgent holds every docker_app.logs call until release is closed.
+type blockingLogsAgent struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a *blockingLogsAgent) Call(ctx context.Context, command string, params any) (json.RawMessage, error) {
+	a.started <- struct{}{}
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return json.RawMessage(`{"slug":"tdemo","logs":"ok"}`), nil
+}
+
+func TestTenantDocker_LogsAtMostTwoInFlightPerUser(t *testing.T) {
+	ag := &blockingLogsAgent{started: make(chan struct{}, 8), release: make(chan struct{})}
+	cfg := dockerCgroupCfg(t, nil, models.DockerAppStatusRunning)
+	cfg.Agent = ag
+	r := tenantRouter(t, cfg, true)
+
+	get := func() int {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/docker-apps/a1/logs", nil))
+		if rec.Code == http.StatusTooManyRequests && !strings.Contains(rec.Body.String(), "too_many_requests") {
+			t.Errorf("429 body = %s", rec.Body.String())
+		}
+		return rec.Code
+	}
+	codes := make(chan int, 4)
+	for i := 0; i < 2; i++ {
+		go func() { codes <- get() }()
+		<-ag.started
+	}
+	if got := get(); got != http.StatusTooManyRequests {
+		t.Fatalf("third concurrent call = %d, want 429", got)
+	}
+	close(ag.release)
+	for i := 0; i < 2; i++ {
+		if c := <-codes; c != http.StatusOK {
+			t.Fatalf("held call = %d, want 200", c)
+		}
+	}
+	if got := get(); got != http.StatusOK {
+		t.Fatalf("call after the others finished = %d, want 200", got)
+	}
+}
