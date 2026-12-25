@@ -439,6 +439,10 @@ type Reconciler struct {
 	// periodic background check. Nil disables the poll tick.
 	updateState    repository.UpdateStateRepository
 	lastUpdatePoll time.Time
+	// lastGroupSweep gates reconcileGroupSweep; groupSweepNow is its clock
+	// (nil = time.Now), a seam for tests.
+	lastGroupSweep time.Time
+	groupSweepNow  func() time.Time
 	// M6.6 — per-domain mail TLS. Nil = phase skipped.
 	mailCerts repository.MailCertificateRepository
 	// M34 — per-user PHP-FPM egress firewall. Renders
@@ -1562,6 +1566,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	r.reconcileAcmeSharedCerts(ctx)
 
 	r.reconcileSSHKeysForAllUsers(ctx)
+	// #430: hosting accounts stay out of the web server group (15-minute gate).
+	r.reconcileGroupSweep(ctx)
 	// Reconcile SSH keys: sync authorized_keys files for all users.
 
 	// M18: per-user resource limits + per-domain nginx rate limits.
