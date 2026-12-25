@@ -74,6 +74,16 @@ func (jiApps) ListAll(context.Context) ([]*models.DockerApp, error) {
 // the error and the mock.
 func jiRun(t *testing.T, ag *agent.MockClient, domains jiDomains, target string) error {
 	t.Helper()
+	return jiRunPkg(t, ag, domains, target, "")
+}
+
+// jiLastAgent is the mock agent of the latest jiRunPkg.
+var jiLastAgent *agent.MockClient
+
+// jiRunPkg is jiRun with the package the admin picked for the import.
+func jiRunPkg(t *testing.T, ag *agent.MockClient, domains jiDomains, target, pkg string) error {
+	t.Helper()
+	jiLastAgent = ag
 	root := t.TempDir()
 	prev := jabaliMigrationsRoot
 	jabaliMigrationsRoot = root
@@ -91,7 +101,7 @@ func jiRun(t *testing.T, ag *agent.MockClient, domains jiDomains, target string)
 	}
 	job := &models.MigrationJob{ID: jobID, SourceKind: models.MigrationSourceJabali, SourceUser: "alice"}
 	cmd := &cobra.Command{}
-	return runJabaliImport(context.Background(), cmd, job, jiJobs{}, jiUsers{}, domains, jiDBs{}, jiApps{}, target, true)
+	return runJabaliImport(context.Background(), cmd, job, jiJobs{}, jiUsers{}, domains, jiDBs{}, jiApps{}, target, pkg, true)
 }
 
 func jiAgent(caps []string, restoreReply any) *agent.MockClient {
