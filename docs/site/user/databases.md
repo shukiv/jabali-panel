@@ -35,6 +35,8 @@ Each row has an **Open phpMyAdmin** (MariaDB) or **Open Adminer** (PostgreSQL) b
 
 You arrive already logged in to phpMyAdmin (MariaDB) / Adminer (PostgreSQL) with the DB user's privileges.
 
+The Adminer session is limited to the database and engine the link was made for.
+
 ## Download + Restore from file
 
 Each row also has **Download backup** and **Restore from file** (both engines):

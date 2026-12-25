@@ -17,6 +17,8 @@
 #      (the LD_PRELOAD + sendmail way back to running programs).
 #   3. Both wiring points (fresh install and `jabali update`) and a pool
 #      restart, so existing boxes pick the line up on update.
+#   3b. One php_admin_value[disable_classes] line that disables SQLite3
+#      (a defence layer next to the Adminer sign-on plugin).
 #   4. When a php binary is present: PHP really removes every listed function.
 #
 # Run from repo root:
@@ -59,6 +61,13 @@ for f in "${want[@]}"; do
     fail=1
   fi
 done
+
+# --- 2b. SQLite3 class disabled in the pool, once, as an admin value. ---
+dc=$(grep -cE '^php_admin_value\[disable_classes\][[:space:]]*=[[:space:]]*SQLite3[[:space:]]*$' <<<"$pool" || true)
+if [[ "$dc" != "1" ]]; then
+  echo "FAIL: jabali-pma.conf must set php_admin_value[disable_classes] = SQLite3 exactly once (found $dc)"
+  fail=1
+fi
 
 # --- 3. Wired into fresh install and update, and the pool restarts. ---
 fn=$(awk '/^install_phpmyadmin_fpm_pool\(\) \{$/,/^\}$/' install.sh)
