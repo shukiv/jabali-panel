@@ -172,7 +172,10 @@ func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain)
 // could not be removed; the caller then leaves the certificate alone and the
 // next pass tries again.
 func (r *Reconciler) disableMTAStsBeforeCertLoss(ctx context.Context, domain *models.Domain) bool {
-	if r.agent == nil || (!domain.MTASTSEnabled && domain.MTASTSAppliedId == 0) {
+	// Nothing applied (an apply stamps the id only after nginx accepted the
+	// site) means nothing to take down; skipping keeps a none-mode domain from
+	// reloading nginx on every pass.
+	if r.agent == nil || domain.MTASTSAppliedId == 0 {
 		return true
 	}
 	if !r.disableMTASts(ctx, domain) {

@@ -92,3 +92,13 @@ func TestReconcileMTASts_ReappliesWhenCertPathChanges(t *testing.T) {
 	require.Equal(t, "mail.mtasts.disable", ag.calls[len(ag.calls)-1].Command)
 	require.Equal(t, uint64(0), dr.domains["dom1"].MTASTSAppliedId)
 }
+
+// A none-mode domain whose MTA-STS site was never applied costs no agent call.
+func TestReconcileSSL_NoneWithMTAStsNeverAppliedCallsNoDisable(t *testing.T) {
+	r, ag, _, dom := mtaStsNoneFixture(t, models.SSLStatusIssued)
+	dom.MTASTSAppliedId = 0
+
+	r.reconcileSSLForDomain(context.Background(), dom)
+
+	require.NotContains(t, methodsOf(ag), "mail.mtasts.disable")
+}
