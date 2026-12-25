@@ -113,7 +113,7 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	dropSkippedParts(m, d)
 
 	// 1) User row first — every other table FKs to user_id.
-	created, pkgWarning, uerr := applyUser(ctx, m, d, now)
+	created, pkgWarning, login, uerr := applyUser(ctx, m, d, now)
 	if uerr != nil {
 		r.Errors = append(r.Errors, "user: "+uerr.Error())
 		// no point inserting child rows without the parent
@@ -1145,6 +1145,9 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	// and a recovery link).
 	if m.Kratos != nil && m.Kratos.ExportedIdentity != "" && d.Untrusted {
 		r.Errors = append(r.Errors, "login: the sign-in identity in the uploaded file was not imported; the account keeps the sign-in it has on this server")
+		if exportedIdentityHasSecondFactor(m.Kratos.ExportedIdentity) {
+			r.Warnings = append(r.Warnings, "two-factor sign-in must be set up again")
+		}
 	} else if m.Kratos != nil && m.Kratos.ExportedIdentity != "" && d.KratosClient != nil {
 		var exportedIdentity kratosclient.ExportedIdentity
 		if err := json.Unmarshal([]byte(m.Kratos.ExportedIdentity), &exportedIdentity); err != nil {
@@ -1174,7 +1177,16 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	// just created this run (a trusted same-box snapshot or a sanitized
 	// create-from-manifest, both non-admin per applyUser); an
 	// upload-into-existing-user restore never touches Kratos here.
-	if created && d.KratosClient != nil && m.User.Email != "" {
+	if created && d.Untrusted && d.KratosClient != nil && m.User.Email != "" {
+		// An uploaded file's account has the one identity applyUser created
+		// for it, or none: an identity that was already here is never
+		// reported as this account's sign-in.
+		r.LoginRestored = login.withPassword
+		r.LoginNote = login.note
+		if login.withPassword {
+			r.LoginNote = "identity created with the preserved password — the user signs in with their old password"
+		}
+	} else if created && d.KratosClient != nil && m.User.Email != "" {
 		username := ""
 		if m.User.Username != nil {
 			username = *m.User.Username
@@ -1216,19 +1228,22 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 	return r
 }
 
-// applyUser inserts the user row when missing. Returns (created, warning, err).
-// Existing row → no-op (created=false). PasswordHash falls back to "!"
-// when the manifest didn't carry one (older snapshots). warning is set when
-// the account was created on the default package instead of the backup's.
-func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, now time.Time) (bool, string, error) {
+// applyUser inserts the user row when missing. Returns (created, warning,
+// login, err). Existing row → no-op (created=false). PasswordHash falls back
+// to "!" when the manifest didn't carry one (older snapshots). warning is set
+// when the account was created on the default package instead of the
+// backup's. login is what creating the sign-in identity did, for an uploaded
+// file's bundle (Deps.Untrusted) only.
+func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, now time.Time) (bool, string, identityOutcome, error) {
+	var login identityOutcome
 	users := d.users()
 	if users == nil {
-		return false, "", errors.New("user repo not provided in Deps")
+		return false, "", login, errors.New("user repo not provided in Deps")
 	}
 	if existing, err := users.FindByID(ctx, m.User.ID); err == nil && existing != nil {
-		return false, "", nil
+		return false, "", login, nil
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return false, "", fmt.Errorf("lookup: %w", err)
+		return false, "", login, fmt.Errorf("lookup: %w", err)
 	}
 	// SECURITY (GH #1408): refuse to CREATE an admin user from a backup bundle.
 	// An account backup is only ever a non-admin tenant (admins host nothing and
@@ -1238,27 +1253,42 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 	// CREATE path (an existing user no-ops above), so a legitimate
 	// same-box/#954 restore of a non-admin is unaffected.
 	if m.User.IsAdmin {
-		return false, "", errors.New("refusing to create an admin user from a backup bundle")
+		return false, "", login, errors.New("refusing to create an admin user from a backup bundle")
 	}
 	// The package is decided BEFORE anything is created (the Kratos identity
 	// below included), so a refusal leaves nothing behind. The users trigger
 	// (migration 000374) is never the way a bad package is found.
 	pkg, err := restorePackage(ctx, m, d)
 	if err != nil {
-		return false, "", err
+		return false, "", login, err
 	}
 	pwd := m.User.PasswordHash
 	if pwd == "" {
 		pwd = "!" // locked — operator must reset via Kratos recovery
 	}
 
-	// Try to create Kratos identity if we have a client and valid password hash
+	username := ""
+	if m.User.Username != nil {
+		username = *m.User.Username
+	}
 	var kratosIdentityID *string
-	if d.KratosClient != nil && pwd != "" && pwd != "!" && len(pwd) >= 59 {
-		username := ""
-		if m.User.Username != nil {
-			username = *m.User.Username
+	if d.Untrusted {
+		// An uploaded file's account is a plain tenant with a NEW identity:
+		// traits from the new row, the password from the file's hash only when
+		// this server accepts it (loginHashUsable).
+		if !loginHashUsable(pwd) {
+			pwd = "!"
 		}
+		traits := kratosclient.AdminTraits{Email: m.User.Email, Username: username}
+		login = createUploadedIdentity(ctx, d, traits, pwd)
+		if login.id != "" {
+			kratosIdentityID = &login.id
+		}
+		if !login.withPassword {
+			pwd = "!"
+		}
+	} else if d.KratosClient != nil && pwd != "" && pwd != "!" && len(pwd) >= 59 {
+		// Try to create Kratos identity if we have a client and valid password hash
 		traits := kratosclient.AdminTraits{
 			Email:    m.User.Email,
 			Username: username,
@@ -1274,6 +1304,8 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		}
 	}
 
+	// IsReseller and ParentUserID are never set: a restored account is a plain
+	// tenant, whatever the bundle says (the bundle has no such fields).
 	row := &models.User{
 		ID:                    m.User.ID,
 		Email:                 m.User.Email,
@@ -1281,7 +1313,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		NameFirst:             m.User.NameFirst,
 		NameLast:              m.User.NameLast,
 		PasswordHash:          pwd,
-		IsAdmin:               m.User.IsAdmin,
+		IsAdmin:               false,
 		PackageID:             pkg.id,
 		LinuxUID:              m.User.LinuxUID,
 		MysqladminUsername:    m.User.MysqladminUsername,
@@ -1291,7 +1323,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 		UpdatedAt:             now,
 	}
 	if err := users.Create(ctx, row); err != nil {
-		return false, "", fmt.Errorf("create: %w", err)
+		return false, "", login, fmt.Errorf("create: %w", err)
 	}
 	if pkg.warning != "" && d.Audit != nil {
 		meta, _ := json.Marshal(pkg.audit)
@@ -1305,7 +1337,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 			Meta:          meta,
 		})
 	}
-	return true, pkg.warning, nil
+	return true, pkg.warning, login, nil
 }
 
 // restoredPackage is restorePackage's decision: the package id the created
@@ -1327,6 +1359,9 @@ type restoredPackage struct {
 // package's base, which would raise the account's limits. A backup with no
 // package still creates an account with none (#282).
 func restorePackage(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) (restoredPackage, error) {
+	if d.Untrusted {
+		return importedPackage(ctx, d)
+	}
 	want := m.User.PackageID
 	if want == nil || *want == "" {
 		return restoredPackage{id: want}, nil
@@ -1364,6 +1399,38 @@ func restorePackage(ctx context.Context, m *internalbackup.AccountMetadata, d De
 		id:      &def.ID,
 		warning: fmt.Sprintf("the account was created on the default package %q: %s", def.Name, reason),
 		audit:   fields,
+	}, nil
+}
+
+// importedPackage decides the package of an account created from an uploaded
+// file: never the file's own, which names whatever package its author wants.
+// It is the package the admin picked for the import (Deps.ImportPackageID),
+// checked to be an existing admin package, else the server's default package;
+// without either the account is refused.
+func importedPackage(ctx context.Context, d Deps) (restoredPackage, error) {
+	if d.Packages == nil {
+		return restoredPackage{}, errors.New("package repo not provided in Deps: the account's package cannot be chosen, so the account was not created")
+	}
+	if d.ImportPackageID != "" {
+		p, err := d.Packages.FindByID(ctx, d.ImportPackageID)
+		switch {
+		case errors.Is(err, repository.ErrNotFound):
+			return restoredPackage{}, errors.New("the package chosen for the import no longer exists, so the account was not created")
+		case err != nil:
+			return restoredPackage{}, fmt.Errorf("look up the package chosen for the import: %w", err)
+		case p.OwnerResellerID != nil:
+			return restoredPackage{}, errors.New("the package chosen for the import belongs to a reseller, so the account was not created")
+		}
+		return restoredPackage{id: &p.ID}, nil
+	}
+	def, err := defaultAdminPackage(ctx, d)
+	if err != nil {
+		return restoredPackage{}, fmt.Errorf("an account from an uploaded file takes the server's default package and %w, so the account was not created: set a default package (Server Settings → General, or jabali settings set default_package=<name>) and restore again", err)
+	}
+	return restoredPackage{
+		id:      &def.ID,
+		warning: fmt.Sprintf("the account was created on the default package %q: an uploaded file's own package is not used", def.Name),
+		audit:   map[string]any{"reason": "uploaded_file", "package": def.Name},
 	}, nil
 }
 
