@@ -36,6 +36,8 @@ type sslMailDeleteParams struct {
 type sslMailDeleteResponse struct {
 	Ok       bool   `json:"ok"`
 	CertName string `json:"cert_name"`
+	// Reason is set, with Ok false, when the lineage was kept.
+	Reason string `json:"reason,omitempty"`
 }
 
 func sslMailDeleteHandler(ctx context.Context, raw json.RawMessage) (any, error) {
