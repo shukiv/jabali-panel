@@ -45,6 +45,18 @@ func (c *MailCertificate) ReissueRefused(now time.Time) bool {
 		c.IssuedAt != nil && now.Sub(*c.IssuedAt) < MailCertReissueCooldown
 }
 
+// EnableRefused reports whether enabling a disabled certificate should be
+// refused: it was issued less than MailCertReissueCooldown ago. Disable keeps
+// issued_at, so this stops disable+enable from skipping the reissue limit.
+// The second value is when enabling is allowed again.
+func (c *MailCertificate) EnableRefused(now time.Time) (time.Time, bool) {
+	if c.Status != MailCertStatusDisabled || c.IssuedAt == nil {
+		return time.Time{}, false
+	}
+	until := c.IssuedAt.Add(MailCertReissueCooldown)
+	return until, now.Before(until)
+}
+
 // MailCertificate tracks per-domain mail TLS state. See M6.6
 // blueprint (plans/m6.6-per-domain-mail-tls.md) + ADR-0091.
 type MailCertificate struct {

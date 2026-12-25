@@ -120,6 +120,13 @@ func (h *domainMailCertHandler) enable(c *gin.Context) {
 	}
 	// If the row already existed but was disabled, flip it back to
 	// pending so the next reconciler tick picks it up.
+	if until, refused := row.EnableRefused(time.Now()); refused {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "already_issued",
+			"message": "a certificate was issued less than a day ago; enable again after " + until.UTC().Format(time.RFC3339),
+		})
+		return
+	}
 	if row.Status == models.MailCertStatusDisabled {
 		if uerr := h.cfg.MailCerts.UpdateStatus(c.Request.Context(), row.ID, models.MailCertStatusPending, nil); uerr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "persist_failed"})
