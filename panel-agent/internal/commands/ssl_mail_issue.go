@@ -2,10 +2,15 @@ package commands
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -256,6 +261,19 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
+	// The lineage this issue would write is effectiveSANs[0] (runner.Issue
+	// passes it to certbot as --cert-name). A changed SAN set within a day of
+	// that lineage's issue is refused here, the one place every issue passes,
+	// because the panel row's issued_at can be lost (email off/on).
+	if notBefore, refuse := mailIssueTooSoon(p.Domain, effectiveSANs); refuse {
+		return sslMailIssueResponse{
+			Outcome: "failed",
+			Domain:  p.Domain,
+			SANs:    effectiveSANs,
+			Detail:  "a certificate was issued less than a day ago; it is issued again after " + notBefore.Add(mailIssueMinGap).UTC().Format(time.RFC3339),
+		}, nil
+	}
+
 	runner := newMailIssueRunner()
 	res, err := runner.Issue(effectiveSANs[0], p.Webroot, p.Email, p.Staging, effectiveSANs[1:])
 	if err != nil {
@@ -327,6 +345,91 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 	clearMailCertHookPending(p.DomainID)
 	return resp, nil
+}
+
+const (
+	// mailIssueMinGap is the least time between two issues of one lineage.
+	mailIssueMinGap = 24 * time.Hour
+	// mailIssueRenewWindow equals the panel's models.MailCertRenewWindow: a
+	// certificate inside it may be reissued at any time.
+	mailIssueRenewWindow = 30 * 24 * time.Hour
+)
+
+// mailIssueTooSoon reports whether the lineage for sans[0] was issued less
+// than mailIssueMinGap ago, is not inside the renew window, and covers a
+// different name set than sans. A missing, unreadable or unparsable lineage
+// never blocks an issue.
+func mailIssueTooSoon(domain string, sans []string) (notBefore time.Time, refuse bool) {
+	cert, err := readMailLineageCert(sans[0])
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("ssl.mail.issue: could not read the existing certificate; issuing", "domain", domain, "error", err)
+		}
+		return time.Time{}, false
+	}
+	now := mailIssueNow()
+	if now.Sub(cert.NotBefore) >= mailIssueMinGap || cert.NotAfter.Sub(now) <= mailIssueRenewWindow {
+		return time.Time{}, false
+	}
+	if sameNameSet(cert.DNSNames, sans) {
+		return time.Time{}, false
+	}
+	return cert.NotBefore, true
+}
+
+// readMailLineageCert parses <sslLERoot>/live/<name>/cert.pem. certbot's live
+// files are symlinks into archive/; the file they name must be a regular file
+// under the letsencrypt tree.
+func readMailLineageCert(name string) (*x509.Certificate, error) {
+	path := filepath.Join(sslLERoot, "live", name, "cert.pem")
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(sslLERoot)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s resolves outside %s", path, sslLERoot)
+	}
+	fi, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return nil, fmt.Errorf("%s is not a regular certificate file", resolved)
+	}
+	b, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return nil, fmt.Errorf("no PEM certificate in %s", resolved)
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+// sameNameSet compares two name lists as lowercased sets.
+func sameNameSet(a, b []string) bool {
+	set := func(l []string) map[string]struct{} {
+		m := make(map[string]struct{}, len(l))
+		for _, n := range l {
+			m[strings.ToLower(n)] = struct{}{}
+		}
+		return m
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for n := range sa {
+		if _, ok := sb[n]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // lineageDirFromCertPath strips /fullchain.pem off a certbot
