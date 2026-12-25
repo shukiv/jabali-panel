@@ -82,9 +82,12 @@ settings as the site units.
 
 - **No hosting account is a member of group www-data.** `user.create`
   leaves the account out of it (#430), and so does a restore that makes the
-  account again on a new host. No code adds an account to www-data: a Go test
-  scans the agent's code, and `install/tests/test_fpm_socket_units.sh`
-  checks that install.sh adds only the panel user.
+  account again on a new host. A Go test checks that no agent command adds an
+  account to www-data by name (`useradd -G`, `usermod -aG`, `gpasswd -a`,
+  `adduser`, `groupmems -a`), and `install/tests/test_fpm_socket_units.sh`
+  checks that install.sh adds only the panel user. Group memberships a system
+  restore copies from a backup are a separate step and are not covered by
+  that scan.
 - **The phpMyAdmin/Adminer pool keeps its exec lockdown and root-owned
   docroots.** Moving it to socket units changes only how its master gets its
   socket. `install/tests/test_pma_pool_exec_lockdown.sh` pins the lockdown.

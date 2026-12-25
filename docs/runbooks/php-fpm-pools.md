@@ -353,3 +353,5 @@ auditd and on one without, each updated from the previous stable release:
    again.
 8. A PHP 7.4 pool and a PHP 8.5 pool serve. A pool restarted before the agent
    moved it serves. After the rollback above, the older release serves.
+9. On the host with AppArmor, a pool with about 200 sites starts and serves
+   every site, and the audit log shows no denial for `fpm-listen-fds`.
