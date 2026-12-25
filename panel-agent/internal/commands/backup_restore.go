@@ -269,6 +269,41 @@ type backupRestoreParams struct {
 	// (recon mode). Default true → home+db are applied onto the live
 	// system before the call returns.
 	ApplyStaged *bool `json:"apply_staged,omitempty"`
+	// The confinement params of backup.restore_from_tar (mode, allowed_*,
+	// foreign_*, owned_*, keep_existing, skip_postgres) are read by
+	// restoreEnforcementFromParams, so the field list lives in one place.
+	// Absent: this server's own disaster recovery, unconfined.
+}
+
+// restoreEnforcementFromParams reads the confinement params of raw: the same
+// ones backup.restore_from_tar takes. None is this server's own disaster
+// recovery. mode=upload confines a repository another server built, such as a
+// Jabali-to-Jabali migration, like an uploaded backup file; any other mode is
+// refused (tenant restores go through backup.restore_from_tar).
+func restoreEnforcementFromParams(raw json.RawMessage, targetUsername string) (restoreEnforcement, error) {
+	var cp backupRestoreFromTarParams
+	if err := json.Unmarshal(raw, &cp); err != nil {
+		return restoreEnforcement{}, bkInvalidArg("malformed JSON body")
+	}
+	enf := cp.enforcement()
+	switch {
+	case enf.Mode == "":
+		if enf.AllowedDBNames != nil || enf.AllowedMailDomains != nil || enf.ForeignDBNames != nil ||
+			enf.OwnedDockerSlugs != nil || enf.ForeignDockerSlugs != nil {
+			return restoreEnforcement{}, bkInvalidArg("confinement lists need mode=upload")
+		}
+	case enf.upload():
+		if targetUsername == "" {
+			return restoreEnforcement{}, bkInvalidArg("mode=upload requires target_username")
+		}
+		if enf.AllowedDBNames == nil || enf.ForeignDBNames == nil || enf.AllowedMailDomains == nil ||
+			enf.OwnedDockerSlugs == nil || enf.ForeignDockerSlugs == nil {
+			return restoreEnforcement{}, bkInvalidArg("mode=upload requires allowed_db_names, foreign_db_names, allowed_mail_domains, owned_docker_slugs and foreign_docker_slugs (may be empty, not null)")
+		}
+	default:
+		return restoreEnforcement{}, bkInvalidArg("mode must be empty or upload")
+	}
+	return enf, nil
 }
 
 type backupRestoreResult struct {
@@ -295,6 +330,9 @@ type backupRestoreResult struct {
 	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded
 	// (GH #1993); the panel grants each database user it has on them again.
 	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
+	// UploadConfinementEnforced echoes that the restore ran in mode=upload.
+	// A caller that asked for it refuses a reply without it.
+	UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
 }
 
 type backupRestoreStage struct {
@@ -324,6 +362,11 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	// what every other backup handler does.
 	if req.TargetUsername != "" && !backupUsernameRE.MatchString(req.TargetUsername) {
 		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	}
+
+	enf, eerr := restoreEnforcementFromParams(raw, req.TargetUsername)
+	if eerr != nil {
+		return nil, eerr
 	}
 
 	if err := ensureRestoreStaging(); err != nil {
@@ -362,7 +405,7 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 		return nil, bkInternal("parse manifest", err)
 	}
 
-	out := backupRestoreResult{JobID: req.JobID, User: manifest.User}
+	out := backupRestoreResult{JobID: req.JobID, User: manifest.User, UploadConfinementEnforced: enf.upload()}
 
 	// Pull the metadata.json bytes from the stage=meta snapshot up
 	// front so the CLI can apply panel_state rows even when the live
@@ -422,9 +465,14 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	if req.ApplyStaged != nil {
 		apply = *req.ApplyStaged
 	}
+	if enf.upload() {
+		enf.DBPrefix = req.TargetUsername + "_"
+		enf.ServerLevelDockerSlugs, enf.DockerMetadataMissing = serverLevelDockerSlugs(out.Metadata)
+		enf.Claims = &restoreClaims{}
+	}
 	if apply {
 		stagingRoot := filepath.Join(restoreStagingRoot(), req.JobID)
-		applied, warnings, pgDBs := applyAccountRestoreReporting(ctx, stagingRoot, req.TargetUsername, manifest.User, manifest.Stages, out.Stages, restoreEnforcement{})
+		applied, warnings, pgDBs := applyAccountRestoreReporting(ctx, stagingRoot, req.TargetUsername, manifest.User, manifest.Stages, out.Stages, enf)
 		out.RestoredPostgresDBs = pgDBs
 		out.Applied = applied
 		out.Warnings = warnings
@@ -524,6 +572,20 @@ func applyAccountRestoreReporting(
 	return applied, warnings, append([]string{}, enf.Report.PostgresDatabases...)
 }
 
+// restoreMinUID is the lowest uid a restored account may keep from the backup
+// (login.defs UID_MIN); lower ones are system accounts.
+const restoreMinUID = 1000
+
+// restoreSourceUID is the uid useradd should give a recreated account, or 0
+// to let it pick. An upload-mode restore never takes the file's uid (whoever
+// made the file chose it), and no mode takes one below UID_MIN.
+func restoreSourceUID(u backup.ManifestUser, username string, enf restoreEnforcement) uint32 {
+	if enf.upload() || u.Username != username || u.UIDAtSource < restoreMinUID {
+		return 0
+	}
+	return u.UIDAtSource
+}
+
 func applyAccountRestore(
 	ctx context.Context,
 	stagingRoot, username string,
@@ -565,8 +627,9 @@ func applyAccountRestore(
 			"--shell", "/bin/bash",
 			"--no-create-home", // home dir comes from the home stage rsync
 		}
-		if manifestUser.UIDAtSource != 0 && manifestUser.Username == username {
-			args = append(args, "--uid", strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10))
+		sourceUID := restoreSourceUID(manifestUser, username, enf)
+		if sourceUID != 0 {
+			args = append(args, "--uid", strconv.FormatUint(uint64(sourceUID), 10))
 		}
 		args = append(args, username)
 		cmd := execCommandContext(ctx, "useradd", args...)
@@ -576,8 +639,8 @@ func applyAccountRestore(
 			return applied, warnings
 		}
 		uidLabel := "system-picked"
-		if manifestUser.UIDAtSource != 0 {
-			uidLabel = strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10)
+		if sourceUID != 0 {
+			uidLabel = strconv.FormatUint(uint64(sourceUID), 10)
 		}
 		warnings = append(warnings,
 			fmt.Sprintf("system user %q created (uid=%s, DR mode)", username, uidLabel))
@@ -768,6 +831,13 @@ func applyAccountRestore(
 			if !restoreDBNameRe.MatchString(db) {
 				warnings = append(warnings,
 					fmt.Sprintf("db: manifest name %q rejected (not a valid identifier)", db))
+				continue
+			}
+			// A restore never writes this server's own databases, whatever the
+			// mode: the name comes from a manifest another server built.
+			if dbreserve.Database(db) {
+				warnings = append(warnings,
+					fmt.Sprintf("db %q: not restored: it is one of this server's own databases", db))
 				continue
 			}
 			// GH #1408: a tenant self-restore may only load databases the caller

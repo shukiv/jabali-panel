@@ -19,6 +19,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
@@ -268,6 +269,9 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 // with none, to the database's holder role (see pgHolderRole). Each of
 // grantRoles gets the access db.postgres.grant gives.
 func pgLoadScoped(ctx context.Context, db string, f *os.File, ownerRole string, grantRoles []string) *agentwire.AgentError {
+	if dbreserve.Database(db) {
+		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("refusing to load %q: it is one of this server's own databases", db)}
+	}
 	// Refuse to start loading when the PG data filesystem is already under the
 	// host reserve floor (mirrors db.restore's /var/lib/mysql check).
 	if err := checkHostReserve("/var/lib/postgresql", 0); err != nil {

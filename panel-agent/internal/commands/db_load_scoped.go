@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 )
 
 // JAB-239: tenant SQL restores used to pipe the dump straight into the
@@ -105,6 +107,9 @@ func (s *definerRewritingReader) Read(p []byte) (int, error) {
 // provisionScopedShadow creates (or re-keys) the db-scoped restore account
 // and grants it the one database.
 func provisionScopedShadow(ctx context.Context, dbName, shadow, pwd string) error {
+	if dbreserve.Database(dbName) {
+		return fmt.Errorf("refusing to load %q: it is one of this server's own databases", dbName)
+	}
 	// Hex-only password, regex-validated db name — the interpolated
 	// statements can't break out of their quoting. ALTER re-randomizes
 	// the password on every restore, so even a captured credential is
@@ -153,6 +158,9 @@ func mariadbRoot(ctx context.Context, stmt string) error {
 // The target database must exist; the callers' reset/create preludes
 // handle that.
 func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) error {
+	if dbreserve.Database(dbName) {
+		return fmt.Errorf("refusing to load %q: it is one of this server's own databases", dbName)
+	}
 	shadow := scopedShadowUser(dbName)
 	pb := make([]byte, 18)
 	if _, err := rand.Read(pb); err != nil {
