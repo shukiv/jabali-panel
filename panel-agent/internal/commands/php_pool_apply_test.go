@@ -315,8 +315,10 @@ func TestPerUserFPMConfig(t *testing.T) {
 	}
 
 	contentStr := string(content)
-	if !strings.Contains(contentStr, "pid = /run/php/jabali-testuser/fpm.pid") {
-		t.Errorf("config missing pid directive")
+	// No PID file: systemd tracks the master, and the master runs in the
+	// foreground.
+	if strings.Contains(contentStr, "pid =") {
+		t.Errorf("config has a pid directive:\n%s", contentStr)
 	}
 	if !strings.Contains(contentStr, "error_log = /var/log/php-fpm-testuser.log") {
 		t.Errorf("config missing error_log directive")
@@ -427,8 +429,8 @@ func TestPoolHelpersSlugKeyed(t *testing.T) {
 		t.Fatalf("slug fpm conf not created: %v", err)
 	}
 	cs := string(conf)
-	if !strings.Contains(cs, "pid = /run/php/jabali-alice-php8.2/fpm.pid") {
-		t.Errorf("pid not slug-keyed: %s", cs)
+	if strings.Contains(cs, "pid =") {
+		t.Errorf("slug master config has a pid directive: %s", cs)
 	}
 	if !strings.Contains(cs, "include=/etc/php/8.2/fpm/pool.d/jabali-alice-php8.2.conf") {
 		t.Errorf("include not slug-keyed: %s", cs)

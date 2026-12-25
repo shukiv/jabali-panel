@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -105,6 +107,8 @@ func TestDetectFPMMastersDown(t *testing.T) {
 		return ""
 	}
 
+	stubFPMSocketDiag(t, "")
+
 	broken, detail, err := detectFPMMastersDown(repairCtx{})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -132,8 +136,79 @@ func TestDetectFPMMastersDown_AllHealthy(t *testing.T) {
 	fpmDiagShow = func(unit string) (string, error) {
 		return "ActiveState=active\nSubState=running\nResult=success\nNRestarts=0\nInvocationID=aaa\n", nil
 	}
+	stubFPMSocketDiag(t, "", "alice")
 	broken, _, err := detectFPMMastersDown(repairCtx{})
 	if err != nil || broken {
 		t.Fatalf("expected healthy (broken=false, no err), got broken=%v err=%v", broken, err)
+	}
+}
+
+// stubFPMSocketDiag fakes the failed-socket list and puts the pools in
+// onSockets on socket units (a pin and a sockets.conf each).
+func stubFPMSocketDiag(t *testing.T, failed string, onSockets ...string) {
+	t.Helper()
+	origFailed, origPin, origSystemd := fpmDiagListFailedSockets, fpmDiagPinDir, fpmDiagSystemdDir
+	t.Cleanup(func() {
+		fpmDiagListFailedSockets, fpmDiagPinDir, fpmDiagSystemdDir = origFailed, origPin, origSystemd
+	})
+	fpmDiagListFailedSockets = func() (string, error) { return failed, nil }
+	fpmDiagPinDir, fpmDiagSystemdDir = t.TempDir(), t.TempDir()
+	for _, slug := range onSockets {
+		writeFPMPin(t, slug)
+		dir := filepath.Join(fpmDiagSystemdDir, "jabali-fpm@"+slug+".service.d")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sockets.conf"), []byte("[Service]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func writeFPMPin(t *testing.T, slug string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(fpmDiagPinDir, slug), []byte("8.4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed pool socket and a pool still binding its own sockets are reported,
+// even when every master runs.
+func TestDetectFPMMastersDown_SocketProblems(t *testing.T) {
+	origList, origShow := fpmDiagListMasters, fpmDiagShow
+	defer func() { fpmDiagListMasters, fpmDiagShow = origList, origShow }()
+	fpmDiagListMasters = func() (string, error) {
+		return "jabali-fpm@alice.service loaded active running Jabali PHP-FPM (alice)\n" +
+			"jabali-fpm@carol.service loaded active running Jabali PHP-FPM (carol)\n", nil
+	}
+	fpmDiagShow = func(string) (string, error) {
+		return "ActiveState=active\nSubState=running\nResult=success\nNRestarts=0\n", nil
+	}
+	stubFPMSocketDiag(t,
+		"jabali-fpm-site-alice-01arz3ndektsv4rrffq69g5fav.socket loaded failed failed PHP-FPM socket of site\n"+
+			"other.socket loaded failed failed Not a pool socket\n",
+		"alice")
+	writeFPMPin(t, "carol")
+	if err := os.Mkdir(filepath.Join(fpmDiagPinDir, "not-a-pin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	broken, detail, err := detectFPMMastersDown(repairCtx{})
+	if err != nil || !broken {
+		t.Fatalf("broken=%v err=%v, want broken; detail=%q", broken, err, detail)
+	}
+	for _, want := range []string{
+		"2 PHP-FPM pool problem(s)",
+		"jabali-fpm-site-alice-01arz3ndektsv4rrffq69g5fav.socket [failed]",
+		"jabali-fpm@carol.service — its master binds its own sockets",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+	for _, unwanted := range []string{"other.socket", "not-a-pin", "jabali-fpm@alice.service"} {
+		if strings.Contains(detail, unwanted) {
+			t.Errorf("detail names %q:\n%s", unwanted, detail)
+		}
 	}
 }
