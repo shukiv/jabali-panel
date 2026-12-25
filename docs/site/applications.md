@@ -79,6 +79,10 @@ When a Python app is created, or its `requirements.txt` changes, the panel build
 - Restarting the agent stops a build that is running; the next pass starts it again, and pip keeps what it already installed.
 - The build runs in the account's slice, under its package's CPU, memory and task limits, like the app itself (see [Resource limits](./resource-limits.md)). Each step (`python -m venv`, each `pip install`, and each step of a framework's first setup) runs in a scope of its own, `jabali-app-build-<app id>-<n>.scope`, which is stopped when the step ends: nothing a build starts keeps running after it.
 
+## Python and Node.js apps — what they can't reach
+
+Python and Node.js apps can't see the PHP socket directory (`/run/php`), or the system D-Bus socket. After the update that added this, each app restarts once.
+
 ## Python apps — sic
 
 The Python Apps catalog includes **sic**, a community link
