@@ -50,7 +50,10 @@ including those with NULL kratos_identity_id (disaster recovery):
   3. Relink the panel row's kratos_identity_id to the new UUID via the
      same compensating-transaction plumbing used by M20 user-create.
      If the relink fails, the newly-created Kratos identity is deleted
-     so the rebuild stays atomic per user.
+     so the rebuild stays atomic per user. An existing identity that
+     already holds the account's username is reused only when no other
+     account uses it; it then gets the new temporary password and its
+     open sessions end. It is never deleted.
   4. Generate a one-click recovery link for that identity and append a
      row to the CSV output (email, new_kratos_id, recovery_link).
 
@@ -238,12 +241,27 @@ func rebuildOne(ctx context.Context, kc *kratosclient.Client, users repository.U
 	}
 
 	newID, err := kc.CreateIdentityWithPassword(ctx, traits, tempHash)
-	// 409 conflict with a recoverable id: reuse the existing
-	// identity. Happens when a previous destroy + remigration left
-	// an orphan Kratos row + the panel-side users.kratos_identity_id
-	// went NULL. Operator output stays "ok" because the user can
-	// still recover via the link below.
-	if errors.Is(err, kratosclient.ErrIdentityExisted) && newID != "" {
+	// 409 conflict: the identity holding this username exists (a previous
+	// destroy + remigration left an orphan Kratos row and the panel-side
+	// users.kratos_identity_id went NULL). Reuse it only when no other panel
+	// account is linked to it; it then gets the temp password and its
+	// sessions end. Nothing is ever deleted for a reused identity.
+	reused := errors.Is(err, kratosclient.ErrIdentityExisted) && newID != ""
+	if reused {
+		owner, oErr := users.FindByKratosIdentityID(ctx, newID)
+		switch {
+		case oErr == nil && owner != nil && owner.ID != u.ID:
+			fmt.Fprintf(os.Stderr, "  ! %s: the identity holding username %s belongs to another account (%s); not reused\n",
+				u.Email, traits.Username, owner.ID)
+			return statusLinkFailed, "", ""
+		case oErr != nil && !errors.Is(oErr, repository.ErrNotFound):
+			fmt.Fprintf(os.Stderr, "  ! %s: checking the existing identity's account failed: %v\n", u.Email, oErr)
+			return statusProbeFailed, "", ""
+		}
+		if aErr := kc.AdoptIdentity(ctx, newID, tempHash, traits); aErr != nil {
+			fmt.Fprintf(os.Stderr, "  ! %s: AdoptIdentity: %v\n", u.Email, aErr)
+			return statusCreateFailed, "", ""
+		}
 		fmt.Fprintf(os.Stderr, "  ~ %s: existing Kratos identity reused (%s)\n", u.Email, newID)
 		err = nil
 	}
@@ -253,6 +271,10 @@ func rebuildOne(ctx context.Context, kc *kratosclient.Client, users repository.U
 	}
 
 	if err := users.LinkKratosIdentity(ctx, u.ID, newID); err != nil {
+		if reused {
+			fmt.Fprintf(os.Stderr, "  ! %s: LinkKratosIdentity: %v (the existing identity %s was left as it is)\n", u.Email, err, newID)
+			return statusLinkFailed, "", ""
+		}
 		// Relink failed — roll back the Kratos-side create so the next
 		// run doesn't leave a duplicate identity for this email.
 		delCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

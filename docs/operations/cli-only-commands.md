@@ -12,7 +12,7 @@ documented rather than mistaken for an oversight, and flags the few worth a GUI.
 |---|---|---|
 | `admin backfill-usernames` | `backfill_usernames_cmd.go` | One-time data backfill; idempotent but bulk-mutating. |
 | `admin purge-orphan-identities` | `purge_orphan_identities_cmd.go` | Destructive Kratos identity GC; run after a manual cleanup. |
-| `admin rebuild-kratos` | `kratos_rebuild_cmd.go` | Disaster recovery — reprovisions the identity store. |
+| `admin rebuild-kratos` | `kratos_rebuild_cmd.go` | Disaster recovery — reprovisions the identity store. An existing identity that holds the account's username is reused only when no other account uses it; it then gets the new temporary password and its open sessions end. |
 | `admin relabel-identifiers` | `relabel_identifiers_cmd.go` | One-time identifier migration. |
 | `admin slice-cutover` | `admin_slice_cutover.go` | FPM master→per-user-slice cutover; masks distro units. Run `--dry-run` first. |
 | `sso rotate-key` | `sso_rotate_key.go` | Rotates SSO signing key material + reloads; needs careful rollback. |

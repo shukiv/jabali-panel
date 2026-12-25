@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
@@ -21,6 +24,9 @@ type fakeRebuildUserRepo struct {
 	linkErr     error
 	linkedNew   map[string]string // userID → new kratos UUID, for assertions
 	linkAttempt int
+	// owners maps a Kratos identity id to the panel user linked to it.
+	owners   map[string]*models.User
+	ownerErr error
 }
 
 func (f *fakeRebuildUserRepo) LinkKratosIdentity(_ context.Context, userID, kratosID string) error {
@@ -46,7 +52,13 @@ func (*fakeRebuildUserRepo) FindByEmail(context.Context, string) (*models.User, 
 func (*fakeRebuildUserRepo) FindByUsername(context.Context, string) (*models.User, error) {
 	return nil, repository.ErrNotFound
 }
-func (*fakeRebuildUserRepo) FindByKratosIdentityID(context.Context, string) (*models.User, error) {
+func (f *fakeRebuildUserRepo) FindByKratosIdentityID(_ context.Context, id string) (*models.User, error) {
+	if f.ownerErr != nil {
+		return nil, f.ownerErr
+	}
+	if u, ok := f.owners[id]; ok {
+		return u, nil
+	}
 	return nil, repository.ErrNotFound
 }
 func (*fakeRebuildUserRepo) FindByIDs(context.Context, []string) ([]models.User, error) {
@@ -56,7 +68,9 @@ func (*fakeRebuildUserRepo) List(context.Context, repository.ListOptions) ([]mod
 	return nil, 0, nil
 }
 func (*fakeRebuildUserRepo) Update(context.Context, *models.User) error { return nil }
-func (*fakeRebuildUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error { return nil }
+func (*fakeRebuildUserRepo) UpdateComposerChannel(ctx context.Context, id string, channel *string) error {
+	return nil
+}
 
 func (*fakeRebuildUserRepo) UpdateCLIPHPVersion(context.Context, string, *string) error {
 	return nil
@@ -83,6 +97,8 @@ type fakeKratos struct {
 	codeHandler     http.HandlerFunc
 	deleteHandler   http.HandlerFunc
 	getHandler      http.HandlerFunc
+	patchHandler    http.HandlerFunc
+	listHandler     http.HandlerFunc
 }
 
 func newFakeKratosServer(fk *fakeKratos) *httptest.Server {
@@ -102,6 +118,14 @@ func newFakeKratosServer(fk *fakeKratos) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"recovery_link":"https://panel.example/recover?token=xyz","recovery_code":"xyz"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/identities" && fk.listHandler != nil:
+			fk.listHandler(w, r)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/admin/identities/"):
+			if fk.patchHandler != nil {
+				fk.patchHandler(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"x"}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/admin/identities/"):
 			if fk.deleteHandler != nil {
 				fk.deleteHandler(w, r)
@@ -380,4 +404,145 @@ func (r *fakeRebuildUserRepo) UpdateUsername(context.Context, string, string) er
 
 func (f *fakeRebuildUserRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
+}
+
+// reusedFake is a Kratos where the create conflicts and the username lookup
+// finds one identity ("orphan-id"). It records every identity DELETE (not the
+// sessions one), the PATCH body and the sessions revokes.
+type reusedFake struct {
+	fakeKratos
+	mu            sync.Mutex
+	identityDels  []string
+	sessionDels   []string
+	patchBody     string
+	patchStatus   int
+	foundUsername string
+}
+
+func newReusedFake() (*reusedFake, *httptest.Server) {
+	rf := &reusedFake{foundUsername: "alice"}
+	rf.identityHandler = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusConflict) }
+	rf.listHandler = func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "orphan-id", "traits": map[string]any{"email": "shared@example.com", "username": rf.foundUsername}}})
+	}
+	rf.patchHandler = func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		rf.mu.Lock()
+		rf.patchBody = string(b)
+		rf.mu.Unlock()
+		if rf.patchStatus != 0 {
+			w.WriteHeader(rf.patchStatus)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"orphan-id"}`))
+	}
+	rf.deleteHandler = func(w http.ResponseWriter, r *http.Request) {
+		rf.mu.Lock()
+		defer rf.mu.Unlock()
+		id := strings.TrimPrefix(r.URL.Path, "/admin/identities/")
+		if strings.HasSuffix(id, "/sessions") {
+			rf.sessionDels = append(rf.sessionDels, strings.TrimSuffix(id, "/sessions"))
+		} else {
+			rf.identityDels = append(rf.identityDels, id)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+	return rf, newFakeKratosServer(&rf.fakeKratos)
+}
+
+func aliceUser() *models.User {
+	name := "alice"
+	return &models.User{ID: "u-alice", Email: "shared@example.com", Username: &name}
+}
+
+func TestRebuildOne_ReusedIdentityOwnedByAnotherRowIsNotTouched(t *testing.T) {
+	t.Parallel()
+	rf, srv := newReusedFake()
+	defer srv.Close()
+	kc := kratosclient.NewClient(srv.URL, srv.URL)
+	users := &fakeRebuildUserRepo{owners: map[string]*models.User{"orphan-id": {ID: "u-other"}}}
+
+	status, newID, _ := rebuildOne(context.Background(), kc, users, aliceUser(), "1h")
+
+	if status != statusLinkFailed || newID != "" {
+		t.Fatalf("status=%q newID=%q, want link_failed and no id", status, newID)
+	}
+	if len(rf.identityDels) != 0 || rf.patchBody != "" || len(rf.sessionDels) != 0 {
+		t.Fatalf("another account's identity was touched: deletes=%v patch=%q sessions=%v", rf.identityDels, rf.patchBody, rf.sessionDels)
+	}
+	if users.linkAttempt != 0 {
+		t.Fatalf("row relinked %d times", users.linkAttempt)
+	}
+}
+
+func TestRebuildOne_ReusedOrphanGetsPasswordAndSessionsRevoked(t *testing.T) {
+	t.Parallel()
+	rf, srv := newReusedFake()
+	defer srv.Close()
+	kc := kratosclient.NewClient(srv.URL, srv.URL)
+	users := &fakeRebuildUserRepo{}
+
+	status, newID, temp := rebuildOne(context.Background(), kc, users, aliceUser(), "1h")
+
+	if status != statusOK || newID != "orphan-id" || temp == "" {
+		t.Fatalf("status=%q newID=%q temp=%q, want ok/orphan-id/temp password", status, newID, temp)
+	}
+	if !strings.Contains(rf.patchBody, "hashed_password") || !strings.Contains(rf.patchBody, `"/traits"`) {
+		t.Fatalf("patch %q should set the traits and the temp password hash", rf.patchBody)
+	}
+	if len(rf.sessionDels) != 1 || rf.sessionDels[0] != "orphan-id" {
+		t.Fatalf("sessions revoked for %v, want [orphan-id]", rf.sessionDels)
+	}
+	if users.linkedNew["u-alice"] != "orphan-id" {
+		t.Fatalf("row not linked: %v", users.linkedNew)
+	}
+}
+
+func TestRebuildOne_ReusedIdentityAdoptFailureIsCreateFailed(t *testing.T) {
+	t.Parallel()
+	rf, srv := newReusedFake()
+	defer srv.Close()
+	rf.patchStatus = http.StatusBadRequest
+	kc := kratosclient.NewClient(srv.URL, srv.URL)
+	users := &fakeRebuildUserRepo{}
+
+	status, _, _ := rebuildOne(context.Background(), kc, users, aliceUser(), "1h")
+
+	if status != statusCreateFailed {
+		t.Fatalf("status=%q, want create_failed", status)
+	}
+	if len(rf.sessionDels) != 0 || users.linkAttempt != 0 || len(rf.identityDels) != 0 {
+		t.Fatalf("sessions=%v links=%d deletes=%v, want nothing after a rejected patch", rf.sessionDels, users.linkAttempt, rf.identityDels)
+	}
+}
+
+func TestRebuildOne_ReusedIdentityOwnerLookupErrorIsProbeFailed(t *testing.T) {
+	t.Parallel()
+	rf, srv := newReusedFake()
+	defer srv.Close()
+	kc := kratosclient.NewClient(srv.URL, srv.URL)
+	users := &fakeRebuildUserRepo{ownerErr: errors.New("db down")}
+
+	status, _, _ := rebuildOne(context.Background(), kc, users, aliceUser(), "1h")
+
+	if status != statusProbeFailed || rf.patchBody != "" {
+		t.Fatalf("status=%q patch=%q, want probe_failed and no patch", status, rf.patchBody)
+	}
+}
+
+func TestRebuildOne_ReusedIdentityLinkFailureDoesNotDeleteIt(t *testing.T) {
+	t.Parallel()
+	rf, srv := newReusedFake()
+	defer srv.Close()
+	kc := kratosclient.NewClient(srv.URL, srv.URL)
+	users := &fakeRebuildUserRepo{linkErr: repository.ErrConflict}
+
+	status, _, _ := rebuildOne(context.Background(), kc, users, aliceUser(), "1h")
+
+	if status != statusLinkFailed {
+		t.Fatalf("status=%q, want link_failed", status)
+	}
+	if len(rf.identityDels) != 0 {
+		t.Fatalf("a reused identity was deleted on link failure: %v", rf.identityDels)
+	}
 }
