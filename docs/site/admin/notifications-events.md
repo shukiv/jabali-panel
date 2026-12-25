@@ -29,6 +29,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 
 | Event | Severity | On by default | What it means |
 |---|---|---|---|
+| `webmail.branding.too_large` | warning | yes | Webmail branding too large. Webmail's branding is too large to apply: the branding of the largest accounts is left out until it fits. The account owners and the administrator are told once. |
 | `cert.renew.fail` | error | yes | SSL renewal failed. ACME renewal failed — issued via panel certbot. Action usually required. |
 | `cert.renew.ok` | info | no | SSL renewal succeeded. ACME renewal completed. Informational confirmation. |
 | `domain.expiry.7d` | warning | yes | SSL cert expiring in 7 days. Cert crosses the 7-day pre-expiry window without a fresh renewal. |
