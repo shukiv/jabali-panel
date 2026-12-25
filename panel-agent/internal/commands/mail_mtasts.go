@@ -116,6 +116,10 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 			Message: fmt.Sprintf("chmod policy: %v", err)}
 	}
 	vhostPath := filepath.Join(mtaStsSitesAvail, p.Domain+"-mta-sts.conf")
+	// Remember what is there, so a failed nginx test puts it back instead of
+	// leaving a vhost that breaks every later nginx test and reload.
+	prevVhost, prevErr := os.ReadFile(vhostPath)
+	hadPrev := prevErr == nil
 	vhost := renderMTAStsVhost(p.Domain, domDir, p.SSLCert, p.SSLKey)
 	if err := atomicWrite(vhostPath, vhost); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
@@ -126,13 +130,24 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 			Message: fmt.Sprintf("chmod vhost: %v", err)}
 	}
 	enabledLink := filepath.Join(mtaStsSitesEnabl, p.Domain+"-mta-sts.conf")
-	if _, err := os.Lstat(enabledLink); os.IsNotExist(err) {
+	_, linkErr := os.Lstat(enabledLink)
+	createdLink := os.IsNotExist(linkErr)
+	if createdLink {
 		if err := os.Symlink(vhostPath, enabledLink); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 				Message: fmt.Sprintf("symlink: %v", err)}
 		}
 	}
 	if err := nginxTestAndReload(ctx); err != nil {
+		if hadPrev {
+			_ = atomicWrite(vhostPath, string(prevVhost))
+			_ = os.Chmod(vhostPath, 0o644)
+		} else {
+			_ = os.Remove(vhostPath)
+			if createdLink {
+				_ = os.Remove(enabledLink)
+			}
+		}
 		return nil, err
 	}
 	return mtaStsApplyResponse{OK: true, PolicyPath: policyPath, VhostPath: vhostPath}, nil
