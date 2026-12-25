@@ -98,12 +98,22 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	domDir := filepath.Join(mtaStsRoot, p.Domain)
 	wkDir := filepath.Join(domDir, ".well-known")
+	policyPath := filepath.Join(wkDir, "mta-sts.txt")
+	policyBody := renderMTAStsPolicy(p.Mode, p.MaxAge, p.MXHost)
+	vhostPath := filepath.Join(mtaStsSitesAvail, p.Domain+"-mta-sts.conf")
+	enabledLink := filepath.Join(mtaStsSitesEnabl, p.Domain+"-mta-sts.conf")
+	vhost := renderMTAStsVhost(p.Domain, domDir, p.SSLCert, p.SSLKey)
+	// Write-if-changed: the panel re-applies every MTA-STS domain after a
+	// restart to learn which certificate each site names. When the policy,
+	// the vhost and the enabled link are all as rendered, nothing is written
+	// and nginx is neither tested nor reloaded.
+	if mtaStsApplyUnchanged(policyPath, policyBody, vhostPath, vhost, enabledLink) {
+		return mtaStsApplyResponse{OK: true, PolicyPath: policyPath, VhostPath: vhostPath}, nil
+	}
 	if err := os.MkdirAll(wkDir, 0o755); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("mkdir %s: %v", wkDir, err)}
 	}
-	policyPath := filepath.Join(wkDir, "mta-sts.txt")
-	policyBody := renderMTAStsPolicy(p.Mode, p.MaxAge, p.MXHost)
 	if err := atomicWrite(policyPath, policyBody); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("write policy: %v", err)}
@@ -115,12 +125,10 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("chmod policy: %v", err)}
 	}
-	vhostPath := filepath.Join(mtaStsSitesAvail, p.Domain+"-mta-sts.conf")
 	// Remember what is there, so a failed nginx test puts it back instead of
 	// leaving a vhost that breaks every later nginx test and reload.
 	prevVhost, prevErr := os.ReadFile(vhostPath)
 	hadPrev := prevErr == nil
-	vhost := renderMTAStsVhost(p.Domain, domDir, p.SSLCert, p.SSLKey)
 	if err := atomicWrite(vhostPath, vhost); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("write vhost: %v", err)}
@@ -129,7 +137,6 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
 			Message: fmt.Sprintf("chmod vhost: %v", err)}
 	}
-	enabledLink := filepath.Join(mtaStsSitesEnabl, p.Domain+"-mta-sts.conf")
 	_, linkErr := os.Lstat(enabledLink)
 	createdLink := os.IsNotExist(linkErr)
 	if createdLink {
@@ -151,6 +158,24 @@ func mailMTAStsApplyHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	return mtaStsApplyResponse{OK: true, PolicyPath: policyPath, VhostPath: vhostPath}, nil
+}
+
+// mtaStsApplyUnchanged reports whether the policy file and the vhost hold
+// exactly the rendered bytes and the enabled entry is a symlink to the vhost.
+// Existence alone is not enough: a stray regular file or a link elsewhere is
+// not "unchanged".
+func mtaStsApplyUnchanged(policyPath, policyBody, vhostPath, vhost, enabledLink string) bool {
+	if got, err := os.ReadFile(policyPath); err != nil || string(got) != policyBody {
+		return false
+	}
+	if got, err := os.ReadFile(vhostPath); err != nil || string(got) != vhost {
+		return false
+	}
+	if fi, err := os.Lstat(enabledLink); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Readlink(enabledLink)
+	return err == nil && target == vhostPath
 }
 
 func mailMTAStsDisableHandler(ctx context.Context, raw json.RawMessage) (any, error) {

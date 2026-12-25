@@ -142,15 +142,16 @@ func (r *Reconciler) sweepMTAStsSite(ctx context.Context, site string, hasRow fu
 	return true
 }
 
-// mtaStsCertMoved reports whether the domain's MTA-STS site, applied by this
-// process, was rendered with a certificate path other than the domain's
-// current one. A site applied before this process started has no recorded
-// path and is left alone (no nginx reload in the steady state).
+// mtaStsCertMoved reports whether the domain's MTA-STS site was rendered with
+// a certificate path other than the domain's current one. A site applied
+// before this process started has no recorded path: it is applied once more,
+// which records the path. The agent leaves an unchanged site alone (no nginx
+// test or reload), so a restart costs one agent call per MTA-STS domain.
 func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain) bool {
-	v, ok := r.mtaStsCertPaths.Load(domain.ID)
-	if !ok || r.sslCerts == nil {
+	if r.sslCerts == nil {
 		return false
 	}
+	v, known := r.mtaStsCertPaths.Load(domain.ID)
 	cert, err := r.sslCerts.FindByDomainID(ctx, domain.ID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return false
@@ -162,6 +163,9 @@ func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain)
 		r.disableMTASts(ctx, domain)
 		domain.MTASTSAppliedId = 0
 		return false
+	}
+	if !known {
+		return true
 	}
 	return *cert.CertPath != v.(string)
 }

@@ -77,10 +77,45 @@ func TestReconcileMTASts_NoOpWhenAlreadyApplied(t *testing.T) {
 	}
 	dom := &models.Domain{ID: "dom1", Name: "example.com", MTASTSEnabled: true, MTASTSId: 100, MTASTSAppliedId: 100}
 	dr.domains["dom1"] = dom
+	r.mtaStsCertPaths.Store("dom1", certPath) // applied by this process, same path
 
 	r.reconcileMTAStsForDomain(context.Background(), dom)
 
-	assert.Empty(t, ag.calls, "no dispatch when applied_id == mta_sts_id")
+	assert.Empty(t, ag.calls, "no dispatch when applied_id == mta_sts_id and the path is unchanged")
+}
+
+// A site applied before this process started has no recorded path: it is
+// applied once more (the agent leaves an unchanged site alone), which seeds
+// the map, and the next pass dispatches nothing.
+func TestReconcileMTASts_EmptyMapAppliesOnceAfterRestart(t *testing.T) {
+	r, dr, sc, _, ag := mtaStsReconcilerForTest(t)
+	certPath, keyPath := "/new.pem", "/k.pem"
+	sc.byDomain["dom1"] = &models.SSLCertificate{
+		ID: "ssl1", DomainID: "dom1", Status: models.SSLStatusIssued,
+		CertPath: &certPath, KeyPath: &keyPath,
+	}
+	dom := &models.Domain{ID: "dom1", Name: "example.com", MTASTSEnabled: true, MTASTSId: 100, MTASTSAppliedId: 100}
+	dr.domains["dom1"] = dom
+
+	r.reconcileMTAStsForDomain(context.Background(), dom)
+	require.Len(t, ag.calls, 1)
+	assert.Equal(t, "mail.mtasts.apply", ag.calls[0].Command)
+	assert.Equal(t, "/new.pem", ag.calls[0].Params["ssl_cert"], "re-rendered with the current certificate path")
+
+	r.reconcileMTAStsForDomain(context.Background(), dom)
+	assert.Len(t, ag.calls, 1, "the map is seeded: no further dispatch")
+}
+
+// After a restart, a domain whose certificate is gone has its site taken down
+// rather than left naming a missing file.
+func TestReconcileMTASts_EmptyMapAndNoCertDisablesSite(t *testing.T) {
+	r, dr, _, _, ag := mtaStsReconcilerForTest(t)
+	dom := &models.Domain{ID: "dom1", Name: "example.com", MTASTSEnabled: true, MTASTSId: 100, MTASTSAppliedId: 100}
+	dr.domains["dom1"] = dom
+
+	r.reconcileMTAStsForDomain(context.Background(), dom)
+	require.NotEmpty(t, ag.calls)
+	assert.Equal(t, "mail.mtasts.disable", ag.calls[0].Command)
 }
 
 func TestReconcileMTASts_RetainsAppliedIdOnAgentError(t *testing.T) {

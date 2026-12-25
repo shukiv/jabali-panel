@@ -65,3 +65,77 @@ func TestMTAStsApply_FailedNginxTestLeavesNoNewVhost(t *testing.T) {
 		}
 	}
 }
+
+// mtaStsUnchangedFixture applies once with a counting nginx shim and returns
+// the paths, the params and the reload counter.
+func mtaStsUnchangedFixture(t *testing.T) (avail, enabled string, params json.RawMessage, reloads *int) {
+	t.Helper()
+	avail, enabled, params = mtaStsRollbackFixture(t)
+	reloads = new(int)
+	nginxTestAndReload = func(context.Context) error { *reloads++; return nil }
+	if _, err := mailMTAStsApplyHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if *reloads != 1 {
+		t.Fatalf("first apply must reload once, got %d", *reloads)
+	}
+	return avail, enabled, params, reloads
+}
+
+func TestMTAStsApply_UnchangedDoesNotTestOrReload(t *testing.T) {
+	_, _, params, reloads := mtaStsUnchangedFixture(t)
+	if _, err := mailMTAStsApplyHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if *reloads != 1 {
+		t.Fatalf("an unchanged apply must not test or reload nginx, reloads=%d", *reloads)
+	}
+}
+
+func TestMTAStsApply_ChangedVhostReloads(t *testing.T) {
+	avail, _, params, reloads := mtaStsUnchangedFixture(t)
+	vhost := filepath.Join(avail, "example.test-mta-sts.conf")
+	if err := os.WriteFile(vhost, []byte("# stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mailMTAStsApplyHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if *reloads != 2 {
+		t.Fatalf("a changed vhost must reload, reloads=%d", *reloads)
+	}
+}
+
+func TestMTAStsApply_EnabledPathRegularFileIsFullApply(t *testing.T) {
+	_, enabled, params, reloads := mtaStsUnchangedFixture(t)
+	link := filepath.Join(enabled, "example.test-mta-sts.conf")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("stray"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mailMTAStsApplyHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if *reloads != 2 {
+		t.Fatalf("a regular file at the enabled path is not unchanged, reloads=%d", *reloads)
+	}
+}
+
+func TestMTAStsApply_EnabledLinkElsewhereIsFullApply(t *testing.T) {
+	_, enabled, params, reloads := mtaStsUnchangedFixture(t)
+	link := filepath.Join(enabled, "example.test-mta-sts.conf")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "other.conf"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mailMTAStsApplyHandler(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if *reloads != 2 {
+		t.Fatalf("a link pointing elsewhere is not unchanged, reloads=%d", *reloads)
+	}
+}
