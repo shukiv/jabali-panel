@@ -220,6 +220,11 @@ func snuffleupagusReloadHandler(ctx context.Context, _ json.RawMessage) (any, er
 
 	var failed []string
 	for _, unit := range units {
+		if gerr := gateFPMStart(ctx, strings.TrimSuffix(strings.TrimPrefix(unit, "jabali-fpm@"), ".service")); gerr != nil {
+			resp.Pools = append(resp.Pools, snuffleupagusPoolReloadResult{Unit: unit, OK: false, Detail: gerr.Error()})
+			failed = append(failed, unit)
+			continue
+		}
 		cmd := execCommandContext(ctx, "systemctl", "reload-or-restart", unit)
 		rOut, err := cmd.CombinedOutput()
 		if err != nil {

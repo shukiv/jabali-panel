@@ -189,6 +189,9 @@ func defaultReloadFPMs(ctx context.Context, version string) {
 		if !userPinnedToVersion(user, version) {
 			continue
 		}
+		if gateFPMStart(ctx, user) != nil {
+			continue // its config does not pass the test: the running master keeps its old one
+		}
 		_, _ = runSystemctl(ctx, "reload", unit)
 	}
 }

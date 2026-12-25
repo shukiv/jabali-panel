@@ -317,6 +317,12 @@ func restartOrReloadUserFPM(ctx context.Context, username string, restart bool) 
 		return nil
 	}
 
+	// The pool's config test first (php_pool_conftest.go): a pool that fails
+	// it is not started, and a running master is left as it is.
+	if err := gateFPMStart(ctx, username); err != nil {
+		return err
+	}
+
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
 	// A master that systemd gave up on (start limit) refuses both reload and
 	// restart until its failure is cleared (GH #2680 C). And a deliberate
@@ -958,6 +964,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the pool config on disk listens on a socket that is not one of the pool's; the pool is left as it is"}
 	}
 	allSites := unionIDs(heldSites, listenSites, wantSites)
+	// What this apply rewrites, as it is now: put back if the new render fails
+	// its config test, so what is on disk always passes it.
+	snaps := snapshotPoolFiles(slug, poolConfigPath, allSites)
 	if !socketMode {
 		if err := stripMasterPIDLine(slug); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
@@ -1029,10 +1038,13 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		restart = true
 	}
 	if err := restartOrReloadUserFPM(ctx, slug, restart); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: err.Error(),
+		// A failed config test of a pool that had a render before: back to
+		// that one. A first apply has none; its files stay and the gate has
+		// stopped its sockets.
+		if isFPMConfTestError(err) && snaps[0].existed {
+			rollbackPoolFiles(ctx, slug, snaps)
 		}
+		return nil, poolAgentError(err)
 	}
 
 	// Sockets of sites that left the pool go once the master has dropped them:
@@ -1057,6 +1069,45 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		SocketPath: socketPath,
 		PoolName:   poolName,
 	}, nil
+}
+
+// snapshotPoolFiles reads the files a php.pool.apply of slug rewrites: the
+// master config first (snaps[0]; it did not exist before a first apply), then
+// the pool configs of every version, the version pin, sockets.conf and the
+// site socket units.
+func snapshotPoolFiles(slug, poolConfigPath string, siteIDs []string) []fileSnapshot {
+	paths := []string{filepath.Join(fpmConfigRoot(), slug+".conf"), poolConfigPath}
+	if others, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", "jabali-"+slug+".conf")); err == nil {
+		paths = append(paths, others...)
+	}
+	pinRoot := os.Getenv("JABALI_PHP_VER_PIN_ROOT")
+	if pinRoot == "" {
+		pinRoot = "/etc/jabali-panel/user-phpver"
+	}
+	paths = append(paths, filepath.Join(pinRoot, slug), poolSocketsDropin(slug))
+	for _, id := range siteIDs {
+		paths = append(paths, filepath.Join(systemdRoot(), siteSocketUnit(slug, id)))
+	}
+	return snapshotFiles(paths...)
+}
+
+// rollbackPoolFiles puts the snapshots back and, when a unit file changed,
+// reloads systemd. The master is not touched. Errors are logged: the
+// config-test error is what the caller returns.
+func rollbackPoolFiles(ctx context.Context, slug string, snaps []fileSnapshot) {
+	changed, err := restoreFiles(snaps)
+	if err != nil {
+		slog.Warn("php pool: restore previous files after a failed config test", "slug", slug, "err", err)
+	}
+	root := systemdRoot() + string(filepath.Separator)
+	for _, path := range changed {
+		if strings.HasPrefix(path, root) {
+			if err := daemonReload(ctx); err != nil {
+				slog.Warn("php pool: daemon-reload after restoring unit files", "slug", slug, "err", err)
+			}
+			return
+		}
+	}
 }
 
 // applyPoolXdebug writes or removes the per-slug Xdebug ini (GH #1332 item 9),

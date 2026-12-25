@@ -135,7 +135,9 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		if !inRedisGroup {
 			_, _, _ = runCmdFn(ctx, "groupadd", "-f", "jabali-redis-clients")
 			if _, _, uErr := runCmdFn(ctx, "usermod", "-aG", "jabali-redis-clients", p.Username); uErr == nil {
-				_, _, _ = runCmdFn(ctx, "systemctl", "restart", "jabali-fpm@"+p.Username+".service")
+				if gateFPMStart(ctx, p.Username) == nil {
+					_, _, _ = runCmdFn(ctx, "systemctl", "restart", "jabali-fpm@"+p.Username+".service")
+				}
 			}
 		}
 	}
