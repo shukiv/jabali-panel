@@ -608,10 +608,15 @@ func gitLsRemoteHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, (gitLsRemoteMaxSec+5)*time.Second)
 	defer cancel()
 	cmd := execCommandContext(ctx, "systemd-run", gitLsRemoteArgv(p.OSUser, gitBin, credFile, resolve, gitURL)...)
-	stdout := &limitedBuffer{max: gitOutputMax}
+	// Over the cap the listing is cut, so stop the child and refuse it.
+	stdout := &limitedBuffer{max: gitOutputMax, onFull: cancel}
 	stderr := &tailWriter{max: 16 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	if stdout.Truncated() {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the repository lists more refs than the panel reads"}
+	}
+	if err := runErr; err != nil {
 		msg := gitRemoteError(string(stderr.buf))
 		if ctx.Err() != nil {
 			msg = "the Git host did not answer in time"
