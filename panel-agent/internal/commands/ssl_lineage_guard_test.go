@@ -42,7 +42,7 @@ func newGuardEnv(t *testing.T, withCertbot bool) *guardEnv {
 	prevExec := execCommandContext
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		e.cmds = append(e.cmds, name+" "+strings.Join(args, " "))
-		return exec.CommandContext(ctx, "true")
+		return exec.CommandContext(ctx, "/bin/true")
 	}
 	t.Cleanup(func() { execCommandContext = prevExec })
 
@@ -362,4 +362,54 @@ func TestGuard_MailDelete(t *testing.T) {
 		}
 		assertUntouched(t, snap)
 	})
+}
+
+// A tenant certificate may carry www.<domain> and a foreign-zone alias: no
+// wildcard SAN, so it is an ordinary per-domain lineage.
+func TestGuard_AliasSANLineageIsNotRefused(t *testing.T) {
+	t.Run("domain delete removes it", func(t *testing.T) {
+		e := newGuardEnv(t, false)
+		snap := e.plant(t, "d.test", "d.test", "www.d.test", "other.example")
+		removeDomainCertArtifacts(context.Background(), "d.test")
+		for p := range snap {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("%s should be removed, stat err = %v", p, err)
+			}
+		}
+	})
+	t.Run("install_custom replaces it", func(t *testing.T) {
+		e := newGuardEnv(t, false)
+		e.plant(t, "d.test", "d.test", "www.d.test", "other.example")
+		_, certPEM, keyPEM := genPair(t, kindEC, "d.test")
+		if _, err := sslInstallCustomHandler(context.Background(), mustJSON(t, sslInstallCustomParams{
+			Domain: "d.test", CertPEM: certPEM, KeyPEM: keyPEM,
+		})); err != nil {
+			t.Fatalf("install refused: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(e.root, "live", "d.test", "fullchain.pem"))
+		if err != nil || !strings.Contains(string(got), strings.TrimSpace(certPEM)) {
+			t.Fatalf("uploaded certificate not installed: %v", err)
+		}
+	})
+}
+
+// ssl.revoke with shared:true reaches certbot for a wildcard lineage.
+func TestGuard_SharedRevokeInvokesCertbot(t *testing.T) {
+	e := newGuardEnv(t, true)
+	e.plant(t, wildName, "x.test", "*.x.test")
+	var revoked []string
+	prev := revokeLineage
+	revokeLineage = func(domain, _ string) (*certbot.Result, error) {
+		revoked = append(revoked, domain)
+		return &certbot.Result{}, nil
+	}
+	t.Cleanup(func() { revokeLineage = prev })
+	defer func() {
+		if len(revoked) != 1 || revoked[0] != wildName {
+			t.Fatalf("certbot revoke calls = %v", revoked)
+		}
+	}()
+	if _, err := sslRevokeHandler(context.Background(), mustJSON(t, map[string]any{"domain": wildName, "shared": true})); err != nil {
+		t.Fatalf("shared revoke refused: %v", err)
+	}
 }
