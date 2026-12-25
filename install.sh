@@ -9687,8 +9687,9 @@ VHOSTEOF
   # index.html / index.php — never clobbers admin content.
   local hostname_docroot="/var/www/${JABALI_SRV_HOSTNAME}"
   mkdir -p "$hostname_docroot"
-  chown www-data:www-data "$hostname_docroot"
-  chmod 0755 "$hostname_docroot"
+  # Root-owned: its .php goes to the www-data jabali-pma pool.
+  chown root:www-data "$hostname_docroot"
+  chmod 0750 "$hostname_docroot"
   if [[ ! -e "${hostname_docroot}/index.html" && ! -e "${hostname_docroot}/index.php" ]]; then
     _log "writing default landing page to ${hostname_docroot}/index.html"
     # Render the branded landing template (install/templates/hostname-landing.html),
@@ -9703,8 +9704,8 @@ VHOSTEOF
       printf '<!doctype html><meta charset="utf-8"><title>%s</title><h1>%s</h1><p>Control panel on port 8443. <a href="https://%s:8443/">Open control panel</a></p>\n' \
         "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" > "${hostname_docroot}/index.html"
     fi
-    chown www-data:www-data "${hostname_docroot}/index.html"
-    chmod 0644 "${hostname_docroot}/index.html"
+    chown root:www-data "${hostname_docroot}/index.html"
+    chmod 0640 "${hostname_docroot}/index.html"
     _ok "default landing page written"
   fi
 
@@ -10039,6 +10040,48 @@ _pma_php_version() {
   return 1
 }
 
+# ---------- root-owned code for the www-data admin pool ----------------------
+# The jabali-pma pool (phpMyAdmin, Adminer, the hostname landing docroot) runs
+# as www-data, shared web-server code. Whatever PHP it loads must therefore be
+# owned by root, so that nothing running in that pool can rewrite its own code.
+# One rule per tree, applied by the installer and again on every update
+# (provision_new_software), because install_adminer runs only from main().
+# Paths are overridable by the shell tests (JABALI_ADMINER_DIR, JABALI_PMA_ROOT).
+
+# _rootown_tree <dir> <owner:group> <dirmode> <filemode>. No symlink is
+# followed (chown -h, find -P); a missing dir or a symlink at <dir> is a no-op.
+_rootown_tree() {
+  local d="$1" own="$2" dmode="$3" fmode="$4"
+  [[ -d "$d" && ! -L "$d" ]] || return 0
+  chown -hR "$own" "$d"
+  find -P "$d" -type d -exec chmod "$dmode" {} +
+  find -P "$d" -type f -exec chmod "$fmode" {} +
+}
+
+# Adminer docroot: root:www-data, dirs 0750, files 0640 (www-data reads, never writes).
+converge_adminer_docroot_perms() {
+  _rootown_tree "${1:-${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}}" root:www-data 0750 0640
+}
+
+# Panel-hostname docroot (its .php goes to the jabali-pma pool): same rule.
+converge_hostname_docroot_perms() {
+  _rootown_tree "${1:-}" root:www-data 0750 0640
+}
+
+# phpMyAdmin tree: root:root 0755/0644, then the two files that must be
+# readable by the pool (config.inc.php holds no secret but is group-read;
+# sso.php) back to root:www-data 0640.
+converge_phpmyadmin_tree_perms() {
+  local r="${1:-${JABALI_PMA_ROOT:-/opt/phpmyadmin}}" f
+  _rootown_tree "$r" root:root 0755 0644
+  for f in config.inc.php sso.php; do
+    if [[ -f "$r/current/$f" ]]; then
+      chown root:www-data "$r/current/$f"
+      chmod 0640 "$r/current/$f"
+    fi
+  done
+}
+
 # ---------- step 6.4: Adminer SSO bridge -------------------------------------
 # M37 Phase 4. Single-PHP-file Adminer drop with the jabali-sso plugin.
 # Reuses the jabali-pma FPM pool (www-data) so the existing Unix socket at
@@ -10053,7 +10096,7 @@ install_adminer() {
   # then `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture the
   # checksum.
   local adminer_version="6.3.1"
-  local adminer_dir="/var/www/jabali-adminer"
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
   local adminer_url="https://github.com/vrana/adminer/releases/download/v${adminer_version}/adminer-${adminer_version}.php"
   local adminer_stamp="${adminer_dir}/.adminer-version"
 
@@ -10109,11 +10152,12 @@ install_adminer() {
   rm -f "${adminer_dir}/plugin.php"
 
   # Drop our index.php + jabali-sso plugin from the repo.
-  install -m 0644 "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
-  install -m 0644 "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
 
-  chown -R www-data:www-data "${adminer_dir}"
-  chmod 0755 "${adminer_dir}"
+  # Root-owned code: the pool is www-data and must not be able to rewrite
+  # Adminer's own PHP. Same rule as the update path (one place).
+  converge_adminer_docroot_perms "${adminer_dir}"
 
   # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
   local nginx_inc_dir="/etc/nginx/snippets"
@@ -10388,7 +10432,7 @@ install_phpmyadmin() {
 
     # Extract
     _log "extracting phpMyAdmin to $pma_root"
-    tar -C "$pma_root" -xzf "$pma_archive"
+    tar --no-same-owner -C "$pma_root" -xzf "$pma_archive"
     rm -f "$pma_archive"
 
     # Create symlink for easy access
@@ -10586,6 +10630,10 @@ CONFIGEOF
   chown root:www-data "${pma_link}/sso.php"
   chmod 0640 "${pma_link}/sso.php"
   _ok "sso.php deployed"
+
+  # Root-owned code (the pool is www-data): fixes the archive's own uids and
+  # heals installs extracted before --no-same-owner.
+  converge_phpmyadmin_tree_perms "${pma_root}"
 
   # Ensure the nginx config directory exists
   local nginx_inc_dir="/etc/nginx/sites-available/includes"
@@ -20350,6 +20398,11 @@ provision_new_software() {
     install_phpmyadmin
     declare -f install_phpmyadmin_fpm_pool >/dev/null 2>&1 && install_phpmyadmin_fpm_pool
   fi
+
+  # Root-owned code for the rest of the www-data admin pool; install_adminer
+  # runs only from main(), so existing hosts get its permissions here.
+  converge_adminer_docroot_perms
+  [[ -n "${JABALI_SRV_HOSTNAME:-}" ]] && converge_hostname_docroot_perms "/var/www/${JABALI_SRV_HOSTNAME}"
 
   # GH#114: if /etc/nginx/conf.d/jabali-bulwark-upstream.conf goes missing
   # (an update dropped it), the per-domain *-mail.conf vhosts proxy_pass to
