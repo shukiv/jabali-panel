@@ -354,9 +354,31 @@ func (r *Reconciler) reconcileSSHKeysForAllUsers(ctx context.Context) {
 		err := r.ReconcileSSHKeysForUser(userCtx, user.ID)
 		cancel()
 
-		if err != nil {
-			r.log.WarnContext(ctx, "reconcile ssh keys: per-user error",
-				"user_id", user.ID, "username", *user.Username, "error", err)
-		}
+		r.logSSHKeysUserError(ctx, user.ID, *user.Username, err)
 	}
+}
+
+// isAuthorizedKeysRefusal reports an agent refusal to read a tenant's
+// authorized_keys because it is oversize or not a regular file.
+func isAuthorizedKeysRefusal(err error) bool {
+	var ae *agent.AgentError
+	return errors.As(err, &ae) && ae.Code == agent.CodeFailedPrecondition && strings.Contains(ae.Message, "authorized_keys")
+}
+
+// logSSHKeysUserError warns about a per-user reconcile error. An authorized_keys
+// refusal repeats on every tick until the tenant fixes the file, so it is logged
+// once per user (again only if the message changes); other errors log each time.
+func (r *Reconciler) logSSHKeysUserError(ctx context.Context, userID, username string, err error) {
+	if err == nil {
+		r.sshKeysRefusal.Delete(userID)
+		return
+	}
+	if isAuthorizedKeysRefusal(err) {
+		if prev, ok := r.sshKeysRefusal.Load(userID); ok && prev == err.Error() {
+			return
+		}
+		r.sshKeysRefusal.Store(userID, err.Error())
+	}
+	r.log.WarnContext(ctx, "reconcile ssh keys: per-user error",
+		"user_id", userID, "username", username, "error", err)
 }
