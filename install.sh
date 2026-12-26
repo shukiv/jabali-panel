@@ -4120,12 +4120,21 @@ OOM_EOF
 # tune_mariadb_for_ram restarts MariaDB whenever that file changes, and this
 # would have restarted every server on update. Here the file is written for
 # the next start and the value is set live (max_connections is dynamic), with
-# no restart. The server is never lowered: SET GLOBAL runs only below 600.
+# no restart.
 #
-# The admin's tuning drop-in (zz-jabali-tuning.cnf, written by the tuning
-# page) sorts later and wins, so when it sets max_connections neither the file
-# nor the live change is made. Non-fatal: it returns 0 whatever happens.
-# JABALI_MARIADB_CONF_DIR is for the test.
+# It never lowers max_connections, now or at the next start:
+#   - the admin's tuning drop-in (zz-jabali-tuning.cnf, written by the tuning
+#     page) sorts later and wins, so when it sets max_connections nothing is
+#     done;
+#   - the live value is read first. Unreadable: nothing is written, the next
+#     update tries again. At 600 or more and no 98 file of ours: nothing is
+#     written, because something else (a hand-set 50-server.cnf, say) already
+#     gives the server enough and our 98 file would pull it down to 600 at the
+#     next start;
+#   - otherwise the file is written or refreshed, and SET GLOBAL runs only
+#     below 600.
+# Non-fatal: it returns 0 whatever happens. JABALI_MARIADB_CONF_DIR is for the
+# test.
 ensure_mariadb_max_connections() {
   local conf_dir="${JABALI_MARIADB_CONF_DIR:-/etc/mysql/mariadb.conf.d}"
   local dropin="$conf_dir/98-jabali-connections.cnf"
@@ -4134,6 +4143,14 @@ ensure_mariadb_max_connections() {
 
   if [[ -f "$admin_dropin" ]] && grep -Eq '^[[:space:]]*max[-_]connections[[:space:]]*=' "$admin_dropin"; then
     _log "mariadb-conn: the tuning page sets max_connections; leaving it"
+    return 0
+  fi
+
+  local cur
+  cur=$(mariadb -N -e 'SELECT @@max_connections' 2>/dev/null) || return 0
+  [[ "$cur" =~ ^[0-9]+$ ]] || return 0
+  if [[ "$cur" -ge "$want" && ! -f "$dropin" ]]; then
+    _log "mariadb-conn: max_connections is already ${cur}; leaving it"
     return 0
   fi
 
@@ -4153,10 +4170,6 @@ CONN_EOF
     rm -f "$tmp"
     _log "mariadb-conn: wrote $dropin"
   fi
-
-  local cur
-  cur=$(mariadb -N -e 'SELECT @@max_connections' 2>/dev/null) || return 0
-  [[ "$cur" =~ ^[0-9]+$ ]] || return 0
   if [[ "$cur" -lt "$want" ]]; then
     if mariadb -e "SET GLOBAL max_connections = ${want}" >/dev/null 2>&1; then
       _ok "mariadb-conn: max_connections ${cur} -> ${want}"

@@ -8,7 +8,9 @@
 #      is separate from 99-jabali-mariadb-tuning.cnf (whose change restarts
 #      MariaDB on every server);
 #   2. SET GLOBAL runs when the server is below 600, and never when it is at
-#      or above 600 (the value is never lowered);
+#      or above 600 (the value is never lowered); at or above 600 with no file
+#      of ours, and when the value cannot be read, nothing is written either
+#      (a file would lower a higher value at the next start);
 #   3. when zz-jabali-tuning.cnf sets max_connections, neither the file nor
 #      SET GLOBAL happens (a comment about it does not count);
 #   4. the function never restarts MariaDB and is wired on install and update.
@@ -32,7 +34,10 @@ install() { cp "${@: -2:1}" "${@: -1}"; }
 CALLS=""
 LIVE=151
 mariadb() {
-  if [[ "$*" == *"SELECT @@max_connections"* ]]; then echo "$LIVE"; return 0; fi
+  if [[ "$*" == *"SELECT @@max_connections"* ]]; then
+    [[ -z "${UNREADABLE:-}" ]] || return 1
+    echo "$LIVE"; return 0
+  fi
   CALLS+="$*;"
   return 0
 }
@@ -48,12 +53,33 @@ grep -qx '\[mysqld\]' "$tmp/98-jabali-connections.cnf" || bad "drop-in lacks [my
 [[ "$CALLS" == "-e SET GLOBAL max_connections = 600;" ]] || bad "expected one SET GLOBAL max_connections = 600, got: $CALLS"
 [[ ! -e "$tmp/99-jabali-mariadb-tuning.cnf" ]] || bad "the restart-on-change tuning drop-in was touched"
 
-# 2: at or above 600 the live value is never lowered.
+# 2: at or above 600 the live value is never lowered, and our own file (present
+# now) is kept as it is.
+before=$(cat "$tmp/98-jabali-connections.cnf")
 for live in 600 1000; do
   CALLS=""; LIVE=$live
   ensure_mariadb_max_connections
   [[ -z "$CALLS" ]] || bad "server at $live: SET GLOBAL ran ($CALLS)"
+  [[ "$(cat "$tmp/98-jabali-connections.cnf")" == "$before" ]] || bad "server at $live: our drop-in changed"
 done
+
+# 2b: at or above 600 with NO file of ours, something else (a hand-set
+# 50-server.cnf) already gives enough: write nothing, or the file would pull
+# the server down to 600 at the next start.
+rm -f "$tmp/98-jabali-connections.cnf"
+CALLS=""; LIVE=1000
+ensure_mariadb_max_connections
+[[ -z "$CALLS" ]] || bad "live 1000, no file: SET GLOBAL ran ($CALLS)"
+[[ ! -e "$tmp/98-jabali-connections.cnf" ]] || bad "live 1000, no file: the drop-in was written"
+
+# 2c: the live value cannot be read (or is not a number): write nothing.
+CALLS=""; UNREADABLE=1
+ensure_mariadb_max_connections
+[[ -z "$CALLS" && ! -e "$tmp/98-jabali-connections.cnf" ]] || bad "mariadb unreadable: something was written or run ($CALLS)"
+UNREADABLE=""; CALLS=""; LIVE=abc
+ensure_mariadb_max_connections
+[[ -z "$CALLS" && ! -e "$tmp/98-jabali-connections.cnf" ]] || bad "non-numeric value: something was written or run ($CALLS)"
+LIVE=151
 
 # 3: the admin's tuning drop-in sets max_connections -> nothing at all.
 rm -f "$tmp/98-jabali-connections.cnf"
