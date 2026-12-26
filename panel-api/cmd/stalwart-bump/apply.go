@@ -152,7 +152,9 @@ func bundleSigner(bundle []byte) (san, issuer string, err error) {
 const githubIssuer = "https://token.actions.githubusercontent.com"
 
 // applyBump checks the downloaded tarball against the release's .sha256 and
-// the bundle's signer against signerRe, then rewrites install.sh and the
+// the bundle's signer against signerRe and the version's tag (a second check:
+// the signature itself is verified by cosign in the workflow before this
+// runs, and this command must never run without that step), then rewrites install.sh and the
 // checksum file. It returns a markdown report. Nothing is written on error.
 func applyBump(dir, version, installPath, shaPath, signerRegexp string, now time.Time) (string, error) {
 	re, err := regexp.Compile(signerRegexp)
@@ -184,7 +186,8 @@ func applyBump(dir, version, installPath, shaPath, signerRegexp string, now time
 	if err != nil {
 		return "", err
 	}
-	if issuer != githubIssuer || !re.MatchString(san) {
+	// The certificate must be for the tag being applied, not just any release.
+	if issuer != githubIssuer || !re.MatchString(san) || !strings.HasSuffix(san, "@refs/tags/v"+version) {
 		return "", fmt.Errorf("signer %q (issuer %q) does not match the pinned identity", san, issuer)
 	}
 
@@ -215,7 +218,7 @@ func applyBump(dir, version, installPath, shaPath, signerRegexp string, now time
 		return "", err
 	}
 	return fmt.Sprintf("### Stalwart %s → %s\n\n"+
-		"- Release: %s%s\n- SHA-256 of `%s`: `%s`\n- Sigstore signer (verified by cosign): `%s`\n- OIDC issuer: `%s`\n",
+		"- Release: %s%s\n- SHA-256 of `%s`: `%s`\n- Sigstore signer (in the bundle; `cosign verify-blob` passed in the step before this one): `%s`\n- OIDC issuer: `%s`\n",
 		old, version, releaseBase, version, tarballName, digest, san, issuer), nil
 }
 
