@@ -31,6 +31,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -239,7 +240,7 @@ failed stage. Already-done stages are skipped.`,
 			// hosting account, so SourceUser (and thus targetUser) stays
 			// "root" — the old behaviour auto-created a bogus `root` jabali
 			// user and imported nothing. Fail loudly instead.
-			if migrate.IsReservedAccount(targetUser) {
+			if accountguard.IsReservedNewAccountName(targetUser) {
 				return failJob(fmt.Errorf("refusing to migrate into reserved system user %q (GH #429): the source account did not resolve to a real hosting account (a run as SSH `root` with no subscription/account selected). Re-run selecting a real source account, or pass an explicit --target-username", targetUser))
 			}
 			if targetEmail == "" && meta != nil && meta.Email != "" {
@@ -932,7 +933,7 @@ func runJabaliImport(
 	if targetUser == "" {
 		targetUser = job.SourceUser
 	}
-	if migrate.IsReservedAccount(targetUser) {
+	if accountguard.IsReservedNewAccountName(targetUser) {
 		return fmt.Errorf("jabali import: refusing to migrate into reserved system user %q", targetUser)
 	}
 

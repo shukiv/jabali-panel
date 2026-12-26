@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"log/slog"
 	"net/url"
 	"os"
@@ -19,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"

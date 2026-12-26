@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 type userRenameParams struct {
@@ -61,6 +62,9 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if p.OldUsername == p.NewUsername {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old and new username are identical"}
 	}
+	if accountguard.IsReservedNewAccountName(p.NewUsername) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("the name %q is reserved for a server account", p.NewUsername)}
+	}
 	newHome := "/home/" + p.NewUsername
 
 	oldExists := execCommandContext(ctx, "id", p.OldUsername).Run() == nil
@@ -68,6 +72,10 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Idempotent: the rename already happened.
 	if newExists && !oldExists {
+		// Only the same account counts as done; a name held by another uid is not.
+		if out, err := execCommandContext(ctx, "id", "-u", p.NewUsername).Output(); err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(p.UID) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: fmt.Sprintf("target user %q already exists", p.NewUsername)}
+		}
 		return userRenameResponse{OldUsername: p.OldUsername, NewUsername: p.NewUsername, UID: p.UID, NewHome: newHome, AlreadyDone: true}, nil
 	}
 	if !oldExists {
@@ -75,6 +83,12 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	}
 	if newExists {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: fmt.Sprintf("target user %q already exists", p.NewUsername)}
+	}
+
+	// usermod -l keeps the account's own group named after the OLD name, so a
+	// group already called the new name belongs to something else.
+	if out, err := execCommandContext(ctx, "getent", "group", p.NewUsername).Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "the name is used by a server group"}
 	}
 
 	// GH #2878: a worker unit that still names the new username would run as
