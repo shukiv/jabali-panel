@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -100,6 +101,10 @@ const (
 	bwScanMaxCalls     = 10
 )
 
+// bwScanErrorPause is the wait after a failed call before the next one; a var
+// so tests can set it to 0.
+var bwScanErrorPause = 5 * time.Second
+
 // scanBandwidth asks the agent for yesterday's totals and stores them. While
 // the agent reports pending domains it asks again (at most bwScanMaxCalls
 // calls); the agent hands back what it finished, so a call only costs the
@@ -110,9 +115,20 @@ func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repo
 		if ctx.Err() != nil {
 			return
 		}
-		resp, ok := bwScanCall(ctx, ag, log)
-		if !ok {
-			return
+		resp, err := bwScanCall(ctx, ag, log)
+		if err != nil {
+			// A parse error will not get better; an agent error (a slow call
+			// that hit its deadline, say) may, and the agent keeps what it
+			// finished, so the next call goes on.
+			if errors.Is(err, errBWParse) || ctx.Err() != nil || call == bwScanMaxCalls {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(bwScanErrorPause):
+			}
+			continue
 		}
 		if len(resp.Skipped) > 0 {
 			log.Info("bw_ticker: agent skipped some logs", "count", len(resp.Skipped), "first", resp.Skipped[0])
@@ -129,20 +145,23 @@ func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repo
 }
 
 // bwScanCall makes one agent call under its own deadline.
-func bwScanCall(ctx context.Context, ag agent.AgentInterface, log bwTickerLogger) (bwScanResponse, bool) {
+// errBWParse marks a reply that could not be parsed.
+var errBWParse = errors.New("bandwidth.scan_day reply is not valid")
+
+func bwScanCall(ctx context.Context, ag agent.AgentInterface, log bwTickerLogger) (bwScanResponse, error) {
 	callCtx, cancel := context.WithTimeout(ctx, bwScanCallTimeout)
 	defer cancel()
 	var resp bwScanResponse
 	raw, err := ag.Call(callCtx, "bandwidth.scan_day", map[string]any{})
 	if err != nil {
 		log.Warn("bw_ticker: agent bandwidth.scan_day failed", "err", err)
-		return resp, false
+		return resp, err
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		log.Error("bw_ticker: parse agent response failed", "err", err)
-		return resp, false
+		return resp, fmt.Errorf("%w: %v", errBWParse, err)
 	}
-	return resp, true
+	return resp, nil
 }
 
 // bwStoreStats writes one reply's stats under a fresh deadline, not the

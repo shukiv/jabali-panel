@@ -115,6 +115,9 @@ func TestScanBandwidth_CallsAgainWhilePending(t *testing.T) {
 
 // A first reply that is partial is stored even when the next call fails.
 func TestScanBandwidth_PartialReplyStoredWhenNextCallFails(t *testing.T) {
+	prev := bwScanErrorPause
+	bwScanErrorPause = 0
+	t.Cleanup(func() { bwScanErrorPause = prev })
 	ag := &failSecondAgent{first: bwReply([]string{"b"}, "a")}
 	bw := &bwStrictRepo{t: t}
 	scanBandwidth(context.Background(), ag, &bwStrictDomains{t: t}, bw, slog.Default())
@@ -143,5 +146,36 @@ func TestScanBandwidth_StopsAfterTenCalls(t *testing.T) {
 	scanBandwidth(context.Background(), ag, &bwStrictDomains{t: t}, bw, slog.Default())
 	if ag.calls != 10 {
 		t.Fatalf("agent called %d times, want 10", ag.calls)
+	}
+}
+
+// bwErrFirstAgent fails the first call and answers the next ones.
+type bwErrFirstAgent struct {
+	calls int
+	reply string
+}
+
+func (a *bwErrFirstAgent) Call(context.Context, string, any) (json.RawMessage, error) {
+	a.calls++
+	if a.calls == 1 {
+		return nil, context.DeadlineExceeded
+	}
+	return json.RawMessage(a.reply), nil
+}
+
+// A failed call does not end the run: the next call goes on and its stats are stored.
+func TestScanBandwidth_FailedCallDoesNotEndRun(t *testing.T) {
+	prev := bwScanErrorPause
+	bwScanErrorPause = 0
+	t.Cleanup(func() { bwScanErrorPause = prev })
+
+	ag := &bwErrFirstAgent{reply: bwReply(nil, "a")}
+	bw := &bwStrictRepo{t: t}
+	scanBandwidth(context.Background(), ag, &bwStrictDomains{t: t}, bw, slog.Default())
+	if ag.calls != 2 {
+		t.Fatalf("agent called %d times, want 2", ag.calls)
+	}
+	if len(bw.upserts) != 1 || bw.upserts[0].DomainID != "id-a" {
+		t.Fatalf("upserts = %+v, want the second call's domain", bw.upserts)
 	}
 }
