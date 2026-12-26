@@ -71,8 +71,11 @@ const OpcacheFileCache = "opcache.file_cache"
 // Each value must match its pattern: a size (an optional K/M/G suffix, which
 // PHP's own parsing accepts and an admin's raw override may carry), a count,
 // or a JIT mode word or number. Nothing an ini file could read as more.
+// opcache.memory_consumption is a number of megabytes, not a byte size: PHP
+// reads "1G" as 1 MB, which is under its minimum, and starts with the built-in
+// 128 MB, and it reads "524288K" as 524288 MB. Only an M suffix is harmless.
 var OpcacheStartup = map[string]*regexp.Regexp{
-	"opcache.memory_consumption":    regexp.MustCompile(`^[0-9]{1,9}[KMGkmg]?$`),
+	"opcache.memory_consumption":    regexp.MustCompile(`^[0-9]{1,9}[Mm]?$`),
 	"opcache.max_accelerated_files": regexp.MustCompile(`^[0-9]{1,9}$`),
 	"opcache.jit_buffer_size":       regexp.MustCompile(`^[0-9]{1,9}[KMGkmg]?$`),
 	"opcache.jit":                   regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`),
