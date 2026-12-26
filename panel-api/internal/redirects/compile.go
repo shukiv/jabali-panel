@@ -9,7 +9,8 @@
 //     so unrelated paths still hit the docroot.
 //   - Wildcard (prefix) redirects compile to `location ^~ /src { rewrite ... }`.
 //   - Destination URLs emit as double-quoted nginx strings with embedded
-//     quotes and backslashes escaped; nginx still interpolates $vars.
+//     quotes and backslashes escaped and a tenant $ written as %24, so no
+//     tenant text can name an nginx variable.
 //   - Active is optional (nil means true); inactive entries are skipped.
 //   - Wildcard only supports 301/302; 307/308 are rejected at the validator.
 package redirects
