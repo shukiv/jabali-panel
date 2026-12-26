@@ -56,9 +56,10 @@ func TestDNSInParentZone_ExistingRowsNoNewRowsDefault(t *testing.T) {
 	require.NoError(t, sqlDB.QueryRow(`SELECT dns_in_parent_zone IS NULL FROM domains WHERE id = '01HZPARENTDOMAIN0000000002'`).Scan(&isNull))
 	require.Equal(t, 1, isNull, "a new domain follows the server default")
 
-	var def int
-	require.NoError(t, sqlDB.QueryRow(`SELECT dns_subdomain_in_parent_zone FROM server_settings LIMIT 1`).Scan(&def))
-	require.Equal(t, 0, def)
+	// The server default is off. The table may hold no row yet, so read the column definition.
+	var def string
+	require.NoError(t, sqlDB.QueryRow(`SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'server_settings' AND COLUMN_NAME = 'dns_subdomain_in_parent_zone'`).Scan(&def))
+	require.Equal(t, "0", def)
 
 	require.NoError(t, m.Migrate(v-1))
 	var cols int

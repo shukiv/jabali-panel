@@ -14,11 +14,16 @@ func TestDNSInParentZoneMigration_Shape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	up, err := fs.ReadFile(root, "000381_dns_subdomain_in_parent_zone.up.sql")
+	// The number is not pinned: the file is renumbered when it merges.
+	ups, err := fs.Glob(root, "*_dns_subdomain_in_parent_zone.up.sql")
+	if err != nil || len(ups) != 1 {
+		t.Fatalf("up file: %v %v", ups, err)
+	}
+	up, err := fs.ReadFile(root, ups[0])
 	if err != nil {
 		t.Fatalf("up file: %v", err)
 	}
-	down, err := fs.ReadFile(root, "000381_dns_subdomain_in_parent_zone.down.sql")
+	down, err := fs.ReadFile(root, strings.TrimSuffix(ups[0], ".up.sql")+".down.sql")
 	if err != nil {
 		t.Fatalf("down file: %v", err)
 	}

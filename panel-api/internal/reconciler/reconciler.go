@@ -3625,9 +3625,12 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	unlock := r.lockZone(r.parentLockKey(zone, dec))
 	defer unlock()
 	// A zone taken over while this pass waited for the lock is not pushed.
-	if fresh, ferr := r.dnsZones.FindByDomainID(ctx, domain.ID); ferr == nil {
-		zone.PublishedInZoneID = fresh.PublishedInZoneID
+	fresh, ferr := r.dnsZones.FindByDomainID(ctx, domain.ID)
+	if ferr != nil {
+		r.log.Error("dns zone re-read failed; zone left as it is", "zone", zone.Name, "err", ferr)
+		return
 	}
+	zone.PublishedInZoneID = fresh.PublishedInZoneID
 	if zone.PublishedInZoneID != nil && dec.Status == dnsparent.StatusMerged {
 		return // its records ride in the parent's push
 	}
