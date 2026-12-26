@@ -7,6 +7,7 @@ Backups → Schedules. The cron expressions that drive periodic backup runs.
 - **Name** — operator label.
 - **Kind** — `account_full` or `system_backup`.
 - **Subject** — for `account_full`, one user, a set of users, or "all users". For `system_backup`, the panel host (single subject).
+  Deleting the last account a schedule lists disables the schedule (an empty list would mean "all users") and sends an admin a **Backup failed** notification; edit the schedule to choose accounts, or delete it.
 - **Destination(s)** — one or more from [Destinations](./backup-destinations.md). Restic writes to each.
 - **Cron expression** — standard 5-field cron (`min hour day month dow`), read in the server's timezone ([Server Settings → Server Time](./server-settings.md#server-time)): `0 3 * * *` runs at 03:00 server time. The form sets it from a frequency:
   - **Hourly** — every 1, 2, 3, 4, 6, 8 or 12 hours, at a minute past the hour (`15 */6 * * *` runs at 00:15, 06:15, 12:15 and 18:15). Each run backs up every account the schedule covers.
