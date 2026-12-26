@@ -42,6 +42,19 @@ Each database row has **Download backup** and **Restore from file** actions, for
 
 See [Backups](./backups.md) for account- and server-level restore.
 
+### Moving a database to another account
+
+An admin can move a MariaDB database to another account: **Change owner** on the
+database row, or `jabali db chown <database> <new-owner>`. The database and the
+database users bound only to it are renamed onto the new owner's prefix.
+
+Every moved database user gets a new random password, and its open connections
+are ended, so the previous owner's old password and sessions stop working. The
+new passwords are shown once, in the result of the move (in the panel and on the
+command line). Copy them then and give them to the new owner: the panel keeps
+only a hash, and they are not written to the log or the audit trail. Update any
+app config that used the old name or password.
+
 ## Admin DB Ops
 
 `/jabali-admin/settings` → Database section:

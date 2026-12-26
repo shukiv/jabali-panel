@@ -181,6 +181,14 @@ func dbRenameDBHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, internalErr("moved tables but failed to drop the old database")
 	}
 
+	// Drop the old database's load account, same statement db.drop uses. Safe
+	// here: the guard above refuses any database with views, triggers, routines
+	// or events, so no object carries this account as DEFINER. The move has
+	// already happened, so a failure is logged and does not fail the rename.
+	if derr := mariadbRoot(ctx, fmt.Sprintf("DROP USER IF EXISTS '%s'@'localhost';", scopedShadowUser(p.OldDB))); derr != nil {
+		slog.WarnContext(ctx, "rename: old load account not dropped", "old", p.OldDB, "error", derr)
+	}
+
 	// A write-freeze marker follows the database to its new name.
 	if rerr := os.Rename(dbFreezeSnapshotPath(p.OldDB), dbFreezeSnapshotPath(p.NewDB)); rerr != nil && !os.IsNotExist(rerr) {
 		slog.WarnContext(ctx, "rename: write-freeze marker not moved", "old", p.OldDB, "new", p.NewDB, "error", rerr)
