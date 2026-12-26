@@ -1926,7 +1926,7 @@ jabali docker-app install <slug> [flags]
 - `--domain` — domain the tenant app attaches to (required with --user; must be owned by that user or free)
 - `--env` — KEY=VALUE override (repeatable) (default `[]`)
 - `--memory` — memory limit (e.g. 512m). Catalog default when omitted.
-- `--name` — install name (lowercase, ^[a-z0-9-]{1,32}$)
+- `--name` — install name (lowercase, ^[a-z0-9-]{1,32}$); without --user each install gets its own folder /var/lib/jabali/docker-apps/<slug>-<name>
 - `--pids` — pids cgroup limit. Catalog default when omitted. (default `0`)
 - `--update-mode` — manual|auto (default `manual`)
 - `--user` — install for this tenant (user id or username); enables the tenant-scoped install path

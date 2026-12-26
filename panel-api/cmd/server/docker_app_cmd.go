@@ -175,148 +175,11 @@ func newDockerAppInstallCmd() *cobra.Command {
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 			defer cancel()
-			repo := dockerAppRepoFromDB()
-
-			if existing, _ := repo.FindBySlugName(ctx, slug, name); existing != nil {
-				return fmt.Errorf("already installed: id=%s status=%s", existing.ID, existing.Status)
-			}
-
-			// Apply catalog defaults when caller omitted limits.
-			cpu := cpuLimit
-			if cpu == "" && entry.Resources.CPU != "" {
-				cpu = entry.Resources.CPU
-			}
-			mem := memoryLimit
-			if mem == "" && entry.Resources.Memory != "" {
-				mem = entry.Resources.Memory
-			}
-			pids := pidsLimit
-			if pids == 0 && entry.Resources.PIDs > 0 {
-				pids = entry.Resources.PIDs
-			}
-
-			app := &models.DockerApp{
-				ID:             ulid.Make().String(),
-				Slug:           slug,
-				Name:           name,
-				CatalogVersion: entry.Version,
-				InstanceSlug:   entry.Slug,
-				Status:         models.DockerAppStatusPending,
-				UpdateMode:     updateMode,
-				CPULimit:       nilIfEmpty(cpu),
-				MemoryLimit:    nilIfEmpty(mem),
-			}
-			if pids > 0 {
-				p := pids
-				app.PIDsLimit = &p
-			}
-			if err := repo.Create(ctx, app); err != nil {
-				return fmt.Errorf("persist docker_apps row: %w", err)
-			}
-
-			// Resolve catalog-default ports + persist them.
-			rows := make([]*models.DockerAppPublishedPort, 0, len(entry.Ports))
-			runtime := make(map[string]dockerapp.RuntimePort, len(entry.Ports))
-			taken := map[int]bool{}
-			for _, p := range entry.Ports {
-				if !p.DefaultEnabled {
-					continue
-				}
-				bind := p.DefaultBind
-				if bind == "" {
-					bind = "loopback"
-				}
-				host, err := api.AllocateDockerHostPort(ctx, repo, dockerHostPortAgent(), p.Protocol, taken)
-				if err != nil {
-					_ = repo.Delete(ctx, app.ID)
-					return fmt.Errorf("allocate host port for %q: %w", p.Name, err)
-				}
-				row := &models.DockerAppPublishedPort{
-					ID:            ulid.Make().String(),
-					AppID:         app.ID,
-					PortName:      p.Name,
-					ContainerPort: p.ContainerPort,
-					BindInterface: bind,
-					HostPort:      host,
-					Protocol:      p.Protocol,
-					ReverseProxy:  p.DefaultReverseProxy,
-					Enabled:       true,
-				}
-				if err := repo.CreatePort(ctx, row); err != nil {
-					_ = repo.Delete(ctx, app.ID)
-					return fmt.Errorf("persist port row %q: %w", p.Name, err)
-				}
-				rows = append(rows, row)
-				rip := "127.0.0.1"
-				if bind == "public" {
-					rip = "0.0.0.0"
-				}
-				runtime[p.Name] = dockerapp.RuntimePort{
-					HostPort:      host,
-					ContainerPort: p.ContainerPort,
-					BindInterface: rip,
-					Protocol:      p.Protocol,
-				}
-			}
-
-			envOverride := make(map[string]string, len(envPairs))
-			for _, kv := range envPairs {
-				k, v, ok := strings.Cut(kv, "=")
-				if !ok || k == "" {
-					return fmt.Errorf("--env %q must be KEY=VALUE", kv)
-				}
-				envOverride[k] = v
-			}
-			envMap, err := dockerapp.MaterialiseEnv(entry, envOverride)
-			if err != nil {
-				_ = repo.Delete(ctx, app.ID)
-				return fmt.Errorf("materialise env: %w", err)
-			}
-
-			dataRoot := "/var/lib/jabali/docker-apps/" + entry.Slug
-			composeYML, err := dockerapp.Render(entry, dockerapp.RenderParams{
-				Slug:         entry.Slug,
-				Name:         name,
-				ImageChannel: entry.ImageChannel,
-				DataRoot:     dataRoot,
-				CPULimit:     cpu,
-				MemoryLimit:  mem,
-				PIDsLimit:    pids,
-				Ports:        runtime,
-				Env:          envMap,
-			})
-			if err != nil {
-				_ = repo.Delete(ctx, app.ID)
-				return fmt.Errorf("render compose: %w", err)
-			}
-
-			envFile := buildEnvFileForCLI(envMap)
-			volumeNames := make([]string, 0, len(entry.Volumes))
-			for _, v := range entry.Volumes {
-				volumeNames = append(volumeNames, v.Name)
-			}
-			_ = repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusInstalling, nil)
-			if _, err := sharedAgent.Call(ctx, "docker_app.install", map[string]any{
-				"slug":                        entry.Slug,
-				"compose_yml":                 composeYML,
-				"env_file":                    envFile,
-				"volumes":                     volumeNames,
-				"volume_owner":                entry.VolumeOwner,
-				"wait_healthy":                true,
-				"healthcheck_timeout_seconds": 120,
-			}); err != nil {
-				msg := dockerapp.FailureSummary(err.Error())
-				_ = repo.UpdateStatus(context.Background(), app.ID, models.DockerAppStatusFailed, &msg)
-				// The whole message: docker compose's own lines say why.
-				return fmt.Errorf("agent install: %s", err.Error())
-			}
-			_ = repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusRunning, nil)
-			cliAuditOK(ctx, "docker_app.install", "docker_app", app.ID, nil)
-			fmt.Printf("ok: installed %s (%s) status=running\n", name, app.ID)
-			return nil
+			return runAdminDockerInstall(ctx, dockerAppRepoFromDB(), dockerHostPortAgent(), entry, slug, name,
+				updateMode, cpuLimit, memoryLimit, pidsLimit, envPairs)
 		},
 	}
-	cmd.Flags().StringVar(&name, "name", "", "install name (lowercase, ^[a-z0-9-]{1,32}$)")
+	cmd.Flags().StringVar(&name, "name", "", "install name (lowercase, ^[a-z0-9-]{1,32}$); without --user each install gets its own folder /var/lib/jabali/docker-apps/<slug>-<name>")
 	cmd.Flags().StringVar(&updateMode, "update-mode", "manual", "manual|auto")
 	cmd.Flags().StringVar(&cpuLimit, "cpu", "", "cgroup CPU limit (e.g. 1.0). Catalog default when omitted.")
 	cmd.Flags().StringVar(&memoryLimit, "memory", "", "memory limit (e.g. 512m). Catalog default when omitted.")
@@ -326,6 +189,163 @@ func newDockerAppInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&tenantDom, "domain", "", "domain the tenant app attaches to (required with --user; must be owned by that user or free)")
 	_ = cmd.MarkFlagRequired("name")
 	return cmd
+}
+
+// runAdminDockerInstall is the body of `docker-app install` without --user:
+// the repo and the agent come in as arguments so a test can drive it.
+func runAdminDockerInstall(ctx context.Context, repo repository.DockerAppRepository, ag agent.AgentInterface,
+	entry dockerapp.Entry, slug, name, updateMode, cpuLimit, memoryLimit string, pidsLimit int, envPairs []string) error {
+
+	// The identity names the compose project, the container and the data
+	// folder, so two installs of one catalog app need two identities (the
+	// admin REST door uses the same <slug>-<name>). 52 = the agent's slug budget.
+	instanceSlug := slug + "-" + name
+	if len(instanceSlug) > 52 {
+		return fmt.Errorf("catalog slug + name exceeds 52 chars (got %d)", len(instanceSlug))
+	}
+
+	if existing, _ := repo.FindBySlugName(ctx, slug, name); existing != nil {
+		return fmt.Errorf("already installed: id=%s status=%s", existing.ID, existing.Status)
+	}
+	// A legacy CLI row for catalog "foo-bar" has identity "foo-bar", which is
+	// what "foo --name bar" would now get: same folder, so refuse.
+	if live, _ := repo.FindLiveByInstanceSlug(ctx, instanceSlug); live != nil {
+		return fmt.Errorf("already installed under that identity: id=%s", live.ID)
+	}
+
+	// Apply catalog defaults when caller omitted limits.
+	cpu := cpuLimit
+	if cpu == "" && entry.Resources.CPU != "" {
+		cpu = entry.Resources.CPU
+	}
+	mem := memoryLimit
+	if mem == "" && entry.Resources.Memory != "" {
+		mem = entry.Resources.Memory
+	}
+	pids := pidsLimit
+	if pids == 0 && entry.Resources.PIDs > 0 {
+		pids = entry.Resources.PIDs
+	}
+
+	app := &models.DockerApp{
+		ID:             ulid.Make().String(),
+		Slug:           slug,
+		Name:           name,
+		CatalogVersion: entry.Version,
+		InstanceSlug:   instanceSlug,
+		Status:         models.DockerAppStatusPending,
+		UpdateMode:     updateMode,
+		CPULimit:       nilIfEmpty(cpu),
+		MemoryLimit:    nilIfEmpty(mem),
+	}
+	if pids > 0 {
+		p := pids
+		app.PIDsLimit = &p
+	}
+	if err := repo.Create(ctx, app); err != nil {
+		return fmt.Errorf("persist docker_apps row: %w", err)
+	}
+
+	// Resolve catalog-default ports + persist them.
+	rows := make([]*models.DockerAppPublishedPort, 0, len(entry.Ports))
+	runtime := make(map[string]dockerapp.RuntimePort, len(entry.Ports))
+	taken := map[int]bool{}
+	for _, p := range entry.Ports {
+		if !p.DefaultEnabled {
+			continue
+		}
+		bind := p.DefaultBind
+		if bind == "" {
+			bind = "loopback"
+		}
+		host, err := api.AllocateDockerHostPort(ctx, repo, dockerHostPortAgent(), p.Protocol, taken)
+		if err != nil {
+			_ = repo.Delete(ctx, app.ID)
+			return fmt.Errorf("allocate host port for %q: %w", p.Name, err)
+		}
+		row := &models.DockerAppPublishedPort{
+			ID:            ulid.Make().String(),
+			AppID:         app.ID,
+			PortName:      p.Name,
+			ContainerPort: p.ContainerPort,
+			BindInterface: bind,
+			HostPort:      host,
+			Protocol:      p.Protocol,
+			ReverseProxy:  p.DefaultReverseProxy,
+			Enabled:       true,
+		}
+		if err := repo.CreatePort(ctx, row); err != nil {
+			_ = repo.Delete(ctx, app.ID)
+			return fmt.Errorf("persist port row %q: %w", p.Name, err)
+		}
+		rows = append(rows, row)
+		rip := "127.0.0.1"
+		if bind == "public" {
+			rip = "0.0.0.0"
+		}
+		runtime[p.Name] = dockerapp.RuntimePort{
+			HostPort:      host,
+			ContainerPort: p.ContainerPort,
+			BindInterface: rip,
+			Protocol:      p.Protocol,
+		}
+	}
+
+	envOverride := make(map[string]string, len(envPairs))
+	for _, kv := range envPairs {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return fmt.Errorf("--env %q must be KEY=VALUE", kv)
+		}
+		envOverride[k] = v
+	}
+	envMap, err := dockerapp.MaterialiseEnv(entry, envOverride)
+	if err != nil {
+		_ = repo.Delete(ctx, app.ID)
+		return fmt.Errorf("materialise env: %w", err)
+	}
+
+	dataRoot := "/var/lib/jabali/docker-apps/" + instanceSlug
+	composeYML, err := dockerapp.Render(entry, dockerapp.RenderParams{
+		Slug:         instanceSlug,
+		Name:         name,
+		ImageChannel: entry.ImageChannel,
+		DataRoot:     dataRoot,
+		CPULimit:     cpu,
+		MemoryLimit:  mem,
+		PIDsLimit:    pids,
+		Ports:        runtime,
+		Env:          envMap,
+	})
+	if err != nil {
+		_ = repo.Delete(ctx, app.ID)
+		return fmt.Errorf("render compose: %w", err)
+	}
+
+	envFile := buildEnvFileForCLI(envMap)
+	volumeNames := make([]string, 0, len(entry.Volumes))
+	for _, v := range entry.Volumes {
+		volumeNames = append(volumeNames, v.Name)
+	}
+	_ = repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusInstalling, nil)
+	if _, err := ag.Call(ctx, "docker_app.install", map[string]any{
+		"slug":                        instanceSlug,
+		"compose_yml":                 composeYML,
+		"env_file":                    envFile,
+		"volumes":                     volumeNames,
+		"volume_owner":                entry.VolumeOwner,
+		"wait_healthy":                true,
+		"healthcheck_timeout_seconds": 120,
+	}); err != nil {
+		msg := dockerapp.FailureSummary(err.Error())
+		_ = repo.UpdateStatus(context.Background(), app.ID, models.DockerAppStatusFailed, &msg)
+		// The whole message: docker compose's own lines say why.
+		return fmt.Errorf("agent install: %s", err.Error())
+	}
+	_ = repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusRunning, nil)
+	cliAuditOK(ctx, "docker_app.install", "docker_app", app.ID, nil)
+	fmt.Printf("ok: installed %s (%s) status=running\n", name, app.ID)
+	return nil
 }
 
 func buildEnvFileForCLI(env map[string]string) string {
