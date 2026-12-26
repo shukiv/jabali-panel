@@ -144,6 +144,11 @@ func Compile(d *models.Domain) string {
 				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
 				continue
 			}
+			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
+			locPath := r.Path
+			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
+				locPath += "/"
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -151,7 +156,7 @@ func Compile(d *models.Domain) string {
 					"        expires 30d;\n"+
 					"        add_header Cache-Control \"public\";\n"+
 					"    }\n",
-				quoteNginxLocation(r.Path), r.Target)
+				quoteNginxLocation(locPath), r.Target)
 
 		case "media_alias":
 			// Serve user-uploaded media (Django MEDIA_ROOT) directly from nginx
@@ -163,6 +168,11 @@ func Compile(d *models.Domain) string {
 				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
 				continue
 			}
+			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
+			locPath := r.Path
+			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
+				locPath += "/"
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -170,7 +180,7 @@ func Compile(d *models.Domain) string {
 					"        expires 1h;\n"+
 					"        add_header Cache-Control \"public, must-revalidate\";\n"+
 					"    }\n",
-				quoteNginxLocation(r.Path), r.Target)
+				quoteNginxLocation(locPath), r.Target)
 
 		case "max_upload_size":
 			fmt.Fprintf(&b, "    client_max_body_size %s;\n", r.Size)
