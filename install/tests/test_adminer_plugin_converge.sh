@@ -15,7 +15,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 fail=0
-fn=$(awk '/^converge_adminer_plugin\(\) \{$/,/^\}$/' install.sh)
+# The nginx heredoc has its own column-0 braces: read the whole function, up to the
+# first column-0 `}` after the heredoc ends.
+fn=$(awk '/^converge_adminer_plugin\(\) \{$/{on=1} on{print} on && /^NGINXEOF$/{seen=1} on && seen && /^\}$/{exit}' install.sh)
 if [[ -z "$fn" ]]; then
   echo "FAIL: converge_adminer_plugin not found in install.sh"
   fail=1
@@ -31,8 +33,8 @@ for f in index.php jabali-sso-plugin.php; do
     fail=1
   fi
 done
-if grep -vF 'chmod 0644 "${tmp}"' <<<"$fn" | grep -nE '(^|[[:space:]])(chown|chmod)[[:space:]]'; then
-  echo "FAIL: converge_adminer_plugin must not chown or chmod anything (except the snippet's own temp file)"
+if grep -vE '^[[:space:]]*chmod 0644 "\$\{(tmp|keep)\}"$' <<<"$fn" | grep -nE '(^|[[:space:]])(chown|chmod)[[:space:]]'; then
+  echo "FAIL: converge_adminer_plugin must not chown or chmod anything (except the snippet's own temp files)"
   fail=1
 fi
 if grep -qE 'curl|wget' <<<"$fn"; then
