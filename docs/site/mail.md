@@ -408,6 +408,10 @@ The update moves only Jabali's own layout. The server stays on 0.16, keeps worki
 
 Moving such a server needs the migration tool run by hand.
 
+## Stalwart updates
+
+Each Jabali release installs one fixed Stalwart version (`STALWART_VERSION` in `install.sh`, with its checksum in `install/stalwart.sha256`). A daily job, `.github/workflows/stalwart-watch.yml`, checks Stalwart's releases. For a newer release in the same major version, it checks the Sigstore signature of the build against Stalwart's own release workflow, and only then opens a pull request with the new version and checksum. If the signature doesn't match, the job fails and opens nothing. A new major version is only reported in the job summary, because it needs a manual migration. The pull request is still reviewed and tested before it ships, and a security release goes out as a hotfix.
+
 ## Architecture choices
 
 - **DB-as-truth, reconciler-converged.** Mailboxes / forwarders / autoresponders are panel-DB rows; Stalwart's JMAP API is called by the agent on every change.
