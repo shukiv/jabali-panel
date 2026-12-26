@@ -794,7 +794,7 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	// idempotent DROP ROLE IF EXISTS.
 	if d.Agent != nil && target.PgadminUsername != nil && *target.PgadminUsername != "" {
 		pgShadow := *target.PgadminUsername
-		// Databases the role made in Adminer (it had CREATEDB before this change) are
+		// Databases the role made in Adminer (it used to have CREATEDB) are
 		// the account's own and block DROP ROLE: drop them first. Only for the
 		// role this account derives — a stored name from an uploaded backup
 		// could name another tenant's role. A failure keeps the role (and so
