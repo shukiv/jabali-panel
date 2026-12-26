@@ -42,6 +42,8 @@ Multiple destinations per backup are supported — restic writes to each.
 
 Retention policies use restic's `--keep-daily`, `--keep-weekly` and `--keep-monthly` rules, applied once a day to whole backups: a backup's snapshots are kept or forgotten together, so a restore point is never partial. See [Backup Schedules](./admin/backup-schedules.md#retention-application).
 
+A hosting plan's backup limit works the same way for every backup an account holds. With "remove the oldest", the oldest backup is removed after the new backup succeeded, so a failed backup never costs a restore point; the account's newest successful backup is never removed. An account's own schedules follow its current plan each time they run: while the plan does not allow scheduled backups, a destination type or this many schedules, the schedule pauses (it is not deleted) and resumes after an upgrade.
+
 The dispatcher runs jobs with a **per-destination slot cap and a circuit
 breaker**: one dead or unreachable destination can no longer starve
 the whole queue — its jobs are skipped-if-pending and retried on their own
