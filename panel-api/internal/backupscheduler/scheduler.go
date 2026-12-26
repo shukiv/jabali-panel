@@ -620,10 +620,10 @@ func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.Backu
 	// The limit removes old backups only to bring an account that is already
 	// over it back down; at the limit the run is queued and the finalizer
 	// removes the oldest once the new backup succeeded.
-	// shortcut: the scheduler does not take the on-demand submit slot, so a
-	// scheduled and a manual backup of one account can both be admitted at the
-	// limit (at most max+2 retained for a while, storage only); share the slot
-	// if that ever matters.
+	// shortcut: only finished backups count against the limit, so an account
+	// holds at most max finished backups plus the runs in flight (one per
+	// schedule x destination, and one on-demand run); storage only. Cap the
+	// in-flight runs if that ever matters.
 	owned := sched.UserID != nil
 	if owned && pkg == nil {
 		logger.Warn("scheduled backup skipped: the account's plan could not be resolved")

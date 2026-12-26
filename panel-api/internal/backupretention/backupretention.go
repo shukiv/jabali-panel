@@ -5,10 +5,11 @@
 //   - A finished backup (succeeded or partial) is forgotten by the limit only
 //     when it is not the account's newest succeeded backup, and never while it
 //     is queued or running.
-//   - An account holds at most max+1 retained-or-in-flight backups under the
-//     "prune" policy: the +1 is the run being taken. The backup that makes
-//     room is removed after the new one succeeded (see AfterSuccess), so a
-//     failed or cancelled run never costs a restore point.
+//   - The limit counts FINISHED backups (succeeded or partial). Backups still
+//     queued or running never make it forget anything, so an account holds at
+//     most max finished backups plus the runs in flight (storage only). The
+//     backup that makes room is removed after the new one succeeded (see
+//     AfterSuccess), so a failed or cancelled run never costs a restore point.
 package backupretention
 
 import (
@@ -34,6 +35,7 @@ const forgetTimeout = 30 * time.Second
 // Jobs is the part of the backup job repository the limit needs.
 type Jobs interface {
 	CountRetainedForUser(ctx context.Context, userID string) (int64, error)
+	CountFinishedForUser(ctx context.Context, userID string) (int64, error)
 	CountRetainedForSchedule(ctx context.Context, userID, scheduleID string) (int64, error)
 	OldestForgettable(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error)
 	Delete(ctx context.Context, id string) error
@@ -50,17 +52,18 @@ func KeepsOwnBackups(s models.BackupSchedule) bool {
 }
 
 // trim forgets backups, oldest first, until the account holds at most max
-// retained-or-in-flight ones. scheduleID narrows it to one schedule's backups,
-// and then never removes that schedule's last one. It returns how many it
-// forgot and the count it ended on. A backup whose forget fails keeps its row
+// finished ones; queued and running backups are not counted. scheduleID
+// narrows it to one schedule's backups, and then never removes that
+// schedule's last one. It returns how many it forgot and the finished count it
+// ended on. A backup whose forget fails keeps its row
 // (its data is still in the repository) and the error is returned. A nil
 // forget only deletes the row.
 func trim(ctx context.Context, jobs Jobs, log *slog.Logger, forget Forget, userID, scheduleID string, max int) (int, int64, error) {
 	forgotten := 0
 	for i := 0; i < MaxForgetsPerCall; i++ {
-		total, err := jobs.CountRetainedForUser(ctx, userID)
+		total, err := jobs.CountFinishedForUser(ctx, userID)
 		if err != nil {
-			return forgotten, 0, fmt.Errorf("count retained backups: %w", err)
+			return forgotten, 0, fmt.Errorf("count finished backups: %w", err)
 		}
 		if total <= int64(max) {
 			return forgotten, total, nil
@@ -103,9 +106,9 @@ func trim(ctx context.Context, jobs Jobs, log *slog.Logger, forget Forget, userI
 		}
 		forgotten++
 	}
-	total, err := jobs.CountRetainedForUser(ctx, userID)
+	total, err := jobs.CountFinishedForUser(ctx, userID)
 	if err != nil {
-		return forgotten, 0, fmt.Errorf("count retained backups: %w", err)
+		return forgotten, 0, fmt.Errorf("count finished backups: %w", err)
 	}
 	return forgotten, total, nil
 }
@@ -135,8 +138,9 @@ type Decision struct {
 }
 
 // Admit decides whether a new backup may be queued, removing old ones only to
-// bring an account that is already over its limit back to it. At the limit the
-// backup is queued with nothing removed: the pass after the new backup
+// bring an account whose finished backups are over its limit back to it. A
+// total (in-flight included) below the limit always admits. Otherwise, with
+// the finished count at the limit, the backup is queued with nothing removed: the pass after the new backup
 // succeeded (AfterSuccess) removes the oldest, so a failed run never costs a
 // restore point. A forget that fails refuses the backup. The error is only a
 // failed count; the caller chooses whether that blocks the backup.
@@ -207,6 +211,35 @@ func AfterSuccess(ctx context.Context, jobs Jobs, r AfterSuccessRequest) (int, e
 		return n, err
 	}
 	return 0, nil
+}
+
+// NotifyOnDemandLimit is NotifyLimit for a backup the account asked for itself.
+func NotifyOnDemandLimit(ctx context.Context, q *notifications.Queue, user *models.User, outcome string, limit uint32) {
+	if q == nil {
+		return
+	}
+	who := user.ID
+	if user.Username != nil && *user.Username != "" {
+		who = *user.Username
+	}
+	var tenantBody, adminBody string
+	if outcome == "prune" {
+		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Your oldest backup was automatically removed to make room for the new one.", limit)
+		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the oldest backup was auto-pruned per the package retention policy.", who, limit)
+	} else {
+		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Delete an old backup before creating another, or ask your host to raise the limit.", limit)
+		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the new backup was blocked (reject policy).", who, limit)
+	}
+	nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _ = q.Publish(nctx, notifications.Envelope{
+		EventKind: "backup.limit.reached", Severity: "warning",
+		Title: "Backup limit reached", Body: tenantBody, UserID: user.ID,
+	})
+	_, _ = q.Publish(nctx, notifications.Envelope{
+		EventKind: "backup.limit.reached", Severity: "warning",
+		Title: "Tenant backup limit reached", Body: adminBody,
+	})
 }
 
 // NotifyLimit fires backup.limit.reached to the account's inbox and broadcasts

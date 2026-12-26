@@ -85,6 +85,10 @@ type BackupJobRepository interface {
 	// (GH #1045, mrlp57's "scheduled backups never fire").
 	// materialising rows.
 	CountRetainedForUser(ctx context.Context, userID string) (int64, error)
+	// CountFinishedForUser counts the user's FINISHED account backups
+	// (succeeded or partial): what the backup limit measures. Queued and
+	// running ones never make the limit forget anything.
+	CountFinishedForUser(ctx context.Context, userID string) (int64, error)
 	// CountRetainedForSchedule counts the finished backups (succeeded or
 	// partial) one schedule made of one account. A schedule with a keep rule
 	// removes its own oldest to stay within the plan's limit, never its last
@@ -551,6 +555,21 @@ func (r *backupJobRepo) CountRetainedForUser(ctx context.Context, userID string)
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusQueued, models.BackupJobStatusRunning,
 				models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
+		Count(&n).Error
+	if err != nil {
+		return 0, translate(err)
+	}
+	return n, nil
+}
+
+// CountFinishedForUser counts the user's succeeded and partial account backups.
+func (r *backupJobRepo) CountFinishedForUser(ctx context.Context, userID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).
+		Model(&models.BackupJob{}).
+		Where("user_id = ? AND kind = ? AND status IN ?", userID,
+			models.BackupJobKindAccountBackup,
+			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
 		Count(&n).Error
 	if err != nil {
 		return 0, translate(err)

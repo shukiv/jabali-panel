@@ -2183,10 +2183,10 @@ func (h *meBackupHandler) create(c *gin.Context) {
 			return
 		}
 		if dec.Forgotten > 0 {
-			h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
+			backupretention.NotifyOnDemandLimit(c.Request.Context(), h.cfg.Notify, user, "prune", pkg.MaxBackups)
 		}
 		if !dec.Admit {
-			h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
+			backupretention.NotifyOnDemandLimit(c.Request.Context(), h.cfg.Notify, user, "reject", pkg.MaxBackups)
 			c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
 			return
 		}
@@ -2920,38 +2920,6 @@ func (h *meBackupHandler) forgetFunc() backupretention.Forget {
 	return func(ctx context.Context, job *models.BackupJob) error {
 		return forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
 	}
-}
-
-// notifyBackupLimit fires the backup.limit.reached event to the tenant's own
-// inbox (UserID set) AND broadcasts it to every admin bell (UserID empty), with
-// bodies tailored to the outcome ("reject" blocked / "prune" auto-removed).
-// Best-effort — a notify failure never blocks the backup path (GH #454).
-func (h *meBackupHandler) notifyBackupLimit(ctx context.Context, user *models.User, outcome string, limit uint32) {
-	if h.cfg.Notify == nil {
-		return
-	}
-	who := user.ID
-	if user.Username != nil && *user.Username != "" {
-		who = *user.Username
-	}
-	var tenantBody, adminBody string
-	if outcome == "prune" {
-		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Your oldest backup was automatically removed to make room for the new one.", limit)
-		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the oldest backup was auto-pruned per the package retention policy.", who, limit)
-	} else {
-		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Delete an old backup before creating another, or ask your host to raise the limit.", limit)
-		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the new backup was blocked (reject policy).", who, limit)
-	}
-	nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_, _ = h.cfg.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Backup limit reached", Body: tenantBody, UserID: user.ID,
-	})
-	_, _ = h.cfg.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Tenant backup limit reached", Body: adminBody,
-	})
 }
 
 func (h *meBackupHandler) list(c *gin.Context) {
