@@ -38,7 +38,7 @@ func restoreChunkCase(t *testing.T, run func(t *testing.T, post func(offset int6
 				if side == "admin" {
 					(&backupHandler{}).restoreUploadChunk(c)
 				} else {
-					(&meBackupHandler{}).restoreUploadChunk(c)
+					stagingTenantHandler(stagingUsers{}, withBackups(0)).restoreUploadChunk(c)
 				}
 				return w
 			}
