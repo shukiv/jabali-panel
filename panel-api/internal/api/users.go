@@ -547,13 +547,16 @@ func (h *userHandler) update(c *gin.Context) {
 	// A reseller acting as a customer cannot change its email (the reseller's
 	// own customer route cannot either). Refused before any write; an
 	// unchanged address, which the settings form may resend, is not a change.
-	if req.Email != nil && actingAsCustomerOfReseller(claims) &&
-		strings.ToLower(strings.TrimSpace(*req.Email)) != strings.ToLower(strings.TrimSpace(existing.Email)) {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":   "act_as_cannot_change_email",
-			"message": "The email address cannot be changed while a reseller acts as a customer",
-		})
-		return
+	if req.Email != nil && actingAsCustomerOfReseller(claims) {
+		if strings.ToLower(strings.TrimSpace(*req.Email)) != strings.ToLower(strings.TrimSpace(existing.Email)) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":   "act_as_cannot_change_email",
+				"message": "The email address cannot be changed while a reseller acts as a customer",
+			})
+			return
+		}
+		// Same address: leave the stored value byte-for-byte.
+		req.Email = nil
 	}
 
 	// GH #2942: a changed address must be fully qualified; an unchanged stored
