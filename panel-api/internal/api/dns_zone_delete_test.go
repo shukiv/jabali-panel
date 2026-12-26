@@ -290,3 +290,5 @@ func TestEnableZone_NotFound(t *testing.T) {
 	w := ezDo(h, "nope", "u1", true)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func (r *dzDomainRepo) SetDNSInParentZone(context.Context, string, *bool) error { return nil }

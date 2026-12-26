@@ -34,6 +34,7 @@ GET /api/v1/domains/:id/composer/runs/:runId  A=404 domain_not_found  B=500 inte
 GET /api/v1/domains/:id/directory-privacy  A=404 domain_not_found  B=200   admin=200 
 GET /api/v1/domains/:id/directory-privacy/:rule_id/credentials  A=404 domain_not_found  B=404 rule_not_found  admin=404 rule_not_found
 GET /api/v1/domains/:id/disclaimer  A=404 not_found  B=200   admin=200 
+GET /api/v1/domains/:id/dns/parent-zone  A=404 not_found  B=200   admin=200 
 GET /api/v1/domains/:id/dns/records  A=404 not_found  B=200   admin=200 
 GET /api/v1/domains/:id/dns/system-records  A=404 not_found  B=200   admin=200 
 GET /api/v1/domains/:id/dns/zone  A=404 not_found  B=200   admin=200 
@@ -110,6 +111,7 @@ PUT /api/v1/domains/:id/catchall  A=404 domain_not_found  B=200   admin=200
 PUT /api/v1/domains/:id/composer/settings  A=404 domain_not_found  B=500 internal  admin=500 internal
 PUT /api/v1/domains/:id/directory-privacy/:rule_id  A=404 domain_not_found  B=422 validation_failed  admin=422 validation_failed
 PUT /api/v1/domains/:id/disclaimer  A=404 not_found  B=403 email_not_enabled  admin=403 email_not_enabled
+PUT /api/v1/domains/:id/dns/parent-zone  A=404 not_found  B=400 invalid_setting  admin=400 invalid_setting
 PUT /api/v1/domains/:id/dnssec  A=404 domain_not_found  B=200   admin=200 
 PUT /api/v1/domains/:id/env-vars  A=404 domain_not_found  B=200   admin=200 
 PUT /api/v1/domains/:id/git  A=404 domain_not_found  B=422 invalid_repo_url  admin=422 invalid_repo_url
