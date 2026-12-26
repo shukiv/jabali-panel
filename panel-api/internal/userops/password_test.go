@@ -165,13 +165,18 @@ func TestRotatePassword_UnverifiedAccountSkipsOSSyncWithWarning(t *testing.T) {
 
 type relockAgent struct {
 	passwordOwnershipAgent
-	failLock bool
+	failLock     bool
+	failPassword bool
 }
 
 func (a *relockAgent) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if method == "user.suspend" && a.failLock {
 		a.calls = append(a.calls, method)
 		return nil, errors.New("usermod failed")
+	}
+	if method == "user.password" && a.failPassword {
+		a.calls = append(a.calls, method)
+		return nil, errors.New("chpasswd failed")
 	}
 	return a.passwordOwnershipAgent.Call(ctx, method, params)
 }
@@ -211,5 +216,20 @@ func TestRotatePassword_ActiveAccountIsNotLocked(t *testing.T) {
 	}
 	if len(agent.calls) != 1 || agent.calls[0] != "user.password" {
 		t.Fatalf("agent calls=%v, want only the password call", agent.calls)
+	}
+}
+
+// A failed password call may still have changed the hash, so a suspended
+// account is locked again anyway.
+func TestRotatePassword_SuspendedAccountIsLockedAfterAFailedPasswordCall(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{failPassword: true}
+	deps.Agent = agent
+	err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123")
+	if !errors.Is(err, ErrAgentPassword) {
+		t.Fatalf("err = %v, want ErrAgentPassword", err)
+	}
+	if len(agent.calls) != 2 || agent.calls[1] != "user.suspend" {
+		t.Fatalf("agent calls=%v, want password then lock", agent.calls)
 	}
 }

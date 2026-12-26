@@ -146,29 +146,42 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 			"expected_uid": *user.LinuxUID,
 		})
 		acancel()
+		// chpasswd writes a new hash, which drops the lock a suspension put on
+		// the account. Lock it again even when the password call failed (the
+		// hash may still have changed), and detached from the caller's
+		// cancellation so a closed request cannot leave the account open.
+		if lockErr := RelockSuspended(ctx, d, user); lockErr != nil {
+			return lockErr
+		}
 		if agentErr != nil {
 			if d.Log != nil {
 				d.Log.Warn("agent user.password failed", "user_id", user.ID, "err", agentErr)
 			}
 			return fmt.Errorf("%w: %v", ErrAgentPassword, agentErr)
 		}
-		// chpasswd writes a new hash, which drops the lock a suspension put on
-		// the account. Lock it again (the agent's suspend verb is idempotent).
-		if user.Suspended {
-			lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
-			_, lockErr := d.Agent.Call(lctx, "user.suspend", map[string]any{"username": *user.Username})
-			lcancel()
-			if lockErr != nil {
-				if d.Log != nil {
-					d.Log.Warn("agent user.suspend (re-lock) failed", "user_id", user.ID, "err", lockErr)
-				}
-				return fmt.Errorf("%w: %v", ErrAgentRelock, lockErr)
-			}
-		}
 	}
 	user.PasswordHash = string(hash)
 	if err := d.Users.Update(ctx, user); err != nil {
 		return fmt.Errorf("%w: persist hash: %v", ErrInternal, err)
+	}
+	return nil
+}
+
+// RelockSuspended locks the OS password of a suspended account again. Every
+// path that writes a new OS password (chpasswd drops the lock) calls it right
+// after. It does nothing for an active account, and it uses the agent's
+// idempotent suspend verb, not the whole suspend cascade.
+func RelockSuspended(ctx context.Context, d Deps, user *models.User) error {
+	if !user.Suspended || d.Agent == nil || user.Username == nil || *user.Username == "" {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if _, err := d.Agent.Call(lctx, "user.suspend", map[string]any{"username": *user.Username}); err != nil {
+		if d.Log != nil {
+			d.Log.Warn("agent user.suspend (re-lock) failed", "user_id", user.ID, "err", err)
+		}
+		return fmt.Errorf("%w: %v", ErrAgentRelock, err)
 	}
 	return nil
 }

@@ -533,6 +533,10 @@ func newUserPasswordCmd() *cobra.Command {
 					}); agentErr != nil {
 						fmt.Fprintln(os.Stderr, "warning: kratos updated but OS password sync failed:", agentErr)
 					}
+					// chpasswd drops the lock of a suspended account: lock it again.
+					if lockErr := userops.RelockSuspended(ctx, userops.Deps{Agent: sharedAgent}, target); lockErr != nil {
+						return fmt.Errorf("password reset, but the suspended account could not be locked again: %w", lockErr)
+					}
 				} else {
 					fmt.Fprintln(os.Stderr, "warning: agent client unavailable, OS password not synced")
 				}
