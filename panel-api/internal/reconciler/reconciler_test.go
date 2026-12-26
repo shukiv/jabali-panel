@@ -3037,3 +3037,24 @@ func TestReconcileOne_TenantDirectivesRenderCanonical(t *testing.T) {
 	got = run("add_header X-Admin 1;", `add_header X-A a"b; etag on; add_header X-B c";`)
 	require.Equal(t, "add_header X-Admin 1;", got)
 }
+
+func TestReconcileOne_TenantDirectivesWithDollarRenderNothing(t *testing.T) {
+	agent := &fakeAgent{}
+	domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
+	userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
+	username := "bob"
+	userRepo.users["user-2"] = &models.User{ID: "user-2", Email: "bob@example.com", Username: &username}
+	now := time.Now().UTC()
+	tenant := `add_header X-A "$host";`
+	domain := &models.Domain{
+		OwnershipState: verifiedOwnership, ID: "domain-d", UserID: "user-2", Name: "d.example.com",
+		DocRoot: "/home/bob/domains/d.example.com/public_html", IsEnabled: true,
+		NginxTenantDirectives: &tenant, CreatedAt: now, UpdatedAt: now,
+	}
+	domainRepo.domains[domain.ID] = domain
+	r := New(domainRepo, userRepo, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), Config{Interval: time.Second})
+	require.NoError(t, r.ReconcileOne(context.Background(), domain.ID))
+	calls := filterCallsByPrefix(agent.calls, "domain.create")
+	require.Len(t, calls, 1)
+	require.Equal(t, "", calls[0].params.(map[string]any)["custom_directives"].(string))
+}

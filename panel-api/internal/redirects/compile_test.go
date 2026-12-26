@@ -332,3 +332,33 @@ func TestCompile_RedirectWWW(t *testing.T) {
 		t.Fatalf("a whole-domain redirect wins:\n%s", all)
 	}
 }
+
+// A tenant $ must reach nginx as %24: nginx expands $name inside the quoted
+// string and a variable the panel defines for one site exists for all of them.
+func TestCompile_TenantDollarBecomesPercent24(t *testing.T) {
+	if got, want := Compile(&models.Domain{RedirectAllTo: str("https://e.net/a$b")}),
+		"    return 301 \"https://e.net/a%24b\";\n"; got != want {
+		t.Errorf("redirect all: got %q, want %q", got, want)
+	}
+
+	exact := Compile(&models.Domain{PageRedirects: models.PageRedirects{
+		{Source: "/a", Destination: "https://e.net/$jabali_rq", Type: "301", KeepQuery: true}}})
+	wantExact := "    location = /a {\n" +
+		"        set $jabali_rq \"\";\n" +
+		"        if ($args != \"\") { set $jabali_rq \"?$args\"; }\n" +
+		"        return 301 \"https://e.net/%24jabali_rq$jabali_rq\";\n    }\n"
+	if exact != wantExact {
+		t.Errorf("exact keep query:\n got %q\nwant %q", exact, wantExact)
+	}
+
+	wild := Compile(&models.Domain{PageRedirects: models.PageRedirects{
+		{Source: "/w", Destination: "https://e.net/$x", Type: "301", Wildcard: true}}})
+	if !strings.Contains(wild, `"https://e.net/%24x/$1"`) {
+		t.Errorf("wildcard: %q", wild)
+	}
+
+	www := Compile(&models.Domain{Name: "e.net", RedirectWWW: true})
+	if !strings.Contains(www, `return 301 "$scheme://e.net$request_uri";`) {
+		t.Errorf("www redirect changed: %q", www)
+	}
+}

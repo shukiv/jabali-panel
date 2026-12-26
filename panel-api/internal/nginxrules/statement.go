@@ -118,6 +118,11 @@ func CanonicalTenantDirectives(text string) (string, error) {
 		if _, ok := TenantRawDirectives[strings.ToLower(tokens[0])]; !ok {
 			return "", errors.New("directive not allowed")
 		}
+		for _, t := range tokens {
+			if strings.Contains(t, "$") {
+				return "", errors.New("$ not allowed")
+			}
+		}
 		tokens[0] = strings.ToLower(tokens[0])
 		b.WriteString(RenderStatement(tokens))
 		b.WriteByte('\n')

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -1032,9 +1033,11 @@ func buildEnvParams(hasPHP bool, envVars []domainEnvVarParam) string {
 	var b strings.Builder
 	for _, kv := range envVars {
 		if err := phpenv.ValidKey(kv.Key); err != nil {
+			slog.Error("domain env var skipped: key not allowed", "key", kv.Key, "reason", err.Error())
 			continue
 		}
 		if err := phpenv.ValidValue(kv.Value); err != nil {
+			slog.Error("domain env var skipped: value not allowed", "key", kv.Key, "reason", err.Error())
 			continue
 		}
 		b.WriteString("        fastcgi_param ")

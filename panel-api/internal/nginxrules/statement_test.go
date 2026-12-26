@@ -90,3 +90,12 @@ func TestCompile_CustomHeaderNameRendering(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestCanonicalTenantDirectives_RefusesDollar(t *testing.T) {
+	if _, err := CanonicalTenantDirectives(`add_header X-A "$host";`); err == nil {
+		t.Fatal("a $ was rendered")
+	}
+	if _, err := CanonicalTenantDirectives("# note $x\nadd_header X-A a;"); err != nil {
+		t.Fatalf("comment with $ refused: %v", err)
+	}
+}

@@ -88,6 +88,10 @@ func ValidValue(value string) error {
 	if strings.ContainsAny(value, "\n\r\x00") {
 		return fmt.Errorf("env var value contains control characters")
 	}
+	// nginx expands $name in a quoted fastcgi_param and has no escape for it.
+	if strings.Contains(value, "$") {
+		return fmt.Errorf("env var value may not contain $")
+	}
 	return nil
 }
 

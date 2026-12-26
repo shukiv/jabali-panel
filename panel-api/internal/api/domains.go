@@ -1940,6 +1940,11 @@ func ValidateNginxDirectivesTenant(directives string) string {
 	if strings.ContainsRune(directives, '\\') {
 		return "advanced directives may not contain a backslash"
 	}
+	// nginx expands $name inside quoted values, and a variable defined for one
+	// site exists for the whole config.
+	if strings.ContainsRune(directives, '$') {
+		return "advanced directives may not contain $"
+	}
 	// One statement per line, read by the same rules nginx uses, so a quote
 	// inside a bare word cannot hide a second statement from this check.
 	for i, line := range strings.Split(directives, "\n") {
@@ -2161,6 +2166,11 @@ func ValidateRedirectURL(s string) error {
 	}
 	if u.Host == "" {
 		return fmt.Errorf("destination URL must have a host")
+	}
+	// nginx expands $name inside the quoted return, and a variable defined for
+	// one site exists for the whole config.
+	if strings.Contains(s, "$") {
+		return fmt.Errorf("destination URL must not contain $ (write it as %%24)")
 	}
 	return nil
 }
@@ -2773,15 +2783,61 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 			if err := validateRewritePattern(r.Pattern, 128); err != nil {
 				return fmt.Errorf("rule %d: %v", i, err)
 			}
+			if err := tenantRewriteDollarProblem(r.Pattern, rep); err != nil {
+				return fmt.Errorf("rule %d: %v", i, err)
+			}
 		}
 		if r.Type == "custom_header" {
 			name := strings.ToLower(strings.TrimSpace(r.Name))
 			if _, denied := tenantManagedResponseHeaders[name]; denied {
 				return fmt.Errorf("rule %d: response header %q is managed by the panel and can't be set here", i, r.Name)
 			}
+			// nginx expands $name in an add_header value.
+			if strings.Contains(r.Value, "$") {
+				return fmt.Errorf("rule %d: header value may not contain $", i)
+			}
 		}
 	}
 	return validateNginxRules(rules)
+}
+
+// tenantRewriteDollarProblem keeps a tenant rewrite from naming an nginx
+// variable the panel defines for another site: the replacement may use only
+// $1-$9 and the request variables below, and the pattern no named groups (a
+// named group defines a variable for the whole config).
+func tenantRewriteDollarProblem(pattern, replacement string) error {
+	for _, g := range []string{"(?<", "(?P<", "(?'"} {
+		if strings.Contains(pattern, g) {
+			return fmt.Errorf("rewrite pattern may not use named groups")
+		}
+	}
+	for i := 0; i < len(replacement); i++ {
+		if replacement[i] != '$' {
+			continue
+		}
+		j := i + 1
+		if j < len(replacement) && replacement[j] >= '1' && replacement[j] <= '9' {
+			if j+1 < len(replacement) && replacement[j+1] >= '0' && replacement[j+1] <= '9' {
+				return fmt.Errorf("rewrite replacement may use only $1 to $9 as a capture")
+			}
+			i = j
+			continue
+		}
+		for j < len(replacement) && (replacement[j] == '_' || replacement[j] >= '0' && replacement[j] <= '9' ||
+			replacement[j] >= 'a' && replacement[j] <= 'z' || replacement[j] >= 'A' && replacement[j] <= 'Z') {
+			j++
+		}
+		name := replacement[i+1 : j]
+		known := name == "host" || name == "scheme"
+		for _, v := range frontcontroller.Variables {
+			known = known || v == name
+		}
+		if !known {
+			return fmt.Errorf("rewrite replacement may use only $1 to $9, $host, $scheme and $%s", strings.Join(frontcontroller.Variables, ", $"))
+		}
+		i = j - 1
+	}
+	return nil
 }
 
 func IsValidIndexPriority(s string) bool {

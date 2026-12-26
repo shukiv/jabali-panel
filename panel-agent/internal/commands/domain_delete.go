@@ -152,6 +152,8 @@ func removeDomainNginxConfig(ctx context.Context, domain string) error {
 	// would serve the old installs' locations.
 	_ = os.RemoveAll(filepath.Join(nginxJabaliDir, domain))
 
+	logNginxTestAfterRemoval(ctx, domain)
+
 	// Reload nginx
 	reloadCmd := execCommandContext(ctx, "systemctl", "reload", "nginx")
 	var reloadOutput bytes.Buffer
