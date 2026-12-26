@@ -162,8 +162,10 @@ func curlCapped(ctx context.Context, max int64, args []string) string {
 	if over {
 		_ = cmd.Process.Kill()
 	}
-	_ = cmd.Wait()
-	if over {
+	// A non-zero curl exit (63 --max-filesize stops at exactly max bytes, 28
+	// timeout, partial read) means the body is cut short: treat it as no body.
+	werr := cmd.Wait()
+	if over || werr != nil {
 		return ""
 	}
 	return string(data)
