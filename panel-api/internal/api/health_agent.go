@@ -26,6 +26,12 @@ const healthAgentTimeout = 2 * time.Second
 // engine root with no sign-in, so the local rule is the only gate it can
 // apply; nginx adds proxy headers, so a request through it is never local.
 func RegisterAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface) {
+	registerAgentHealthRoute(r, cli, time.Now)
+}
+
+// registerAgentHealthRoute is RegisterAgentHealthRoute with an injectable
+// clock for tests.
+func registerAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface, now func() time.Time) {
 	r.GET("/health/agent", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), healthAgentTimeout)
 		defer cancel()
