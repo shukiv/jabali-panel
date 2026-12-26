@@ -7,7 +7,7 @@ The endpoints an external monitor can poll, and what each one proves.
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `GET /health` | none | `200 {"status":"ok","version":"<build>"}` while the panel process is running. It does not check the database, the agent or any other service. |
-| `GET /health/agent` | none | `200 {"status":"ok"}` when the agent answers within 2 seconds, otherwise `503 {"status":"unavailable"}`. The public answer is the status only. A caller on the server itself (the panel's local socket, not through the web server) also gets the agent version and uptime, or the agent's error. |
+| `GET /health/agent` | none | `200 {"status":"ok"}` when the agent answers within 2 seconds, otherwise `503 {"status":"unavailable"}`. The public answer is the status only, and may be up to 5 seconds old. A caller on the server itself (the panel's local socket, not through the web server) also gets the agent version and uptime, or the agent's error. |
 | `GET /api/v1/automation/status` | Automation token, scope `read:status` | Full server metrics for a fleet monitor (see below). |
 | `GET /api/v1/automation/server-status` | Automation token, scope `read:metrics` | A smaller, normalized CPU and host view. |
 
