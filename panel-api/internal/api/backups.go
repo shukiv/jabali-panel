@@ -25,6 +25,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -2164,23 +2165,30 @@ func (h *meBackupHandler) create(c *gin.Context) {
 		// failed/cancelled attempts and restores never consume the cap
 		// (GH #1045: counting every row ever locked tenants out of both
 		// manual and scheduled backups once early failures piled up).
-		total, terr := h.cfg.Jobs.CountRetainedForUser(c.Request.Context(), user.ID)
+		//
+		// Retention policy (GH #454): the admin picks reject (default, safe) or
+		// prune. At the limit the new backup is queued and nothing is forgotten
+		// yet: under prune the finalizer removes the oldest once the new backup
+		// succeeded, so a failed backup never costs a restore point. Only an
+		// account already OVER its limit (a lowered plan) has old backups
+		// forgotten here, never its newest succeeded one. If that cannot free
+		// enough the request is refused. Either way, the tenant + admins are
+		// notified.
+		dec, terr := backupretention.Admit(c.Request.Context(), h.cfg.Jobs, backupretention.AdmitRequest{
+			UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
+			Forget: h.forgetFunc(), Log: h.cfg.Log,
+		})
 		if terr != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable", "detail": "backup count cannot be resolved right now"})
 			return
 		}
-		if total >= int64(pkg.MaxBackups) {
-			// Retention policy (GH #454): the admin picks reject (default, safe) or
-			// prune. Prune auto-forgets the tenant's OLDEST OWNED backup(s) to make
-			// room; if it can't free enough (e.g. only running jobs remain) it falls
-			// back to reject. Either way, the tenant + admins are notified.
-			if pkg.BackupRetentionPrunes() && h.pruneOldestOwned(c.Request.Context(), user, int(pkg.MaxBackups)) {
-				h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
-			} else {
-				h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
-				c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
-				return
-			}
+		if dec.Forgotten > 0 {
+			h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
+		}
+		if !dec.Admit {
+			h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
+			c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
+			return
 		}
 	}
 	job := &models.BackupJob{
@@ -2903,39 +2911,15 @@ func (h *meBackupHandler) deleteSchedule(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-// pruneOldestOwned auto-forgets the caller's OLDEST owned account_backup(s)
-// until they are under maxBackups, for the "prune" retention policy (GH #454).
-// Owner-scoped: OldestAccountBackupForUser filters by user_id, so a tenant can
-// only ever prune their OWN backups. Returns true once under the cap; false if
-// it can't free enough (e.g. only running/restore jobs remain) -> caller falls
-// back to reject. It counts what the limit counts (CountRetainedForUser):
-// counting every row, failed attempts included, kept the total over the limit
-// while it deleted every backup the account had. A backup whose forget fails
-// keeps its row and the caller rejects: deleting the row would leave the data
-// in its repository, uncounted and never removed.
-func (h *meBackupHandler) pruneOldestOwned(ctx context.Context, user *models.User, maxBackups int) bool {
-	for i := 0; i < 1000; i++ { // bounded so an odd repo state can't spin forever
-		total, err := h.cfg.Jobs.CountRetainedForUser(ctx, user.ID)
-		if err != nil {
-			return false
-		}
-		if total < int64(maxBackups) {
-			return true
-		}
-		oldest, oerr := h.cfg.Jobs.OldestAccountBackupForUser(ctx, user.ID)
-		if oerr != nil || oldest == nil {
-			return false
-		}
-		if h.cfg.Agent != nil {
-			if ferr := forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, oldest); ferr != nil {
-				return false
-			}
-		}
-		if derr := h.cfg.Jobs.Delete(ctx, oldest.ID); derr != nil {
-			return false
-		}
+// forgetFunc is the backup limit's forget for this handler: nil without an
+// agent (only the row goes).
+func (h *meBackupHandler) forgetFunc() backupretention.Forget {
+	if h.cfg.Agent == nil {
+		return nil
 	}
-	return false
+	return func(ctx context.Context, job *models.BackupJob) error {
+		return forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
+	}
 }
 
 // notifyBackupLimit fires the backup.limit.reached event to the tenant's own

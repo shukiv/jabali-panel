@@ -110,25 +110,3 @@ func describe(rows []models.BackupJob) string {
 	}
 	return out
 }
-
-// OldestAccountBackupForUser and OldestRetainedForSchedule are the repository's
-// earlier oldest-first queries, without the newest-succeeded exclusion.
-func (f *retFakeJobs) OldestAccountBackupForUser(context.Context, string) (*models.BackupJob, error) {
-	for _, j := range f.rows {
-		if finished(j) {
-			j := j
-			return &j, nil
-		}
-	}
-	return nil, repository.ErrNotFound
-}
-
-func (f *retFakeJobs) OldestRetainedForSchedule(_ context.Context, _ string, scheduleID string) (*models.BackupJob, error) {
-	for _, j := range f.rows {
-		if finished(j) && j.ScheduleID != nil && *j.ScheduleID == scheduleID {
-			j := j
-			return &j, nil
-		}
-	}
-	return nil, repository.ErrNotFound
-}

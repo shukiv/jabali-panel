@@ -114,9 +114,17 @@ func ownedSchedule(id string, created time.Time) models.BackupSchedule {
 	}
 }
 
+// enqueue runs one tick of sched; the account's schedules default to just it.
+func (e *rtEnv) enqueue(sched models.BackupSchedule) {
+	if e.scheds.owned == nil {
+		e.scheds.owned = []models.BackupSchedule{sched}
+	}
+	e.s.enqueue(context.Background(), sched)
+}
+
 func (e *rtEnv) assertSkipped(t *testing.T, sched models.BackupSchedule) {
 	t.Helper()
-	e.s.enqueue(context.Background(), sched)
+	e.enqueue(sched)
 	if len(e.jobs.created) != 0 {
 		t.Errorf("no job may be created; got %s", describe(e.jobs.created))
 	}
@@ -160,7 +168,7 @@ func TestEnqueue_OwnedSchedule_CountError_Skips(t *testing.T) {
 // schedule's other destinations still run.
 func TestEnqueue_OwnedSchedule_DestinationKindNotAllowed_SkipsOnlyThatOne(t *testing.T) {
 	e := newRTEnv(goodPlan(), nil, true, localDest("l1"), sftpDest("r1"))
-	e.s.enqueue(context.Background(), ownedSchedule("s1", time.Now()))
+	e.enqueue(ownedSchedule("s1", time.Now()))
 	if len(e.jobs.created) != 1 || e.jobs.created[0].DestinationID == nil || *e.jobs.created[0].DestinationID != "l1" {
 		t.Fatalf("want one job to the allowed local destination, got %s", describe(e.jobs.created))
 	}
@@ -198,6 +206,7 @@ func TestEnqueue_OwnedWindowSchedule_NoPackage_Skips(t *testing.T) {
 	e := newRTEnv(goodPlan(), nil, false, localDest("l1"))
 	sched := ownedSchedule("s1", time.Now())
 	sched.Cadence = "hourly"
+	e.scheds.owned = []models.BackupSchedule{sched}
 	e.s.enqueueTenantWindow(context.Background(), sched)
 	if len(e.jobs.created) != 0 {
 		t.Errorf("no job may be created; got %s", describe(e.jobs.created))
@@ -213,7 +222,7 @@ func TestEnqueue_AdminSchedule_AccountWithoutPackage_StillRuns(t *testing.T) {
 	e := newRTEnv(nil, nil, false, localDest("l1"))
 	sched := ownedSchedule("s1", time.Now())
 	sched.UserID = nil
-	e.s.enqueue(context.Background(), sched)
+	e.enqueue(sched)
 	if len(e.jobs.created) != 1 {
 		t.Fatalf("the admin schedule must still create its job; got %s", describe(e.jobs.created))
 	}

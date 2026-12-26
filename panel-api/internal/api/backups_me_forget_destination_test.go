@@ -78,16 +78,6 @@ func (f *forgetFakeJobs) OldestForgettable(_ context.Context, _ string, _ string
 	return nil, repository.ErrNotFound
 }
 
-// OldestAccountBackupForUser is the repository's earlier query, without the
-// newest-succeeded exclusion.
-func (f *forgetFakeJobs) OldestAccountBackupForUser(context.Context, string) (*models.BackupJob, error) {
-	if len(f.retained) == 0 {
-		return nil, repository.ErrNotFound
-	}
-	j := f.retained[0]
-	return &j, nil
-}
-
 func (f *forgetFakeJobs) Delete(_ context.Context, id string) error {
 	f.deleted = append(f.deleted, id)
 	for i, j := range f.retained {
