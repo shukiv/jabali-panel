@@ -51,3 +51,26 @@ func TestAdminMigration_UploadSecretsRefusesControlChars(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminMigration_UploadSecretsPluginTokenTrimmed(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"plugin_token":"tok\n"}`: http.StatusOK,
+		`{"plugin_token":"t\nok"}`: http.StatusBadRequest,
+		`{"ssh_password":"pw\n"}`:  http.StatusBadRequest,
+	} {
+		jobs := newFakeIMAPJobs()
+		jobs.byID["JOBA"] = &models.MigrationJob{ID: "JOBA", State: "validating"}
+		ag := &secretsAgent{}
+		h := &adminMigrationsHandler{cfg: AdminMigrationsHandlerConfig{Jobs: secretsJobs{jobs}, Agent: ag}}
+
+		c, w := ctxAs("", body, "JOBA")
+		h.uploadSecrets(c)
+
+		if w.Code != want {
+			t.Errorf("%s: code=%d, want %d", body, w.Code, want)
+		}
+		if (want == http.StatusOK) != (ag.calls == 1) {
+			t.Errorf("%s: agent calls = %d", body, ag.calls)
+		}
+	}
+}

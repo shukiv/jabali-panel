@@ -67,3 +67,28 @@ func TestTenantMigration_UploadSecretsRefusesControlChars(t *testing.T) {
 		}
 	}
 }
+
+// plugin_token is written trimmed: a trailing newline reaches the agent, an
+// inner one is refused. ssh_password is checked raw.
+func TestTenantMigration_UploadSecretsPluginTokenTrimmed(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"plugin_token":"tok\n"}`:   http.StatusOK,
+		`{"plugin_token":"t\nok"}`:   http.StatusBadRequest,
+		`{"ssh_password":"pw\n"}`:    http.StatusBadRequest,
+		`{"plugin_token":"tok\r\n"}`: http.StatusOK,
+	} {
+		h, jobs, ag := newTMHandler()
+		owner := "USERA"
+		jobs.jobs["JOBA"] = &models.MigrationJob{ID: "JOBA", TargetUserID: &owner, State: "validating"}
+
+		c, w := ctxAs("USERA", body, "JOBA")
+		h.uploadSecrets(c)
+
+		if w.Code != want {
+			t.Errorf("%s: code=%d, want %d", body, w.Code, want)
+		}
+		if (want == http.StatusOK) != (ag.last != nil) {
+			t.Errorf("%s: agent called = %v", body, ag.last != nil)
+		}
+	}
+}
