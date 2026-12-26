@@ -200,3 +200,16 @@ func (r *mockUsersForSSO) UpdateUsername(context.Context, string, string) error 
 func (m *mockUsersForSSO) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func (m *mockUsersForSSO) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (m *mockUsersForSSO) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (m *mockUsersForSSO) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (m *mockUsersForSSO) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

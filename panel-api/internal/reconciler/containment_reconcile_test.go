@@ -231,9 +231,11 @@ func (m *containTestUserRepo) UpdateShadowDBUsernames(_ context.Context, _ strin
 func (m *containTestUserRepo) LinkKratosIdentity(_ context.Context, _ string, _ string) error {
 	return nil
 }
-func (m *containTestUserRepo) SetLinuxUID(_ context.Context, _ string, _ uint32) error { return nil }
-func (m *containTestUserRepo) SetAdmin(_ context.Context, _ string, _ bool) error      { return nil }
-func (m *containTestUserRepo) SetReseller(_ context.Context, _ string, _ bool) error   { return nil }
+func (m *containTestUserRepo) SetLinuxUID(_ context.Context, _ string, _ *uint32) error {
+	return nil
+}
+func (m *containTestUserRepo) SetAdmin(_ context.Context, _ string, _ bool) error    { return nil }
+func (m *containTestUserRepo) SetReseller(_ context.Context, _ string, _ bool) error { return nil }
 func (m *containTestUserRepo) SetSuspended(_ context.Context, _ string, _ bool, _ string) error {
 	return nil
 }
@@ -1455,4 +1457,14 @@ func (f *fakeEgressPolicyRepoForApply) ListAllForReconcile(context.Context) ([]r
 
 func (f *fakeEgressPolicyRepoForApply) ListLoopbackAppPorts(context.Context) ([]repository.LoopbackAppPort, error) {
 	return nil, nil
+}
+
+func (m *containTestUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (m *containTestUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (m *containTestUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
 }

@@ -916,3 +916,16 @@ func (m *mockDatabaseUserRepo) UpdateUsername(context.Context, string, string) e
 func (m *mockDatabaseUserRepo) TransferOwner(context.Context, string, string, string) error {
 	return nil
 }
+
+func (m *mockUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (m *mockUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (m *mockUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (m *mockUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

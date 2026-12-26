@@ -38,7 +38,8 @@ func TestListSessions_ResolvesAdminFromPanelDB(t *testing.T) {
 	defer srv.Close()
 
 	repo := newMemUserRepo()
-	repo.seed(&models.User{ID: "u1", Email: "user@x.test", IsAdmin: false})
+	idA := "idA"
+	repo.seed(&models.User{ID: "u1", Email: "user@x.test", IsAdmin: false, KratosIdentityID: &idA})
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -66,6 +67,49 @@ func TestListSessions_ResolvesAdminFromPanelDB(t *testing.T) {
 	require.Len(t, body.Sessions, 1)
 	require.Equal(t, "user@x.test", body.Sessions[0].Email)
 	require.False(t, body.Sessions[0].IsAdmin, "DB non-admin must win over the is_admin=true Kratos trait")
+}
+
+// An address shared by two accounts must not lend one account's role to the
+// other's session: the row is resolved by the session identity, not by email.
+func TestListSessions_SharedEmailResolvesByIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{
+			"id":"sess-1","active":true,
+			"authenticator_assurance_level":"aal1",
+			"identity":{"id":"idTenant","traits":{"email":"shared@x.test","username":"tenant","is_admin":false}},
+			"devices":[{"ip_address":"203.0.113.7","user_agent":"curl"}]
+		}]`))
+	}))
+	defer srv.Close()
+
+	idAdmin, idTenant := "idAdmin", "idTenant"
+	repo := newMemUserRepo()
+	repo.seed(&models.User{ID: "u0", Email: "shared@x.test", IsAdmin: true, KratosIdentityID: &idAdmin})
+	repo.seed(&models.User{ID: "u1", Email: "shared@x.test", IsAdmin: false, KratosIdentityID: &idTenant})
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("/api/v1", func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: "admin-1", IsAdmin: true})
+		c.Next()
+	})
+	api.RegisterUserRoutes(g, api.UserHandlerConfig{
+		Repo:         repo,
+		KratosClient: kratosclient.NewClient(srv.URL, srv.URL),
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/sessions", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Sessions []struct {
+			IsAdmin bool `json:"is_admin"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Sessions, 1)
+	require.False(t, body.Sessions[0].IsAdmin, "the tenant's session must not take the admin row's role")
 }
 
 // JAB-5 regression guard: the Kratos self-service *profile* method must stay

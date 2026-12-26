@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"sync"
 	"testing"
@@ -31,8 +32,9 @@ import (
 
 // memUserRepo is a tiny in-memory UserRepository for handler tests.
 type memUserRepo struct {
-	mu   sync.Mutex
-	byID map[string]*models.User
+	mu      sync.Mutex
+	byID    map[string]*models.User
+	updates int
 }
 
 func newMemUserRepo() *memUserRepo {
@@ -79,13 +81,17 @@ func (m *memUserRepo) FindByID(_ context.Context, id string) (*models.User, erro
 func (m *memUserRepo) FindByEmail(_ context.Context, email string) (*models.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var best *models.User
 	for _, v := range m.byID {
-		if v.Email == email {
-			c := *v
-			return &c, nil
+		if v.Email == email && (best == nil || v.ID < best.ID) {
+			best = v
 		}
 	}
-	return nil, repository.ErrNotFound
+	if best == nil {
+		return nil, repository.ErrNotFound
+	}
+	c := *best
+	return &c, nil
 }
 
 func (m *memUserRepo) FindByKratosIdentityID(_ context.Context, kratosID string) (*models.User, error) {
@@ -152,13 +158,61 @@ func (m *memUserRepo) Update(_ context.Context, u *models.User) error {
 	if !ok {
 		return repository.ErrNotFound
 	}
+	m.updates++
 	// mimic the real repo: leave is_admin AND kratos_identity_id alone
 	existing.Email = u.Email
 	existing.NameFirst = u.NameFirst
 	existing.NameLast = u.NameLast
-	existing.PasswordHash = u.PasswordHash
-	existing.PackageID = u.PackageID
 	existing.UpdatedAt = time.Now()
+	return nil
+}
+
+func (m *memUserRepo) FindAllByEmail(_ context.Context, email string, limit int) ([]models.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []models.User
+	for _, v := range m.byID {
+		if v.Email == email {
+			out = append(out, *v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *memUserRepo) SetPasswordHash(_ context.Context, id, hash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	u.PasswordHash = hash
+	return nil
+}
+
+func (m *memUserRepo) SetLinuxUID(_ context.Context, id string, uid *uint32) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	u.LinuxUID = uid
+	return nil
+}
+
+func (m *memUserRepo) SetPackageID(_ context.Context, id string, packageID *string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	u.PackageID = packageID
 	return nil
 }
 
@@ -1347,4 +1401,45 @@ func TestUsers_Patch_StoredUnqualifiedEmailUnchangedStillSaves(t *testing.T) {
 
 	rec = doJSON(t, r, http.MethodPatch, "/api/v1/users/"+u.ID, map[string]any{"name_first": "Bea"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// ---------- email ownership ----------
+
+func seedSharedEmail(repo *memUserRepo, email string) (owner, other *models.User) {
+	other = &models.User{ID: "01HOTHER00000000000000000A", Email: email}
+	owner = &models.User{ID: "01HOWNER00000000000000000B", Email: "owner@example.com"}
+	repo.seed(other)
+	repo.seed(owner)
+	return owner, other
+}
+
+func TestUsers_Patch_OwnerCannotTakeAnotherAccountsEmail(t *testing.T) {
+	t.Parallel()
+	repo := newMemUserRepo()
+	owner, _ := seedSharedEmail(repo, "taken@example.com")
+	r := buildRouter(repo, &auth.AccessClaims{UserID: owner.ID})
+
+	rec := doJSON(t, r, http.MethodPatch, "/api/v1/users/"+owner.ID, map[string]any{
+		"email": "taken@example.com", "name_first": "Renamed",
+	})
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"email_taken"`)
+	require.Zero(t, repo.updates, "a refused request writes nothing")
+
+	// Its own current address is not "taken".
+	rec = doJSON(t, r, http.MethodPatch, "/api/v1/users/"+owner.ID, map[string]any{"email": "owner@example.com"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+func TestUsers_Patch_AdminMaySetASharedEmail(t *testing.T) {
+	t.Parallel()
+	repo := newMemUserRepo()
+	owner, _ := seedSharedEmail(repo, "taken@example.com")
+	r := buildRouter(repo, &auth.AccessClaims{UserID: "admin-1", IsAdmin: true})
+
+	rec := doJSON(t, r, http.MethodPatch, "/api/v1/users/"+owner.ID, map[string]any{"email": "taken@example.com"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got, err := repo.FindByID(context.Background(), owner.ID)
+	require.NoError(t, err)
+	require.Equal(t, "taken@example.com", got.Email)
 }

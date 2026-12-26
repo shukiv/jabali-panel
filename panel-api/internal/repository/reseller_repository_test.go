@@ -247,8 +247,8 @@ func TestUserRepository_Update_NeverWritesResellerColumns(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET `email`=\\?,`name_first`=\\?,`name_last`=\\?,`password_hash`=\\?,`package_id`=\\?,`linux_uid`=\\?,`updated_at`=\\? WHERE `id` = \\?$").
-		WithArgs(u.Email, u.NameFirst, u.NameLast, u.PasswordHash, u.PackageID, u.LinuxUID, sqlmock.AnyArg(), u.ID).
+	mock.ExpectExec("UPDATE `users` SET `email`=\\?,`name_first`=\\?,`name_last`=\\?,`updated_at`=\\? WHERE `id` = \\?$").
+		WithArgs(u.Email, u.NameFirst, u.NameLast, sqlmock.AnyArg(), u.ID).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 

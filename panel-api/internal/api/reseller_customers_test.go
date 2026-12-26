@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,21 @@ type resellerCreateRouteUsers struct {
 	resellerUsersTestFake
 	created       *models.User
 	findByIDCalls int
+	updates       int
+}
+
+func (f *resellerCreateRouteUsers) FindAllByEmail(_ context.Context, email string, limit int) ([]models.User, error) {
+	var out []models.User
+	for _, u := range f.users {
+		if u.Email == email {
+			out = append(out, *u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (f *resellerCreateRouteUsers) FindByID(ctx context.Context, id string) (*models.User, error) {
@@ -42,7 +58,20 @@ func (f *resellerCreateRouteUsers) Delete(_ context.Context, id string) error {
 	return nil
 }
 func (f *resellerCreateRouteUsers) Update(_ context.Context, u *models.User) error {
+	f.updates++
 	f.users[u.ID] = u
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetPasswordHash(_ context.Context, id, hash string) error {
+	f.users[id].PasswordHash = hash
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetLinuxUID(_ context.Context, id string, uid *uint32) error {
+	f.users[id].LinuxUID = uid
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetPackageID(_ context.Context, id string, packageID *string) error {
+	f.users[id].PackageID = packageID
 	return nil
 }
 func (f *resellerCreateRouteUsers) SetSuspended(_ context.Context, id string, suspended bool, _ string) error {

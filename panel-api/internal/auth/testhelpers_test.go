@@ -167,3 +167,16 @@ func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error { r
 func (f *fakeUserRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func (f *fakeUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (f *fakeUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (f *fakeUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

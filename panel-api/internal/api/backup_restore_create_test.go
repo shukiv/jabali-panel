@@ -105,7 +105,8 @@ func (r *createUsersRepo) Create(_ context.Context, u *models.User) error {
 	return nil
 }
 
-func (r *createUsersRepo) Update(context.Context, *models.User) error { return nil }
+func (r *createUsersRepo) Update(context.Context, *models.User) error         { return nil }
+func (r *createUsersRepo) SetLinuxUID(context.Context, string, *uint32) error { return nil }
 
 func (r *createUsersRepo) Delete(context.Context, string) error { return nil }
 
