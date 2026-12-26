@@ -111,3 +111,25 @@ func TestBackupJob_OldestForgettable(t *testing.T) {
 		})
 	}
 }
+
+const stCancelled = models.BackupJobStatusCancelled
+
+// The finished count is what the limit measures: succeeded and partial
+// account backups of the user, nothing in flight, failed, cancelled, another
+// user's, or a restore.
+func TestBackupJob_CountFinishedForUser(t *testing.T) {
+	repo, raw := newForgettableDB(t)
+	seedForgettable(t, raw,
+		fRow{id: "S", status: stOK, at: "01 10:00:00"},
+		fRow{id: "P", status: stPartial, at: "02 10:00:00"},
+		fRow{id: "Q", status: stQueued, at: "03 10:00:00"},
+		fRow{id: "R", status: stRunning, at: "04 10:00:00"},
+		fRow{id: "F", status: stFailed, at: "05 10:00:00"},
+		fRow{id: "C", status: stCancelled, at: "06 10:00:00"},
+		fRow{id: "O", user: "u2", status: stOK, at: "07 10:00:00"},
+		fRow{id: "X", kind: models.BackupJobKindAccountRestore, status: stOK, at: "08 10:00:00"},
+	)
+	n, err := repo.CountFinishedForUser(context.Background(), "u1")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+}

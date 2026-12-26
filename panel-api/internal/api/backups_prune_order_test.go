@@ -19,6 +19,12 @@ type pruneOrderJobs struct {
 	*forgetFakeJobs
 	active  bool
 	created []*models.BackupJob
+	counted int
+}
+
+func (j *pruneOrderJobs) CountRetainedForUser(ctx context.Context, id string) (int64, error) {
+	j.counted++
+	return j.forgetFakeJobs.CountRetainedForUser(ctx, id)
 }
 
 func (j *pruneOrderJobs) HasActiveOfKind(context.Context, string, string) (bool, error) {
@@ -120,13 +126,17 @@ func TestMeCreateAtCapForgetsAPartialBackupNotTheSucceededOne(t *testing.T) {
 	}
 }
 
-// A succeeded backup next to one still queued (older than the window that
-// blocks a second submit): nothing can be forgotten, so the request is refused.
-func TestMeCreateAtCapWithAQueuedBackupIsRefusedAndForgetsNothing(t *testing.T) {
-	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{
-		{ID: "A", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusSucceeded},
-		{ID: "B", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusQueued},
-	}}}
+// A succeeded backup next to one still queued or running: the submit slot
+// refuses the request (it sees scheduled jobs too) before the limit is looked
+// at, so nothing is counted, forgotten or created.
+func TestMeCreateWithAQueuedBackupIsRefusedBySubmitSlotBeforeTheLimit(t *testing.T) {
+	jobs := &pruneOrderJobs{
+		forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{
+			{ID: "A", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusSucceeded},
+			{ID: "B", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusQueued},
+		}},
+		active: true,
+	}
 	ag := &forgetAgent{}
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
 		Jobs: jobs, Agent: ag, Users: pruneOrderUsers{},
@@ -134,8 +144,11 @@ func TestMeCreateAtCapWithAQueuedBackupIsRefusedAndForgetsNothing(t *testing.T) 
 	}}
 
 	rec := pruneOrderCall(t, h, "prune-order-user")
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"backup_limit_reached"`) {
-		t.Fatalf("status = %d body %s, want 403 backup_limit_reached", rec.Code, rec.Body)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"backup_in_progress"`) {
+		t.Fatalf("status = %d body %s, want 409 backup_in_progress", rec.Code, rec.Body)
+	}
+	if jobs.counted != 0 {
+		t.Errorf("the limit must not be consulted; CountRetainedForUser called %d times", jobs.counted)
 	}
 	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 0 {
 		t.Fatalf("nothing may change; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))

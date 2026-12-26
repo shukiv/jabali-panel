@@ -56,6 +56,16 @@ func (f *forgetFakeJobs) CountRetainedForUser(context.Context, string) (int64, e
 	return int64(len(f.retained)), nil
 }
 
+func (f *forgetFakeJobs) CountFinishedForUser(context.Context, string) (int64, error) {
+	var n int64
+	for _, j := range f.retained {
+		if j.Status == "" || j.Status == models.BackupJobStatusSucceeded || j.Status == models.BackupJobStatusPartial {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // OldestForgettable answers like the repository: finished backups only, never
 // the account's newest succeeded one. A row with no status counts as succeeded.
 func (f *forgetFakeJobs) OldestForgettable(_ context.Context, _ string, _ string) (*models.BackupJob, error) {

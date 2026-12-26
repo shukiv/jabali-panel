@@ -231,3 +231,23 @@ func TestEnqueue_AdminSchedule_AccountWithoutPackage_StillRuns(t *testing.T) {
 		t.Errorf("markRan=%d, want 1", e.scheds.markRanCalls)
 	}
 }
+
+// One tick of a schedule with two enabled destinations queues both runs. The
+// first run, already queued, must not make the second forget an older backup:
+// nothing has succeeded yet.
+func TestEnqueue_OwnedSchedule_TwoDestinations_PruneForgetsNothingBeforeSuccess(t *testing.T) {
+	plan := goodPlan()
+	plan.MaxBackups = 2
+	plan.BackupRetentionPolicy = "prune"
+	e := newRTEnv(plan, nil, true, localDest("l1"), localDest("l2"))
+	e.jobs.rows = []models.BackupJob{job("A", models.BackupJobStatusSucceeded), job("B", models.BackupJobStatusSucceeded)}
+
+	e.enqueue(ownedSchedule("s1", time.Now()))
+
+	if len(e.jobs.created) != 2 {
+		t.Fatalf("want 2 queued jobs, got %d: %s", len(e.jobs.created), describe(e.jobs.rows))
+	}
+	if len(e.jobs.deleted) != 0 {
+		t.Errorf("nothing may be forgotten before a run succeeded; deleted=%v", e.jobs.deleted)
+	}
+}

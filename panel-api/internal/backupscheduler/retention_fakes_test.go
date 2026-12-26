@@ -47,6 +47,19 @@ func (f *retFakeJobs) CountRetainedForUser(context.Context, string) (int64, erro
 	return n, nil
 }
 
+func (f *retFakeJobs) CountFinishedForUser(context.Context, string) (int64, error) {
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	var n int64
+	for _, j := range f.rows {
+		if finished(j) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *retFakeJobs) CountRetainedForSchedule(_ context.Context, _ string, scheduleID string) (int64, error) {
 	var n int64
 	for _, j := range f.rows {

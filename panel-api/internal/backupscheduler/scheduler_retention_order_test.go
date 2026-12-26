@@ -56,20 +56,60 @@ func TestEnqueueAccountBackup_PruneAtLimit_ForgetsAPartialBackupNotTheSucceededO
 	}
 }
 
-// A succeeded backup waiting next to a queued run: nothing can be forgotten,
-// so the next run is refused.
-func TestEnqueueAccountBackup_PruneAtLimit_QueuedRunBlocksForgetting(t *testing.T) {
+// A succeeded backup next to a queued run: the queued run is not counted
+// against the limit, so nothing is forgotten and the next run is queued too.
+// (Replaces the test that expected this run to be refused.)
+func TestEnqueueAccountBackup_PruneAtLimit_QueuedRunIsNotCountedAgainstTheLimit(t *testing.T) {
 	jobs := &limitFakeJobs{rows: []models.BackupJob{
 		job("A", models.BackupJobStatusSucceeded), job("B", models.BackupJobStatusQueued),
 	}}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 
-	if runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
-		t.Fatal("A is the newest succeeded and B is in flight: nothing can make room")
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
+		t.Fatal("one finished backup is within the limit: the run must be queued")
 	}
-	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 0 {
-		t.Errorf("nothing may change; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 1 {
+		t.Errorf("nothing may be forgotten; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))
+	}
+}
+
+// A partial backup as the newest one: finished 2 > 1, so the partial one goes
+// and the older succeeded one stays. With only A, nothing is forgotten.
+func TestEnqueueAccountBackup_PruneOverLimit_NewestPartialIsForgottenOlderSucceededStays(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("A", models.BackupJobStatusSucceeded), job("P", models.BackupJobStatusPartial),
+	}}
+	s := limitScheduler(jobs, &limitAgent{})
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
+		t.Fatal("the run must be queued")
+	}
+	if len(jobs.deleted) != 1 || jobs.deleted[0] != "P" {
+		t.Errorf("deleted %v, want only [P]", jobs.deleted)
+	}
+}
+
+func TestEnqueueAccountBackup_PruneAtFinishedLimit_ForgetsNothing(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{job("A", models.BackupJobStatusSucceeded)}}
+	s := limitScheduler(jobs, &limitAgent{})
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) || len(jobs.deleted) != 0 {
+		t.Errorf("want queued with nothing forgotten; deleted=%v", jobs.deleted)
+	}
+}
+
+// Under "reject" (no keep rule) in-flight backups still count: A succeeded and
+// B queued at a limit of two refuse the next run. Unchanged by the finished-count rule.
+func TestEnqueueAccountBackup_Reject_QueuedRunCountsAgainstTheLimit(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("A", models.BackupJobStatusSucceeded), job("B", models.BackupJobStatusQueued),
+	}}
+	s := limitScheduler(jobs, &limitAgent{})
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "reject"}
+	if runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("total 2 at max 2 under reject: the run must be refused")
+	}
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 {
+		t.Errorf("nothing may change; created=%d deleted=%v", len(jobs.created), jobs.deleted)
 	}
 }
 

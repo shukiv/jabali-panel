@@ -54,6 +54,9 @@ func (f *fakeBackupJobs) ListRunning(context.Context, int) ([]models.BackupJob, 
 func (f *fakeBackupJobs) CountRetainedForUser(context.Context, string) (int64, error) {
 	return 0, nil
 }
+func (f *fakeBackupJobs) CountFinishedForUser(context.Context, string) (int64, error) {
+	return 0, nil
+}
 func (f *fakeBackupJobs) CountRetainedForSchedule(context.Context, string, string) (int64, error) {
 	return 0, nil
 }

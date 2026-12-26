@@ -68,6 +68,16 @@ func (f *retJobs) CountRetainedForUser(context.Context, string) (int64, error) {
 	return n, nil
 }
 
+func (f *retJobs) CountFinishedForUser(context.Context, string) (int64, error) {
+	var n int64
+	for _, j := range f.rows {
+		if isFinished(j) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *retJobs) CountRetainedForSchedule(_ context.Context, _ string, scheduleID string) (int64, error) {
 	var n int64
 	for _, j := range f.rows {
@@ -195,11 +205,14 @@ func newRetEnv(t *testing.T, reply string, pkg *models.HostingPackage, schedules
 
 // finalize seals the running job "B" and returns the notices published (one
 // notice is a tenant message and an admin message).
-func (e *retEnv) finalize(t *testing.T) int64 {
+func (e *retEnv) finalize(t *testing.T) int64 { return e.finalizeJob(t, "B") }
+
+// finalizeJob seals the running job id and returns the notices published so far.
+func (e *retEnv) finalizeJob(t *testing.T, id string) int64 {
 	t.Helper()
 	var b models.BackupJob
 	for _, j := range e.jobs.rows {
-		if j.ID == "B" {
+		if j.ID == id {
 			b = j
 		}
 	}
@@ -357,5 +370,41 @@ func TestCheckOne_Succeeded_AdminAccount_ForgetsNothing(t *testing.T) {
 
 	if len(e.forgot) != 0 {
 		t.Errorf("forgot %v, want none for an admin account", e.forgot)
+	}
+}
+
+var prunePlanTwo = &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+// Two runs in flight next to two finished backups: each success trims only to
+// the limit of finished backups, so the first landing removes one backup and
+// the second landing one more.
+func TestCheckOne_Succeeded_TwoRunsInFlight_EachLandingTrimsToTheFinishedLimit(t *testing.T) {
+	e := newRetEnv(t, replySucceeded, prunePlanTwo, nil,
+		row("A", models.BackupJobStatusSucceeded, ""), row("B", models.BackupJobStatusSucceeded, ""),
+		row("J1", models.BackupJobStatusRunning, ""), row("J2", models.BackupJobStatusRunning, ""))
+
+	e.finalizeJob(t, "J1")
+	if len(e.forgot) != 1 || e.forgot[0] != "A" {
+		t.Fatalf("after J1 landed forgot %v, want only [A]", e.forgot)
+	}
+	e.finalizeJob(t, "J2")
+	if len(e.forgot) != 2 || e.forgot[1] != "B" {
+		t.Errorf("after J2 landed forgot %v, want [A B]", e.forgot)
+	}
+}
+
+// Both runs fail: no restore point is lost.
+func TestCheckOne_Failed_TwoRunsInFlight_KeepsEveryRestorePoint(t *testing.T) {
+	e := newRetEnv(t, replyFailed, prunePlanTwo, nil,
+		row("A", models.BackupJobStatusSucceeded, ""), row("B", models.BackupJobStatusSucceeded, ""),
+		row("J1", models.BackupJobStatusRunning, ""), row("J2", models.BackupJobStatusRunning, ""))
+
+	e.finalizeJob(t, "J1")
+	e.finalizeJob(t, "J2")
+	if len(e.forgot) != 0 || len(e.jobs.deleted) != 0 {
+		t.Errorf("forgot=%v deleted=%v, want nothing", e.forgot, e.jobs.deleted)
+	}
+	if statusOf(e, "A") != models.BackupJobStatusSucceeded || statusOf(e, "B") != models.BackupJobStatusSucceeded {
+		t.Errorf("A=%s B=%s, want both kept", statusOf(e, "A"), statusOf(e, "B"))
 	}
 }
