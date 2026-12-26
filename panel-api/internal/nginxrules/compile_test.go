@@ -618,6 +618,7 @@ func TestCompile_RewriteAndHeaderRulesNamingPanelVariable(t *testing.T) {
 	for _, r := range []models.NginxRule{
 		{Type: "rewrite", Pattern: "^/a$", Replacement: "/x?$jabali_rq", Flag: "last"},
 		{Type: "rewrite", Pattern: "^/a$", Replacement: "/x?${JABALI_rq}", Flag: "last"},
+		{Type: "rewrite", Pattern: "^/a$", Replacement: "/X?$JABALI_RQ", Flag: "last"},
 		{Type: "custom_header", Name: "X-A", Value: "${jabali_rq}"},
 		{Type: "custom_header", Name: "X-A", Value: "a$jabali_x"},
 	} {

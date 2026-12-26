@@ -2170,7 +2170,7 @@ func ValidateRedirectURL(s string) error {
 	// nginx expands $name inside the quoted return, and a variable defined for
 	// one site exists for the whole config.
 	if strings.Contains(s, "$") {
-		return fmt.Errorf("destination URL must not contain $ (write it as %%24)")
+		return fmt.Errorf("destination URL must not contain $ (write it as %%24; to carry the rest of the path or the query string over, use the redirect's wildcard or keep-query option)")
 	}
 	return nil
 }
@@ -2806,8 +2806,20 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 // $1-$9 and the request variables below, and the pattern no named groups (a
 // named group defines a variable for the whole config).
 func tenantRewriteDollarProblem(pattern, replacement string) error {
-	for _, g := range []string{"(?<", "(?P<", "(?'"} {
+	// (?<=...) and (?<!...) are lookbehinds and define no variable; (?<name>
+	// is a named group.
+	for _, g := range []string{"(?P<", "(?'"} {
 		if strings.Contains(pattern, g) {
+			return fmt.Errorf("rewrite pattern may not use named groups")
+		}
+	}
+	for i := 0; ; {
+		j := strings.Index(pattern[i:], "(?<")
+		if j < 0 {
+			break
+		}
+		i += j + 3
+		if i < len(pattern) && (pattern[i] == '_' || pattern[i] >= 'a' && pattern[i] <= 'z' || pattern[i] >= 'A' && pattern[i] <= 'Z') {
 			return fmt.Errorf("rewrite pattern may not use named groups")
 		}
 	}

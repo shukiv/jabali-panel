@@ -20,7 +20,7 @@ import (
 
 func TestValidateRedirectURL_RefusesDollar(t *testing.T) {
 	if err := ValidateRedirectURL("https://example.net/$x"); err == nil ||
-		!strings.Contains(err.Error(), "must not contain $ (write it as %24)") {
+		!strings.Contains(err.Error(), "must not contain $ (write it as %24; to carry the rest of the path or the query string over, use the redirect's wildcard or keep-query option)") {
 		t.Fatalf("got %v", err)
 	}
 	if err := ValidateRedirectURL("https://example.net/%24x"); err != nil {
@@ -141,5 +141,20 @@ func TestValidateTenantNginxRules_Dollar(t *testing.T) {
 	}
 	if err := validateNginxRules(rw("^/(?<n>.*)$", "/x/$n")); err != nil {
 		t.Errorf("admin named group: %v", err)
+	}
+}
+
+// A lookbehind opens with (?< too but defines no variable; only a named group
+// does. (validateRewritePattern still rejects lookbehind on its own.)
+func TestTenantRewriteDollarProblem_LookbehindIsNotANamedGroup(t *testing.T) {
+	for _, p := range []string{"^/(?<=a)b", "^/x(?<!y)z"} {
+		if err := tenantRewriteDollarProblem(p, "/x"); err != nil {
+			t.Errorf("%s refused: %v", p, err)
+		}
+	}
+	for _, p := range []string{"^/(?<n>.*)$", "^/(?P<n>.*)$", "^/(?'n'.*)$", "^/(?<=a)(?<_n>b)"} {
+		if err := tenantRewriteDollarProblem(p, "/x"); err == nil {
+			t.Errorf("%s accepted", p)
+		}
 	}
 }
