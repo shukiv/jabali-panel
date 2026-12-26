@@ -44,7 +44,9 @@ import (
 
 const (
 	dbQuotaEnforceInterval = time.Hour
-	dbQuotaRestorePercent  = 90.0
+	// dbQuotaEnforceRetry is how long to wait after a failed measure.
+	dbQuotaEnforceRetry   = 5 * time.Minute
+	dbQuotaRestorePercent = 90.0
 )
 
 // dbQuotaWriteRevoke is the privilege set removed at quota. SELECT,
@@ -60,6 +62,14 @@ var dbQuotaWriteRevoke = []string{"INSERT", "UPDATE", "CREATE", "ALTER", "INDEX"
 func (r *Reconciler) WithDBQuotaEnforce(dbs repository.DatabaseRepository) *Reconciler {
 	r.databases = dbs
 	return r
+}
+
+// dbQuotaRetrySoon moves the run stamp back so a pass whose measure failed
+// runs again after dbQuotaEnforceRetry instead of a full interval.
+func (r *Reconciler) dbQuotaRetrySoon() {
+	r.dbQuotaEnforceMu.Lock()
+	r.dbQuotaEnforceLastRun = time.Now().Add(dbQuotaEnforceRetry - dbQuotaEnforceInterval)
+	r.dbQuotaEnforceMu.Unlock()
 }
 
 // reconcileDBQuotaEnforce is the hourly sweep. Cheap noop when disabled.
@@ -80,6 +90,7 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 	raw, err := r.agent.Call(ctx, "db.usage.by_schema", map[string]any{})
 	if err != nil {
 		r.log.Warn("db_quota_enforce: usage query failed", "err", err)
+		r.dbQuotaRetrySoon()
 		return
 	}
 	var usage struct {
@@ -90,6 +101,7 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 	}
 	if err := json.Unmarshal(raw, &usage); err != nil {
 		r.log.Warn("db_quota_enforce: usage decode failed", "err", err)
+		r.dbQuotaRetrySoon()
 		return
 	}
 	bySchema := make(map[string]int64, len(usage.Schemas))
@@ -117,6 +129,7 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 	users, _, err := r.users.List(ctx, repository.ListOptions{Limit: 10000})
 	if err != nil {
 		r.log.Warn("db_quota_enforce: list users failed", "err", err)
+		r.dbQuotaRetrySoon()
 		return
 	}
 	type packageResult struct {

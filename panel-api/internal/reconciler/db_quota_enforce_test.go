@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -223,5 +224,75 @@ func TestDBQuota_PostgresExcluded(t *testing.T) {
 	r.reconcileDBQuotaEnforce(context.Background())
 	if len(ag.calls) != 2 || dbqCalls(ag, "db.writes.set") != 0 {
 		t.Fatalf("pg-only tenant caused grant traffic: %v", ag.calls)
+	}
+}
+
+// dbqStampRewound reports whether the run stamp sits at the retry point
+// (now + retry - interval), within one second.
+func dbqStampRewound(r *Reconciler) bool {
+	want := time.Now().Add(dbQuotaEnforceRetry - dbQuotaEnforceInterval)
+	return !r.dbQuotaEnforceLastRun.After(want.Add(time.Second))
+}
+
+func dbqStampNow(r *Reconciler) bool {
+	return time.Since(r.dbQuotaEnforceLastRun) < time.Second
+}
+
+// A failed usage query must not cost a full hour: the next pass runs after
+// dbQuotaEnforceRetry.
+func TestDBQuota_UsageFailureRetriesSoon(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 150<<20)
+	ag.errByMethod = map[string]error{"db.usage.by_schema": errors.New("timeout")}
+	r.reconcileDBQuotaEnforce(context.Background())
+	if !dbqStampRewound(r) {
+		t.Fatalf("stamp %v not rewound to the retry point", r.dbQuotaEnforceLastRun)
+	}
+	r.dbQuotaEnforceLastRun = r.dbQuotaEnforceLastRun.Add(-dbQuotaEnforceRetry - time.Second)
+	ag.errByMethod = nil
+	before := dbqCalls(ag, "db.usage.by_schema")
+	r.reconcileDBQuotaEnforce(context.Background())
+	if got := dbqCalls(ag, "db.usage.by_schema"); got != before+1 {
+		t.Fatalf("usage calls = %d, want %d", got, before+1)
+	}
+	if n := dbFreezeCalls(ag, true); n != 1 {
+		t.Fatalf("freeze calls = %d, want 1", n)
+	}
+}
+
+func TestDBQuota_DecodeFailureRetriesSoon(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 150<<20)
+	ag.resultByMethod["db.usage.by_schema"] = json.RawMessage(`not json`)
+	r.reconcileDBQuotaEnforce(context.Background())
+	if !dbqStampRewound(r) {
+		t.Fatalf("stamp %v not rewound to the retry point", r.dbQuotaEnforceLastRun)
+	}
+}
+
+func TestDBQuota_SuccessKeepsHourlyCadence(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 150<<20)
+	r.reconcileDBQuotaEnforce(context.Background())
+	if !dbqStampNow(r) {
+		t.Fatalf("stamp %v not within 1s of now", r.dbQuotaEnforceLastRun)
+	}
+	n := len(ag.calls)
+	r.reconcileDBQuotaEnforce(context.Background())
+	if len(ag.calls) != n {
+		t.Fatalf("second pass made %d agent calls, want 0", len(ag.calls)-n)
+	}
+}
+
+func TestDBQuota_FrozenQueryFailureDoesNotRewind(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 150<<20)
+	ag.errByMethod = map[string]error{"db.writes.frozen": errors.New("boom")}
+	r.reconcileDBQuotaEnforce(context.Background())
+	if dbqCalls(ag, "db.usage.by_schema") != 1 || dbFreezeCalls(ag, true) != 1 {
+		t.Fatalf("pass did not run through: %v", ag.calls)
+	}
+	if !dbqStampNow(r) {
+		t.Fatalf("stamp %v was rewound", r.dbQuotaEnforceLastRun)
 	}
 }
