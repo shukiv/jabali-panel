@@ -480,6 +480,8 @@ func Delete(ctx context.Context, d Deps, in DeleteInput) error {
 		if _, rErr := d.Agent.Call(agentCtx, "db_user.revoke", map[string]any{
 			"db_name":      row.Name,
 			"db_user_name": u.Username,
+			// The agent requires privileges; ALL removes whatever subset the user holds.
+			"privileges": []string{"ALL"},
 		}); rErr != nil {
 			return fmt.Errorf("%w: %v", ErrAgentFailed, rErr)
 		}

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -116,5 +117,38 @@ func TestDBUserRevokeHandler(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The panel's database delete sends exactly this payload. The agent must
+// accept it and drop every grant, whatever subset the user held.
+func TestDBUserRevoke_AcceptsTheDeletePayload(t *testing.T) {
+	sqls := grantExecRecorder(t, "", "")
+	raw := json.RawMessage(`{"db_name":"alice_shop","db_user_name":"alice_app","privileges":["ALL"]}`)
+	if _, err := dbUserRevokeHandler(context.Background(), raw); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	var escaped, plain bool
+	for _, sql := range sqls() {
+		escaped = escaped || strings.Contains(sql, "REVOKE ALL PRIVILEGES ON `alice\\_shop`.* FROM 'alice_app'@'localhost'")
+		plain = plain || strings.Contains(sql, "REVOKE ALL PRIVILEGES ON `alice_shop`.* FROM 'alice_app'@'localhost'")
+	}
+	if !escaped || !plain {
+		t.Fatalf("revokes = %v, want REVOKE ALL PRIVILEGES on both name forms", sqls())
+	}
+}
+
+// The old delete payload (no privileges, no grant_level) stays refused. This
+// pins the agent rule that the panel-side delete test relies on.
+func TestDBUserRevoke_RefusesAPayloadWithoutPrivileges(t *testing.T) {
+	sqls := grantExecRecorder(t, "", "")
+	raw := json.RawMessage(`{"db_name":"alice_shop","db_user_name":"alice_app"}`)
+	_, err := dbUserRevokeHandler(context.Background(), raw)
+	var ae *agentwire.AgentError
+	if !isAgentError(err, &ae) || ae.Code != agentwire.CodeInvalidArgument {
+		t.Fatalf("err = %v, want an invalid-argument agent error", err)
+	}
+	if len(sqls()) != 0 {
+		t.Fatalf("no SQL may run, got %v", sqls())
 	}
 }

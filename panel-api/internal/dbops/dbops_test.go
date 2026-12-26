@@ -17,11 +17,21 @@ import (
 // ordered transcript both Adapters now share.
 type recAgent struct {
 	calls  []string
+	params map[string]any // params of the latest call per command, JSON round-tripped
 	failOn string
 }
 
-func (a *recAgent) Call(_ context.Context, command string, _ any) (json.RawMessage, error) {
+func (a *recAgent) Call(_ context.Context, command string, params any) (json.RawMessage, error) {
 	a.calls = append(a.calls, command)
+	if raw, err := json.Marshal(params); err == nil {
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			if a.params == nil {
+				a.params = map[string]any{}
+			}
+			a.params[command] = m
+		}
+	}
 	if command == a.failOn {
 		return nil, errors.New(command + " boom")
 	}
@@ -267,5 +277,30 @@ func TestDelete_NotFound(t *testing.T) {
 	d := depsFor(&recAgent{}, &recDatabases{row: mariaRow()}, &recGrants{}, &recUsers{}, &recInstalls{})
 	if err := Delete(context.Background(), d, DeleteInput{ID: "missing"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+// The agent's db_user.revoke refuses a payload with neither privileges nor
+// grant_level, so the delete must send privileges or every delete of a
+// database with a grant fails.
+func TestDelete_RevokeSendsAllPrivileges(t *testing.T) {
+	ag := &recAgent{}
+	dbs := &recDatabases{row: mariaRow()}
+	grants := &recGrants{grants: []models.DatabaseUserGrant{{ID: "g1", DatabaseID: "db1", DatabaseUserID: "du1"}}}
+	users := &recUsers{byID: map[string]*models.DatabaseUser{"du1": {ID: "du1", Username: "alice_app"}}}
+
+	if err := Delete(context.Background(), depsFor(ag, dbs, grants, users, &recInstalls{}), DeleteInput{ID: "db1"}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	p, _ := ag.params["db_user.revoke"].(map[string]any)
+	if p == nil {
+		t.Fatalf("no db_user.revoke call recorded: %v", ag.calls)
+	}
+	if p["db_name"] != "alice_blog" || p["db_user_name"] != "alice_app" {
+		t.Fatalf("revoke target = %v", p)
+	}
+	privs, _ := p["privileges"].([]any)
+	if len(privs) != 1 || privs[0] != "ALL" {
+		t.Fatalf("privileges = %v, want [ALL]", p["privileges"])
 	}
 }
