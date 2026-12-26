@@ -101,7 +101,17 @@ func syncMysqladminShadowGrants(ctx context.Context, userLit, hostLit string, db
 			continue
 		}
 		desired[pat] = true
-		grants = append(grants, fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO %s@%s;", pat, userLit, hostLit))
+		// A database frozen at its DB quota gets no write privilege: the
+		// tenant would write through phpMyAdmin until the next hourly pass.
+		frozen, ferr := dbIsFrozen(db)
+		if ferr != nil {
+			return 0, 0, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to check the write freeze"}
+		}
+		privs := "ALL"
+		if frozen {
+			privs = dbWritesFrozenGrantSet
+		}
+		grants = append(grants, dbGrantSQL(privs, "`"+pat+"`", userLit+"@"+hostLit)+";")
 	}
 
 	// Current database-level grants of the shadow user. HEX() keeps the stored

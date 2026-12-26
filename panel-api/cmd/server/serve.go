@@ -425,6 +425,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// JAB-243: DB storage quota enforcement (write-freeze at package
 		// quota, hourly sweep inside the reconciler).
 		rec.WithDBQuotaEnforce(repository.NewDatabaseRepository(sharedDB))
+		rec.WithDBQuotaGrants(repository.NewDatabaseUserGrantRepository(sharedDB), repository.NewDatabaseUserRepository(sharedDB))
 		// Stalwart's management API (JMAP) with the panel's admin token
 		// (stalwart-admin.token, ADR-0142). The M47 Wave 3 throttle
 		// reconcile writes through it; the report ingest reads through it.

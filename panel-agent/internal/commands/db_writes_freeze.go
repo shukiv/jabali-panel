@@ -9,18 +9,20 @@ package commands
 // tenant can read and free space. Dropping back under the low-water mark
 // restores the EXACT pre-freeze grants.
 //
-// The mechanism is snapshot-and-replay, NOT privilege diffing — the same
-// filesystem-state pattern as the malware breaker (JAB-248):
+// The marker is a file, the same filesystem-state pattern as the malware
+// breaker (JAB-248):
 //
-//   - freeze reads each grantee's live GRANT statement for the schema,
-//     saves them verbatim to /var/lib/jabali/db-quota-freeze/<db>.json
-//     (root 0600), then revokes the write set. Verbatim replay is what
-//     makes "no privilege promotion" true by construction — a read-only
-//     grantee is restored to read-only because its saved statement is
-//     read-only.
-//   - restore replays the saved GRANT statements and deletes the
-//     snapshot. No snapshot = no-op success (restart mid-window, or a
-//     DB frozen by an older path).
+//   - freeze notes each grantee (its SHOW GRANTS line) in
+//     /var/lib/jabali/db-quota-freeze/<db>.json (root 0600) and revokes the
+//     write set. The file is the "frozen" marker plus the grantees seen; its
+//     saved GRANT text is never executed and never read for intent.
+//   - restore works from the LIVE grants: each live grantee gets back the
+//     write privileges its panel grant row allows (the panel sends the rows),
+//     through the same escaped builder db_user.grant uses. A grantee that is
+//     gone, or has no panel row (the phpMyAdmin shadow), gets nothing. The
+//     marker is always removed at the end.
+//   - while the marker exists no grant path hands out the write set
+//     (dbIsFrozen: db_user.grant, the phpMyAdmin shadow sync).
 //
 // Enumerating grantees from information_schema.SCHEMA_PRIVILEGES covers
 // EVERY db user with access — CLI-, migration-, and app-install-granted
@@ -32,8 +34,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -50,6 +55,18 @@ var dbWritesRevokeSet = []string{"INSERT", "UPDATE", "CREATE", "ALTER", "INDEX"}
 type dbWritesSetParams struct {
 	DBName string `json:"db_name"`
 	Freeze bool   `json:"freeze"`
+	// Grants is the panel's grant rows for the database, sent on restore as
+	// the owner's intent. A nil slice (field absent) is refused on restore:
+	// an empty list is a real answer, "nobody has a grant".
+	Grants []dbWritesGrantIntent `json:"grants"`
+}
+
+// dbWritesGrantIntent is one panel grant row (database_user_grants joined
+// with the database user's name).
+type dbWritesGrantIntent struct {
+	DBUserName string `json:"db_user_name"`
+	GrantLevel string `json:"grant_level"` // rw | ro | custom
+	Privileges string `json:"privileges"`  // comma list or ALL
 }
 
 type dbWritesSetResponse struct {
@@ -108,7 +125,80 @@ func dbWritesSetHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	if p.Freeze {
 		return dbWritesFreeze(ctx, p.DBName, snapPath)
 	}
-	return dbWritesRestore(ctx, p.DBName, snapPath)
+	return dbWritesRestore(ctx, p.DBName, snapPath, p.Grants)
+}
+
+// dbIsFrozen reports whether the database has a write-freeze marker. The name
+// is checked before the marker path is built; an invalid name is an error,
+// never "not frozen" (callers refuse invalid names first, so it is a bug).
+func dbIsFrozen(dbName string) (bool, error) {
+	if !dbNameRegex.MatchString(dbName) {
+		return false, fmt.Errorf("dbIsFrozen: invalid database name")
+	}
+	if _, err := os.Stat(dbFreezeSnapshotPath(dbName)); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// dbWritesFrozenGrantSet is every privilege an "ALL" grant holds except the
+// write set: what a frozen database may still be granted.
+const dbWritesFrozenGrantSet = "SELECT, DELETE, DROP, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, " +
+	"EXECUTE, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER, DELETE HISTORY"
+
+// dbWithoutWrites trims a privilege string of db_user.grant ("ALL" or a
+// canonical comma list) for a frozen database: the write set is dropped. An
+// empty result means there is nothing to grant.
+func dbWithoutWrites(privStr string) string {
+	if privStr == "ALL" {
+		return dbWritesFrozenGrantSet
+	}
+	var keep []string
+	for _, p := range strings.Split(privStr, ",") {
+		if !slices.Contains(dbWritesRevokeSet, p) {
+			keep = append(keep, p)
+		}
+	}
+	return strings.Join(keep, ",")
+}
+
+// dbGrantSQL builds a database-level GRANT. It is the one builder behind
+// db_user.grant and the quota restore: privs is "ALL" or a privilege list,
+// ident the escaped database (EscapeMariaDBGrantDB), grantee an already
+// quoted 'name'@'host'.
+func dbGrantSQL(privs, ident, grantee string) string {
+	if privs == "ALL" {
+		privs = "ALL PRIVILEGES"
+	}
+	return fmt.Sprintf("GRANT %s ON %s.* TO %s", privs, ident, grantee)
+}
+
+// dbGranteeRe is the 'name'@'host' form information_schema reports. Names
+// follow dbUserNameRegex; the host is a plain host or address.
+var dbGranteeRe = regexp.MustCompile(`^'([a-zA-Z][a-zA-Z0-9_-]{0,63})'@'(localhost)'$`)
+
+// dbRestoreWrites returns the write privileges one panel row allows: ALL (rw)
+// the whole write set, ro none, custom its list intersected with the write set.
+func dbRestoreWrites(g dbWritesGrantIntent) []string {
+	var out []string
+	switch g.GrantLevel {
+	case "rw":
+		return slices.Clone(dbWritesRevokeSet)
+	case "custom":
+		have := map[string]bool{}
+		for _, p := range strings.Split(g.Privileges, ",") {
+			have[strings.ToUpper(strings.TrimSpace(p))] = true
+		}
+		for _, w := range dbWritesRevokeSet {
+			if have["ALL"] || have[w] {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
 }
 
 // db.writes.frozen returns schema names with a persisted write-freeze snapshot.
@@ -137,11 +227,12 @@ func dbWritesFrozenHandler(_ context.Context, _ json.RawMessage) (any, error) {
 
 func dbWritesFreeze(ctx context.Context, dbName, snapPath string) (any, error) {
 	alreadyFrozen := false
-	if _, err := os.Stat(snapPath); err == nil {
-		// Snapshot exists: re-assert the revokes ONLY. Re-snapshotting
-		// now would capture the already-frozen grants and make a later
-		// restore replay the frozen state — the bug that bricks restore.
+	var snap dbFreezeSnapshot
+	if body, rerr := os.ReadFile(snapPath); rerr == nil {
 		alreadyFrozen = true
+		if json.Unmarshal(body, &snap) != nil {
+			snap = dbFreezeSnapshot{}
+		}
 	}
 
 	grants, err := dbSchemaGrantees(ctx, dbName)
@@ -149,15 +240,29 @@ func dbWritesFreeze(ctx context.Context, dbName, snapPath string) (any, error) {
 		return nil, err
 	}
 
-	if !alreadyFrozen {
-		snap := dbFreezeSnapshot{DBName: dbName, Grants: map[string]string{}}
-		for _, g := range grants {
-			stmt, gerr := dbSchemaGrantStmt(ctx, g.grantee, g.schema)
-			if gerr != nil || stmt == "" {
-				continue
-			}
-			snap.Grants[g.snapshotKey(dbName)] = stmt
+	// Note every live grantee the marker does not know yet (a first freeze
+	// notes them all). An existing entry is never overwritten: its line may
+	// be the already-frozen state.
+	if snap.Grants == nil {
+		snap = dbFreezeSnapshot{DBName: dbName, Grants: map[string]string{}}
+	}
+	known := map[string]bool{}
+	for k := range snap.Grants {
+		known[strings.SplitN(k, " ", 2)[0]] = true
+	}
+	added := false
+	for _, g := range grants {
+		if known[g.grantee] {
+			continue
 		}
+		stmt, gerr := dbSchemaGrantStmt(ctx, g.grantee, g.schema)
+		if gerr != nil || stmt == "" {
+			continue
+		}
+		snap.Grants[g.snapshotKey(dbName)] = stmt
+		added = true
+	}
+	if !alreadyFrozen || added {
 		if err := os.MkdirAll(dbFreezeSnapshotDir, 0o700); err != nil {
 			return nil, dbwInternal("mkdir snapshot dir: " + err.Error())
 		}
@@ -188,29 +293,62 @@ func dbWritesFreeze(ctx context.Context, dbName, snapPath string) (any, error) {
 	return dbWritesSetResponse{DBName: dbName, Frozen: true, Changed: !alreadyFrozen}, nil
 }
 
-func dbWritesRestore(ctx context.Context, dbName, snapPath string) (any, error) {
-	body, err := os.ReadFile(snapPath)
-	if err != nil {
+// dbWritesRestore gives writes back from the live grants. The marker's saved
+// text is not read: each live grantee that has a panel row gets the write
+// privileges the row allows; every other grantee gets nothing.
+func dbWritesRestore(ctx context.Context, dbName, snapPath string, intents []dbWritesGrantIntent) (any, error) {
+	if _, err := os.Stat(snapPath); err != nil {
 		if os.IsNotExist(err) {
 			// Never frozen (or already restored) — success no-op.
 			return dbWritesSetResponse{DBName: dbName, Frozen: false, Changed: false}, nil
 		}
-		return nil, dbwInternal("read snapshot: " + err.Error())
+		return nil, dbwInternal("stat snapshot: " + err.Error())
 	}
-	var snap dbFreezeSnapshot
-	if err := json.Unmarshal(body, &snap); err != nil {
-		return nil, dbwInternal("decode snapshot: " + err.Error())
+	if intents == nil {
+		return nil, mwInvalidArgDBW("restore needs the panel grant rows")
 	}
-	for _, stmt := range snap.Grants {
-		if strings.TrimSpace(stmt) == "" {
+	byUser := make(map[string]dbWritesGrantIntent, len(intents))
+	for _, g := range intents {
+		byUser[g.DBUserName] = g
+	}
+	live, err := dbSchemaGrantees(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
+	ident, err := EscapeMariaDBGrantDB(dbName)
+	if err != nil {
+		return nil, mwInvalidArgDBW("invalid database name")
+	}
+	done := map[string]bool{}
+	var failed []string
+	for _, g := range live {
+		if done[g.grantee] {
 			continue
 		}
-		if out, gerr := mysqlExec(ctx, stmt); gerr != nil {
-			return nil, dbwInternal(fmt.Sprintf("replay grant: %v: %s", gerr, strings.TrimSpace(out)))
+		done[g.grantee] = true
+		m := dbGranteeRe.FindStringSubmatch(g.grantee)
+		if m == nil {
+			failed = append(failed, g.grantee+": unexpected grantee form")
+			continue
+		}
+		row, ok := byUser[m[1]]
+		if !ok {
+			continue
+		}
+		privs := dbRestoreWrites(row)
+		if len(privs) == 0 {
+			continue
+		}
+		sql := dbGrantSQL(strings.Join(privs, ", "), ident, g.grantee)
+		if out, gerr := mysqlExec(ctx, sql); gerr != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v: %s", g.grantee, gerr, strings.TrimSpace(out)))
 		}
 	}
 	if _, err := mysqlExec(ctx, "FLUSH PRIVILEGES"); err != nil {
-		return nil, dbwInternal("flush privileges: " + err.Error())
+		failed = append(failed, "flush privileges: "+err.Error())
+	}
+	for _, f := range failed {
+		slog.WarnContext(ctx, "db quota restore: grant failed", "db", dbName, "error", f)
 	}
 	if err := os.Remove(snapPath); err != nil && !os.IsNotExist(err) {
 		return nil, dbwInternal("remove snapshot: " + err.Error())

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -79,6 +80,9 @@ func dbDropHandler(ctx context.Context, params json.RawMessage) (any, error) {
 			Message: fmt.Sprintf("failed to drop database: %v; stderr=%q", err, truncateStr(stderr.String(), 300)),
 		}
 	}
+
+	// The write-freeze marker belongs to the database that is gone.
+	_ = os.Remove(dbFreezeSnapshotPath(p.DBName))
 
 	// JAB-239: drop the db-scoped restore shadow account alongside the
 	// database so it can't accumulate across create/restore/drop cycles.
