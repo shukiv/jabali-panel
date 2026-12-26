@@ -8,18 +8,15 @@ import (
 // stagingRoot is where app-install handlers stage upstream tarballs
 // before handing them off to a systemd-run --uid=<user> extract unit.
 //
-// Why not /tmp: jabali-agent runs with PrivateTmp=yes (install.sh),
-// which sandboxes /tmp + /var/tmp into a per-service namespace. When
-// the handler then spawns `systemd-run --uid=<user> tar ...`, the
-// transient unit joins PID 1's mount namespace — the REAL host /tmp —
-// not the agent's private one. An agent that wrote to /tmp/drupal-X/
-// would see the tarball appear in its own private namespace while the
-// extract unit saw an empty host /tmp → ENOENT.
+// Why not /tmp: the transient `systemd-run --uid=<user>` units the
+// handlers spawn run in the host mount namespace, and /tmp there is
+// shared by every account on the machine: a name in it is guessable and
+// can be pre-created by another account. A fresh random directory under
+// a root-only parent has neither problem.
 //
 // /var/lib/jabali-agent-staging/ is OUTSIDE the tmp sandbox, so the
 // agent's writes and the transient unit's reads land on the same
-// on-disk location. Keeping PrivateTmp=yes preserves symlink-race
-// defense on any secrets the agent might ever stage in /tmp proper.
+// on-disk location.
 const stagingRoot = "/var/lib/jabali-agent-staging"
 
 // stagingMkdirTemp creates a fresh dir under stagingRoot, ensuring the

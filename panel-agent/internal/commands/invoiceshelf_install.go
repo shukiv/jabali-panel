@@ -9,10 +9,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -287,12 +291,10 @@ func invoiceshelfInstallHandler(ctx context.Context, params json.RawMessage) (an
 	// default $HOME/.config is unwritable for every fresh tenant and the
 	// finalise step fails the whole install (GH #1042 follow-up — only
 	// long-lived users with a pre-existing ~/.config/psysh ever got past
-	// it). Give psysh a private user-owned dir in /tmp instead.
-	psyshHome := psyshConfigHome(req.OSUser)
-	if out, err := runBoundedOutput(buildSystemdRunCmd(ctx, req.OSUser, "mkdir", "-m", "0700", "-p", psyshHome), 0); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("psysh config dir: %v (%s)", err, truncateStr(string(out), 256))}
-	}
-	if out, err := invoiceshelfFinaliseRun(req, php, installPath, psyshHome).run(ctx); err != nil {
+	// it). Give psysh a fresh private folder instead: made by the agent
+	// under the staging root, handed to the tenant by descriptor, and
+	// removed after the run (invoiceshelfFinalise).
+	if out, err := invoiceshelfFinalise(ctx, req, php, installPath); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("finalise admin: %v (%s)", err, truncateStr(string(out), 1024))}
 	}
 
@@ -326,13 +328,6 @@ func invoiceshelfInstallHandler(ctx context.Context, params json.RawMessage) (an
 func envQuoted(s string) string {
 	s = strings.NewReplacer("\"", "", "\r", "", "\n", "").Replace(s)
 	return "\"" + s + "\""
-}
-
-// psyshConfigHome returns the per-user XDG_CONFIG_HOME the install uses
-// for artisan tinker. /tmp-scoped because tenant homes are root-owned
-// (not writable); per-user because psysh writes a history file there.
-func psyshConfigHome(osUser string) string {
-	return "/tmp/jabali-psysh-" + osUser
 }
 
 func invoiceshelfDownload(ctx context.Context, dest string) error {
@@ -369,7 +364,7 @@ func init() {
 
 // invoiceshelfFinaliseRun is the `artisan tinker` run that finalises the
 // admin, reading the password and site settings with getenv().
-func invoiceshelfFinaliseRun(req invoiceshelfInstallReq, php, installPath, psyshHome string) phpScriptRun {
+func invoiceshelfFinaliseRun(req invoiceshelfInstallReq, php, installPath, psyshParent string) phpScriptRun {
 	return phpScriptRun{
 		OSUser: req.OSUser,
 		PHP:    php,
@@ -380,7 +375,8 @@ func invoiceshelfFinaliseRun(req invoiceshelfInstallReq, php, installPath, psysh
 			"IS_SITE_TITLE":   req.SiteTitle,
 			"IS_CURRENCY":     req.Currency,
 			"IS_COUNTRY":      req.Country,
-			"XDG_CONFIG_HOME": psyshHome,
+			"XDG_CONFIG_HOME": filepath.Join(psyshParent, "home"),
+			"PSYSH_CONFIG":    filepath.Join(psyshParent, "psysh-config.php"),
 		},
 		Dir: installPath,
 	}
@@ -417,4 +413,98 @@ func invoiceshelfFinaliseTinker(adminEmail string) string {
 		`$ct = App\Models\Country::where('code', getenv('IS_COUNTRY'))->first();` +
 		`if($c && $ct){ $a = $c->address()->firstOrNew([]); $a->country_id = $ct->id; $c->address()->save($a); }` +
 		`App\Models\Setting::setSetting('profile_complete','COMPLETED');`
+}
+
+// Seams for tests.
+var (
+	psyshStagingDir          = stagingMkdirTemp
+	psyshLookupIDs           = lookupPsyshUserIDs
+	invoiceshelfFinaliseExec = func(ctx context.Context, r phpScriptRun) ([]byte, error) { return r.run(ctx) }
+)
+
+func lookupPsyshUserIDs(osUser string) (uint32, uint32, error) {
+	u, err := user.Lookup(osUser)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return 0, 0, err
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return 0, 0, err
+	}
+	return uint32(uid), uint32(gid), nil
+}
+
+// invoiceshelfFinalise runs the tinker finalise step with a fresh private
+// config folder that is removed afterwards, whatever the outcome.
+func invoiceshelfFinalise(ctx context.Context, req invoiceshelfInstallReq, php, installPath string) ([]byte, error) {
+	parent, err := newPsyshDirs(req.OSUser)
+	if parent != "" {
+		defer func() { _ = os.RemoveAll(parent) }()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("psysh config dir: %w", err)
+	}
+	return invoiceshelfFinaliseExec(ctx, invoiceshelfFinaliseRun(req, php, installPath, parent))
+}
+
+// newPsyshDirs makes a random root-owned parent (0755, so the tenant can
+// traverse it) holding an empty root-owned psysh config file and, for the
+// tenant, a 0700 "home" dir. The tenant dir is created and handed over by
+// descriptor, never by path. The parent is returned even on error so the
+// caller can remove it.
+func newPsyshDirs(osUser string) (string, error) {
+	uid, gid, err := psyshLookupIDs(osUser)
+	if err != nil {
+		return "", err
+	}
+	parent, err := psyshStagingDir("psysh-")
+	if err != nil {
+		return "", err
+	}
+	pfd, err := unix.Open(parent, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return parent, fmt.Errorf("open %s: %w", parent, err)
+	}
+	defer unix.Close(pfd)
+	if err := unix.Mkdirat(pfd, "home", 0o700); err != nil {
+		return parent, fmt.Errorf("mkdir home: %w", err)
+	}
+	hfd, err := unix.Openat(pfd, "home", unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return parent, fmt.Errorf("open home: %w", err)
+	}
+	defer unix.Close(hfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(hfd, &st); err != nil {
+		return parent, fmt.Errorf("stat home: %w", err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != os.Geteuid() {
+		return parent, fmt.Errorf("home is not the directory just created")
+	}
+	if err := unix.Fchown(hfd, int(uid), int(gid)); err != nil {
+		return parent, fmt.Errorf("chown home: %w", err)
+	}
+	if err := unix.Fchmod(hfd, 0o700); err != nil {
+		return parent, fmt.Errorf("chmod home: %w", err)
+	}
+	cfg := filepath.Join(parent, "psysh-config.php")
+	f, err := os.OpenFile(cfg, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return parent, fmt.Errorf("psysh config: %w", err)
+	}
+	_, werr := f.WriteString("<?php return [];\n")
+	if cerr := f.Chmod(0o644); werr == nil {
+		werr = cerr
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return parent, fmt.Errorf("psysh config: %w", werr)
+	}
+	return parent, nil
 }
