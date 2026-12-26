@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -52,7 +53,8 @@ func TestInvoiceShelfFinalise_PrivateRandomConfigDir(t *testing.T) {
 		env := (*runs)[i].Env
 		home := env["XDG_CONFIG_HOME"]
 		homes = append(homes, home)
-		if strings.HasPrefix(home, "/tmp/") || strings.Contains(home, "jabali-psysh") || strings.Contains(home, "alice") {
+		// Judge only the part below the test's own root (it can hold the test name).
+		if below := strings.TrimPrefix(home, root); strings.Contains(below, "jabali-psysh") || strings.Contains(below, "alice") {
 			t.Errorf("XDG_CONFIG_HOME %q is fixed/guessable or under /tmp", home)
 		}
 		if home == old {
@@ -68,6 +70,13 @@ func TestInvoiceShelfFinalise_PrivateRandomConfigDir(t *testing.T) {
 	}
 	if homes[0] == homes[1] {
 		t.Errorf("two installs for one user shared a config dir: %q", homes[0])
+	}
+}
+
+// The production default must be the staging helper, not os.TempDir.
+func TestPsyshStagingDir_DefaultIsStagingHelper(t *testing.T) {
+	if reflect.ValueOf(psyshStagingDir).Pointer() != reflect.ValueOf(stagingMkdirTemp).Pointer() {
+		t.Error("psyshStagingDir default is not stagingMkdirTemp")
 	}
 }
 
