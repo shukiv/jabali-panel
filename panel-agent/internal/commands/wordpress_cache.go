@@ -10,6 +10,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -386,8 +388,34 @@ func runWPAsTenantOut(ctx context.Context, osUser, installPath string, args ...s
 	full := append([]string{"wp"}, args...)
 	full = append(full, "--path="+installPath)
 	cmd := buildSystemdRunCmd(ctx, osUser, full...)
-	out, err := cmd.CombinedOutput()
+	out, _, err := runWPCapped(cmd, true)
 	return strings.TrimSpace(string(out)), err
+}
+
+// wpOutMax bounds what the root agent keeps of one wp-cli run. The tenant's
+// PHP decides how much wp prints, so the output is read through a cap.
+const wpOutMax = 4 << 20
+
+// runWPCapped runs cmd and returns its stdout (merged with stderr when merge
+// is set) up to wpOutMax bytes, and the head of stderr when it is not merged.
+// Output past a cap fails the run with "wp output too large", carrying none
+// of the output: capWriter refuses the write, exec stops copying and closes
+// the pipe, and wp exits on the broken pipe.
+func runWPCapped(cmd *exec.Cmd, merge bool) (out, stderr []byte, err error) {
+	var buf, ebuf bytes.Buffer
+	cw := &capWriter{w: &buf, limit: wpOutMax}
+	ew := &capWriter{w: &ebuf, limit: 64 << 10}
+	cmd.Stdout = cw
+	if merge {
+		cmd.Stderr = cw
+	} else {
+		cmd.Stderr = ew
+	}
+	err = cmd.Run()
+	if cw.over || ew.over {
+		return nil, nil, errors.New("wp output too large")
+	}
+	return buf.Bytes(), ebuf.Bytes(), err
 }
 
 // wordpressCachePluginRefreshParams drives wordpress.cache_plugin_refresh.

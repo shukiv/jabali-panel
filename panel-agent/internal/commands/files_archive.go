@@ -433,10 +433,12 @@ type capWriter struct {
 	w     io.Writer
 	limit int64
 	n     int64
+	over  bool // a write was refused for passing limit
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	if c.n+int64(len(p)) > c.limit {
+		c.over = true
 		return 0, fmt.Errorf("archive size exceeds %d bytes", c.limit)
 	}
 	n, err := c.w.Write(p)
