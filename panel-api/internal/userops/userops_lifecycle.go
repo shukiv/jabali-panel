@@ -943,6 +943,14 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		}
 	}
 
+	// Again, right before the row goes: the teardown above is slow, and a
+	// concurrent delete of the schedule's other account may have run its own
+	// check while this account was still listed. Only newly disabled
+	// schedules are reported, so nothing is notified twice.
+	if err := disableSchedulesOfLastAccount(ctx, d, dd, id); err != nil {
+		return err
+	}
+
 	if !dd.SyncOSTeardown && username != "" && target.LinuxUID != nil {
 		if d.UserTeardowns == nil {
 			return fmt.Errorf("%w: user teardown repository is not wired", ErrInternal)
