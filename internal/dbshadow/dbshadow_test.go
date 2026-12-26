@@ -1,6 +1,9 @@
 package dbshadow
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMysqladminUser(t *testing.T) {
 	cases := []struct {
@@ -26,10 +29,15 @@ func TestMysqladminUser(t *testing.T) {
 }
 
 func TestScopedLoadUser(t *testing.T) {
-	if got := ScopedLoadUser("alice_wp"); got != "jb_s_alice_wp" || !ScopedLoadName.MatchString(got) {
-		t.Fatalf("ScopedLoadUser = %q", got)
+	for _, db := range []string{"alice_wp", "_x_shop"} {
+		if got := ScopedLoadUser(db); got != "jb_s_"+db || !ScopedLoadName.MatchString(got) {
+			t.Fatalf("ScopedLoadUser(%q) = %q", db, got)
+		}
 	}
-	for _, bad := range []string{"jb_s_", "jb_s_1x", "jb_s_a'b", "alice_wp", "jb_s_" + string(make([]byte, 70))} {
+	if !ScopedLoadName.MatchString("jb_s_1x") {
+		t.Error("jb_s_1x does not match the load-account rule")
+	}
+	for _, bad := range []string{"jb_s_", "jb_s_a'b", "alice_wp", "jb_s_" + strings.Repeat("a", 65), "jb_s_a b", "jb_s_a;b"} {
 		if ScopedLoadName.MatchString(bad) {
 			t.Errorf("%q matches the load-account rule", bad)
 		}

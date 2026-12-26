@@ -46,9 +46,10 @@ func PgadminUser(panelUsername string) (string, bool) {
 const ScopedLoadPrefix = "jb_s_"
 
 // ScopedLoadName matches a name ScopedLoadUser can return: the prefix and a
-// database name as the agent's database name rule allows it (a letter, then
-// letters, digits, underscores and hyphens, 64 chars at most).
-var ScopedLoadName = regexp.MustCompile(`^jb_s_[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
+// database name of 1 to 64 letters, digits, underscores or hyphens. It is the
+// rule the agent's scoped loader applies to its own account name; a panel
+// username may start with an underscore, so the name part may too.
+var ScopedLoadName = regexp.MustCompile(`^jb_s_[A-Za-z0-9_-]{1,64}$`)
 
 // ScopedLoadUser returns the scoped-load account name of a MariaDB database.
 // The agent derives the same name (scopedShadowUser); a test there pins the

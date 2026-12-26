@@ -141,6 +141,17 @@ func TestBuildDBConnLimitPayload_LoadAccountsGetFour(t *testing.T) {
 	}
 }
 
+// A database whose name starts with an underscore has the load account
+// jb_s__x_shop, and it is sent with the load-account limit.
+func TestBuildDBConnLimitPayload_LoadAccountOfUnderscoreName(t *testing.T) {
+	snap := connLimitSnap()
+	snap.MariaDBDBNames = append(snap.MariaDBDBNames, "_x_shop")
+	m := mariaLimits(buildDBConnLimitPayload(snap, 25))
+	if got, ok := m["jb_s__x_shop"]; !ok || got != 4 {
+		t.Fatalf("jb_s__x_shop = %d (present %v), want 4", got, ok)
+	}
+}
+
 func TestBuildDBConnLimitPayload_PostgresAndShadows(t *testing.T) {
 	p := buildDBConnLimitPayload(connLimitSnap(), 25)
 	got := map[string]int{}

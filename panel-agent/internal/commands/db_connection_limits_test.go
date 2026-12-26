@@ -252,3 +252,20 @@ func TestConnectionLimits_ReadQueryBatchesNamesOnce(t *testing.T) {
 		t.Fatal("empty statement ran")
 	}
 }
+
+// A panel username may start with an underscore, so the load account of the
+// database _x_shop is jb_s__x_shop; it gets its limit like any other.
+func TestConnectionLimits_LoadAccountOfUnderscoreName(t *testing.T) {
+	f := &fakeLimitDB{mariaRows: "jb_s__x_shop\t0"}
+	stubConnLimitDB(t, f)
+	resp, err := callLimits(t, map[string]any{"mariadb": maria("jb_s__x_shop", 4)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.ran) != 1 || f.ran[0] != "ALTER USER 'jb_s__x_shop'@'localhost' WITH MAX_USER_CONNECTIONS 4" {
+		t.Fatalf("ran %q", f.ran)
+	}
+	if len(resp.Changed) != 1 || len(resp.Failed) != 0 {
+		t.Fatalf("resp %+v", resp)
+	}
+}
