@@ -217,6 +217,19 @@ type tenantSecretsRequest struct {
 	PluginToken   string `json:"plugin_token"`
 }
 
+// secretWithControlChars names the first of ssh_password / plugin_token that
+// holds a line break or NUL ("" when both are clean): the agent writes each as
+// one KEY=VALUE line.
+func secretWithControlChars(sshPassword, pluginToken string) string {
+	switch {
+	case strings.ContainsAny(sshPassword, "\n\r\x00"):
+		return "ssh_password"
+	case strings.ContainsAny(pluginToken, "\n\r\x00"):
+		return "plugin_token"
+	}
+	return ""
+}
+
 func (h *tenantMigrationsHandler) uploadSecrets(c *gin.Context) {
 	uid := h.caller(c)
 	if uid == "" {
@@ -243,6 +256,10 @@ func (h *tenantMigrationsHandler) uploadSecrets(c *gin.Context) {
 	}
 	if req.SSHPassword == "" && req.SSHPrivateKey == "" && req.PluginToken == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing_credential"})
+		return
+	}
+	if field := secretWithControlChars(req.SSHPassword, req.PluginToken); field != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_credential", "detail": field + " contains invalid control characters"})
 		return
 	}
 	h.callAgent(c, "migration.secrets_write", map[string]any{

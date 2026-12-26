@@ -452,6 +452,10 @@ func (h *adminMigrationsHandler) uploadSecrets(c *gin.Context) {
 		})
 		return
 	}
+	if field := secretWithControlChars(req.SSHPassword, req.PluginToken); field != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_credential", "detail": field + " contains invalid control characters"})
+		return
+	}
 	if h.cfg.Agent == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unconfigured"})
 		return
