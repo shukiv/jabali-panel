@@ -152,7 +152,10 @@ func TestCacheWarmup_TwoQuickPostsSecondIs409(t *testing.T) {
 
 func TestCacheWarmup_RateLimitIsOnTheRoute(t *testing.T) {
 	called := 0
-	limit := func(c *gin.Context) { called++; c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "rate_limited"}) }
+	limit := func(c *gin.Context) {
+		called++
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "rate_limited"})
+	}
 	r := warmupRouter(t, &fakeWarmupAgent{}, &fakeWarmupRuns{}, limit)
 	if code, _ := warmupPost(r); code != http.StatusTooManyRequests || called != 1 {
 		t.Fatalf("code %d, limiter calls %d; want 429 and 1", code, called)
