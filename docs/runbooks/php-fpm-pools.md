@@ -317,6 +317,30 @@ runuser -u <pool user> -- env -i PATH=/usr/sbin:/usr/bin \
   /usr/sbin/php-fpm<version> -t --fpm-config /etc/jabali-panel/fpm/<pool>.conf
 ```
 
+#### A rules push that left pools on the old rules
+
+The PHP Defense push writes `/etc/jabali/snuffleupagus/active.rules`, then
+reloads each pool through the config test. A pool that fails it keeps the old
+rules. The panel records the new rules as applied (the file is on disk), sets
+the failed pool's row to status `error` with "security rules not applied:
+<first line of the reason>", and sends one `reconciler.error` notification
+listing up to 10 pools. It does not push to every pool again. A pool with an
+`error` row is applied again by the pool reconciler (restart through the config
+test), which loads the rules on disk and clears the row.
+
+A system pool (`pma`, phpMyAdmin and Adminer) has no row and no automatic
+retry; the notification names it ("system pool pma: ..."). Fix it by hand:
+
+```bash
+# the unit runs as www-data; test as that user
+sudo -u www-data /usr/sbin/php-fpm<version> -t --fpm-config /etc/jabali-panel/fpm/pma.conf
+systemctl reload-or-restart jabali-fpm@pma
+systemctl status jabali-fpm@pma
+```
+
+To push the rules to every pool again, set the current mode once more:
+`jabali php-defense mode <off|simulation|enforce>`.
+
 #### Rollback: take the pools off socket units
 
 Only before installing an older release by hand: older releases do not know
