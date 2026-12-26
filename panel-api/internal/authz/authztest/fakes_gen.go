@@ -573,6 +573,11 @@ func (f *fakeBackupScheduleRepository) Delete(a0 context.Context, a1 string) (r0
 	return
 }
 
+func (f *fakeBackupScheduleRepository) DisableAccountSchedulesOfLastUser(a0 context.Context, a1 string) (r0 []models.BackupSchedule, r1 error) {
+	f.w.call("BackupScheduleRepository", "DisableAccountSchedulesOfLastUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupScheduleRepository) Get(a0 context.Context, a1 string) (r0 *models.BackupSchedule, r1 error) {
 	f.w.call("BackupScheduleRepository", "Get", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0, &r1})
 	return

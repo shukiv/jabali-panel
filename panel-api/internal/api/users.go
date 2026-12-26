@@ -86,6 +86,10 @@ type UserHandlerConfig struct {
 	// AuditEvents records the admin SSH-forwarding toggle (GH #1229), a
 	// hardening-relaxation control. Optional; nil skips the audit write.
 	AuditEvents repository.AuditEventRepository
+	// BackupSchedules + Notify: deleting the last account of an account backup
+	// schedule disables the schedule and tells the admins. Optional.
+	BackupSchedules repository.BackupScheduleRepository
+	Notify          userops.ScheduleNotifier
 	// Redis is the shared client used to revoke a tenant's wp_<osuser> cache
 	// ACL user on the delete cascade (GH #408). Optional; nil skips revoke.
 	Redis *redis.Client
@@ -804,6 +808,7 @@ func (h *userHandler) userDeleteDeps() userops.DeleteDeps {
 	return userops.DeleteDeps{
 		Databases: h.cfg.Databases, DatabaseUsers: h.cfg.DatabaseUsers,
 		FtpAccounts: h.cfg.FtpAccounts, PythonApps: h.cfg.PythonApps, CronJobs: h.cfg.CronJobs,
+		BackupSchedules: h.cfg.BackupSchedules, Notify: h.cfg.Notify,
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
 		},

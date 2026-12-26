@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"log/slog"
 	"strings"
 	"time"
@@ -136,11 +137,17 @@ func deleteUserDirect(ctx context.Context, userID string, purgeHome bool) (bool,
 // cascade returns, so the default background OS teardown would never run and
 // the tenant's Linux account and /home would survive the delete.
 func cliDeleteDeps() userops.DeleteDeps {
+	var notify userops.ScheduleNotifier
+	if sharedRedis != nil {
+		notify = notifications.NewQueue(sharedRedis)
+	}
 	return userops.DeleteDeps{
-		Databases:     databaseRepoFromDB(),
-		DatabaseUsers: databaseUserRepoFromDB(),
-		FtpAccounts:   repository.NewFtpAccountRepository(sharedDB),
-		PythonApps:    repository.NewPythonAppRepository(sharedDB),
+		BackupSchedules: repository.NewBackupScheduleRepository(sharedDB),
+		Notify:          notify,
+		Databases:       databaseRepoFromDB(),
+		DatabaseUsers:   databaseUserRepoFromDB(),
+		FtpAccounts:     repository.NewFtpAccountRepository(sharedDB),
+		PythonApps:      repository.NewPythonAppRepository(sharedDB),
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			if sharedRedis == nil {
 				return nil // redis not wired here; ACLs get reaped on the next cache op

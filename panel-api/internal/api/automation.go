@@ -85,10 +85,13 @@ type AutomationConfig struct {
 	Databases     repository.DatabaseRepository
 	DatabaseUsers repository.DatabaseUserRepository
 	// FtpAccounts is reaped on the automation delete-cascade (JAB-265).
-	FtpAccounts  repository.FtpAccountRepository
-	DockerApps   repository.DockerAppRepository
-	KratosClient *kratosclient.Client
-	BcryptCost   int
+	FtpAccounts repository.FtpAccountRepository
+	// BackupSchedules: the delete cascade disables an account backup schedule
+	// whose last listed account is deleted. Optional.
+	BackupSchedules repository.BackupScheduleRepository
+	DockerApps      repository.DockerAppRepository
+	KratosClient    *kratosclient.Client
+	BcryptCost      int
 	// Narrow reconciler slices (typed-nil-safe: wire via the app's
 	// nil-guard, never a bare *reconciler.Reconciler that might be nil).
 	LimitsReconciler userops.LimitsReconciler
