@@ -19,6 +19,7 @@ Per-user pools mean:
 - Per-user OPcache (no cross-tenant cache poisoning).
 - Per-user `memory_limit`, `upload_max_filesize`, etc. (managed in the panel UI under PHP Settings).
 - Per-user worker counts (computed from the user's package).
+- Each account's PHP has its own `/tmp` and `/var/tmp`, separate from SSH and cron. Files there are removed when the pool restarts.
 
 A pool change reloads PHP-FPM gracefully: requests that are already running get up to 10 seconds to finish before the old workers stop.
 
