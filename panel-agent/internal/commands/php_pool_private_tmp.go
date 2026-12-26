@@ -89,7 +89,7 @@ func ConvergeFPMPrivateTmp(ctx context.Context, log *slog.Logger) {
 	}
 
 	var restarted, failed []string
-	private, noMaster := 0, 0
+	private, noMaster, noAccount := 0, 0, 0
 	for _, c := range qualified {
 		if ctx.Err() != nil {
 			break
@@ -111,40 +111,49 @@ func ConvergeFPMPrivateTmp(ctx context.Context, log *slog.Logger) {
 			case <-ctx.Done():
 			case <-time.After(fpmPrivateTmpPause):
 			}
+			if ctx.Err() != nil {
+				break
+			}
 		}
-		if err := restartPrivateTmpPool(ctx, c.slug); err != nil {
+		did, err := restartPrivateTmpPool(ctx, c.slug)
+		if err != nil {
 			log.Error("php pool private tmp: pool not restarted", "slug", c.slug, "err", err)
 			failed = append(failed, c.slug)
+			continue
+		}
+		if !did {
+			noAccount++
 			continue
 		}
 		restarted = append(restarted, c.slug)
 	}
 	log.Info("php pool private tmp: converge done",
-		"restarted", len(restarted), "skipped_private", private, "skipped_no_master", noMaster, "failed", len(failed),
+		"restarted", len(restarted), "skipped_private", private, "skipped_no_master", noMaster, "skipped_no_account", noAccount, "failed", len(failed),
 		"restarted_slugs", strings.Join(restarted, ","), "failed_slugs", strings.Join(failed, ","))
 }
 
 // restartPrivateTmpPool try-restarts slug's master under the locks every pool
-// write takes; a pool whose account is gone is left alone.
-func restartPrivateTmpPool(ctx context.Context, slug string) error {
+// write takes; a pool whose account is gone is left alone and reported as not
+// restarted.
+func restartPrivateTmpPool(ctx context.Context, slug string) (bool, error) {
 	owner := usernameForSlug(slug)
 	userLock, err := acquireUserLifecycleLock(owner, false)
 	if err != nil {
-		return fmt.Errorf("user lifecycle lock: %w", err)
+		return false, fmt.Errorf("user lifecycle lock: %w", err)
 	}
 	defer userLock.Close()
 	lock, err := acquireLock(slug)
 	if err != nil {
-		return fmt.Errorf("pool lock: %w", err)
+		return false, fmt.Errorf("pool lock: %w", err)
 	}
 	defer lock.Close()
 	if !osUserExists(owner) {
-		return nil
+		return false, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, fpmPrivateTmpRestartTimeout)
 	defer cancel()
 	if out, err := fpmPrivateTmpSystemctl(rctx, "try-restart", poolServiceUnit(slug)); err != nil {
-		return fmt.Errorf("systemctl try-restart: %w%s", err, systemctlDetail([]byte(out)))
+		return false, fmt.Errorf("systemctl try-restart: %w%s", err, systemctlDetail([]byte(out)))
 	}
-	return nil
+	return true, nil
 }
