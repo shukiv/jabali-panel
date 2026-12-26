@@ -99,6 +99,17 @@ func resolveCreateIdentity(rawUsername, rawEmail string, panelHost string) (*str
 	return effectiveUsername, email, nil
 }
 
+// agentNameRefusal returns the agent error when user.create refused the NAME
+// (already exists, invalid, reserved), nil for anything else.
+func agentNameRefusal(err error) *agentwire.AgentError {
+	var ae *agentwire.AgentError
+	if errors.As(err, &ae) && (ae.Code == agentwire.CodeAlreadyExists ||
+		ae.Code == agentwire.CodeInvalidArgument || ae.Code == agentwire.CodePermissionDenied) {
+		return ae
+	}
+	return nil
+}
+
 func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, string, error) {
 	if err := initConfig(); err != nil {
 		return nil, "", err
@@ -124,7 +135,7 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 	if err != nil {
 		return nil, "", err
 	}
-	if effectiveUsername != nil && accountguard.IsReservedAccount(*effectiveUsername) {
+	if effectiveUsername != nil && accountguard.IsReservedNewAccountName(*effectiveUsername) {
 		return nil, "", fmt.Errorf("username %q is a reserved server account; choose another username", *effectiveUsername)
 	}
 
@@ -197,8 +208,10 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 			"password": in.Password,
 		})
 		if err != nil {
-			var agentErr *agentwire.AgentError
-			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
+			// Name-class refusals fail closed (row + identity rolled back);
+			// transient failures (CodeInternal, unavailable, timeouts) keep the
+			// saved + warning path below.
+			if agentErr := agentNameRefusal(err); agentErr != nil {
 				if k != nil && u.KratosIdentityID != nil {
 					if rollbackErr := k.DeleteIdentity(ctx, *u.KratosIdentityID); rollbackErr != nil {
 						slog.Error("cli create: OS account exists AND Kratos rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
@@ -206,6 +219,9 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 				}
 				if rollbackErr := users.Delete(ctx, u.ID); rollbackErr != nil {
 					slog.Error("cli create: OS account exists AND panel rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
+				}
+				if agentErr.Code != agentwire.CodeAlreadyExists {
+					return nil, "", fmt.Errorf("username %q cannot be used on this server (%s); choose another username", *effectiveUsername, agentErr.Message)
 				}
 				return nil, "", fmt.Errorf("an account named %s already exists on this server; choose another username", *effectiveUsername)
 			}

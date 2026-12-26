@@ -73,8 +73,13 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 			Message: fmt.Sprintf("user %q already exists", p.Username),
 		}
 	}
-	if accountguard.IsReservedAccount(p.Username) {
+	if accountguard.IsReservedNewAccountName(p.Username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("cannot create reserved server account %q", p.Username)}
+	}
+	// useradd gives the account a private group of the same name: a name that
+	// is already a group (a package or install step made it) must not be reused.
+	if out, err := execCommandContext(ctx, "getent", "group", p.Username).Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "the name is used by a server group"}
 	}
 
 	if p.Password != "" {

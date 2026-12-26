@@ -11,14 +11,23 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
-// systemReservedFPMSlugs are non-tenant FPM pools that live under
-// userPhpverDir but must NEVER be reaped as orphans — e.g. phpMyAdmin's "pma"
-// pool, seeded by install.sh. They have no panel-user row, so the orphan
-// reaper would otherwise mistake them for a deleted user's leftovers.
-var systemReservedFPMSlugs = map[string]bool{
-	"pma": true,
+// System FPM pools (accountguard.SystemFPMSlugs, e.g. phpMyAdmin's "pma"
+// pool seeded by install.sh) live under userPhpverDir but have no panel-user
+// row: the orphan reaper must never reap them, and no hosting-account verb may
+// write or remove their files.
+
+// refuseSystemSlug fails closed when a verb names a system FPM pool, either
+// as the account or as the slug (or a versioned form of one).
+func refuseSystemSlug(names ...string) error {
+	for _, n := range names {
+		if n != "" && (accountguard.IsSystemFPMSlug(n) || accountguard.IsSystemFPMSlug(usernameForSlug(n))) {
+			return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("%q is a server pool, not a hosting account", n)}
+		}
+	}
+	return nil
 }
 
 // poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
@@ -75,6 +84,11 @@ func removePoolRuntimeDir(slug string) {
 // php.pool.remove.
 func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
+		return
+	}
+	// A system pool's files are never removed (user.delete of an account that
+	// shares its name reaches here too).
+	if refuseSystemSlug(slug) != nil {
 		return
 	}
 	// Any slug that is not the bare username owns a drop-in dir of its own.
@@ -230,7 +244,7 @@ func phpPoolReapOrphansHandler(ctx context.Context, params json.RawMessage) (any
 			continue
 		}
 		slug := e.Name()
-		if systemReservedFPMSlugs[slug] {
+		if accountguard.IsSystemFPMSlug(slug) {
 			continue
 		}
 		owner := usernameForSlug(slug)

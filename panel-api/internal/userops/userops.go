@@ -223,7 +223,7 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 	if *effectiveUsername == "" || !usernameRe.MatchString(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
 	}
-	if accountguard.IsReservedAccount(*effectiveUsername) {
+	if accountguard.IsReservedNewAccountName(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, *effectiveUsername)
 	}
 
@@ -368,9 +368,19 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		})
 		if err != nil {
 			var agentErr *agentwire.AgentError
-			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
-				rollbackCreate(ctx, d, u, "OS account already exists", agentErr)
-				return nil, fmt.Errorf("%w: %s", ErrOSAccountExists, *effectiveUsername)
+			// Fail closed on a refusal about the NAME: the account can never be
+			// provisioned under it, so nothing is kept. Transient failures
+			// (CodeInternal, unavailable, timeouts, cancelled context) keep the
+			// saved + warning path below so a retry or reprovision can finish.
+			if errors.As(err, &agentErr) {
+				switch agentErr.Code {
+				case agentwire.CodeAlreadyExists:
+					rollbackCreate(ctx, d, u, "OS account already exists", agentErr)
+					return nil, fmt.Errorf("%w: %s", ErrOSAccountExists, *effectiveUsername)
+				case agentwire.CodeInvalidArgument, agentwire.CodePermissionDenied:
+					rollbackCreate(ctx, d, u, "OS account name refused", agentErr)
+					return nil, fmt.Errorf("%w: %s", ErrInvalidUsername, agentErr.Message)
+				}
 			}
 			if d.Log != nil {
 				d.Log.Warn("user agent provisioning failed",

@@ -77,8 +77,14 @@ func phpPoolCPUHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if !phpPoolUsernameRegex.MatchString(p.Username) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid username format"}
 	}
+	if err := refuseSystemSlug(p.Username); err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	for _, m := range p.Masters {
+		if err := refuseSystemSlug(m.Slug); err != nil {
+			return nil, err
+		}
 		if !dedicatedSlugOwnedBy(m.Slug, p.Username) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "slug is not a dedicated master of this username"}
 		}

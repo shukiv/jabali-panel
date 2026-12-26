@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userSliceRemoveParams is the input shape for user.slice.remove.
@@ -63,11 +64,16 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Stop FPM service (ignore "not loaded" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+	// An account that shares a system pool's name leaves that pool alone.
+	systemPool := accountguard.IsSystemFPMSlug(p.Username)
 
-	// Disable FPM service (ignore "not enabled" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "disable", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+	if !systemPool {
+		// Stop FPM service (ignore "not loaded" errors)
+		_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+
+		// Disable FPM service (ignore "not enabled" errors)
+		_, _, _ = runCmdFn(ctx, "systemctl", "disable", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+	}
 
 	// JAB-263 phase D: cut any FTPS worker the pam_exec hook placed in this
 	// tenant's ftp-sessions leaf and remove the leaf, BEFORE stopping the slice.
@@ -101,7 +107,10 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	}
 
 	sliceRemoved := remove(sliceUnitPath)
-	fpmDropinRemoved := remove(fpmDropinPath)
+	fpmDropinRemoved := false
+	if !systemPool {
+		fpmDropinRemoved = remove(fpmDropinPath)
+	}
 	if fpmDropinRemoved {
 		removeEmptyDir(fpmDropinDir)
 	}

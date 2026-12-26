@@ -61,6 +61,9 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 			Message: "slug does not belong to this username",
 		}
 	}
+	if err := refuseSystemSlug(p.Username, slug); err != nil {
+		return nil, err
+	}
 	isVersioned := slug != p.Username
 
 	// Glob delete pool files for this slug across all versions.

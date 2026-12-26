@@ -74,6 +74,10 @@ func userSliceEnsureHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
+	if err := refuseSystemSlug(p.Username); err != nil {
+		return nil, err
+	}
+
 	userLock, err := acquireUserLifecycleLock(p.Username, false)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("user lifecycle lock failed: %v", err)}
