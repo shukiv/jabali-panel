@@ -30,6 +30,8 @@ func (j *pruneOrderJobs) Create(_ context.Context, job *models.BackupJob) error 
 	return nil
 }
 
+func (j *pruneOrderJobs) MarkStarted(context.Context, string) error { return nil }
+
 type pruneOrderPackages struct {
 	repository.PackageRepository
 	pkg *models.HostingPackage
@@ -78,8 +80,32 @@ func TestMeCreatePendingAtCapDoesNotPrune(t *testing.T) {
 	}
 }
 
-func TestMeCreateAtCapPrunesThenCreates(t *testing.T) {
-	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{{ID: "old", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup}}}}
+// At the limit under "prune", the new backup is queued and the oldest stays
+// until the new one has succeeded.
+func TestMeCreateAtCapQueuesWithoutForgetting(t *testing.T) {
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{{ID: "old", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusSucceeded}}}}
+	ag := &forgetAgent{}
+	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
+		Jobs: jobs, Agent: ag, Users: pruneOrderUsers{},
+		Packages: pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
+	}}
+
+	rec := pruneOrderCall(t, h, "prune-order-user")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body %s, want 201", rec.Code, rec.Body)
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 1 {
+		t.Fatalf("want one queued job and nothing forgotten; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))
+	}
+}
+
+// A partial backup that is not the newest succeeded one makes room; the
+// succeeded one stays.
+func TestMeCreateAtCapForgetsAPartialBackupNotTheSucceededOne(t *testing.T) {
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{
+		{ID: "A", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusSucceeded},
+		{ID: "B", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusPartial},
+	}}}
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
 		Jobs: jobs, Users: pruneOrderUsers{},
 		Packages: pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
@@ -89,8 +115,30 @@ func TestMeCreateAtCapPrunesThenCreates(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d body %s, want 201", rec.Code, rec.Body)
 	}
-	if len(jobs.deleted) != 1 || jobs.deleted[0] != "old" || len(jobs.created) != 1 {
-		t.Fatalf("want one old row deleted then one queued job; deleted=%v created=%d", jobs.deleted, len(jobs.created))
+	if len(jobs.deleted) != 1 || jobs.deleted[0] != "B" || len(jobs.created) != 1 {
+		t.Fatalf("want B forgotten and one queued job; deleted=%v created=%d", jobs.deleted, len(jobs.created))
+	}
+}
+
+// A succeeded backup next to one still queued (older than the window that
+// blocks a second submit): nothing can be forgotten, so the request is refused.
+func TestMeCreateAtCapWithAQueuedBackupIsRefusedAndForgetsNothing(t *testing.T) {
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{
+		{ID: "A", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusSucceeded},
+		{ID: "B", UserID: "prune-order-user", Kind: models.BackupJobKindAccountBackup, Status: models.BackupJobStatusQueued},
+	}}}
+	ag := &forgetAgent{}
+	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
+		Jobs: jobs, Agent: ag, Users: pruneOrderUsers{},
+		Packages: pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
+	}}
+
+	rec := pruneOrderCall(t, h, "prune-order-user")
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"backup_limit_reached"`) {
+		t.Fatalf("status = %d body %s, want 403 backup_limit_reached", rec.Code, rec.Body)
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 0 {
+		t.Fatalf("nothing may change; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))
 	}
 }
 

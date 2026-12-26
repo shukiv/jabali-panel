@@ -1,0 +1,155 @@
+package backupscheduler
+
+// The backup limit removes old backups only after a new one succeeded: at the
+// limit a scheduled run is queued with nothing forgotten, and the finalizer
+// removes the oldest once the run has succeeded. A backup that is not the
+// account's newest succeeded one may still be forgotten to bring an account
+// that is over its limit back down.
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+)
+
+var pruneOnePlan = &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune"}
+
+func runOnce(s *Scheduler, sched models.BackupSchedule, plan *models.HostingPackage) bool {
+	return s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, plan, limitDest, "run1")
+}
+
+func TestEnqueueAccountBackup_PruneAtLimit_KeepsTheOnlyBackupUntilTheNewOneSucceeds(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{job("A", models.BackupJobStatusSucceeded)}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
+		t.Fatal("the run must be queued")
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("A must stay until B has succeeded; deleted=%v forgets=%v", jobs.deleted, ag.forgets)
+	}
+	if len(jobs.created) != 1 || len(jobs.rows) != 2 {
+		t.Errorf("want B queued next to A; rows: %s", describe(jobs.rows))
+	}
+}
+
+// A partial backup that is not the newest succeeded one makes room; the
+// succeeded one stays.
+func TestEnqueueAccountBackup_PruneAtLimit_ForgetsAPartialBackupNotTheSucceededOne(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("A", models.BackupJobStatusSucceeded), job("B", models.BackupJobStatusPartial),
+	}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
+		t.Fatal("the run must be queued")
+	}
+	if len(jobs.deleted) != 1 || jobs.deleted[0] != "B" {
+		t.Errorf("deleted %v, want only the partial backup [B]", jobs.deleted)
+	}
+	if len(jobs.created) != 1 {
+		t.Errorf("want C queued, created=%d", len(jobs.created))
+	}
+}
+
+// A succeeded backup waiting next to a queued run: nothing can be forgotten,
+// so the next run is refused.
+func TestEnqueueAccountBackup_PruneAtLimit_QueuedRunBlocksForgetting(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("A", models.BackupJobStatusSucceeded), job("B", models.BackupJobStatusQueued),
+	}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+
+	if runOnce(s, models.BackupSchedule{ID: "s1"}, pruneOnePlan) {
+		t.Fatal("A is the newest succeeded and B is in flight: nothing can make room")
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 || len(jobs.created) != 0 {
+		t.Errorf("nothing may change; deleted=%v forgets=%v created=%d", jobs.deleted, ag.forgets, len(jobs.created))
+	}
+}
+
+// The plan was lowered from 10 to 2 with ten succeeded backups: one run
+// forgets at most maxPrunesPerTick of them, never the newest succeeded one.
+func TestEnqueueAccountBackup_PlanLowered_ForgetsAtMostMaxPrunesPerCall(t *testing.T) {
+	var rows []models.BackupJob
+	for _, id := range []string{"b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b09", "b10"} {
+		rows = append(rows, job(id, models.BackupJobStatusSucceeded))
+	}
+	jobs := &limitFakeJobs{rows: rows}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+	if runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("five forgets leave the account over its limit, so this run is refused")
+	}
+	if len(jobs.deleted) != maxPrunesPerTick {
+		t.Fatalf("forgot %d backups, want %d: %v", len(jobs.deleted), maxPrunesPerTick, jobs.deleted)
+	}
+	for _, id := range jobs.deleted {
+		if id == "b10" {
+			t.Errorf("the newest succeeded backup must never be forgotten: %v", jobs.deleted)
+		}
+	}
+	if jobs.deleted[0] != "b01" || jobs.deleted[maxPrunesPerTick-1] != "b05" {
+		t.Errorf("want the oldest first, got %v", jobs.deleted)
+	}
+}
+
+// A schedule an admin made covers an account with a limit of one under
+// "prune": the backup limit counts it too, so the same order applies.
+func TestEnqueueAccountBackup_AdminSchedule_PruneAtLimit_ForgetsNothingFirst(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{job("A", models.BackupJobStatusSucceeded)}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	sched := models.BackupSchedule{ID: "adm1", Kind: models.BackupScheduleKindAccount} // UserID nil: an admin's schedule
+
+	if !runOnce(s, sched, pruneOnePlan) {
+		t.Fatal("the run must be queued")
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("A must stay until B has succeeded; deleted=%v forgets=%v", jobs.deleted, ag.forgets)
+	}
+	if len(jobs.created) != 1 {
+		t.Errorf("want B queued, created=%d", len(jobs.created))
+	}
+}
+
+// An account over its limit is brought back to the limit, not below it.
+func TestEnqueueAccountBackup_PlanLowered_StopsAtTheLimit(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("b1", models.BackupJobStatusSucceeded), job("b2", models.BackupJobStatusSucceeded), job("b3", models.BackupJobStatusSucceeded),
+	}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("the run must be queued")
+	}
+	if len(jobs.deleted) != 1 || jobs.deleted[0] != "b1" {
+		t.Errorf("deleted %v, want only the oldest [b1]", jobs.deleted)
+	}
+}
+
+// A forget that fails keeps the row, and the run is refused.
+func TestEnqueueAccountBackup_ForgetFails_KeepsTheRowAndRefusesTheRun(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		job("b1", models.BackupJobStatusSucceeded), job("b2", models.BackupJobStatusSucceeded), job("b3", models.BackupJobStatusSucceeded),
+	}}
+	ag := &limitAgent{err: errors.New("repository is already locked")}
+	s := limitScheduler(jobs, ag)
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+
+	if runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("a backup that could not be forgotten must refuse the run")
+	}
+	if len(jobs.deleted) != 0 || len(jobs.created) != 0 {
+		t.Errorf("the row must stay; deleted=%v created=%d", jobs.deleted, len(jobs.created))
+	}
+}
