@@ -2455,11 +2455,8 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			if r.Path == "" || r.Target == "" {
 				return fmt.Errorf("rule %d: path and target required", i)
 			}
-			if !strings.HasPrefix(r.Target, "/home/") || strings.Contains(r.Target, "..") {
-				return fmt.Errorf("rule %d: %s target must be an absolute path under /home/ with no ..", i, r.Type)
-			}
-			if strings.ContainsAny(r.Target, " \t\n\r;{}") {
-				return fmt.Errorf("rule %d: invalid chars in %s target", i, r.Type)
+			if err := nginxrules.ValidAliasTarget(r.Target); err != nil {
+				return fmt.Errorf("rule %d: invalid %s target: %v", i, r.Type, err)
 			}
 		case "deny_paths":
 			// GH #1624: block files by extension. The panel builds the regex from

@@ -140,6 +140,10 @@ func Compile(d *models.Domain) string {
 			// ^~ so it beats the template's regex asset-cache block; the alias +
 			// target are constrained to /home/ by the validator (no traversal /
 			// system paths). Long-cache immutable static assets.
+			if err := ValidAliasTarget(r.Target); err != nil {
+				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
+				continue
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -155,6 +159,10 @@ func Compile(d *models.Domain) string {
 			// revalidation: unlike hashed/immutable static assets, an upload can
 			// be replaced at the same URL, so a 30-day immutable cache would serve
 			// stale files.
+			if err := ValidAliasTarget(r.Target); err != nil {
+				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
+				continue
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
