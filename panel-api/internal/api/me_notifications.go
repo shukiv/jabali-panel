@@ -126,6 +126,7 @@ var tenantRelevantEventKinds = map[string]bool{
 	"docker_app.entitlement_stopped":  true,
 	"docker_app.disk_quota_stopped":   true,
 	"docker_app.removed_from_package": true,
+	"account.api_tokens.revoked":      true,
 }
 
 // Per-user anti-abuse limits (JAB-171 phase 4c). Consts, not admin-configurable

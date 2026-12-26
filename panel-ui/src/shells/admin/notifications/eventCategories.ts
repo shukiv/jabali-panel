@@ -138,6 +138,7 @@ export const EVENT_KIND_CATEGORY: Record<string, EventCategoryId> = {
   "automation.user.deleted": "users",
   "automation.user.disabled": "users",
   "automation.user.enabled": "users",
+  "account.api_tokens.revoked": "users",
 
   // Applications & Docker
   "docker_app.update_available": "apps",

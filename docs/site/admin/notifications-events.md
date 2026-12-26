@@ -89,6 +89,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 | `docker_app.entitlement_stopped` | warning | yes | Docker app stopped — entitlement. A tenant Docker app was stopped because its plan no longer entitles it. Action may be required. |
 | `docker_app.disk_quota_stopped` | warning | yes | Docker app stopped — disk quota. A tenant Docker app was stopped after exceeding its disk quota. Action may be required. |
 | `docker_app.removed_from_package` | warning | yes | Docker app removed from package. A Docker app was removed because it is no longer part of the tenant's package. |
+| `account.api_tokens.revoked` | warning | yes | API tokens revoked (owner change). An account's API tokens were revoked because the account moved to a different owner (attached to or detached from a reseller). |
 | `db.admin.config_apply_failed_unrecoverable` | error | yes | Database config rejected. A database configuration change failed to apply and could not be recovered. Action required. |
 | `db.admin.config_applied` | info | no | Database settings updated. A database configuration change was applied successfully. Informational. |
 | `db.admin.maintenance_finished` | info | no | Database maintenance finished. A scheduled database maintenance run completed. Informational. |

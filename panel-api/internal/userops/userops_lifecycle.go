@@ -43,6 +43,9 @@ var (
 	ErrKratosUnavailable = errors.New("userops: kratos client not wired")
 	ErrKratosSetPassword = errors.New("userops: kratos set password failed")
 	ErrAgentPassword     = errors.New("userops: agent password sync failed")
+	// ErrAgentRelock: the password changed but the suspended account could not
+	// be locked again, so it must not be reported as done.
+	ErrAgentRelock = errors.New("userops: re-locking the suspended account failed")
 )
 
 // DockerTeardownError reports the docker apps whose host teardown failed
@@ -148,6 +151,19 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 				d.Log.Warn("agent user.password failed", "user_id", user.ID, "err", agentErr)
 			}
 			return fmt.Errorf("%w: %v", ErrAgentPassword, agentErr)
+		}
+		// chpasswd writes a new hash, which drops the lock a suspension put on
+		// the account. Lock it again (the agent's suspend verb is idempotent).
+		if user.Suspended {
+			lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
+			_, lockErr := d.Agent.Call(lctx, "user.suspend", map[string]any{"username": *user.Username})
+			lcancel()
+			if lockErr != nil {
+				if d.Log != nil {
+					d.Log.Warn("agent user.suspend (re-lock) failed", "user_id", user.ID, "err", lockErr)
+				}
+				return fmt.Errorf("%w: %v", ErrAgentRelock, lockErr)
+			}
 		}
 	}
 	user.PasswordHash = string(hash)

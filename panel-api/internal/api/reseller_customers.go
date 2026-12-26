@@ -337,6 +337,10 @@ func (h *resellerCustomerHandler) passwordReset(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if u.Suspended && !u.SuspendedByReseller {
+		c.JSON(409, gin.H{"error": "suspended_by_admin", "detail": "This account was suspended by the server administrator."})
+		return
+	}
 	h.users.resetPassword(c)
 	if c.Writer.Status() < 400 {
 		h.audit(c, r, u, "password_reset")

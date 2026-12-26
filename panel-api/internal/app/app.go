@@ -979,6 +979,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
 					KratosClient:     deps.KratosClient,
 					ResellerPackages: resellerPackages,
+					Notify:           deps.NotificationQueue,
 				})
 			}
 		}

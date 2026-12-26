@@ -72,6 +72,7 @@ const CATALOG_KINDS = [
   "docker_app.entitlement_stopped",
   "docker_app.disk_quota_stopped",
   "docker_app.removed_from_package",
+  "account.api_tokens.revoked",
   "db.admin.config_apply_failed_unrecoverable",
   "db.admin.config_applied",
   "db.admin.maintenance_finished",
