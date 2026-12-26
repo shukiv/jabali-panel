@@ -148,14 +148,17 @@ Password: --password <pwd> | --password-stdin | (omitted → auto-generate + pri
 }
 
 // persistReprovision writes the new hash and, when the agent reported one,
-// the freshly allocated uid. Old behaviour kept for the test commit.
+// the freshly allocated uid, each through its own single-column write.
 func persistReprovision(ctx context.Context, repo repository.UserRepository, target *models.User, hash string, uid *uint32) error {
 	target.PasswordHash = hash
+	if err := repo.SetPasswordHash(ctx, target.ID, hash); err != nil {
+		return fmt.Errorf("update panel password hash: %w", err)
+	}
 	if uid != nil {
 		target.LinuxUID = uid
-	}
-	if err := repo.Update(ctx, target); err != nil {
-		return fmt.Errorf("update panel password hash: %w", err)
+		if err := repo.SetLinuxUID(ctx, target.ID, uid); err != nil {
+			return fmt.Errorf("update panel password hash: %w", err)
+		}
 	}
 	return nil
 }

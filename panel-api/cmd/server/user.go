@@ -502,6 +502,7 @@ func newUserPasswordCmd() *cobra.Command {
 			// Kratos. Login is via Kratos but several legacy paths
 			// (BootstrapAdmin idempotency check, password_hash audit columns)
 			// still read the DB hash.
+			// Only the hash column is written.
 			if err := persistCLIPasswordHash(ctx, userRepo(), target, string(hash)); err != nil {
 				fmt.Fprintln(os.Stderr, "warning: kratos updated but DB hash sync failed:", err)
 			}
@@ -680,9 +681,9 @@ func newUser2FAResetCmd() *cobra.Command {
 	}
 }
 
-// persistCLIPasswordHash mirrors the new bcrypt hash onto the row. Old
-// behaviour kept for the test commit; fixed next.
+// persistCLIPasswordHash mirrors the new bcrypt hash onto the row; only the
+// hash column is written.
 func persistCLIPasswordHash(ctx context.Context, repo repository.UserRepository, target *models.User, hash string) error {
 	target.PasswordHash = hash
-	return repo.Update(ctx, target)
+	return repo.SetPasswordHash(ctx, target.ID, hash)
 }
