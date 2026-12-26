@@ -229,8 +229,9 @@ func dollarTagAt(line string, i int) (string, bool) {
 }
 
 // scanLongChunk tracks the dollar-quote state over one chunk of a long line
-// and returns the carry for the next chunk: its last 64 bytes. Inside COPY
-// data there is no SQL, so nothing is tracked. A chunk with no `$` and no `$`
+// and returns the carry for the next chunk. At top level the carry is only an
+// unterminated open-tag candidate (see openTagCandidate); inside a body it is
+// the last 64 bytes. Inside COPY data there is no SQL, so nothing is tracked. A chunk with no `$` and no `$`
 // in the carry cannot change the state, which also keeps long data lines
 // from being copied.
 func scanLongChunk(chunk []byte, carry string, inCopy bool, dollarTag *string) string {
@@ -245,6 +246,9 @@ func scanLongChunk(chunk []byte, carry string, inCopy bool, dollarTag *string) s
 		}
 		*dollarTag = scanDollarQuote(joined, *dollarTag)
 	}
+	if *dollarTag == "" && !inCopy {
+		return openTagCandidate(chunk, carry, keep)
+	}
 	if len(chunk) >= keep {
 		if !hasDollar {
 			return ""
@@ -256,4 +260,29 @@ func scanLongChunk(chunk []byte, carry string, inCopy bool, dollarTag *string) s
 		joined = joined[len(joined)-keep:]
 	}
 	return joined
+}
+
+// openTagCandidate returns the suffix of carry+chunk that may be the start of a
+// dollar tag split by the chunk edge: from the last `$`, when what follows is
+// only tag characters and it is at most max bytes. Anything else gives "". At
+// top level a carry that held a whole tag would be read again as an open tag.
+func openTagCandidate(chunk []byte, carry string, max int) string {
+	var cand string
+	if i := bytes.LastIndexByte(chunk, '$'); i >= 0 {
+		cand = string(chunk[i:])
+	} else if i := strings.LastIndexByte(carry, '$'); i >= 0 {
+		cand = carry[i:] + string(chunk)
+	} else {
+		return ""
+	}
+	if len(cand) > max {
+		return ""
+	}
+	for j := 1; j < len(cand); j++ {
+		c := cand[j]
+		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return ""
+		}
+	}
+	return cand
 }

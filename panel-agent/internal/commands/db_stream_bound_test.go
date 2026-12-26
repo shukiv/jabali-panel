@@ -149,3 +149,38 @@ func TestSanitizePgPlainDump_LongDollarBodyClosesAcrossAChunkEdge(t *testing.T) 
 		t.Errorf("function body mangled: got %d bytes, want %d", len(got), len(want))
 	}
 }
+
+// A long top-level line whose dollar body closes just before a chunk edge, with
+// the line going on past it: the carried close tag must not be read again as an
+// open tag, or the dump's own key line after it is no longer dropped.
+func TestPgSanitize_CloseTagNearChunkEdgeDoesNotReopen(t *testing.T) {
+	const edge = 1 << 20
+	head := "CREATE FUNCTION f() RETURNS int AS $fn$"
+	closeAt := edge - 10 // the close tag ends here
+	line := head + strings.Repeat("a", closeAt-len(head)-len("$fn$")) + "$fn$" +
+		" LANGUAGE sql; " + strings.Repeat("-", 1000) + "\n"
+	if i := strings.LastIndex(line, "$fn$") + len("$fn$"); i != closeAt {
+		t.Fatalf("close tag ends at %d, want %d", i, closeAt)
+	}
+	in := line + "\\unrestrict k\n" + "SELECT 1;\n"
+	want := line + "SELECT 1;\n"
+	if got := sanitize(t, in); got != want {
+		t.Errorf("got %d bytes, want %d (key line kept?)", len(got), len(want))
+	}
+}
+
+// From top level, an open tag split by a chunk edge still opens and then
+// closes: a key line inside the body is data, the one after the close is dropped.
+func TestPgSanitize_OpenTagSplitAtChunkEdgeFromTopLevel(t *testing.T) {
+	const edge = 1 << 20
+	pre := "SELECT 1 "
+	line := pre + strings.Repeat(" ", edge-2-len(pre)) + "$fn$ body " + strings.Repeat("b", 100) + "\n"
+	if i := strings.Index(line, "$fn$"); i != edge-2 {
+		t.Fatalf("open tag at %d, want %d", i, edge-2)
+	}
+	in := line + "\\unrestrict inbody\n" + "$fn$ ;\n" + "\\unrestrict k\n" + "SELECT 2;\n"
+	want := line + "\\unrestrict inbody\n" + "$fn$ ;\n" + "SELECT 2;\n"
+	if got := sanitize(t, in); got != want {
+		t.Errorf("got %d bytes, want %d", len(got), len(want))
+	}
+}
