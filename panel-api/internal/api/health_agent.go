@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 )
 
 // healthAgentTimeout is the ceiling for the agent.version round-trip. Short
@@ -18,24 +19,35 @@ import (
 const healthAgentTimeout = 2 * time.Second
 
 // RegisterAgentHealthRoute mounts GET /health/agent. The route calls the
-// agent's agent.version command and surfaces the result — or the typed
-// AgentError — to the caller. Used as both an alive-ness probe and a
-// version sanity check so operators can confirm the agent they see in
-// logs matches what systemd is running.
+// agent's agent.version command. The public answer is the status only: 200
+// {"status":"ok"} or 503 {"status":"unavailable"}. A local caller (the same
+// rule as RequireLocalhost: unix-socket peer with no proxy headers) also gets
+// the agent's version payload, or the typed error. The route sits on the
+// engine root with no sign-in, so the local rule is the only gate it can
+// apply; nginx adds proxy headers, so a request through it is never local.
 func RegisterAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface) {
 	r.GET("/health/agent", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), healthAgentTimeout)
 		defer cancel()
 
 		raw, err := cli.Call(ctx, "agent.version", nil)
+		detail := middleware.IsLocalCaller(c)
 		if err != nil {
+			if !detail {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+				return
+			}
 			status, body := translateAgentError(err)
 			c.JSON(status, body)
 			return
 		}
+		if !detail {
+			c.JSON(http.StatusOK, gin.H{"status": "ok"})
+			return
+		}
 
-		// Pass the payload through verbatim so callers see whatever the
-		// agent reported (version, go_version, uptime_seconds, started_at).
+		// Pass the payload through verbatim so a local caller sees whatever
+		// the agent reported (version, go_version, uptime_seconds, started_at).
 		c.Data(http.StatusOK, "application/json; charset=utf-8",
 			[]byte(`{"status":"ok","agent":`+string(raw)+`}`))
 	})

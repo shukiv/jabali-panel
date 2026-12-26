@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 )
 
 // EnforceSameOriginForCookieMutations is a global CSRF guard for the
@@ -19,10 +21,12 @@ import (
 //
 // Scope:
 //   - Safe methods (GET/HEAD/OPTIONS/TRACE) are never blocked.
-//   - Requests carrying an `Authorization: Bearer …` token are exempt: a
-//     cross-origin page cannot set a custom Authorization header without a CORS
-//     preflight it can't satisfy, so token/automation callers are not
-//     browser-CSRF-able. Only cookie auth is, and only that path is checked.
+//   - Requests signed in with an API token (`Authorization: Bearer jat_…`, the
+//     rule RequireUserAuth uses) are exempt: a cross-origin page cannot set a
+//     custom Authorization header without a CORS preflight it can't satisfy,
+//     so token callers are not browser-CSRF-able. Any other Authorization
+//     value (empty or other Bearer, Basic) can still fall through to the
+//     session cookie, so it gets the same-origin check like no header.
 //   - For a cookie-authenticated mutating request, the Origin header (or
 //     Referer when Origin is absent) must be the same origin as the request —
 //     scheme + host + port all match (RFC 6454). A cross-site attacker cannot
@@ -39,7 +43,7 @@ func EnforceSameOriginForCookieMutations() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if ah := c.GetHeader("Authorization"); strings.HasPrefix(ah, "Bearer ") || strings.HasPrefix(ah, "bearer ") {
+		if middleware.HasUserAPIToken(c) {
 			c.Next()
 			return
 		}

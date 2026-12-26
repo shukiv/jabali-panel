@@ -34,7 +34,6 @@ func TestEnforceSameOriginForCookieMutations(t *testing.T) {
 		{"cross-origin POST rejected", http.MethodPost, "https://evil.example", "", "", "https", http.StatusForbidden},
 		{"cross-origin PUT rejected", http.MethodPut, "https://evil.example", "", "", "https", http.StatusForbidden},
 		{"cross-origin DELETE rejected", http.MethodDelete, "https://evil.example", "", "", "https", http.StatusForbidden},
-		{"bearer token exempt even cross-origin", http.MethodPost, "https://evil.example", "", "Bearer abc123", "https", http.StatusOK},
 		{"api token exempt even cross-origin", http.MethodPost, "https://evil.example", "", "Bearer jat_abc123", "https", http.StatusOK},
 		{"lowercase scheme api token exempt", http.MethodPost, "https://evil.example", "", "bearer jat_abc123", "https", http.StatusOK},
 		{"empty bearer cross-origin rejected", http.MethodPost, "https://evil.example", "", "Bearer ", "https", http.StatusForbidden},

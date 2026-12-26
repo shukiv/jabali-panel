@@ -30,6 +30,7 @@ func TestHealthAgent_OK(t *testing.T) {
 	api.RegisterAgentHealthRoute(r, m)
 
 	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = "@"
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -57,6 +58,7 @@ func TestHealthAgent_Unavailable503(t *testing.T) {
 	api.RegisterAgentHealthRoute(r, m)
 
 	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = "@"
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -77,6 +79,7 @@ func TestHealthAgent_DeadlineExceeded504(t *testing.T) {
 	api.RegisterAgentHealthRoute(r, m)
 
 	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = "@"
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
@@ -92,6 +95,7 @@ func TestHealthAgent_UntypedError500(t *testing.T) {
 	api.RegisterAgentHealthRoute(r, m)
 
 	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = "@"
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -113,6 +117,7 @@ func TestHealthAgent_AgentFailure500KeepsTheMessage(t *testing.T) {
 	api.RegisterAgentHealthRoute(r, m)
 
 	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = "@"
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
