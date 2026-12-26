@@ -9822,9 +9822,14 @@ php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/var/lib
 ; Session folder, shared with sso.php and config.inc.php (the three must
 ; match). php_value, not php_admin_value: phpMyAdmin calls
 ; session_save_path() itself.
+; gc_probability 1 / gc_divisor 1 runs PHP's collector on every session
+; start. The folder holds only a few files, so this is cheap, and expired
+; sessions (they hold database logins) are gone at the next sign-on instead
+; of waiting for the daily systemd-tmpfiles-clean run; the 1h tmpfiles
+; entry stays as the backstop.
 php_value[session.save_path] = /var/lib/jabali-pma/sessions
 php_value[session.gc_probability] = 1
-php_value[session.gc_divisor] = 100
+php_value[session.gc_divisor] = 1
 php_value[session.gc_maxlifetime] = 1440
 
 ; Exec lockdown. This pool runs as www-data, the group that can read every
