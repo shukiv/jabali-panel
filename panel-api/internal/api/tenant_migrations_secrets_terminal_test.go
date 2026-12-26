@@ -45,3 +45,25 @@ func TestTenantMigration_UploadSecretsToLiveJob_OK(t *testing.T) {
 		t.Error("a live job must write secrets to the agent")
 	}
 }
+
+// A credential with a line break or NUL is refused before the agent is called.
+func TestTenantMigration_UploadSecretsRefusesControlChars(t *testing.T) {
+	for _, body := range []string{
+		`{"ssh_password":"a\nb"}`, `{"ssh_password":"a\rb"}`, `{"ssh_password":"a\u0000b"}`,
+		`{"plugin_token":"a\nb"}`, `{"plugin_token":"a\rb"}`, `{"plugin_token":"a\u0000b"}`,
+	} {
+		h, jobs, ag := newTMHandler()
+		owner := "USERA"
+		jobs.jobs["JOBA"] = &models.MigrationJob{ID: "JOBA", TargetUserID: &owner, State: "validating"}
+
+		c, w := ctxAs("USERA", body, "JOBA")
+		h.uploadSecrets(c)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: code=%d, want 400", body, w.Code)
+		}
+		if ag.last != nil {
+			t.Errorf("%s: agent was called", body)
+		}
+	}
+}
