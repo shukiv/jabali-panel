@@ -38,9 +38,9 @@ func TestConfTestSystemPoolRunsAsItsUnitUser(t *testing.T) {
 
 func TestFPMPoolOSUser(t *testing.T) {
 	for slug, want := range map[string]string{
-		"pma":                              "www-data",
-		"alice":                            "alice",
-		"alice-php8.2":                     "alice",
+		"pma":                               "www-data",
+		"alice":                             "alice",
+		"alice-php8.2":                      "alice",
 		"alice-s0123456789abcdefghjkmnpqrs": "alice",
 	} {
 		if got := fpmPoolOSUser(slug); got != want {
