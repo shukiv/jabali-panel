@@ -58,6 +58,9 @@ func RegisterDNSRoutes(g *gin.RouterGroup, cfg DNSHandlerConfig) {
 	// dns_records). Expose them read-only so operators can verify the
 	// zone-level bits without reaching for `dig`.
 	d.GET("/system-records", h.listSystemRecords)
+	// GH #2846: publish a subdomain's records in its parent's zone.
+	d.GET("/parent-zone", h.getParentZone)
+	d.PUT("/parent-zone", h.putParentZone)
 
 	// Batched DNS Zone overview inventory (JAB-377) — one request replaces the
 	// per-domain GET /domains/:id/dns/zone fan-out both overview pages issued.

@@ -41,6 +41,11 @@ type DNSZone struct {
 	LastPushedAt  *time.Time `gorm:"type:datetime(6)" json:"last_pushed_at,omitempty"`
 	LastPushError *string    `gorm:"type:text" json:"-"`
 
+	// PublishedInZoneID (GH #2846): where this zone's records are live now.
+	// nil = in its own PowerDNS zone; set = in that zone's push, and the
+	// zone's own PowerDNS zone has been removed.
+	PublishedInZoneID *string `gorm:"column:published_in_zone_id;type:char(26)" json:"-"`
+
 	CreatedAt time.Time `gorm:"type:datetime(6);not null" json:"created_at"`
 	UpdatedAt time.Time `gorm:"type:datetime(6);not null" json:"updated_at"`
 }

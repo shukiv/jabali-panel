@@ -202,6 +202,11 @@ type DomainRepository interface {
 	// the reconciler does not re-render what the teardown just removed.
 	UpdateWebDisabled(ctx context.Context, id string, disabled bool) error
 	UpdateDNSDisabled(ctx context.Context, id string, disabled bool) error
+	// SetDNSInParentZone writes domains.dns_in_parent_zone (GH #2846): nil =
+	// Default (follow the server setting), true = Yes, false = No. Dedicated
+	// setter (the column is not in Update()'s allowlist) that touches nothing
+	// else, so a settings change can never race a full-row save.
+	SetDNSInParentZone(ctx context.Context, id string, v *bool) error
 	// AttachDockerApp wires an existing (tenant-managed) domain to a
 	// docker app: rewrites nginx_rules + sets docker_app_id in one
 	// shot. Dedicated method because docker_app_id is not in
@@ -1254,6 +1259,24 @@ func (r *domainRepo) UpdateWebDisabled(ctx context.Context, id string, disabled 
 // UpdateDNSDisabled flips dns_disabled (GH #1603 facet-preserving delete).
 func (r *domainRepo) UpdateDNSDisabled(ctx context.Context, id string, disabled bool) error {
 	return r.updateBoolColumn(ctx, id, "dns_disabled", disabled)
+}
+
+// SetDNSInParentZone — see the interface doc. A nil v writes NULL.
+func (r *domainRepo) SetDNSInParentZone(ctx context.Context, id string, v *bool) error {
+	var val any
+	if v != nil {
+		val = *v
+	}
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Updates(map[string]any{"dns_in_parent_zone": val, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *domainRepo) updateBoolColumn(ctx context.Context, id, column string, val bool) error {

@@ -136,6 +136,7 @@ type updateServerSettingsRequest struct {
 	NS2Name                  *string          `json:"ns2_name,omitempty"`
 	NS2IPv4                  *string          `json:"ns2_ipv4,omitempty"`
 	DNSSecondaryIPs          *string          `json:"dns_secondary_ips,omitempty"`
+	DNSSubdomainInParentZone *bool            `json:"dns_subdomain_in_parent_zone,omitempty"`
 	AdminEmail               *string          `json:"admin_email,omitempty"`
 	LogRetention             *json.RawMessage `json:"log_retention,omitempty"`
 	Timezone                 *string          `json:"timezone,omitempty"`
@@ -413,6 +414,11 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 	if req.DNSSecondaryIPs != nil {
 		current.DNSSecondaryIPs = settingsops.NormalizeIPList(*req.DNSSecondaryIPs)
+	}
+	// GH #2846: server default for domains on "Default". Moves nothing by
+	// itself: the reconciler follows it for those domains.
+	if req.DNSSubdomainInParentZone != nil {
+		current.DNSSubdomainInParentZone = *req.DNSSubdomainInParentZone
 	}
 	if req.AdminEmail != nil {
 		current.AdminEmail = strings.TrimSpace(*req.AdminEmail)

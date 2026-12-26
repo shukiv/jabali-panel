@@ -54,6 +54,10 @@ func newPdnsDNSSECEnableCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("lookup domain %q: %w", args[0], err)
 			}
+			// GH #2846: a signed zone must be a zone of its own.
+			if err := refuseDNSSECInParentZone(ctx, dom); err != nil {
+				return err
+			}
 			raw, err := sharedAgent.Call(ctx, "dns.dnssec_enable", map[string]any{"domain_name": dom.Name})
 			if err != nil {
 				return fmt.Errorf("dns.dnssec_enable: %w", err)

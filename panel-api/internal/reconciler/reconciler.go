@@ -24,6 +24,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsparent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -50,6 +51,9 @@ type Reconciler struct {
 	users      repository.UserRepository
 	dnsZones   repository.DNSZoneRepository
 	dnsRecords repository.DNSRecordRepository
+	// dnsParentLocks serialises, per target zone id, a parent zone's push with
+	// the children it takes over and with a child's own push (GH #2846).
+	dnsParentLocks sync.Map
 	// dnsTemplates (GH #1627) seeds a custom template's records into a fresh
 	// zone at bootstrap. nil-safe — an unwired panel just skips the seed.
 	dnsTemplates   repository.DNSTemplateRepository
@@ -3608,6 +3612,35 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 		return
 	}
 
+	// GH #2846: where this zone's records are published. A subdomain may ride
+	// in its parent's push, and a parent's push carries its children. A read
+	// that fails leaves everything as it is: pushing without knowing the
+	// children would drop a child that lives only in this zone.
+	deps := r.parentDeps()
+	dec, err := dnsparent.Decide(ctx, deps, domain)
+	if err != nil {
+		r.log.Error("dns parent-zone decision failed; zone left as it is", "zone", zone.Name, "err", err)
+		return
+	}
+	unlock := r.lockZone(r.parentLockKey(zone, dec))
+	defer unlock()
+	// A zone taken over while this pass waited for the lock is not pushed.
+	if fresh, ferr := r.dnsZones.FindByDomainID(ctx, domain.ID); ferr == nil {
+		zone.PublishedInZoneID = fresh.PublishedInZoneID
+	}
+	if zone.PublishedInZoneID != nil && dec.Status == dnsparent.StatusMerged {
+		return // its records ride in the parent's push
+	}
+	compiled, kids, err := dnsparent.MergeChildren(ctx, deps, zone, compiled, srv)
+	if err != nil {
+		r.log.Error("dns merge of subdomains failed; zone left as it is", "zone", zone.Name, "err", err)
+		return
+	}
+	// Un-merge: the zone's own PowerDNS zone comes back BEFORE the parent
+	// drops it, so none of its names goes unanswered. The ledger may hold the
+	// hash of an earlier push, so the push is forced.
+	unmerge := zone.PublishedInZoneID != nil
+
 	// Gate the whole push on a content compare. Unconditionally stamping the
 	// serial and pushing meant EVERY enabled domain, EVERY tick: one
 	// dns_zones UPDATE, plus an agent RPC that DELETEs and re-INSERTs every
@@ -3619,8 +3652,9 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	// PhaseDNSZone.AuditInterval, so out-of-band pdns drift is still corrected.
 	now := time.Now().UTC()
 	hash := desiredDNSZoneHash(compiled, allowAXFR, alsoNotify)
-	d := r.phaseDecide(ctx, PhaseDNSZone, zone.ID, hash, now, false)
+	d := r.phaseDecide(ctx, PhaseDNSZone, zone.ID, hash, now, unmerge)
 	if d == decisionSkip {
+		r.takeOverChildren(ctx, zone, kids)
 		return
 	}
 
@@ -3664,6 +3698,15 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	}
 	r.phaseApplied(ctx, PhaseDNSZone, zone.ID, hash, now, d)
 	r.recordDNSZonePush(ctx, zone, &now, nil)
+	if unmerge {
+		// The own zone is live again; the parent drops this zone on its next
+		// tick. A failed write is retried by the next forced push.
+		if err := r.dnsZones.SetPublishedIn(ctx, zone.ID, nil); err != nil {
+			r.log.Error("dns zone: clear published-in failed", "zone", zone.Name, "err", err)
+		}
+		return
+	}
+	r.takeOverChildren(ctx, zone, kids)
 }
 
 // linuxUserFromEmail derives the Linux username from an email address.

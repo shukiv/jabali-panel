@@ -587,6 +587,11 @@ type Domain struct {
 	DNSSECEnabled   bool       `gorm:"column:dnssec_enabled;type:tinyint(1);not null;default:0" json:"dnssec_enabled"`
 	DNSSECEnabledAt *time.Time `gorm:"column:dnssec_enabled_at;type:datetime(6)" json:"dnssec_enabled_at,omitempty"`
 
+	// DNSInParentZone (GH #2846): publish this subdomain's DNS records in its
+	// parent's zone. nil = Default (follow server_settings), true = Yes,
+	// false = No. Explicit column tag: the generated name would not match.
+	DNSInParentZone *bool `gorm:"column:dns_in_parent_zone;type:tinyint(1)" json:"dns_in_parent_zone,omitempty"`
+
 	// RegistrarExpiry (GH #259): the domain's registration expiry, populated by
 	// the scheduled WHOIS-fetch ticker (StartDomainExpiryTicker). checked_at
 	// gates the refresh cadence and is set even when the lookup yields no date

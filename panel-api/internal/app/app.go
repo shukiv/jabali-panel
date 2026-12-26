@@ -1291,6 +1291,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			Agent:   deps.Agent,
 			Domains: deps.Domains,
 			Keys:    deps.DNSSECKeys,
+			// GH #2846: enable refuses a domain published in its parent's zone.
+			Zones:          deps.DNSZones,
+			Records:        deps.DNSRecords,
+			ServerSettings: deps.ServerSettings,
 		})
 		// Domain WHOIS lookup backing the admin "Information" modal (GH #254).
 		api.RegisterDomainWhoisRoutes(v1, api.DomainWhoisHandlerConfig{
