@@ -7,13 +7,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"os"
+	"log/slog"
 	"os/exec"
 	"os/user"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // JAB-239: tenant SQL restores used to pipe the dump straight into the
@@ -24,16 +26,19 @@ import (
 // db-scoped MariaDB account running as an unprivileged OS user instead:
 //
 //   - a per-database shadow account jb_s_<db>@localhost is (re)created
-//     with a fresh random password, GRANTed ALL PRIVILEGES on exactly
-//     the target database (no GRANT OPTION, no SUPER/SET_USER_ID), the
-//     load runs as that account, and the password is then forgotten —
-//     nobody can log in as it, it only exists to scope the load and to
-//     resolve DEFINERs;
+//     and UNLOCKED with a fresh random password, GRANTed ALL PRIVILEGES
+//     on exactly the target database (no GRANT OPTION, no SUPER/
+//     SET_USER_ID), and the load runs as that account. After every
+//     load, success or failure, the account is LOCKED again with a new
+//     random password, so it can log in only while a load runs. A
+//     per-database lock holds from provision to re-lock; the agent also
+//     locks every existing jb_s_ account once at start;
 //   - the account is durable (not dropped after the load): panel dumps
 //     carry --routines --triggers --events, and those objects execute
 //     with their DEFINER's privileges — pointing them at a dropped
-//     account would break the app at runtime (error 1449). db.drop
-//     removes the shadow alongside the database;
+//     account would break the app at runtime (error 1449). A locked
+//     DEFINER still runs them. db.drop removes the shadow alongside
+//     the database;
 //   - DEFINER=`u`@`h` clauses in the stream are rewritten to the
 //     shadow account. The shadow has privileges on this database only,
 //     so a SQL SECURITY DEFINER object can't exceed tenant scope, and
@@ -42,10 +47,12 @@ import (
 //     DEFINER for the same reason.)
 //   - the client runs with the target OS user's UID/GID set directly
 //     on the child process (SysProcAttr.Credential — no sudo, which
-//     would scrub MYSQL_PWD under env_reset), so \! and any
-//     client-side file access land on an account that can touch
-//     nothing. This is the same privilege-drop idea as the postgres
-//     restore branch's `sudo -u postgres` in backup_restore.go.
+//     would scrub MYSQL_PWD under env_reset), with only PATH and the
+//     password in its environment, in its own process group that is
+//     killed when the load ends (see scopedClientCmd);
+//   - the client runs with --sandbox, so its own commands (\!, source,
+//     tee, ...) are refused, and --local-infile=0, so LOAD DATA LOCAL
+//     cannot make it read a file. A dump that uses them fails.
 
 // scopedRestoreOSUser is the OS account the mariadb client runs as.
 const scopedRestoreOSUser = "nobody"
@@ -118,8 +125,8 @@ func provisionScopedShadow(ctx context.Context, dbName, shadow, pwd string) erro
 	// alice_shop (which also matches aliceXshop) would let it write into a
 	// sibling tenant's database.
 	prov := fmt.Sprintf(
-		"CREATE USER IF NOT EXISTS '%s'@'localhost' IDENTIFIED BY '%s'; "+
-			"ALTER USER '%s'@'localhost' IDENTIFIED BY '%s'; "+
+		"CREATE USER IF NOT EXISTS '%s'@'localhost' IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS 4; "+
+			"ALTER USER '%s'@'localhost' IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS 4 ACCOUNT UNLOCK; "+
 			"GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost';",
 		shadow, pwd, shadow, pwd, mariaDBGrantPattern(dbName), shadow)
 	if err := mariadbRoot(ctx, prov); err != nil {
@@ -150,19 +157,99 @@ func mariadbRoot(ctx context.Context, stmt string) error {
 // Tests inspect the prepared client before running a stub as the test user.
 var runScopedMariaDB = (*exec.Cmd).CombinedOutput
 
+// scopedShadowLocks serialises loads of one database, from provision to
+// re-lock.
+var scopedShadowLocks sync.Map // db name -> chan struct{} (capacity 1)
+
+func lockScopedShadow(ctx context.Context, dbName string) (func(), error) {
+	v, _ := scopedShadowLocks.LoadOrStore(dbName, make(chan struct{}, 1))
+	ch := v.(chan struct{})
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// lockScopedShadowAccount locks the shadow account again with a fresh random
+// password. It runs after every load, whatever the outcome, and must not
+// depend on the load's context.
+func lockScopedShadowAccount(ctx context.Context, shadow string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	pb := make([]byte, 18)
+	if _, err := rand.Read(pb); err != nil {
+		return fmt.Errorf("mint lock password: %w", err)
+	}
+	stmt := fmt.Sprintf("ALTER USER '%s'@'localhost' IDENTIFIED BY '%s' ACCOUNT LOCK",
+		shadow, hex.EncodeToString(pb))
+	if err := mariadbRoot(ctx, stmt); err != nil {
+		return fmt.Errorf("lock scoped restore account: %w", err)
+	}
+	return nil
+}
+
+// scopedShadowNameRE is the shape of a shadow account name: the prefix and a
+// database name as dbRestoreNameRegex or refreshDBNameRE allow it.
+var scopedShadowNameRE = regexp.MustCompile(`^jb_s_[A-Za-z0-9_-]{1,64}$`)
+
+// LockScopedShadowAccounts locks every existing jb_s_ account once at agent
+// start: earlier versions left them unlocked. Best effort; a MariaDB that is
+// down does not stop the agent.
+func LockScopedShadowAccounts(ctx context.Context, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	list := sqlOnStdin(ctx,
+		`SELECT user FROM mysql.user WHERE user LIKE 'jb\_s\_%' AND host='localhost'`,
+		"mariadb", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "-N", "-B")
+	out, err := list.Output()
+	if err != nil {
+		log.Warn("scoped restore accounts: list failed", "err", err)
+		return
+	}
+	for _, name := range strings.Fields(string(out)) {
+		if !scopedShadowNameRE.MatchString(name) {
+			log.Warn("scoped restore accounts: skipping unexpected name")
+			continue
+		}
+		unlock, lerr := lockScopedShadow(ctx, strings.TrimPrefix(name, "jb_s_"))
+		if lerr != nil {
+			log.Warn("scoped restore accounts: busy", "err", lerr)
+			continue
+		}
+		if err := lockScopedShadowAccount(ctx, name); err != nil {
+			log.Warn("scoped restore accounts: lock failed", "account", name, "err", err)
+		}
+		unlock()
+	}
+}
+
 // loadMariaDBDumpScoped streams dump into dbName through the db-scoped
 // shadow account as an unprivileged OS user. The caller must validate
 // dbName with dbRestoreNameRegex or refreshDBNameRE before it is
 // interpolated into the GRANT statement and the shadow account name.
 // The target database must exist; the callers' reset/create preludes
 // handle that.
-func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) error {
+func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) (retErr error) {
 	shadow := scopedShadowUser(dbName)
+	unlock, err := lockScopedShadow(ctx, dbName)
+	if err != nil {
+		return fmt.Errorf("wait for scoped restore of %s: %w", dbName, err)
+	}
+	defer unlock()
 	pb := make([]byte, 18)
 	if _, err := rand.Read(pb); err != nil {
 		return fmt.Errorf("mint scoped restore password: %w", err)
 	}
 	pwd := hex.EncodeToString(pb)
+	// Lock the account again whatever happens from here on. A failure is
+	// logged and never replaces the load's own error.
+	defer func() {
+		if err := lockScopedShadowAccount(ctx, shadow); err != nil {
+			slog.Error("scoped restore account stays unlocked", "account", shadow, "err", err)
+		}
+	}()
 	if err := provisionScopedShadow(ctx, dbName, shadow, pwd); err != nil {
 		return err
 	}
@@ -181,25 +268,23 @@ func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) e
 		return fmt.Errorf("parse %s gid: %w", scopedRestoreOSUser, err)
 	}
 
-	cmd := execCommandContext(ctx, "mariadb",
-		"--protocol=socket", "--socket=/run/mysqld/mysqld.sock",
-		"--user="+shadow,
-		"--database="+dbName)
 	// Drop to the unprivileged OS user directly on the child — sudo is
 	// deliberately NOT used: env_reset would scrub MYSQL_PWD off the
 	// environment (found live during the JAB-239 box verification:
-	// "Access denied ... (using password: NO)").
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)},
-	}
-	// MYSQL_PWD keeps the password off argv (visible in ps to every
-	// tenant on the box). /proc/<pid>/environ is readable only by the
-	// process owner and root, and the credential is single-use and
-	// db-scoped regardless.
-	cmd.Env = append(os.Environ(), "MYSQL_PWD="+pwd)
+	// "Access denied ... (using password: NO)"). MYSQL_PWD keeps the
+	// password off argv (visible in ps to every tenant on the box).
+	cmd := scopedClientCmd(ctx,
+		&syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}},
+		"MYSQL_PWD", pwd, "mariadb",
+		"--sandbox", "--local-infile=0",
+		"--protocol=socket", "--socket=/run/mysqld/mysqld.sock",
+		"--user="+shadow,
+		"--database="+dbName)
 	cmd.Stdin = newDefinerRewritingReader(dump, shadow)
 
-	if out, err := runScopedMariaDB(cmd); err != nil {
+	out, err := runScopedMariaDB(cmd)
+	scopedClientDone(cmd)
+	if err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

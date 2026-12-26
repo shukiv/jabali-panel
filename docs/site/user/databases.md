@@ -45,7 +45,9 @@ Each row also has **Download backup** and **Restore from file** (both engines):
   a progress modal. PostgreSQL accepts plain-SQL **and** pgAdmin's custom / tar
   archive formats and shows the real error on failure. Uploaded dumps run through
   a non-superuser scoped loader into a staging database and only swap onto the
-  live name on success, so a bad upload never wipes your database.
+  live name on success, so a bad upload never wipes your database. A dump that
+  uses client commands (for example `\!`, `source` or `tee`, or PostgreSQL
+  backslash commands) is refused.
 
 ## Connecting from an application
 

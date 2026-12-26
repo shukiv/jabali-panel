@@ -208,6 +208,10 @@ func main() {
 	// active ones). Best-effort, runs once at boot.
 	commands.BackfillUserCLIPHP(log)
 
+	// Database restore accounts (jb_s_*) log in only while a load runs: lock
+	// the ones earlier versions left unlocked. Best-effort, runs once at boot.
+	commands.LockScopedShadowAccounts(ctx, log)
+
 	// Moodle installs made before the data root became owner-only: take the
 	// web server's group off .moodledata. Best-effort, a read once healed.
 	commands.LockMoodleDataParents(ctx, log)

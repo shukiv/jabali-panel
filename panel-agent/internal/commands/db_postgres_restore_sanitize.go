@@ -2,9 +2,43 @@ package commands
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"strings"
 )
+
+// streamPgPlainRestricted writes the plain dump from r to w for psql: first a
+// `\restrict <key>` line with a fresh random key, which makes psql refuse
+// every backslash command (`\!` and the rest) in the dump, then the sanitized
+// dump. The dump never learns the key, and the sanitizer drops the dump's own
+// `\restrict` and `\unrestrict` lines (pg_dump 17.6+ writes a pair; a second
+// `\restrict` is an error under ON_ERROR_STOP).
+func streamPgPlainRestricted(r io.Reader, w io.Writer) error {
+	kb := make([]byte, 16)
+	if _, err := rand.Read(kb); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, "\\restrict "+hex.EncodeToString(kb)+"\n"); err != nil {
+		return err
+	}
+	return sanitizePgPlainDump(r, w)
+}
+
+// isRestrictLine reports whether a line is a psql `\restrict` or
+// `\unrestrict` command: after optional leading blanks, the word, then a
+// blank or the end of the line. Only the line's start is looked at; COPY data
+// writes a backslash as `\\`, so a data line never matches.
+func isRestrictLine(line string) bool {
+	rest := strings.TrimLeft(line, " \t")
+	for _, word := range [...]string{`\restrict`, `\unrestrict`} {
+		if strings.HasPrefix(rest, word) {
+			tail := rest[len(word):]
+			return tail == "" || strings.IndexByte(" \t\r\n", tail[0]) >= 0
+		}
+	}
+	return false
+}
 
 // sanitizePgPlainDump streams a plain-format pg_dump from r to w, dropping the
 // top-level ownership/role/privilege statements that a default `pg_dump` emits
@@ -30,14 +64,17 @@ func sanitizePgPlainDump(r io.Reader, w io.Writer) error {
 	br := bufio.NewReaderSize(r, 1<<20)
 	bw := bufio.NewWriterSize(w, 1<<20)
 
-	inCopy := false   // between `COPY ... FROM stdin;` and its terminating `\.`
-	dollarTag := ""   // non-empty while inside a $tag$ ... $tag$ quoted body
+	inCopy := false // between `COPY ... FROM stdin;` and its terminating `\.`
+	dollarTag := "" // non-empty while inside a $tag$ ... $tag$ quoted body
 
 	for {
 		line, readErr := br.ReadString('\n')
 		if len(line) > 0 {
-			keep := true
+			keep := !isRestrictLine(line)
 			switch {
+			case !keep:
+				// A key line from the dump: never reaches psql. (Inside COPY
+				// data it can only be a hand-made line, never pg_dump output.)
 			case inCopy:
 				// Raw COPY data — pass verbatim; the block ends at a line that
 				// is exactly `\.`.
