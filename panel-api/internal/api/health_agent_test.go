@@ -122,3 +122,47 @@ func TestHealthAgent_AgentFailure500KeepsTheMessage(t *testing.T) {
 	assert.Equal(t, string(agent.CodeInternal), body["error"])
 	assert.Equal(t, "ufw: could not load the rules", body["detail"])
 }
+
+func serveHealthAgent(t *testing.T, m agent.AgentInterface, remoteAddr string) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	api.RegisterAgentHealthRoute(r, m)
+	req := httptest.NewRequest(http.MethodGet, "/health/agent", nil)
+	req.RemoteAddr = remoteAddr
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+// The public answer carries the status only.
+func TestHealthAgent_PublicAnswerIsStatusOnly(t *testing.T) {
+	t.Parallel()
+	m := agent.NewMockClient().On("agent.version", map[string]any{
+		"version": "0.1.0", "go_version": "go1.25.1", "uptime_seconds": 3, "started_at": "2026-04-16T00:00:00Z",
+	})
+	rec := serveHealthAgent(t, m, "203.0.113.7:51000")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"status":"ok"}`, rec.Body.String())
+}
+
+func TestHealthAgent_PublicErrorHasNoMessage(t *testing.T) {
+	t.Parallel()
+	m := agent.NewMockClient().OnError("agent.version", &agent.AgentError{
+		Code:    agent.CodeInternal,
+		Message: "ufw: could not load the rules",
+	})
+	rec := serveHealthAgent(t, m, "203.0.113.7:51000")
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.JSONEq(t, `{"status":"unavailable"}`, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "ufw")
+}
+
+// A local caller (unix socket peer, no proxy headers) still gets the detail.
+func TestHealthAgent_LocalCallerGetsDetail(t *testing.T) {
+	t.Parallel()
+	m := agent.NewMockClient().On("agent.version", map[string]any{"version": "0.1.0"})
+	rec := serveHealthAgent(t, m, "@")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"version":"0.1.0"`)
+}
