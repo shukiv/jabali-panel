@@ -28,9 +28,9 @@ package commands
 //
 // Enumerating grantees from information_schema.SCHEMA_PRIVILEGES covers
 // EVERY db user with access — CLI-, migration-, and app-install-granted
-// users included — which a panel grant-table scan would miss. root,
-// the mysql.* roles and the _shadowadmin accounts are never frozen; the
-// per-user _mysqladmin phpMyAdmin shadow is.
+// users included — which a panel grant-table scan would miss. root
+// and the mysql.* roles are never frozen; the per-user _mysqladmin
+// phpMyAdmin shadow is.
 
 import (
 	"context"
@@ -96,9 +96,9 @@ func dbFreezeSnapshotPath(dbName string) string {
 	return filepath.Join(dbFreezeSnapshotDir, dbName+".json")
 }
 
-// isSystemGrantee excludes accounts the freeze must never touch: root,
-// the mysql.* internal roles, and the per-user _mysqladmin shadow the
-// panel uses to manage tenant databases.
+// isSystemGrantee names the accounts the legacy-grant escape pass must never
+// touch: root, the mysql.* internal roles, and the per-user _mysqladmin
+// phpMyAdmin shadow. The freeze has its own list, isFreezeExemptGrantee.
 func isSystemGrantee(grantee string) bool {
 	// grantee is 'user'@'host'.
 	user := grantee
@@ -109,15 +109,16 @@ func isSystemGrantee(grantee string) bool {
 	if user == "root" || user == "mysql" || strings.HasPrefix(user, "mysql.") {
 		return true
 	}
-	if strings.HasSuffix(user, "_mysqladmin") || strings.HasSuffix(user, "_shadowadmin") {
+	if strings.HasSuffix(user, "_mysqladmin") {
 		return true
 	}
 	return false
 }
 
-// isFreezeExemptGrantee is the freeze's own exemption list: root, the mysql.*
-// roles and the _shadowadmin accounts. The _mysqladmin phpMyAdmin shadow is
-// not exempt: an open phpMyAdmin session would otherwise keep writing.
+// isFreezeExemptGrantee is the freeze's own exemption list: root and the
+// mysql.* roles. No name suffix is exempt: a tenant-held name must never skip
+// the freeze, and the _mysqladmin phpMyAdmin shadow is frozen too, or an open
+// phpMyAdmin session would keep writing.
 // isSystemGrantee stays as is for the callers that must skip the shadows.
 func isFreezeExemptGrantee(grantee string) bool {
 	user := grantee
@@ -128,7 +129,7 @@ func isFreezeExemptGrantee(grantee string) bool {
 	if user == "root" || user == "mysql" || strings.HasPrefix(user, "mysql.") {
 		return true
 	}
-	return strings.HasSuffix(user, "_shadowadmin")
+	return false
 }
 
 func dbWritesSetHandler(ctx context.Context, raw json.RawMessage) (any, error) {

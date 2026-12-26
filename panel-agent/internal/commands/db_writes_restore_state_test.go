@@ -386,7 +386,7 @@ func TestSyncGrants_FrozenDatabaseRevokesWritesTheShadowAlreadyHolds(t *testing.
 }
 
 // The freeze covers the phpMyAdmin shadow (<user>_mysqladmin); only
-// root, the mysql.* roles and the _shadowadmin accounts stay exempt.
+// root and the mysql.* roles stay exempt, no name suffix does.
 func TestDBWrites_FreezeRevokesThePhpMyAdminShadow(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees: []string{
@@ -397,13 +397,15 @@ func TestDBWrites_FreezeRevokesThePhpMyAdminShadow(t *testing.T) {
 	dbwEnv(t, fake)
 	callWritesSet(t, "tenant_db", true)
 	const shadowRevoke = "REVOKE INSERT, UPDATE, CREATE, ALTER, INDEX ON `tenant_db`.* FROM 'alice_mysqladmin'@'localhost'"
-	var revokedShadow bool
+	const shadowAdminRevoke = "REVOKE INSERT, UPDATE, CREATE, ALTER, INDEX ON `tenant_db`.* FROM 'alice_shadowadmin'@'localhost'"
+	var revokedShadow, revokedShadowAdmin bool
 	for _, sql := range fake.execd {
 		if !strings.HasPrefix(sql, "REVOKE ") {
 			continue
 		}
 		revokedShadow = revokedShadow || sql == shadowRevoke
-		for _, exempt := range []string{"'root'@", "'mysql.sys'@", "'alice_shadowadmin'@"} {
+		revokedShadowAdmin = revokedShadowAdmin || sql == shadowAdminRevoke
+		for _, exempt := range []string{"'root'@", "'mysql.sys'@"} {
 			if strings.Contains(sql, exempt) {
 				t.Fatalf("revoked an exempt account: %s", sql)
 			}
@@ -411,6 +413,9 @@ func TestDBWrites_FreezeRevokesThePhpMyAdminShadow(t *testing.T) {
 	}
 	if !revokedShadow {
 		t.Fatalf("shadow not revoked, want %q in %v", shadowRevoke, fake.execd)
+	}
+	if !revokedShadowAdmin {
+		t.Fatalf("_shadowadmin name is not exempt, want %q in %v", shadowAdminRevoke, fake.execd)
 	}
 }
 

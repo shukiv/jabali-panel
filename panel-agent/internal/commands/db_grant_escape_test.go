@@ -224,3 +224,33 @@ func TestEscapeLegacyGrants_FailedGrantKeepsThePlainRow(t *testing.T) {
 		}
 	}
 }
+
+// No panel code creates a *_shadowadmin account, so a tenant user with that
+// name has its legacy grant escaped like any other; the phpMyAdmin shadow
+// (_mysqladmin) is still left alone.
+func TestEscapeLegacyGrants_EscapesAShadowadminNamedUserButSkipsTheShadow(t *testing.T) {
+	f := &legacyGrantsFake{
+		rows: [][3]string{
+			{"alice_shadowadmin", "localhost", "ab_c_d"},
+			{"alice_mysqladmin", "localhost", "ab_c_d"},
+		},
+		showGrants: map[string]string{
+			"'alice_shadowadmin'@'localhost'": "GRANT SELECT ON `ab_c_d`.* TO `alice_shadowadmin`@`localhost`",
+			"'alice_mysqladmin'@'localhost'":  "GRANT ALL PRIVILEGES ON `ab_c_d`.* TO `alice_mysqladmin`@`localhost`",
+		},
+	}
+	legacyGrantsEnv(t, f)
+	out, err := dbUserEscapeLegacyGrantsHandler(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	got := out.(dbUserEscapeLegacyGrantsResponse).Converted
+	if len(got) != 1 || !strings.HasPrefix(got[0], "'alice_shadowadmin'@'localhost'") {
+		t.Fatalf("converted = %v, want only alice_shadowadmin", got)
+	}
+	for _, sql := range f.execd {
+		if strings.Contains(sql, "alice_mysqladmin") {
+			t.Fatalf("the phpMyAdmin shadow was touched: %s", sql)
+		}
+	}
+}
