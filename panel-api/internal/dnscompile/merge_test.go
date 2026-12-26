@@ -73,3 +73,24 @@ func TestMergeChild_StableOrderForSortedChildren(t *testing.T) {
 		t.Fatal("merge output not stable")
 	}
 }
+
+// A child record named outside the child's apex and its subtree never reaches
+// the parent's zone, whatever its owner typed as the name.
+func TestMergeChild_DropsRecordsOutsideTheChildName(t *testing.T) {
+	parent := []Record{{Name: "example.com", Type: "SOA"}}
+	child := []Record{
+		{Name: "blog.example.com", Type: "A", Content: "192.0.2.9"},
+		{Name: "www.example.com", Type: "A", Content: "192.0.2.66"},
+		{Name: "example.com", Type: "TXT", Content: "x"},
+		{Name: "evilblog.example.com", Type: "A", Content: "192.0.2.67"},
+		{Name: "_acme-challenge.blog.example.com", Type: "TXT", Content: "tok"},
+	}
+	got, conflict := MergeChild(parent, "blog.example.com", child)
+	if conflict != "" {
+		t.Fatal(conflict)
+	}
+	want := []Record{parent[0], child[0], child[4]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("merged = %+v\nwant %+v", got, want)
+	}
+}

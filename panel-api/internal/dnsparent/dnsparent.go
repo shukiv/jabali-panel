@@ -242,9 +242,19 @@ func MergeChildren(ctx context.Context, deps Deps, parent *models.DNSZone, base 
 	if err != nil {
 		return nil, nil, fmt.Errorf("list subdomains of %s: %w", parent.Name, err)
 	}
+	// Only a child of the parent's own account rides in the parent's zone, as
+	// Decide requires. A child recorded here whose owner (or the parent's) has
+	// changed since drops out at once: its own pass republishes its zone.
+	parentDomain, err := deps.Domains.FindByID(ctx, parent.DomainID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("find domain of zone %s: %w", parent.Name, err)
+	}
 	var cands []Merged
 	for i := range subs {
 		c := &subs[i]
+		if c.UserID != parentDomain.UserID {
+			continue
+		}
 		cz, err := deps.Zones.FindByDomainID(ctx, c.ID)
 		if errors.Is(err, repository.ErrNotFound) {
 			continue
@@ -262,7 +272,16 @@ func MergeChildren(ctx context.Context, deps Deps, parent *models.DNSZone, base 
 			cands = append(cands, Merged{Domain: c, Zone: cz, ViaDecision: via})
 		}
 	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].Zone.Name < cands[j].Zone.Name })
+	// Shallowest first, so an ancestor merges before its descendants and a
+	// descendant's records are checked against the ancestor's, never the
+	// other way round. Then by name, so the push hash is stable.
+	sort.Slice(cands, func(i, j int) bool {
+		li, lj := strings.Count(cands[i].Zone.Name, "."), strings.Count(cands[j].Zone.Name, ".")
+		if li != lj {
+			return li < lj
+		}
+		return cands[i].Zone.Name < cands[j].Zone.Name
+	})
 
 	out := base
 	merged := make([]Merged, 0, len(cands))
@@ -273,6 +292,12 @@ func MergeChildren(ctx context.Context, deps Deps, parent *models.DNSZone, base 
 		}
 		next, conflict := dnscompile.MergeChild(out, apexName(m.Zone), dnscompile.Compile(m.Zone, rows, srv))
 		if conflict != "" {
+			if m.Zone.PublishedInZoneID != nil && *m.Zone.PublishedInZoneID == parent.ID {
+				// Its own zone is gone, so leaving it out would unpublish it.
+				// Push nothing until its own decision (name_conflict) moves it
+				// back to a zone of its own.
+				return nil, nil, fmt.Errorf("zone %s is published in %s but its names collide with %s", m.Zone.Name, parent.Name, conflict)
+			}
 			continue
 		}
 		out = next
