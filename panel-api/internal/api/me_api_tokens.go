@@ -77,6 +77,13 @@ func requireBrowserAuth(c *gin.Context) (*auth.AccessClaims, bool) {
 	return claims, true
 }
 
+// actingAsCustomerOfReseller reports a session where a reseller (not an admin)
+// acts as one of its customers. Anything that must not outlive that grant
+// (API tokens, SSH keys) refuses such a session.
+func actingAsCustomerOfReseller(claims *auth.AccessClaims) bool {
+	return claims.ImpersonatedBy != "" && !claims.ImpersonatorIsAdmin
+}
+
 // requireTokenManager is requireBrowserAuth plus a refusal while a reseller
 // acts as one of its customers: that session must not mint or revoke the
 // customer's tokens. An admin acting as a tenant keeps full access (GH #2159).
@@ -85,7 +92,7 @@ func requireTokenManager(c *gin.Context) (*auth.AccessClaims, bool) {
 	if !ok {
 		return nil, false
 	}
-	if claims.ImpersonatedBy != "" && !claims.ImpersonatorIsAdmin {
+	if actingAsCustomerOfReseller(claims) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 			"error":   "act_as_cannot_manage_tokens",
 			"message": "API tokens cannot be created or revoked while a reseller acts as a customer",

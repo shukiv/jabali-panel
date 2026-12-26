@@ -58,16 +58,23 @@ func NewWebPush(settings repository.ServerSettingsRepository, subs repository.We
 		// (after-hours alerts get delivered when the operator opens
 		// the laptop next morning) without keeping notifications
 		// around stale enough to confuse.
-		opts: webpush.Options{TTL: 86400},
-		send:     webpush.SendNotificationWithContext,
+		opts:       webpush.Options{TTL: 86400},
+		send:       webpush.SendNotificationWithContext,
+		httpClient: newWebPushHTTPClient(),
 	}
 }
 
 func (w *WebPush) Kind() string { return models.NotificationChannelKindWebpush }
 
+// newWebPushHTTPClient is the client every Web Push send uses: SSRF-guarded
+// dialer, and a redirect from the push service is returned as-is, not followed.
+func newWebPushHTTPClient() *http.Client {
+	c := newGuardedHTTPClient()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 // withClient is a test hook: replace the HTTP client webpush-go uses.
-// Production does not need it; we hit the browser push service directly
-// via DefaultClient.
 func (w *WebPush) withClient(c *http.Client) *WebPush { w.httpClient = c; return w }
 
 // withSender swaps the underlying SendNotification function. Tests use
@@ -133,13 +140,17 @@ func (w *WebPush) Send(ctx context.Context, channel models.NotificationChannel, 
 	opts.Subscriber = subject
 	opts.VAPIDPublicKey = *settings.VAPIDPublicKey
 	opts.VAPIDPrivateKey = *settings.VAPIDPrivateKey
-	if w.httpClient != nil {
-		opts.HTTPClient = w.httpClient
-	}
+	opts.HTTPClient = w.httpClient
 
 	var firstTransient error
 	delivered := 0
 	for _, row := range rows {
+		// Rows stored before the subscribe check existed may point anywhere;
+		// skip (and keep) them rather than send.
+		if err := notifications.ValidateWebPushEndpoint(row.Endpoint); err != nil {
+			w.log.Warn("webpush: endpoint not a browser push service, skipped", "endpoint_host", endpointHost(row.Endpoint))
+			continue
+		}
 		sub := &webpush.Subscription{
 			Endpoint: row.Endpoint,
 			Keys: webpush.Keys{
@@ -210,4 +221,3 @@ func endpointHost(url string) string {
 	}
 	return tail
 }
-
