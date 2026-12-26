@@ -227,6 +227,9 @@ func TestCheckAssetURL(t *testing.T) {
 	}
 }
 
+// applyInstall is pinned one patch below the v1.3.2 bundle in testdata.
+var applyInstall = strings.Replace(fixtureInstall, `"1.3.2"`, `"1.3.1"`, 1)
+
 // applyFixture lays out a download dir, install.sh and stalwart.sha256.
 func applyFixture(t *testing.T, tarball []byte, shaLine string) (dir, install, shaPath string) {
 	t.Helper()
@@ -250,7 +253,7 @@ func applyFixture(t *testing.T, tarball []byte, shaLine string) (dir, install, s
 	}
 	install = filepath.Join(root, "install.sh")
 	shaPath = filepath.Join(root, "stalwart.sha256")
-	if err := os.WriteFile(install, []byte(fixtureInstall), 0o644); err != nil {
+	if err := os.WriteFile(install, []byte(applyInstall), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(shaPath, []byte(fixtureSha), 0o644); err != nil {
@@ -262,11 +265,11 @@ func applyFixture(t *testing.T, tarball []byte, shaLine string) (dir, install, s
 func TestApplyRefusesDigestMismatch(t *testing.T) {
 	tarball := []byte("pretend tarball")
 	dir, install, shaPath := applyFixture(t, tarball, newDigest+"  "+tarballName+"\n")
-	_, err := applyBump(dir, "1.3.3", install, shaPath, signerRe, time.Now())
+	_, err := applyBump(dir, "1.3.2", install, shaPath, signerRe, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("err = %v, want a SHA-256 mismatch", err)
 	}
-	if b, _ := os.ReadFile(install); string(b) != fixtureInstall {
+	if b, _ := os.ReadFile(install); string(b) != applyInstall {
 		t.Error("install.sh changed on a refused apply")
 	}
 	if b, _ := os.ReadFile(shaPath); string(b) != fixtureSha {
@@ -279,11 +282,11 @@ func TestApplyRewritesBothFilesAndReports(t *testing.T) {
 	sum := sha256.Sum256(tarball)
 	digest := hex.EncodeToString(sum[:])
 	dir, install, shaPath := applyFixture(t, tarball, digest+"  "+tarballName+"\n")
-	report, err := applyBump(dir, "1.3.3", install, shaPath, signerRe, time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC))
+	report, err := applyBump(dir, "1.3.2", install, shaPath, signerRe, time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(install); !strings.Contains(string(b), `STALWART_VERSION="1.3.3"`) {
+	if b, _ := os.ReadFile(install); !strings.Contains(string(b), `STALWART_VERSION="1.3.2"`) {
 		t.Errorf("install.sh not bumped:\n%s", b)
 	}
 	b, _ := os.ReadFile(shaPath)
@@ -291,8 +294,8 @@ func TestApplyRewritesBothFilesAndReports(t *testing.T) {
 		t.Errorf("stalwart.sha256 digest = %q, %v", d, err)
 	}
 	for _, want := range []string{
-		"1.3.2", "1.3.3", digest,
-		"https://github.com/stalwartlabs/stalwart/releases/tag/v1.3.3",
+		"1.3.2", "1.3.2", digest,
+		"https://github.com/stalwartlabs/stalwart/releases/tag/v1.3.2",
 		"https://github.com/stalwartlabs/stalwart/.github/workflows/ci.yml@refs/tags/v1.3.2",
 		"https://token.actions.githubusercontent.com",
 	} {
@@ -302,15 +305,28 @@ func TestApplyRewritesBothFilesAndReports(t *testing.T) {
 	}
 }
 
+func TestApplyRefusesSignerOfAnotherVersion(t *testing.T) {
+	tarball := []byte("pretend tarball")
+	sum := sha256.Sum256(tarball)
+	dir, install, shaPath := applyFixture(t, tarball, hex.EncodeToString(sum[:])+"  "+tarballName+"\n")
+	// The v1.3.2 certificate must not vouch for a v1.3.3 pin.
+	if _, err := applyBump(dir, "1.3.3", install, shaPath, signerRe, time.Now()); err == nil {
+		t.Fatal("a certificate for another tag must be refused")
+	}
+	if b, _ := os.ReadFile(install); string(b) != applyInstall {
+		t.Error("install.sh changed on a refused apply")
+	}
+}
+
 func TestApplyRefusesForeignSigner(t *testing.T) {
 	tarball := []byte("pretend tarball")
 	sum := sha256.Sum256(tarball)
 	dir, install, shaPath := applyFixture(t, tarball, hex.EncodeToString(sum[:])+"  "+tarballName+"\n")
 	other := `^https://github\.com/someone/else/\.github/workflows/ci\.yml@refs/tags/v.*$`
-	if _, err := applyBump(dir, "1.3.3", install, shaPath, other, time.Now()); err == nil {
+	if _, err := applyBump(dir, "1.3.2", install, shaPath, other, time.Now()); err == nil {
 		t.Fatal("a bundle signed by another identity must be refused")
 	}
-	if b, _ := os.ReadFile(install); string(b) != fixtureInstall {
+	if b, _ := os.ReadFile(install); string(b) != applyInstall {
 		t.Error("install.sh changed on a refused apply")
 	}
 }
