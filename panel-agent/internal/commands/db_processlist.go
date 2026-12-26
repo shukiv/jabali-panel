@@ -5,7 +5,9 @@ package commands
 // PROCESS/SUPER. KILL / pg_terminate_backend are audited by panel-api.
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -91,19 +93,26 @@ func dbKillHandler(ctx context.Context, params json.RawMessage) (any, error) {
 }
 
 // dbPostgresActivityHandler — pg_stat_activity (excludes our own
-// backend). Tab-separated via -F.
+// backend). Output is CSV: unaligned psql output does not escape tabs or
+// newlines, so query text could otherwise add forged rows.
 func dbPostgresActivityHandler(ctx context.Context, _ json.RawMessage) (any, error) {
 	const q = "SELECT pid, usename, COALESCE(client_addr::text,'local'), COALESCE(datname,''), " +
 		"state, COALESCE(left(query,200),'') FROM pg_stat_activity " +
 		"WHERE pid <> pg_backend_pid() ORDER BY state"
 	cmd := execCommandContext(ctx, "sudo", "-u", "postgres", "psql",
-		"-v", "ON_ERROR_STOP=1", "-XAtq", "-F", "\t", "-c", q)
-	out, err := cmd.CombinedOutput()
+		"-v", "ON_ERROR_STOP=1", "-X", "-q", "-t", "--csv", "-c", q)
+	out, err := cmd.Output() // stdout only: a stderr warning must not become a row
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "pg_stat_activity query failed"}
 	}
+	cr := csv.NewReader(bytes.NewReader(out))
+	cr.FieldsPerRecord = 6
+	rows, err := cr.ReadAll()
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "pg_stat_activity parse failed"}
+	}
 	procs := []dbProc{}
-	for _, r := range splitTabRows(string(out)) {
+	for _, r := range rows {
 		procs = append(procs, dbProc{
 			ID: cell(r, 0), User: cell(r, 1), Host: cell(r, 2), DB: cell(r, 3),
 			Command: "", Time: "", State: cell(r, 4), Info: cell(r, 5),
