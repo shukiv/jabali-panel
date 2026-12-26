@@ -35,6 +35,8 @@ Each row has an **Open phpMyAdmin** (MariaDB) or **Open Adminer** (PostgreSQL) b
 
 You arrive already logged in to phpMyAdmin (MariaDB) / Adminer (PostgreSQL) with the DB user's privileges.
 
+Databases are created in the panel; Adminer cannot create them.
+
 ## Download + Restore from file
 
 Each row also has **Download backup** and **Restore from file** (both engines):
