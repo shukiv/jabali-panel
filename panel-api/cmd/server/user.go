@@ -573,18 +573,30 @@ func newUserPasswordCmd() *cobra.Command {
 }
 
 // resolveUser accepts email, username, or user UUID — tries each in the order
-// most likely to be unambiguous. Email is primary; username is unique per M20;
-// UUID is the ID column lookup. The first hit wins.
+// most likely to be unambiguous. Email is primary (an address held by more
+// than one account is refused); username is unique per M20; UUID is the ID
+// column lookup. The first hit wins.
 func resolveUser(ctx context.Context, lookup string) (*models.User, error) {
 	users := userRepo()
 
 	if strings.Contains(lookup, "@") {
-		u, err := users.FindByEmail(ctx, lookup)
-		if err == nil {
-			return u, nil
-		}
-		if !errors.Is(err, repository.ErrNotFound) {
+		rows, err := users.FindAllByEmail(ctx, lookup, 10)
+		if err != nil {
 			return nil, fmt.Errorf("lookup by email: %w", err)
+		}
+		if len(rows) == 1 {
+			return &rows[0], nil
+		}
+		if len(rows) > 1 {
+			names := make([]string, 0, len(rows))
+			for _, r := range rows {
+				if r.Username != nil {
+					names = append(names, *r.Username)
+				} else {
+					names = append(names, r.ID)
+				}
+			}
+			return nil, fmt.Errorf("more than one account has the email %q (%s); use the username", lookup, strings.Join(names, ", "))
 		}
 	}
 	if u, err := users.FindByUsername(ctx, lookup); err == nil {

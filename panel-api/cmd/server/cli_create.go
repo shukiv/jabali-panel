@@ -214,15 +214,14 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 			// JAB-277 / JAB-33 parity: persist the provisioned OS UID so
 			// users.linux_uid isn't left NULL for CLI-created accounts (egress
 			// policy, quotas, and SFTP all map the panel row through linux_uid).
-			// Best-effort; `u` is the fully-built row, so Update writes it back
-			// unchanged plus the UID (no partial-model clobber — cf. JAB-280).
+			// Best-effort; only the UID column is written.
 			var pr struct {
 				UID int `json:"uid"`
 			}
 			if jErr := json.Unmarshal(raw, &pr); jErr == nil && pr.UID > 0 {
 				uid := uint32(pr.UID)
 				u.LinuxUID = &uid
-				if uErr := users.Update(ctx, u); uErr != nil {
+				if uErr := users.SetLinuxUID(ctx, u.ID, u.LinuxUID); uErr != nil {
 					slog.Warn("cli create: persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
 				}
 			}

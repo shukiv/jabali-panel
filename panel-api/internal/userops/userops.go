@@ -400,7 +400,7 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			if jErr := json.Unmarshal(raw, &pr); jErr == nil && pr.UID > 0 {
 				uid := uint32(pr.UID)
 				u.LinuxUID = &uid
-				if uErr := d.Users.Update(ctx, u); uErr != nil && d.Log != nil {
+				if uErr := d.Users.SetLinuxUID(ctx, u.ID, u.LinuxUID); uErr != nil && d.Log != nil {
 					d.Log.Warn("persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
 				}
 			}
