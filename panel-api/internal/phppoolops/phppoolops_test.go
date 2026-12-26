@@ -499,6 +499,7 @@ func TestValidIniOverride_Directive(t *testing.T) {
 		{"memory_limit", "admin", "256M", "", "", "kind"},
 		{"opcache.memory_consumption", "value", "512", "value", "512", ""},
 		{"opcache.memory_consumption", "value", "512M", "value", "512M", ""},
+		{"opcache.memory_consumption", "value", "1G", "", "", "number of megabytes"},
 		{"opcache.memory_consumption", "value", "512; x", "", "", "opcache.memory_consumption"},
 		{"opcache.max_accelerated_files", "value", "50000", "value", "50000", ""},
 		{"opcache.max_accelerated_files", "value", "50000K", "", "", "opcache.max_accelerated_files"},
