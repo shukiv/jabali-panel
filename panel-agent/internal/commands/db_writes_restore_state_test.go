@@ -101,8 +101,10 @@ func TestDBWritesRestore_RemovedOrLoweredGrantStays(t *testing.T) {
 			}
 			fake.execd = nil
 			callWritesRestore(t, "tenant_db", []map[string]string{tc.row})
-			if g := grantsTo(fake.execd, "'a'@'localhost'"); len(g) != 0 {
-				t.Fatalf("restored a removed or lowered grant: %v", g)
+			for _, sql := range fake.execd {
+				if strings.HasPrefix(sql, "GRANT ") {
+					t.Fatalf("restored a removed or lowered grant: %s", sql)
+				}
 			}
 		})
 	}
@@ -348,5 +350,37 @@ func TestDBDelete_AndRenameDB_FollowTheMarker(t *testing.T) {
 	}
 	if _, err := os.Stat(dbFreezeSnapshotPath("new_db")); !os.IsNotExist(err) {
 		t.Fatal("marker outlived the drop")
+	}
+}
+
+// A shadow that already holds ALL on a frozen database loses the write set at
+// the next sync: a GRANT alone would leave it.
+func TestSyncGrants_FrozenDatabaseRevokesWritesTheShadowAlreadyHolds(t *testing.T) {
+	freezeMarker(t, "tenant_db")
+	rec := newSQLRecorder(t)
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if sql := dashE(args); strings.Contains(sql, "SELECT HEX(Db)") {
+			return exec.CommandContext(ctx, "printf", "%s\n", hexUpper(`tenant\_db`))
+		}
+		return rec.cmd(ctx, name, args)
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+	raw, _ := json.Marshal(dbMysqladminSyncGrantsParams{PanelUsername: "jq", DBNames: []string{"tenant_db"}})
+	if _, err := dbMysqladminSyncGrantsHandler(context.Background(), raw); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var revoked, granted bool
+	for _, sql := range rec.sqls() {
+		revoked = revoked || strings.Contains(sql, "REVOKE INSERT, UPDATE, CREATE, ALTER, INDEX ON `tenant\\_db`.* FROM 'jq_mysqladmin'@'localhost'")
+		if strings.HasPrefix(sql, "GRANT ") {
+			granted = true
+			if grantHasWrite(strings.TrimSuffix(sql, ";")) {
+				t.Fatalf("frozen db granted writes: %s", sql)
+			}
+		}
+	}
+	if !revoked || !granted {
+		t.Fatalf("revoked=%v granted=%v: %v", revoked, granted, rec.sqls())
 	}
 }
