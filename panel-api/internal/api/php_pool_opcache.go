@@ -97,7 +97,8 @@ func (h *phpUserTuningHandler) readOpcache(c *gin.Context, pool *models.PHPPool)
 		case dirOpcacheValidateTS:
 			s.ValidateTimestamps = boolPtr(strings.EqualFold(rows[i].Value, "on"))
 		case dirOpcacheMemory:
-			s.MemoryConsumptionMB = uint32PtrFromStr(rows[i].Value)
+			// An administrator may have saved it as "<N>M" → report N.
+			s.MemoryConsumptionMB = uint32PtrFromStr(strings.TrimRight(rows[i].Value, "Mm"))
 		case dirOpcacheMaxFiles:
 			s.MaxAcceleratedFiles = uint32PtrFromStr(rows[i].Value)
 		case dirOpcacheRevalFreq:

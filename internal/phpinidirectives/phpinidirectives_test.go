@@ -78,6 +78,9 @@ func TestValidStartupValue(t *testing.T) {
 	}{
 		{"opcache.memory_consumption", "512", true},
 		{"opcache.memory_consumption", "512M", true},
+		{"opcache.memory_consumption", "512m", true},
+		{"opcache.memory_consumption", "1G", false},
+		{"opcache.memory_consumption", "524288K", false},
 		{"opcache.memory_consumption", "512; x", false},
 		{"opcache.memory_consumption", "", false},
 		{"opcache.max_accelerated_files", "50000", true},

@@ -137,6 +137,32 @@ func TestOpcache_SetMapsDirectivesAndRestarts(t *testing.T) {
 	}
 }
 
+// An administrator may have saved the size as "384M". The form shows it as 384,
+// so saving the form keeps it instead of deleting the override.
+func TestOpcache_GetReadsMemoryWithSuffix(t *testing.T) {
+	ov := newStatefulOverrideRepo()
+	r := setupOpcacheRouter(t, ov, nil)
+	_ = ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o1", PoolID: "p1", Directive: dirOpcacheMemory, Value: "384M", Kind: "value"})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me/php-opcache?php_version=8.4", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	var got opcacheSettings
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MemoryConsumptionMB == nil || *got.MemoryConsumptionMB != 384 {
+		t.Fatalf("memory_consumption_mb = %v, want 384: %s", got.MemoryConsumptionMB, w.Body.String())
+	}
+
+	if w := putOpcache(t, r, w.Body.String()); w.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	if o, ok := ov.byDirective("p1", dirOpcacheMemory); !ok || o.Value != "384" {
+		t.Errorf("after an unchanged save: %+v ok=%v, want 384", o, ok)
+	}
+}
+
 func TestOpcache_GetReadsBack(t *testing.T) {
 	ov := newStatefulOverrideRepo()
 	r := setupOpcacheRouter(t, ov, nil)

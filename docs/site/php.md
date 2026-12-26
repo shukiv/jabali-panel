@@ -59,8 +59,9 @@ Any other directive is refused when you save it, with a message that names it. `
 
 A flag takes `on` or `off`. `opcache.enable` is a flag: if you add it as a value with `On`,
 `1`, `true` or `yes` (or `Off`, `0`, `false`, `no`), it is saved as the flag `on` (or `off`).
-`opcache.file_cache` is a value, `on` or `off`. `opcache.memory_consumption` and
-`opcache.jit_buffer_size` take a number with an optional `K`, `M` or `G`, and
+`opcache.file_cache` is a value, `on` or `off`. `opcache.memory_consumption` is
+a number of megabytes (`512` or `512M`; PHP does not understand `1G` there),
+`opcache.jit_buffer_size` takes a number with an optional `K`, `M` or `G`, and
 `opcache.max_accelerated_files` takes a number.
 
 An override saved before these checks that the pool cannot use is left out when the pool is

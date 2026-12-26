@@ -554,6 +554,9 @@ func ValidIniOverride(directive, kind, value string) (string, string, string) {
 		return "", "", problem
 	}
 	if !phpinidirectives.ValidStartupValue(directive, v) {
+		if directive == "opcache.memory_consumption" {
+			return "", "", fmt.Sprintf("%s: %q is not a valid value: give a number of megabytes, like 512", directive, v)
+		}
 		return "", "", fmt.Sprintf("%s: %q is not a valid value", directive, v)
 	}
 	return kind, v, ""
