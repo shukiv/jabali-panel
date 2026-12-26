@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
@@ -22,7 +24,9 @@ const healthAgentTimeout = 2 * time.Second
 // agent's agent.version command. The public answer is the status only: 200
 // {"status":"ok"} or 503 {"status":"unavailable"}. A local caller (the same
 // rule as RequireLocalhost: unix-socket peer with no proxy headers) also gets
-// the agent's version payload, or the typed error. The route sits on the
+// the agent's version payload, or the typed error, from its own fresh call. The public answer is cached for
+// 5 seconds (ok and unavailable alike) and shared by concurrent requests.
+// The route sits on the
 // engine root with no sign-in, so the local rule is the only gate it can
 // apply; nginx adds proxy headers, so a request through it is never local.
 func RegisterAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface) {
@@ -32,23 +36,23 @@ func RegisterAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface) {
 // registerAgentHealthRoute is RegisterAgentHealthRoute with an injectable
 // clock for tests.
 func registerAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface, now func() time.Time) {
+	cache := &healthAgentCache{now: now}
 	r.GET("/health/agent", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), healthAgentTimeout)
-		defer cancel()
-
-		raw, err := cli.Call(ctx, "agent.version", nil)
-		detail := middleware.IsLocalCaller(c)
-		if err != nil {
-			if !detail {
+		if !middleware.IsLocalCaller(c) {
+			if cache.up(cli) {
+				c.JSON(http.StatusOK, gin.H{"status": "ok"})
+			} else {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
-				return
 			}
-			status, body := translateAgentError(err)
-			c.JSON(status, body)
 			return
 		}
-		if !detail {
-			c.JSON(http.StatusOK, gin.H{"status": "ok"})
+
+		ctx, cancel := context.WithTimeout(c.Request.Context(), healthAgentTimeout)
+		defer cancel()
+		raw, err := cli.Call(ctx, "agent.version", nil)
+		if err != nil {
+			status, body := translateAgentError(err)
+			c.JSON(status, body)
 			return
 		}
 
@@ -57,6 +61,53 @@ func registerAgentHealthRoute(r *gin.Engine, cli agent.AgentInterface, now func(
 		c.Data(http.StatusOK, "application/json; charset=utf-8",
 			[]byte(`{"status":"ok","agent":`+string(raw)+`}`))
 	})
+}
+
+// healthAgentCacheTTL is how long the public answer is reused.
+const healthAgentCacheTTL = 5 * time.Second
+
+// healthAgentCache holds the public answer (agent up or not) for
+// healthAgentCacheTTL, and lets concurrent callers share one agent call
+// when it is stale. One per route registration.
+type healthAgentCache struct {
+	now func() time.Time
+
+	mu     sync.Mutex
+	set    bool
+	isUp   bool
+	at     time.Time
+	flight singleflight.Group
+}
+
+func (h *healthAgentCache) fresh() (up, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.set && h.now().Sub(h.at) < healthAgentCacheTTL {
+		return h.isUp, true
+	}
+	return false, false
+}
+
+// up reports whether the agent answered. The shared call runs on its own
+// context so one client hanging up cannot fail the others.
+func (h *healthAgentCache) up(cli agent.AgentInterface) bool {
+	if up, ok := h.fresh(); ok {
+		return up
+	}
+	v, _, _ := h.flight.Do("version", func() (any, error) {
+		if up, ok := h.fresh(); ok {
+			return up, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), healthAgentTimeout)
+		defer cancel()
+		_, err := cli.Call(ctx, "agent.version", nil)
+		up := err == nil
+		h.mu.Lock()
+		h.set, h.isUp, h.at = true, up, h.now()
+		h.mu.Unlock()
+		return up, nil
+	})
+	return v.(bool)
 }
 
 // translateAgentError maps the typed *agent.AgentError (or any other error)
