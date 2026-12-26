@@ -25,14 +25,15 @@ type privTmpUnit struct {
 
 // privTmpFake stands in for systemctl and /proc.
 type privTmpFake struct {
-	mu       sync.Mutex
-	units    map[string]*privTmpUnit
-	order    []string
-	listRaw  []string // extra raw list-units lines
-	hostNS   string
-	hostErr  error
-	verbs    []string
-	restarts []string
+	mu        sync.Mutex
+	units     map[string]*privTmpUnit
+	order     []string
+	listRaw   []string // extra raw list-units lines
+	hostNS    string
+	hostErr   error
+	verbs     []string
+	restarts  []string
+	onRestart func(slug string) // runs inside try-restart, before it returns
 }
 
 func (f *privTmpFake) add(slug string, u privTmpUnit) {
@@ -81,6 +82,9 @@ func (f *privTmpFake) systemctl(_ context.Context, args ...string) (string, erro
 		for _, s := range f.order {
 			if args[1] == "jabali-fpm@"+s+".service" {
 				f.restarts = append(f.restarts, s)
+				if f.onRestart != nil {
+					f.onRestart(s)
+				}
 				return "", f.units[s].restartErr
 			}
 		}
@@ -249,5 +253,60 @@ func TestConvergeFPMPrivateTmpSkipsPoolOfGoneAccount(t *testing.T) {
 	ConvergeFPMPrivateTmp(context.Background(), slog.New(slog.NewTextHandler(&buf, nil)))
 	if len(f.restarts) != 1 || f.restarts[0] != "bob" {
 		t.Fatalf("restarts = %v, want [bob]", f.restarts)
+	}
+	out := buf.String()
+	for _, want := range []string{"restarted=1 ", "skipped_no_account=1", "restarted_slugs=bob "} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("summary lacks %q: %s", want, out)
+		}
+	}
+}
+
+func TestConvergeFPMPrivateTmpHostPoolWithoutOSUserNotCountedRestarted(t *testing.T) {
+	f := &privTmpFake{}
+	f.add("pma", privTmpUnit{pid: 100})
+	runPrivTmp(t, f)
+	f.restarts = nil
+	osUserExists = func(string) bool { return false }
+	var buf bytes.Buffer
+	ConvergeFPMPrivateTmp(context.Background(), slog.New(slog.NewTextHandler(&buf, nil)))
+	if len(f.restarts) != 0 {
+		t.Fatalf("restarts = %v, want none", f.restarts)
+	}
+	out := buf.String()
+	for _, want := range []string{"restarted=0 ", "skipped_no_account=1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("summary lacks %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "restarted_slugs=pma") {
+		t.Fatalf("pma listed as restarted: %s", out)
+	}
+}
+
+func TestConvergeFPMPrivateTmpCancelDuringPauseStops(t *testing.T) {
+	f := &privTmpFake{hostNS: testHostNS}
+	f.add("alice", privTmpUnit{pid: 100})
+	f.add("bob", privTmpUnit{pid: 101})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onRestart = func(string) { time.AfterFunc(20*time.Millisecond, cancel) } // lands inside the pause
+	oldSys, oldRL, oldPause, oldUser, oldLock := fpmPrivateTmpSystemctl, fpmReadlink, fpmPrivateTmpPause, osUserExists, poolApplyLockDir
+	fpmPrivateTmpSystemctl, fpmReadlink, fpmPrivateTmpPause = f.systemctl, f.readlink, 2*time.Second
+	osUserExists = func(string) bool { return true }
+	poolApplyLockDir = t.TempDir()
+	t.Cleanup(func() {
+		fpmPrivateTmpSystemctl, fpmReadlink, fpmPrivateTmpPause, osUserExists, poolApplyLockDir = oldSys, oldRL, oldPause, oldUser, oldLock
+	})
+	var buf bytes.Buffer
+	ConvergeFPMPrivateTmp(ctx, slog.New(slog.NewTextHandler(&buf, nil)))
+	if len(f.restarts) != 1 || f.restarts[0] != "alice" {
+		t.Fatalf("restarts = %v, want only [alice]", f.restarts)
+	}
+	out := buf.String()
+	for _, want := range []string{"restarted=1 ", "failed=0 ", "restarted_slugs=alice ", "failed_slugs=\"\""} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("summary lacks %q: %s", want, out)
+		}
 	}
 }
