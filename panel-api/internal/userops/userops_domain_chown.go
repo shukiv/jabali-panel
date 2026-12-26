@@ -133,13 +133,31 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 		"new_doc_root": moveTo,
 		"new_uid":      int(*newOwner.LinuxUID),
 	}
-	if _, err := d.Agent.Call(ctx, "domain.reown", reownParams); err != nil {
+	// From the move on, a dropped request must not stop the work half way:
+	// every later call ignores the caller's cancellation. Each agent call keeps
+	// its own timeout.
+	octx := context.WithoutCancel(ctx)
+	if _, err := d.Agent.Call(octx, "domain.reown", reownParams); err != nil {
 		return fmt.Errorf("chown: agent domain.reown failed: %w", err)
 	}
 
-	// Repoint the DB (files already moved past this line).
-	if err := d.Domains.TransferOwner(ctx, domain.ID, newOwner.ID, newDocRoot); err != nil {
-		return fmt.Errorf("chown: persist new owner (files already moved to %q — re-run to resync the DB): %w", newDocRoot, err)
+	// Repoint the DB. When it fails, put the files back so they match the row.
+	if err := d.Domains.TransferOwner(octx, domain.ID, newOwner.ID, newDocRoot); err != nil {
+		if oldOwner.LinuxUID == nil {
+			return fmt.Errorf("chown: persist new owner (the files were NOT moved back: the current owner has no linux_uid; they are at %q and need a manual move back to %q): %w", moveTo, moveFrom, err)
+		}
+		if _, rerr := d.Agent.Call(octx, "domain.reown", map[string]any{
+			"old_doc_root": moveTo,
+			"new_doc_root": moveFrom,
+			"new_uid":      int(*oldOwner.LinuxUID),
+		}); rerr != nil {
+			if d.Log != nil {
+				d.Log.ErrorContext(octx, "chown rollback: moving the files back failed — manual move needed",
+					"domain", domain.Name, "files_at", moveTo, "expected_at", moveFrom, "err", rerr)
+			}
+			return fmt.Errorf("chown: persist new owner (the files were NOT moved back: %v; they are at %q and need a manual move back to %q): %w", rerr, moveTo, moveFrom, err)
+		}
+		return fmt.Errorf("chown: persist new owner (the files were moved back to %q): %w", moveFrom, err)
 	}
 
 	// The apps' rows went with the owner change, so no apply writes their
@@ -147,8 +165,8 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	// running until the reconciler's sweep: its app folder may be in the
 	// tree that just moved.
 	for _, app := range pyApps {
-		if _, err := d.Agent.Call(ctx, "app.python.remove", map[string]any{"app_id": app.ID}); err != nil && d.Log != nil {
-			d.Log.WarnContext(ctx, "chown: removing a Python app's unit failed — the reconciler removes it later", "app_id", app.ID, "err", err)
+		if _, err := d.Agent.Call(octx, "app.python.remove", map[string]any{"app_id": app.ID}); err != nil && d.Log != nil {
+			d.Log.WarnContext(octx, "chown: removing a Python app's unit failed — the reconciler removes it later", "app_id", app.ID, "err", err)
 		}
 	}
 

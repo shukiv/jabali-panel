@@ -313,8 +313,20 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	if pruneOldDir != "" {
 		reownParams["prune_empty_dir"] = pruneOldDir
 	}
-	if _, aerr := d.Agent.Call(ctx, "domain.reown", reownParams); aerr != nil {
+	// From the move on, a dropped request (browser reload, proxy timeout) must
+	// not stop the work half way: every later call ignores the caller's
+	// cancellation. Each agent call keeps its own timeout.
+	octx := context.WithoutCancel(ctx)
+	if _, aerr := d.Agent.Call(octx, "domain.reown", reownParams); aerr != nil {
 		return nil, renameErr("move_failed", "could not move the site files for %q: %v", oldName, aerr)
+	}
+	// A failure from here until the row is renamed puts the files back, so the
+	// row (old name, old docroot) and the files agree again. mailRenamed is set
+	// once the real mail rename succeeded, or failed with an error (it may
+	// have renamed the domain before the call gave up): it is undone first.
+	mailRenamed := false
+	fail := func(e *RenameError) ([]string, error) {
+		return nil, rollbackRename(octx, d, e, oldName, newName, oldDocRoot, newDocRoot, pruneOldDir, int(*owner.LinuxUID), mailRenamed)
 	}
 
 	// 1b. Carry mail: rename the Stalwart registry Domain in place BEFORE the DB
@@ -325,27 +337,29 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     proceed; a conflict (racing another rename since the dry-run) refuses.
 	var mailWarnings []string
 	if mailInstalled {
-		if mailRaw, aerr := d.Agent.Call(ctx, "mail.domain.rename", map[string]any{
+		if mailRaw, aerr := d.Agent.Call(octx, "mail.domain.rename", map[string]any{
 			"old": oldName, "new": newName,
 		}); aerr != nil {
-			return nil, renameErr("mail_rename_failed", "could not carry mail to the new name for %q: %v", oldName, aerr)
+			mailRenamed = true // unknown outcome: the reverse is a no-op when nothing was renamed
+			return fail(renameErr("mail_rename_failed", "could not carry mail to the new name for %q: %v", oldName, aerr))
 		} else if st, w := mailRenameStatus(mailRaw); st == mailRenameConflict {
-			return nil, renameErr("mail_domain_conflict",
-				"%q already has mail configured in Stalwart — delete or migrate it before renaming %q into it", newName, oldName)
+			return fail(renameErr("mail_domain_conflict",
+				"%q already has mail configured in Stalwart — delete or migrate it before renaming %q into it", newName, oldName))
 		} else {
 			mailWarnings = w
+			mailRenamed = st == mailRenameRenamed
 		}
 	}
 
 	// 2. Rename the row (name + doc_root as a unit) — the authoritative flip.
-	//    Files already moved; a failure here is re-runnable (reown -> AlreadyDone
-	//    on the retry). No tombstone exists yet, so a failure can never leave the
+	//    Files already moved; a failure here puts them back (and mail, if it
+	//    was renamed). No tombstone exists yet, so a failure can never leave the
 	//    sweep tearing down a live domain.
-	if rerr := d.Domains.Rename(ctx, domain.ID, newName, newDocRoot); rerr != nil {
+	if rerr := d.Domains.Rename(octx, domain.ID, newName, newDocRoot); rerr != nil {
 		if errors.Is(rerr, repository.ErrConflict) {
-			return nil, renameErr("name_taken", "%q already exists", newName)
+			return fail(renameErr("name_taken", "%q already exists", newName))
 		}
-		return nil, renameErr("persist_failed", "could not rename %q: %v", oldName, rerr)
+		return fail(renameErr("persist_failed", "could not rename %q: %v", oldName, rerr))
 	}
 	domain.Name = newName
 	domain.DocRoot = newDocRoot
@@ -357,7 +371,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//    entity to `new`, so the old name is gone from the registry and there are
 	//    no accounts under it to purge.
 	if d.DomainTeardowns != nil {
-		if terr := d.DomainTeardowns.Ensure(ctx, oldName); terr != nil {
+		if terr := d.DomainTeardowns.Ensure(octx, oldName); terr != nil {
 			logRenameHeal(d.Log, "tombstone old name", oldName, newName, terr)
 		}
 	}
@@ -368,10 +382,10 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     name; the reconciler pushes the new zone on its next pass because the
 	//     compiled FQDNs — and thus the dispatch hash — change.
 	if d.DNSZones != nil {
-		if zone, zerr := d.DNSZones.FindByDomainID(ctx, domain.ID); zerr == nil && zone != nil {
+		if zone, zerr := d.DNSZones.FindByDomainID(octx, domain.ID); zerr == nil && zone != nil {
 			if zone.Name != newName {
 				zone.Name = newName
-				if uerr := d.DNSZones.Update(ctx, zone); uerr != nil {
+				if uerr := d.DNSZones.Update(octx, zone); uerr != nil {
 					logRenameHeal(d.Log, "rename DNS zone", oldName, newName, uerr)
 				}
 			}
@@ -385,8 +399,8 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     status reset is all it takes; the old cert files on disk are orphaned
 	//     (cosmetic). No cert row (SSL never provisioned) simply skips.
 	if d.SSLCerts != nil {
-		if cert, cerr := d.SSLCerts.FindByDomainID(ctx, domain.ID); cerr == nil && cert != nil {
-			if rerr := d.SSLCerts.ResetForRetry(ctx, cert.ID, time.Now().UTC()); rerr != nil {
+		if cert, cerr := d.SSLCerts.FindByDomainID(octx, domain.ID); cerr == nil && cert != nil {
+			if rerr := d.SSLCerts.ResetForRetry(octx, cert.ID, time.Now().UTC()); rerr != nil {
 				logRenameHeal(d.Log, "reset SSL cert", oldName, newName, rerr)
 			}
 		} else if cerr != nil && !errors.Is(cerr, repository.ErrNotFound) {
@@ -404,7 +418,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     is left untouched by ResetForReissue. The old mail.<old> lineage on disk
 	//     is reaped by the old-name teardown (domain.delete).
 	if d.MailCerts != nil {
-		if _, mrerr := d.MailCerts.ResetForReissue(ctx, domain.ID); mrerr != nil {
+		if _, mrerr := d.MailCerts.ResetForReissue(octx, domain.ID); mrerr != nil {
 			logRenameHeal(d.Log, "reset mail cert", oldName, newName, mrerr)
 		}
 	}
@@ -416,7 +430,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     old rows readable under the old name; a domain that never received a
 	//     DMARC report moves nothing.
 	if d.DMARC != nil {
-		if _, drerr := d.DMARC.ReKeyDomain(ctx, oldName, newName); drerr != nil {
+		if _, drerr := d.DMARC.ReKeyDomain(octx, oldName, newName); drerr != nil {
 			logRenameHeal(d.Log, "rekey DMARC history", oldName, newName, drerr)
 		}
 	}
@@ -426,7 +440,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     the same way. Best-effort; a domain that never received a TLS-RPT report
 	//     moves nothing.
 	if d.TLSRPT != nil {
-		if _, trerr := d.TLSRPT.ReKeyDomain(ctx, oldName, newName); trerr != nil {
+		if _, trerr := d.TLSRPT.ReKeyDomain(octx, oldName, newName); trerr != nil {
 			logRenameHeal(d.Log, "rekey TLS-RPT history", oldName, newName, trerr)
 		}
 	}
@@ -438,7 +452,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     domain_id (the rows survive the rename). Best-effort; external forwarders
 	//     (an outside target address) are left untouched by the repo's scope.
 	if d.Forwarders != nil {
-		if _, ferr := d.Forwarders.ReKeyAliasTargets(ctx, domain.ID, newName); ferr != nil {
+		if _, ferr := d.Forwarders.ReKeyAliasTargets(octx, domain.ID, newName); ferr != nil {
 			logRenameHeal(d.Log, "rekey alias forwarder targets", oldName, newName, ferr)
 		}
 	}
@@ -450,7 +464,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     install, surfaced as warnings (never fails the committed rename).
 	warnings := mailWarnings
 	if d.AppInstalls != nil {
-		warnings = append(warnings, rewriteAppSiteURLs(ctx, d, domain, owner, oldName, newName)...)
+		warnings = append(warnings, rewriteAppSiteURLs(octx, d, domain, owner, oldName, newName)...)
 	}
 
 	// 5. Force a prompt re-render + zone push + cert reissue for the new name.
@@ -462,7 +476,43 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 
 // mail.domain.rename status values the panel branches on. Only "conflict" is a
 // refusal; renamed | already | not_in_registry all proceed.
-const mailRenameConflict = "conflict"
+const (
+	mailRenameConflict = "conflict"
+	mailRenameRenamed  = "renamed"
+)
+
+// rollbackRename undoes a rename that failed after the files moved: mail back
+// to the old name when it was already renamed (best-effort), then the files
+// back with the same verb. It returns orig, with a note added when the files
+// could not be moved back. The nested layout's old wrapper folder is made
+// again by the agent (owned by the owner, like a new docroot's).
+func rollbackRename(ctx context.Context, d Deps, orig *RenameError, oldName, newName, oldDocRoot, newDocRoot, pruneOldDir string, uid int, mailRenamed bool) error {
+	if mailRenamed {
+		if _, err := d.Agent.Call(ctx, "mail.domain.rename", map[string]any{"old": newName, "new": oldName}); err != nil && d.Log != nil {
+			d.Log.ErrorContext(ctx, "rename rollback: carrying mail back to the old name failed", "old", oldName, "new", newName, "err", err)
+		}
+	}
+	back := map[string]any{
+		"old_doc_root": newDocRoot,
+		"new_doc_root": oldDocRoot,
+		"new_uid":      uid,
+	}
+	// Nested layout: the forward move pruned the old wrapper, so prune the new
+	// one the move back empties. Derived the way the forward path derives it.
+	if pruneOldDir != "" {
+		if nw, _, rerr := renameDocRootSegment(pruneOldDir, oldName, newName); rerr == nil {
+			back["prune_empty_dir"] = nw
+		}
+	}
+	if _, err := d.Agent.Call(ctx, "domain.reown", back); err != nil {
+		if d.Log != nil {
+			d.Log.ErrorContext(ctx, "rename rollback: moving the files back failed — manual move needed",
+				"domain", oldName, "files_at", newDocRoot, "expected_at", oldDocRoot, "err", err)
+		}
+		return &RenameError{Code: orig.Code, Message: fmt.Sprintf("%s (the site files are at %s and the domain needs a manual move back to %s: %v)", orig.Message, newDocRoot, oldDocRoot, err)}
+	}
+	return orig
+}
 
 // mailRenameStatus decodes a mail.domain.rename agent response into its status
 // and any best-effort warnings (e.g. a catch-all that could not be rewritten).

@@ -441,7 +441,8 @@ func TestRenameDomain_MailConflictRefusesBeforeMove(t *testing.T) {
 }
 
 // A conflict on the REAL run (raced another rename since the dry-run) refuses
-// after the move but before the DB flip; the row is unchanged.
+// after the move but before the DB flip; the files are moved back and the row
+// is unchanged.
 func TestRenameDomain_MailConflictOnRealRun(t *testing.T) {
 	rec := &drRecorder{}
 	dom := drWebDomain()
@@ -453,7 +454,7 @@ func TestRenameDomain_MailConflictOnRealRun(t *testing.T) {
 	if got := drCodeOf(t, err); got != "mail_domain_conflict" {
 		t.Fatalf("code = %q, want mail_domain_conflict", got)
 	}
-	assertEvents(t, rec.events, []string{evDryMail, "agent.domain.reown", evDryMail})
+	assertEvents(t, rec.events, []string{evDryMail, "agent.domain.reown", evDryMail, "agent.domain.reown"})
 	if dom.Name != "old.com" {
 		t.Fatalf("row must be unchanged on a real-run conflict, got %q", dom.Name)
 	}
