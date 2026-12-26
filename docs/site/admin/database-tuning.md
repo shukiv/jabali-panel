@@ -12,7 +12,7 @@ Only whitelisted keys may be edited from the panel. The whitelist exists because
 |---|---|---|
 | `innodb_buffer_pool_size` | 25% of RAM | The single biggest dial. Larger is better up to ≈70% of RAM. |
 | `innodb_log_file_size` | 96 MiB | Larger reduces checkpoint pressure on write-heavy workloads. |
-| `max_connections` | 200 | Raise only when you observe `Too many connections` errors. |
+| `max_connections` | 600 | Raise only when you observe `Too many connections` errors. The installer sets 600 (without a restart) so each account's connection limit has room; a value saved on this page overrides it. |
 | `query_cache_size` | 0 | MariaDB 10.3+ deprecates the query cache; the panel keeps it off. |
 | `thread_cache_size` | 16 | Raise on bursty connection patterns. |
 | `tmp_table_size` / `max_heap_table_size` | 32 MiB each | Increase if `Created_tmp_disk_tables` is high. |

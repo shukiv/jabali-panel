@@ -69,6 +69,8 @@ dbname=<your-username>_<suffix>
 
 PHP applications use the same socket path implicitly when host is set to `localhost`.
 
+Each database user can keep a limited number of connections open at once: at least 50, and more on plans with more PHP workers. A site that opens more gets a "too many connections" error.
+
 ## Redis
 
 The **Redis access** card on this page gives you a Redis credential for your

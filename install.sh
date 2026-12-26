@@ -4111,6 +4111,62 @@ OOM_EOF
   fi
 }
 
+# ensure_mariadb_max_connections gives MariaDB room for the per-account
+# connection limits: max_connections 600 instead of the default 151, so
+# the panel, sign-in, DNS and mail keep a connection while tenants each hold
+# up to their own limit.
+#
+# It is its OWN drop-in, not part of 99-jabali-mariadb-tuning.cnf:
+# tune_mariadb_for_ram restarts MariaDB whenever that file changes, and this
+# would have restarted every server on update. Here the file is written for
+# the next start and the value is set live (max_connections is dynamic), with
+# no restart. The server is never lowered: SET GLOBAL runs only below 600.
+#
+# The admin's tuning drop-in (zz-jabali-tuning.cnf, written by the tuning
+# page) sorts later and wins, so when it sets max_connections neither the file
+# nor the live change is made. Non-fatal: it returns 0 whatever happens.
+# JABALI_MARIADB_CONF_DIR is for the test.
+ensure_mariadb_max_connections() {
+  local conf_dir="${JABALI_MARIADB_CONF_DIR:-/etc/mysql/mariadb.conf.d}"
+  local dropin="$conf_dir/98-jabali-connections.cnf"
+  local admin_dropin="$conf_dir/zz-jabali-tuning.cnf"
+  local want=600
+
+  if [[ -f "$admin_dropin" ]] && grep -Eq '^[[:space:]]*max[-_]connections[[:space:]]*=' "$admin_dropin"; then
+    _log "mariadb-conn: the tuning page sets max_connections; leaving it"
+    return 0
+  fi
+
+  local desired
+  desired=$(cat <<CONN_EOF
+# Managed by jabali install.sh -- room for the per-account connection limits.
+# The tuning page's zz-jabali-tuning.cnf overrides this.
+[mysqld]
+max_connections = ${want}
+CONN_EOF
+)
+  if [[ ! -f "$dropin" ]] || ! cmp -s <(printf '%s\n' "$desired") "$dropin"; then
+    local tmp
+    tmp="$(mktemp --tmpdir jabali-mariadb-conn.XXXXXX)" || return 0
+    printf '%s\n' "$desired" >"$tmp"
+    install -m 0644 -o root -g root "$tmp" "$dropin" || { rm -f "$tmp"; _warn "mariadb-conn: could not write $dropin"; return 0; }
+    rm -f "$tmp"
+    _log "mariadb-conn: wrote $dropin"
+  fi
+
+  local cur
+  cur=$(mariadb -N -e 'SELECT @@max_connections' 2>/dev/null) || return 0
+  [[ "$cur" =~ ^[0-9]+$ ]] || return 0
+  if [[ "$cur" -lt "$want" ]]; then
+    if mariadb -e "SET GLOBAL max_connections = ${want}" >/dev/null 2>&1; then
+      _ok "mariadb-conn: max_connections ${cur} -> ${want}"
+    else
+      _warn "mariadb-conn: SET GLOBAL max_connections failed; the drop-in applies at the next MariaDB start"
+    fi
+  fi
+  return 0
+}
+
 # bound_stalwart_memory caps how much memory Stalwart can take before the
 # kernel starts killing whatever else is on the box (JAB-216).
 #
@@ -20698,6 +20754,12 @@ EOF
     tune_mariadb_for_ram
   fi
 
+  # max_connections for the per-account database connection limits, with
+  # no restart. Non-fatal.
+  if declare -f ensure_mariadb_max_connections >/dev/null 2>&1 && command -v mariadb >/dev/null 2>&1; then
+    ensure_mariadb_max_connections || true
+  fi
+
   # Stalwart memory bounds (JAB-216) — self-heal on every update so hosts
   # installed before this existed stop running an unbounded mail server. This
   # is the fix for a real wedge, so existing fleets are exactly who needs it.
@@ -20906,6 +20968,7 @@ main() {
   provision_mariadb
   install_mariadb_skip_networking
   tune_mariadb_for_ram
+  ensure_mariadb_max_connections || true   # no restart, non-fatal
   install_php_opcache_tuning   # #597: opcache defaults for multi-tenant WP
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
   # ensure_security_updates, ensure_security_feed_timer and
