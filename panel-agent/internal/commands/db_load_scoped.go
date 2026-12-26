@@ -76,34 +76,40 @@ func scopedShadowUser(dbName string) string {
 type definerRewritingReader struct {
 	r    *bufio.Reader
 	repl []byte
-	buf  []byte // pending output of the current (rewritten) line
+	buf  []byte // pending output of the current chunk
 	err  error  // sticky terminal error (io.EOF included)
 }
 
 func newDefinerRewritingReader(r io.Reader, shadowUser string) *definerRewritingReader {
 	return &definerRewritingReader{
-		r:    bufio.NewReaderSize(r, 256*1024),
+		r:    bufio.NewReaderSize(r, 1<<20),
 		repl: []byte(" DEFINER=`" + shadowUser + "`@`localhost`"),
 	}
 }
 
+// Read memory is bounded: the stream is read in chunks of at most 1 MiB, one
+// line or one piece of a longer line. The regex runs on each chunk. A DEFINER
+// clause split across a chunk edge (only possible in a line over 1 MiB) stays
+// unrewritten. That is not a boundary: the jb_s_ account cannot create an
+// object with another DEFINER, so the server refuses the statement and the
+// load fails.
 func (s *definerRewritingReader) Read(p []byte) (int, error) {
 	for len(s.buf) == 0 && s.err == nil {
-		line, err := s.r.ReadBytes('\n')
-		if len(line) > 0 {
-			s.buf = definerClauseRegex.ReplaceAll(line, s.repl)
-		}
-		if err != nil {
+		chunk, err := s.r.ReadSlice('\n')
+		if err != nil && err != bufio.ErrBufferFull {
 			s.err = err
+		}
+		if len(chunk) > 0 {
+			if definerClauseRegex.Match(chunk) {
+				s.buf = definerClauseRegex.ReplaceAll(chunk, s.repl)
+			} else {
+				// Valid until the next read; Read copies it out before then.
+				s.buf = chunk
+			}
 		}
 	}
 	if len(s.buf) == 0 {
-		// Nothing left to emit; report the sticky error (io.EOF on a
-		// clean end of stream).
-		if s.err != nil {
-			return 0, s.err
-		}
-		return 0, io.EOF
+		return 0, s.err
 	}
 	n := copy(p, s.buf)
 	s.buf = s.buf[n:]
@@ -282,7 +288,9 @@ func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) (
 		"--database="+dbName)
 	cmd.Stdin = newDefinerRewritingReader(dump, shadow)
 
+	unpin := lockForkThread() // see lockForkThread: Pdeathsig needs the forking thread alive
 	out, err := runScopedMariaDB(cmd)
+	unpin()
 	scopedClientDone(cmd)
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))

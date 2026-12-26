@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
@@ -68,15 +69,36 @@ func sanitizePgPlainDump(r io.Reader, w io.Writer) error {
 	dollarTag := "" // non-empty while inside a $tag$ ... $tag$ quoted body
 
 	for {
-		line, readErr := br.ReadString('\n')
-		if len(line) > 0 {
-			keep := !isRestrictLine(line)
+		chunk, readErr := br.ReadSlice('\n')
+		if readErr == bufio.ErrBufferFull {
+			// A line over the buffer (1 MiB) is passed through unchanged, to
+			// its end, in bounded memory. Only its first chunk is at a line
+			// start, and no line-start decision (restrict, droppable, COPY
+			// start, `\.`) looks at a long line: it never changes the COPY
+			// state, so a long COPY row cannot end the block. The one thing
+			// tracked across its chunks is the dollar-quote state, with the
+			// last bytes of the previous chunk carried over so a $tag$ split
+			// at a chunk edge is still seen. A missed decision costs at worst
+			// a failed load (psql under ON_ERROR_STOP rejects a stray key
+			// line), never a bypass.
+			carry := ""
+			for {
+				if _, err := bw.Write(chunk); err != nil {
+					return err
+				}
+				carry = scanLongChunk(chunk, carry, inCopy, &dollarTag)
+				if readErr != bufio.ErrBufferFull {
+					break
+				}
+				chunk, readErr = br.ReadSlice('\n')
+			}
+		} else if len(chunk) > 0 {
+			line := string(chunk)
+			keep := true
 			switch {
-			case !keep:
-				// A key line from the dump: never reaches psql. (Inside COPY
-				// data it can only be a hand-made line, never pg_dump output.)
 			case inCopy:
-				// Raw COPY data — pass verbatim; the block ends at a line that
+				// Raw COPY data — pass verbatim (a row may start with `\r`,
+				// an escaped carriage return); the block ends at a line that
 				// is exactly `\.`.
 				if strings.TrimRight(line, "\r\n") == `\.` {
 					inCopy = false
@@ -86,7 +108,13 @@ func sanitizePgPlainDump(r io.Reader, w io.Writer) error {
 				dollarTag = scanDollarQuote(line, dollarTag)
 			default:
 				trimmed := strings.TrimSpace(line)
-				if isCopyFromStdin(trimmed) {
+				if isRestrictLine(line) {
+					// A key line from the dump: never reaches psql. Only at top
+					// level: psql runs no meta-commands inside COPY data or a
+					// dollar-quoted body, and a top-level one we fail to drop
+					// makes psql error out, since the dump cannot know our key.
+					keep = false
+				} else if isCopyFromStdin(trimmed) {
 					inCopy = true
 				} else if tag := scanDollarQuote(line, ""); tag != "" {
 					// This line opens a dollar-quoted body that stays open — it
@@ -198,4 +226,34 @@ func dollarTagAt(line string, i int) (string, bool) {
 		j++
 	}
 	return "", false
+}
+
+// scanLongChunk tracks the dollar-quote state over one chunk of a long line
+// and returns the carry for the next chunk: its last 64 bytes. Inside COPY
+// data there is no SQL, so nothing is tracked. A chunk with no `$` and no `$`
+// in the carry cannot change the state, which also keeps long data lines
+// from being copied.
+func scanLongChunk(chunk []byte, carry string, inCopy bool, dollarTag *string) string {
+	const keep = 64
+	hasDollar := bytes.IndexByte(chunk, '$') >= 0
+	if !inCopy && (hasDollar || strings.IndexByte(carry, '$') >= 0) {
+		joined := carry + string(chunk)
+		if *dollarTag != "" && len(carry) > len(*dollarTag)-1 {
+			// Looking for a close tag: bytes the previous scan already saw
+			// whole must not be read twice.
+			joined = carry[len(carry)-(len(*dollarTag)-1):] + string(chunk)
+		}
+		*dollarTag = scanDollarQuote(joined, *dollarTag)
+	}
+	if len(chunk) >= keep {
+		if !hasDollar {
+			return ""
+		}
+		return string(chunk[len(chunk)-keep:])
+	}
+	joined := carry + string(chunk)
+	if len(joined) > keep {
+		joined = joined[len(joined)-keep:]
+	}
+	return joined
 }

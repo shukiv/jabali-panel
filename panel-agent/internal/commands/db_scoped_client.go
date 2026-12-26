@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -50,4 +51,15 @@ func scopedClientDone(cmd *exec.Cmd) {
 		// Nothing more to do: the group is gone or not ours to signal.
 		return
 	}
+}
+
+// lockForkThread pins the calling goroutine to its OS thread until the
+// returned func runs. Pdeathsig fires when the OS thread that forked the
+// child exits, not when the agent exits, and the Go runtime ends a thread
+// when a goroutine exits while locked to it, but also may retire idle threads
+// at other times. Holding the lock from Start to Wait keeps the forking thread
+// alive for the whole life of the client.
+func lockForkThread() func() {
+	runtime.LockOSThread()
+	return runtime.UnlockOSThread
 }

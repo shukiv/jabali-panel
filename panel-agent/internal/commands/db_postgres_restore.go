@@ -364,7 +364,9 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 		var out bytes.Buffer
 		rest.Stdout = &out
 		rest.Stderr = &out
+		unpin := lockForkThread() // Pdeathsig needs the forking thread alive until the client ends
 		err := rest.Run()
+		unpin()
 		scopedClientDone(rest)
 		if err != nil {
 			return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore load failed: " + pgTrimLoaderError(out.String())}
@@ -392,7 +394,9 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 		var out bytes.Buffer
 		load.Stdout = &out
 		load.Stderr = &out
+		unpin := lockForkThread() // held from Start to Wait, see lockForkThread
 		if err := load.Start(); err != nil {
+			unpin()
 			_ = pr.Close()
 			_ = pw.Close()
 			scopedClientDone(load)
@@ -402,6 +406,7 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 		sanErr := streamPgPlainRestricted(f, pw)
 		_ = pw.Close() // signal EOF to psql whatever the sanitize outcome
 		waitErr := load.Wait()
+		unpin()
 		scopedClientDone(load)
 		if waitErr != nil {
 			return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore load failed (check the dump is a plain-SQL pg_dump): " + pgTrimLoaderError(out.String())}
