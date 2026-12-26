@@ -13,7 +13,7 @@
 | **ntfy** | Topic URL, on ntfy.sh or a self-hosted ntfy server. |
 | **Webhook** | URL, with an optional bearer token and HMAC secret. |
 | **SMS** | Gateway URL and a phone number in E.164 format. |
-| **Web Push** | Browser push. Turn it on for your browser on the **Web Push** tab. |
+| **Web Push** | Browser push. Turn it on for your browser on the **Web Push** tab. Only browser push services are accepted as endpoints. |
 
 The in-app bell is not a channel. Every event that is on reaches the bell.
 
