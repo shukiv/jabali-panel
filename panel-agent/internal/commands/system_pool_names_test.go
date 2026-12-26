@@ -164,7 +164,7 @@ func TestUserCreateRefusesNewReservedNames(t *testing.T) {
 		_, err := userCreateHandler(context.Background(), params)
 		var ae *agentwire.AgentError
 		require.ErrorAs(t, err, &ae, name)
-		assert.Equal(t, agentwire.CodePermissionDenied, ae.Code, name)
+		assert.Equal(t, agentwire.CodeInvalidArgument, ae.Code, name)
 	}
 }
 
