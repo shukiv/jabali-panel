@@ -1697,6 +1697,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Notify:    deps.NotificationQueue,
 				Log:       deps.Log,
 
+				StrictRateLimit: rl.StrictPerActor(),
+
 				// GH #1993: the tenant's own backup carries its domains' aliases.
 				WebDomainAliases: deps.WebDomainAliases,
 				// GH #2502: and their webmail branding.

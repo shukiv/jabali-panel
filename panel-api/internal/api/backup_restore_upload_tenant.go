@@ -31,6 +31,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -47,6 +48,32 @@ func restoreUploadTenantPath(userID, uploadID string) string {
 func restoreUploadTenantOutcomePath(userID, uploadID string) string {
 	sum := sha256.Sum256([]byte("jabali-restore-upload-tenant-outcome:" + userID + ":" + uploadID))
 	return filepath.Join(restoreUploadDir, "ruot-"+restoreUploadTenantTag(userID)+"-"+hex.EncodeToString(sum[:])+".json")
+}
+
+// tenantStagedCap is the most one tenant may keep staged at once: the disk
+// quota of their package (0 = none set), never more than one archive may hold.
+func tenantStagedCap(pkg *models.HostingPackage) int64 {
+	if pkg != nil && pkg.DiskQuotaMB > 0 {
+		if q := int64(pkg.DiskQuotaMB) << 20; q < maxRestoreUploadBytes {
+			return q
+		}
+	}
+	return maxRestoreUploadBytes
+}
+
+// tenantStagedOthers sums the tenant's staged archives other than except.
+func tenantStagedOthers(userID, except string) int64 {
+	var sum int64
+	matches, _ := filepath.Glob(filepath.Join(restoreUploadDir, "rupt-"+restoreUploadTenantTag(userID)+"-*.tar.zst"))
+	for _, m := range matches {
+		if m == except {
+			continue
+		}
+		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() {
+			sum += fi.Size()
+		}
+	}
+	return sum
 }
 
 func evictStaleTenantRestoreUploads(userID string) {
@@ -93,6 +120,10 @@ func (h *meBackupHandler) restoreUploadChunk(c *gin.Context) {
 	if !ok {
 		return
 	}
+	_, pkg, ok := h.meBackupsGate(c)
+	if !ok {
+		return
+	}
 	uploadID := c.Query("upload_id")
 	if !uploadIDRE.MatchString(uploadID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_upload_id"})
@@ -119,12 +150,14 @@ func (h *meBackupHandler) restoreUploadChunk(c *gin.Context) {
 			}
 		}
 	}
-	if offset >= maxRestoreUploadBytes {
+	// The tenant's staged archives together stay inside their disk quota.
+	limit := tenantStagedCap(pkg) - tenantStagedOthers(userID, path)
+	if offset >= limit {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "archive_too_large"})
 		return
 	}
 
-	written, status, errBody := appendRestoreChunk(path, offset, c.Request.Body)
+	written, status, errBody := appendRestoreChunk(path, offset, limit, c.Request.ContentLength, c.Request.Body)
 	if status != 0 {
 		c.JSON(status, errBody)
 		return
@@ -141,6 +174,9 @@ func (h *meBackupHandler) restoreUploadChunk(c *gin.Context) {
 func (h *meBackupHandler) restoreUploadInspect(c *gin.Context) {
 	userID, ok := h.restoreUploadUserID(c)
 	if !ok {
+		return
+	}
+	if _, _, ok := h.meBackupsGate(c); !ok {
 		return
 	}
 	var req restoreUploadInspectRequest
@@ -181,6 +217,9 @@ type tenantRestoreUploadApplyRequest struct {
 func (h *meBackupHandler) restoreUploadApply(c *gin.Context) {
 	userID, ok := h.restoreUploadUserID(c)
 	if !ok {
+		return
+	}
+	if _, _, ok := h.meBackupsGate(c); !ok {
 		return
 	}
 	ctx := c.Request.Context()

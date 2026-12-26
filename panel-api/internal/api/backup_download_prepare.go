@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
@@ -106,13 +107,38 @@ func downloadJobPreparable(job *models.BackupJob) (int, string) {
 	return 0, ""
 }
 
+// A prepare restores a whole backup to disk, so they are few: one per account
+// and two on the host at a time, and never two of the same job. In memory, so
+// a panel restart starts clean (the agent's own restore ends with its call).
+var (
+	prepareAccounts = hostreserve.NewKeyedSemaphore(1, 2)
+	prepareJobs     = hostreserve.NewKeyedSemaphore(1, 0)
+)
+
+// acquirePrepare takes the job's slot and the account's. ok=false means a
+// prepare is already running; release frees both.
+func acquirePrepare(accountKey, jobID string) (release func(), ok bool) {
+	relJob, ok := prepareJobs.TryAcquire(jobID)
+	if !ok {
+		return nil, false
+	}
+	relAcct, ok := prepareAccounts.TryAcquire(accountKey)
+	if !ok {
+		relJob()
+		return nil, false
+	}
+	return func() { relAcct(); relJob() }, true
+}
+
 // startDownloadPrepare kicks the detached materialize + records the outcome in
-// the job's marker. Idempotent-ish: a second prepare just re-materializes.
-func startDownloadPrepare(ag agent.AgentInterface, dests repository.BackupDestinationRepository, ssoKey *ssokey.Key, job *models.BackupJob) {
+// the job's marker. The caller holds the slots from acquirePrepare; release
+// frees them when the materialize ends.
+func startDownloadPrepare(ag agent.AgentInterface, dests repository.BackupDestinationRepository, ssoKey *ssokey.Key, job *models.BackupJob, release func()) {
 	marker := downloadPrepMarkerPath(job.ID)
 	writeDownloadPrepOutcome(marker, downloadPrepOutcome{Status: "preparing"})
 	jobID, snapID := job.ID, job.SnapshotID
 	go func() {
+		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 		defer cancel()
 		dest, destParams := materializeDest(ctx, dests, job)
@@ -167,7 +193,13 @@ func (h *backupHandler) downloadPrepare(c *gin.Context) {
 		c.JSON(code, gin.H{"error": msg})
 		return
 	}
-	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
+	// No per-account limit for an admin: the job id is the account key.
+	release, ok := acquirePrepare(job.ID, job.ID)
+	if !ok {
+		c.JSON(http.StatusConflict, gin.H{"error": "prepare_running"})
+		return
+	}
+	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job, release)
 	c.JSON(http.StatusAccepted, gin.H{"status": "preparing", "job_id": job.ID})
 }
 
@@ -196,7 +228,12 @@ func (h *meBackupHandler) downloadPrepare(c *gin.Context) {
 		c.JSON(code, gin.H{"error": msg})
 		return
 	}
-	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
+	release, ok := acquirePrepare(claims.UserID, job.ID)
+	if !ok {
+		c.JSON(http.StatusConflict, gin.H{"error": "prepare_running"})
+		return
+	}
+	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job, release)
 	c.JSON(http.StatusAccepted, gin.H{"status": "preparing", "job_id": job.ID})
 }
 
