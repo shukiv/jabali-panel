@@ -86,6 +86,73 @@ if [[ -z "$mk" || -z "$sso" ]] || ! (( mk < sso )); then
   bad "update.go must create the session folder before the sso.php install line"
 fi
 
+# --- A. sso.php fails closed when the folder is missing ------------------------
+sso=install/phpmyadmin/sso.php
+if [[ "$(grep -c 'session_save_path(' "$sso" || true)" != "1" ]]; then
+  bad "sso.php must call session_save_path() exactly once (no fallback path)"
+fi
+if ! grep -Eq '!\s*session_start\(\)' "$sso" || ! grep -q 'session_status() *!== *PHP_SESSION_ACTIVE' "$sso"; then
+  bad "sso.php must check the session_start() result and session_status() === PHP_SESSION_ACTIVE"
+fi
+if ! grep -q 'http_response_code(500)' "$sso"; then
+  bad "sso.php must send a 500 when the session cannot start"
+fi
+start_ln=$(grep -n 'session_start()' "$sso" | head -1 | cut -d: -f1 || true)
+write_ln=$(grep -n '\$_SESSION\[' "$sso" | head -1 | cut -d: -f1 || true)
+exit_ln=$(awk -v s="${start_ln:-0}" 'NR>=s && /(^|[^_a-z])exit(;|\()/ {print NR; exit}' "$sso" || true)
+if [[ -z "$start_ln" || -z "$write_ln" || -z "$exit_ln" ]] || ! (( start_ln <= exit_ln && exit_ln < write_ln )); then
+  bad "sso.php must exit after a failed session_start() and before the first \$_SESSION[ write (got ${start_ln:-?} / ${exit_ln:-?} / ${write_ln:-?})"
+fi
+
+if command -v php >/dev/null 2>&1; then
+  scratch=$(mktemp -d)
+  block=$(awk '/session_save_path\(/{on=1} on{print} on && /session_regenerate_id\(true\)/{exit}' "$sso")
+  count_sess() { { ls /tmp/sess_* /var/lib/php/sessions/sess_* "$scratch"/sess_* 2>/dev/null || true; } | wc -l; }
+  before=$(count_sess)
+  # Missing folder: must fail, reach nothing after the block, create no file.
+  code=${block//\/var\/lib\/jabali-pma\/sessions/$scratch/missing}
+  out=$(php -n -r "$code echo 'REACHED';" 2>/dev/null || true)
+  if [[ "$out" == *REACHED* ]]; then
+    bad "sso.php start block continued with a missing session folder"
+  fi
+  if [[ "$(count_sess)" != "$before" || -e "$scratch/missing" ]]; then
+    bad "sso.php start block wrote a session file or folder with a missing session folder"
+  fi
+  # Control: an existing folder must get through the same block.
+  mkdir -m 0700 "$scratch/ok"
+  code=${block//\/var\/lib\/jabali-pma\/sessions/$scratch/ok}
+  out=$(php -n -r "$code echo 'REACHED';" 2>/dev/null || true)
+  if [[ "$out" != *REACHED* ]]; then
+    bad "control: sso.php start block did not run with an existing session folder"
+  fi
+else
+  echo "NOTE: php not installed — skipping the missing-folder run of sso.php's start block"
+fi
+
+# --- B. the /tmp sweep in the pool function runs after the pool restart ------
+poolfn=$(awk '/^install_phpmyadmin_fpm_pool\(\)/{on=1} on{print} on && /^}/{exit}' install.sh)
+restart_ln=$(grep -n 'systemctl restart jabali-fpm@pma.service' <<<"$poolfn" | head -1 | cut -d: -f1 || true)
+psweep_ln=$(grep -n "find /tmp -maxdepth 1 -type f -name 'sess_\*' -user www-data -delete" <<<"$poolfn" | head -1 | cut -d: -f1 || true)
+if [[ -z "$restart_ln" || -z "$psweep_ln" ]] || ! (( psweep_ln > restart_ln )); then
+  bad "install_phpmyadmin_fpm_pool must sweep /tmp sess_* after restarting jabali-fpm@pma (got restart ${restart_ln:-?} / sweep ${psweep_ln:-?})"
+fi
+
+# --- C. parent folder root-owned, only sessions/ belongs to www-data ---------
+parent_re='^[[:space:]]*install -d -m 0755 -o root -g root /var/lib/jabali-pma$'
+sess_re='^[[:space:]]*install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions$'
+for fn in install_phpmyadmin install_phpmyadmin_fpm_pool; do
+  body=$(awk -v f="^${fn}\\\\(\\\\)" '$0 ~ f{on=1} on{print} on && /^}/{exit}' install.sh)
+  grep -Eq "$parent_re" <<<"$body" || bad "$fn must 'install -d -m 0755 -o root -g root /var/lib/jabali-pma'"
+  grep -Eq "$sess_re" <<<"$body"   || bad "$fn must 'install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions'"
+done
+if grep -E 'install -d .*www-data.* /var/lib/jabali-pma$' install.sh "$upd" >/dev/null; then
+  bad "/var/lib/jabali-pma itself must never be owned by or writable for www-data"
+fi
+if grep -E '^d +/var/lib/jabali-pma +' install.sh >/dev/null; then
+  bad "tmpfiles must not manage /var/lib/jabali-pma itself, only .../sessions"
+fi
+grep -q 'install -d -m 0755 -o root -g root /var/lib/jabali-pma; ' "$upd" || bad "update.go must create /var/lib/jabali-pma as root 0755"
+
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
