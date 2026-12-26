@@ -41,13 +41,7 @@ func newRowWritesFixture(t *testing.T, customer *models.User) *rowWritesFixture 
 		customer.ID:         customer,
 	}}}
 	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{users: users.users, packages: []string{rowWritesPackageID, rowWritesOtherPkgID}}}
-	var hits atomic.Int32
-	kratos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	t.Cleanup(kratos.Close)
-	return &rowWritesFixture{users: users, core: core, customer: customer, kratos: &hits,
+	return &rowWritesFixture{users: users, core: core, customer: customer, kratos: &atomic.Int32{},
 		mock: agent.NewMockClient().On("user.password", map[string]any{}).On("user.suspend", map[string]any{})}
 }
 
