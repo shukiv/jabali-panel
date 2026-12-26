@@ -70,6 +70,7 @@ The handler in `panel-api/internal/api/databases_admin_ops.go` is the adapter; t
 - **Root password alongside socket peer auth** — root has a password (so `mysql -uroot -p` from a console still works) plus socket peer auth (so the panel never sends it).
 - **No program execution from phpMyAdmin or Adminer** — their PHP pool (`jabali-pma`, user `www-data`) disables the command-exec functions, `putenv` and `mail`, so a flaw in either app cannot start programs that would read other sites' files. See [Security → AppArmor](security.md#apparmor).
 - **Own session folder** — phpMyAdmin and Adminer keep their sessions in `/var/lib/jabali-pma/sessions` (readable only by the pool's user, files older than an hour are removed), not in the shared `/tmp`. The update that introduced this signs out open phpMyAdmin sessions once; open it again from the panel.
+- **Logout ends the sign-in** — logging out of phpMyAdmin also ends the saved sign-in, so the browser's back button or an old tab cannot reopen the database; open phpMyAdmin again from the panel.
 - **Reconciler-converged tuning** — never edit `/etc/mysql/mariadb.conf.d/jabali.cnf` by hand; the reconciler will overwrite.
 
 ## CLI
