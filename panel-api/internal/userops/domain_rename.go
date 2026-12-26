@@ -313,8 +313,19 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	if pruneOldDir != "" {
 		reownParams["prune_empty_dir"] = pruneOldDir
 	}
-	if _, aerr := d.Agent.Call(ctx, "domain.reown", reownParams); aerr != nil {
+	// From the move on, a dropped request (browser reload, proxy timeout) must
+	// not stop the work half way: every later call ignores the caller's
+	// cancellation. Each agent call keeps its own timeout.
+	octx := context.WithoutCancel(ctx)
+	if _, aerr := d.Agent.Call(octx, "domain.reown", reownParams); aerr != nil {
 		return nil, renameErr("move_failed", "could not move the site files for %q: %v", oldName, aerr)
+	}
+	// A failure from here until the row is renamed puts the files back, so the
+	// row (old name, old docroot) and the files agree again. mailRenamed is set
+	// once the real mail rename succeeded: it is undone first.
+	mailRenamed := false
+	fail := func(e *RenameError) ([]string, error) {
+		return nil, rollbackRename(octx, d, e, oldName, newName, oldDocRoot, newDocRoot, int(*owner.LinuxUID), mailRenamed)
 	}
 
 	// 1b. Carry mail: rename the Stalwart registry Domain in place BEFORE the DB
@@ -325,27 +336,28 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     proceed; a conflict (racing another rename since the dry-run) refuses.
 	var mailWarnings []string
 	if mailInstalled {
-		if mailRaw, aerr := d.Agent.Call(ctx, "mail.domain.rename", map[string]any{
+		if mailRaw, aerr := d.Agent.Call(octx, "mail.domain.rename", map[string]any{
 			"old": oldName, "new": newName,
 		}); aerr != nil {
-			return nil, renameErr("mail_rename_failed", "could not carry mail to the new name for %q: %v", oldName, aerr)
+			return fail(renameErr("mail_rename_failed", "could not carry mail to the new name for %q: %v", oldName, aerr))
 		} else if st, w := mailRenameStatus(mailRaw); st == mailRenameConflict {
-			return nil, renameErr("mail_domain_conflict",
-				"%q already has mail configured in Stalwart — delete or migrate it before renaming %q into it", newName, oldName)
+			return fail(renameErr("mail_domain_conflict",
+				"%q already has mail configured in Stalwart — delete or migrate it before renaming %q into it", newName, oldName))
 		} else {
 			mailWarnings = w
+			mailRenamed = st == mailRenameRenamed
 		}
 	}
 
 	// 2. Rename the row (name + doc_root as a unit) — the authoritative flip.
-	//    Files already moved; a failure here is re-runnable (reown -> AlreadyDone
-	//    on the retry). No tombstone exists yet, so a failure can never leave the
+	//    Files already moved; a failure here puts them back (and mail, if it
+	//    was renamed). No tombstone exists yet, so a failure can never leave the
 	//    sweep tearing down a live domain.
-	if rerr := d.Domains.Rename(ctx, domain.ID, newName, newDocRoot); rerr != nil {
+	if rerr := d.Domains.Rename(octx, domain.ID, newName, newDocRoot); rerr != nil {
 		if errors.Is(rerr, repository.ErrConflict) {
-			return nil, renameErr("name_taken", "%q already exists", newName)
+			return fail(renameErr("name_taken", "%q already exists", newName))
 		}
-		return nil, renameErr("persist_failed", "could not rename %q: %v", oldName, rerr)
+		return fail(renameErr("persist_failed", "could not rename %q: %v", oldName, rerr))
 	}
 	domain.Name = newName
 	domain.DocRoot = newDocRoot
@@ -462,7 +474,35 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 
 // mail.domain.rename status values the panel branches on. Only "conflict" is a
 // refusal; renamed | already | not_in_registry all proceed.
-const mailRenameConflict = "conflict"
+const (
+	mailRenameConflict = "conflict"
+	mailRenameRenamed  = "renamed"
+)
+
+// rollbackRename undoes a rename that failed after the files moved: mail back
+// to the old name when it was already renamed (best-effort), then the files
+// back with the same verb. It returns orig, with a note added when the files
+// could not be moved back. The nested layout's old wrapper folder is made
+// again by the agent (owned by the owner, like a new docroot's).
+func rollbackRename(ctx context.Context, d Deps, orig *RenameError, oldName, newName, oldDocRoot, newDocRoot string, uid int, mailRenamed bool) error {
+	if mailRenamed {
+		if _, err := d.Agent.Call(ctx, "mail.domain.rename", map[string]any{"old": newName, "new": oldName}); err != nil && d.Log != nil {
+			d.Log.ErrorContext(ctx, "rename rollback: carrying mail back to the old name failed", "old", oldName, "new", newName, "err", err)
+		}
+	}
+	if _, err := d.Agent.Call(ctx, "domain.reown", map[string]any{
+		"old_doc_root": newDocRoot,
+		"new_doc_root": oldDocRoot,
+		"new_uid":      uid,
+	}); err != nil {
+		if d.Log != nil {
+			d.Log.ErrorContext(ctx, "rename rollback: moving the files back failed — manual move needed",
+				"domain", oldName, "files_at", newDocRoot, "expected_at", oldDocRoot, "err", err)
+		}
+		return &RenameError{Code: orig.Code, Message: fmt.Sprintf("%s (the site files are at %s and the domain needs a manual move back to %s: %v)", orig.Message, newDocRoot, oldDocRoot, err)}
+	}
+	return orig
+}
 
 // mailRenameStatus decodes a mail.domain.rename agent response into its status
 // and any best-effort warnings (e.g. a catch-all that could not be rewritten).
