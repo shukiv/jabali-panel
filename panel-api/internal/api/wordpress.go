@@ -58,6 +58,10 @@ type ApplicationHandlerConfig struct {
 	// RedisKeysRateLimit gates the tenant key listing (GH #2165), which also
 	// scans the shared keyspace. Optional; nil = no limit (tests).
 	RedisKeysRateLimit gin.HandlerFunc
+	// WarmupRateLimit gates starting a cache warm-up, which makes the agent
+	// fetch the tenant's own site. Wire from rl.StrictPerActor(); nil
+	// disables it (tests).
+	WarmupRateLimit gin.HandlerFunc
 	// CacheWarmupRuns persists warmup run records (JAB-95 Phase 3). Optional;
 	// nil disables run recording (warmup still runs).
 	CacheWarmupRuns repository.CacheWarmupRunRepository

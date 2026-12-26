@@ -73,6 +73,10 @@ func RegisterApplicationRoutes(g *gin.RouterGroup, cfg ApplicationHandlerConfig)
 	}
 	h := &applicationsHandler{cfg: cfg}
 	wp := &wordPressHandler{cfg: cfg}
+	warmupLimit := cfg.WarmupRateLimit
+	if warmupLimit == nil {
+		warmupLimit = func(c *gin.Context) { c.Next() }
+	}
 
 	g.GET("/applications/registry", h.registry)
 
@@ -86,11 +90,11 @@ func RegisterApplicationRoutes(g *gin.RouterGroup, cfg ApplicationHandlerConfig)
 	apps.PUT("/:id/cache", wp.cache)                     // GH #406: WP object cache + nginx page cache
 	apps.GET("/:id/cache-settings", wp.getCacheSettings) // GH #612/#616/#618
 	apps.PUT("/:id/cache-settings", wp.setCacheSettings)
-	apps.POST("/:id/cache-warmup", wp.cacheWarmup)   // GH #615
-	apps.GET("/:id/cache-warmup", wp.getCacheWarmup) // JAB-95 Phase 3: last warmup run
-	apps.GET("/cache-profiles", wp.cacheProfiles)    // GH #618
-	apps.GET("/:id/cache-stats", wp.cacheStats)      // GH #617
-	apps.GET("/:id/cache-health", wp.cacheHealth)    // JAB-11: per-install drift check
+	apps.POST("/:id/cache-warmup", warmupLimit, wp.cacheWarmup) // GH #615
+	apps.GET("/:id/cache-warmup", wp.getCacheWarmup)            // JAB-95 Phase 3: last warmup run
+	apps.GET("/cache-profiles", wp.cacheProfiles)               // GH #618
+	apps.GET("/:id/cache-stats", wp.cacheStats)                 // GH #617
+	apps.GET("/:id/cache-health", wp.cacheHealth)               // JAB-11: per-install drift check
 	// GH #617: admin cache overview — cache-enabled domains ranked by page-cache
 	// hit ratio so low-hit/noisy sites are visible.
 	adminCache := g.Group("/admin/cache")
