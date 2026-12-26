@@ -48,8 +48,14 @@ if [[ -z "$pool_path" || ":$basedir:" != *":$pool_path:"* ]]; then
   bad "open_basedir ('$basedir') does not list '$pool_path'"
 fi
 gc=$(sed -n 's/^php_value\[session\.gc_probability\] = *//p' <<<"$pool")
-if [[ ! "$gc" =~ ^[1-9][0-9]*$ ]]; then
-  bad "pool must set session.gc_probability to a non-zero value, got '${gc:-<none>}'"
+if [[ "$gc" != "1" ]]; then
+  bad "pool must set session.gc_probability to 1, got '${gc:-<none>}'"
+fi
+# gc_divisor 1 = collect on every session start, so expired sessions (they
+# hold database logins) go at the next sign-on, not at the daily tmpfiles run.
+gcdiv=$(sed -n 's/^php_value\[session\.gc_divisor\] = *//p' <<<"$pool")
+if [[ "$gcdiv" != "1" ]]; then
+  bad "pool must set session.gc_divisor to 1, got '${gcdiv:-<none>}'"
 fi
 
 # --- sso.php: new id before the first session write -----------------------
