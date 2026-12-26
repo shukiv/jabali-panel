@@ -162,3 +162,54 @@ func TestRotatePassword_UnverifiedAccountSkipsOSSyncWithWarning(t *testing.T) {
 		})
 	}
 }
+
+type relockAgent struct {
+	passwordOwnershipAgent
+	failLock bool
+}
+
+func (a *relockAgent) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if method == "user.suspend" && a.failLock {
+		a.calls = append(a.calls, method)
+		return nil, errors.New("usermod failed")
+	}
+	return a.passwordOwnershipAgent.Call(ctx, method, params)
+}
+
+func relockUser(suspended bool) *models.User {
+	kid, username, uid := "kratos-id", "alice", uint32(1010)
+	return &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid, LinuxUID: &uid, Suspended: suspended}
+}
+
+func TestRotatePassword_SuspendedAccountIsLockedAgain(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{}
+	deps.Agent = agent
+	if err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(agent.calls) != 2 || agent.calls[0] != "user.password" || agent.calls[1] != "user.suspend" {
+		t.Fatalf("agent calls=%v, want password then lock", agent.calls)
+	}
+}
+
+func TestRotatePassword_LockFailureIsAnError(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	deps.Agent = &relockAgent{failLock: true}
+	err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123")
+	if !errors.Is(err, ErrAgentRelock) {
+		t.Fatalf("err = %v, want ErrAgentRelock", err)
+	}
+}
+
+func TestRotatePassword_ActiveAccountIsNotLocked(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{}
+	deps.Agent = agent
+	if err := RotatePassword(context.Background(), deps, relockUser(false), "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(agent.calls) != 1 || agent.calls[0] != "user.password" {
+		t.Fatalf("agent calls=%v, want only the password call", agent.calls)
+	}
+}
