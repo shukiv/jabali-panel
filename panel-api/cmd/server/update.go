@@ -1094,6 +1094,8 @@ fi
 					// reach the host unless install.sh is re-run. Copy
 					// them now so update.go is the single-source refresh.
 					"if [ -d /opt/phpmyadmin/current ]; then "+
+					"  install -d -m 0755 -o root -g root /var/lib/jabali-pma; "+
+					"  install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions; "+
 					"  install -m 0640 -o root -g www-data "+repoDir+"/install/phpmyadmin/sso.php /opt/phpmyadmin/current/sso.php; "+
 					// Strip controluser/controlpass/controlhost/controlport
 					// from an existing config.inc.php. Earlier installs
