@@ -2,15 +2,15 @@ package migrate
 
 import "testing"
 
-// Imports and migration filters treat a name that cannot be given to a new
-// account as needing a new name.
-func TestIsReservedAccountRefusesServerNamesForImports(t *testing.T) {
-	for _, n := range []string{"pma", "docker", "staff", "ftp", "jabalix"} {
-		if !IsReservedAccount(n) {
-			t.Errorf("%q must need a new name on import", n)
+// A source account named like a server group is a real customer: the source
+// filter keeps it (the destination create refuses the name loudly).
+func TestIsReservedAccountKeepsSourceCustomersWithServerGroupNames(t *testing.T) {
+	for _, n := range []string{"staff", "ftp", "jabalishop"} {
+		if IsReservedAccount(n) {
+			t.Errorf("%q must not be skipped on a source server", n)
 		}
 	}
-	if IsReservedAccount("alice") {
-		t.Error("alice must be allowed")
+	if !IsReservedAccount("root") {
+		t.Error("root must stay skipped")
 	}
 }

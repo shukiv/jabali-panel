@@ -895,3 +895,29 @@ func TestDeleteCascade_AsyncContained_UnreadableRowCountsAsContainedEgress(t *te
 		t.Fatalf("tombstone containment = %+v, want egress and no mail names", c)
 	}
 }
+
+// A rename must hold the same name rules as account creation: reserved
+// server names are refused before the agent or the database is touched.
+func TestRenameUser_RefusesReservedNames(t *testing.T) {
+	for _, name := range []string{"pma", "docker", "jabalix", "staff"} {
+		t.Run(name, func(t *testing.T) {
+			users := &renameUsers{existing: map[string]*models.User{}}
+			doms := &renameDomains{}
+			ag := &renameAgent{}
+			d := Deps{Users: users, Domains: doms, Agent: ag}
+			rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+			target := baseTarget()
+
+			err := RenameUser(context.Background(), d, rd, target, name)
+			if !errors.Is(err, ErrInvalidUsername) {
+				t.Fatalf("err = %v, want ErrInvalidUsername", err)
+			}
+			if ag.called || users.renameCalled || doms.rewriteCalled {
+				t.Errorf("refused rename must not write: agent=%v user=%v docroots=%v", ag.called, users.renameCalled, doms.rewriteCalled)
+			}
+			if target.Username == nil || *target.Username != "alice" {
+				t.Errorf("row changed: %v", target.Username)
+			}
+		})
+	}
+}

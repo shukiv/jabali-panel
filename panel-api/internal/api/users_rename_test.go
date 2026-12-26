@@ -119,3 +119,16 @@ func TestRename_UserNotFound(t *testing.T) {
 func (r renameUsersRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func TestRename_ReservedNameIs400(t *testing.T) {
+	uid := uint32(1001)
+	target := &models.User{ID: "u1", Username: rsp("alice"), LinuxUID: &uid}
+	h := &userHandler{cfg: UserHandlerConfig{
+		Repo:  renameUsersRepo{byID: target},
+		Agent: renameStubAgent{},
+	}}
+	c, w := renameCtx(recentAdmin(), "u1", `{"new_username":"pma"}`)
+	h.rename(c)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "invalid_username")
+}
