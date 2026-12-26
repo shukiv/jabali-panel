@@ -8,7 +8,7 @@ Edit a domain via `/jabali-admin/domains/edit/:id` (admin) or `/jabali-panel/dom
 
 | Setting | What it does |
 |---|---|
-| **Domain name** | The vhost server_name (set at create time; rename = delete + recreate). |
+| **Domain name** | The vhost server_name, set at create time. **Rename** (experimental; the owner or an admin) renames the domain in place: its files, mailboxes and DKIM move to the new name, and a WordPress site URL is rewritten where possible. |
 | **PHP version** | Which Sury PHP-FPM pool the vhost passes `.php` to. Selected from the versions enabled on the host. |
 | **PHP settings** | Per-user (not per-domain) overrides; see PHP Settings. |
 | **SSL** | Enable Let's Encrypt for this domain (HTTP-01). Reconciler issues within ≤60 s and reloads nginx. |
@@ -26,6 +26,8 @@ Edit a domain via `/jabali-admin/domains/edit/:id` (admin) or `/jabali-panel/dom
 | **Web / Mail / DNS** | Each service is an **independent per-domain flag** — a domain can run any combination. Turning **Mail** on adds DKIM keys + MX hint + Stalwart Domain entry; **DNS** on manages the zone in PowerDNS; **Web** on builds the nginx vhost. |
 | **Statistics** | Requests and bandwidth per day and visitors by country for the last 7, 30 or 90 days, from the nightly access-log count (country only on hosts with CrowdSec's GeoLite2 database). Same tab for the admin (Edit Domain) and the tenant (Web Domain page); see [Domains (User) → Statistics](user/domains.md#statistics). |
 | **Reverse proxy** | Instead of serving files, proxy the domain to a local app on a chosen loopback port. Tenants pick the port through an SSRF-safe validator with an agent-side bind check; ports come from a shared loopback-port allocator so two tenants can't collide. The port can be changed later: **Change port** on the domain's Overview (admins: on the domain's page), or `jabali domain proxy-port <domain> <port>`. The new port goes through the same checks. |
+
+If a rename or an owner change fails after the site's files were moved, the panel moves the files back, so the domain keeps working under its old name or owner; a rename is not stopped half way when the browser tab is closed. If moving the files back fails too, the error names where the files are.
 
 **Keep a reverse-proxied app running.** The panel allocates the port and nginx
 proxies the domain to it, but the process listening on the port is the
