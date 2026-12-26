@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
-	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 type userRenameParams struct {
@@ -62,8 +61,8 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if p.OldUsername == p.NewUsername {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old and new username are identical"}
 	}
-	if accountguard.IsReservedNewAccountName(p.NewUsername) {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("the name %q is reserved for a server account", p.NewUsername)}
+	if aerr := checkNotReservedAccountName(p.NewUsername); aerr != nil {
+		return nil, aerr
 	}
 	newHome := "/home/" + p.NewUsername
 
@@ -87,7 +86,7 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// usermod -l keeps the account's own group named after the OLD name, so a
 	// group already called the new name belongs to something else.
-	if out, err := execCommandContext(ctx, "getent", "group", p.NewUsername).Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+	if _, exists := existingGroupGID(ctx, p.NewUsername); exists {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "the name is used by a server group"}
 	}
 

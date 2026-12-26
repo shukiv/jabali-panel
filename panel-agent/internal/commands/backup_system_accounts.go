@@ -269,6 +269,9 @@ func ensureLinuxUser(ctx context.Context, username string) error {
 	if err := execCommandContext(ctx, "id", username).Run(); err == nil {
 		return nil
 	}
+	if aerr := checkNewOSAccountName(ctx, username); aerr != nil {
+		return fmt.Errorf("account %q not created: %s", username, aerr.Message)
+	}
 	out, err := execCommandContext(ctx, "useradd", "-m", "-s", "/bin/bash", username).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("useradd %s: %w (output: %s)",
