@@ -10036,13 +10036,25 @@ NGINXEOF
     systemctl reload nginx 2>/dev/null || true
     _ok "Adminer sign-on plugin and nginx snippet in place"
   else
+    # install_adminer runs before the websocket map and panel vhost exist, so nginx -t
+    # can fail for other reasons: undo our snippet, re-test, and keep it unless it was the cause.
+    local keep
+    keep="$(mktemp "${snip_dir}/.jabali-adminer.new.XXXXXX")"
+    cp -p "${snip}" "${keep}"
     if [[ -n "${bak}" ]]; then
       mv -f "${bak}" "${snip}"
     else
       # The panel vhost hard-includes this path: leave an empty file, not a missing one.
       : > "${snip}"
     fi
-    _warn "nginx -t failed after the Adminer snippet update; the old snippet was kept (${snip})"
+    if nginx -t >/dev/null 2>&1; then
+      rm -f "${keep}"
+      _warn "the new Adminer nginx snippet failed nginx -t; the old one was kept (${snip})"
+    else
+      chmod 0644 "${keep}"
+      mv -f "${keep}" "${snip}"
+      _warn "nginx -t fails for another reason; the new Adminer snippet is in place and nginx was not reloaded (${snip})"
+    fi
   fi
 }
 
