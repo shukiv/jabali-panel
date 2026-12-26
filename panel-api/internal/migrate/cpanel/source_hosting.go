@@ -61,7 +61,7 @@ func readSourceZone(zonePath, domain string) (sourceZone, bool) {
 		switch r.Type {
 		case "NS":
 			if name == origin {
-				z.apexNS[hostKey(expandOwner(r.Content, zone.Origin))] = true
+				z.apexNS[hostKey(r.Content)] = true
 			}
 		case "MX":
 			z.mx = append(z.mx, hostKey(r.Content))

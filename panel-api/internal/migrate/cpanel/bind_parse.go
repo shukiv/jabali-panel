@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -71,7 +73,7 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 		if strings.HasPrefix(line, "$TTL") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				if v, err := strconv.Atoi(fields[1]); err == nil {
+				if v, ok := parseBindTTL(fields[1]); ok {
 					defaultTTL = v
 				}
 			}
@@ -85,7 +87,16 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 		lastOwner = owner
 
 		switch rrType {
-		case "A", "AAAA", "CNAME", "NS":
+		case "CNAME", "NS":
+			zone.Records = append(zone.Records, migrate.DNSRecord{
+				Name: expandOwner(owner, zone.Origin),
+				Type: rrType,
+				// A relative target ("www", "@") is in the zone, as for MX.
+				// PowerDNS would serve it as the top-level name "www.".
+				Content: expandTarget(rdata, zone.Origin),
+				TTL:     ttl,
+			})
+		case "A", "AAAA":
 			zone.Records = append(zone.Records, migrate.DNSRecord{
 				Name:    expandOwner(owner, zone.Origin),
 				Type:    rrType,
@@ -105,7 +116,7 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 				Type: "MX",
 				// A relative target ("10 mail") is in the zone; the panel
 				// stores MX targets as full names.
-				Content: expandOwner(fields[1], zone.Origin),
+				Content: expandTarget(fields[1], zone.Origin),
 				TTL:     ttl,
 				Prio:    prio,
 			})
@@ -113,9 +124,8 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 			zone.Records = append(zone.Records, migrate.DNSRecord{
 				Name: expandOwner(owner, zone.Origin),
 				Type: "TXT",
-				// Strip surrounding quotes from each string token
-				// then join with spaces — BIND multi-string TXT
-				// renders as "abc" "def" → content "abc def".
+				// The strings of a split TXT are one value:
+				// "abc" "def" → content "abcdef".
 				Content: unquoteTXT(rdata),
 				TTL:     ttl,
 			})
@@ -131,7 +141,7 @@ func ParseBINDZone(r io.Reader, defaultOrigin string) (zone migrate.DNSZoneSpec,
 			// content (with prio=0) makes pdns serve a malformed SRV that doesn't
 			// resolve. Split it out like MX above.
 			prio, _ := strconv.Atoi(fields[0])
-			target := strings.TrimSuffix(fields[3], ".")
+			target := expandTarget(fields[3], zone.Origin)
 			content := fields[1] + " " + fields[2] + " " + target
 			zone.Records = append(zone.Records, migrate.DNSRecord{
 				Name:    expandOwner(owner, zone.Origin),
@@ -178,25 +188,25 @@ func foldParens(r io.Reader) ([]string, error) {
 	var sb strings.Builder
 	depth := 0
 	for scanner.Scan() {
-		line := scanner.Text()
-		// Track paren depth ignoring quoted runs.
-		inQuote := false
-		for _, r := range line {
-			switch r {
-			case '"':
-				inQuote = !inQuote
+		// A comment ends with its line, so it goes before lines are joined.
+		line := stripCommentLite(scanner.Text())
+		// Parens outside quotes only group lines, and the consumer doesn't
+		// need them. Inside quotes they are part of the value.
+		buf := []byte(line)
+		scanUnquoted(line, func(i int, c byte) bool {
+			switch c {
 			case '(':
-				if !inQuote {
-					depth++
-				}
+				depth++
+				buf[i] = ' '
 			case ')':
-				if !inQuote && depth > 0 {
+				if depth > 0 {
 					depth--
 				}
+				buf[i] = ' '
 			}
-		}
-		// Strip the literal parens since the consumer doesn't need them.
-		clean := strings.NewReplacer("(", " ", ")", " ").Replace(line)
+			return true
+		})
+		clean := string(buf)
 		if depth > 0 {
 			sb.WriteString(clean)
 			sb.WriteByte(' ')
@@ -221,22 +231,56 @@ func foldParens(r io.Reader) ([]string, error) {
 	return out, nil
 }
 
+// scanUnquoted calls f for each byte of s outside double quotes, until f
+// returns false. A backslash takes the special meaning from the next character.
+func scanUnquoted(s string, f func(i int, c byte) bool) {
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\':
+			i++
+		case s[i] == '"':
+			inQuote = !inQuote
+		case !inQuote && !f(i, s[i]):
+			return
+		}
+	}
+}
+
 // stripCommentLite removes a trailing `;` comment if it isn't
 // inside a quoted string. BIND comments start with ';' anywhere
 // to end-of-line.
 func stripCommentLite(s string) string {
-	inQuote := false
-	for i, r := range s {
-		switch r {
-		case '"':
-			inQuote = !inQuote
-		case ';':
-			if !inQuote {
-				return s[:i]
-			}
+	end := len(s)
+	scanUnquoted(s, func(i int, c byte) bool {
+		if c == ';' {
+			end = i
+			return false
+		}
+		return true
+	})
+	return s[:end]
+}
+
+// bindTTLRE is a TTL in seconds ("3600") or with units ("1h30m").
+var bindTTLRE = regexp.MustCompile(`^(?:[0-9]{1,9}|(?:[0-9]{1,6}[smhdwSMHDW])+)$`)
+
+// parseBindTTL reads a TTL as BIND does and reports whether s is one.
+func parseBindTTL(s string) (int, bool) {
+	if !bindTTLRE.MatchString(s) {
+		return 0, false
+	}
+	units := map[byte]int{'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800}
+	total, n := 0, 0
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= '0' && c <= '9' {
+			n = n*10 + int(c-'0')
+		} else {
+			total += n * units[c|0x20]
+			n = 0
 		}
 	}
-	return s
+	return total + n, true
 }
 
 // splitBindLine cracks one BIND record line into (owner, ttl,
@@ -249,40 +293,42 @@ func stripCommentLite(s string) string {
 //	<ttl?> IN <type> <rdata...>             (owner = lastOwner)
 //	<owner> <ttl?> <type> <rdata...>        (no class — IN implied)
 //
+// TTL and class may come in either order. rdata is the rest of the line as it
+// is written, so the spaces in a quoted TXT survive.
+//
 // Returns ok=false when the line doesn't parse to those.
 func splitBindLine(line, lastOwner string, defaultTTL int) (owner string, ttl int, rrType, rdata string, ok bool) {
 	leadingWS := len(line) > 0 && (line[0] == ' ' || line[0] == '\t')
-	fields := strings.Fields(line)
-	if len(fields) < 3 {
-		return "", 0, "", "", false
+	rest := line
+	next := func() string {
+		rest = strings.TrimLeft(rest, " \t")
+		field := rest
+		if i := strings.IndexAny(rest, " \t"); i >= 0 {
+			field = rest[:i]
+		}
+		rest = rest[len(field):]
+		return field
 	}
-	idx := 0
-	if leadingWS {
-		owner = lastOwner
-	} else {
-		owner = fields[idx]
-		idx++
+	owner = lastOwner
+	if !leadingWS {
+		owner = next()
 	}
 	ttl = defaultTTL
-	if idx < len(fields) {
-		if v, err := strconv.Atoi(fields[idx]); err == nil {
-			ttl = v
-			idx++
+	field := next()
+	for hasTTL, hasClass := false, false; ; field = next() {
+		if v, isTTL := parseBindTTL(field); isTTL && !hasTTL {
+			ttl, hasTTL = v, true
+		} else if strings.EqualFold(field, "IN") && !hasClass {
+			hasClass = true
+		} else {
+			break
 		}
 	}
-	// Class — skip "IN" / "in" if present.
-	if idx < len(fields) && strings.EqualFold(fields[idx], "IN") {
-		idx++
-	}
-	if idx >= len(fields) {
+	rrType = strings.ToUpper(field)
+	rdata = strings.TrimSpace(rest)
+	if rrType == "" || rdata == "" {
 		return "", 0, "", "", false
 	}
-	rrType = strings.ToUpper(fields[idx])
-	idx++
-	if idx >= len(fields) {
-		return "", 0, "", "", false
-	}
-	rdata = strings.TrimSpace(strings.Join(fields[idx:], " "))
 	return owner, ttl, rrType, rdata, true
 }
 
@@ -305,28 +351,56 @@ func expandOwner(owner, origin string) string {
 	return owner + "." + origin
 }
 
-// unquoteTXT strips surrounding double-quotes off each token in
-// the rdata + folds multi-string TXT (`"abc" "def"`) into
-// "abc def" preserving the space separator between tokens but
-// dropping the quote literals.
+// expandTarget resolves the host name a record points at, like expandOwner.
+// "." alone means "no such service" (RFC 7505 for MX, RFC 2782 for SRV) and
+// stays: PowerDNS answers SERVFAIL for an empty target.
+func expandTarget(target, origin string) string {
+	if target = strings.TrimSpace(target); target == "." {
+		return target
+	}
+	return expandOwner(target, origin)
+}
+
+// unquoteTXT returns the value of a TXT record's rdata: the quoted strings
+// joined, without the quotes and with their escapes resolved (some panels
+// write "v=DMARC1\; p=none"). A value that itself holds a quote or a
+// backslash comes back quoted again: PowerDNS needs those escaped.
 func unquoteTXT(rdata string) string {
 	rdata = strings.TrimSpace(rdata)
 	if !strings.Contains(rdata, "\"") {
 		return rdata
 	}
-	var out strings.Builder
+	var out []byte
 	inQuote := false
-	for _, r := range rdata {
-		switch r {
-		case '"':
+	for i := 0; i < len(rdata); i++ {
+		c := rdata[i]
+		switch {
+		case c == '"':
 			inQuote = !inQuote
-		default:
-			if inQuote {
-				out.WriteRune(r)
+			continue
+		case c == '\\' && i+3 < len(rdata) && isDigits(rdata[i+1:i+4]):
+			// \DDD is a byte in decimal.
+			if n, _ := strconv.Atoi(rdata[i+1 : i+4]); n < 256 {
+				c = byte(n)
 			}
+			i += 3
+		case c == '\\' && i+1 < len(rdata):
+			i++
+			c = rdata[i]
+		}
+		if inQuote {
+			out = append(out, c)
 		}
 	}
-	return out.String()
+	value := string(out)
+	if strings.ContainsAny(value, "\"\\") {
+		return dnscompile.QuoteTXT(value)
+	}
+	return value
+}
+
+func isDigits(s string) bool {
+	return strings.Trim(s, "0123456789") == ""
 }
 
 // ImportDNSResult is returned to the restore-stage caller.
