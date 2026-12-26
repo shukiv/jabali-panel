@@ -34,7 +34,7 @@ Use for: human-attention-needed alerts in real time.
 
 The panel has no `/metrics` endpoint and no Prometheus exporter. An external
 monitor polls the endpoints in [Health Monitor](health-monitor.md):
-`GET /health` and `GET /health/agent` (no sign-in), and the automation
+`GET /health` and `GET /health/agent` (no sign-in; both answer the public with the status only, and the agent detail is for local callers), and the automation
 endpoints `GET /api/v1/automation/status` (scope `read:status`) and
 `GET /api/v1/automation/server-status` (scope `read:metrics`).
 
