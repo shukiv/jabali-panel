@@ -28,6 +28,10 @@ func Compile(d *models.Domain) string {
 	for _, r := range rules {
 		switch r.Type {
 		case "custom_header":
+			if !ValidHeaderName(r.Name) {
+				slog.Error("nginx custom header rule skipped: invalid header name", "domain", d.Name)
+				continue
+			}
 			alwaysSuffix := ""
 			if r.Always != nil && *r.Always {
 				alwaysSuffix = " always"

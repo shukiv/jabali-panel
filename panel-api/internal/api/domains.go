@@ -1900,19 +1900,6 @@ const (
 	tenantDirectivesMaxLines = 64
 )
 
-// tenantRawAllowedDirectives — the only directives a tenant may use raw. All are
-// response-shaping and non-routing: they cannot SSRF, redirect, or disclose
-// files. return/rewrite (redirects already exist as typed rules + redirect_all_to;
-// raw return can preempt /.well-known/acme-challenge and open-redirect via $vars),
-// error_page (the template already sets it at server scope — a tenant copy
-// duplicates it), gzip (NginxSafeOptions already emits it — duplicate → nginx -t
-// fails), and location/proxy_pass/root/fastcgi_param are all excluded by design.
-var tenantRawAllowedDirectives = map[string]struct{}{
-	"add_header": {},
-	"expires":    {},
-	"etag":       {},
-}
-
 // tenantHeaderNameRe — a conservative HTTP response-header field-name charset.
 var tenantHeaderNameRe = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
@@ -1948,40 +1935,37 @@ func ValidateNginxDirectivesTenant(directives string) string {
 	if strings.ContainsAny(directives, "{}") {
 		return "advanced directives may not contain blocks ({ })"
 	}
-	// Reject backslashes outright. Our quote tracking (countUnquotedSemicolons /
-	// splitNginxArgs) is a naive per-character toggle, but nginx's real
-	// tokenizer treats \" and \\ as escapes (mirrored by this codebase's own
-	// nginxrules.quoteNginxString). So an input like `add_header X "abc\"def;`
-	// looks string-closed to us — one trailing unquoted ';' — yet stays open in
-	// nginx, swallowing the following config (e.g. the rate-limit directives) or
-	// failing nginx -t. None of add_header / expires / etag's legitimate values
-	// need a backslash, so ban it and keep the grammar exhaustive.
+	// Backslashes are refused: nginx treats \" and \\ as escapes and none of
+	// add_header / expires / etag needs one.
 	if strings.ContainsRune(directives, '\\') {
 		return "advanced directives may not contain a backslash"
 	}
-	return scanNginxDirectives(directives, checkTenantDirective)
+	// One statement per line, read by the same rules nginx uses, so a quote
+	// inside a bare word cannot hide a second statement from this check.
+	for i, line := range strings.Split(directives, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		tokens, err := nginxrules.SplitStatement(line)
+		if err != nil {
+			return fmt.Sprintf("advanced directives: line %d: %v", i+1, err)
+		}
+		if msg := checkTenantStatement(tokens); msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
-// checkTenantDirective is the per-line check for the tenant grammar. cleaned is
-// the comment-stripped, trimmed line; directive is its lowercased first token.
-func checkTenantDirective(directive, cleaned string) string {
-	// Enforce exactly one complete statement per line: one UNQUOTED ';' and it
-	// must be the final character. This is what makes the shared scanner's
-	// first-token-only check sound for the tenant path — a second statement on
-	// the same line (e.g. a hidden proxy_pass) is rejected outright. The ';'
-	// counter is quote-aware because header values legitimately contain ';'
-	// (CSP, Link).
-	semis, balanced := countUnquotedSemicolons(cleaned)
-	if !balanced {
-		return "advanced directives: unbalanced quotes"
-	}
-	if semis != 1 || !strings.HasSuffix(cleaned, ";") {
-		return "advanced directives: each line must be a single statement ending in ';'"
-	}
-	if _, ok := tenantRawAllowedDirectives[directive]; !ok {
+// checkTenantStatement is the per-statement check for the tenant grammar;
+// tokens come from nginxrules.SplitStatement.
+func checkTenantStatement(tokens []string) string {
+	directive := strings.ToLower(tokens[0])
+	if _, ok := nginxrules.TenantRawDirectives[directive]; !ok {
 		return "advanced directives: '" + directive + "' is not allowed (only add_header, expires, etag)"
 	}
-	args := splitNginxArgs(cleaned) // quote-aware tokens after the directive name
+	args := tokens[1:]
 	switch directive {
 	case "add_header":
 		// add_header <name> <value> [always];
@@ -2012,72 +1996,6 @@ func checkTenantDirective(directive, cleaned string) string {
 		}
 	}
 	return ""
-}
-
-// countUnquotedSemicolons counts ';' that fall outside single/double quotes and
-// reports whether the quotes in the line are balanced. Mirrors countBraces'
-// quote handling so a ';' inside a header value (CSP, Link) is not counted.
-func countUnquotedSemicolons(line string) (count int, balanced bool) {
-	inSingle, inDouble := false, false
-	for _, ch := range line {
-		switch ch {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
-		case ';':
-			if !inSingle && !inDouble {
-				count++
-			}
-		}
-	}
-	return count, !inSingle && !inDouble
-}
-
-// splitNginxArgs returns the quote-aware argument tokens of a directive line
-// (everything after the first token), with a single trailing unquoted ';'
-// dropped and surrounding quotes stripped from each token. A quoted value keeps
-// its inner spaces as one token: `add_header CSP "a b" always;` -> ["CSP", "a b",
-// "always"]. Unlike nginxDirectiveArgs it is quote-aware for spaces and does not
-// lowercase (header names/values are case-preserving).
-func splitNginxArgs(cleaned string) []string {
-	// Drop the single trailing ';' (countUnquotedSemicolons already guaranteed
-	// exactly one, unquoted, at the end).
-	s := strings.TrimSuffix(strings.TrimSpace(cleaned), ";")
-	var tokens []string
-	var cur strings.Builder
-	inSingle, inDouble, has := false, false, false
-	flush := func() {
-		if has {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
-			has = false
-		}
-	}
-	for _, ch := range s {
-		switch {
-		case ch == '\'' && !inDouble:
-			inSingle = !inSingle
-			has = true
-		case ch == '"' && !inSingle:
-			inDouble = !inDouble
-			has = true
-		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
-			flush()
-		default:
-			cur.WriteRune(ch)
-			has = true
-		}
-	}
-	flush()
-	if len(tokens) == 0 {
-		return nil
-	}
-	return tokens[1:] // drop the directive name
 }
 
 // scanNginxDirectives runs the structural safety checks shared by both nginx
@@ -2383,11 +2301,10 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			if r.Value == "" {
 				return fmt.Errorf("rule %d: header value required", i)
 			}
-			// Name renders UNQUOTED into `add_header <name> <value>;`. The
-			// separators (space/tab/CR/LF/`:`/`;`) already can't appear; also
-			// reject `{`/`}`/`#`/`"`/`\` so a name can neither open a block nor
-			// comment out the rest of the line and break `nginx -t`.
-			if strings.ContainsAny(r.Name, " \t\n\r:;{}#\"\\") {
+			// Name renders UNQUOTED into `add_header <name> <value>;`, so only
+			// plain HTTP token characters are allowed (no quote, space, `;`,
+			// braces, `#`, `$`, backslash).
+			if !nginxrules.ValidHeaderName(r.Name) {
 				return fmt.Errorf("rule %d: invalid chars in header name", i)
 			}
 		case "rewrite":

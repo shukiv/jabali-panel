@@ -2936,10 +2936,18 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// raw-directive surface. They render into the same server block as the
 	// admin directives and the safe options.
 	if domain.NginxTenantDirectives != nil && *domain.NginxTenantDirectives != "" {
-		if cust != "" && !strings.HasSuffix(cust, "\n") {
-			cust += "\n"
+		// Re-read the stored text and render it in canonical form; a row
+		// that no longer passes (written before the stricter reader) adds
+		// nothing, so no tenant text reaches the vhost unchecked.
+		canon, err := nginxrules.CanonicalTenantDirectives(*domain.NginxTenantDirectives)
+		if err != nil {
+			r.log.Error("tenant nginx directives not rendered", "domain", domain.Name, "reason", err.Error())
+		} else if canon != "" {
+			if cust != "" && !strings.HasSuffix(cust, "\n") {
+				cust += "\n"
+			}
+			cust += canon
 		}
-		cust += *domain.NginxTenantDirectives
 	}
 	params["custom_directives"] = cust
 
