@@ -581,6 +581,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 		deps.SnuffleupagusReconciler = &reconciler.SnuffleupagusReconciler{
 			Repo:  snufRepo,
 			Agent: sharedAgent,
+			Users: userRepo,
+			Pools: phpPoolRepo,
+		}
+		if deps.NotificationQueue != nil {
+			deps.SnuffleupagusReconciler.Notify = deps.NotificationQueue
 		}
 		// Boot-time render: if DB mode != off and active.rules SHA differs
 		// from last_applied_sha256, the reconciler writes the bundle and

@@ -135,7 +135,7 @@ func runFPMConfigTest(ctx context.Context, slug string) error {
 	}
 	// The test runs as the account the unit's User= names, as the master does:
 	// it opens the log files the config names, and must not do that as root.
-	owner, err := fpmOwnerLookup(usernameForSlug(slug))
+	owner, err := fpmOwnerLookup(fpmPoolOSUser(slug))
 	if err != nil {
 		return fmt.Errorf("pool user of %s: %w", slug, err)
 	}

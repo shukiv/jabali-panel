@@ -21,6 +21,22 @@ var systemReservedFPMSlugs = map[string]bool{
 	"pma": true,
 }
 
+// systemFPMPoolOSUser is the OS account a system pool's unit runs as (its
+// slice.conf drop-in in install.sh: User=www-data). The system pools have no
+// account of their own.
+var systemFPMPoolOSUser = map[string]string{
+	"pma": "www-data",
+}
+
+// fpmPoolOSUser is the OS account the master of slug runs as: the fixed account
+// of a system pool, else the pool's owner.
+func fpmPoolOSUser(slug string) string {
+	if u, ok := systemFPMPoolOSUser[slug]; ok {
+		return u
+	}
+	return usernameForSlug(slug)
+}
+
 // poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
 // username: usernames cannot contain "-" or "." (phpPoolUsernameRegex), so the
 // split is unambiguous. An optional "-php<X.Y>" is a versioned master; an

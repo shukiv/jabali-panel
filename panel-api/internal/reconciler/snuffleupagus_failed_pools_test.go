@@ -68,7 +68,7 @@ func newSnufFixture(t *testing.T, response any) *snufFixture {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	prev := snufActiveRulesPath
-	snufActiveRulesPath = filepath.Join(dir, "active.rules")
+	snufActiveRulesPath = filepath.Join(t.TempDir(), "active.rules")
 	t.Cleanup(func() { snufActiveRulesPath = prev })
 
 	alice, bob := "alice", "bob"

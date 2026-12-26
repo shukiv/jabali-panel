@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -178,7 +179,17 @@ func snuffleupagusStatusHandler(ctx context.Context, _ json.RawMessage) (any, er
 
 type snuffleupagusReloadResponse struct {
 	Pools []snuffleupagusPoolReloadResult `json:"pools"`
+	// Failed counts the pools whose gate or reload failed.
+	Failed int `json:"failed"`
 }
+
+// snuffleupagusPoolsFailedError is the reload handler's error when some pools
+// failed; the response lists them. The rules apply does not return it: the
+// rules file is written, and the panel records the pools that stayed on the old
+// rules.
+type snuffleupagusPoolsFailedError struct{ msg string }
+
+func (e *snuffleupagusPoolsFailedError) Error() string { return e.msg }
 
 type snuffleupagusPoolReloadResult struct {
 	Unit   string `json:"unit"`
@@ -244,7 +255,8 @@ func snuffleupagusReloadHandler(ctx context.Context, _ json.RawMessage) (any, er
 	// otherwise report the new policy as applied. Surface it as an error so the
 	// apply is not marked successful on a partial reload.
 	if len(failed) > 0 {
-		return resp, fmt.Errorf("%d of %d PHP-FPM pool reload(s) failed — PHP Defense may be stale on: %s", len(failed), len(units), strings.Join(failed, ", "))
+		resp.Failed = len(failed)
+		return resp, &snuffleupagusPoolsFailedError{msg: fmt.Sprintf("%d of %d PHP-FPM pool reload(s) failed — PHP Defense may be stale on: %s", len(failed), len(units), strings.Join(failed, ", "))}
 	}
 	return resp, nil
 }
@@ -258,7 +270,9 @@ type snuffleupagusApplyParams struct {
 }
 
 type snuffleupagusApplyResponse struct {
-	Sha256 string                          `json:"sha256"`
+	Sha256 string `json:"sha256"`
+	// Failed counts the pools that stayed on the old rules.
+	Failed int                             `json:"failed"`
 	Pools  []snuffleupagusPoolReloadResult `json:"pools"`
 }
 
@@ -310,12 +324,19 @@ func snuffleupagusApplyHandler(ctx context.Context, raw json.RawMessage) (any, e
 	// rule change reaches them too. A copy that could not be rebuilt is stale,
 	// so the apply must not report success (same reasoning as GH #707 below).
 	regenErr := regeneratePoolPHPDefenseRules()
-	// GH #707: propagate the reload failure. The rules file is written, but if
-	// the FPM pools did not reload they are serving STALE rules — the apply must
-	// NOT report success, or the DB/UI claim a policy that is not live.
+	// GH #707: a pool that did not reload serves STALE rules. The response says
+	// which (Failed, Pools); the panel marks those pools, so the DB/UI do not
+	// claim a policy that is not live.
 	reload, reloadErr := snuffleupagusReloadHandler(ctx, nil)
 	if r, ok := reload.(snuffleupagusReloadResponse); ok {
-		resp.Pools = r.Pools
+		resp.Pools, resp.Failed = r.Pools, r.Failed
+	}
+	// The rules file is written: pools that failed their gate or reload are in
+	// the response, not an error, so the panel records the new SHA and does not
+	// push to every pool again. Anything else stays an error.
+	var poolsFailed *snuffleupagusPoolsFailedError
+	if errors.As(reloadErr, &poolsFailed) {
+		reloadErr = nil
 	}
 	return resp, snuffleupagusApplyErr(reloadErr, regenErr)
 }
