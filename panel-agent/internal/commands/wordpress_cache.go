@@ -200,7 +200,7 @@ func wordpressCacheSetHandler(ctx context.Context, raw json.RawMessage) (any, er
 	// no longer depends on a full installer run. Idempotent + best-effort.
 	ensureRedisSocketGroupAccess(ctx, socket)
 	// Best-effort: a missing/!active fpm master (e.g. CLI-only install) isn't fatal.
-	_ = execCommandContext(ctx, "systemctl", "restart", "jabali-fpm@"+p.OSUser+".service").Run()
+	gatedPoolMasterVerb(ctx, p.OSUser, "restart")
 
 	// 4. Activate + enable (drop-ins + WP_CACHE), as the tenant.
 	if out, err := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "plugin", "activate", "jabali-cache"); err != nil {

@@ -68,11 +68,11 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	systemPool := accountguard.IsSystemFPMSlug(p.Username)
 
 	if !systemPool {
-		// Stop FPM service (ignore "not loaded" errors)
-		_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
-
-		// Disable FPM service (ignore "not enabled" errors)
-		_, _, _ = runCmdFn(ctx, "systemctl", "disable", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+		// Stop and disable the default pool's FPM master together with the
+		// sockets systemd holds for it, and remove their units: the slice stop
+		// below does not reach socket units, and traffic on a socket left
+		// listening would start the master again.
+		stopPoolUnits(ctx, runCmdFn, p.Username)
 	}
 
 	// JAB-263 phase D: cut any FTPS worker the pam_exec hook placed in this

@@ -49,7 +49,7 @@ func TestRestartOrReloadUserFPM_FullSliceNamesMaxTasks(t *testing.T) {
 		"restart": failWith(systemctlResourcesMsg),
 		"show":    showProps("Slice=jabali-user-bob.slice", "TasksCurrent=21", "TasksMax=20"),
 	})
-	err := restartOrReloadUserFPM(context.Background(), "bob-php8.3", "8.3", "8.4")
+	err := restartOrReloadUserFPM(context.Background(), "bob-php8.3", true)
 	if err == nil || !strings.Contains(err.Error(), "Max tasks limit (21 of 20 in use)") {
 		t.Fatalf("restart error must name the Max tasks limit, got %v", err)
 	}
@@ -64,7 +64,7 @@ func TestRestartOrReloadUserFPM_ReloadFullSliceNamesMaxTasks(t *testing.T) {
 		"is-active": "exit 0",
 		"show":      showProps("Slice=jabali-user-bob.slice", "TasksCurrent=21", "TasksMax=20"),
 	})
-	err := restartOrReloadUserFPM(context.Background(), "bob", "8.4", "8.4")
+	err := restartOrReloadUserFPM(context.Background(), "bob", false)
 	if err == nil || !strings.Contains(err.Error(), "Max tasks limit (21 of 20 in use)") {
 		t.Fatalf("reload error must name the Max tasks limit, got %v", err)
 	}

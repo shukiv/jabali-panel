@@ -229,3 +229,49 @@ func TestVersionSupportValidation(t *testing.T) {
 	assert.False(t, isVersionSupported("5.6"))
 	assert.False(t, isVersionSupported("9.0"))
 }
+
+// A newly installed php-fpm package's tmpfiles entry would give /run/php to
+// www-data again at the next boot: the agent writes the same override that
+// install.sh writes for the versions present at install time.
+func TestWriteRunPHPTmpfilesOverride(t *testing.T) {
+	prev := phpTmpfilesOverrideDir
+	phpTmpfilesOverrideDir = filepath.Join(t.TempDir(), "tmpfiles.d")
+	t.Cleanup(func() { phpTmpfilesOverrideDir = prev })
+
+	require.NoError(t, writeRunPHPTmpfilesOverride("8.4"))
+	path := filepath.Join(phpTmpfilesOverrideDir, "php8.4-fpm.conf")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(b), "\nd /run/php 0755 root root -\n"), "override:\n%s", b)
+	assert.True(t, strings.HasPrefix(string(b), "# Managed by jabali."), "uninstall finds it by this line:\n%s", b)
+	fi, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o644), fi.Mode().Perm())
+
+	require.NoError(t, os.WriteFile(path, []byte("d /run/php 2770 www-data www-data -\n"), 0o644))
+	require.NoError(t, writeRunPHPTmpfilesOverride("8.4"))
+	b, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, runPHPTmpfilesOverride, string(b), "a changed override is put back")
+
+	for _, bad := range []string{"", "8", "8.4/../x", "../8.4", "8.4 "} {
+		assert.Error(t, writeRunPHPTmpfilesOverride(bad), "version %q", bad)
+	}
+	entries, err := os.ReadDir(phpTmpfilesOverrideDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+}
+
+// The override is in place before apt installs the package, so a boot
+// between the install and the next agent start already uses it.
+func TestPHPVersionInstallWritesTmpfilesOverrideBeforeApt(t *testing.T) {
+	b, err := os.ReadFile("php_version_install.go")
+	require.NoError(t, err)
+	src := string(b)
+	handler := src[strings.Index(src, "func phpVersionInstallHandler("):]
+	mask := strings.Index(handler, "preMaskFPMService(p.Version)")
+	override := strings.Index(handler, "writeRunPHPTmpfilesOverride(p.Version)")
+	apt := strings.Index(handler, "installPackages(pkgs)")
+	require.True(t, mask >= 0 && override >= 0 && apt >= 0, "handler calls not found")
+	assert.True(t, mask < override && override < apt, "order: mask=%d override=%d apt=%d", mask, override, apt)
+}

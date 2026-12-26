@@ -306,15 +306,21 @@ func systemctlDetail(out []byte) string {
 	return " (" + line + ")"
 }
 
-// restartOrReloadUserFPM handles per-user FPM service restart/reload.
-// If oldVersion == newVersion (and not empty), attempts reload via USR2.
-// If the reload fails (unit not loaded/inactive), falls back to restart.
-// On version change or first-time apply, does full restart.
-// Also enables the service for auto-start on boot.
-func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, newVersion string) error {
+// restartOrReloadUserFPM restarts or reloads the slug's FPM master. Without
+// restart it reloads (USR2); if the reload fails because the unit is not
+// loaded or not active, it restarts. Also enables the service for auto-start
+// on boot. A master that must get a socket it does not hold yet needs the
+// restart: a reload re-executes php-fpm with only the sockets it holds.
+func restartOrReloadUserFPM(ctx context.Context, username string, restart bool) error {
 	// Skip systemctl operations in test environments.
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") != "" {
 		return nil
+	}
+
+	// The pool's config test first (php_pool_conftest.go): a pool that fails
+	// it is not started, and a running master is left as it is.
+	if err := gateFPMStart(ctx, username); err != nil {
+		return err
 	}
 
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
@@ -325,9 +331,11 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 	// leave it failed, the sites' PHP down (GH #2698). So clear it first, for
 	// every master. It fails harmlessly for a unit systemd hasn't loaded yet.
 	_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
+	// Its socket units likewise (a trigger limit hit while the master was
+	// down): the start of the master starts them again.
+	resetFailedPoolSockets(ctx, username)
 
-	// Try reload if versions match and oldVersion is not empty.
-	if oldVersion == newVersion && oldVersion != "" {
+	if !restart {
 		reloadCmd := execCommandContext(ctx, "systemctl", "reload", serviceName)
 		if out, err := reloadCmd.CombinedOutput(); err != nil {
 			// Reload failed; check if unit is not loaded or inactive, then restart.
@@ -348,7 +356,7 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 		}
 	}
 
-	// Restart (version changed or first-time apply).
+	// Restart.
 	restartCmd := execCommandContext(ctx, "systemctl", "restart", serviceName)
 	if out, err := restartCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to restart %s: %w%s%s", serviceName, err, systemctlDetail(out), tasksLimitSuffix(ctx, serviceName))
@@ -415,8 +423,9 @@ func writePerUserFPMConfig(username, version string, processMax uint32) error {
 		processMaxLine = fmt.Sprintf("process.max = %d\n", processMax)
 	}
 
+	// No pid file: the pool's socket directory under /run/php is root's (its
+	// sockets are systemd's), and systemd tracks the master itself.
 	confContent := fmt.Sprintf(`[global]
-pid = /run/php/jabali-%s/fpm.pid
 error_log = /var/log/php-fpm-%s.log
 daemonize = no
 ; A reload lets running requests finish for up to 10 s (GH #2680). At the
@@ -425,7 +434,7 @@ process_control_timeout = 10s
 %s
 ; Include only this user's pool file — prevents multi-master-loads-all-pools bug.
 include=%s
-`, username, username, processMaxLine, poolConfigPath)
+`, username, processMaxLine, poolConfigPath)
 
 	if err := writeFileAtomically(fpmConfPath, []byte(confContent), 0644); err != nil {
 		return fmt.Errorf("failed to write per-user fpm config: %w", err)
@@ -895,6 +904,86 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: fmt.Sprintf("failed to render pool template: %v", err),
 		}
 	}
+	// The site sockets the new config listens on: only the sections it kept.
+	wantSites, err := siteIDsOfSockets(slug, siteSockets)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+
+	// Everything that can fail goes before the pool config is written; after
+	// it only the restart or reload is left.
+
+	// A versioned slug is an ADDITIONAL master; it needs its own systemd
+	// slice drop-in (jabali-fpm@<slug>.service.d/slice.conf) pointing at the
+	// SAME per-user slice + real OS user/group. The default pool's drop-in is
+	// owned by user.slice.ensure, so only do this for versioned slugs (#329).
+	if isVersioned {
+		if err := ensureVersionedFPMDropin(ctx, slug, p.Username); err != nil {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInternal,
+				Message: fmt.Sprintf("failed to write versioned fpm drop-in: %v", err),
+			}
+		}
+	}
+
+	// GH #1332 item 9: manage the per-slug Xdebug ini before the (re)start.
+	// fpm-exec adds /etc/php/<ver>/jabali-ext/<slug> to PHP_INI_SCAN_DIR, so an
+	// ini dropped there enables Xdebug for THIS pool only. Refuse to enable when
+	// xdebug.so is missing (a bad zend_extension line crash-loops the master).
+	// The per-slug ini files the next three steps write, as they are now.
+	iniSnaps := snapshotPoolIniFiles(p.PHPVersion, slug)
+	xdebugChanged, xderr := applyPoolXdebug(p.PHPVersion, slug, p.Username, p.XdebugEnabled)
+	if xderr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: xderr.Error()}
+	}
+
+	// GH #1701: a pool whose disable_functions leaves PHP Defense's exec bans
+	// enabled loads its own PHP Defense rules without them, so the package's
+	// decision holds in enforce mode too. Written before the reload below,
+	// which is enough for the master to pick it up.
+	if _, pderr := applyPoolPHPDefense(p.PHPVersion, slug, phpDefenseAllowFromDisabled(disableFunctions)); pderr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: pderr.Error()}
+	}
+
+	// GH #2466: the pool's OPcache sizing, in the slug's scan dir.
+	opcacheChanged, operr := applyPoolOpcacheIni(p.PHPVersion, slug, opcacheStartup)
+	if operr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: operr.Error()}
+	}
+
+	// The pool's socket units (php_pool_sockets.go), BEFORE the pool config:
+	// sockets.conf lists every socket the config on disk listens on now and
+	// every socket the new one will, so a master that starts at any point of
+	// this apply gets all of its sockets. A pool whose master still binds its
+	// sockets itself moves here; its master config loses its pid line first.
+	socketMode := poolSocketMode(slug)
+	heldSites, err := poolSiteSocketUnits(slug)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+	listenSites, listenOK, err := poolListenSiteIDs(slug)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+	if !listenOK {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the pool config on disk listens on a socket that is not one of the pool's; the pool is left as it is"}
+	}
+	allSites := unionIDs(heldSites, listenSites, wantSites)
+	// What this apply rewrites, as it is now: put back if the new render fails
+	// its config test, so what is on disk always passes it.
+	snaps := append(snapshotPoolFiles(slug, poolConfigPath, allSites), iniSnaps...)
+	if !socketMode {
+		if err := stripMasterPIDLine(slug); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+		}
+	}
+	if changed, err := writePoolSocketUnits(slug, allSites); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to write pool socket units: %v", err)}
+	} else if changed {
+		if err := daemonReload(ctx); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+		}
+	}
 
 	// Atomically replace the pool config before deleting stale versions, so
 	// render and write failures always leave a usable pool file on disk.
@@ -930,19 +1019,6 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	// A versioned slug is an ADDITIONAL master; it needs its own systemd
-	// slice drop-in (jabali-fpm@<slug>.service.d/slice.conf) pointing at the
-	// SAME per-user slice + real OS user/group. The default pool's drop-in is
-	// owned by user.slice.ensure, so only do this for versioned slugs (#329).
-	if isVersioned {
-		if err := ensureVersionedFPMDropin(ctx, slug, p.Username); err != nil {
-			return nil, &agentwire.AgentError{
-				Code:    agentwire.CodeInternal,
-				Message: fmt.Sprintf("failed to write versioned fpm drop-in: %v", err),
-			}
-		}
-	}
-
 	// Per-user CLI php wrapper so the user's shell, Composer, wp-cli, and cron
 	// resolve `php` to their pinned version (GH #184). This is the user's SHELL
 	// php and belongs to the DEFAULT pool only — a per-domain versioned pool
@@ -954,45 +1030,44 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	// GH #1332 item 9: manage the per-slug Xdebug ini before the (re)start.
-	// fpm-exec adds /etc/php/<ver>/jabali-ext/<slug> to PHP_INI_SCAN_DIR, so an
-	// ini dropped there enables Xdebug for THIS pool only. Refuse to enable when
-	// xdebug.so is missing (a bad zend_extension line crash-loops the master).
-	xdebugChanged, xderr := applyPoolXdebug(p.PHPVersion, slug, p.Username, p.XdebugEnabled)
-	if xderr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: xderr.Error()}
+	// Restart or reload the slug's FPM service. A restart is needed for a
+	// master that must get a socket it does not hold (a pool that just moved
+	// to socket units, a new site, a socket unit that is not active: a reload
+	// keeps only the sockets the master holds), for a version change, and for
+	// a changed Xdebug state or OPcache sizing (a USR2 reload never re-reads a
+	// zend_extension, and the master sizes its shared memory only when it
+	// starts).
+	restart := !socketMode || oldVersion == "" || oldVersion != p.PHPVersion ||
+		xdebugChanged || opcacheChanged || len(minusIDs(wantSites, heldSites)) > 0
+	if !restart && !skipPoolSystemctl() && !poolSocketsActive(ctx, slug, wantSites) {
+		restart = true
 	}
-
-	// GH #1701: a pool whose disable_functions leaves PHP Defense's exec bans
-	// enabled loads its own PHP Defense rules without them, so the package's
-	// decision holds in enforce mode too. Written before the reload below,
-	// which is enough for the master to pick it up.
-	if _, pderr := applyPoolPHPDefense(p.PHPVersion, slug, phpDefenseAllowFromDisabled(disableFunctions)); pderr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: pderr.Error()}
-	}
-
-	// GH #2466: the pool's OPcache sizing, in the slug's scan dir.
-	opcacheChanged, operr := applyPoolOpcacheIni(p.PHPVersion, slug, opcacheStartup)
-	if operr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: operr.Error()}
-	}
-
-	// Restart or reload the slug's FPM service.
-	if err := restartOrReloadUserFPM(ctx, slug, oldVersion, p.PHPVersion); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: err.Error(),
+	if err := restartOrReloadUserFPM(ctx, slug, restart); err != nil {
+		// A failed config test of a pool that had a render before: back to
+		// that one. A first apply has none; its files stay and the gate has
+		// stopped its sockets.
+		if isFPMConfTestError(err) && snaps[0].existed {
+			rollbackPoolFiles(ctx, slug, snaps)
 		}
+		return nil, poolAgentError(err)
 	}
-	// Sockets of sites that left the pool go once the master has dropped them.
-	pruneSiteSockets(filepath.Dir(socketPath), siteSockets)
 
-	// A changed Xdebug state needs a FULL restart — a USR2 reload (which
-	// restartOrReloadUserFPM may have done for an unchanged version) never
-	// re-reads a zend_extension. Changed OPcache sizing likewise: the
-	// master sizes its shared memory only when it starts.
-	if (xdebugChanged || opcacheChanged) && os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
-		_ = execCommandContext(ctx, "systemctl", "restart", fmt.Sprintf("jabali-fpm@%s.service", slug)).Run()
+	// Sockets of sites that left the pool go once the master has dropped them:
+	// stop their units (RemoveOnStop deletes the socket files), remove the
+	// units and list only the kept ones. Best effort: a socket left behind is
+	// one nothing listens on, and the next apply tries again.
+	if drop := minusIDs(allSites, wantSites); len(drop) > 0 {
+		if err := stopSiteSockets(ctx, slug, drop); err != nil {
+			slog.Warn("php pool: stop site sockets", "slug", slug, "err", err)
+		}
+		if err := removeSiteSocketUnitFiles(slug, drop); err != nil {
+			slog.Warn("php pool: remove site socket units", "slug", slug, "err", err)
+		}
+		if _, err := writePoolSocketUnits(slug, wantSites); err != nil {
+			slog.Warn("php pool: write sockets.conf", "slug", slug, "err", err)
+		} else if err := daemonReload(ctx); err != nil {
+			slog.Warn("php pool: daemon-reload", "slug", slug, "err", err)
+		}
 	}
 
 	return phpPoolApplyResponse{
@@ -1001,13 +1076,79 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}, nil
 }
 
+// snapshotPoolFiles reads the files a php.pool.apply of slug rewrites: the
+// master config first (snaps[0]; it did not exist before a first apply), then
+// the pool configs of every version, the version pin, sockets.conf and the
+// site socket units.
+func snapshotPoolFiles(slug, poolConfigPath string, siteIDs []string) []fileSnapshot {
+	paths := []string{filepath.Join(fpmConfigRoot(), slug+".conf"), poolConfigPath}
+	if others, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", "jabali-"+slug+".conf")); err == nil {
+		paths = append(paths, others...)
+	}
+	pinRoot := os.Getenv("JABALI_PHP_VER_PIN_ROOT")
+	if pinRoot == "" {
+		pinRoot = "/etc/jabali-panel/user-phpver"
+	}
+	paths = append(paths, filepath.Join(pinRoot, slug), poolSocketsDropin(slug))
+	for _, id := range siteIDs {
+		paths = append(paths, filepath.Join(systemdRoot(), siteSocketUnit(slug, id)))
+	}
+	return snapshotFiles(paths...)
+}
+
+// snapshotPoolIniFiles reads the per-slug ini files a php.pool.apply can write
+// or remove under /etc/php/<ver>/jabali-ext/<slug>/: Xdebug, PHP Defense and
+// the OPcache startup ini, for the apply's version and for any other version
+// that has one.
+func snapshotPoolIniFiles(version, slug string) []fileSnapshot {
+	names := []string{poolXdebugIniName, phpDefensePoolIniName, phpPoolOpcacheIniName}
+	var paths []string
+	for _, name := range names {
+		paths = append(paths, filepath.Join(phpEtcRoot, version, "jabali-ext", slug, name))
+		if others, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "jabali-ext", slug, name)); err == nil {
+			paths = append(paths, others...)
+		}
+	}
+	seen := map[string]bool{}
+	uniq := paths[:0]
+	for _, p := range paths {
+		if !seen[p] {
+			seen[p] = true
+			uniq = append(uniq, p)
+		}
+	}
+	return snapshotFiles(uniq...)
+}
+
+// rollbackPoolFiles puts the snapshots back and, when a unit file changed,
+// reloads systemd. The master is not touched. Errors are logged: the
+// config-test error is what the caller returns.
+func rollbackPoolFiles(ctx context.Context, slug string, snaps []fileSnapshot) {
+	changed, err := restoreFiles(snaps)
+	if err != nil {
+		slog.Warn("php pool: restore previous files after a failed config test", "slug", slug, "err", err)
+	}
+	root := systemdRoot() + string(filepath.Separator)
+	for _, path := range changed {
+		if strings.HasPrefix(path, root) {
+			if err := daemonReload(ctx); err != nil {
+				slog.Warn("php pool: daemon-reload after restoring unit files", "slug", slug, "err", err)
+			}
+			return
+		}
+	}
+}
+
+// poolXdebugIniName is the per-slug Xdebug ini.
+const poolXdebugIniName = "20-xdebug.ini"
+
 // applyPoolXdebug writes or removes the per-slug Xdebug ini (GH #1332 item 9),
 // returning whether the on-disk state changed (so the caller can force a full
 // restart). Safe modes only — develop/coverage/profile, never remote
 // step-debug; profiler output goes to the tenant's ~/logs.
 func applyPoolXdebug(version, slug, username string, enabled bool) (bool, error) {
-	dir := filepath.Join("/etc/php", version, "jabali-ext", slug)
-	ini := filepath.Join(dir, "20-xdebug.ini")
+	dir := filepath.Join(phpEtcRoot, version, "jabali-ext", slug)
+	ini := filepath.Join(dir, poolXdebugIniName)
 	_, statErr := os.Stat(ini)
 	isOn := statErr == nil
 

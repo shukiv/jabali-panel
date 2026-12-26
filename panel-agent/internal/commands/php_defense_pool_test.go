@@ -266,7 +266,7 @@ func TestPHPDefensePoolWiringSourceContract(t *testing.T) {
 	apply := read("php_pool_apply.go")
 	iValidate := strings.Index(apply, "validateDisableFunctions(disableFunctions)")
 	iPD := strings.Index(apply, "applyPoolPHPDefense(p.PHPVersion, slug, phpDefenseAllowFromDisabled(disableFunctions))")
-	iReload := strings.Index(apply, "restartOrReloadUserFPM(ctx, slug, oldVersion, p.PHPVersion)")
+	iReload := strings.Index(apply, "restartOrReloadUserFPM(ctx, slug, restart)")
 	if iValidate < 0 || iPD < 0 || iReload < 0 || iPD > iReload {
 		t.Fatalf("pool apply wiring: validate=%d php-defense=%d reload=%d", iValidate, iPD, iReload)
 	}

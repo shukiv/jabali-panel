@@ -317,11 +317,15 @@ func repairSteps() []repairStep {
 			fix: nil,
 		},
 		{
-			// GH #889/#953: a crash-looping per-user PHP-FPM master 500/502s
+			// GH #889/#953: a crash-looping per-user PHP-FPM master fails
 			// every site it serves. Name the cause here instead of asking each
-			// reporter to paste `journalctl -u jabali-fpm@<user>`.
+			// reporter to paste `journalctl -u jabali-fpm@<user>`. systemd
+			// holds the pool sockets, so a down master leaves requests waiting
+			// (then 504) rather than a missing fpm.sock; a failed socket unit
+			// refuses them. Pools whose master still binds its own sockets are
+			// listed too.
 			id:     "fpm-masters-down",
-			label:  "a per-user PHP-FPM master is crash-looping (sites 500/502 with missing fpm.sock)",
+			label:  "a PHP-FPM pool master is down or crash-looping (its sites' requests wait, then 504), a pool socket failed, or a pool is not on socket units",
 			detect: detectFPMMastersDown,
 			// Detect-only: the cause is a bad extension / php.ini / AppArmor
 			// deny / Snuffleupagus rule; a blind restart won't clear it and

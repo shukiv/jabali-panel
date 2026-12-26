@@ -219,6 +219,11 @@ func main() {
 	// active ones). Best-effort, runs once at boot.
 	commands.BackfillUserCLIPHP(log)
 
+	// Pools whose masters still bind their sockets themselves move to socket
+	// units held by systemd, once; each moved master restarts. In the
+	// background: it must not hold up the agent's start.
+	go commands.BackfillFPMSockets(ctx, log)
+
 	// Moodle installs made before the data root became owner-only: take the
 	// web server's group off .moodledata. Best-effort, a read once healed.
 	commands.LockMoodleDataParents(ctx, log)
