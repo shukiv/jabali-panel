@@ -9,6 +9,25 @@ import { DatabaseChownAction } from "./DatabaseChownAction";
 
 const post = vi.fn();
 
+// jsdom does not render AntD's virtual option list; a native select keeps the
+// owner pick simple and leaves the rest of the modal real.
+vi.mock("antd", async (orig) => {
+  const actual = await orig<typeof import("antd")>();
+  return {
+    ...actual,
+    Select: ({ options, onChange }: { options: { value: string; label: string }[]; onChange: (v: string) => void }) => (
+      <select aria-label="owner" onChange={(e) => onChange(e.target.value)} defaultValue="">
+        <option value="" />
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    ),
+  };
+});
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
@@ -37,8 +56,7 @@ function renderAction(onClose: () => void) {
 }
 
 async function submit() {
-  fireEvent.mouseDown(screen.getByRole("combobox"));
-  fireEvent.click(await screen.findByText("bob"));
+  fireEvent.change(screen.getByLabelText("owner"), { target: { value: "bob" } });
   fireEvent.click(screen.getByRole("button", { name: /change owner/i }));
 }
 
