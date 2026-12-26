@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // The system pool "pma" has no OS account of its own: its unit runs as
@@ -48,7 +50,7 @@ func TestFPMPoolOSUser(t *testing.T) {
 		}
 	}
 	// Every system pool names an account.
-	for slug := range systemReservedFPMSlugs {
+	for _, slug := range accountguard.SystemFPMSlugs() {
 		if fpmPoolOSUser(slug) == slug {
 			t.Errorf("system pool %q has no OS account in fpmPoolOSUser", slug)
 		}
