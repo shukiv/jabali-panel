@@ -341,9 +341,47 @@ func ReassignDatabaseOwner(ctx context.Context, d Deps, in ReassignInput) (*Reas
 // connection opened before RENAME USER can still list under the old name, so
 // both names match.
 func killUserSessions(ctx context.Context, d Deps, names ...string) error {
+	matched, err := listUserSessions(ctx, d, names)
+	if err != nil {
+		return err
+	}
+	// A connection can end on its own between the list and the kill, and then
+	// the kill fails. Collect those and judge them after one more list.
+	type failedKill struct {
+		id  string
+		err error
+	}
+	var failed []failedKill
+	for _, id := range matched {
+		if _, err := d.Agent.Call(ctx, "db.kill", map[string]any{"id": id}); err != nil {
+			failed = append(failed, failedKill{id: id, err: err})
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	still, err := listUserSessions(ctx, d, names)
+	if err != nil {
+		return err
+	}
+	live := make(map[string]bool, len(still))
+	for _, id := range still {
+		live[id] = true
+	}
+	for _, f := range failed {
+		if live[f.id] {
+			return fmt.Errorf("kill process %s: %w", f.id, f.err)
+		}
+	}
+	return nil
+}
+
+// listUserSessions returns the ids of the open connections that belong to any
+// of the given account names.
+func listUserSessions(ctx context.Context, d Deps, names []string) ([]string, error) {
 	raw, err := d.Agent.Call(ctx, "db.processlist", map[string]any{})
 	if err != nil {
-		return fmt.Errorf("list processes: %w", err)
+		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	var list struct {
 		Processes []struct {
@@ -352,19 +390,18 @@ func killUserSessions(ctx context.Context, d Deps, names ...string) error {
 		} `json:"processes"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return fmt.Errorf("parse process list: %w", err)
+		return nil, fmt.Errorf("parse process list: %w", err)
 	}
+	var ids []string
 	for _, p := range list.Processes {
 		for _, n := range names {
 			if p.User == n {
-				if _, err := d.Agent.Call(ctx, "db.kill", map[string]any{"id": p.ID}); err != nil {
-					return fmt.Errorf("kill process %s: %w", p.ID, err)
-				}
+				ids = append(ids, p.ID)
 				break
 			}
 		}
 	}
-	return nil
+	return ids, nil
 }
 
 // splitPrivileges turns a stored "ALL" / "SELECT,INSERT" grant string into the

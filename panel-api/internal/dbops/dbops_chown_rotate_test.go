@@ -19,6 +19,13 @@ type rotAgent struct {
 	sessions  []map[string]string
 	failOn    string
 	killOrder []string
+	// failKillIDs makes db.kill fail for these ids only.
+	failKillIDs map[string]bool
+	// relist, when set, answers every db.processlist after the first.
+	relist []map[string]string
+	// failListCall (1-based) makes that db.processlist call fail.
+	failListCall int
+	listCalls    int
 }
 
 func (a *rotAgent) Call(_ context.Context, command string, params any) (json.RawMessage, error) {
@@ -33,10 +40,21 @@ func (a *rotAgent) Call(_ context.Context, command string, params any) (json.Raw
 		return nil, errors.New(command + " boom")
 	}
 	if command == "db.processlist" {
+		a.listCalls++
+		if a.listCalls == a.failListCall {
+			return nil, errors.New("db.processlist relist boom")
+		}
+		if a.listCalls > 1 && a.relist != nil {
+			return json.Marshal(map[string]any{"processes": a.relist})
+		}
 		return json.Marshal(map[string]any{"processes": a.sessions})
 	}
 	if command == "db.kill" {
-		a.killOrder = append(a.killOrder, fmt.Sprint(params.(map[string]any)["id"]))
+		id := fmt.Sprint(params.(map[string]any)["id"])
+		a.killOrder = append(a.killOrder, id)
+		if a.failKillIDs[id] {
+			return nil, errors.New("kill failed")
+		}
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -176,5 +194,52 @@ func TestReassign_KillFailureIsReportedLikeOtherStepFailures(t *testing.T) {
 	}
 	if f.dbs.newOwner != "" {
 		t.Errorf("rows were repointed despite the failed kill")
+	}
+}
+
+// A connection that ended on its own between the list and the kill is not a
+// failure: after the re-list it is gone.
+func TestReassign_KillRaceSessionAlreadyGoneSucceeds(t *testing.T) {
+	f, ag := twoUserFixture()
+	ag.sessions = []map[string]string{{"id": "7", "user": "bob_web"}}
+	ag.failKillIDs = map[string]bool{"7": true}
+	ag.relist = []map[string]string{}
+	res, err := ReassignDatabaseOwner(context.Background(), f.deps, ReassignInput{DatabaseID: "db1", NewOwnerID: "bob"})
+	if err != nil {
+		t.Fatalf("a session that ended on its own must not fail the move: %v", err)
+	}
+	if got := rotatedFromJSON(t, res); len(got) != 2 {
+		t.Errorf("rotated passwords = %d, want 2", len(got))
+	}
+}
+
+func TestReassign_KillFailsAndSessionStillListedFails(t *testing.T) {
+	f, ag := twoUserFixture()
+	ag.sessions = []map[string]string{{"id": "7", "user": "bob_web"}}
+	ag.failKillIDs = map[string]bool{"7": true}
+	ag.relist = []map[string]string{{"id": "7", "user": "bob_web"}}
+	_, err := ReassignDatabaseOwner(context.Background(), f.deps, ReassignInput{DatabaseID: "db1", NewOwnerID: "bob"})
+	if err == nil || !errors.Is(err, ErrAgentFailed) {
+		t.Fatalf("want ErrAgentFailed, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "kill process 7") {
+		t.Errorf("error should name the process: %v", err)
+	}
+	if ag.listCalls != 2 {
+		t.Errorf("processlist calls = %d, want a re-list after the failed kill", ag.listCalls)
+	}
+}
+
+func TestReassign_RelistFailureFails(t *testing.T) {
+	f, ag := twoUserFixture()
+	ag.sessions = []map[string]string{{"id": "7", "user": "bob_web"}}
+	ag.failKillIDs = map[string]bool{"7": true}
+	ag.failListCall = 2
+	_, err := ReassignDatabaseOwner(context.Background(), f.deps, ReassignInput{DatabaseID: "db1", NewOwnerID: "bob"})
+	if err == nil || !errors.Is(err, ErrAgentFailed) {
+		t.Fatalf("want ErrAgentFailed, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "list processes") {
+		t.Errorf("the re-list error should be returned, got %v", err)
 	}
 }
