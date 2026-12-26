@@ -24,3 +24,14 @@ func TestMysqladminUser(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedLoadUser(t *testing.T) {
+	if got := ScopedLoadUser("alice_wp"); got != "jb_s_alice_wp" || !ScopedLoadName.MatchString(got) {
+		t.Fatalf("ScopedLoadUser = %q", got)
+	}
+	for _, bad := range []string{"jb_s_", "jb_s_1x", "jb_s_a'b", "alice_wp", "jb_s_" + string(make([]byte, 70))} {
+		if ScopedLoadName.MatchString(bad) {
+			t.Errorf("%q matches the load-account rule", bad)
+		}
+	}
+}

@@ -1171,6 +1171,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			})
 		}
 		if deps.DatabaseUsers != nil && deps.DatabaseUserGrants != nil {
+			var connLimits repository.DBConnLimitRepository
+			if deps.DB != nil {
+				connLimits = repository.NewDBConnLimitRepository(deps.DB)
+			}
 			api.RegisterDatabaseUserRoutes(v1, api.DatabaseUserHandlerConfig{
 				Databases:      deps.Databases,
 				DatabaseUsers:  deps.DatabaseUsers,
@@ -1178,6 +1182,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:          deps.Users,
 				Packages:       deps.Packages,
 				ServerSettings: deps.ServerSettings,
+				ConnLimits:     connLimits,
 				Agent:          deps.Agent,
 			})
 		}
