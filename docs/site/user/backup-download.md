@@ -13,6 +13,10 @@ Subject to the administrator allowing tenant-initiated backups for your package.
 3. When complete, a download link appears on the page (and you receive an in-app notification).
 4. The link is short-lived (15 minutes by default) and accessible only to your panel session.
 
+## How long it stays
+
+A prepared download stays on the server for 6 hours. If you do not fetch it in that time it is removed, and you prepare it again. Only one download of your account is prepared at a time: a second request while one is still preparing is refused until the first is ready.
+
 ## File name
 
 The download is named for your account and the time the backup was made (UTC), for example `backup_alice_2026-10-11_0430.tar.zst`. A Files, Database or Folders backup adds its content: `backup_alice_files_2026-10-11_0430.tar.zst`.

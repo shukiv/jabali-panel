@@ -104,6 +104,16 @@ databases, and mail — of their own account. A per-account download is
 prepared in the background with a live **"Preparing…"** indicator so a large
 account doesn't block the request. What the account already has is kept unless
 they check **Overwrite existing items with the backup**.
+
+Restoring from an upload needs a hosting plan that includes backups, like
+making a backup does; without one the upload is refused. The archives you have
+uploaded and not yet restored together may not be larger than your plan's disk
+quota (or, with no quota, 300 GiB for one archive), and the server refuses an
+upload when it is short of free disk space; try again later. An upload you
+never finish is removed after 24 hours. A prepared download stays available
+for 6 hours; after that it is removed and you prepare it again. Only one
+download per account is prepared at a time.
+
 A downloaded backup holds the account's SSL certificates and their private
 keys, so keep it private; an administrator's restore can install them on
 another server (see [SSL certificates](./admin/backup-restore.md#ssl-certificates)).
