@@ -5,7 +5,7 @@ package commands
 // When a tenant's summed database footprint reaches the package disk
 // quota (the panel reconciler decides this), the tenant's writes to that
 // database are frozen: INSERT/UPDATE/CREATE/ALTER/INDEX are revoked from
-// every grantee on the schema, while SELECT/DELETE/DROP survive so the
+// every grantee on the schema, the phpMyAdmin shadow included, while SELECT/DELETE/DROP survive so the
 // tenant can read and free space. Dropping back under the low-water mark
 // restores the EXACT pre-freeze grants.
 //
@@ -19,15 +19,18 @@ package commands
 //   - restore works from the LIVE grants: each live grantee gets back the
 //     write privileges its panel grant row allows (the panel sends the rows),
 //     through the same escaped builder db_user.grant uses. A grantee that is
-//     gone, or has no panel row (the phpMyAdmin shadow), gets nothing. The
-//     marker is always removed at the end.
+//     gone, or has no panel row, gets nothing. The phpMyAdmin shadow
+//     (<user>_mysqladmin) never gets a grant here, even with a row: the next
+//     phpMyAdmin console open runs the shadow sync, which grants ALL once the
+//     marker is gone. The marker is always removed at the end.
 //   - while the marker exists no grant path hands out the write set
 //     (dbIsFrozen: db_user.grant, the phpMyAdmin shadow sync).
 //
 // Enumerating grantees from information_schema.SCHEMA_PRIVILEGES covers
 // EVERY db user with access — CLI-, migration-, and app-install-granted
-// users included — which a panel grant-table scan would miss. Per-user
-// mysqladmin shadow accounts and root/system users are never frozen.
+// users included — which a panel grant-table scan would miss. root,
+// the mysql.* roles and the _shadowadmin accounts are never frozen; the
+// per-user _mysqladmin phpMyAdmin shadow is.
 
 import (
 	"context"
@@ -110,6 +113,22 @@ func isSystemGrantee(grantee string) bool {
 		return true
 	}
 	return false
+}
+
+// isFreezeExemptGrantee is the freeze's own exemption list: root, the mysql.*
+// roles and the _shadowadmin accounts. The _mysqladmin phpMyAdmin shadow is
+// not exempt: an open phpMyAdmin session would otherwise keep writing.
+// isSystemGrantee stays as is for the callers that must skip the shadows.
+func isFreezeExemptGrantee(grantee string) bool {
+	user := grantee
+	if i := strings.Index(grantee, "@"); i > 0 {
+		user = grantee[:i]
+	}
+	user = strings.Trim(user, "'`\"")
+	if user == "root" || user == "mysql" || strings.HasPrefix(user, "mysql.") {
+		return true
+	}
+	return strings.HasSuffix(user, "_shadowadmin")
 }
 
 func dbWritesSetHandler(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -331,6 +350,11 @@ func dbWritesRestore(ctx context.Context, dbName, snapPath string, intents []dbW
 			failed = append(failed, g.grantee+": unexpected grantee form")
 			continue
 		}
+		// The phpMyAdmin shadow never gets a grant here, whatever rows are
+		// sent: its next sync grants it ALL once the marker is gone.
+		if strings.HasSuffix(m[1], "_mysqladmin") {
+			continue
+		}
 		row, ok := byUser[m[1]]
 		if !ok {
 			continue
@@ -374,7 +398,7 @@ func (g dbSchemaGrant) snapshotKey(dbName string) string {
 	return g.grantee + " " + g.schema
 }
 
-// dbSchemaGrantees lists non-system grantees with any privilege on the
+// dbSchemaGrantees lists non-exempt grantees with any privilege on the
 // schema, under either stored form of its name. HEX() keeps the stored name
 // exact through the client's output.
 func dbSchemaGrantees(ctx context.Context, dbName string) ([]dbSchemaGrant, error) {
@@ -395,7 +419,7 @@ func dbSchemaGrantees(ctx context.Context, dbName string) ([]dbSchemaGrant, erro
 	var grants []dbSchemaGrant
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		grantee, hexSchema, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if !ok || grantee == "" || isSystemGrantee(grantee) {
+		if !ok || grantee == "" || isFreezeExemptGrantee(grantee) {
 			continue
 		}
 		schema, derr := hex.DecodeString(strings.TrimSpace(hexSchema))

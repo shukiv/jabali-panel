@@ -14,7 +14,7 @@ import (
 type dbUserCreateParams struct {
 	DBUserName string `json:"db_user_name"`
 	// Password is the plaintext for normal panel-driven creation.
-	Password   string `json:"password,omitempty"`
+	Password string `json:"password,omitempty"`
 	// PasswordHash is the mysql_native_password old-style hash
 	// (`*` + 40 hex). Set ONLY by the M35 migration importer when
 	// recreating the source-side MySQL user from a cpmove `mysql.sql`
@@ -30,7 +30,6 @@ type dbUserCreateParams struct {
 
 // nativePwdHashRe pins the supported hash format (mysql_native_password).
 var nativePwdHashRe = regexp.MustCompile(`^\*[0-9A-Fa-f]{40}$`)
-
 
 // dbUserCreateResponse is the output shape for db_user.create.
 type dbUserCreateResponse struct {
@@ -61,6 +60,9 @@ func dbUserCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 	if err := reservedDBUserRefusal(p.DBUserName); err != nil {
+		return nil, err
+	}
+	if err := reservedHelperSuffixRefusal(p.DBUserName); err != nil {
 		return nil, err
 	}
 

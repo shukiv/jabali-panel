@@ -177,7 +177,7 @@ Per-row **Delete**. Destructive. The DB user remains (it may own other databases
 
 ## When your databases reach the disk quota
 
-When the databases of your account reach the package disk quota, writes (INSERT, UPDATE, CREATE, ALTER, INDEX) are switched off on them. SELECT and DELETE still work, so you can read and free space. When usage drops back under 90 % of the quota, writes come back, and each database user gets the access shown in the panel at that moment: a grant you removed or lowered while writes were off stays removed or lowered. While writes are off, granting access to a database (also through phpMyAdmin) leaves the write privileges out until they are restored.
+When the databases of your account reach the package disk quota, writes (INSERT, UPDATE, CREATE, ALTER, INDEX) are switched off on them. SELECT and DELETE still work, so you can read and free space. When usage drops back under 90 % of the quota, writes come back, and each database user gets the access shown in the panel at that moment: a grant you removed or lowered while writes were off stays removed or lowered. While writes are off, granting access to a database (also through phpMyAdmin) leaves the write privileges out until they are restored. Writes are off in phpMyAdmin too, and come back there the next time you open phpMyAdmin after the restore.
 
 ## CLI
 

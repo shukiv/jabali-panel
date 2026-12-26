@@ -100,7 +100,8 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees: []string{"'alice'@'localhost'", "'jq_mysqladmin'@'localhost'", "'root'@'localhost'"},
 		showGrants: map[string]string{
-			"'alice'@'localhost'": "GRANT USAGE ON *.* TO `alice`@`localhost`\nGRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`",
+			"'alice'@'localhost'":         "GRANT USAGE ON *.* TO `alice`@`localhost`\nGRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`",
+			"'jq_mysqladmin'@'localhost'": "GRANT ALL PRIVILEGES ON `tenant_db`.* TO `jq_mysqladmin`@`localhost`",
 		},
 	}
 	dir := dbwEnv(t, fake)
@@ -119,10 +120,10 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 	if _, ok := snap.Grants["'alice'@'localhost'"]; !ok {
 		t.Fatalf("alice not snapshotted: %+v", snap.Grants)
 	}
-	if _, ok := snap.Grants["'jq_mysqladmin'@'localhost'"]; ok {
-		t.Fatal("mysqladmin shadow was snapshotted — must be excluded")
+	if _, ok := snap.Grants["'jq_mysqladmin'@'localhost'"]; !ok {
+		t.Fatal("phpMyAdmin shadow not noted in the marker")
 	}
-	// A REVOKE ran for alice, NOT for root or the shadow admin.
+	// A REVOKE ran for alice and the shadow, NOT for root.
 	var revokedAlice, revokedSystem bool
 	for _, sql := range fake.execd {
 		if strings.HasPrefix(sql, "REVOKE ") && strings.Contains(sql, "'alice'@'localhost'") {
@@ -133,7 +134,7 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 				}
 			}
 		}
-		if strings.HasPrefix(sql, "REVOKE ") && (strings.Contains(sql, "root") || strings.Contains(sql, "mysqladmin")) {
+		if strings.HasPrefix(sql, "REVOKE ") && (strings.Contains(sql, "root")) {
 			revokedSystem = true
 		}
 	}
@@ -141,7 +142,7 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 		t.Fatal("alice writes not revoked")
 	}
 	if revokedSystem {
-		t.Fatal("froze a system/shadow account")
+		t.Fatal("froze a system account")
 	}
 }
 

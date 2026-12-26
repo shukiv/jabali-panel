@@ -384,3 +384,86 @@ func TestSyncGrants_FrozenDatabaseRevokesWritesTheShadowAlreadyHolds(t *testing.
 		t.Fatalf("revoked=%v granted=%v: %v", revoked, granted, rec.sqls())
 	}
 }
+
+// The freeze covers the phpMyAdmin shadow (<user>_mysqladmin); only
+// root, the mysql.* roles and the _shadowadmin accounts stay exempt.
+func TestDBWrites_FreezeRevokesThePhpMyAdminShadow(t *testing.T) {
+	fake := &fakeMySQL{
+		grantees: []string{
+			"'alice'@'localhost'", "'alice_mysqladmin'@'localhost'",
+			"'root'@'localhost'", "'mysql.sys'@'localhost'", "'alice_shadowadmin'@'localhost'",
+		},
+	}
+	dbwEnv(t, fake)
+	callWritesSet(t, "tenant_db", true)
+	const shadowRevoke = "REVOKE INSERT, UPDATE, CREATE, ALTER, INDEX ON `tenant_db`.* FROM 'alice_mysqladmin'@'localhost'"
+	var revokedShadow bool
+	for _, sql := range fake.execd {
+		if !strings.HasPrefix(sql, "REVOKE ") {
+			continue
+		}
+		revokedShadow = revokedShadow || sql == shadowRevoke
+		for _, exempt := range []string{"'root'@", "'mysql.sys'@", "'alice_shadowadmin'@"} {
+			if strings.Contains(sql, exempt) {
+				t.Fatalf("revoked an exempt account: %s", sql)
+			}
+		}
+	}
+	if !revokedShadow {
+		t.Fatalf("shadow not revoked, want %q in %v", shadowRevoke, fake.execd)
+	}
+}
+
+// Restore never grants to the shadow, even when a panel row carries its name.
+// The next phpMyAdmin console open runs the shadow sync, which grants ALL.
+func TestDBWritesRestore_ShadowGetsNothingEvenWithARow(t *testing.T) {
+	fake := &fakeMySQL{
+		grantees:   []string{"'alice'@'localhost'", "'alice_mysqladmin'@'localhost'"},
+		showGrants: map[string]string{"'alice'@'localhost'": "GRANT SELECT ON `tenant_db`.* TO `alice`@`localhost`", "'alice_mysqladmin'@'localhost'": "GRANT SELECT ON `tenant_db`.* TO `alice_mysqladmin`@`localhost`"},
+	}
+	dir := dbwEnv(t, fake)
+	callWritesSet(t, "tenant_db", true)
+	fake.execd = nil
+	callWritesRestore(t, "tenant_db", []map[string]string{rwRow("alice"), rwRow("alice_mysqladmin")})
+	if got := grantsTo(fake.execd, "'alice'@'localhost'"); len(got) != 1 || !strings.HasPrefix(got[0], writeGrantA) {
+		t.Fatalf("alice grants = %v, want the write set", got)
+	}
+	if got := grantsTo(fake.execd, "'alice_mysqladmin'@'localhost'"); len(got) != 0 {
+		t.Fatalf("shadow got %v, want no GRANT", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tenant_db.json")); !os.IsNotExist(err) {
+		t.Fatal("marker kept")
+	}
+}
+
+func TestDBWritesRestore_ShadowWithoutRowGetsNothing(t *testing.T) {
+	fake := &fakeMySQL{
+		grantees:   []string{"'alice'@'localhost'", "'alice_mysqladmin'@'localhost'"},
+		showGrants: map[string]string{"'alice'@'localhost'": "GRANT SELECT ON `tenant_db`.* TO `alice`@`localhost`", "'alice_mysqladmin'@'localhost'": "GRANT SELECT ON `tenant_db`.* TO `alice_mysqladmin`@`localhost`"},
+	}
+	dbwEnv(t, fake)
+	callWritesSet(t, "tenant_db", true)
+	fake.execd = nil
+	callWritesRestore(t, "tenant_db", []map[string]string{rwRow("alice")})
+	if got := grantsTo(fake.execd, "'alice_mysqladmin'@'localhost'"); len(got) != 0 {
+		t.Fatalf("shadow got %v, want no GRANT", got)
+	}
+}
+
+// With the marker gone the shadow sync grants ALL again: that is how the
+// shadow gets its writes back after a restore.
+func TestSyncGrants_AfterRestoreGrantsAllAgain(t *testing.T) {
+	freezeMarker(t, "")
+	sqls := grantExecRecorder(t, "", "")
+	raw, _ := json.Marshal(dbMysqladminSyncGrantsParams{PanelUsername: "alice", DBNames: []string{"tenant_db"}})
+	if _, err := dbMysqladminSyncGrantsHandler(context.Background(), raw); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	const want = "GRANT ALL PRIVILEGES ON `tenant\\_db`.* TO 'alice_mysqladmin'@'localhost'"
+	for _, sql := range sqls() {
+		if strings.Contains(sql, want) {
+			return
+		}
+	}
+	t.Fatalf("no %q in %v", want, sqls())
+}
