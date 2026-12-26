@@ -80,7 +80,8 @@ func TestWebPushSubscriptionRepository_Upsert_UpdateClauseKeepsOwner(t *testing.
 	mock.ExpectBegin()
 	// Every refreshed column is guarded by an ownership test; user_id is not
 	// assigned at all.
-	mock.ExpectQuery("ON DUPLICATE KEY UPDATE `p256dh`=IF\\(`user_id` = \\?, VALUES\\(`p256dh`\\), `p256dh`\\), `auth`=IF\\(`user_id` = \\?, VALUES\\(`auth`\\), `auth`\\), `user_agent`=IF\\(`user_id` = \\?, VALUES\\(`user_agent`\\), `user_agent`\\), `last_used_at`=IF\\(`user_id` = \\?, VALUES\\(`last_used_at`\\), `last_used_at`\\)$").
+	mock.ExpectQuery("ON DUPLICATE KEY UPDATE " +
+		"`p256dh`=IF\\(`user_id` = \\?, VALUES\\(`p256dh`\\), `p256dh`\\),`auth`=IF\\(`user_id` = \\?, VALUES\\(`auth`\\), `auth`\\),`user_agent`=IF\\(`user_id` = \\?, VALUES\\(`user_agent`\\), `user_agent`\\),`last_used_at`=IF\\(`user_id` = \\?, VALUES\\(`last_used_at`\\), `last_used_at`\\) RETURNING").
 		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 	mock.ExpectCommit()
 	mock.ExpectQuery("SELECT .* FROM `webpush_subscriptions` WHERE endpoint = \\?").
