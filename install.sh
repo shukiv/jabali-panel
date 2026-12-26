@@ -9796,9 +9796,6 @@ install_phpmyadmin_fpm_pool() {
 d /var/lib/jabali-pma/sessions 0700 www-data www-data 1h
 TMPEOF
   chmod 0644 /etc/tmpfiles.d/jabali-pma-sessions.conf
-  # Old session files in the host /tmp. /tmp is sticky, so only www-data or
-  # root can rename or remove them, and -type f never matches a link.
-  find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
 
   # Write pool config: jabali-pma.conf
   _log "writing pool config for jabali-pma"
@@ -9947,6 +9944,11 @@ DROPINEOF
     journalctl -u jabali-fpm@pma.service -n 30 --no-pager | sed 's/^/  /' >&2 || true
     _die "jabali-fpm@pma failed to create socket $sock"
   fi
+
+  # Old session files in the host /tmp, removed only now that the pool runs
+  # with its private /tmp. /tmp is sticky, so only www-data or root can
+  # rename or remove them, and -type f never matches a link.
+  find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
 
   _ok "phpMyAdmin FPM pool (jabali-pma) installed and running"
 }

@@ -150,7 +150,14 @@ session_save_path('/var/lib/jabali-pma/sessions');
 
 // Start the session using the SignonSession name
 session_name('SignonSession');
-session_start();
+// If the folder is missing the session cannot start: fail the sign-on here.
+// Never fall back to /tmp or PHP's default path.
+if (!session_start() || session_status() !== PHP_SESSION_ACTIVE) {
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo "Session storage is not available. Please try again later.\n";
+    exit;
+}
 // A fresh id for the signon session, before any credentials are stored.
 session_regenerate_id(true);
 
