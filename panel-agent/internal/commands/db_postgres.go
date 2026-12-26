@@ -132,6 +132,9 @@ func dbPgDropHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	if !pgValidIdent(p.DBName) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid database name"}
 	}
+	if err := reservedDatabaseRefusal(p.DBName); err != nil {
+		return nil, err
+	}
 	sql := fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, p.DBName)
 	if err := pgRunSQL(ctx, sql); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "drop db: " + err.Error()}
@@ -166,6 +169,9 @@ func dbPgCreateRoleHandler(ctx context.Context, params json.RawMessage) (any, er
 	if err := reservedHelperSuffixRefusal(p.Role); err != nil {
 		return nil, err
 	}
+	if err := reservedDBUserRefusal(p.Role); err != nil {
+		return nil, err
+	}
 	if p.PasswordVerifier != "" {
 		if !backup.IsPostgresSCRAMVerifier(p.PasswordVerifier) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid password verifier (not SCRAM-SHA-256)"}
@@ -186,12 +192,20 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%s') THEN
     CREATE ROLE "%s" WITH LOGIN PASSWORD '%s';
   ELSE
+    -- A role with server-wide rights is never a tenant's: same check as
+    -- pgSetRoleSecret, and the exception comes before any ALTER.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%s' AND (%s)) THEN
+      RAISE EXCEPTION '%s';
+    END IF;
     -- No LOGIN here: a suspended owner's role is NOLOGIN, and a password
     -- change must not let it back in (the release gives LOGIN back).
     ALTER ROLE "%s" WITH PASSWORD '%s';
   END IF;
-END $$;`, p.Role, p.Role, p.Password, p.Role, p.Password)
+END $$;`, p.Role, p.Role, p.Password, p.Role, pgPrivilegedRolePredicate, pgRolePrivilegedMarker, p.Role, p.Password)
 	if err := pgRunSQLStdin(ctx, sql); err != nil {
+		if strings.Contains(err.Error(), pgRolePrivilegedMarker) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: "role " + p.Role + " has server-wide rights; its password is not changed here"}
+		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "create role: " + err.Error()}
 	}
 	return dbPgCreateResponse{OK: true}, nil
@@ -204,6 +218,10 @@ const (
 	pgRoleMissingMarker    = "JABALI_ROLE_MISSING"
 	pgRolePrivilegedMarker = "JABALI_ROLE_PRIVILEGED"
 )
+
+// pgPrivilegedRolePredicate is the pg_roles condition for a role with
+// server-wide rights, which a password change here never touches.
+const pgPrivilegedRolePredicate = "rolsuper OR rolcreaterole OR rolreplication OR rolbypassrls"
 
 // pgSetRoleSecret gives role the secret: a password, or a SCRAM-SHA-256
 // verifier, which PostgreSQL stores as it is. With createOnly it creates the
@@ -219,7 +237,7 @@ func pgSetRoleSecret(ctx context.Context, role, secret string, createOnly bool) 
 	b.WriteString("\\set role '" + role + "'\n")
 	b.WriteString("\\set secret '" + secret + "'\n")
 	b.WriteString("SELECT (count(*) > 0)::int AS role_exists," +
-		" (count(*) FILTER (WHERE rolsuper OR rolcreaterole OR rolreplication OR rolbypassrls) > 0)::int AS role_privileged" +
+		" (count(*) FILTER (WHERE " + pgPrivilegedRolePredicate + ") > 0)::int AS role_privileged" +
 		" FROM pg_roles WHERE rolname = :'role' \\gset\n")
 	if createOnly {
 		b.WriteString("\\if :role_exists\n\\echo " + pgRoleExistsMarker + "\n\\else\nCREATE ROLE :\"role\" WITH LOGIN PASSWORD :'secret';\n\\endif\n")
@@ -274,6 +292,9 @@ func dbPgDropRoleHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if !pgValidIdent(p.Role) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid role name"}
 	}
+	if err := reservedDBUserRefusal(p.Role); err != nil {
+		return nil, err
+	}
 	sql := fmt.Sprintf(`DROP ROLE IF EXISTS "%s"`, p.Role)
 	if err := pgRunSQL(ctx, sql); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "drop role: " + err.Error()}
@@ -295,6 +316,12 @@ func dbPgGrantHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	if !pgValidIdent(p.DBName) || !pgValidIdent(p.Role) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid name"}
+	}
+	if err := reservedDatabaseRefusal(p.DBName); err != nil {
+		return nil, err
+	}
+	if err := reservedDBUserRefusal(p.Role); err != nil {
+		return nil, err
 	}
 	// Database-level grant (CONNECT/CREATE/TEMP) — run against the maintenance DB.
 	sql := fmt.Sprintf(`GRANT ALL PRIVILEGES ON DATABASE "%s" TO "%s"`, p.DBName, p.Role)
