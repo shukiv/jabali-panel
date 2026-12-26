@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -87,25 +88,87 @@ type bwScanResponse struct {
 		} `json:"countries,omitempty"`
 	} `json:"stats"`
 	Skipped []string `json:"skipped"`
+	// Pending names the domains the agent ran out of time for; the panel
+	// asks again. Absent from an older agent.
+	Pending []string `json:"pending"`
 }
 
-func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repository.DomainRepository, bwRepo repository.BWDailyRepository, log bwTickerLogger) {
-	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+// Timeouts of the daily scan. Each agent call and each reply's database writes
+// get their own, so a slow scan never leaves the writes without time.
+const (
+	bwScanCallTimeout  = 2 * time.Minute
+	bwScanStoreTimeout = 30 * time.Second
+	bwScanMaxCalls     = 10
+)
 
+// bwScanErrorPause is the wait after a failed call before the next one; a var
+// so tests can set it to 0.
+var bwScanErrorPause = 5 * time.Second
+
+// scanBandwidth asks the agent for yesterday's totals and stores them. While
+// the agent reports pending domains it asks again (at most bwScanMaxCalls
+// calls); the agent hands back what it finished, so a call only costs the
+// time of the logs it still has to scan.
+func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repository.DomainRepository, bwRepo repository.BWDailyRepository, log bwTickerLogger) {
+	stored, pending := 0, 0
+	for call := 1; call <= bwScanMaxCalls; call++ {
+		if ctx.Err() != nil {
+			return
+		}
+		resp, err := bwScanCall(ctx, ag, log)
+		if err != nil {
+			// A parse error will not get better; an agent error (a slow call
+			// that hit its deadline, say) may, and the agent keeps what it
+			// finished, so the next call goes on.
+			if errors.Is(err, errBWParse) || ctx.Err() != nil || call == bwScanMaxCalls {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(bwScanErrorPause):
+			}
+			continue
+		}
+		if len(resp.Skipped) > 0 {
+			log.Info("bw_ticker: agent skipped some logs", "count", len(resp.Skipped), "first", resp.Skipped[0])
+		}
+		// Upserts are idempotent, so a stat the agent sends again is harmless.
+		stored = bwStoreStats(ctx, resp, domainRepo, bwRepo, log)
+		pending = len(resp.Pending)
+		log.Info("bw_ticker: scan call", "call", call, "stored", stored, "pending", pending)
+		if pending == 0 {
+			return
+		}
+	}
+	log.Warn("bw_ticker: logs still pending after the last call; they wait for the next run", "calls", bwScanMaxCalls, "pending", pending)
+}
+
+// bwScanCall makes one agent call under its own deadline.
+// errBWParse marks a reply that could not be parsed.
+var errBWParse = errors.New("bandwidth.scan_day reply is not valid")
+
+func bwScanCall(ctx context.Context, ag agent.AgentInterface, log bwTickerLogger) (bwScanResponse, error) {
+	callCtx, cancel := context.WithTimeout(ctx, bwScanCallTimeout)
+	defer cancel()
+	var resp bwScanResponse
 	raw, err := ag.Call(callCtx, "bandwidth.scan_day", map[string]any{})
 	if err != nil {
 		log.Warn("bw_ticker: agent bandwidth.scan_day failed", "err", err)
-		return
+		return resp, err
 	}
-	var resp bwScanResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		log.Error("bw_ticker: parse agent response failed", "err", err)
-		return
+		return resp, fmt.Errorf("%w: %v", errBWParse, err)
 	}
-	if len(resp.Skipped) > 0 {
-		log.Info("bw_ticker: agent skipped some logs", "count", len(resp.Skipped), "first", resp.Skipped[0])
-	}
+	return resp, nil
+}
+
+// bwStoreStats writes one reply's stats under a fresh deadline, not the
+// call's, and returns how many rows it wrote.
+func bwStoreStats(ctx context.Context, resp bwScanResponse, domainRepo repository.DomainRepository, bwRepo repository.BWDailyRepository, log bwTickerLogger) int {
+	storeCtx, cancel := context.WithTimeout(ctx, bwScanStoreTimeout)
+	defer cancel()
 
 	written := 0
 	for _, s := range resp.Stats {
@@ -115,7 +178,7 @@ func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repo
 			continue
 		}
 		// Look up domain by name; skip if no DB row (orphan log).
-		dom, err := domainRepo.FindByName(callCtx, s.Domain)
+		dom, err := domainRepo.FindByName(storeCtx, s.Domain)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				continue
@@ -129,7 +192,7 @@ func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repo
 			BytesTotal:    s.BytesTotal,
 			RequestsTotal: s.RequestsTotal,
 		}
-		if err := bwRepo.Upsert(callCtx, row); err != nil {
+		if err := bwRepo.Upsert(storeCtx, row); err != nil {
 			log.Warn("bw_ticker: upsert failed", "domain", s.Domain, "err", err)
 			continue
 		}
@@ -149,12 +212,12 @@ func scanBandwidth(ctx context.Context, ag agent.AgentInterface, domainRepo repo
 			})
 		}
 		if len(countries) > 0 {
-			if err := bwRepo.ReplaceCountriesForDay(callCtx, dom.ID, day, countries); err != nil {
+			if err := bwRepo.ReplaceCountriesForDay(storeCtx, dom.ID, day, countries); err != nil {
 				log.Warn("bw_ticker: country rows failed", "domain", s.Domain, "err", err)
 			}
 		}
 	}
-	log.Info("bw_ticker: scan complete", "domains", len(resp.Stats), "written", written, "skipped", len(resp.Skipped))
+	return written
 }
 
 // isCountryCode accepts the agent's two-letter upper-case country codes

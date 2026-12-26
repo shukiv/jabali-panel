@@ -20,14 +20,19 @@
 package commands
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +57,17 @@ var geoIPCityDB = "/var/lib/crowdsec/data/GeoLite2-City.mmdb"
 var (
 	bandwidthNow           = time.Now
 	bandwidthScanStatePath = "/var/lib/jabali/bandwidth-scan-state.json"
+)
+
+// A call scans at most bandwidthScanWorkers logs at once. A log gets
+// bandwidthFileTimeout of goaccess time; before it starts the next log, the
+// handler stops when less than one such budget plus bandwidthDeadlineSlack is
+// left of its own deadline, and reports the rest as pending so the panel calls
+// again. Vars so tests can shrink them.
+var (
+	bandwidthScanWorkers   = 2
+	bandwidthFileTimeout   = 90 * time.Second
+	bandwidthDeadlineSlack = 5 * time.Second
 )
 
 // maxScanCountries caps the countries kept per domain and day. The rest are
@@ -86,6 +102,10 @@ type bandwidthCountryStats struct {
 type bandwidthScanDayResponse struct {
 	Stats   []bandwidthDomainStats `json:"stats"`
 	Skipped []string               `json:"skipped,omitempty"`
+	// Pending lists the domains whose log was not scanned because the call
+	// ran short of time. The panel calls again; the next call returns the
+	// finished ones from its cache and continues with these.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // goaccessGeneral mirrors the slice of goaccess `-o json`
@@ -147,14 +167,24 @@ func bandwidthScanDayHandler(ctx context.Context, params json.RawMessage) (any, 
 
 	stats := make([]bandwidthDomainStats, 0, len(matches))
 	skipped := []string{}
+	pending := []string{}
 
 	geoDB := ""
 	if fi, err := os.Stat(geoIPCityDB); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
 		geoDB = geoIPCityDB
 	}
 
+	type job struct {
+		file, base, name, id string
+		// skipGoaccess: goaccess already timed out on this file today.
+		skipGoaccess bool
+	}
+	var jobs []job
+
 	counted := readScanState()
+	cache := readScanCache(yesterday)
 	nextState := map[string]scannedLog{}
+	nextCache := bandwidthScanCache{Day: yesterday, Files: map[string]cachedScan{}}
 	for _, file := range matches {
 		base := filepath.Base(file)
 		// "<domain>-access.log.1" → "<domain>"
@@ -175,21 +205,144 @@ func bandwidthScanDayHandler(ctx context.Context, params json.RawMessage) (any, 
 			continue
 		}
 
-		st, err := scanLogFile(ctx, file, geoDB)
-		if err != nil {
-			skipped = append(skipped, fmt.Sprintf("%s (err: %v)", base, err))
-			continue
+		// Counted by an earlier call today (this one ran out of time): hand
+		// the result back instead of running goaccess again.
+		skip := false
+		if c, ok := cache.Files[name]; ok && id != "" && c.ID == id {
+			if !c.GoaccessTimedOut {
+				stats = append(stats, c.Stats)
+				nextCache.Files[name] = c
+				nextState[name] = scannedLog{ID: id, Day: yesterday}
+				continue
+			}
+			// goaccess timed out on it earlier: go straight to the
+			// streaming pass, and keep the flag if this call does not get
+			// to it either.
+			skip = true
+			nextCache.Files[name] = c
 		}
-		st.Domain = name
-		st.Day = yesterday
-		stats = append(stats, st)
-		if id != "" {
-			nextState[name] = scannedLog{ID: id, Day: yesterday}
+		jobs = append(jobs, job{file, base, name, id, skip})
+	}
+
+	var (
+		mu   sync.Mutex
+		next int
+		stop bool
+		wg   sync.WaitGroup
+	)
+	// The reply must reach the panel before the panel's own deadline: work
+	// stops bandwidthDeadlineSlack earlier, and workers still running
+	// goaccess or the streaming pass are cancelled by this context.
+	deadline, hasDeadline := ctx.Deadline()
+	if hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-bandwidthDeadlineSlack))
+		defer cancel()
+	}
+	worker := func() {
+		defer wg.Done()
+		for {
+			mu.Lock()
+			if stop || next >= len(jobs) {
+				mu.Unlock()
+				return
+			}
+			if ctx.Err() != nil || (hasDeadline && time.Until(deadline) < bandwidthFileTimeout+bandwidthDeadlineSlack) {
+				stop = true
+				mu.Unlock()
+				return
+			}
+			j := jobs[next]
+			next++
+			mu.Unlock()
+
+			st, timedOut, err := scanLogFile(ctx, j.file, geoDB, j.skipGoaccess)
+
+			mu.Lock()
+			switch {
+			case err != nil && ctx.Err() != nil:
+				// Cut short by the call's own deadline, not a bad log.
+				pending = append(pending, j.name)
+				stop = true
+				if timedOut && j.id != "" {
+					nextCache.Files[j.name] = cachedScan{ID: j.id, GoaccessTimedOut: true}
+				}
+			case err != nil:
+				skipped = append(skipped, fmt.Sprintf("%s (err: %v)", j.base, err))
+			default:
+				st.Domain = j.name
+				st.Day = yesterday
+				stats = append(stats, st)
+				if j.id != "" {
+					nextState[j.name] = scannedLog{ID: j.id, Day: yesterday}
+					nextCache.Files[j.name] = cachedScan{ID: j.id, Stats: st}
+				}
+			}
+			mu.Unlock()
 		}
 	}
-	writeScanState(nextState)
+	for i := 0; i < bandwidthScanWorkers; i++ {
+		wg.Add(1)
+		go worker()
+	}
+	wg.Wait()
+	for _, j := range jobs[next:] {
+		pending = append(pending, j.name)
+	}
+	sort.Strings(pending)
+	sort.Slice(stats, func(i, j int) bool { return stats[i].Domain < stats[j].Domain })
 
-	return bandwidthScanDayResponse{Stats: stats, Skipped: skipped}, nil
+	writeScanState(nextState)
+	writeScanCache(nextCache)
+
+	return bandwidthScanDayResponse{Stats: stats, Skipped: skipped, Pending: pending}, nil
+}
+
+// bandwidthScanCache holds the results of the day's scanned logs, next to the
+// scan state file, so a call that ran out of time is continued, not redone.
+type bandwidthScanCache struct {
+	Day   string                `json:"day"`
+	Files map[string]cachedScan `json:"files"`
+}
+
+type cachedScan struct {
+	ID    string               `json:"id"`
+	Stats bandwidthDomainStats `json:"stats"`
+	// GoaccessTimedOut: goaccess timed out on this file and the streaming
+	// pass did not finish; Stats is empty. The next call skips goaccess.
+	GoaccessTimedOut bool `json:"goaccess_timed_out,omitempty"`
+}
+
+func bandwidthScanCachePath() string {
+	return strings.TrimSuffix(bandwidthScanStatePath, ".json") + "-results.json"
+}
+
+// readScanCache returns the cached results when they are for day, else an
+// empty cache.
+func readScanCache(day string) bandwidthScanCache {
+	var c bandwidthScanCache
+	if raw, err := os.ReadFile(bandwidthScanCachePath()); err == nil {
+		_ = json.Unmarshal(raw, &c)
+	}
+	if c.Day != day || c.Files == nil {
+		return bandwidthScanCache{Day: day, Files: map[string]cachedScan{}}
+	}
+	return c
+}
+
+// writeScanCache is best effort, like writeScanState: without it the next
+// call scans the logs again.
+func writeScanCache(c bandwidthScanCache) {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return
+	}
+	path := bandwidthScanCachePath()
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 // scannedLog is the rotated log a scan counted for a domain, and the day it
@@ -269,26 +422,45 @@ func goaccessScanArgs(path, geoDB string) []string {
 	return args
 }
 
-// scanLogFile runs goaccess on one log. With geoDB set and goaccess failing,
-// it runs again without it: a goaccess built without GeoIP support refuses
-// the flag, and the day's totals matter more than its countries.
-func scanLogFile(ctx context.Context, path, geoDB string) (bandwidthDomainStats, error) {
-	st, err := runGoaccessScan(ctx, path, geoDB)
-	if err != nil && geoDB != "" {
-		return runGoaccessScan(ctx, path, "")
+// errScanTimeout: goaccess used up its per-log budget while the call still had time.
+var errScanTimeout = errors.New("goaccess timed out")
+
+// scanLogFile runs goaccess on one log. With geoDB set and goaccess failing
+// (not timing out), it runs again without it: a goaccess built without GeoIP
+// support refuses the flag, and the day's totals matter more than its
+// countries. A timeout is not retried, since a second run is just as slow;
+// the log is counted in Go instead, without countries. skipGoaccess goes
+// straight there (goaccess timed out on this file before). timedOut tells the
+// caller that goaccess timed out, even when the streaming pass then failed.
+func scanLogFile(ctx context.Context, path, geoDB string, skipGoaccess bool) (st bandwidthDomainStats, timedOut bool, err error) {
+	if !skipGoaccess {
+		st, err = runGoaccessScan(ctx, path, geoDB)
+		if err != nil && geoDB != "" && !errors.Is(err, errScanTimeout) && ctx.Err() == nil {
+			st, err = runGoaccessScan(ctx, path, "")
+		}
+		if !errors.Is(err, errScanTimeout) {
+			return st, false, err
+		}
 	}
-	return st, err
+	st, err = streamScanLogFn(ctx, path)
+	return st, true, err
 }
 
+// streamScanLogFn is the streaming pass; a var so tests can make it slow.
+var streamScanLogFn = streamScanLog
+
 func runGoaccessScan(ctx context.Context, path, geoDB string) (bandwidthDomainStats, error) {
-	// Bound the goaccess invocation to 90s to prevent a runaway scan
-	// holding the agent socket open across timer ticks.
-	scanCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	// Bound the goaccess invocation to bandwidthFileTimeout to prevent a
+	// runaway scan holding the agent socket open across timer ticks.
+	scanCtx, cancel := context.WithTimeout(ctx, bandwidthFileTimeout)
 	defer cancel()
 
 	cmd := execCommandContext(scanCtx, "goaccess", goaccessScanArgs(path, geoDB)...)
 	out, err := cmd.Output()
 	if err != nil {
+		if scanCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return bandwidthDomainStats{}, errScanTimeout
+		}
 		// goaccess exits non-zero on parse errors; emit the file basename
 		// + truncated stderr so the operator can spot which log is bad.
 		var msg string
@@ -304,6 +476,84 @@ func runGoaccessScan(ctx context.Context, path, geoDB string) (bandwidthDomainSt
 		return bandwidthDomainStats{}, fmt.Errorf("%s", msg)
 	}
 	return parseGoaccessScan(out)
+}
+
+// maxStreamLine bounds how much of one log line the streaming pass keeps.
+const maxStreamLine = 64 << 10
+
+// streamScanLog counts a log in one pass: requests, and the sum of
+// $body_bytes_sent. The vhosts write nginx's built-in "combined" format (no
+// log_format is defined for them, and goaccess is run with COMBINED):
+//
+//	$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"
+//
+// nginx escapes quotes inside the request as \x22, so the first two quotes
+// bound the request and the two fields after it are the status and the bytes.
+// Lines that do not fit are ignored, as goaccess ignores them. No countries.
+// Bounded by ctx.
+func streamScanLog(ctx context.Context, path string) (bandwidthDomainStats, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return bandwidthDomainStats{}, err
+	}
+	defer f.Close()
+
+	var st bandwidthDomainStats
+	r := bufio.NewReaderSize(f, 256<<10)
+	var line []byte
+	for n := 0; ; n++ {
+		if n&0xfff == 0 {
+			if err := ctx.Err(); err != nil {
+				return bandwidthDomainStats{}, err
+			}
+		}
+		chunk, prefix, err := r.ReadLine()
+		if err != nil {
+			if err == io.EOF {
+				return st, nil
+			}
+			return bandwidthDomainStats{}, err
+		}
+		if len(line) < maxStreamLine {
+			line = append(line, chunk...)
+		}
+		if prefix {
+			n--
+			continue
+		}
+		if bytes, ok := combinedLineBytes(string(line)); ok {
+			st.RequestsTotal++
+			st.BytesTotal += bytes
+		}
+		line = line[:0]
+	}
+}
+
+// combinedLineBytes returns $body_bytes_sent of one combined-format line.
+func combinedLineBytes(line string) (uint64, bool) {
+	q1 := strings.IndexByte(line, '"')
+	if q1 < 0 {
+		return 0, false
+	}
+	q2 := strings.IndexByte(line[q1+1:], '"')
+	if q2 < 0 {
+		return 0, false
+	}
+	f := strings.Fields(line[q1+1+q2+1:])
+	if len(f) < 2 {
+		return 0, false
+	}
+	if _, err := strconv.Atoi(f[0]); err != nil {
+		return 0, false
+	}
+	if f[1] == "-" {
+		return 0, true
+	}
+	b, err := strconv.ParseUint(f[1], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return b, true
 }
 
 // parseGoaccessScan reads the totals, and the countries when present, from

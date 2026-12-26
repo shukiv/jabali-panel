@@ -59,6 +59,7 @@ func TestScanBandwidth_StoresCountries(t *testing.T) {
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatal(err)
 	}
+	delete(resp, "pending") // the fake agent repeats its one reply; pending would loop
 	first := resp["stats"].([]any)[0].(map[string]any)
 	first["countries"] = append(first["countries"].([]any),
 		map[string]any{"code": "<script>", "requests_total": 1, "bytes_total": 1})

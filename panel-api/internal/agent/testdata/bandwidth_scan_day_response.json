@@ -18,5 +18,6 @@
       "day": "2026-10-19"
     }
   ],
-  "skipped": ["broken.example-access.log.1 (err: goaccess exit: exit status 1)"]
+  "skipped": ["broken.example-access.log.1 (err: goaccess exit: exit status 1)"],
+  "pending": ["slow.example", "huge.example"]
 }
