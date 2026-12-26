@@ -322,10 +322,11 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	}
 	// A failure from here until the row is renamed puts the files back, so the
 	// row (old name, old docroot) and the files agree again. mailRenamed is set
-	// once the real mail rename succeeded: it is undone first.
+	// once the real mail rename succeeded, or failed with an error (it may
+	// have renamed the domain before the call gave up): it is undone first.
 	mailRenamed := false
 	fail := func(e *RenameError) ([]string, error) {
-		return nil, rollbackRename(octx, d, e, oldName, newName, oldDocRoot, newDocRoot, int(*owner.LinuxUID), mailRenamed)
+		return nil, rollbackRename(octx, d, e, oldName, newName, oldDocRoot, newDocRoot, pruneOldDir, int(*owner.LinuxUID), mailRenamed)
 	}
 
 	// 1b. Carry mail: rename the Stalwart registry Domain in place BEFORE the DB
@@ -339,6 +340,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 		if mailRaw, aerr := d.Agent.Call(octx, "mail.domain.rename", map[string]any{
 			"old": oldName, "new": newName,
 		}); aerr != nil {
+			mailRenamed = true // unknown outcome: the reverse is a no-op when nothing was renamed
 			return fail(renameErr("mail_rename_failed", "could not carry mail to the new name for %q: %v", oldName, aerr))
 		} else if st, w := mailRenameStatus(mailRaw); st == mailRenameConflict {
 			return fail(renameErr("mail_domain_conflict",
@@ -484,17 +486,25 @@ const (
 // back with the same verb. It returns orig, with a note added when the files
 // could not be moved back. The nested layout's old wrapper folder is made
 // again by the agent (owned by the owner, like a new docroot's).
-func rollbackRename(ctx context.Context, d Deps, orig *RenameError, oldName, newName, oldDocRoot, newDocRoot string, uid int, mailRenamed bool) error {
+func rollbackRename(ctx context.Context, d Deps, orig *RenameError, oldName, newName, oldDocRoot, newDocRoot, pruneOldDir string, uid int, mailRenamed bool) error {
 	if mailRenamed {
 		if _, err := d.Agent.Call(ctx, "mail.domain.rename", map[string]any{"old": newName, "new": oldName}); err != nil && d.Log != nil {
 			d.Log.ErrorContext(ctx, "rename rollback: carrying mail back to the old name failed", "old", oldName, "new", newName, "err", err)
 		}
 	}
-	if _, err := d.Agent.Call(ctx, "domain.reown", map[string]any{
+	back := map[string]any{
 		"old_doc_root": newDocRoot,
 		"new_doc_root": oldDocRoot,
 		"new_uid":      uid,
-	}); err != nil {
+	}
+	// Nested layout: the forward move pruned the old wrapper, so prune the new
+	// one the move back empties. Derived the way the forward path derives it.
+	if pruneOldDir != "" {
+		if nw, _, rerr := renameDocRootSegment(pruneOldDir, oldName, newName); rerr == nil {
+			back["prune_empty_dir"] = nw
+		}
+	}
+	if _, err := d.Agent.Call(ctx, "domain.reown", back); err != nil {
 		if d.Log != nil {
 			d.Log.ErrorContext(ctx, "rename rollback: moving the files back failed — manual move needed",
 				"domain", oldName, "files_at", newDocRoot, "expected_at", oldDocRoot, "err", err)

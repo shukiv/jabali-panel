@@ -79,8 +79,8 @@ func TestRenameDomain_MailRenameFailureMovesFilesBack(t *testing.T) {
 			t.Fatalf("row must not be renamed, events %v", rec.events)
 		}
 	}
-	if len(orig.mailRenameCalls) != 2 { // dry run + failed real call: nothing to undo
-		t.Fatalf("mail calls = %v, want only the dry run and the failed call", orig.mailRenameCalls)
+	if len(orig.mailRenameCalls) != 3 { // dry run, the failed call, the reverse
+		t.Fatalf("mail calls = %v", orig.mailRenameCalls)
 	}
 }
 
@@ -269,4 +269,66 @@ func (a *cancelAfterReown) Call(ctx context.Context, method string, params any) 
 		a.cancel()
 	}
 	return raw, err
+}
+
+// Nested layout: the move back prunes the new wrapper; the default layout
+// sends no prune_empty_dir.
+func TestRenameDomain_MoveBackPrunesNewWrapperOnlyInNestedLayout(t *testing.T) {
+	for _, tc := range []struct{ docRoot, wantPrune string }{
+		{"/home/u1/domains/old.com/public_html", "/home/u1/domains/new.com"},
+		{"/home/u1/public_html/old.com", ""},
+	} {
+		rec := &drRecorder{}
+		dom := drWebDomain()
+		dom.DocRoot = tc.docRoot
+		d, ag, _ := drNewDeps(rec, dom, drHappyOwner())
+		d.Domains.(*drDomains).renameErr = errors.New("db down")
+
+		if _, err := RenameDomain(context.Background(), d, &drSched{}, dom, "new.com"); err == nil {
+			t.Fatal("expected an error")
+		}
+		got, has := ag.reownLast["prune_empty_dir"]
+		if tc.wantPrune == "" && has {
+			t.Fatalf("%s: default layout must send no prune_empty_dir, got %v", tc.docRoot, got)
+		}
+		if tc.wantPrune != "" && got != tc.wantPrune {
+			t.Fatalf("%s: prune_empty_dir = %v, want %s", tc.docRoot, got, tc.wantPrune)
+		}
+	}
+}
+
+// A mail-rename ERROR may have renamed the domain anyway: the reverse mail
+// call runs before the reverse reown. A conflict status renamed nothing: no
+// reverse mail call.
+func TestRenameDomain_MailErrorReversesMailBeforeFiles(t *testing.T) {
+	rec := &drRecorder{}
+	dom := drWebDomain()
+	d, ag, _ := drNewDeps(rec, dom, drHappyOwner())
+	ag.mailRealErr = errors.New("timed out")
+
+	if _, err := RenameDomain(context.Background(), d, &drSched{}, dom, "new.com"); err == nil {
+		t.Fatal("expected an error")
+	}
+	assertEvents(t, rec.events, []string{
+		evDryMail, "agent.domain.reown", evDryMail, // forward; the real call errored
+		evDryMail, "agent.domain.reown", // reverse mail, then reverse reown
+	})
+	rev := ag.mailRenameCalls[len(ag.mailRenameCalls)-1]
+	if rev["old"] != "new.com" || rev["new"] != "old.com" {
+		t.Fatalf("reverse mail params = %v", rev)
+	}
+}
+
+func TestRenameDomain_MailConflictMakesNoReverseMailCall(t *testing.T) {
+	rec := &drRecorder{}
+	dom := drWebDomain()
+	d, ag, _ := drNewDeps(rec, dom, drHappyOwner())
+	ag.mailRealStatus = "conflict"
+
+	if _, err := RenameDomain(context.Background(), d, &drSched{}, dom, "new.com"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if len(ag.mailRenameCalls) != 2 { // dry run + the conflicting real call
+		t.Fatalf("mail calls = %v, want 2", ag.mailRenameCalls)
+	}
 }
