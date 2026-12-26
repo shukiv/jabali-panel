@@ -112,7 +112,7 @@ func TestCompile(t *testing.T) {
 `,
 		},
 		{
-			name: "a $ in a destination is written as %24",
+			name: "a $ in a stored destination is written as %24",
 			domain: &models.Domain{
 				PageRedirects: models.PageRedirects{
 					models.PageRedirect{Source: "/old", Destination: "https://new.com/$request_uri", Type: "301"},

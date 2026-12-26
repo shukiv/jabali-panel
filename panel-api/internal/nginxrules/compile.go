@@ -16,6 +16,16 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
+// namesPanelVariable reports whether s refers to a variable the panel defines
+// itself ($jabali_..., also written ${jabali_...}). A variable lives for the
+// whole nginx config, so a rule of one domain naming it breaks nginx -t once
+// the site that defines it is gone. Rows do not record who wrote them, so the
+// check applies to every row; built-ins such as $request_uri and $1 are fine.
+func namesPanelVariable(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "$jabali_") || strings.Contains(s, "${jabali_")
+}
+
 func Compile(d *models.Domain) string {
 	if d == nil {
 		return ""
@@ -32,6 +42,10 @@ func Compile(d *models.Domain) string {
 				slog.Error("nginx custom header rule skipped: invalid header name", "domain", d.Name)
 				continue
 			}
+			if namesPanelVariable(r.Value) {
+				slog.Error("nginx custom header rule skipped: value names a panel variable", "domain", d.Name, "rule", r.Type, "field", "value")
+				continue
+			}
 			alwaysSuffix := ""
 			if r.Always != nil && *r.Always {
 				alwaysSuffix = " always"
@@ -40,6 +54,10 @@ func Compile(d *models.Domain) string {
 				r.Name, quoteNginxString(r.Value), alwaysSuffix)
 
 		case "rewrite":
+			if namesPanelVariable(r.Replacement) {
+				slog.Error("nginx rewrite rule skipped: replacement names a panel variable", "domain", d.Name, "rule", r.Type, "field", "replacement")
+				continue
+			}
 			flag := r.Flag
 			if flag == "" {
 				flag = "last"
