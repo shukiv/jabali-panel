@@ -1,9 +1,10 @@
 package backupscheduler
 
-// An account's own schedules follow its current plan when they run. The plan
-// used to be checked only when a schedule was saved, so after a downgrade, or
-// after the plan was removed, the schedules kept firing with no limit at all.
-// Schedules an admin made (no owner) keep running as before.
+// An account's own schedules follow its current plan when they run, not only
+// when they are saved: a run is skipped while the plan has no backups, no
+// scheduled backups, or too few schedules, and a destination whose kind the
+// plan does not allow is skipped alone. Schedules an admin made (no owner) keep
+// running as before.
 
 import (
 	"context"

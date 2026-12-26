@@ -99,6 +99,25 @@ func TestEnqueueAccountBackup_PlanLowered_ForgetsAtMostMaxPrunesPerCall(t *testi
 	if jobs.deleted[0] != "b01" || jobs.deleted[maxPrunesPerTick-1] != "b05" {
 		t.Errorf("want the oldest first, got %v", jobs.deleted)
 	}
+
+	// The next run forgets what is left over, down to the limit, then queues.
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("the second run must be queued")
+	}
+	if len(jobs.deleted) != 8 {
+		t.Errorf("forgot %d backups in all, want 8 (b01..b08): %v", len(jobs.deleted), jobs.deleted)
+	}
+	if len(jobs.created) != 1 {
+		t.Errorf("want one queued run, created=%d", len(jobs.created))
+	}
+	for _, j := range jobs.rows {
+		if j.ID == "b09" || j.ID == "b10" {
+			continue
+		}
+		if j.Status != models.BackupJobStatusQueued {
+			t.Errorf("%s must be gone; rows: %s", j.ID, describe(jobs.rows))
+		}
+	}
 }
 
 // A schedule an admin made covers an account with a limit of one under

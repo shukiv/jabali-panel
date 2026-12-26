@@ -336,6 +336,9 @@ func TestCheckOne_Succeeded_ForgetError_KeepsTheRowAndSendsNoNotice(t *testing.T
 
 	notices := e.finalize(t)
 
+	if len(e.forgot) != 1 || e.forgot[0] != "A" {
+		t.Errorf("want one forget attempt on [A], got %v", e.forgot)
+	}
 	if len(e.jobs.deleted) != 0 || notices != 0 {
 		t.Errorf("a backup that could not be forgotten keeps its row and sends no notice; deleted=%v notices=%d", e.jobs.deleted, notices)
 	}
