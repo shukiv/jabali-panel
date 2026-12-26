@@ -371,7 +371,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//    entity to `new`, so the old name is gone from the registry and there are
 	//    no accounts under it to purge.
 	if d.DomainTeardowns != nil {
-		if terr := d.DomainTeardowns.Ensure(ctx, oldName); terr != nil {
+		if terr := d.DomainTeardowns.Ensure(octx, oldName); terr != nil {
 			logRenameHeal(d.Log, "tombstone old name", oldName, newName, terr)
 		}
 	}
@@ -382,10 +382,10 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     name; the reconciler pushes the new zone on its next pass because the
 	//     compiled FQDNs — and thus the dispatch hash — change.
 	if d.DNSZones != nil {
-		if zone, zerr := d.DNSZones.FindByDomainID(ctx, domain.ID); zerr == nil && zone != nil {
+		if zone, zerr := d.DNSZones.FindByDomainID(octx, domain.ID); zerr == nil && zone != nil {
 			if zone.Name != newName {
 				zone.Name = newName
-				if uerr := d.DNSZones.Update(ctx, zone); uerr != nil {
+				if uerr := d.DNSZones.Update(octx, zone); uerr != nil {
 					logRenameHeal(d.Log, "rename DNS zone", oldName, newName, uerr)
 				}
 			}
@@ -399,8 +399,8 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     status reset is all it takes; the old cert files on disk are orphaned
 	//     (cosmetic). No cert row (SSL never provisioned) simply skips.
 	if d.SSLCerts != nil {
-		if cert, cerr := d.SSLCerts.FindByDomainID(ctx, domain.ID); cerr == nil && cert != nil {
-			if rerr := d.SSLCerts.ResetForRetry(ctx, cert.ID, time.Now().UTC()); rerr != nil {
+		if cert, cerr := d.SSLCerts.FindByDomainID(octx, domain.ID); cerr == nil && cert != nil {
+			if rerr := d.SSLCerts.ResetForRetry(octx, cert.ID, time.Now().UTC()); rerr != nil {
 				logRenameHeal(d.Log, "reset SSL cert", oldName, newName, rerr)
 			}
 		} else if cerr != nil && !errors.Is(cerr, repository.ErrNotFound) {
@@ -418,7 +418,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     is left untouched by ResetForReissue. The old mail.<old> lineage on disk
 	//     is reaped by the old-name teardown (domain.delete).
 	if d.MailCerts != nil {
-		if _, mrerr := d.MailCerts.ResetForReissue(ctx, domain.ID); mrerr != nil {
+		if _, mrerr := d.MailCerts.ResetForReissue(octx, domain.ID); mrerr != nil {
 			logRenameHeal(d.Log, "reset mail cert", oldName, newName, mrerr)
 		}
 	}
@@ -430,7 +430,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     old rows readable under the old name; a domain that never received a
 	//     DMARC report moves nothing.
 	if d.DMARC != nil {
-		if _, drerr := d.DMARC.ReKeyDomain(ctx, oldName, newName); drerr != nil {
+		if _, drerr := d.DMARC.ReKeyDomain(octx, oldName, newName); drerr != nil {
 			logRenameHeal(d.Log, "rekey DMARC history", oldName, newName, drerr)
 		}
 	}
@@ -440,7 +440,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     the same way. Best-effort; a domain that never received a TLS-RPT report
 	//     moves nothing.
 	if d.TLSRPT != nil {
-		if _, trerr := d.TLSRPT.ReKeyDomain(ctx, oldName, newName); trerr != nil {
+		if _, trerr := d.TLSRPT.ReKeyDomain(octx, oldName, newName); trerr != nil {
 			logRenameHeal(d.Log, "rekey TLS-RPT history", oldName, newName, trerr)
 		}
 	}
@@ -452,7 +452,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     domain_id (the rows survive the rename). Best-effort; external forwarders
 	//     (an outside target address) are left untouched by the repo's scope.
 	if d.Forwarders != nil {
-		if _, ferr := d.Forwarders.ReKeyAliasTargets(ctx, domain.ID, newName); ferr != nil {
+		if _, ferr := d.Forwarders.ReKeyAliasTargets(octx, domain.ID, newName); ferr != nil {
 			logRenameHeal(d.Log, "rekey alias forwarder targets", oldName, newName, ferr)
 		}
 	}
@@ -464,7 +464,7 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	//     install, surfaced as warnings (never fails the committed rename).
 	warnings := mailWarnings
 	if d.AppInstalls != nil {
-		warnings = append(warnings, rewriteAppSiteURLs(ctx, d, domain, owner, oldName, newName)...)
+		warnings = append(warnings, rewriteAppSiteURLs(octx, d, domain, owner, oldName, newName)...)
 	}
 
 	// 5. Force a prompt re-render + zone push + cert reissue for the new name.

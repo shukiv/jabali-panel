@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -330,5 +331,73 @@ func TestRenameDomain_MailConflictMakesNoReverseMailCall(t *testing.T) {
 	}
 	if len(ag.mailRenameCalls) != 2 { // dry run + the conflicting real call
 		t.Fatalf("mail calls = %v, want 2", ag.mailRenameCalls)
+	}
+}
+
+// Wrappers for the steps after the row rename: each records the context error
+// it saw; the Domains wrapper cancels the caller's context right after the flip.
+type cancelAfterRename struct {
+	repository.DomainRepository
+	cancel func()
+}
+
+func (c *cancelAfterRename) Rename(ctx context.Context, id, name, docRoot string) error {
+	err := c.DomainRepository.Rename(ctx, id, name, docRoot)
+	c.cancel()
+	return err
+}
+
+type ctxTeardowns struct {
+	*drTeardowns
+	ensureCtxErr error
+	ensureCalled bool
+}
+
+func (c *ctxTeardowns) Ensure(ctx context.Context, name string) error {
+	c.ensureCalled, c.ensureCtxErr = true, ctx.Err()
+	return c.drTeardowns.Ensure(ctx, name)
+}
+
+type ctxZones struct {
+	*drDNSZones
+	updateCtxErr error
+}
+
+func (c *ctxZones) Update(ctx context.Context, z *models.DNSZone) error {
+	c.updateCtxErr = ctx.Err()
+	return c.drDNSZones.Update(ctx, z)
+}
+
+// A request dropped right after the row rename must not skip the old name's
+// tombstone or the zone re-key.
+func TestRenameDomain_CancelledRequestAfterRowRenameStillTombstonesAndRekeysZone(t *testing.T) {
+	rec := &drRecorder{}
+	dom := drWebDomain()
+	d, _, td := drNewDeps(rec, dom, drHappyOwner())
+	ctx, cancel := context.WithCancel(context.Background())
+	d.Domains = &cancelAfterRename{DomainRepository: d.Domains, cancel: cancel}
+	ctd := &ctxTeardowns{drTeardowns: td}
+	d.DomainTeardowns = ctd
+	zones := d.DNSZones.(*drDNSZones)
+	cz := &ctxZones{drDNSZones: zones}
+	d.DNSZones = cz
+
+	if _, err := RenameDomain(ctx, d, &drSched{}, dom, "new.com"); err != nil {
+		t.Fatalf("rename must complete: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("test bug: the caller's context was not cancelled")
+	}
+	if !ctd.ensureCalled || len(td.ensured) != 1 || td.ensured[0] != "old.com" {
+		t.Fatalf("old name must be tombstoned, got %v", td.ensured)
+	}
+	if ctd.ensureCtxErr != nil {
+		t.Fatalf("Ensure got a cancelled context: %v", ctd.ensureCtxErr)
+	}
+	if zones.renamedTo != "new.com" {
+		t.Fatalf("zone must be re-keyed to the new name, got %q", zones.renamedTo)
+	}
+	if cz.updateCtxErr != nil {
+		t.Fatalf("DNS zone Update got a cancelled context: %v", cz.updateCtxErr)
 	}
 }
