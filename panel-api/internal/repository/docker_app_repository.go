@@ -25,6 +25,10 @@ type DockerAppRepository interface {
 	Create(ctx context.Context, app *models.DockerApp) error
 	FindByID(ctx context.Context, id string) (*models.DockerApp, error)
 	FindBySlugName(ctx context.Context, slug, name string) (*models.DockerApp, error)
+	// FindLiveByInstanceSlug returns a not-deleted row whose identity
+	// (EffectiveSlug: instance_slug, or the catalog slug on a legacy row with
+	// an empty instance_slug) equals instanceSlug; (nil, nil) when none.
+	FindLiveByInstanceSlug(ctx context.Context, instanceSlug string) (*models.DockerApp, error)
 	// FindByOwnerSlugName resolves a single install by the (user_id, slug, name)
 	// unique key (mig 000180) — the owner-scoped lookup the tenant install path
 	// needs to spot a reusable corpse without matching another tenant's app.
@@ -106,6 +110,21 @@ func (r *dockerAppRepo) FindBySlugName(ctx context.Context, slug, name string) (
 	if err := r.db.WithContext(ctx).
 		Where("slug = ? AND name = ?", slug, name).
 		First(&a).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &a, nil
+}
+
+func (r *dockerAppRepo) FindLiveByInstanceSlug(ctx context.Context, instanceSlug string) (*models.DockerApp, error) {
+	var a models.DockerApp
+	err := r.db.WithContext(ctx).
+		Where("status <> ? AND ((instance_slug <> '' AND instance_slug = ?) OR (instance_slug = '' AND slug = ?))",
+			models.DockerAppStatusDeleted, instanceSlug, instanceSlug).
+		First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, translate(err)
 	}
 	return &a, nil

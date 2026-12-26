@@ -1211,6 +1211,11 @@ func (f *fakeDockerAppRepository) FindFreeHostPort(a0 context.Context, a1 string
 	return
 }
 
+func (f *fakeDockerAppRepository) FindLiveByInstanceSlug(a0 context.Context, a1 string) (r0 *models.DockerApp, r1 error) {
+	f.w.call("DockerAppRepository", "FindLiveByInstanceSlug", []string{"ctx", "instanceSlug"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeDockerAppRepository) HostPortInUse(a0 context.Context, a1 string, a2 int, a3 string) (r0 bool, r1 error) {
 	f.w.call("DockerAppRepository", "HostPortInUse", []string{"ctx", "protocol", "hostPort", "excludeAppID"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return

@@ -178,3 +178,26 @@ func TestDockerApp_Update_NeverWritesContainStopped(t *testing.T) {
 	require.NotEmpty(t, update, "no UPDATE seen: %v", seen)
 	require.NotContains(t, update, "contain_stopped")
 }
+
+// A deleted tombstone never holds an identity; a legacy row with an empty
+// instance_slug holds its catalog slug.
+func TestDockerApp_FindLiveByInstanceSlug_SkipsDeletedAndMatchesLegacy(t *testing.T) {
+	db, mock, raw := newMockPackageDB(t)
+	defer raw.Close()
+	repo := NewDockerAppRepository(db)
+
+	mock.ExpectQuery(`SELECT \* FROM .docker_apps. WHERE status <> \? AND \(\(instance_slug <> '' AND instance_slug = \?\) OR \(instance_slug = '' AND slug = \?\)\)`).
+		WithArgs("deleted", "foo-bar", "foo-bar", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "slug", "name", "instance_slug"}).AddRow("a1", "foo-bar", "x", ""))
+	got, err := repo.FindLiveByInstanceSlug(context.Background(), "foo-bar")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, "a1", got.ID)
+
+	mock.ExpectQuery(`SELECT \* FROM .docker_apps. WHERE status <> \?`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	got, err = repo.FindLiveByInstanceSlug(context.Background(), "nope")
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
