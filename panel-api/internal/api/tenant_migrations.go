@@ -219,12 +219,12 @@ type tenantSecretsRequest struct {
 
 // secretWithControlChars names the first of ssh_password / plugin_token that
 // holds a line break or NUL ("" when both are clean): the agent writes each as
-// one KEY=VALUE line.
+// one KEY=VALUE line. plugin_token is written trimmed, so it is checked trimmed.
 func secretWithControlChars(sshPassword, pluginToken string) string {
 	switch {
 	case strings.ContainsAny(sshPassword, "\n\r\x00"):
 		return "ssh_password"
-	case strings.ContainsAny(pluginToken, "\n\r\x00"):
+	case strings.ContainsAny(strings.TrimSpace(pluginToken), "\n\r\x00"):
 		return "plugin_token"
 	}
 	return ""

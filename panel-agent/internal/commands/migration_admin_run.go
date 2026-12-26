@@ -118,7 +118,7 @@ func migrationSecretsWriteHandler(_ context.Context, raw json.RawMessage) (any, 
 	if strings.ContainsAny(p.SSHPassword, "\n\r\x00") {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "ssh_password contains invalid control characters"}
 	}
-	if strings.ContainsAny(p.PluginToken, "\n\r\x00") {
+	if strings.ContainsAny(strings.TrimSpace(p.PluginToken), "\n\r\x00") {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "plugin_token contains invalid control characters"}
 	}
 	if err := os.MkdirAll(migrationSecretsWriteDir, 0o750); err != nil {
