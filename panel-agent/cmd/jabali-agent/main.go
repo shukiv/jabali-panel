@@ -223,6 +223,10 @@ func main() {
 	// web server's group off .moodledata. Best-effort, a read once healed.
 	commands.LockMoodleDataParents(ctx, log)
 
+	// Vhost files already on disk get the current link-owner checks without
+	// waiting for a re-render. Best-effort.
+	commands.ConvergeVhostLinkChecks(ctx, log)
+
 	// /var/lib/jabali-backups and its restore-staging are root's; earlier
 	// updates gave the folder to the panel's user. Best-effort; every restore
 	// checks again before it stages.

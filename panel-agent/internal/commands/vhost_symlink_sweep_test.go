@@ -440,3 +440,48 @@ func TestVhostSweep_ScannerSeesUncheckedAndServerLevel(t *testing.T) {
 		}
 	}
 }
+
+// assertNoFromArg fails for any disable_symlinks, at location or server level,
+// that carries a from= argument: from= leaves the named path prefix, the
+// docroot itself included, unchecked.
+func assertNoFromArg(t *testing.T, mode, conf string) {
+	t.Helper()
+	for _, loc := range parseNginxLocations(conf) {
+		for scope, dirs := range map[string]map[string][]string{"location": loc.dirs, "server": loc.server} {
+			for _, a := range dirs["disable_symlinks"] {
+				if strings.HasPrefix(a, "from=") {
+					t.Errorf("%s: %s-level disable_symlinks for %q carries %s", mode, scope, loc.name, a)
+				}
+			}
+		}
+	}
+}
+
+// Every rendered mode of the domain, mail and docker app templates: no
+// disable_symlinks, at location or server level, carries a from= argument.
+func TestVhostSweep_NoDisableSymlinksCarriesFromArg(t *testing.T) {
+	n := 0
+	vt := template.Must(template.New("vhost").Parse(vhostTemplate))
+	vbase := canonicalCacheVhostData()
+	vbase.SSLCertPath, vbase.SSLKeyPath = "/etc/ssl/x/fullchain.pem", "/etc/ssl/x/privkey.pem"
+	for name, vd := range templateModes(t, vbase, templateConditionFields(vt), []string{"IsEnabled", "RedirectHTTPS", "ServeHTTPS", "RootOverridden"}) {
+		assertNoFromArg(t, "domain/"+name, renderTemplateData(t, vt, vd))
+		n++
+	}
+	mt := template.Must(template.New("mailvhost").Parse(mailVhostTemplate))
+	for name, p := range templateModes(t, mailVhostParams("example.com"), templateConditionFields(mt), []string{"DocRoot", "IsPanelPrimary", "ChallengeOnly", "NoWebmail"}) {
+		if p.DocRoot != "" {
+			p.DocRoot = "/home/u/public_html/example.com"
+		}
+		assertNoFromArg(t, "mail/"+name, renderTemplateData(t, mt, p))
+		n++
+	}
+	dt := template.Must(template.New("dockerappvhost").Parse(dockerAppVhostTemplate))
+	for name, p := range templateModes(t, dockerAppVhostApplyParams{DomainName: "app.example.com", Upstream: "http://127.0.0.1:9000"}, templateConditionFields(dt), []string{"Websocket"}) {
+		assertNoFromArg(t, "docker/"+name, renderTemplateData(t, dt, p))
+		n++
+	}
+	if n < 30 {
+		t.Fatalf("only %d modes swept", n)
+	}
+}

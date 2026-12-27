@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"text/template"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -271,8 +273,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # inside their own tree -- Laravel's public/storage, release-directory
     # deploys -- has matching owner on both ends and keeps working. Everything the
     # agent writes into a docroot is chowned to the tenant, so same-owner is the
-    # norm for legitimate content. from=$document_root skips checks above the
-    # docroot.
+    # norm for legitimate content. No from=: every component of the path is
+    # checked, the docroot itself included, and a link and its target must have
+    # the same owner. Root-owned links to root-owned targets (/home itself being
+    # a link) have matching owners and keep working.
     #
     # Operator note: a rejection surfaces in the domain error log as
     #   openat() "..." failed (40: Too many levels of symbolic links)
@@ -280,7 +284,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # symlink loop -- it is this directive refusing a cross-owner link. If a
     # legitimate app trips it, chown the link and its target to the same user
     # rather than removing this line.
-    disable_symlinks if_not_owner from=$document_root;
+    disable_symlinks if_not_owner;
     {{.IndexDirective}}
 {{ if .DefaultPage }}
     # GH #2422: a site with no index file gets Jabali's default page, served
@@ -1770,6 +1774,9 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
+	// Report-only: log any link on the docroot path that nginx will not serve through.
+	logDocrootLinkOwners(p.Domain, p.DocRoot)
+
 	// Provision the docroot through a filesafe scope rooted at the tenant's own
 	// home (Gitea #476). doc_root components (domains/<domain>/public_html) are
 	// tenant-controlled; a pre-planted symlink would let a plain root mkdir -p /
@@ -2189,4 +2196,70 @@ func directivesOverrideRoot(blocks ...string) bool {
 		}
 	}
 	return false
+}
+
+// pathLinkInfo reports, for one path, whether it is a symlink, its own owner
+// uid, and (for a link) the resolved target and the target's owner uid.
+// Replaced by tests.
+var pathLinkInfo = func(path string) (isLink bool, uid uint32, target string, targetUID uint32, err error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false, 0, "", 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, 0, "", 0, fmt.Errorf("no owner info for %s", path)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return false, st.Uid, "", 0, nil
+	}
+	tfi, err := os.Stat(path)
+	if err != nil {
+		return true, st.Uid, "", 0, err
+	}
+	tst, ok := tfi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return true, st.Uid, "", 0, fmt.Errorf("no owner info for %s", path)
+	}
+	target, _ = filepath.EvalSymlinks(path)
+	return true, st.Uid, target, tst.Uid, nil
+}
+
+// logDocrootLinkOwners walks every component of the docroot path from / and
+// logs each link whose owner differs from its target's owner. It changes
+// nothing and never fails the create: a component it cannot read is skipped.
+func logDocrootLinkOwners(domain, docroot string) {
+	cur := ""
+	for _, part := range strings.Split(strings.Trim(docroot, "/"), "/") {
+		if part == "" {
+			continue
+		}
+		cur += "/" + part
+		isLink, uid, target, tuid, err := pathLinkInfo(cur)
+		if err != nil || !isLink || uid == tuid {
+			continue
+		}
+		if !firstLinkMismatch(fmt.Sprintf("%s|%s|%d|%d", domain, cur, uid, tuid)) {
+			continue
+		}
+		log.Printf("domain.create: %s: docroot path component %q is a link (uid %d) to %q (uid %d); nginx will not serve through it", domain, cur, uid, target, tuid)
+	}
+}
+
+// linkMismatchSeen holds the mismatches already logged by this process. The
+// reconciler calls domain.create every pass, so each one is logged once; the
+// agent restarts on update, so the next start reports them again.
+var (
+	linkMismatchMu   sync.Mutex
+	linkMismatchSeen = map[string]struct{}{}
+)
+
+func firstLinkMismatch(key string) bool {
+	linkMismatchMu.Lock()
+	defer linkMismatchMu.Unlock()
+	if _, ok := linkMismatchSeen[key]; ok {
+		return false
+	}
+	linkMismatchSeen[key] = struct{}{}
+	return true
 }
