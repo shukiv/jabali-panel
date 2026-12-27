@@ -122,7 +122,7 @@ func TestBackupFail_FiresOnFailedRow(t *testing.T) {
 	require.Equal(t, "critical", env.Severity)
 	require.Equal(t, "u1", env.UserID)
 	require.Contains(t, env.Body, "j1")
-	require.Contains(t, env.Body, "restic exit 1")
+	require.Contains(t, env.Body, models.TenantBackupFailedText)
 }
 
 func TestBackupFail_SkipsAlreadyFiredRow(t *testing.T) {
@@ -162,4 +162,31 @@ func TestBackupFail_SkipsRowsOutsideLookback(t *testing.T) {
 	}
 	backupFailPass(context.Background(), d)
 	require.Equal(t, 0, pub.Count())
+}
+
+func TestBackupFail_TenantBodyHasNoRawResticText(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC)
+	finished := now.Add(-5 * time.Minute)
+	raw := "restic backup: exit 1 (stderr: Fatal: unable to open repository at sftp:backup@storage.example:/srv/restic)"
+	run := func(userID string) string {
+		jobs := &fakeBackupJobs{rows: []models.BackupJob{
+			{ID: "j9", UserID: userID, Kind: "account_backup",
+				Status: models.BackupJobStatusFailed, ErrorText: raw, FinishedAt: &finished},
+		}}
+		pub := &capturingPublisher{}
+		d := Deps{
+			Queue: pub, History: &fakeHistory{}, BackupJobs: jobs,
+			Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now },
+		}
+		backupFailPass(context.Background(), d)
+		require.Equal(t, 1, pub.Count())
+		return pub.Last().Body
+	}
+	body := run("u1")
+	for _, bad := range []string{"storage.example", "stderr", "restic "} {
+		require.NotContains(t, body, bad)
+	}
+	require.Contains(t, body, models.TenantBackupFailedText)
+	require.Contains(t, run(""), "storage.example")
 }

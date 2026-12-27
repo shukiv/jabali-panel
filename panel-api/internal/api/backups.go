@@ -682,6 +682,9 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 	})
 }
 
+// listForUser returns raw rows, error text included, which is right for admins only.
+// If this route ever opens to resellers (authz class Users), map the rows with
+// tenantBackupJobView first, as the /me list does.
 func (h *backupHandler) listForUser(c *gin.Context) {
 	userID := c.Param("id")
 	limit, offset := backupsPagination(c, 50, 200)
@@ -1062,7 +1065,7 @@ func (h *backupHandler) download(c *gin.Context) {
 				}
 				destParams["password_file"] = passwordFile
 			}
-			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, h.cfg.logErr)
+			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, false, h.cfg.logErr)
 			return nil
 		})
 }
@@ -1124,7 +1127,7 @@ func backupDownloadBase(job *models.BackupJob, owner string) string {
 // 0600/0700 root:root), so the restic restore is dispatched to the agent, which
 // materializes the snapshot under /var/lib/jabali-backups/downloads/<job_id>/ as
 // root:jabali 0750 for the tar to read without elevated privileges.
-func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.BackupJob, baseName string, destParams map[string]any, logErr func(string, error, ...any)) {
+func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.BackupJob, baseName string, destParams map[string]any, tenant bool, logErr func(string, error, ...any)) {
 	// A `partial` backup still produced a valid manifest snapshot (one
 	// non-critical stage failed but the rest, incl. the manifest, were
 	// captured) — the operator must be able to download it (GH #502): the
@@ -1181,9 +1184,18 @@ func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.B
 		}
 		raw, err := ag.Call(matCtx, "backup.materialize", params)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"status": "error", "error": "restic_restore_failed", "detail": err.Error(),
-			})
+			switch {
+			case isWholeHomeRefusal(err):
+				c.JSON(http.StatusConflict, gin.H{"status": "error", "error": "backup_needs_remake", "detail": backupWholeHomeText})
+			case tenant:
+				// The raw text can name the admin's repository; keep it in the log.
+				logErr("backup download: materialize", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "restic_restore_failed", "detail": tenantBackupReadText})
+			default:
+				c.JSON(http.StatusInternalServerError, gin.H{
+					"status": "error", "error": "restic_restore_failed", "detail": err.Error(),
+				})
+			}
 			return
 		}
 		var mat struct {
@@ -2984,8 +2996,12 @@ func (h *meBackupHandler) list(c *gin.Context) {
 		return
 	}
 	page := offset/maxInt(limit, 1) + 1
+	view := make([]models.BackupJob, len(rows))
+	for i := range rows {
+		view[i] = tenantBackupJobView(rows[i])
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data": rows, "total": total, "page": page, "page_size": limit,
+		"data": view, "total": total, "page": page, "page_size": limit,
 	})
 }
 
@@ -3480,7 +3496,7 @@ func (h *meBackupHandler) download(c *gin.Context) {
 				}
 				destParams["password_file"] = passwordFile
 			}
-			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, h.cfg.logErr)
+			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, true, h.cfg.logErr)
 			return nil
 		})
 }

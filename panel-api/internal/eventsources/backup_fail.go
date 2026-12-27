@@ -58,6 +58,10 @@ func backupFailPass(ctx context.Context, d Deps) {
 			continue
 		}
 		errTail := j.ErrorText
+		if j.UserID != "" {
+			// A user-scoped envelope reaches the tenant: fixed text, not restic output.
+			errTail = models.TenantBackupErrorText(errTail)
+		}
 		if len(errTail) > 256 {
 			errTail = errTail[len(errTail)-256:]
 		}

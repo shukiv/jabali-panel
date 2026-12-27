@@ -142,11 +142,18 @@ func startDownloadPrepare(ag agent.AgentInterface, dests repository.BackupDestin
 	}()
 }
 
-func serveDownloadPrepStatus(c *gin.Context, jobID string) {
+func serveDownloadPrepStatus(c *gin.Context, jobID string, tenant bool) {
 	b, err := os.ReadFile(downloadPrepMarkerPath(jobID))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"status": "not_found"})
 		return
+	}
+	if tenant {
+		var o downloadPrepOutcome
+		if json.Unmarshal(b, &o) == nil {
+			o.Error = tenantBackupError(o.Error)
+			b, _ = json.Marshal(o)
+		}
 	}
 	c.Data(http.StatusOK, "application/json", b)
 }
@@ -172,7 +179,7 @@ func (h *backupHandler) downloadPrepare(c *gin.Context) {
 }
 
 func (h *backupHandler) downloadPrepareStatus(c *gin.Context) {
-	serveDownloadPrepStatus(c, c.Param("job_id"))
+	serveDownloadPrepStatus(c, c.Param("job_id"), false)
 }
 
 // --- tenant surface (owner-scoped) ---
@@ -211,5 +218,5 @@ func (h *meBackupHandler) downloadPrepareStatus(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"status": "not_found"})
 		return
 	}
-	serveDownloadPrepStatus(c, job.ID)
+	serveDownloadPrepStatus(c, job.ID, true)
 }
