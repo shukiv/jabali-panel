@@ -30,7 +30,7 @@ func TestRsyncRemoteHomeFileTypes(t *testing.T) {
 		if name != "getent" {
 			t.Fatalf("unexpected command %s", name)
 		}
-		return exec.Command("echo", "siteacct:x:1000:")
+		return exec.Command("echo", "siteacct:x:1000:1000::/home/siteacct:/bin/sh")
 	}
 	const first = `skipping non-regular file "pipe"`
 	const second = `skipping non-regular file "socket"`
