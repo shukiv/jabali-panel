@@ -62,11 +62,118 @@ class JabaliAdminerSSO {
         // GH #1406: Adminer's Logout ($_POST['logout']) clears Adminer's own
         // auth but NOT our cached SSO creds — so the plugin would re-authenticate
         // on the post-logout redirect and Logout would appear to do nothing.
-        // Drop our creds (and the validated-token marker) here, before Adminer
-        // runs, so Logout actually ends the session.
+        // The plugin does Logout itself: it clears our keys and Adminer's session
+        // keys, answers, and stops. Adminer's own logout path is not used, because
+        // when its CSRF check fails it goes on to the connect block.
         if (!empty($_POST['logout'])) {
-            unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token']);
+            unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token'], $_SESSION['jabali_adminer_nonce'],
+                $_SESSION['pwds'], $_SESSION['db'], $_SESSION['dbs'], $_SESSION['queries']);
+            $this->logoutPage();
+            return;
         }
+
+        if (!$this->requestAllowed()) {
+            $this->deny();
+        }
+    }
+
+    /** Driver keys Adminer reads from the query string. */
+    private const DRIVER_KEYS = [
+        'server', 'sqlite', 'sqlite2', 'pgsql', 'oracle', 'mssql', 'mongo',
+        'elastic', 'firebird', 'clickhouse', 'simpledb',
+    ];
+    /** The only driver keys the panel issues. */
+    private const ISSUED_KEYS = ['server', 'pgsql'];
+
+    private function driverKeys() {
+        $keys = self::DRIVER_KEYS;
+        if (class_exists('Adminer\\SqlDriver', false) && property_exists('Adminer\\SqlDriver', 'drivers')
+            && is_array(SqlDriver::$drivers)) {
+            $keys = array_merge($keys, array_map('strval', array_keys(SqlDriver::$drivers)));
+        }
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * True when this request may continue. The session is tied to the driver
+     * of the validated login: only the driver keys the panel issues are
+     * accepted, and a driver in the query string or the login form must match
+     * the validated login. Keys count whatever their value.
+     */
+    public function requestAllowed() {
+        if (array_key_exists('ext', $_GET)) {
+            return false;
+        }
+        $found = [];
+        foreach ($this->driverKeys() as $k) {
+            if (array_key_exists($k, $_GET)) {
+                if (!in_array($k, self::ISSUED_KEYS, true)) {
+                    return false;
+                }
+                $found[] = $k;
+            }
+        }
+        $c = $this->fetchCreds();
+        if ($c === null) {
+            // Adminer connects before it calls login(), using its own defaults when
+            // no hook answers. Without validated creds, refuse anything that would
+            // log in or connect.
+            return !array_key_exists('auth', $_POST) && !array_key_exists('username', $_GET);
+        }
+        $want = (string)$c['driver'];
+        foreach ($found as $k) {
+            if ($k !== $want) {
+                return false;
+            }
+        }
+        // A login POST must carry the validated login in full: a missing key is a mismatch.
+        if (array_key_exists('auth', $_POST)) {
+            $a = $_POST['auth'];
+            if (!is_array($a)) {
+                return false;
+            }
+            $login = ['driver' => (string)$c['driver'], 'server' => (string)($c['server'] ?? ''), 'username' => (string)$c['username']];
+            foreach ($login as $k => $v) {
+                if (!array_key_exists($k, $a) || !is_string($a[$k]) || $a[$k] !== $v) {
+                    return false;
+                }
+            }
+        }
+        // A username in the URL must be the validated one, with its driver key: when
+        // credentials() answers null Adminer builds its own login from the request.
+        if (array_key_exists('username', $_GET)) {
+            if (!is_string($_GET['username']) || $_GET['username'] !== (string)$c['username']
+                || !array_key_exists($want, $_GET)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Refuse the request. Protected so a test can observe it without exiting. */
+    protected function deny() {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "This Adminer session is not allowed. Open Adminer again from the Jabali panel.\n";
+        exit;
+    }
+
+    /** Answer a Logout and stop. Protected so a test can observe it without exiting. */
+    protected function logoutPage() {
+        http_response_code(200);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Logged out. Open Adminer again from the Jabali panel.\n";
+        exit;
+    }
+
+    /** The driver Adminer selected for this request, or null before it is set. */
+    protected function requestDriver() {
+        return defined('Adminer\\DRIVER') ? (string)constant('Adminer\\DRIVER') : null;
+    }
+
+    private function driverMatches($c) {
+        $d = $this->requestDriver();
+        return $d !== null && $d === (string)$c['driver'];
     }
 
     /**
@@ -99,7 +206,7 @@ class JabaliAdminerSSO {
             $creds = $this->validateToken($token);
             if ($creds === null) {
                 // A new token that fails MUST NOT fall back to stale creds.
-                unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token']);
+                unset($_SESSION['jabali_adminer_creds'], $_SESSION['jabali_adminer_token'], $_SESSION['jabali_adminer_nonce']);
                 $this->creds = false;
                 return null;
             }
@@ -108,6 +215,7 @@ class JabaliAdminerSSO {
             @session_regenerate_id(true);
             $_SESSION['jabali_adminer_creds'] = $creds;
             $_SESSION['jabali_adminer_token'] = $token;
+            $_SESSION['jabali_adminer_nonce'] = bin2hex(random_bytes(32));
             $this->creds = $creds;
             return $creds;
         }
@@ -187,13 +295,15 @@ class JabaliAdminerSSO {
     /**
      * Replace Adminer's login form with a hidden auto-submitting
      * form. Returning truthy stops Adminer (and later plugins) from
-     * rendering the default form below. When there are no creds to
-     * inject, return null so Adminer's standard form renders and the
-     * user can see what failed.
+     * rendering the default form below. With no creds, Adminer's standard
+     * form is not shown: it can no longer be used (see requestAllowed()).
      */
     public function loginForm() {
         $c = $this->fetchCreds();
-        if ($c === null) return null;
+        if ($c === null) {
+            echo '<p>Open Adminer from the Databases page of the Jabali panel.</p>';
+            return true;
+        }
 
         $h = function ($v) {
             return htmlspecialchars((string)$v, ENT_QUOTES);
@@ -206,7 +316,11 @@ class JabaliAdminerSSO {
         echo '<input type="hidden" name="auth[driver]"   value="' . $h($c['driver']) . '">';
         echo '<input type="hidden" name="auth[server]"   value="' . $h($c['server']) . '">';
         echo '<input type="hidden" name="auth[username]" value="' . $h($c['username']) . '">';
-        echo '<input type="hidden" name="auth[password]" value="' . $h($c['password']) . '">';
+        // The page carries a per-session nonce; the real password stays server-side.
+        if (empty($_SESSION['jabali_adminer_nonce']) || !is_string($_SESSION['jabali_adminer_nonce'])) {
+            $_SESSION['jabali_adminer_nonce'] = bin2hex(random_bytes(32));
+        }
+        echo '<input type="hidden" name="auth[password]" value="' . $h($_SESSION['jabali_adminer_nonce']) . '">';
         echo '<input type="hidden" name="auth[db]"       value="' . $h($c['db']) . '">';
         echo '<noscript><button type="submit">Continue</button></noscript>';
         echo '<p style="text-align:center;padding:2rem">Signing into Adminer via Jabali SSO…</p>';
@@ -226,18 +340,22 @@ class JabaliAdminerSSO {
     public function credentials() {
         $c = $this->fetchCreds();
         if ($c === null) return null;
+        if (!$this->driverMatches($c)) return null;
         return [$c['server'], $c['username'], $c['password']];
     }
 
     /**
-     * login() validates the submitted form. We auto-submit with the
-     * exact creds we'd accept here, so this just verifies the
-     * round-trip wasn't tampered with.
+     * login() validates the submitted form. The form carries the username
+     * and the per-session nonce (never the password), for the driver of the
+     * validated login only.
      */
     public function login($login, $password) {
         $c = $this->fetchCreds();
         if ($c === null) return null;
-        return ($login === $c['username'] && $password === $c['password']);
+        if (!$this->driverMatches($c)) return false;
+        $nonce = isset($_SESSION['jabali_adminer_nonce']) ? $_SESSION['jabali_adminer_nonce'] : '';
+        if (!is_string($nonce) || $nonce === '' || !is_string($password)) return false;
+        return ($login === $c['username'] && hash_equals($nonce, $password));
     }
 
     /** Pin the visible DB to what was validated. */

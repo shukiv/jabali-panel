@@ -9899,6 +9899,11 @@ php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/tmp:/va
 ; install/tests/test_pma_pool_exec_lockdown.sh.
 php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,pcntl_fork,proc_nice,dl,putenv,mail,mb_send_mail
 
+; Defence layer: neither app needs the SQLite3 class in this pool. The
+; Adminer sign-on plugin (install/adminer) is what limits a session to the
+; database driver it was given; this line only removes one extension class.
+php_admin_value[disable_classes] = SQLite3
+
 ; Session upload progress off (CVE-2026-115560, php.net advisory
 ; 2026-10-23), as in the tenant pool template. phpMyAdmin's import then
 ; shows no percentage while a file uploads; the import itself works.
@@ -10100,6 +10105,90 @@ converge_phpmyadmin_tree_perms() {
   done
 }
 
+# converge_adminer_plugin puts the repo's Adminer entry point, sign-on plugin and
+# nginx snippet in place. Idempotent, no download, runs on fresh install and on
+# `jabali update` (only when Adminer is installed). It never changes the owner
+# or mode of the Adminer directory itself.
+converge_adminer_plugin() {
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
+  [[ -d "${adminer_dir}" ]] || return 0
+
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"             "${adminer_dir}/index.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
+
+  # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
+  # Written only when it changed; a snippet that fails `nginx -t` is rolled back,
+  # so it can never block later nginx reloads.
+  local snip_dir="${JABALI_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
+  local snip="${snip_dir}/jabali-adminer.conf"
+  mkdir -p "${snip_dir}"
+  local tmp bak=""
+  tmp="$(mktemp "${snip_dir}/.jabali-adminer.XXXXXX")"
+  cat > "${tmp}" <<'NGINXEOF'
+# Jabali Adminer (M37 Phase 4) — engine-aware DB admin via SSO.
+# `^~` prefix wins over the SPA `location /` catch-all. `root`
+# (not alias) keeps $document_root in scope so FPM
+# SCRIPT_FILENAME = $document_root$fastcgi_script_name resolves
+# correctly. The earlier alias+regex variant 502'd with PHP's
+# "No input file specified".
+location ^~ /jabali-adminer/ {
+    root /var/www;
+    index index.php;
+    try_files $uri $uri/ /jabali-adminer/index.php?$args;
+
+    # PHP runs for index.php only; no other .php file in this folder is executed.
+    location ~ ^/jabali-adminer/index\.php$ {
+        root /var/www;
+        fastcgi_pass unix:/run/php/jabali-pma/fpm.sock;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param PATH_INFO $fastcgi_path_info;
+        fastcgi_read_timeout 60s;
+    }
+    location ~ \.php$ { return 404; }
+}
+NGINXEOF
+
+  if [[ -f "${snip}" ]] && cmp -s "${tmp}" "${snip}"; then
+    rm -f "${tmp}"
+    _ok "Adminer sign-on plugin in place, nginx snippet unchanged"
+    return 0
+  fi
+
+  if [[ -f "${snip}" ]]; then
+    bak="$(mktemp "${snip_dir}/.jabali-adminer.bak.XXXXXX")"
+    cp -p "${snip}" "${bak}"
+  fi
+  chmod 0644 "${tmp}"
+  mv -f "${tmp}" "${snip}"
+
+  if nginx -t >/dev/null 2>&1; then
+    [[ -z "${bak}" ]] || rm -f "${bak}"
+    systemctl reload nginx 2>/dev/null || true
+    _ok "Adminer sign-on plugin and nginx snippet in place"
+  else
+    # install_adminer runs before the websocket map and panel vhost exist, so nginx -t
+    # can fail for other reasons: undo our snippet, re-test, and keep it unless it was the cause.
+    local keep
+    keep="$(mktemp "${snip_dir}/.jabali-adminer.new.XXXXXX")"
+    cp -p "${snip}" "${keep}"
+    if [[ -n "${bak}" ]]; then
+      mv -f "${bak}" "${snip}"
+    else
+      # The panel vhost hard-includes this path: leave an empty file, not a missing one.
+      : > "${snip}"
+    fi
+    if nginx -t >/dev/null 2>&1; then
+      rm -f "${keep}"
+      _warn "the new Adminer nginx snippet failed nginx -t; the old one was kept (${snip})"
+    else
+      chmod 0644 "${keep}"
+      mv -f "${keep}" "${snip}"
+      _warn "nginx -t fails for another reason; the new Adminer snippet is in place and nginx was not reloaded (${snip})"
+    fi
+  fi
+}
+
 # ---------- step 6.4: Adminer SSO bridge -------------------------------------
 # M37 Phase 4. Single-PHP-file Adminer drop with the jabali-sso plugin.
 # Reuses the jabali-pma FPM pool (www-data) so the existing Unix socket at
@@ -10169,38 +10258,13 @@ install_adminer() {
   # install left so no dead upstream PHP lingers in the www-data docroot.
   rm -f "${adminer_dir}/plugin.php"
 
-  # Drop our index.php + jabali-sso plugin from the repo.
-  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
-  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
+
+  # Plugin files + nginx snippet (shared with `jabali update`).
+  converge_adminer_plugin
 
   # Root-owned code: the pool is www-data and must not be able to rewrite
-  # Adminer's own PHP. Same rule as the update path (one place).
+  # Adminer's own PHP. Same rule as the update path (one place); runs last.
   converge_adminer_docroot_perms "${adminer_dir}"
-
-  # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
-  local nginx_inc_dir="/etc/nginx/snippets"
-  cat > "${nginx_inc_dir}/jabali-adminer.conf" <<'NGINXEOF'
-# Jabali Adminer (M37 Phase 4) — engine-aware DB admin via SSO.
-# `^~` prefix wins over the SPA `location /` catch-all. `root`
-# (not alias) keeps $document_root in scope so FPM
-# SCRIPT_FILENAME = $document_root$fastcgi_script_name resolves
-# correctly. The earlier alias+regex variant 502'd with PHP's
-# "No input file specified".
-location ^~ /jabali-adminer/ {
-    root /var/www;
-    index index.php;
-    try_files $uri $uri/ /jabali-adminer/index.php?$args;
-
-    location ~ ^/jabali-adminer/.+\.php$ {
-        root /var/www;
-        fastcgi_pass unix:/run/php/jabali-pma/fpm.sock;
-        include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-        fastcgi_param PATH_INFO $fastcgi_path_info;
-        fastcgi_read_timeout 60s;
-    }
-}
-NGINXEOF
 
   # Snippet wiring into the panel vhost is handled by the template
   # render in install_nginx_panel_vhost (jabali-panel-vhost.conf.tmpl
@@ -20576,6 +20640,8 @@ provision_new_software() {
     # chdir target is missing. The pool is also self-gating on that dir.
     install_phpmyadmin
     declare -f install_phpmyadmin_fpm_pool >/dev/null 2>&1 && install_phpmyadmin_fpm_pool
+    # Adminer sign-on plugin + nginx snippet reach existing servers here.
+    declare -f converge_adminer_plugin >/dev/null 2>&1 && converge_adminer_plugin
   fi
 
   # Root-owned code for the rest of the www-data admin pool; install_adminer
