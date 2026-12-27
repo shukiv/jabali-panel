@@ -332,12 +332,12 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		// rolling back the panel row — keeps migration reruns +
 		// destroy-then-recreate cycles idempotent.
 		//
-		// The reused identity takes this account's password: kept as it
-		// was, the password just set wouldn't sign in, and whoever knew
-		// the identity's old one would (GH #1993). Only an identity no
-		// other panel account is linked to: the one found by email can be
-		// another account's (its panel email changed, its traits didn't),
-		// and setting its password would hand that account over. Either
+		// The identity holding this username is replaced, never reused: only
+		// when no other panel account is linked to it (an orphan grants no
+		// panel access) it is deleted, with every credential and session it
+		// had, and a fresh one is created with this account's password
+		// (GH #1993). The holder can be another account's (its panel email
+		// changed, its traits didn't) and then the create fails. Either
 		// failure fails the create and rolls back like any Kratos failure.
 		if errors.Is(kErr, kratosclient.ErrIdentityExisted) && identityID != "" {
 			if in.ResellerID != "" {
@@ -345,14 +345,17 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			} else {
 				kErr = nil
 				if owner, oErr := d.Users.FindByKratosIdentityID(ctx, identityID); oErr == nil && owner != nil {
-					kErr = fmt.Errorf("a sign-in identity with this email belongs to another account (%s)", owner.ID)
+					kErr = fmt.Errorf("a sign-in identity with this username belongs to another account (%s)", owner.ID)
 				} else if oErr != nil && !errors.Is(oErr, repository.ErrNotFound) {
 					kErr = fmt.Errorf("check the existing identity's account: %w", oErr)
-				} else if pwErr := d.KratosClient.SetPassword(ctx, identityID, u.PasswordHash); pwErr != nil {
-					kErr = fmt.Errorf("set the existing identity's password: %w", pwErr)
-				} else if d.Log != nil {
-					d.Log.Warn("kratos identity already existed; reused with the new password",
-						"user_id", u.ID, "email", u.Email, "kratos_id", identityID)
+				} else if newID, rErr := d.KratosClient.ReplaceOrphanIdentity(ctx, identityID, traits, u.PasswordHash); rErr != nil {
+					kErr = fmt.Errorf("replace the existing identity: %w", rErr)
+				} else {
+					if d.Log != nil {
+						d.Log.Warn("kratos identity already existed with no account; replaced with a new one",
+							"user_id", u.ID, "email", u.Email, "old_kratos_id", identityID, "kratos_id", newID)
+					}
+					identityID = newID
 				}
 			}
 		}

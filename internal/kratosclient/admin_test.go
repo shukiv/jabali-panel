@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newAdminClient(server *httptest.Server) *Client {
@@ -801,5 +802,183 @@ func TestRevokeIdentitySessions_EmptyIDShortCircuits(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Errorf("empty id triggered %d HTTP calls (want 0)", hits)
+	}
+}
+
+const adoptTestHash = "$2a$12$F1rL1qVOFx9r1z4L5QhqQOqzxN3V5K9X2Y8Z1A2B3C4D5E6F7G8H9I"
+
+// conflictServer answers the create with 409 and the lookup with listBody.
+// It records every GET /admin/identities query.
+func conflictServer(t *testing.T, listBody string, queries *[]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
+			*queries = append(*queries, r.URL.RawQuery)
+			_, _ = w.Write([]byte(listBody))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+}
+
+func TestCreateIdentity409_ResolvesByUsername(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"id-alice","traits":{"email":"shared@example.com","username":"alice"}}]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "shared@example.com", Username: "alice"}, adoptTestHash)
+	if !errors.Is(err, ErrIdentityExisted) || id != "id-alice" {
+		t.Fatalf("id=%q err=%v, want id-alice + ErrIdentityExisted", id, err)
+	}
+	if len(queries) != 1 || queries[0] != "credentials_identifier=alice" {
+		t.Fatalf("list queries = %v, want exactly one credentials_identifier=alice (no email scan)", queries)
+	}
+}
+
+func TestCreateIdentity409_UsernameTraitMismatchIsPlainError(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"id-bob","traits":{"email":"shared@example.com","username":"bob"}}]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "shared@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want plain error", id, err)
+	}
+}
+
+func TestCreateIdentity409_NotFoundIsPlainError(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[]`, &queries)
+	defer srv.Close()
+	id, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "a@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want plain error", id, err)
+	}
+}
+
+func TestCreateIdentity409_EmptyUsernameDoesNoLookup(t *testing.T) {
+	t.Parallel()
+	var queries []string
+	srv := conflictServer(t, `[{"id":"x","traits":{"email":"a@example.com"}}]`, &queries)
+	defer srv.Close()
+	_, err := newAdminClient(srv).CreateIdentityWithPassword(context.Background(),
+		AdminTraits{Email: "a@example.com"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) {
+		t.Fatalf("err=%v, want plain error", err)
+	}
+	if len(queries) != 0 {
+		t.Fatalf("lookup made without a username: %v", queries)
+	}
+}
+
+func TestReplaceOrphanIdentity_DeletesHolderThenCreatesFresh(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	var created map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/admin/identities/holder-1":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &created)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"new-1"}`))
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := newAdminClient(srv)
+	c.cache = NewCache(10, time.Minute)
+	c.cache.Set("cookie-old", &Identity{ID: "holder-1"})
+
+	id, err := c.ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Email: "new@example.com", Username: "alice", IsAdmin: true}, adoptTestHash)
+	if err != nil || id != "new-1" {
+		t.Fatalf("id=%q err=%v, want new-1", id, err)
+	}
+	if strings.Join(calls, "|") != "DELETE /admin/identities/holder-1|POST /admin/identities" {
+		t.Fatalf("calls = %v, want the holder DELETE then one create", calls)
+	}
+	tr, _ := created["traits"].(map[string]any)
+	if tr["username"] != "alice" || tr["email"] != "new@example.com" || tr["is_admin"] != true {
+		t.Fatalf("create traits = %v", tr)
+	}
+	creds, _ := json.Marshal(created["credentials"])
+	if !strings.Contains(string(creds), adoptTestHash) {
+		t.Fatalf("create credentials %s should carry the new hash", creds)
+	}
+	if _, ok := c.cache.Get("cookie-old"); ok {
+		t.Fatal("a cached session on the deleted identity survived")
+	}
+}
+
+// A second conflict is a failure: no retry, no adoption of the new holder.
+func TestReplaceOrphanIdentity_SecondConflictIsAnErrorWithoutRetry(t *testing.T) {
+	t.Parallel()
+	var deletes, posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete:
+			deletes++
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost:
+			posts++
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
+			_, _ = w.Write([]byte(`[{"id":"holder-2","traits":{"username":"alice"}}]`))
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	id, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Email: "a@example.com", Username: "alice"}, adoptTestHash)
+	if err == nil || errors.Is(err, ErrIdentityExisted) || id != "" {
+		t.Fatalf("id=%q err=%v, want a plain error", id, err)
+	}
+	if deletes != 1 || posts != 1 {
+		t.Fatalf("deletes=%d posts=%d, want exactly 1 and 1", deletes, posts)
+	}
+}
+
+func TestReplaceOrphanIdentity_DeleteFailureMakesNoCreate(t *testing.T) {
+	t.Parallel()
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+		}
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	if _, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1",
+		AdminTraits{Username: "alice"}, adoptTestHash); err == nil {
+		t.Fatal("want error when the holder can't be deleted")
+	}
+	if posts != 0 {
+		t.Fatalf("create made after a failed delete: %d", posts)
+	}
+}
+
+func TestReplaceOrphanIdentity_BadHashDeletesNothing(t *testing.T) {
+	t.Parallel()
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++ }))
+	defer srv.Close()
+	if _, err := newAdminClient(srv).ReplaceOrphanIdentity(context.Background(), "holder-1", AdminTraits{Username: "a"}, "short"); err == nil {
+		t.Fatal("want error")
+	}
+	if calls != 0 {
+		t.Fatalf("%d requests made with an invalid hash", calls)
 	}
 }
