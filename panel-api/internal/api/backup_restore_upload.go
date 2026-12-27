@@ -168,7 +168,7 @@ func (h *backupHandler) restoreUploadChunk(c *gin.Context) {
 		return
 	}
 
-	written, status, errBody := appendRestoreChunk(path, offset, c.Request.Body)
+	written, status, errBody := appendRestoreChunk(path, offset, maxRestoreUploadBytes, c.Request.ContentLength, c.Request.Body)
 	if status != 0 {
 		c.JSON(status, errBody)
 		return

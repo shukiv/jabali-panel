@@ -1772,6 +1772,9 @@ type MeBackupsHandlerConfig struct {
 	// falls back to the agent's shared password file.
 	SSOKey *ssokey.Key
 
+	// StrictRateLimit (optional) limits how often a download can be prepared.
+	StrictRateLimit gin.HandlerFunc
+
 	Log *slog.Logger
 }
 
@@ -1815,7 +1818,11 @@ func RegisterMeBackupRoutes(rg *gin.RouterGroup, cfg MeBackupsHandlerConfig) {
 	g.GET("/:id/download", h.download)
 	// GH #1408: background prepare (owner-scoped) so the Download button isn't
 	// dead during the restic materialize.
-	g.POST("/:id/download/prepare", h.downloadPrepare)
+	prepare := []gin.HandlerFunc{h.downloadPrepare}
+	if cfg.StrictRateLimit != nil {
+		prepare = []gin.HandlerFunc{cfg.StrictRateLimit, h.downloadPrepare}
+	}
+	g.POST("/:id/download/prepare", prepare...)
 	g.GET("/:id/download/prepare-status", h.downloadPrepareStatus)
 	// GH #1408: tenant self-service Restore-from-Upload (own account, untrusted
 	// tar → owned-DB/domain allowlists enforced by the agent).
@@ -2334,6 +2341,22 @@ func (h *meBackupHandler) meScheduleGate(c *gin.Context) (*models.User, *models.
 	pkg, perr := h.cfg.Packages.FindByID(c.Request.Context(), *user.PackageID)
 	if perr != nil || pkg == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable"})
+		return nil, nil, false
+	}
+	return user, pkg, true
+}
+
+// meBackupsGate is the plan check the tenant backup routes share with create:
+// a non-admin needs a package that includes backups (a user with no package
+// has none). Admins pass with a nil package. It answers the caller itself
+// when it refuses.
+func (h *meBackupHandler) meBackupsGate(c *gin.Context) (*models.User, *models.HostingPackage, bool) {
+	user, pkg, ok := h.meScheduleGate(c)
+	if !ok {
+		return nil, nil, false
+	}
+	if !user.IsAdmin && !pkg.BackupsEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backups_not_included", "detail": "your hosting plan does not include self-service backups"})
 		return nil, nil, false
 	}
 	return user, pkg, true

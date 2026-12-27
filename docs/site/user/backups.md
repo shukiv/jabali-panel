@@ -56,6 +56,10 @@ When your account holds as many backups as your plan allows, a schedule with **D
 
 By default, backups live on the panel host's local disk. If the administrator has configured an off-host destination (SFTP, S3, B2, Azure, GCS, restic REST), snapshots are replicated there automatically — so a panel host failure does not lose the backup data.
 
+## Restoring from an uploaded archive
+
+You can upload a backup archive of your own account and restore from it. This needs a plan that includes backups. The archives you have uploaded and not yet restored may together be no larger than your plan's disk quota, and the server refuses an upload while it is short of free disk space; try again later. An upload you never finish is removed after 24 hours.
+
 ## Download
 
 For an ad-hoc download of your account state, use [Backup Download](./backup-download.md). The download produces a fresh snapshot on demand and offers it for direct download.

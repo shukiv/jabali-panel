@@ -1229,6 +1229,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 		log.Info("disk usage sweeper not started (user repo lacks UpdateDiskUsage)")
 	}
 
+	// Stale backup staging: tenant restore uploads nobody finished and
+	// prepared downloads nobody fetched are removed for every account.
+	go api.StartBackupStagingReaper(ctx, sharedAgent, deps.BackupJobs, log)
+
 	// M30.2 (ADR-0080) backup scheduler + finalizer. Per-destination
 	// model — copy worker removed (no source repo, no mirror).
 	if sched := backupscheduler.New(backupscheduler.Deps{

@@ -15,6 +15,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
 // GH #1993: "Overwrite existing items with the backup" is off by default. A
@@ -155,12 +156,24 @@ func TestRestoreUploadedBackup_KeepingNeedsAnAgentThatKeeps(t *testing.T) {
 	}
 }
 
+// ucPlanUsers is ucUsers with a hosting plan on the user, as a tenant has.
+type ucPlanUsers struct{ ucUsers }
+
+func (u ucPlanUsers) FindByID(ctx context.Context, id string) (*models.User, error) {
+	user, err := u.ucUsers.FindByID(ctx, id)
+	if err == nil {
+		pkgID := "pkg1"
+		user.PackageID = &pkgID
+	}
+	return user, err
+}
+
 func TestTenantRestoreUploadApply_KeepingNeedsAnAgentThatKeeps(t *testing.T) {
 	for _, overwrite := range []bool{false, true} {
 		restoreUploadDir = t.TempDir()
 		t.Cleanup(func() { restoreUploadDir = "/var/lib/jabali-uploads" })
 		var restores []map[string]any
-		h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: keAgent(capsOld, &restores), Users: ucUsers{}, Jobs: &guardJobsRepo{}}}
+		h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: keAgent(capsOld, &restores), Users: ucPlanUsers{}, Packages: stagingPackages{pkg: withBackups(0)}, Jobs: &guardJobsRepo{}}}
 		if err := os.WriteFile(restoreUploadTenantPath("T", "upload0001"), []byte("archive"), 0o600); err != nil {
 			t.Fatal(err)
 		}
