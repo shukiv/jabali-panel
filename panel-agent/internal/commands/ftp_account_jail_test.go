@@ -60,7 +60,8 @@ func TestSetFTPJailACLsUsesPinnedDescriptors(t *testing.T) {
 	}
 	t.Cleanup(func() { execCommandContext = prev })
 
-	spec := "u:65532:rwX,u:1001:rwX"
+	// The spec the isolated-create path passes: sub-uid and tenant rwX, others nothing.
+	spec := ftpACLSpec(p.UID, tenant.UID)
 	if err := setFTPJailACLs(context.Background(), rootFD, tenant, p, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +85,10 @@ func TestSetFTPJailACLsUsesPinnedDescriptors(t *testing.T) {
 	}
 	if !reflect.DeepEqual(defaults, []string{"-d", "-m", spec, "/proc/self/fd/3", "/proc/self/fd/4"}) {
 		t.Fatalf("default argv = %v", defaults)
+	}
+	// Other users get nothing, in the access ACL and in the default ACL new files inherit.
+	if !strings.HasSuffix(access[1], ",o::---") || !strings.HasSuffix(defaults[2], ",o::---") {
+		t.Fatalf("o::--- missing: access %q, default %q", access[1], defaults[2])
 	}
 	for _, arg := range access[2:] {
 		if !strings.HasPrefix(arg, "/proc/self/fd/") {

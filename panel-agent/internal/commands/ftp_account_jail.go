@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -63,37 +62,6 @@ var ftpJailChown = os.Chown
 // new files are never other-readable whatever the writer's umask).
 func ftpACLSpec(subUID uint32, tenantUID int) string {
 	return fmt.Sprintf("u:%d:rwX,u:%d:rwX,o::---", subUID, tenantUID)
-}
-
-// ftpGrantACL applies the access and default ACLs recursively on the tenant-side
-// folder. The walk runs as the account owner (never root): the tree is
-// tenant-controlled, and setfacl follows a path, so a tree swapped mid-walk could
-// otherwise make a root walk touch files outside it. As the owner it can only
-// change what the owner could already change. Files the owner does not own make
-// setfacl exit non-zero after doing the rest; that is logged, not fatal. A
-// failure to start the command is an error.
-func ftpGrantACL(ctx context.Context, path string, subUID uint32, tenantUID, tenantGID int) *agentwire.AgentError {
-	spec := ftpACLSpec(subUID, tenantUID)
-	for _, flag := range []string{"-R", "-dR"} {
-		cmd := execCommandContext(ctx, "setpriv",
-			"--reuid="+strconv.Itoa(tenantUID), "--regid="+strconv.Itoa(tenantGID), "--clear-groups",
-			"--", "setfacl", flag, "-m", spec, "--", path)
-		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
-		out, err := cmd.CombinedOutput()
-		if err == nil {
-			continue
-		}
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("setfacl %s %q: %v", flag, path, err)}
-		}
-		lines := strings.SplitN(strings.TrimSpace(string(out)), "\n", 4)
-		if len(lines) > 3 {
-			lines = lines[:3]
-		}
-		slog.Warn("ftp: setfacl did not cover every entry", "flag", flag, "path", path, "error", err, "stderr", strings.Join(lines, "; "))
-	}
-	return nil
 }
 
 // ftpSubaccountGID returns the primary gid of an isolated subaccount.
@@ -363,7 +331,7 @@ func provisionIsolatedJail(ctx context.Context, tenant *ftpTenant, p ftpAccountC
 
 	// 4. Apply ACLs by descriptor. The selected directory stays pinned by srcFd,
 	// and PinTree passes pinned entries to setfacl through /proc/self/fd operands.
-	spec := ftpACLSpec(p.UID, tenant.UID) // o::--- keeps other users out
+	spec := ftpACLSpec(p.UID, tenant.UID) // o::--- keeps other users out of the sub-tree
 	if err := setFTPJailACLs(ctx, srcFd, tenant, p, spec); err != nil {
 		return fail(&agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("set jail ACLs %q: %v", mountpoint, err)})
 	}
