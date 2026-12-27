@@ -576,6 +576,7 @@ func resolveOrCreateDestDomain(ctx context.Context, job *models.MigrationJob) {
 			Aliases:      repository.NewWebDomainAliasRepository(sharedDB),
 			Packages:     packageRepoFromDB(),
 			Settings:     serverSettingsRepoFromDB(),
+			Teardowns:    repository.NewDomainTeardownRepository(sharedDB),
 			DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
 			SharedCerts:  sharedCertRepoFromDB(),
 			Ports:        repository.NewPortAllocationRepository(sharedDB),

@@ -973,11 +973,7 @@ func (h *domainHandler) create(c *gin.Context) {
 		DNSApexIPv6: req.IPv6Address,
 	})
 	if oerr != nil {
-		body := gin.H{"error": oerr.Code}
-		if oerr.Detail != "" {
-			body["detail"] = oerr.Detail
-		}
-		c.JSON(oerr.Status, body)
+		c.JSON(oerr.Status, createDomainErrorBody(oerr))
 		return
 	}
 

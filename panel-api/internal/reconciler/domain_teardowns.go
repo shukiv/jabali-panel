@@ -52,11 +52,10 @@ func (r *Reconciler) processDomainTeardowns(ctx context.Context) map[string]bool
 		row := &rows[i]
 		name := row.DomainName
 
-		// Live-row guard. A tombstone with a live domain row is stale —
-		// either the row delete was refused after the tombstone was
-		// written (crash in the gap), or the operator re-created the name
-		// before a failed teardown retried. Acting on it would tear down
-		// a LIVE site (worst case: the panel's own primary). Drop it.
+		// Live-row guard. A tombstone with a live domain row is stale when
+		// the row delete was refused after the tombstone was written (crash
+		// in the gap). Acting on it would tear down a LIVE site (worst case:
+		// the panel's own primary). Drop it.
 		if live, ferr := r.domains.FindByName(ctx, name); ferr == nil && live != nil {
 			r.log.Warn("domain teardowns: tombstone for a live domain — dropping without teardown",
 				"domain", name)

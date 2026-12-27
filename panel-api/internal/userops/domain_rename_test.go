@@ -152,6 +152,12 @@ type drTeardowns struct {
 	rec     *drRecorder
 	ensured []string
 	deleted []string
+	getRow  *models.DomainTeardown
+	getErr  error
+}
+
+func (t *drTeardowns) Get(context.Context, string) (*models.DomainTeardown, error) {
+	return t.getRow, t.getErr
 }
 
 func (t *drTeardowns) Ensure(_ context.Context, name string) error {
@@ -414,6 +420,21 @@ func TestRenameDomain_Gates(t *testing.T) {
 				t.Fatalf("gate refusal must not run any step, got events %v", ag.rec.events)
 			}
 		})
+	}
+}
+
+func TestRenameDomain_RefusesPendingTeardownNameBeforeSideEffects(t *testing.T) {
+	rec := &drRecorder{}
+	dom := drWebDomain()
+	deps, agent, teardowns := drNewDeps(rec, dom, drHappyOwner())
+	teardowns.getRow = &models.DomainTeardown{DomainName: "new.com", Attempts: 2, LastError: "agent unavailable"}
+	_, err := RenameDomain(context.Background(), deps, &drSched{}, dom, "new.com")
+	var renameErr *RenameError
+	if !errors.As(err, &renameErr) || renameErr.Code != "domain_teardown_pending" || renameErr.Attempts == nil || *renameErr.Attempts != 2 || renameErr.LastError != "agent unavailable" {
+		t.Fatalf("rename error = %#v, want pending teardown with details", err)
+	}
+	if len(rec.events) != 0 || len(agent.mailRenameCalls) != 0 {
+		t.Fatalf("pending teardown check ran after side effects: events=%v mail calls=%v", rec.events, agent.mailRenameCalls)
 	}
 }
 

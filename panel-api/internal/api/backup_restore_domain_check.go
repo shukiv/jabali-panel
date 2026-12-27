@@ -56,12 +56,16 @@ var errRestoreChecksUnwired = errors.New("the restore domain checks are not full
 func RestoreDomainCheck(domains domainops.SuffixDomainFinder, aliases domainops.AliasHostnameFinder,
 	settings domainops.MailSettingsReader, previews domainops.PreviewDomainLister,
 	containments repository.AccountContainmentRepository,
-	source RestoreSource) func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
+	source RestoreSource, teardownFinders ...domainops.DomainTeardownFinder) func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
 	return func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
 		if domains == nil || aliases == nil || settings == nil || containments == nil {
 			return nil, errRestoreChecksUnwired
 		}
-		if err := domainops.CheckName(ctx, domainops.NameCheckDeps{Domains: domains, Aliases: aliases, Settings: settings},
+		var teardowns domainops.DomainTeardownFinder
+		if len(teardownFinders) > 0 {
+			teardowns = teardownFinders[0]
+		}
+		if err := domainops.CheckName(ctx, domainops.NameCheckDeps{Domains: domains, Aliases: aliases, Settings: settings, Teardowns: teardowns},
 			row.Name, row.UserID, false); err != nil {
 			return nil, err
 		}

@@ -28,7 +28,7 @@ import (
 // The order is the REST door's historical order, so the first rejection a
 // request with several faults gets is unchanged there:
 //
-//	name → alias collision → owner id → cross-tenant suffix (non-admin) →
+//	name → pending teardown → alias collision → owner id → cross-tenant suffix (non-admin) →
 //	web-off options → apex IPs → owner lookup → owner eligibility → quota →
 //	document root → mail posture → web template → mail-provider tokens →
 //	service matrix → ownership decision → reverse-proxy port → preview slug →
@@ -57,6 +57,10 @@ var (
 	ErrOwnerLookup = errors.New("domainops: owner lookup failed")
 	// ErrDomainConflictsAlias is matched by *AliasConflictError.
 	ErrDomainConflictsAlias = errors.New("domainops: domain name is an alias of another domain")
+	// ErrTeardownPending means the previous domain with this name is still being removed.
+	ErrTeardownPending = errors.New("domainops: domain teardown is pending")
+	// ErrTeardownLookup wraps a failed pending-teardown lookup; the name check fails closed.
+	ErrTeardownLookup = errors.New("domainops: teardown lookup failed")
 	// ErrAliasLookup wraps an alias-table lookup error (the guard fails closed).
 	ErrAliasLookup = errors.New("domainops: alias lookup failed")
 	// ErrDomainConflictsTenant means the name nests under, or wraps, a domain
@@ -95,6 +99,8 @@ var (
 	ErrPreviewSlugConflict = errors.New("domainops: preview URL slug collides")
 )
 
+const TeardownPendingMessage = "The previous domain with this name is still being removed. Try again in a few minutes."
+
 // AliasConflictError names the helper server_name another domain's alias
 // already holds.
 type AliasConflictError struct{ Hostname string }
@@ -103,6 +109,18 @@ func (e *AliasConflictError) Error() string {
 	return "the name " + e.Hostname + " is already used as an alias of another domain"
 }
 func (e *AliasConflictError) Unwrap() error { return ErrDomainConflictsAlias }
+
+// TeardownPendingError carries retry details for admin callers while exposing
+// the stable ErrTeardownPending sentinel to every adapter.
+type TeardownPendingError struct {
+	Attempts  int
+	LastError string
+}
+
+func (e *TeardownPendingError) Error() string {
+	return TeardownPendingMessage
+}
+func (e *TeardownPendingError) Unwrap() error { return ErrTeardownPending }
 
 // DocRootError carries the owner and domain a rejected document root was
 // checked against, so an adapter can rebuild its message. Unwrap yields the
@@ -221,6 +239,7 @@ type CreateDeps struct {
 	Aliases      AliasHostnameFinder
 	Packages     PackageFinder
 	Settings     MailSettingsReader
+	Teardowns    DomainTeardownFinder
 	DNSTemplates DNSTemplateFinder
 	WebTemplates WebTemplateFinder
 	// ValidateWebDirectives is the admin nginx-directive validator; it returns
@@ -294,14 +313,38 @@ func persistDomainSSLShadow(ctx context.Context, domains interface {
 
 // NameCheckDeps are the stores the create-time name guards read. A nil store
 // means that feature is unwired (see CreateDeps): its guard finds no conflict.
+// Teardowns is optional for callers that predate the durable teardown store.
 type NameCheckDeps struct {
-	Domains  SuffixDomainFinder
-	Aliases  AliasHostnameFinder
-	Settings MailSettingsReader
+	Domains   SuffixDomainFinder
+	Aliases   AliasHostnameFinder
+	Settings  MailSettingsReader
+	Teardowns DomainTeardownFinder
+}
+
+// DomainTeardownFinder reads a pending teardown by domain name.
+type DomainTeardownFinder interface {
+	Get(ctx context.Context, domainName string) (*models.DomainTeardown, error)
+}
+
+// CheckTeardownPending rejects a name whose previous domain is still being
+// removed. A nil finder preserves the pre-tombstone behavior.
+func CheckTeardownPending(ctx context.Context, finder DomainTeardownFinder, name string) error {
+	if finder == nil {
+		return nil
+	}
+	teardown, err := finder.Get(ctx, name)
+	if err != nil {
+		return &kindError{kind: ErrTeardownLookup, cause: err}
+	}
+	if teardown != nil {
+		return &TeardownPendingError{Attempts: teardown.Attempts, LastError: teardown.LastError}
+	}
+	return nil
 }
 
 // CheckName runs the create-time name guards, in this order: the name is a
-// valid domain name; no other domain's web alias holds it (GH #1625); an owner
+// valid domain name; no previous domain teardown is pending; no other
+// domain's web alias holds it (GH #1625); an owner
 // is named; for a non-admin actor, it neither nests under nor wraps another
 // owner's domain (GH #1789, honouring #1812 delegation); and it is not the
 // panel's mail hostname or a parent of it (JAB-390). Every lookup error fails
@@ -312,6 +355,9 @@ type NameCheckDeps struct {
 // archive.
 func CheckName(ctx context.Context, d NameCheckDeps, name, ownerID string, actorIsAdmin bool) error {
 	if err := ValidateDomainName(name); err != nil {
+		return err
+	}
+	if err := CheckTeardownPending(ctx, d.Teardowns, name); err != nil {
 		return err
 	}
 
@@ -360,7 +406,7 @@ func Create(ctx context.Context, d CreateDeps, hooks CreateHooks, in CreateInput
 		log = slog.Default()
 	}
 
-	if err := CheckName(ctx, NameCheckDeps{Domains: d.Domains, Aliases: d.Aliases, Settings: d.Settings},
+	if err := CheckName(ctx, NameCheckDeps{Domains: d.Domains, Aliases: d.Aliases, Settings: d.Settings, Teardowns: d.Teardowns},
 		in.Name, in.OwnerID, in.ActorIsAdmin); err != nil {
 		return nil, err
 	}

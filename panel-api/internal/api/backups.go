@@ -51,13 +51,14 @@ type BackupHandlerConfig struct {
 	// upload targets a user that doesn't exist yet, the account is created via
 	// userops.Create with the admin-chosen package. Optional: nil disables the
 	// create path (the restore then 404s "create the user first").
-	Packages       repository.PackageRepository
-	Databases      repository.DatabaseRepository
-	DatabaseUsers  repository.DatabaseUserRepository
-	DatabaseGrants repository.DatabaseUserGrantRepository
-	Domains        repository.DomainRepository
-	Mailboxes      repository.MailboxRepository
-	AppInstalls    repository.ApplicationInstallRepository
+	Packages        repository.PackageRepository
+	Databases       repository.DatabaseRepository
+	DatabaseUsers   repository.DatabaseUserRepository
+	DatabaseGrants  repository.DatabaseUserGrantRepository
+	Domains         repository.DomainRepository
+	DomainTeardowns repository.DomainTeardownRepository
+	Mailboxes       repository.MailboxRepository
+	AppInstalls     repository.ApplicationInstallRepository
 	// DockerApps resolves the account's docker app slugs so the backup
 	// covers their data trees (GH #954). Optional: nil means no slugs and
 	// the docker stage records "no docker apps".
@@ -1589,7 +1590,7 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		ServerSettings: h.cfg.ServerSettings,
 		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
-		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source),
+		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source, h.cfg.DomainTeardowns),
 		Untrusted:   source == RestoreFromUpload,
 		// A backup from this server's own destinations brings its
 		// certificates back; an uploaded file's only when the admin chose
