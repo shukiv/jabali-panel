@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
@@ -32,8 +33,110 @@ const (
 	// commit is persisted. Compared against HEAD on each update to
 	// decide whether to run the build+restart chain. See runUpdate
 	// for the self-heal rationale (why we don't compare pre==post).
-	lastBuiltSHAPath = "/var/lib/jabali-panel/last-built-sha"
+	lastBuiltSHAPath = "/var/lib/jabali-build/last-built-sha"
 )
+
+var (
+	binDirFchown = unix.Fchown
+	binDirFchmod = unix.Fchmod
+)
+
+func prepareRootBinDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("lstat %s: %w", dir, err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			return fmt.Errorf("remove non-directory %s: %w", dir, err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+	}
+
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	dirFile := os.NewFile(uintptr(fd), dir)
+	defer dirFile.Close()
+	if err := binDirFchown(fd, 0, 0); err != nil {
+		return fmt.Errorf("set owner on %s: %w", dir, err)
+	}
+	if err := binDirFchmod(fd, 0o755); err != nil {
+		return fmt.Errorf("set mode on %s: %w", dir, err)
+	}
+
+	entries, err := dirFile.ReadDir(-1)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		var stat unix.Stat_t
+		if err := unix.Fstatat(fd, entry.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return fmt.Errorf("inspect %s/%s: %w", dir, entry.Name(), err)
+		}
+		if stat.Mode&unix.S_IFMT == unix.S_IFDIR {
+			return fmt.Errorf("unexpected directory in bin/: %s", entry.Name())
+		}
+	}
+	for _, entry := range entries {
+		if err := unix.Unlinkat(fd, entry.Name(), 0); err != nil {
+			return fmt.Errorf("remove %s/%s: %w", dir, entry.Name(), err)
+		}
+	}
+	return nil
+}
+
+func writeLastBuiltSHAFile(path, sha string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".last-built-sha-*")
+	if err != nil {
+		return fmt.Errorf("create temp in %s: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.WriteString(sha + "\n"); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write %s: %w", tmpPath, err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod %s: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename %s → %s: %w", tmpPath, path, err)
+	}
+	return nil
+}
+
+type updateCommandRunner func(string, string, ...string) error
+
+func installBuiltBinary(stagedPath, targetPath, markerName, inputSHA string, run updateCommandRunner, writeMarker func(string, string)) error {
+	if _, err := os.Stat(stagedPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", stagedPath, err)
+	}
+	if err := run("", "install", "-m", "0755", stagedPath, targetPath); err != nil {
+		return err
+	}
+	writeMarker(markerName, inputSHA)
+	_ = os.Remove(stagedPath)
+	return nil
+}
 
 func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -45,10 +148,11 @@ func newUpdateCmd() *cobra.Command {
      its release tag cannot be read, stay on the current build. Tracked-file
      drift is discarded; untracked files like node_modules, .env, bin/,
      .cache/ are preserved. Discarded drift is printed as a diffstat.
-  2. If HEAD differs from /var/lib/jabali-panel/last-built-sha: npm ci,
+  2. If HEAD differs from /var/lib/jabali-build/last-built-sha: npm ci,
      vite build, go build (panel-api + panel-agent), install new binaries,
      run pending migrations, restart services — then write HEAD back to
-     last-built-sha. A partial-build failure leaves the file stale, so
+     last-built-sha. The old panel-dir marker is ignored, so this change
+     causes one full rebuild. A partial-build failure leaves the file stale, so
      the next update retries automatically (self-heal).
   3. If HEAD matches last-built-sha: print "Already up to date" and exit.
      Use --force (-f) to run the rebuild + restart cycle anyway.`,
@@ -315,17 +419,7 @@ func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	// so a crash mid-write can't leave a corrupt file. Called only after
 	// the full build+restart chain succeeds.
 	writeLastBuiltSHA := func(sha string) error {
-		if err := os.MkdirAll("/var/lib/jabali-panel", 0o755); err != nil {
-			return fmt.Errorf("mkdir /var/lib/jabali-panel: %w", err)
-		}
-		tmp := lastBuiltSHAPath + ".tmp"
-		if err := os.WriteFile(tmp, []byte(sha+"\n"), 0o644); err != nil {
-			return fmt.Errorf("write %s: %w", tmp, err)
-		}
-		if err := os.Rename(tmp, lastBuiltSHAPath); err != nil {
-			return fmt.Errorf("rename %s → %s: %w", tmp, lastBuiltSHAPath, err)
-		}
-		return nil
+		return writeLastBuiltSHAFile(lastBuiltSHAPath, sha)
 	}
 
 	// Prelude steps — always run. Ownership self-heal, then git pull
@@ -759,6 +853,7 @@ source ` + installSh + ` && install_nginx_default_vhost && install_nginx_websock
 	}
 	demoBuild := demoProfile == "demo"
 
+	var apiInputs, agentInputs string
 	buildSteps := []struct {
 		name string
 		fn   func() error
@@ -1361,6 +1456,9 @@ fi
 				fmt.Println("  (skipped: binaries from release tarball)")
 				return nil
 			}
+			if err := prepareRootBinDir(filepath.Join(repoDir, "bin")); err != nil {
+				return fmt.Errorf("prepare bin/: %w", err)
+			}
 			// Both Go binaries are independent: same go module + cache,
 			// no shared output. Run concurrently — on a 2-vCPU VPS this
 			// halves wall-clock from ~60s → ~30s for a cold rebuild.
@@ -1382,9 +1480,9 @@ fi
 			// appseccfg.WebmailHostsPath) doesn't bump these composites
 			// and the binary is skipped — shipping a stale binary against
 			// a new unit/config. Same failure mode #255 fixed for dist.
-			apiInputs := compositeSHA("panel-api", "agentwire", "internal", "go.mod", "go.sum", "panel-ui/dist/index.html")
+			apiInputs = compositeSHA("panel-api", "agentwire", "internal", "go.mod", "go.sum", "panel-ui/dist/index.html")
 			apiInputs += "|profile:" + demoProfile
-			agentInputs := compositeSHA("panel-agent", "agentwire", "internal", "go.mod", "go.sum")
+			agentInputs = compositeSHA("panel-agent", "agentwire", "internal", "go.mod", "go.sum")
 			apiSkip := artifactUnchanged("panel-api-bin", apiInputs, defaultPanelBinPath)
 			agentSkip := artifactUnchanged("panel-agent-bin", agentInputs, defaultAgentBinPath)
 			if apiSkip {
@@ -1514,14 +1612,6 @@ fi
 			if webdavErr != nil {
 				return fmt.Errorf("jabali-webdav: %w", webdavErr)
 			}
-			// Persist the sha only on the side we just rebuilt; skipped
-			// side keeps its existing sha file untouched.
-			if !apiSkip {
-				writeArtifactSHA("panel-api-bin", apiInputs)
-			}
-			if !agentSkip {
-				writeArtifactSHA("panel-agent-bin", agentInputs)
-			}
 			return nil
 		}},
 		{"install binaries", func() error {
@@ -1535,17 +1625,11 @@ fi
 			// hadn't changed. The currently-installed binary stays.
 			apiNew := repoDir + "/bin/jabali-panel.new"
 			agentNew := repoDir + "/bin/jabali-agent.new"
-			if _, err := os.Stat(apiNew); err == nil {
-				if err := run("", "install", "-m", "0755", apiNew, defaultPanelBinPath); err != nil {
-					return err
-				}
-				_ = os.Remove(apiNew)
+			if err := installBuiltBinary(apiNew, defaultPanelBinPath, "panel-api-bin", apiInputs, run, writeArtifactSHA); err != nil {
+				return err
 			}
-			if _, err := os.Stat(agentNew); err == nil {
-				if err := run("", "install", "-m", "0755", agentNew, defaultAgentBinPath); err != nil {
-					return err
-				}
-				_ = os.Remove(agentNew)
+			if err := installBuiltBinary(agentNew, defaultAgentBinPath, "panel-agent-bin", agentInputs, run, writeArtifactSHA); err != nil {
+				return err
 			}
 			sshShellNew := repoDir + "/bin/jabali-ssh-shell.new"
 			if _, err := os.Stat(sshShellNew); err == nil {

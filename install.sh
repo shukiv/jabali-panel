@@ -7574,7 +7574,9 @@ build_backend() {
   fi
   btime="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$REPO_DIR/bin"
+  # bin/ is root's like the rest of the repo; root stages and installs binaries from it.
+  install -d -m 0755 -o root -g root "$REPO_DIR/bin"
+  rm -f -- "$REPO_DIR"/bin/*.new
   local tmp_panel="$REPO_DIR/bin/jabali-panel.new"
   local tmp_agent="$REPO_DIR/bin/jabali-agent.new"
   local tmp_sshshell="$REPO_DIR/bin/jabali-ssh-shell.new"
@@ -8805,11 +8807,12 @@ start_and_verify() {
 }
 
 # ---------- step: seed last-built-sha --------------------------------------
-# Matches the contract in panel-api/cmd/server/update.go: that file tracks
-# the SHA of the last fully-rebuilt + restarted commit so `jabali update`
-# can tell "no-op, skip rebuild" from "HEAD moved or a prior build failed
-# mid-flow, must rebuild". Fresh install is by definition a successful
-# build against the current HEAD, so we seed it here.
+# Matches the contract in panel-api/cmd/server/update.go: the root-only
+# build directory stores the SHA of the last fully-rebuilt + restarted commit
+# so `jabali update` can tell whether a rebuild is needed. Fresh install is
+# by definition a successful build against the current HEAD, so seed it here.
+# The old panel-dir marker is removed; update deliberately ignores it and
+# performs one full rebuild after this location change.
 
 # set_release_channel_from_install — a server installed from the newest main
 # (bootstrap.sh or install.sh, with JABALI_RELEASE_CHANNEL=development) follows main
@@ -8832,15 +8835,10 @@ seed_last_built_sha() {
     _warn "could not resolve HEAD in $REPO_DIR; skipping last-built-sha seed"
     return 0
   fi
-  # M28 aligned: panel-api writes operator logos into
-  # /var/lib/jabali-panel/branding as $SERVICE_USER, so the parent
-  # must be owned by $SERVICE_USER too. install -d on an existing
-  # dir still applies -o/-g/-m, so this converges whichever of the
-  # two install.sh steps runs last.
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali-panel
-  printf '%s\n' "$sha" >/var/lib/jabali-panel/last-built-sha
-  chown "$SERVICE_USER:$SERVICE_USER" /var/lib/jabali-panel/last-built-sha
-  chmod 0644 /var/lib/jabali-panel/last-built-sha
+  install -d -m 0700 -o root -g root /var/lib/jabali-build
+  printf '%s\n' "$sha" >/var/lib/jabali-build/last-built-sha
+  chmod 0644 /var/lib/jabali-build/last-built-sha
+  rm -f /var/lib/jabali-panel/last-built-sha
   _ok "last-built-sha seeded to ${sha:0:7}"
 }
 
