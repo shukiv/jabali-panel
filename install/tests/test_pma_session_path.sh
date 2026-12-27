@@ -20,14 +20,14 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 
 # --- the three literals -------------------------------------------------
-sso_path=$(sed -n "s/^session_save_path('\([^']*\)');.*/\1/p" install/phpmyadmin/sso.php)
+sso_path=$(sed -n "s/^const JABALI_SSO_SAVE_PATH *= *'\([^']*\)';.*/\1/p" install/phpmyadmin/sso.php)
 cfg_path=$(sed -n "s/^\\\$cfg\['SessionSavePath'\] = '\([^']*\)';.*/\1/p" install.sh)
 
 pool=$(awk '/jabali-pma\.conf <<'"'"'POOLEOF'"'"'$/{on=1; next} on && /^POOLEOF$/{exit} on' install.sh)
 [[ -n "$pool" ]] || { echo "FAIL: jabali-pma.conf heredoc not found in install.sh"; exit 1; }
 pool_path=$(sed -n 's/^php_value\[session\.save_path\] = *\(.*[^ ]\) *$/\1/p' <<<"$pool")
 
-[[ -n "$sso_path" ]]  || bad "sso.php has no session_save_path('...') literal"
+[[ -n "$sso_path" ]]  || bad "sso.php has no JABALI_SSO_SAVE_PATH literal"
 [[ -n "$cfg_path" ]]  || bad "install.sh has no \$cfg['SessionSavePath'] literal"
 [[ -n "$pool_path" ]] || bad "jabali-pma.conf has no php_value[session.save_path]"
 
@@ -94,8 +94,15 @@ fi
 
 # --- A. sso.php fails closed when the folder is missing ------------------------
 sso=install/phpmyadmin/sso.php
-if [[ "$(grep -c 'session_save_path(' "$sso" || true)" != "1" ]]; then
-  bad "sso.php must call session_save_path() exactly once (no fallback path)"
+# The folder is named once (the constant); every call uses it: no fallback path.
+if [[ "$(grep -c "^const JABALI_SSO_SAVE_PATH" "$sso" || true)" != "1" ]]; then
+  bad "sso.php must define JABALI_SSO_SAVE_PATH exactly once"
+fi
+if grep 'session_save_path(' "$sso" | grep -v 'session_save_path(JABALI_SSO_SAVE_PATH);' >/dev/null; then
+  bad "sso.php must call session_save_path() only with JABALI_SSO_SAVE_PATH (no fallback path)"
+fi
+if grep -q "/var/lib/jabali-pma/sessions\|'/tmp" <(grep -v '^const JABALI_SSO_SAVE_PATH\|^ *//\|^ \*' "$sso"); then
+  bad "sso.php names a session folder outside JABALI_SSO_SAVE_PATH"
 fi
 if ! grep -Eq '!\s*session_start\(\)' "$sso" || ! grep -q 'session_status() *!== *PHP_SESSION_ACTIVE' "$sso"; then
   bad "sso.php must check the session_start() result and session_status() === PHP_SESSION_ACTIVE"
@@ -103,7 +110,7 @@ fi
 if ! grep -q 'http_response_code(500)' "$sso"; then
   bad "sso.php must send a 500 when the session cannot start"
 fi
-start_ln=$(grep -n 'session_start()' "$sso" | head -1 | cut -d: -f1 || true)
+start_ln=$(grep -n '!.*session_start()' "$sso" | head -1 | cut -d: -f1 || true)
 write_ln=$(grep -n '\$_SESSION\[' "$sso" | head -1 | cut -d: -f1 || true)
 exit_ln=$(awk -v s="${start_ln:-0}" 'NR>=s && /(^|[^_a-z])exit(;|\()/ {print NR; exit}' "$sso" || true)
 if [[ -z "$start_ln" || -z "$write_ln" || -z "$exit_ln" ]] || ! (( start_ln <= exit_ln && exit_ln < write_ln )); then
@@ -112,7 +119,8 @@ fi
 
 if command -v php >/dev/null 2>&1; then
   scratch=$(mktemp -d)
-  block=$(awk '/session_save_path\(/{on=1} on{print} on && /session_regenerate_id\(true\)/{exit}' "$sso")
+  # The sign-in start block, with the constants it uses.
+  block=$(grep '^const JABALI_SSO_' "$sso"; awk '/^session_save_path\(/{on=1} on{print} on && /session_regenerate_id\(true\)/{exit}' "$sso")
   count_sess() { { ls /tmp/sess_* /var/lib/php/sessions/sess_* "$scratch"/sess_* 2>/dev/null || true; } | wc -l; }
   before=$(count_sess)
   # Missing folder: must fail, reach nothing after the block, create no file.

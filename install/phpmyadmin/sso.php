@@ -13,6 +13,10 @@
  *   4. Populate $_SESSION with the phpMyAdmin SignonSession structure
  *   5. Redirect to the database view
  *
+ * Logout: ?logout=1 ends the signon session (phpMyAdmin's own logout does
+ * not), expires its cookie and redirects to a fixed panel path. It runs
+ * before any token handling and takes nothing from the request.
+ *
  * Security:
  *   - Validates token format before sending
  *   - Never echoes validator response into output
@@ -50,6 +54,47 @@ function jabali_sso_fail(string $reason): void {
 </main></body></html>
 HTML;
     exit;
+}
+
+// The signon session: same name, folder and cookie flags for sign-in and
+// logout. The cookie path must match $cfg['CookiePath'] in config.inc.php,
+// the folder must match $cfg['SessionSavePath'] and the pool's
+// session.save_path (both written by install.sh).
+const JABALI_SSO_SESSION_NAME = 'SignonSession';
+const JABALI_SSO_SAVE_PATH    = '/var/lib/jabali-pma/sessions';
+const JABALI_SSO_COOKIE_PATH  = '/phpmyadmin/';
+// Where logout lands. A fixed path: never taken from the request.
+const JABALI_SSO_LOGOUT_TARGET = '/';
+
+function jabali_sso_cookie_params(): array {
+    return [
+        'path'     => JABALI_SSO_COOKIE_PATH,
+        'secure'   => true,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ];
+}
+
+// End the signon session and send the browser away. Works without a
+// session, a token or a session folder: the cookie is expired either way.
+function jabali_sso_logout(): void {
+    session_set_cookie_params(jabali_sso_cookie_params());
+    session_save_path(JABALI_SSO_SAVE_PATH);
+    session_name(JABALI_SSO_SESSION_NAME);
+    if (@session_start()) {
+        $_SESSION = [];
+        session_destroy();
+    }
+    // Drop any cookie session_start queued, so only the expiry is sent.
+    header_remove('Set-Cookie');
+    setcookie(JABALI_SSO_SESSION_NAME, '', ['expires' => 1] + jabali_sso_cookie_params());
+    header('Cache-Control: no-store');
+    header('Location: ' . JABALI_SSO_LOGOUT_TARGET, true, 302);
+    exit;
+}
+
+if (isset($_GET['logout']) && $_GET['logout'] === '1') {
+    jabali_sso_logout();
 }
 
 // Validate token format: alphanumeric + dashes + underscores, 32-128 chars
@@ -133,12 +178,7 @@ if (isset($resp['socket'])) {
 // phpMyAdmin reads the narrower-scope one, misses the signon payload
 // we set, and 302-bounces back here. That was the "immediately session
 // expired after clicking Open in phpMyAdmin" bug.
-session_set_cookie_params([
-    'path'     => '/phpmyadmin/',
-    'secure'   => true,
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
+session_set_cookie_params(jabali_sso_cookie_params());
 
 // Keep the signon session in the admin pool's own folder, not the shared
 // /tmp. This path must match $cfg['SessionSavePath'] in config.inc.php and
@@ -146,10 +186,10 @@ session_set_cookie_params([
 // install.sh); if they differ, phpMyAdmin reads a different file than this
 // script writes and bounces back to SignonURL. Both halves must agree on
 // cookie path AND save path.
-session_save_path('/var/lib/jabali-pma/sessions');
+session_save_path(JABALI_SSO_SAVE_PATH);
 
 // Start the session using the SignonSession name
-session_name('SignonSession');
+session_name(JABALI_SSO_SESSION_NAME);
 // If the folder is missing the session cannot start: fail the sign-on here.
 // Never fall back to /tmp or PHP's default path.
 if (!session_start() || session_status() !== PHP_SESSION_ACTIVE) {

@@ -10665,8 +10665,10 @@ $cfg['Servers'][1]['SignonURL'] = '/phpmyadmin/sso.php';
 // Session name used for signon credentials
 $cfg['Servers'][1]['SignonSession'] = 'SignonSession';
 
-// Disable the login form (we use SSO only)
-$cfg['Servers'][1]['SignonLogoutURL'] = '/logout';
+// Logging out of phpMyAdmin goes through sso.php, which also ends the signon
+// session (phpMyAdmin's own logout does not). The setting phpMyAdmin reads is
+// LogoutURL; a relative URL is sent as is, so no request value is involved.
+$cfg['Servers'][1]['LogoutURL'] = '/phpmyadmin/sso.php?logout=1';
 
 // MySQL connection details
 // Note: sso.php will override these with the per-user values from the panel API.
