@@ -207,6 +207,10 @@ func respondApplyEnvErr(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "update_required", "detail": err.Error()})
 		return
 	}
+	if errors.Is(err, dockerapp.ErrInvalidResources) {
+		c.JSON(http.StatusConflict, gin.H{"error": "invalid_resources", "detail": err.Error()})
+		return
+	}
 	var rb envRolledBackError
 	if errors.As(err, &rb) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "apply_rolled_back", "detail": rb.Error()})
