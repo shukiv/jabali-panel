@@ -90,7 +90,7 @@ func importOne(t *testing.T, zone string, hosting *SourceHosting) (*models.Domai
 	ag := &cmdAgent{}
 	res, err := ImportDomainsWith(context.Background(), repo, ag,
 		&ParsedTarball{ExtractDir: dir, ZoneFiles: []string{zonePath}, MailRoot: mailRoot},
-		"01USERULID0000000000000000", "carol", hosting)
+		"01USERULID0000000000000000", "carol", hosting, testGuards())
 	if err != nil {
 		t.Fatal(err)
 	}

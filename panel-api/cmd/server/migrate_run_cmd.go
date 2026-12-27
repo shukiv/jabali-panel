@@ -1714,7 +1714,7 @@ func cpanelRestoreCallback(
 				hosting.ServerNS = []string{s.NS1Name, s.NS2Name}
 				hosting.ServerIPs = []string{s.PublicIPv4, s.PublicIPv6}
 			}
-			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting)
+			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting, importDomainGuards(sharedDB))
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("domains: %w", err)
 			}
@@ -2063,7 +2063,7 @@ func cpanelRestoreCallback(
 			}
 		}
 
-		extrasRes, err := cpanel.ImportExtras(ctx, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, preserve.MailRouting)
+		extrasRes, err := cpanel.ImportExtrasWith(ctx, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, preserve.MailRouting, importDomainGuards(sharedDB))
 		if err != nil {
 			return bytes, warnings, fmt.Errorf("extras: %w", err)
 		}
@@ -2834,4 +2834,14 @@ func migrationPackageID(ctx context.Context, target string, settings interface {
 		return "", false, nil
 	}
 	return *s.DefaultPackageID, true, nil
+}
+
+// importDomainGuards wires the stores the importer's domain name guards read:
+// web aliases, the mail hostname setting and the account containment record.
+func importDomainGuards(db *gorm.DB) *cpanel.DomainGuards {
+	return &cpanel.DomainGuards{
+		Aliases:      repository.NewWebDomainAliasRepository(db),
+		Settings:     repository.NewServerSettingsRepository(db),
+		Containments: repository.NewAccountContainmentRepository(db),
+	}
 }

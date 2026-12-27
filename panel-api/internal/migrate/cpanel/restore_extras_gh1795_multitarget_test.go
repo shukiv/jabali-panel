@@ -37,7 +37,7 @@ func runFwdImport(t *testing.T, dom, aliasesBody string, mb *models.Mailbox) (*f
 
 	fwdRepo := &fwdForwarderRepo{}
 	ag := &fwdConvergeAgent{}
-	if _, err := ImportExtras(
+	if _, err := importExtrasT(
 		context.Background(),
 		&bindDomainRepo{},
 		&fwdMailboxRepo{mb: mb},
