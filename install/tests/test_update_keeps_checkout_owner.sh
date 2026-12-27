@@ -35,6 +35,10 @@ if [[ -z "$src" ]]; then
   exit 1
 fi
 eval "$src"
+# Keep this test focused on checkout handling; these directory helpers are
+# exercised separately and must not touch host paths here.
+_converge_dkim_dir() { :; }
+_svc_subdir() { :; }
 
 # Stubs record what the function would run and change nothing on this host.
 calls="$tmp/calls"

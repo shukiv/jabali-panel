@@ -6428,6 +6428,13 @@ _svc_subdir() {
   chown -h "$owner:$group" "$path"
 }
 
+_converge_dkim_dir() {
+  local dkim_dir="${1:-/etc/jabali-panel/dkim}"
+  if [[ -d "$dkim_dir" && ! -L "$dkim_dir" ]]; then
+    install -d -m 0700 -o root -g root "$dkim_dir"
+  fi
+}
+
 ensure_user_and_dirs() {
   if ! id "$SERVICE_USER" >/dev/null 2>&1; then
     _log "creating system user '$SERVICE_USER'"
@@ -6482,7 +6489,9 @@ ensure_user_and_dirs() {
   # step of one of them (GH #2440). On a fresh install the directory is
   # created empty, and clone_or_update_repo replaces it with the clone.
   [[ -d "$REPO_DIR" ]] || install -d -m 0755 "$REPO_DIR"
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$(dirname "$ENV_FILE")"
+  # Hosting users must traverse /etc/jabali to read their configuration.
+  install -d -m 0755 -o root -g root "$(dirname "$ENV_FILE")"
+  _converge_dkim_dir
   # Working folder root (server_settings.working_folder default).
   # Migration staging + backup repo subdirs live underneath; admin can
   # retarget via Settings → Storage after install. The folder itself is
@@ -15558,7 +15567,7 @@ install_notify_template() {
 #   /usr/local/bin/stalwart             — symlink
 #   /var/lib/stalwart/                  — RocksDB mail storage (jabali-mail:jabali-mail, 0750)
 #   /etc/stalwart/config.toml           — rendered skeleton (Step 2 fills directory block)
-#   /etc/jabali-panel/dkim/             — Ed25519 DKIM keys (jabali:jabali, 0750)
+#   /etc/jabali-panel/dkim/             — Ed25519 DKIM keys (root:root, 0700)
 #   /etc/jabali-panel/stalwart-admin.token — JMAP admin bearer (jabali:jabali-mail, 0640)
 #   /opt/jabali-webmail/                — Bulwark Next.js source + build output
 #   /var/lib/jabali-webmail/settings/   — Bulwark settings-sync data dir
@@ -15890,7 +15899,7 @@ install_stalwart() {
   # CrowdSec can tail them. AppArmor profile must grant /var/log/stalwart/
   # rw separately (install/apparmor/usr.local.bin.stalwart-mail).
   install -d -m 0750 -o jabali-mail -g jabali-mail /var/log/stalwart
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /etc/jabali-panel/dkim
+  install -d -m 0700 -o root -g root /etc/jabali-panel/dkim
   chown -R jabali-mail:jabali-mail /var/lib/stalwart 2>/dev/null || true
   chown -R jabali-mail:jabali-mail /etc/stalwart 2>/dev/null || true
 
