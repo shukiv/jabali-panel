@@ -352,8 +352,14 @@ SecAction "id:9599001,phase:1,nolog,pass,setvar:'tx.allowed_request_content_type
 # nonce checks. Residual risk: contributor+
 # stored XSS inside Elementor's actions JSON is no longer caught by these CRS
 # IDs. This lets operators stop allowlisting editor IP addresses for these saves.
+# A rest_route parameter can make WordPress serve a different REST route.
 SecRule REQUEST_URI "@rx ^/wp-json/elementor/"       "id:9599200,phase:1,pass,nolog,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:` + restRouteSelector + ` "@eq 0" "ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
+SecRule &ARGS_POST "@gt 0" "id:9599203,` + restRouteDenyActions + `"
+    SecRule REQUEST_URI "@rx ^/wp-json/elementor/" "t:none,chain"
+    SecRule &ARGS_POST:` + restRouteSelector + ` "@gt 0" "t:none"
+# WordPress does not route REST requests through the wp-admin paths below.
 SecRule REQUEST_URI "@rx ^/wp-admin/post\.php"       "id:9599202,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
 SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php" "id:9599201,phase:1,pass,nolog,chain"
@@ -421,7 +427,11 @@ SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"
 # Drop ONLY 933120's inspection of ONLY those two args, ONLY on wc-ajax
 # endpoints. All other rules still inspect both args (a real attack value
 # there is still caught), and 933120 stays active everywhere else.
-SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,ctl:ruleRemoveById=933120"
+SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,chain"
+    SecRule &ARGS_GET:` + restRouteSelector + ` "@eq 0" "ctl:ruleRemoveById=933120"
+SecRule &ARGS_POST "@gt 0" "id:9599301,` + restRouteDenyActions + `"
+    SecRule REQUEST_URI "@contains wc-ajax=" "t:none,chain"
+    SecRule &ARGS_POST:` + restRouteSelector + ` "@gt 0" "t:none"
 #
 # 932120 vs DokuWiki sprintdoc icons (GH #1641, docs.itflow.org). The sprintdoc
 # template serves its UI icons through lib/tpl/sprintdoc/svg.php?svg=<name>, and

@@ -59,19 +59,23 @@ func TestRenderExclusions_ConditionedGolden(t *testing.T) {
 // A user agent on a path stays in phase 1, so it can drop a phase-1 CRS rule,
 // and its last link carries the drops.
 func TestRenderExclusions_UserAgentOnlyGolden(t *testing.T) {
-	out := RenderExclusions([]Exclusion{{Host: "a.test", URIPrefix: "/wp-json/wpvibe/v1/", RuleID: "913100",
+	out := RenderExclusions([]Exclusion{{Host: "a.example.com", URIPrefix: "/wp-json/wpvibe/v1/", RuleID: "913100",
 		UserAgent: "WPVibe/1.0", UAMatch: UAMatchExact}})
-	want := `SecRule REQUEST_HEADERS:Host "@streq a.test" "id:9597000,phase:1,pass,nolog,chain"
+	want := `SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9597000,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/wpvibe/v1/" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
     SecRule &REQUEST_HEADERS:User-Agent "@eq 1" "chain"
-    SecRule REQUEST_HEADERS:User-Agent "@streq WPVibe/1.0" "t:none,ctl:ruleRemoveById=913100"
+    SecRule REQUEST_HEADERS:User-Agent "@streq WPVibe/1.0" "t:none,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=913100"
+SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9596000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/wpvibe/v1/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
 `
 	if got := rulesOf(t, out); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if strings.Contains(out, "SecRule &ARGS") || strings.Contains(out, "SecRule ARGS") {
-		t.Errorf("no argument link expected:\n%s", out)
+	if strings.Count(out, "SecRule &ARGS") != 2 || strings.Contains(out, "SecRule ARGS") {
+		t.Errorf("only the two rest_route guards should inspect arguments:\n%s", out)
 	}
 }
 
@@ -80,15 +84,19 @@ func TestRenderExclusions_UserAgentOnlyGolden(t *testing.T) {
 func TestRenderExclusions_ExpiryGolden(t *testing.T) {
 	at := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	out := RenderExclusions([]Exclusion{
-		{Host: "a.test", URIPrefix: "/api/", RuleID: "942100", ExpiresAt: &at},
-		{Host: "a.test", URIPrefix: "/api/", RuleID: "941100", ExpiresAt: &at},
-		{Host: "b.test", URIPrefix: "/", RuleID: "941100", WPLoginOnly: true, ExpiresAt: &at},
+		{Host: "a.example.com", URIPrefix: "/api/", RuleID: "942100", ExpiresAt: &at},
+		{Host: "a.example.com", URIPrefix: "/api/", RuleID: "941100", ExpiresAt: &at},
+		{Host: "b.example.com", URIPrefix: "/", RuleID: "941100", WPLoginOnly: true, ExpiresAt: &at},
 	})
-	want := `SecRule REQUEST_HEADERS:Host "@streq a.test" "id:9597000,phase:1,pass,nolog,chain"
+	want := `SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9597000,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "@beginsWith /api/" "t:none,chain"
     SecRule TIME_EPOCH "@lt 1798761600" "chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
-SecRule REQUEST_HEADERS:Host "@streq b.test" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
+SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9596000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /api/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
+SecRule REQUEST_HEADERS:Host "@streq b.example.com" "id:9597001,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "@beginsWith /" "t:none,chain"
     SecRule TIME_EPOCH "@lt 1798761600" "chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
@@ -109,7 +117,7 @@ func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
 	extra := append(restRouteRows(),
 		Exclusion{Host: "wp.example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "Other/", ArgName: "rest_route", ArgPrefix: "/wpvibe/v1/"},
 		Exclusion{Host: "wp.example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "WPVibe/", ArgName: "rest_route", ArgPrefix: "/wpvibe/v1/", ExpiresAt: &at},
-		Exclusion{Host: "aaa.test", URIPrefix: "/x/", RuleID: "913100", UserAgent: "Probe/1", Note: "monitor"},
+		Exclusion{Host: "a.example.com", URIPrefix: "/x/", RuleID: "913100", UserAgent: "Probe/1", Note: "monitor"},
 	)
 	mixed := append(append([]Exclusion{}, extra...), unchangedGoldenRows()...)
 	out := RenderExclusions(mixed)
@@ -118,7 +126,7 @@ func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
 	}
 	rest := strings.TrimPrefix(out, plainOut+conditionedIntroText)
 	for i, wantLine := range []string{
-		`"@streq aaa.test" "id:9597004,phase:1,`,
+		`"@streq a.example.com" "id:9597004,phase:1,`,
 		`"@streq wp.example.com" "id:9597005,phase:2,`,
 		`"@streq wp.example.com" "id:9597006,phase:2,`,
 		`"@streq wp.example.com" "id:9597007,phase:2,`,
@@ -127,10 +135,10 @@ func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
 			t.Errorf("rule %d: want one %q, got %d:\n%s", i, wantLine, n, rest)
 		}
 	}
-	if n := strings.Count(rest, "SecRule REQUEST_HEADERS:Host"); n != 4 {
-		t.Errorf("want 4 conditioned rules, got %d:\n%s", n, rest)
+	if n := strings.Count(rest, "SecRule REQUEST_HEADERS:Host"); n != 5 || !strings.Contains(rest, `"@streq a.example.com" "id:9596004,phase:2,deny,`) {
+		t.Errorf("want 4 conditioned rules and one companion for the path, got %d:\n%s", n, rest)
 	}
-	if !strings.Contains(rest, "# monitor\nSecRule REQUEST_HEADERS:Host \"@streq aaa.test\"") {
+	if !strings.Contains(rest, "# monitor\nSecRule REQUEST_HEADERS:Host \"@streq a.example.com\"") {
 		t.Errorf("note not printed above its rule:\n%s", rest)
 	}
 	if n := strings.Count(rest, "ctl:ruleRemoveById=932130,ctl:ruleRemoveById=933160\"\n"); n != 1 {

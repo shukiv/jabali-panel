@@ -3,6 +3,7 @@ package appseccfg
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,15 +28,19 @@ import (
 //   - Scope is MANDATORY. ruleRemoveById drops the rule for the entire matched
 //     request, so an exclusion must name both a host and a URI prefix. There is
 //     deliberately no "whole host" or "whole server" form.
-//   - IDs live in 9,597,000-9,597,999, kept clear of the built-in 9,599,xxx
-//     range, so the WAF-hole guard can tell operator entries from shipped ones
-//     and hold them to their own rule.
+//   - Exclusions use 9,597,xxx and their body guards use 9,596,xxx, clear
+//     of the built-in 9,599,xxx range so the WAF-hole guard can distinguish
+//     operator entries from shipped ones.
 
 // OperatorExclusionIDBase is the first SecRule id used for operator-managed
 // exclusions. Distinct from the built-in 9,599,xxx range on purpose.
 const OperatorExclusionIDBase = 9597000
 
-// maxOperatorExclusions caps how many entries render. Each one is a SecRule
+// OperatorRestRouteGuardIDBase uses a block disjoint from 9597000 (exclusions)
+// and 9598000 (host modes).
+const OperatorRestRouteGuardIDBase = 9596000
+
+// maxOperatorExclusions caps how many scopes render. Each adds up to two rules
 // evaluated on every request, and an unbounded list is a performance problem
 // the operator cannot see. Exceeding it is reported, never silently truncated.
 const maxOperatorExclusions = 900
@@ -44,7 +49,7 @@ const maxOperatorExclusions = 900
 // entry that would not render.
 const MaxOperatorExclusions = maxOperatorExclusions
 
-// TraversalGuard is the chain link every path-scoped exclusion ends with, up
+// TraversalGuard is the traversal check in each path-scoped exclusion, up
 // to its actions: the caller appends `,chain"` or `,ctl:…"`. The bouncer sends
 // the request URI as the client wrote it, and nginx decodes it and resolves
 // ".." segments before it picks a location. So "/excluded/../other" and
@@ -219,6 +224,15 @@ func ValidateExclusion(e Exclusion) error {
 	if strings.ContainsAny(uri, "\"\\") || hasLineBreakOrControl(uri) {
 		return fmt.Errorf("uri-prefix %q contains a quote, backslash, line break or control character", uri)
 	}
+	if _, rawQuery, ok := strings.Cut(uri, "?"); ok {
+		query, err := url.QueryUnescape(rawQuery)
+		if err != nil {
+			return fmt.Errorf("uri-prefix %q has an invalid query string escape: %w", uri, err)
+		}
+		if restRouteQueryRe.MatchString(query) {
+			return fmt.Errorf("uri-prefix %q selects a rest_route in the query string; use --uri-prefix / with --arg rest_route --arg-prefix <route prefix>", uri)
+		}
+	}
 
 	id := strings.TrimSpace(e.RuleID)
 	if IsRuleName(id) {
@@ -237,6 +251,9 @@ func ValidateExclusion(e Exclusion) error {
 	}
 	return validateConditions(e, uri, id)
 }
+
+// Match a parameter name in the decoded query, including PHP's alternate spellings.
+var restRouteQueryRe = regexp.MustCompile(`(?:^|&)\s*rest[_. \[]route`)
 
 // argNameRe is what a condition's argument name may be: lowercase words joined
 // by single underscores. The renderer builds a regex from it (argNameFold), so
@@ -496,16 +513,16 @@ func RenderExclusions(list []Exclusion) string {
 	b.WriteString("# ONE URI prefix, because ctl:ruleRemoveById drops the rule for the whole\n")
 	b.WriteString("# matched request. Chained so the host is checked first: a URI prefix alone\n")
 	b.WriteString("# would apply the exclusion to every tenant that happens to use that path.\n")
-	b.WriteString("# The last link refuses a URI with a \"..\" segment, which nginx would serve\n")
+	b.WriteString("# A traversal check refuses a URI with a \"..\" segment, which nginx would serve\n")
 	b.WriteString("# outside the prefix (see TraversalGuard). A WordPress-login entry adds two\n")
 	b.WriteString("# more links: only a POST carrying a wordpress_logged_in_ cookie. Entries with\n")
 	b.WriteString("# the same host, prefix and login setting share one rule that drops all their ids.\n")
+	b.WriteString("# Unless the entry checks rest_route itself, a prefix narrower than / drops\n")
+	b.WriteString("# rules only when the query has no rest_route. A phase-2 rule denies a body\n")
+	b.WriteString("# rest_route on that path because WordPress would serve the named route.\n")
 
-	// Entries with the same scope (host, URI prefix, WordPress-login only)
-	// render as ONE chained rule whose last link drops every rule id of that
-	// scope: the same requests lose the same rules, but a site that needs a
-	// hundred ids on one editor endpoint costs one rule per request, not a
-	// hundred.
+	// Entries with the same scope share a single drop list and, where
+	// needed, one companion rule for the body.
 	var groups []*exclusionGroup
 	byScope := map[exclusionScope]*exclusionGroup{}
 	for _, e := range sorted {
@@ -541,6 +558,7 @@ func RenderExclusions(list []Exclusion) string {
 			break
 		}
 		cond := g.scope.cond
+		restRouteGuard := g.scope.uri != "/" && cond.argName != "rest_route"
 		if cond.any() && !conditionedIntro {
 			conditionedIntro = true
 			b.WriteString(conditionedIntroText)
@@ -555,37 +573,42 @@ func RenderExclusions(list []Exclusion) string {
 		}
 		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:%d,pass,nolog,chain\"\n", g.scope.host, id, phase)
 		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", g.scope.uri)
-		if cond.any() {
-			if cond.hasExpiry {
-				fmt.Fprintf(&b, "    SecRule TIME_EPOCH \"@lt %d\" \"chain\"\n", cond.expires)
-			}
-			links := conditionLinks(cond)
-			if g.scope.wpLoginOnly {
-				links = wpLoginLinks
-			}
-			if len(links) == 0 {
-				fmt.Fprintf(&b, "    %s,%s\"\n", TraversalGuard, drops)
-			} else {
-				fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
-			}
-			for j, l := range links {
-				last := "chain"
-				if j == len(links)-1 {
-					last = drops
-				}
-				fmt.Fprintf(&b, "    %s \"%s%s\"\n", l.rule, l.actions, last)
-			}
-		} else if g.scope.wpLoginOnly {
-			fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
-			b.WriteString("    SecRule REQUEST_METHOD \"@streq POST\" \"t:none,chain\"\n")
-			fmt.Fprintf(&b, "    SecRule REQUEST_COOKIES_NAMES \"@rx ^wordpress_logged_in_\" \"t:none,%s\"\n", drops)
-		} else {
+		if cond.hasExpiry {
+			fmt.Fprintf(&b, "    SecRule TIME_EPOCH \"@lt %d\" \"chain\"\n", cond.expires)
+		}
+		links := conditionLinks(cond)
+		if g.scope.wpLoginOnly {
+			links = append(links, wpLoginLinks...)
+		}
+		if restRouteGuard {
+			links = append(links, conditionLink{`SecRule &ARGS_GET:` + restRouteSelector + ` "@eq 0"`, ""})
+		}
+		if len(links) == 0 {
 			fmt.Fprintf(&b, "    %s,%s\"\n", TraversalGuard, drops)
+		} else {
+			fmt.Fprintf(&b, "    %s,chain\"\n", TraversalGuard)
+		}
+		for j, l := range links {
+			last := "chain"
+			if j == len(links)-1 {
+				last = drops
+			}
+			fmt.Fprintf(&b, "    %s \"%s%s\"\n", l.rule, l.actions, last)
+		}
+		if restRouteGuard {
+			companionID := OperatorRestRouteGuardIDBase + (id - OperatorExclusionIDBase)
+			fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,%s\"\n", g.scope.host, companionID, restRouteDenyActions)
+			fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", g.scope.uri)
+			fmt.Fprintf(&b, "    SecRule &ARGS_POST:%s \"@gt 0\" \"t:none\"\n", restRouteSelector)
 		}
 		id++
 	}
 	return b.String()
 }
+
+var restRouteSelector = argNameSelector("rest_route")
+
+const restRouteDenyActions = "phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
 
 // conditionedIntroText heads the conditioned rules. It prints only when there
 // is one, so a file without them is unchanged.
@@ -604,8 +627,7 @@ const conditionedIntroText = "# ---- entries with an expiry, user agent or query
 // ending in a comma).
 type conditionLink struct{ rule, actions string }
 
-// wpLoginLinks are the WordPress-login links of an entry that also has an
-// expiry: the same two the plain rule ends with.
+// wpLoginLinks require a POST carrying a WordPress login cookie.
 var wpLoginLinks = []conditionLink{
 	{`SecRule REQUEST_METHOD "@streq POST"`, "t:none,"},
 	{`SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_"`, "t:none,"},
@@ -630,12 +652,17 @@ func conditionLinks(c exclusionConditions) []conditionLink {
 		links = append(links,
 			conditionLink{`SecRule &ARGS_GET:` + c.argName + ` "@eq 1"`, ""},
 			conditionLink{`SecRule &ARGS_POST:` + c.argName + ` "@eq 0"`, ""},
-			conditionLink{`SecRule &ARGS_NAMES:/^\s*` + argNameFold(c.argName) + `(?:[\[\x00][\s\S]*)?$/ "@eq 1"`, ""},
+			conditionLink{`SecRule &ARGS_NAMES:` + argNameSelector(c.argName) + ` "@eq 1"`, ""},
 			conditionLink{`SecRule ARGS_GET:` + c.argName + ` "@beginsWith ` + c.argPrefix + `"`, "t:none,"},
 			conditionLink{`SecRule ARGS_GET:` + c.argName + ` "!@rx (?:^|/)\.\.(?:/|$)"`, "t:none,t:urlDecodeUni,"},
 		)
 	}
 	return links
+}
+
+// argNameSelector also counts leading whitespace, array keys and NUL suffixes.
+func argNameSelector(name string) string {
+	return `/^\s*` + argNameFold(name) + `(?:[\[\x00][\s\S]*)?$/`
 }
 
 // argNameFold returns the regex for every spelling PHP reads as name: it turns
@@ -701,8 +728,8 @@ func scopeOf(e Exclusion) exclusionScope {
 }
 
 // FitsRenderCap reports whether every entry of list renders: at most
-// MaxOperatorExclusions scopes of CRS rule-id exclusions (each scope is one
-// rule, however many ids it drops), and at most as many exclusions that name
+// MaxOperatorExclusions scopes of CRS rule-id exclusions (regardless of drop
+// count or companion rules), and at most as many exclusions that name
 // an AppSec rule (one rule each).
 func FitsRenderCap(list []Exclusion) bool {
 	return RenderOverflow(list) == 0
