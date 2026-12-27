@@ -370,17 +370,23 @@ func readFileAsUser(ctx context.Context, osUser, filePath string) (string, error
 	return out.String(), nil
 }
 
+// Test seams for writeClonedWPConfig: the owner lookup and the tree write.
+var (
+	cloneOwnerIDs        = lookupOwnerIDs
+	cloneWriteTenantFile = writeTenantFile
+)
+
 // writeClonedWPConfig writes the clone's wp-config.php the way the WordPress
 // installer does: through the account's tree with a link at the leaf refused,
 // and owner <user>, group www-data set on the open file. The mode is
 // owner-only, where the installer's tree normalization leaves it: the file
 // holds the database password.
 func writeClonedWPConfig(osUser, configPath, content string) error {
-	uid, gid, err := lookupOwnerIDs(osUser, "www-data")
+	uid, gid, err := cloneOwnerIDs(osUser, "www-data")
 	if err != nil {
 		return fmt.Errorf("resolve owner: %w", err)
 	}
-	return writeTenantFile(configPath, []byte(content), sensitiveFileMode(configPath, 0o640), uid, gid)
+	return cloneWriteTenantFile(configPath, []byte(content), sensitiveFileMode(configPath, 0o640), uid, gid)
 }
 
 // replaceWordPressConstant replaces a WordPress constant value in wp-config.php

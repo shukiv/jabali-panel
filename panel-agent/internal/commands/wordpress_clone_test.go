@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,12 +24,33 @@ func cloneDBParams() map[string]string {
 	}
 }
 
+// cloneWPConfigSeams stands in for the account database and the account's
+// tree, which the fixture paths (/home/alice/...) do not have on the test host.
+// The write still goes through writeClonedWPConfig; it returns the paths the
+// write was asked for.
+func cloneWPConfigSeams(t *testing.T) *[]string {
+	t.Helper()
+	var written []string
+	prevIDs, prevWrite := cloneOwnerIDs, cloneWriteTenantFile
+	cloneOwnerIDs = func(account, group string) (int, int, error) { return 1001, 33, nil }
+	cloneWriteTenantFile = func(path string, _ []byte, _ os.FileMode, _, _ int) error {
+		written = append(written, path)
+		return nil
+	}
+	t.Cleanup(func() { cloneOwnerIDs, cloneWriteTenantFile = prevIDs, prevWrite })
+	return &written
+}
+
 func TestAppClone_ScopedDump(t *testing.T) {
 	b := newScopedDumpBox(t)
+	written := cloneWPConfigSeams(t)
 	if err := b.call(t, appCloneHandler, cloneDBParams()); err != nil {
 		t.Fatal(err)
 	}
 	b.wantScopedDump(t, "wp_dst", "-- dump")
+	if want := "/home/alice/domains/dst.test/public_html/wp-config.php"; !slices.Equal(*written, []string{want}) {
+		t.Errorf("wp-config writes %q, want [%q]", *written, want)
+	}
 	if !slices.Contains(b.calls, "mysqldump --single-transaction -- wp_src") {
 		t.Errorf("missing source dump command in %q", b.calls)
 	}
