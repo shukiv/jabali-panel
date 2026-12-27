@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
@@ -1260,6 +1261,9 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 	if m.User.Username != nil {
 		if err := userops.ValidateNewUsername(*m.User.Username); err != nil {
 			return false, "", login, fmt.Errorf("restore: the account name %q is not allowed (the account was not created): %w", *m.User.Username, err)
+		}
+		if accountguard.IsReservedNewAccountName(*m.User.Username) {
+			return false, "", login, fmt.Errorf("restore: the account name %q is not allowed (the account was not created): %w: reserved account name", *m.User.Username, userops.ErrInvalidUsername)
 		}
 	}
 	// The package is decided BEFORE anything is created (the Kratos identity

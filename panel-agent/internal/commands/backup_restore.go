@@ -607,12 +607,17 @@ func applyAccountRestoreReporting(
 // 60000 and up hold nobody and the reserved ranges.
 const restoreUIDLimit = 60000
 
+// restoreUIDFloor is the first uid a restore may take from a manifest: the
+// host's UID_MIN, but never below 1000 (a lowered UID_MIN must not open the
+// system range).
+func restoreUIDFloor() uint32 { return max(readUIDMin(), 1000) }
+
 // restoreSourceUID is the uid useradd should give a recreated account, or 0
 // to let it pick. An upload-mode restore never takes the file's uid (whoever
 // made the file chose it), and no mode takes one outside this server's
-// account range [UID_MIN, restoreUIDLimit).
+// account range [restoreUIDFloor(), restoreUIDLimit).
 func restoreSourceUID(u backup.ManifestUser, username string, enf restoreEnforcement) uint32 {
-	if enf.upload() || u.Username != username || u.UIDAtSource < readUIDMin() || u.UIDAtSource >= restoreUIDLimit {
+	if enf.upload() || u.Username != username || u.UIDAtSource < restoreUIDFloor() || u.UIDAtSource >= restoreUIDLimit {
 		return 0
 	}
 	return u.UIDAtSource
@@ -672,7 +677,7 @@ func applyAccountRestore(
 		} else if src := manifestUser.UIDAtSource; src != 0 && manifestUser.Username == username && !enf.upload() {
 			warnings = append(warnings, fmt.Sprintf(
 				"source uid %d is outside this server's account range (%d-%d): not used, the system picked one",
-				src, readUIDMin(), restoreUIDLimit-1))
+				src, restoreUIDFloor(), restoreUIDLimit-1))
 		}
 		args = append(args, username)
 		cmd := execCommandContext(ctx, "useradd", args...)

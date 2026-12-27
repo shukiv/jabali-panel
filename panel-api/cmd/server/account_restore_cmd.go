@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
@@ -238,6 +239,9 @@ func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountResto
 	}
 	if err := userops.ValidateNewUsername(mu.Username); err != nil {
 		return fmt.Errorf("restore: the account name %q is not allowed: %w", mu.Username, err)
+	}
+	if accountguard.IsReservedNewAccountName(mu.Username) {
+		return fmt.Errorf("restore: the account name %q is not allowed: %w: reserved account name", mu.Username, userops.ErrInvalidUsername)
 	}
 	email := mu.Email
 	if email == "" {
@@ -962,6 +966,9 @@ func checkDRTargetName(ctx context.Context, users drTargetFinder, targetUserID, 
 	case errors.Is(err, repository.ErrNotFound):
 		if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
 			return fmt.Errorf("restore: the account name %q is not allowed: %w", targetUsername, verr)
+		}
+		if accountguard.IsReservedNewAccountName(targetUsername) {
+			return fmt.Errorf("restore: the account name %q is not allowed: %w: reserved account name", targetUsername, userops.ErrInvalidUsername)
 		}
 		return nil
 	default:
