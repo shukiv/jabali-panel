@@ -38,6 +38,9 @@ KillSignal=SIGQUIT
 TimeoutStopSec=30s
 Restart=on-failure
 RestartSec=5s
+# Each account's PHP gets its own /tmp and /var/tmp. The "+" helper scripts
+# above run outside this namespace and use neither.
+PrivateTmp=yes
 
 # User/Group/Slice are NOT set here — per-instance drop-ins at
 # /etc/systemd/system/jabali-fpm@<user>.service.d/slice.conf (written
