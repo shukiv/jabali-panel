@@ -123,7 +123,29 @@ install -m 0644 "${HERE}/jabalihosted-reap.service" /etc/systemd/system/jabaliho
 install -m 0644 "${HERE}/jabalihosted-reap.timer" /etc/systemd/system/jabalihosted-reap.timer
 systemctl daemon-reload
 systemctl enable --now jabalihosted-svc
-install -m 0644 "${HERE}/nginx-api.conf" /etc/nginx/sites-available/jabalihosted-api.conf
+NGINX_VHOST=/etc/nginx/sites-available/jabalihosted-api.conf
+NGINX_CANDIDATE=$(mktemp "${NGINX_VHOST}.deploy.XXXXXX")
+trap 'rm -f "$NGINX_CANDIDATE"' EXIT
+install -m 0644 "${HERE}/nginx-api.conf" "$NGINX_CANDIDATE"
+if [[ -f "$NGINX_VHOST" ]]; then
+  # Preserve the live range block maintained by refresh-cf-ranges.sh while
+  # updating the rest of the vhost from this deployment.
+  python3 -I - "$NGINX_VHOST" "$NGINX_CANDIDATE" <<'PY'
+import pathlib
+import sys
+
+live, candidate = map(pathlib.Path, sys.argv[1:])
+start, end = "# --- BEGIN cf-ranges ---", "# --- END cf-ranges ---"
+old, new = live.read_text(), candidate.read_text()
+if start in old and end in old and start in new and end in new:
+    _, old_rest = old.split(start, 1)
+    old_block, _ = old_rest.split(end, 1)
+    before, new_rest = new.split(start, 1)
+    _, after = new_rest.split(end, 1)
+    candidate.write_text(before + start + old_block + end + after)
+PY
+fi
+mv "$NGINX_CANDIDATE" "$NGINX_VHOST"
 ln -sf ../sites-available/jabalihosted-api.conf /etc/nginx/sites-enabled/jabalihosted-api.conf
 
 say "service up on loopback; nginx vhost staged (cert comes after delegation)"

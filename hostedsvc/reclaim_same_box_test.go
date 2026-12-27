@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -23,6 +24,14 @@ func claimWithSeededCode(t *testing.T, a *API, email, ip string) (int, map[strin
 	}
 	w, out := call(t, a.Routes(), "/v1/claim", ip, ClaimRequest{Email: email, Code: "111111"})
 	return w.Code, out
+}
+
+// Code issuance is capped per email in a rolling hour. Advance the fake store
+// clock when a scenario needs several independent registration codes.
+func advanceCodeIssueWindow(t *testing.T, a *API) {
+	t.Helper()
+	now := a.Store.now().Add(time.Hour + time.Second)
+	a.Store.now = func() time.Time { return now }
 }
 
 func labelRows(t *testing.T, a *API) int {
@@ -45,6 +54,7 @@ func TestClaimReissuesNeverCheckedInLabel(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("first claim: HTTP %d %v", code, first)
 	}
+	advanceCodeIssueWindow(t, a)
 	code, second := claimWithSeededCode(t, a, "op@example.com", "45.79.1.9")
 	if code != 200 {
 		t.Fatalf("second claim: HTTP %d %v", code, second)
@@ -90,6 +100,7 @@ func TestClaimNeverReissuesCheckedInLabel(t *testing.T) {
 			_, first := claimWithSeededCode(t, a, "op@example.com", "45.79.1.9")
 			tc.checkIn(t, a, first["token"].(string))
 
+			advanceCodeIssueWindow(t, a)
 			code, second := claimWithSeededCode(t, a, "op@example.com", "45.79.1.9")
 			if code != 200 {
 				t.Fatalf("second claim: HTTP %d %v", code, second)
@@ -119,10 +130,14 @@ func TestClaimReissueIsPerEmail(t *testing.T) {
 func TestClaimReissueAtEmailCap(t *testing.T) {
 	a, _, _ := newTestAPI(t)
 	for i := 0; i < emailLabelCap; i++ {
+		if i > 0 {
+			advanceCodeIssueWindow(t, a)
+		}
 		if code, out := claimWithSeededCode(t, a, "cap@example.com", fmt.Sprintf("45.79.1.%d", i+1)); code != 200 {
 			t.Fatalf("claim %d: HTTP %d %v", i, code, out)
 		}
 	}
+	advanceCodeIssueWindow(t, a)
 	code, out := claimWithSeededCode(t, a, "cap@example.com", "45.79.1.1")
 	if code != 200 || out["label"] != "45-79-1-1" {
 		t.Fatalf("retry at cap: HTTP %d %v, want 200 45-79-1-1", code, out)
@@ -151,6 +166,7 @@ func TestClaimReissueDNSFailureKeepsRow(t *testing.T) {
 		t.Fatalf("first claim: HTTP %d %v", code, out)
 	}
 	fd.fail = true
+	advanceCodeIssueWindow(t, a)
 	if code, _ := claimWithSeededCode(t, a, "op@example.com", "45.79.1.9"); code != http.StatusInternalServerError {
 		t.Fatalf("claim with DNS down: HTTP %d, want 500", code)
 	}
@@ -158,6 +174,7 @@ func TestClaimReissueDNSFailureKeepsRow(t *testing.T) {
 		t.Fatalf("label rows after failed reissue = %d, want 1", n)
 	}
 	fd.fail = false
+	advanceCodeIssueWindow(t, a)
 	if code, out := claimWithSeededCode(t, a, "op@example.com", "45.79.1.9"); code != 200 || out["label"] != "45-79-1-9" {
 		t.Fatalf("retry after DNS recovers: HTTP %d %v", code, out)
 	}

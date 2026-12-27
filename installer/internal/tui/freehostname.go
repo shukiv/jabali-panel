@@ -118,7 +118,12 @@ func (m fhModel) registerCmd(email string) tea.Cmd {
 		case 200:
 			return fhCodeSentMsg{}
 		case 429:
-			return fhErrMsg{"a code was just sent — wait a minute"}
+			seconds := fhIntField(body, "retry_after")
+			if seconds < 1 {
+				seconds = 60
+			}
+			minutes := (seconds + 59) / 60
+			return fhErrMsg{fmt.Sprintf("too many code requests — try again in %d minutes", minutes)}
 		default:
 			return fhErrMsg{"could not send a code: " + fhField(body, "message")}
 		}
@@ -203,4 +208,16 @@ func fhField(body []byte, key string) string {
 		return v
 	}
 	return ""
+}
+
+func fhIntField(body []byte, key string) int {
+	var mp map[string]any
+	if json.Unmarshal(body, &mp) != nil {
+		return 0
+	}
+	v, ok := mp[key].(float64)
+	if !ok {
+		return 0
+	}
+	return int(v)
 }
