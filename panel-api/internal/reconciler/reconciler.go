@@ -550,6 +550,10 @@ type Reconciler struct {
 	// can run at the same time.
 	mergedPoolMu    sync.Mutex
 	mergedPoolSlugs map[string]string
+
+	// mtaStsCertPaths: domain ID -> the certificate path the MTA-STS site was
+	// last rendered with by this process (see mtaStsCertMoved).
+	mtaStsCertPaths sync.Map
 }
 
 // WithPanelCertificate injects the M32 panel-cert repo + routability
@@ -3863,6 +3867,11 @@ func (r *Reconciler) reconcileSSLForDomain(ctx context.Context, domain *models.D
 	// treated as 'le' so behaviour is unchanged until the backfill runs.
 	switch domain.SSLMode {
 	case models.SSLModeNone:
+		// The MTA-STS site names this domain's certificate: take it down
+		// before the certificate goes, or nginx fails to load it.
+		if !r.disableMTAStsBeforeCertLoss(ctx, domain, cert != nil && cert.Status != models.SSLStatusRevoked) {
+			break
+		}
 		// No certificate: drop any cert so createDomainOnAgent stops
 		// emitting the :443 block. Revoke at LE for issued certs; for
 		// self-signed/custom/pending just clear the row.

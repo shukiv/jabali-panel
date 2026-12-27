@@ -22,10 +22,12 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // mtaStsCallTimeout caps the per-attempt agent call. The agent's
@@ -51,6 +53,11 @@ func (r *Reconciler) reconcileMTAStsForDomain(ctx context.Context, domain *model
 	}
 	switch {
 	case domain.MTASTSEnabled && domain.MTASTSAppliedId != domain.MTASTSId:
+		r.applyMTASts(ctx, domain)
+	case domain.MTASTSEnabled && r.mtaStsCertMoved(ctx, domain):
+		// The site was rendered with a certificate path that is no longer the
+		// domain's current one: re-render it, or take it down when the domain
+		// has no certificate any more.
 		r.applyMTASts(ctx, domain)
 	case !domain.MTASTSEnabled && domain.MTASTSAppliedId != 0:
 		r.disableMTASts(ctx, domain)
@@ -101,6 +108,7 @@ func (r *Reconciler) applyMTASts(ctx context.Context, domain *models.Domain) {
 		r.log.Debug("mta-sts apply pending", "domain", domain.Name, "err", err)
 		return
 	}
+	r.mtaStsCertPaths.Store(domain.ID, *cert.CertPath)
 	if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, domain.MTASTSId); err != nil {
 		r.log.Warn("mta-sts applied_id stamp failed", "domain", domain.Name, "err", err)
 		return
@@ -134,20 +142,86 @@ func (r *Reconciler) sweepMTAStsSite(ctx context.Context, site string, hasRow fu
 	return true
 }
 
-func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) {
+// mtaStsCertMoved reports whether the domain's MTA-STS site was rendered with
+// a certificate path other than the domain's current one. A site applied
+// before this process started has no recorded path: it is applied once more,
+// which records the path. The agent leaves an unchanged site alone (no nginx
+// test or reload), so a restart costs one agent call per MTA-STS domain.
+func (r *Reconciler) mtaStsCertMoved(ctx context.Context, domain *models.Domain) bool {
+	if r.sslCerts == nil {
+		return false
+	}
+	v, known := r.mtaStsCertPaths.Load(domain.ID)
+	cert, err := r.sslCerts.FindByDomainID(ctx, domain.ID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false
+	}
+	if cert == nil || cert.CertPath == nil || cert.KeyPath == nil {
+		// No certificate to name any more: take the site down so nginx never
+		// loads a block that points at a missing file. It is applied again
+		// when the domain has a certificate.
+		r.disableMTASts(ctx, domain)
+		domain.MTASTSAppliedId = 0
+		return false
+	}
+	if !known {
+		return true
+	}
+	return *cert.CertPath != v.(string)
+}
+
+// disableMTAStsBeforeCertLoss takes the domain's MTA-STS site down before its
+// certificate is removed or its recorded certificate path stops existing, so
+// the site never names a deleted certificate. It reports false when the site
+// could not be removed; the caller then leaves the certificate alone and the
+// next pass tries again.
+func (r *Reconciler) disableMTAStsBeforeCertLoss(ctx context.Context, domain *models.Domain, certLive bool) bool {
+	// An applied id of 0 normally means nothing is applied (the id is stamped
+	// only after nginx accepted the site). An apply whose outcome the panel
+	// never saw can still have left the site, so while a live
+	// certificate is about to go, the idempotent disable runs once anyway (the
+	// certificate is removed once, so this is one reload, not one per pass).
+	if r.agent == nil || (domain.MTASTSAppliedId == 0 && !certLive) {
+		return true
+	}
+	if !r.agentDisableMTASts(ctx, domain) {
+		return false
+	}
+	if domain.MTASTSAppliedId != 0 {
+		if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, 0); err != nil {
+			r.log.Warn("mta-sts applied_id clear failed", "domain", domain.Name, "err", err)
+			return false
+		}
+		domain.MTASTSAppliedId = 0
+	}
+	return true
+}
+
+// agentDisableMTASts removes the site on the agent and forgets the recorded
+// certificate path; it does not touch the applied id.
+func (r *Reconciler) agentDisableMTASts(ctx context.Context, domain *models.Domain) bool {
 	cctx, cancel := context.WithTimeout(ctx, mtaStsCallTimeout)
 	defer cancel()
 	if _, err := r.agent.Call(cctx, "mail.mtasts.disable", map[string]any{
 		"domain": domain.Name,
 	}); err != nil {
 		r.log.Warn("mta-sts disable failed", "domain", domain.Name, "err", err)
-		return
+		return false
+	}
+	r.mtaStsCertPaths.Delete(domain.ID)
+	return true
+}
+
+func (r *Reconciler) disableMTASts(ctx context.Context, domain *models.Domain) bool {
+	if !r.agentDisableMTASts(ctx, domain) {
+		return false
 	}
 	if err := r.domains.UpdateMTASTSAppliedID(ctx, domain.ID, 0); err != nil {
 		r.log.Warn("mta-sts applied_id clear failed", "domain", domain.Name, "err", err)
-		return
+		return false
 	}
 	r.log.Info("mta-sts: disabled", "domain", domain.Name)
+	return true
 }
 
 // mtaStsMXForDomain returns the host to publish in the policy's `mx:` line and

@@ -2,10 +2,15 @@ package commands
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -202,7 +207,7 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 				Message: "public_ip is required for DNS pre-check (or set skip_dns)",
 			}
 		}
-		dns := scanMailSANDNS(ctx, allSANs, p.PublicIP, nil)
+		dns := scanMailSANDNS(ctx, allSANs, p.PublicIP, mailSANPublicLookup)
 		// Only mail.<d> (allSANs[0]) is mandatory — it is the live
 		// mail endpoint the cert protects. If it doesn't resolve to
 		// us there is nothing to issue for, so park in dns_missing.
@@ -260,7 +265,20 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
-	runner := certbot.NewRunner()
+	// The lineage this issue would write is effectiveSANs[0] (runner.Issue
+	// passes it to certbot as --cert-name). A changed SAN set within a day of
+	// that lineage's issue is refused here, the one place every issue passes,
+	// because the panel row's issued_at can be lost (email off/on).
+	if notBefore, refuse := mailIssueTooSoon(p.Domain, effectiveSANs); refuse {
+		return sslMailIssueResponse{
+			Outcome: "failed",
+			Domain:  p.Domain,
+			SANs:    effectiveSANs,
+			Detail:  "a certificate was issued less than a day ago; it is issued again after " + notBefore.Add(mailIssueMinGap).UTC().Format(time.RFC3339),
+		}, nil
+	}
+
+	runner := newMailIssueRunner()
 	res, err := runner.Issue(effectiveSANs[0], p.Webroot, p.Email, p.Staging, effectiveSANs[1:])
 	if err != nil {
 		// Surface the actual LE failure reason, not just "exit status 1".
@@ -295,34 +313,127 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}, nil
 	}
 
-	// Trigger deploy-hook so Stalwart picks up the new cert. Pass
-	// the domain_id through JABALI_MAIL_DOMAIN_ID so the hook routes
-	// to the mail-domain branch (step 4) and the push-cert
-	// subprocess names the Stalwart Certificate entry uniquely per
-	// tenant domain.
-	if hookErr := runPanelCertDeployHook(ctx, "mail-domain", res.CertPath, p.DomainID); hookErr != nil {
-		// Non-fatal: the cert IS issued + on disk; the hook will
-		// run again on certbot's renewal timer. Surface so the
-		// reconciler can warn.
-		return sslMailIssueResponse{
-			Outcome:     "issued",
-			Domain:      p.Domain,
-			SANs:        effectiveSANs,
-			LineagePath: lineageDirFromCertPath(res.CertPath),
-			IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
-			ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
-			Detail:      fmt.Sprintf("issued but deploy-hook failed: %v", hookErr),
-		}, nil
-	}
+	// certbot kept an existing still-valid certificate (res.Skipped): nothing
+	// changed on disk, so the deploy hook (which restarts the mail server)
+	// does not run, unless an earlier run left a hook-pending marker: then
+	// Stalwart never got the certificate and the hook runs now. The reply
+	// carries the existing certificate's lineage and dates, exactly as for a
+	// fresh issue. Mirrors ssl.panel.issue.
+	runHook := !res.Skipped || mailCertHookPending(p.DomainID)
 
-	return sslMailIssueResponse{
+	resp := sslMailIssueResponse{
 		Outcome:     "issued",
 		Domain:      p.Domain,
 		SANs:        effectiveSANs,
 		LineagePath: lineageDirFromCertPath(res.CertPath),
 		IssuedAt:    res.IssuedAt.UTC().Format(time.RFC3339),
 		ExpiresAt:   res.ExpiresAt.UTC().Format(time.RFC3339),
-	}, nil
+	}
+	if !runHook {
+		return resp, nil
+	}
+
+	// Trigger deploy-hook so Stalwart picks up the new cert. Pass
+	// the domain_id through JABALI_MAIL_DOMAIN_ID so the hook routes
+	// to the mail-domain branch (step 4) and the push-cert
+	// subprocess names the Stalwart Certificate entry uniquely per
+	// tenant domain.
+	if hookErr := runMailDomainDeployHookFn(ctx, "mail-domain", res.CertPath, p.DomainID); hookErr != nil {
+		// Non-fatal: the cert IS issued + on disk. Remember the failure so the
+		// next reissue (which certbot reports as Skipped) runs the hook again.
+		resp.Detail = fmt.Sprintf("issued but deploy-hook failed: %v", hookErr)
+		if mErr := setMailCertHookPending(p.DomainID); mErr != nil {
+			resp.Detail += fmt.Sprintf("; could not record a retry marker: %v", mErr)
+		}
+		return resp, nil
+	}
+	clearMailCertHookPending(p.DomainID)
+	return resp, nil
+}
+
+const (
+	// mailIssueMinGap is the least time between two issues of one lineage.
+	mailIssueMinGap = 24 * time.Hour
+	// mailIssueRenewWindow equals the panel's models.MailCertRenewWindow: a
+	// certificate inside it may be reissued at any time.
+	mailIssueRenewWindow = 30 * 24 * time.Hour
+)
+
+// mailIssueTooSoon reports whether the lineage for sans[0] was issued less
+// than mailIssueMinGap ago, is not inside the renew window, and covers a
+// different name set than sans. A missing, unreadable or unparsable lineage
+// never blocks an issue.
+func mailIssueTooSoon(domain string, sans []string) (notBefore time.Time, refuse bool) {
+	cert, err := readMailLineageCert(sans[0])
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("ssl.mail.issue: could not read the existing certificate; issuing", "domain", domain, "error", err)
+		}
+		return time.Time{}, false
+	}
+	now := mailIssueNow()
+	if now.Sub(cert.NotBefore) >= mailIssueMinGap || cert.NotAfter.Sub(now) <= mailIssueRenewWindow {
+		return time.Time{}, false
+	}
+	if sameNameSet(cert.DNSNames, sans) {
+		return time.Time{}, false
+	}
+	return cert.NotBefore, true
+}
+
+// readMailLineageCert parses <sslLERoot>/live/<name>/cert.pem. certbot's live
+// files are symlinks into archive/; the file they name must be a regular file
+// under the letsencrypt tree.
+func readMailLineageCert(name string) (*x509.Certificate, error) {
+	path := filepath.Join(sslLERoot, "live", name, "cert.pem")
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(sslLERoot)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s resolves outside %s", path, sslLERoot)
+	}
+	fi, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return nil, fmt.Errorf("%s is not a regular certificate file", resolved)
+	}
+	b, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return nil, fmt.Errorf("no PEM certificate in %s", resolved)
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+// sameNameSet compares two name lists as lowercased sets.
+func sameNameSet(a, b []string) bool {
+	set := func(l []string) map[string]struct{} {
+		m := make(map[string]struct{}, len(l))
+		for _, n := range l {
+			m[strings.ToLower(n)] = struct{}{}
+		}
+		return m
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for n := range sa {
+		if _, ok := sb[n]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // lineageDirFromCertPath strips /fullchain.pem off a certbot
@@ -334,6 +445,17 @@ func lineageDirFromCertPath(certPath string) string {
 	}
 	return certPath
 }
+
+// newMailIssueRunner returns the certbot runner and runMailDomainDeployHookFn
+// runs the deploy hook; both are seams for tests.
+var (
+	newMailIssueRunner        = func() panelCertIssuer { return certbot.NewRunner() }
+	runMailDomainDeployHookFn = runPanelCertDeployHook
+	// mailSANPublicLookup is nil in production (scanMailSANDNS then uses the
+	// public resolvers); tests stub DNS through it.
+	mailSANPublicLookup sanPublicLookup
+	mailIssueNow        = time.Now
+)
 
 // runPanelCertDeployHook invokes the install.sh-shipped deploy-hook
 // with the JABALI_PANEL_CERT_KIND env var set so it routes to the

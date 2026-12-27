@@ -113,6 +113,9 @@ func (f *gateMailCertRepo) CountFirstIssueAttemptsLastWeek(context.Context) (int
 type mailCertGateAgent struct {
 	cmds      []string
 	failApply bool
+	// issueDetail is the detail the agent returns with an issued outcome
+	// (a failed deploy hook).
+	issueDetail string
 }
 
 func (a *mailCertGateAgent) Call(_ context.Context, cmd string, _ any) (json.RawMessage, error) {
@@ -125,6 +128,7 @@ func (a *mailCertGateAgent) Call(_ context.Context, cmd string, _ any) (json.Raw
 			"lineage_path": "/etc/letsencrypt/live/mail.client.example",
 			"issued_at":    now.Format(time.RFC3339),
 			"expires_at":   now.Add(90 * 24 * time.Hour).Format(time.RFC3339),
+			"detail":       a.issueDetail,
 		})
 	case "webmail.vhost_apply":
 		if a.failApply {
@@ -347,4 +351,22 @@ type countingMailCertRepo struct {
 func (c *countingMailCertRepo) UpdateStatus(ctx context.Context, id, status string, lastError *string) error {
 	c.updates++
 	return c.gateMailCertRepo.UpdateStatus(ctx, id, status, lastError)
+}
+
+// An issued reply that carries a detail means the certificate is on disk but
+// the deploy hook failed: the row stays issued and the operator sees why.
+func TestMailCert_IssuedWithHookFailureShowsLastError(t *testing.T) {
+	ag := &mailCertGateAgent{issueDetail: "issued but deploy-hook failed: boom"}
+	repo := &gateMailCertRepo{rows: map[string]*models.MailCertificate{
+		"d1": {ID: "mc-d1", DomainID: "d1", Status: models.MailCertStatusPending},
+	}}
+	r, _ := newMailCertGateReconciler(t, ag, repo)
+
+	r.reconcileWebmailVhosts(context.Background())
+	r.reconcileMailCertificates(context.Background())
+	row := repo.rows["d1"]
+	require.Equal(t, 1, ag.count("ssl.mail.issue"))
+	assert.Equal(t, models.MailCertStatusIssued, row.Status)
+	require.NotNil(t, row.LastError)
+	assert.Equal(t, "issued but deploy-hook failed: boom", *row.LastError)
 }

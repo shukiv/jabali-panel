@@ -369,24 +369,33 @@ func newMailCertEnableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			repo := mailCertRepoFromDB()
-			row, err := repo.EnsureForDomain(ctx, dom.ID)
-			if err != nil {
+			if err := enableMailCert(ctx, mailCertRepoFromDB(), dom.ID, time.Now()); err != nil {
 				cliAuditErr(ctx, "mail_cert.enable", "domain", dom.ID, nil)
-				return fmt.Errorf("ensure mail cert: %w", err)
-			}
-			// Re-arm a disabled/failed row so the reconciler picks it up.
-			if row.Status == models.MailCertStatusDisabled || row.Status == models.MailCertStatusFailed {
-				if err := repo.UpdateStatus(ctx, row.ID, models.MailCertStatusPending, nil); err != nil {
-					cliAuditErr(ctx, "mail_cert.enable", "domain", dom.ID, nil)
-					return fmt.Errorf("arm mail cert: %w", err)
-				}
+				return err
 			}
 			cliAuditOK(ctx, "mail_cert.enable", "domain", dom.ID, nil)
 			fmt.Printf("mail cert enabled for %s (issues on the next reconcile pass, ≤60s)\n", dom.Name)
 			return nil
 		},
 	}
+}
+
+// enableMailCert re-arms a disabled/failed row so the reconciler picks it up.
+// A disabled row issued less than a day ago is refused (reissue limit).
+func enableMailCert(ctx context.Context, repo repository.MailCertificateRepository, domainID string, now time.Time) error {
+	row, err := repo.EnsureForDomain(ctx, domainID)
+	if err != nil {
+		return fmt.Errorf("ensure mail cert: %w", err)
+	}
+	if until, refused := row.EnableRefused(now); refused {
+		return fmt.Errorf("a certificate was issued less than a day ago; enable again after %s", until.UTC().Format(time.RFC3339))
+	}
+	if row.Status == models.MailCertStatusDisabled || row.Status == models.MailCertStatusFailed {
+		if err := repo.UpdateStatus(ctx, row.ID, models.MailCertStatusPending, nil); err != nil {
+			return fmt.Errorf("arm mail cert: %w", err)
+		}
+	}
+	return nil
 }
 
 func newMailCertDisableCmd() *cobra.Command {
@@ -435,6 +444,9 @@ func newMailCertReissueCmd() *cobra.Command {
 			row, err := repo.GetByDomain(ctx, dom.ID)
 			if err != nil || row == nil {
 				return fmt.Errorf("no mail certificate for %s (enable it first)", dom.Name)
+			}
+			if row.ReissueRefused(time.Now()) {
+				return fmt.Errorf("the certificate for %s was issued less than 24 hours ago and renews automatically", dom.Name)
 			}
 			if err := repo.UpdateStatus(ctx, row.ID, models.MailCertStatusPending, nil); err != nil {
 				cliAuditErr(ctx, "mail_cert.reissue", "domain", dom.ID, nil)
