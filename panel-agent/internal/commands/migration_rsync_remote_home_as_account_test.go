@@ -21,7 +21,11 @@ func pullFixture(t *testing.T) (raw []byte, home, dest string) {
 	t.Helper()
 	uid, gid := accountIDs(t, currentUsername(t))
 	www := gid // stands in for www-data: the test user can chown only to its own groups
-	home = filepath.Join(homesFixture(t), "alice")
+	homes := homesFixture(t)
+	prevHomes := homesRoot
+	homesRoot = homes // the handler binds dest_path to tenantHomeDir(dest_user)
+	t.Cleanup(func() { homesRoot = prevHomes })
+	home = filepath.Join(homes, "alice")
 	if err := os.MkdirAll(home, 0o750); err != nil {
 		t.Fatal(err)
 	}
