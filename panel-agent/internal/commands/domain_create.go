@@ -689,6 +689,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         default_type "text/plain";
         root {{.DocRoot}};
         try_files $uri =404;
+        disable_symlinks if_not_owner;{{/* no servebody in the redirect branch, so this block checks link owners itself; no from=, every path component is checked */}}
         # M50: if Directory Privacy with path "/" applied auth_basic at
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
