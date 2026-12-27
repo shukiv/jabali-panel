@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 // backup.restore_from_tar — GH #1408. Restore an account from a re-UPLOADED
@@ -30,7 +32,29 @@ import (
 // already exist (the panel enforces this). Component selection gates which
 // manifest stages are applied.
 
-const restoreUploadsRoot = "/var/lib/jabali-uploads"
+// restoreUploadsRoot is mutable for tests using a temporary upload directory.
+var restoreUploadsRoot = "/var/lib/jabali-uploads"
+
+func openUploadedTar(tarClean string) (*os.File, os.FileInfo, error) {
+	scope, err := filesafe.NewScope("system", "system", []string{restoreUploadsRoot})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create upload scope: %w", err)
+	}
+	f, err := scope.OpenInScope(tarClean, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fmt.Errorf("not a regular file")
+	}
+	return f, fi, nil
+}
 
 type backupRestoreFromTarParams struct {
 	JobID          string `json:"job_id"`
@@ -192,9 +216,11 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	if tarClean != tarPath || !strings.HasPrefix(tarClean, restoreUploadsRoot+"/") {
 		return nil, bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
 	}
-	if fi, err := os.Lstat(tarClean); err != nil || !fi.Mode().IsRegular() {
+	tarFile, tarInfo, err := openUploadedTar(tarClean)
+	if err != nil {
 		return nil, bkInvalidArg("tar_path is not a regular file")
 	}
+	defer tarFile.Close()
 
 	// Refuse to stage under the host disk reserve (same guard the DB/PG restore
 	// paths use) so a large archive can't wedge the box.
@@ -215,15 +241,11 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	}
 
 	// GH #1993: backup.restore_progress reports what this restore is doing.
-	var tarSize int64
-	if fi, err := os.Lstat(tarClean); err == nil {
-		tarSize = fi.Size()
-	}
-	progress := startRestoreProgress(jobID, tarSize)
+	progress := startRestoreProgress(jobID, tarInfo.Size())
 	defer progress.finish()
 	ctx = withRestoreProgress(ctx, progress)
 
-	written, err := safeExtractZstdTarProgress(ctx, tarClean, staging, progress.addUnpacked)
+	written, err := safeExtractZstdTarFrom(ctx, tarFile, staging, progress.addUnpacked)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return nil, bkInvalidArg("archive rejected: " + err.Error())
@@ -494,11 +516,13 @@ func backupInspectUploadedTarHandler(ctx context.Context, raw json.RawMessage) (
 	if tarClean != p.TarPath || !strings.HasPrefix(tarClean, restoreUploadsRoot+"/") {
 		return nil, bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
 	}
-	if fi, err := os.Lstat(tarClean); err != nil || !fi.Mode().IsRegular() {
+	tarFile, _, err := openUploadedTar(tarClean)
+	if err != nil {
 		return nil, bkInvalidArg("tar_path is not a regular file")
 	}
+	defer tarFile.Close()
 
-	manifestBytes, metadataBytes, err := readBundleFromZstdTar(ctx, tarClean)
+	manifestBytes, metadataBytes, err := readBundleFromZstdReader(ctx, tarFile)
 	if err != nil {
 		return nil, bkInvalidArg("archive inspect failed: " + err.Error())
 	}

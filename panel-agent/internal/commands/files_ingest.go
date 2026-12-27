@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
@@ -16,19 +17,15 @@ import (
 // from an incoming chunked or streaming upload) and move it into the user's
 // scope at the requested destination path.
 //
-// The `tmp_path` MUST start with "/var/lib/jabali-uploads/jabali-upload-" so a
-// malicious panel-api request can't coerce this command into relocating, e.g.,
-// /etc/shadow into the user's homedir. panel-api always writes into that prefix
-// so this gate is a belt-and-braces check against request tampering. That
-// staging dir is root-owned, flat, and contains no tenant-controlled symlinks,
-// so the source side is trusted; the DESTINATION is the attacker surface and is
-// resolved escape-proof (Gitea #427 — fourth parent-symlink escape sink).
+// The `tmp_path` must start with "/var/lib/jabali-uploads/jabali-upload-".
+// panel-api writes uploads into that prefix, so this check keeps the source in
+// the expected staging location.
+// The staging directory belongs to the panel's service user. The agent opens each
+// upload once without following a link, requires a regular file with one link
+// owned by that user, and works from that descriptor.
 //
-// Why /var/lib/jabali-uploads and not /tmp: jabali-agent.service runs with
-// PrivateTmp=yes (install.sh) and so does jabali-panel-api.service. Each service
-// therefore has its own per-unit /tmp namespace, so a file panel-api writes to
-// /tmp is invisible to the agent. Same scar story as the app-install staging
-// path documented in commands/staging_tmp.go (commit 29823c3).
+// Why /var/lib/jabali-uploads and not /tmp: panel-api has its own /tmp, which
+// is invisible to the agent.
 
 type filesIngestParams struct {
 	UserID    string `json:"user_id"`
@@ -44,7 +41,15 @@ type filesIngestResponse struct {
 	Bytes    int64  `json:"bytes"`
 }
 
-const tmpUploadPrefix = "/var/lib/jabali-uploads/jabali-upload-"
+// tmpUploadPrefix is mutable for tests that use a temporary staging directory.
+var tmpUploadPrefix = "/var/lib/jabali-uploads/jabali-upload-"
+
+var renameIngestIntoScope = func(scope *filesafe.Scope, src, dst string) error {
+	return scope.RenameIntoInScope(src, dst)
+}
+
+var ingestFileScopeFor = fileScopeFor
+var ingestOwnerIDs = fileOwnerIDs
 
 func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p filesIngestParams
@@ -66,8 +71,26 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 			Message: "tmp_path must be a jabali-upload scratch file",
 		}
 	}
+	peer, havePeer := peerUID(ctx)
+	in, err := os.OpenFile(p.TmpPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		_ = os.Remove(p.TmpPath)
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "tmp_path is not an upload file"}
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		_ = os.Remove(p.TmpPath)
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "tmp_path is not an upload file"}
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !havePeer || !ok || !fi.Mode().IsRegular() || st.Nlink != 1 || st.Uid != peer {
+		_ = os.Remove(p.TmpPath)
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "tmp_path is not an upload file"}
+	}
+	dev, ino := uint64(st.Dev), st.Ino
 
-	scope, err := fileScopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
+	scope, err := ingestFileScopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -117,12 +140,13 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 		}
 	}
 
-	uid, gid := fileOwnerIDs(ctx, p.Username, p.AdminRoot)
+	uid, gid := ingestOwnerIDs(ctx, p.Username, p.AdminRoot)
 
 	// Try rename first — same filesystem, atomic. The destination parent is an
-	// openat2 fd; the source is the trusted staging file (renameat AT_FDCWD).
-	if err := scope.RenameIntoInScope(p.TmpPath, dst); err == nil {
-		size, cerr := finalizeIngest(scope, dst, uid, gid)
+	// openat2 fd. The source was opened and checked by descriptor above, and
+	// finalizeIngest confirms the renamed file is that same inode.
+	if err := renameIngestIntoScope(scope, p.TmpPath, dst); err == nil {
+		size, cerr := finalizeIngest(scope, dst, uid, gid, dev, ino)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -131,25 +155,32 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 
 	// Cross-filesystem fallback: copy the bytes into a fresh escape-proof file,
 	// then unlink the source.
-	in, err := os.Open(p.TmpPath)
-	if err != nil {
-		return nil, classifyFSWriteErr("open_tmp", err)
-	}
-	defer in.Close()
 	out, err := scope.CreateExclInScope(dst, 0o644)
 	if err != nil {
 		return nil, classifyFSWriteErr("open_dst", err)
 	}
 	size, err := io.Copy(out, in)
+	outInfo, statErr := out.Stat()
+	var outDev, outIno uint64
+	if statErr == nil {
+		if outSt, ok := outInfo.Sys().(*syscall.Stat_t); ok {
+			outDev, outIno = uint64(outSt.Dev), outSt.Ino
+		} else {
+			statErr = fmt.Errorf("destination stat unavailable")
+		}
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil {
+		err = statErr
 	}
 	if err != nil {
 		_ = scope.RemoveInScope(dst, false)
 		return nil, classifyFSWriteErr("copy_dst", err)
 	}
 	_ = os.Remove(p.TmpPath)
-	if _, cerr := finalizeIngest(scope, dst, uid, gid); cerr != nil {
+	if _, cerr := finalizeIngest(scope, dst, uid, gid, outDev, outIno); cerr != nil {
 		return nil, cerr
 	}
 	return &filesIngestResponse{DestPath: dst, Bytes: size}, nil
@@ -159,17 +190,25 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 // owner/group to <user>:www-data and mode 0644 via the fd (no path
 // re-resolution). chown is where an over-quota target surfaces EDQUOT — it is
 // classified so panel-api returns a clear 'quota exceeded' instead of 500.
-func finalizeIngest(scope *filesafe.Scope, dst string, uid, gid int) (int64, *agentwire.AgentError) {
-	f, err := scope.OpenInScope(dst, os.O_RDONLY, 0)
+func finalizeIngest(scope *filesafe.Scope, dst string, uid, gid int, expectedDev, expectedIno uint64) (int64, *agentwire.AgentError) {
+	f, err := scope.OpenInScope(dst, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		_ = scope.RemoveInScope(dst, false)
 		return 0, classifyFSWriteErr("reopen_ingest", err)
 	}
 	defer f.Close()
 	var size int64
-	if fi, serr := f.Stat(); serr == nil {
-		size = fi.Size()
+	fi, serr := f.Stat()
+	if serr != nil {
+		_ = scope.RemoveInScope(dst, false)
+		return 0, classifyFSWriteErr("stat_ingest", serr)
 	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || uint64(st.Dev) != expectedDev || st.Ino != expectedIno {
+		_ = scope.RemoveInScope(dst, false)
+		return 0, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "tmp_path is not an upload file"}
+	}
+	size = fi.Size()
 	if err := f.Chown(uid, gid); err != nil {
 		_ = scope.RemoveInScope(dst, false)
 		return 0, classifyFSWriteErr("chown_ingest", err)

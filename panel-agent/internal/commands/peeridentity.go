@@ -41,6 +41,12 @@ func PeerIsRoot(ctx context.Context) bool {
 	return ok && id.haveUID && id.uid == 0
 }
 
+// peerUID reports the connecting peer's UID when the socket identity was resolved.
+func peerUID(ctx context.Context) (uint32, bool) {
+	id, ok := ctx.Value(peerIdentityKey{}).(peerIdentity)
+	return id.uid, ok && id.haveUID
+}
+
 // withPeerIdentityFrom copies the connecting peer's identity from src onto dst.
 // The async file jobs (files.extract.start / files.copy.start) detach their
 // work onto a fresh context.Background() so a long extraction is not cancelled

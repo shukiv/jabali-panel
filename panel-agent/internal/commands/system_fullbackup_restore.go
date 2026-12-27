@@ -45,15 +45,16 @@ type fullContainerManifest struct {
 	} `json:"entries"`
 }
 
-func fullContainerPathClean(tarPath string) (string, error) {
+func fullContainerPathClean(tarPath string) (*os.File, error) {
 	clean := filepath.Clean(tarPath)
 	if clean != tarPath || !strings.HasPrefix(clean, restoreUploadsRoot+"/") {
-		return "", bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
+		return nil, bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
 	}
-	if fi, err := os.Lstat(clean); err != nil || !fi.Mode().IsRegular() {
-		return "", bkInvalidArg("tar_path is not a regular file")
+	f, _, err := openUploadedTar(clean)
+	if err != nil {
+		return nil, bkInvalidArg("tar_path is not a regular file")
 	}
-	return clean, nil
+	return f, nil
 }
 
 type systemFullbackupInspectParams struct {
@@ -67,11 +68,12 @@ func systemFullbackupInspectUploadedHandler(_ context.Context, raw json.RawMessa
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, bkInvalidArg(fmt.Sprintf("invalid params: %v", err))
 	}
-	clean, aerr := fullContainerPathClean(p.TarPath)
+	container, aerr := fullContainerPathClean(p.TarPath)
 	if aerr != nil {
 		return nil, aerr
 	}
-	mb, err := readFileFromPlainTar(clean, "manifest.json")
+	defer container.Close()
+	mb, err := readFileFromPlainTarReader(container, "manifest.json")
 	if err != nil {
 		return nil, bkInvalidArg("not a full-server backup container (no manifest.json): " + err.Error())
 	}
