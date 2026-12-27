@@ -477,7 +477,10 @@ type Reconciler struct {
 	// pingAccess lists the users whose package allows ping (GH #1798).
 	pingAccess repository.PingAccessRepository
 	// dbGrantEscape enables the legacy MariaDB grant conversion pass.
-	dbGrantEscape  bool
+	dbGrantEscape bool
+	// dbConnLimits reads the rows the per-account database connection limits
+	// come from. nil disables the pass.
+	dbConnLimits   repository.DBConnLimitRepository
 	appsecOperator *appsecops.Deps
 	// pgPublicAccess lists the panel's Postgres database grants for the
 	// PUBLIC access pass. nil disables the pass.
@@ -1343,6 +1346,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// MariaDB grants written before db_user.grant escaped `_` cover sibling
 	// tenants' databases. Converted once, then re-checked hourly.
 	r.reconcileDBGrantEscape(ctx)
+	// One tenant database account must not hold every connection: each gets
+	// a per-account limit. Payload-gated, re-checked every 15 minutes.
+	r.reconcileDBConnLimits(ctx)
 	r.reconcileAppSecOperator(ctx)
 	// Postgres databases created before the panel revoked PUBLIC's CONNECT
 	// let any tenant role connect. Converted once, then re-checked hourly.
