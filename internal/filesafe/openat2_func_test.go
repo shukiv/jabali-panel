@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // Happy-path coverage for the openat2 primitives — the escape tests only prove
@@ -264,5 +266,44 @@ func TestLeafPrimitives_CreateRenameReadStatList(t *testing.T) {
 	}
 	if fi, _ := os.Lstat(filepath.Join(docroot, "final.txt")); fi.Mode().Perm() != 0o600 {
 		t.Errorf("perm after chmod = %o, want 600", fi.Mode().Perm())
+	}
+}
+
+func TestChmodInScopeFIFOAndSymlink(t *testing.T) {
+	scope, docroot := funcScope(t)
+	fifo := filepath.Join(docroot, "pipe")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.ChmodInScope(fifo, 0o620); err != nil {
+		t.Fatalf("ChmodInScope(FIFO) blocked or failed: %v", err)
+	}
+	info, err := os.Lstat(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o620 {
+		t.Errorf("FIFO mode = %o, want 620", got)
+	}
+
+	target := filepath.Join(docroot, "target")
+	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(docroot, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	err = scope.ChmodInScope(link, 0o777)
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Code != ErrCodeSymlinkEscape {
+		t.Fatalf("ChmodInScope symlink error = %v, want ValidationError code %q", err, ErrCodeSymlinkEscape)
+	}
+	info, err = os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("symlink target mode = %o, want 600", got)
 	}
 }

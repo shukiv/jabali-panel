@@ -62,7 +62,7 @@ func readEntryNames(dfd int) ([]string, error) {
 }
 
 func readDirNames(dfd, n int) ([]string, error) {
-	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
