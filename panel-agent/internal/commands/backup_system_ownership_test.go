@@ -1,6 +1,13 @@
 package commands
 
-import "testing"
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestRemapID(t *testing.T) {
 	srcIDToName := map[int]string{996: "jabali", 990: "jabali-mail", 0: "root"}
@@ -24,5 +31,49 @@ func TestRemapID(t *testing.T) {
 				t.Errorf("remapID(%d) = (%d,%v), want (%d,%v)", tt.src, gotID, gotHit, tt.wantID, tt.wantHit)
 			}
 		})
+	}
+}
+
+// A link inside the panel-config tree that points outside must not be followed:
+// the entries it points at are not visited. The source says the test user's
+// uid belongs to "root", so every visited entry needs a chown to uid 0, which
+// an unprivileged run refuses and reports by path.
+func TestNormalizePanelConfigOwnership_DoesNotFollowLinks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs an unprivileged user so the chown to root is refused and reported")
+	}
+	stage := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stage, "os_users"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundle := osUsersBundle{Passwd: []string{fmt.Sprintf("root:x:%d:0:root:/root:/bin/bash", os.Getuid())}}
+	raw, _ := json.Marshal(bundle)
+	if err := os.WriteFile(filepath.Join(stage, "os_users", "os_users.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	target := filepath.Join(base, "jabali-panel")
+	outside := filepath.Join(t.TempDir(), "outside")
+	for _, d := range []string{target, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(target, "keep.conf"), filepath.Join(outside, "secret")} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(target, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, warnings := normalizePanelConfigOwnership(stage, target)
+	all := strings.Join(warnings, "\n")
+	if !strings.Contains(all, "keep.conf") {
+		t.Errorf("an entry of the tree was not visited: %q", all)
+	}
+	if strings.Contains(all, "secret") {
+		t.Errorf("a link was followed out of the tree: %q", all)
 	}
 }

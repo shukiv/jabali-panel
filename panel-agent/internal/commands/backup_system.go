@@ -32,6 +32,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // systemPanelDatabases is the canonical list of MariaDB databases that
@@ -1089,12 +1090,9 @@ func swapInPanelStateDir(stageDir, d string) error {
 	if err := unix.Fstat(pfd, &st); err != nil {
 		return err
 	}
-	if err := filepath.WalkDir(src, func(p string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Lchown(p, int(st.Uid), int(st.Gid))
-	}); err != nil {
+	// src sits in the staging only root can enter; the walk is still by file
+	// descriptor so a link inside the staged tree is changed, never followed.
+	if err := fsperm.ChownTree(filepath.Dir(src), src, int(st.Uid), int(st.Gid)); err != nil {
 		return fmt.Errorf("give the staged copy to the panel's user: %w", err)
 	}
 	sfd, err := unix.Open(filepath.Dir(src), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)

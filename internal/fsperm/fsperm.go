@@ -339,12 +339,42 @@ func ChmodTree(anchor, root string, dirMode, fileMode uint32, ownerOnly ...strin
 	for _, n := range ownerOnly {
 		names[n] = true
 	}
-	return walkChmod(fd, dirMode, fileMode, names)
+	return walkChmod(fd, func(_ uint32, isDir bool) uint32 {
+		if isDir {
+			return dirMode
+		}
+		return fileMode
+	}, names)
 }
 
-// walkChmod chmods the directory at dfd and, recursively, what is in it.
-func walkChmod(dfd int, dirMode, fileMode uint32, ownerOnly map[string]bool) error {
-	if err := unix.Fchmod(dfd, dirMode); err != nil {
+// AddModeTree ORs dirAdd into the mode of root and every directory under it,
+// and fileAdd into every regular file, AS ROOT over a tenant-writable tree.
+// It walks like ChmodTree (same anchor rule, links skipped, FIFOs, devices
+// and sockets left alone); the current mode is read from the same
+// descriptor that is then chmodded.
+func AddModeTree(anchor, root string, dirAdd, fileAdd uint32) error {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return walkChmod(fd, func(cur uint32, isDir bool) uint32 {
+		if isDir {
+			return cur | dirAdd
+		}
+		return cur | fileAdd
+	}, nil)
+}
+
+// walkChmod chmods the directory at dfd and, recursively, what is in it. next
+// maps an entry's current permission bits to the ones to set; a regular file
+// named in ownerOnly gets 0600.
+func walkChmod(dfd int, next func(cur uint32, isDir bool) uint32, ownerOnly map[string]bool) error {
+	var dst unix.Stat_t
+	if err := unix.Fstat(dfd, &dst); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	if err := unix.Fchmod(dfd, next(dst.Mode&0o7777, true)); err != nil {
 		return fmt.Errorf("fchmod: %w", err)
 	}
 	names, err := readEntryNames(dfd)
@@ -365,17 +395,17 @@ func walkChmod(dfd int, dirMode, fileMode uint32, ownerOnly map[string]bool) err
 			if oerr != nil {
 				continue // no longer a directory: skip, never follow
 			}
-			err = walkChmod(cfd, dirMode, fileMode, ownerOnly)
+			err = walkChmod(cfd, next, ownerOnly)
 			unix.Close(cfd)
 			if err != nil {
 				return err
 			}
 		case unix.S_IFREG:
-			mode := fileMode
+			fn := next
 			if ownerOnly[name] {
-				mode = 0o600
+				fn = func(uint32, bool) uint32 { return 0o600 }
 			}
-			if err := chmodRegularAt(dfd, name, mode); err != nil {
+			if err := chmodRegularAt(dfd, name, fn); err != nil {
 				return err
 			}
 		}
@@ -389,7 +419,7 @@ var afterMkdir = func(parent int, name string) {}
 // chmodRegularAt chmods the regular file name in the directory dfd through an
 // O_NOFOLLOW descriptor. O_NONBLOCK keeps a FIFO raced in from blocking the
 // open; anything that is not a regular file by then is left alone.
-func chmodRegularAt(dfd int, name string, mode uint32) error {
+func chmodRegularAt(dfd int, name string, next func(cur uint32, isDir bool) uint32) error {
 	fd, err := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) {
 		return nil // swapped for a symlink, or gone
@@ -405,7 +435,7 @@ func chmodRegularAt(dfd int, name string, mode uint32) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return nil
 	}
-	if err := unix.Fchmod(fd, mode); err != nil {
+	if err := unix.Fchmod(fd, next(st.Mode&0o7777, false)); err != nil {
 		return fmt.Errorf("fchmod %s: %w", name, err)
 	}
 	return nil
@@ -540,6 +570,86 @@ func walkChown(dfd, uid, gid int) error {
 			}
 			return fmt.Errorf("fchownat %s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// RemapOwnerTree gives root and every entry under it the owner that remap
+// returns for the entry's current uid and gid, AS ROOT over a tree that may
+// be tenant-writable. remap returns -1 for a half it leaves alone, and -1 for
+// both to skip the entry. A symlink is changed itself, never followed.
+//
+// root is reached from anchor as for ChownTree, and the walk is by file
+// descriptor like walkChown. A failed chown does not stop the walk: the
+// entries that were changed are counted, and the failures come back joined
+// in one error next to that count.
+func RemapOwnerTree(anchor, root string, remap func(uid, gid int) (newUID, newGID int)) (int, error) {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return 0, err
+	}
+	defer unix.Close(fd)
+	var changed int
+	var errs []error
+	err = walkRemap(fd, root, remap, &changed, &errs)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	return changed, errors.Join(errs...)
+}
+
+func remapEntry(st *unix.Stat_t, name string, remap func(uid, gid int) (int, int), apply func(uid, gid int) error, changed *int, errs *[]error) {
+	nu, ng := remap(int(st.Uid), int(st.Gid))
+	if nu < 0 && ng < 0 {
+		return
+	}
+	if err := apply(nu, ng); err != nil {
+		if !errors.Is(err, unix.ENOENT) {
+			*errs = append(*errs, fmt.Errorf("chown %s: %w", name, err))
+		}
+		return
+	}
+	*changed++
+}
+
+func walkRemap(dfd int, path string, remap func(uid, gid int) (int, int), changed *int, errs *[]error) error {
+	var dst unix.Stat_t
+	if err := unix.Fstat(dfd, &dst); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	remapEntry(&dst, path, remap, func(u, g int) error { return unix.Fchown(dfd, u, g) }, changed, errs)
+	names, err := readEntryNames(dfd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name == "." || name == ".." {
+			continue
+		}
+		var cst unix.Stat_t
+		if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue // vanished — skip
+		}
+		if cst.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if beforeDescend != nil {
+				beforeDescend(dfd, name)
+			}
+			if cfd, oerr := unix.Openat(dfd, name, openFlags, 0); oerr == nil {
+				err = walkRemap(cfd, filepath.Join(path, name), remap, changed, errs)
+				unix.Close(cfd)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			// raced to a link or a file: change the entry itself below.
+			if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				continue
+			}
+		}
+		remapEntry(&cst, filepath.Join(path, name), remap, func(u, g int) error {
+			return unix.Fchownat(dfd, name, u, g, unix.AT_SYMLINK_NOFOLLOW)
+		}, changed, errs)
 	}
 	return nil
 }
