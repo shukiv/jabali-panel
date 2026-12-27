@@ -54,3 +54,58 @@ func TestDomainWebTeardown_RemovesWebCertKeepsMail(t *testing.T) {
 	assert.NoDirExists(t, webCert, "web self-signed cert must be removed")
 	assert.DirExists(t, mailCert, "mail self-signed cert must be KEPT (facet-preserving)")
 }
+
+// Web teardown keeps the domain but turns web off, so an aside dir left by an
+// interrupted certificate install must go too: the start-up recovery would
+// otherwise put a lineage back for a name whose web is off. The mail.<domain>
+// aside dir belongs to the mail facet and stays. The handler holds nginxOpMu,
+// so a deadlock here shows up as a test timeout.
+func TestDomainWebTeardown_RemovesInstallAsideDirKeepsMail(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	origSS := baseSelfSignDir
+	baseSelfSignDir = t.TempDir()
+	defer func() { baseSelfSignDir = origSS }()
+
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const noLin, lin = "nolin.example.com", "lin.example.com"
+	write(filepath.Join(asideDir(root, noLin), noLineageMarker), "")
+	write(filepath.Join(asideDir(root, noLin), "prev-privkey.pem"), "old key")
+	write(filepath.Join(asideDir(root, lin), "renewal.conf"), "# conf")
+	write(filepath.Join(asideDir(root, lin), "live", "privkey.pem"), "old key")
+	write(filepath.Join(asideDir(root, "mail."+noLin), noLineageMarker), "")
+
+	for _, d := range []string{noLin, lin} {
+		params, _ := json.Marshal(domainWebTeardownParams{Domain: d})
+		if _, err := domainWebTeardownHandler(context.Background(), params); err != nil {
+			t.Fatalf("teardown %s: %v", d, err)
+		}
+		if _, err := os.Lstat(asideDir(root, d)); !os.IsNotExist(err) {
+			t.Errorf("aside dir for %s left behind (%v)", d, err)
+		}
+	}
+	if _, err := os.Lstat(asideDir(root, "mail."+noLin)); err != nil {
+		t.Errorf("mail aside dir must stay: %v", err)
+	}
+
+	RecoverCustomCertInstalls(context.Background(), certLog())
+	for _, d := range []string{noLin, lin} {
+		for _, p := range []string{
+			filepath.Join(root, "live", d),
+			filepath.Join(root, "archive", d),
+			filepath.Join(root, "renewal", d+".conf"),
+		} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Errorf("recovery created %s for a web-off domain (%v)", p, err)
+			}
+		}
+	}
+}

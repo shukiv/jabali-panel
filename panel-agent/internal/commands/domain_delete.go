@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -86,8 +87,39 @@ func domainDeleteHandler(ctx context.Context, params json.RawMessage) (any, erro
 func removeDomainCertArtifacts(ctx context.Context, domain string) {
 	_ = os.RemoveAll(filepath.Join(baseSelfSignDir, domain))
 	for _, name := range []string{domain, "mail." + domain} {
+		removeInstallAsideDir(sslLERoot, name)
 		cleanupCertbotLineage(ctx, sslLERoot, name)
 		removeUntrackedLineage(sslLERoot, name)
+	}
+}
+
+// removeInstallAsideDir deletes the aside dir a custom-certificate install left
+// after an interruption. Left behind, its no-lineage form keeps the old private
+// key on the server, and the start-up recovery would put its lineage form back
+// for a domain that is gone. Only a real directory is removed; a symlink or
+// file at that path is not ours to follow, so it stays and is logged. It takes
+// nginxOpMu, which the install and the recovery hold while they use the dir;
+// the caller (domainDeleteHandler) does not hold it at this point.
+func removeInstallAsideDir(root, name string) {
+	nginxOpMu.Lock()
+	defer nginxOpMu.Unlock()
+	removeInstallAsideDirLocked(root, name)
+}
+
+// removeInstallAsideDirLocked is removeInstallAsideDir's body; the caller holds
+// nginxOpMu (domainWebTeardownHandler does, and the mutex is not reentrant).
+func removeInstallAsideDirLocked(root, name string) {
+	dir := asideDir(root, name)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return
+	}
+	if !fi.IsDir() {
+		slog.Warn("domain delete: left a certificate install aside path that is not a directory", "domain", name)
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		slog.Warn("domain delete: could not remove the certificate install aside dir", "domain", name, "err", err)
 	}
 }
 

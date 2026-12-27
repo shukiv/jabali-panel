@@ -85,6 +85,10 @@ func domainWebTeardownHandler(ctx context.Context, params json.RawMessage) (any,
 	// name-scoped (domainRegex-validated), so a shared/wildcard cert is untouched.
 	_ = os.RemoveAll(filepath.Join(baseSelfSignDir, p.Domain))
 	cleanupCertbotLineage(ctx, sslLERoot, p.Domain)
+	// An interrupted custom-certificate install's aside dir would be settled by
+	// the boot sweep, putting a lineage back for a web-off domain. nginxOpMu is
+	// already held. The mail.<domain> aside dir stays with the mail lineage.
+	removeInstallAsideDirLocked(sslLERoot, p.Domain)
 
 	return domainWebTeardownResponse{Domain: p.Domain, TornDown: true}, nil
 }
