@@ -130,6 +130,7 @@ func wbApply(m *internalbackup.AccountMetadata, repo *wbRepo, untrusted bool) Ap
 	_, _, _, d := dcDeps()
 	d.CheckDomain = func(context.Context, *models.Domain, string) ([]string, error) { return nil, nil }
 	d.Untrusted = untrusted
+	withDefaultPackage(&d)
 	if repo != nil {
 		d.WebmailBranding = repo
 	}

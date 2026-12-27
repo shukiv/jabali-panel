@@ -56,7 +56,19 @@ func (c *Client) CreateIdentityWithPassword(ctx context.Context, traits AdminTra
 			},
 		},
 	}
+	return c.postIdentity(ctx, traits, payload)
+}
 
+// CreateIdentityWithoutPassword creates an identity that holds no credential,
+// so it signs in only after a recovery link sets a password. Like
+// CreateIdentityWithPassword it returns ErrIdentityExisted, with the existing
+// identity's id, when one with the same email is already there.
+func (c *Client) CreateIdentityWithoutPassword(ctx context.Context, traits AdminTraits) (string, error) {
+	return c.postIdentity(ctx, traits, map[string]any{"schema_id": "default", "traits": traits})
+}
+
+// postIdentity posts payload to POST {admin}/admin/identities.
+func (c *Client) postIdentity(ctx context.Context, traits AdminTraits, payload map[string]any) (string, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("createidentitywithpassword: marshal: %w", err)

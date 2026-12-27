@@ -32,9 +32,11 @@ import (
 	"golang.org/x/term"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -209,7 +211,8 @@ failed stage. Already-done stages are skipped.`,
 			// hit a create-conflict and land the data ORPHANED (no panel rows / no
 			// vhost) — the drill's #1 failure. Do NOT move this after L~214.
 			if job.SourceKind == models.MigrationSourceJabali {
-				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo, targetUser, keepStaging); err != nil {
+				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo,
+					repository.NewDatabaseRepository(sharedDB), repository.NewDockerAppRepository(sharedDB), targetUser, targetPackageID, keepStaging); err != nil {
 					return failJob(err)
 				}
 				return nil
@@ -956,10 +959,13 @@ func runJabaliImport(
 	jobsRepo repository.MigrationJobRepository,
 	usersRepo repository.UserRepository,
 	domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository,
+	dockerAppsRepo repository.DockerAppRepository,
 	targetUserFlag string,
+	targetPackageID string,
 	keepStaging bool,
 ) error {
-	localDir := filepath.Join("/var/lib/jabali-migrations", job.ID)
+	localDir := filepath.Join(jabaliMigrationsRoot, job.ID)
 	repoDir := filepath.Join(localDir, "repo")
 	pwPath := filepath.Join(localDir, "source-restic.password")
 	if _, err := os.Stat(repoDir); err != nil {
@@ -991,7 +997,14 @@ func runJabaliImport(
 		Name: "jabali-migrate-" + job.ID,
 	}
 
-	ag := agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+	ag := jabaliImportAgent()
+
+	// The pulled repository is whatever the source server built, so the agent
+	// restores it confined like an uploaded backup file. An agent that doesn't
+	// know the confinement would restore it unconfined: refuse (fail closed).
+	if !api.AgentHasCapability(ctx, ag, api.CapRestoreRepoConfinement) {
+		return errors.New("jabali import: the server agent must be updated before a Jabali repository can be imported safely")
+	}
 
 	// 1. List the account's manifest snapshots in the pulled repo, opening it
 	//    with the SOURCE box password via password_file (no rekey).
@@ -1052,6 +1065,10 @@ func runJabaliImport(
 	restoreJobID := ids.NewULID()
 	params := buildRestoreParams(restoreJobID, snapshotID, sourceULID, targetUser, true, picked)
 	params["password_file"] = pwPath // open the foreign-password repo (no rekey)
+	params["ftp_passwords"] = true   // this restore creates the account: its FTP passwords are the file's
+	if err := jabaliImportConfineParams(ctx, ag, domainsRepo, dbsRepo, dockerAppsRepo, repoDir, pwPath, snapshotID, sourceULID, params); err != nil {
+		return fmt.Errorf("jabali import: %w", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"→ jabali account-restore job=%s target_user=%s(id=%s) snapshot=%s\n",
 		restoreJobID, targetUser, sourceULID, snapshotID)
@@ -1062,10 +1079,18 @@ func runJabaliImport(
 		return fmt.Errorf("jabali import: agent backup.restore: %w", err)
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "✓ agent backup.restore returned")
+	var confined struct {
+		UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	}
+	if jerr := json.Unmarshal(rawRestore, &confined); jerr != nil || !confined.UploadConfinementEnforced {
+		return errors.New("jabali import: the agent did not confirm the confined restore; the import is not trusted")
+	}
 
 	// 4. Reconstruct the panel-DB rows from the meta stage. WITHOUT this the data
 	//    lands on disk but no panel rows exist (orphaned) — the account-restore CLI
-	//    runs the same step after its agent call, and so must we.
+	//    runs the same step after its agent call, and so must we. The repository is
+	//    the source server's work, so its rows are rebuilt as an uploaded file's:
+	//    untrusted, a plain tenant, and only for what the agent restored.
 	var resp struct {
 		User     accountRestoreUserBlock `json:"user"`
 		Metadata json.RawMessage         `json:"metadata"`
@@ -1074,11 +1099,29 @@ func runJabaliImport(
 		Stages   []restoreReplyStage     `json:"stages"`
 	}
 	if jerr := json.Unmarshal(rawRestore, &resp); jerr == nil {
-		if len(resp.Metadata) > 0 {
-			applyPanelMetadata(ctx, cmd, resp.Metadata)
-		} else if resp.User.ID != "" {
-			if cerr := ensurePanelUserRow(ctx, cmd, resp.User); cerr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+		claims, cerr := api.ImportedClaims(rawRestore, targetPackageID)
+		switch {
+		case cerr != nil:
+			fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel rows not rebuilt: %v\n", cerr)
+		case len(resp.Metadata) > 0:
+			pinned, perr := pinMetadataToAccount(resp.Metadata, sourceULID, targetUser)
+			if perr != nil {
+				return fmt.Errorf("jabali import: panel rows not rebuilt: %w", perr)
+			}
+			resp.Metadata = pinned
+			applyImportedMetadata(ctx, cmd, resp.Metadata, claims)
+		case resp.User.ID != "":
+			pkgID := importFallbackPackage(ctx, targetPackageID)
+			switch {
+			case resp.User.IsAdmin:
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: the repository's account is an administrator")
+			case pkgID == "":
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: no package was chosen and the server has no default package")
+			default:
+				resp.User.ID, resp.User.Username, resp.User.UIDAtSource = sourceULID, targetUser, 0
+				if cerr := ensurePanelUserRow(ctx, cmd, resp.User, pkgID); cerr != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+				}
 			}
 		}
 		for _, w := range resp.Warnings {
@@ -1121,6 +1164,60 @@ func runJabaliImport(
 			fmt.Fprintf(cmd.OutOrStdout(), "staging dir %s removed (pass --keep-staging to retain)\n", localDir)
 		}
 	}
+	return nil
+}
+
+// jabaliMigrationsRoot is where the pull stage stages a job; tests swap it.
+var jabaliMigrationsRoot = "/var/lib/jabali-migrations"
+
+// jabaliImportAgent is the agent client the Jabali import uses; tests swap it.
+var jabaliImportAgent = func() agent.AgentInterface {
+	return agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+}
+
+// jabaliImportConfineParams adds the confinement of an uploaded backup file to
+// the backup.restore params of a Jabali import: the same builder, for an
+// account that is new here, so it owns nothing and every database, docker app
+// and domain that exists on this server is someone else's. Mail is restored
+// only for the manifest's domains that don't exist here yet. A lookup that
+// fails refuses the import rather than send a partial list.
+func jabaliImportConfineParams(ctx context.Context, ag agent.AgentInterface, domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository, dockerAppsRepo repository.DockerAppRepository,
+	repoDir, pwPath, snapshotID, sourceULID string, params map[string]any) error {
+	if err := api.UploadRestoreParams(ctx, sourceULID, dbsRepo, domainsRepo, dockerAppsRepo, params); err != nil {
+		return err
+	}
+	raw, err := ag.Call(ctx, "backup.manifest_read", map[string]any{
+		"repo_url":             repoDir,
+		"password_file":        pwPath,
+		"manifest_snapshot_id": snapshotID,
+	})
+	if err != nil {
+		return fmt.Errorf("read the manifest's domains: %w", err)
+	}
+	var man struct {
+		Domains []string `json:"domains"`
+	}
+	if err := json.Unmarshal(raw, &man); err != nil {
+		return fmt.Errorf("decode the manifest's domains: %w", err)
+	}
+	allowed := []string{}
+	for _, d := range man.Domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		_, ferr := domainsRepo.FindByName(ctx, d)
+		switch {
+		case ferr == nil:
+			// exists here: its mail is not the source's to write
+		case errors.Is(ferr, repository.ErrNotFound):
+			allowed = append(allowed, d)
+		default:
+			return fmt.Errorf("look up domain %s: %w", d, ferr)
+		}
+	}
+	params["allowed_mail_domains"] = allowed
 	return nil
 }
 
@@ -2845,4 +2942,36 @@ func importDomainGuards(db *gorm.DB) *cpanel.DomainGuards {
 		Settings:     repository.NewServerSettingsRepository(db),
 		Containments: repository.NewAccountContainmentRepository(db),
 	}
+}
+
+// applyImportedMetadata rebuilds the panel rows of a Jabali import; tests swap
+// it to see what the rebuild is given.
+var applyImportedMetadata = applyPanelMetadataWith
+
+// pinMetadataToAccount refuses a bundle that is not the imported account's and
+// sets its username to the one the account was created under. The bundle's user
+// id is the id the restore created the account under: a bundle of another id
+// would have its rows, and SSH keys, applied to that account instead.
+func pinMetadataToAccount(raw json.RawMessage, accountID, username string) (json.RawMessage, error) {
+	// The typed form is what the rebuild reads, so what is checked here is what
+	// it will use; keys it does not know are dropped.
+	var meta internalbackup.AccountMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, fmt.Errorf("the repository's panel metadata can't be read: %w", err)
+	}
+	if meta.User.ID != accountID {
+		return nil, errors.New("the repository's panel metadata is of another account than the one restored")
+	}
+	meta.User.Username = &username
+	return json.Marshal(&meta)
+}
+
+// importFallbackPackage is the package of a user row rebuilt without metadata:
+// the one the admin picked, else the server's default package, else none.
+func importFallbackPackage(ctx context.Context, target string) string {
+	id, _, err := migrationPackageID(ctx, target, repository.NewServerSettingsRepository(sharedDB))
+	if err != nil {
+		return ""
+	}
+	return id
 }

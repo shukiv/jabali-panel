@@ -206,6 +206,7 @@ func srRestore(t *testing.T, c srCase) srResult {
 	deps.SSLCerts = certs
 	deps.RestoreCertificates = c.keep
 	deps.Untrusted = c.untrusted
+	withDefaultPackage(&deps)
 	if c.agent != nil {
 		deps.Agent = c.agent
 	}

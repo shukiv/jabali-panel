@@ -45,6 +45,10 @@ const (
 	// password_verifier, and backup.restore_from_tar reports
 	// archive_postgres_databases (GH #1993).
 	capPGRoleCreateOnly = "pg_role_create_only"
+	// capRestoreRepoConfinement: backup.restore honours the confinement params
+	// of backup.restore_from_tar (mode=upload), so a repository another server
+	// built, such as a Jabali-to-Jabali migration, restores confined.
+	capRestoreRepoConfinement = "restore_repo_confinement"
 )
 
 func agentVersionHandler(_ context.Context, _ json.RawMessage) (any, error) {
@@ -54,7 +58,7 @@ func agentVersionHandler(_ context.Context, _ json.RawMessage) (any, error) {
 		GoVersion:     runtime.Version(),
 		UptimeSeconds: int64(now.Sub(StartTime).Seconds()),
 		StartedAt:     StartTime.UTC().Format(time.RFC3339),
-		Capabilities:  []string{capRestoreUploadConfinement, capDBUserCreateOnly, capRestoreKeepExisting, capPGRoleCreateOnly},
+		Capabilities:  []string{capRestoreUploadConfinement, capDBUserCreateOnly, capRestoreKeepExisting, capPGRoleCreateOnly, capRestoreRepoConfinement},
 	}, nil
 }
 

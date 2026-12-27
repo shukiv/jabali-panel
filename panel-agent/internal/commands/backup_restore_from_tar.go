@@ -130,6 +130,18 @@ type backupRestoreFromTarResult struct {
 	// UploadConfinementEnforced echoes that an upload-mode restore ran with
 	// its confinement (GH #1993).
 	UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	// The upload-mode claims, see uploadClaimsReply.
+	uploadClaimsReply
+	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded,
+	// in every mode (restoreReport.PostgresDatabases). The panel grants each
+	// database user it has on them again.
+	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
+}
+
+// uploadClaimsReply is what an upload-mode restore tells the panel it did:
+// the claims backup.restore_from_tar and backup.restore both return, under the
+// same JSON names, so the panel reads them with one parser.
+type uploadClaimsReply struct {
 	// RestoredDatabases / RestoredDockerSlugs name the databases and docker
 	// app data an upload-mode restore created or wrote for the account; the
 	// panel restores rows from the file only for those (GH #1993).
@@ -143,17 +155,13 @@ type backupRestoreFromTarResult struct {
 	// (restoreClaims.ArchivePostgresDBs), a separate list: a name restored
 	// as one engine says nothing about the other engine's database.
 	ArchivePostgresDBs []string `json:"archive_postgres_databases"`
-	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded,
-	// in every mode (restoreReport.PostgresDatabases). The panel grants each
-	// database user it has on them again.
-	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
 	// FTPPasswordsStaged are the FTP subaccounts whose password from the file
 	// the restore staged (GH #1993). In upload mode it is always a list.
 	FTPPasswordsStaged []string `json:"ftp_passwords_staged"`
 }
 
 // setClaims puts what an upload-mode restore created or wrote into the reply.
-func (r *backupRestoreFromTarResult) setClaims(c *restoreClaims) {
+func (r *uploadClaimsReply) setClaims(c *restoreClaims) {
 	r.RestoredDatabases, r.RestoredDockerSlugs = c.Databases, c.DockerSlugs
 	r.ArchiveMariaDBs = append([]string{}, c.ArchiveMariaDBs...)
 	r.ArchivePostgresDBs = append([]string{}, c.ArchivePostgresDBs...)
@@ -345,22 +353,32 @@ func (r *backupRestoreFromTarResult) stageFtpPasswords(enf restoreEnforcement, t
 		return
 	}
 	r.FTPPasswordsStaged = []string{}
-	if !ftpPasswords || len(r.Metadata) == 0 {
+	if !ftpPasswords {
 		return
+	}
+	r.FTPPasswordsStaged, r.Applied, r.Warnings = stageUploadedFtp(r.Metadata, targetUsername, now, r.Applied, r.Warnings)
+}
+
+// stageUploadedFtp stages the FTP subaccount passwords in the metadata bundle
+// raw (stageUploadedFtpPasswords) and appends what it did to applied and
+// warnings. The staged names are always a list.
+func stageUploadedFtp(raw json.RawMessage, targetUsername string, now time.Time, applied, warnings []string) (staged, a, w []string) {
+	staged = []string{}
+	if len(raw) == 0 {
+		return staged, applied, warnings
 	}
 	var meta backup.AccountMetadata
-	if err := json.Unmarshal(r.Metadata, &meta); err != nil {
-		r.Warnings = append(r.Warnings, "ftp: the backup's FTP passwords weren't read: "+err.Error())
-		return
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return staged, applied, append(warnings, "ftp: the backup's FTP passwords weren't read: "+err.Error())
 	}
 	staged, skipped := stageUploadedFtpPasswords(&meta, targetUsername, now)
-	r.FTPPasswordsStaged = staged
 	if len(staged) > 0 {
-		r.Applied = append(r.Applied, fmt.Sprintf("ftp: staged %d subaccount password(s) for restore", len(staged)))
+		applied = append(applied, fmt.Sprintf("ftp: staged %d subaccount password(s) for restore", len(staged)))
 	}
 	for _, s := range skipped {
-		r.Warnings = append(r.Warnings, "ftp: password not restored for "+s)
+		warnings = append(warnings, "ftp: password not restored for "+s)
 	}
+	return staged, applied, warnings
 }
 
 // readExtractedUpload finds the per-stage root of an extracted upload and reads

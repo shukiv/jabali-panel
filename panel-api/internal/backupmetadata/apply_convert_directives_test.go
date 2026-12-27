@@ -30,6 +30,7 @@ func TestApply_UploadedBackupConvertsCustomDirectivesToRules(t *testing.T) {
 	var checked []string
 	deps := ppDeps(pools, doms, &dcMailboxes{})
 	deps.Untrusted = true
+	withDefaultPackage(&deps)
 	deps.CheckDomain = func(_ context.Context, row *models.Domain, _ string) ([]string, error) {
 		for _, r := range row.NginxRules {
 			checked = append(checked, r.Type)
@@ -75,6 +76,7 @@ func TestApply_UploadedBackupNothingToConvert(t *testing.T) {
 	meta.Domains[0].NginxCustomDirectives = &raw
 	deps := ppDeps(pools, doms, &dcMailboxes{})
 	deps.Untrusted = true
+	withDefaultPackage(&deps)
 
 	r := Apply(context.Background(), meta, deps)
 
