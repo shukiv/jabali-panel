@@ -71,11 +71,11 @@ func TestSharedCertLineage_AliasAdd(t *testing.T) {
 			SharedCerts: certs,
 		}}
 	}
-	_, status, code, _ := mk(previewCerts).validateAliasHostname(context.Background(), dom, reservedName)
+	_, status, code, _ := mk(previewCerts).validateAliasHostname(context.Background(), dom, reservedName, false)
 	if status != http.StatusConflict || code != "alias_reserved_certificate" {
 		t.Fatalf("got %d %q, want 409 alias_reserved_certificate", status, code)
 	}
-	_, status, code, _ = mk(lineageCerts{err: errors.New("db down")}).validateAliasHostname(context.Background(), dom, reservedName)
+	_, status, code, _ = mk(lineageCerts{err: errors.New("db down")}).validateAliasHostname(context.Background(), dom, reservedName, false)
 	if status != http.StatusInternalServerError || code != "db_shared_cert_lookup" {
 		t.Fatalf("got %d %q, want 500 db_shared_cert_lookup", status, code)
 	}

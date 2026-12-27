@@ -44,7 +44,7 @@ func TestEnsurePanelUserRow_RefusesANameBeforeTheRow(t *testing.T) {
 	mock := mockSharedDB(t)
 	mock.ExpectQuery("users").WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	err := ensurePanelUserRow(context.Background(), &cobra.Command{},
-		accountRestoreUserBlock{ID: "01HX0000000000000000000000", Username: poolShapedName})
+		accountRestoreUserBlock{ID: "01HX0000000000000000000000", Username: poolShapedName}, "")
 	if err == nil || !strings.Contains(err.Error(), "is not allowed") {
 		t.Fatalf("err = %v, want a refused-name error", err)
 	}
