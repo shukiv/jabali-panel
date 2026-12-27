@@ -73,7 +73,8 @@ again. The site's files are kept and move with the domain: the whole
 owner and is re-owned to them. It is refused while one of the old owner's
 FTP/SFTP accounts has its home inside that folder. A Docker app of the
 old owner is unlinked from the domain and keeps running with its data; a
-server-level Docker app stays linked.
+server-level Docker app stays linked. The domain's website-mail login is
+renewed for the new owner.
 
 ## What lives outside the vhost
 
