@@ -20,7 +20,7 @@ func raCheck() func(context.Context, *models.Domain, string) (string, error) {
 	return RestoreAliasCheck(
 		rdcDomains{"other.com": {ID: "d-o", Name: "other.com", UserID: "u-other"}},
 		rdcAliases{"aliased.com": {ID: "a1", DomainID: "d-x", Hostname: "aliased.com"}},
-		rdcSettings{},
+		rdcSettings{}, rdcShared{},
 	)
 }
 
@@ -93,10 +93,10 @@ func TestRestoreAliasCheck_UnwiredRefuses(t *testing.T) {
 		check func(context.Context, *models.Domain, string) (string, error)
 		host  string
 	}{
-		{"nothing", RestoreAliasCheck(nil, nil, nil), "shop.example.net"},
-		{"no domains", RestoreAliasCheck(nil, als, set), "shop.example.net"},
-		{"no alias store", RestoreAliasCheck(doms, nil, set), "shop.example.net"},
-		{"no settings", RestoreAliasCheck(doms, als, nil), "panel.example.net"},
+		{"nothing", RestoreAliasCheck(nil, nil, nil, nil), "shop.example.net"},
+		{"no domains", RestoreAliasCheck(nil, als, set, rdcShared{}), "shop.example.net"},
+		{"no alias store", RestoreAliasCheck(doms, nil, set, rdcShared{}), "shop.example.net"},
+		{"no settings", RestoreAliasCheck(doms, als, nil, rdcShared{}), "panel.example.net"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if host, err := tc.check(context.Background(), rdcRow("site.org"), tc.host); err == nil {

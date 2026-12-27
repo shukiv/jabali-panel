@@ -215,6 +215,10 @@ func createDomainOpError(err error) *createDomainError {
 		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_mail_hostname_lookup", Detail: "could not verify the domain name against the panel mail hostname"}
 	case errors.Is(err, domainops.ErrDomainConflictsMailHostname):
 		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_mail_hostname", Detail: "the name conflicts with the panel's hostname or mail hostname"}
+	case errors.Is(err, domainops.ErrSharedCertLineageLookup):
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_shared_cert_lookup", Detail: "could not verify the domain name against the server certificates"}
+	case errors.Is(err, domainops.ErrDomainConflictsSharedCert):
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_server_certificate", Detail: "this name is reserved by a server certificate"}
 	case errors.Is(err, domainops.ErrApexIPWithWeb):
 		return &createDomainError{Status: http.StatusBadRequest, Code: "web_enabled_apex_ip", Detail: "a web domain's apex IP is managed by the panel — set an apex IP only on a DNS-only zone"}
 	case errors.Is(err, domainops.ErrApexIPWithoutDNS):
@@ -289,6 +293,7 @@ func createDomainOp(ctx context.Context, h *domainHandler, in createDomainInput)
 		WebTemplates:          h.cfg.WebTemplates,
 		ValidateWebDirectives: ValidateNginxDirectivesAdmin,
 		SharedCerts:           h.cfg.SharedCerts,
+		SharedLineages:        h.cfg.SharedCerts,
 		Ports:                 h.cfg.PortAllocations,
 		Agent:                 h.cfg.Agent,
 		Ownership:             ownershipPolicy(h.cfg.DomainOwnership),

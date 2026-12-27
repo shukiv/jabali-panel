@@ -100,6 +100,14 @@ func (h *domainHandler) rename(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_mail_hostname", "message": "the name conflicts with the panel's hostname or mail hostname"})
 		return
 	}
+	// A shared certificate's lineage name is reserved too. Fail CLOSED.
+	if clash, cerr := domainops.SharedCertLineageCollision(ctx, h.cfg.SharedCerts, newName); cerr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db_shared_cert_lookup", "message": "could not verify the domain name against the server certificates"})
+		return
+	} else if clash {
+		c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_server_certificate", "message": "this name is reserved by a server certificate"})
+		return
+	}
 	// GH #1789: an in-place rename to a subdomain of (or a parent over) another
 	// tenant's domain is the same cross-tenant DNS hijack the create path guards
 	// — rename foo.com → evil.example.com. Owner stays the domain's current owner;

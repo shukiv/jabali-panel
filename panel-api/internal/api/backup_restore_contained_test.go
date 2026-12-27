@@ -58,7 +58,7 @@ func restoreOneDomain(t *testing.T, cont repository.AccountContainmentRepository
 	store := &rcoDomains{rows: map[string]models.Domain{}}
 	deps := backupmetadata.Deps{
 		Users: rcoUsers{}, Domains: store, MailAddresses: nil,
-		CheckDomain: RestoreDomainCheck(store, rdcAliases{}, rdcSettings{}, nil, cont, RestoreFromOwnBackup),
+		CheckDomain: RestoreDomainCheck(store, rdcAliases{}, rdcSettings{}, rdcShared{}, nil, cont, RestoreFromOwnBackup),
 	}
 	uname := "alice"
 	meta := &internalbackup.AccountMetadata{
@@ -111,7 +111,7 @@ func TestRestoreMetadata_ContainedAccountRestoresDomainOffline(t *testing.T) {
 
 // A missing containment reader refuses, as the other nil stores do.
 func TestRestoreDomainCheck_NilContainmentsRefuses(t *testing.T) {
-	check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcSettings{}, nil, nil, RestoreFromOwnBackup)
+	check := RestoreDomainCheck(rdcDomains{}, rdcAliases{}, rdcSettings{}, rdcShared{}, nil, nil, RestoreFromOwnBackup)
 	if _, err := check(context.Background(), rdcRow("site.org"), "alice"); !errors.Is(err, errRestoreChecksUnwired) {
 		t.Fatalf("want errRestoreChecksUnwired, got %v", err)
 	}

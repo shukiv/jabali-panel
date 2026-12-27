@@ -122,7 +122,7 @@ func TestCLITenantDomainCheck(t *testing.T) {
 		// Attached, not created: the user's own domain is not checked again.
 		{"panel.example.com", &models.Domain{ID: "d1", UserID: "u1", Name: "panel.example.com"}, cliSettingsDown{}, false},
 	} {
-		err := cliTenantDomainCheck(ctx, tc.existing, tc.name, "u1", aliases, tc.settings, cliDomains{})
+		err := cliTenantDomainCheck(ctx, tc.existing, tc.name, "u1", aliases, tc.settings, nil, cliDomains{})
 		if refused := err != nil; refused != tc.refused {
 			t.Errorf("%s (existing=%v): err = %v, want refused=%v", tc.name, tc.existing != nil, err, tc.refused)
 		}

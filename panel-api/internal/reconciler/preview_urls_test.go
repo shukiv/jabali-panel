@@ -257,3 +257,32 @@ func TestPreviewStateCacheTTL(t *testing.T) {
 
 // ListByZoneIDs added for the JAB-374 batch interface method.
 func (m *fakePreviewRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) { return nil, nil }
+
+type fakePreviewDomains struct {
+	repository.DomainRepository
+	names map[string]*models.Domain
+}
+
+func (f fakePreviewDomains) FindByName(_ context.Context, name string) (*models.Domain, error) {
+	if d, ok := f.names[name]; ok {
+		return d, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+// A domain already named wildcard.preview.<host> would share the certificate's
+// lineage files: no certificate row is requested until the name is free.
+func TestReconcilePreviewInfra_SkipsCertWhenDomainHoldsLineageName(t *testing.T) {
+	certs := &fakePreviewCertRepo{}
+	zones := &fakePreviewZoneRepo{zone: &models.DNSZone{ID: "Z1", Name: "host.tld"}}
+	r := previewReconciler(certs, zones, &fakePreviewRecordRepo{})
+	r.domains = fakePreviewDomains{names: map[string]*models.Domain{
+		"wildcard.preview.host.tld": {ID: "D9", Name: "wildcard.preview.host.tld"},
+	}}
+
+	r.reconcilePreviewInfra(context.Background(), enabledPreviewDomains())
+
+	if len(certs.created) != 0 {
+		t.Fatalf("no certificate row may be created, got %+v", certs.created)
+	}
+}

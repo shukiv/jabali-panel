@@ -185,6 +185,10 @@ func sslMailIssueHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
+	if reason := perDomainLineageRefusal(sslLERoot, "mail."+p.Domain); reason != "" {
+		return nil, lineageRefusedError("mail."+p.Domain, reason)
+	}
+
 	allSANs := mailSANHostnames(p.Domain)
 	// effectiveSANs is what we actually hand to certbot. mail.<d> is
 	// always first (primary lineage name); aux names are appended

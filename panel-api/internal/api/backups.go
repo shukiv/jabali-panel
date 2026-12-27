@@ -44,6 +44,9 @@ type BackupHandlerConfig struct {
 	// Containments lets the restore keep a site_offline-contained account's
 	// restored domains offline. Required: nil refuses every restored domain.
 	Containments repository.AccountContainmentRepository
+	// SharedCerts backs the restore's guard on names a shared certificate's
+	// lineage uses. Required for the restore domain checks.
+	SharedCerts  repository.SharedCertificateRepository
 	Jobs         repository.BackupJobRepository
 	Destinations repository.BackupDestinationRepository
 	Users        repository.UserRepository
@@ -1602,7 +1605,7 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		ServerSettings: h.cfg.ServerSettings,
 		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
-		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source, h.cfg.DomainTeardowns),
+		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.SharedCerts, h.cfg.Domains, h.cfg.Containments, source, h.cfg.DomainTeardowns),
 		Untrusted:   source == RestoreFromUpload,
 		// A backup from this server's own destinations brings its
 		// certificates back; an uploaded file's only when the admin chose
@@ -1614,7 +1617,7 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 
 		// GH #1993: a restored web domain alias passes the alias page's checks.
 		WebDomainAliases: h.cfg.WebDomainAliases,
-		CheckAlias:       RestoreAliasCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings),
+		CheckAlias:       RestoreAliasCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.SharedCerts),
 		// GH #2502: each domain's webmail branding.
 		WebmailBranding: h.cfg.WebmailBranding,
 	}

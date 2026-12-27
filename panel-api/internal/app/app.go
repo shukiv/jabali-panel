@@ -1096,12 +1096,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				schedule = func(id string) { rec.Schedule(id) }
 			}
 			api.RegisterDomainAliasRoutes(v1, api.DomainAliasHandlerConfig{
-				Domains:   deps.Domains,
-				Aliases:   deps.WebDomainAliases,
-				Certs:     deps.SSLCerts,
-				Settings:  deps.ServerSettings,
-				Reconcile: schedule,
-				Ownership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
+				Domains:     deps.Domains,
+				Aliases:     deps.WebDomainAliases,
+				Certs:       deps.SSLCerts,
+				Settings:    deps.ServerSettings,
+				SharedCerts: deps.SharedCerts,
+				Reconcile:   schedule,
+				Ownership:   repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
 			})
 		}
 		// GH #1816 / ADR-0170 — ownership proof: Verify now, and the admin
@@ -1609,6 +1610,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			api.RegisterBackupRoutes(v1, api.BackupHandlerConfig{
 				Agent:           deps.Agent,
 				Containments:    deps.AccountContainments,
+				SharedCerts:     deps.SharedCerts,
 				Jobs:            deps.BackupJobs,
 				Destinations:    deps.BackupDestinations,
 				Users:           deps.Users,
@@ -2396,6 +2398,7 @@ func adminDockerAppConfig(deps Deps) api.DockerAppHandlerConfig {
 		Domains:         deps.Domains,
 		// GH #1625: hijack guard on the docker-app domain auto-create path.
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Agent:            deps.Agent,
 		Users:            deps.Users,
 		Containments:     deps.AccountContainments, // C2b-4
@@ -2416,6 +2419,7 @@ func tenantDockerAppConfig(deps Deps) api.UserDockerAppHandlerConfig {
 		Packages:         deps.Packages,
 		ServerSettings:   deps.ServerSettings,
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Containments:     deps.AccountContainments, // C2b-4
 		Log:              deps.Log,
 		TenantFlagPath:   deps.DockerTenantFlagPath,

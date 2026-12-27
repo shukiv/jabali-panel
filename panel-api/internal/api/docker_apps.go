@@ -76,7 +76,10 @@ type DockerAppHandlerConfig struct {
 	// aliasCollision check or a docker app named after a victim's alias would
 	// hijack that server_name. Optional — nil skips (fail-open only when unwired).
 	WebDomainAliases repository.WebDomainAliasRepository
-	Agent            agent.AgentInterface
+	// SharedCerts backs the guard on names a shared certificate's lineage
+	// uses. Nil means unwired.
+	SharedCerts repository.SharedCertificateRepository
+	Agent       agent.AgentInterface
 	// Users resolves a tenant app's OS username for re-render hardening
 	// (Gitea #480). Optional; required only for tenant-owned app re-renders.
 	Users repository.UserRepository
@@ -705,6 +708,17 @@ func (h *dockerAppHandler) install(c *gin.Context) {
 					msg := "domain auto-create failed: the name conflicts with the panel's hostname or mail hostname"
 					_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
 					c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_mail_hostname", "detail": msg, "id": app.ID})
+					return
+				}
+				if clash, cerr := domainops.SharedCertLineageCollision(ctx, h.cfg.SharedCerts, req.Domain); cerr != nil {
+					msg := "domain auto-create failed: could not verify the name against the server certificates"
+					_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "db_shared_cert_lookup", "detail": msg, "id": app.ID})
+					return
+				} else if clash {
+					msg := "domain auto-create failed: this name is reserved by a server certificate"
+					_ = h.cfg.Repo.UpdateStatus(ctx, app.ID, models.DockerAppStatusFailed, &msg)
+					c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_server_certificate", "detail": msg, "id": app.ID})
 					return
 				}
 				// GH #1789: same cross-tenant DNS subdomain-hijack guard the create
@@ -1374,15 +1388,15 @@ func (h *dockerAppHandler) checkEditDomain(ctx context.Context, appID, newDomain
 			return &dockerEditError{http.StatusConflict, "domain_in_use", "domain " + newDomain + " is used by another app"}
 		}
 	}
-	return dockerDomainClaimCheck(ctx, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, newDomain, userID, isAdmin)
+	return dockerDomainClaimCheck(ctx, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.SharedCerts, h.cfg.Domains, newDomain, userID, isAdmin)
 }
 
 // DockerDomainClaimCheck runs the checks on a name a Docker app's new domain
 // row will claim, for the CLI doors that create one outside the handler.
 // Returns nil or the refusal.
 func DockerDomainClaimCheck(ctx context.Context, aliases repository.WebDomainAliasRepository, settings repository.ServerSettingsRepository,
-	domains repository.DomainRepository, name, ownerID string, isAdmin bool) error {
-	if e := dockerDomainClaimCheck(ctx, aliases, settings, domains, name, ownerID, isAdmin); e != nil {
+	sharedCerts repository.SharedCertificateRepository, domains repository.DomainRepository, name, ownerID string, isAdmin bool) error {
+	if e := dockerDomainClaimCheck(ctx, aliases, settings, sharedCerts, domains, name, ownerID, isAdmin); e != nil {
 		return e
 	}
 	return nil
@@ -1392,7 +1406,7 @@ func DockerDomainClaimCheck(ctx context.Context, aliases repository.WebDomainAli
 // panel's hostname or mail hostname (JAB-390), or, for a tenant, another
 // account's zone (GH #1789). Every lookup error fails closed.
 func dockerDomainClaimCheck(ctx context.Context, aliases repository.WebDomainAliasRepository, settings repository.ServerSettingsRepository,
-	domains repository.DomainRepository, name, ownerID string, isAdmin bool) *dockerEditError {
+	sharedCerts domainops.SharedCertLineageLister, domains repository.DomainRepository, name, ownerID string, isAdmin bool) *dockerEditError {
 	if hit, clash, cerr := AliasCollision(ctx, aliases, name); cerr != nil {
 		return &dockerEditError{http.StatusInternalServerError, "db_alias_lookup", "could not verify the domain name against existing aliases"}
 	} else if clash {
@@ -1402,6 +1416,11 @@ func dockerDomainClaimCheck(ctx context.Context, aliases repository.WebDomainAli
 		return &dockerEditError{http.StatusInternalServerError, "db_mail_hostname_lookup", "could not verify the domain name against the panel mail hostname"}
 	} else if clash {
 		return &dockerEditError{http.StatusConflict, "domain_conflicts_mail_hostname", "the name conflicts with the panel's hostname or mail hostname"}
+	}
+	if clash, cerr := domainops.SharedCertLineageCollision(ctx, sharedCerts, name); cerr != nil {
+		return &dockerEditError{http.StatusInternalServerError, "db_shared_cert_lookup", "could not verify the domain name against the server certificates"}
+	} else if clash {
+		return &dockerEditError{http.StatusConflict, "domain_conflicts_server_certificate", "this name is reserved by a server certificate"}
 	}
 	if !isAdmin {
 		// Generic detail on purpose (GH #1789): naming the conflicting

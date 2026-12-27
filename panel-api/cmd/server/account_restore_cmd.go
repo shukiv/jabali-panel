@@ -86,7 +86,7 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		// GH #1898: a restored domain passes the create-time checks.
 		CheckDomain: api.RestoreDomainCheck(repository.NewDomainRepository(sharedDB),
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB),
-			repository.NewDomainRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), api.RestoreFromOwnBackup,
+			sharedCertRepoFromDB(), repository.NewDomainRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), api.RestoreFromOwnBackup,
 			repository.NewDomainTeardownRepository(sharedDB)),
 		// A restored mailbox's address comes off Stalwart's registry first.
 		MailAddresses: mailaddrowner.Releaser{Registry: stalwartadmin.NewClient()},
@@ -99,7 +99,7 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		// A restored web domain alias passes the alias page's checks (GH #1993).
 		WebDomainAliases: repository.NewWebDomainAliasRepository(sharedDB),
 		CheckAlias: api.RestoreAliasCheck(repository.NewDomainRepository(sharedDB),
-			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB)),
+			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB), sharedCertRepoFromDB()),
 		// Each domain's webmail branding (GH #2502).
 		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
 	}
