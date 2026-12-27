@@ -103,9 +103,10 @@ func TestValidateTenantNginxRules_Dollar(t *testing.T) {
 	hdr := func(v string) models.NginxRules {
 		return models.NginxRules{{Type: "custom_header", Name: "X-Robots-Tag", Value: v}}
 	}
-	rw := func(pattern, rep string) models.NginxRules {
-		return models.NginxRules{{Type: "rewrite", Pattern: pattern, Replacement: rep, Flag: "last"}}
+	rwf := func(pattern, rep, flag string) models.NginxRules {
+		return models.NginxRules{{Type: "rewrite", Pattern: pattern, Replacement: rep, Flag: flag}}
 	}
+	rw := func(pattern, rep string) models.NginxRules { return rwf(pattern, rep, "last") }
 	for _, tc := range []struct {
 		name  string
 		rules models.NginxRules
@@ -113,9 +114,14 @@ func TestValidateTenantNginxRules_Dollar(t *testing.T) {
 	}{
 		{"header plain", hdr("noindex"), true},
 		{"header with $", hdr("v$x"), false},
-		{"capture", rw("^/a/(.*)$", "/x/$1"), true},
-		{"args", rw("^/a$", "/x?$args"), true},
-		{"host and scheme", rw("^/a$", "/x/$host/$scheme"), true},
+		// A tenant's internal rewrite may use $1–$9 only in the query string;
+		// a redirect may use them anywhere.
+		{"capture in query", rw("^/a/(.*)$", "/x?p=$1"), true},
+		{"capture in path, redirect", rwf("^/a/(.*)$", "/x/$1", "redirect"), true},
+		{"capture in path, permanent", rwf("^/a/(.*)$", "/x/$1", "permanent"), true},
+		{"capture in path, internal", rw("^/a/(.*)$", "/x/$1"), false},
+		{"args", rw("^/a$", "/x?$args"), false},
+		{"host and scheme", rw("^/a$", "/x/$host/$scheme"), false},
 		{"panel variable", rw("^/a$", "/x/$jabali_rq"), false},
 		{"longer name wins", rw("^/a$", "/x/$urix"), false},
 		{"bare dollar", rw("^/a$", "$"), false},
