@@ -641,3 +641,21 @@ func TestGitLsRemoteHandler_RefusesAnOldGit(t *testing.T) {
 		t.Errorf("wrote a credential directory (%v)", serr)
 	}
 }
+
+// A listing over gitOutputMax is refused, not parsed from a cut ref list.
+func TestGitLsRemoteHandler_ListingOverTheCapIsRefused(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("needs git on PATH")
+	}
+	osUser, _ := newGitHost(t)
+	line := "abc\trefs/heads/" + strings.Repeat("b", 100) + "\n"
+	f := &gitExecFake{stdout: strings.Repeat(line, gitOutputMax/len(line)+10)}
+	f.install(t)
+	res, err := lsRemote(t, gitLsRemoteParams{OSUser: osUser, RepoURL: "https://github.com/acme/shop.git", Token: testGitToken})
+	if err == nil {
+		t.Fatalf("a listing over the cap was parsed: %d branches", len(res.(gitLsRemoteResult).Branches))
+	}
+	if agentCode(t, err) != agentwire.CodeFailedPrecondition || !strings.Contains(err.Error(), "more refs than the panel reads") {
+		t.Fatalf("err = %v", err)
+	}
+}
