@@ -340,8 +340,7 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 		)
 	}
 
-	// Write back with restricted permissions (0640)
-	if err := writeFileAsUser(ctx, req.OSUser, configPath, configContent, 0640); err != nil {
+	if err := writeClonedWPConfig(req.OSUser, configPath, configContent); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write wp-config.php: %v", err),
@@ -402,29 +401,17 @@ func readFileAsUser(ctx context.Context, osUser, filePath string) (string, error
 	return out.String(), nil
 }
 
-// writeFileAsUser writes a file as the given user via tee in systemd-run
-func writeFileAsUser(ctx context.Context, osUser, filePath, content string, perm uint32) error {
-	// Use tee to write the file and chown simultaneously
-	cmd := buildSystemdRunCmd(ctx, osUser, "tee", filePath)
-	cmd.Stdin = strings.NewReader(content)
-	cmd.Stdout = io.Discard
-	if err := cmd.Run(); err != nil {
-		return err
+// writeClonedWPConfig writes the clone's wp-config.php the way the WordPress
+// installer does: through the account's tree with a link at the leaf refused,
+// and owner <user>, group www-data set on the open file. The mode is
+// owner-only, where the installer's tree normalization leaves it: the file
+// holds the database password.
+func writeClonedWPConfig(osUser, configPath, content string) error {
+	uid, gid, err := lookupOwnerIDs(osUser, "www-data")
+	if err != nil {
+		return fmt.Errorf("resolve owner: %w", err)
 	}
-
-	// Chown to the user (required because tee inherits umask)
-	chownCmd := execCommandContext(ctx, "chown", osUser+":"+osUser, filePath)
-	if err := chownCmd.Run(); err != nil {
-		return err
-	}
-
-	// Set permissions
-	chmodCmd := execCommandContext(ctx, "chmod", fmt.Sprintf("%o", perm), filePath)
-	if err := chmodCmd.Run(); err != nil {
-		return err
-	}
-
-	return nil
+	return writeTenantFile(configPath, []byte(content), sensitiveFileMode(configPath, 0o640), uid, gid)
 }
 
 // replaceWordPressConstant replaces a WordPress constant value in wp-config.php
