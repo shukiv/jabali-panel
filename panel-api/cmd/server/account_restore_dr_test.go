@@ -61,3 +61,13 @@ func TestCheckDRTargetName_ExistingRowDifferentNameRefused(t *testing.T) {
 		}
 	}
 }
+
+// Names reserved for new accounts are refused for a missing row too.
+func TestCheckDRTargetName_MissingRowReservedNewNameRefused(t *testing.T) {
+	for _, name := range []string{"jabali-x", "docker"} {
+		err := checkDRTargetName(context.Background(), drUsers{err: repository.ErrNotFound}, "U1", name)
+		if err == nil || !strings.Contains(err.Error(), "not allowed") {
+			t.Fatalf("%s: want a refused-name error, got %v", name, err)
+		}
+	}
+}

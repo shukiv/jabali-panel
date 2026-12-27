@@ -62,3 +62,28 @@ func TestCreateUserDirect_RefusesANameBeforeTheRow(t *testing.T) {
 		t.Fatalf("err = %v, want a refused-name error", err)
 	}
 }
+
+func TestEnsurePanelUserRow_RefusesReservedNewNamesBeforeTheRow(t *testing.T) {
+	for _, name := range []string{"jabali-x", "docker"} {
+		mock := mockSharedDB(t)
+		mock.ExpectQuery("users").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		err := ensurePanelUserRow(context.Background(), &cobra.Command{},
+			accountRestoreUserBlock{ID: "01HX0000000000000000000000", Username: name}, "")
+		if err == nil || !strings.Contains(err.Error(), "is not allowed") {
+			t.Fatalf("%s: err = %v, want a refused-name error", name, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("%s: no row may be written: %v", name, err)
+		}
+	}
+}
+
+func TestEnsurePanelUserRow_OrdinaryNameGetsPastTheNameCheck(t *testing.T) {
+	mock := mockSharedDB(t)
+	mock.ExpectQuery("users").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	err := ensurePanelUserRow(context.Background(), &cobra.Command{},
+		accountRestoreUserBlock{ID: "01HX0000000000000000000000", Username: "shop1"}, "")
+	if err != nil && strings.Contains(err.Error(), "is not allowed") {
+		t.Fatalf("an ordinary name was refused: %v", err)
+	}
+}

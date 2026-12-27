@@ -322,3 +322,17 @@ func TestApplyRestore_RefusedAccountName(t *testing.T) {
 		})
 	}
 }
+
+// Names reserved for new accounts (service and panel names) are refused at the
+// restore door too, before any row, identity or package lookup.
+func TestApplyRestore_RefusedReservedNewAccountName(t *testing.T) {
+	for _, name := range []string{"jabali-x", "docker"} {
+		t.Run(name, func(t *testing.T) {
+			f := newRPFixture(rpStr(rpDefaultPkg))
+			m := rpMeta(nil)
+			m.User.Username = rpStr(name)
+			r := Apply(context.Background(), m, f.deps)
+			requireNothingCreated(t, f, r, "is not allowed")
+		})
+	}
+}
