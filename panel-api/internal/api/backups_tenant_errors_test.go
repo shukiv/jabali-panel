@@ -232,3 +232,32 @@ func TestTenantWarningsJSON_SelectiveRestoreObject(t *testing.T) {
 		t.Errorf("warnings: %s", got)
 	}
 }
+
+// Mail warnings name mailboxes and carry mail-server errors: a tenant gets one
+// fixed text, whole, however many mailboxes failed.
+func TestFilterTenantWarnings_MailWarningsBecomeOneFixedText(t *testing.T) {
+	in := []string{
+		"mail: mailbox_export_failed: bob@example.org: export folder \"Receipts\": jmap serverFail",
+		"mail: mailbox_export_failed: carol@example.org: boom",
+		"mail: mailbox_export_skipped:stalwart_down",
+	}
+	got := filterTenantWarnings(in)
+	if len(got) != 1 || got[0] != tenantMailPartialText {
+		t.Fatalf("got %q, want exactly [%q]", got, tenantMailPartialText)
+	}
+}
+
+// An account with no mailboxes is a normal skip, not a mail problem: its
+// warning must not become the "mail could not be fully backed up" note. It
+// keeps its earlier handling (not on the allowlist, so it is dropped).
+func TestFilterTenantWarnings_NoMailboxesIsNotMailPartial(t *testing.T) {
+	got := filterTenantWarnings([]string{"mail: mailbox_export_skipped:no mailboxes"})
+	for _, w := range got {
+		if w == tenantMailPartialText {
+			t.Fatalf("no-mailboxes skip became the mail partial text: %q", got)
+		}
+	}
+	if len(got) != 1 || got[0] != tenantWarningsDroppedText {
+		t.Fatalf("got %q, want [%q]", got, tenantWarningsDroppedText)
+	}
+}

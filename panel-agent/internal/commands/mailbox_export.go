@@ -161,7 +161,9 @@ type jmapEmailMeta struct {
 
 // exportMailboxToMaildir writes every message in the account behind
 // `email` to a Maildir tree rooted at destRoot. Returns (messages,
-// bytes). A not-yet-registered account (no JMAP principal) exports
+// bytes). A folder that fails to export does not stop the others: the
+// error names every failed folder and msgs/bytes still count what was
+// written. A not-yet-registered account (no JMAP principal) exports
 // nothing and is not an error — there are no messages to capture.
 func exportMailboxToMaildir(ctx context.Context, email, destRoot string) (msgs int64, bytes int64, err error) {
 	at := strings.LastIndex(email, "@")
@@ -209,6 +211,9 @@ func exportMailboxToMaildir(ctx context.Context, email, destRoot string) (msgs i
 			return msgs, bytes, fmt.Errorf("mkdir inbox %s: %w", slot, err)
 		}
 	}
+	// One folder failing must not drop the rest of the mailbox: record it,
+	// keep going, and report every failed folder once the loop is done.
+	var failed []string
 	for _, mb := range mbResp.List {
 		sub := maildirSubdirForMailbox(mb, byID)
 		maildir := mailRoot
@@ -218,17 +223,27 @@ func exportMailboxToMaildir(ctx context.Context, email, destRoot string) (msgs i
 		// Materialize cur/+new/ for every folder, even one with zero
 		// messages, so an empty folder is still a well-formed Maildir the
 		// importer enumerates and recreates (else empty folders vanish).
+		var mkErr error
 		for _, slot := range []string{"cur", "new"} {
 			if err := os.MkdirAll(filepath.Join(maildir, slot), 0o700); err != nil {
-				return msgs, bytes, fmt.Errorf("mkdir folder %s: %w", slot, err)
+				mkErr = fmt.Errorf("mkdir folder %s: %w", slot, err)
+				break
 			}
 		}
-		n, b, ferr := exportFolder(ctx, accountID, mb.ID, maildir)
-		if ferr != nil {
-			return msgs, bytes, fmt.Errorf("export folder %q (%s): %w", mb.Name, email, ferr)
+		if mkErr != nil {
+			failed = append(failed, fmt.Sprintf("%q: %v", mb.Name, mkErr))
+			continue
 		}
+		n, b, ferr := exportFolder(ctx, accountID, mb.ID, maildir)
 		msgs += n
 		bytes += b
+		if ferr != nil {
+			failed = append(failed, fmt.Sprintf("%q: %v", mb.Name, ferr))
+		}
+	}
+	if len(failed) > 0 {
+		return msgs, bytes, fmt.Errorf("%d folder(s) not fully exported (%s): %s",
+			len(failed), email, strings.Join(failed, "; "))
 	}
 	return msgs, bytes, nil
 }

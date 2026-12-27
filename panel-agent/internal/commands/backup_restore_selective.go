@@ -302,6 +302,12 @@ func backupRestoreSelectiveHandler(ctx context.Context, raw json.RawMessage) (an
 // applySelectiveMail restic-restores the mail stage to staging and imports each
 // requested mailbox's Maildir into running Stalwart via JMAP. Additive +
 // idempotent (Message-ID dedup in importOneMailbox).
+// mailResticRestoreFn is the restic restore of the selective mail path (a seam
+// for tests that have no restic binary).
+var mailResticRestoreFn = func(ctx context.Context, c *backup.Client, o backup.RestoreOpts) error {
+	return c.Restore(ctx, o)
+}
+
 func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []string, st *backup.ManifestStage, c *backup.Client) ([]string, []string) {
 	var applied, warnings []string
 	want := map[string]bool{}
@@ -312,7 +318,7 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return nil, []string{"mail: mkdir staging: " + err.Error()}
 	}
-	if err := c.Restore(ctx, backup.RestoreOpts{SnapshotID: st.SnapshotID, Target: target}); err != nil {
+	if err := mailResticRestoreFn(ctx, c, backup.RestoreOpts{SnapshotID: st.SnapshotID, Target: target}); err != nil {
 		return nil, []string{"mail: restic restore: " + err.Error()}
 	}
 	// Walk the restored tree for Maildirs: any dir containing a "cur" child is
@@ -341,7 +347,7 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 		// GH #954: scope filesafe to this restore's staging dir (see
 		// backup_restore.go) — the tree lives under restore-staging, not a
 		// migration root, so migrationStagingRoots refused every open.
-		n, _, _, ierr := importOneMailbox(ctx, mb, md, []string{stagingRoot})
+		n, _, _, ierr := importOneMailboxFn(ctx, mb, md, []string{stagingRoot})
 		if ierr != nil {
 			warnings = append(warnings, "mail "+mb+": import: "+ierr.Error())
 			continue

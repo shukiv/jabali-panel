@@ -411,7 +411,7 @@ func runDatabaseStage(ctx context.Context, req backupCreateParams) []backup.Mani
 		JobID: req.JobID, UserID: req.UserID, Username: req.Username,
 		Databases: req.Databases, DatabasesPostgres: req.DatabasesPostgres,
 		ScheduleID: req.ScheduleID,
-		RepoURL: req.RepoURL, CredentialsRef: req.CredentialsRef,
+		RepoURL:    req.RepoURL, CredentialsRef: req.CredentialsRef,
 		SFTP: req.SFTP, Compression: req.Compression,
 		// See runHomeStage: a per-destination password must reach the
 		// stage or it falls back to the legacy shared file.
@@ -601,6 +601,17 @@ func runMailStage(ctx context.Context, req backupCreateParams) backup.ManifestSt
 		st.Status = backup.StageStatusSkipped
 		if res.Reason != "" {
 			st.Warnings = []string{"mailbox_export_skipped:" + res.Reason}
+			if res.Reason == "stalwart_down" {
+				st.Warnings = []string{backup.MailStalwartDownWarning}
+			}
+		}
+		// The account has mailboxes but none was exported because the mail
+		// server was down: that backup has no mail, so it is not a clean one.
+		// (Restore only reads stages that are "ok", so a failed stage with no
+		// snapshot loses nothing that could be restored.)
+		if res.Reason == "stalwart_down" {
+			st.Status = backup.StageStatusFailed
+			st.Items = res.Mailboxes
 		}
 		return st
 	}
@@ -611,6 +622,10 @@ func runMailStage(ctx context.Context, req backupCreateParams) backup.ManifestSt
 	st.BytesTotal = res.BytesTotal
 	if len(res.Errors) > 0 {
 		st.Warnings = res.Errors
+		// The stage stays "ok" with its snapshot id: the mailboxes that did
+		// export must stay restorable. backup.status reports it from the
+		// warnings and FailedItems.
+		st.FailedItems = res.FailedMailboxes
 	}
 	return st
 }
@@ -721,11 +736,12 @@ func backupStatusHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 				// backup paths leave the top-level zero). name/status/warnings
 				// let us detect a failed stage (GH #454).
 				Stages []struct {
-					Name       string   `json:"name"`
-					Status     string   `json:"status"`
-					Warnings   []string `json:"warnings"`
-					BytesAdded uint64   `json:"bytes_added"`
-					BytesTotal uint64   `json:"bytes_total"`
+					Name        string   `json:"name"`
+					Status      string   `json:"status"`
+					Warnings    []string `json:"warnings"`
+					FailedItems []string `json:"failed_items"`
+					BytesAdded  uint64   `json:"bytes_added"`
+					BytesTotal  uint64   `json:"bytes_total"`
 				} `json:"stages"`
 			}
 			if err := json.Unmarshal(stripTar(raw), &m); err == nil {
@@ -741,7 +757,11 @@ func backupStatusHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 				// mailboxes, or home under content=database) — only a
 				// "failed" stage means the backup is incomplete.
 				for _, st := range m.Stages {
-					if st.Status == backup.StageStatusFailed {
+					// A mail stage that exported some mailboxes but not all stays
+					// "ok" in the manifest so those mailboxes can be restored; it
+					// is still reported here so the job finishes as partial.
+					partialMail := st.Name == backup.StageMail && st.Status == backup.StageStatusOK && len(st.FailedItems) > 0
+					if st.Status == backup.StageStatusFailed || partialMail {
 						resp.FailedStages = append(resp.FailedStages, st.Name)
 						for _, w := range st.Warnings {
 							resp.Warnings = append(resp.Warnings, st.Name+": "+w)

@@ -42,9 +42,12 @@ type backupMailboxesResult struct {
 	Reason     string   `json:"reason,omitempty"`
 	Mailboxes  []string `json:"mailboxes"`
 	Errors     []string `json:"errors,omitempty"`
+	// FailedMailboxes are the mailboxes whose export hit an error. They stay
+	// in Mailboxes: whatever was exported before the error is in the snapshot.
+	FailedMailboxes []string `json:"failed_mailboxes,omitempty"`
 }
 
-const backupStagingRoot = "/run/jabali-backup"
+var backupStagingRoot = "/run/jabali-backup"
 
 // ErrStalwartDown is returned when the Stalwart service is inactive at
 // backup time. Caller surfaces a `mailbox_export_skipped:stalwart_down`
@@ -87,7 +90,7 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		}, nil
 	}
 
-	if _, err := bkResticBin(); err != nil {
+	if _, err := mailResticBinFn(); err != nil {
 		return nil, bkInternal("restic missing", err)
 	}
 	stagingDir := filepath.Join(backupStagingRoot, req.JobID, "mail")
@@ -102,10 +105,11 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	// Message-ID, so import is idempotent. Mail account config restores
 	// from the panel DB (ADR-0122), so the Stalwart Account snapshot/
 	// apply — and its destroy-all blast radius — are gone.
-	var exportErrs []string
+	var exportErrs, failedMailboxes []string
 	for _, mb := range req.Mailboxes {
 		if _, _, eerr := exportMailboxToMaildir(ctx, mb, stagingDir); eerr != nil {
-			exportErrs = append(exportErrs, fmt.Sprintf("%s: %v", mb, eerr))
+			exportErrs = append(exportErrs, fmt.Sprintf("%s %s: %v", backup.MailExportFailedWarning, mb, eerr))
+			failedMailboxes = append(failedMailboxes, mb)
 		}
 	}
 
@@ -119,7 +123,7 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	for _, mb := range req.Mailboxes {
 		tags = append(tags, backup.Tag("mailbox="+mb))
 	}
-	summary, err := c.Backup(ctx, backup.BackupOpts{
+	summary, err := mailResticBackupFn(ctx, c, backup.BackupOpts{
 		Paths: []string{stagingDir},
 		Tags:  tags,
 	})
@@ -127,14 +131,24 @@ func backupMailboxesHandler(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, bkInternal("restic backup", err)
 	}
 	res := backupMailboxesResult{
-		Mailboxes:  req.Mailboxes,
-		SnapshotID: summary.SnapshotID,
-		BytesAdded: summary.DataAdded,
-		BytesTotal: summary.TotalBytesProcessed,
-		Errors:     exportErrs,
+		Mailboxes:       req.Mailboxes,
+		SnapshotID:      summary.SnapshotID,
+		BytesAdded:      summary.DataAdded,
+		BytesTotal:      summary.TotalBytesProcessed,
+		Errors:          exportErrs,
+		FailedMailboxes: failedMailboxes,
 	}
 	return res, nil
 }
+
+// Seams for the restic calls of the mail stage (tests lay out the snapshot
+// themselves so they need no restic binary).
+var (
+	mailResticBinFn    = bkResticBin
+	mailResticBackupFn = func(ctx context.Context, c *backup.Client, o backup.BackupOpts) (*backup.BackupSummary, error) {
+		return c.Backup(ctx, o)
+	}
+)
 
 func splitMailbox(mb string) (local, domain string, ok bool) {
 	at := strings.LastIndex(mb, "@")
