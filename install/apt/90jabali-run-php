@@ -1,0 +1,7 @@
+// Managed by jabali (install_run_php_apt_hook in install.sh); rewritten on every
+// jabali update. Installing or upgrading a php<ver>-fpm package applies its
+// tmpfiles entry, which makes /run/php owned by www-data. After every apt run
+// that called dpkg, /run/php is made root:root 0755 again, as fpm-pre-start
+// does on every PHP-FPM start. A missing /run/php is left absent. Never fails
+// apt.
+DPkg::Post-Invoke { "if [ -d /run/php ]; then install -d -m 0755 -o root -g root /run/php; fi || true"; };

@@ -1,17 +1,42 @@
 #!/usr/bin/env bash
 # jabali FPM post-start (#430): grant nginx (www-data) access to the per-user
-# FPM socket via a root-applied POSIX ACL.
+# FPM socket via a POSIX ACL.
 #
 # The pool sets listen.group=<user> — the FPM master runs AS the tenant and can
 # only chgrp the socket to its own group, and the tenant is NO LONGER in the
 # shared www-data group (that membership is what let one tenant read another's
-# docroot files). So nginx can't reach the socket via group. A root ACL grants
+# docroot files). So nginx can't reach the socket via group. An ACL grants
 # exactly nginx (the www-data USER) without re-introducing the shared-group
 # cross-tenant exposure. The socket is recreated on every (re)start, so this
 # reapplies each time (ExecStartPost). Best-effort: never fail the FPM unit.
+#
+# The ACLs are set as the pool's own OS user, not as root: FPM created the
+# sockets as that user, so it owns them and may change their ACL. The user
+# comes from the pool config, the way fpm-pre-start resolves it.
 set -uo pipefail
 user="${1:?usage: fpm-post-start <user>}"
 sock="/run/php/jabali-${user}/fpm.sock"
+
+ver=$(cat "/run/jabali-fpm/${user}.phpver" 2>/dev/null)
+if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  echo "fpm-post-start: no PHP version published for $user; socket ACLs not set" >&2
+  exit 0
+fi
+poolfile="/etc/php/${ver}/fpm/pool.d/jabali-${user}.conf"
+os_user=$(awk -F= '/^[[:space:]]*user[[:space:]]*=/ {gsub(/[[:space:]]/,"",$2); print $2; exit}' "$poolfile" 2>/dev/null)
+os_group=$(awk -F= '/^[[:space:]]*group[[:space:]]*=/ {gsub(/[[:space:]]/,"",$2); print $2; exit}' "$poolfile" 2>/dev/null)
+: "${os_user:=$user}"
+: "${os_group:=$os_user}"
+os_uid=$(id -u "$os_user" 2>/dev/null)
+if [[ -z "$os_uid" || "$os_uid" == 0 ]]; then
+  echo "fpm-post-start: pool user '$os_user' for $user can't be used; socket ACLs not set" >&2
+  exit 0
+fi
+
+grant() {
+  setpriv --reuid="$os_user" --regid="$os_group" --clear-groups -- setfacl -m u:www-data:rw "$1"
+}
+
 # FPM bind()s the socket during ExecStart; wait briefly for it to appear.
 for _ in $(seq 1 50); do
   [[ -S "$sock" ]] && break
@@ -21,7 +46,7 @@ if [[ ! -S "$sock" ]]; then
   echo "fpm-post-start: socket $sock never appeared" >&2
   exit 0
 fi
-if ! setfacl -m u:www-data:rw "$sock"; then
+if ! grant "$sock"; then
   echo "fpm-post-start: setfacl failed on $sock" >&2
 fi
 # GH #2680: every site has its own pool socket (s-<ULID>.sock) in the same dir,
@@ -29,7 +54,7 @@ fi
 # but a start does not reach these, so grant them here too.
 for site_sock in "/run/php/jabali-${user}"/s-*.sock; do
   [[ -S "$site_sock" ]] || continue
-  if ! setfacl -m u:www-data:rw "$site_sock"; then
+  if ! grant "$site_sock"; then
     echo "fpm-post-start: setfacl failed on $site_sock" >&2
   fi
 done

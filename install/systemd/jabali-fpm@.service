@@ -19,7 +19,8 @@ ExecCondition=+/usr/bin/test -e /etc/jabali-panel/user-phpver/%i
 # system paths. Main ExecStart drops to User=<user> as set in drop-in.
 ExecStartPre=+/usr/local/libexec/jabali/fpm-pre-start %i
 ExecStart=/usr/local/libexec/jabali/fpm-exec %i
-# + prefix: runs as root so it can setfacl the tenant-owned socket (#430).
+# + prefix: runs as root so it can read the pool config; the script sets the
+# socket ACL as the pool's own user (#430).
 ExecStartPost=+/usr/local/libexec/jabali/fpm-post-start %i
 ExecReload=/bin/kill -USR2 $MAINPID
 Restart=on-failure
