@@ -32,7 +32,8 @@ gq() { grep "$@" >/dev/null; }
 # 1 + 2: static.
 body install_adminer | gq 'chown -R www-data:www-data' && failed "1: install_adminer still chowns the docroot to www-data"
 body install_adminer | gq 'converge_adminer_docroot_perms' || failed "1: install_adminer does not call the converger"
-[[ $(body install_adminer | grep -c -- '-m 0640 -o root -g www-data') -eq 2 ]] || failed "1: index.php / sso plugin not installed root:www-data 0640"
+body install_adminer | gq 'converge_adminer_plugin' || failed "1: install_adminer does not install the plugin files"
+[[ $(body converge_adminer_plugin | grep -c -- '-m 0640 -o root -g www-data') -eq 2 ]] || failed "1: index.php / sso plugin not installed root:www-data 0640"
 for f in converge_adminer_docroot_perms converge_hostname_docroot_perms converge_phpmyadmin_tree_perms; do
   [[ -n "$(body "$f")" ]] || failed "2: $f missing"
 done

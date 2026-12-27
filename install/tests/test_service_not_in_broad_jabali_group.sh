@@ -176,7 +176,8 @@ done
 #    group. The restore's a.group is filtered by installerManagedGroups,
 #    which must keep "jabali" (the restore never adds members to it).
 reviewed_agent_groups=(sftpGroupName ftpGroupName webdavGroupName sandboxGroupName
-  forwardGroupName redisClientsGroup '"jabali-redis-clients"' pingGroupName a.group)
+  forwardGroupName redisClientsGroup '"jabali-redis-clients"' pingGroupName a.group
+  denyGroupName)  # jabali-ssh-deny: sshd DenyGroups, membership only removes access
 agent_src=panel-agent/internal/commands
 while IFS= read -r hit; do
   arg=$(sed -E 's/.*"usermod", "-aG", ([^,]+),.*/\1/' <<<"$hit")
