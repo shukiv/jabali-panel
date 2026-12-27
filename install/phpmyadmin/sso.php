@@ -140,17 +140,26 @@ session_set_cookie_params([
     'samesite' => 'Lax',
 ]);
 
-// Match phpMyAdmin's $cfg['SessionSavePath'] = '/tmp' in config.inc.php.
-// If we don't, this script writes session files to PHP's default path
-// (/var/lib/php/sessions) while phpMyAdmin reads from /tmp — same cookie
-// ID but two different on-disk files, so phpMyAdmin sees an empty
-// session and bounces back to SignonURL. Both halves must agree on
+// Keep the signon session in the admin pool's own folder, not the shared
+// /tmp. This path must match $cfg['SessionSavePath'] in config.inc.php and
+// session.save_path in the jabali-pma pool config (both written by
+// install.sh); if they differ, phpMyAdmin reads a different file than this
+// script writes and bounces back to SignonURL. Both halves must agree on
 // cookie path AND save path.
-session_save_path('/tmp');
+session_save_path('/var/lib/jabali-pma/sessions');
 
 // Start the session using the SignonSession name
 session_name('SignonSession');
-session_start();
+// If the folder is missing the session cannot start: fail the sign-on here.
+// Never fall back to /tmp or PHP's default path.
+if (!session_start() || session_status() !== PHP_SESSION_ACTIVE) {
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo "Session storage is not available. Please try again later.\n";
+    exit;
+}
+// A fresh id for the signon session, before any credentials are stored.
+session_regenerate_id(true);
 
 // Populate the phpMyAdmin signon session using the keys that
 // phpMyAdmin's AuthenticationSignon plugin actually reads.

@@ -9865,6 +9865,17 @@ install_phpmyadmin_fpm_pool() {
   install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm"
   install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm/pool.d"
 
+  # Session folder for phpMyAdmin and Adminer (only www-data can read it);
+  # tmpfiles.d removes files older than an hour. The path must match
+  # sso.php and config.inc.php (install_phpmyadmin).
+  install -d -m 0755 -o root -g root /var/lib/jabali-pma
+  install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions
+  cat >/etc/tmpfiles.d/jabali-pma-sessions.conf <<'TMPEOF'
+# Managed by jabali install.sh: phpMyAdmin/Adminer session files.
+d /var/lib/jabali-pma/sessions 0700 www-data www-data 1h
+TMPEOF
+  chmod 0644 /etc/tmpfiles.d/jabali-pma-sessions.conf
+
   # Write pool config: jabali-pma.conf
   _log "writing pool config for jabali-pma"
   cat > /etc/php/${pma_phpver}/fpm/pool.d/jabali-pma.conf <<'POOLEOF'
@@ -9881,10 +9892,24 @@ pm.process_idle_timeout = 60s
 chdir = /opt/phpmyadmin/current
 security.limit_extensions = .php
 
-; phpMyAdmin needs access to its own code, /tmp for sessions; the
-; same pool also serves Adminer at /var/www/jabali-adminer (M37).
+; phpMyAdmin needs access to its own code, its session folder and /tmp
+; (import uploads); the same pool also serves Adminer at
+; /var/www/jabali-adminer (M37). The drop-in gives the pool a private /tmp.
 ; sso.key is out of scope — creds via the UDS SSO validator only.
-php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/tmp:/var/tmp
+php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/var/lib/jabali-pma/sessions:/tmp:/var/tmp
+
+; Session folder, shared with sso.php and config.inc.php (the three must
+; match). php_value, not php_admin_value: phpMyAdmin calls
+; session_save_path() itself.
+; gc_probability 1 / gc_divisor 1 runs PHP's collector on every session
+; start. The folder holds only a few files, so this is cheap, and expired
+; sessions (they hold database logins) are gone at the next sign-on instead
+; of waiting for the daily systemd-tmpfiles-clean run; the 1h tmpfiles
+; entry stays as the backstop.
+php_value[session.save_path] = /var/lib/jabali-pma/sessions
+php_value[session.gc_probability] = 1
+php_value[session.gc_divisor] = 1
+php_value[session.gc_maxlifetime] = 1440
 
 ; Exec lockdown. This pool runs as www-data, the group that can read every
 ; site's files, and its master is not under the jabali-fpm-app AppArmor
@@ -9972,6 +9997,7 @@ ExecStart=
 ExecStart=/usr/local/libexec/jabali/fpm-listen-fds pma /usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
 SyslogIdentifier=php-fpm-pma
 Slice=jabali.slice
+PrivateTmp=yes
 DROPINEOF
   chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf
   cat > /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf <<'SOCKETSEOF'
@@ -10012,6 +10038,11 @@ SOCKETSEOF
     journalctl -u jabali-fpm@pma.service -n 30 --no-pager | sed 's/^/  /' >&2 || true
     _die "jabali-fpm@pma failed to create socket $sock"
   fi
+
+  # Old session files in the host /tmp, removed only now that the pool runs
+  # with its private /tmp. /tmp is sticky, so only www-data or root can
+  # rename or remove them, and -type f never matches a link.
+  find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
 
   _ok "phpMyAdmin FPM pool (jabali-pma) installed and running"
 }
@@ -10609,6 +10640,10 @@ PHPPATCH
   fi
   _ok "phpMyAdmin DI patched for PHP 8.4 (GH#111)"
 
+  # Session folder the config below points at (see install_phpmyadmin_fpm_pool).
+  install -d -m 0755 -o root -g root /var/lib/jabali-pma
+  install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions
+
   # Write config.inc.php (idempotent: overwrite on every run to stay in sync with code)
   _log "writing phpMyAdmin config.inc.php"
   cat > "${pma_link}/config.inc.php" <<'CONFIGEOF'
@@ -10664,7 +10699,9 @@ $cfg['PmaAbsoluteUri'] = 'https://' . $_SERVER['HTTP_HOST'] . '/phpmyadmin/';
 $cfg['Servers'][1]['only_db'] = '';
 
 // Session settings
-$cfg['SessionSavePath'] = '/tmp';
+// Must match session_save_path() in sso.php and session.save_path in the
+// jabali-pma pool config (install_phpmyadmin_fpm_pool).
+$cfg['SessionSavePath'] = '/var/lib/jabali-pma/sessions';
 $cfg['SendErrorReports'] = 'always';
 $cfg['ErrorHandler'] = 'default';
 
@@ -20642,6 +20679,9 @@ provision_new_software() {
     declare -f install_phpmyadmin_fpm_pool >/dev/null 2>&1 && install_phpmyadmin_fpm_pool
     # Adminer sign-on plugin + nginx snippet reach existing servers here.
     declare -f converge_adminer_plugin >/dev/null 2>&1 && converge_adminer_plugin
+    # Old phpMyAdmin session files in the host /tmp. /tmp is sticky, so only
+    # www-data or root can rename or remove them, and -type f never matches a link.
+    find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
   fi
 
   # Root-owned code for the rest of the www-data admin pool; install_adminer
