@@ -88,6 +88,10 @@ func (h *userHandler) rename(c *gin.Context) {
 		// refusals like "has FTP subaccounts", cross-fs, already-taken) — pass
 		// the message through so the admin sees exactly why.
 		status := http.StatusUnprocessableEntity
+		if errors.Is(err, userops.ErrInvalidUsername) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_username", "detail": err.Error()})
+			return
+		}
 		if errors.Is(err, repository.ErrConflict) {
 			status = http.StatusConflict
 		}

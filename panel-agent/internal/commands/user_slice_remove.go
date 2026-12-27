@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userSliceRemoveParams is the input shape for user.slice.remove.
@@ -63,11 +64,16 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Stop and disable the default pool's FPM master together with the
-	// sockets systemd holds for it, and remove their units: the slice stop
-	// below does not reach socket units, and traffic on a socket left
-	// listening would start the master again.
-	stopPoolUnits(ctx, runCmdFn, p.Username)
+	// An account that shares a system pool's name leaves that pool alone.
+	systemPool := accountguard.IsSystemFPMSlug(p.Username)
+
+	if !systemPool {
+		// Stop and disable the default pool's FPM master together with the
+		// sockets systemd holds for it, and remove their units: the slice stop
+		// below does not reach socket units, and traffic on a socket left
+		// listening would start the master again.
+		stopPoolUnits(ctx, runCmdFn, p.Username)
+	}
 
 	// JAB-263 phase D: cut any FTPS worker the pam_exec hook placed in this
 	// tenant's ftp-sessions leaf and remove the leaf, BEFORE stopping the slice.
@@ -115,7 +121,10 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		sliceRemoved = true
 	}
 	removeEmptyDir(sliceUnitPath + ".d")
-	fpmDropinRemoved := remove(fpmDropinPath)
+	fpmDropinRemoved := false
+	if !systemPool {
+		fpmDropinRemoved = remove(fpmDropinPath)
+	}
 	if fpmDropinRemoved {
 		removeEmptyDir(fpmDropinDir)
 	}

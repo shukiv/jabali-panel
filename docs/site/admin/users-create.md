@@ -5,7 +5,7 @@ Reached from **Users → Create User**. Single-form wizard that provisions every
 ## Fields
 
 - **Email (optional)** — contact address; it may be shared across accounts and is not used to sign in. (There is no self-service password recovery — admins reset passwords.)
-- **Username (required)** — the login identifier (you sign in with the username, not the email). Lowercase letters and digits, 3–32 characters, starting with a letter. Becomes the Linux account name, the PHP pool name, and the SFTP login. System and service names (`root`, `www-data`, `mysql`, …) are refused. An admin needs a username too, because it is how they sign in, but gets no Linux account, PHP pool or SFTP login.
+- **Username (required)** — the login identifier (you sign in with the username, not the email). Lowercase letters and digits, 3–32 characters, starting with a letter. Becomes the Linux account name, the PHP pool name, and the SFTP login. Some names cannot be used for hosting accounts: server accounts and groups (`root`, `www-data`, `mysql`, `docker`, `ftp`, `staff`, …), the name of a server PHP pool (`pma`), and any name starting with `jabali`. The name also must not match an existing server user or group. An admin needs a username too, because it is how they sign in, but gets no Linux account, PHP pool or SFTP login.
 - **Password (required)** — at least 10 characters. It is stored securely; the form does not generate a password.
 - **Name (optional)** — the user's first name/display name shown in the panel; can be a person's name or a company name.
 - **Admin switch (optional)** — defaults off; turn it on for full operator access.
@@ -28,6 +28,7 @@ Most steps complete within five seconds; the PHP pool converges on the next reco
 | Symptom | Cause | Resolution |
 |---|---|---|
 | "an account named `<name>` already exists on this server; choose another username" | A server account with that name exists that the panel didn't create. | Pick another username. |
+| "the name is used by a server group" | A server group with that name exists. | Pick another username. |
 | "username taken" | Another panel user already has that username. | Pick another username. |
 | Quota cannot be set | Filesystem mounted without `usrquota` / `grpquota` options. | See [troubleshooting](../troubleshooting.md). |
 

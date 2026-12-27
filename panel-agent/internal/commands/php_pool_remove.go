@@ -61,6 +61,9 @@ func phpPoolRemoveHandler(ctx context.Context, params json.RawMessage) (any, err
 			Message: "slug does not belong to this username",
 		}
 	}
+	if err := refuseSystemSlug(p.Username, slug); err != nil {
+		return nil, err
+	}
 	isVersioned := slug != p.Username
 
 	// Stop + disable the slug's FPM master with the sockets systemd holds for

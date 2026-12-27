@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // Pool sockets held by systemd. Every socket of a pool's master is a socket
@@ -450,7 +452,7 @@ func BackfillFPMSockets(ctx context.Context, log *slog.Logger) {
 	var moved []string
 	for _, e := range entries {
 		slug := e.Name()
-		if e.IsDir() || systemReservedFPMSlugs[slug] || !validPoolSlug(slug) || poolSocketMode(slug) {
+		if e.IsDir() || accountguard.IsSystemFPMSlug(slug) || !validPoolSlug(slug) || poolSocketMode(slug) {
 			continue
 		}
 		ok, err := backfillPoolSocketUnits(slug, root)

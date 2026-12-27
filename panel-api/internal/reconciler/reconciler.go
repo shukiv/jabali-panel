@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
@@ -1907,6 +1908,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			}
 			continue
 		}
+		if r.skipSystemSlugUser(user) {
+			continue
+		}
 
 		// Ensure per-user slice and FPM drop-ins exist (idempotent via agent)
 		if user.Username != nil && *user.Username != "" {
@@ -2017,6 +2021,9 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []
 	for i := range allUsers {
 		user := &allUsers[i]
 		if user.Username == nil || *user.Username == "" || user.IsAdmin {
+			continue
+		}
+		if r.skipSystemSlugUser(user) {
 			continue
 		}
 		pools, err := r.phpPools.ListByUserID(ctx, user.ID)
@@ -2319,6 +2326,11 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	username := *user.Username
+	if r.skipSystemSlugUser(user) {
+		errMsg := "the account name is a server pool name"
+		r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+		return
+	}
 
 	// Slug + socket for this pool (GH #329). The default pool keeps the legacy
 	// slug==username / /run/php/jabali-<user> socket; a versioned pool gets its
@@ -5110,4 +5122,17 @@ func (r *Reconciler) sweepAgentSites(ctx context.Context, agentSites map[string]
 		}
 	}
 	r.reportOrphanSites(orphanSites)
+}
+
+// skipSystemSlugUser reports whether the account's name is a system FPM pool
+// slug (e.g. "pma"). Such an account gets no pool, slice or apply: the call
+// would write the system pool's own unit, drop-in and files. One ERROR line
+// per pass, no retry and no file change.
+func (r *Reconciler) skipSystemSlugUser(user *models.User) bool {
+	if user.Username == nil || !accountguard.IsSystemFPMSlug(*user.Username) {
+		return false
+	}
+	r.log.Error("account name is a system PHP pool name; skipping pool provisioning",
+		"user_id", user.ID, "username", *user.Username)
+	return true
 }

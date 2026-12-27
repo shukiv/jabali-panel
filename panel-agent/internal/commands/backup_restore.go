@@ -525,6 +525,10 @@ func applyAccountRestoreReporting(
 	return applied, warnings, append([]string{}, enf.Report.PostgresDatabases...)
 }
 
+// restoreUIDLimit is the first uid a restore never takes from a manifest:
+// 60000 and up hold nobody and the reserved ranges.
+const restoreUIDLimit = 60000
+
 func applyAccountRestore(
 	ctx context.Context,
 	stagingRoot, username string,
@@ -558,6 +562,11 @@ func applyAccountRestore(
 		// keeps the source UID for traceability; on older snapshots
 		// where UIDAtSource is 0 we let the system pick — the home
 		// stage's chown -R rewrites every file regardless.
+		if aerr := checkNewOSAccountName(ctx, username); aerr != nil {
+			warnings = append(warnings,
+				fmt.Sprintf("apply skipped: account %q not created: %s", username, aerr.Message))
+			return applied, warnings
+		}
 		homeDir := filepath.Join("/home", username)
 		args := []string{
 			"--user-group",
@@ -565,8 +574,18 @@ func applyAccountRestore(
 			"--shell", "/bin/bash",
 			"--no-create-home", // home dir comes from the home stage rsync
 		}
+		// The manifest comes from an archive that may be an upload: its uid is
+		// used only inside the host's own account range, never a system uid.
+		useSourceUID := false
 		if manifestUser.UIDAtSource != 0 && manifestUser.Username == username {
-			args = append(args, "--uid", strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10))
+			if src := manifestUser.UIDAtSource; src >= readUIDMin() && src < restoreUIDLimit {
+				useSourceUID = true
+				args = append(args, "--uid", strconv.FormatUint(uint64(src), 10))
+			} else {
+				warnings = append(warnings, fmt.Sprintf(
+					"source uid %d is outside this server's account range (%d-%d): not used, the system picked one",
+					src, readUIDMin(), restoreUIDLimit-1))
+			}
 		}
 		args = append(args, username)
 		cmd := execCommandContext(ctx, "useradd", args...)
@@ -576,7 +595,7 @@ func applyAccountRestore(
 			return applied, warnings
 		}
 		uidLabel := "system-picked"
-		if manifestUser.UIDAtSource != 0 {
+		if useSourceUID {
 			uidLabel = strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10)
 		}
 		warnings = append(warnings,

@@ -619,6 +619,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: "slug does not belong to this username",
 		}
 	}
+	if err := refuseSystemSlug(p.Username, slug); err != nil {
+		return nil, err
+	}
 	isVersioned := slug != p.Username
 
 	for _, s := range p.Sites {

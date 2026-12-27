@@ -35,6 +35,7 @@ import (
 	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userCLIPHPBinDir returns the per-user wrapper bin dir for a username.
@@ -394,6 +395,13 @@ func BackfillUserCLIPHP(log *slog.Logger) {
 			continue
 		}
 		username := e.Name()
+		// A system pool's pin (e.g. "pma") is not an account's: no wrapper.
+		if accountguard.IsSystemFPMSlug(username) {
+			if log != nil {
+				log.Info("backfill per-user CLI php wrapper: skipping system pool pin", "user", username)
+			}
+			continue
+		}
 		b, rerr := os.ReadFile(filepath.Join(root, username))
 		if rerr != nil {
 			continue
