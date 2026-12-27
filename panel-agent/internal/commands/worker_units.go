@@ -199,6 +199,7 @@ KillMode=control-group
 TimeoutStopSec=30
 NoNewPrivileges=yes
 InaccessiblePaths=-/run/dbus/system_bus_socket
+InaccessiblePaths=-/run/php
 PAMName=jabali-cron
 SyslogIdentifier=%s
 %s

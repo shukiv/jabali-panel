@@ -79,6 +79,8 @@ func renderAppUnit(u appUnitSpec) string {
 	// system service on it (tenant PHP is denied it by the jabali-fpm-app
 	// AppArmor profile). "-" keeps the unit starting where the bus is absent.
 	b.WriteString("InaccessiblePaths=-/run/dbus/system_bus_socket\n")
+	// Apps never use the PHP-FPM socket directory either.
+	b.WriteString("InaccessiblePaths=-/run/php\n")
 	if u.MemoryLimit != "" {
 		fmt.Fprintf(&b, "MemoryMax=%s\n", u.MemoryLimit)
 	}
@@ -91,6 +93,9 @@ func renderAppUnit(u appUnitSpec) string {
 	b.WriteString("\n[Install]\nWantedBy=multi-user.target\n")
 	return b.String()
 }
+
+// appUnitDir is where applyAppUnit writes units; a variable so tests can point it elsewhere.
+var appUnitDir = pythonAppUnitDir
 
 // applyAppUnit writes the app's EnvironmentFile and unit, reloads systemd when
 // the unit changed, enables the unit and restarts it when anything changed,
@@ -113,7 +118,7 @@ func applyAppUnit(ctx context.Context, appID, envPath, envContent, unitContent s
 	// systemd unit — always write so it exists; a changed (or absent) unit
 	// also needs a daemon-reload before restart.
 	unit := pythonAppUnitName(appID)
-	unitPath := filepath.Join(pythonAppUnitDir, unit)
+	unitPath := filepath.Join(appUnitDir, unit)
 	unitChanged := false
 	if prev, rerr := os.ReadFile(unitPath); os.IsNotExist(rerr) || string(prev) != unitContent {
 		unitChanged = true
