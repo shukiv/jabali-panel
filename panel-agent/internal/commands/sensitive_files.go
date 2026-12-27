@@ -40,7 +40,12 @@ func hardenSensitiveFilesInScope(username, docRoot string) {
 		return
 	}
 	clean := filepath.Clean(docRoot)
-	scope, err := filesafe.NewScope("", username, []string{clean})
+	// Resolve from the tenant's home when the docroot is in one, so no link
+	// above the docroot is followed either.
+	scope, err := tenantScope(clean)
+	if err != nil {
+		scope, err = filesafe.NewScope("", username, []string{clean})
+	}
 	if err != nil {
 		return
 	}

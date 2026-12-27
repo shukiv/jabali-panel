@@ -137,7 +137,7 @@ The deployment settings, also under **Edit settings**:
 
 **Deploy now** fetches the branch into a new release in `domains/<domain>/releases/`, links the shared paths, runs `composer install` when the project needs it and your package includes Composer, runs the deploy commands, and only then makes the release live. The tab shows the log as it goes. The site keeps serving the current release until then, and after a deployment that fails. **Cancel** stops a deployment before its release goes live. After the first deployment, the domain's document root becomes `domains/<domain>/current/<web directory>`.
 
-Anything the site writes inside a release, such as uploads or caches, is gone after the next deployment unless it is a shared path.
+Anything the site writes inside a release, such as uploads or caches, is gone after the next deployment unless it is a shared path. For the same reason, apps from **Applications** can't be installed on the domain while it deploys from Git, or while it still serves a release after **Disconnect**: install them on another domain or subdomain.
 
 **Releases** lists the five newest releases. **Make live** switches the site back to an earlier release a deployment completed, at once; deploy commands don't run again, so database changes stay as they are. **Deployments** lists past deployments, whether you or a push started them, with their logs.
 
