@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 )
 
 type cacheWarmupParams struct {
@@ -128,6 +130,47 @@ const (
 	cacheWarmupMaxConsecFail = 5
 )
 
+const (
+	// warmupMaxBody caps the body kept from one fetch. The tenant's site
+	// decides what it sends, so a sitemap past this is treated as none.
+	warmupMaxBody = 2 << 20
+	// warmupStatusMax caps the status probe, which only reads %{http_code}.
+	warmupStatusMax = 64
+	// sitemapMaxSubmaps caps the sub-sitemaps fetched per entry point.
+	sitemapMaxSubmaps = 20
+)
+
+// warmupSlots allows one warm-up per host and 4 in flight server-wide; a
+// call past either is refused as busy, never queued.
+var warmupSlots = hostreserve.NewKeyedSemaphore(1, 4)
+
+// curlCapped runs curl and returns at most max bytes of its stdout. When more
+// arrives it kills curl and returns "": the caller treats an oversized body
+// as no body.
+func curlCapped(ctx context.Context, max int64, args []string) string {
+	cmd := execCommandContext(ctx, "curl", args...)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return ""
+	}
+	cmd.Stderr = nil // curl runs with -s; its stderr goes to /dev/null, not memory
+	if err := cmd.Start(); err != nil {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(pipe, max+1))
+	over := int64(len(data)) > max
+	if over {
+		_ = cmd.Process.Kill()
+	}
+	// A non-zero curl exit (63 --max-filesize stops at exactly max bytes, 28
+	// timeout, partial read) means the body is cut short: treat it as no body.
+	werr := cmd.Wait()
+	if over || werr != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // locRe pulls URLs out of a sitemap (both urlset <loc> and sitemapindex <loc>).
 var locRe = regexp.MustCompile(`(?i)<loc>\s*([^<\s]+)\s*</loc>`)
 
@@ -147,16 +190,16 @@ var warmupFetch = func(ctx context.Context, host, path string) int {
 	}
 	fctx, cancel := context.WithTimeout(ctx, cacheWarmupPerURL)
 	defer cancel()
-	out, _ := execCommandContext(fctx, "curl", args...).Output()
+	out := curlCapped(fctx, warmupStatusMax, args)
 	code := 0
-	fmt.Sscanf(strings.TrimSpace(string(out)), "%d", &code)
+	fmt.Sscanf(strings.TrimSpace(out), "%d", &code)
 	return code
 }
 
 // warmupFetchBody fetches a URL's body (for the sitemap), bounded.
 var warmupFetchBody = func(ctx context.Context, host, path string) string {
 	args := []string{
-		"-s", "-k", "--max-time", "12", // GH #639: no -L (don't follow redirects off the pinned hop)
+		"-s", "-k", "--max-time", "12", "--max-filesize", strconv.Itoa(warmupMaxBody), // GH #639: no -L (don't follow redirects off the pinned hop)
 		"-A", "jabali-cache-warmup/1.0",
 		"--resolve", host + ":443:" + probeTargetIP,
 		"--resolve", host + ":80:" + probeTargetIP,
@@ -164,8 +207,7 @@ var warmupFetchBody = func(ctx context.Context, host, path string) string {
 	}
 	fctx, cancel := context.WithTimeout(ctx, cacheWarmupPerURL)
 	defer cancel()
-	out, _ := execCommandContext(fctx, "curl", args...).Output()
-	return string(out)
+	return curlCapped(fctx, warmupMaxBody, args)
 }
 
 // sitemapEntry is one URL discovered in a sitemap, with the optional priority
@@ -242,10 +284,15 @@ func sitemapEntries(ctx context.Context, host string) []sitemapEntry {
 		// Sub-<loc> that are .xml sitemaps → index; expand one level. Otherwise
 		// this body is itself a urlset.
 		isIndex := false
+		expanded := 0
 		for _, m := range locs {
 			u := strings.ToLower(m[1])
 			if strings.Contains(u, "sitemap") && strings.HasSuffix(u, ".xml") {
 				isIndex = true
+				if expanded >= sitemapMaxSubmaps {
+					break
+				}
+				expanded++
 				addUrlset(warmupFetchBody(ctx, host, toSameHostPath(host, m[1])))
 				if len(entries) >= sitemapMaxEntries {
 					return entries
@@ -355,6 +402,14 @@ func nginxCacheWarmupHandler(ctx context.Context, params json.RawMessage) (any, 
 	if !probeDomainRe.MatchString(host) {
 		return nil, csInvalidArg(fmt.Sprintf("invalid host %q", p.Host))
 	}
+	// One warm-up per host: a second call gets the conflict code, which the
+	// panel treats as "already running". The lock is per host and is always
+	// released, including on the error paths.
+	release, ok := warmupSlots.TryAcquire(host)
+	if !ok {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: "a warm-up for this host is already running, or too many warm-ups are running"}
+	}
+	defer release()
 	if len(p.Paths) > 0 {
 		return warmExactPaths(ctx, host, p.Paths), nil
 	}

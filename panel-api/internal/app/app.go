@@ -1896,6 +1896,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				CacheTokenSecret:        cacheHMACSecret(),
 				CacheTokenSalts:         repository.NewCacheTokenSaltRepository(deps.DB),
 				CacheWarmupRuns:         repository.NewCacheWarmupRunRepository(deps.DB),
+				WarmupRateLimit:         rl.StrictPerActor(),
 				CacheDoctorRuns:         repository.NewCacheDoctorRunRepository(deps.DB),
 				WPIntegrityRuns:         repository.NewWPIntegrityRunRepository(deps.DB),
 				WPRepairRuns:            repository.NewWPRepairRunRepository(deps.DB),

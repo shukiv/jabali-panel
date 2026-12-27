@@ -591,6 +591,10 @@ type cacheWarmupResult struct {
 }
 
 func logCacheWarmupResult(ctx context.Context, host string, raw json.RawMessage, err error) {
+	if isWarmupBusy(err) {
+		slog.InfoContext(ctx, "cache: warmup skipped, already running", "host", host)
+		return
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "cache: warmup", "err", err, "host", host)
 		return
