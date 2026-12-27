@@ -1777,6 +1777,14 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// Report-only: log any link on the docroot path that nginx will not serve through.
 	logDocrootLinkOwners(p.Domain, p.DocRoot)
 
+	// A docroot that is a link the tenant owns, to a folder the tenant owns,
+	// is served by nginx; provisioning runs on the folder it points to.
+	// Every other link is refused here, before anything is created.
+	realDocRoot, lerr := resolveDocroot(p.Username, p.DocRoot)
+	if lerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: lerr.Error()}
+	}
+
 	// Provision the docroot through a filesafe scope rooted at the tenant's own
 	// home (Gitea #476). doc_root components (domains/<domain>/public_html) are
 	// tenant-controlled; a pre-planted symlink would let a plain root mkdir -p /
@@ -1788,7 +1796,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if scErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "scope init: " + scErr.Error()}
 	}
-	docrootCreated, err := docScope.MkdirInScope(p.DocRoot, true, 0o755)
+	docrootCreated, err := docScope.MkdirInScope(realDocRoot, true, 0o755)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -1812,18 +1820,26 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// setgid bit makes files the app (PHP-FPM, group=<user>) later creates
 	// inherit the docroot's www-data group, so nginx can read uploads (GH
 	// #194-adjacent). os.ModeSetgid is the portable spelling of the 02000 bit.
-	for _, dir := range pathsUnderHome(p.Username, p.DocRoot) {
+	for _, dir := range pathsUnderHome(p.Username, realDocRoot) {
 		df, derr := docScope.OpenDirInScope(dir)
 		if derr != nil {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %s: %v", dir, derr)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %q: %v", dir, derr)}
+		}
+		if realDocRoot != p.DocRoot {
+			// The path was chosen by the tenant: hand over only folders the
+			// tenant already owns, checked on the open fd.
+			if oerr := requireFdOwner(df, docUID); oerr != nil {
+				_ = df.Close()
+				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("docroot %q: %q: %v", p.DocRoot, dir, oerr)}
+			}
 		}
 		if err := df.Chown(docUID, wwwGID); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %q: %v", dir, err)}
 		}
 		if err := df.Chmod(os.ModeSetgid | 0o750); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %q: %v", dir, err)}
 		}
 		_ = df.Close()
 	}
@@ -1831,7 +1847,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// GH #465: lay the operator's account skeleton into the fresh docroot.
 	// Never clobbers an existing path; a bad file warns but doesn't fail
 	// create.
-	for _, w := range layAccountSkeleton(docScope, docrootCreated, p.DocRoot, p.Username, docUID, wwwGID, p.Skeleton) {
+	for _, w := range layAccountSkeleton(docScope, docrootCreated, realDocRoot, p.Username, docUID, wwwGID, p.Skeleton) {
 		log.Printf("domain.create: skeleton %s: %s", p.Domain, w)
 	}
 
@@ -1884,7 +1900,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// .env) to 0600 every reconcile — backfills existing installs + re-tightens
 	// anything widened via the file manager. wp_subdirs (the panel's subfolder
 	// WordPress installs) adds each install folder's own secret files.
-	hardenSensitiveFilesInScope(p.Username, p.DocRoot, p.WPSubdirs...)
+	hardenSensitiveFilesInScope(p.Username, realDocRoot, p.WPSubdirs...)
 
 	return domainCreateResponse{
 		Domain:     p.Domain,
@@ -2223,6 +2239,112 @@ var pathLinkInfo = func(path string) (isLink bool, uid uint32, target string, ta
 	}
 	target, _ = filepath.EvalSymlinks(path)
 	return true, st.Uid, target, tst.Uid, nil
+}
+
+// Seams for resolveDocroot; tests replace them.
+var (
+	docrootEvalSymlinks = filepath.EvalSymlinks
+	docrootDirOwner     = func(path string) (uint32, bool, error) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return 0, false, err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false, fmt.Errorf("no owner info for %s", path)
+		}
+		return st.Uid, fi.IsDir(), nil
+	}
+	docrootTenantUID = func(username string) (uint32, error) {
+		u, err := user.Lookup(username)
+		if err != nil {
+			return 0, err
+		}
+		id, err := strconv.ParseUint(u.Uid, 10, 32)
+		return uint32(id), err
+	}
+)
+
+// resolveDocroot returns the path to provision for docroot. With no link below
+// /home/<username> that is docroot itself. With a link it is the real folder,
+// but only when every link on the path and its target belong to the tenant and
+// the folder stays inside the tenant's home: the cases nginx serves. Anything
+// else is an error and nothing has been created.
+func resolveDocroot(username, docroot string) (string, error) {
+	homeDir := "/home/" + username
+	rel := strings.TrimPrefix(docroot, homeDir+"/")
+	if rel == docroot {
+		return docroot, nil
+	}
+	type badLink struct {
+		path, target   string
+		uid, targetUID uint32
+		seen           bool
+	}
+	var links []badLink
+	cur := homeDir
+	for _, part := range strings.Split(rel, "/") {
+		if part == "" {
+			continue
+		}
+		cur += "/" + part
+		isLink, uid, target, tuid, err := pathLinkInfo(cur)
+		if err != nil && !isLink {
+			break // missing or unreadable: no link further down; filesafe reports the rest
+		}
+		if isLink {
+			links = append(links, badLink{path: cur, target: target, uid: uid, targetUID: tuid, seen: err == nil})
+		}
+	}
+	if len(links) == 0 {
+		return docroot, nil
+	}
+	refuse := func(uid, tuid uint32, target string) error {
+		return fmt.Errorf("docroot %q is a link nginx will not serve through (owner uid %d, target %q owned by uid %d): replace it with a folder or a link the account owns", docroot, uid, target, tuid)
+	}
+	outside := func(real, badPath string, uid uint32) error {
+		return fmt.Errorf("docroot %q points to %q, outside the account's own folders (%q is owned by uid %d): replace it with a folder or a link to a folder the account owns", docroot, real, badPath, uid)
+	}
+	tenant, err := docrootTenantUID(username)
+	if err != nil {
+		return "", fmt.Errorf("user %q not found: %w", username, err)
+	}
+	for _, l := range links {
+		if !l.seen || l.uid != tenant || l.targetUID != tenant {
+			return "", refuse(l.uid, l.targetUID, l.target)
+		}
+	}
+	real, err := docrootEvalSymlinks(docroot)
+	if err != nil {
+		return "", refuse(links[0].uid, links[0].targetUID, links[0].target)
+	}
+	real = filepath.Clean(real)
+	if !strings.HasPrefix(real, homeDir+"/") {
+		owner, _, _ := docrootDirOwner(real)
+		return "", outside(real, real, owner)
+	}
+	// Provisioning hands every folder from the real docroot up to the home to
+	// the tenant, so each must already be the tenant's own.
+	for p := real; p != homeDir; p = filepath.Dir(p) {
+		owner, isDir, err := docrootDirOwner(p)
+		if err != nil || !isDir || owner != tenant {
+			return "", outside(real, p, owner)
+		}
+	}
+	return real, nil
+}
+
+// requireFdOwner fails unless the open directory f belongs to uid.
+func requireFdOwner(f *os.File, uid int) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != uid {
+		return fmt.Errorf("folder is not owned by the account")
+	}
+	return nil
 }
 
 // logDocrootLinkOwners walks every component of the docroot path from / and
