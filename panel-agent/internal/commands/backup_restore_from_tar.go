@@ -294,6 +294,7 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	out.RestoredPostgresDBs = pgDBs
 	out.Applied = applied
 	out.Warnings = append(out.Warnings, warnings...)
+	out.Warnings = append(out.Warnings, failedStageWarnings(stageResults)...)
 	if enf.Claims != nil {
 		out.setClaims(enf.Claims)
 	}
@@ -560,4 +561,17 @@ func serverLevelDockerSlugs(meta []byte) (slugs []string, missing bool) {
 		slugs = append(slugs, slug)
 	}
 	return slugs, false
+}
+
+// failedStageWarnings turns each stage the apply failed (a home copy stopped
+// on the disk quota) into a warning with its explanation: an uploaded
+// restore reports warnings only.
+func failedStageWarnings(stages []backupRestoreStage) []string {
+	var out []string
+	for _, st := range stages {
+		if st.Status == backup.StageStatusFailed && st.Error != "" {
+			out = append(out, st.Name+": "+st.Error)
+		}
+	}
+	return out
 }

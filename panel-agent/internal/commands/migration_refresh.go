@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // migration_refresh.go — GH #646. Re-migration/refresh writers. The refresh is
@@ -44,11 +45,13 @@ var jabaliManagedRefreshExcludes = []string{
 	"wp-content/mu-plugins/jabali-sso-*.php",
 }
 
-// Test seams: the account lookup, where homes live, and the tree chown.
+// Test seams: the account lookup, where homes live, the tree chown and the
+// snapshot's link copy.
 var (
 	lookupRefreshUser = user.Lookup
 	refreshHomeRoot   = "/home"
 	refreshChownTree  = chownTreeRecursive
+	refreshLinkTree   = fsperm.LinkTree
 )
 
 // refreshTenant is the dest account of a refresh: a hosting user (uid in the
@@ -123,13 +126,6 @@ func (t *refreshTenant) dirBelow(p, what string) (string, error) {
 	return resolved, nil
 }
 
-// fdDir is a working directory for a child process: the directory f holds
-// open. The child changes into it before it runs, so the path f was opened
-// by is never looked up again.
-func fdDir(f *os.File) string {
-	return "/proc/self/fd/" + strconv.Itoa(int(f.Fd()))
-}
-
 // openDirAt opens the directory name in dirfd without following a link.
 func openDirAt(dirfd int, name string) (*os.File, error) {
 	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -190,7 +186,8 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	//     anything already at its name, a link included, and the tenant can't
 	//     put anything inside it;
 	//   - the dump is created new (O_EXCL, O_NOFOLLOW);
-	//   - cp copies the held docroot into the held snapshot folder.
+	//   - the held docroot is linked into the held snapshot folder entry by
+	//     entry, by file descriptor (fsperm.LinkTree), as cp -al would.
 	parent, err := t.scope.OpenDirInScope(filepath.Dir(docroot))
 	if err != nil {
 		return nil, csInvalidArg("docroot's folder: " + err.Error())
@@ -229,18 +226,14 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	}
 	f := os.NewFile(uintptr(fd), dumpPath)
 	defer f.Close()
-	// The held docroot is the child's fd 3.
-	cp := execCommandContext(ctx, "cp", "-al", "--", "/proc/self/fd/3/.", ".")
-	cp.ExtraFiles = []*os.File{src}
-	cp.Dir = fdDir(snap)
 	// Undo on failure, with its own context: ctx may be what just ran out.
 	undo := func() {
 		_ = unix.Unlinkat(pfd, dumpName, 0)
 		_ = t.scope.RemoveAllInScope(context.Background(), snapshot)
 	}
-	if out, cErr := cp.CombinedOutput(); cErr != nil {
+	if lErr := refreshLinkTree(ctx, src, snap); lErr != nil {
 		undo()
-		return nil, csInternal("docroot snapshot", fmt.Errorf("%v: %s", cErr, string(out)))
+		return nil, csInternal("docroot snapshot", lErr)
 	}
 	dump := execCommandContext(ctx, "mysqldump", "--single-transaction", "--quick", "--lock-tables=0", "--", p.DBName)
 	dump.Stdout = f
@@ -259,6 +252,10 @@ type refreshFilesParams struct {
 	OSUser  string `json:"os_user"`
 }
 
+// Test hook for swapping a staged source after the scope has resolved and
+// opened it, but before rsync starts.
+var migrationRefreshBeforeCopy = func() {}
+
 // migration.refresh_files (Wave C) — DESTRUCTIVE mirror of the staged source
 // onto the dest docroot with --delete, EXCLUDING jabali-managed files so the
 // dest DB creds + Redis/PHP integration survive. Re-applies <user>:www-data.
@@ -275,19 +272,25 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	src, _, err := refreshStaged(p.Source, "source")
+	src, srcScope, err := refreshStaged(p.Source, "source")
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	if fi, sErr := os.Lstat(src); sErr != nil || !fi.IsDir() {
+	srcDir, err := srcScope.OpenDirInScope(src)
+	if err != nil {
+		return nil, csInvalidArg("source dir does not exist: " + err.Error())
+	}
+	defer srcDir.Close()
+	if fi, sErr := srcDir.Stat(); sErr != nil || !fi.IsDir() {
 		return nil, csInvalidArg("source dir does not exist")
 	}
 	args := []string{"-rlptD", "--delete"}
 	for _, ex := range jabaliManagedRefreshExcludes {
 		args = append(args, "--exclude="+ex)
 	}
-	// rsync runs in the docroot it was handed, held open from inside the
-	// home, so a link swapped into the path since the check is never followed.
+	// The docroot is held open from inside the home for root's own changes
+	// to it (its mode below), so a link swapped into the path since the
+	// check is never followed.
 	dst, err := t.scope.OpenDirInScope(docroot)
 	if err != nil {
 		return nil, csInvalidArg("dest docroot: " + err.Error())
@@ -299,10 +302,16 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if sErr := unix.Fstat(int(dst.Fd()), &before); sErr != nil {
 		return nil, csInternal("stat dest docroot", sErr)
 	}
-	args = append(args, src+"/", "./")
-	rs := execCommandContext(ctx, "rsync", args...)
-	rs.Dir = fdDir(dst)
-	if out, rErr := rs.CombinedOutput(); rErr != nil {
+	// The mirror writes as the account, never as root (rsyncIntoHome), into
+	// a docroot first made the account's, walked by file descriptor.
+	if cErr := refreshChownTree(t.anchor, docroot, t.uid, -1); cErr != nil {
+		return nil, csInternal("give the docroot to the account", cErr)
+	}
+	migrationRefreshBeforeCopy()
+	if out, rErr := rsyncIntoHomeFromDir(ctx, t.uid, t.gid, args, srcDir, docroot+"/"); rErr != nil {
+		if msg := copyStopped(ctx, rErr, out, "refresh", "copied"); msg != "" {
+			return nil, csInternal("rsync mirror", errors.New(msg))
+		}
 		return nil, csInternal("rsync mirror", fmt.Errorf("%v: %s", rErr, string(out)))
 	}
 	// <user>:www-data, by file descriptor from the home (never `chown -R`,

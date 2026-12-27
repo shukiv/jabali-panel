@@ -54,7 +54,7 @@ func TestRunFullRestore_FailClosedOnOldAgent(t *testing.T) {
 		}
 		return nil, fmt.Errorf("unexpected agent call %q", cmd)
 	}}
-	h := &backupHandler{cfg: BackupHandlerConfig{Agent: ag, Users: fullRestoreUsers{}}}
+	h := &backupHandler{cfg: BackupHandlerConfig{Agent: ag, Users: fullRestoreUsers{}, Jobs: &guardJobsRepo{}}}
 	marker := fullMarker(t)
 	h.runFullRestore("/x/container.tar.zst", marker, fullRestoreApplyRequest{})
 
@@ -84,7 +84,7 @@ func TestRunFullRestore_MissingUserGateAndCleanup(t *testing.T) {
 		}
 		return nil, fmt.Errorf("unexpected agent call %q", cmd)
 	}}
-	h := &backupHandler{cfg: BackupHandlerConfig{Agent: ag, Users: fullRestoreUsers{}}}
+	h := &backupHandler{cfg: BackupHandlerConfig{Agent: ag, Users: fullRestoreUsers{}, Jobs: &guardJobsRepo{}}}
 	marker := fullMarker(t)
 	// Only bob selected, create-missing OFF → bob is skipped-not-created, and no
 	// account is ever created (Packages nil would 501 the create path anyway).

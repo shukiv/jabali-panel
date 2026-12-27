@@ -242,13 +242,18 @@ func (h *meBackupHandler) restoreUploadApply(c *gin.Context) {
 	allowedDomains := h.cfg.allUserDomainNames(ctx, userID)
 	components := intersectRestoreComponents(req.Components, []string{"home", "db", "mail"})
 
+	// One restore into an account at a time, a snapshot restore included.
+	done, ok := claimUploadRestore(c, h.cfg.Jobs, h.cfg.logErr, userID, "a restore into your account is already queued or running")
+	if !ok {
+		return
+	}
 	c.Set("audit_target", username)
 	c.Set("audit_target_type", "user")
 	evictStaleTenantRestoreUploads(userID)
 
 	outcomePath := restoreUploadTenantOutcomePath(userID, req.UploadID)
 	writeRestoreUploadOutcome(outcomePath, "restoring", nil, nil, "")
-	go h.runTenantUploadRestore(tenantUploadRestoreArgs{
+	args := tenantUploadRestoreArgs{
 		path:           path,
 		outcomePath:    outcomePath,
 		userID:         userID,
@@ -257,7 +262,11 @@ func (h *meBackupHandler) restoreUploadApply(c *gin.Context) {
 		allowedDBs:     allowedDBs,
 		allowedDomains: allowedDomains,
 		overwrite:      req.Overwrite,
-	})
+	}
+	go func() {
+		defer done()
+		h.runTenantUploadRestore(args)
+	}()
 	c.JSON(http.StatusAccepted, gin.H{"status": "restoring", "upload_id": req.UploadID})
 }
 

@@ -24,6 +24,8 @@ touching the rest of the account.
 
 The agent restores in the same per-stage order the backup ran: files first, databases second, mailboxes third, DNS records last. Each stage is idempotent at the file or row level.
 
+Restored files count toward the account's disk quota: when the account reaches it, the restore stops and its log says so; raise the account's disk quota or free some space, then run the restore again, and the files already restored are kept.
+
 ### SSL certificates
 
 An account backup carries each domain's certificate and private key
@@ -486,3 +488,5 @@ refuses it (`agent_update_required`).
 jabali backup account-restore --user <username> --snapshot <id> --destination recovery --force
 jabali system restore --remote-url <restic-repo-url> --credentials-ref /root/recovery.env --password-file /root/restic.password --snapshot <id> --force
 ```
+
+When a stage fails, for example a home copy that stopped at the account's disk quota, `jabali backup account-restore` still applies the account's panel settings from the backup. It then prints one `restore stage failed: <stage>: <reason>` line per failed stage to stderr and exits with status 1.

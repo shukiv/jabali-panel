@@ -1028,6 +1028,7 @@ func runJabaliImport(
 		Metadata json.RawMessage         `json:"metadata"`
 		Applied  []string                `json:"applied"`
 		Warnings []string                `json:"warnings"`
+		Stages   []restoreReplyStage     `json:"stages"`
 	}
 	if jerr := json.Unmarshal(rawRestore, &resp); jerr == nil {
 		if len(resp.Metadata) > 0 {
@@ -1040,6 +1041,7 @@ func runJabaliImport(
 		for _, w := range resp.Warnings {
 			fmt.Fprintf(cmd.OutOrStdout(), "  restore warning: %s\n", w)
 		}
+		printFailedRestoreStages(cmd.OutOrStdout(), resp.Stages)
 	} else {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: decode restore reply: %v (data may be applied but panel rows unverified)\n", jerr)
 	}

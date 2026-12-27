@@ -128,6 +128,99 @@ func GroupSetgidTree(root string, gid int) error {
 	return walkApply(fd, gid)
 }
 
+// GroupSetgidDir is GroupSetgidTree for dir, a directory already opened
+// without following a symlink.
+func GroupSetgidDir(dir *os.File, gid int) error {
+	return walkApply(int(dir.Fd()), gid)
+}
+
+// GroupReadTree adds group read to every regular file and group read and
+// search to every directory under root, root included, AS ROOT over a
+// tenant-writable tree, so nginx (www-data) can read it. root is reached
+// from anchor as for ChownTree.
+//
+// SECURITY: the walk is by file descriptor, as walkChown. A symlink is
+// never followed or changed: every entry is opened with O_NOFOLLOW, and one
+// that is a symlink by then is skipped. A file is changed through its own
+// descriptor (Fchmod), and only when that descriptor is a regular file.
+//
+// A regular file whose name is in ownerOnly (e.g. a secret config file) gets
+// 0600 instead, in the same walk, as in ChmodTree: the pass never widens it.
+func GroupReadTree(anchor, root string, ownerOnly ...string) error {
+	fd, err := openUnder(anchor, root)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	names := make(map[string]bool, len(ownerOnly))
+	for _, n := range ownerOnly {
+		names[n] = true
+	}
+	return walkGroupRead(fd, names)
+}
+
+func walkGroupRead(dfd int, ownerOnly map[string]bool) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(dfd, &st); err != nil {
+		return fmt.Errorf("fstat: %w", err)
+	}
+	if err := unix.Fchmod(dfd, st.Mode&0o7777|0o050); err != nil {
+		return fmt.Errorf("fchmod: %w", err)
+	}
+	names, err := readEntryNames(dfd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name == "." || name == ".." {
+			continue
+		}
+		var cst unix.Stat_t
+		if err := unix.Fstatat(dfd, name, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue // vanished — skip
+		}
+		kind := cst.Mode & unix.S_IFMT
+		if kind != unix.S_IFDIR && kind != unix.S_IFREG {
+			continue // symlinks and special files are left alone
+		}
+		if beforeDescend != nil {
+			beforeDescend(dfd, name)
+		}
+		if kind == unix.S_IFDIR {
+			cfd, oerr := unix.Openat(dfd, name, openFlags, 0)
+			if oerr != nil {
+				continue // no longer a directory — skip
+			}
+			err = walkGroupRead(cfd, ownerOnly)
+			unix.Close(cfd)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		// O_NONBLOCK: a FIFO opens without waiting, and the fstat below
+		// leaves it alone.
+		ffd, oerr := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if oerr != nil {
+			continue // a symlink or gone — skip
+		}
+		var fst unix.Stat_t
+		err = unix.Fstat(ffd, &fst)
+		if err == nil && fst.Mode&unix.S_IFMT == unix.S_IFREG {
+			mode := fst.Mode&0o7777 | 0o040
+			if ownerOnly[name] {
+				mode = 0o600
+			}
+			err = unix.Fchmod(ffd, mode)
+		}
+		unix.Close(ffd)
+		if err != nil {
+			return fmt.Errorf("fchmod %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // RepairDocrootGroup makes a web docroot readable by nginx (www-data)
 // without following any tenant symlink. It anchors at userHome (a
 // trusted, root-or-user-owned dir that it never modifies), descends each

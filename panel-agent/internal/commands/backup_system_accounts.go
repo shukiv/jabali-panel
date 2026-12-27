@@ -192,31 +192,10 @@ func restoreAccounts(ctx context.Context, c *backup.Client, jobID, stagingRoot s
 
 		homeSrc := filepath.Join(userStaging, "home", "home", username)
 		if _, err := os.Stat(homeSrc); err == nil {
-			// The home itself keeps its own owner and mode (see homeOwnership).
-			homeOwner := saveHomeOwnership("/home/" + username)
-			if err := rsyncOnto(ctx, homeSrc+"/", "/home/"+username+"/"); err != nil {
-				warnings = append(warnings, fmt.Sprintf("user=%s home rsync: %v", username, err))
-			} else {
-				// Symlink-safe recursive chown (Gitea #498): the restored
-				// home tree is snapshot-controlled, so never `chown -R`
-				// (which follows symlinks out of /home/<user>).
-				if u, lerr := user.Lookup(username); lerr != nil {
-					warnings = append(warnings, fmt.Sprintf("user=%s home chown lookup: %v", username, lerr))
-				} else {
-					uid, _ := strconv.Atoi(u.Uid)
-					gid, _ := strconv.Atoi(u.Gid)
-					if cerr := chownTreeRecursive("/home/"+username, "/home/"+username, uid, gid); cerr != nil {
-						warnings = append(warnings, fmt.Sprintf("user=%s home chown: %v", username, cerr))
-					}
-				}
-				applied = append(applied, fmt.Sprintf("home: %s -> /home/%s", username, username))
-			}
-			if u, lerr := user.Lookup(username); lerr == nil {
-				uid, _ := strconv.Atoi(u.Uid)
-				gid, _ := strconv.Atoi(u.Gid)
-				if perr := homeOwner.put("/home/"+username, uid, gid, wwwDataGID()); perr != nil {
-					warnings = append(warnings, fmt.Sprintf("user=%s home owner and mode: %v", username, perr))
-				}
+			line, homeWarnings := restoreSystemAccountHome(ctx, username, homeSrc)
+			warnings = append(warnings, homeWarnings...)
+			if line != "" {
+				applied = append(applied, line)
 			}
 		}
 
@@ -277,19 +256,53 @@ func ensureLinuxUser(ctx context.Context, username string) error {
 	return nil
 }
 
-// rsyncOnto wraps rsync -a --delete-after for the simple
-// staged-tree-onto-target case. Trailing slash on src means "copy
-// contents into target", matching how home stages were captured.
-func rsyncOnto(ctx context.Context, src, dst string) error {
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", dst, err)
-	}
-	out, err := execCommandContext(ctx, "rsync", "-a", "--delete-after", src, dst).CombinedOutput()
+// restoreSystemAccountHome copies the staged home homeSrc into the home of
+// the account username, as an account restore does. The copy writes as the
+// account, never as root (rsyncIntoHome), into a home made the account's
+// first (readyForAccountCopy, which creates a missing home by file
+// descriptor in the root-owned folder of homes). A copy stopped on the disk
+// quota or a stall says so. It returns the applied line, empty when the copy
+// did not finish, and the warnings.
+func restoreSystemAccountHome(ctx context.Context, username, homeSrc string) (string, []string) {
+	u, err := user.Lookup(username)
 	if err != nil {
-		return fmt.Errorf("rsync %s -> %s: %w (output: %s)",
-			src, dst, err, strings.TrimSpace(string(out)))
+		return "", []string{fmt.Sprintf("user=%s home: lookup: %v", username, err)}
 	}
-	return nil
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	home := filepath.Join(restoreHomeRoot, username)
+	var warnings []string
+	// The home itself keeps its own owner and mode (see homeOwnership).
+	homeOwner := saveHomeOwnership(home)
+	putHomeBack := func() {
+		if err := homeOwner.put(home, uid, gid, wwwDataGID()); err != nil {
+			warnings = append(warnings, fmt.Sprintf("user=%s home owner and mode: %v", username, err))
+		}
+	}
+	if err := readyForAccountCopy(home, home, uid, gid); err != nil {
+		warnings = append(warnings, fmt.Sprintf("user=%s home: %v", username, err))
+		putHomeBack()
+		return "", warnings
+	}
+	copied := true
+	if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-a", "--delete-after", "--whole-file"}, homeSrc+"/", home+"/"); err != nil {
+		msg := copyStopped(ctx, err, out, "restore", "restored")
+		if msg == "" {
+			msg = fmt.Sprintf("rsync: %v (output: %s)", err, strings.TrimSpace(string(out)))
+		}
+		warnings = append(warnings, fmt.Sprintf("user=%s home: %s", username, msg))
+		copied = false
+	}
+	// Files copied before a stop get the owner too. By file descriptor
+	// (Gitea #498), never `chown -R`.
+	if err := chownTreeRecursive(home, home, uid, gid); err != nil {
+		warnings = append(warnings, fmt.Sprintf("user=%s home chown: %v", username, err))
+	}
+	putHomeBack()
+	if !copied {
+		return "", warnings
+	}
+	return fmt.Sprintf("home: %s -> /home/%s", username, username), warnings
 }
 
 // loadAccountDB CREATEs the database (if missing) then pipes the SQL

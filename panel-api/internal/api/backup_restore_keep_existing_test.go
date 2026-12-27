@@ -106,11 +106,20 @@ func waitUploadOutcome(t *testing.T, path string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if o, err := readRestoreUploadOutcome(path); err == nil && o.Status != "restoring" {
+			waitAccountRestoreSlot(t)
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the restore did not finish")
+}
+
+// waitAccountRestoreSlot waits for the restore into alice (user id T), which
+// these tests restore into, to give back the account's slot: it does so just
+// after its outcome is written.
+func waitAccountRestoreSlot(t *testing.T) {
+	t.Helper()
+	waitUntil(t, "alice's restore slot", func() bool { return !uploadRestoreRunning("T") })
 }
 
 func TestRestoreUploadedBackup_KeepingNeedsAnAgentThatKeeps(t *testing.T) {
@@ -151,7 +160,7 @@ func TestTenantRestoreUploadApply_KeepingNeedsAnAgentThatKeeps(t *testing.T) {
 		restoreUploadDir = t.TempDir()
 		t.Cleanup(func() { restoreUploadDir = "/var/lib/jabali-uploads" })
 		var restores []map[string]any
-		h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: keAgent(capsOld, &restores), Users: ucUsers{}}}
+		h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: keAgent(capsOld, &restores), Users: ucUsers{}, Jobs: &guardJobsRepo{}}}
 		if err := os.WriteFile(restoreUploadTenantPath("T", "upload0001"), []byte("archive"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -174,6 +183,7 @@ func waitTenantRestoreEnds(t *testing.T, outcomePath string) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if o, err := readRestoreUploadOutcome(outcomePath); err == nil && o.Status != "restoring" {
+			waitAccountRestoreSlot(t)
 			return
 		}
 	}
