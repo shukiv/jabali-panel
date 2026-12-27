@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,8 @@ func TestRsyncRemoteHomeFileTypes(t *testing.T) {
 		if name != "getent" {
 			t.Fatalf("unexpected command %s", name)
 		}
-		return exec.Command("echo", "siteacct:x:1000:1000::/home/siteacct:/bin/sh")
+		// The test process's own ids: the handler hands the folders to this account.
+		return exec.Command("echo", fmt.Sprintf("siteacct:x:%d:%d::/home/siteacct:/bin/sh", os.Getuid(), os.Getgid()))
 	}
 	const first = `skipping non-regular file "pipe"`
 	const second = `skipping non-regular file "socket"`
