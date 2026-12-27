@@ -99,7 +99,7 @@ func TestCronRunNow_DirectRunNeverResolvesRunuserFromTheTenantPath(t *testing.T)
 		if c[0] == "systemd-run" && !argsHave(c[1:], runuserBin) {
 			t.Fatalf("systemd-run must name runuser by absolute path: %q", c)
 		}
-		if c[0] == "runuser" {
+		if argsHave(c, "runuser") {
 			t.Fatalf("runuser must not be started by bare name: %q", c)
 		}
 	}
