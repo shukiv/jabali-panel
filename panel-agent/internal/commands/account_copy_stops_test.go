@@ -113,9 +113,9 @@ func TestSelectiveRestore_QuotaStopIsExplained(t *testing.T) {
 	mustWrite(t, filepath.Join(home, "index.html"), "live")
 	mustWrite(t, filepath.Join(staging, "home", "home", me, "index.html"), "from the backup")
 	stopRsync(t, quotaOut, 23)
-	c := backup.New(backup.ResticConfig{Repo: "repo", PasswordFile: "pw", Runner: noRestic{}})
+	c := backup.New(backup.ResticConfig{Repo: "repo", PasswordFile: "pw", Runner: wholeHomeRestic{me}})
 
-	if got := applySelectiveHome(context.Background(), staging, me, &backup.ManifestStage{SnapshotID: "s1"}, c); got != "home: "+restoreQuotaStop {
+	if got := applySelectiveHome(context.Background(), staging, me, &backup.ManifestStage{SnapshotID: "5a1b2c3d4e5f"}, c); got != "home: "+restoreQuotaStop {
 		t.Errorf("warning %q, want the quota message", got)
 	}
 }

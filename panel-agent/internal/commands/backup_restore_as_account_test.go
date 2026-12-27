@@ -109,9 +109,17 @@ func TestAccountRestore_MissingHomeIsCreatedForTheAccount(t *testing.T) {
 	}
 }
 
-type noRestic struct{}
+// wholeHomeRestic answers the snapshot lookup with a whole-home snapshot of
+// the account and does nothing for any other restic call.
+type wholeHomeRestic struct{ account string }
 
-func (noRestic) Run(context.Context, string, []string, []string, io.Reader) ([]byte, []byte, error) {
+func (r wholeHomeRestic) Run(_ context.Context, _ string, args []string, _ []string, _ io.Reader) ([]byte, []byte, error) {
+	for _, a := range args {
+		if a == "snapshots" {
+			id := args[len(args)-1]
+			return []byte(`[{"id":"` + id + `","paths":["/home/` + r.account + `"],"tags":["stage=home"]}]`), nil, nil
+		}
+	}
 	return nil, nil, nil
 }
 
@@ -123,9 +131,9 @@ func TestSelectiveRestore_HomeIsCopiedAsTheAccount(t *testing.T) {
 	mustWrite(t, filepath.Join(home, "index.html"), "live")
 	mustWrite(t, filepath.Join(staging, "home", "home", me, "index.html"), "from the backup")
 	cmds := recordRestoreExec(t)
-	c := backup.New(backup.ResticConfig{Repo: "repo", PasswordFile: "pw", Runner: noRestic{}})
+	c := backup.New(backup.ResticConfig{Repo: "repo", PasswordFile: "pw", Runner: wholeHomeRestic{me}})
 
-	if warn := applySelectiveHome(context.Background(), staging, me, &backup.ManifestStage{SnapshotID: "s1"}, c); warn != "" {
+	if warn := applySelectiveHome(context.Background(), staging, me, &backup.ManifestStage{SnapshotID: "5a1b2c3d4e5f"}, c); warn != "" {
 		t.Errorf("warning %q", warn)
 	}
 	assertCopiedAsAccount(t, *cmds, home, home, uid, gid)
