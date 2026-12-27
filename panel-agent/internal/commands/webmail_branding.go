@@ -3,15 +3,20 @@ package commands
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 // webmail_branding.go — webmail's branding (GH #200, GH #2502). Bulwark is a
@@ -30,9 +35,10 @@ import (
 // template on every update and never writes this file: the branding used to
 // be appended to bulwark.env, and every update dropped it.
 var (
-	panelBrandingDir       = "/var/lib/jabali-panel/branding"
-	webmailPublicBranding  = "/opt/jabali-webmail/public/branding"
-	webmailBrandingEnvFile = "/etc/jabali-panel/bulwark-branding.env"
+	panelBrandingDir          = "/var/lib/jabali-panel/branding"
+	webmailPublicBranding     = "/opt/jabali-webmail/public/branding"
+	webmailBrandingEnvFile    = "/etc/jabali-panel/bulwark-branding.env"
+	webmailBrandingLookupUser = func() (*user.User, error) { return user.Lookup("jabali-webmail") }
 )
 
 // webmailEnvFile is webmail's main environment file, rendered by install.sh.
@@ -97,9 +103,15 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
 	}
 	// Bulwark not installed on this host → nothing to do (idempotent).
-	if _, err := os.Stat(webmailPublicBranding); err != nil {
+	publicScope, err := filesafe.NewScope("system", "system", []string{webmailPublicBranding})
+	if err != nil {
 		return okBody{Ok: true}, nil
 	}
+	publicDir, err := publicScope.OpenDirInScope(webmailPublicBranding)
+	if err != nil {
+		return okBody{Ok: true}, nil
+	}
+	_ = publicDir.Close()
 
 	appName := strings.TrimSpace(p.BrandText)
 	if appName == "" {
@@ -214,45 +226,100 @@ func writeFileIfChanged(path string, data []byte, mode os.FileMode) (bool, error
 // present, else jabali's default mail logo. Empty string only if neither
 // exists (shouldn't happen — install ships the defaults).
 func brandingLogoURL(ctx context.Context, variant string) string {
+	srcScope, err := filesafe.NewScope("system", "system", []string{panelBrandingDir})
+	if err != nil {
+		return ""
+	}
+	dstScope, err := filesafe.NewScope("system", "system", []string{webmailPublicBranding})
+	if err != nil {
+		return ""
+	}
 	// Operator logo: /var/lib/jabali-panel/branding/{variant}.{svg,png}
 	for _, ext := range []string{".svg", ".png"} {
-		src := filepath.Join(panelBrandingDir, variant+ext)
-		if _, err := os.Stat(src); err == nil {
+		srcName := variant + ext
+		// Nonblocking open lets the regular-file check skip a FIFO without hanging.
+		f, openErr := srcScope.OpenInScope(filepath.Join(panelBrandingDir, srcName), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if openErr == nil {
+			info, statErr := f.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				_ = f.Close()
+				continue
+			}
+			b, readErr := io.ReadAll(io.LimitReader(f, 4<<20+1))
+			_ = f.Close()
+			if readErr != nil || len(b) > 4<<20 {
+				continue
+			}
 			dst := filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+ext)
-			if err := copyBrandingFile(src, dst); err == nil {
+			if err := copyBrandingFile(dstScope, dst, variant, ext, b); err == nil {
 				// Remove a stale copy at the other extension.
 				other := ".png"
 				if ext == ".png" {
 					other = ".svg"
 				}
-				_ = os.Remove(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+other))
+				_ = dstScope.RemoveInScope(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+other), false)
 				return "/branding/jabali-brand-" + variant + ext
 			}
 		}
 	}
 	// No operator logo → jabali default (shipped by install_bulwark). Drop
 	// any stale operator copy so a cleared logo reverts cleanly.
-	_ = os.Remove(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+".svg"))
-	_ = os.Remove(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+".png"))
+	_ = dstScope.RemoveInScope(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+".svg"), false)
+	_ = dstScope.RemoveInScope(filepath.Join(webmailPublicBranding, "jabali-brand-"+variant+".png"), false)
 	def := filepath.Join(webmailPublicBranding, "jabali-mail-"+variant+".svg")
-	if _, err := os.Stat(def); err == nil {
+	defaultFile, err := dstScope.OpenInScope(def, os.O_RDONLY, 0)
+	if err == nil {
+		_ = defaultFile.Close()
 		return "/branding/jabali-mail-" + variant + ".svg"
 	}
 	return ""
 }
 
-func copyBrandingFile(src, dst string) error {
-	b, err := os.ReadFile(src)
+func copyBrandingFile(scope *filesafe.Scope, dst, variant, ext string, b []byte) (retErr error) {
+	tmpID := make([]byte, 4)
+	if _, err := rand.Read(tmpID); err != nil {
+		return fmt.Errorf("generate branding temp name: %w", err)
+	}
+	tmpName := ".jabali-brand-" + variant + ext + "." + hex.EncodeToString(tmpID) + ".tmp"
+	tmpPath := filepath.Join(webmailPublicBranding, tmpName)
+	f, err := scope.CreateExclInScope(tmpPath, 0o644)
 	if err != nil {
-		return err
+		return fmt.Errorf("create branding temp file: %w", err)
 	}
-	if err := os.WriteFile(dst, b, 0o644); err != nil {
-		return err
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+		if retErr != nil {
+			_ = scope.RemoveInScope(tmpPath, false)
+		}
+	}()
+	if _, err := f.Write(b); err != nil {
+		return fmt.Errorf("write branding temp file: %w", err)
 	}
-	if u, err := user.Lookup("jabali-webmail"); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		_ = os.Chown(dst, uid, gid)
+	if u, err := webmailBrandingLookupUser(); err == nil {
+		uid, convErr := strconv.Atoi(u.Uid)
+		if convErr != nil {
+			return fmt.Errorf("parse webmail uid: %w", convErr)
+		}
+		gid, convErr := strconv.Atoi(u.Gid)
+		if convErr != nil {
+			return fmt.Errorf("parse webmail gid: %w", convErr)
+		}
+		if err := f.Chown(uid, gid); err != nil {
+			return fmt.Errorf("chown branding descriptor: %w", err)
+		}
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return fmt.Errorf("chmod branding descriptor: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		f = nil
+		return fmt.Errorf("close branding temp file: %w", err)
+	}
+	f = nil
+	if err := scope.RenameInScope(tmpPath, dst); err != nil {
+		return fmt.Errorf("rename branding file: %w", err)
 	}
 	return nil
 }
