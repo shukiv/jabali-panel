@@ -84,9 +84,43 @@ func (r *Reconciler) takeOverChildren(ctx context.Context, parent *models.DNSZon
 			r.log.Warn("dns parent zone: remove the subdomain's own zone failed", "zone", name, "err", err)
 			continue
 		}
+		r.ledger.stamp(PhaseDNSZone, k.Zone.ID, inParentHash(parent.ID), time.Now().UTC())
 		pid := parent.ID
 		if err := r.dnsZones.SetPublishedIn(ctx, k.Zone.ID, &pid); err != nil {
 			r.log.Error("dns parent zone: record published-in failed", "zone", name, "err", err)
 		}
 	}
+}
+
+// inParentHash is the ledger fingerprint of a zone that rides in a parent's
+// push: constant, so only the audit interval re-applies it.
+func inParentHash(parentZoneID string) string { return "in-parent:" + parentZoneID }
+
+// removeMergedOwnZone deletes a merged child's own PowerDNS zone again on the
+// audit cadence. The ACME hook is another process, outside the zone lock: it
+// can push the child's own zone after the takeover, and a more specific zone
+// hides every later change made through the parent. An absent zone is fine.
+func (r *Reconciler) removeMergedOwnZone(ctx context.Context, zone *models.DNSZone, dec dnsparent.Decision) {
+	if dec.TargetZone == nil {
+		return
+	}
+	hash := inParentHash(dec.TargetZone.ID)
+	now := time.Now().UTC()
+	d := r.phaseDecide(ctx, PhaseDNSZone, zone.ID, hash, now, false)
+	if d == decisionSkip {
+		return
+	}
+	name, ok := dnscompile.NormalizeName(zone.Name)
+	if !ok {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := r.agent.Call(cctx, "dns.zone.delete", map[string]string{"zone": name}); err != nil {
+		r.log.Warn("dns parent zone: remove the merged subdomain's own zone failed", "zone", name, "err", err)
+		r.phaseFailed(ctx, PhaseDNSZone)
+		r.ledger.forget(PhaseDNSZone, zone.ID) // retry on the next pass
+		return
+	}
+	r.phaseApplied(ctx, PhaseDNSZone, zone.ID, hash, now, d)
 }

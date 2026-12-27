@@ -3632,7 +3632,11 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	}
 	zone.PublishedInZoneID = fresh.PublishedInZoneID
 	if zone.PublishedInZoneID != nil && dec.Status == dnsparent.StatusMerged {
-		return // its records ride in the parent's push
+		// Its records ride in the parent's push. Ask for the parent's pass so
+		// an edit goes live now; the parent's pass never schedules children.
+		r.Schedule(dec.TargetDomain.ID)
+		r.removeMergedOwnZone(ctx, zone, dec)
+		return
 	}
 	compiled, kids, err := dnsparent.MergeChildren(ctx, deps, zone, compiled, srv)
 	if err != nil {
