@@ -25,6 +25,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -273,6 +274,48 @@ type DeleteDeps struct {
 	// leaves it false so a large home does not hold the HTTP request past its
 	// write timeout.
 	SyncOSTeardown bool
+	// BackupSchedules lets the delete disable an account backup schedule whose
+	// last listed account is being deleted: an empty list means "every
+	// account", so leaving it enabled would back up every tenant. Optional:
+	// nil skips the step.
+	BackupSchedules repository.BackupScheduleRepository
+	// Notify tells the admins about each schedule that was disabled. Optional.
+	Notify ScheduleNotifier
+}
+
+// ScheduleNotifier publishes a notification (notifications.Queue satisfies it).
+type ScheduleNotifier interface {
+	Publish(ctx context.Context, env notifications.Envelope) (string, error)
+}
+
+// disableSchedulesOfLastAccount disables the account backup schedules that
+// list only this user, before the row (and with it the list entry) goes. A
+// failure stops the delete: an enabled schedule with an empty list backs up
+// every tenant.
+func disableSchedulesOfLastAccount(ctx context.Context, d Deps, dd DeleteDeps, userID string) error {
+	if dd.BackupSchedules == nil {
+		return nil
+	}
+	disabled, err := dd.BackupSchedules.DisableAccountSchedulesOfLastUser(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("%w: disable the backup schedules of the account: %v", ErrInternal, err)
+	}
+	for _, s := range disabled {
+		logWarn(d, "backup schedule disabled: its last account is being deleted", "schedule_id", s.ID, "user_id", userID)
+		if dd.Notify == nil {
+			continue
+		}
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, _ = dd.Notify.Publish(nctx, notifications.Envelope{
+			EventKind: "backup.fail",
+			Severity:  "error",
+			Title:     "Backup schedule disabled",
+			Body: fmt.Sprintf("The account backup schedule %q (%s) was disabled because its last account was deleted; edit it to choose accounts or delete it.",
+				s.CronExpr, s.ID),
+		})
+		cancel()
+	}
+	return nil
 }
 
 // OSTeardownError means the OS account could not be removed. It is returned
@@ -520,6 +563,12 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	wasContained, tombstone, cErr := containmentForDelete(ctx, d, dd, target)
 	if cErr != nil {
 		return cErr
+	}
+
+	// Before anything is torn down: a schedule that lists only this account
+	// must not be left enabled with an empty list ("every account").
+	if err := disableSchedulesOfLastAccount(ctx, d, dd, target.ID); err != nil {
+		return err
 	}
 
 	// The reseller's own packages go first, before any teardown below: their
@@ -892,6 +941,14 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		if err := d.Resellers.DeleteOwnedPackages(ctx, target.ID); err != nil {
 			return fmt.Errorf("delete the packages of %q: %w", usernameOf(target), mapOwnedPackagesErr(err, target))
 		}
+	}
+
+	// Again, right before the row goes: the teardown above is slow, and a
+	// concurrent delete of the schedule's other account may have run its own
+	// check while this account was still listed. Only newly disabled
+	// schedules are reported, so nothing is notified twice.
+	if err := disableSchedulesOfLastAccount(ctx, d, dd, id); err != nil {
+		return err
 	}
 
 	if !dd.SyncOSTeardown && username != "" && target.LinuxUID != nil {

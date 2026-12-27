@@ -634,6 +634,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				BackupJobs:  automationBackupJobs(deps.DB),
 				BackupDests: automationBackupDests(deps.DB),
 				Notify:      automationNotifier(deps.NotificationQueue),
+				// The delete cascade disables a schedule left with no account.
+				BackupSchedules: deps.BackupSchedules,
 				// ADR-0164 billing endpoints: account lifecycle shares the
 				// userops write path with the GUI handlers; usage reads stay
 				// snapshot/bw_daily-only (never the agent).
@@ -914,6 +916,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				}
 			}
 			userCfg := api.UserHandlerConfig{
+				BackupSchedules: deps.BackupSchedules,
+				Notify:          automationNotifier(deps.NotificationQueue),
 				Containment:     containDeps,
 				Recorder:        deps.AuditRecorder,
 				AppSecSync:      appsecops.HostSync(wafDeps),

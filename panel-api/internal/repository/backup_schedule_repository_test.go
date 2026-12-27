@@ -275,3 +275,29 @@ func TestBackupSchedule_Updates_PersistKeepWithinDays(t *testing.T) {
 	require.NoError(t, repo2.UpdateWithMemberships(context.Background(), s, nil, nil))
 	require.NoError(t, mock2.ExpectationsWereMet())
 }
+
+// Deleting the last account of an admin account schedule disables the schedule
+// in one transaction: the select keys on "this user is listed and nobody else
+// is", then each hit is switched off.
+func TestBackupSchedule_DisableAccountSchedulesOfLastUser_DisablesTheSoleMemberSchedule(t *testing.T) {
+	db, mock, raw := newMockBackupDB(t)
+	defer raw.Close()
+	repo := NewBackupScheduleRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `backup_schedules` WHERE \\(kind = \\? AND user_id IS NULL AND enabled = \\?\\) AND id IN \\(SELECT schedule_id FROM backup_schedule_users WHERE user_id = \\?\\) AND id NOT IN \\(SELECT schedule_id FROM backup_schedule_users WHERE user_id <> \\?\\)").
+		WithArgs(models.BackupScheduleKindAccount, true, "01J5USER0000000000000000A", "01J5USER0000000000000000A").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "cron_expr", "enabled"}).
+			AddRow("01J5SCHED0000000000000000A", models.BackupScheduleKindAccount, "0 2 * * *", true))
+	mock.ExpectExec("UPDATE `backup_schedules` SET `enabled`=\\?,`updated_at`=\\? WHERE id = \\?").
+		WithArgs(false, sqlmock.AnyArg(), "01J5SCHED0000000000000000A").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	got, err := repo.DisableAccountSchedulesOfLastUser(context.Background(), "01J5USER0000000000000000A")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "01J5SCHED0000000000000000A", got[0].ID)
+	require.False(t, got[0].Enabled)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
