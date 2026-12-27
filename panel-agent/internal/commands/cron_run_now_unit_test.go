@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -76,9 +77,13 @@ func (f *cronExecFake) install(t *testing.T) {
 func (f *cronExecFake) ran(name, arg string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// name is matched by base name at any position of the argv, so a command
+	// wrapped in systemd-run --scope ... -- /usr/sbin/runuser still counts.
 	for _, c := range f.calls {
-		if c[0] == name && (arg == "" || argsHave(c[1:], arg)) {
-			return true
+		for i, a := range c {
+			if filepath.Base(a) == name && (arg == "" || argsHave(c[i+1:], arg)) {
+				return true
+			}
 		}
 	}
 	return false
