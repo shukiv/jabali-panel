@@ -77,7 +77,7 @@ jabali admin purge-orphan-identities --username <name> --apply
 
 On a user's overview, **Make reseller** grants a hosting account the ability to manage customer accounts. Set account, disk and bandwidth totals there; allocated values show the current customers' use. Attach and package changes check these totals before they are saved, so a reseller cannot oversell its allocation. Packages with unlimited disk or bandwidth cannot be offered to reseller customers.
 
-Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place.
+Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place. Attaching or detaching an account revokes all of its API tokens, and the account owner gets a notice.
 
 A reseller can make its own packages from its allowed packages. Each one starts as a copy of an allowed package and can only be lower: less disk, fewer domains, a feature switched off. These packages are listed on the reseller card, read-only. They do not show in Hosting Packages.
 

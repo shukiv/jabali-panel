@@ -27,6 +27,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
@@ -35,6 +36,12 @@ import (
 // One method — Call — keeps tests trivial.
 type AgentCaller interface {
 	Call(ctx context.Context, method string, params any) (json.RawMessage, error)
+}
+
+// OwnerChangeNotifier is the slice of notifications.Queue the owner-change
+// notice needs.
+type OwnerChangeNotifier interface {
+	Publish(ctx context.Context, env notifications.Envelope) (string, error)
 }
 
 // MailCredentialSweeper is the slice of mailcreds.Sweeper Suspend needs.
@@ -127,6 +134,9 @@ type Deps struct {
 	// and database accounts (suspendops). Suspend and Unsuspend report a
 	// warning when it is nil; the reconciler still converges them.
 	Suspension *suspendops.Deps
+	// Notify delivers the notice to a customer whose owner changed. Optional:
+	// nil skips the notice (the tokens are revoked either way).
+	Notify OwnerChangeNotifier
 }
 
 // CreateInput is the shared input shape. Both callers (REST + the

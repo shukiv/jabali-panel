@@ -108,3 +108,13 @@ func (r *userAPITokenRepo) BumpLastUsed(ctx context.Context, id, ip string, at t
 		Where("id = ?", id).
 		Updates(upd).Error
 }
+
+// revokeAllTokensForUser revokes every live API token of one account in a
+// single statement. The reseller repository runs it inside the transaction
+// that changes the account's owner, so the owner change and the revoke
+// succeed or fail together.
+func revokeAllTokensForUser(tx *gorm.DB, userID string, at time.Time) error {
+	return tx.Model(&models.UserAPIToken{}).
+		Where("user_id = ? AND revoked_at IS NULL", userID).
+		Update("revoked_at", at.UTC()).Error
+}

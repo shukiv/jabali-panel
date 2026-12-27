@@ -128,6 +128,7 @@ var tenantRelevantEventKinds = map[string]bool{
 	"docker_app.removed_from_package": true,
 	// An account's webmail branding that is too large to apply (its owner is told).
 	"webmail.branding.too_large": true,
+	"account.api_tokens.revoked": true,
 }
 
 // Per-user anti-abuse limits (JAB-171 phase 4c). Consts, not admin-configurable

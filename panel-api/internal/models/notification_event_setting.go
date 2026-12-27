@@ -470,6 +470,13 @@ var AllNotificationEventKinds = []NotificationEventKindMeta{
 		DefaultOn:   true,
 	},
 	{
+		Kind:        "account.api_tokens.revoked",
+		Label:       "API tokens revoked (owner change)",
+		Description: "An account's API tokens were revoked because the account moved to a different owner (attached to or detached from a reseller).",
+		Severity:    "warning",
+		DefaultOn:   true,
+	},
+	{
 		Kind:        "db.admin.config_apply_failed_unrecoverable",
 		Label:       "Database config rejected",
 		Description: "A database configuration change failed to apply and could not be recovered. Action required.",

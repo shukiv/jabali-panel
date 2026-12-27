@@ -90,3 +90,62 @@ func TestMeAPITokensCreateScopes(t *testing.T) {
 		})
 	}
 }
+
+type ownedTokenRepo struct {
+	fakeMeAPITokenRepo
+	revoked int
+}
+
+func (*ownedTokenRepo) FindByID(_ context.Context, id string) (*models.UserAPIToken, error) {
+	return &models.UserAPIToken{ID: id, UserID: "cust"}, nil
+}
+func (r *ownedTokenRepo) Revoke(context.Context, string, time.Time) error {
+	r.revoked++
+	return nil
+}
+
+func TestMeAPITokensActAs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	reseller := &auth.AccessClaims{UserID: "cust", ImpersonatedBy: "rs1"}
+	admin := &auth.AccessClaims{UserID: "cust", ImpersonatedBy: "ad1", ImpersonatorIsAdmin: true}
+	owner := &auth.AccessClaims{UserID: "cust"}
+	cases := []struct {
+		name       string
+		claims     *auth.AccessClaims
+		method     string
+		path       string
+		wantStatus int
+		wantErr    string
+	}{
+		{"reseller create", reseller, http.MethodPost, "/api/v1/me/api-tokens", 403, "act_as_cannot_manage_tokens"},
+		{"reseller revoke", reseller, http.MethodDelete, "/api/v1/me/api-tokens/t1", 403, "act_as_cannot_manage_tokens"},
+		{"reseller list", reseller, http.MethodGet, "/api/v1/me/api-tokens", 200, ""},
+		{"admin create", admin, http.MethodPost, "/api/v1/me/api-tokens", 201, ""},
+		{"owner create", owner, http.MethodPost, "/api/v1/me/api-tokens", 201, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &ownedTokenRepo{}
+			r := gin.New()
+			r.Use(func(c *gin.Context) { ginctx.SetClaims(c, tc.claims); c.Next() })
+			RegisterMeAPITokensRoutes(r.Group("/api/v1"), MeAPITokensConfig{Tokens: repo})
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"name":"t","full_access":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(w, req)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantErr != "" {
+				var got map[string]any
+				_ = json.Unmarshal(w.Body.Bytes(), &got)
+				if got["error"] != tc.wantErr {
+					t.Errorf("error = %v, want %q", got["error"], tc.wantErr)
+				}
+				if repo.revoked != 0 || repo.created != nil {
+					t.Error("token state changed during act-as")
+				}
+			}
+		})
+	}
+}

@@ -17,6 +17,7 @@ than ten minutes to remember how, it's runbook-worthy.
 | [hotfix-release.md](hotfix-release.md) | A fix must reach stable servers before the monthly promotion: hotfix branch, prebuilt release, promote, merge back, changelog entry. |
 | [host-tests.md](host-tests.md) | Before every move of `stable`: run the agent tests CI skips (real accounts, units, root) on a throwaway test server and read every FAIL. |
 | [m49-audit-log.md](m49-audit-log.md) | Audit-log integrity verify / a chain break, unsealed-backlog recovery, retention pruning, incident querying (M49 / ADR-0106). |
+| [reseller-customer-move.md](reseller-customer-move.md) | A customer moved between owners (attach/detach): API tokens are revoked on their own; review its SSH keys, FTP accounts and cron jobs by hand. |
 | [stalwart-1.0-migration.md](stalwart-1.0-migration.md) | A host's mail moves from Stalwart 0.16 to 1.0 at `jabali update`: checking it, a migration that stopped, rollback, removing the 0.16 copy (ADR-0179). |
 
 ## Runbook template
