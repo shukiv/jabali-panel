@@ -226,7 +226,7 @@ func TestImportDNS_SkipsZoneHostedElsewhere(t *testing.T) {
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{}}
 	recs := &fakeDNSRecordRepo{}
 
-	res, err := ImportDNS(context.Background(), zones, recs, repo, parsed, "203.0.113.9", 0)
+	res, err := ImportDNS(context.Background(), zones, recs, repo, testUser, parsed, "203.0.113.9", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestImportDNS_CustomMailKeepsSourceMailRecords(t *testing.T) {
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
 	recs := &fakeDNSRecordRepo{}
 
-	if _, err := ImportDNS(context.Background(), zones, recs, repo, parsed, "203.0.113.9", 0); err != nil {
+	if _, err := ImportDNS(context.Background(), zones, recs, repo, testUser, parsed, "203.0.113.9", 0); err != nil {
 		t.Fatal(err)
 	}
 	got := createdNames(recs)
@@ -268,7 +268,7 @@ func TestImportDNS_JabaliMailStillDropsSourceMailRecords(t *testing.T) {
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
 	recs := &fakeDNSRecordRepo{}
 
-	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), parsed, "203.0.113.9", 0); err != nil {
+	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), testUser, parsed, "203.0.113.9", 0); err != nil {
 		t.Fatal(err)
 	}
 	got := createdNames(recs)
