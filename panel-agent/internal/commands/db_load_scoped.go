@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -49,7 +50,7 @@ import (
 // scopedRestoreOSUser is the OS account the mariadb client runs as.
 const scopedRestoreOSUser = "nobody"
 
-// definerClauseRegex matches ` DEFINER=`user`@`host`` including the
+// definerClauseRegex matches ` DEFINER=`user`@`host“ including the
 // versioned-comment form mysqldump/mariadb-dump emit for triggers
 // (/*!50017 DEFINER=... */). Case-insensitive: dumps write it
 // upper-case, hand-made dumps may not.
@@ -146,9 +147,12 @@ func mariadbRoot(ctx context.Context, stmt string) error {
 	return nil
 }
 
+// Tests inspect the prepared client before running a stub as the test user.
+var runScopedMariaDB = (*exec.Cmd).CombinedOutput
+
 // loadMariaDBDumpScoped streams dump into dbName through the db-scoped
-// shadow account as an unprivileged OS user. dbName must already be
-// validated by the caller (the dbRestoreNameRegex shape) — it is
+// shadow account as an unprivileged OS user. The caller must validate
+// dbName with dbRestoreNameRegex or refreshDBNameRE before it is
 // interpolated into the GRANT statement and the shadow account name.
 // The target database must exist; the callers' reset/create preludes
 // handle that.
@@ -195,7 +199,7 @@ func loadMariaDBDumpScoped(ctx context.Context, dbName string, dump io.Reader) e
 	cmd.Env = append(os.Environ(), "MYSQL_PWD="+pwd)
 	cmd.Stdin = newDefinerRewritingReader(dump, shadow)
 
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := runScopedMariaDB(cmd); err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
