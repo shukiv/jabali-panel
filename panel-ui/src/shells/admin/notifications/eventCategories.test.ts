@@ -83,6 +83,7 @@ const CATALOG_KINDS = [
   "automation.domain.created",
   "automation.domain.suspended",
   "automation.domain.unsuspended",
+  "webmail.branding.too_large",
 ];
 
 const CATEGORY_IDS = new Set(EVENT_CATEGORY_ORDER.map((c) => c.id));

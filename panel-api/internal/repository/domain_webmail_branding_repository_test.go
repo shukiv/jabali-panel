@@ -43,15 +43,15 @@ func TestWebmailBranding_ListAllSaysWhatApplies(t *testing.T) {
 	defer raw.Close()
 	repo := repository.NewDomainWebmailBrandingRepository(gdb)
 
-	mock.ExpectQuery("SELECT b\\.\\*, d\\.name AS domain_name, " +
+	mock.ExpectQuery("SELECT b\\.\\*, d\\.name AS domain_name, d\\.user_id AS user_id, " +
 		"\\(b\\.set_by_admin = 1 OR COALESCE\\(p\\.webmail_branding_enabled, 0\\) = 1\\) AS applies " +
 		"FROM domain_webmail_branding AS b " +
 		"JOIN domains d ON d\\.id = b\\.domain_id " +
 		"JOIN users u ON u\\.id = d\\.user_id " +
 		"LEFT JOIN hosting_packages p ON p\\.id = u\\.package_id ORDER BY d\\.name").
-		WillReturnRows(sqlmock.NewRows([]string{"domain_id", "app_name", "logo_light", "set_by_admin", "domain_name", "applies"}).
-			AddRow("dom1", "A Mail", "aaaaaaaaaaaa", false, "a.com", true).
-			AddRow("dom2", "B Mail", "", false, "b.com", false))
+		WillReturnRows(sqlmock.NewRows([]string{"domain_id", "app_name", "logo_light", "set_by_admin", "domain_name", "user_id", "applies"}).
+			AddRow("dom1", "A Mail", "aaaaaaaaaaaa", false, "a.com", "owner1", true).
+			AddRow("dom2", "B Mail", "", false, "b.com", "owner2", false))
 
 	rows, err := repo.ListAll(context.Background())
 	require.NoError(t, err)
@@ -60,6 +60,8 @@ func TestWebmailBranding_ListAllSaysWhatApplies(t *testing.T) {
 	require.Equal(t, "A Mail", rows[0].AppName)
 	require.Equal(t, "aaaaaaaaaaaa", rows[0].LogoLight)
 	require.Equal(t, "a.com", rows[0].DomainName)
+	require.Equal(t, "owner1", rows[0].UserID)
+	require.Equal(t, "owner2", rows[1].UserID)
 	require.True(t, rows[0].Applies)
 	require.False(t, rows[1].Applies)
 	require.NoError(t, mock.ExpectationsWereMet())

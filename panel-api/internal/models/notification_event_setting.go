@@ -31,6 +31,13 @@ type NotificationEventKindMeta struct {
 // up new kinds with their declared default on next boot.
 var AllNotificationEventKinds = []NotificationEventKindMeta{
 	{
+		Kind:        "webmail.branding.too_large",
+		Label:       "Webmail branding too large",
+		Description: "Webmail's branding is too large to apply: the branding of the largest accounts is left out until it fits. The account owners and the administrator are told once.",
+		Severity:    "warning",
+		DefaultOn:   true,
+	},
+	{
 		Kind:        "cert.renew.fail",
 		Label:       "SSL renewal failed",
 		Description: "ACME renewal failed — issued via panel certbot. Action usually required.",

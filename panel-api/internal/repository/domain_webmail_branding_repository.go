@@ -19,8 +19,8 @@ type DomainWebmailBrandingRepository interface {
 	Put(ctx context.Context, row *models.DomainWebmailBranding) error
 	// Delete removes the domain's branding. No branding is not an error.
 	Delete(ctx context.Context, domainID string) error
-	// ListAll returns every domain's branding with the domain's name and
-	// whether it applies, by domain name.
+	// ListAll returns every domain's branding with the domain's name, its
+	// owner's id and whether it applies, by domain name.
 	ListAll(ctx context.Context) ([]WebmailBrandingRow, error)
 	// ListByDomainIDs returns the branding of those of the domains that
 	// have one, for an account's backup.
@@ -33,7 +33,9 @@ type DomainWebmailBrandingRepository interface {
 type WebmailBrandingRow struct {
 	models.DomainWebmailBranding
 	DomainName string `gorm:"column:domain_name"`
-	Applies    bool   `gorm:"column:applies"`
+	// UserID is the id of the domain's owner.
+	UserID  string `gorm:"column:user_id"`
+	Applies bool   `gorm:"column:applies"`
 }
 
 type domainWebmailBrandingRepo struct{ db *gorm.DB }
@@ -73,7 +75,7 @@ func (r *domainWebmailBrandingRepo) ListAll(ctx context.Context) ([]WebmailBrand
 	var rows []WebmailBrandingRow
 	err := r.db.WithContext(ctx).
 		Table("domain_webmail_branding AS b").
-		Select("b.*, d.name AS domain_name, " +
+		Select("b.*, d.name AS domain_name, d.user_id AS user_id, " +
 			"(b.set_by_admin = 1 OR COALESCE(p.webmail_branding_enabled, 0) = 1) AS applies").
 		Joins("JOIN domains d ON d.id = b.domain_id").
 		Joins("JOIN users u ON u.id = d.user_id").

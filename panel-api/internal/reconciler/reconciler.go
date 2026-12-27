@@ -337,6 +337,13 @@ type Reconciler struct {
 	webmailBrandingSentKey   string
 	webmailBrandingRetryAt   time.Time
 	webmailBrandingAfterFunc func(time.Duration, func())
+	// webmailBrandingNoticed holds the notices already sent while their
+	// cause lasts ("user:<id>", "admin"), webmailBrandingRefused whether the
+	// agent refused the last send as too large; webmailBrandingPublish
+	// (tests) replaces the notification queue.
+	webmailBrandingNoticed map[string]bool
+	webmailBrandingRefused bool
+	webmailBrandingPublish func(context.Context, notifications.Envelope) error
 	// M18 — hosting packages + per-user overrides + /home mount path.
 	packages       repository.PackageRepository
 	limitOverrides repository.UserLimitOverrideRepository
