@@ -314,6 +314,10 @@ type Reconciler struct {
 	// Cleared on process restart, so a `jabali update` re-converges every
 	// installed app's snippet exactly once.
 	logrotateEnsured sync.Map
+	// sshKeysRefusal remembers, per user, the last authorized_keys refusal the
+	// agent reported (oversize or non-regular file) so the every-tick pass warns
+	// once per distinct refusal instead of on every tick. Cleared on success.
+	sshKeysRefusal sync.Map
 	// logScanned tracks docker apps whose log dirs the reconciler has scanned
 	// for unmanaged/oversized growth this panel-api lifetime (JAB-121 phase 3).
 	logScanned sync.Map

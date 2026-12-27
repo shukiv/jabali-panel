@@ -191,9 +191,12 @@ func filesIngestHandler(ctx context.Context, params json.RawMessage) (any, error
 // re-resolution). chown is where an over-quota target surfaces EDQUOT — it is
 // classified so panel-api returns a clear 'quota exceeded' instead of 500.
 func finalizeIngest(scope *filesafe.Scope, dst string, uid, gid int, expectedDev, expectedIno uint64) (int64, *agentwire.AgentError) {
-	f, err := scope.OpenInScope(dst, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openRegularInScope(scope, dst, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		_ = scope.RemoveInScope(dst, false)
+		if aerr := notRegularAgentErr(err); aerr != nil {
+			return 0, aerr
+		}
 		return 0, classifyFSWriteErr("reopen_ingest", err)
 	}
 	defer f.Close()

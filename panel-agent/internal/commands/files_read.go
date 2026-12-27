@@ -115,8 +115,13 @@ func filesReadHandler(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 
 	// Open file safely (O_RDONLY), escape-proof.
-	file, err := scope.OpenInScope(cleanPath, os.O_RDONLY, 0)
+	file, err := openRegularInScope(scope, cleanPath, os.O_RDONLY, 0)
 	if err != nil {
+		// A directory keeps its typed error (GH #756); a FIFO or device is
+		// refused without ever blocking on the open.
+		if aerr := notRegularAgentErr(err); aerr != nil {
+			return nil, aerr
+		}
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to open file: %v", err),

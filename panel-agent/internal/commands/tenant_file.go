@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
@@ -62,6 +64,53 @@ func removeInTenantHome(ctx context.Context, all bool, paths ...string) {
 	}
 }
 
+// errNotRegular and errIsDirectory report that a tenant path is not a regular
+// file. They are returned (wrapped) by openRegularInScope.
+var (
+	errNotRegular  = errors.New("not a regular file")
+	errIsDirectory = errors.New("is a directory")
+)
+
+// openRegularInScope opens path through scope with flags plus O_NONBLOCK, so
+// opening a FIFO a tenant planted there returns at once instead of pinning the
+// caller, then fstats the descriptor and refuses anything that is not a regular
+// file (the descriptor is closed on refusal). Symlink handling is the scope's:
+// callers that must not follow a leaf link pass O_NOFOLLOW themselves. A FIFO
+// opened for writing with no reader fails with ENXIO before the fstat.
+func openRegularInScope(scope *filesafe.Scope, path string, flags int, perm os.FileMode) (*os.File, error) {
+	f, err := scope.OpenInScope(path, flags|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if fi.IsDir() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", path, errIsDirectory)
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", path, errNotRegular)
+	}
+	return f, nil
+}
+
+// notRegularAgentErr maps a refusal from openRegularInScope (or the ENXIO of a
+// write-open on a reader-less FIFO) to a typed agent error, or nil when err is
+// some other failure the caller classifies itself.
+func notRegularAgentErr(err error) *agentwire.AgentError {
+	switch {
+	case errors.Is(err, errIsDirectory):
+		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "path is a directory"}
+	case errors.Is(err, errNotRegular), errors.Is(err, syscall.ENXIO):
+		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "path is not a regular file"}
+	}
+	return nil
+}
+
 // tenantReadMax caps a root-side read of a tenant-controlled file. Version and
 // config probes never need more.
 const tenantReadMax = 1 << 20
@@ -74,18 +123,11 @@ func readTenantRegular(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := scope.OpenInScope(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := openRegularInScope(scope, path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
 	b, err := io.ReadAll(io.LimitReader(f, tenantReadMax+1))
 	if err != nil {
 		return nil, err

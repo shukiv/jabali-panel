@@ -138,8 +138,15 @@ func runExtract(ctx context.Context, p filesExtractParams, job *fileJob) (any, e
 	// followed a tenant-planted PARENT symlink, letting a tenant read another
 	// tenant's / root's archive. OpenInScope (RESOLVE_BENEATH) cannot be
 	// redirected out of the docroot.
-	f, err := scope.OpenInScope(cleanArchive, os.O_RDONLY, 0)
+	f, err := openRegularInScope(scope, cleanArchive, os.O_RDONLY, 0)
 	if err != nil {
+		// A directory keeps the InvalidArgument it always got for a bad archive.
+		if errors.Is(err, errIsDirectory) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "archive path is a directory"}
+		}
+		if aerr := notRegularAgentErr(err); aerr != nil {
+			return nil, aerr
+		}
 		return nil, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: fmt.Sprintf("failed to open archive: %v", err)}
 	}
 	defer f.Close()

@@ -514,11 +514,15 @@ func (s *Scope) CopyTreeInScopeProgress(ctx context.Context, srcPath, dstPath st
 		return n, cerr
 
 	case srcInfo.Mode.IsRegular():
-		in, err := s.OpenInScope(srcPath, os.O_RDONLY, 0)
+		in, err := s.OpenInScope(srcPath, os.O_RDONLY|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return 0, err
 		}
 		defer in.Close()
+		// Swapped to a fifo/device after the stat: nothing to copy.
+		if fi, serr := in.Stat(); serr != nil || !fi.Mode().IsRegular() {
+			return 0, serr
+		}
 		ofd, err := unix.Openat(int(dstParent.Fd()), dstLeaf, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(srcInfo.Mode.Perm()))
 		if err != nil {
 			return 0, err
@@ -621,12 +625,16 @@ func copyEntryAt(ctx context.Context, srcFd, dstFd int, name string, li LeafInfo
 
 // copyRegularAt copies a regular file `name` from srcFd to dstFd via openat.
 func copyRegularAt(srcFd, dstFd int, name string, perm os.FileMode, uid, gid int, onBytes func(int64)) (int64, error) {
-	ifd, err := unix.Openat(srcFd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	ifd, err := unix.Openat(srcFd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return 0, err
 	}
 	in := os.NewFile(uintptr(ifd), name)
 	defer in.Close()
+	// Swapped to a fifo/device after the stat: nothing to copy.
+	if fi, serr := in.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		return 0, serr
+	}
 	ofd, err := unix.Openat(dstFd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm))
 	if err != nil {
 		return 0, err
