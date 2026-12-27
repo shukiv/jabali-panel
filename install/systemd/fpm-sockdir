@@ -1,0 +1,40 @@
+#!/bin/bash
+# jabali FPM socket dir: ExecStartPre of jabali-fpm@<pool>.socket, run as root
+# before systemd binds the pool's sockets.
+#
+# Makes /run/php/jabali-<pool> a real root:www-data 0750 directory. nginx
+# (www-data) traverses it to reach the sockets; nobody else can enter it, and
+# only root writes in it. systemd binds the sockets by path, so the directory
+# has to be this one before the bind.
+#
+# What is at the path is never followed: a link or any other non-directory is
+# removed, and a directory not owned by root (a pool's directory from before
+# its sockets moved to systemd) is moved aside inside /run/php and removed.
+set -euo pipefail
+
+slug="${1:?usage: fpm-sockdir <pool>}"
+if [[ ! "$slug" =~ ^[a-z][a-z0-9_.-]{0,79}$ || "$slug" == *..* ]]; then
+  echo "fpm-sockdir: invalid pool name '$slug'" >&2
+  exit 1
+fi
+
+# /run is root-owned, so this path can't be redirected.
+install -d -m 0755 -o root -g root /run/php
+
+dir="/run/php/jabali-${slug}"
+
+# Leftovers of an earlier start that could not be removed then.
+for old in "/run/php/.jabali-${slug}.old."*; do
+  [[ -e "$old" || -L "$old" ]] || continue
+  rm -rf --one-file-system -- "$old" || true
+done
+
+if [[ -L "$dir" || ( -e "$dir" && ! -d "$dir" ) ]]; then
+  rm -f -- "$dir"
+elif [[ -d "$dir" && "$(stat -c %u -- "$dir")" != 0 ]]; then
+  old=$(mktemp -u "/run/php/.jabali-${slug}.old.XXXXXX")
+  mv -T -- "$dir" "$old"
+  rm -rf --one-file-system -- "$old" || echo "fpm-sockdir: could not remove $old; removed on the next start" >&2
+fi
+
+install -d -m 0750 -o root -g www-data "$dir"

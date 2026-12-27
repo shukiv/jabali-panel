@@ -23,7 +23,9 @@
 #   7. fpm-pre-start makes /run/php root:root 0755 before it touches anything
 #      under /run/php (the php-fpm packages' tmpfiles entry makes it
 #      www-data-owned at boot and on each package upgrade).
-#   8. fpm-pre-start's runtime dir block, run against a temp root: an entry
+#   8. fpm-pre-start's runtime dir block for a pool without sockets.conf
+#      (the branch that makes the directory the pool user's), run against a
+#      temp root: an entry
 #      at /run/php/jabali-<user> that is a symlink or a file is removed, not
 #      followed (the link's target keeps its contents), and a real directory
 #      is created in its place. A directory owned by neither root nor the
@@ -134,10 +136,16 @@ elif [[ -n "$first_under" && "$first_under" -lt "$runphp_line" ]]; then
 fi
 
 # 8. The runtime dir block, run against a temp root.
-block=$(awk '$0 == "userrundir=\"/run/php/jabali-${user}\"" {p=1} p {print} p && $0 == "mkdir -p \"$userrundir\"" {exit}' "$pre")
-if [[ -z "$block" || "$block" != *'mkdir -p "$userrundir"' ]]; then
+# The block runs in the branch for a pool without sockets.conf, indented:
+# cut it from its first test of the path to its mkdir, and set userrundir
+# the way the script does.
+block_start='if [[ -L "$userrundir" || ( -e "$userrundir" && ! -d "$userrundir" ) ]]; then'
+block=$(awk -v start="$block_start" '{ line = $0; sub(/^[[:space:]]+/, "", line) } line == start {p=1} p {print} p && line == "mkdir -p \"$userrundir\"" {exit}' "$pre")
+if ! grep -qxF 'userrundir="/run/php/jabali-${user}"' <<<"$pre_code" \
+  || [[ -z "$block" || "$block" != *'mkdir -p "$userrundir"' ]]; then
   failed "$pre has no userrundir=\"/run/php/jabali-\${user}\" ... mkdir -p \"\$userrundir\" block"
 else
+  block='userrundir="/run/php/jabali-${user}"'$'\n'"$block"
   work=$(mktemp -d "${TMPDIR:-/tmp}/fpm-runtime-files.XXXXXX")
   trap 'rm -rf "$work"' EXIT
   from=/run/php/ to="$work/run/php/"

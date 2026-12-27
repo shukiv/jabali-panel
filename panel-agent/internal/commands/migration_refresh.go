@@ -435,7 +435,7 @@ func migrationRefreshReconcileHandler(ctx context.Context, raw json.RawMessage) 
 	// 2. Flush WP object cache.
 	_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "cache", "flush")
 	// 3. Reload the per-user FPM master (drop stale opcache).
-	_ = execCommandContext(ctx, "systemctl", "reload", "jabali-fpm@"+p.OSUser+".service").Run()
+	gatedPoolMasterVerb(ctx, p.OSUser, "reload")
 	// 4. Purge the nginx page cache for the domain (best-effort; targeted unlink).
 	if refreshDomainRE.MatchString(strings.ToLower(p.Domain)) {
 		cacheDir := "/var/cache/nginx/jabali"

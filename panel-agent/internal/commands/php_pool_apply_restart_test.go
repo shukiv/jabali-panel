@@ -39,7 +39,7 @@ func TestRestartOrReloadUserFPM_ReloadFailureCarriesSystemctlReason(t *testing.T
 		"reload":    failWith(systemctlResourcesMsg),
 		"is-active": "exit 0",
 	})
-	err := restartOrReloadUserFPM(context.Background(), "bob", "8.4", "8.4")
+	err := restartOrReloadUserFPM(context.Background(), "bob", false)
 	if err == nil {
 		t.Fatal("a failed reload of an active unit must be an error")
 	}
@@ -57,7 +57,7 @@ func TestRestartOrReloadUserFPM_ReloadFailureCarriesSystemctlReason(t *testing.T
 
 func TestRestartOrReloadUserFPM_RestartFailureCarriesSystemctlReason(t *testing.T) {
 	stubSystemctl(t, map[string]string{"restart": failWith(systemctlResourcesMsg)})
-	err := restartOrReloadUserFPM(context.Background(), "bob", "8.3", "8.4")
+	err := restartOrReloadUserFPM(context.Background(), "bob", true)
 	if err == nil || !strings.Contains(err.Error(), "unavailable resources") {
 		t.Fatalf("restart error must carry systemctl's reason, got %v", err)
 	}
@@ -80,7 +80,7 @@ func TestRestartOrReloadUserFPM_ResetFailedBeforeRestart(t *testing.T) {
 	}
 	t.Cleanup(func() { execCommandContext = prev })
 
-	if err := restartOrReloadUserFPM(context.Background(), "bob", "8.3", "8.4"); err != nil {
+	if err := restartOrReloadUserFPM(context.Background(), "bob", true); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
 	reset, restart := -1, -1

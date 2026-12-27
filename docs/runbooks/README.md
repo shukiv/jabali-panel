@@ -10,7 +10,7 @@ than ten minutes to remember how, it's runbook-worthy.
 
 | Runbook | When to use |
 |---------|-------------|
-| [php-fpm-pools.md](php-fpm-pools.md) | Adding/removing PHP versions, diagnosing 502/504 errors on PHP domains, verifying pool bindings. |
+| [php-fpm-pools.md](php-fpm-pools.md) | Adding/removing PHP versions, diagnosing 502/504 errors on PHP domains, verifying pool bindings, pool sockets held by systemd (rollback, checks after an update). |
 | [per-user-slices.md](per-user-slices.md) | Per-user systemd slice hierarchy — what's captured (FPM, shells, panel cron jobs) vs. not (traditional crontabs), moving crontab lines into panel cron jobs, troubleshooting the FPM master + cutover rollback. |
 | [dns-secondary-nameserver.md](dns-secondary-nameserver.md) | Bringing up a secondary nameserver (ns2) — registrar needs two NS records with different IPs. |
 | [security-advisory.md](security-advisory.md) | Every server must act on a security fix within the hour: publish an advisory in the feed servers check hourly. |

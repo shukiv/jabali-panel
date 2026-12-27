@@ -13,9 +13,17 @@
 # The ACLs are set as the pool's own OS user, not as root: FPM created the
 # sockets as that user, so it owns them and may change their ACL. The user
 # comes from the pool config, the way fpm-pre-start resolves it.
+#
+# A pool whose sockets systemd holds (sockets.conf, see fpm-pre-start) has
+# them owned by the www-data user already (SocketUser= in its socket units):
+# nothing to set.
 set -uo pipefail
 user="${1:?usage: fpm-post-start <user>}"
 sock="/run/php/jabali-${user}/fpm.sock"
+
+if [[ -e "/etc/systemd/system/jabali-fpm@${user}.service.d/sockets.conf" ]]; then
+  exit 0
+fi
 
 ver=$(cat "/run/jabali-fpm/${user}.phpver" 2>/dev/null)
 if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+$ ]]; then

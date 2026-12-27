@@ -21,6 +21,22 @@ var systemReservedFPMSlugs = map[string]bool{
 	"pma": true,
 }
 
+// systemFPMPoolOSUser is the OS account a system pool's unit runs as (its
+// slice.conf drop-in in install.sh: User=www-data). The system pools have no
+// account of their own.
+var systemFPMPoolOSUser = map[string]string{
+	"pma": "www-data",
+}
+
+// fpmPoolOSUser is the OS account the master of slug runs as: the fixed account
+// of a system pool, else the pool's owner.
+func fpmPoolOSUser(slug string) string {
+	if u, ok := systemFPMPoolOSUser[slug]; ok {
+		return u
+	}
+	return usernameForSlug(slug)
+}
+
 // poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
 // username, the shortest prefix that leaves a valid tail, so "<user>-php<X.Y>"
 // splits at the version. An optional "-php<X.Y>" is a versioned master; an
@@ -68,6 +84,22 @@ func removePoolRuntimeDir(slug string) {
 	_ = os.RemoveAll(filepath.Join(root, "jabali-"+slug))
 }
 
+// fpmRuntimeDir holds the version file fpm-pre-start writes for each slug
+// (root-owned, 0444); a var so tests can point it at a temp dir.
+var fpmRuntimeDir = "/run/jabali-fpm"
+
+// removePoolPhpver removes /run/jabali-fpm/<slug>.phpver, by that exact name:
+// only a regular file, never through a link.
+func removePoolPhpver(slug string) {
+	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
+		return
+	}
+	path := filepath.Join(fpmRuntimeDir, slug+".phpver")
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		_ = os.Remove(path)
+	}
+}
+
 // reapFPMPoolArtifacts stops+disables the slug's FPM master and removes its
 // on-disk artifacts (pool.d confs, per-user fpm conf, version-pin file, and —
 // for a versioned slug — its systemd drop-in dir). Best-effort: every step
@@ -81,14 +113,13 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	// Any slug that is not the bare username owns a drop-in dir of its own.
 	isVersioned := usernameForSlug(slug) != slug
 
-	// Stop + disable the FPM master.
+	// Stop + disable the FPM master, with the sockets systemd holds for it.
+	stopPoolUnits(ctx, runExec, slug)
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
-		svc := fmt.Sprintf("jabali-fpm@%s.service", slug)
-		_ = execCommandContext(ctx, "systemctl", "stop", svc).Run()
-		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", svc).Run()
 		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)
+	removePoolPhpver(slug)
 
 	// pool.d confs across all installed PHP versions.
 	if matches, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", fmt.Sprintf("jabali-%s.conf", slug))); err == nil {

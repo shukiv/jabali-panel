@@ -36,36 +36,50 @@ id -u "$os_user" >/dev/null 2>&1 || { echo "fpm-pre-start: OS user '$os_user' (f
 # /run is root-owned, so this path can't be redirected.
 install -d -m 0755 -o root -g root /run/php
 
-# Per-user FPM runtime dir. FPM (after dropping to User=<os_user>) cannot
-# write to /run/php itself (root-owned), so we give it a user-owned
-# subdirectory to create its socket in. Group=www-data + mode=0750 lets
-# nginx traverse the dir to reach the socket but keeps it unreadable to
-# other hosting users. An entry left at this path that is not a real
-# directory (a link or anything else), or a directory owned by neither root
-# nor the pool's user (made while /run/php was www-data-owned), is removed
-# without following links and the directory created fresh.
 userrundir="/run/php/jabali-${user}"
-if [[ -L "$userrundir" || ( -e "$userrundir" && ! -d "$userrundir" ) ]]; then
-  rm -f -- "$userrundir"
-elif [[ -d "$userrundir" ]]; then
-  rundir_owner=$(stat -c %u -- "$userrundir")
-  if [[ "$rundir_owner" != 0 && "$rundir_owner" != "$(id -u "$os_user")" ]]; then
-    rm -rf --one-file-system -- "$userrundir"
+# A pool whose sockets systemd holds (the agent wrote sockets.conf, a
+# root-owned drop-in, which lists jabali-fpm@<user>.socket and its site
+# socket units): fpm-sockdir made this directory root:www-data 0750 before
+# systemd bound the sockets in it, and the master inherits them. Nothing here
+# changes the directory; the start fails unless it is that directory.
+sockets_dropin="/etc/systemd/system/jabali-fpm@${user}.service.d/sockets.conf"
+if [[ -e "$sockets_dropin" ]]; then
+  if [[ -L "$userrundir" || ! -d "$userrundir" ]] \
+    || [[ "$(stat -c '%u:%G %a' -- "$userrundir")" != "0:www-data 750" ]]; then
+    echo "fpm-pre-start: $userrundir is not the root:www-data 0750 socket directory (jabali-fpm@${user}.socket sets it up)" >&2
+    exit 1
   fi
-fi
-mkdir -p "$userrundir"
-chown "${os_user}:www-data" "$userrundir"
-chmod 0750 "$userrundir"
+else
+  # Per-user FPM runtime dir. FPM (after dropping to User=<os_user>) cannot
+  # write to /run/php itself (root-owned), so we give it a user-owned
+  # subdirectory to create its socket in. Group=www-data + mode=0750 lets
+  # nginx traverse the dir to reach the socket but keeps it unreadable to
+  # other hosting users. An entry left at this path that is not a real
+  # directory (a link or anything else), or a directory owned by neither root
+  # nor the pool's user (made while /run/php was www-data-owned), is removed
+  # without following links and the directory created fresh.
+  if [[ -L "$userrundir" || ( -e "$userrundir" && ! -d "$userrundir" ) ]]; then
+    rm -f -- "$userrundir"
+  elif [[ -d "$userrundir" ]]; then
+    rundir_owner=$(stat -c %u -- "$userrundir")
+    if [[ "$rundir_owner" != 0 && "$rundir_owner" != "$(id -u "$os_user")" ]]; then
+      rm -rf --one-file-system -- "$userrundir"
+    fi
+  fi
+  mkdir -p "$userrundir"
+  chown "${os_user}:www-data" "$userrundir"
+  chmod 0750 "$userrundir"
 
-# Default ACL on the runtime dir so any socket FPM bind()s here inherits
-# nginx (www-data) rw access at creation time (#437). This closes the
-# sub-second window on an FPM RESTART between bind() and fpm-post-start
-# re-applying the ACL, during which nginx got "(13: Permission denied)" ->
-# a brief 502. fpm-post-start stays as the steady-state guarantee (and the
-# fallback on filesystems/kernels where default ACLs don't take). The mask
-# stays rw-effective for www-data after FPM's post-bind chmod 0660.
-# Best-effort: a host without ACL support just keeps the post-start path.
-setfacl -d -m u:www-data:rwx "$userrundir" 2>/dev/null || true
+  # Default ACL on the runtime dir so any socket FPM bind()s here inherits
+  # nginx (www-data) rw access at creation time (#437). This closes the
+  # sub-second window on an FPM RESTART between bind() and fpm-post-start
+  # re-applying the ACL, during which nginx got "(13: Permission denied)" ->
+  # a brief 502. fpm-post-start stays as the steady-state guarantee (and the
+  # fallback on filesystems/kernels where default ACLs don't take). The mask
+  # stays rw-effective for www-data after FPM's post-bind chmod 0660.
+  # Best-effort: a host without ACL support just keeps the post-start path.
+  setfacl -d -m u:www-data:rwx "$userrundir" 2>/dev/null || true
+fi
 
 # Publish the resolved PHP version so the unprivileged ExecStart (fpm-exec)
 # never has to read it back out of /etc/jabali-panel/user-phpver/<user>.

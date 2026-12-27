@@ -8,7 +8,11 @@ Multi-version PHP via Sury + per-user FPM pools.
 
 ## Per-user pools
 
-Each panel user gets a private PHP-FPM pool socket at `/run/php/jabali-<user>/fpm.sock`. The user must be a member of `www-data` (handled by `useradd`). Pool config lives at `/etc/php/<version>/fpm/pool.d/jabali-<user>.conf`, written by the agent.
+Each panel user gets a private PHP-FPM pool socket at `/run/php/jabali-<user>/fpm.sock`, and each site one more, `s-<id>.sock`, next to it. systemd creates the sockets (`jabali-fpm@<user>.socket` and one `jabali-fpm-site-…socket` unit per site) and the pool's master inherits them. The folder belongs to root (`root:www-data`, mode 0750) and the sockets to the `www-data` user (mode 0600): only nginx connects to them. Hosting accounts are not members of the `www-data` group. Pool config lives at `/etc/php/<version>/fpm/pool.d/jabali-<user>.conf`, written by the agent.
+
+While a pool's master restarts, systemd keeps its sockets open: new requests wait and are then served, instead of failing with 502.
+
+Before a pool's master is started, restarted or reloaded, the agent tests the pool's config. A pool that fails the test is not started and shows the error; if its master is not running, its sockets are stopped, so its sites answer 502 at once. Fix the setting and save the pool to start it again. A master that systemd gave up on is started again at most once every 10 minutes.
 
 Per-user pools mean:
 

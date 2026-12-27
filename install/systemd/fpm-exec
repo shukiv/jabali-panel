@@ -28,4 +28,12 @@ export PHP_INI_SCAN_DIR=":/etc/php/${ver}/jabali-ext/${user}"
 # --nodaemonize (-F) keeps php-fpm in foreground so systemd supervises
 # it with Type=simple. --fpm-config points at the per-user FPM config
 # so only this user's pool is loaded (fixes the glob-includes-all-pools bug).
+#
+# A pool whose sockets systemd holds (jabali-fpm@<user>.socket) gets them
+# passed (LISTEN_FDS); fpm-listen-fds hands them to php-fpm. Without them
+# php-fpm binds its sockets itself, which in that pool's root-owned
+# directory fails, so the start fails.
+if [[ -n "${LISTEN_FDS:-}" ]]; then
+  exec /usr/local/libexec/jabali/fpm-listen-fds "$user" "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"
+fi
 exec "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"

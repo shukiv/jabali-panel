@@ -883,10 +883,15 @@ install -m 0755 ` + repoDir + `/install/systemd/fpm-exec /usr/local/libexec/jaba
 # this, the update ships the unit + the www-data removal but not the socket-reach
 # fix, and the next FPM restart can't reach the socket. MUST land with the unit.
 install -m 0755 ` + repoDir + `/install/systemd/fpm-post-start /usr/local/libexec/jabali/fpm-post-start
+# Pool sockets held by systemd: jabali-fpm@.socket runs fpm-sockdir, and
+# fpm-exec hands the sockets to php-fpm through fpm-listen-fds.
+install -m 0755 ` + repoDir + `/install/systemd/fpm-sockdir /usr/local/libexec/jabali/fpm-sockdir
+install -m 0755 ` + repoDir + `/install/systemd/fpm-listen-fds /usr/local/libexec/jabali/fpm-listen-fds
 install -m 0755 ` + repoDir + `/install/systemd/cron-precheck /usr/local/libexec/jabali/cron-precheck
 install -m 0644 ` + repoDir + `/install/systemd/jabali.slice /etc/systemd/system/jabali.slice
 install -m 0644 ` + repoDir + `/install/systemd/jabali-user.slice /etc/systemd/system/jabali-user.slice
 install -m 0644 ` + repoDir + `/install/systemd/jabali-fpm@.service /etc/systemd/system/jabali-fpm@.service
+install -m 0644 ` + repoDir + `/install/systemd/jabali-fpm@.socket /etc/systemd/system/jabali-fpm@.socket
 # GH #1146: per-subaccount WebDAV worker + its activation socket. Templates
 # only — the agent writes the per-instance drop-ins. Existing hosts get them
 # here on update; install.sh drops them on fresh installs.

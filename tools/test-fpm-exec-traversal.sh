@@ -26,6 +26,9 @@
 #      /run/jabali-fpm/<user>.phpver instead.
 #   C5 fpm-pre-start (root, via "+" ExecStartPre) writes that runtime
 #      file so the decoupling is real, not a dangling read.
+#   C6 a pool whose sockets systemd holds runs php-fpm through
+#      fpm-listen-fds with the same version and arguments, and neither path
+#      reads anything under /etc/jabali-panel but the pool's own fpm config.
 #
 # Sandboxed/static only — no root, no real systemd. Mirrors the style
 # of tools/test-apparmor-gate.sh.
@@ -101,6 +104,16 @@ grep -q 'printf .* "\$ver" > "\$phpvertmp"' "$FPM_PRE" \
 grep -qF 'mv -fT -- "$phpvertmp" "$phpverdir/${user}.phpver"' "$FPM_PRE" \
   || fail "C5: fpm-pre-start does not publish \$phpverdir/\${user}.phpver"
 pass "C5: fpm-pre-start publishes /run/jabali-fpm/<user>.phpver"
+
+# ---- C6: the socket-mode exec keeps the same decoupled read ---------
+grep -qxF '  exec /usr/local/libexec/jabali/fpm-listen-fds "$user" "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"' "$FPM_EXEC" \
+  || fail "C6: fpm-exec does not run php-fpm\${ver} through fpm-listen-fds when sockets are passed"
+grep -qxF 'exec "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"' "$FPM_EXEC" \
+  || fail "C6: fpm-exec lost its plain exec for a pool that binds its own sockets"
+if grep -vE '^[[:space:]]*#' "$REPO_ROOT/install/systemd/fpm-listen-fds" | grep -q '/etc/jabali-panel'; then
+  fail "C6: fpm-listen-fds reads under /etc/jabali-panel"
+fi
+pass "C6: a pool whose sockets systemd holds runs the same php-fpm through fpm-listen-fds"
 
 # ---- Behavioral sandbox: prove the decoupled read works even when
 #      /etc/jabali-panel is totally unreadable (0000) ----------------

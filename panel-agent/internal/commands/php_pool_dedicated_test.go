@@ -248,7 +248,8 @@ func TestReapRevertsDedicatedMasterAfterStop(t *testing.T) {
 func assertRevertAfterStop(t *testing.T, calls [][]string) {
 	t.Helper()
 	unit := "jabali-fpm@" + dedTestSlug + ".service"
-	stop := indexOfCall(calls, "systemctl", "stop", unit)
+	// The master stops together with its sockets, in one call.
+	stop := indexOfCall(calls, "systemctl", "stop", unit, "jabali-fpm@"+dedTestSlug+".socket")
 	revert := indexOfCall(calls, "systemctl", "revert", unit)
 	if revert < 0 {
 		t.Fatalf("no systemctl revert for the dedicated master; calls=%v", calls)
@@ -336,7 +337,7 @@ func TestPhpPoolDedicatedList_ReportsInactiveMaster(t *testing.T) {
 func TestRestartOrReloadClearsFailedDedicatedMaster(t *testing.T) {
 	t.Setenv("JABALI_PHP_POOL_SKIP_RELOAD", "")
 	calls := stubExec(t)
-	if err := restartOrReloadUserFPM(context.Background(), dedTestSlug, "8.4", "8.4"); err != nil {
+	if err := restartOrReloadUserFPM(context.Background(), dedTestSlug, false); err != nil {
 		t.Fatal(err)
 	}
 	unit := "jabali-fpm@" + dedTestSlug + ".service"
@@ -347,7 +348,7 @@ func TestRestartOrReloadClearsFailedDedicatedMaster(t *testing.T) {
 	}
 
 	*calls = nil
-	if err := restartOrReloadUserFPM(context.Background(), "bob", "8.4", "8.4"); err != nil {
+	if err := restartOrReloadUserFPM(context.Background(), "bob", false); err != nil {
 		t.Fatal(err)
 	}
 	bobUnit := "jabali-fpm@bob.service"

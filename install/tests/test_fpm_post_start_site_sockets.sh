@@ -15,6 +15,8 @@
 #   2. A regular file named s-<ULID>.sock gets no setfacl.
 #   3. A pool config naming root, or no published PHP version: no setfacl at
 #      all, and the script still exits 0.
+#   4. A pool whose sockets systemd holds (its sockets.conf drop-in exists):
+#      no setfacl at all (the socket units make the sockets www-data's), exit 0.
 #
 # Run from repo root:
 #     bash install/tests/test_fpm_post_start_site_sockets.sh
@@ -47,6 +49,7 @@ echo "not a socket" > "$run_dir/s-01bx5zzkbkactav9wevgemmvry.sock"
 sed -e "s#/run/php/jabali-#$work/run/php/jabali-#g" \
     -e "s#/run/jabali-fpm/#$work/run/jabali-fpm/#g" \
     -e "s#/etc/php/#$work/etc/php/#g" \
+    -e "s#/etc/systemd/system/#$work/etc/systemd/system/#g" \
     install/systemd/fpm-post-start > "$work/fpm-post-start"
 chmod +x "$work/fpm-post-start"
 
@@ -106,6 +109,20 @@ if ! PATH="$work/bin:$PATH" "$work/fpm-post-start" alice 2>/dev/null; then
 fi
 if [[ -e "$work/acl.log" ]]; then
   echo "FAIL: an ACL was set without a published PHP version"
+  fail=1
+fi
+
+# A pool whose sockets systemd holds: nothing is set.
+printf '8.4' > "$work/run/jabali-fpm/alice.phpver"
+mkdir -p "$work/etc/systemd/system/jabali-fpm@alice.service.d"
+printf '[Service]\nSockets=jabali-fpm@alice.socket\n' > "$work/etc/systemd/system/jabali-fpm@alice.service.d/sockets.conf"
+rm -f "$work/acl.log"
+if ! PATH="$work/bin:$PATH" "$work/fpm-post-start" alice 2>/dev/null; then
+  echo "FAIL: a pool with sockets.conf failed the unit"
+  fail=1
+fi
+if [[ -e "$work/acl.log" ]]; then
+  echo "FAIL: an ACL was set on the sockets of a pool whose sockets systemd holds"
   fail=1
 fi
 

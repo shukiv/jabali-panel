@@ -3388,6 +3388,38 @@ install_run_php_apt_hook() {
   install -m 0644 -o root -g root "$src" "$dst" || _warn "could not install $dst"
 }
 
+# install_run_php_tmpfiles — every php<ver>-fpm package ships a tmpfiles entry,
+# /usr/lib/tmpfiles.d/php<ver>-fpm.conf, which makes /run/php owned by
+# www-data at boot and when the package is installed or upgraded (its postinst
+# applies the entry by that name). For each one this writes
+# /etc/tmpfiles.d/php<ver>-fpm.conf, which takes its place: /run/php
+# root:root 0755. The pools' socket directories in it are made by fpm-sockdir.
+# The agent's php.version.install writes the same file for a version it
+# installs, before apt runs. Fresh install (main) and jabali update
+# (provision_new_software) both call it. Idempotent; never fails the caller.
+install_run_php_tmpfiles() {
+  local src name dst tmp
+  local want='# Managed by jabali. Takes the place of the php-fpm package'"'"'s file of the
+# same name in /usr/lib/tmpfiles.d: /run/php stays root:root 0755.
+d /run/php 0755 root root -'
+  for src in /usr/lib/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$src" ]] || continue
+    name=${src##*/}
+    [[ "$name" =~ ^php[0-9]+\.[0-9]+-fpm\.conf$ ]] || continue
+    dst="/etc/tmpfiles.d/$name"
+    cmp -s <(printf '%s\n' "$want") "$dst" && continue
+    install -d -m 0755 /etc/tmpfiles.d
+    tmp="$dst.jabali-new"
+    if printf '%s\n' "$want" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dst"; then
+      _ok "/run/php stays root-owned after php-fpm updates ($dst)"
+    else
+      rm -f "$tmp"
+      _warn "could not write $dst — /run/php is made root-owned again only on PHP-FPM starts and apt runs"
+    fi
+  done
+  return 0
+}
+
 # ensure_security_feed_timer — install jabali-security-feed.timer, which runs
 # `jabali security feed-check` hourly. A Jabali security advisory then makes
 # this server act within the hour instead of at its next daily run: install
@@ -3470,6 +3502,10 @@ install_jabali_slices() {
   install -m 0755 "$REPO_DIR/install/systemd/fpm-pre-start" /usr/local/libexec/jabali/fpm-pre-start
   install -m 0755 "$REPO_DIR/install/systemd/fpm-exec" /usr/local/libexec/jabali/fpm-exec
   install -m 0755 "$REPO_DIR/install/systemd/fpm-post-start" /usr/local/libexec/jabali/fpm-post-start
+  # Pool sockets held by systemd: the socket units' ExecStartPre (fpm-sockdir)
+  # and the wrapper that hands the sockets to php-fpm (fpm-listen-fds).
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-sockdir" /usr/local/libexec/jabali/fpm-sockdir
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-listen-fds" /usr/local/libexec/jabali/fpm-listen-fds
   # JAB-213: free-hostname heartbeat helper (always installed; the timer below
   # is only enabled when the box actually uses a free jabalihosted.com name).
   install -m 0755 "$REPO_DIR/install/hostname/jabali-hostname-heartbeat.sh" /usr/local/libexec/jabali/jabali-hostname-heartbeat.sh
@@ -3487,6 +3523,9 @@ install_jabali_slices() {
   install -m 0644 "$REPO_DIR/install/systemd/jabali.slice" /etc/systemd/system/jabali.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-user.slice" /etc/systemd/system/jabali-user.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.service" /etc/systemd/system/jabali-fpm@.service
+  # The account socket of each pool (the agent writes the site socket units
+  # and each pool's sockets.conf drop-in).
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.socket" /etc/systemd/system/jabali-fpm@.socket
   # GH #1146: per-subaccount WebDAV worker + its activation socket (templates
   # only; the agent writes per-instance drop-ins on webdav_access grant). Core,
   # not gated on the ftp module — WebDAV is HTTPS-served and also covers SFTP
@@ -9666,8 +9705,9 @@ VHOSTEOF
   # index.html / index.php — never clobbers admin content.
   local hostname_docroot="/var/www/${JABALI_SRV_HOSTNAME}"
   mkdir -p "$hostname_docroot"
-  chown www-data:www-data "$hostname_docroot"
-  chmod 0755 "$hostname_docroot"
+  # Root-owned: its .php goes to the www-data jabali-pma pool.
+  chown root:www-data "$hostname_docroot"
+  chmod 0750 "$hostname_docroot"
   if [[ ! -e "${hostname_docroot}/index.html" && ! -e "${hostname_docroot}/index.php" ]]; then
     _log "writing default landing page to ${hostname_docroot}/index.html"
     # Render the branded landing template (install/templates/hostname-landing.html),
@@ -9682,8 +9722,8 @@ VHOSTEOF
       printf '<!doctype html><meta charset="utf-8"><title>%s</title><h1>%s</h1><p>Control panel on port 8443. <a href="https://%s:8443/">Open control panel</a></p>\n' \
         "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" > "${hostname_docroot}/index.html"
     fi
-    chown www-data:www-data "${hostname_docroot}/index.html"
-    chmod 0644 "${hostname_docroot}/index.html"
+    chown root:www-data "${hostname_docroot}/index.html"
+    chmod 0640 "${hostname_docroot}/index.html"
     _ok "default landing page written"
   fi
 
@@ -9802,7 +9842,9 @@ install_phpmyadmin_fpm_pool() {
   # graceful CDN-failure skip and the panel vhost's placeholder include.
   if [[ ! -d "$pma_root" ]]; then
     _warn "phpMyAdmin not installed ($pma_root absent) — skipping its FPM pool (panel works without it; re-run after 'jabali update' once phpMyAdmin is reachable)"
-    systemctl stop jabali-fpm@pma.service 2>/dev/null || true
+    # The service and the socket systemd holds for it, in one stop: traffic on
+    # a socket whose service is stopped would start the service again.
+    systemctl stop jabali-fpm@pma.service jabali-fpm@pma.socket 2>/dev/null || true
     rm -f /etc/php/*/fpm/pool.d/jabali-pma.conf 2>/dev/null || true
     return 0
   fi
@@ -9890,9 +9932,10 @@ POOLEOF
   # Write per-pool FPM master config: /etc/jabali-panel/fpm/pma.conf
   _log "writing per-pool FPM master config"
   mkdir -p /etc/jabali-panel/fpm
+  # No pid file: /run/php/jabali-pma is root-owned (fpm-sockdir), and systemd
+  # tracks the master itself.
   cat > /etc/jabali-panel/fpm/pma.conf <<FPMEOF
 [global]
-pid = /run/php/jabali-pma/fpm.pid
 error_log = /var/log/php-fpm-pma.log
 daemonize = no
 process_control_timeout = 10s
@@ -9911,7 +9954,9 @@ FPMEOF
   fi
   _ok "FPM error log pre-created"
 
-  # Create systemd drop-in for the FPM service (sets Slice)
+  # Create systemd drop-in for the FPM service (sets Slice). systemd holds the
+  # pool's socket (jabali-fpm@pma.socket, listed in sockets.conf below);
+  # fpm-listen-fds hands it to php-fpm, which binds nothing itself.
   _log "creating systemd drop-in for jabali-fpm@pma.service"
   mkdir -p /etc/systemd/system/jabali-fpm@pma.service.d
   cat > /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf <<DROPINEOF
@@ -9919,11 +9964,18 @@ FPMEOF
 User=www-data
 Group=www-data
 ExecStart=
-ExecStart=/usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
+ExecStart=/usr/local/libexec/jabali/fpm-listen-fds pma /usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
 SyslogIdentifier=php-fpm-pma
 Slice=jabali.slice
 DROPINEOF
   chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf
+  cat > /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf <<'SOCKETSEOF'
+# Managed by jabali (install_phpmyadmin_fpm_pool in install.sh): systemd holds
+# this pool's socket, and the master inherits it.
+[Service]
+Sockets=jabali-fpm@pma.socket
+SOCKETSEOF
+  chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf
   _ok "systemd drop-in created"
 
   # Reload systemd and start the service
@@ -10006,6 +10058,48 @@ _pma_php_version() {
   return 1
 }
 
+# ---------- root-owned code for the www-data admin pool ----------------------
+# The jabali-pma pool (phpMyAdmin, Adminer, the hostname landing docroot) runs
+# as www-data, shared web-server code. Whatever PHP it loads must therefore be
+# owned by root, so that nothing running in that pool can rewrite its own code.
+# One rule per tree, applied by the installer and again on every update
+# (provision_new_software), because install_adminer runs only from main().
+# Paths are overridable by the shell tests (JABALI_ADMINER_DIR, JABALI_PMA_ROOT).
+
+# _rootown_tree <dir> <owner:group> <dirmode> <filemode>. No symlink is
+# followed (chown -h, find -P); a missing dir or a symlink at <dir> is a no-op.
+_rootown_tree() {
+  local d="$1" own="$2" dmode="$3" fmode="$4"
+  [[ -d "$d" && ! -L "$d" ]] || return 0
+  chown -hR "$own" "$d"
+  find -P "$d" -type d -exec chmod "$dmode" {} +
+  find -P "$d" -type f -exec chmod "$fmode" {} +
+}
+
+# Adminer docroot: root:www-data, dirs 0750, files 0640 (www-data reads, never writes).
+converge_adminer_docroot_perms() {
+  _rootown_tree "${1:-${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}}" root:www-data 0750 0640
+}
+
+# Panel-hostname docroot (its .php goes to the jabali-pma pool): same rule.
+converge_hostname_docroot_perms() {
+  _rootown_tree "${1:-}" root:www-data 0750 0640
+}
+
+# phpMyAdmin tree: root:root 0755/0644, then the two files that must be
+# readable by the pool (config.inc.php holds no secret but is group-read;
+# sso.php) back to root:www-data 0640.
+converge_phpmyadmin_tree_perms() {
+  local r="${1:-${JABALI_PMA_ROOT:-/opt/phpmyadmin}}" f
+  _rootown_tree "$r" root:root 0755 0644
+  for f in config.inc.php sso.php; do
+    if [[ -f "$r/current/$f" ]]; then
+      chown root:www-data "$r/current/$f"
+      chmod 0640 "$r/current/$f"
+    fi
+  done
+}
+
 # ---------- step 6.4: Adminer SSO bridge -------------------------------------
 # M37 Phase 4. Single-PHP-file Adminer drop with the jabali-sso plugin.
 # Reuses the jabali-pma FPM pool (www-data) so the existing Unix socket at
@@ -10020,7 +10114,7 @@ install_adminer() {
   # then `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture the
   # checksum.
   local adminer_version="6.3.1"
-  local adminer_dir="/var/www/jabali-adminer"
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
   local adminer_url="https://github.com/vrana/adminer/releases/download/v${adminer_version}/adminer-${adminer_version}.php"
   local adminer_stamp="${adminer_dir}/.adminer-version"
 
@@ -10076,11 +10170,12 @@ install_adminer() {
   rm -f "${adminer_dir}/plugin.php"
 
   # Drop our index.php + jabali-sso plugin from the repo.
-  install -m 0644 "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
-  install -m 0644 "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
 
-  chown -R www-data:www-data "${adminer_dir}"
-  chmod 0755 "${adminer_dir}"
+  # Root-owned code: the pool is www-data and must not be able to rewrite
+  # Adminer's own PHP. Same rule as the update path (one place).
+  converge_adminer_docroot_perms "${adminer_dir}"
 
   # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
   local nginx_inc_dir="/etc/nginx/snippets"
@@ -10363,7 +10458,7 @@ install_phpmyadmin() {
 
     # Extract
     _log "extracting phpMyAdmin to $pma_root"
-    if ! tar -C "$pma_root" -xzf "$pma_archive"; then
+    if ! tar --no-same-owner -C "$pma_root" -xzf "$pma_archive"; then
       rm -rf "$pma_dl"
       _die "could not unpack the phpMyAdmin $pma_version tarball into $pma_root"
     fi
@@ -10564,6 +10659,10 @@ CONFIGEOF
   chown root:www-data "${pma_link}/sso.php"
   chmod 0640 "${pma_link}/sso.php"
   _ok "sso.php deployed"
+
+  # Root-owned code (the pool is www-data): fixes the archive's own uids and
+  # heals installs extracted before --no-same-owner.
+  converge_phpmyadmin_tree_perms "${pma_root}"
 
   # Ensure the nginx config directory exists
   local nginx_inc_dir="/etc/nginx/sites-available/includes"
@@ -20237,6 +20336,7 @@ provision_new_software() {
   # PHP and the other vendor packages current (CVE-2026-109618 /
   # CVE-2026-109619 were fixed in the October 21 PHP releases).
   install_run_php_apt_hook
+  install_run_php_tmpfiles
   ensure_security_updates 1
   ensure_security_feed_timer
   ensure_node_runtime_timer
@@ -20424,11 +20524,24 @@ provision_new_software() {
     fi
     install -d -m 0755 /usr/local/libexec/jabali
     local _h
-    for _h in fpm-pre-start fpm-exec fpm-post-start cron-precheck; do
+    for _h in fpm-pre-start fpm-exec fpm-post-start fpm-sockdir fpm-listen-fds cron-precheck; do
       if [[ -f "$REPO_DIR/install/systemd/$_h" ]]; then
         install -m 0755 "$REPO_DIR/install/systemd/$_h" "/usr/local/libexec/jabali/$_h"
       fi
     done
+    # The FPM template units, with the helpers above: the phpMyAdmin pool
+    # (below) and the new agent move each pool's sockets to
+    # jabali-fpm@<pool>.socket, which runs fpm-sockdir, and the service's
+    # stop settings go with it. update.go's unit sync copies them again later.
+    local _u _units=0
+    for _u in jabali-fpm@.service jabali-fpm@.socket; do
+      if [[ -f "$REPO_DIR/install/systemd/$_u" ]] && ! cmp -s "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u"; then
+        install -m 0644 "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u" && _units=1
+      fi
+    done
+    if ((_units)); then
+      systemctl daemon-reload 2>/dev/null || _warn "provision: systemctl daemon-reload failed after the FPM template units changed"
+    fi
   fi
 
   # GH#111: install_php / install_phpmyadmin* run only in fresh-install
@@ -20456,12 +20569,23 @@ provision_new_software() {
         || _warn "provision: php${_pv} package install had issues"
     done
     declare -f install_php >/dev/null 2>&1 && install_php
+    # Versions installed just above have a tmpfiles entry now.
+    install_run_php_tmpfiles
     # Order matters (GH #217): phpMyAdmin must extract to
     # /opt/phpmyadmin/current BEFORE its FPM pool starts, else the pool's
     # chdir target is missing. The pool is also self-gating on that dir.
     install_phpmyadmin
     declare -f install_phpmyadmin_fpm_pool >/dev/null 2>&1 && install_phpmyadmin_fpm_pool
   fi
+
+  # Root-owned code for the rest of the www-data admin pool; install_adminer
+  # runs only from main(), so existing hosts get its permissions here.
+  converge_adminer_docroot_perms
+  # `jabali update` sources install.sh without the installer's prompts, so the
+  # hostname comes from the server_settings row (subshell: other JABALI_SRV_*
+  # stay unset here; a non-hostname value is ignored, it becomes a path).
+  _pns_host="${JABALI_SRV_HOSTNAME:-$(reconstruct_server_env_from_db; printf '%s' "${JABALI_SRV_HOSTNAME:-}")}"
+  [[ "$_pns_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] && converge_hostname_docroot_perms "/var/www/${_pns_host}"
 
   # GH#114: if /etc/nginx/conf.d/jabali-bulwark-upstream.conf goes missing
   # (an update dropped it), the per-domain *-mail.conf vhosts proxy_pass to
@@ -21200,6 +21324,7 @@ main() {
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
   install_run_php_apt_hook  # /run/php root-owned again after every apt run
+  install_run_php_tmpfiles  # ... and after a php-fpm package applies its tmpfiles entry
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
   ensure_security_feed_timer  # hourly security advisory check
   ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
@@ -21506,8 +21631,14 @@ EOF
     systemctl disable "$svc" 2>/dev/null || true
   done
 
-  # All jabali-fpm@<user>.service instances (per-user slices).
+  # All jabali-fpm@<user>.service instances (per-user slices), after the pool
+  # sockets systemd holds for them: traffic on a socket whose service is
+  # stopped would start the service again.
   local unit
+  while read -r unit; do
+    [[ -n "$unit" ]] || continue
+    systemctl stop "$unit" 2>/dev/null || true
+  done < <(systemctl list-units --type=socket --all --no-legend 'jabali-fpm@*.socket' 'jabali-fpm-site-*.socket' 2>/dev/null | awk '{print $1}')
   while read -r unit; do
     [[ -n "$unit" ]] || continue
     systemctl stop    "$unit" 2>/dev/null || true
@@ -21524,6 +21655,8 @@ EOF
   rm -f  /etc/systemd/system/jabali-sso-reaper.service
   rm -f  /etc/systemd/system/jabali-sso-reaper.timer
   rm -f  /etc/systemd/system/jabali-fpm@.service
+  rm -f  /etc/systemd/system/jabali-fpm@.socket
+  rm -f  /etc/systemd/system/jabali-fpm-site-*.socket
   rm -f  /etc/systemd/system/jabali.slice
   rm -f  /etc/systemd/system/jabali-user.slice
   rm -rf /etc/systemd/system/jabali-fpm@*
@@ -21665,6 +21798,10 @@ RESOLV
   rm -f  /etc/apt/apt.conf.d/99jabali-service-refresh
   rm -f  /usr/local/sbin/jabali-service-refresh
   rm -f  /etc/apt/apt.conf.d/90jabali-run-php
+  local _tf
+  for _tf in /etc/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$_tf" ]] && grep -q '^# Managed by jabali\.' "$_tf" && rm -f "$_tf"
+  done
   rm -f  /etc/apt/sources.list.d/crowdsec.list
   rm -f  /etc/apt/keyrings/crowdsec.gpg
   rm -f  /etc/sysctl.d/60-jabali-malware.conf

@@ -146,6 +146,10 @@ Servers never move backwards, so moving `stable` back does not undo a hotfix
 on a server that already installed it. To undo it, revert the fix on main and
 ship the revert as a new hotfix (steps 1–8).
 
+Before installing an older release by hand on a server whose PHP pools are on
+systemd socket units, take the pools off them first: the snippet is in
+[php-fpm-pools.md, section F](php-fpm-pools.md#rollback-take-the-pools-off-socket-units).
+
 ## Verification
 
 On a stable server after its update:

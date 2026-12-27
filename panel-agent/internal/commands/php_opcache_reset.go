@@ -46,8 +46,10 @@ func phpOpcacheResetHandler(ctx context.Context, raw json.RawMessage) (any, erro
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") != "" {
 		return map[string]any{"restarted": service, "skipped": true}, nil
 	}
-	if err := execCommandContext(ctx, "systemctl", "restart", service).Run(); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("failed to restart %s: %v", service, err)}
+	// The pool's config test comes first (restartOrReloadUserFPM): a pool that
+	// fails it is not restarted.
+	if err := restartOrReloadUserFPM(ctx, p.Slug, true); err != nil {
+		return nil, poolAgentError(err)
 	}
 	return map[string]any{"restarted": service}, nil
 }
