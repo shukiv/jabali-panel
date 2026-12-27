@@ -31,7 +31,7 @@ You can have at most 20 packages. A package cannot be deleted while customers ar
 
 ## Log in as a customer
 
-Choose the **Log in as** main action button to act as a customer. A banner remains visible while you act as them; **Exit** returns to Customers. The session ends automatically after 60 minutes. Suspended accounts cannot be entered. The account's PHP limits still apply while you are acting as that customer. While you act as a customer you cannot create or revoke its API tokens. A reseller cannot change, reset or re-plan an account the server administrator suspended.
+Choose the **Log in as** main action button to act as a customer. A banner remains visible while you act as them; **Exit** returns to Customers. The session ends automatically after 60 minutes. Suspended accounts cannot be entered. The account's PHP limits still apply while you are acting as that customer. While you act as a customer you cannot create or revoke its API tokens, add or remove its SSH keys, or change its email address. A reseller cannot change, reset or re-plan an account the server administrator suspended.
 
 When a customer is attached to or detached from a reseller, all of its API tokens are revoked and the customer gets a notice.
 

@@ -54,11 +54,15 @@ func (f *fakeSubsRepo) Upsert(_ context.Context, sub *models.WebPushSubscription
 	}
 	f.upsertCount++
 	if existing, ok := f.byEndpoint[sub.Endpoint]; ok {
+		// Same contract as the real repo: a row owned by another account
+		// is never moved.
+		if existing.UserID != sub.UserID {
+			return repository.ErrEndpointInUse
+		}
 		// Simulate the real repo's behaviour: keep the existing ID,
 		// update keys/user/last_used_at.
 		existing.P256dh = sub.P256dh
 		existing.Auth = sub.Auth
-		existing.UserID = sub.UserID
 		existing.UserAgent = sub.UserAgent
 		now := time.Now()
 		existing.LastUsedAt = &now
@@ -147,7 +151,7 @@ func TestWebPush_Subscribe_Insert(t *testing.T) {
 	subs := &fakeSubsRepo{}
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 		"keys":     map[string]string{"p256dh": "pkey", "auth": "aaaa"},
 	})
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -158,25 +162,25 @@ func TestWebPush_Subscribe_Insert(t *testing.T) {
 func TestWebPush_Subscribe_UpsertKeepsEndpoint(t *testing.T) {
 	t.Parallel()
 	subs := &fakeSubsRepo{byEndpoint: map[string]*models.WebPushSubscription{
-		"https://push.example/sub1": {ID: "existing-id", Endpoint: "https://push.example/sub1", UserID: "u1", P256dh: "old", Auth: "old"},
+		"https://fcm.googleapis.com/sub1": {ID: "existing-id", Endpoint: "https://fcm.googleapis.com/sub1", UserID: "u1", P256dh: "old", Auth: "old"},
 	}}
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 		"keys":     map[string]string{"p256dh": "new", "auth": "new"},
 	})
 	require.Equal(t, http.StatusCreated, rec.Code)
 	require.Equal(t, 1, subs.upsertCount)
 	// Still exactly one row — upsert, not duplicate insert.
 	require.Len(t, subs.byEndpoint, 1)
-	require.Equal(t, "new", subs.byEndpoint["https://push.example/sub1"].P256dh)
+	require.Equal(t, "new", subs.byEndpoint["https://fcm.googleapis.com/sub1"].P256dh)
 }
 
 func TestWebPush_Subscribe_MissingKeysIs422(t *testing.T) {
 	t.Parallel()
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, &fakeSubsRepo{}, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 	})
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 }
@@ -185,7 +189,7 @@ func TestWebPush_Subscribe_Unauthenticated(t *testing.T) {
 	t.Parallel()
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, &fakeSubsRepo{}, nil)
 	rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 		"keys":     map[string]string{"p256dh": "k", "auth": "a"},
 	})
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
@@ -194,11 +198,11 @@ func TestWebPush_Subscribe_Unauthenticated(t *testing.T) {
 func TestWebPush_Unsubscribe_Own(t *testing.T) {
 	t.Parallel()
 	subs := &fakeSubsRepo{byEndpoint: map[string]*models.WebPushSubscription{
-		"https://push.example/sub1": {ID: "s1", Endpoint: "https://push.example/sub1", UserID: "u1"},
+		"https://fcm.googleapis.com/sub1": {ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", UserID: "u1"},
 	}}
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodDelete, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 	})
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	require.Equal(t, 1, subs.deletedCount)
@@ -207,13 +211,87 @@ func TestWebPush_Unsubscribe_Own(t *testing.T) {
 func TestWebPush_Unsubscribe_OtherUserIsHidden(t *testing.T) {
 	t.Parallel()
 	subs := &fakeSubsRepo{byEndpoint: map[string]*models.WebPushSubscription{
-		"https://push.example/sub1": {ID: "s1", Endpoint: "https://push.example/sub1", UserID: "someone-else"},
+		"https://fcm.googleapis.com/sub1": {ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", UserID: "someone-else"},
 	}}
 	r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
 	rec := doNotifJSON(t, r, http.MethodDelete, "/api/v1/notifications/webpush/subscribe", map[string]any{
-		"endpoint": "https://push.example/sub1",
+		"endpoint": "https://fcm.googleapis.com/sub1",
 	})
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	require.Empty(t, rec.Body.String())
 	require.Zero(t, subs.deletedCount)
+}
+
+func TestWebPush_Subscribe_EndpointCheck(t *testing.T) {
+	t.Parallel()
+	refused := []string{
+		"http://fcm.googleapis.com/fcm/send/abc",
+		"https://127.0.0.1/x",
+		"https://10.0.0.1/x",
+		"https://[::1]/x",
+		"https://user@fcm.googleapis.com/x",
+		"https://fcm.googleapis.com:8443/x",
+		"https://evil.example/x",
+		"https://fcm.googleapis.com.evil.example/x",
+		"https://notify.windows.com/x",
+		"https://evilnotify.windows.com/x",
+	}
+	for _, ep := range refused {
+		t.Run("refuse "+ep, func(t *testing.T) {
+			t.Parallel()
+			subs := &fakeSubsRepo{}
+			r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
+			rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
+				"endpoint": ep,
+				"keys":     map[string]string{"p256dh": "k", "auth": "a"},
+			})
+			require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "endpoint_not_allowed")
+			require.Zero(t, subs.upsertCount)
+		})
+	}
+	accepted := []string{
+		"https://fcm.googleapis.com/fcm/send/abc",
+		"https://wns2-by3p.notify.windows.com/w/?token=x",
+		"https://web.push.apple.com/abc",
+		"https://updates.push.services.mozilla.com/wpush/v2/abc",
+		"https://FCM.googleapis.com:443/fcm/send/abc",
+	}
+	for _, ep := range accepted {
+		t.Run("accept "+ep, func(t *testing.T) {
+			t.Parallel()
+			subs := &fakeSubsRepo{}
+			r := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtx())
+			rec := doNotifJSON(t, r, http.MethodPost, "/api/v1/notifications/webpush/subscribe", map[string]any{
+				"endpoint": ep,
+				"keys":     map[string]string{"p256dh": "k", "auth": "a"},
+			})
+			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+			require.Equal(t, 1, subs.upsertCount)
+		})
+	}
+}
+
+// Another account's endpoint is refused and the row stays with its owner; the
+// owner re-subscribing refreshes keys.
+func TestWebPush_Subscribe_EndpointOwnedByAnotherAccount(t *testing.T) {
+	t.Parallel()
+	const ep = "https://fcm.googleapis.com/fcm/send/abc"
+	subs := &fakeSubsRepo{byEndpoint: map[string]*models.WebPushSubscription{
+		ep: {ID: "s1", Endpoint: ep, UserID: "owner", P256dh: "old", Auth: "old"},
+	}}
+	body := map[string]any{"endpoint": ep, "keys": map[string]string{"p256dh": "new", "auth": "new"}}
+
+	other := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtxID("intruder"))
+	rec := doNotifJSON(t, other, http.MethodPost, "/api/v1/notifications/webpush/subscribe", body)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "endpoint_in_use")
+	require.Equal(t, "owner", subs.byEndpoint[ep].UserID)
+	require.Equal(t, "old", subs.byEndpoint[ep].P256dh, "keys untouched")
+
+	own := newWebPushRouter(t, &fakeWPSettingsRepo{}, subs, newUserCtxID("owner"))
+	rec = doNotifJSON(t, own, http.MethodPost, "/api/v1/notifications/webpush/subscribe", body)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "owner", subs.byEndpoint[ep].UserID)
+	require.Equal(t, "new", subs.byEndpoint[ep].P256dh)
 }
