@@ -45,3 +45,50 @@ func TestTenantMigration_UploadSecretsToLiveJob_OK(t *testing.T) {
 		t.Error("a live job must write secrets to the agent")
 	}
 }
+
+// A credential with a line break or NUL is refused before the agent is called.
+func TestTenantMigration_UploadSecretsRefusesControlChars(t *testing.T) {
+	for _, body := range []string{
+		`{"ssh_password":"a\nb"}`, `{"ssh_password":"a\rb"}`, `{"ssh_password":"a\u0000b"}`,
+		`{"plugin_token":"a\nb"}`, `{"plugin_token":"a\rb"}`, `{"plugin_token":"a\u0000b"}`,
+	} {
+		h, jobs, ag := newTMHandler()
+		owner := "USERA"
+		jobs.jobs["JOBA"] = &models.MigrationJob{ID: "JOBA", TargetUserID: &owner, State: "validating"}
+
+		c, w := ctxAs("USERA", body, "JOBA")
+		h.uploadSecrets(c)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: code=%d, want 400", body, w.Code)
+		}
+		if ag.last != nil {
+			t.Errorf("%s: agent was called", body)
+		}
+	}
+}
+
+// plugin_token is written trimmed: a trailing newline reaches the agent, an
+// inner one is refused. ssh_password is checked raw.
+func TestTenantMigration_UploadSecretsPluginTokenTrimmed(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"plugin_token":"tok\n"}`:   http.StatusOK,
+		`{"plugin_token":"t\nok"}`:   http.StatusBadRequest,
+		`{"ssh_password":"pw\n"}`:    http.StatusBadRequest,
+		`{"plugin_token":"tok\r\n"}`: http.StatusOK,
+	} {
+		h, jobs, ag := newTMHandler()
+		owner := "USERA"
+		jobs.jobs["JOBA"] = &models.MigrationJob{ID: "JOBA", TargetUserID: &owner, State: "validating"}
+
+		c, w := ctxAs("USERA", body, "JOBA")
+		h.uploadSecrets(c)
+
+		if w.Code != want {
+			t.Errorf("%s: code=%d, want %d", body, w.Code, want)
+		}
+		if (want == http.StatusOK) != (ag.last != nil) {
+			t.Errorf("%s: agent called = %v", body, ag.last != nil)
+		}
+	}
+}

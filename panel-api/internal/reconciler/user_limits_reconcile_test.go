@@ -238,3 +238,91 @@ func TestReconcileUserLimits_NoTenantWithSharesNoListing(t *testing.T) {
 		t.Errorf("shop: %d MB, want 1000", sent["shop"])
 	}
 }
+
+// limitsPkgsByID answers per package id: a missing key is repository.ErrNotFound.
+type limitsPkgsByID struct {
+	repository.PackageRepository
+	errs map[string]error
+}
+
+func (f limitsPkgsByID) FindByID(_ context.Context, id string) (*models.HostingPackage, error) {
+	if err, ok := f.errs[id]; ok {
+		return nil, err
+	}
+	return &models.HostingPackage{ID: id, DiskQuotaMB: 1000}, nil
+}
+
+type limitsOverridesErr struct {
+	repository.UserLimitOverrideRepository
+}
+
+func (limitsOverridesErr) ListAll(context.Context) ([]models.UserLimitOverride, error) {
+	return nil, errors.New("db down")
+}
+
+func limitsMethodsFor(ag *fakeAgent, method string) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range ag.calls {
+		if c.method == method {
+			out[c.params.(map[string]any)["username"].(string)] = true
+		}
+	}
+	return out
+}
+
+func runLimitsPassWith(ag *fakeAgent, pkgs repository.PackageRepository, ov repository.UserLimitOverrideRepository, us ...models.User) {
+	r := New(nil, &limitsUsers{users: us}, ag, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).
+		WithPackages(pkgs).
+		WithLimitOverrides(ov).
+		WithQuotaMount("/")
+	r.ReconcileUserLimits(context.Background())
+}
+
+// A plan that cannot be read must leave the account's limits as they are:
+// not cleared, not applied. Other accounts in the pass are still converged.
+func TestReconcileUserLimits_UnreadablePackageLeavesLimitsAlone(t *testing.T) {
+	ag := &fakeAgent{}
+	bad := limitsUser("shop")
+	badPkg := "pkgbad"
+	bad.PackageID = &badPkg
+	pkgs := limitsPkgsByID{errs: map[string]error{"pkgbad": errors.New("db down")}}
+
+	runLimitsPassWith(ag, pkgs, limitsOverrides{}, bad, limitsUser("blog"))
+
+	if got := limitsMethodsFor(ag, "user.limits.clear"); got["shop"] {
+		t.Error("shop: limits cleared after a failed package read")
+	}
+	if got := limitsMethodsFor(ag, "user.limits.apply"); got["shop"] {
+		t.Error("shop: limits applied after a failed package read")
+	}
+	if got := limitsMethodsFor(ag, "user.limits.apply"); !got["blog"] {
+		t.Error("blog: readable package not applied")
+	}
+}
+
+// A package that is gone and no override: the account is unlimited (clear).
+func TestReconcileUserLimits_MissingPackageNoOverrideStillClears(t *testing.T) {
+	ag := &fakeAgent{}
+	u := limitsUser("shop")
+	gonePkg := "pkggone"
+	u.PackageID = &gonePkg
+	pkgs := limitsPkgsByID{errs: map[string]error{"pkggone": repository.ErrNotFound}}
+
+	runLimitsPassWith(ag, pkgs, limitsOverrides{}, u)
+
+	if got := limitsMethodsFor(ag, "user.limits.clear"); !got["shop"] {
+		t.Error("shop: a missing package with no override must still clear")
+	}
+}
+
+func TestReconcileUserLimits_OverrideListFailureSkipsThePass(t *testing.T) {
+	ag := &fakeAgent{}
+
+	runLimitsPassWith(ag, limitsPkgs{}, limitsOverridesErr{}, limitsUser("shop"), limitsUser("blog"))
+
+	for _, c := range ag.calls {
+		if c.method == "user.limits.apply" || c.method == "user.limits.clear" {
+			t.Errorf("agent called with %s after a failed override list", c.method)
+		}
+	}
+}

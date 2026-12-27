@@ -89,11 +89,11 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 
 	// Batch-load overrides in one query to avoid N+1 lookups.
 	ovAll, err := r.limitOverrides.ListAll(ctx)
-	// An unknown override set must not be read as "none" for a dedicated master's cap (GH #2680).
-	ovFailed := err != nil
 	if err != nil {
-		r.log.Warn("reconcile user-limits: list overrides failed", "err", err)
-		ovAll = nil
+		// An unknown override set must not be read as "none": a plan without
+		// it could clear or loosen an account's limits.
+		r.log.Warn("reconcile user-limits: override list failed; pass skipped", "err", err)
+		return
 	}
 	overridesByUser := make(map[string]*limits.OverrideLimits, len(ovAll))
 	for i := range ovAll {
@@ -157,7 +157,6 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 		}
 
 		var pkgL *limits.PackageLimits
-		pkgFailed := false
 		if u.PackageID != nil && *u.PackageID != "" {
 			pkg, err := r.packages.FindByID(ctx, *u.PackageID)
 			if err == nil {
@@ -170,7 +169,10 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 					MaxTasks:        pkg.MaxTasks,
 				}
 			} else if !errors.Is(err, repository.ErrNotFound) {
-				pkgFailed = true
+				// Unknown plan: leave the account's limits as they are.
+				r.log.Warn("reconcile user-limits: package read failed; account left as is this pass",
+					"username", *u.Username, "err", err)
+				continue
 			}
 		}
 		// Compute + dispatch the shared Apply/Clear plan (JAB-309). No package
@@ -196,7 +198,7 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 		}
 		cancel()
 		// GH #2680: the masters' caps follow the effective quota (no pool reload).
-		if doms := domainsByUser[u.ID]; hasDedicatedFlag(doms) && !pkgFailed && !ovFailed {
+		if doms := domainsByUser[u.ID]; hasDedicatedFlag(doms) {
 			var eff uint32
 			if plan.Kind == limits.PlanApply {
 				eff = plan.Effective.CPUQuotaPercent
