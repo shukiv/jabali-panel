@@ -391,6 +391,10 @@ func (h *userHandler) create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": "Key: 'createUserRequest.Email' Error:Field validation for 'Email' failed on the 'email' tag"})
 		return
 	}
+	// Creating an admin account requires a recent interactive sign-in.
+	if req.IsAdmin && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
 	res, err := userops.Create(c.Request.Context(), userops.Deps{
 		Users:        h.cfg.Repo,
 		Packages:     h.cfg.Packages,
@@ -565,6 +569,15 @@ func (h *userHandler) update(c *gin.Context) {
 		}
 	}
 
+	// Granting or removing admin, or setting an admin account's password (the
+	// caller's own included), requires a recent interactive sign-in. Checked
+	// before anything is written.
+	changesAdmin := req.IsAdmin != nil && *req.IsAdmin != existing.IsAdmin
+	setsAdminPassword := req.Password != nil && *req.Password != "" && existing.IsAdmin
+	if (changesAdmin || setsAdminPassword) && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
+
 	// Apply field-level updates. Repo.Update explicitly excludes is_admin.
 	if req.Email != nil {
 		existing.Email = *req.Email
@@ -716,6 +729,10 @@ func (h *userHandler) delete(c *gin.Context) {
 		}
 		if n <= 1 {
 			c.JSON(http.StatusConflict, gin.H{"error": "cannot_delete_last_admin"})
+			return
+		}
+		// Deleting an admin account requires a recent interactive sign-in.
+		if !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
 			return
 		}
 	}

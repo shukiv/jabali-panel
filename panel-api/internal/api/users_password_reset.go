@@ -35,6 +35,11 @@ func (h *userHandler) resetPassword(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+	// Resetting an admin account's password requires a recent interactive
+	// sign-in.
+	if user.IsAdmin && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
 	if user.KratosIdentityID == nil || *user.KratosIdentityID == "" {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"error":  "user_has_no_kratos_identity",

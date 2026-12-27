@@ -36,6 +36,17 @@ Filters: by role, by package, by suspension state, by free-text search across em
 
   If the panel cannot list the account's domains, databases, database users or Docker apps, deletion stops and the account stays in place. Fix the cause and run **Delete** again to finish. A failed database cleanup returns `db_cleanup_failed` with an `objects` list naming what could not be cleaned up (for example, `databases (list failed)`). A failed Docker app listing or teardown returns `docker_teardown_failed`.
 
+## Changes to an administrator account
+
+These changes need a sign-in within the last hour:
+
+- setting an administrator's password on **Edit**, or **Reset password** or **Reset 2FA** on an administrator;
+- making an account an administrator, or removing administrator from one;
+- unsuspending or deleting an administrator;
+- creating an administrator.
+
+If you signed in longer ago, the panel asks you to sign in again and brings you back to the page; then make the change again. An API token can't make these changes. The same changes to a hosting customer's account work as before. An administrator can't be suspended. The `jabali user …` commands on the server aren't affected.
+
 ## Create
 
 Top-right **Create User** button opens [Create User](./users-create.md).
