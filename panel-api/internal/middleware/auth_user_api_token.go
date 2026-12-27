@@ -74,6 +74,12 @@ func extractBearer(c *gin.Context) string {
 	return tok
 }
 
+// HasUserAPIToken reports whether the request is signed in with an API token
+// ("Bearer jat_…"), the same rule RequireUserAuth uses to pick the token path.
+func HasUserAPIToken(c *gin.Context) bool {
+	return extractBearer(c) != ""
+}
+
 // misformedAPIAuth reports an Authorization header meant for the API that is
 // not "Bearer jat_…" (extractBearer ignores those): a Bearer token of another
 // kind, a jat_ token without the Bearer scheme, or a Jabali-HMAC signature,
