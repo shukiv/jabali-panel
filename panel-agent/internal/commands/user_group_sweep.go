@@ -59,7 +59,7 @@ var (
 	sweepProcRoot   = "/proc"
 	sweepGroupFile  = "/etc/group"
 	sweepLookupGID  = lookupGroup
-	sweepLookupUID  = lookupUserUID
+	sweepLookupUID  = func(name string) (int, error) { uid, _, err := lookupUserIDs(name); return uid, err }
 	sweepNow        = time.Now
 	sweepPidfdOpen  = func(pid int) (int, error) { return unix.PidfdOpen(pid, 0) }
 	sweepPidfdKill  = func(fd int, sig syscall.Signal) error { return unix.PidfdSendSignal(fd, unix.Signal(sig), nil, 0) }

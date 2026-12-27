@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -216,7 +217,7 @@ func validateNSExecRoot(root string) error {
 		return fmt.Errorf("root %q is not a clean absolute path", root)
 	}
 	dir, base := filepath.Dir(root), filepath.Base(root)
-	home := dir == backupHomeRoot && backupUsernameRE.MatchString(base)
+	home := dir == backupHomeRoot && agentwire.IsAccountUsername(base)
 	app := dir == dockerAppDataRoot && dockerAppSlugRE.MatchString(base)
 	if !home && !app && root != dockerAppDataRoot {
 		return fmt.Errorf("root %q is neither an account home nor an app data dir", root)

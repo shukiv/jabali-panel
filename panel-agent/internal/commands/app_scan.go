@@ -203,3 +203,26 @@ func readJoomlaVersion(dir string) string {
 func init() {
 	Default.Register("app.scan", appScanHandler)
 }
+
+// wpConfigPrefixRe, wpConfigGrabPrefix and safeMySQLIdent are used by the
+// WordPress database scan and clean-up (wordpress_db_scan.go, wordpress_db_clean.go).
+var wpConfigPrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*['"]([A-Za-z0-9_]+)['"]`)
+
+func wpConfigGrabPrefix(cfg []byte) string {
+	if m := wpConfigPrefixRe.FindSubmatch(cfg); len(m) == 2 {
+		return string(m[1])
+	}
+	return ""
+}
+
+func safeMySQLIdent(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
+			return false
+		}
+	}
+	return true
+}

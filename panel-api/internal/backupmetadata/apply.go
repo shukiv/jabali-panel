@@ -1259,7 +1259,7 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 	// A refused name stops here, before the package lookup, the identity or the row.
 	if m.User.Username != nil {
 		if err := userops.ValidateNewUsername(*m.User.Username); err != nil {
-			return false, "", fmt.Errorf("restore: the account name %q is not allowed (the account was not created): %w", *m.User.Username, err)
+			return false, "", login, fmt.Errorf("restore: the account name %q is not allowed (the account was not created): %w", *m.User.Username, err)
 		}
 	}
 	// The package is decided BEFORE anything is created (the Kratos identity
