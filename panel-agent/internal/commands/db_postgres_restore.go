@@ -235,8 +235,8 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 		}
 	}
 
-	// Open the dump escape-proof under an allowed root (same scope + roots as
-	// db.restore — Gitea #501 symlink hardening).
+	// Open the dump under an allowed root with openat2 RESOLVE_BENEATH via
+	// OpenInScope (same scope + roots as db.restore — Gitea #501 hardening).
 	restoreScope, scErr := filesafe.NewScope("system", "system", []string{
 		"/var/lib/jabali/restore", "/var/lib/jabali-migrations", "/var/lib/jabali/migrations",
 	})
@@ -244,7 +244,7 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("scope: %v", scErr)}
 	}
 	p.Path = canonicalizeStagingRootPrefix(p.Path)
-	f, err := restoreScope.Open(p.Path, os.O_RDONLY, 0)
+	f, err := openRestoreDump(restoreScope, p.Path)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "restore path invalid, outside an allowed directory, or not readable"}
 	}
