@@ -502,17 +502,8 @@ func newUserPasswordCmd() *cobra.Command {
 			// Kratos. Login is via Kratos but several legacy paths
 			// (BootstrapAdmin idempotency check, password_hash audit columns)
 			// still read the DB hash.
-			// JAB-280: update the FULLY-LOADED target row, not a partial
-			// &User{ID,Email,PasswordHash}. userRepo().Update carries a
-			// Select-allowlist (name_first, name_last, linux_uid, package_id,
-			// webmail_enabled, …) that force-writes those columns even at zero
-			// value — so the old partial-model call nulled the user's Linux UID
-			// and package and wiped their names/webmail on every password reset.
-			// `target` came from resolveUser (a full SELECT *), so writing it back
-			// keeps every unrelated field at its current value; only the hash
-			// changes.
-			target.PasswordHash = string(hash)
-			if err := userRepo().Update(ctx, target); err != nil {
+			// Only the hash column is written.
+			if err := persistCLIPasswordHash(ctx, userRepo(), target, string(hash)); err != nil {
 				fmt.Fprintln(os.Stderr, "warning: kratos updated but DB hash sync failed:", err)
 			}
 
@@ -573,18 +564,30 @@ func newUserPasswordCmd() *cobra.Command {
 }
 
 // resolveUser accepts email, username, or user UUID — tries each in the order
-// most likely to be unambiguous. Email is primary; username is unique per M20;
-// UUID is the ID column lookup. The first hit wins.
+// most likely to be unambiguous. Email is primary (an address held by more
+// than one account is refused); username is unique per M20; UUID is the ID
+// column lookup. The first hit wins.
 func resolveUser(ctx context.Context, lookup string) (*models.User, error) {
 	users := userRepo()
 
 	if strings.Contains(lookup, "@") {
-		u, err := users.FindByEmail(ctx, lookup)
-		if err == nil {
-			return u, nil
-		}
-		if !errors.Is(err, repository.ErrNotFound) {
+		rows, err := users.FindAllByEmail(ctx, lookup, 10)
+		if err != nil {
 			return nil, fmt.Errorf("lookup by email: %w", err)
+		}
+		if len(rows) == 1 {
+			return &rows[0], nil
+		}
+		if len(rows) > 1 {
+			names := make([]string, 0, len(rows))
+			for _, r := range rows {
+				if r.Username != nil {
+					names = append(names, *r.Username)
+				} else {
+					names = append(names, r.ID)
+				}
+			}
+			return nil, fmt.Errorf("more than one account has the email %q (%s); use the username", lookup, strings.Join(names, ", "))
 		}
 	}
 	if u, err := users.FindByUsername(ctx, lookup); err == nil {
@@ -676,4 +679,11 @@ func newUser2FAResetCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// persistCLIPasswordHash mirrors the new bcrypt hash onto the row; only the
+// hash column is written.
+func persistCLIPasswordHash(ctx context.Context, repo repository.UserRepository, target *models.User, hash string) error {
+	target.PasswordHash = hash
+	return repo.SetPasswordHash(ctx, target.ID, hash)
 }

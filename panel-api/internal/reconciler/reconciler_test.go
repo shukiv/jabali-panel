@@ -3011,3 +3011,16 @@ func (m *fakeDomainRepo) ContainDisableByUserID(_ context.Context, _ string) (in
 func (m *fakeDomainRepo) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
+
+func (f *fakeUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (f *fakeUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (f *fakeUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

@@ -34,10 +34,24 @@ func (a *passwordOwnershipAgent) Call(_ context.Context, method string, params a
 type passwordOwnershipUsers struct {
 	repository.UserRepository
 	updates int
+	hashes  []string
+	uids    []uint32
 }
 
 func (u *passwordOwnershipUsers) Update(context.Context, *models.User) error {
 	u.updates++
+	return nil
+}
+
+func (u *passwordOwnershipUsers) SetPasswordHash(_ context.Context, _ string, hash string) error {
+	u.hashes = append(u.hashes, hash)
+	return nil
+}
+
+func (u *passwordOwnershipUsers) SetLinuxUID(_ context.Context, _ string, uid *uint32) error {
+	if uid != nil {
+		u.uids = append(u.uids, *uid)
+	}
 	return nil
 }
 
@@ -129,8 +143,11 @@ func TestRotatePassword_BackfillsVerifiedUIDBeforeOSSync(t *testing.T) {
 	if !ok || passwordParams["expected_uid"] != uint32(1010) {
 		t.Fatalf("user.password params=%v, want expected_uid=1010", agent.params[1])
 	}
-	if users.updates < 2 {
-		t.Fatalf("user row updates=%d, want UID backfill and password hash writes", users.updates)
+	if len(users.uids) != 1 || users.uids[0] != 1010 || len(users.hashes) != 1 {
+		t.Fatalf("uid writes=%v hash writes=%d, want the UID backfill and one hash write", users.uids, len(users.hashes))
+	}
+	if users.updates != 0 {
+		t.Fatalf("full-row updates=%d, want none", users.updates)
 	}
 }
 
@@ -231,5 +248,19 @@ func TestRotatePassword_SuspendedAccountIsLockedAfterAFailedPasswordCall(t *test
 	}
 	if len(agent.calls) != 2 || agent.calls[1] != "user.suspend" {
 		t.Fatalf("agent calls=%v, want password then lock", agent.calls)
+	}
+}
+
+// RotatePassword writes the hash column alone: the full-row Update would put a
+// stale package or UID back over a newer one.
+func TestRotatePassword_WritesOnlyTheHash(t *testing.T) {
+	deps, _, users, _ := passwordOwnershipDeps(t, `{"uid":1010,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`)
+	kid, username, uid := "kratos-id", "alice", uint32(1010)
+	user := &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid, LinuxUID: &uid}
+	if err := RotatePassword(context.Background(), deps, user, "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(users.hashes) != 1 || users.hashes[0] != user.PasswordHash || users.updates != 0 {
+		t.Fatalf("hash writes=%v updates=%d, want one hash write and no full-row update", users.hashes, users.updates)
 	}
 }

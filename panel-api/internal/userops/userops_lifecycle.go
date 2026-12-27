@@ -162,7 +162,7 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 		}
 	}
 	user.PasswordHash = string(hash)
-	if err := d.Users.Update(ctx, user); err != nil {
+	if err := d.Users.SetPasswordHash(ctx, user.ID, user.PasswordHash); err != nil {
 		return fmt.Errorf("%w: persist hash: %v", ErrInternal, err)
 	}
 	return nil
@@ -255,7 +255,7 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 		user.PackageID = nil
 	}
 	if user.ParentUserID == nil {
-		if err := d.Users.Update(ctx, user); err != nil {
+		if err := d.Users.SetPackageID(ctx, user.ID, user.PackageID); err != nil {
 			if errors.Is(err, repository.ErrPackageOwnerMismatch) {
 				return fmt.Errorf("persist package for %q: %w", usernameOf(user), err)
 			}
@@ -422,7 +422,7 @@ func BackfillLinuxUID(ctx context.Context, d Deps, user *models.User) {
 		return
 	}
 	user.LinuxUID = &info.UID
-	if err := d.Users.Update(ctx, user); err != nil {
+	if err := d.Users.SetLinuxUID(ctx, user.ID, user.LinuxUID); err != nil {
 		user.LinuxUID = nil
 		logWarn(d, "OS account left in place: could not save verified UID", "user_id", user.ID, "username", name, "err", err)
 		return

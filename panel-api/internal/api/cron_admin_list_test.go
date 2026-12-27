@@ -196,3 +196,16 @@ func (r *userRepoAdapterForCronAdminTest) UpdateUsername(context.Context, string
 func (u *userRepoAdapterForCronAdminTest) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func (u *userRepoAdapterForCronAdminTest) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (u *userRepoAdapterForCronAdminTest) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (u *userRepoAdapterForCronAdminTest) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (u *userRepoAdapterForCronAdminTest) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

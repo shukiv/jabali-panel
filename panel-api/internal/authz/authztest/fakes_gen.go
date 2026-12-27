@@ -4230,6 +4230,11 @@ func (f *fakeUserRepository) FindAdminsByEmail(a0 context.Context) (r0 []*models
 	return
 }
 
+func (f *fakeUserRepository) FindAllByEmail(a0 context.Context, a1 string, a2 int) (r0 []models.User, r1 error) {
+	f.w.call("UserRepository", "FindAllByEmail", []string{"ctx", "email", "limit"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeUserRepository) FindByEmail(a0 context.Context, a1 string) (r0 *models.User, r1 error) {
 	f.w.call("UserRepository", "FindByEmail", []string{"ctx", "email"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -4267,6 +4272,21 @@ func (f *fakeUserRepository) List(a0 context.Context, a1 repository.ListOptions)
 
 func (f *fakeUserRepository) SetAdmin(a0 context.Context, a1 string, a2 bool) (r0 error) {
 	f.w.call("UserRepository", "SetAdmin", []string{"ctx", "id", "isAdmin"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetLinuxUID(a0 context.Context, a1 string, a2 *uint32) (r0 error) {
+	f.w.call("UserRepository", "SetLinuxUID", []string{"ctx", "id", "uid"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetPackageID(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("UserRepository", "SetPackageID", []string{"ctx", "id", "packageID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetPasswordHash(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("UserRepository", "SetPasswordHash", []string{"ctx", "id", "hash"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 

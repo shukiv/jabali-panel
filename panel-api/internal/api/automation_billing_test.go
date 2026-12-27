@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,44 @@ func (r *abUsers) Create(_ context.Context, u *models.User) error {
 func (r *abUsers) Update(_ context.Context, u *models.User) error {
 	r.rows[u.ID] = u
 	return nil
+}
+
+func (r *abUsers) FindAllByEmail(_ context.Context, email string, limit int) ([]models.User, error) {
+	var out []models.User
+	for _, u := range r.rows {
+		if u.Email == email {
+			out = append(out, *u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (r *abUsers) SetPasswordHash(_ context.Context, id, hash string) error {
+	if u, ok := r.rows[id]; ok {
+		u.PasswordHash = hash
+		return nil
+	}
+	return repository.ErrNotFound
+}
+
+func (r *abUsers) SetLinuxUID(_ context.Context, id string, uid *uint32) error {
+	if u, ok := r.rows[id]; ok {
+		u.LinuxUID = uid
+		return nil
+	}
+	return repository.ErrNotFound
+}
+
+func (r *abUsers) SetPackageID(_ context.Context, id string, packageID *string) error {
+	if u, ok := r.rows[id]; ok {
+		u.PackageID = packageID
+		return nil
+	}
+	return repository.ErrNotFound
 }
 
 func (r *abUsers) Delete(_ context.Context, id string) error {
@@ -872,5 +911,36 @@ func TestAutomationUserCreate_UnqualifiedEmail422(t *testing.T) {
 	}
 	if len(users.created) != 0 {
 		t.Fatal("an account was created under an unqualified address")
+	}
+}
+
+// The email column is not unique: a lookup that matches two accounts answers
+// 409 instead of returning whichever row is oldest.
+func TestAutomationUserByEmail_AmbiguousAddressIs409(t *testing.T) {
+	a, b := "a", "b"
+	users := newAbUsers(
+		&models.User{ID: "u1", Email: "shared@x.com", Username: &a},
+		&models.User{ID: "u2", Email: "shared@x.com", Username: &b},
+		&models.User{ID: "u3", Email: "solo@x.com", Username: &b},
+	)
+	gin.SetMode(gin.TestMode)
+	run := func(email string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/users", nil)
+		automationUserByEmail(context.Background(), c, users, email)
+		return w
+	}
+	w := run("shared@x.com")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"error":"email_ambiguous"`) {
+		t.Fatalf("shared address: status=%d body=%s, want 409 email_ambiguous", w.Code, w.Body.String())
+	}
+	w = run("solo@x.com")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"u3"`) {
+		t.Fatalf("single match: status=%d body=%s, want 200 with u3", w.Code, w.Body.String())
+	}
+	w = run("none@x.com")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Fatalf("no match: status=%d body=%s, want today's empty envelope", w.Code, w.Body.String())
 	}
 }

@@ -119,6 +119,10 @@ Behaviour worth knowing before you build on it:
 - **Account creation only creates.** A username, or a domain, that already
   exists is `409 conflict`, even when the email matches: the call never returns
   an existing account.
+- **An email lookup can be refused.** `GET /automation/users?email=` answers
+  `409 email_ambiguous` when more than one account has that address. Integrations
+  must handle this: look the account up by username instead
+  (`GET /automation/users?username=`).
 - **Deleting an account** needs `confirm: true`. Send `dry_run: true` first to
   see what would be deleted.
 - **Admin accounts are out of reach.** The API never creates one, and refuses

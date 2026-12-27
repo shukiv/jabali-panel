@@ -381,3 +381,16 @@ func (r *fakeRebuildUserRepo) UpdateUsername(context.Context, string, string) er
 func (f *fakeRebuildUserRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {
 	return nil
 }
+
+func (f *fakeRebuildUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (f *fakeRebuildUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeRebuildUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (f *fakeRebuildUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

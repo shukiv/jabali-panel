@@ -28,6 +28,7 @@ type ownerUsers struct {
 	updateErr error
 	created   int
 	updated   int
+	pkgWrites int
 	deleted   int
 	log       *[]string
 }
@@ -67,6 +68,16 @@ func (f *ownerUsers) Create(context.Context, *models.User) error {
 func (f *ownerUsers) Update(context.Context, *models.User) error {
 	f.updated++
 	return f.updateErr
+}
+func (f *ownerUsers) SetPackageID(_ context.Context, id string, packageID *string) error {
+	f.pkgWrites++
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	if u, ok := f.byID[id]; ok {
+		u.PackageID = packageID
+	}
+	return nil
 }
 func (f *ownerUsers) Delete(context.Context, string) error {
 	f.deleted++
@@ -239,11 +250,24 @@ func TestSetPackageRefusesAResellersOwnPackageBeforeAnyWrite(t *testing.T) {
 	requireOwnerMismatch(t, userops.SetPackage(context.Background(), d, users.byID["plain"], &pkg, nil))
 	requireOwnerMismatch(t, userops.SetPackage(context.Background(), d, users.byID["cust-of-other"], &pkg, nil))
 	require.Zero(t, users.updated)
+	require.Zero(t, users.pkgWrites)
 	require.Zero(t, resellers.setPackage)
 	require.Nil(t, users.byID["plain"].PackageID, "the account's package is untouched")
 
 	require.NoError(t, userops.SetPackage(context.Background(), d, users.byID["cust-of-owner"], &pkg, nil))
 	require.Equal(t, 1, resellers.setPackage)
+}
+
+// SetPackage writes the package column alone: the full-row Update, which would
+// put every other in-memory value back over a newer one, is never called.
+func TestSetPackageWritesOnlyThePackageColumn(t *testing.T) {
+	users, pkgs, _ := ownerFixture()
+	d := userops.Deps{Users: users, Packages: pkgs}
+	pkg := adminPackageID
+	require.NoError(t, userops.SetPackage(context.Background(), d, users.byID["plain"], &pkg, nil))
+	require.Equal(t, 1, users.pkgWrites)
+	require.Zero(t, users.updated)
+	require.Equal(t, &pkg, users.byID["plain"].PackageID)
 }
 
 // The users trigger (migration 000374) is the backstop: its translated error

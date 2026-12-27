@@ -559,6 +559,23 @@ func (h *userHandler) update(c *gin.Context) {
 		return
 	}
 
+	// An address another account already holds cannot be taken by a caller who
+	// is not a server admin (admins may set a shared address on purpose). The
+	// compare is the column's own (`email = ?`), not a Go-side fold.
+	if req.Email != nil && *req.Email != "" && *req.Email != existing.Email && !authz.CanManageServer(authz.FromClaims(claims)) {
+		holders, ferr := h.cfg.Repo.FindAllByEmail(ctx, *req.Email, 2)
+		if ferr != nil {
+			h.translateErr(c, ferr)
+			return
+		}
+		for i := range holders {
+			if holders[i].ID != existing.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "email_taken"})
+				return
+			}
+		}
+	}
+
 	// Refuse demoting the last admin — otherwise a careless PATCH locks
 	// everyone out. Check BEFORE mutating anything.
 	if req.IsAdmin != nil && existing.IsAdmin && !*req.IsAdmin {
@@ -582,7 +599,10 @@ func (h *userHandler) update(c *gin.Context) {
 		return
 	}
 
-	// Apply field-level updates. Repo.Update explicitly excludes is_admin.
+	// Apply field-level updates. Repo.Update writes only the profile columns.
+	profileChanged := (req.Email != nil && *req.Email != existing.Email) ||
+		(req.NameFirst != nil && *req.NameFirst != existing.NameFirst) ||
+		(req.NameLast != nil && *req.NameLast != existing.NameLast)
 	if req.Email != nil {
 		existing.Email = *req.Email
 	}
@@ -598,12 +618,12 @@ func (h *userHandler) update(c *gin.Context) {
 
 	// Persist. When an admin assigns/replaces/clears the package (admin-only,
 	// GH #481 — the owner UI never sends the field), route through the User
-	// Account Lifecycle operation (JAB-283) instead of writing the field and
-	// dispatching the reconcile inline: SetPackage validates the package BEFORE
-	// persisting, persists the whole row (including the field updates above),
-	// and schedules the limits reconcile exactly once on an actual change — the
-	// same operation the automation billing API already uses. Every other
-	// update persists directly.
+	// Account Lifecycle operation (JAB-283): SetPackage validates the package
+	// and every refusal answers BEFORE anything is written, writes the package
+	// alone, and schedules the limits reconcile exactly once on an actual
+	// change — the same operation the automation billing API already uses. The
+	// profile fields follow, for every account, only when the request changed
+	// one. Every other update persists the profile directly.
 	if req.PackageID != nil && authz.CanManageServer(authz.FromClaims(claims)) {
 		if err := userops.SetPackage(ctx, h.userOpsDeps(), existing, req.PackageID, h.cfg.Reconciler); err != nil {
 			if errors.Is(err, userops.ErrInvalidPackage) {
@@ -619,6 +639,12 @@ func (h *userHandler) update(c *gin.Context) {
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 			return
+		}
+		if profileChanged {
+			if err := h.cfg.Repo.Update(ctx, existing); err != nil {
+				h.translateErr(c, err)
+				return
+			}
 		}
 	} else if err := h.cfg.Repo.Update(ctx, existing); err != nil {
 		h.translateErr(c, err)
@@ -916,15 +942,19 @@ func (h *userHandler) reprovision(c *gin.Context) {
 	user.PasswordHash = string(hash)
 	// JAB-287: useradd allocated a fresh uid (the verb pins none), so persist it
 	// or users.linux_uid drifts from the real OS uid — quota, nft skuid egress
-	// dispatch, and SFTP all map the panel row through linux_uid. Best-effort:
-	// the password sync (the load-bearing effect) is written in the same full-row
-	// Update regardless (no partial-model clobber — cf. JAB-280).
-	if uid := userops.ParseReprovisionedUID(raw); uid != nil {
-		user.LinuxUID = uid
-	}
-	if err := h.cfg.Repo.Update(ctx, user); err != nil {
+	// dispatch, and SFTP all map the panel row through linux_uid. The password
+	// sync (the load-bearing effect) is written first; each column has its own
+	// single-column write so nothing else on the row is touched.
+	if err := h.cfg.Repo.SetPasswordHash(ctx, id, user.PasswordHash); err != nil {
 		h.translateErr(c, err)
 		return
+	}
+	if uid := userops.ParseReprovisionedUID(raw); uid != nil {
+		user.LinuxUID = uid
+		if err := h.cfg.Repo.SetLinuxUID(ctx, id, uid); err != nil {
+			h.translateErr(c, err)
+			return
+		}
 	}
 	// M33: re-evaluate maldet inotify watches (reprovision may have
 	// recreated the home dir).
