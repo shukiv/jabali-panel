@@ -139,6 +139,9 @@ func ValidateRealm(in string) (string, error) {
 		if c < 0x20 || c > 0x7e {
 			return "", &ValidationError{Field: "realm", Msg: "realm must be printable ASCII"}
 		}
+		if c == '$' {
+			return "", &ValidationError{Field: "realm", Msg: "realm must not contain $"}
+		}
 		if c == '"' || c == '\\' {
 			return "", &ValidationError{Field: "realm", Msg: `realm must not contain " or \`}
 		}

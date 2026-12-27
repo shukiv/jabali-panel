@@ -240,7 +240,7 @@ badge** on any domain that differs from the account default:
   `PHP_ADMIN_VALUE` and environment lines, and every app snippet's PHP location
   includes it. Before, a request there ran with whatever the previous request on
   the worker left behind.
-- Per-domain environment variables passed to the FPM pool.
+- Per-domain environment variables passed to the FPM pool. A value may not contain `$`.
 - Per-domain log + cron shortcuts and an **OPcache reset** button.
 
 ## OPcache + JIT

@@ -38,6 +38,7 @@ func TestValidateDomainSetInput(t *testing.T) {
 		// redirect destination — scheme + host.
 		{name: "redirect ftp scheme rejected", redirectTo: sp("ftp://example.com"), wantErr: true, errSub: "--redirect-all-to"},
 		{name: "redirect no host rejected", redirectTo: sp("https://"), wantErr: true, errSub: "--redirect-all-to"},
+		{name: "redirect with $ rejected", redirectTo: sp("https://example.com/$jabali_rq"), wantErr: true, errSub: "must not contain $"},
 		{name: "redirect https ok", redirectTo: sp("https://example.com/new")},
 		{name: "redirect empty clears (ok)", redirectTo: sp("   ")},
 

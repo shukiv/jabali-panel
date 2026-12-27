@@ -16,7 +16,7 @@ Credentials are hashed with bcrypt and never read back. Multiple credential pair
    - `/` protects the whole site.
    - `/staging/` protects only the `staging` subdirectory.
    - Click **Browse** to pick a folder from the docroot tree instead of typing.
-4. **Authentication name** — the realm string shown in the browser popup ("Sign in to <name>").
+4. **Authentication name** — the realm string shown in the browser popup ("Sign in to <name>"). A `$` is not accepted in it.
 5. **Username** and **Password** — the first account allowed in. The password needs at least 8 characters.
 6. Click **Create**.
 

@@ -60,6 +60,8 @@ func domainWebTeardownHandler(ctx context.Context, params json.RawMessage) (any,
 	os.Remove(filepath.Join("/etc/nginx/sites-enabled", p.Domain+".conf"))
 	os.Remove(filepath.Join("/etc/nginx/sites-available", p.Domain+".conf"))
 
+	logNginxTestAfterRemoval(ctx, p.Domain)
+
 	reloadCmd := execCommandContext(ctx, "systemctl", "reload", "nginx")
 	var reloadOutput bytes.Buffer
 	reloadCmd.Stdout = &reloadOutput

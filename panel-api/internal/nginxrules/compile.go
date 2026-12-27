@@ -16,6 +16,16 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
+// namesPanelVariable reports whether s refers to a variable the panel defines
+// itself ($jabali_..., also written ${jabali_...}). A variable lives for the
+// whole nginx config, so a rule of one domain naming it breaks nginx -t once
+// the site that defines it is gone. Rows do not record who wrote them, so the
+// check applies to every row; built-ins such as $request_uri and $1 are fine.
+func namesPanelVariable(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "$jabali_") || strings.Contains(s, "${jabali_")
+}
+
 func Compile(d *models.Domain) string {
 	if d == nil {
 		return ""
@@ -28,6 +38,14 @@ func Compile(d *models.Domain) string {
 	for _, r := range rules {
 		switch r.Type {
 		case "custom_header":
+			if !ValidHeaderName(r.Name) {
+				slog.Error("nginx custom header rule skipped: invalid header name", "domain", d.Name)
+				continue
+			}
+			if namesPanelVariable(r.Value) {
+				slog.Error("nginx custom header rule skipped: value names a panel variable", "domain", d.Name, "rule", r.Type, "field", "value")
+				continue
+			}
 			alwaysSuffix := ""
 			if r.Always != nil && *r.Always {
 				alwaysSuffix = " always"
@@ -36,6 +54,10 @@ func Compile(d *models.Domain) string {
 				r.Name, quoteNginxString(r.Value), alwaysSuffix)
 
 		case "rewrite":
+			if namesPanelVariable(r.Replacement) {
+				slog.Error("nginx rewrite rule skipped: replacement names a panel variable", "domain", d.Name, "rule", r.Type, "field", "replacement")
+				continue
+			}
 			flag := r.Flag
 			if flag == "" {
 				flag = "last"
@@ -140,6 +162,15 @@ func Compile(d *models.Domain) string {
 			// ^~ so it beats the template's regex asset-cache block; the alias +
 			// target are constrained to /home/ by the validator (no traversal /
 			// system paths). Long-cache immutable static assets.
+			if err := ValidAliasTarget(r.Target); err != nil {
+				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
+				continue
+			}
+			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
+			locPath := r.Path
+			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
+				locPath += "/"
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -147,7 +178,7 @@ func Compile(d *models.Domain) string {
 					"        expires 30d;\n"+
 					"        add_header Cache-Control \"public\";\n"+
 					"    }\n",
-				quoteNginxLocation(r.Path), r.Target)
+				quoteNginxLocation(locPath), r.Target)
 
 		case "media_alias":
 			// Serve user-uploaded media (Django MEDIA_ROOT) directly from nginx
@@ -155,6 +186,15 @@ func Compile(d *models.Domain) string {
 			// revalidation: unlike hashed/immutable static assets, an upload can
 			// be replaced at the same URL, so a 30-day immutable cache would serve
 			// stale files.
+			if err := ValidAliasTarget(r.Target); err != nil {
+				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
+				continue
+			}
+			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
+			locPath := r.Path
+			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
+				locPath += "/"
+			}
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -162,7 +202,7 @@ func Compile(d *models.Domain) string {
 					"        expires 1h;\n"+
 					"        add_header Cache-Control \"public, must-revalidate\";\n"+
 					"    }\n",
-				quoteNginxLocation(r.Path), r.Target)
+				quoteNginxLocation(locPath), r.Target)
 
 		case "max_upload_size":
 			fmt.Fprintf(&b, "    client_max_body_size %s;\n", r.Size)

@@ -111,6 +111,8 @@ func domainDisableHandler(ctx context.Context, params json.RawMessage) (any, err
 	enabledPath := filepath.Join("/etc/nginx/sites-enabled", p.Domain+".conf")
 	os.Remove(enabledPath)
 
+	logNginxTestAfterRemoval(ctx, p.Domain)
+
 	// Reload nginx
 	reloadCmd := execCommandContext(ctx, "systemctl", "reload", "nginx")
 	var reloadOutput bytes.Buffer

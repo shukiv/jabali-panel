@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -172,4 +173,45 @@ func TestDomainPatch_TenantNginxDirectives(t *testing.T) {
 			t.Fatalf("admin root on tenant field should be 400, got %d", code)
 		}
 	})
+}
+
+func TestValidateNginxDirectivesTenant_QuoteInsideWordCannotHideStatements(t *testing.T) {
+	line := `add_header X-A a"b; etag on; add_header X-B c";`
+	msg := ValidateNginxDirectivesTenant(line)
+	if !strings.HasPrefix(msg, "advanced directives: line 1: ") {
+		t.Errorf("smuggle line: got %q", msg)
+	}
+	if msg := ValidateNginxDirectivesTenant("add_header X-A v;\n" + line); !strings.Contains(msg, "line 2") {
+		t.Errorf("line number missing: %q", msg)
+	}
+}
+
+func TestRestoreWebCheck_DropsTenantDirectivesWithSmuggledStatements(t *testing.T) {
+	row := rdcRow("shop.org")
+	bad := `add_header X-A a"b; etag on; add_header X-B c";`
+	row.NginxTenantDirectives = &bad
+	w, _ := webCheck(RestoreFromUpload, nil)(context.Background(), row, "alice")
+	if row.NginxTenantDirectives != nil {
+		t.Errorf("row kept %q", *row.NginxTenantDirectives)
+	}
+	if !strings.Contains(strings.Join(w, "\n"), "advanced nginx directives dropped") {
+		t.Errorf("no warning: %v", w)
+	}
+}
+
+func TestValidateNginxRules_HeaderNames(t *testing.T) {
+	for _, n := range []string{"'X", "X'Y", "$X", "`X"} {
+		rules := models.NginxRules{{Type: "custom_header", Name: n, Value: "1"}}
+		if err := validateNginxRulesWith(rules, false); err == nil || !strings.Contains(err.Error(), "invalid chars in header name") {
+			t.Errorf("admin %q: %v", n, err)
+		}
+	}
+	if err := validateTenantNginxRules(models.NginxRules{{Type: "custom_header", Name: "'X", Value: "1"}}); err == nil {
+		t.Error("tenant name 'X accepted")
+	}
+	for _, n := range []string{"X-Custom_1", "X.Trace"} {
+		if err := validateNginxRulesWith(models.NginxRules{{Type: "custom_header", Name: n, Value: "1"}}, false); err != nil {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
 }

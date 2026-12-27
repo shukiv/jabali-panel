@@ -3,6 +3,7 @@ package dirprivops
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -416,5 +417,11 @@ func TestSchedule_NilIsNoop(t *testing.T) {
 	deps := Deps{Privacy: repo}
 	if _, err := CreateRule(context.Background(), deps, "D1", "/ok", ""); err != nil {
 		t.Fatalf("CreateRule with nil Schedule: %v", err)
+	}
+}
+
+func TestValidateRealm_RefusesDollar(t *testing.T) {
+	if _, err := ValidateRealm("a$b"); err == nil || !strings.Contains(err.Error(), "realm must not contain $") {
+		t.Fatalf("got %v", err)
 	}
 }

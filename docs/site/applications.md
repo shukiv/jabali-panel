@@ -93,6 +93,8 @@ Python 3.12 or newer.
 
 - Install it into a new, empty app directory. The install stops with an
   error if the directory already holds files.
+  The app directory may not contain spaces, quotes, `$`, `#`, `\`, `;` or
+  braces.
 - sic resizes avatars with ImageMagick. The first sic install on a server
   installs the distro's `libmagickwand` package; servers without a sic app
   never get it.
