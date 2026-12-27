@@ -12,6 +12,11 @@
 // (its config holds the current owner's credentials → cross-tenant leak), a DB
 // user shared with another database, and off-convention names. The backend
 // returns those as a 4xx with a `detail` message, surfaced verbatim.
+//
+// The previous owner knows the old DB-user passwords, so the move gives every
+// moved DB user a new one and returns them once in `rotated_passwords`. They are
+// shown one at a time in the same reveal-once modal a newly created DB user's
+// password uses; closing the last one ends the action.
 import { useMemo, useState } from "react";
 import { Alert, Form, Modal, Select, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
@@ -19,7 +24,19 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "../../../apiClient";
 import { useListQuery } from "../../../hooks/useQueries";
+import { DatabaseUserPasswordModal } from "../../../components/DatabaseUserPasswordModal";
 import type { Database } from "./DatabaseList";
+
+export type RotatedPassword = { db_user_name: string; password: string };
+
+// Response of POST /admin/databases/:id/chown.
+export type ChownDatabaseResponse = {
+  id: string;
+  user_id: string;
+  name: string;
+  renamed_users: string[];
+  rotated_passwords: RotatedPassword[];
+};
 
 // The subset of the /users list payload the picker needs.
 type PickableUser = {
@@ -39,6 +56,8 @@ export const DatabaseChownAction = ({ database, open, onClose }: DatabaseChownAc
   const qc = useQueryClient();
   const [isLoading, setIsLoading] = useState(false);
   const [newOwnerId, setNewOwnerId] = useState<string | undefined>(undefined);
+  // New passwords still to show, first one on screen. Held in memory only.
+  const [reveal, setReveal] = useState<RotatedPassword[]>([]);
 
   const isPostgres = database.engine === "postgres";
 
@@ -75,12 +94,18 @@ export const DatabaseChownAction = ({ database, open, onClose }: DatabaseChownAc
     if (!newOwnerId) return;
     setIsLoading(true);
     try {
-      await apiClient.post(`/admin/databases/${encodeURIComponent(database.id)}/chown`, {
-        new_owner_id: newOwnerId,
-      });
+      const res = await apiClient.post<ChownDatabaseResponse>(
+        `/admin/databases/${encodeURIComponent(database.id)}/chown`,
+        { new_owner_id: newOwnerId },
+      );
       feedback.message.success(`Reassigned "${database.name}" to its new owner.`);
       qc.invalidateQueries({ queryKey: ["list", "databases"] });
-      handleClose();
+      const rotated = res?.data?.rotated_passwords ?? [];
+      if (rotated.length > 0) {
+        setReveal(rotated);
+      } else {
+        handleClose();
+      }
     } catch (err: unknown) {
       // 403 stepup_required is handled globally (apiClient redirects to re-auth).
       const errMsg =
@@ -94,10 +119,25 @@ export const DatabaseChownAction = ({ database, open, onClose }: DatabaseChownAc
     }
   };
 
+  const revealing = reveal.length > 0;
+  const closeReveal = () => {
+    const rest = reveal.slice(1);
+    setReveal(rest);
+    if (rest.length === 0) handleClose();
+  };
+
   return (
+    <>
+    <DatabaseUserPasswordModal
+      open={revealing}
+      username={reveal[0]?.db_user_name ?? ""}
+      password={reveal[0]?.password ?? ""}
+      title={`New password (${database.name} moved)`}
+      onClose={closeReveal}
+    />
     <Modal
       title="Change owner"
-      open={open}
+      open={open && !revealing}
       onCancel={handleClose}
       onOk={handleSubmit}
       okText="Change owner"
@@ -152,6 +192,10 @@ export const DatabaseChownAction = ({ database, open, onClose }: DatabaseChownAc
                   to another database (it can't be moved cleanly).
                 </li>
                 <li>The database and its users are renamed onto the new owner's prefix.</li>
+                <li>
+                  Each moved DB user gets a <b>new password</b> and its open
+                  connections are ended. The new passwords are shown once.
+                </li>
                 <li>You'll be asked to re-authenticate the first time in a session.</li>
               </ul>
             }
@@ -159,5 +203,6 @@ export const DatabaseChownAction = ({ database, open, onClose }: DatabaseChownAc
         </>
       )}
     </Modal>
+    </>
   );
 };
