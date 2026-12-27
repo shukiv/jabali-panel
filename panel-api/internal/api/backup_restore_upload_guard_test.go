@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 // heldRestoreAgent answers an upload restore's agent calls; restore_from_tar
@@ -45,6 +46,25 @@ func heldRestoreAgent(release <-chan struct{}, restores *atomic.Int32) *mockAgen
 		}
 		return nil, fmt.Errorf("unexpected %s", cmd)
 	}}
+}
+
+// restoreGateUsers is the account T with a hosting package, and restoreGatePackages the
+// package that includes backups: the tenant backup gate needs both resolved.
+type restoreGateUsers struct{ ucUsers }
+
+func (g restoreGateUsers) FindByID(ctx context.Context, id string) (*models.User, error) {
+	u, err := g.ucUsers.FindByID(ctx, id)
+	if err == nil {
+		pkg := "pkg-backups"
+		u.PackageID = &pkg
+	}
+	return u, err
+}
+
+type restoreGatePackages struct{ repository.PackageRepository }
+
+func (restoreGatePackages) FindByID(_ context.Context, id string) (*models.HostingPackage, error) {
+	return &models.HostingPackage{ID: id, MaxBackups: 5}, nil
 }
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
@@ -80,7 +100,7 @@ func TestTenantUploadRestore_RefusedWhileARestoreJobIsPending(t *testing.T) {
 	tenantUploadFixture(t, me, "upload0001")
 	var restores atomic.Int32
 	jobs := &guardJobsRepo{active: map[string]bool{models.BackupJobKindAccountRestore + ":" + me: true}}
-	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: heldRestoreAgent(nil, &restores), Users: ucUsers{}, Jobs: jobs}}
+	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: heldRestoreAgent(nil, &restores), Users: restoreGateUsers{}, Packages: restoreGatePackages{}, Jobs: jobs}}
 
 	w := keRequest(t, h.restoreUploadApply, me, false, map[string]any{"upload_id": "upload0001", "overwrite": true})
 
@@ -97,7 +117,7 @@ func TestTenantUploadRestore_OneRestoreIntoTheAccountAtATime(t *testing.T) {
 	release := make(chan struct{})
 	var restores atomic.Int32
 	jobs := &guardJobsRepo{run: []models.BackupJob{{ID: "bk7", UserID: me, Status: models.BackupJobStatusSucceeded, SnapshotID: "s7"}}}
-	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: heldRestoreAgent(release, &restores), Users: ucUsers{}, Jobs: jobs}}
+	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Agent: heldRestoreAgent(release, &restores), Users: restoreGateUsers{}, Packages: restoreGatePackages{}, Jobs: jobs}}
 	apply := func(id string) *httptest.ResponseRecorder {
 		return keRequest(t, h.restoreUploadApply, me, false, map[string]any{"upload_id": id, "overwrite": true})
 	}
