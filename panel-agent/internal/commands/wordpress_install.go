@@ -239,7 +239,9 @@ func normalizePermsToWwwData(ctx context.Context, installPath, osUser string) er
 	if err := fsperm.ChownTree(home, installPath, uid, gid); err != nil {
 		return fmt.Errorf("chown %s:www-data %s: %w", osUser, installPath, err)
 	}
-	if err := fsperm.ChmodTree(home, installPath, 0o2750, 0o640); err != nil {
+	// Secret files (wp-config.php, .env) at any depth get 0600 in the same
+	// walk, so this pass never widens them.
+	if err := fsperm.ChmodTree(home, installPath, 0o2750, 0o640, sensitiveNames()...); err != nil {
 		return fmt.Errorf("chmod dirs 2750, files 0640 under %s: %w", installPath, err)
 	}
 	// #430 interim: wp-config.php / .env hold DB + cache creds; keep them
@@ -541,10 +543,10 @@ func wordpressInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 		req.DBPassword,
 	))
 
-	// Owner <user>, group www-data (nginx reads via group bits, FPM as <user>
-	// via owner bits), mode 0640. Written through the tenant scope with the
-	// owner set on the open descriptor, so a link planted at the path cannot
-	// redirect the write or the chown.
+	// Owner <user>, group www-data, owner-only 0600 (sensitiveFileMode): FPM
+	// and wp-cli read it as <user>; nginx never reads .php. Written through the
+	// tenant scope with the owner set on the open descriptor, so a link planted
+	// at the path cannot redirect the write or the chown.
 	ownerUID, wwwGID, lerr := lookupOwnerIDs(req.OSUser, "www-data")
 	if lerr != nil {
 		_ = cleanupWordPressFiles(ctx, installPath)
@@ -553,7 +555,7 @@ func wordpressInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 			Message: fmt.Sprintf("resolve owner for wp-config.php: %v", lerr),
 		}
 	}
-	if err := writeTenantFile(configPath, configContent, 0640, ownerUID, wwwGID); err != nil {
+	if err := writeTenantFile(configPath, configContent, sensitiveFileMode(configPath, 0o640), ownerUID, wwwGID); err != nil {
 		_ = cleanupWordPressFiles(ctx, installPath)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,

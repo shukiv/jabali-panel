@@ -233,17 +233,24 @@ func CheckCreatedDir(fd int, mkdirMode uint32) error {
 // was opened with, a file through an O_NOFOLLOW fd checked to be a regular
 // file. An entry swapped for a symlink after it was seen fails its open and
 // is skipped.
-func ChmodTree(anchor, root string, dirMode, fileMode uint32) error {
+//
+// A regular file whose name is in ownerOnly (e.g. a secret config file) gets
+// 0600 instead of fileMode, in the same walk.
+func ChmodTree(anchor, root string, dirMode, fileMode uint32, ownerOnly ...string) error {
 	fd, err := openUnder(anchor, root)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	return walkChmod(fd, dirMode, fileMode)
+	names := make(map[string]bool, len(ownerOnly))
+	for _, n := range ownerOnly {
+		names[n] = true
+	}
+	return walkChmod(fd, dirMode, fileMode, names)
 }
 
 // walkChmod chmods the directory at dfd and, recursively, what is in it.
-func walkChmod(dfd int, dirMode, fileMode uint32) error {
+func walkChmod(dfd int, dirMode, fileMode uint32, ownerOnly map[string]bool) error {
 	if err := unix.Fchmod(dfd, dirMode); err != nil {
 		return fmt.Errorf("fchmod: %w", err)
 	}
@@ -265,13 +272,17 @@ func walkChmod(dfd int, dirMode, fileMode uint32) error {
 			if oerr != nil {
 				continue // no longer a directory: skip, never follow
 			}
-			err = walkChmod(cfd, dirMode, fileMode)
+			err = walkChmod(cfd, dirMode, fileMode, ownerOnly)
 			unix.Close(cfd)
 			if err != nil {
 				return err
 			}
 		case unix.S_IFREG:
-			if err := chmodRegularAt(dfd, name, fileMode); err != nil {
+			mode := fileMode
+			if ownerOnly[name] {
+				mode = 0o600
+			}
+			if err := chmodRegularAt(dfd, name, mode); err != nil {
 				return err
 			}
 		}

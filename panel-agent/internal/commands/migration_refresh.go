@@ -320,6 +320,8 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if mErr := unix.Fchmod(int(dst.Fd()), before.Mode&0o7777); mErr != nil {
 		return nil, csInternal("docroot mode", mErr)
 	}
+	// rsync -p brings the source's mode for a mirrored .env; keep it owner-only.
+	hardenSensitiveFilesInScope(t.name, docroot)
 	return map[string]any{"ok": true}, nil
 }
 

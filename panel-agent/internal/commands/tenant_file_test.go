@@ -115,6 +115,35 @@ func TestWriteTenantFile_RefusesFIFOWithoutBlocking(t *testing.T) {
 	}
 }
 
+// The WordPress install writes wp-config.php through writeTenantFile: a secret
+// file lands owner-only (0600) even when the caller passes the tree's 0640,
+// while an ordinary file keeps the mode it was given.
+func TestWriteTenantFile_SecretFileOwnerOnly(t *testing.T) {
+	home := useTenantHomeRoot(t, "tu")
+	docroot := filepath.Join(home, "domains", "example.com", "public_html")
+	if err := os.Mkdir(filepath.Join(docroot, "blog"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]os.FileMode{
+		filepath.Join(docroot, "wp-config.php"):         0o600,
+		filepath.Join(docroot, "blog", "wp-config.php"): 0o600,
+		filepath.Join(docroot, ".env"):                  0o600,
+		filepath.Join(docroot, "index.php"):             0o640,
+	}
+	for p, want := range cases {
+		if err := writeTenantFile(p, []byte("<?php\n"), 0o640, os.Getuid(), os.Getgid()); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("%s: mode = %o, want %o", filepath.Base(p), got, want)
+		}
+	}
+}
+
 // Writes and reads still work for a normal file inside the tenant tree.
 func TestTenantFile_RoundTripInsideHome(t *testing.T) {
 	home := useTenantHomeRoot(t, "tu")

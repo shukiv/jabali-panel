@@ -100,8 +100,10 @@ func readTenantRegular(path string) ([]byte, error) {
 // file is opened through the scope with O_NOFOLLOW, so a symlink planted at the
 // leaf is refused rather than written through. The open does not block on a
 // FIFO, and anything but a regular file is refused. Owner and mode are set on
-// the open descriptor, not by path.
+// the open descriptor, not by path. A secret file (sensitiveBasenames) is
+// always written owner-only, whatever perm the caller passes.
 func writeTenantFile(path string, data []byte, perm os.FileMode, uid, gid int) error {
+	perm = sensitiveFileMode(path, perm)
 	scope, err := tenantScope(path)
 	if err != nil {
 		return err
