@@ -19,7 +19,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -202,8 +204,16 @@ func stepUpSetup(t *testing.T, caller stepUpCaller, action stepUpAction, targetA
 	if action.noKratos {
 		kratosURL = ""
 	}
-	return buildRouterWithKratos(stepUpRepo{repo}, kratosURL, caller.claims(admin.ID)), repo, target.ID, patches
+	// Deleting an admin lists their root cron jobs first and keeps the account
+	// when it cannot: the store is wired, and holds none.
+	wireCron := func(cfg *api.UserHandlerConfig) { cfg.CronJobs = noCronJobs{} }
+	return buildRouterWithKratosCfg(stepUpRepo{repo}, kratosURL, caller.claims(admin.ID), wireCron), repo, target.ID, patches
 }
+
+// noCronJobs is a cron store with no jobs.
+type noCronJobs struct{ repository.CronJobRepository }
+
+func (noCronJobs) ListByUserID(context.Context, string) ([]*models.CronJob, error) { return nil, nil }
 
 func TestAdminAccountChanges_RequireRecentSignIn(t *testing.T) {
 	t.Parallel()

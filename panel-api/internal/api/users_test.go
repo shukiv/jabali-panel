@@ -1021,6 +1021,17 @@ func buildRouterWithKratos(
 	kratosURL string,
 	claims *auth.AccessClaims,
 ) *gin.Engine {
+	return buildRouterWithKratosCfg(repo, kratosURL, claims, nil)
+}
+
+// buildRouterWithKratosCfg is buildRouterWithKratos with a hook to wire more
+// of the handler config.
+func buildRouterWithKratosCfg(
+	repo repository.UserRepository,
+	kratosURL string,
+	claims *auth.AccessClaims,
+	mutate func(*api.UserHandlerConfig),
+) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	g := r.Group("/api/v1", func(c *gin.Context) {
@@ -1035,6 +1046,9 @@ func buildRouterWithKratos(
 	}
 	if kratosURL != "" {
 		cfg.KratosClient = kratosclient.NewClient(kratosURL, kratosURL)
+	}
+	if mutate != nil {
+		mutate(&cfg)
 	}
 	api.RegisterUserRoutes(g, cfg)
 	return r
