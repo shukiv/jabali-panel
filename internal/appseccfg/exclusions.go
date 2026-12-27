@@ -438,7 +438,8 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 
 // RenderOperatorBeforeFile returns the full body of the standalone
 // operator-managed before-plugin file, or "" when there are no operator
-// exclusions by CRS rule id AND no host modes — the caller removes the file in
+// exclusions by CRS rule id, no rest_route body guards for exclusions by rule
+// name, AND no host modes — the caller removes the file in
 // that case so a since-removed entry cannot linger live. A non-empty set always
 // yields a file, even if every entry fails validation: those render as SKIPPED
 // comments (see RenderExclusions / RenderHostModes), the breadcrumb an operator
@@ -449,13 +450,15 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 // condition: it is a phase-2 rule, since it reads the request body. Its ctl
 // still runs before the CRS phase-2 rules, because this file is loaded before
 // them and rules of one phase run in load order. Exclusions that name an AppSec
-// rule are not here: they render into the jabali-appsec config
-// (RenderRuleExclusions).
+// rule render into the jabali-appsec config (RenderRuleExclusions); only their
+// rest_route body guards are here (RenderNamedRestRouteCompanions).
 func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
-	if len(crsExclusions(list)) == 0 && len(modes) == 0 {
+	exclusions := RenderExclusions(list)
+	companions := RenderNamedRestRouteCompanions(list)
+	if exclusions == "" && companions == "" && len(modes) == 0 {
 		return ""
 	}
-	return operatorBeforeFileHeader + RenderExclusions(list) + RenderHostModes(modes)
+	return operatorBeforeFileHeader + exclusions + companions + RenderHostModes(modes)
 }
 
 // RenderExclusions emits the operator-managed section of the before-plugin.
