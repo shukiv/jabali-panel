@@ -12,10 +12,10 @@ import (
 // M25 Step 2 — Unix-socket transport plumbing.
 //
 // Kratos's admin (and later public) endpoint binds a Unix-domain socket at
-// /run/jabali-kratos/admin.sock with mode 0660 jabali:jabali-sockets. The
-// panel-api process runs as jabali (already in jabali-sockets) so it can
-// connect, but Go's net/http needs a custom DialContext to actually open
-// the socket — the URL becomes synthetic ("http://kratos-admin/...") and
+// /run/jabali-kratos/admin.sock; the admin socket is owner-only (0600
+// jabali:jabali-sockets). The panel-api process runs as jabali (the owner)
+// so it can connect, but Go's net/http needs a custom DialContext to
+// actually open the socket — the URL becomes synthetic ("http://kratos-admin/...") and
 // the dialer routes by hostname to the right socket path.
 //
 // Why the synthetic-host indirection: the existing client packs URLs as
