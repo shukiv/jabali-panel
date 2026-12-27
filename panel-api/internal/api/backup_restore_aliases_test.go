@@ -59,6 +59,16 @@ func TestRestoreAliasCheck_RefusesWhatTheAliasPageRefuses(t *testing.T) {
 	}
 }
 
+// aliasNoSharedCerts is a shared-certificate store with no certificates: the
+// restore checks need one wired, and none of this file's names sit on one.
+type aliasNoSharedCerts struct {
+	repository.SharedCertificateRepository
+}
+
+func (aliasNoSharedCerts) ListAll(context.Context) ([]models.SharedCertificate, error) {
+	return nil, nil
+}
+
 func TestRestoreAliasApply_TenantSuffix(t *testing.T) {
 	domains := aliasSuffixDomains()
 	dom := domains.byID
@@ -69,6 +79,7 @@ func TestRestoreAliasApply_TenantSuffix(t *testing.T) {
 		Domains:          domains,
 		WebDomainAliases: aliases,
 		ServerSettings:   aliasTestSettings{},
+		SharedCerts:      aliasNoSharedCerts{},
 	}}
 	meta := &internalbackup.AccountMetadata{
 		User: internalbackup.MetadataUser{ID: dom.UserID},
