@@ -91,6 +91,7 @@ An alias is another name for the same site: `example.net` serves the same files 
 
 - For `www.example.com`, use the domain's www switch on its **Overview** tab (see [The www address](#the-www-address)); the panel refuses it as an alias.
 - A name that is already a domain or an alias on this server is refused, and so are the panel's own hostnames and the `www.`, `mail.` and similar names of other domains here.
+- An alias can't be a name under, or around, another account's domain, unless that account allows subdomain delegation.
 - An alias under a domain you have already verified (for example `shop.example.com` under a verified `example.com`) is live at once. Any other name is **Unverified** until you prove you control it, the same way as a [new domain](#verifying-a-new-domain): the tab shows its TXT record, and **Verify now** checks it. An alias that is never verified is removed after 14 days.
 - A live alias is added to the domain's certificate once its A or AAAA record points directly at this server. Until then the tab shows **Certificate pending**, and browsers warn on HTTPS for that name. A name behind a CDN is not added to the certificate.
 

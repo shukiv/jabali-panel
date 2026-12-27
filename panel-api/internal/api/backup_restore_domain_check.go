@@ -122,7 +122,9 @@ func RestoreAliasCheck(domains domainops.SuffixDomainFinder, aliases domainops.A
 		if domains == nil || aliases == nil || settings == nil {
 			return "", errRestoreChecksUnwired
 		}
-		host, status, code, detail := checkAliasHostname(ctx, aliasHostnameDeps{Domains: domains, Aliases: aliases, Settings: settings}, dom, hostname)
+		host, status, code, detail := checkAliasHostname(ctx, aliasHostnameDeps{
+			Domains: domains, Aliases: aliases, Settings: settings, ActorIsAdmin: false,
+		}, dom, hostname)
 		if status != 0 {
 			if detail == "" {
 				detail = code

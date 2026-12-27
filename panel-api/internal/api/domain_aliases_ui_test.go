@@ -89,6 +89,36 @@ func TestAliasList_CarriesOwnershipRecord(t *testing.T) {
 	}
 }
 
+func postDomainAlias(h *domainAliasHandler, claims *auth.AccessClaims, host string) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, claims)
+		c.Next()
+	})
+	r.POST("/domains/:id/aliases", h.create)
+	req := httptest.NewRequest(http.MethodPost, "/domains/d1/aliases", strings.NewReader(`{"hostname":"`+host+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAliasCreate_TenantSuffix(t *testing.T) {
+	domains := aliasSuffixDomains()
+	dom := domains.byID
+	aliases := &aliasOwnershipAliases{}
+	h := &domainAliasHandler{cfg: DomainAliasHandlerConfig{Domains: domains, Aliases: aliases}}
+	rec := postDomainAlias(h, &auth.AccessClaims{UserID: dom.UserID}, "x.other.test")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error":"alias_conflicts_tenant"`) || len(aliases.created) != 0 {
+		t.Fatalf("tenant got %d and %d rows, want 409 alias_conflicts_tenant and no rows", rec.Code, len(aliases.created))
+	}
+	rec = postDomainAlias(h, &auth.AccessClaims{UserID: "admin", IsAdmin: true}, "x.other.test")
+	if rec.Code != http.StatusCreated || len(aliases.created) != 1 || aliases.created[0].DomainID != dom.ID || aliases.created[0].Hostname != "x.other.test" {
+		t.Fatalf("admin got %d and %d rows, want 201 and one alias on %s", rec.Code, len(aliases.created), dom.ID)
+	}
+}
+
 // The create response carries the record too: the tab shows it right after Add.
 func TestAliasCreate_ResponseCarriesOwnershipRecord(t *testing.T) {
 	dom := &models.Domain{ID: "d1", Name: "example.com", UserID: "u1",
@@ -98,17 +128,7 @@ func TestAliasCreate_ResponseCarriesOwnershipRecord(t *testing.T) {
 		Aliases:   &aliasOwnershipAliases{},
 		Ownership: ownershipStub{require: true},
 	}}
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
-		c.Next()
-	})
-	r.POST("/domains/:id/aliases", h.create)
-	req := httptest.NewRequest(http.MethodPost, "/domains/d1/aliases", strings.NewReader(`{"hostname":"shop.brandy.io"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	rec := postDomainAlias(h, &auth.AccessClaims{UserID: "u1"}, "shop.brandy.io")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}

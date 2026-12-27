@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -44,6 +46,7 @@ func TestRestoreAliasCheck_RefusesWhatTheAliasPageRefuses(t *testing.T) {
 		{"a domain without web", noWeb, "shop.example.net", "web hosting disabled"},
 		{"the panel's hostname", rdcRow("site.org"), "panel.example.net", "reserved by the panel"},
 		{"another domain", rdcRow("site.org"), "other.com", "already a domain on this server"},
+		{"another account's subdomain", rdcRow("site.org"), "x.other.com", "another account's domain"},
 		{"another domain's mail name", rdcRow("site.org"), "mail.other.com", "reserved mail/web name for the domain other.com"},
 		{"another alias", rdcRow("site.org"), "aliased.com", "already an alias"},
 	} {
@@ -53,6 +56,31 @@ func TestRestoreAliasCheck_RefusesWhatTheAliasPageRefuses(t *testing.T) {
 				t.Fatalf("host %q err %v, want refused: %q", host, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRestoreAliasApply_TenantSuffix(t *testing.T) {
+	domains := aliasSuffixDomains()
+	dom := domains.byID
+	aliases := &aliasOwnershipAliases{}
+	aliases.WebDomainAliasRepository = aliasListFake{}
+	h := &backupHandler{cfg: BackupHandlerConfig{
+		Users:            stubBackupUsers{u: &models.User{ID: dom.UserID}},
+		Domains:          domains,
+		WebDomainAliases: aliases,
+		ServerSettings:   aliasTestSettings{},
+	}}
+	meta := &internalbackup.AccountMetadata{
+		User: internalbackup.MetadataUser{ID: dom.UserID},
+		Domains: []internalbackup.MetadataDomain{{
+			ID: dom.ID, Name: dom.Name,
+			Aliases: []internalbackup.MetadataDomainAlias{{Hostname: "x.other.test"}},
+		}},
+	}
+	result := backupmetadata.Apply(context.Background(), meta, h.restoreMetadataDeps(nil))
+	const want = "alias x.other.test not restored: that hostname is under, or contains, another account's domain"
+	if len(aliases.created) != 0 || len(result.Errors) != 1 || !strings.Contains(result.Errors[0], want) {
+		t.Fatalf("created %d aliases, errors %v, want only a suffix refusal", len(aliases.created), result.Errors)
 	}
 }
 
