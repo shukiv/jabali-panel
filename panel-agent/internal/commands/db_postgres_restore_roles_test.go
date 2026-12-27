@@ -116,7 +116,7 @@ func TestDBPgCreateRole_VerifierSetsAnExistingRolesPassword(t *testing.T) {
 	}
 
 	stubPsqlScript(t, "JABALI_ROLE_PRIVILEGED\n", 0)
-	if err := pgCreateRole(t, map[string]any{"role": "postgres", "password_verifier": testSCRAM}); pgAgentCode(err) != agentwire.CodePermissionDenied {
+	if err := pgCreateRole(t, map[string]any{"role": "alice_admin", "password_verifier": testSCRAM}); pgAgentCode(err) != agentwire.CodePermissionDenied {
 		t.Fatalf("got %v, want permission_denied for a superuser", err)
 	}
 	stubPsqlScript(t, "JABALI_ROLE_MISSING\n", 0)

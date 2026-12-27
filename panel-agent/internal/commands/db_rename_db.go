@@ -68,6 +68,11 @@ func dbRenameDBHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if p.OldDB == p.NewDB {
 		return nil, invalidArg("old_db and new_db are the same")
 	}
+	for _, name := range []string{p.OldDB, p.NewDB} {
+		if err := reservedDatabaseRefusal(name); err != nil {
+			return nil, err
+		}
+	}
 
 	oldIdent, err := EscapeMariaDBIdentifier(p.OldDB)
 	if err != nil {

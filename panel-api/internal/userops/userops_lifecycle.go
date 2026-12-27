@@ -872,13 +872,38 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	// idempotent DROP ROLE IF EXISTS.
 	if d.Agent != nil && target.PgadminUsername != nil && *target.PgadminUsername != "" {
 		pgShadow := *target.PgadminUsername
-		agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, dropErr := d.Agent.Call(agentCtx, "db.postgres.drop_role", map[string]any{"role": pgShadow})
-		cancel()
-		if dropErr != nil {
-			undropped = append(undropped, pgShadow)
-			logError(d, "cascade delete: pgadmin shadow role drop failed — aborting so the login is not orphaned",
-				"user_id", id, "pgadmin_user", pgShadow, "err", dropErr)
+		// Databases the role made in Adminer (it used to have CREATEDB) are
+		// the account's own and block DROP ROLE: drop them first. Only for the
+		// role this account derives — a stored name from an uploaded backup
+		// could name another tenant's role. A failure keeps the role (and so
+		// the login and the row handle) and aborts the delete below.
+		ownedDropFailed := false
+		if pgShadow == username+"_pgadmin" {
+			ownedCtx, ownedCancel := context.WithTimeout(ctx, 5*time.Minute)
+			res, ownedErr := d.Agent.Call(ownedCtx, "db.postgres.drop_shadow_owned_dbs", map[string]any{"role": pgShadow})
+			ownedCancel()
+			if ownedErr != nil {
+				ownedDropFailed = true
+				undropped = append(undropped, pgShadow)
+				logError(d, "cascade delete: databases owned by the pgadmin shadow role not dropped — aborting",
+					"user_id", id, "pgadmin_user", pgShadow, "err", ownedErr)
+			} else if dropped := droppedShadowDBs(res); len(dropped) > 0 {
+				logWarn(d, "cascade delete: dropped databases owned by the pgadmin shadow role",
+					"user_id", id, "pgadmin_user", pgShadow, "databases", fmt.Sprintf("%q", dropped))
+				if d.Log != nil {
+					d.Log.Info("audit", "event", "pgadmin_owned_databases_dropped", "user_id", id, "pgadmin_user", pgShadow, "databases", fmt.Sprintf("%q", dropped))
+				}
+			}
+		}
+		if !ownedDropFailed {
+			agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_, dropErr := d.Agent.Call(agentCtx, "db.postgres.drop_role", map[string]any{"role": pgShadow})
+			cancel()
+			if dropErr != nil {
+				undropped = append(undropped, pgShadow)
+				logError(d, "cascade delete: pgadmin shadow role drop failed — aborting so the login is not orphaned",
+					"user_id", id, "pgadmin_user", pgShadow, "err", dropErr)
+			}
 		}
 	}
 
@@ -1107,4 +1132,16 @@ func logError(d Deps, msg string, args ...any) {
 	if d.Log != nil {
 		d.Log.Error(msg, args...)
 	}
+}
+
+// droppedShadowDBs reads the database names db.postgres.drop_shadow_owned_dbs
+// answers with; a reply it cannot read counts as none dropped.
+func droppedShadowDBs(raw json.RawMessage) []string {
+	var r struct {
+		Dropped []string `json:"dropped"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return r.Dropped
 }

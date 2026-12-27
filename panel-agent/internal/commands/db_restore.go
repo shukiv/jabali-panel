@@ -44,6 +44,12 @@ func dbRestoreHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
+	// First, before the reset prelude can DROP DATABASE on one of this
+	// server's own and before any other check.
+	if err := reservedDatabaseRefusal(p.DBName); err != nil {
+		return nil, err
+	}
+
 	// JAB-243 (partial): tenant DB storage lives under /var/lib/mysql,
 	// outside every POSIX quota. A hard per-tenant cap needs tablespace/
 	// project-quota work (tracked on the ticket); until then, at least

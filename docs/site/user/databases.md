@@ -38,6 +38,7 @@ You arrive already logged in to phpMyAdmin (MariaDB) / Adminer (PostgreSQL) with
 The Adminer session is limited to the database and engine the link was made for.
 Adminer opens only from the panel's **Open Adminer** button; its own login form is turned off.
 After you log out or the session ends, open it again from the panel.
+Databases are created in the panel; Adminer cannot create them.
 
 ## Download + Restore from file
 

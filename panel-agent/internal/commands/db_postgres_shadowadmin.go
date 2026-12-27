@@ -2,17 +2,20 @@ package commands
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 )
 
 // db.postgres.shadowadmin.ensure — M37 Phase 4 Adminer SSO bridge.
 //
 // Mirror of db.mysqladmin.ensure but for PostgreSQL. Creates a ROLE
-// LOGIN CREATEDB named "<panel_username>_pgadmin" with a randomly-generated
+// LOGIN NOCREATEDB named "<panel_username>_pgadmin" with a randomly-generated
 // 32-char password. Idempotent: re-runs rotate the password via the
 // DO $$ ... ALTER ROLE pattern. It grants no database: grant_schema grants
 // the tenant's own databases by exact name on every Adminer open.
@@ -64,14 +67,17 @@ func dbPostgresShadowadminEnsureHandler(ctx context.Context, params json.RawMess
 	}
 
 	// Role idempotent upsert via DO block: CREATE if missing, ALTER
-	// to rotate password every time. CREATEDB so the user can spin up
-	// scratch DBs from Adminer; no SUPERUSER/REPLICATION/CREATEROLE.
+	// to rotate password every time. NOCREATEDB: creating a database is a
+	// panel action (package limit, name prefix, panel lists); a database
+	// made in Adminer would sit outside all three. The ALTER branch sets it
+	// too, so a role made before this change loses the right at its next
+	// Adminer open. No SUPERUSER/REPLICATION/CREATEROLE.
 	sql := fmt.Sprintf(`DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN
-    CREATE ROLE %s LOGIN CREATEDB PASSWORD %s;
+    CREATE ROLE %s LOGIN NOCREATEDB PASSWORD %s;
   ELSE
-    ALTER ROLE %s WITH LOGIN CREATEDB PASSWORD %s;
+    ALTER ROLE %s WITH LOGIN NOCREATEDB PASSWORD %s;
   END IF;
 END$$;`,
 		pgStr(roleName), pgIdent(roleName), pgStr(password),
@@ -313,4 +319,78 @@ func init() {
 	Default.Register("db.postgres.shadowadmin.ensure", dbPostgresShadowadminEnsureHandler)
 	Default.Register("db.postgres.shadowadmin.grant_members", dbPostgresShadowadminGrantMembersHandler)
 	Default.Register("db.postgres.shadowadmin.grant_schema", dbPostgresShadowadminGrantSchemaHandler)
+}
+
+// db.postgres.drop_shadow_owned_dbs — databases a <user>_pgadmin role made in
+// Adminer before it lost CREATEDB. They are the account's own, outside every
+// panel list, and an owned database blocks DROP ROLE, so the account delete
+// calls this before it drops the role.
+//
+// The panel sends only the role. The agent lists the databases the role owns
+// and drops each one. A database made in Adminer can have any name (a space,
+// a quote, a newline, a leading dash), so the names travel hex-encoded out of
+// psql and into dropdb as one argv element after "--"; no name is ever put
+// into SQL text or split on a line break.
+type dbPostgresDropShadowOwnedParams struct {
+	Role string `json:"role"`
+}
+
+type dbPostgresDropShadowOwnedResponse struct {
+	Dropped []string `json:"dropped"`
+}
+
+func dbPostgresDropShadowOwnedDBsHandler(ctx context.Context, params json.RawMessage) (any, error) {
+	var p dbPostgresDropShadowOwnedParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "parse params: " + err.Error()}
+	}
+	// Only the Adminer sign-in role: any other role's databases are not this
+	// verb's to drop.
+	if !pgValidIdent(p.Role) || !strings.HasSuffix(p.Role, "_pgadmin") {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid role name"}
+	}
+	if err := reservedDBUserRefusal(p.Role); err != nil {
+		return nil, err
+	}
+
+	out, err := execCommandContext(ctx, "sudo", "-u", "postgres", "psql", "-XAtq", "-c",
+		"SELECT encode(convert_to(datname,'UTF8'),'hex') FROM pg_database WHERE datdba=(SELECT oid FROM pg_roles WHERE rolname='"+p.Role+"') AND NOT datistemplate ORDER BY 1").Output()
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "list databases owned by " + p.Role + ": " + err.Error()}
+	}
+	var names []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		raw, derr := hex.DecodeString(line)
+		if derr != nil || len(raw) == 0 {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "list databases owned by " + p.Role + ": unreadable name"}
+		}
+		names = append(names, string(raw))
+	}
+
+	resp := dbPostgresDropShadowOwnedResponse{Dropped: []string{}}
+	var failed []string
+	for _, name := range names {
+		if dbreserve.Database(name) {
+			failed = append(failed, fmt.Sprintf("%q", name))
+			continue
+		}
+		if derr := execCommandContext(ctx, "sudo", "-u", "postgres", "dropdb", "--force", "--", name).Run(); derr != nil {
+			failed = append(failed, fmt.Sprintf("%q", name))
+			continue
+		}
+		resp.Dropped = append(resp.Dropped, name)
+	}
+	slog.InfoContext(ctx, "dropped databases owned by the shadow role", "role", p.Role, "dropped", fmt.Sprintf("%q", resp.Dropped), "failed", fmt.Sprintf("%q", failed))
+	if len(failed) > 0 {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("databases owned by %s not dropped: %s", p.Role, strings.Join(failed, ", "))}
+	}
+	return resp, nil
+}
+
+func init() {
+	Default.Register("db.postgres.drop_shadow_owned_dbs", dbPostgresDropShadowOwnedDBsHandler)
 }
