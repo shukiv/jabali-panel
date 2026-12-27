@@ -19,75 +19,25 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// limitFakeJobs holds the account's retained backups, oldest first, each
-// tagged with the schedule that made it ("" for a manual backup).
-type limitFakeJobs struct {
-	repository.BackupJobRepository
-	retained []models.BackupJob
-	deleted  []string
-	created  int
-	pending  bool
-}
-
-func (f *limitFakeJobs) CountRetainedForUser(context.Context, string) (int64, error) {
-	return int64(len(f.retained)), nil
-}
-
-func (f *limitFakeJobs) ofSchedule(scheduleID string) []models.BackupJob {
-	var out []models.BackupJob
-	for _, j := range f.retained {
-		if j.ScheduleID != nil && *j.ScheduleID == scheduleID {
-			out = append(out, j)
-		}
-	}
-	return out
-}
-
-func (f *limitFakeJobs) CountRetainedForSchedule(_ context.Context, _ string, scheduleID string) (int64, error) {
-	return int64(len(f.ofSchedule(scheduleID))), nil
-}
-
-func (f *limitFakeJobs) OldestRetainedForSchedule(_ context.Context, _ string, scheduleID string) (*models.BackupJob, error) {
-	own := f.ofSchedule(scheduleID)
-	if len(own) == 0 {
-		return nil, repository.ErrNotFound
-	}
-	return &own[0], nil
-}
-
-func (f *limitFakeJobs) Delete(_ context.Context, id string) error {
-	f.deleted = append(f.deleted, id)
-	for i, j := range f.retained {
-		if j.ID == id {
-			f.retained = append(f.retained[:i], f.retained[i+1:]...)
-			break
-		}
-	}
-	return nil
-}
-
-func (f *limitFakeJobs) HasPendingForTarget(context.Context, string, string, string) (bool, error) {
-	return f.pending, nil
-}
-
-func (f *limitFakeJobs) OldestAccountBackupForUser(context.Context, string) (*models.BackupJob, error) {
-	if len(f.retained) == 0 {
-		return nil, repository.ErrNotFound
-	}
-	j := f.retained[0]
-	return &j, nil
-}
-
-func (f *limitFakeJobs) Create(context.Context, *models.BackupJob) error { f.created++; return nil }
+// limitFakeJobs is retFakeJobs seeded with the account's retained backups,
+// oldest first, each tagged with the schedule that made it ("" for a manual
+// backup).
+type limitFakeJobs = retFakeJobs
 
 // limitFakePackages only has to be non-nil: the caller hands the plan in.
 type limitFakePackages struct{ repository.PackageRepository }
 
-type limitAgent struct{ forgets []map[string]any }
+type limitAgent struct {
+	forgets []map[string]any
+	err     error
+}
 
 func (a *limitAgent) Call(_ context.Context, command string, params any) (json.RawMessage, error) {
 	if command == "backup.forget" {
 		a.forgets = append(a.forgets, params.(map[string]any))
+		if a.err != nil {
+			return nil, a.err
+		}
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -117,8 +67,8 @@ func limitScheduler(jobs *limitFakeJobs, ag *limitAgent) *Scheduler {
 	}}
 }
 
-func TestEnqueueAccountBackup_AtLimit_ScheduleWithKeepRule_DropsItsOldest(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{
+func TestEnqueueAccountBackup_AtLimit_ScheduleWithKeepRule_RunsFirstAndRemovesNothing(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
 		scheduled("d1", "s1"), scheduled("d2", "s1"), scheduled("d3", "s1"),
 	}}
 	ag := &limitAgent{}
@@ -126,10 +76,31 @@ func TestEnqueueAccountBackup_AtLimit_ScheduleWithKeepRule_DropsItsOldest(t *tes
 	sched := models.BackupSchedule{ID: "s1", Kind: models.BackupScheduleKindAccount, KeepDaily: intp(3)}
 
 	if !s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
-		t.Fatal("a schedule with a keep rule must make room at the limit and run")
+		t.Fatal("a schedule with a keep rule must run at the limit")
 	}
-	if jobs.created != 1 {
-		t.Errorf("want the new backup queued, created=%d", jobs.created)
+	if len(jobs.created) != 1 {
+		t.Errorf("want the new backup queued, created=%d", len(jobs.created))
+	}
+	if len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("no backup may be removed before the new one succeeded; deleted=%v forgets=%v", jobs.deleted, ag.forgets)
+	}
+}
+
+// Over the limit (the plan was lowered), the schedule removes its own oldest
+// backups down to the limit, then runs.
+func TestEnqueueAccountBackup_OverLimit_ScheduleWithKeepRule_DropsItsOldestToTheLimit(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		scheduled("d1", "s1"), scheduled("d2", "s1"), scheduled("d3", "s1"), scheduled("d4", "s1"),
+	}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	sched := models.BackupSchedule{ID: "s1", Kind: models.BackupScheduleKindAccount, KeepDaily: intp(3)}
+
+	if !s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
+		t.Fatal("a schedule with a keep rule must make room and run")
+	}
+	if len(jobs.created) != 1 {
+		t.Errorf("want the new backup queued, created=%d", len(jobs.created))
 	}
 	if len(jobs.deleted) != 1 || jobs.deleted[0] != "d1" {
 		t.Errorf("deleted %v, want the schedule's oldest [d1]", jobs.deleted)
@@ -140,7 +111,7 @@ func TestEnqueueAccountBackup_AtLimit_ScheduleWithKeepRule_DropsItsOldest(t *tes
 }
 
 func TestEnqueueAccountBackup_AtLimit_NoKeepRule_StillRejects(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
 		scheduled("d1", "s1"), scheduled("d2", "s1"), scheduled("d3", "s1"),
 	}}
 	ag := &limitAgent{}
@@ -150,16 +121,17 @@ func TestEnqueueAccountBackup_AtLimit_NoKeepRule_StillRejects(t *testing.T) {
 	if s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
 		t.Fatal("without a keep rule nothing removes old backups, so the run is refused")
 	}
-	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
-		t.Errorf("nothing may change; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("nothing may change; created=%d deleted=%v forgets=%v", len(jobs.created), jobs.deleted, ag.forgets)
 	}
 }
 
-// The limit is held by manual backups and one scheduled backup: making room
-// would remove the schedule's only backup, so the run is refused.
-func TestEnqueueAccountBackup_AtLimit_NeverRemovesTheSchedulesLast(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{
-		scheduled("m1", ""), scheduled("m2", ""), scheduled("d1", "s1"),
+// The limit is held by manual backups and one scheduled backup, and the
+// account is over it: making room would remove the schedule's only backup, so
+// the run is refused.
+func TestEnqueueAccountBackup_OverLimit_NeverRemovesTheSchedulesLast(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		scheduled("m1", ""), scheduled("m2", ""), scheduled("m3", ""), scheduled("d1", "s1"),
 	}}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
@@ -168,22 +140,41 @@ func TestEnqueueAccountBackup_AtLimit_NeverRemovesTheSchedulesLast(t *testing.T)
 	if s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
 		t.Fatal("the run must be refused rather than remove the schedule's only backup")
 	}
-	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
-		t.Errorf("nothing may change; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("nothing may change; created=%d deleted=%v forgets=%v", len(jobs.created), jobs.deleted, ag.forgets)
+	}
+}
+
+// At the limit with none of the schedule's backups held, the after-success
+// pass would have nothing of the schedule's to remove, so the run is refused
+// rather than leave the account over the limit for good.
+func TestEnqueueAccountBackup_AtLimit_KeepRuleWithoutOwnBackup_Rejects(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		scheduled("m1", ""), scheduled("m2", ""), scheduled("m3", ""),
+	}}
+	ag := &limitAgent{}
+	s := limitScheduler(jobs, ag)
+	sched := models.BackupSchedule{ID: "s1", Kind: models.BackupScheduleKindAccount, KeepDaily: intp(7)}
+
+	if s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
+		t.Fatal("the run must be refused")
+	}
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 {
+		t.Errorf("nothing may change; created=%d deleted=%v", len(jobs.created), jobs.deleted)
 	}
 }
 
 // Another schedule's backups are never touched.
-func TestEnqueueAccountBackup_AtLimit_LeavesOtherSchedulesAlone(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{
-		scheduled("o1", "other"), scheduled("d1", "s1"), scheduled("d2", "s1"),
+func TestEnqueueAccountBackup_OverLimit_LeavesOtherSchedulesAlone(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{
+		scheduled("o1", "other"), scheduled("d1", "s1"), scheduled("d2", "s1"), scheduled("d3", "s1"),
 	}}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 	sched := models.BackupSchedule{ID: "s1", Kind: models.BackupScheduleKindAccount, KeepWeekly: intp(4)}
 
 	if !s.enqueueAccountBackup(context.Background(), sched, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
-		t.Fatal("the schedule has two backups, so it can make room")
+		t.Fatal("the schedule has three backups, so it can make room")
 	}
 	if len(jobs.deleted) != 1 || jobs.deleted[0] != "d1" {
 		t.Errorf("deleted %v, want this schedule's oldest [d1], not another schedule's", jobs.deleted)
@@ -191,7 +182,7 @@ func TestEnqueueAccountBackup_AtLimit_LeavesOtherSchedulesAlone(t *testing.T) {
 }
 
 func TestEnqueueAccountBackup_AtLimitPending_PruneDoesNotForget(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "other"), scheduled("d2", "s1")}, pending: true}
+	jobs := &limitFakeJobs{rows: []models.BackupJob{scheduled("d0", "other"), scheduled("d1", "other"), scheduled("d2", "s1")}, pending: true}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 	prunePlan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
@@ -199,34 +190,36 @@ func TestEnqueueAccountBackup_AtLimitPending_PruneDoesNotForget(t *testing.T) {
 	if s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1"}, &models.User{ID: "u1"}, prunePlan, limitDest, "run1") {
 		t.Fatal("pending target must not enqueue another job")
 	}
-	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
-		t.Errorf("pending target must not prune or enqueue; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("pending target must not prune or enqueue; created=%d deleted=%v forgets=%v", len(jobs.created), jobs.deleted, ag.forgets)
 	}
 }
 
-func TestEnqueueAccountBackup_AtLimit_PrunesBeforeCreating(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "other"), scheduled("d2", "s1")}}
+// At the limit under "prune", the oldest backup stays until the new one has
+// succeeded; the run is queued with nothing forgotten.
+func TestEnqueueAccountBackup_AtLimit_PruneKeepsTheOldestUntilTheNewOneSucceeds(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{scheduled("d1", "other"), scheduled("d2", "s1")}}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 	prunePlan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
 
 	if !s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1"}, &models.User{ID: "u1"}, prunePlan, limitDest, "run1") {
-		t.Fatal("without pending work, the run should prune and queue")
+		t.Fatal("the run should be queued")
 	}
-	if jobs.created != 1 || len(jobs.deleted) != 1 || len(ag.forgets) != 1 {
-		t.Errorf("want one prune followed by one queued job; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	if len(jobs.created) != 1 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("want one queued job and nothing forgotten; created=%d deleted=%v forgets=%v", len(jobs.created), jobs.deleted, ag.forgets)
 	}
 }
 
-func TestEnqueueAccountBackup_AtLimitPending_KeepRuleDoesNotDropOldest(t *testing.T) {
-	jobs := &limitFakeJobs{retained: []models.BackupJob{scheduled("d1", "s1"), scheduled("d2", "s1")}, pending: true}
+func TestEnqueueAccountBackup_OverLimitPending_KeepRuleDoesNotDropOldest(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{scheduled("d0", "s1"), scheduled("d1", "s1"), scheduled("d2", "s1"), scheduled("d3", "s1")}, pending: true}
 	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 
 	if s.enqueueAccountBackup(context.Background(), models.BackupSchedule{ID: "s1", KeepDaily: intp(2)}, &models.User{ID: "u1"}, rejectPlan, limitDest, "run1") {
 		t.Fatal("pending target must not enqueue another job")
 	}
-	if jobs.created != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
-		t.Errorf("pending target must not drop or enqueue; created=%d deleted=%v forgets=%v", jobs.created, jobs.deleted, ag.forgets)
+	if len(jobs.created) != 0 || len(jobs.deleted) != 0 || len(ag.forgets) != 0 {
+		t.Errorf("pending target must not drop or enqueue; created=%d deleted=%v forgets=%v", len(jobs.created), jobs.deleted, ag.forgets)
 	}
 }

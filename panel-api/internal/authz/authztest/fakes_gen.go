@@ -434,6 +434,11 @@ func (f *fakeBackupJobRepository) CountByStatus(a0 context.Context, a1 string) (
 	return
 }
 
+func (f *fakeBackupJobRepository) CountFinishedForUser(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("BackupJobRepository", "CountFinishedForUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) CountRetainedForSchedule(a0 context.Context, a1 string, a2 string) (r0 int64, r1 error) {
 	f.w.call("BackupJobRepository", "CountRetainedForSchedule", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -544,13 +549,8 @@ func (f *fakeBackupJobRepository) MarkStarted(a0 context.Context, a1 string) (r0
 	return
 }
 
-func (f *fakeBackupJobRepository) OldestAccountBackupForUser(a0 context.Context, a1 string) (r0 *models.BackupJob, r1 error) {
-	f.w.call("BackupJobRepository", "OldestAccountBackupForUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
-	return
-}
-
-func (f *fakeBackupJobRepository) OldestRetainedForSchedule(a0 context.Context, a1 string, a2 string) (r0 *models.BackupJob, r1 error) {
-	f.w.call("BackupJobRepository", "OldestRetainedForSchedule", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeBackupJobRepository) OldestForgettable(a0 context.Context, a1 string, a2 string) (r0 *models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "OldestForgettable", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
 }
 

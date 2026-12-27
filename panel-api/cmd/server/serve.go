@@ -1235,7 +1235,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// M30.2 (ADR-0080) backup scheduler + finalizer. Per-destination
 	// model — copy worker removed (no source repo, no mirror).
-	if sched := backupscheduler.New(backupscheduler.Deps{
+	sched := backupscheduler.New(backupscheduler.Deps{
 		Schedules:      deps.BackupSchedules,
 		Jobs:           deps.BackupJobs,
 		Destinations:   deps.BackupDestinations,
@@ -1274,20 +1274,33 @@ func runServe(cmd *cobra.Command, args []string) error {
 		WebDomainAliases: deps.WebDomainAliases,
 		// GH #2502: and their webmail branding.
 		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
-	}); sched != nil {
+	})
+	if sched != nil {
 		go sched.Start(ctx)
 	} else {
 		log.Info("backup scheduler not started — required deps missing")
 	}
-	if fin := backupfinalizer.New(backupfinalizer.Deps{
+	// The finalizer applies the plan's backup limit once a backup succeeded; it
+	// forgets old backups the way the scheduler does. Notify is assigned only
+	// when the queue exists (never a nil pointer in the field).
+	finDeps := backupfinalizer.Deps{
 		Jobs:         deps.BackupJobs,
 		Schedules:    deps.BackupSchedules,
 		Destinations: deps.BackupDestinations,
+		Users:        deps.Users,
+		Packages:     deps.Packages,
 		Agent:        deps.Agent,
 		SSOKey:       deps.SSOKey,
 		Settings:     deps.ServerSettings,
 		Log:          log,
-	}); fin != nil {
+	}
+	if sched != nil {
+		finDeps.Forget = sched.ForgetJob
+	}
+	if deps.NotificationQueue != nil {
+		finDeps.Notify = deps.NotificationQueue
+	}
+	if fin := backupfinalizer.New(finDeps); fin != nil {
 		go fin.Start(ctx)
 	} else {
 		log.Info("backup finalizer not started — required deps missing")
