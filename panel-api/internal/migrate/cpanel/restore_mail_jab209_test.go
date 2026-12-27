@@ -122,3 +122,11 @@ func TestReconcileMailCounts(t *testing.T) {
 		}
 	})
 }
+
+func TestReconcileMailCountsNonRegular(t *testing.T) {
+	got := reconcileMailCounts(3, 1, []string{"not_regular:a", "not_regular:b"})
+	if len(got) != 1 || strings.Contains(got[0], "WARNING") ||
+		!strings.Contains(got[0], "all accounted for (deduplicated, oversized, or not a regular file such as a link; see the lines above)") {
+		t.Fatalf("want two explained skips, got %q", got)
+	}
+}

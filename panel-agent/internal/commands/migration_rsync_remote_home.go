@@ -49,6 +49,7 @@ type migrationRsyncRemoteHomeResult struct {
 	Files       int64    `json:"files"`
 	DestPath    string   `json:"dest_path"`
 	Skipped     []string `json:"skipped,omitempty"`
+	LeftOut     []string `json:"left_out,omitempty"`
 
 	// Partial is set when rsync ended with exit 23 (some files could not be
 	// read or transferred) or 24 (source files vanished mid-copy, e.g. a
@@ -90,6 +91,8 @@ func resolveRsyncSrcRoot(srcRoot, srcAccount string) (string, string) {
 	}
 	return clean, ""
 }
+
+var loadRemoteHomeTransport = loadMigrationSSHTransport
 
 func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p migrationRsyncRemoteHomeParams
@@ -146,7 +149,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	// rsync into and chown -R bob's tree to alice. filesafe.Scope.Resolve
 	// rejects any path outside /home/<dest_user> AND fails closed on a
 	// symlinked component (a swapped parent can't redirect the root write).
-	homeRoot := filepath.Join(restoreHomeRoot, p.DestUser)
+	homeRoot := tenantHomeDir(p.DestUser)
 	destScope, scErr := filesafe.NewScope(p.DestUser, p.DestUser, []string{homeRoot})
 	if scErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
@@ -198,7 +201,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 
 	// SSH auth from the secret env-file + host-key-pinned ssh options
 	// (loadMigrationSSHTransport).
-	transport, trErr := loadMigrationSSHTransport(ctx, p.SecretPath, p.Host, p.Port, p.ExpectedHostKey)
+	transport, trErr := loadRemoteHomeTransport(ctx, p.SecretPath, p.Host, p.Port, p.ExpectedHostKey)
 	if trErr != nil {
 		return nil, trErr
 	}
@@ -221,6 +224,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		}
 		rsyncArgs = append(rsyncArgs, "--exclude="+e)
 	}
+	rsyncArgs = append(rsyncArgs, rsyncTypeArgs(p.DestPath, homeRoot)...)
 	rsyncArgs = remoteRsyncTail(rsyncArgs, rsyncPathOpt, sshOpt, sshUser+"@"+p.Host, p.SrcPath, p.DestPath)
 	// The local rsync itself becomes the account (--copy-as), so the stop
 	// watch looks at the started process as well as what runs under it.
@@ -248,7 +252,8 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: msg}
 		}
 	}
-	bytesCopied, files := parseRsyncStats(string(out))
+	output := string(out)
+	bytesCopied, files := parseRsyncStats(output)
 
 	// Chown to dest user + group=www-data so nginx (in www-data) can
 	// traverse. Same convention migration.import_home applies. Both passes
@@ -268,16 +273,43 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		BytesCopied: bytesCopied,
 		Files:       files,
 		DestPath:    p.DestPath,
+		LeftOut:     rsyncLeftOutLines(output),
 	}
 	if partialCode != 0 {
 		res.Partial = true
 		res.ExitCode = partialCode
-		res.Errors = rsyncErrorLines(string(out))
+		res.Errors = rsyncErrorLines(output)
 		if stopped != "" {
 			res.Errors = append([]string{stopped}, res.Errors...)
 		}
 	}
 	return res, nil
+}
+
+// An account's files never include device or special files, and Maildirs never need links.
+func rsyncTypeArgs(destPath, homeRoot string) []string {
+	dest := filepath.Clean(destPath)
+	mail := homeRoot + "/mail"
+	if dest == mail || strings.HasPrefix(dest, mail+"/") {
+		return []string{"--no-D", "--no-links"}
+	}
+	return []string{"--no-D"}
+}
+
+func rsyncLeftOutLines(out string) []string {
+	const maxLines, maxLen = 20, 300
+	var lines []string
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "skipping non-regular file ") {
+			continue
+		}
+		if len(lines) == maxLines {
+			return append(lines, "... more")
+		}
+		lines = append(lines, line[:min(len(line), maxLen)])
+	}
+	return lines
 }
 
 // lookupGroup returns the GID of a unix group, sentinel on miss.
