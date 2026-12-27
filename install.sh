@@ -10903,6 +10903,101 @@ ensure_ssh_forwarding_lockdown() {
   fi
 }
 
+# _sshd_reload_for_dropin — reload step shared by the sshd drop-in convergers below.
+# Socket-activated sshd (stock Debian 13 / Ubuntu 24.04) spawns a fresh
+# sshd-session per connection that re-reads the config, so no reload is needed.
+# Jabali normally converges to classic ssh.service, which must be reloaded.
+# Try both, fall back to SIGHUP.
+_sshd_reload_for_dropin() {
+  if systemctl is-active --quiet ssh.socket || systemctl is-enabled --quiet ssh.socket; then
+    return 0
+  elif systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null \
+       || { pgrep -x sshd >/dev/null 2>&1 && pkill -HUP -x sshd; }; then
+    return 0
+  fi
+  return 1
+}
+
+# _install_sshd_dropin <src> <dst> — install a drop-in with the converger
+# contract: skip when current; write; `sshd -t`; on failure put the previous
+# file back (or remove the new one when there was none); reload ONLY when the
+# content changed. Returns 0 when applied or already current, 1 otherwise.
+_install_sshd_dropin() {
+  local src="$1" dst="$2" prev=""
+  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
+    return 0
+  fi
+  if [[ -f "$dst" ]]; then
+    prev="$(mktemp)"
+    cp -p "$dst" "$prev"
+  fi
+  install -m 0644 -o root -g root "$src" "$dst"
+  if ! sshd -t 2>/dev/null; then
+    if [[ -n "$prev" ]]; then
+      cp -p "$prev" "$dst"
+    else
+      rm -f "$dst"
+    fi
+    [[ -n "$prev" ]] && rm -f "$prev"
+    _warn "sshd -t rejected $dst — previous state restored"
+    return 1
+  fi
+  [[ -n "$prev" ]] && rm -f "$prev"
+  _sshd_reload_for_dropin || _warn "installed $dst but sshd reload failed — applies on next sshd restart"
+  return 0
+}
+
+# ensure_ssh_deny_group — sshd refuses every member of jabali-ssh-deny
+# (suspended tenants; subaccount aliases without an SFTP Match block), keys
+# included: `usermod -L` does not stop public-key logins. The drop-in is
+# 00-prefixed so its global DenyGroups sorts before every other drop-in.
+# Called from provision_new_software (update) and the fresh-install path.
+ensure_ssh_deny_group() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/ssh/jabali-ssh-deny.conf"
+  local dst=/etc/ssh/sshd_config.d/00-jabali-ssh-deny.conf
+  groupadd -r -f jabali-ssh-deny
+  if [[ ! -f "$src" ]]; then
+    _warn "ssh deny-group source missing at $src — skipping (suspended accounts NOT refused by sshd)"
+    return 0
+  fi
+  if _install_sshd_dropin "$src" "$dst"; then
+    _ok "SSH deny group drop-in current (jabali-ssh-deny)"
+  fi
+}
+
+# ensure_sftp_sshd_dropin — update-path converger for jabali-sftp.conf
+# (install_sftp_sshd_config runs on fresh install only). The file is MANAGED:
+# system.set_ssh_config rewrites it with the admin's PasswordAuthentication
+# choice, so it is edited IN PLACE (one line inserted) and never replaced by
+# the static template. Absent file: nothing to do (fresh install writes it).
+# On a sshd -t failure the previous content is put back, never deleted:
+# removing the file drops the SFTP chroot for every jabali-sftp member.
+ensure_sftp_sshd_dropin() {
+  local dst=/etc/ssh/sshd_config.d/jabali-sftp.conf prev new
+  [[ -f "$dst" ]] || return 0
+  if awk '/^Match /{m=($0=="Match Group jabali-sftp")} m && /^[[:space:]]*AllowStreamLocalForwarding[[:space:]]/{f=1} END{exit !f}' "$dst"; then
+    return 0
+  fi
+  prev="$(mktemp)"; new="$(mktemp)"
+  cp -p "$dst" "$prev"
+  awk '/^Match /{m=($0=="Match Group jabali-sftp")} {print} m && !d && /^[[:space:]]*AllowTcpForwarding[[:space:]]+no[[:space:]]*$/{print "    AllowStreamLocalForwarding no"; d=1}' "$dst" >"$new"
+  if cmp -s "$new" "$dst"; then
+    rm -f "$prev" "$new"
+    return 0
+  fi
+  cat "$new" >"$dst"
+  if ! sshd -t 2>/dev/null; then
+    cat "$prev" >"$dst"
+    rm -f "$prev" "$new"
+    _warn "sshd -t rejected $dst — previous content restored"
+    return 0
+  fi
+  rm -f "$prev" "$new"
+  _sshd_reload_for_dropin || _warn "updated $dst but sshd reload failed — applies on next sshd restart"
+  _ok "SFTP sshd drop-in: AllowStreamLocalForwarding no added"
+  return 0
+}
+
 # ensure_sshd_running — converge the host onto a single classic ssh.service
 # listener and retire ssh.socket (GH #133). Delegates to the shared,
 # lockout-safe normalizer so a fresh install and a later `jabali update`
@@ -20195,6 +20290,12 @@ provision_new_software() {
   # that only ever update (install_sftp_sshd_config runs on fresh install only),
   # so an existing tenant key can't tunnel into loopback-only services.
   ensure_ssh_forwarding_lockdown
+  # sshd refuses members of jabali-ssh-deny (suspended tenants, subaccount
+  # aliases without an SFTP block); carry the drop-in to update-only hosts.
+  ensure_ssh_deny_group
+  # The SFTP drop-in gained AllowStreamLocalForwarding no; install_sftp_sshd_config
+  # runs on fresh install only.
+  ensure_sftp_sshd_dropin
 
   # JAB-357: strip the broad `jabali` group from the Stalwart mail server on
   # already-installed hosts (install_stalwart runs on fresh install only). The
@@ -21167,6 +21268,7 @@ main() {
   # JAB-352: disable SSH forwarding for hosting users so a tenant key can't
   # tunnel into loopback-only services.
   ensure_ssh_forwarding_lockdown
+  ensure_ssh_deny_group
   install_ssh_sandbox
   build_default_nspawn_image
   install_nginx_default_vhost

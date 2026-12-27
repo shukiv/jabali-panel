@@ -77,6 +77,9 @@ type ftpTenant struct {
 	HomeDir  string
 }
 
+// ftpUserLookup is the tenant lookup; tests replace it.
+var ftpUserLookup = user.Lookup
+
 func resolveFtpTenant(tenantUsername string) (*ftpTenant, *agentwire.AgentError) {
 	if !usernameRegex.MatchString(tenantUsername) {
 		return nil, &agentwire.AgentError{
@@ -84,7 +87,7 @@ func resolveFtpTenant(tenantUsername string) (*ftpTenant, *agentwire.AgentError)
 			Message: fmt.Sprintf("invalid tenant username %q", tenantUsername),
 		}
 	}
-	u, err := user.Lookup(tenantUsername)
+	u, err := ftpUserLookup(tenantUsername)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeNotFound,
@@ -815,7 +818,7 @@ func ftpAccountListHandler(ctx context.Context, params json.RawMessage) (any, er
 // ftpTenantAliasNames returns the tenant's panel-owned FTP alias
 // usernames (namespaced + same-uid + GECOS-marked), read from /etc/passwd.
 func ftpTenantAliasNames(tenant *ftpTenant) ([]string, *agentwire.AgentError) {
-	passwd, err := os.ReadFile("/etc/passwd")
+	passwd, err := os.ReadFile(ftpSyncPasswdPath)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read passwd: %v", err)}
 	}
@@ -868,6 +871,10 @@ func ftpAccountLockTenantHandler(ctx context.Context, params json.RawMessage) (a
 	}
 	locked := 0
 	for _, name := range names {
+		// sshd refuses members of the deny group outright, keys included.
+		if aerr := addToDenyGroup(ctx, name); aerr != nil {
+			return nil, aerr
+		}
 		_ = setFtpGroupMembership(ctx, name, false)
 		if out, err := execCommandContext(ctx, "usermod", "-L", name).CombinedOutput(); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("usermod -L %q: %v: %s", name, err, strings.TrimSpace(string(out)))}

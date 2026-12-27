@@ -48,6 +48,8 @@ func cronSystemEnv(t *testing.T) *cronTestEnv {
 	pamCronConfigPath = filepath.Join(rootCronUnitDir, "pam.d", "jabali-cron")
 	os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755)
 	t.Cleanup(func() { pamCronConfigPath = oldPam })
+	// The test accounts are not real OS users: nobody is in the deny group.
+	fakeDenyGroup(t, false, nil)
 	return e
 }
 

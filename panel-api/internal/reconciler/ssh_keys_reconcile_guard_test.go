@@ -63,7 +63,7 @@ func TestSSHKeysGuardRefusalSkipsUserAndSweepContinues(t *testing.T) {
 	if got := methodsByUser["alice"]; len(got) != 1 || got[0] != "ssh.user.set_shell" {
 		t.Fatalf("refused user calls = %v, want only set_shell", got)
 	}
-	if got := methodsByUser["bob"]; len(got) != 7 {
-		t.Fatalf("next user calls = %v, want all 7 per-user verbs", got)
+	if got := methodsByUser["bob"]; len(got) != 8 {
+		t.Fatalf("next user calls = %v, want all 8 per-user verbs", got)
 	}
 }

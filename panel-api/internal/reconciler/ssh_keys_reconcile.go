@@ -45,7 +45,7 @@ func desiredSSHKeysHash(keys []string) string {
 // This was the next per-tick chatter source after PR #61: even with the keys
 // op gated, 3 users x 5 unconditional IPCs/tick = 15 agent round-trips/min for
 // no diff. Self-heals on the next interval to catch drift (manual chsh, gpasswd).
-func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin string, keys []string, linuxUID *uint32) string {
+func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin string, keys []string, linuxUID *uint32, suspended bool) string {
 	sorted := append([]string(nil), keys...)
 	sort.Strings(sorted)
 	parts := []string{
@@ -57,6 +57,9 @@ func desiredSSHFullHash(username string, sshEnabled, forwardingEnabled bool, pin
 		// opt-in leaves the hash unchanged and the reconcile is skipped.
 		"fwd=" + strconv.FormatBool(forwardingEnabled),
 		"pin=" + pin,
+		// Suspension gates sshd (jabali-ssh-deny group), so a flip must
+		// force a re-apply on the next tick.
+		"susp=" + strconv.FormatBool(suspended),
 		"n=" + strconv.Itoa(len(sorted)),
 		"k=" + strings.Join(sorted, "\n"),
 	}
@@ -150,7 +153,7 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 		pinPreview = ""
 	}
 
-	fullHash := desiredSSHFullHash(*user.Username, sshEnabled, user.SSHForwardingEnabled, pinPreview, desiredLines, user.LinuxUID)
+	fullHash := desiredSSHFullHash(*user.Username, sshEnabled, user.SSHForwardingEnabled, pinPreview, desiredLines, user.LinuxUID, user.Suspended)
 
 	// Combined-hash gate (JAB-369 ledger). When everything matches AND this
 	// process applied it within PhaseSSHKeys.AuditInterval, skip ALL six agent
@@ -192,6 +195,19 @@ func (r *Reconciler) ReconcileSSHKeysForUser(ctx context.Context, userID string)
 		// pending). Log and continue so SFTP/auth keys still flow.
 		r.log.WarnContext(ctx, "reconcile ssh keys: set_shell failed",
 			"user_id", userID, "username", *user.Username, "error", err)
+	}
+
+	// Suspended users are refused by sshd through jabali-ssh-deny. This is
+	// the gate, so a failure fails the pass instead of being logged.
+	denyMethod := "ssh.user.leave_deny_group"
+	if user.Suspended {
+		denyMethod = "ssh.user.join_deny_group"
+	}
+	if _, err := r.agent.Call(ctx, denyMethod, tenantSSHParams(user, nil)); err != nil {
+		if refused(err) {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", denyMethod, err)
 	}
 
 	// Group membership gates SSH access mode:

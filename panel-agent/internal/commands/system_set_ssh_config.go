@@ -68,6 +68,7 @@ Match Group jabali-sftp
 
     # Disallow every non-file-transfer feature.
     AllowTcpForwarding no
+    AllowStreamLocalForwarding no
     X11Forwarding no
     PermitTunnel no
     AllowAgentForwarding no
