@@ -161,7 +161,7 @@ func TestCronRunNowDisabledTenant(t *testing.T) {
 	env := cronSystemEnv(t)
 	record := execCommandContext
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if name == "runuser" {
+		if name == "systemd-run" {
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
 			require.WithinDuration(t, time.Now().Add(5*time.Minute), deadline, 2*time.Second)
@@ -171,5 +171,9 @@ func TestCronRunNowDisabledTenant(t *testing.T) {
 	_, err := runNowAs(t, context.Background(), map[string]any{"username": "alice", "command": "python3 /home/alice/task.py"})
 	require.NoError(t, err)
 	require.Equal(t, "systemctl", env.calls[0][0])
-	require.Equal(t, []string{"runuser", "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
+	// The run has its own unit; the same unit is stopped when it ends.
+	unit := strings.TrimPrefix(env.calls[1][5], "--unit=")
+	require.Regexp(t, `^jabali-runnow-alice-[0-9]+\.scope$`, unit)
+	require.Equal(t, []string{"systemd-run", "--scope", "--quiet", "--collect", "--slice=jabali-user-alice.slice", "--unit=" + unit, "--property=TimeoutStopSec=5", "--", runuserBin, "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
+	require.Equal(t, []string{"systemctl", "stop", unit}, env.calls[2])
 }

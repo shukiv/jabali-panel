@@ -513,7 +513,14 @@ func composerRunState(props map[string]string) (state, result string, exitCode *
 	return "gone", "", nil
 }
 
-// tailWriter keeps the last max bytes written to it.
+// runOutputTailMax is how much captured command output the agent keeps.
+const runOutputTailMax = 64 << 10
+
+// truncatedMarker starts the text of a tailWriter that dropped output.
+const truncatedMarker = "(truncated)\n"
+
+// tailWriter keeps the last max bytes written to it. Its buffer never holds
+// more than max bytes, however large a single write is.
 type tailWriter struct {
 	max       int
 	buf       []byte
@@ -521,12 +528,26 @@ type tailWriter struct {
 }
 
 func (w *tailWriter) Write(p []byte) (int, error) {
-	w.buf = append(w.buf, p...)
-	if over := len(w.buf) - w.max; over > 0 {
+	n := len(p)
+	if n >= w.max {
+		w.truncated = w.truncated || n > w.max || len(w.buf) > 0
+		w.buf = append(w.buf[:0], p[n-w.max:]...)
+		return n, nil
+	}
+	if over := len(w.buf) + n - w.max; over > 0 {
 		w.buf = append(w.buf[:0], w.buf[over:]...)
 		w.truncated = true
 	}
-	return len(p), nil
+	w.buf = append(w.buf, p...)
+	return n, nil
+}
+
+// text is the kept output, led by a marker when older output was dropped.
+func (w *tailWriter) text() string {
+	if w.truncated {
+		return truncatedMarker + string(w.buf)
+	}
+	return string(w.buf)
 }
 
 // lineCounter counts the newlines written to it.

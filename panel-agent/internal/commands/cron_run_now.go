@@ -1,9 +1,9 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -160,13 +160,14 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Run each command in order, exactly like the Type=oneshot timer: stop at
 	// the first non-zero exit and report it, so "Run now" mirrors a scheduled run.
-	var stdout, stderr bytes.Buffer
+	stdout := &tailWriter{max: runOutputTailMax}
+	stderr := &tailWriter{max: runOutputTailMax}
 	exitCode := 0
 	multi := len(validatedCmds) > 1
 	for i, vc := range validatedCmds {
 		if multi {
 			// Label each step so the operator can see which command ran.
-			fmt.Fprintf(&stdout, "$ %s\n", strings.Join(vc.Argv, " "))
+			fmt.Fprintf(stdout, "$ %s\n", strings.Join(vc.Argv, " "))
 		}
 		// GH #1458: run the command inside the per-user SSH sandbox (matching the
 		// scheduled timer), so "Run now" can't shell out of the jail either. Root
@@ -176,29 +177,59 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 			args = append(args, cronSandboxWrapper, "--exec")
 		}
 		args = append(args, vc.Argv...)
-		cmd := execCommandContext(disabledCtx, "runuser", args...)
+		// Tenant jobs run in the tenant's slice, so its memory and CPU limits
+		// apply; the agent's own cgroup does not carry the job.
+		name := "runuser"
+		scopeUnit := ""
+		if p.Username != "root" {
+			// Its own unit, so stopping it below ends whatever the command
+			// left running.
+			scopeUnit = fmt.Sprintf("jabali-runnow-%s-%d.scope", p.Username, time.Now().UnixNano())
+			args = append([]string{
+				"--scope", "--quiet", "--collect",
+				"--slice=jabali-user-" + p.Username + ".slice",
+				"--unit=" + scopeUnit,
+				"--property=TimeoutStopSec=5",
+				"--", runuserBin,
+			}, args...)
+			name = "systemd-run"
+		}
+		cmd := execCommandContext(disabledCtx, name, args...)
 		cmd.Dir = home
 		cmd.Env = env
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		// A child that keeps the output open must not hold Run now past the
+		// scope's stop.
+		cmd.WaitDelay = 10 * time.Second
 		runErr := cmd.Run()
+		if scopeUnit != "" {
+			stopUnit(scopeUnit)
+		}
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			runErr = nil
+		}
 		if runErr != nil {
 			if exitErr, ok := runErr.(*exec.ExitError); ok {
 				exitCode = exitErr.ExitCode()
 			} else {
 				exitCode = 1
 			}
-			fmt.Fprintf(&stderr, "(stopped: command %d exited %d)\n", i+1, exitCode)
+			fmt.Fprintf(stderr, "(stopped: command %d exited %d)\n", i+1, exitCode)
 			break
 		}
 	}
 
 	return &cronRunNowResponse{
 		ExitCode: exitCode,
-		Stdout:   strings.TrimSpace(stdout.String()),
-		Stderr:   strings.TrimSpace(stderr.String()),
+		Stdout:   strings.TrimSpace(stdout.text()),
+		Stderr:   strings.TrimSpace(stderr.text()),
 	}, nil
 }
+
+// runuserBin is absolute because systemd-run looks the program up in the
+// environment given to it, which carries the tenant's PATH.
+const runuserBin = "/usr/sbin/runuser"
 
 func init() {
 	Default.Register("cron.run_now", cronRunNowHandler)
