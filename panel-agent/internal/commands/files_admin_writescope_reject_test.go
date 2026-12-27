@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,14 +29,21 @@ func TestAdminFileManager_MutatingCommandsRejectOutOfAllowList(t *testing.T) {
 		// is the distinct code for READS of a denied path, where the scope is "/".)
 		// Either way a deny-list path can never be written — which is the point.
 		denyPath = "/etc/jabali/config.toml"
-		// A valid upload scratch file (tmpUploadPrefix, no slash after) so the
-		// ingest handler reaches its DESTINATION WriteScope check rather than
-		// rejecting on tmp_path first.
-		okTmp = "/var/lib/jabali-uploads/jabali-upload-jab367test"
 		// Lexically valid write-root path — used where a command needs a
 		// separate (readable) source so we isolate the DESTINATION rejection.
 		okZip = "/tmp/jab367-ok.zip"
 	)
+
+	// A valid upload scratch file (a regular, single-link file under the
+	// upload prefix, owned by the peer) so the ingest handler reaches its
+	// DESTINATION WriteScope check rather than rejecting on tmp_path first.
+	oldPrefix := tmpUploadPrefix
+	tmpUploadPrefix = filepath.Join(t.TempDir(), "jabali-upload-")
+	t.Cleanup(func() { tmpUploadPrefix = oldPrefix })
+	okTmp := tmpUploadPrefix + "jab367test"
+	if err := os.WriteFile(okTmp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	type tc struct {
 		name    string
@@ -77,7 +86,7 @@ func TestAdminFileManager_MutatingCommandsRejectOutOfAllowList(t *testing.T) {
 	// peer identity, exactly as the server does for a connection on -admin-uids.
 	// (The peer gate itself — an UNauthorized caller's admin_root is refused — is
 	// pinned in peeridentity_test.go.)
-	adminCtx := WithPeerIdentity(context.Background(), 0, true, true)
+	adminCtx := WithPeerIdentity(context.Background(), uint32(os.Getuid()), true, true)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
