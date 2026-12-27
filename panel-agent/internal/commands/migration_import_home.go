@@ -32,7 +32,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -355,16 +354,6 @@ func migrationImportHomeRsyncArgs(p migrationImportHomeParams) []string {
 		}
 	}
 	return args
-}
-
-// addImportedGroupAccess gives the www-data group read and traverse access to
-// an imported tree (g+rx on directories, g+r on files). The tree comes from the
-// migration source, so the walk is by file descriptor from anchor and never
-// follows a link. Best effort: a failure is logged, not returned.
-func addImportedGroupAccess(anchor, tree string) {
-	if err := fsperm.AddModeTree(anchor, tree, 0o050, 0o040); err != nil {
-		slog.Warn("migration: group access on imported tree failed", "tree", tree, "err", err)
-	}
 }
 
 // parseRsyncStats pulls byte + file counts from `rsync --info=stats2`

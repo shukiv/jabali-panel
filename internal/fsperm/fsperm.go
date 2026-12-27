@@ -347,25 +347,6 @@ func ChmodTree(anchor, root string, dirMode, fileMode uint32, ownerOnly ...strin
 	}, names)
 }
 
-// AddModeTree ORs dirAdd into the mode of root and every directory under it,
-// and fileAdd into every regular file, AS ROOT over a tenant-writable tree.
-// It walks like ChmodTree (same anchor rule, links skipped, FIFOs, devices
-// and sockets left alone); the current mode is read from the same
-// descriptor that is then chmodded.
-func AddModeTree(anchor, root string, dirAdd, fileAdd uint32) error {
-	fd, err := openUnder(anchor, root)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	return walkChmod(fd, func(cur uint32, isDir bool) uint32 {
-		if isDir {
-			return cur | dirAdd
-		}
-		return cur | fileAdd
-	}, nil)
-}
-
 // walkChmod chmods the directory at dfd and, recursively, what is in it. next
 // maps an entry's current permission bits to the ones to set; a regular file
 // named in ownerOnly gets 0600.
