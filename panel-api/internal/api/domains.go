@@ -2851,6 +2851,9 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 			if strings.Contains(rep, "://") || strings.HasPrefix(rep, "//") {
 				return fmt.Errorf("rule %d: rewrite target must be a local path (no scheme or host)", i)
 			}
+			if why := nginxrules.TenantRewriteRefusal(rep, r.Flag); why != "" {
+				return fmt.Errorf("rule %d: %s", i, why)
+			}
 			// JAB-72: tenants get a stricter pattern length cap than admins.
 			if err := validateRewritePattern(r.Pattern, 128); err != nil {
 				return fmt.Errorf("rule %d: %v", i, err)
