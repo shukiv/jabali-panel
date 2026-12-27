@@ -219,6 +219,10 @@ func main() {
 	// active ones). Best-effort, runs once at boot.
 	commands.BackfillUserCLIPHP(log)
 
+	// Database restore accounts (jb_s_*) log in only while a load runs: lock
+	// the ones earlier versions left unlocked. Best-effort, runs once at boot.
+	commands.LockScopedShadowAccounts(ctx, log)
+
 	// Pools whose masters still bind their sockets themselves move to socket
 	// units held by systemd, once; each moved master restarts. Then running
 	// pools that still share the server's /tmp restart, one at a time, never

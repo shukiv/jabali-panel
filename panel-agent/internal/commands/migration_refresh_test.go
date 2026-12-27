@@ -140,7 +140,7 @@ func newScopedDumpBox(t *testing.T) *refreshBox {
 
 func (b *refreshBox) wantScopedDump(t *testing.T, db, dump string) {
 	t.Helper()
-	want := "mariadb --protocol=socket --socket=/run/mysqld/mysqld.sock --user=jb_s_" + db + " --database=" + db
+	want := "mariadb --sandbox --local-infile=0 --protocol=socket --socket=/run/mysqld/mysqld.sock --user=jb_s_" + db + " --database=" + db
 	loads := 0
 	for i, call := range b.calls {
 		if !strings.HasPrefix(call, "mysql ") && !strings.HasPrefix(call, "mariadb ") {
@@ -306,7 +306,7 @@ func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.wantScopedDump(t, "alice_wp", "CREATE TABLE t (i int);")
-	if len(b.calls) != 5 || b.calls[0] != "mysql -N -e SHOW TABLES -- alice_wp" || b.calls[1] != "mysql -- alice_wp" {
+	if len(b.calls) != 6 || b.calls[0] != "mysql -N -e SHOW TABLES -- alice_wp" || b.calls[1] != "mysql -- alice_wp" {
 		t.Fatalf("calls %q", b.calls)
 	}
 }
