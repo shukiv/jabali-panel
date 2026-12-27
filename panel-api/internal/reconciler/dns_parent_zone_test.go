@@ -337,3 +337,68 @@ type failingFindDomains struct{ *fakeDomainRepo }
 func (f *failingFindDomains) FindByName(context.Context, string) (*models.Domain, error) {
 	return nil, errors.New("db down")
 }
+
+// GH #2846 review R2-1: the ACME hook is another process. If its late push
+// re-creates a merged child's own PowerDNS zone, the audit pass of the
+// child removes it again, because the more specific zone would hide every
+// later record change made through the parent.
+func TestParentZone_MergedChildOwnZoneRemovedOnAudit(t *testing.T) {
+	w := newParentWorld(t)
+	w.add("example.com", "u1", pzNo())
+	w.add("blog.example.com", "u1", pzYes())
+	w.pass("example.com")
+	require.NotNil(t, w.col("blog.example.com"))
+
+	// The hook's late push: the child's own zone is live again, column still set.
+	_, err := w.agent.Call(context.Background(), "dns.zone.upsert", map[string]any{
+		"zone": "blog.example.com", "records": []dnscompile.Record{},
+	})
+	require.NoError(t, err)
+
+	// A normal pass inside the audit interval sends nothing.
+	mark := len(w.log())
+	w.pass("blog.example.com")
+	require.Empty(t, w.log()[mark:])
+
+	// An audit pass deletes the stale zone and never pushes it.
+	actx, _ := withRun(context.Background(), RunAudit)
+	w.r.reconcileDNSZone(actx, w.doms.domains["dom-blog.example.com"])
+	after := w.log()[mark:]
+	require.GreaterOrEqual(t, pzIdx(after, "delete blog.example.com"), 0, "stale own zone deleted: %v", after)
+	require.Equal(t, -1, pzIdx(after, "upsert blog.example.com"))
+	require.NotNil(t, w.col("blog.example.com"))
+}
+
+// A failed audit delete is not stamped, so the next pass retries it.
+func TestParentZone_MergedChildAuditDeleteRetried(t *testing.T) {
+	w := newParentWorld(t)
+	w.add("example.com", "u1", pzNo())
+	w.add("blog.example.com", "u1", pzYes())
+	w.pass("example.com")
+
+	w.agent.failDelete["blog.example.com"] = true
+	actx, _ := withRun(context.Background(), RunAudit)
+	w.r.reconcileDNSZone(actx, w.doms.domains["dom-blog.example.com"])
+	w.agent.failDelete["blog.example.com"] = false
+	mark := len(w.log())
+	w.pass("blog.example.com")
+	require.GreaterOrEqual(t, pzIdx(w.log()[mark:], "delete blog.example.com"), 0)
+}
+
+// GH #2846 review R2-2: a merged child's pass has nothing to push, so it
+// asks for the parent's pass, where the edit goes live.
+func TestParentZone_MergedChildSchedulesParent(t *testing.T) {
+	w := newParentWorld(t)
+	w.add("example.com", "u1", pzNo())
+	w.add("blog.example.com", "u1", pzYes())
+	w.pass("example.com")
+
+	w.r.dirtyMu.Lock()
+	w.r.dirty = map[ResourceKey]struct{}{}
+	w.r.dirtyMu.Unlock()
+	w.pass("blog.example.com")
+	w.r.dirtyMu.Lock()
+	_, queued := w.r.dirty[ResourceKey{Kind: KindDomain, ID: "dom-example.com"}]
+	w.r.dirtyMu.Unlock()
+	require.True(t, queued, "parent domain scheduled")
+}
