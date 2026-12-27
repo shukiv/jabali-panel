@@ -90,6 +90,34 @@ func (f *dbqDBRepo) ListByUserID(_ context.Context, userID string, _ repository.
 	return out, int64(len(out)), nil
 }
 
+type dbqGrantRepo struct {
+	repository.DatabaseUserGrantRepository
+	rows []models.DatabaseUserGrant
+}
+
+func (f *dbqGrantRepo) ListByDatabaseID(_ context.Context, dbID string) ([]models.DatabaseUserGrant, error) {
+	var out []models.DatabaseUserGrant
+	for _, g := range f.rows {
+		if g.DatabaseID == dbID {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+type dbqDBUserRepo struct {
+	repository.DatabaseUserRepository
+	rows map[string]models.DatabaseUser
+}
+
+func (f *dbqDBUserRepo) FindByID(_ context.Context, id string) (*models.DatabaseUser, error) {
+	u, ok := f.rows[id]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return &u, nil
+}
+
 // dbqReconciler builds the sweep harness: one tenant (u1, package quota
 // 100 MiB) with one mariadb database db1 owned by db-user alice (rw).
 func dbqReconciler(t *testing.T, ag *fakeAgent, usedBytes int64) *Reconciler {
@@ -104,6 +132,16 @@ func dbqReconciler(t *testing.T, ag *fakeAgent, usedBytes int64) *Reconciler {
 	r := New(nil, &dbqUsersRepo{rows: []models.User{{ID: "u1", PackageID: &pid}}}, ag, slog.Default(), Config{})
 	r.WithPackages(&dbqPkgRepo{pkg: &models.HostingPackage{ID: "p1", DiskQuotaMB: 100}})
 	r.WithDBQuotaEnforce(&dbqDBRepo{rows: []models.Database{{ID: "d1", UserID: "u1", Name: "tenant_db", Engine: "mariadb"}}})
+	r.WithDBQuotaGrants(
+		&dbqGrantRepo{rows: []models.DatabaseUserGrant{
+			{ID: "g1", DatabaseID: "d1", DatabaseUserID: "du1", GrantLevel: "rw", Privileges: "ALL"},
+			{ID: "g2", DatabaseID: "d1", DatabaseUserID: "du2", GrantLevel: "custom", Privileges: "SELECT,INSERT"},
+			{ID: "g3", DatabaseID: "other", DatabaseUserID: "du1", GrantLevel: "ro", Privileges: "SELECT"},
+		}},
+		&dbqDBUserRepo{rows: map[string]models.DatabaseUser{
+			"du1": {ID: "du1", Username: "alice", Engine: "mariadb"},
+			"du2": {ID: "du2", Username: "bob", Engine: "mariadb"},
+		}})
 	return r
 }
 
@@ -294,5 +332,62 @@ func TestDBQuota_FrozenQueryFailureDoesNotRewind(t *testing.T) {
 	}
 	if !dbqStampNow(r) {
 		t.Fatalf("stamp %v was rewound", r.dbQuotaEnforceLastRun)
+	}
+}
+
+// A restore of a frozen database carries the panel's grant rows of that
+// database (and no other); a freeze, or a restore of a database that is not
+// frozen, carries none.
+func TestDBQuota_RestoreSendsTheGrantRowsOfTheDatabase(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 10)
+	ag.resultByMethod["db.writes.frozen"] = json.RawMessage(`{"schemas":["tenant_db"]}`)
+	ag.resultByMethod["db.writes.set"] = json.RawMessage(`{"db_name":"tenant_db","frozen":false,"changed":true}`)
+	r.reconcileDBQuotaEnforce(context.Background())
+	var params map[string]any
+	for _, c := range ag.calls {
+		if c.method == "db.writes.set" {
+			params = c.params.(map[string]any)
+		}
+	}
+	got, ok := params["grants"].([]dbQuotaGrantIntent)
+	if !ok || len(got) != 2 {
+		t.Fatalf("grants = %#v, want the 2 rows of d1", params["grants"])
+	}
+	if got[0] != (dbQuotaGrantIntent{DBUserName: "alice", GrantLevel: "rw", Privileges: "ALL"}) ||
+		got[1] != (dbQuotaGrantIntent{DBUserName: "bob", GrantLevel: "custom", Privileges: "SELECT,INSERT"}) {
+		t.Fatalf("grants = %#v", got)
+	}
+}
+
+func TestDBQuota_FreezeAndUnfrozenRestoreSendNoGrants(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 150<<20)
+	r.reconcileDBQuotaEnforce(context.Background())
+	ag2 := &fakeAgent{}
+	r2 := dbqReconciler(t, ag2, 10) // frozen list is empty
+	r2.reconcileDBQuotaEnforce(context.Background())
+	for _, a := range []*fakeAgent{ag, ag2} {
+		if dbqCalls(a, "db.writes.set") != 1 {
+			t.Fatalf("calls = %v", a.calls)
+		}
+		for _, c := range a.calls {
+			if _, has := c.params.(map[string]any)["grants"]; c.method == "db.writes.set" && has {
+				t.Fatalf("sent grants on %v", c.params)
+			}
+		}
+	}
+}
+
+// Without the grant repositories a frozen database is not restored: the agent
+// would have nothing to grant, so the freeze stays until the next pass.
+func TestDBQuota_RestoreWaitsWhenGrantRowsUnavailable(t *testing.T) {
+	ag := &fakeAgent{}
+	r := dbqReconciler(t, ag, 10)
+	r.dbQuotaGrants = nil
+	ag.resultByMethod["db.writes.frozen"] = json.RawMessage(`{"schemas":["tenant_db"]}`)
+	r.reconcileDBQuotaEnforce(context.Background())
+	if n := dbqCalls(ag, "db.writes.set"); n != 0 {
+		t.Fatalf("restore sent without grant rows: %d calls", n)
 	}
 }

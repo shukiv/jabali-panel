@@ -163,6 +163,9 @@ func dbPgCreateRoleHandler(ctx context.Context, params json.RawMessage) (any, er
 	if !pgValidIdent(p.Role) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid role name"}
 	}
+	if err := reservedHelperSuffixRefusal(p.Role); err != nil {
+		return nil, err
+	}
 	if p.PasswordVerifier != "" {
 		if !backup.IsPostgresSCRAMVerifier(p.PasswordVerifier) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid password verifier (not SCRAM-SHA-256)"}

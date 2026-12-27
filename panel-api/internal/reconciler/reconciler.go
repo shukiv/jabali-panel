@@ -287,6 +287,11 @@ type Reconciler struct {
 	pythonApps repository.PythonAppRepository
 	// dbUsers: the database accounts a suspension locks (suspension_holds.go).
 	dbUsers repository.DatabaseUserRepository
+
+	// dbQuotaGrants/dbQuotaUsers: the panel grant rows a DB-quota restore
+	// sends the agent (WithDBQuotaGrants).
+	dbQuotaGrants repository.DatabaseUserGrantRepository
+	dbQuotaUsers  repository.DatabaseUserRepository
 	// composerRuns holds the composer_runs repository (GH #2276, ADR-0176).
 	composerRuns repository.ComposerRunRepository
 	// gitDeployments holds the domain_git_deployments repository (GH #2277,

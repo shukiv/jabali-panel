@@ -13,7 +13,7 @@ type dbUserGrantParams struct {
 	DBName     string   `json:"db_name"`
 	DBUserName string   `json:"db_user_name"`
 	GrantLevel string   `json:"grant_level"` // "rw" or "ro" (legacy, fallback)
-	Privileges []string `json:"privileges"` // ["SELECT", "INSERT", ...] or ["ALL"]
+	Privileges []string `json:"privileges"`  // ["SELECT", "INSERT", ...] or ["ALL"]
 }
 
 // dbUserGrantResponse is the output shape for db_user.grant.
@@ -165,22 +165,20 @@ func dbUserGrantHandler(ctx context.Context, params json.RawMessage) (any, error
 		}
 	}
 
-	// Build the GRANT command.
-	var grantSql string
-	if privStr == "ALL" {
-		grantSql = fmt.Sprintf(
-			"GRANT ALL PRIVILEGES ON %s.* TO %s@'localhost'",
-			escapedDBName,
-			escapedUsername,
-		)
-	} else {
-		grantSql = fmt.Sprintf(
-			"GRANT %s ON %s.* TO %s@'localhost'",
-			privStr,
-			escapedDBName,
-			escapedUsername,
-		)
+	// A frozen database (DB quota) is not handed the write set: grant the
+	// rest in this one statement. Never grant-then-revoke — the database
+	// would be writable between the two.
+	frozen, ferr := dbIsFrozen(p.DBName)
+	if ferr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to check the write freeze"}
 	}
+	if frozen {
+		if privStr = dbWithoutWrites(privStr); privStr == "" {
+			return dbUserGrantResponse{OK: true}, nil
+		}
+	}
+
+	grantSql := dbGrantSQL(privStr, escapedDBName, escapedUsername+"@'localhost'")
 
 	// Issue the GRANT and FLUSH PRIVILEGES in one command.
 	sql := grantSql + "; FLUSH PRIVILEGES"

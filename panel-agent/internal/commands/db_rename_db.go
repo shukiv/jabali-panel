@@ -16,6 +16,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -177,6 +179,11 @@ func dbRenameDBHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if err := execCommandContext(ctx, "mysql", "-e",
 		fmt.Sprintf("DROP DATABASE %s", oldIdent)).Run(); err != nil {
 		return nil, internalErr("moved tables but failed to drop the old database")
+	}
+
+	// A write-freeze marker follows the database to its new name.
+	if rerr := os.Rename(dbFreezeSnapshotPath(p.OldDB), dbFreezeSnapshotPath(p.NewDB)); rerr != nil && !os.IsNotExist(rerr) {
+		slog.WarnContext(ctx, "rename: write-freeze marker not moved", "old", p.OldDB, "new", p.NewDB, "error", rerr)
 	}
 
 	return dbRenameDBResponse{OK: true, MovedTables: len(tables)}, nil
