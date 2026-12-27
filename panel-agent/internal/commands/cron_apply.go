@@ -429,7 +429,7 @@ Type=oneshot
 RemainAfterExit=no
 User=%s
 Group=%s
-Slice=jabali-user-%s.slice
+Slice=%s
 ExecSearchPath=%s
 Environment=PATH=%s
 WorkingDirectory=~
@@ -437,7 +437,7 @@ SyslogIdentifier=%s
 PAMName=jabali-cron
 %s
 `, jobID, escapeSystemdSpecifiers(name), condDocroot,
-		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), escapeSystemdSpecifiers(username),
+		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), escapeSystemdSpecifiers(agentwire.UserSliceName(username)),
 		searchPath,
 		searchPath,
 		cronSyslogIdentifier(jobID),

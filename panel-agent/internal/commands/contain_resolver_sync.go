@@ -73,10 +73,10 @@ func containResolverSyncHandler(ctx context.Context, params json.RawMessage) (an
 	nameSeen := map[string]bool{}
 	var entries []containResolverSyncUser
 	for i, u := range p.Users {
-		if !userSliceUsernameRegex.MatchString(u.Username) {
+		if !agentwire.IsAccountUsername(u.Username) {
 			return nil, &agentwire.AgentError{
 				Code:    agentwire.CodeInvalidArgument,
-				Message: fmt.Sprintf("invalid username %q (entry %d): must match ^[a-z][a-z0-9_-]{0,31}$", u.Username, i),
+				Message: fmt.Sprintf("invalid username %q (entry %d): must match ^[a-z_][a-z0-9_-]{0,31}$", u.Username, i),
 			}
 		}
 		uid := u.UID

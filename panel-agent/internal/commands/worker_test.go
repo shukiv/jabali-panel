@@ -777,3 +777,12 @@ func TestWorkerApply_DisabledRefusesAnotherAccountsJob(t *testing.T) {
 		t.Errorf("commands ran: %v", env.joined())
 	}
 }
+
+// A dash in the account name is escaped in Slice=, or systemd nests the unit
+// under another account's slice.
+func TestRenderWorkerUnit_EscapesDashInSlice(t *testing.T) {
+	unit := renderWorkerUnit(workerUnitOpts{JobID: "01JFWZ2X8M3N4P5Q6R7S8T9V0W", Username: "a-b", Group: "a-b", SpecPath: "/x.spec", Restart: "no", RestartSec: 1})
+	if !strings.Contains(unit, "\nUser=a-b\n") || !strings.Contains(unit, "\nSlice=jabali-user-a\\x2db.slice\n") {
+		t.Fatalf("unit has a raw or missing slice:\n%s", unit)
+	}
+}

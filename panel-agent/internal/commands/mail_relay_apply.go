@@ -247,7 +247,7 @@ const mailRelayFirstLoginUID = 1000
 // mailRelayResolveSender checks one sender and finds its UID. why is set
 // when the sender is left out.
 func mailRelayResolveSender(s mailRelaySender) (uid string, sender mailrelay.Sender, why string) {
-	if !phpPoolUsernameRegex.MatchString(s.Username) {
+	if !agentwire.IsAccountUsername(s.Username) {
 		return "", sender, "invalid username"
 	}
 	seen := map[string]bool{}

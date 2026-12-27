@@ -39,6 +39,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sshkeyops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // reservedMailboxLocal reports whether a restored mailbox's local part is one
@@ -1239,6 +1240,12 @@ func applyUser(ctx context.Context, m *internalbackup.AccountMetadata, d Deps, n
 	// same-box/#954 restore of a non-admin is unaffected.
 	if m.User.IsAdmin {
 		return false, "", errors.New("refusing to create an admin user from a backup bundle")
+	}
+	// A refused name stops here, before the package lookup, the identity or the row.
+	if m.User.Username != nil {
+		if err := userops.ValidateNewUsername(*m.User.Username); err != nil {
+			return false, "", fmt.Errorf("restore: the account name %q is not allowed (the account was not created): %w", *m.User.Username, err)
+		}
 	}
 	// The package is decided BEFORE anything is created (the Kratos identity
 	// below included), so a refusal leaves nothing behind. The users trigger

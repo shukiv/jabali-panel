@@ -67,7 +67,7 @@ func TestCLITenantComposeDoors_CarryTheGate(t *testing.T) {
 			`params["tenant_services"] = tenantServices`,
 		},
 		"docker_app_tenant_cmd.go": {
-			`"tenant_cgroup":               "jabali-user-" + username + ".slice",`,
+			`"tenant_cgroup":               agentwire.UserSliceName(username),`,
 			`"tenant_services":             tenantServices,`,
 		},
 	} {

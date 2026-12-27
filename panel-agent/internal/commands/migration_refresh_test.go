@@ -501,7 +501,7 @@ func TestResolveRefreshTenant_AcceptsAPleskSlugUser(t *testing.T) {
 	if tn.name != "shop_example" || tn.uid != 1004 {
 		t.Fatalf("tenant = %+v, want shop_example uid 1004", tn)
 	}
-	for _, bad := range []string{"_lead", "Shop_example", "shop.example", "shop/example"} {
+	for _, bad := range []string{"Shop_example", "shop.example", "shop/example"} {
 		if _, err := resolveRefreshTenant(bad); err == nil || err.Error() != "invalid os_user" {
 			t.Errorf("resolveRefreshTenant(%q) = %v, want invalid os_user", bad, err)
 		}

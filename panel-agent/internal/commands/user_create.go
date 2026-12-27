@@ -49,6 +49,13 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 		}
 	}
 
+	if agentwire.ReservedPoolSuffix(p.Username) {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: fmt.Sprintf("invalid username %q: this name is reserved: it ends like a PHP pool name", p.Username),
+		}
+	}
+
 	// A hosting user's home is /home/<username> and its login shell is the
 	// SSH sandbox wrapper; the panel creates no other kind of account.
 	if p.HomeDir != "/home/"+p.Username {

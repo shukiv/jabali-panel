@@ -21,7 +21,7 @@ func TestUserSliceRemove_InvalidUsername(t *testing.T) {
 		name     string
 		username string
 	}{
-		{"leading underscore", "_user"},
+		{"leading dash", "-user"},
 		{"uppercase letter", "Alice"},
 		{"starts with digit", "0user"},
 		{"special char", "user@name"},
@@ -376,4 +376,54 @@ func TestUserSliceRemove_ReportsAUnitFileItCannotRemove(t *testing.T) {
 	result := resp.(*userSliceRemoveResponse)
 	assert.False(t, result.AlreadyAbsent, "a file that is still there is not already absent")
 	assert.Contains(t, result.Failed, stuck, "the unit file that stayed must be reported")
+}
+
+// The current slice's limits drop-in goes with the slice, the empty drop-in dir
+// after it; a dir that holds another file stays.
+func TestUserSliceRemove_RemovesCurrentSliceLimitsDropin(t *testing.T) {
+	tmpdir := t.TempDir()
+	testMutex.Lock()
+	oldRunCmd, oldRoot := runCmd, systemdRoot
+	runCmd = func(ctx context.Context, name string, args ...string) ([]byte, []byte, error) { return nil, nil, nil }
+	systemdRoot = func() string { return tmpdir }
+	testMutex.Unlock()
+	defer func() {
+		testMutex.Lock()
+		runCmd, systemdRoot = oldRunCmd, oldRoot
+		testMutex.Unlock()
+	}()
+
+	for _, tc := range []struct {
+		user    string
+		extra   bool
+		wantDir bool
+	}{
+		{"testuser", false, false},
+		{"dash-user", false, false},
+		{"keep-user", true, true},
+	} {
+		slice := filepath.Join(tmpdir, agentwire.UserSliceName(tc.user))
+		dropins := slice + ".d"
+		require.NoError(t, os.MkdirAll(dropins, 0o755))
+		limits := filepath.Join(dropins, "limits.conf")
+		require.NoError(t, os.WriteFile(limits, []byte("[Slice]\n"), 0o644))
+		other := filepath.Join(dropins, "other.conf")
+		if tc.extra {
+			require.NoError(t, os.WriteFile(other, []byte("x"), 0o644))
+		}
+		raw, _ := json.Marshal(userSliceRemoveParams{Username: tc.user})
+		resp, err := userSliceRemoveHandler(context.Background(), raw)
+		require.NoError(t, err)
+		assert.Empty(t, resp.(*userSliceRemoveResponse).Failed)
+		assert.True(t, resp.(*userSliceRemoveResponse).Removed, tc.user)
+
+		_, err = os.Stat(limits)
+		assert.True(t, os.IsNotExist(err), "%s: limits.conf should be removed", tc.user)
+		_, err = os.Stat(dropins)
+		assert.Equal(t, tc.wantDir, err == nil, "%s: drop-in dir present = %v", tc.user, tc.wantDir)
+		if tc.extra {
+			_, err = os.Stat(other)
+			assert.NoError(t, err, "another file in the dir must stay")
+		}
+	}
 }

@@ -207,8 +207,8 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 			components = []string{"__none__"}
 		}
 	}
-	if !backupUsernameRE.MatchString(targetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if !agentwire.IsAccountUsername(targetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 	// The tar path MUST live under the uploads handoff dir and contain no
 	// traversal — never let the caller point the extractor at an arbitrary file.

@@ -35,7 +35,7 @@ func TestUserSliceEnsure_InvalidUsername(t *testing.T) {
 		name     string
 		username string
 	}{
-		{"leading underscore", "_user"},
+		{"leading dash", "-user"},
 		{"uppercase letter", "Alice"},
 		{"starts with digit", "0user"},
 		{"special char", "user@name"},
@@ -76,7 +76,7 @@ func TestUserSliceEnsure_ValidUsernames(t *testing.T) {
 
 	for _, username := range tests {
 		t.Run(username, func(t *testing.T) {
-			assert.True(t, userSliceUsernameRegex.MatchString(username))
+			assert.True(t, agentwire.IsAccountUsername(username))
 		})
 	}
 }

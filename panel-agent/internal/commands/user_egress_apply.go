@@ -112,7 +112,7 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 	for _, u := range p.Users {
-		if !userSliceUsernameRegex.MatchString(u.Username) {
+		if !agentwire.IsAccountUsername(u.Username) {
 			return nil, &agentwire.AgentError{
 				Code:    agentwire.CodeInvalidArgument,
 				Message: fmt.Sprintf("invalid username %q", u.Username),

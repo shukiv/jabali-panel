@@ -70,7 +70,7 @@ func renderAppUnit(u appUnitSpec) string {
 	// the package's cgroup CPU/memory/PID limits apply to it via the slice,
 	// independent of the optional per-app caps below. systemd nests it under
 	// jabali.slice/jabali-user.slice automatically via the slice unit.
-	fmt.Fprintf(&b, "Slice=jabali-user-%s.slice\n", u.Username)
+	fmt.Fprintf(&b, "Slice=%s\n", agentwire.UserSliceName(u.Username))
 	fmt.Fprintf(&b, "WorkingDirectory=%s\n", u.AppRoot)
 	fmt.Fprintf(&b, "EnvironmentFile=%s\n", u.EnvPath)
 	fmt.Fprintf(&b, "ExecStart=%s\n", u.Start)

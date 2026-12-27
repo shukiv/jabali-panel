@@ -55,6 +55,12 @@ The web upload chunks large files; SCP is faster for >1 GiB archives over slow l
 
 Each pipeline run targets a single destination user. While that user's domains, databases, and mailboxes are being created, panel-side writes against the same user (UI or CLI) are queued and applied after the run completes. Reads remain available.
 
+## Importing into an existing account
+
+An import into an account that already exists is refused unless this migration created that account (a re-run or resume) or an admin confirms it. The job page asks for that confirmation and names the account; on the CLI, pass `--adopt-existing-user`. The confirmation is recorded in the audit log.
+
+In a bulk import, a source account mapped to an existing account also stops for this confirmation on its own job page. Jobs started before this update ask for the confirmation once when they are resumed.
+
 ## After-the-fact tidy
 
 After a successful restore:

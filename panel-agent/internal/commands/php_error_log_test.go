@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"text/template"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 func TestPHPErrorLogPath(t *testing.T) {
@@ -206,7 +208,7 @@ func TestPHPErrorLogrotateParses(t *testing.T) {
 		t.Skip("logrotate not installed")
 	}
 	u, err := user.Current()
-	if err != nil || !phpPoolUsernameRegex.MatchString(u.Username) {
+	if err != nil || !agentwire.IsAccountUsername(u.Username) {
 		t.Skip("current user does not fit the pool username shape")
 	}
 	g, err := user.LookupGroupId(u.Gid)
@@ -242,7 +244,7 @@ func TestWritePHPErrorLogrotate(t *testing.T) {
 		}
 	}
 	name := "nosuchuser8w3k"
-	if u, err := user.Current(); err == nil && phpPoolUsernameRegex.MatchString(u.Username) {
+	if u, err := user.Current(); err == nil && agentwire.IsAccountUsername(u.Username) {
 		name = u.Username
 	}
 	if err := writePHPErrorLogrotate(name); err != nil {

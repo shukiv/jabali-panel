@@ -41,6 +41,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // applyPanelMetadata parses the metadata.json bytes from the agent
@@ -219,6 +220,9 @@ func ensurePanelUserRow(ctx context.Context, cmd *cobra.Command, mu accountResto
 		return nil
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("lookup user: %w", err)
+	}
+	if err := userops.ValidateNewUsername(mu.Username); err != nil {
+		return fmt.Errorf("restore: the account name %q is not allowed: %w", mu.Username, err)
 	}
 	email := mu.Email
 	if email == "" {
@@ -499,6 +503,10 @@ Examples:
 			if resolvedName == "" || resolvedID == "" {
 				switch {
 				case targetUserID != "" && targetUsername != "":
+					// Disaster recovery rebuilds a missing row: a refused name stops before the agent runs.
+					if err := checkDRTargetName(ctx, repository.NewUserRepository(sharedDB), targetUserID, targetUsername); err != nil {
+						return err
+					}
 					resolvedID = targetUserID
 					resolvedName = targetUsername
 				case username != "" || userID != "":
@@ -909,4 +917,36 @@ func provisionRestoredCronTimers(ctx context.Context, userID, username string, d
 	}
 
 	return skipped, nil
+}
+
+// drTargetFinder is the one lookup checkDRTargetName needs.
+type drTargetFinder interface {
+	FindByID(ctx context.Context, id string) (*models.User, error)
+}
+
+// checkDRTargetName gates the disaster-recovery restore (--target-user-id +
+// --target-username) before the agent runs. A missing row is rebuilt, so its
+// name must pass the new-account rules; an existing row must already carry exactly that name. Any
+// other lookup error fails closed: the name check cannot be skipped by a
+// database that does not answer.
+func checkDRTargetName(ctx context.Context, users drTargetFinder, targetUserID, targetUsername string) error {
+	row, err := users.FindByID(ctx, targetUserID)
+	switch {
+	case err == nil:
+		if row == nil || row.Username == nil || *row.Username != targetUsername {
+			have := ""
+			if row != nil && row.Username != nil {
+				have = *row.Username
+			}
+			return fmt.Errorf("restore: target user %q has the account name %q, not %q", targetUserID, have, targetUsername)
+		}
+		return nil
+	case errors.Is(err, repository.ErrNotFound):
+		if verr := userops.ValidateNewUsername(targetUsername); verr != nil {
+			return fmt.Errorf("restore: the account name %q is not allowed: %w", targetUsername, verr)
+		}
+		return nil
+	default:
+		return fmt.Errorf("restore: look up target user %q: %w", targetUserID, err)
+	}
 }

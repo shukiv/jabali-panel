@@ -308,3 +308,17 @@ func requireFallbackAudit(t *testing.T, f *rpFixture) map[string]any {
 	}
 	return meta
 }
+
+// A restore whose account name is refused stops before the package lookup,
+// the sign-in identity and the row.
+func TestApplyRestore_RefusedAccountName(t *testing.T) {
+	for _, name := range []string{"root", "bob-s01hv3k8n5q7r2m4t6w9x0y1z2a", "Bad Name"} {
+		t.Run(name, func(t *testing.T) {
+			f := newRPFixture(rpStr(rpDefaultPkg))
+			m := rpMeta(nil)
+			m.User.Username = rpStr(name)
+			r := Apply(context.Background(), m, f.deps)
+			requireNothingCreated(t, f, r, "is not allowed")
+		})
+	}
+}

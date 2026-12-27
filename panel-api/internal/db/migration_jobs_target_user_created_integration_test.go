@@ -1,0 +1,49 @@
+//go:build integration
+
+package db
+
+import (
+	"io/fs"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func targetUserCreatedVersion(t *testing.T) uint {
+	t.Helper()
+	names, err := fs.Glob(migrationsFS, "migrations/*_migration_jobs_target_user_created.up.sql")
+	require.NoError(t, err)
+	require.Len(t, names, 1)
+	n, err := strconv.ParseUint(strings.SplitN(strings.TrimPrefix(names[0], "migrations/"), "_", 2)[0], 10, 32)
+	require.NoError(t, err)
+	return uint(n)
+}
+
+// Existing rows start at 0: an already-stamped target_user_id must not be read
+// as "this job created the account".
+func TestMigrationJobsTargetUserCreated_UpDown(t *testing.T) {
+	dsn := ft264DSN(t)
+	v := targetUserCreatedVersion(t)
+	migrateToExact(t, dsn, v-1)
+	sqlDB := resellerRawDB(t, dsn)
+
+	_, err := sqlDB.Exec(`INSERT INTO migration_jobs (id, source_kind, source_host, source_user, target_user_id, state, started_at, created_at, updated_at)
+		VALUES ('01HZOLDJOB0000000000000001', 'cpanel', 'h.example', 'acct', '01HZOLDUSER000000000000001', 'pending', NOW(6), NOW(6), NOW(6))`)
+	require.NoError(t, err)
+
+	m, closeM, err := newMigrator(dsn)
+	require.NoError(t, err)
+	defer closeM()
+	require.NoError(t, m.Migrate(v))
+	var created int
+	require.NoError(t, sqlDB.QueryRow(`SELECT target_user_created FROM migration_jobs WHERE id = '01HZOLDJOB0000000000000001'`).Scan(&created))
+	require.Equal(t, 0, created)
+
+	require.NoError(t, m.Migrate(v-1))
+	var count int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'migration_jobs' AND COLUMN_NAME = 'target_user_created'`).Scan(&count))
+	require.Equal(t, 0, count)
+	require.NoError(t, m.Migrate(v))
+}

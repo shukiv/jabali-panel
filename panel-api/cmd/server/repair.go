@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 	"os"
 	"os/exec"
 	"os/user"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 
 	"github.com/spf13/cobra"
 
@@ -744,10 +746,10 @@ func orphanSliceUsernames() ([]string, error) {
 			continue
 		}
 		unit := fields[0]
-		if !strings.HasPrefix(unit, "jabali-user-") || !strings.HasSuffix(unit, ".slice") {
+		username, ok := agentwire.ParseUserSliceName(unit)
+		if !ok {
 			continue
 		}
-		username := strings.TrimSuffix(strings.TrimPrefix(unit, "jabali-user-"), ".slice")
 		if _, err := user.Lookup(username); err != nil {
 			orphans = append(orphans, username)
 		}
@@ -775,8 +777,8 @@ func fixOrphanSlices(_ repairCtx) error {
 		fmt.Printf("  removing orphan slice: %s\n", username)
 		_ = exec.Command("systemctl", "stop", "jabali-fpm@"+username+".service").Run()
 		_ = exec.Command("systemctl", "disable", "jabali-fpm@"+username+".service").Run()
-		_ = exec.Command("systemctl", "stop", "jabali-user-"+username+".slice").Run()
-		sliceUnit := "/etc/systemd/system/jabali-user-" + username + ".slice"
+		_ = exec.Command("systemctl", "stop", agentwire.UserSliceName(username)).Run()
+		sliceUnit := "/etc/systemd/system/" + agentwire.UserSliceName(username)
 		fpmDropinDir := "/etc/systemd/system/jabali-fpm@" + username + ".service.d"
 		fpmDropin := fpmDropinDir + "/slice.conf"
 		_ = os.Remove(sliceUnit)

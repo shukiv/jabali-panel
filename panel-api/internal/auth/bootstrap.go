@@ -9,10 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // KratosIdentityWriter is the subset of kratosclient.Client that BootstrapAdmin
@@ -108,7 +110,10 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 	// Harmless under the old schema where username is optional.
 	adminUsername := deriveBootstrapUsername(opt.Email)
 	if opt.Username != "" {
-		if bootstrapUsernameValid.MatchString(opt.Username) {
+		// The installer's default is "admin", a reserved name: an admin has no Linux
+		// account, so only the shape and pool-suffix refusals apply here.
+		verr := userops.ValidateNewUsername(opt.Username)
+		if verr == nil || accountguard.IsReservedAccount(opt.Username) {
 			adminUsername = opt.Username
 		} else {
 			// Never fail the boot over it: a panel that can't start has no admin.

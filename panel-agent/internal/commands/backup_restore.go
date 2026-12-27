@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
@@ -322,8 +323,8 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	// destination path join, neither of which is containment-checked
 	// downstream. Validate the shape here, next to the ulid check, matching
 	// what every other backup handler does.
-	if req.TargetUsername != "" && !backupUsernameRE.MatchString(req.TargetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if req.TargetUsername != "" && !agentwire.IsAccountUsername(req.TargetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 
 	if err := ensureRestoreStaging(); err != nil {

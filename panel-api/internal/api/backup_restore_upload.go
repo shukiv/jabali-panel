@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
@@ -52,8 +53,7 @@ const (
 )
 
 var (
-	uploadIDRE              = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
-	restoreTargetUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	uploadIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
 )
 
 func restoreUploadAdminTag(userID string) string {
@@ -281,7 +281,7 @@ func (h *backupHandler) restoreUploadApply(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if !restoreTargetUsernameRE.MatchString(req.TargetUsername) {
+	if !agentwire.IsAccountUsername(req.TargetUsername) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_target_username"})
 		return
 	}

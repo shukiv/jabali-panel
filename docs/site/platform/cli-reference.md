@@ -4025,6 +4025,7 @@ jabali migrate import [flags]
 
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create. Audited. Without it such an import is refused.
 - `--allow-degraded` — exit 0 even if the restore ends degraded (a core area — DB/mail/health — failed)
 - `--job-id` — migration_jobs.id (ULID) — required
 - `--keep-staging` — do NOT delete /var/lib/jabali-migrations/<job-id>/ after run (debug aid)
@@ -4104,6 +4105,7 @@ jabali migrate restore [flags]
 
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create (audited); without it such a restore is refused
 - `--cpanel` — source is a cPanel cpmove / WHM pkgacct tarball
 - `--directadmin` — source is a DirectAdmin user backup (user.<reseller>.<user>.tar.zst / .tar.gz / .tar)
 - `--file` — path to the cpmove tarball (cpmove-<user>.tar.gz) — required

@@ -2168,6 +2168,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				SizeCache: deps.MigrationSizeCache,
 				Settings:  deps.ServerSettings,
 				Agent:     deps.Agent,
+				Users:     deps.Users,
 			})
 			// GH #647/#648: tenant owner-scoped WordPress self-migration.
 			if deps.Domains != nil && deps.Users != nil && deps.Agent != nil {

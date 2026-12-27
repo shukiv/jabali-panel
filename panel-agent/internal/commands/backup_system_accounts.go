@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"github.com/oklog/ulid/v2"
 )
@@ -179,7 +180,7 @@ func restoreAccounts(ctx context.Context, c *backup.Client, jobID, stagingRoot s
 		}
 
 		username := manifest.User.Username
-		if !backupUsernameRE.MatchString(username) {
+		if !agentwire.IsAccountUsername(username) {
 			warnings = append(warnings,
 				fmt.Sprintf("user-id=%s: invalid username %q in manifest, skipping apply", plan.UserID, username))
 			continue

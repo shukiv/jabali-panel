@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -91,7 +93,7 @@ func runSliceCutover(ctx context.Context, dryRun bool) error {
 		name := *u.Username
 
 		// a2: slice unit file exists + FPM service is active
-		sliceUnit := fmt.Sprintf("/etc/systemd/system/jabali-user-%s.slice", name)
+		sliceUnit := "/etc/systemd/system/" + agentwire.UserSliceName(name)
 		if _, statErr := os.Stat(sliceUnit); statErr != nil {
 			sliceFails = append(sliceFails, fmt.Sprintf("%s: missing slice unit %s", name, sliceUnit))
 			continue

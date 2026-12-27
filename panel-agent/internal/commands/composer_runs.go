@@ -359,7 +359,7 @@ func composerRunArgv(p composerRunStartParams, cmd composerCommand, php, phar, s
 		"--no-block",
 		"--uid=" + p.OSUser,
 		"--gid=" + p.OSUser,
-		"--slice=jabali-user-" + p.OSUser + ".slice",
+		"--slice=" + agentwire.UserSliceName(p.OSUser),
 		"--service-type=oneshot",
 		"--remain-after-exit",
 		"--description=jabali composer " + p.Command + " " + p.Domain,

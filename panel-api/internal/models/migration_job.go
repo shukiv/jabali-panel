@@ -118,15 +118,20 @@ type MigrationJob struct {
 	DestDomain *string `gorm:"column:dest_domain;type:varchar(255)" json:"dest_domain,omitempty"`
 	// PlanJSON (GH #665) — the wizard's plan: selected accounts + import-area
 	// toggles. NULL = import everything.
-	PlanJSON     *string    `gorm:"column:plan_json;type:text" json:"plan_json,omitempty"`
-	TargetUserID *string    `gorm:"column:target_user_id;type:char(26);index:idx_migration_target_user" json:"target_user_id,omitempty"`
-	State        string     `gorm:"column:state;type:varchar(32);not null;default:'pending';index:idx_migration_state" json:"state"`
-	StartedAt    time.Time  `gorm:"column:started_at;type:datetime(6);not null" json:"started_at"`
-	EndedAt      *time.Time `gorm:"column:ended_at;type:datetime(6)" json:"ended_at,omitempty"`
-	ManifestJSON *string    `gorm:"column:manifest_json;type:longtext" json:"manifest_json,omitempty"`
-	LastError    *string    `gorm:"column:last_error;type:text" json:"last_error,omitempty"`
-	CreatedAt    time.Time  `gorm:"column:created_at;type:datetime(6);not null" json:"created_at"`
-	UpdatedAt    time.Time  `gorm:"column:updated_at;type:datetime(6);not null" json:"updated_at"`
+	PlanJSON     *string `gorm:"column:plan_json;type:text" json:"plan_json,omitempty"`
+	TargetUserID *string `gorm:"column:target_user_id;type:char(26);index:idx_migration_target_user" json:"target_user_id,omitempty"`
+	// TargetUserCreated is true only when this job created the target account
+	// itself (set with target_user_id in one write, never inferred from a
+	// name). It is what lets a resume reuse the account without the admin's
+	// adopt confirmation.
+	TargetUserCreated bool       `gorm:"column:target_user_created;type:tinyint(1);not null;default:0" json:"target_user_created"`
+	State             string     `gorm:"column:state;type:varchar(32);not null;default:'pending';index:idx_migration_state" json:"state"`
+	StartedAt         time.Time  `gorm:"column:started_at;type:datetime(6);not null" json:"started_at"`
+	EndedAt           *time.Time `gorm:"column:ended_at;type:datetime(6)" json:"ended_at,omitempty"`
+	ManifestJSON      *string    `gorm:"column:manifest_json;type:longtext" json:"manifest_json,omitempty"`
+	LastError         *string    `gorm:"column:last_error;type:text" json:"last_error,omitempty"`
+	CreatedAt         time.Time  `gorm:"column:created_at;type:datetime(6);not null" json:"created_at"`
+	UpdatedAt         time.Time  `gorm:"column:updated_at;type:datetime(6);not null" json:"updated_at"`
 }
 
 func (MigrationJob) TableName() string { return "migration_jobs" }

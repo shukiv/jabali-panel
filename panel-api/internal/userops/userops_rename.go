@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 var ErrContainedCannotRename = errors.New("userops: release the containment first")
-
-// renameUsernameRegex mirrors the agent-side validation (POSIX username).
-var renameUsernameRegex = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // RenameReconciler re-renders a domain's config after its owner's username — and
 // thus its docroot path — changed. Satisfied by *reconciler.Reconciler.
@@ -74,8 +70,8 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 	if newName == old {
 		return fmt.Errorf("rename: new username is the same as the current one")
 	}
-	if !renameUsernameRegex.MatchString(newName) {
-		return fmt.Errorf("rename: invalid new username %q (must match ^[a-z_][a-z0-9_-]{0,31}$)", newName)
+	if err := ValidateNewUsername(newName); err != nil {
+		return fmt.Errorf("rename: invalid new username %q: %w", newName, err)
 	}
 	if target.LinuxUID == nil {
 		return fmt.Errorf("rename: %q has no linux_uid yet (account not fully provisioned)", old)

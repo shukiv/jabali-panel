@@ -47,7 +47,7 @@ func userLimitsClearHandler(ctx context.Context, params json.RawMessage) (any, e
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid username %q", p.Username),
@@ -60,7 +60,7 @@ func userLimitsClearHandler(ctx context.Context, params json.RawMessage) (any, e
 	testMutex.Unlock()
 	root := systemdRootFn()
 
-	dropinPath := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice.d", p.Username), "limits.conf")
+	dropinPath := filepath.Join(root, agentwire.UserSliceName(p.Username)+".d", "limits.conf")
 	resp := &userLimitsClearResponse{Username: p.Username}
 
 	if err := os.Remove(dropinPath); err == nil {

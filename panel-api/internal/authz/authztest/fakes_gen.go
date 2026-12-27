@@ -2715,6 +2715,11 @@ func (f *fakeMigrationJobRepository) ListStages(a0 context.Context, a1 string) (
 	return
 }
 
+func (f *fakeMigrationJobRepository) MarkTargetUserCreated(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("MigrationJobRepository", "MarkTargetUserCreated", []string{"ctx", "id", "targetUserID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
 func (f *fakeMigrationJobRepository) PatchDraft(a0 context.Context, a1 string, a2 *string, a3 *string, a4 *string, a5 *string, a6 *int) (r0 error) {
 	f.w.call("MigrationJobRepository", "PatchDraft", []string{"ctx", "id", "sourceHost", "sourceUser", "targetUserID", "expectedHostKey", "sourcePort"}, []any{a0, a1, a2, a3, a4, a5, a6}, []any{&r0})
 	return

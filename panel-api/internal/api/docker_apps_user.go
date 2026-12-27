@@ -31,6 +31,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/gin-gonic/gin"
 	"github.com/oklog/ulid/v2"
 
@@ -722,7 +724,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 		Ports:        runtimePorts,
 		Env:          envMap,
 		TenantHardening: &dockerapp.TenantHardening{
-			CgroupParent: "jabali-user-" + username + ".slice",
+			CgroupParent: agentwire.UserSliceName(username),
 			Caps:         dockerapp.TenantCapAllowlist(entry.TenantCaps),
 			PIDsLimit:    pids,
 		},

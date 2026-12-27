@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // phpErrLogFixture points userLogsHomeRoot at a temp dir with <user>/logs and
@@ -19,7 +21,7 @@ import (
 func phpErrLogFixture(t *testing.T) (logs, name string, uid uint32) {
 	t.Helper()
 	u, err := user.Current()
-	if err != nil || !phpPoolUsernameRegex.MatchString(u.Username) {
+	if err != nil || !agentwire.IsAccountUsername(u.Username) {
 		t.Skip("current user does not fit the pool username shape")
 	}
 	id, _ := strconv.ParseUint(u.Uid, 10, 32)

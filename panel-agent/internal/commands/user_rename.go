@@ -58,6 +58,10 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if !usernameRegex.MatchString(p.OldUsername) || !usernameRegex.MatchString(p.NewUsername) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old_username and new_username must match ^[a-z_][a-z0-9_-]{0,31}$"}
 	}
+	// Only the new name: an account that already has such a name must stay renameable.
+	if agentwire.ReservedPoolSuffix(p.NewUsername) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("invalid new_username %q: this name is reserved: it ends like a PHP pool name", p.NewUsername)}
+	}
 	if p.OldUsername == p.NewUsername {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old and new username are identical"}
 	}
