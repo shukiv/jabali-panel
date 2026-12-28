@@ -64,7 +64,7 @@ Per-row **Delete**. Asks twice. Removes the install directory, drops the DB and 
 
 ## Caching (shipped)
 
-- **Page cache** — per-install nginx FastCGI page cache toggle. Anonymous pages served from cache; logged-in / authenticated requests always bypass. Reduces TTFB under load. Pages are stored only from requests without a query string; tracking links (such as `utm_*`) are still served from the cache.
+- **Page cache** — per-install nginx FastCGI page cache toggle. Anonymous pages served from cache; logged-in / authenticated requests always bypass. Reduces TTFB under load. Pages are stored only from requests without a query string, and links that carry only marketing tracking parameters (for example `utm_*`, `gclid`, `fbclid`, and Flashy's `flsid`) are served from the clean page's cache entry. A domain that lists **Cacheable query parameters** works differently: requests whose query has only those parameters get their own cache entries, and any other query parameter, tracking ones included, bypasses the cache.
 - **Jabali Cache plugin** — object + page-cache drop-ins, and **auto-purges** the page cache when you publish/update content.
 
 Turning a domain's page cache off also turns off the WordPress cache (`jabali-cache`) on its sites. The hourly cache check leaves sites with the page cache off alone.
