@@ -116,4 +116,36 @@ describe("UserPHPOpcacheCard — administrator ceiling (GH #2964)", () => {
     expect(body.max_accelerated_files).toBeNull();
     expect(body.php_version).toBe("8.4");
   });
+
+  // The account's own bound is 512 MB; an administrator value replaces it.
+  const memoryLabels = async (admin: Partial<Vals>, waitFor_: string) => {
+    mockApi(admin);
+    renderCard();
+    await screen.findByText(waitFor_);
+    fireEvent.mouseDown(within(field("Memory")).getByRole("combobox"));
+    await waitFor(() => expect(document.querySelectorAll(".ant-select-item-option").length).toBeGreaterThan(1));
+    return Array.from(document.querySelectorAll(".ant-select-item-option")).map((e) => e.textContent);
+  };
+
+  it("without an administrator value, memory options end at 512 MB", async () => {
+    mockApi({});
+    renderCard();
+    await screen.findByText("OPcache");
+    fireEvent.mouseDown(within(field("Memory")).getByRole("combobox"));
+    await waitFor(() => expect(screen.getAllByText("512 MB").length).toBeGreaterThan(0));
+    expect(screen.queryByText("768 MB")).toBeNull();
+    expect(screen.queryByText("1 GB")).toBeNull();
+  });
+
+  it("steps up to an administrator value of 2048", async () => {
+    const labels = await memoryLabels({ memory_consumption_mb: 2048 }, "Your administrator allows up to 2048 MB");
+    expect(labels).toEqual(expect.arrayContaining(["768 MB", "1 GB", "1.5 GB", "2 GB"]));
+    expect(labels).not.toContain("3 GB");
+    expect(labels).not.toContain("4 GB");
+  });
+
+  it("ends at an administrator value that is not a preset", async () => {
+    const labels = await memoryLabels({ memory_consumption_mb: 1000 }, "Your administrator allows up to 1000 MB");
+    expect(labels.slice(-2)).toEqual(["768 MB", "1000 MB"]);
+  });
 });
