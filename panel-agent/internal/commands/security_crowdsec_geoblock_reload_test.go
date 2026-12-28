@@ -64,3 +64,36 @@ func TestGeoblockSet_FailedReloadRemovesNewFile(t *testing.T) {
 		t.Fatalf("no queued reload, calls: %v", *calls)
 	}
 }
+
+// An existing config that cannot be read must stop the save before any write:
+// treating it as missing would make a failed reload delete the live file.
+func TestGeoblockSet_UnreadableConfigStopsSave(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a 000 file")
+	}
+	calls := geoblockSetEnv(t)
+	const old = "# jabali-mode: off\nold bytes\n"
+	if err := os.WriteFile(appsecRulePath, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(appsecRulePath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(appsecRulePath, 0o644) })
+	err := callGeoblockSet(t)
+	if err == nil || !strings.Contains(err.Error(), "read appsec config") {
+		t.Fatalf("want a 'read appsec config' error, got %v", err)
+	}
+	if fi, serr := os.Stat(appsecRulePath); serr != nil || fi.Mode().Perm() != 0 {
+		t.Fatalf("mode changed: %v (%v)", fi, serr)
+	}
+	if err := os.Chmod(appsecRulePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, rerr := os.ReadFile(appsecRulePath); rerr != nil || string(got) != old {
+		t.Fatalf("file changed: %q (%v)", got, rerr)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("systemctl called: %v", *calls)
+	}
+}

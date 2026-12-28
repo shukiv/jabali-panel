@@ -944,7 +944,11 @@ func csAppSecGeoblockSetHandler(ctx context.Context, params json.RawMessage) (an
 	defer appsecConfigMu.Unlock()
 	body := renderAppSecGeoblockRule(p.Mode, cleaned)
 	// The bytes now on disk, to put back when the reload fails.
-	prev, had := readFileOK(appsecRulePath)
+	prev, rerr := os.ReadFile(appsecRulePath)
+	had := rerr == nil
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return nil, csInternal("read appsec config", rerr)
+	}
 	if err := os.MkdirAll(filepath.Dir(appsecRulePath), 0o755); err != nil {
 		return nil, csInternal("mkdir appsec-configs", err)
 	}
