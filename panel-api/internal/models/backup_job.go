@@ -50,7 +50,7 @@ type BackupJob struct {
 	// (GH #294 selectors, GH #454). Denormalised from the schedule at enqueue
 	// time so the dispatcher and the history UI both read it off the job without
 	// re-loading the schedule (which may have changed or been deleted since).
-	Content        string          `gorm:"column:content;type:varchar(16);not null;default:'full'"                   json:"content"`
+	Content string `gorm:"column:content;type:varchar(16);not null;default:'full'"                   json:"content"`
 	// Compression is the restic level ("" = auto / "off" / "max", GH #294
 	// whitelist) denormalised onto the job at enqueue time, mirroring Content, so
 	// the dispatcher hands it to the agent's backup.create for a Full Server
@@ -70,6 +70,27 @@ type BackupJob struct {
 	CreatedAt      time.Time       `gorm:"type:datetime(6);not null"                                                 json:"created_at"`
 	StartedAt      *time.Time      `gorm:"type:datetime(6)"                                                          json:"started_at,omitempty"`
 	FinishedAt     *time.Time      `gorm:"type:datetime(6)"                                                          json:"finished_at,omitempty"`
+
+	// GH #2998: deleting a backup only marks the row; a panel worker forgets
+	// the restic snapshots later. Pending when DeleteRequestedAt is set.
+	// DeleteLastError is restic stderr: admin-only (tenantBackupJobView clears it).
+	DeleteRequestedAt   *time.Time `gorm:"type:datetime"      json:"delete_requested_at,omitempty"`
+	DeleteRequestedBy   *string    `gorm:"type:char(26)"      json:"-"`
+	DeleteAttempts      uint32     `gorm:"type:int unsigned;not null" json:"delete_attempts,omitempty"`
+	DeleteLastError     *string    `gorm:"type:varchar(1024)" json:"delete_last_error,omitempty"`
+	DeleteNextAttemptAt *time.Time `gorm:"type:datetime"      json:"-"`
+}
+
+// DeletePending reports whether the row waits for the background delete.
+func (j BackupJob) DeletePending() bool { return j.DeleteRequestedAt != nil }
+
+// MarshalJSON adds delete_pending to every API view of a job.
+func (j BackupJob) MarshalJSON() ([]byte, error) {
+	type plain BackupJob
+	return json.Marshal(struct {
+		plain
+		DeletePending bool `json:"delete_pending"`
+	}{plain(j), j.DeletePending()})
 }
 
 // TableName pins to the exact table from migration 000084.

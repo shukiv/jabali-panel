@@ -11,6 +11,7 @@ import (
 	"errors"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -114,7 +115,7 @@ func TestEnqueueAccountBackup_Reject_QueuedRunCountsAgainstTheLimit(t *testing.T
 }
 
 // The plan was lowered from 10 to 2 with ten succeeded backups: one run
-// forgets at most maxPrunesPerTick of them, never the newest succeeded one.
+// forgets at most backupretention.MaxForgetsPerCall of them, never the newest succeeded one.
 func TestEnqueueAccountBackup_PlanLowered_ForgetsAtMostMaxPrunesPerCall(t *testing.T) {
 	var rows []models.BackupJob
 	for _, id := range []string{"b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b09", "b10"} {
@@ -128,15 +129,15 @@ func TestEnqueueAccountBackup_PlanLowered_ForgetsAtMostMaxPrunesPerCall(t *testi
 	if runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
 		t.Fatal("five forgets leave the account over its limit, so this run is refused")
 	}
-	if len(jobs.deleted) != maxPrunesPerTick {
-		t.Fatalf("forgot %d backups, want %d: %v", len(jobs.deleted), maxPrunesPerTick, jobs.deleted)
+	if len(jobs.deleted) != backupretention.MaxForgetsPerCall {
+		t.Fatalf("forgot %d backups, want %d: %v", len(jobs.deleted), backupretention.MaxForgetsPerCall, jobs.deleted)
 	}
 	for _, id := range jobs.deleted {
 		if id == "b10" {
 			t.Errorf("the newest succeeded backup must never be forgotten: %v", jobs.deleted)
 		}
 	}
-	if jobs.deleted[0] != "b01" || jobs.deleted[maxPrunesPerTick-1] != "b05" {
+	if jobs.deleted[0] != "b01" || jobs.deleted[backupretention.MaxForgetsPerCall-1] != "b05" {
 		t.Errorf("want the oldest first, got %v", jobs.deleted)
 	}
 
@@ -196,19 +197,49 @@ func TestEnqueueAccountBackup_PlanLowered_StopsAtTheLimit(t *testing.T) {
 	}
 }
 
-// A forget that fails keeps the row, and the run is refused.
-func TestEnqueueAccountBackup_ForgetFails_KeepsTheRowAndRefusesTheRun(t *testing.T) {
+// A mark that fails keeps the row, and the run is refused.
+func TestEnqueueAccountBackup_MarkFails_KeepsTheRowAndRefusesTheRun(t *testing.T) {
 	jobs := &limitFakeJobs{rows: []models.BackupJob{
 		job("b1", models.BackupJobStatusSucceeded), job("b2", models.BackupJobStatusSucceeded), job("b3", models.BackupJobStatusSucceeded),
 	}}
-	ag := &limitAgent{err: errors.New("repository is already locked")}
+	jobs.markErr = errors.New("db is read-only")
+	ag := &limitAgent{}
 	s := limitScheduler(jobs, ag)
 	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
 
 	if runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
-		t.Fatal("a backup that could not be forgotten must refuse the run")
+		t.Fatal("a backup that could not be marked must refuse the run")
 	}
 	if len(jobs.deleted) != 0 || len(jobs.created) != 0 {
 		t.Errorf("the row must stay; deleted=%v created=%d", jobs.deleted, len(jobs.created))
+	}
+}
+
+// Deleted backups the worker has not forgotten yet are bounded: a stuck worker
+// must not let an account pile up storage by create-then-delete (GH #2998).
+func TestEnqueueAccountBackup_TooManyPendingDeletes_RefusesTheRun(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{job("b1", models.BackupJobStatusSucceeded)}, pendingN: 4}
+	s := limitScheduler(jobs, &limitAgent{})
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+	if runOnce(s, models.BackupSchedule{ID: "s1", UserID: strptr("u1")}, plan) {
+		t.Fatal("4 pending deletes at a limit of 2 must refuse the account's own schedule")
+	}
+	if len(jobs.created) != 0 {
+		t.Errorf("nothing may be queued, created=%d", len(jobs.created))
+	}
+	jobs.pendingN = 3
+	if !runOnce(s, models.BackupSchedule{ID: "s1", UserID: strptr("u1")}, plan) {
+		t.Fatal("below the bound the run is queued")
+	}
+}
+
+// An admin's blanket schedule is not suppressed by an account's pending deletes.
+func TestEnqueueAccountBackup_AdminSchedule_IgnoresPendingDeleteBound(t *testing.T) {
+	jobs := &limitFakeJobs{rows: []models.BackupJob{job("b1", models.BackupJobStatusSucceeded)}, pendingN: 99}
+	s := limitScheduler(jobs, &limitAgent{})
+	plan := &models.HostingPackage{MaxBackups: 2, BackupRetentionPolicy: "prune"}
+	// runOnce uses a schedule with no owner (an admin's).
+	if !runOnce(s, models.BackupSchedule{ID: "s1"}, plan) {
+		t.Fatal("an admin schedule must run whatever the account's pending deletes")
 	}
 }

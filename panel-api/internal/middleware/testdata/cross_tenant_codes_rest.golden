@@ -4,7 +4,7 @@ DELETE /api/v1/logs/access/:stream_key  A=404 stream not found  B=204   admin=20
 DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens  admin=403 token_cannot_manage_tokens
 DELETE /api/v1/me/backup-destinations/:id  A=404 not_found  B=204   admin=204 
 DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found  admin=404 schedule_not_found
-DELETE /api/v1/me/backups/:id  A=404 not_found  B=200   admin=404 not_found
+DELETE /api/v1/me/backups/:id  A=404 not_found  B=202   admin=404 not_found
 DELETE /api/v1/me/cloudflare-token  A=200   B=200   admin=200 
 DELETE /api/v1/me/egress/requests/:id  A=204   B=204   admin=204 
 DELETE /api/v1/me/ftp-accounts/:id  A=404 not_found  B=200   admin=200 
@@ -106,6 +106,7 @@ POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included 
 POST /api/v1/me/backups/:id/cancel  A=404 not_found  B=409 job_not_active  admin=404 not_found
 POST /api/v1/me/backups/:id/download/prepare  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
 POST /api/v1/me/backups/:id/restore  A=404 not_found  B=404 no_completed_snapshot  admin=404 not_found
+POST /api/v1/me/backups/bulk-delete  A=400 job_ids_required  B=400 job_ids_required  admin=400 job_ids_required
 POST /api/v1/me/backups/restore-upload  A=403 backups_not_included  B=403 backups_not_included  admin=400 invalid_upload_id
 POST /api/v1/me/backups/restore-upload/apply  A=403 backups_not_included  B=403 backups_not_included  admin=400 invalid_request
 POST /api/v1/me/backups/restore-upload/inspect  A=403 backups_not_included  B=403 backups_not_included  admin=400 invalid_request

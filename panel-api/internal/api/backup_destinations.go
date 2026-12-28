@@ -39,13 +39,16 @@ type BackupDestinationsConfig struct {
 	Repo   repository.BackupDestinationRepository
 	Agent  agent.AgentInterface
 	SSOKey *ssokey.Key // M30.2: encrypts per-destination restic passwords
+	// Jobs lets a delete refuse a destination that still holds backups waiting
+	// for the background delete (GH #2998). Optional.
+	Jobs repository.BackupJobRepository
 }
 
 func RegisterBackupDestinationRoutes(rg *gin.RouterGroup, cfg BackupDestinationsConfig) {
 	if cfg.Repo == nil {
 		return
 	}
-	h := &backupDestinationHandler{repo: cfg.Repo, agent: cfg.Agent, ssoKey: cfg.SSOKey, log: slog.Default()}
+	h := &backupDestinationHandler{repo: cfg.Repo, agent: cfg.Agent, ssoKey: cfg.SSOKey, jobs: cfg.Jobs, log: slog.Default()}
 	admin := rg.Group("/admin", middleware.RequireAdmin())
 	admin.GET("/backup-destinations", h.list)
 	admin.GET("/backup-destinations/:id", h.get)
@@ -63,6 +66,7 @@ type backupDestinationHandler struct {
 	repo   repository.BackupDestinationRepository
 	agent  agent.AgentInterface
 	ssoKey *ssokey.Key
+	jobs   repository.BackupJobRepository
 	log    *slog.Logger
 }
 
@@ -486,6 +490,20 @@ func (h *backupDestinationHandler) delete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_get"})
 		return
 	}
+	// GH #2998: backups on this destination still wait for the background
+	// delete, and the worker needs the destination's repo and credentials.
+	if h.jobs != nil {
+		n, cerr := h.jobs.CountPendingDelete(c.Request.Context(), id)
+		if cerr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_get"})
+			return
+		}
+		if n > 0 {
+			c.JSON(http.StatusConflict, gin.H{"status": "error", "error": errBackupDeleting,
+				"detail": "backups on this destination are still being deleted; try again when they are gone"})
+			return
+		}
+	}
 	if err := h.repo.Delete(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_delete"})
 		return
@@ -529,6 +547,11 @@ func (h *backupDestinationHandler) test(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "agent_unavailable"})
 		return
 	}
+	relDest, ok := beginRestic(c, &d.ID)
+	if !ok {
+		return
+	}
+	defer relDest()
 	var credsRef string
 	if d.CredentialsRef != nil {
 		credsRef = *d.CredentialsRef
@@ -634,6 +657,12 @@ func (h *backupDestinationHandler) rotatePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "internal"})
 		return
 	}
+
+	relDest, ok := beginRestic(c, &dest.ID)
+	if !ok {
+		return
+	}
+	defer relDest()
 
 	// Resolve the old password. Sealed column wins; otherwise the
 	// agent surfaces the legacy /etc/jabali-panel/restic-repo.password

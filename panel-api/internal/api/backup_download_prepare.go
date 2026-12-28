@@ -104,6 +104,9 @@ func downloadJobPreparable(job *models.BackupJob) (int, string) {
 	if job.SnapshotID == "" {
 		return http.StatusUnprocessableEntity, "no_snapshot_id"
 	}
+	if job.DeletePending() {
+		return http.StatusConflict, errBackupDeleting
+	}
 	return 0, ""
 }
 
@@ -128,6 +131,23 @@ func acquirePrepare(accountKey, jobID string) (release func(), ok bool) {
 		return nil, false
 	}
 	return func() { relAcct(); relJob() }, true
+}
+
+// acquirePrepareOnDest is acquirePrepare plus the destination mark (GH #2998):
+// the materialize opens the job's repository, so it waits out a delete there.
+// It answers 409 itself and returns ok=false; the returned release frees both.
+func acquirePrepareOnDest(c *gin.Context, job *models.BackupJob, accountKey string) (func(), bool) {
+	relDest, ok := beginRestic(c, job.DestinationID)
+	if !ok {
+		return nil, false
+	}
+	rel, ok := acquirePrepare(accountKey, job.ID)
+	if !ok {
+		relDest()
+		c.JSON(http.StatusConflict, gin.H{"error": "prepare_running"})
+		return nil, false
+	}
+	return func() { rel(); relDest() }, true
 }
 
 // startDownloadPrepare kicks the detached materialize + records the outcome in
@@ -201,9 +221,8 @@ func (h *backupHandler) downloadPrepare(c *gin.Context) {
 		return
 	}
 	// No per-account limit for an admin: the job id is the account key.
-	release, ok := acquirePrepare(job.ID, job.ID)
+	release, ok := acquirePrepareOnDest(c, job, job.ID)
 	if !ok {
-		c.JSON(http.StatusConflict, gin.H{"error": "prepare_running"})
 		return
 	}
 	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job, release)
@@ -235,9 +254,8 @@ func (h *meBackupHandler) downloadPrepare(c *gin.Context) {
 		c.JSON(code, gin.H{"error": msg})
 		return
 	}
-	release, ok := acquirePrepare(claims.UserID, job.ID)
+	release, ok := acquirePrepareOnDest(c, job, claims.UserID)
 	if !ok {
-		c.JSON(http.StatusConflict, gin.H{"error": "prepare_running"})
 		return
 	}
 	startDownloadPrepare(h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job, release)

@@ -25,7 +25,7 @@ func newForgettableDB(t *testing.T) (repository.BackupJobRepository, *sql.DB) {
 	require.NoError(t, err)
 	raw.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = raw.Close() })
-	_, err = raw.Exec("CREATE TABLE backup_jobs (id TEXT PRIMARY KEY, user_id TEXT, kind TEXT, status TEXT, schedule_id TEXT, created_at DATETIME)")
+	_, err = raw.Exec("CREATE TABLE backup_jobs (id TEXT PRIMARY KEY, user_id TEXT, kind TEXT, status TEXT, schedule_id TEXT, created_at DATETIME, destination_id TEXT, delete_requested_at DATETIME, delete_requested_by TEXT, delete_attempts INTEGER NOT NULL DEFAULT 0, delete_last_error TEXT, delete_next_attempt_at DATETIME)")
 	require.NoError(t, err)
 	gdb, err := gorm.Open(mysql.New(mysql.Config{Conn: raw, SkipInitializeWithVersion: true}),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})

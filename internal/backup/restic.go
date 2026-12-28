@@ -226,6 +226,28 @@ func (c *Client) Snapshots(ctx context.Context, tags []Tag) ([]Snapshot, error) 
 	return snaps, nil
 }
 
+// SnapshotsAnyTag lists the snapshots that carry ANY of tags: one --tag flag
+// per tag (restic ORs repeated flags; Snapshots ANDs within one flag). The
+// delete path uses it to find the snapshots of many jobs in one call.
+func (c *Client) SnapshotsAnyTag(ctx context.Context, tags []Tag) ([]Snapshot, error) {
+	args := []string{"snapshots", "--json"}
+	for _, t := range tags {
+		args = append(args, "--tag", string(t))
+	}
+	out, _, err := c.run(ctx, args, nil)
+	if err != nil {
+		return nil, err
+	}
+	var snaps []Snapshot
+	if err := json.Unmarshal(out, &snaps); err != nil {
+		if bytes.Equal(bytes.TrimSpace(out), []byte("null")) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("parse snapshots: %w", err)
+	}
+	return snaps, nil
+}
+
 // BackupSummary is the JSON body restic emits at the end of `backup --json`.
 // Fields restic emits are listed at https://restic.readthedocs.io/en/latest/075_scripting.html
 type BackupSummary struct {

@@ -3,6 +3,7 @@ package backupscheduler
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -19,6 +20,8 @@ type retFakeJobs struct {
 	created  []models.BackupJob
 	pending  bool
 	countErr error
+	markErr  error
+	pendingN int64
 }
 
 func retained(j models.BackupJob) bool {
@@ -88,6 +91,20 @@ func (f *retFakeJobs) OldestForgettable(_ context.Context, _ string, scheduleID 
 		return &j, nil
 	}
 	return nil, repository.ErrNotFound
+}
+
+func (f *retFakeJobs) CountPendingDeleteForUser(context.Context, string) (int64, error) {
+	return f.pendingN, nil
+}
+
+func (f *retFakeJobs) MarkDeletePending(ctx context.Context, ids []string, _ string, _ time.Time) (int64, error) {
+	if f.markErr != nil {
+		return 0, f.markErr
+	}
+	for _, id := range ids {
+		_ = f.Delete(ctx, id)
+	}
+	return int64(len(ids)), nil
 }
 
 func (f *retFakeJobs) Delete(_ context.Context, id string) error {

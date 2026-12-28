@@ -15,9 +15,10 @@
 //       status ∈ {succeeded, partial} AND snapshot_id != ""   (backups.go)
 //   - restore : POST /admin/backups/restore is account-only and needs a
 //       manifest snapshot                                       (backups.go)
-//   - delete  : h.delete has no status gate; hiding Delete on a `running` job
-//       is a UI guard (deleting mid-run orphans the systemd unit + restic
-//       state) — admin offers Cancel for that state.
+//   - delete  : h.delete marks the row for the background delete (GH #2998) and
+//       refuses a queued or running job (409 job_running) — admin offers
+//       Cancel for those states. A row already marked (delete_pending) offers
+//       no Download, Restore or Delete: the server answers 409 backup_deleting.
 
 // A row's snapshot presence is three-valued, and the `unknown` state is
 // load-bearing: the admin payload carries `snapshot_id` (so it knows present vs
@@ -52,6 +53,8 @@ export interface BackupArtifactInput {
   kind?: string;
   /** Defaults to "unknown" when the caller's payload has no snapshot field. */
   snapshot?: SnapshotKnowledge;
+  /** The row waits for the background delete (GH #2998): no action applies. */
+  deletePending?: boolean;
 }
 
 export interface BackupArtifactEligibility {
@@ -66,20 +69,22 @@ export function backupArtifactEligibility(input: BackupArtifactInput): BackupArt
   const snapshot = input.snapshot ?? "unknown";
   const isRestore = isRestoreKind(input.kind);
   const isBackup = !isRestore;
+  const pending = input.deletePending === true;
 
   // Download: any completed backup (succeeded OR partial — a partial run still
   // wrote a valid manifest snapshot, GH #502) whose snapshot is not known-absent.
   const canDownload =
-    isBackup && DOWNLOADABLE_STATUSES.has(input.status) && snapshot !== "absent";
+    isBackup && DOWNLOADABLE_STATUSES.has(input.status) && snapshot !== "absent" && !pending;
 
   // Restore: account backups only, and only a fully-succeeded one (a partial is
   // not a safe restore source), with a snapshot that is not known-absent.
   const canRestore =
-    input.kind === "account_backup" && input.status === "succeeded" && snapshot !== "absent";
+    input.kind === "account_backup" && input.status === "succeeded" && snapshot !== "absent" && !pending;
 
   // Delete: allowed for every finished state so failed/stale/cancelled rows can
-  // be cleared; hidden only while running (cancel first).
-  const canDelete = input.status !== "running";
+  // be cleared; hidden while queued or running (cancel first: the server
+  // answers 409 job_running) and once the row is already being deleted.
+  const canDelete = input.status !== "running" && input.status !== "queued" && !pending;
 
   return { isRestore, canDownload, canRestore, canDelete };
 }

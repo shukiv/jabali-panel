@@ -105,8 +105,9 @@ func TestEnqueueAccountBackup_OverLimit_ScheduleWithKeepRule_DropsItsOldestToThe
 	if len(jobs.deleted) != 1 || jobs.deleted[0] != "d1" {
 		t.Errorf("deleted %v, want the schedule's oldest [d1]", jobs.deleted)
 	}
-	if len(ag.forgets) != 1 || ag.forgets[0]["repo_url"] != limitDest.URL {
-		t.Errorf("want one forget from the backup's destination %q, got %v", limitDest.URL, ag.forgets)
+	// GH #2998: the limit only marks the row; the delete worker runs restic.
+	if len(ag.forgets) != 0 {
+		t.Errorf("the enqueue must not call backup.forget, got %v", ag.forgets)
 	}
 }
 

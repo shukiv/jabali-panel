@@ -25,7 +25,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useTranslation } from "react-i18next";
 import { BackupStatusTag } from "../../../components/backups/BackupStatusTag";
+import { BackupDeletingTag } from "../../../components/backups/BackupDeletingTag";
+import { BackupBulkDeleteButton } from "../../../components/backups/BackupBulkDeleteButton";
+import { useBackupBulkDelete } from "../../../components/backups/useBackupBulkDelete";
 import { RunStatusSummary } from "../../../components/backups/RunStatusSummary";
 import {
   backupArtifactEligibility,
@@ -66,6 +70,10 @@ interface BackupJob {
   finished_at?: string;
   error_text?: string;
   run_id?: string;
+  /** GH #2998: marked for deletion; the background worker forgets its snapshots. */
+  delete_pending?: boolean;
+  /** Admin only: why the last delete attempt failed. */
+  delete_last_error?: string;
 }
 
 interface BackupRun {
@@ -146,6 +154,7 @@ const DEST_KIND_LABEL: Record<string, string> = {
 };
 
 export const AdminBackupsPage = () => {
+  const { t } = useTranslation();
   const dl = useBackupDownloadPrepare("admin"); // GH #1408: prepare-then-download
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [uploadRestoreOpen, setUploadRestoreOpen] = useState(false);
@@ -354,15 +363,17 @@ export const AdminBackupsPage = () => {
     }
   };
 
-  // Delete forgets + prunes the job's restic snapshots, then drops the row
-  // (GH #294). Available for any status so failed/stale backups can be cleared.
+  // Delete marks the backup for deletion and answers at once; a background
+  // worker forgets + prunes the job's restic snapshots and drops the row
+  // (GH #2998). Available for any finished status so failed/stale backups can
+  // be cleared.
   const handleDelete = async (row: BackupJob) => {
     try {
       await apiClient.delete(`/admin/backups/${row.id}`);
-      feedback.message.success("Backup deleted");
+      feedback.message.success(t("backupdelete.queued_single"));
       void reload();
     } catch (err) {
-      feedback.message.error(extractApiError(err, "Delete failed"));
+      feedback.message.error(extractApiError(err, t("backupdelete.single_failed")));
     }
   };
 
@@ -372,22 +383,31 @@ export const AdminBackupsPage = () => {
   // jobs are skipped server-side (cancel them first).
   const handleDeleteRun = async (runID: string) => {
     try {
-      const resp = await apiClient.delete<{ deleted: number; skipped_running: number; failed: number }>(
+      const resp = await apiClient.delete<{ queued: number; skipped_running: number; already_pending: number }>(
         `/admin/backup-runs/${runID}/jobs`,
       );
-      const { deleted, skipped_running, failed } = resp.data;
-      if (failed > 0 || skipped_running > 0) {
-        feedback.message.warning(
-          `Deleted ${deleted} job(s); ${skipped_running} running/queued skipped, ${failed} failed`,
-        );
+      const { queued, skipped_running, already_pending } = resp.data;
+      const text = t("backupdelete.queued_run", { queued, skipped: skipped_running, already: already_pending });
+      if (skipped_running > 0) {
+        feedback.message.warning(text);
       } else {
-        feedback.message.success(`Deleted ${deleted} backup job(s)`);
+        feedback.message.success(text);
       }
       void reload();
     } catch (err) {
-      feedback.message.error(extractApiError(err, "Bulk delete failed"));
+      feedback.message.error(extractApiError(err, t("backupdelete.failed")));
     }
   };
+
+  // Row checkboxes + one "Delete selected" for the manual backups and the jobs
+  // inside an expanded run (GH #2998).
+  const selectable = (j: BackupJob) =>
+    backupArtifactEligibility({ status: j.status, kind: j.kind, deletePending: j.delete_pending }).canDelete;
+  const bulk = useBackupBulkDelete(
+    "/admin/backups/bulk-delete",
+    () => void reload(),
+    [...manual, ...Object.values(runJobs).flat()].filter(selectable).map((j) => j.id),
+  );
 
   const tableRows: TableRow[] = [
     ...runs.map<RunRow>((r) => ({ rowKey: `run:${r.run_id}`, isRun: true, run: r })),
@@ -406,6 +426,13 @@ export const AdminBackupsPage = () => {
       dataSource={jobs}
       pagination={false}
       size="small"
+      rowSelection={{
+        selectedRowKeys: bulk.selected,
+        getCheckboxProps: (j) => ({ disabled: !selectable(j) }),
+        onSelect: (j, on) => bulk.toggle([j.id], on),
+        onSelectAll: (on, _rows, changed) =>
+          bulk.toggle(changed.filter(selectable).map((j) => j.id), on),
+      }}
       scroll={{ x: "max-content" }}
       columns={[
         {
@@ -446,7 +473,12 @@ export const AdminBackupsPage = () => {
           title: "Status",
           dataIndex: "status",
           sorter: (a, b) => a.status.localeCompare(b.status),
-          render: (s: string) => <BackupStatusTag status={s} />,
+          render: (s: string, row: BackupJob) => (
+            <Space size={4}>
+              <BackupStatusTag status={s} />
+              {row.delete_pending && <BackupDeletingTag lastError={row.delete_last_error} />}
+            </Space>
+          ),
         },
         {
           title: "Added",
@@ -471,6 +503,7 @@ export const AdminBackupsPage = () => {
                 status: row.status,
                 kind: row.kind,
                 snapshot: snapshotKnowledge(row.snapshot_id),
+                deletePending: row.delete_pending,
               }),
               {
                 download: { preparing: dl.preparingId === row.id, onClick: () => handleDownload(row) },
@@ -483,7 +516,7 @@ export const AdminBackupsPage = () => {
                   icon: <DeleteOutlined />,
                   label: "Delete",
                   onClick: () => handleDelete(row),
-                  confirm: { title: "Delete this backup?", description: "Permanently removes this run's snapshots from the repository. Cannot be undone.", okText: "Delete" },
+                  confirm: { title: "Delete this backup?", description: "Marks this backup for deletion. Its snapshots are removed from the repository in the background. Cannot be undone.", okText: "Delete" },
                 },
               },
             );
@@ -618,12 +651,35 @@ export const AdminBackupsPage = () => {
             Showing the newest {runs.length + manual.length} of {total + manualTotal} backups.
           </Typography.Text>
         )}
+        {activeTab === "backups" && bulk.selected.length > 0 && (
+          <Space style={{ marginBottom: 8 }}>
+            <BackupBulkDeleteButton count={bulk.selected.length} busy={bulk.busy} onConfirm={() => void bulk.run()} />
+            <Button type="link" onClick={bulk.clear}>
+              {t("backupdelete.clear_selection")}
+            </Button>
+          </Space>
+        )}
         {activeTab === "backups" && (
           <Table<TableRow>
             rowKey="rowKey"
             loading={loading}
             dataSource={tableRows}
             pagination={{ defaultPageSize: 25 }}
+            rowSelection={{
+              // Manual backups only: a run is deleted as a whole with its own
+              // "Delete all"; its jobs are selectable once it is expanded.
+              selectedRowKeys: bulk.selected.map((id) => `job:${id}`),
+              renderCell: (_checked, row, _index, origin) => (row.isRun ? null : origin),
+              getCheckboxProps: (row) => ({ disabled: row.isRun || !selectable(row.job) }),
+              onSelect: (row, on) => {
+                if (!row.isRun) bulk.toggle([row.job.id], on);
+              },
+              onSelectAll: (on, _rows, changed) =>
+                bulk.toggle(
+                  changed.flatMap((r) => (!r.isRun && selectable(r.job) ? [r.job.id] : [])),
+                  on,
+                ),
+            }}
             scroll={{ x: "max-content" }}
             expandable={{
               expandedRowKeys: expandedKeys,
@@ -692,7 +748,10 @@ export const AdminBackupsPage = () => {
                   row.isRun ? (
                     <RunStatusSummary run={row.run} />
                   ) : (
-                    <BackupStatusTag status={row.job.status} />
+                    <Space size={4}>
+                      <BackupStatusTag status={row.job.status} />
+                      {row.job.delete_pending && <BackupDeletingTag lastError={row.job.delete_last_error} />}
+                    </Space>
                   ),
               },
               {
@@ -766,9 +825,9 @@ export const AdminBackupsPage = () => {
                           danger: true,
                           // JAB-332: share the one canDelete gate (hidden while
                           // running) rather than re-deriving `status === running`.
-                          hidden: !backupArtifactEligibility({ status: row.job.status }).canDelete,
+                          hidden: !backupArtifactEligibility({ status: row.job.status, deletePending: row.job.delete_pending }).canDelete,
                           onClick: () => handleDelete(row.job),
-                          confirm: { title: "Delete this backup?", description: "Permanently removes this backup's snapshots from the repository. Cannot be undone.", okText: "Delete" },
+                          confirm: { title: "Delete this backup?", description: "Marks this backup for deletion. Its snapshots are removed from the repository in the background. Cannot be undone.", okText: "Delete" },
                         },
                       ]}
                     />

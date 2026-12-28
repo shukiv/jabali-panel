@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -34,6 +35,24 @@ type retJobs struct {
 	repository.BackupJobRepository
 	rows    []models.BackupJob
 	deleted []string
+	// onMark sees each id the limit marks for the delete worker; markErr fails it.
+	onMark  func(id string)
+	markErr error
+}
+
+// MarkDeletePending takes the rows out of the counted set, as the real
+// repository's pending marker does (GH #2998).
+func (f *retJobs) MarkDeletePending(ctx context.Context, ids []string, _ string, _ time.Time) (int64, error) {
+	for _, id := range ids {
+		if f.onMark != nil {
+			f.onMark(id)
+		}
+		if f.markErr != nil {
+			return 0, f.markErr
+		}
+		_ = f.Delete(ctx, id)
+	}
+	return int64(len(ids)), nil
 }
 
 func inFlightOrKept(j models.BackupJob) bool {
@@ -151,11 +170,10 @@ func (f *retPackages) FindByID(context.Context, string) (*models.HostingPackage,
 }
 
 type retEnv struct {
-	f       *Finalizer
-	jobs    *retJobs
-	forgot  []string
-	redis   *redis.Client
-	forgetE error
+	f      *Finalizer
+	jobs   *retJobs
+	forgot []string // ids the limit marked for deletion
+	redis  *redis.Client
 }
 
 func sched(id string, keep bool) *models.BackupSchedule {
@@ -182,6 +200,7 @@ func newRetEnv(t *testing.T, reply string, pkg *models.HostingPackage, schedules
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
 	e := &retEnv{jobs: &retJobs{rows: rows}, redis: rdb}
+	e.jobs.onMark = func(id string) { e.forgot = append(e.forgot, id) }
 	byID := map[string]*models.BackupSchedule{}
 	for _, s := range schedules {
 		byID[s.ID] = s
@@ -194,11 +213,7 @@ func newRetEnv(t *testing.T, reply string, pkg *models.HostingPackage, schedules
 		Users:     &retUsers{user: models.User{ID: "u1", PackageID: &pid}},
 		Packages:  &retPackages{pkg: pkg},
 		Notify:    notifications.NewQueue(rdb),
-		Forget: func(_ context.Context, j *models.BackupJob) error {
-			e.forgot = append(e.forgot, j.ID)
-			return e.forgetE
-		},
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}}
 	return e
 }
@@ -342,10 +357,10 @@ func TestCheckOne_Succeeded_WithinTheLimit_ForgetsNothing(t *testing.T) {
 	}
 }
 
-func TestCheckOne_Succeeded_ForgetError_KeepsTheRowAndSendsNoNotice(t *testing.T) {
+func TestCheckOne_Succeeded_MarkError_KeepsTheRowAndSendsNoNotice(t *testing.T) {
 	e := newRetEnv(t, replySucceeded, prunePlanOne, nil,
 		row("A", models.BackupJobStatusSucceeded, ""), row("B", models.BackupJobStatusRunning, ""))
-	e.forgetE = errors.New("repository is already locked")
+	e.jobs.markErr = errors.New("db is read-only")
 
 	notices := e.finalize(t)
 

@@ -75,6 +75,12 @@ func (h *backupHandler) fullBackupPackage(c *gin.Context) {
 		return
 	}
 
+	for i := range jobs {
+		if refusePendingDelete(c, &jobs[i]) {
+			return
+		}
+	}
+
 	// Build the pack list: each SUCCEEDED/PARTIAL job that has a snapshot, with a
 	// stable label ("system" or "users/<username>"). All jobs in a run share one
 	// destination, so resolve it once.
@@ -82,6 +88,7 @@ func (h *backupHandler) fullBackupPackage(c *gin.Context) {
 	var items []packItem
 	var dest *models.BackupDestination
 	var destParams map[string]any
+	var packDest *string // the run's destination, for the delete mark (GH #2998)
 	for i := range jobs {
 		j := &jobs[i]
 		if j.Status != models.BackupJobStatusSucceeded && j.Status != models.BackupJobStatusPartial {
@@ -92,6 +99,9 @@ func (h *backupHandler) fullBackupPackage(c *gin.Context) {
 		}
 		if dest == nil {
 			dest, destParams = materializeDest(c.Request.Context(), h.cfg.Destinations, j)
+		}
+		if packDest == nil {
+			packDest = j.DestinationID
 		}
 		label := "system"
 		if j.UserID != "system" {
@@ -108,8 +118,13 @@ func (h *backupHandler) fullBackupPackage(c *gin.Context) {
 		return
 	}
 
+	relDest, ok := beginRestic(c, packDest)
+	if !ok {
+		return
+	}
 	release, ok := fullBackupPacks.TryAcquire(runID)
 	if !ok {
+		relDest()
 		c.JSON(http.StatusConflict, gin.H{"error": "packaging_in_progress", "detail": "this backup run is already being packaged"})
 		return
 	}
@@ -122,6 +137,7 @@ func (h *backupHandler) fullBackupPackage(c *gin.Context) {
 
 	go func() {
 		defer release()
+		defer relDest()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		runPack := func(pwFile string) error {

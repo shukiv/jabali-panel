@@ -121,8 +121,8 @@ func TestMeCreateAtCapForgetsAPartialBackupNotTheSucceededOne(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d body %s, want 201", rec.Code, rec.Body)
 	}
-	if len(jobs.deleted) != 1 || jobs.deleted[0] != "B" || len(jobs.created) != 1 {
-		t.Fatalf("want B forgotten and one queued job; deleted=%v created=%d", jobs.deleted, len(jobs.created))
+	if len(jobs.marked) != 1 || jobs.marked[0] != "B" || len(jobs.created) != 1 {
+		t.Fatalf("want B marked and one queued job; marked=%v created=%d", jobs.marked, len(jobs.created))
 	}
 }
 

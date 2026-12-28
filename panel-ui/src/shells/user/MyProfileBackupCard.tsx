@@ -9,6 +9,9 @@ import { feedback } from "../../lib/feedback"; // GH #970: themed toasts
 import { backupTypeColor, backupTypeLabel } from "../../utils/backupType";
 import { RowActions, type RowAction } from "../../components/RowActions";
 import { BackupStatusTag } from "../../components/backups/BackupStatusTag";
+import { BackupDeletingTag } from "../../components/backups/BackupDeletingTag";
+import { BackupBulkDeleteButton } from "../../components/backups/BackupBulkDeleteButton";
+import { useBackupBulkDelete } from "../../components/backups/useBackupBulkDelete";
 import { backupArtifactEligibility, isRestoreKind } from "../../components/backups/backupArtifact";
 import { backupArtifactActions } from "../../components/backups/backupArtifactActions";
 import { cancelBackup } from "../../components/backups/cancelBackup";
@@ -33,6 +36,8 @@ type MyBackup = {
   bytes_added: number;
   created_at: string;
   error_text?: string;
+  /** GH #2998: marked for deletion; the background worker forgets its snapshots. */
+  delete_pending?: boolean;
 };
 
 // GH #1044: restore jobs share this list (kind=account_restore). A restore is
@@ -134,15 +139,29 @@ export const MyProfileBackupCard = () => {
     query.refetch();
   };
 
+  // Delete marks the backup; a background worker removes its snapshots shortly
+  // after (GH #2998), so the row stays with a "Deleting…" tag until then.
   const handleDelete = async (id: string) => {
     try {
       await apiClient.delete(`/me/backups/${id}`);
-      feedback.message.success("Backup deleted");
+      feedback.message.success(t("backupdelete.queued_single"));
       query.refetch();
     } catch (err) {
-      feedback.message.error(extractApiError(err, "Delete failed"));
+      feedback.message.error(extractApiError(err, t("backupdelete.single_failed")));
     }
   };
+
+  const deletable = (row: MyBackup) =>
+    backupArtifactEligibility({
+      status: row.status,
+      kind: row.kind ?? "account_backup",
+      deletePending: row.delete_pending,
+    }).canDelete;
+  const bulk = useBackupBulkDelete(
+    "/me/backups/bulk-delete",
+    () => void query.refetch(),
+    (query.items ?? []).filter(deletable).map((r) => r.id),
+  );
 
   const backupActions = (
         <Space wrap>
@@ -207,8 +226,22 @@ export const MyProfileBackupCard = () => {
         into a portable tar.zst you can download. Backups are deduplicated
         on the server, so repeat runs only store what actually changed.
       </Typography.Paragraph>
+      {bulk.selected.length > 0 && (
+        <Space style={{ marginBottom: 8 }}>
+          <BackupBulkDeleteButton count={bulk.selected.length} busy={bulk.busy} onConfirm={() => void bulk.run()} />
+          <Button type="link" onClick={bulk.clear}>
+            {t("backupdelete.clear_selection")}
+          </Button>
+        </Space>
+      )}
       <Table<MyBackup>
         rowKey="id"
+        rowSelection={{
+          selectedRowKeys: bulk.selected,
+          getCheckboxProps: (row) => ({ disabled: !deletable(row) }),
+          onSelect: (row, on) => bulk.toggle([row.id], on),
+          onSelectAll: (on, _rows, changed) => bulk.toggle(changed.filter(deletable).map((r) => r.id), on),
+        }}
         loading={query.isLoading}
         dataSource={query.items ?? []}
         pagination={{
@@ -252,6 +285,7 @@ export const MyProfileBackupCard = () => {
             render: (s: string, row: MyBackup) => (
               <Space size={4}>
                 <BackupStatusTag status={s} />
+                {row.delete_pending && <BackupDeletingTag />}
                 {row.error_text && (
                   <Tooltip title={row.error_text}>
                     <WarningOutlined style={{ color: "#faad14" }} />
@@ -279,7 +313,11 @@ export const MyProfileBackupCard = () => {
               const shared = backupArtifactActions(
                 // Default kind mirrors the Type column (a row may omit kind;
                 // it is an account backup). canRestore needs kind === account_backup.
-                backupArtifactEligibility({ status: row.status, kind: row.kind ?? "account_backup" }),
+                backupArtifactEligibility({
+                  status: row.status,
+                  kind: row.kind ?? "account_backup",
+                  deletePending: row.delete_pending,
+                }),
                 {
                   download: { preparing: dl.preparingId === row.id, onClick: () => dl.start(row.id) },
                   restore: { icon: <ReloadOutlined />, onClick: () => setRestoreId(row.id) },
@@ -291,7 +329,7 @@ export const MyProfileBackupCard = () => {
                     // the history entry; say that instead of the backup copy.
                     confirm: restore
                       ? { title: "Remove this restore from the list?", description: "This clears the restore entry from your history. It does not undo the restore or touch any backup.", okText: "Remove" }
-                      : { title: "Delete this backup?", description: "This permanently removes the backup's snapshots from the repository and cannot be undone.", okText: "Delete" },
+                      : { title: "Delete this backup?", description: "This marks the backup for deletion. Its snapshots are removed from the repository shortly after, and this cannot be undone.", okText: "Delete" },
                   },
                 },
               );

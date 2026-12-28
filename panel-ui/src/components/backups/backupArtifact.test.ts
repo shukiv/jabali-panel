@@ -54,9 +54,10 @@ const CASES: Cell[] = [
   // GH #502 regression pin: a partial is downloadable but NOT restorable.
   { status: "partial", kind: "account_backup", snapshot: "present", isRestore: false, canDownload: true, canRestore: false, canDelete: true },
   { status: "failed", kind: "account_backup", snapshot: "present", isRestore: false, canDownload: false, canRestore: false, canDelete: true },
-  { status: "queued", kind: "account_backup", snapshot: "absent", isRestore: false, canDownload: false, canRestore: false, canDelete: true },
+  // Queued hides Delete too: the server answers 409 job_running (GH #2998).
+  { status: "queued", kind: "account_backup", snapshot: "absent", isRestore: false, canDownload: false, canRestore: false, canDelete: false },
   { status: "cancelled", kind: "account_backup", snapshot: "present", isRestore: false, canDownload: false, canRestore: false, canDelete: true },
-  // Running is the only state that hides Delete (cancel first).
+  // Running hides Delete (cancel first).
   { status: "running", kind: "account_backup", snapshot: "present", isRestore: false, canDownload: false, canRestore: false, canDelete: false },
   // A known-absent snapshot gates both Download and Restore even when succeeded
   // (the server 422s it — the button would be doomed).
@@ -101,8 +102,8 @@ describe("backupArtifactEligibility — invariants across all 72 cells", () => {
         for (const snapshot of SNAPSHOTS) {
           const e = backupArtifactEligibility({ status, kind, snapshot });
 
-          // Delete is gated purely by running.
-          expect(e.canDelete).toBe(status !== "running");
+          // Delete is gated by queued/running (cancel first).
+          expect(e.canDelete).toBe(status !== "running" && status !== "queued");
 
           // A restore-history row is never downloadable or restorable.
           if (e.isRestore) {
@@ -128,6 +129,13 @@ describe("backupArtifactEligibility — invariants across all 72 cells", () => {
         }
       }
     }
+  });
+
+  // GH #2998: a backup waiting for the background delete offers no action.
+  it("offers no Download, Restore or Delete for a row that is being deleted", () => {
+    expect(
+      backupArtifactEligibility({ status: "succeeded", kind: "account_backup", snapshot: "present", deletePending: true }),
+    ).toEqual({ isRestore: false, canDownload: false, canRestore: false, canDelete: false });
   });
 
   it("defaults an omitted snapshot to unknown (does not gate)", () => {
