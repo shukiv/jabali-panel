@@ -1642,18 +1642,20 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// repos to rebuild them. Wire the full set (matches the scheduler
 				// and the CLI restore Deps) so manual backup bundles are complete
 				// and UI restores can reconstruct panel state.
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				FtpAccounts:    deps.FtpAccounts,
-				LimitOverrides: deps.LimitOverrides,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				FtpAccounts:          deps.FtpAccounts,
+				LimitOverrides:       deps.LimitOverrides,
 				// JAB-359: the last two schema-v2 sections; without them the admin
 				// manual backup bundle omitted egress policies/requests.
 				EgressPolicies: deps.UserEgressPolicies,
@@ -1692,19 +1694,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// as the admin handler — a tenant's manual backup produced an
 				// incomplete bundle. Wire the full metadata repo set the builder
 				// consumes (matches BackupHandlerConfig + the scheduler).
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				LimitOverrides: deps.LimitOverrides,
-				EgressPolicies: deps.UserEgressPolicies,
-				EgressRequests: deps.UserEgressRequests,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				LimitOverrides:       deps.LimitOverrides,
+				EgressPolicies:       deps.UserEgressPolicies,
+				EgressRequests:       deps.UserEgressRequests,
 				// GH #454 Step 4: tenant scheduled-backup card. Schedules +
 				// Settings (the admin-owned cron time) gate the /me/backup-schedule
 				// routes; absent, the card's endpoints simply aren't mounted.
