@@ -29,7 +29,11 @@ func TestMigrationJobsTargetUserCreated_UpDown(t *testing.T) {
 	migrateToExact(t, dsn, v-1)
 	sqlDB := resellerRawDB(t, dsn)
 
-	_, err := sqlDB.Exec(`INSERT INTO migration_jobs (id, source_kind, source_host, source_user, target_user_id, state, started_at, created_at, updated_at)
+	// target_user_id has a foreign key to users, so the stamped user must exist.
+	_, err := sqlDB.Exec(`INSERT INTO users (id, email, username, password_hash, created_at, updated_at)
+		VALUES ('01HZOLDUSER000000000000001', 'old-user@example.com', 'old-user', 'x', NOW(6), NOW(6))`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO migration_jobs (id, source_kind, source_host, source_user, target_user_id, state, started_at, created_at, updated_at)
 		VALUES ('01HZOLDJOB0000000000000001', 'cpanel', 'h.example', 'acct', '01HZOLDUSER000000000000001', 'pending', NOW(6), NOW(6), NOW(6))`)
 	require.NoError(t, err)
 
