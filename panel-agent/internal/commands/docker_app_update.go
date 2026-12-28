@@ -20,6 +20,7 @@ package commands
 // See ADR-0116 Decision 9 (manual + auto modes; Phase 7 ships both
 // dispatch paths — the auto-update poller belongs to a follow-up).
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -294,18 +295,22 @@ func resticSnapshotIfConfigured(ctx context.Context, dir, slug string) (string, 
 	if os.Getenv("JABALI_RESTIC_REPO") == "" {
 		return "", fmt.Errorf("JABALI_RESTIC_REPO not set")
 	}
-	cmd := execCommandContext(ctx, "restic", "backup", dir,
+	// Through the no-link-follow helper (dir is the app's data dir, validated
+	// by the caller). A helper refusal is an error here, so the update goes on
+	// without a snapshot.
+	cmd := nsexecCommand(ctx, dir, "restic", "backup", dir,
 		"--tag", "docker-app",
 		"--tag", "slug:"+slug,
 		"--tag", "reason:pre-update",
 		"--json")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("restic backup: %w (%s)", err, string(out))
+	var outb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &outb, &outb
+	if err := nsexecRun(cmd); err != nil {
+		return "", fmt.Errorf("restic backup: %w (%s)", err, outb.String())
 	}
 	// Restic JSON output is multi-line; we extract the snapshot_id
 	// from the `summary` message.
-	for _, line := range splitLines(string(out)) {
+	for _, line := range splitLines(outb.String()) {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			continue

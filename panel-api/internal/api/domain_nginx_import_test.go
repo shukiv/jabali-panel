@@ -85,6 +85,20 @@ func TestNginxImportPreview_DemotesInvalidTenantRule(t *testing.T) {
 	assert.True(t, sawDemotion, "expected a tenant-validation demotion warning, got %+v", resp.Warnings)
 }
 
+// A capture in the path of an internal rewrite is demoted to a warning.
+func TestNginxImportPreview_DemotesCaptureInInternalPath(t *testing.T) {
+	r, dr := nginxImportRouter("owner", false)
+	dr.Create(context.Background(), &models.Domain{ID: "dom1", UserID: "owner", Name: "example.com"})
+
+	w := postNginxImport(r, "dom1", map[string]any{"content": "rewrite ^/a(.*)b$ /x/$1 last;"})
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp nginxImportPreviewResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Empty(t, resp.Rules)
+	require.NotEmpty(t, resp.Warnings)
+}
+
 func TestNginxImportPreview_ForbidsOtherTenant(t *testing.T) {
 	r, dr := nginxImportRouter("intruder", false)
 	dr.Create(context.Background(), &models.Domain{ID: "dom1", UserID: "owner", Name: "example.com"})

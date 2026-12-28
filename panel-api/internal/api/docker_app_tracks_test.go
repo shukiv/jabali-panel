@@ -355,3 +355,23 @@ func TestPutEnv_RolledBackIsAnError(t *testing.T) {
 		t.Fatalf("label rewritten to %v by an edit that rolled back", versions)
 	}
 }
+
+// A stored limit the renderer refuses is reported on the env edit with the
+// field and value, and the agent is not called.
+func TestPutEnv_InvalidStoredResourceIsReported(t *testing.T) {
+	h, repo, mock := trackHandler(t, "nextcloud", "34.0.2")
+	bad := "2 g"
+	repo.app.MemoryLimit = &bad
+	w := trackRequest(t, h.putEnv, http.MethodPut, `{"env":{"FOO":"bar"}}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status %d body %s, want 409", w.Code, w.Body)
+	}
+	var body struct{ Error, Detail string }
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if body.Error != "invalid_resources" || !strings.Contains(body.Detail, "2 g") {
+		t.Fatalf("body %+v", body)
+	}
+	if agentCalls(mock, "docker_app.update") != 0 {
+		t.Fatalf("the agent was called: %v", mock.Calls())
+	}
+}

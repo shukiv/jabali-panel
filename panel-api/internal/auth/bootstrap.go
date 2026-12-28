@@ -9,10 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
 
 // KratosIdentityWriter is the subset of kratosclient.Client that BootstrapAdmin
@@ -22,6 +24,7 @@ import (
 type KratosIdentityWriter interface {
 	CreateIdentityWithPassword(ctx context.Context, traits kratosclient.AdminTraits, passwordHash string) (string, error)
 	DeleteIdentity(ctx context.Context, identityID string) error
+	ReplaceOrphanIdentity(ctx context.Context, holderID string, traits kratosclient.AdminTraits, passwordHash string) (string, error)
 }
 
 // BootstrapOptions captures the inputs to BootstrapAdmin.
@@ -108,7 +111,10 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 	// Harmless under the old schema where username is optional.
 	adminUsername := deriveBootstrapUsername(opt.Email)
 	if opt.Username != "" {
-		if bootstrapUsernameValid.MatchString(opt.Username) {
+		// The installer's default is "admin", a reserved name: an admin has no Linux
+		// account, so only the shape and pool-suffix refusals apply here.
+		verr := userops.ValidateNewUsername(opt.Username)
+		if verr == nil || accountguard.IsReservedAccount(opt.Username) {
 			adminUsername = opt.Username
 		} else {
 			// Never fail the boot over it: a panel that can't start has no admin.
@@ -142,21 +148,39 @@ func BootstrapAdmin(ctx context.Context, users repository.UserRepository, opt Bo
 		IsAdmin:  u.IsAdmin,
 	}
 	identityID, err := opt.Kratos.CreateIdentityWithPassword(ctx, traits, u.PasswordHash)
-	// ErrIdentityExisted (Kratos 409) returns a VALID existing identity
-	// id — Kratos already had an identity for these traits (stale
-	// bootstrap env after a hostname change, migration rerun, or a
-	// prior destroy that left the Kratos row behind). Adopt it: stamp
-	// the panel row with the existing id instead of rolling back and
-	// crash-looping the panel on every boot. Idempotent. Incident
-	// 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
+	// ErrIdentityExisted (Kratos 409) returns the existing identity that
+	// holds this username (stale bootstrap env after a hostname change,
+	// migration rerun, or a prior destroy that left the Kratos row behind).
+	// Replace it instead of rolling back and crash-looping the panel on every
+	// boot, but only when no panel account is linked to it: an orphan grants
+	// no panel access, so it is deleted (with every credential and session)
+	// and a fresh identity is created with this admin's traits and password.
+	// Incident 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
 	// lingered while the real admin was admin@jabali.com → panel-api
 	// exit 1 every boot → 502 until the env was hand-fixed.
-	if err != nil && !errors.Is(err, kratosclient.ErrIdentityExisted) {
+	unwind := func(cause error) (BootstrapResult, error) {
 		if delErr := users.Delete(ctx, u.ID); delErr != nil {
-			slog.Error("bootstrap: kratos create failed AND panel rollback also failed — orphan panel row",
-				"user_id", u.ID, "email", u.Email, "kratos_err", err, "rollback_err", delErr)
+			slog.Error("bootstrap: kratos identity failed AND panel rollback also failed — orphan panel row",
+				"user_id", u.ID, "email", u.Email, "kratos_err", cause, "rollback_err", delErr)
 		}
-		return BootstrapResult{}, fmt.Errorf("auth: create kratos identity: %w", err)
+		return BootstrapResult{}, cause
+	}
+	if err != nil && !errors.Is(err, kratosclient.ErrIdentityExisted) {
+		return unwind(fmt.Errorf("auth: create kratos identity: %w", err))
+	}
+	if err != nil {
+		owner, oErr := users.FindByKratosIdentityID(ctx, identityID)
+		switch {
+		case oErr == nil && owner != nil:
+			return unwind(fmt.Errorf("auth: a sign-in identity with this username belongs to another account (%s)", owner.ID))
+		case oErr != nil && !errors.Is(oErr, repository.ErrNotFound):
+			return unwind(fmt.Errorf("auth: check the existing identity's account: %w", oErr))
+		}
+		newID, rErr := opt.Kratos.ReplaceOrphanIdentity(ctx, identityID, traits, u.PasswordHash)
+		if rErr != nil {
+			return unwind(fmt.Errorf("auth: replace the existing kratos identity: %w", rErr))
+		}
+		identityID = newID
 	}
 
 	// LinkKratosIdentity is the narrow write path — Update() deliberately

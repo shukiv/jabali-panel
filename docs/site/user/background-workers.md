@@ -36,6 +36,8 @@ Each row shows the name, the command, the state, the number of restarts, the **E
 - **stopped**: it is not running.
 - **disabled**: the worker is turned off.
 
+A worker can't see the PHP socket directory (`/run/php`) or the system D-Bus socket. After the update that added this, each worker restarts once.
+
 ## Editing, restarting and deleting
 
 - **Edit** opens the same form, filled in with the worker's values. The environment is sent only when you change it. Clearing a memory or CPU limit that was set removes that limit.

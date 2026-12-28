@@ -218,10 +218,13 @@ func TestSSLInstallCustom_MismatchedECPair_Refused(t *testing.T) {
 	}
 }
 
-// lineageFixture builds a certbot lineage for domain d under root: archive
-// files, live symlinks into archive, and a renewal conf.
-func leFixture(t *testing.T, root, d string) {
+// leFixture builds a certbot lineage for domain d under root: archive
+// files, live symlinks into archive, and a renewal conf. The certificate is a
+// real non-wildcard leaf (as in a real lineage); the key is a placeholder. It
+// returns the certificate PEM it wrote.
+func leFixture(t *testing.T, root, d string) string {
 	t.Helper()
+	_, certPEM, _ := genPair(t, kindEC, d)
 	arch := filepath.Join(root, "archive", d)
 	live := filepath.Join(root, "live", d)
 	for _, dir := range []string{arch, live, filepath.Join(root, "renewal")} {
@@ -229,8 +232,12 @@ func leFixture(t *testing.T, root, d string) {
 			t.Fatal(err)
 		}
 	}
-	for src, dst := range map[string]string{"fullchain1.pem": "fullchain.pem", "privkey1.pem": "privkey.pem"} {
-		if err := os.WriteFile(filepath.Join(arch, src), []byte("le "+src+"\n"), 0o600); err != nil {
+	for src, dst := range map[string]string{"cert1.pem": "cert.pem", "fullchain1.pem": "fullchain.pem", "privkey1.pem": "privkey.pem"} {
+		data := "le " + src + "\n"
+		if src != "privkey1.pem" {
+			data = certPEM
+		}
+		if err := os.WriteFile(filepath.Join(arch, src), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink("../../archive/"+d+"/"+src, filepath.Join(live, dst)); err != nil {
@@ -240,6 +247,7 @@ func leFixture(t *testing.T, root, d string) {
 	if err := os.WriteFile(filepath.Join(root, "renewal", d+".conf"), []byte("# lineage\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return certPEM
 }
 
 func noBackupDirs(t *testing.T, root string) {
@@ -254,10 +262,15 @@ func TestSSLInstallCustom_NginxRejects_KeepsLetsEncryptLineage(t *testing.T) {
 	ok, reloads := false, 0
 	root := installFixture(t, &ok, &reloads)
 	const d = "a.example.com"
-	leFixture(t, root, d)
+	leCert := leFixture(t, root, d)
 	_, certPEM, keyPEM := genPair(t, kindEC, d)
-	if _, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM)); err == nil {
+	_, err := sslInstallCustomHandler(context.Background(), installParams(t, d, certPEM, keyPEM))
+	if err == nil {
 		t.Fatal("handler returned success though nginx -t failed")
+	}
+	// It must fail because nginx -t failed, not because the lineage guard refused.
+	if strings.Contains(err.Error(), "not managed per domain") {
+		t.Fatalf("refused by the lineage guard, not by nginx -t: %v", err)
 	}
 	for src, dst := range map[string]string{"fullchain1.pem": "fullchain.pem", "privkey1.pem": "privkey.pem"} {
 		link := filepath.Join(root, "live", d, dst)
@@ -265,7 +278,11 @@ func TestSSLInstallCustom_NginxRejects_KeepsLetsEncryptLineage(t *testing.T) {
 		if err != nil || got != "../../archive/"+d+"/"+src {
 			t.Errorf("%s: symlink lost or retargeted (%q, %v)", dst, got, err)
 		}
-		if b, _ := os.ReadFile(filepath.Join(root, "archive", d, src)); string(b) != "le "+src+"\n" {
+		want := "le " + src + "\n"
+		if src == "fullchain1.pem" {
+			want = leCert
+		}
+		if b, _ := os.ReadFile(filepath.Join(root, "archive", d, src)); string(b) != want {
 			t.Errorf("archive %s changed: %q", src, b)
 		}
 	}

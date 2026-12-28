@@ -29,6 +29,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 
 | Event | Severity | On by default | What it means |
 |---|---|---|---|
+| `webmail.branding.too_large` | warning | yes | Webmail branding too large. Webmail's branding is too large to apply: the branding of the largest accounts is left out until it fits. The account owners and the administrator are told once. |
 | `cert.renew.fail` | error | yes | SSL renewal failed. ACME renewal failed — issued via panel certbot. Action usually required. |
 | `cert.renew.ok` | info | no | SSL renewal succeeded. ACME renewal completed. Informational confirmation. |
 | `domain.expiry.7d` | warning | yes | SSL cert expiring in 7 days. Cert crosses the 7-day pre-expiry window without a fresh renewal. |
@@ -46,7 +47,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 | `backup.success` | info | no | Backup completed. A backup job finished. Fires once per fully-succeeded job (info); a job that finished with some items skipped/failed (partial) fires as a warning. Opt-in — off by default to avoid a message per backup. |
 | `backup.retention.fail` | error | yes | Backup retention failed. The nightly restic forget/prune retention sweep failed for one or more backup destinations (a stale repository lock is the usual cause). Snapshots accumulate unpruned until fixed, growing the offsite repo toward disk-full. |
 | `node.runtime.update.fail` | error | yes | Node.js install or update failed. Installing a Node.js major for apps, or the daily update to its newest patch, failed (a download, signature or checksum problem, or a release signed by a key this Jabali doesn't pin yet). Nothing changed: apps keep the release they run. |
-| `backup.limit.reached` | warning | yes | Tenant backup limit reached. A tenant hit their package's max_backups cap. Depending on the package retention policy the backup was blocked (reject) or the oldest was auto-pruned only when a new backup was queued (prune). Notifies the tenant and admins. Not sent when a schedule with a keep count removes its own oldest backup to make room. |
+| `backup.limit.reached` | warning | yes | Tenant backup limit reached. A tenant hit their package's max_backups cap. Depending on the package retention policy the backup was blocked (reject) or the oldest was auto-pruned after a new backup succeeded (prune). Notifies the tenant and admins. Not sent when a schedule with a keep count removes its own oldest backup to make room. |
 | `admin.login` | info | yes | Admin signed in. First request of a new Kratos admin session. |
 | `ssh.login` | info | yes | SSH login. Successful SSH authentication for a panel-managed user. |
 | `notifications.channel.auto_disabled` | warning | yes | Channel auto-disabled. A notification channel was disabled after repeated send failures. |
@@ -89,6 +90,7 @@ Each event has one of four severities: `info`, `warning`, `error` or `critical`.
 | `docker_app.entitlement_stopped` | warning | yes | Docker app stopped — entitlement. A tenant Docker app was stopped because its plan no longer entitles it. Action may be required. |
 | `docker_app.disk_quota_stopped` | warning | yes | Docker app stopped — disk quota. A tenant Docker app was stopped after exceeding its disk quota. Action may be required. |
 | `docker_app.removed_from_package` | warning | yes | Docker app removed from package. A Docker app was removed because it is no longer part of the tenant's package. |
+| `account.api_tokens.revoked` | warning | yes | API tokens revoked (owner change). An account's API tokens were revoked because the account moved to a different owner (attached to or detached from a reseller). |
 | `db.admin.config_apply_failed_unrecoverable` | error | yes | Database config rejected. A database configuration change failed to apply and could not be recovered. Action required. |
 | `db.admin.config_applied` | info | no | Database settings updated. A database configuration change was applied successfully. Informational. |
 | `db.admin.maintenance_finished` | info | no | Database maintenance finished. A scheduled database maintenance run completed. Informational. |

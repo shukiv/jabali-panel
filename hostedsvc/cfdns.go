@@ -249,6 +249,9 @@ func (c *CloudflareDNS) ClearChallengeTXT(ctx context.Context, zoneID, name stri
 			return fmt.Errorf("cf clear challenge: %w", derr)
 		}
 		resp.Body.Close()
+		if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+			return fmt.Errorf("cf clear challenge delete %s: HTTP %d", r.ID, resp.StatusCode)
+		}
 	}
 	return nil
 }

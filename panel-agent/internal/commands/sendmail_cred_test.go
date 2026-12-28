@@ -205,3 +205,82 @@ func containsLine(haystack, needle string) bool {
 	}
 	return false
 }
+
+// A domain whose owner changed: ensuring it for the new owner removes the old
+// owner's cred file for that domain, leaves their other creds alone, and says so.
+func TestSendmailCredEnsure_RemovesOtherOwnersCredForTheDomain(t *testing.T) {
+	root, username := setupSendmailTest(t)
+	old := filepath.Join(root, "olduser")
+	if err := os.MkdirAll(old, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"example.com.cred", "other.org.cred"} {
+		if err := os.WriteFile(filepath.Join(old, n), []byte("password=old\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("example.com.cred", filepath.Join(old, "default.cred")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := ensureCred(t, sendmailCredEnsureParams{
+		Username: username, Domain: "example.com",
+		Email: "noreply@example.com", Password: "new", Host: "mail.panel.tld",
+	})
+	if !res.RemovedOther {
+		t.Error("ensure must report that it removed another owner's cred")
+	}
+	if _, err := os.Lstat(filepath.Join(old, "example.com.cred")); !os.IsNotExist(err) {
+		t.Errorf("old owner's cred for the domain still there: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(old, "other.org.cred")); err != nil {
+		t.Errorf("old owner's other cred must stay: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(old, "default.cred")); err != nil || target != "other.org.cred" {
+		t.Errorf("old owner's default.cred = %q, %v; want other.org.cred", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, username, "example.com.cred")); err != nil {
+		t.Errorf("new owner's cred missing: %v", err)
+	}
+
+	// Second ensure: nothing left to remove.
+	if res := ensureCred(t, sendmailCredEnsureParams{
+		Username: username, Domain: "example.com",
+		Email: "noreply@example.com", Password: "new", Host: "mail.panel.tld",
+	}); res.RemovedOther {
+		t.Error("nothing to remove the second time")
+	}
+}
+
+// The cleanup never follows a link: a symlinked user dir or cred file is left.
+func TestSendmailCredEnsure_DoesNotFollowLinks(t *testing.T) {
+	root, username := setupSendmailTest(t)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "example.com.cred")
+	if err := os.WriteFile(victim, []byte("keep\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// user dir that is a link to a directory holding a cred for the domain
+	if err := os.Symlink(outside, filepath.Join(root, "linkeddir")); err != nil {
+		t.Fatal(err)
+	}
+	// real user dir whose cred file is a link to a file elsewhere
+	real := filepath.Join(root, "linkedfile")
+	if err := os.MkdirAll(real, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(real, "example.com.cred")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := ensureCred(t, sendmailCredEnsureParams{
+		Username: username, Domain: "example.com",
+		Email: "noreply@example.com", Password: "new", Host: "mail.panel.tld",
+	})
+	if res.RemovedOther {
+		t.Error("links must not count as a removed cred")
+	}
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "keep\n" {
+		t.Errorf("file behind a link was touched: %q, %v", b, err)
+	}
+}

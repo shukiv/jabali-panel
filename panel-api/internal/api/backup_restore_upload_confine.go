@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -73,10 +74,29 @@ func agentHasCapability(ctx context.Context, ag agent.AgentInterface, name strin
 // to the backup.restore_from_tar params p. A lookup that fails refuses the
 // restore rather than send a partial list.
 func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID string, p map[string]any) error {
-	if targetID == "" || cfg.Databases == nil || cfg.Domains == nil || cfg.DockerApps == nil {
+	return UploadRestoreParams(ctx, targetID, cfg.Databases, cfg.Domains, cfg.DockerApps, p)
+}
+
+// CapRestoreRepoConfinement is the agent.version capability for a confined
+// backup.restore of a repository another server built: a Jabali-to-Jabali
+// migration sends the same params as an upload restore, so the source's
+// manifest can't name what it writes.
+const CapRestoreRepoConfinement = "restore_repo_confinement"
+
+// AgentHasCapability reports whether the agent lists capability name.
+func AgentHasCapability(ctx context.Context, ag agent.AgentInterface, name string) bool {
+	return agentHasCapability(ctx, ag, name)
+}
+
+// UploadRestoreParams is the one builder of the confinement params (see
+// BackupHandlerConfig.uploadRestoreParams), for callers outside the API, such
+// as the migration command, that hold the repositories directly.
+func UploadRestoreParams(ctx context.Context, targetID string, databases repository.DatabaseRepository,
+	domains repository.DomainRepository, dockerApps repository.DockerAppRepository, p map[string]any) error {
+	if targetID == "" || databases == nil || domains == nil || dockerApps == nil {
 		return errors.New("the restore can't check what this account owns on this server")
 	}
-	dbs, _, err := cfg.Databases.List(ctx, repository.ListOptions{})
+	dbs, _, err := databases.List(ctx, repository.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list databases: %w", err)
 	}
@@ -88,7 +108,7 @@ func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID
 			foreignDBs = append(foreignDBs, d.Name)
 		}
 	}
-	doms, _, err := cfg.Domains.ListByUserID(ctx, targetID, repository.ListOptions{})
+	doms, _, err := domains.ListByUserID(ctx, targetID, repository.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list the account's domains: %w", err)
 	}
@@ -96,7 +116,7 @@ func (cfg BackupHandlerConfig) uploadRestoreParams(ctx context.Context, targetID
 	for _, d := range doms {
 		ownedDomains = append(ownedDomains, d.Name)
 	}
-	apps, err := cfg.DockerApps.ListAll(ctx)
+	apps, err := dockerApps.ListAll(ctx)
 	if err != nil {
 		return fmt.Errorf("list docker apps: %w", err)
 	}
@@ -153,6 +173,9 @@ type uploadedData struct {
 	// keepCertificates: the admin chose to keep the backup's SSL
 	// certificates, so Apply installs those that pass the checks.
 	keepCertificates bool
+	// importPackageID is the package the admin picked for an account the
+	// restore created; "" takes the server's default package.
+	importPackageID string
 }
 
 // regrantRestoredPostgres grants the account's PostgreSQL database users on
@@ -191,6 +214,62 @@ type restoreFromTarReply struct {
 	Stages                    []struct {
 		Name string `json:"name"`
 	} `json:"stages"`
+}
+
+// uploaded is what the reply says the agent restored from the file, as the
+// data Apply registers rows for. accountCreated: the restore created the
+// account.
+func (r restoreFromTarReply) uploaded(accountCreated bool) uploadedData {
+	return uploadedData{databases: r.RestoredDatabases, dockerSlugs: r.RestoredDockerSlugs,
+		archiveMariaDBs: r.ArchiveMariaDBs, archivePostgresDBs: r.ArchivePostgresDBs,
+		ftpPasswordsStaged: r.FTPPasswordsStaged, accountCreated: accountCreated}
+}
+
+// UploadedClaims is what an agent restored from a backup another server
+// built, for the metadata rebuild (see uploadedData).
+type UploadedClaims = uploadedData
+
+// ImportedClaims reads the claims out of the reply of an agent restore of a
+// repository another server built, the way an uploaded file's restore reads
+// them (backup.restore_from_tar names them the same). The restore created
+// the account. packageID is the package the admin picked for it, "" for the
+// server's default; the file's own package is never used.
+func ImportedClaims(reply json.RawMessage, packageID string) (*UploadedClaims, error) {
+	var r restoreFromTarReply
+	if err := json.Unmarshal(reply, &r); err != nil {
+		return nil, fmt.Errorf("read the restore's claims: %w", err)
+	}
+	u := r.uploaded(true)
+	u.keepCertificates = false // certificates are issued again, not copied
+	u.importPackageID = packageID
+	return &u, nil
+}
+
+// ApplyTo sets what the rebuild of an uploaded file's rows runs with: the
+// bundle is untrusted, and only what the agent restored is registered.
+func (u *UploadedClaims) ApplyTo(deps *backupmetadata.Deps) {
+	deps.Untrusted = true
+	// An uploaded file's certificates only when the admin chose to keep them.
+	deps.RestoreCertificates = u.keepCertificates
+	// Both doors restore the domains' DNS records once Apply is done
+	// (RestoreBundleDNS), unless the upload leaves them out.
+	deps.RestoresDNS = !u.skipDNS
+	deps.RestoredDatabases = stringSet(u.databases)
+	deps.RestoredDockerSlugs = stringSet(u.dockerSlugs)
+	deps.KeepExisting = u.keepExisting
+	// Left nil when the agent didn't name them: the file then grants
+	// access to no database.
+	if u.archiveMariaDBs != nil {
+		deps.ArchiveMariaDBs = stringSet(u.archiveMariaDBs)
+	}
+	if u.archivePostgresDBs != nil {
+		deps.ArchivePostgresDBs = stringSet(u.archivePostgresDBs)
+	}
+	deps.OverwriteRows = u.overwriteRows
+	deps.SkipMail, deps.SkipPostgres = u.skipMail, u.skipPostgres
+	deps.FtpPasswordsStaged = stringSet(u.ftpPasswordsStaged)
+	deps.AccountCreated = u.accountCreated
+	deps.ImportPackageID = u.importPackageID
 }
 
 const unconfirmedRestoreDetail = "the agent did not confirm it confined the restore to this account; nothing else was applied — " + agentUpdateRequiredDetail
@@ -290,12 +369,12 @@ func (h *backupHandler) restoreUploadedAccount(ctx context.Context, tarPath, use
 	if report != nil {
 		report(restoreProgress{Step: 2, Steps: steps, Label: restoreStepRowsLabel})
 	}
-	out.MetadataErrors = applyUploadedMetadata(h, ctx, first.Metadata, targetID,
-		uploadedData{databases: first.RestoredDatabases, dockerSlugs: first.RestoredDockerSlugs,
-			archiveMariaDBs: first.ArchiveMariaDBs, archivePostgresDBs: first.ArchivePostgresDBs,
-			keepExisting: keepExisting, overwriteRows: mode == uploadOverwrite, keepCertificates: !skips.certificates,
-			skipMail: skips.mail, skipPostgres: skips.postgres, skipDNS: skips.dns,
-			ftpPasswordsStaged: first.FTPPasswordsStaged, accountCreated: userCreated})
+	uploaded := first.uploaded(userCreated)
+	uploaded.keepExisting, uploaded.overwriteRows = keepExisting, mode == uploadOverwrite
+	uploaded.keepCertificates = !skips.certificates
+	uploaded.skipMail, uploaded.skipPostgres = skips.mail, skips.postgres
+	uploaded.skipDNS = skips.dns
+	out.MetadataErrors = applyUploadedMetadata(h, ctx, first.Metadata, targetID, uploaded)
 	// GH #1993: the restored PostgreSQL databases' users get their access
 	// again, and the first takes over the restored objects.
 	pgErrs, pgNotes := h.regrantRestoredPostgres(ctx, targetID, first.RestoredPostgresDBs)

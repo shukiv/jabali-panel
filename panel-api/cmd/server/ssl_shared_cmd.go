@@ -98,6 +98,12 @@ func newSSLSharedUploadCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
+			if clash, cerr := domainops.SharedCertNameCollision(ctx, &models.SharedCertificate{Name: strings.TrimSpace(name)},
+				domainRepoFromDB(), repository.NewWebDomainAliasRepository(sharedDB)); cerr != nil {
+				return fmt.Errorf("check the certificate name against existing domains: %w", cerr)
+			} else if clash {
+				return fmt.Errorf("a domain or alias on this server already uses the name this certificate would take; rename or remove it first")
+			}
 			id := ids.NewULID()
 			raw, err := sharedAgent.Call(ctx, "ssl.install_shared", map[string]any{
 				"id": id, "cert_pem": string(certPEM), "key_pem": string(keyPEM),
@@ -219,7 +225,7 @@ func newSSLSharedDetachCmd() *cobra.Command {
 // deleteSharedCert in internal/api/ssl_shared.go.
 func sharedCertTeardown(cert *models.SharedCertificate) (verb string, params map[string]any) {
 	if cert.Source == models.SharedCertSourceACME {
-		return "ssl.revoke", map[string]any{"domain": cert.ACMELineageName()}
+		return "ssl.revoke", map[string]any{"domain": cert.ACMELineageName(), "shared": true}
 	}
 	return "ssl.delete_shared", map[string]any{"id": cert.ID}
 }

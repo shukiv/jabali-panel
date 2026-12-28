@@ -33,6 +33,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userCLIPHPBinDir returns the per-user wrapper bin dir for a username.
@@ -114,7 +117,7 @@ func ensureRootDir(dir string) error {
 // header). A user without a root-owned /home/<user> directory (no home, or a
 // tenant-writable/symlinked home) is refused rather than written into.
 func ensureUserCLIPHP(username, version string) error {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return fmt.Errorf("ensureUserCLIPHP: invalid username %q", username)
 	}
 	if _, err := lookupOSUser(username); err != nil {
@@ -352,7 +355,7 @@ func replaceCLISymlink(link, target string) error {
 // Removes only the `php` symlink (and only if it IS a symlink), leaving an
 // empty .jabali/bin behind harmlessly.
 func removeUserCLIPHP(username string) error {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return fmt.Errorf("removeUserCLIPHP: invalid username %q", username)
 	}
 	link := filepath.Join(userCLIPHPBinDir(username), "php")
@@ -392,6 +395,13 @@ func BackfillUserCLIPHP(log *slog.Logger) {
 			continue
 		}
 		username := e.Name()
+		// A system pool's pin (e.g. "pma") is not an account's: no wrapper.
+		if accountguard.IsSystemFPMSlug(username) {
+			if log != nil {
+				log.Info("backfill per-user CLI php wrapper: skipping system pool pin", "user", username)
+			}
+			continue
+		}
 		b, rerr := os.ReadFile(filepath.Join(root, username))
 		if rerr != nil {
 			continue

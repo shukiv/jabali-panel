@@ -17,9 +17,10 @@ const RESPONSES: { code: string; color: string; meaning: string }[] = [
   { code: "good <ip>", color: "green", meaning: "Update succeeded — the record now points at <ip>." },
   { code: "nochg <ip>", color: "blue", meaning: "The record already pointed at that IP; nothing changed (still a success)." },
   { code: "badauth", color: "red", meaning: "Authorization missing or the token is invalid/lacks the ddns (or write:dns) scope. Check the password field." },
-  { code: "nohost", color: "orange", meaning: "The hostname doesn't resolve to an A/AAAA record this token is allowed to update. Pick an existing record (or widen the token's record: scope)." },
+  { code: "abuse", color: "red", meaning: "The account is suspended." },
+  { code: "nohost", color: "orange", meaning: "The hostname doesn't resolve to an A/AAAA record this token is allowed to update, or your administrator doesn't allow editing that record type. Pick an existing record (or widen the token's record: scope)." },
   { code: "notfqdn", color: "orange", meaning: "The hostname isn't a valid fully-qualified domain name." },
-  { code: "911", color: "volcano", meaning: "Server-side error — back off and retry later, don't hammer it." },
+  { code: "911", color: "volcano", meaning: "Server-side error, DNS is turned off on this server, or the server is a standby — try later, don't hammer it." },
 ];
 
 const CodeBlock = ({ text }: { text: string }) => (

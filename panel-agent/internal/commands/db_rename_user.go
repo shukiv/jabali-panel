@@ -52,6 +52,28 @@ func dbRenameUserHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if !dbAccountRegex.MatchString(p.OldName) || !dbAccountRegex.MatchString(p.NewName) {
 		return nil, invalidArg("invalid account name")
 	}
+	if err := reservedDBUserRefusal(p.OldName); err != nil {
+		return nil, err
+	}
+	if err := reservedDBUserRefusal(p.NewName); err != nil {
+		return nil, err
+	}
+	// The prefixes are checked before anything runs: a bad one used to be
+	// found only after the account was renamed.
+	if p.OldPrefix != "" && p.NewPrefix != "" &&
+		(!dbPrefixRegex.MatchString(p.OldPrefix) || !dbPrefixRegex.MatchString(p.NewPrefix)) {
+		return nil, invalidArg("invalid prefix")
+	}
+	// Renaming onto a helper name is the same as creating one. The one rename
+	// that ends in a helper suffix is the shadow admin's own, which moves
+	// <old prefix>_mysqladmin to <new prefix>_mysqladmin.
+	shadowRename := p.OldPrefix != "" && p.NewPrefix != "" &&
+		p.OldName == p.OldPrefix+"_mysqladmin" && p.NewName == p.NewPrefix+"_mysqladmin"
+	if !shadowRename {
+		if err := reservedHelperSuffixRefusal(p.NewName); err != nil {
+			return nil, err
+		}
+	}
 	host := p.Host
 	if host == "" {
 		host = "localhost"
@@ -91,9 +113,6 @@ func dbRenameUserHandler(ctx context.Context, params json.RawMessage) (any, erro
 
 	// Shadow-admin role: drop every database grant the renamed account holds.
 	if p.OldPrefix != "" && p.NewPrefix != "" {
-		if !dbPrefixRegex.MatchString(p.OldPrefix) || !dbPrefixRegex.MatchString(p.NewPrefix) {
-			return nil, invalidArg("invalid prefix")
-		}
 		if _, _, aerr := syncMysqladminShadowGrants(ctx, newLit, hostLit, nil); aerr != nil {
 			return nil, internalErr("failed to clear shadow grants")
 		}

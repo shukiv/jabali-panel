@@ -39,8 +39,61 @@ type opErrWebTemplates struct {
 	repository.WebTemplateRepository
 }
 
+type opErrTeardowns struct {
+	repository.DomainTeardownRepository
+	row *models.DomainTeardown
+}
+
+func (f opErrTeardowns) Get(context.Context, string) (*models.DomainTeardown, error) {
+	return f.row, nil
+}
+
 func (opErrWebTemplates) FindByID(context.Context, string) (*models.WebTemplate, error) {
 	return nil, errors.New("db down")
+}
+
+func TestCreateDomainOp_TeardownPendingWireShapeAndAdminDetails(t *testing.T) {
+	un := "alice"
+	owner := &models.User{ID: "u-alice", Username: &un}
+	for _, tc := range []struct {
+		name       string
+		admin      bool
+		wantDetail bool
+	}{
+		{name: "tenant"},
+		{name: "admin", admin: true, wantDetail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dom := newDCDomains()
+			h := &domainHandler{cfg: DomainHandlerConfig{
+				Users: newAbUsers(owner), Domains: dom,
+				DomainTeardowns: opErrTeardowns{row: &models.DomainTeardown{Attempts: 4, LastError: "agent unavailable"}},
+			}}
+			_, oerr := createDomainOp(context.Background(), h, createDomainInput{
+				OwnerID: owner.ID, Name: "shop.example.com", ActorIsAdmin: tc.admin,
+				MailProvider: models.MailProviderNone, SkipInlineSSL: true,
+			})
+			if oerr == nil || oerr.Status != http.StatusConflict || oerr.Code != "domain_teardown_pending" || oerr.Detail != "The previous domain with this name is still being removed. Try again in a few minutes." {
+				t.Fatalf("pending create error = %+v, want 409 domain_teardown_pending", oerr)
+			}
+			if tc.wantDetail {
+				if oerr.Attempts == nil || *oerr.Attempts != 4 || oerr.LastError != "agent unavailable" {
+					t.Fatalf("admin error details = %+v, want attempts and last_error", oerr)
+				}
+				body := createDomainErrorBody(oerr)
+				if body["attempts"] != 4 || body["last_error"] != "agent unavailable" {
+					t.Fatalf("admin response body = %#v, want teardown details", body)
+				}
+			} else if oerr.Attempts != nil || oerr.LastError != "" {
+				t.Fatalf("tenant error exposed teardown details: %+v", oerr)
+			} else if body := createDomainErrorBody(oerr); body["last_error"] != nil || body["attempts"] != nil {
+				t.Fatalf("tenant response body exposed teardown details: %#v", body)
+			}
+			if len(dom.created) != 0 {
+				t.Fatalf("pending create inserted %d rows", len(dom.created))
+			}
+		})
+	}
 }
 
 func TestCreateDomainOp_RejectionWireShape(t *testing.T) {

@@ -44,28 +44,29 @@ const (
 //   - jabali's own control-plane state + binaries + sockets (self-protection:
 //     an admin FM must not be able to corrupt the panel/agent that runs it, or
 //     re-chmod /etc/jabali, which is a known SSH-lockout footgun)
+//
 // Deliberately full-block (not chmod-only): if a path is dangerous to re-perm
 // it is dangerous to overwrite too, so one list covers both. Admins retain root
 // SSH for anything intentionally excluded here.
 var DefaultAdminDeniedPrefixes = []string{
 	"/etc/shadow",
 	"/etc/gshadow",
-	"/etc/ssh",         // host keys + sshd_config (SSH-lockout footgun)
-	"/root/.ssh",       // root authorized_keys
-	"/etc/sudoers",     // and /etc/sudoers.d via prefix boundary below
+	"/etc/ssh",     // host keys + sshd_config (SSH-lockout footgun)
+	"/root/.ssh",   // root authorized_keys
+	"/etc/sudoers", // and /etc/sudoers.d via prefix boundary below
 	"/etc/sudoers.d",
 	"/etc/jabali",      // panel/agent config + secrets + the 0755-perms lockout
 	"/etc/letsencrypt", // live/archive/keys/accounts — cert private keys
 	"/usr/local/bin/jabali-agent",
 	"/usr/local/bin/jabali-panel",
 	"/usr/local/bin/jabali",
-	"/run/jabali",   // agent + panel unix sockets
+	"/run/jabali", // agent + panel unix sockets
 	"/run/jabali-kratos",
 	"/var/lib/jabali-uploads", // agent↔panel handoff staging
 	// JAB-358: control-plane secret + state stores outside /etc/jabali that the
 	// original deny-list missed. Blocked for read too — these hold the panel DB
 	// password, session/JWT keys, mail creds, and restic repo state.
-	"/etc/jabali-panel",  // bulwark session/JWT keys, restic repo password, panel env
+	"/etc/jabali-panel", // bulwark session/JWT keys, restic repo password, panel env
 	"/var/lib/jabali-panel",
 	"/run/jabali-panel", // panel api + sso sockets
 	"/run/jabali-bulwark",
@@ -357,31 +358,6 @@ func (s *Scope) Open(pathStr string, flags int, perm os.FileMode) (*os.File, err
 
 	// Use os.OpenFile which ultimately calls open(2) with our flags
 	return os.OpenFile(cleanPath, flags, perm)
-}
-
-// ChownToUser changes the owner of the file at pathStr to the given uid/gid.
-// Uses O_NOFOLLOW internally to prevent symlink-based chown races.
-// Recommended: create temp file with 0600, then chown, then move into place.
-func (s *Scope) ChownToUser(pathStr string, uid, gid int) error {
-	// Validate first
-	cleanPath, err := s.Clean(pathStr)
-	if err != nil {
-		return err
-	}
-
-	// Lstat without following symlinks to ensure target is not a symlink
-	fi, err := os.Lstat(cleanPath)
-	if err != nil {
-		return err
-	}
-	if (fi.Mode() & os.ModeSymlink) != 0 {
-		return &ValidationError{
-			Code:   ErrCodeSymlinkEscape,
-			Detail: fmt.Sprintf("cannot chown symlink %q", cleanPath),
-		}
-	}
-
-	return os.Chown(cleanPath, uid, gid)
 }
 
 // --- Private helpers ---

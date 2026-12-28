@@ -608,3 +608,30 @@ func TestFrontController(t *testing.T) {
 		}
 	}
 }
+
+// A rule naming a variable the panel defines for a site renders nothing, for
+// tenant and admin rows alike; built-in variables render as before.
+func TestCompile_RewriteAndHeaderRulesNamingPanelVariable(t *testing.T) {
+	render := func(r models.NginxRule) string {
+		return Compile(&models.Domain{Name: "a.example.com", NginxRules: models.NginxRules{r}})
+	}
+	for _, r := range []models.NginxRule{
+		{Type: "rewrite", Pattern: "^/a$", Replacement: "/x?$jabali_rq", Flag: "last"},
+		{Type: "rewrite", Pattern: "^/a$", Replacement: "/x?${JABALI_rq}", Flag: "last"},
+		{Type: "rewrite", Pattern: "^/a$", Replacement: "/X?$JABALI_RQ", Flag: "last"},
+		{Type: "custom_header", Name: "X-A", Value: "${jabali_rq}"},
+		{Type: "custom_header", Name: "X-A", Value: "a$jabali_x"},
+	} {
+		if got := render(r); got != "" {
+			t.Errorf("%+v rendered %q", r, got)
+		}
+	}
+	if got, want := render(models.NginxRule{Type: "rewrite", Pattern: "^/a$", Replacement: "/x/$1?$args", Flag: "last"}),
+		"    rewrite \"^/a$\" \"/x/$1?$args\" last;\n"; got != want {
+		t.Errorf("rewrite: got %q, want %q", got, want)
+	}
+	if got, want := render(models.NginxRule{Type: "custom_header", Name: "X-Id", Value: "$request_id"}),
+		"    add_header X-Id \"$request_id\";\n"; got != want {
+		t.Errorf("header: got %q, want %q", got, want)
+	}
+}

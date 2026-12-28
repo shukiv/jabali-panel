@@ -273,3 +273,36 @@ func TestDBUserCreate_DeletedPackage_NoCap(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 }
+
+type fakeCreateConnLimits struct {
+	repository.DBConnLimitRepository
+	acct *repository.DBConnLimitAccount
+}
+
+func (f fakeCreateConnLimits) AccountFor(context.Context, string) (*repository.DBConnLimitAccount, error) {
+	return f.acct, nil
+}
+
+// The CLI create door hands the agent the owner's connection limit.
+func TestDBUserCreate_PassesTheOwnersConnectionLimit(t *testing.T) {
+	ag := &recCreateAgent{}
+	d := createDeps(ag, &fakeCreateDBUsers{}, fakeCreatePackages{})
+	d.connLimits = fakeCreateConnLimits{acct: &repository.DBConnLimitAccount{Username: "alice", PoolSum: 120}}
+	if _, _, err := dbUserCreate(context.Background(), d, dbUserCreateInput{panelUser: packagedUser(), name: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ag.params[0]["connection_limit"]; got != 130 {
+		t.Fatalf("connection_limit = %v, want 130 (pools 120 + 10)", got)
+	}
+}
+
+// Without a wired repository the create sends no limit and still works.
+func TestDBUserCreate_NoConnLimitRepoSendsNone(t *testing.T) {
+	ag := &recCreateAgent{}
+	if _, _, err := dbUserCreate(context.Background(), createDeps(ag, &fakeCreateDBUsers{}, fakeCreatePackages{}), dbUserCreateInput{panelUser: packagedUser(), name: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ag.params[0]["connection_limit"]; ok {
+		t.Fatalf("params %v carry a connection_limit", ag.params[0])
+	}
+}

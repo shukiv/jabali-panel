@@ -110,6 +110,17 @@ func sslIssueDNS01Handler(ctx context.Context, params json.RawMessage) (any, err
 			Message: fmt.Sprintf("invalid email %q", p.Email),
 		}
 	}
+	// A shared certificate's own issue and renewal carry a wildcard SAN and
+	// must keep working; a request without one is a per-domain request.
+	hasWildcard := false
+	for _, san := range p.SANs {
+		hasWildcard = hasWildcard || strings.HasPrefix(san, "*.")
+	}
+	if !hasWildcard {
+		if reason := perDomainLineageRefusal(sslLERoot, p.CertName); reason != "" {
+			return nil, lineageRefusedError(p.CertName, reason)
+		}
+	}
 
 	authHook, cleanupHook := acmeDNSHooks(p.CertName)
 	result, err := issueDNS01(p.CertName, p.SANs, p.Email, p.Staging, authHook, cleanupHook)

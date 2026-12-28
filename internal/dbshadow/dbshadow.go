@@ -40,3 +40,20 @@ func PgadminUser(panelUsername string) (string, bool) {
 	}
 	return panelUsername + PgadminSuffix, true
 }
+
+// ScopedLoadPrefix starts the name of the durable per-database MariaDB account
+// the agent's scoped loader restores a dump as (jb_s_<database>).
+const ScopedLoadPrefix = "jb_s_"
+
+// ScopedLoadName matches a name ScopedLoadUser can return: the prefix and a
+// database name of 1 to 64 letters, digits, underscores or hyphens. It is the
+// rule the agent's scoped loader applies to its own account name; a panel
+// username may start with an underscore, so the name part may too.
+var ScopedLoadName = regexp.MustCompile(`^jb_s_[A-Za-z0-9_-]{1,64}$`)
+
+// ScopedLoadUser returns the scoped-load account name of a MariaDB database.
+// The agent derives the same name (scopedShadowUser); a test there pins the
+// two to one output.
+func ScopedLoadUser(dbName string) string {
+	return ScopedLoadPrefix + dbName
+}

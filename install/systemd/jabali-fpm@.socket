@@ -1,0 +1,43 @@
+# The account socket of jabali PHP pool %i: /run/php/jabali-%i/fpm.sock.
+#
+# systemd (pid 1) creates and holds the pool's sockets; the pool's php-fpm
+# master (jabali-fpm@%i.service, run as the pool's user) inherits them
+# (fpm-exec, fpm-listen-fds) and binds nothing itself. The sockets stay open
+# while the master restarts, so new connections wait in the queue.
+#
+# A pool uses this unit once the agent wrote
+# /etc/systemd/system/jabali-fpm@%i.service.d/sockets.conf, which lists it and
+# one jabali-fpm-site-%i-<id>.socket unit per site socket of the pool. Those
+# site units carry the same [Socket] settings as this one.
+#
+# Use %i, never %I: pool names contain "-".
+#
+# No [Install]: the service pulls this unit in (Sockets= adds Wants= and
+# After=), at boot too.
+[Unit]
+Description=PHP-FPM socket of jabali pool %i
+
+[Socket]
+# Makes /run/php/jabali-%i a root:www-data 0750 directory before the bind.
+ExecStartPre=/usr/local/libexec/jabali/fpm-sockdir %i
+ListenStream=/run/php/jabali-%i/fpm.sock
+# The name fpm-listen-fds maps to the socket path for php-fpm.
+FileDescriptorName=fpm.sock
+# Only nginx (the www-data user) connects. php-fpm inherits the descriptor
+# and needs no access to the path.
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0600
+# php-fpm's own listen.backlog default. systemd's default would let nginx
+# queue up to net.core.somaxconn connections on a pool whose master is down.
+Backlog=511
+RemoveOnStop=yes
+# Traffic on this socket starts the master only while it is not running, so
+# a pool that works triggers this unit at most once per master start, and the
+# service's own start limit (5 starts in 10 s) bounds those starts. 20 in
+# 10 s leaves room for restarts the agent asks for, and still ends a loop of
+# starts that do not stay up (the socket fails and stops listening) before it
+# keeps pid 1 busy. PollLimit (systemd's default, 15 events in 2 s) slows a
+# flood of connections down before this limit is reached.
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=20

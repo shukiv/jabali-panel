@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,8 +25,10 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -46,7 +49,8 @@ var snufScriptUsable = func(path string) bool {
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o005 == 0o005
 }
 
-const snufActiveRulesPath = "/etc/jabali/snuffleupagus/active.rules"
+// A var so tests can point it at a temp file.
+var snufActiveRulesPath = "/etc/jabali/snuffleupagus/active.rules"
 
 // Variables so tests can render from the repo bundle.
 var (
@@ -59,7 +63,37 @@ type SnuffleupagusReconciler struct {
 	Repo      repository.SnuffleupagusRepository
 	Agent     agent.AgentInterface
 	BundleDir string // empty uses the installed bundle paths
+
+	// Optional: with all three set, a pool that stayed on the old rules is
+	// marked on its row and the admin is told. Without them the failure is only
+	// logged by the agent.
+	Users  repository.UserRepository
+	Pools  repository.PHPPoolRepository
+	Notify SnuffleupagusNotifier
 }
+
+// SnuffleupagusNotifier is the part of the notification queue the reconciler uses.
+type SnuffleupagusNotifier interface {
+	Publish(ctx context.Context, env notifications.Envelope) (string, error)
+}
+
+// snufApplyResponse is the agent's snuffleupagus.apply_rules answer: the rules
+// file is written, Pools says which pool did or did not take the rules.
+type snufApplyResponse struct {
+	Sha256 string `json:"sha256"`
+	Failed int    `json:"failed"`
+	Pools  []struct {
+		Unit   string `json:"unit"`
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	} `json:"pools"`
+}
+
+const (
+	snufDetailMaxBytes = 200
+	snufNoticeMaxUnits = 10
+	snufRowErrorPrefix = "security rules not applied: "
+)
 
 // Reconcile renders the active rules file based on state + overrides.
 // No-op if the rendered SHA matches last_applied_sha256.
@@ -97,9 +131,10 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 	}
 	actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := r.Agent.Call(actx, "snuffleupagus.apply_rules", map[string]any{
+	raw, err := r.Agent.Call(actx, "snuffleupagus.apply_rules", map[string]any{
 		"body": string(rendered),
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("agent apply_rules: %w", err)
 	}
 
@@ -107,8 +142,108 @@ func (r *SnuffleupagusReconciler) Reconcile(ctx context.Context) error {
 	if err := r.Repo.UpdateState(ctx, state.Mode, &now, &sha); err != nil {
 		return fmt.Errorf("update state: %w", err)
 	}
+	// The file is written and the healthy pools have it. A pool that did not
+	// take it is marked and retried by the pool reconciler, not by pushing again.
+	r.reportFailedPools(ctx, raw)
 	return nil
 }
+
+// snufFirstLine is the first line of a failure detail, at most
+// snufDetailMaxBytes bytes.
+func snufFirstLine(detail string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(detail), "\n")
+	return textcut.Bytes(strings.TrimSpace(line), snufDetailMaxBytes)
+}
+
+// reportFailedPools marks the PHPPool row of each pool that stayed on the old
+// rules (status error, so the pool reconciler applies it again through the
+// config test gate) and publishes one notification for the push. A system pool
+// has no row: it is named in the notification only. Best effort.
+func (r *SnuffleupagusReconciler) reportFailedPools(ctx context.Context, raw json.RawMessage) {
+	var resp snufApplyResponse
+	if len(raw) == 0 || json.Unmarshal(raw, &resp) != nil {
+		return
+	}
+	var lines []string
+	failed := 0
+	for _, p := range resp.Pools {
+		if p.OK {
+			continue
+		}
+		failed++
+		detail := snufFirstLine(p.Detail)
+		slug := strings.TrimSuffix(strings.TrimPrefix(p.Unit, "jabali-fpm@"), ".service")
+		if poolSlugIsSystem(slug) {
+			lines = append(lines, "system pool "+slug+": "+snufRowErrorPrefix+detail)
+		} else {
+			lines = append(lines, p.Unit)
+			r.markPoolRows(ctx, slug, snufRowErrorPrefix+detail)
+		}
+	}
+	if failed == 0 || r.Notify == nil {
+		return
+	}
+	more := ""
+	if len(lines) > snufNoticeMaxUnits {
+		lines, more = lines[:snufNoticeMaxUnits], fmt.Sprintf(" (and %d more)", failed-snufNoticeMaxUnits)
+	}
+	_, _ = r.Notify.Publish(ctx, notifications.Envelope{
+		EventKind: "reconciler.error",
+		Severity:  "error",
+		Title:     fmt.Sprintf("PHP Defense rules not applied to %d PHP pool(s)", failed),
+		Body:      "These pools kept the old rules: " + strings.Join(lines, "; ") + more + ". The pool reconciler retries them; see the PHP pools page.",
+		Deeplink:  "/jabali-admin/php-pools",
+	})
+}
+
+// poolSlugIsSystem reports whether slug is a system pool (no PHPPool row).
+func poolSlugIsSystem(slug string) bool {
+	_, ok := snufSystemPools[slug]
+	return ok
+}
+
+var snufSystemPools = map[string]struct{}{"pma": {}}
+
+// markPoolRows sets status error and lastErr on the row of the pool slug names.
+// The slug grammar is <user>[-php<X.Y>][-s<ULID>]: the default pool (the user's
+// first row) has the bare user as slug, a versioned pool is the other row of that
+// version, and a dedicated master belongs to the row of its base slug.
+func (r *SnuffleupagusReconciler) markPoolRows(ctx context.Context, slug, lastErr string) {
+	if r.Users == nil || r.Pools == nil {
+		return
+	}
+	m := snufSlugRE.FindStringSubmatch(slug)
+	if m == nil {
+		return
+	}
+	user, err := r.Users.FindByUsername(ctx, m[1])
+	if err != nil || user == nil {
+		return
+	}
+	pools, err := r.Pools.ListByUserID(ctx, user.ID)
+	if err != nil || len(pools) == 0 {
+		return
+	}
+	row := &pools[0] // the default pool: slug == username
+	if m[2] != "" {
+		row = nil
+		for i := 1; i < len(pools); i++ {
+			if pools[i].PHPVersion == m[2] {
+				row = &pools[i]
+				break
+			}
+		}
+	}
+	if row == nil {
+		return
+	}
+	_ = r.Pools.SetStatus(ctx, row.ID, "error", &lastErr)
+}
+
+// snufSlugRE splits a pool slug into the user and the PHP version of a
+// versioned pool ("" for the default pool); the dedicated "-s<ULID>" tail is
+// dropped. Mirrors the agent's grammar (php_fpm_reap.go poolSlugRE).
+var snufSlugRE = regexp.MustCompile(`^([a-z][a-z0-9_]{0,31})(?:-php([0-9]+\.[0-9]+))?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
 
 // diskSHAMatches returns true if the file at path exists and its SHA256
 // hex matches expected. Any read error (missing file, permission denied)

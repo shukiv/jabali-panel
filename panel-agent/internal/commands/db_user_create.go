@@ -14,7 +14,7 @@ import (
 type dbUserCreateParams struct {
 	DBUserName string `json:"db_user_name"`
 	// Password is the plaintext for normal panel-driven creation.
-	Password   string `json:"password,omitempty"`
+	Password string `json:"password,omitempty"`
 	// PasswordHash is the mysql_native_password old-style hash
 	// (`*` + 40 hex). Set ONLY by the M35 migration importer when
 	// recreating the source-side MySQL user from a cpmove `mysql.sql`
@@ -26,11 +26,25 @@ type dbUserCreateParams struct {
 	// backup restore sets it (GH #1993): an existing account is not the
 	// restored row's to take over, whoever holds it.
 	CreateOnly bool `json:"create_only,omitempty"`
+	// ConnectionLimit, when > 0, is the account's MAX_USER_CONNECTIONS from
+	// its first moment. Absent: no limit is set here and the panel's
+	// connection-limit converger sets it.
+	ConnectionLimit int `json:"connection_limit,omitempty"`
+}
+
+// maxConnectionLimit is the highest connection limit any verb accepts.
+const maxConnectionLimit = 10000
+
+// mariaLimitClause is " WITH MAX_USER_CONNECTIONS n" for n > 0, else "".
+func mariaLimitClause(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" WITH MAX_USER_CONNECTIONS %d", n)
 }
 
 // nativePwdHashRe pins the supported hash format (mysql_native_password).
 var nativePwdHashRe = regexp.MustCompile(`^\*[0-9A-Fa-f]{40}$`)
-
 
 // dbUserCreateResponse is the output shape for db_user.create.
 type dbUserCreateResponse struct {
@@ -62,6 +76,12 @@ func dbUserCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 	if err := reservedDBUserRefusal(p.DBUserName); err != nil {
 		return nil, err
+	}
+	if err := reservedHelperSuffixRefusal(p.DBUserName); err != nil {
+		return nil, err
+	}
+	if p.ConnectionLimit < 0 || p.ConnectionLimit > maxConnectionLimit {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "connection_limit out of range"}
 	}
 
 	if (p.Password == "" && p.PasswordHash == "") || (p.Password != "" && p.PasswordHash != "") {
@@ -109,9 +129,10 @@ func dbUserCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		// harmless re-set in the freshly-created case.
 		sql = fmt.Sprintf(
 			"CREATE USER IF NOT EXISTS %[1]s@'localhost' IDENTIFIED BY PASSWORD '%[2]s'; "+
-				"ALTER USER %[1]s@'localhost' IDENTIFIED BY PASSWORD '%[2]s'",
+				"ALTER USER %[1]s@'localhost' IDENTIFIED BY PASSWORD '%[2]s'%[3]s",
 			escapedUsername,
 			p.PasswordHash,
+			mariaLimitClause(p.ConnectionLimit),
 		)
 	} else {
 		escapedPassword, perr := EscapeMariaDBLiteral(p.Password)
@@ -122,9 +143,10 @@ func dbUserCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 			}
 		}
 		sql = fmt.Sprintf(
-			"CREATE USER IF NOT EXISTS %s@'localhost' IDENTIFIED BY %s",
+			"CREATE USER IF NOT EXISTS %s@'localhost' IDENTIFIED BY %s%s",
 			escapedUsername,
 			escapedPassword,
+			mariaLimitClause(p.ConnectionLimit),
 		)
 	}
 
@@ -145,13 +167,13 @@ func dbUserCreateOnly(ctx context.Context, escapedUsername string, p dbUserCreat
 	var sql string
 	if p.PasswordHash != "" {
 		// Format validated by the caller: '*' + 40 hex.
-		sql = fmt.Sprintf("CREATE USER %s@'localhost' IDENTIFIED BY PASSWORD '%s'", escapedUsername, p.PasswordHash)
+		sql = fmt.Sprintf("CREATE USER %s@'localhost' IDENTIFIED BY PASSWORD '%s'%s", escapedUsername, p.PasswordHash, mariaLimitClause(p.ConnectionLimit))
 	} else {
 		escapedPassword, err := EscapeMariaDBLiteral(p.Password)
 		if err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid password"}
 		}
-		sql = fmt.Sprintf("CREATE USER %s@'localhost' IDENTIFIED BY %s", escapedUsername, escapedPassword)
+		sql = fmt.Sprintf("CREATE USER %s@'localhost' IDENTIFIED BY %s%s", escapedUsername, escapedPassword, mariaLimitClause(p.ConnectionLimit))
 	}
 	out, err := sqlOnStdin(ctx, sql, "mysql").CombinedOutput()
 	if err != nil {

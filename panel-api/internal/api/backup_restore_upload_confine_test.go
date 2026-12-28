@@ -68,6 +68,7 @@ func (r *ucApps) ListAll(context.Context) ([]*models.DockerApp, error) { return 
 func ucConfig() BackupHandlerConfig {
 	t, bob := "T", "B"
 	return BackupHandlerConfig{
+		Jobs:      &guardJobsRepo{},
 		Databases: &ucDBs{rows: []models.Database{{UserID: t, Name: "alice_wp"}, {UserID: bob, Name: "bob_shop"}}},
 		Domains:   &ucDomains{rows: []models.Domain{{UserID: t, Name: "alice.org"}, {UserID: bob, Name: "bob.org"}}},
 		DockerApps: &ucApps{rows: []*models.DockerApp{

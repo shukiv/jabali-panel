@@ -1,6 +1,9 @@
 package commands
 
 import (
+	"bytes"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -135,5 +138,71 @@ func TestSanitize_PanelStyleDumpUnchanged(t *testing.T) {
 	got := sanitize(t, in)
 	if got != in {
 		t.Errorf("panel-style dump was modified:\nwant:\n%s\ngot:\n%s", in, got)
+	}
+}
+
+func TestPsqlStream_RestrictFirstAndDumpPairDropped(t *testing.T) {
+	in, err := os.ReadFile("testdata/pg17_plain.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := streamPgPlainRestricted(bytes.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(out.String(), "\n")
+	if !regexp.MustCompile(`^\\restrict [0-9a-f]{32}\n$`).MatchString(lines[0]) {
+		t.Fatalf("first line = %q, want \\restrict and 32 hex", lines[0])
+	}
+	for _, l := range lines[1:] {
+		if strings.HasPrefix(l, `\restrict`) || strings.HasPrefix(l, `\unrestrict`) {
+			t.Errorf("a key line from the dump got through: %q", l)
+		}
+	}
+	got := out.String()
+	for _, want := range []string{"2\tback\\\\slash \\\\restrict x\n", "\n\\.\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stream lost %q", want)
+		}
+	}
+	// Apart from the key lines, the existing sanitizer's output is the rest.
+	var plain bytes.Buffer
+	if err := sanitizePgPlainDump(bytes.NewReader(in), &plain); err != nil {
+		t.Fatal(err)
+	}
+	var wantRest []string
+	for _, l := range strings.SplitAfter(plain.String(), "\n") {
+		if !strings.HasPrefix(l, `\restrict`) && !strings.HasPrefix(l, `\unrestrict`) {
+			wantRest = append(wantRest, l)
+		}
+	}
+	if strings.Join(lines[1:], "") != strings.Join(wantRest, "") {
+		t.Error("the stream differs from the sanitized dump beyond the key lines")
+	}
+	// A new key for every load.
+	var again bytes.Buffer
+	_ = streamPgPlainRestricted(bytes.NewReader(in), &again)
+	if strings.SplitN(again.String(), "\n", 2)[0] == strings.TrimSuffix(lines[0], "\n") {
+		t.Error("the key repeated")
+	}
+}
+
+func TestPsqlStream_LongLineAndCraftedLines(t *testing.T) {
+	long := strings.Repeat("x", 1<<20)
+	in := "SELECT '" + long + "';\n" +
+		`\unrestrict anything` + "\n" +
+		`\unrestrict` + "\n" +
+		"  \\restrict guess\n" +
+		"\\restrict\tguess\n" +
+		`\! id` + "\n" +
+		`\restrictive stays` + "\n"
+	var out bytes.Buffer
+	if err := streamPgPlainRestricted(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.SplitN(out.String(), "\n", 2)[1]
+	want := "SELECT '" + long + "';\n" + `\! id` + "\n" + `\restrictive stays` + "\n"
+	if body != want {
+		t.Errorf("body differs: got %d bytes, want %d", len(body), len(want))
 	}
 }

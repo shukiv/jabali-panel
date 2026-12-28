@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
 // userSliceRemoveParams is the input shape for user.slice.remove.
@@ -39,11 +40,11 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Validate username format: ^[a-z][a-z0-9_-]{0,31}$
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	// Validate username format: ^[a-z_][a-z0-9_-]{0,31}$
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
-			Message: fmt.Sprintf("invalid username %q: must match ^[a-z][a-z0-9_-]{0,31}$", p.Username),
+			Message: fmt.Sprintf("invalid username %q: must match ^[a-z_][a-z0-9_-]{0,31}$", p.Username),
 		}
 	}
 
@@ -63,11 +64,16 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 
-	// Stop FPM service (ignore "not loaded" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+	// An account that shares a system pool's name leaves that pool alone.
+	systemPool := accountguard.IsSystemFPMSlug(p.Username)
 
-	// Disable FPM service (ignore "not enabled" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "disable", fmt.Sprintf("jabali-fpm@%s.service", p.Username))
+	if !systemPool {
+		// Stop and disable the default pool's FPM master together with the
+		// sockets systemd holds for it, and remove their units: the slice stop
+		// below does not reach socket units, and traffic on a socket left
+		// listening would start the master again.
+		stopPoolUnits(ctx, runCmdFn, p.Username)
+	}
 
 	// JAB-263 phase D: cut any FTPS worker the pam_exec hook placed in this
 	// tenant's ftp-sessions leaf and remove the leaf, BEFORE stopping the slice.
@@ -77,15 +83,24 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 	killTenantFtpSessionLeaf(ctx, runCmdFn, p.Username)
 
 	// Stop slice unit (ignore "not loaded" errors)
-	_, _, _ = runCmdFn(ctx, "systemctl", "stop", fmt.Sprintf("jabali-user-%s.slice", p.Username))
+	_, _, _ = runCmdFn(ctx, "systemctl", "stop", agentwire.UserSliceName(p.Username))
+
+	legacySlice, hasLegacy := legacyUserSliceName(p.Username)
 
 	// Terminate the user's systemd --user session and all remaining processes
 	// (sd-pam, any shells). Without this userdel exits 8 ("user currently
 	// logged in") even after the FPM service is stopped.
 	_, _, _ = runCmdFn(ctx, "loginctl", "terminate-user", p.Username)
 
+	// The pre-escaping slice of a dash-named account. Stopping it also stops
+	// every slice nested under it (other accounts' legacy slices), so stop it
+	// only when it is idle; systemd drops an empty slice by itself anyway.
+	if hasLegacy && legacySliceIdle(ctx, runCmdFn, legacySlice) {
+		_, _, _ = runCmdFn(ctx, "systemctl", "stop", legacySlice)
+	}
+
 	// Remove unit files
-	sliceUnitPath := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice", p.Username))
+	sliceUnitPath := filepath.Join(root, agentwire.UserSliceName(p.Username))
 	fpmDropinDir := filepath.Join(root, fmt.Sprintf("jabali-fpm@%s.service.d", p.Username))
 	fpmDropinPath := filepath.Join(fpmDropinDir, "slice.conf")
 
@@ -100,10 +115,29 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 		return removed
 	}
 
+	sliceLimits := filepath.Join(sliceUnitPath+".d", "limits.conf")
 	sliceRemoved := remove(sliceUnitPath)
-	fpmDropinRemoved := remove(fpmDropinPath)
+	if remove(sliceLimits) {
+		sliceRemoved = true
+	}
+	removeEmptyDir(sliceUnitPath + ".d")
+	fpmDropinRemoved := false
+	if !systemPool {
+		fpmDropinRemoved = remove(fpmDropinPath)
+	}
 	if fpmDropinRemoved {
 		removeEmptyDir(fpmDropinDir)
+	}
+
+	// Legacy slice files, by exact name; the drop-in dir only when empty.
+	legacyRemoved := false
+	if hasLegacy {
+		legacyPath := filepath.Join(root, legacySlice)
+		legacyLimits := filepath.Join(legacyPath+".d", "limits.conf")
+		a := remove(legacyPath)
+		b := remove(legacyLimits)
+		legacyRemoved = a || b
+		removeEmptyDir(legacyPath + ".d")
 	}
 
 	// Remove login dropin if we resolved uid
@@ -125,7 +159,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 
 	// Determine if anything was removed. Nothing was absent when a file is
 	// still there because its removal failed.
-	removed := sliceRemoved || fpmDropinRemoved || loginDropinRemoved
+	removed := sliceRemoved || fpmDropinRemoved || loginDropinRemoved || legacyRemoved
 	alreadyAbsent := !removed && len(failed) == 0
 
 	resp := &userSliceRemoveResponse{
@@ -146,7 +180,7 @@ func userSliceRemoveHandler(ctx context.Context, params json.RawMessage) (any, e
 // next teardown retries.
 func killTenantFtpSessionLeaf(ctx context.Context, runCmdFn func(context.Context, string, ...string) ([]byte, []byte, error), username string) {
 	out, _, err := runCmdFn(ctx, "systemctl", "show",
-		fmt.Sprintf("jabali-user-%s.slice", username), "-p", "ControlGroup", "--value")
+		agentwire.UserSliceName(username), "-p", "ControlGroup", "--value")
 	if err != nil {
 		return
 	}

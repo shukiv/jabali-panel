@@ -1,6 +1,11 @@
 [Unit]
 Description=PHP-FPM master for jabali user %i
 After=network.target
+# A master that keeps failing ends in "failed" (5 starts in 60 s). Its socket
+# units then fail and RemoveOnStop removes the files, so nginx answers 502 at
+# once instead of waiting on a socket nothing serves.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 # Type=simple because php-fpm does NOT implement sd_notify (review F1).
@@ -19,11 +24,23 @@ ExecCondition=+/usr/bin/test -e /etc/jabali-panel/user-phpver/%i
 # system paths. Main ExecStart drops to User=<user> as set in drop-in.
 ExecStartPre=+/usr/local/libexec/jabali/fpm-pre-start %i
 ExecStart=/usr/local/libexec/jabali/fpm-exec %i
-# + prefix: runs as root so it can setfacl the tenant-owned socket (#430).
+# + prefix: runs as root so it can read the pool config; the script sets the
+# socket ACL as the pool's own user (#430).
 ExecStartPost=+/usr/local/libexec/jabali/fpm-post-start %i
 ExecReload=/bin/kill -USR2 $MAINPID
+# A stop is php-fpm's graceful stop: SIGQUIT to the master only, which lets
+# running requests finish (up to process_control_timeout, 10 s) and then
+# ends its workers. Other processes in the unit (a sendmail started from PHP)
+# get no SIGQUIT; whatever is left after the stop gets SIGKILL. A pool whose
+# sockets systemd holds keeps them open meanwhile, so new connections wait.
+KillMode=mixed
+KillSignal=SIGQUIT
+TimeoutStopSec=30s
 Restart=on-failure
 RestartSec=5s
+# Each account's PHP gets its own /tmp and /var/tmp. The "+" helper scripts
+# above run outside this namespace and use neither.
+PrivateTmp=yes
 
 # User/Group/Slice are NOT set here — per-instance drop-ins at
 # /etc/systemd/system/jabali-fpm@<user>.service.d/slice.conf (written

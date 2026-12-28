@@ -114,7 +114,7 @@ func (r *Reconciler) reconcileMailCertificates(ctx context.Context) {
 // mailCertRenewWindow: renew when <30d to expiry. Matches the panel-
 // cert reconciler's window so operators only have to remember one
 // number.
-const mailCertRenewWindow = 30 * 24 * time.Hour
+const mailCertRenewWindow = models.MailCertRenewWindow
 
 // mailCertNewOrderSoftCap — gate the reconciler from dispatching
 // first-issuance attempts past this number in any rolling 7d window.
@@ -229,6 +229,15 @@ func (r *Reconciler) reconcileOneMailCert(ctx context.Context, row *models.MailC
 		expiresAt, _ := time.Parse(time.RFC3339, resp.ExpiresAt)
 		if err := r.mailCerts.MarkIssued(ctx, row.ID, resp.LineagePath, issuedAt, expiresAt); err != nil {
 			r.log.Warn("mail-cert MarkIssued failed", "id", row.ID, "error", err)
+			return
+		}
+		if resp.Detail != "" {
+			// On disk but the deploy hook failed: stay issued and show why.
+			// The agent retries the hook on the next reissue.
+			if err := r.mailCerts.UpdateStatus(ctx, row.ID, models.MailCertStatusIssued, &resp.Detail); err != nil {
+				r.log.Warn("mail-cert last_error update failed", "id", row.ID, "error", err)
+			}
+			r.log.Warn("mail-cert issued but deploy hook failed", "id", row.ID, "domain", domainName, "detail", resp.Detail)
 			return
 		}
 		r.log.Info("mail-cert issued", "id", row.ID, "domain", domainName, "expires_at", expiresAt)

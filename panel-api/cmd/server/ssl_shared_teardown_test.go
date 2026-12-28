@@ -47,6 +47,11 @@ func TestSharedCertTeardown_SourceAware(t *testing.T) {
 				if _, hasID := params["id"]; hasID {
 					t.Fatal("ACME revoke must not send an id param")
 				}
+				// The agent refuses a wildcard lineage unless the caller says it is
+				// a shared certificate's own.
+				if params["shared"] != true {
+					t.Fatalf("shared = %v, want true", params["shared"])
+				}
 			} else {
 				if params["id"] != tc.cert.ID {
 					t.Fatalf("id = %v, want %q", params["id"], tc.cert.ID)

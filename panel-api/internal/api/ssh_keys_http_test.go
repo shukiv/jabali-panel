@@ -132,3 +132,53 @@ func TestSSHKeysHTTP_Delete_OtherUsersKey_404(t *testing.T) {
 	require.Contains(t, w.Body.String(), "key_not_found")
 	require.Len(t, repo.keys, 1, "another user's key must survive")
 }
+
+// A reseller acting as a customer cannot add or remove the customer's SSH
+// keys (the key would outlive the act-as grant); an admin acting as a tenant
+// and the tenant itself keep access.
+func TestSSHKeysHTTP_ActAs(t *testing.T) {
+	reseller := &auth.AccessClaims{UserID: "cust", ImpersonatedBy: "rs1"}
+	admin := &auth.AccessClaims{UserID: "cust", ImpersonatedBy: "ad1", ImpersonatorIsAdmin: true}
+	owner := &auth.AccessClaims{UserID: "cust"}
+	cases := []struct {
+		name       string
+		claims     *auth.AccessClaims
+		method     string
+		path       string
+		wantStatus int
+		wantErr    string
+	}{
+		{"reseller create", reseller, http.MethodPost, "/api/v1/ssh-keys", http.StatusForbidden, "act_as_cannot_manage_ssh_keys"},
+		{"reseller delete", reseller, http.MethodDelete, "/api/v1/ssh-keys/k1", http.StatusForbidden, "act_as_cannot_manage_ssh_keys"},
+		{"reseller list", reseller, http.MethodGet, "/api/v1/ssh-keys", http.StatusOK, ""},
+		{"admin create", admin, http.MethodPost, "/api/v1/ssh-keys", http.StatusCreated, ""},
+		{"admin delete", admin, http.MethodDelete, "/api/v1/ssh-keys/k1", http.StatusNoContent, ""},
+		{"owner create", owner, http.MethodPost, "/api/v1/ssh-keys", http.StatusCreated, ""},
+		{"owner delete", owner, http.MethodDelete, "/api/v1/ssh-keys/k1", http.StatusNoContent, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			repo := &mockSSHKeyRepository{keys: map[string]*models.SSHKey{
+				"k1": {ID: "k1", UserID: "cust", Name: "existing", Fingerprint: "SHA256:existing"},
+			}}
+			r := gin.New()
+			v1 := r.Group("/api/v1")
+			v1.Use(func(c *gin.Context) { ginctx.SetClaims(c, tc.claims); c.Next() })
+			RegisterSSHKeysRoutes(v1, SSHKeysHandlerConfig{
+				SSHKeys:    repo,
+				Reconciler: &mockSSHKeyReconciler{},
+				Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			w := sshRaw(r, tc.method, tc.path, `{"name":"laptop","public_key":"`+validSSHKey+`"}`)
+			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
+			if tc.wantErr != "" {
+				var got map[string]any
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+				require.Equal(t, tc.wantErr, got["error"])
+				require.Len(t, repo.keys, 1, "key set unchanged during act-as")
+				require.Contains(t, repo.keys, "k1")
+			}
+		})
+	}
+}

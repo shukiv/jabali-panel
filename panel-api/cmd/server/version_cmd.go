@@ -52,7 +52,7 @@ Reports:
   binary           os.Executable() of this process
   vcs.revision     fallback to debug.ReadBuildInfo when ldflags absent
   repo_head        git rev-parse HEAD in /opt/jabali-panel (when readable)
-  last_built_sha   /var/lib/jabali-panel/last-built-sha (set by jabali update)
+  last_built_sha   /var/lib/jabali-build/last-built-sha (set by jabali update)
 
 Use --json for machine-readable output.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {

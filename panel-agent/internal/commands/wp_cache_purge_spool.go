@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/user"
@@ -73,7 +74,7 @@ func StartWpCachePurgeWatcher(ctx context.Context, log *slog.Logger) {
 			if err := ctx.Err(); err != nil {
 				return
 			}
-			runWpPurgeTick(ctx, log)
+			runWpPurgeTickRecover(ctx, log)
 			select {
 			case <-ctx.Done():
 				return
@@ -81,6 +82,17 @@ func StartWpCachePurgeWatcher(ctx context.Context, log *slog.Logger) {
 			}
 		}
 	}()
+}
+
+// runWpPurgeTickRecover runs one tick and turns a panic into a log line, so one
+// bad tick cannot end auto-purge until the agent restarts.
+func runWpPurgeTickRecover(ctx context.Context, log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.ErrorContext(ctx, "wp-purge: tick panicked, continuing at the next interval", "panic", fmt.Sprint(r))
+		}
+	}()
+	runWpPurgeTick(ctx, log)
 }
 
 func runWpPurgeTick(ctx context.Context, log *slog.Logger) {
@@ -201,8 +213,17 @@ type wpPurgeItem struct {
 // coalesceAndPurge removes it after the grouped purge. A var so the fairness
 // test can stub it.
 var collectWpPurgeFile = func(path string, log *slog.Logger) *wpPurgeItem {
-	fi, err := os.Stat(path)
-	if err != nil || fi.Size() == 0 || fi.Size() > wpPurgeMaxFileBytes {
+	// Open once and judge the descriptor: a path checked and then opened again
+	// can be swapped for a link or a FIFO in between. No-follow plus non-blocking
+	// means a swapped-in link or FIFO fails or is refused instead of blocking.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		_ = os.Remove(path)
+		return nil
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > wpPurgeMaxFileBytes {
 		_ = os.Remove(path)
 		return nil
 	}
@@ -218,8 +239,8 @@ var collectWpPurgeFile = func(path string, log *slog.Logger) *wpPurgeItem {
 		_ = os.Remove(path)
 		return nil
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(f, wpPurgeMaxFileBytes+1))
+	if err != nil || len(raw) > wpPurgeMaxFileBytes {
 		_ = os.Remove(path)
 		return nil
 	}

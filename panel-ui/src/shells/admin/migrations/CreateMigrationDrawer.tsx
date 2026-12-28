@@ -3,7 +3,7 @@
 // Step 2+: source-specific drive steps (upload / pull / import) — no CLI needed.
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Card, Space, Steps, Tabs, Typography, Upload } from "antd";
+import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Card, Modal, Space, Steps, Tabs, Typography, Upload } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import type { FormInstance } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,7 @@ type ImportInput = {
   target_email: string;
   target_password: string;
   target_package_id: string;
+  adopt_existing_user?: boolean;
 };
 
 // 'done' is shared terminal step for all flows
@@ -371,6 +372,10 @@ function ImportStep({ jobId, onDone }: { jobId: string; onDone: () => void }) {
   // quick-create drawer too (not just the wizard). Off by default.
   const [preservePasswords, setPreservePasswords] = useState(false);
 
+  // The server refuses an existing destination account unless the admin
+  // confirms it; the confirm re-sends the request with adopt_existing_user.
+  const [adoptPending, setAdoptPending] = useState<{ vals: ImportInput; account: string } | null>(null);
+
   const mut = useMutation({
     mutationFn: async (vals: ImportInput) => {
       // Only write a plan when preserving — otherwise leave the job plan-less so
@@ -389,10 +394,14 @@ function ImportStep({ jobId, onDone }: { jobId: string; onDone: () => void }) {
       feedback.message.success("Import started — running in the background");
       onDone();
     },
-    onError: (err: unknown) => {
-      const detail = (err as { response?: { data?: { detail?: string } } })
-        ?.response?.data?.detail;
-      feedback.message.error(detail ?? "Failed to start import");
+    onError: (err: unknown, vals: ImportInput) => {
+      const body = (err as { response?: { data?: { error?: string; account?: string; detail?: string } } })
+        ?.response?.data;
+      if (body?.error === "target_user_exists") {
+        setAdoptPending({ vals, account: body.account ?? vals.target_user });
+        return;
+      }
+      feedback.message.error(body?.detail ?? "Failed to start import");
     },
   });
 
@@ -439,6 +448,23 @@ function ImportStep({ jobId, onDone }: { jobId: string; onDone: () => void }) {
       <Button type="primary" htmlType="submit" loading={mut.isPending}>
         Start import
       </Button>
+      <Modal
+        title="Import into an existing account?"
+        open={adoptPending !== null}
+        onCancel={() => setAdoptPending(null)}
+        onOk={() => {
+          if (adoptPending) void mut.mutateAsync({ ...adoptPending.vals, adopt_existing_user: true });
+          setAdoptPending(null);
+        }}
+        okText="Import into this account"
+        okButtonProps={{ danger: true }}
+      >
+        <Typography.Paragraph>
+          The account <Typography.Text strong>{adoptPending?.account}</Typography.Text> already
+          exists and this migration did not create it. Importing will write the migrated
+          sites, databases and mail into it. The confirmation is audited.
+        </Typography.Paragraph>
+      </Modal>
     </Form>
   );
 }

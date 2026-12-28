@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,4 +151,26 @@ func TestTickOnce_StandbyIsInert(t *testing.T) {
 		}
 	}()
 	f.tickOnce(context.Background())
+}
+
+// An account backup whose mail stage was skipped or partly exported is
+// reported by the agent as a failed "mail" stage: the job is partial and the
+// error text names mail.
+func TestCheckOne_MailStageReported_MarksPartial(t *testing.T) {
+	reply := `{"manifest_found":true,"bytes_added":1500000,"bytes_total":1500000,` +
+		`"failed_stages":["mail"],"warnings":["mail: mailbox_export_failed: bob@example.org: 1 folder(s) not fully exported"],` +
+		`"snapshots":[{"id":"snapM","tags":["stage=manifest"]}]}`
+	f, jobs := newTestFinalizer(reply)
+
+	f.checkOne(context.Background(), runningJob())
+
+	if jobs.gotStatus != models.BackupJobStatusPartial {
+		t.Fatalf("status = %q, want partial", jobs.gotStatus)
+	}
+	if !strings.Contains(jobs.gotErrText, "mail") {
+		t.Errorf("error text %q should name mail", jobs.gotErrText)
+	}
+	if !strings.Contains(string(jobs.gotWarnings), "bob@example.org") {
+		t.Errorf("warnings %q should name the mailbox", jobs.gotWarnings)
+	}
 }

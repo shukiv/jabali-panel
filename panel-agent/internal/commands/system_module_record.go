@@ -24,8 +24,9 @@ import (
 // installShPath directly) so tests can point it at a stub.
 var moduleInstallScript = installShPath
 
-// moduleInstallStateDir holds one <key>.json record per module.
-var moduleInstallStateDir = "/var/lib/jabali-panel/module-install"
+// moduleInstallStateDir holds root's <key>.json records per module. The panel
+// reads them only through the system.module.status RPC.
+var moduleInstallStateDir = "/var/lib/jabali/module-install"
 
 // moduleInstallSummaryMax caps the reason shown in the panel.
 const moduleInstallSummaryMax = 400

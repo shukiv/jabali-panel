@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
@@ -52,8 +53,7 @@ const (
 )
 
 var (
-	uploadIDRE              = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
-	restoreTargetUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	uploadIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
 )
 
 func restoreUploadAdminTag(userID string) string {
@@ -168,7 +168,7 @@ func (h *backupHandler) restoreUploadChunk(c *gin.Context) {
 		return
 	}
 
-	written, status, errBody := appendRestoreChunk(path, offset, c.Request.Body)
+	written, status, errBody := appendRestoreChunk(path, offset, maxRestoreUploadBytes, c.Request.ContentLength, c.Request.Body)
 	if status != 0 {
 		c.JSON(status, errBody)
 		return
@@ -281,7 +281,7 @@ func (h *backupHandler) restoreUploadApply(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if !restoreTargetUsernameRE.MatchString(req.TargetUsername) {
+	if !agentwire.IsAccountUsername(req.TargetUsername) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_target_username"})
 		return
 	}
@@ -328,6 +328,11 @@ func (h *backupHandler) restoreUploadApply(c *gin.Context) {
 		userCreated = true
 	}
 
+	// One restore into an account at a time, a snapshot restore included.
+	done, ok := claimUploadRestore(c, h.cfg.Jobs, h.cfg.logErr, target.ID, "a restore into this account is already queued or running")
+	if !ok {
+		return
+	}
 	c.Set("audit_target", req.TargetUsername)
 	c.Set("audit_target_type", "user")
 	evictStaleRestoreUploads(adminID) // reap abandoned partials + old markers
@@ -336,7 +341,7 @@ func (h *backupHandler) restoreUploadApply(c *gin.Context) {
 	writeRestoreUploadOutcome(outcomePath, "restoring", nil, nil, "")
 	skips := preflight.skips
 	skips.certificates = !req.KeepCertificates
-	go h.runUploadRestore(uploadRestoreArgs{
+	args := uploadRestoreArgs{
 		path:        path,
 		outcomePath: outcomePath,
 		username:    req.TargetUsername,
@@ -345,7 +350,11 @@ func (h *backupHandler) restoreUploadApply(c *gin.Context) {
 		userCreated: userCreated,
 		overwrite:   req.Overwrite,
 		skips:       skips,
-	})
+	}
+	go func() {
+		defer done()
+		h.runUploadRestore(args)
+	}()
 
 	c.JSON(http.StatusAccepted, gin.H{"status": "restoring", "upload_id": req.UploadID, "user_created": userCreated})
 }

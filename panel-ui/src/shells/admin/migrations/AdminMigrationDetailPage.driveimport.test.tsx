@@ -99,4 +99,28 @@ describe("DriveCard SSH import — preserve passwords (GH #633/#634)", () => {
       expect.objectContaining({ target_user: "notary" }),
     );
   });
+
+  it("asks before importing into an existing account and only then sends adopt_existing_user", async () => {
+    mocked.post
+      .mockReset()
+      .mockRejectedValueOnce({
+        message: "conflict",
+        response: { data: { error: "target_user_exists", account: "notary" } },
+      })
+      .mockResolvedValue({ data: { unit: "unit.service" } });
+    renderDrive();
+    await openImportAndSetUser();
+    fireEvent.click(screen.getByRole("button", { name: "Run import" }));
+
+    // the first request carries no adopt flag; the confirm names the account
+    expect(await screen.findByText("Import into an existing account?")).toBeTruthy();
+    expect(mocked.post).toHaveBeenCalledTimes(1);
+    expect(mocked.post.mock.calls[0][1]).not.toHaveProperty("adopt_existing_user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Import into this account" }));
+    await waitFor(() => expect(mocked.post).toHaveBeenCalledTimes(2));
+    expect(mocked.post.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ target_user: "notary", adopt_existing_user: true }),
+    );
+  });
 });

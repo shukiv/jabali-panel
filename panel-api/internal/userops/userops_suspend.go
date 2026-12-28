@@ -82,7 +82,7 @@ func kratosStateWarning(ctx context.Context, d Deps, identityID, state string, i
 //  2. Kratos identity -> inactive + invalidate cached whoami (best-effort).
 //  3. disable every owned domain.
 //  4. stop the tenant's Docker apps (best-effort).
-//  5. agent user.suspend — OS: drop from jabali-sftp group + lock password.
+//  5. agent user.suspend — OS: join jabali-ssh-deny (sshd refuses it) + lock password + end sessions.
 //  6. flush Stalwart's login cache, so the mailboxes leave webmail at once.
 //
 // Refusing to suspend an admin is the CALLER's responsibility. Steps 2-6 are

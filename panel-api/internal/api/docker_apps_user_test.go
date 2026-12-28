@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -710,3 +712,149 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
 func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
+
+// A tenant install carrying a memory or cpu value outside the accepted shapes
+// must be refused 400 invalid_resources before anything is persisted or
+// dispatched. The fixture is complete (user, package, domains, alias repo), so
+// without the check the request runs on to the alias guard and answers 409:
+// the 400 assertion is what fails, not a nil dereference.
+func TestTenantDocker_Install_RejectsInvalidResources400(t *testing.T) {
+	for _, body := range []string{
+		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"memory_limit\":\"512m\\nx: y\"}",
+		"{\"slug\":\"tdemo\",\"name\":\"x\",\"domain\":\"x.example.com\",\"cpu_limit\":\"0\"}",
+	} {
+		repo := &fakeDockerRepo{}
+		mock := agent.NewMockClient()
+		cfg := UserDockerAppHandlerConfig{
+			Repo:             repo,
+			Catalog:          tenantCatalog(t),
+			Agent:            mock,
+			Users:            &fakeUserRepo{user: &models.User{ID: "u1", Username: uname("alice"), PackageID: uname("p1")}},
+			Packages:         &fakePkgRepo{pkg: &models.HostingPackage{ID: "p1", MaxDockerApps: 5}},
+			Domains:          &fakeDomainRepo{},
+			WebDomainAliases: aliasTestAliases{taken: map[string]bool{"x.example.com": true}},
+		}
+		rec := post(tenantRouter(t, cfg, true), body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_resources") {
+			t.Fatalf("%s: want 400 invalid_resources, got %d %s", body, rec.Code, rec.Body.String())
+		}
+		if repo.count != 0 || len(repo.owned) != 0 || len(mock.Calls()) != 0 {
+			t.Fatalf("%s: nothing may be persisted or dispatched (agent calls %d)", body, len(mock.Calls()))
+		}
+	}
+}
+
+// blockingLogsAgent holds every docker_app.logs call until release is closed.
+type blockingLogsAgent struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a *blockingLogsAgent) Call(ctx context.Context, command string, params any) (json.RawMessage, error) {
+	a.started <- struct{}{}
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return json.RawMessage(`{"slug":"tdemo","logs":"ok"}`), nil
+}
+
+func TestTenantDocker_LogsAtMostTwoInFlightPerUser(t *testing.T) {
+	ag := &blockingLogsAgent{started: make(chan struct{}, 8), release: make(chan struct{})}
+	cfg := dockerCgroupCfg(t, nil, models.DockerAppStatusRunning)
+	cfg.Agent = ag
+	r := tenantRouter(t, cfg, true)
+
+	get := func() int {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/docker-apps/a1/logs", nil))
+		if rec.Code == http.StatusTooManyRequests && !strings.Contains(rec.Body.String(), "too_many_requests") {
+			t.Errorf("429 body = %s", rec.Body.String())
+		}
+		return rec.Code
+	}
+	codes := make(chan int, 4)
+	for i := 0; i < 2; i++ {
+		go func() { codes <- get() }()
+		<-ag.started
+	}
+	if got := get(); got != http.StatusTooManyRequests {
+		t.Fatalf("third concurrent call = %d, want 429", got)
+	}
+	close(ag.release)
+	for i := 0; i < 2; i++ {
+		if c := <-codes; c != http.StatusOK {
+			t.Fatalf("held call = %d, want 200", c)
+		}
+	}
+	if got := get(); got != http.StatusOK {
+		t.Fatalf("call after the others finished = %d, want 200", got)
+	}
+}
+
+func TestTenantDocker_LogsServerWideCap(t *testing.T) {
+	ag := &blockingLogsAgent{started: make(chan struct{}, 16), release: make(chan struct{})}
+	cfg := dockerCgroupCfg(t, nil, models.DockerAppStatusRunning)
+	cfg.Agent = ag
+	cfg.TenantFlagPath = filepath.Join(t.TempDir(), "flag")
+	if err := os.WriteFile(cfg.TenantFlagPath, []byte("on"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	v1 := r.Group("/api/v1")
+	v1.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: c.GetHeader("X-Test-User")})
+		c.Next()
+	})
+	RegisterUserDockerAppRoutes(v1, cfg)
+
+	get := func(user string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/docker-apps/a1/logs", nil)
+		req.Header.Set("X-Test-User", user)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	held := make(chan int, 8)
+	for i := 0; i < 6; i++ {
+		user := fmt.Sprintf("user-%d", i)
+		go func() { held <- get(user).Code }()
+		<-ag.started
+	}
+
+	// A 7th user is refused. On a semaphore without a server-wide cap the
+	// call reaches the agent instead, which the select below reports.
+	seventh := make(chan *httptest.ResponseRecorder, 1)
+	go func() { seventh <- get("user-6") }()
+	select {
+	case rec := <-seventh:
+		if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "too many log requests are running") {
+			t.Fatalf("7th user = %d %s, want 429 with the server-wide detail", rec.Code, rec.Body.String())
+		}
+	case <-ag.started:
+		close(ag.release)
+		t.Fatal("7th user's call reached the agent: no server-wide cap")
+	case <-time.After(5 * time.Second):
+		t.Fatal("7th user's call neither refused nor started")
+	}
+
+	// Letting one call finish frees a server slot.
+	ag.release <- struct{}{}
+	if c := <-held; c != http.StatusOK {
+		t.Fatalf("released call = %d, want 200", c)
+	}
+	eighth := make(chan int, 1)
+	go func() { eighth <- get("user-6").Code }()
+	<-ag.started
+	close(ag.release)
+	if c := <-eighth; c != http.StatusOK {
+		t.Fatalf("7th user after a release = %d, want 200", c)
+	}
+	for i := 0; i < 5; i++ {
+		if c := <-held; c != http.StatusOK {
+			t.Fatalf("held call = %d, want 200", c)
+		}
+	}
+}

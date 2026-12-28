@@ -112,7 +112,7 @@ func TestStreamBackupArtifact_DownloadName(t *testing.T) {
 	} {
 		c, w := newGateCtx()
 		job := &models.BackupJob{ID: "01JOBNAME", Status: models.BackupJobStatusSucceeded, SnapshotID: "snap1"}
-		streamBackupArtifact(c, &materializeAgent{path: dir}, job, tc.base, nil, noopLogErr)
+		streamBackupArtifact(c, &materializeAgent{path: dir}, job, tc.base, nil, false, noopLogErr)
 		cd := w.Header().Get("Content-Disposition")
 		if w.Code != 200 || !strings.Contains(cd, `filename="`+tc.want) {
 			t.Fatalf("base %q: code %d, Content-Disposition %q, want a filename starting %q", tc.base, w.Code, cd, tc.want)
@@ -138,7 +138,7 @@ func TestStreamBackupArtifact_DownloadNameWithoutZstd(t *testing.T) {
 	}
 	c, w := newGateCtx()
 	job := &models.BackupJob{ID: "01JOBNAME", Status: models.BackupJobStatusSucceeded, SnapshotID: "snap1"}
-	streamBackupArtifact(c, &materializeAgent{path: dir}, job, "backup_alice_2026-10-11_0430", nil, noopLogErr)
+	streamBackupArtifact(c, &materializeAgent{path: dir}, job, "backup_alice_2026-10-11_0430", nil, false, noopLogErr)
 	cd := w.Header().Get("Content-Disposition")
 	if w.Code != 200 || !strings.Contains(cd, `filename="backup_alice_2026-10-11_0430.tar"`) {
 		t.Fatalf("code %d, Content-Disposition %q, want backup_alice_2026-10-11_0430.tar", w.Code, cd)

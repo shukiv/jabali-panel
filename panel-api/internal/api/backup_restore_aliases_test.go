@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -18,7 +20,7 @@ func raCheck() func(context.Context, *models.Domain, string) (string, error) {
 	return RestoreAliasCheck(
 		rdcDomains{"other.com": {ID: "d-o", Name: "other.com", UserID: "u-other"}},
 		rdcAliases{"aliased.com": {ID: "a1", DomainID: "d-x", Hostname: "aliased.com"}},
-		rdcSettings{},
+		rdcSettings{}, rdcShared{},
 	)
 }
 
@@ -44,6 +46,7 @@ func TestRestoreAliasCheck_RefusesWhatTheAliasPageRefuses(t *testing.T) {
 		{"a domain without web", noWeb, "shop.example.net", "web hosting disabled"},
 		{"the panel's hostname", rdcRow("site.org"), "panel.example.net", "reserved by the panel"},
 		{"another domain", rdcRow("site.org"), "other.com", "already a domain on this server"},
+		{"another account's subdomain", rdcRow("site.org"), "x.other.com", "another account's domain"},
 		{"another domain's mail name", rdcRow("site.org"), "mail.other.com", "reserved mail/web name for the domain other.com"},
 		{"another alias", rdcRow("site.org"), "aliased.com", "already an alias"},
 	} {
@@ -56,6 +59,42 @@ func TestRestoreAliasCheck_RefusesWhatTheAliasPageRefuses(t *testing.T) {
 	}
 }
 
+// aliasNoSharedCerts is a shared-certificate store with no certificates: the
+// restore checks need one wired, and none of this file's names sit on one.
+type aliasNoSharedCerts struct {
+	repository.SharedCertificateRepository
+}
+
+func (aliasNoSharedCerts) ListAll(context.Context) ([]models.SharedCertificate, error) {
+	return nil, nil
+}
+
+func TestRestoreAliasApply_TenantSuffix(t *testing.T) {
+	domains := aliasSuffixDomains()
+	dom := domains.byID
+	aliases := &aliasOwnershipAliases{}
+	aliases.WebDomainAliasRepository = aliasListFake{}
+	h := &backupHandler{cfg: BackupHandlerConfig{
+		Users:            stubBackupUsers{u: &models.User{ID: dom.UserID}},
+		Domains:          domains,
+		WebDomainAliases: aliases,
+		ServerSettings:   aliasTestSettings{},
+		SharedCerts:      aliasNoSharedCerts{},
+	}}
+	meta := &internalbackup.AccountMetadata{
+		User: internalbackup.MetadataUser{ID: dom.UserID},
+		Domains: []internalbackup.MetadataDomain{{
+			ID: dom.ID, Name: dom.Name,
+			Aliases: []internalbackup.MetadataDomainAlias{{Hostname: "x.other.test"}},
+		}},
+	}
+	result := backupmetadata.Apply(context.Background(), meta, h.restoreMetadataDeps(nil))
+	const want = "alias x.other.test not restored: that hostname is under, or contains, another account's domain"
+	if len(aliases.created) != 0 || len(result.Errors) != 1 || !strings.Contains(result.Errors[0], want) {
+		t.Fatalf("created %d aliases, errors %v, want only a suffix refusal", len(aliases.created), result.Errors)
+	}
+}
+
 // Any store missing refuses: an unwired guard would find no conflict, and
 // without the settings the panel's hostname would pass.
 func TestRestoreAliasCheck_UnwiredRefuses(t *testing.T) {
@@ -65,10 +104,10 @@ func TestRestoreAliasCheck_UnwiredRefuses(t *testing.T) {
 		check func(context.Context, *models.Domain, string) (string, error)
 		host  string
 	}{
-		{"nothing", RestoreAliasCheck(nil, nil, nil), "shop.example.net"},
-		{"no domains", RestoreAliasCheck(nil, als, set), "shop.example.net"},
-		{"no alias store", RestoreAliasCheck(doms, nil, set), "shop.example.net"},
-		{"no settings", RestoreAliasCheck(doms, als, nil), "panel.example.net"},
+		{"nothing", RestoreAliasCheck(nil, nil, nil, nil), "shop.example.net"},
+		{"no domains", RestoreAliasCheck(nil, als, set, rdcShared{}), "shop.example.net"},
+		{"no alias store", RestoreAliasCheck(doms, nil, set, rdcShared{}), "shop.example.net"},
+		{"no settings", RestoreAliasCheck(doms, als, nil, rdcShared{}), "panel.example.net"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if host, err := tc.check(context.Background(), rdcRow("site.org"), tc.host); err == nil {

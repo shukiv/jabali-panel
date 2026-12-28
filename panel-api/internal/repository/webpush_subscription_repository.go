@@ -56,15 +56,36 @@ func NewWebPushSubscriptionRepository(db *gorm.DB) WebPushSubscriptionRepository
 	return &webPushSubscriptionRepo{db: db}
 }
 
+// ErrEndpointInUse is returned by Upsert when the endpoint is already enrolled
+// by another account. The existing row is left unchanged.
+var ErrEndpointInUse = errors.New("web push endpoint already enrolled by another account")
+
+// Upsert never reassigns user_id: on an endpoint conflict the keys are
+// refreshed only when the existing row belongs to sub.UserID, and a row owned
+// by another account yields ErrEndpointInUse.
 func (r *webPushSubscriptionRepo) Upsert(ctx context.Context, sub *models.WebPushSubscription) error {
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "endpoint"}},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"user_id", "p256dh", "auth", "user_agent", "last_used_at",
-			}),
-		}).
+	cols := []string{"p256dh", "auth", "user_agent", "last_used_at"}
+	set := make(clause.Set, len(cols))
+	for i, col := range cols {
+		set[i] = clause.Assignment{
+			Column: clause.Column{Name: col},
+			Value:  gorm.Expr("IF(`user_id` = ?, VALUES(`"+col+"`), `"+col+"`)", sub.UserID),
+		}
+	}
+	err := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "endpoint"}}, DoUpdates: set}).
 		Create(sub).Error
+	if err != nil {
+		return err
+	}
+	owner, err := r.FindByEndpoint(ctx, sub.Endpoint)
+	if err != nil {
+		return err
+	}
+	if owner.UserID != sub.UserID {
+		return ErrEndpointInUse
+	}
+	return nil
 }
 
 func (r *webPushSubscriptionRepo) FindByID(ctx context.Context, id string) (*models.WebPushSubscription, error) {

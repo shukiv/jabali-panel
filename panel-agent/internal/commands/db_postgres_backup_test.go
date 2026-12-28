@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -26,9 +31,6 @@ func TestDBPgBackupHandler(t *testing.T) {
 		{"invalid: contains space", dbPgBackupParams{DBName: "alice wp"}, agentwire.CodeInvalidArgument},
 		{"invalid: contains quote", dbPgBackupParams{DBName: "alice'wp"}, agentwire.CodeInvalidArgument},
 		{"invalid: contains backslash", dbPgBackupParams{DBName: `alice\wp`}, agentwire.CodeInvalidArgument},
-		{"invalid: path not under staging", dbPgBackupParams{DBName: "alice", Path: "/tmp/x.sql"}, agentwire.CodeInvalidArgument},
-		{"invalid: old backups dir rejected", dbPgBackupParams{DBName: "alice", Path: "/var/lib/jabali/backups/x.sql"}, agentwire.CodeInvalidArgument},
-		{"invalid: directory traversal", dbPgBackupParams{DBName: "alice", Path: dbBackupStagingDir + "/../../etc/passwd"}, agentwire.CodeInvalidArgument},
 	}
 
 	for _, tt := range tests {
@@ -43,6 +45,61 @@ func TestDBPgBackupHandler(t *testing.T) {
 				t.Errorf("code = %q, want %q", ae.Code, tt.wantCode)
 			}
 		})
+	}
+}
+
+func TestDBPgBackup_IgnoresRequestedPathAndCreatesScopedFile(t *testing.T) {
+	tmp := t.TempDir()
+	originalDir, originalExec := dbBackupStagingDir, execCommandContext
+	originalLookup, originalChown := dbBackupLookupUser, dbBackupFileChown
+	t.Cleanup(func() {
+		dbBackupStagingDir, execCommandContext = originalDir, originalExec
+		dbBackupLookupUser, dbBackupFileChown = originalLookup, originalChown
+	})
+	dbBackupStagingDir = tmp
+	dbBackupLookupUser = func() (*user.User, error) { return &user.User{Uid: "996", Gid: "989"}, nil }
+	dbBackupFileChown = func(*os.File, int, int) error { return nil }
+	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", "printf 'PGDUMP'")
+	}
+	outside := filepath.Join(t.TempDir(), "outside.sql")
+	if err := os.WriteFile(outside, []byte("KEEP"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "chosen.sql")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, _ := json.Marshal(dbPgBackupParams{DBName: "tenant_db", Path: link})
+	result, err := dbPgBackupHandler(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := result.(dbPgBackupResponse)
+	if response.Path == link || !regexp.MustCompile(`^jabali-pgdb-backup-[0-9a-f]{24}\.sql$`).MatchString(filepath.Base(response.Path)) {
+		t.Fatalf("response path = %q", response.Path)
+	}
+	after, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "KEEP" || before.Mode() != after.Mode() {
+		t.Fatalf("outside file changed: content=%q mode=%o", content, after.Mode().Perm())
+	}
+	created, err := os.Stat(response.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.Mode().IsRegular() || created.Mode().Perm() != 0o640 {
+		t.Fatalf("created file mode/type = %v", created.Mode())
 	}
 }
 

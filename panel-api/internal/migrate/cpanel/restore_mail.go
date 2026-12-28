@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -824,13 +825,13 @@ func reconcileMailCounts(found int, pushed int64, agentSkipped []string) []strin
 					explained += n
 				}
 			}
-		case strings.HasPrefix(s, "oversized:"):
+		case strings.HasPrefix(s, "oversized:"), strings.HasPrefix(s, agentwire.MailSkipNotRegular):
 			explained++
 		}
 	}
 	if explained >= gap {
 		return []string{fmt.Sprintf(
-			"mail: %d message(s) found but not imported — all accounted for (deduplicated or oversized; see the lines above)",
+			"mail: %d message(s) found but not imported — all accounted for (deduplicated, oversized, or not a regular file such as a link; see the lines above)",
 			gap)}
 	}
 	return []string{fmt.Sprintf(

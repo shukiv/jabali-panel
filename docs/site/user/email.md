@@ -35,6 +35,8 @@ When your hosting plan includes webmail branding, the **Settings** tab has a **W
 
 Empty fields keep the server-wide branding. A change reaches webmail at once, and webmail restarts for a few seconds when it does; signed-in users stay signed in. Webmail restarts for its branding at most every five minutes, so a change made within five minutes of the last one shows when those five minutes are up; the message after saving says when. **Remove branding** deletes it all and goes back to the server-wide branding.
 
+Webmail has room for about 120 KiB of branding in total, across all domains on the server. If the total would go over, the branding of the accounts with the most is left out until the rest fits; those domains show the server-wide branding, the other accounts are not affected, and the owner and the administrator get a notice. Removing some domains' branding, or shortening it, brings it back on the next pass.
+
 Without the switch in your plan, the card says so; ask your administrator. An administrator can also brand your domain's webmail, and you then see that your provider set it.
 
 ## The domain directory

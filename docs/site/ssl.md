@@ -64,6 +64,15 @@ certificate and its renewal. Only after nginx has accepted and reloaded the new
 certificate is the domain's Let's Encrypt lineage removed, so a custom cert
 doesn't clobber it (or vice-versa on removal).
 
+## Names used by a server certificate
+
+A shared wildcard certificate such as `*.example.com` is kept under the
+certificate name `wildcard.example.com`. That name is reserved: a domain, alias
+or app hostname called `wildcard.example.com` is refused while the certificate
+exists, and the certificate cannot be added while such a name is in use.
+Certificate operations on a domain never change a certificate that carries a
+wildcard name, the panel hostname's certificate or the panel mail certificate.
+
 ## Cross-user view (admin) — Certificate console
 
 `/jabali-admin/ssl` is the **Certificate console**: every

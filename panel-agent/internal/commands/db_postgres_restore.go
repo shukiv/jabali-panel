@@ -19,6 +19,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
@@ -235,8 +236,8 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 		}
 	}
 
-	// Open the dump escape-proof under an allowed root (same scope + roots as
-	// db.restore — Gitea #501 symlink hardening).
+	// Open the dump under an allowed root with openat2 RESOLVE_BENEATH via
+	// OpenInScope (same scope + roots as db.restore — Gitea #501 hardening).
 	restoreScope, scErr := filesafe.NewScope("system", "system", []string{
 		"/var/lib/jabali/restore", "/var/lib/jabali-migrations", "/var/lib/jabali/migrations",
 	})
@@ -244,7 +245,7 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("scope: %v", scErr)}
 	}
 	p.Path = canonicalizeStagingRootPrefix(p.Path)
-	f, err := restoreScope.Open(p.Path, os.O_RDONLY, 0)
+	f, err := openRestoreDump(restoreScope, p.Path)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "restore path invalid, outside an allowed directory, or not readable"}
 	}
@@ -268,6 +269,9 @@ func dbPgRestoreHandler(ctx context.Context, params json.RawMessage) (any, error
 // with none, to the database's holder role (see pgHolderRole). Each of
 // grantRoles gets the access db.postgres.grant gives.
 func pgLoadScoped(ctx context.Context, db string, f *os.File, ownerRole string, grantRoles []string) *agentwire.AgentError {
+	if dbreserve.Database(db) {
+		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("refusing to load %q: it is one of this server's own databases", db)}
+	}
 	// Refuse to start loading when the PG data filesystem is already under the
 	// host reserve floor (mirrors db.restore's /var/lib/mysql check).
 	if err := checkHostReserve("/var/lib/postgresql", 0); err != nil {
@@ -338,8 +342,11 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 	// (3) Load the dump into the STAGING db as the shadow, unprivileged OS user,
 	// over scram TCP. A failed load (bad/truncated/-Fc dump, ctx timeout) leaves
 	// the tenant's real db untouched — the defer just drops the staging db.
-	// Residual: `\!` in a dump runs as `nobody`, which can't touch the FS but
-	// isn't network-isolated — the same accepted residual as the MariaDB loader.
+	// A psql backslash command in the dump (`\!` runs a shell) is refused: the
+	// stream starts with a random `\restrict` key, so psql rejects every
+	// backslash command, and the key line pairs from the dump itself are
+	// dropped. The client gets only PATH and the password, leads its own
+	// process group, and the group is killed when the load ends.
 	cred, aerr := pgLoaderProcAttr()
 	if aerr != nil {
 		return aerr
@@ -356,25 +363,25 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 		// extensions (pgcrypto, uuid-ossp, …) the shadow can create as the staging
 		// db's owner still load; an UNtrusted extension or a newer-than-server
 		// archive fails here and its real message is surfaced (not swallowed).
-		rest := execCommandContext(ctx, "pg_restore",
+		rest := scopedClientCmd(ctx, cred, "PGPASSWORD", pwd, "pg_restore",
 			"--no-owner", "--no-privileges", "--exit-on-error",
 			"-h", "127.0.0.1", "-p", "5432", "-U", shadow, "-d", tmpDB)
-		rest.SysProcAttr = cred
-		rest.Env = append(os.Environ(), "PGPASSWORD="+pwd)
 		rest.Stdin = f // root-opened, seekable; child never opens the path
 		var out bytes.Buffer
 		rest.Stdout = &out
 		rest.Stderr = &out
-		if err := rest.Run(); err != nil {
+		unpin := lockForkThread() // Pdeathsig needs the forking thread alive until the client ends
+		err := rest.Run()
+		unpin()
+		scopedClientDone(rest)
+		if err != nil {
 			return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore load failed: " + pgTrimLoaderError(out.String())}
 		}
 	} else {
-		load := execCommandContext(ctx, "psql",
+		load := scopedClientCmd(ctx, cred, "PGPASSWORD", pwd, "psql",
 			"-v", "ON_ERROR_STOP=1", "-X", "-q",
 			"-h", "127.0.0.1", "-p", "5432",
 			"-U", shadow, "-d", tmpDB)
-		load.SysProcAttr = cred
-		load.Env = append(os.Environ(), "PGPASSWORD="+pwd)
 
 		// Stream the dump through the ownership/privilege sanitizer (GH #1044) into
 		// psql's stdin via a pipe: a stock `pg_dump` carries `ALTER ... OWNER TO` /
@@ -393,15 +400,21 @@ END $$;`, shadow, shadow, pwd, shadow, pwd)
 		var out bytes.Buffer
 		load.Stdout = &out
 		load.Stderr = &out
+		unpin := lockForkThread() // held from Start to Wait, see lockForkThread
 		if err := load.Start(); err != nil {
+			unpin()
 			_ = pr.Close()
 			_ = pw.Close()
+			scopedClientDone(load)
 			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "restore start: " + err.Error()}
 		}
 		_ = pr.Close() // child holds its own copy; parent closes so psql sees EOF
-		sanErr := sanitizePgPlainDump(f, pw)
+		sanErr := streamPgPlainRestricted(f, pw)
 		_ = pw.Close() // signal EOF to psql whatever the sanitize outcome
-		if waitErr := load.Wait(); waitErr != nil {
+		waitErr := load.Wait()
+		unpin()
+		scopedClientDone(load)
+		if waitErr != nil {
 			return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "restore load failed (check the dump is a plain-SQL pg_dump): " + pgTrimLoaderError(out.String())}
 		}
 		if sanErr != nil {

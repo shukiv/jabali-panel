@@ -20,6 +20,7 @@ server {
         default_type "text/plain";
         root /home/u/public_html/example.com;
         try_files $uri =404;
+        disable_symlinks if_not_owner;
         # M50: if Directory Privacy with path "/" applied auth_basic at
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
@@ -47,8 +48,10 @@ server {
     # inside their own tree -- Laravel's public/storage, release-directory
     # deploys -- has matching owner on both ends and keeps working. Everything the
     # agent writes into a docroot is chowned to the tenant, so same-owner is the
-    # norm for legitimate content. from=$document_root skips checks above the
-    # docroot.
+    # norm for legitimate content. No from=: every component of the path is
+    # checked, the docroot itself included, and a link and its target must have
+    # the same owner. Root-owned links to root-owned targets (/home itself being
+    # a link) have matching owners and keep working.
     #
     # Operator note: a rejection surfaces in the domain error log as
     #   openat() "..." failed (40: Too many levels of symbolic links)
@@ -56,7 +59,7 @@ server {
     # symlink loop -- it is this directive refusing a cross-owner link. If a
     # legitimate app trips it, chown the link and its target to the same user
     # rather than removing this line.
-    disable_symlinks if_not_owner from=$document_root;
+    disable_symlinks if_not_owner;
     
 
     

@@ -254,6 +254,11 @@ const LogsModal = ({ app, onClose }: { app: InstalledApp | null; onClose: () => 
   });
   return (
     <Modal open={!!app} title={app ? `Logs — ${app.name}` : ""} onCancel={onClose} onOk={onClose} width={760} footer={null}>
+      {q.data?.truncated && (
+        <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
+          Output truncated: showing the first 8 MiB.
+        </Typography.Text>
+      )}
       {q.isLoading ? (
         "Loading…"
       ) : (

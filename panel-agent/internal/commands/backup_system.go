@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // systemPanelDatabases is the canonical list of MariaDB databases that
@@ -200,9 +202,10 @@ func runSystemBackupOrchestrator(ctx context.Context, req systemBackupParams) er
 	// cron, hostname) are intentionally NOT captured — restore target
 	// is a fresh OS the operator already configured; we only own the
 	// jabali plane.
+	dataPaths := expandDataStatePaths()
 	manifest.Stages = append(manifest.Stages,
-		runSystemMultiPathStage(ctx, c, req.JobID, host, req.ScheduleID, backup.StageDataState,
-			expandDataStatePaths(), nil))
+		runSystemMultiPathStage(ctx, dataStateClient(cfg, c, dataPaths), req.JobID, host, req.ScheduleID, backup.StageDataState,
+			dataPaths, nil))
 
 	// Sum stage byte counts into the top-level ManifestRestic so the
 	// panel-side finalizer can record total bytes_added/bytes_total per
@@ -1087,12 +1090,9 @@ func swapInPanelStateDir(stageDir, d string) error {
 	if err := unix.Fstat(pfd, &st); err != nil {
 		return err
 	}
-	if err := filepath.WalkDir(src, func(p string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Lchown(p, int(st.Uid), int(st.Gid))
-	}); err != nil {
+	// src sits in the staging only root can enter; the walk is still by file
+	// descriptor so a link inside the staged tree is changed, never followed.
+	if err := fsperm.ChownTree(filepath.Dir(src), src, int(st.Uid), int(st.Gid)); err != nil {
 		return fmt.Errorf("give the staged copy to the panel's user: %w", err)
 	}
 	sfd, err := unix.Open(filepath.Dir(src), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -1212,6 +1212,17 @@ func expandServiceConfigPaths() []string {
 	return out
 }
 
+// dataStateClient returns the client for the data_state stage: when the
+// stage reads the docker-apps tree (tenant-writable) it runs restic through the
+// no-link-follow helper; the other data_state paths are root-owned and not
+// tenant-writable, so normal mounts are fine.
+func dataStateClient(cfg backup.ResticConfig, c *backup.Client, paths []string) *backup.Client {
+	if !slices.Contains(paths, dockerAppDataRoot) {
+		return c
+	}
+	return nosymfollowClient(cfg, dockerAppDataRoot)
+}
+
 // expandDataStatePaths returns runtime-data directories that aren't
 // part of the panel-plane MariaDB dump but still hold jabali state:
 // crowdsec decisions DB (jabali-installed bouncers + scenarios), redis
@@ -1228,7 +1239,7 @@ func expandDataStatePaths() []string {
 		// Without this a server migration restored only the docker_apps DB
 		// rows + re-provisioned EMPTY containers; the actual app volumes never
 		// transferred (GH #297). Stat-guarded, so absent on non-docker hosts.
-		"/var/lib/jabali/docker-apps",
+		dockerAppDataRoot,
 	} {
 		if _, err := os.Stat(p); err == nil {
 			out = append(out, p)

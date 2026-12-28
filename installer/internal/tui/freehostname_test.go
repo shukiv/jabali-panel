@@ -85,6 +85,22 @@ func TestFreeHostname_ClaimBadCodeSurfacesError(t *testing.T) {
 	}
 }
 
+func TestFreeHostname_RegisterRateLimitShowsRetryTime(t *testing.T) {
+	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":"rate_limited","message":"too many code requests","retry_after":3661}`))
+	}))
+	defer svc.Close()
+	t.Setenv("JABALI_HOSTNAME_API", svc.URL)
+
+	fh := newFHModel()
+	msg := fh.registerCmd("op@example.com")()
+	e, ok := msg.(fhErrMsg)
+	if !ok || e.msg != "too many code requests — try again in 62 minutes" {
+		t.Fatalf("register rate-limit message = %#v, want retry time in minutes", msg)
+	}
+}
+
 // The claimed FQDN must land in the hostname config field so install.sh gets a
 // normal JABALI_HOSTNAME (no bash free-hostname path on the TUI install).
 func TestFreeHostname_SetsHostnameField(t *testing.T) {

@@ -7,7 +7,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"syscall"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // GH #1169 gap 4 — ownership normalization after a cross-host panel-config restore.
@@ -100,16 +101,10 @@ func normalizePanelConfigOwnership(stagingRoot, target string) (applied, warning
 		return id, true
 	}
 
-	remapped := 0
-	_ = filepath.Walk(target, func(p string, info os.FileInfo, werr error) error {
-		if werr != nil || info == nil {
-			return nil
-		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return nil
-		}
-		curUID, curGID := int(st.Uid), int(st.Gid)
+	// The tree is walked by file descriptor from its parent (root's /etc), so a
+	// directory swapped for a link after it was listed is changed as the link
+	// and never entered.
+	remapped, werr := fsperm.RemapOwnerTree(filepath.Dir(target), target, func(curUID, curGID int) (int, int) {
 		newUID, newGID := -1, -1
 		if name, ok := srcUIDToName[curUID]; ok {
 			if lid, ok2 := resolveUID(name); ok2 && lid != curUID {
@@ -121,18 +116,11 @@ func normalizePanelConfigOwnership(stagingRoot, target string) (applied, warning
 				newGID = lid
 			}
 		}
-		if newUID < 0 && newGID < 0 {
-			return nil
-		}
-		// Lchown with -1 leaves the unchanged half alone and never follows a
-		// symlink into another tree.
-		if cerr := os.Lchown(p, newUID, newGID); cerr != nil {
-			warnings = append(warnings, fmt.Sprintf("ownership normalize %s: %v", p, cerr))
-			return nil
-		}
-		remapped++
-		return nil
+		return newUID, newGID
 	})
+	if werr != nil {
+		warnings = append(warnings, fmt.Sprintf("ownership normalize: %v", werr))
+	}
 	if remapped > 0 {
 		applied = append(applied, fmt.Sprintf("normalized ownership on %d panel-config file(s) by name (cross-host uid/gid shift)", remapped))
 	}

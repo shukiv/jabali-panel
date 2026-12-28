@@ -27,7 +27,11 @@ import (
 // admin_root=true — PeerAdminCapable fails closed for it. The panel's own
 // admin-auth AND default-off server-setting gate still run upstream, and the
 // deny/mutable lists are still enforced here regardless.
-func fileScopeFor(ctx context.Context, userID, username string, adminRoot bool) (*filesafe.Scope, error) {
+//
+// A variable only so tests can point the scope at a temporary home.
+var fileScopeFor = fileScopeForHome
+
+func fileScopeForHome(ctx context.Context, userID, username string, adminRoot bool) (*filesafe.Scope, error) {
 	if adminRoot {
 		if !PeerAdminCapable(ctx) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: "admin_root requires an authorized peer"}

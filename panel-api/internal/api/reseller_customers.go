@@ -260,6 +260,15 @@ func (h *resellerCustomerHandler) create(c *gin.Context) {
 		c.JSON(422, gin.H{"error": "invalid_email"})
 		return
 	}
+	// The email column is not unique; a reseller may not create an account
+	// under an address another account already holds.
+	if holders, ferr := h.cfg.Users.Repo.FindAllByEmail(c.Request.Context(), req.Email, 1); ferr != nil {
+		resellerInternal(c)
+		return
+	} else if len(holders) > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "email_taken"})
+		return
+	}
 	result, err := userops.Create(c.Request.Context(), h.users.userOpsDeps(), userops.CreateInput{Email: req.Email, Username: req.Username, Password: req.Password, NameFirst: req.NameFirst, NameLast: req.NameLast, PackageID: &req.PackageID, ResellerID: r.ID})
 	if err != nil {
 		writeResellerUserError(c, err)
@@ -280,7 +289,7 @@ type resellerUpdateCustomerRequest struct {
 
 func (h *resellerCustomerHandler) update(c *gin.Context) {
 	r, u, ok := h.customer(c)
-	if !ok {
+	if !ok || refuseAdminSuspended(c, u) {
 		return
 	}
 	var req resellerUpdateCustomerRequest
@@ -312,7 +321,7 @@ type resellerPackageRequest struct {
 
 func (h *resellerCustomerHandler) packageUpdate(c *gin.Context) {
 	r, u, ok := h.customer(c)
-	if !ok {
+	if !ok || refuseAdminSuspended(c, u) {
 		return
 	}
 	var req resellerPackageRequest
@@ -332,9 +341,20 @@ func (h *resellerCustomerHandler) packageUpdate(c *gin.Context) {
 	h.respondCustomer(c, u)
 }
 
+// refuseAdminSuspended answers 409 and returns true when the server
+// administrator suspended the customer: a reseller cannot change, reset or
+// re-plan such an account.
+func refuseAdminSuspended(c *gin.Context, u *models.User) bool {
+	if u.Suspended && !u.SuspendedByReseller {
+		c.JSON(409, gin.H{"error": "suspended_by_admin", "detail": "This account was suspended by the server administrator."})
+		return true
+	}
+	return false
+}
+
 func (h *resellerCustomerHandler) passwordReset(c *gin.Context) {
 	r, u, ok := h.customer(c)
-	if !ok {
+	if !ok || refuseAdminSuspended(c, u) {
 		return
 	}
 	h.users.resetPassword(c)
@@ -344,7 +364,7 @@ func (h *resellerCustomerHandler) passwordReset(c *gin.Context) {
 }
 func (h *resellerCustomerHandler) twoFactorReset(c *gin.Context) {
 	r, u, ok := h.customer(c)
-	if !ok {
+	if !ok || refuseAdminSuspended(c, u) {
 		return
 	}
 	h.users.reset2FA(c)

@@ -148,7 +148,7 @@ func TestImportExtras_AddonBackingSubdomainRedirectsToAddon(t *testing.T) {
 	repo := &subCreateDomainRepo{}
 	ag := &domainCreateAgent{}
 
-	if _, err := ImportExtras(context.Background(), repo, nil, nil, nil, nil, nil, ag,
+	if _, err := importExtrasT(context.Background(), repo, nil, nil, nil, nil, nil, ag,
 		parsed, "user-1", "acct", false); err != nil {
 		t.Fatalf("ImportExtras: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestImportExtras_PlainSubdomainHasNoRedirect(t *testing.T) {
 	repo := &subCreateDomainRepo{}
 	ag := &domainCreateAgent{}
 
-	if _, err := ImportExtras(context.Background(), repo, nil, nil, nil, nil, nil, ag,
+	if _, err := importExtrasT(context.Background(), repo, nil, nil, nil, nil, nil, ag,
 		parsed, "user-1", "someuser", false); err != nil {
 		t.Fatalf("ImportExtras: %v", err)
 	}
@@ -190,4 +190,8 @@ func TestImportExtras_PlainSubdomainHasNoRedirect(t *testing.T) {
 	if _, ok := ag.creates[0]["redirect_directives"]; ok {
 		t.Fatalf("plain subdomain dispatch carries redirect_directives: %#v", ag.creates[0])
 	}
+}
+
+func (r *subCreateDomainRepo) FindStrictSubdomains(context.Context, string) ([]models.Domain, error) {
+	return nil, nil
 }

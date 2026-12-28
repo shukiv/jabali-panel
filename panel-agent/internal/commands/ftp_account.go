@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -77,6 +78,9 @@ type ftpTenant struct {
 	HomeDir  string
 }
 
+// ftpUserLookup is the tenant lookup; tests replace it.
+var ftpUserLookup = user.Lookup
+
 func resolveFtpTenant(tenantUsername string) (*ftpTenant, *agentwire.AgentError) {
 	if !usernameRegex.MatchString(tenantUsername) {
 		return nil, &agentwire.AgentError{
@@ -84,7 +88,7 @@ func resolveFtpTenant(tenantUsername string) (*ftpTenant, *agentwire.AgentError)
 			Message: fmt.Sprintf("invalid tenant username %q", tenantUsername),
 		}
 	}
-	u, err := user.Lookup(tenantUsername)
+	u, err := ftpUserLookup(tenantUsername)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeNotFound,
@@ -376,10 +380,73 @@ func ensureTenantOwnedDir(tenant *ftpTenant, homePath string) *agentwire.AgentEr
 	if serr != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("home scope for %q: %v", tenant.HomeDir, serr)}
 	}
-	if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, tenant.GID); err != nil {
+	// An existing folder keeps its group and mode; only a new one is shaped.
+	if gid, _, ok := ftpScopeDirGroup(scope, homePath); ok {
+		if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, gid); err != nil {
+			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown home %q (confined): %v", homePath, err)}
+		}
+		return nil
+	}
+	gid, mode := tenant.GID, os.FileMode(0o750)
+	if pgid, setgid, ok := ftpNearestDirGroup(scope, tenant.HomeDir, filepath.Dir(homePath)); ok && setgid {
+		// Under a docroot (tenant:www-data, setgid): keep the web group so
+		// nginx can still read static files in the new folder.
+		gid, mode = pgid, 0o2750 // raw bits: ChmodInScope passes the mode to fchmod(2)
+	}
+	// Intermediate folders are created 0755 (as before); only the leaf is
+	// narrowed, so the new folder is never readable by other tenants.
+	if err := scope.MkdirChownInScope(homePath, 0o755, true, tenant.UID, gid); err != nil {
 		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("create+chown home %q (confined): %v", homePath, err)}
 	}
+	// Chmod the descriptor of a re-opened DIRECTORY that the tenant owns: a leaf
+	// swapped for a file or a foreign directory after the mkdir is refused.
+	df, err := scope.OpenDirInScope(homePath)
+	if err != nil {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open home %q (confined): %v", homePath, err)}
+	}
+	defer df.Close()
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(df.Fd()), &st); err != nil || int(st.Uid) != tenant.UID {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("home %q changed owner during create — refusing", homePath)}
+	}
+	if err := syscall.Fchmod(int(df.Fd()), uint32(mode)); err != nil {
+		return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod home %q (confined): %v", homePath, err)}
+	}
 	return nil
+}
+
+// ftpScopeDirGroup reports the group of the directory at path and whether it
+// is setgid, read through the openat2-confined scope (never a root pathname
+// walk). ok is false when the directory cannot be opened (absent, symlink, ...).
+func ftpScopeDirGroup(scope *filesafe.Scope, path string) (gid int, setgid, ok bool) {
+	f, err := scope.OpenDirInScope(path)
+	if err != nil {
+		return 0, false, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, false, false
+	}
+	st, isStat := fi.Sys().(*syscall.Stat_t)
+	if !isStat {
+		return 0, false, false
+	}
+	return int(st.Gid), fi.Mode()&os.ModeSetgid != 0, true
+}
+
+// ftpNearestDirGroup walks up from dir to the nearest existing directory
+// inside the tenant home (never above it) and reports its group and setgid bit.
+func ftpNearestDirGroup(scope *filesafe.Scope, home, dir string) (gid int, setgid, ok bool) {
+	home = filepath.Clean(home)
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if gid, setgid, ok = ftpScopeDirGroup(scope, d); ok {
+			return gid, setgid, true
+		}
+		if d == home || d == "/" || d == "." {
+			return 0, false, false
+		}
+	}
 }
 
 func ftpAccountCreateHandler(ctx context.Context, params json.RawMessage) (any, error) {
@@ -815,7 +882,7 @@ func ftpAccountListHandler(ctx context.Context, params json.RawMessage) (any, er
 // ftpTenantAliasNames returns the tenant's panel-owned FTP alias
 // usernames (namespaced + same-uid + GECOS-marked), read from /etc/passwd.
 func ftpTenantAliasNames(tenant *ftpTenant) ([]string, *agentwire.AgentError) {
-	passwd, err := os.ReadFile("/etc/passwd")
+	passwd, err := os.ReadFile(ftpSyncPasswdPath)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read passwd: %v", err)}
 	}
@@ -868,6 +935,10 @@ func ftpAccountLockTenantHandler(ctx context.Context, params json.RawMessage) (a
 	}
 	locked := 0
 	for _, name := range names {
+		// sshd refuses members of the deny group outright, keys included.
+		if aerr := addToDenyGroup(ctx, name); aerr != nil {
+			return nil, aerr
+		}
 		_ = setFtpGroupMembership(ctx, name, false)
 		if out, err := execCommandContext(ctx, "usermod", "-L", name).CombinedOutput(); err != nil {
 			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("usermod -L %q: %v: %s", name, err, strings.TrimSpace(string(out)))}

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -73,33 +75,6 @@ func TestDBBackupHandler(t *testing.T) {
 			wantError: true,
 			wantCode:  agentwire.CodeInvalidArgument,
 		},
-		{
-			name: "invalid: path not under staging dir",
-			input: dbBackupParams{
-				DBName: "alice",
-				Path:   "/tmp/backup.sql",
-			},
-			wantError: true,
-			wantCode:  agentwire.CodeInvalidArgument,
-		},
-		{
-			name: "invalid: old backups dir is no longer accepted",
-			input: dbBackupParams{
-				DBName: "alice",
-				Path:   "/var/lib/jabali/backups/x.sql",
-			},
-			wantError: true,
-			wantCode:  agentwire.CodeInvalidArgument,
-		},
-		{
-			name: "invalid: path with directory traversal",
-			input: dbBackupParams{
-				DBName: "alice",
-				Path:   dbBackupStagingDir + "/../../etc/passwd",
-			},
-			wantError: true,
-			wantCode:  agentwire.CodeInvalidArgument,
-		},
 	}
 
 	for _, tt := range tests {
@@ -131,20 +106,19 @@ func TestDBBackupHandler(t *testing.T) {
 // no "jabali" account and without needing root to chown.
 func TestReownBackupForPanel(t *testing.T) {
 	origLookup := dbBackupLookupUser
-	origChown := dbBackupChown
+	origChown := dbBackupFileChown
 	t.Cleanup(func() {
 		dbBackupLookupUser = origLookup
-		dbBackupChown = origChown
+		dbBackupFileChown = origChown
 	})
 
 	t.Run("chowns to the service user and pins 0640", func(t *testing.T) {
 		dbBackupLookupUser = func() (*user.User, error) {
 			return &user.User{Uid: "996", Gid: "989"}, nil
 		}
-		var gotPath string
 		var gotUID, gotGID int
-		dbBackupChown = func(path string, uid, gid int) error {
-			gotPath, gotUID, gotGID = path, uid, gid
+		dbBackupFileChown = func(_ *os.File, uid, gid int) error {
+			gotUID, gotGID = uid, gid
 			return nil // real chown needs root; assert intent instead
 		}
 
@@ -152,11 +126,13 @@ func TestReownBackupForPanel(t *testing.T) {
 		if err := os.WriteFile(path, []byte("-- dump\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := reownBackupForPanel(path); err != nil {
-			t.Fatalf("reownBackupForPanel: %v", err)
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if gotPath != path {
-			t.Errorf("chown path = %q, want %q", gotPath, path)
+		defer f.Close()
+		if err := reownBackupForPanel(f); err != nil {
+			t.Fatalf("reownBackupForPanel: %v", err)
 		}
 		if gotUID != 996 || gotGID != 989 {
 			t.Errorf("chown target = %d:%d, want 996:989", gotUID, gotGID)
@@ -174,14 +150,69 @@ func TestReownBackupForPanel(t *testing.T) {
 		dbBackupLookupUser = func() (*user.User, error) {
 			return nil, errors.New("unknown user jabali")
 		}
-		dbBackupChown = func(string, int, int) error {
+		dbBackupFileChown = func(*os.File, int, int) error {
 			t.Fatal("chown must not run when the service user cannot be resolved")
 			return nil
 		}
-		if err := reownBackupForPanel(filepath.Join(t.TempDir(), "x.sql")); err == nil {
+		if err := reownBackupForPanel(nil); err == nil {
 			t.Fatal("expected error when service user lookup fails")
 		}
 	})
+}
+
+func TestDBBackup_IgnoresRequestedPathAndCreatesScopedFile(t *testing.T) {
+	tmp := t.TempDir()
+	originalDir, originalExec := dbBackupStagingDir, execCommandContext
+	originalLookup, originalChown := dbBackupLookupUser, dbBackupFileChown
+	t.Cleanup(func() {
+		dbBackupStagingDir, execCommandContext = originalDir, originalExec
+		dbBackupLookupUser, dbBackupFileChown = originalLookup, originalChown
+	})
+	dbBackupStagingDir = tmp
+	dbBackupLookupUser = func() (*user.User, error) { return &user.User{Uid: "996", Gid: "989"}, nil }
+	dbBackupFileChown = func(*os.File, int, int) error { return nil }
+	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", "printf 'DUMP'")
+	}
+	outside := filepath.Join(t.TempDir(), "outside.sql")
+	if err := os.WriteFile(outside, []byte("KEEP"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "chosen.sql")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, _ := json.Marshal(dbBackupParams{DBName: "tenant_db", Path: link})
+	result, err := dbBackupHandler(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := result.(dbBackupResponse)
+	if response.Path == link || !regexp.MustCompile(`^jabali-db-backup-[0-9a-f]{24}\.sql$`).MatchString(filepath.Base(response.Path)) {
+		t.Fatalf("response path = %q", response.Path)
+	}
+	after, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "KEEP" || before.Mode() != after.Mode() {
+		t.Fatalf("outside file changed: content=%q mode=%o", content, after.Mode().Perm())
+	}
+	created, err := os.Stat(response.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.Mode().IsRegular() || created.Mode().Perm() != 0o640 {
+		t.Fatalf("created file mode/type = %v", created.Mode())
+	}
 }
 
 // JAB-244: with both global dump slots held, a new backup must answer

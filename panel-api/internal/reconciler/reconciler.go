@@ -18,6 +18,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
@@ -286,6 +287,11 @@ type Reconciler struct {
 	pythonApps repository.PythonAppRepository
 	// dbUsers: the database accounts a suspension locks (suspension_holds.go).
 	dbUsers repository.DatabaseUserRepository
+
+	// dbQuotaGrants/dbQuotaUsers: the panel grant rows a DB-quota restore
+	// sends the agent (WithDBQuotaGrants).
+	dbQuotaGrants repository.DatabaseUserGrantRepository
+	dbQuotaUsers  repository.DatabaseUserRepository
 	// composerRuns holds the composer_runs repository (GH #2276, ADR-0176).
 	composerRuns repository.ComposerRunRepository
 	// gitDeployments holds the domain_git_deployments repository (GH #2277,
@@ -313,6 +319,10 @@ type Reconciler struct {
 	// Cleared on process restart, so a `jabali update` re-converges every
 	// installed app's snippet exactly once.
 	logrotateEnsured sync.Map
+	// sshKeysRefusal remembers, per user, the last authorized_keys refusal the
+	// agent reported (oversize or non-regular file) so the every-tick pass warns
+	// once per distinct refusal instead of on every tick. Cleared on success.
+	sshKeysRefusal sync.Map
 	// logScanned tracks docker apps whose log dirs the reconciler has scanned
 	// for unmanaged/oversized growth this panel-api lifetime (JAB-121 phase 3).
 	logScanned sync.Map
@@ -336,6 +346,13 @@ type Reconciler struct {
 	webmailBrandingSentKey   string
 	webmailBrandingRetryAt   time.Time
 	webmailBrandingAfterFunc func(time.Duration, func())
+	// webmailBrandingNoticed holds the notices already sent while their
+	// cause lasts ("user:<id>", "admin"), webmailBrandingRefused whether the
+	// agent refused the last send as too large; webmailBrandingPublish
+	// (tests) replaces the notification queue.
+	webmailBrandingNoticed map[string]bool
+	webmailBrandingRefused bool
+	webmailBrandingPublish func(context.Context, notifications.Envelope) error
 	// M18 — hosting packages + per-user overrides + /home mount path.
 	packages       repository.PackageRepository
 	limitOverrides repository.UserLimitOverrideRepository
@@ -382,6 +399,12 @@ type Reconciler struct {
 	// feature regardless of server_settings toggle.
 	bwDaily           repository.BWDailyRepository
 	notificationQueue *notifications.Queue
+	// rewriteNotified holds the domain ids whose owner was already told a
+	// rewrite rule is not applied; see tenantRuleDirectives.
+	rewriteNotifyMu sync.Mutex
+	rewriteNotified map[string]struct{}
+	// rewriteNotifySink replaces the notification queue (tests).
+	rewriteNotifySink func(ctx context.Context, env notifications.Envelope)
 	// M28 — operator-editable page templates. Used only to pipe the
 	// domain_default_index body into the agent's domain.create call
 	// so a fresh docroot gets the customised welcome page rather than
@@ -439,6 +462,10 @@ type Reconciler struct {
 	// periodic background check. Nil disables the poll tick.
 	updateState    repository.UpdateStateRepository
 	lastUpdatePoll time.Time
+	// lastGroupSweep gates reconcileGroupSweep; groupSweepNow is its clock
+	// (nil = time.Now), a seam for tests.
+	lastGroupSweep time.Time
+	groupSweepNow  func() time.Time
 	// M6.6 — per-domain mail TLS. Nil = phase skipped.
 	mailCerts repository.MailCertificateRepository
 	// M34 — per-user PHP-FPM egress firewall. Renders
@@ -450,7 +477,10 @@ type Reconciler struct {
 	// pingAccess lists the users whose package allows ping (GH #1798).
 	pingAccess repository.PingAccessRepository
 	// dbGrantEscape enables the legacy MariaDB grant conversion pass.
-	dbGrantEscape  bool
+	dbGrantEscape bool
+	// dbConnLimits reads the rows the per-account database connection limits
+	// come from. nil disables the pass.
+	dbConnLimits   repository.DBConnLimitRepository
 	appsecOperator *appsecops.Deps
 	// pgPublicAccess lists the panel's Postgres database grants for the
 	// PUBLIC access pass. nil disables the pass.
@@ -543,6 +573,10 @@ type Reconciler struct {
 	// can run at the same time.
 	mergedPoolMu    sync.Mutex
 	mergedPoolSlugs map[string]string
+
+	// mtaStsCertPaths: domain ID -> the certificate path the MTA-STS site was
+	// last rendered with by this process (see mtaStsCertMoved).
+	mtaStsCertPaths sync.Map
 }
 
 // WithPanelCertificate injects the M32 panel-cert repo + routability
@@ -1312,6 +1346,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// MariaDB grants written before db_user.grant escaped `_` cover sibling
 	// tenants' databases. Converted once, then re-checked hourly.
 	r.reconcileDBGrantEscape(ctx)
+	// One tenant database account must not hold every connection: each gets
+	// a per-account limit. Payload-gated, re-checked every 15 minutes.
+	r.reconcileDBConnLimits(ctx)
 	r.reconcileAppSecOperator(ctx)
 	// Postgres databases created before the panel revoked PUBLIC's CONNECT
 	// let any tenant role connect. Converted once, then re-checked hourly.
@@ -1562,6 +1599,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	r.reconcileAcmeSharedCerts(ctx)
 
 	r.reconcileSSHKeysForAllUsers(ctx)
+	// #430: hosting accounts stay out of the web server group (15-minute gate).
+	r.reconcileGroupSweep(ctx)
 	// Reconcile SSH keys: sync authorized_keys files for all users.
 
 	// M18: per-user resource limits + per-domain nginx rate limits.
@@ -1901,6 +1940,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			}
 			continue
 		}
+		if r.skipSystemSlugUser(user) {
+			continue
+		}
 
 		// Ensure per-user slice and FPM drop-ins exist (idempotent via agent)
 		if user.Username != nil && *user.Username != "" {
@@ -2011,6 +2053,9 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []
 	for i := range allUsers {
 		user := &allUsers[i]
 		if user.Username == nil || *user.Username == "" || user.IsAdmin {
+			continue
+		}
+		if r.skipSystemSlugUser(user) {
 			continue
 		}
 		pools, err := r.phpPools.ListByUserID(ctx, user.ID)
@@ -2313,6 +2358,11 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	username := *user.Username
+	if r.skipSystemSlugUser(user) {
+		errMsg := "the account name is a server pool name"
+		r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+		return
+	}
 
 	// Slug + socket for this pool (GH #329). The default pool keeps the legacy
 	// slug==username / /run/php/jabali-<user> socket; a versioned pool gets its
@@ -2936,10 +2986,18 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// raw-directive surface. They render into the same server block as the
 	// admin directives and the safe options.
 	if domain.NginxTenantDirectives != nil && *domain.NginxTenantDirectives != "" {
-		if cust != "" && !strings.HasSuffix(cust, "\n") {
-			cust += "\n"
+		// Re-read the stored text and render it in canonical form; a row
+		// that no longer passes (written before the stricter reader) adds
+		// nothing, so no tenant text reaches the vhost unchecked.
+		canon, err := nginxrules.CanonicalTenantDirectives(*domain.NginxTenantDirectives)
+		if err != nil {
+			r.log.Error("tenant nginx directives not rendered", "domain", domain.Name, "reason", err.Error())
+		} else if canon != "" {
+			if cust != "" && !strings.HasSuffix(cust, "\n") {
+				cust += "\n"
+			}
+			cust += canon
 		}
-		cust += *domain.NginxTenantDirectives
 	}
 	params["custom_directives"] = cust
 
@@ -2954,7 +3012,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	params["path_info"] = domain.NginxSafeOptions.PathInfo
 
 	params["redirect_directives"] = redirects.Compile(domain)
-	params["rule_directives"] = nginxrules.Compile(domain)
+	params["rule_directives"] = r.tenantRuleDirectives(ctx, domain, user)
 	// GH #1999: the front_controller rule changes the fallback of the vhost's
 	// own `location /`, so it travels as its own param. "" keeps the default.
 	params["php_fallback"] = nginxrules.FrontController(domain)
@@ -3845,6 +3903,11 @@ func (r *Reconciler) reconcileSSLForDomain(ctx context.Context, domain *models.D
 	// treated as 'le' so behaviour is unchanged until the backfill runs.
 	switch domain.SSLMode {
 	case models.SSLModeNone:
+		// The MTA-STS site names this domain's certificate: take it down
+		// before the certificate goes, or nginx fails to load it.
+		if !r.disableMTAStsBeforeCertLoss(ctx, domain, cert != nil && cert.Status != models.SSLStatusRevoked) {
+			break
+		}
 		// No certificate: drop any cert so createDomainOnAgent stops
 		// emitting the :443 block. Revoke at LE for issued certs; for
 		// self-signed/custom/pending just clear the row.
@@ -5104,4 +5167,17 @@ func (r *Reconciler) sweepAgentSites(ctx context.Context, agentSites map[string]
 		}
 	}
 	r.reportOrphanSites(orphanSites)
+}
+
+// skipSystemSlugUser reports whether the account's name is a system FPM pool
+// slug (e.g. "pma"). Such an account gets no pool, slice or apply: the call
+// would write the system pool's own unit, drop-in and files. One ERROR line
+// per pass, no retry and no file change.
+func (r *Reconciler) skipSystemSlugUser(user *models.User) bool {
+	if user.Username == nil || !accountguard.IsSystemFPMSlug(*user.Username) {
+		return false
+	}
+	r.log.Error("account name is a system PHP pool name; skipping pool provisioning",
+		"user_id", user.ID, "username", *user.Username)
+	return true
 }

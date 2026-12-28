@@ -2,8 +2,10 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -23,9 +25,18 @@ func refuseOldHomeSnapshots(snaps []backup.Snapshot) error {
 	for i := range snaps {
 		if stageFromTags(snaps[i].Tags) == backup.StageHome {
 			if err := wholeHomeSnapshot(&snaps[i]); err != nil {
-				return err
+				return wholeHomeRefusal(err)
 			}
 		}
 	}
 	return nil
+}
+
+// wholeHomeRefusal puts the whole-home refusal in a FailedPrecondition envelope
+// so the panel can answer it with a 4xx; any other error passes through.
+func wholeHomeRefusal(err error) error {
+	if errors.Is(err, errNotWholeHomeSnapshot) {
+		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: errNotWholeHomeSnapshot.Error()}
+	}
+	return err
 }

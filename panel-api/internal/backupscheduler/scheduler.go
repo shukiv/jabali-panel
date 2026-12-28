@@ -27,6 +27,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/paneltime"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -521,6 +522,18 @@ func (s *Scheduler) enqueueBackup(ctx context.Context, sched models.BackupSchedu
 			"schedule_id", sched.ID)
 		return false, nil
 	}
+	// An account's own schedule follows the owner's CURRENT plan when it runs:
+	// the plan is checked when the schedule is saved, and may have changed
+	// since. A schedule an admin made (no owner) is not gated by a plan.
+	var owner *models.User
+	var ownerPlan *models.HostingPackage
+	if sched.UserID != nil && sched.Kind == models.BackupScheduleKindAccount {
+		var ok bool
+		owner, ownerPlan, enabledDests, ok = s.ownedRunPlan(ctx, sched, enabledDests)
+		if !ok {
+			return false, nil
+		}
+	}
 	switch sched.Kind {
 	case models.BackupScheduleKindAccount:
 		anyUser := false
@@ -534,6 +547,18 @@ func (s *Scheduler) enqueueBackup(ctx context.Context, sched models.BackupSchedu
 		}
 		for i := range targets {
 			u := &targets[i]
+			if owner != nil {
+				// An account's own schedule backs up that account only.
+				if u.ID != owner.ID {
+					continue
+				}
+				for j := range enabledDests {
+					if ok := s.enqueueAccountBackup(ctx, sched, u, ownerPlan, &enabledDests[j], runID); ok {
+						anyUser = true
+					}
+				}
+				continue
+			}
 			// Resolve the hosting package ONCE per user, not once per
 			// (user, destination): it is the same static row for every
 			// destination, and on a large host this loop ran
@@ -592,17 +617,38 @@ func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.Backu
 	// backups, matching the on-demand path. Only enforced when the package repo
 	// is wired AND the plan actually caps backups; otherwise the scheduled
 	// backup proceeds unchanged (no regression for uncapped/unresolvable plans).
-	if s.deps.Packages != nil {
-		if pkg != nil && pkg.BackupsEnabled() && s.atOrOverCap(ctx, user.ID, int(pkg.MaxBackups)) {
-			if pkg.BackupRetentionPrunes() && s.pruneOldestForUser(ctx, user, int(pkg.MaxBackups)) {
-				s.notifyBackupLimit(ctx, user, "prune", pkg.MaxBackups)
-			} else if keepsOwnBackups(sched) && s.dropScheduleOldest(ctx, sched, user, int(pkg.MaxBackups)) {
-				// No notice: this is the schedule's own retention, run before
-				// the nightly sweep. An hourly schedule at the limit would
-				// otherwise notify 24 times a day.
-				logger.Info("scheduled backup at the plan's limit: removed this schedule's oldest backup to make room", "max_backups", pkg.MaxBackups)
-			} else {
-				s.notifyBackupLimit(ctx, user, "reject", pkg.MaxBackups)
+	// The limit removes old backups only to bring an account that is already
+	// over it back down; at the limit the run is queued and the finalizer
+	// removes the oldest once the new backup succeeded.
+	// shortcut: only finished backups count against the limit, so an account
+	// holds at most max finished backups plus the runs in flight (one per
+	// schedule x destination, and one on-demand run); storage only. Cap the
+	// in-flight runs if that ever matters.
+	owned := sched.UserID != nil
+	if owned && pkg == nil {
+		logger.Warn("scheduled backup skipped: the account's plan could not be resolved")
+		return false
+	}
+	if s.deps.Packages != nil && pkg != nil && pkg.BackupsEnabled() {
+		dec, err := backupretention.Admit(ctx, s.deps.Jobs, backupretention.AdmitRequest{
+			UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
+			ScheduleID: sched.ID, KeepRule: backupretention.KeepsOwnBackups(sched),
+			Forget: s.forgetFunc(), Log: logger,
+		})
+		switch {
+		case err != nil && owned:
+			// An account's own schedule fails closed: it must not run with no limit.
+			logger.Error("scheduled backup skipped: the account's backups could not be counted", "err", err)
+			return false
+		case err != nil:
+			// An admin's schedule keeps running when the count fails.
+			logger.Warn("backup count failed; running the scheduled backup without the limit", "err", err)
+		default:
+			if dec.Forgotten > 0 && pkg.BackupRetentionPrunes() {
+				backupretention.NotifyLimit(ctx, s.deps.Notify, user, "prune", pkg.MaxBackups)
+			}
+			if !dec.Admit {
+				backupretention.NotifyLimit(ctx, s.deps.Notify, user, "reject", pkg.MaxBackups)
 				logger.Warn("scheduled backup skipped: retention cap reached", "policy", pkg.BackupRetentionPolicy, "max_backups", pkg.MaxBackups)
 				return false
 			}
@@ -648,116 +694,92 @@ func (s *Scheduler) userPackage(ctx context.Context, user *models.User) *models.
 	return pkg
 }
 
-// atOrOverCap reports whether the user already holds >= maxBackups jobs.
-func (s *Scheduler) atOrOverCap(ctx context.Context, userID string, maxBackups int) bool {
-	// COUNT only. This used to call ListForUser(userID, 1, 0), which runs a
-	// COUNT(*) *and* a LIMIT 1 SELECT just to read the total — paid once per
-	// (user, destination) pair inside the 60s enqueue tick.
-	total, err := s.deps.Jobs.CountRetainedForUser(ctx, userID)
+// maxPrunesPerTick bounds how many backups one enqueue forgets.
+const maxPrunesPerTick = backupretention.MaxForgetsPerCall
+
+// forgetFunc is the limit's forget: nil without an agent (only the row goes).
+func (s *Scheduler) forgetFunc() backupretention.Forget {
+	if s.deps.Agent == nil {
+		return nil
+	}
+	return s.forgetJob
+}
+
+// ForgetJob forgets a backup's snapshots from the repository it was written
+// to. The finalizer uses it for the limit's pass after a backup succeeded.
+func (s *Scheduler) ForgetJob(ctx context.Context, job *models.BackupJob) error {
+	if s.deps.Agent == nil {
+		return fmt.Errorf("no agent to forget backup %s", job.ID)
+	}
+	return s.forgetJob(ctx, job)
+}
+
+// ownedRunPlan applies the owner's current plan to a run of an account's own
+// schedule. It returns the owner, the plan and the destinations the plan still
+// allows, and false (after one WARN line) when the whole run is skipped: no
+// plan, a plan that cannot be read, backups or scheduled backups off, or this
+// schedule beyond the plan's schedule limit (the owner's first N schedules by
+// creation run, the rest resume after an upgrade). The schedule is not changed.
+func (s *Scheduler) ownedRunPlan(ctx context.Context, sched models.BackupSchedule, dests []models.BackupDestination) (*models.User, *models.HostingPackage, []models.BackupDestination, bool) {
+	logger := s.deps.Log.With("schedule_id", sched.ID, "user_id", *sched.UserID)
+	skip := func(reason string, args ...any) (*models.User, *models.HostingPackage, []models.BackupDestination, bool) {
+		logger.Warn("scheduled backup skipped: "+reason, args...)
+		return nil, nil, nil, false
+	}
+	if s.deps.Users == nil || s.deps.Packages == nil {
+		return skip("the account's plan cannot be looked up")
+	}
+	owner, err := s.deps.Users.FindByID(ctx, *sched.UserID)
+	if err != nil || owner == nil {
+		return skip("the schedule's account cannot be read", "err", err)
+	}
+	if owner.PackageID == nil || *owner.PackageID == "" {
+		return skip("the account has no hosting plan")
+	}
+	pkg, err := s.deps.Packages.FindByID(ctx, *owner.PackageID)
+	if err != nil || pkg == nil {
+		return skip("the account's plan cannot be read", "err", err)
+	}
+	if !pkg.BackupsEnabled() || !pkg.ScheduledBackupsEnabled {
+		return skip("the account's plan does not allow scheduled backups")
+	}
+	owned, err := s.deps.Schedules.ListForUser(ctx, owner.ID)
 	if err != nil {
-		return false
+		return skip("the account's schedules cannot be listed", "err", err)
 	}
-	return total >= int64(maxBackups)
-}
-
-// pruneOldestForUser forgets the user's OLDEST OWNED account_backup(s) until
-// under maxBackups. Owner-scoped: OldestAccountBackupForUser filters by
-// user_id, so a scheduled prune only ever touches the target tenant's own
-// backups. Returns true once under the cap (GH #454).
-// maxPrunesPerTick bounds how many snapshots one enqueue tick will forget.
-// Each backup.forget is a synchronous `restic forget` (30s timeout) that
-// takes the repo lock, so an unbounded loop — e.g. after an operator lowers
-// a plan's cap from 10 to 2 — blocked the 60s tick for minutes and contended
-// with any running backup. Whatever is left over is pruned on the next tick.
-const maxPrunesPerTick = 5
-
-func (s *Scheduler) pruneOldestForUser(ctx context.Context, user *models.User, maxBackups int) bool {
-	for i := 0; i < maxPrunesPerTick; i++ {
-		if !s.atOrOverCap(ctx, user.ID, maxBackups) {
-			return true
+	rank, seen := 0, false
+	for i := range owned {
+		o := owned[i]
+		if o.Kind != models.BackupScheduleKindAccount {
+			continue
 		}
-		oldest, err := s.deps.Jobs.OldestAccountBackupForUser(ctx, user.ID)
-		if err != nil || oldest == nil {
-			return false
+		if o.ID == sched.ID {
+			seen = true
+			continue
 		}
-		if s.deps.Agent != nil {
-			fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			ferr := s.forgetJob(fctx, oldest)
-			cancel()
-			if ferr != nil {
-				// Do NOT delete the row when the snapshot is still in the
-				// repo. Dropping it would orphan the data: the repo keeps
-				// growing while the panel's retention accounting believes
-				// the tenant is under cap, and nothing ever revisits it.
-				// Leave the row so a later tick retries the forget.
-				s.deps.Log.Error("retention prune: backup.forget failed; keeping job row for retry",
-					"user_id", user.ID, "job_id", oldest.ID, "snapshot_id", oldest.SnapshotID, "err", ferr)
-				return false
-			}
-		}
-		if derr := s.deps.Jobs.Delete(ctx, oldest.ID); derr != nil {
-			return false
+		if o.CreatedAt.Before(sched.CreatedAt) || (o.CreatedAt.Equal(sched.CreatedAt) && o.ID < sched.ID) {
+			rank++
 		}
 	}
-	// Still over cap after this tick's budget — report that so the caller
-	// rejects rather than silently proceeding, and the next tick continues.
-	if s.atOrOverCap(ctx, user.ID, maxBackups) {
-		s.deps.Log.Info("retention prune hit the per-tick budget; continuing next tick",
-			"user_id", user.ID, "pruned", maxPrunesPerTick)
-		return false
+	if !seen {
+		return skip("the schedule is not among the account's schedules")
 	}
-	return true
-}
-
-// keepsOwnBackups reports whether the schedule has a keep rule, so the nightly
-// retention sweep removes its old backups.
-func keepsOwnBackups(s models.BackupSchedule) bool {
-	set := func(v *int) bool { return v != nil && *v > 0 }
-	return set(s.KeepDaily) || set(s.KeepWeekly) || set(s.KeepMonthly) || set(s.KeepWithinDays)
-}
-
-// dropScheduleOldest makes room under the plan's backup limit for a run of a
-// schedule that has a keep rule, by removing that schedule's oldest backups of
-// the account: as many as the limit needs, at most maxPrunesPerTick a run, and
-// never the schedule's last one. Its keep rule would remove those anyway. Under
-// "reject" the run used to be skipped, and since the nightly sweep keeps what
-// the rule asks for, a schedule whose rule reached the limit never ran again
-// (GH #2300). Backups of other schedules, and manual ones, are left alone.
-// Returns true once under the limit.
-func (s *Scheduler) dropScheduleOldest(ctx context.Context, sched models.BackupSchedule, user *models.User, maxBackups int) bool {
-	total, err := s.deps.Jobs.CountRetainedForUser(ctx, user.ID)
-	if err != nil {
-		return false
+	if limit := pkg.MaxBackupSchedulesOrDefault(); rank >= limit {
+		return skip("the schedule is beyond the plan's schedule limit", "limit", limit)
 	}
-	need := int(total) - maxBackups + 1
-	if need <= 0 {
-		return true
-	}
-	own, err := s.deps.Jobs.CountRetainedForSchedule(ctx, user.ID, sched.ID)
-	if err != nil || int(own)-need < 1 {
-		return false
-	}
-	for i := 0; i < need && i < maxPrunesPerTick; i++ {
-		oldest, err := s.deps.Jobs.OldestRetainedForSchedule(ctx, user.ID, sched.ID)
-		if err != nil || oldest == nil {
-			return false
-		}
-		if s.deps.Agent != nil {
-			fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			ferr := s.forgetJob(fctx, oldest)
-			cancel()
-			if ferr != nil {
-				// Keep the row: the backup is still in its repository.
-				s.deps.Log.Error("backup limit: forgetting the schedule's oldest backup failed; keeping it",
-					"user_id", user.ID, "schedule_id", sched.ID, "job_id", oldest.ID, "err", ferr)
-				return false
-			}
-		}
-		if err := s.deps.Jobs.Delete(ctx, oldest.ID); err != nil {
-			return false
+	allowed := make([]models.BackupDestination, 0, len(dests))
+	for _, d := range dests {
+		if pkg.AllowsBackupKind(d.Kind) {
+			allowed = append(allowed, d)
+		} else {
+			logger.Warn("scheduled backup destination skipped: the account's plan does not allow its kind",
+				"destination_id", d.ID, "kind", d.Kind)
 		}
 	}
-	return !s.atOrOverCap(ctx, user.ID, maxBackups)
+	if len(allowed) == 0 {
+		return skip("the account's plan allows none of the schedule's destinations")
+	}
+	return owner, pkg, allowed, true
 }
 
 // forgetJob asks the agent to forget a backup job's snapshots from the
@@ -795,37 +817,6 @@ func (s *Scheduler) forgetJob(ctx context.Context, job *models.BackupJob) error 
 		return backupwrapperhelpers.WithDestPasswordFile(ctx, dest, s.deps.Agent, s.deps.SSOKey, call)
 	}
 	return call("")
-}
-
-// notifyBackupLimit fires backup.limit.reached to the tenant's inbox
-// (Envelope.UserID) and broadcasts to admins (UserID empty), tailored to the
-// outcome. Best-effort (GH #454).
-func (s *Scheduler) notifyBackupLimit(ctx context.Context, user *models.User, outcome string, limit uint32) {
-	if s.deps.Notify == nil {
-		return
-	}
-	who := user.ID
-	if user.Username != nil && *user.Username != "" {
-		who = *user.Username
-	}
-	var tenantBody, adminBody string
-	if outcome == "prune" {
-		tenantBody = fmt.Sprintf("Your scheduled backup reached your plan's limit (%d); the oldest backup was automatically removed to make room.", limit)
-		adminBody = fmt.Sprintf("Scheduled backup for tenant %s hit the backup limit (%d); the oldest was auto-pruned per the package retention policy.", who, limit)
-	} else {
-		tenantBody = fmt.Sprintf("Your scheduled backup was skipped: you reached your plan's backup limit (%d). Delete an old backup or ask your host to raise the limit.", limit)
-		adminBody = fmt.Sprintf("Scheduled backup for tenant %s was skipped — backup limit (%d) reached (reject policy).", who, limit)
-	}
-	nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_, _ = s.deps.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Scheduled backup limit reached", Body: tenantBody, UserID: user.ID,
-	})
-	_, _ = s.deps.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Tenant scheduled backup limit reached", Body: adminBody,
-	})
 }
 
 func (s *Scheduler) enqueueSystemBackup(ctx context.Context, sched models.BackupSchedule, dest *models.BackupDestination, runID string) bool {

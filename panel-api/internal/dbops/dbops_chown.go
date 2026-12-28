@@ -36,10 +36,14 @@ package dbops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"golang.org/x/crypto/bcrypt"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -61,11 +65,21 @@ type ReassignInput struct {
 	NewOwnerID string
 }
 
+// RotatedPassword is the new password of one moved DB user. It is shown to the
+// admin once and never logged or audited.
+type RotatedPassword struct {
+	DBUserName string `json:"db_user_name"`
+	Password   string `json:"password"`
+}
+
 // ReassignResult reports what moved, for the caller's response/audit.
 type ReassignResult struct {
 	Database     *models.Database
 	NewName      string
 	RenamedUsers []string // new (post-move) usernames
+	// RotatedPasswords holds the fresh password of every moved DB user: the old
+	// owner knew the old ones. Plaintext, returned once; the panel keeps a hash.
+	RotatedPasswords []RotatedPassword
 }
 
 // ReassignDatabaseOwner moves one database + its exclusively-bound DB users to a
@@ -272,6 +286,32 @@ func ReassignDatabaseOwner(ctx context.Context, d Deps, in ReassignInput) (*Reas
 		}
 	}
 
+	// 3b. Give every moved user a new password and end its open sessions, so the
+	//     previous owner (who knows the old password) keeps no working login. It
+	//     sits after the renames and re-grants, still before the row writes: a
+	//     failure here leaves every panel row on the old names, so a re-run
+	//     resumes from the top (rename/grant/revoke are no-ops once done, and the
+	//     rotate just picks another password). The hash is stored by row id, so
+	//     it does not depend on the row repoint.
+	var rotated []RotatedPassword
+	for _, u := range users {
+		plain := ids.NewSecret()
+		hash, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, fmt.Errorf("%w: hash new password for %q: %v", ErrInternal, u.newName, err)
+		}
+		if _, err := d.Agent.Call(ctx, "db_user.rotate_password", map[string]any{"db_user_name": u.newName, "new_password": plain}); err != nil {
+			return nil, fmt.Errorf("%w: rotate password of %q: %v", ErrAgentFailed, u.newName, err)
+		}
+		if err := d.DatabaseUsers.UpdatePasswordHash(ctx, u.id, string(hash)); err != nil {
+			return nil, fmt.Errorf("%w: store new password hash of %q (box already rotated — re-run to rotate again): %v", ErrInternal, u.newName, err)
+		}
+		if err := killUserSessions(ctx, d, u.oldName, u.newName); err != nil {
+			return nil, fmt.Errorf("%w: end open sessions of %q: %v", ErrAgentFailed, u.newName, err)
+		}
+		rotated = append(rotated, RotatedPassword{DBUserName: u.newName, Password: plain})
+	}
+
 	// 4. Box fully moved. Repoint the panel rows — each an atomic name+owner
 	//    UPDATE. A failure past this point is the one non-resumable window (the
 	//    box is on the new names but a row still claims the old owner); log every
@@ -289,11 +329,79 @@ func ReassignDatabaseOwner(ctx context.Context, d Deps, in ReassignInput) (*Reas
 
 	db.Name = newDBName
 	db.UserID = newOwner.ID
-	res := &ReassignResult{Database: db, NewName: newDBName}
+	res := &ReassignResult{Database: db, NewName: newDBName, RotatedPasswords: rotated}
 	for _, u := range users {
 		res.RenamedUsers = append(res.RenamedUsers, u.newName)
 	}
 	return res, nil
+}
+
+// killUserSessions ends every open connection of a moved DB user through the
+// same agent verbs the processlist page uses (db.processlist + db.kill). A
+// connection opened before RENAME USER can still list under the old name, so
+// both names match.
+func killUserSessions(ctx context.Context, d Deps, names ...string) error {
+	matched, err := listUserSessions(ctx, d, names)
+	if err != nil {
+		return err
+	}
+	// A connection can end on its own between the list and the kill, and then
+	// the kill fails. Collect those and judge them after one more list.
+	type failedKill struct {
+		id  string
+		err error
+	}
+	var failed []failedKill
+	for _, id := range matched {
+		if _, err := d.Agent.Call(ctx, "db.kill", map[string]any{"id": id}); err != nil {
+			failed = append(failed, failedKill{id: id, err: err})
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	still, err := listUserSessions(ctx, d, names)
+	if err != nil {
+		return err
+	}
+	live := make(map[string]bool, len(still))
+	for _, id := range still {
+		live[id] = true
+	}
+	for _, f := range failed {
+		if live[f.id] {
+			return fmt.Errorf("kill process %s: %w", f.id, f.err)
+		}
+	}
+	return nil
+}
+
+// listUserSessions returns the ids of the open connections that belong to any
+// of the given account names.
+func listUserSessions(ctx context.Context, d Deps, names []string) ([]string, error) {
+	raw, err := d.Agent.Call(ctx, "db.processlist", map[string]any{})
+	if err != nil {
+		return nil, fmt.Errorf("list processes: %w", err)
+	}
+	var list struct {
+		Processes []struct {
+			ID   string `json:"id"`
+			User string `json:"user"`
+		} `json:"processes"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse process list: %w", err)
+	}
+	var ids []string
+	for _, p := range list.Processes {
+		for _, n := range names {
+			if p.User == n {
+				ids = append(ids, p.ID)
+				break
+			}
+		}
+	}
+	return ids, nil
 }
 
 // splitPrivileges turns a stored "ALL" / "SELECT,INSERT" grant string into the

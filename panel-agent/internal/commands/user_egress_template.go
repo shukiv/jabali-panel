@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 )
 
@@ -505,7 +507,7 @@ func tenantUIDs(users []EgressUser) []int {
 const tenantParentSlice = "jabali.slice/jabali-user.slice"
 
 func SlicePathFor(username string) string {
-	return fmt.Sprintf("jabali.slice/jabali-user.slice/jabali-user-%s.slice", username)
+	return "jabali.slice/jabali-user.slice/" + agentwire.UserSliceName(username)
 }
 
 func writeUserChain(b *strings.Builder, u EgressUser, d EgressDefaults) {

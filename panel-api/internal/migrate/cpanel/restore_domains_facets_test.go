@@ -74,7 +74,7 @@ func TestImportDomains_HestiaSeparateFacets(t *testing.T) {
 		DomainNames: []string{"web.example", "full.example"},
 	}
 
-	res, err := ImportDomains(context.Background(), repo, ag,
+	res, err := importDomainsT(context.Background(), repo, ag,
 		parsed, "01USERULID0000000000000000", "carol")
 	if err != nil {
 		t.Fatalf("ImportDomains hard error: %v", err)
@@ -152,7 +152,7 @@ func TestImportDomains_NonSeparateStaysFullFacet(t *testing.T) {
 		DomainNames: []string{"webonly.example"},
 	}
 
-	if _, err := ImportDomains(context.Background(), repo, ag,
+	if _, err := importDomainsT(context.Background(), repo, ag,
 		parsed, "01USERULID0000000000000000", "dave"); err != nil {
 		t.Fatalf("ImportDomains hard error: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestImportDomains_CreatesVerifiedRows(t *testing.T) {
 	}
 	repo := &recordingDomainRepo{}
 	parsed := &ParsedTarball{ExtractDir: dir, SourceUser: "erin", ZoneFiles: []string{zoned}}
-	if _, err := ImportDomains(context.Background(), repo, &createRecordingAgent{},
+	if _, err := importDomainsT(context.Background(), repo, &createRecordingAgent{},
 		parsed, "01USERULID0000000000000000", "erin"); err != nil {
 		t.Fatalf("ImportDomains hard error: %v", err)
 	}

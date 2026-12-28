@@ -25,6 +25,11 @@ func (r *scCerts) ListServerWideAndOwned(_ context.Context, _ string) ([]models.
 	return r.certs, r.listErr
 }
 
+// ListAll is the lineage-name guard's read; these tests do not exercise it.
+func (r *scCerts) ListAll(context.Context) ([]models.SharedCertificate, error) {
+	return r.certs, nil
+}
+
 type scDomains struct {
 	*dcDomains
 	setErr  error

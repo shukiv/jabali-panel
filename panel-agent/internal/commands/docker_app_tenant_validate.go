@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/tenantcompose"
 )
@@ -141,10 +142,6 @@ func normalizeSecurityOpt(s string) string {
 	}
 	return s
 }
-
-// tenantCgroupRE matches the per-tenant M18 slice the render sets as
-// cgroup_parent, e.g. "jabali-user-bob.slice".
-var tenantCgroupRE = regexp.MustCompile(`^jabali-user-[A-Za-z0-9._-]+\.slice$`)
 
 func validateTenantCompose(configJSON []byte, allowedCaps []string, dataRoot, expectedCgroup string) error {
 	var doc composeConfigDoc
@@ -282,7 +279,7 @@ func validateTenantCompose(configJSON []byte, allowedCaps []string, dataRoot, ex
 			if svc.CgroupParent != expectedCgroup {
 				return fmt.Errorf("service %q cgroup_parent %q does not match the owner slice %q (cross-tenant or missing hardening): forbidden for tenant installs", name, svc.CgroupParent, expectedCgroup)
 			}
-		} else if !tenantCgroupRE.MatchString(svc.CgroupParent) {
+		} else if !isTenantCgroupParent(svc.CgroupParent) {
 			return fmt.Errorf("service %q cgroup_parent %q is not a jabali tenant slice (tenant hardening absent): forbidden for tenant installs", name, svc.CgroupParent)
 		}
 		// #518: build runs arbitrary build-time code; env_file/secrets/configs
@@ -562,4 +559,11 @@ func pathEscapesRoot(src, root string) bool {
 	rroot := realPath(filepath.Clean(root))
 	rsrc := realPath(src)
 	return rsrc != rroot && !strings.HasPrefix(rsrc, rroot+string(filepath.Separator))
+}
+
+// isTenantCgroupParent reports whether s is a per-account user slice name,
+// e.g. "jabali-user-bob.slice" or `jabali-user-a\x2db.slice`.
+func isTenantCgroupParent(s string) bool {
+	_, ok := agentwire.ParseUserSliceName(s)
+	return ok
 }

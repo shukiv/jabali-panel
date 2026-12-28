@@ -15,7 +15,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // migration_refresh.go — GH #646. Re-migration/refresh writers. The refresh is
@@ -26,10 +28,6 @@ import (
 var (
 	refreshDBNameRE = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 	refreshStampRE  = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
-	// '_' as provisioning allows it: a Plesk import's user is the
-	// subscription's slug (example_co_il). The name must still be a hosting
-	// user whose passwd home is exactly <refreshHomeRoot>/<name>.
-	refreshOSUserRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	refreshTableRE  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 )
 
@@ -44,11 +42,13 @@ var jabaliManagedRefreshExcludes = []string{
 	"wp-content/mu-plugins/jabali-sso-*.php",
 }
 
-// Test seams: the account lookup, where homes live, and the tree chown.
+// Test seams: the account lookup, where homes live, the tree chown and the
+// snapshot's link copy.
 var (
 	lookupRefreshUser = user.Lookup
 	refreshHomeRoot   = "/home"
 	refreshChownTree  = chownTreeRecursive
+	refreshLinkTree   = fsperm.LinkTree
 )
 
 // refreshTenant is the dest account of a refresh: a hosting user (uid in the
@@ -64,7 +64,7 @@ type refreshTenant struct {
 }
 
 func resolveRefreshTenant(osUser string) (*refreshTenant, error) {
-	if !refreshOSUserRE.MatchString(osUser) {
+	if !agentwire.IsAccountUsername(osUser) {
 		return nil, errors.New("invalid os_user")
 	}
 	u, err := lookupRefreshUser(osUser)
@@ -121,13 +121,6 @@ func (t *refreshTenant) dirBelow(p, what string) (string, error) {
 		return "", fmt.Errorf("%s does not exist", what)
 	}
 	return resolved, nil
-}
-
-// fdDir is a working directory for a child process: the directory f holds
-// open. The child changes into it before it runs, so the path f was opened
-// by is never looked up again.
-func fdDir(f *os.File) string {
-	return "/proc/self/fd/" + strconv.Itoa(int(f.Fd()))
 }
 
 // openDirAt opens the directory name in dirfd without following a link.
@@ -190,7 +183,8 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	//     anything already at its name, a link included, and the tenant can't
 	//     put anything inside it;
 	//   - the dump is created new (O_EXCL, O_NOFOLLOW);
-	//   - cp copies the held docroot into the held snapshot folder.
+	//   - the held docroot is linked into the held snapshot folder entry by
+	//     entry, by file descriptor (fsperm.LinkTree), as cp -al would.
 	parent, err := t.scope.OpenDirInScope(filepath.Dir(docroot))
 	if err != nil {
 		return nil, csInvalidArg("docroot's folder: " + err.Error())
@@ -229,18 +223,14 @@ func migrationRefreshBackupHandler(ctx context.Context, raw json.RawMessage) (an
 	}
 	f := os.NewFile(uintptr(fd), dumpPath)
 	defer f.Close()
-	// The held docroot is the child's fd 3.
-	cp := execCommandContext(ctx, "cp", "-al", "--", "/proc/self/fd/3/.", ".")
-	cp.ExtraFiles = []*os.File{src}
-	cp.Dir = fdDir(snap)
 	// Undo on failure, with its own context: ctx may be what just ran out.
 	undo := func() {
 		_ = unix.Unlinkat(pfd, dumpName, 0)
 		_ = t.scope.RemoveAllInScope(context.Background(), snapshot)
 	}
-	if out, cErr := cp.CombinedOutput(); cErr != nil {
+	if lErr := refreshLinkTree(ctx, src, snap); lErr != nil {
 		undo()
-		return nil, csInternal("docroot snapshot", fmt.Errorf("%v: %s", cErr, string(out)))
+		return nil, csInternal("docroot snapshot", lErr)
 	}
 	dump := execCommandContext(ctx, "mysqldump", "--single-transaction", "--quick", "--lock-tables=0", "--", p.DBName)
 	dump.Stdout = f
@@ -259,6 +249,10 @@ type refreshFilesParams struct {
 	OSUser  string `json:"os_user"`
 }
 
+// Test hook for swapping a staged source after the scope has resolved and
+// opened it, but before rsync starts.
+var migrationRefreshBeforeCopy = func() {}
+
 // migration.refresh_files (Wave C) — DESTRUCTIVE mirror of the staged source
 // onto the dest docroot with --delete, EXCLUDING jabali-managed files so the
 // dest DB creds + Redis/PHP integration survive. Re-applies <user>:www-data.
@@ -275,19 +269,25 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	src, _, err := refreshStaged(p.Source, "source")
+	src, srcScope, err := refreshStaged(p.Source, "source")
 	if err != nil {
 		return nil, csInvalidArg(err.Error())
 	}
-	if fi, sErr := os.Lstat(src); sErr != nil || !fi.IsDir() {
+	srcDir, err := srcScope.OpenDirInScope(src)
+	if err != nil {
+		return nil, csInvalidArg("source dir does not exist: " + err.Error())
+	}
+	defer srcDir.Close()
+	if fi, sErr := srcDir.Stat(); sErr != nil || !fi.IsDir() {
 		return nil, csInvalidArg("source dir does not exist")
 	}
 	args := []string{"-rlptD", "--delete"}
 	for _, ex := range jabaliManagedRefreshExcludes {
 		args = append(args, "--exclude="+ex)
 	}
-	// rsync runs in the docroot it was handed, held open from inside the
-	// home, so a link swapped into the path since the check is never followed.
+	// The docroot is held open from inside the home for root's own changes
+	// to it (its mode below), so a link swapped into the path since the
+	// check is never followed.
 	dst, err := t.scope.OpenDirInScope(docroot)
 	if err != nil {
 		return nil, csInvalidArg("dest docroot: " + err.Error())
@@ -299,10 +299,16 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if sErr := unix.Fstat(int(dst.Fd()), &before); sErr != nil {
 		return nil, csInternal("stat dest docroot", sErr)
 	}
-	args = append(args, src+"/", "./")
-	rs := execCommandContext(ctx, "rsync", args...)
-	rs.Dir = fdDir(dst)
-	if out, rErr := rs.CombinedOutput(); rErr != nil {
+	// The mirror writes as the account, never as root (rsyncIntoHome), into
+	// a docroot first made the account's, walked by file descriptor.
+	if cErr := refreshChownTree(t.anchor, docroot, t.uid, -1); cErr != nil {
+		return nil, csInternal("give the docroot to the account", cErr)
+	}
+	migrationRefreshBeforeCopy()
+	if out, rErr := rsyncIntoHomeFromDir(ctx, t.uid, t.gid, args, srcDir, docroot+"/"); rErr != nil {
+		if msg := copyStopped(ctx, rErr, out, "refresh", "copied"); msg != "" {
+			return nil, csInternal("rsync mirror", errors.New(msg))
+		}
 		return nil, csInternal("rsync mirror", fmt.Errorf("%v: %s", rErr, string(out)))
 	}
 	// <user>:www-data, by file descriptor from the home (never `chown -R`,
@@ -320,6 +326,8 @@ func migrationRefreshFilesHandler(ctx context.Context, raw json.RawMessage) (any
 	if mErr := unix.Fchmod(int(dst.Fd()), before.Mode&0o7777); mErr != nil {
 		return nil, csInternal("docroot mode", mErr)
 	}
+	// rsync -p brings the source's mode for a mirrored .env; keep it owner-only.
+	hardenSensitiveFilesInScope(t.name, docroot)
 	return map[string]any{"ok": true}, nil
 }
 
@@ -368,10 +376,8 @@ func migrationRefreshDBHandler(ctx context.Context, raw json.RawMessage) (any, e
 	if out, dErr := dropCmd.CombinedOutput(); dErr != nil {
 		return nil, csInternal("drop dest tables", fmt.Errorf("%v: %s", dErr, string(out)))
 	}
-	imp := execCommandContext(ctx, "mysql", "--", p.DBName)
-	imp.Stdin = f
-	if out, iErr := imp.CombinedOutput(); iErr != nil {
-		return nil, csInternal("reimport dump", fmt.Errorf("%v: %s", iErr, string(out)))
+	if err := loadMariaDBDumpScoped(ctx, p.DBName, f); err != nil {
+		return nil, csInternal("reimport dump", err)
 	}
 	return map[string]any{"ok": true}, nil
 }
@@ -429,7 +435,7 @@ func migrationRefreshReconcileHandler(ctx context.Context, raw json.RawMessage) 
 	// 2. Flush WP object cache.
 	_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "cache", "flush")
 	// 3. Reload the per-user FPM master (drop stale opcache).
-	_ = execCommandContext(ctx, "systemctl", "reload", "jabali-fpm@"+p.OSUser+".service").Run()
+	gatedPoolMasterVerb(ctx, p.OSUser, "reload")
 	// 4. Purge the nginx page cache for the domain (best-effort; targeted unlink).
 	if refreshDomainRE.MatchString(strings.ToLower(p.Domain)) {
 		cacheDir := "/var/cache/nginx/jabali"

@@ -230,7 +230,8 @@ func SSLEnabledForMode(mode string) bool { return mode != SSLModeNone }
 // Two invariants keep TLS on a domain that must not lose it: the panel-primary
 // hostname always keeps TLS (dropping it locks the admin out of :8443 — the
 // #1507 lockout class), and a mail-enabled domain must disable mail before
-// dropping TLS (else SMTP/IMAP TLS breaks). They only apply to a switch TO
+// dropping TLS (else SMTP/IMAP TLS breaks), and MTA-STS must be off first (its
+// site is served with the domain's certificate). They only apply to a switch TO
 // `none`; every other mode is allowed here (mode validity and the
 // custom-via-upload rule are the caller's separate checks).
 //
@@ -247,6 +248,11 @@ func SSLModeProtectedRefusal(d *Domain, mode string) (code, detail string, refus
 	}
 	if d.EmailEnabled {
 		return "ssl_none_with_email", "disable mail before removing TLS", true
+	}
+	// The MTA-STS site is served over TLS with this domain's certificate;
+	// without the certificate its nginx block cannot load.
+	if d.MTASTSEnabled {
+		return "ssl_mode_none_mta_sts_on", "turn off MTA-STS first", true
 	}
 	return "", "", false
 }

@@ -9,12 +9,12 @@ import (
 // TestNewScope validates scope creation and normalization.
 func TestNewScope(t *testing.T) {
 	cases := []struct {
-		name      string
-		userID    string
-		username  string
-		docroots  []string
-		wantErr   bool
-		errCode   string
+		name     string
+		userID   string
+		username string
+		docroots []string
+		wantErr  bool
+		errCode  string
 	}{
 		{
 			name:     "valid single docroot",
@@ -88,11 +88,11 @@ func TestClean(t *testing.T) {
 	scope, _ := NewScope("u123", "shuki", []string{"/home/shuki", "/var/www"})
 
 	cases := []struct {
-		name      string
-		path      string
-		wantErr   bool
-		errCode   string
-		wantPath  string
+		name     string
+		path     string
+		wantErr  bool
+		errCode  string
+		wantPath string
 	}{
 		{
 			name:     "absolute path in scope",
@@ -341,51 +341,14 @@ func TestOpen(t *testing.T) {
 	}
 }
 
-// TestChownToUser validates chown with symlink protection.
-func TestChownToUser(t *testing.T) {
-	tmpDir := t.TempDir()
-	docroot := filepath.Join(tmpDir, "docroot")
-	os.Mkdir(docroot, 0755)
-
-	// Create a file
-	regularFile := filepath.Join(docroot, "file.txt")
-	os.WriteFile(regularFile, []byte("content"), 0644)
-
-	// Create a symlink
-	symFile := filepath.Join(docroot, "link.txt")
-	os.Symlink(regularFile, symFile)
-
-	scope, _ := NewScope("u123", "shuki", []string{docroot})
-
-	// Attempt to chown a symlink should fail
-	err := scope.ChownToUser(symFile, os.Getuid(), os.Getgid())
-	if err == nil {
-		t.Fatal("expected error when chowning symlink, got nil")
-	}
-	if ve, ok := err.(*ValidationError); ok {
-		if ve.Code != ErrCodeSymlinkEscape {
-			t.Fatalf("wrong error code: got %q want %q", ve.Code, ErrCodeSymlinkEscape)
-		}
-	}
-
-	// Attempt to chown regular file
-	err = scope.ChownToUser(regularFile, os.Getuid(), os.Getgid())
-	if err != nil {
-		// May succeed or fail depending on permissions, but shouldn't be symlink escape error
-		if ve, ok := err.(*ValidationError); ok && ve.Code == ErrCodeSymlinkEscape {
-			t.Fatalf("unexpected symlink escape error: %v", err)
-		}
-	}
-}
-
 // TestPathTraversalVectors tests various path traversal attack vectors.
 func TestPathTraversalVectors(t *testing.T) {
 	scope, _ := NewScope("u123", "shuki", []string{"/home/shuki"})
 
 	cases := []struct {
-		name  string
-		path  string
-		want  bool // true = should succeed, false = should fail
+		name string
+		path string
+		want bool // true = should succeed, false = should fail
 	}{
 		{
 			name: "simple traversal with ..",

@@ -58,8 +58,15 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	if !usernameRegex.MatchString(p.OldUsername) || !usernameRegex.MatchString(p.NewUsername) {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old_username and new_username must match ^[a-z_][a-z0-9_-]{0,31}$"}
 	}
+	// Only the new name: an account that already has such a name must stay renameable.
+	if agentwire.ReservedPoolSuffix(p.NewUsername) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("invalid new_username %q: this name is reserved: it ends like a PHP pool name", p.NewUsername)}
+	}
 	if p.OldUsername == p.NewUsername {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "old and new username are identical"}
+	}
+	if aerr := checkNotReservedAccountName(p.NewUsername); aerr != nil {
+		return nil, aerr
 	}
 	newHome := "/home/" + p.NewUsername
 
@@ -68,6 +75,10 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Idempotent: the rename already happened.
 	if newExists && !oldExists {
+		// Only the same account counts as done; a name held by another uid is not.
+		if out, err := execCommandContext(ctx, "id", "-u", p.NewUsername).Output(); err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(p.UID) {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: fmt.Sprintf("target user %q already exists", p.NewUsername)}
+		}
 		return userRenameResponse{OldUsername: p.OldUsername, NewUsername: p.NewUsername, UID: p.UID, NewHome: newHome, AlreadyDone: true}, nil
 	}
 	if !oldExists {
@@ -75,6 +86,12 @@ func userRenameHandler(ctx context.Context, params json.RawMessage) (any, error)
 	}
 	if newExists {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeAlreadyExists, Message: fmt.Sprintf("target user %q already exists", p.NewUsername)}
+	}
+
+	// usermod -l keeps the account's own group named after the OLD name, so a
+	// group already called the new name belongs to something else.
+	if _, exists := existingGroupGID(ctx, p.NewUsername); exists {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "the name is used by a server group"}
 	}
 
 	// GH #2878: a worker unit that still names the new username would run as

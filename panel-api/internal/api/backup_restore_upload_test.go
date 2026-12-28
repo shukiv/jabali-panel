@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // GH #1408: a cross-server bundle's rows must reattach to THIS box's target user.
@@ -128,13 +130,13 @@ func TestUploadIDValidation(t *testing.T) {
 }
 
 func TestRestoreTargetUsernameRE(t *testing.T) {
-	for _, g := range []string{"alice", "a", "a_b-c", "user01"} {
-		if !restoreTargetUsernameRE.MatchString(g) {
+	for _, g := range []string{"alice", "a", "a_b-c", "user01", "_x"} {
+		if !agentwire.IsAccountUsername(g) {
 			t.Fatalf("username %q should be valid", g)
 		}
 	}
 	for _, b := range []string{"", "Alice", "1abc", "a" + strings.Repeat("x", 40), "a/b", "root;rm"} {
-		if restoreTargetUsernameRE.MatchString(b) {
+		if agentwire.IsAccountUsername(b) {
 			t.Fatalf("username %q should be rejected", b)
 		}
 	}

@@ -182,6 +182,8 @@ A network scanner or copier that sends scans by FTP or SFTP can drop them into a
 - DMARC record + policy
 - MTA-STS policy + MX host alignment (per-domain MTA-STS)
 
+Turning a domain's SSL off needs MTA-STS off first, because the MTA-STS site is served with the domain's certificate; the panel refuses the switch while MTA-STS is on.
+
 Buttons:
 - **Rotate DKIM** — replace the domain's Ed25519 and RSA DKIM keys and republish both records (see [DKIM signing](#dkim-signing)).
 

@@ -17,11 +17,11 @@ import (
 // root and PHP-serialized option/meta data is rewritten correctly (the whole
 // reason a naive SQL REPLACE corrupts a WordPress DB).
 type wordpressSearchReplaceParams struct {
-	OSUser  string `json:"os_user"`
-	Path    string `json:"path"`     // docroot (absolute, must be under the user's home)
-	OldURL  string `json:"old_url"`  // e.g. https://old.example.com
-	NewURL  string `json:"new_url"`  // e.g. https://new.example.com
-	DryRun  bool   `json:"dry_run,omitempty"`
+	OSUser string `json:"os_user"`
+	Path   string `json:"path"`    // docroot (absolute, must be under the user's home)
+	OldURL string `json:"old_url"` // e.g. https://old.example.com
+	NewURL string `json:"new_url"` // e.g. https://new.example.com
+	DryRun bool   `json:"dry_run,omitempty"`
 }
 
 func wordpressSearchReplaceHandler(ctx context.Context, params json.RawMessage) (any, error) {
@@ -46,7 +46,7 @@ func wordpressSearchReplaceHandler(ctx context.Context, params json.RawMessage) 
 		args = append(args, "--dry-run")
 	}
 	cmd := buildSystemdRunCmd(ctx, p.OSUser, args...)
-	out, err := cmd.CombinedOutput()
+	out, _, err := runWPCapped(cmd, true)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,

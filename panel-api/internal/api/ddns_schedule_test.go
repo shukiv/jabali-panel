@@ -47,7 +47,7 @@ func TestDDNSUpdate_SchedulesOwningDomainNotZone(t *testing.T) {
 	domains.listByUserResult = []models.Domain{{ID: domainID, Name: "example.com", UserID: userID}}
 
 	zones := newMockDNSZoneRepo()
-	zones.zones[zoneID] = &models.DNSZone{ID: zoneID, DomainID: domainID, Name: "example.com"}
+	zones.zones[zoneID] = &models.DNSZone{ID: zoneID, DomainID: domainID, Name: "example.com", IsEnabled: true}
 
 	records := newMockDNSRecordRepo()
 	records.records[recordID] = &models.DNSRecord{
@@ -60,6 +60,7 @@ func TestDDNSUpdate_SchedulesOwningDomainNotZone(t *testing.T) {
 	r := gin.New()
 	RegisterDDNSRoutes(r, DDNSConfig{
 		Tokens:     tokens,
+		Users:      &mockUserRepo{users: map[string]*models.User{userID: {ID: userID}}},
 		Domains:    domains,
 		Zones:      zones,
 		Records:    records,
@@ -98,20 +99,23 @@ func TestDDNSUpdate_NoChangeSchedulesNothing(t *testing.T) {
 	domains := newMockDomainRepo()
 	domains.listByUserResult = []models.Domain{{ID: domainID, Name: "example.com", UserID: userID}}
 	zones := newMockDNSZoneRepo()
-	zones.zones[zoneID] = &models.DNSZone{ID: zoneID, DomainID: domainID, Name: "example.com"}
+	zones.zones[zoneID] = &models.DNSZone{ID: zoneID, DomainID: domainID, Name: "example.com", IsEnabled: true}
 	records := newMockDNSRecordRepo()
 	records.records[recordID] = &models.DNSRecord{ID: recordID, ZoneID: zoneID, Name: "vpn", Type: "A", Content: "2.2.2.2"}
 	sched := &mockDNSReconciler{}
 	tokens := &fakeDDNSTokens{tok: &models.UserAPIToken{ID: "tok-1", UserID: userID}}
 
 	r := gin.New()
-	RegisterDDNSRoutes(r, DDNSConfig{Tokens: tokens, Domains: domains, Zones: zones, Records: records, Reconciler: sched})
+	RegisterDDNSRoutes(r, DDNSConfig{Tokens: tokens, Users: &mockUserRepo{users: map[string]*models.User{userID: {ID: userID}}}, Domains: domains, Zones: zones, Records: records, Reconciler: sched})
 
 	req := httptest.NewRequest(http.MethodGet, "/nic/update?hostname=vpn.example.com&myip=2.2.2.2", nil)
 	req.SetBasicAuth("ddns", "jat_testsecret_value")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
+	if w.Code != http.StatusOK || w.Body.String() != "nochg 2.2.2.2\n" {
+		t.Fatalf("status = %d, body %q; want 200 nochg", w.Code, w.Body.String())
+	}
 	if len(sched.scheduled) != 0 {
 		t.Fatalf("no-change update scheduled %v; want nothing", sched.scheduled)
 	}

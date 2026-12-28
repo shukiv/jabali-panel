@@ -52,6 +52,13 @@ type BackupScheduleRepository interface {
 	// specific users only.
 	GetUserIDs(ctx context.Context, scheduleID string) ([]string, error)
 	ReplaceUsers(ctx context.Context, scheduleID string, userIDs []string) error
+
+	// DisableAccountSchedulesOfLastUser disables every enabled admin account
+	// schedule (user_id NULL) whose ONLY listed account is userID and returns
+	// the ones it disabled. An empty list means "every tenant", and deleting
+	// the user cascades its row out of the list, so run this BEFORE the user
+	// row is deleted. Schedules that list other accounts are left alone.
+	DisableAccountSchedulesOfLastUser(ctx context.Context, userID string) ([]models.BackupSchedule, error)
 }
 
 type backupScheduleRepo struct{ db *gorm.DB }
@@ -356,4 +363,30 @@ func replaceUsersTx(tx *gorm.DB, scheduleID string, userIDs []string) error {
 		return translate(err)
 	}
 	return nil
+}
+
+func (r *backupScheduleRepo) DisableAccountSchedulesOfLastUser(ctx context.Context, userID string) ([]models.BackupSchedule, error) {
+	var disabled []models.BackupSchedule
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []models.BackupSchedule
+		if err := tx.Where("kind = ? AND user_id IS NULL AND enabled = ?", models.BackupScheduleKindAccount, true).
+			Where("id IN (SELECT schedule_id FROM backup_schedule_users WHERE user_id = ?)", userID).
+			Where("id NOT IN (SELECT schedule_id FROM backup_schedule_users WHERE user_id <> ?)", userID).
+			Find(&rows).Error; err != nil {
+			return translate(err)
+		}
+		for i := range rows {
+			if err := tx.Model(&models.BackupSchedule{}).Where("id = ?", rows[i].ID).
+				Updates(map[string]any{"enabled": false, "updated_at": time.Now().UTC()}).Error; err != nil {
+				return translate(err)
+			}
+			rows[i].Enabled = false
+		}
+		disabled = rows
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return disabled, nil
 }

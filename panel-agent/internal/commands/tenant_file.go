@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
@@ -42,6 +45,72 @@ func tenantScope(path string) (*filesafe.Scope, error) {
 	return filesafe.NewScope(account, account, []string{home})
 }
 
+// removeInTenantHome removes each path under a tenant home, best-effort. Each
+// one resolves beneath that home by file descriptor (tenantScope), never by
+// path as root, so no link on the way takes the removal out of the home. With
+// all set a directory goes with its contents; otherwise only a file or a link
+// is removed.
+func removeInTenantHome(ctx context.Context, all bool, paths ...string) {
+	for _, p := range paths {
+		scope, err := tenantScope(p)
+		if err != nil {
+			continue
+		}
+		if all {
+			_ = scope.RemoveAllInScope(ctx, p)
+		} else {
+			_ = scope.RemoveInScope(p, false)
+		}
+	}
+}
+
+// errNotRegular and errIsDirectory report that a tenant path is not a regular
+// file. They are returned (wrapped) by openRegularInScope.
+var (
+	errNotRegular  = errors.New("not a regular file")
+	errIsDirectory = errors.New("is a directory")
+)
+
+// openRegularInScope opens path through scope with flags plus O_NONBLOCK, so
+// opening a FIFO a tenant planted there returns at once instead of pinning the
+// caller, then fstats the descriptor and refuses anything that is not a regular
+// file (the descriptor is closed on refusal). Symlink handling is the scope's:
+// callers that must not follow a leaf link pass O_NOFOLLOW themselves. A FIFO
+// opened for writing with no reader fails with ENXIO before the fstat.
+func openRegularInScope(scope *filesafe.Scope, path string, flags int, perm os.FileMode) (*os.File, error) {
+	f, err := scope.OpenInScope(path, flags|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if fi.IsDir() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", path, errIsDirectory)
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", path, errNotRegular)
+	}
+	return f, nil
+}
+
+// notRegularAgentErr maps a refusal from openRegularInScope (or the ENXIO of a
+// write-open on a reader-less FIFO) to a typed agent error, or nil when err is
+// some other failure the caller classifies itself.
+func notRegularAgentErr(err error) *agentwire.AgentError {
+	switch {
+	case errors.Is(err, errIsDirectory):
+		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "path is a directory"}
+	case errors.Is(err, errNotRegular), errors.Is(err, syscall.ENXIO):
+		return &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "path is not a regular file"}
+	}
+	return nil
+}
+
 // tenantReadMax caps a root-side read of a tenant-controlled file. Version and
 // config probes never need more.
 const tenantReadMax = 1 << 20
@@ -54,18 +123,11 @@ func readTenantRegular(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := scope.OpenInScope(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := openRegularInScope(scope, path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
 	b, err := io.ReadAll(io.LimitReader(f, tenantReadMax+1))
 	if err != nil {
 		return nil, err
@@ -78,18 +140,28 @@ func readTenantRegular(path string) ([]byte, error) {
 
 // writeTenantFile creates or replaces a regular file under a tenant home. The
 // file is opened through the scope with O_NOFOLLOW, so a symlink planted at the
-// leaf is refused rather than written through. Owner and mode are set on the
-// open descriptor, not by path.
+// leaf is refused rather than written through. The open does not block on a
+// FIFO, and anything but a regular file is refused. Owner and mode are set on
+// the open descriptor, not by path. A secret file (sensitiveBasenames) is
+// always written owner-only, whatever perm the caller passes.
 func writeTenantFile(path string, data []byte, perm os.FileMode, uid, gid int) error {
+	perm = sensitiveFileMode(path, perm)
 	scope, err := tenantScope(path)
 	if err != nil {
 		return err
 	}
-	f, err := scope.OpenInScope(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
+	f, err := scope.OpenInScope(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, perm)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", path)
+	}
 	if err := f.Chown(uid, gid); err != nil {
 		return err
 	}

@@ -449,3 +449,16 @@ func (m *mockDatabaseRepoValidate) UpdateName(context.Context, string, string) e
 func (m *mockDatabaseRepoValidate) TransferOwner(context.Context, string, string, string) error {
 	return nil
 }
+
+func (m *mockUserRepoValidate) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (m *mockUserRepoValidate) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (m *mockUserRepoValidate) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (m *mockUserRepoValidate) SetPackageID(context.Context, string, *string) error {
+	return nil
+}

@@ -60,7 +60,7 @@ After M25:
 
 | Surface | Pre-M25 | Post-M25 |
 |---|---|---|
-| Kratos admin API | `:::4434` zero-auth on any host without UFW = full panel compromise | `/run/jabali-kratos/admin.sock` mode 0660 jabali:jabali-sockets — only processes in jabali-sockets group can `connect(2)` |
+| Kratos admin API | `:::4434` zero-auth on any host without UFW = full panel compromise | `/run/jabali-kratos/admin.sock` mode 0600 jabali:jabali-sockets — admin socket is owner-only; only the jabali user (and root) can `connect(2)` |
 | Kratos public API | `:::4433` exposed login flow | `/run/jabali-kratos/public.sock` — same model; nginx fronts the only browser path |
 | panel-api | `127.0.0.1:8443` self-signed TLS, certs renew only via panel update | `/run/jabali-panel/api.sock` — nginx terminates real Let's Encrypt cert at the edge |
 | Bulwark webmail | `127.0.0.1:3000` reachable from any local process | `/run/jabali-bulwark/bulwark.sock` mode 0660 |

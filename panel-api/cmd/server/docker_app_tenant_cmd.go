@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/oklog/ulid/v2"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
@@ -155,11 +157,11 @@ func resolveTenantUser(ctx context.Context, ref string) (*models.User, error) {
 // before anything is created. An existing domain is attached, not created.
 // Root acts as an administrator here.
 func cliTenantDomainCheck(ctx context.Context, existing *models.Domain, domain, userID string,
-	aliases repository.WebDomainAliasRepository, settings repository.ServerSettingsRepository, domains repository.DomainRepository) error {
+	aliases repository.WebDomainAliasRepository, settings repository.ServerSettingsRepository, sharedCerts repository.SharedCertificateRepository, domains repository.DomainRepository) error {
 	if existing != nil {
 		return nil
 	}
-	return api.DockerDomainClaimCheck(ctx, aliases, settings, domains, domain, userID, true)
+	return api.DockerDomainClaimCheck(ctx, aliases, settings, sharedCerts, domains, domain, userID, true)
 }
 
 func runTenantDockerInstall(ctx context.Context, slug, name, userRef, domain, updateMode string, cpuFlag, memFlag string, pidsFlag int, envPairs []string) error {
@@ -240,7 +242,7 @@ func runTenantDockerInstall(ctx context.Context, slug, name, userRef, domain, up
 		return fmt.Errorf("domain %q belongs to another user", domain)
 	}
 	if cerr := cliTenantDomainCheck(ctx, existingDom, domain, user.ID, repository.NewWebDomainAliasRepository(sharedDB),
-		repository.NewServerSettingsRepository(sharedDB), domRepo); cerr != nil {
+		repository.NewServerSettingsRepository(sharedDB), sharedCertRepoFromDB(), domRepo); cerr != nil {
 		return fmt.Errorf("domain %q: %w", domain, cerr)
 	}
 
@@ -372,7 +374,7 @@ func runTenantDockerInstall(ctx context.Context, slug, name, userRef, domain, up
 		DataRoot: "/var/lib/jabali/docker-apps/" + instanceSlug,
 		CPULimit: cpu, MemoryLimit: mem, PIDsLimit: pids, Ports: runtime, Env: envMap,
 		TenantHardening: &dockerapp.TenantHardening{
-			CgroupParent: "jabali-user-" + username + ".slice",
+			CgroupParent: agentwire.UserSliceName(username),
 			Caps:         dockerapp.TenantCapAllowlist(entry.TenantCaps),
 			PIDsLimit:    pids,
 		},
@@ -397,7 +399,7 @@ func runTenantDockerInstall(ctx context.Context, slug, name, userRef, domain, up
 		"healthcheck_timeout_seconds": 300,
 		"tenant_validate":             true,
 		"tenant_caps":                 dockerapp.TenantCapAllowlist(entry.TenantCaps),
-		"tenant_cgroup":               "jabali-user-" + username + ".slice",
+		"tenant_cgroup":               agentwire.UserSliceName(username),
 		"tenant_services":             tenantServices,
 	}); err != nil {
 		msg := firstLine(err.Error())

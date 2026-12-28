@@ -77,6 +77,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 InaccessiblePaths=-/run/dbus/system_bus_socket
+InaccessiblePaths=-/run/php
 
 [Install]
 WantedBy=multi-user.target
@@ -98,6 +99,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 InaccessiblePaths=-/run/dbus/system_bus_socket
+InaccessiblePaths=-/run/php
 
 [Install]
 WantedBy=multi-user.target

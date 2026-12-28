@@ -185,7 +185,9 @@ func newDBReassignCmd() *cobra.Command {
 		Long: `Reassign a database — and the DB users bound exclusively to it — to a
 different tenant, renaming them onto the new owner's prefix and re-granting
 access. Mirrors POST /admin/databases/:id/chown; both call the same
-dbops.ReassignDatabaseOwner.
+dbops.ReassignDatabaseOwner. Every moved DB user gets a new random password
+(the previous owner knew the old one) and its open sessions are ended; the new
+passwords are printed once.
 
 The move is refused when it would cross a hardening boundary: a DB user shared
 with another database or owner, a name not under the current owner's prefix, or a
@@ -243,6 +245,14 @@ name collision under the new owner. Postgres databases are not supported yet.`,
 			fmt.Fprintf(os.Stdout, "Reassigned database to %q (new name %s).\n", *newOwner.Username, res.NewName)
 			if len(res.RenamedUsers) > 0 {
 				fmt.Fprintf(os.Stdout, "Renamed DB users: %s\n", strings.Join(res.RenamedUsers, ", "))
+			}
+			// Same style as `db user rotate-password`: the previous owner knew
+			// the old passwords, so each moved user got a new one, shown once.
+			for _, rp := range res.RotatedPasswords {
+				fmt.Fprintf(os.Stdout, "New password for %s: %s\n", rp.DBUserName, rp.Password)
+			}
+			if len(res.RotatedPasswords) > 0 {
+				fmt.Fprintln(os.Stdout, "(Shown once — store them now.)")
 			}
 			return nil
 		},

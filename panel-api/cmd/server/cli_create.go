@@ -99,6 +99,17 @@ func resolveCreateIdentity(rawUsername, rawEmail string, panelHost string) (*str
 	return effectiveUsername, email, nil
 }
 
+// agentNameRefusal returns the agent error when user.create refused the NAME
+// (already exists, invalid, reserved), nil for anything else.
+func agentNameRefusal(err error) *agentwire.AgentError {
+	var ae *agentwire.AgentError
+	if errors.As(err, &ae) && (ae.Code == agentwire.CodeAlreadyExists ||
+		ae.Code == agentwire.CodeInvalidArgument || ae.Code == agentwire.CodePermissionDenied) {
+		return ae
+	}
+	return nil
+}
+
 func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, string, error) {
 	if err := initConfig(); err != nil {
 		return nil, "", err
@@ -124,7 +135,12 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 	if err != nil {
 		return nil, "", err
 	}
-	if effectiveUsername != nil && accountguard.IsReservedAccount(*effectiveUsername) {
+	if effectiveUsername != nil {
+		if err := userops.ValidateNewUsername(*effectiveUsername); err != nil {
+			return nil, "", fmt.Errorf("the account name %q is not allowed: %w", *effectiveUsername, err)
+		}
+	}
+	if effectiveUsername != nil && accountguard.IsReservedNewAccountName(*effectiveUsername) {
 		return nil, "", fmt.Errorf("username %q is a reserved server account; choose another username", *effectiveUsername)
 	}
 
@@ -197,8 +213,10 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 			"password": in.Password,
 		})
 		if err != nil {
-			var agentErr *agentwire.AgentError
-			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
+			// Name-class refusals fail closed (row + identity rolled back);
+			// transient failures (CodeInternal, unavailable, timeouts) keep the
+			// saved + warning path below.
+			if agentErr := agentNameRefusal(err); agentErr != nil {
 				if k != nil && u.KratosIdentityID != nil {
 					if rollbackErr := k.DeleteIdentity(ctx, *u.KratosIdentityID); rollbackErr != nil {
 						slog.Error("cli create: OS account exists AND Kratos rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
@@ -207,6 +225,9 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 				if rollbackErr := users.Delete(ctx, u.ID); rollbackErr != nil {
 					slog.Error("cli create: OS account exists AND panel rollback failed", "user_id", u.ID, "rollback_err", rollbackErr)
 				}
+				if agentErr.Code != agentwire.CodeAlreadyExists {
+					return nil, "", fmt.Errorf("username %q cannot be used on this server (%s); choose another username", *effectiveUsername, agentErr.Message)
+				}
 				return nil, "", fmt.Errorf("an account named %s already exists on this server; choose another username", *effectiveUsername)
 			}
 			warning = "user saved but OS provisioning failed: " + err.Error()
@@ -214,15 +235,14 @@ func createUserDirect(ctx context.Context, in cliUserInput) (*models.User, strin
 			// JAB-277 / JAB-33 parity: persist the provisioned OS UID so
 			// users.linux_uid isn't left NULL for CLI-created accounts (egress
 			// policy, quotas, and SFTP all map the panel row through linux_uid).
-			// Best-effort; `u` is the fully-built row, so Update writes it back
-			// unchanged plus the UID (no partial-model clobber — cf. JAB-280).
+			// Best-effort; only the UID column is written.
 			var pr struct {
 				UID int `json:"uid"`
 			}
 			if jErr := json.Unmarshal(raw, &pr); jErr == nil && pr.UID > 0 {
 				uid := uint32(pr.UID)
 				u.LinuxUID = &uid
-				if uErr := users.Update(ctx, u); uErr != nil {
+				if uErr := users.SetLinuxUID(ctx, u.ID, u.LinuxUID); uErr != nil {
 					slog.Warn("cli create: persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
 				}
 			}
@@ -305,14 +325,16 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 	// Encrypt; a DNS-only domain is forced to none.
 	owners := &cliOwnerFinder{}
 	deps := domainops.CreateDeps{
-		Domains:      domainRepoFromDB(),
-		Users:        owners,
-		Aliases:      repository.NewWebDomainAliasRepository(sharedDB),
-		Packages:     packageRepoFromDB(),
-		Settings:     serverSettingsRepoFromDB(),
-		DNSTemplates: repository.NewDNSTemplateRepository(sharedDB),
-		SharedCerts:  sharedCertRepoFromDB(),
-		Ports:        repository.NewPortAllocationRepository(sharedDB),
+		Domains:        domainRepoFromDB(),
+		Users:          owners,
+		Aliases:        repository.NewWebDomainAliasRepository(sharedDB),
+		Packages:       packageRepoFromDB(),
+		Settings:       serverSettingsRepoFromDB(),
+		Teardowns:      repository.NewDomainTeardownRepository(sharedDB),
+		DNSTemplates:   repository.NewDNSTemplateRepository(sharedDB),
+		SharedCerts:    sharedCertRepoFromDB(),
+		SharedLineages: sharedCertRepoFromDB(),
+		Ports:          repository.NewPortAllocationRepository(sharedDB),
 		// GH #1816: the CLI acts as admin, so its creates are verified; the
 		// switch only decides whether the method is admin or policy_off.
 		Ownership:    repository.NewDomainOwnershipRepository(sharedDB),
@@ -435,6 +457,10 @@ func cliCreateError(err error, in cliDomainInput, owner *models.User) error {
 	case errors.Is(err, domainops.ErrAliasLookup):
 		// Fail closed: a lookup error aborts the create, never proceeds.
 		return fmt.Errorf("verify domain name against existing aliases: %w", err)
+	case errors.Is(err, domainops.ErrTeardownPending):
+		return errors.New(domainops.TeardownPendingMessage)
+	case errors.Is(err, domainops.ErrTeardownLookup):
+		return fmt.Errorf("verify whether the previous domain has finished removing: %w", err)
 	case errors.As(err, &aliasHit):
 		return fmt.Errorf("the name %q is already used as an alias of another domain", aliasHit.Hostname)
 	case errors.Is(err, domainops.ErrOwnerLookup):

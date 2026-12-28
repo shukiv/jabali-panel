@@ -36,3 +36,21 @@ func TestRsyncPartialNote(t *testing.T) {
 		}
 	}
 }
+
+func TestRsyncPartialNoteLeftOut(t *testing.T) {
+	const note = "mail: 2 item(s) left out (links, device files, FIFOs or sockets are not copied): first; second"
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"left out only", `{"left_out":["first","second"]}`, note},
+		{"partial and left out", `{"partial":true,"exit_code":23,"errors":["rsync: failed"],"left_out":["first","second"]}`,
+			"mail: partial copy (rsync exit 23: some files could not be read or transferred): rsync: failed; " + note},
+		{"neither", `{"partial":false,"left_out":[]}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rsyncPartialNote("mail", json.RawMessage(tc.raw)); got != tc.want {
+				t.Errorf("note = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -315,3 +315,43 @@ func TestWithScrollBridge(t *testing.T) {
 		t.Errorf("bridge not placed in a roomy page: %q", got)
 	}
 }
+
+// A file a tenant stores under /dav/ is served back with a Content-Type from its
+// extension, so the location must make a browser download it (and never render it
+// with the panel's CSP). Declaring any add_header drops every inherited one, so the
+// security headers are re-declared there.
+func TestDavLocation_FilesDownloadInsteadOfRendering(t *testing.T) {
+	raw, err := os.ReadFile("../../../install/nginx/jabali-panel-vhost.conf.tmpl")
+	if err != nil {
+		t.Fatalf("read vhost template: %v", err)
+	}
+	vhost := string(raw)
+	start := strings.Index(vhost, "location ^~ /dav/ {")
+	if start < 0 {
+		t.Fatal("vhost template has no /dav/ location")
+	}
+	end := strings.Index(vhost[start:], "\n  }\n")
+	if end < 0 {
+		t.Fatal("cannot find the end of the /dav/ location")
+	}
+	loc := vhost[start : start+end]
+	for _, want := range []string{
+		`add_header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'" always;`,
+		`add_header Content-Disposition "attachment" always;`,
+		"proxy_hide_header Content-Security-Policy;",
+		`add_header X-Frame-Options "DENY" always;`,
+		`add_header X-Content-Type-Options "nosniff" always;`,
+		`add_header Referrer-Policy "strict-origin-when-cross-origin" always;`,
+		"include /etc/nginx/snippets/jabali-panel-hsts.conf;",
+	} {
+		if !strings.Contains(loc, want) {
+			t.Errorf("/dav/ location is missing %q", want)
+		}
+	}
+	if strings.Contains(loc, "jabali-panel-csp") {
+		t.Error("/dav/ location must not include the panel CSP snippet")
+	}
+	if got := strings.Count(loc, "add_header Content-Security-Policy "); got != 1 {
+		t.Errorf("want exactly one CSP add_header in the /dav/ location, got %d", got)
+	}
+}

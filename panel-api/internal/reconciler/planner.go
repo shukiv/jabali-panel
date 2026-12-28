@@ -119,6 +119,10 @@ var (
 	// host; the interval catches a grant written the old way since, such as
 	// an installer re-grant.
 	PhaseDBGrantEscape = Phase{Name: "db_user.escape_legacy_grants", AuditInterval: time.Hour}
+	// PhaseDBConnLimits is the per-account database connection limits.
+	// One entry for the host, keyed on the payload; the interval repairs a limit
+	// changed by hand or an account made outside the panel.
+	PhaseDBConnLimits = Phase{Name: "db.connection_limits.apply", AuditInterval: 15 * time.Minute}
 	// PhasePGPublicAccess takes PUBLIC's CONNECT and TEMPORARY off every
 	// Postgres database. One entry for the host; the interval catches a
 	// database created outside the panel.

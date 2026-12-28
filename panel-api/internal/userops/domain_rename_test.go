@@ -152,6 +152,12 @@ type drTeardowns struct {
 	rec     *drRecorder
 	ensured []string
 	deleted []string
+	getRow  *models.DomainTeardown
+	getErr  error
+}
+
+func (t *drTeardowns) Get(context.Context, string) (*models.DomainTeardown, error) {
+	return t.getRow, t.getErr
 }
 
 func (t *drTeardowns) Ensure(_ context.Context, name string) error {
@@ -414,6 +420,21 @@ func TestRenameDomain_Gates(t *testing.T) {
 				t.Fatalf("gate refusal must not run any step, got events %v", ag.rec.events)
 			}
 		})
+	}
+}
+
+func TestRenameDomain_RefusesPendingTeardownNameBeforeSideEffects(t *testing.T) {
+	rec := &drRecorder{}
+	dom := drWebDomain()
+	deps, agent, teardowns := drNewDeps(rec, dom, drHappyOwner())
+	teardowns.getRow = &models.DomainTeardown{DomainName: "new.com", Attempts: 2, LastError: "agent unavailable"}
+	_, err := RenameDomain(context.Background(), deps, &drSched{}, dom, "new.com")
+	var renameErr *RenameError
+	if !errors.As(err, &renameErr) || renameErr.Code != "domain_teardown_pending" || renameErr.Attempts == nil || *renameErr.Attempts != 2 || renameErr.LastError != "agent unavailable" {
+		t.Fatalf("rename error = %#v, want pending teardown with details", err)
+	}
+	if len(rec.events) != 0 || len(agent.mailRenameCalls) != 0 {
+		t.Fatalf("pending teardown check ran after side effects: events=%v mail calls=%v", rec.events, agent.mailRenameCalls)
 	}
 }
 
@@ -978,10 +999,9 @@ func TestRenameDomain_NonWordPressAppNoRewrite(t *testing.T) {
 	}
 }
 
-// An owner whose name is outside the refresh verb's shape (a leading '_',
-// which provisioning allows) skips the rewrite with a warning rather than
-// sending a rejected call.
-func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerWarns(t *testing.T) {
+// A leading '_' is a valid account name and the refresh verb accepts it, so the
+// rename rewrites the WordPress URL as for anyone.
+func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerRewrites(t *testing.T) {
 	rec := &drRecorder{}
 	dom := drWebDomain()
 	uname := "_u1"
@@ -995,11 +1015,11 @@ func TestRenameDomain_WordPressRewrite_LeadingUnderscoreOwnerWarns(t *testing.T)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(ag.refreshCalls) != 0 {
-		t.Fatalf("a leading-underscore owner must not send a refresh call, got %v", ag.refreshCalls)
+	if len(ag.refreshCalls) == 0 {
+		t.Fatal("a leading-underscore owner must get the URL rewrite")
 	}
-	if len(warnings) != 1 {
-		t.Fatalf("a leading-underscore owner must produce exactly one warning, got %v", warnings)
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", warnings)
 	}
 }
 

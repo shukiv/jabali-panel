@@ -8,10 +8,11 @@ PartOf=jabali.slice
 [Service]
 Type=simple
 User=jabali
-# M25 Step 2: Group is jabali-sockets so the admin socket created at
-# /run/jabali-kratos/admin.sock lands in a group panel-api (also a member
-# of jabali-sockets) can connect to. The jabali user remains the owner;
-# the group switch is purely about who else can reach the socket.
+# M25 Step 2: Group is jabali-sockets so the sockets created under
+# /run/jabali-kratos/ carry the shared socket group. The admin socket is
+# owner-only (0600 jabali): panel-api and its CLI run as jabali, panel-agent
+# runs as root, and no other group member connects to it. The public socket
+# stays group-accessible (0660).
 Group=jabali-sockets
 # When Group= is set explicitly alongside User=, systemd replaces the
 # process's primary GID with the value here AND does NOT inherit the
@@ -46,7 +47,7 @@ ExecStart=/usr/local/bin/kratos serve -c /etc/jabali-panel/kratos.yml
 # already-correct values is a no-op.
 ExecStartPost=/bin/sh -c 'until [ -S /run/jabali-kratos/admin.sock ] && [ -S /run/jabali-kratos/public.sock ]; do sleep 0.1; done'
 ExecStartPost=/bin/chgrp jabali-sockets /run/jabali-kratos/admin.sock
-ExecStartPost=/bin/chmod 0660 /run/jabali-kratos/admin.sock
+ExecStartPost=/bin/chmod 0600 /run/jabali-kratos/admin.sock
 ExecStartPost=/bin/chgrp jabali-sockets /run/jabali-kratos/public.sock
 ExecStartPost=/bin/chmod 0660 /run/jabali-kratos/public.sock
 

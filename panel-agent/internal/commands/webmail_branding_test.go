@@ -1,12 +1,20 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // systemdUnquote reads a double-quoted EnvironmentFile value the way systemd
@@ -177,5 +185,286 @@ func TestWebmailBrandingApply_RestartsOnlyOnChange(t *testing.T) {
 	raw, _ := json.Marshal(webmailBrandingApplyParams{Domains: []webmailDomainBranding{{Host: "evil.com"}}})
 	if _, err := webmailBrandingApplyHandler(context.Background(), raw); err == nil {
 		t.Fatal("invalid params were applied")
+	}
+}
+
+func TestBrandingLogoURL_DescriptorHandoffs(t *testing.T) {
+	t.Run("source link falls back to default", func(t *testing.T) {
+		tmp := t.TempDir()
+		panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+		if err := os.MkdirAll(panelDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(publicDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(tmp, "outside.svg")
+		if err := os.WriteFile(outside, []byte("SECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(panelDir, "light.svg")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(publicDir, "jabali-mail-light.svg"), []byte("default"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		origPanel, origPublic := panelBrandingDir, webmailPublicBranding
+		panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+		t.Cleanup(func() { panelBrandingDir, webmailPublicBranding = origPanel, origPublic })
+		if got := brandingLogoURL(context.Background(), "light"); got != "/branding/jabali-mail-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+		entries, err := os.ReadDir(publicDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			b, err := os.ReadFile(filepath.Join(publicDir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), "SECRET") {
+				t.Fatalf("destination %q contains source link contents", entry.Name())
+			}
+		}
+	})
+
+	t.Run("destination link is replaced and copied file has mode 0644", func(t *testing.T) {
+		tmp := t.TempDir()
+		panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+		if err := os.MkdirAll(panelDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(publicDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		logo := []byte("<svg>logo</svg>")
+		if err := os.WriteFile(filepath.Join(panelDir, "light.svg"), logo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(tmp, "outside.svg")
+		if err := os.WriteFile(outside, []byte("KEEP"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(publicDir, "jabali-brand-light.svg")
+		if err := os.Symlink(outside, dst); err != nil {
+			t.Fatal(err)
+		}
+		origPanel, origPublic, origLookup := panelBrandingDir, webmailPublicBranding, webmailBrandingLookupUser
+		panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+		webmailBrandingLookupUser = func() (*user.User, error) { return nil, errors.New("no account") }
+		t.Cleanup(func() {
+			panelBrandingDir, webmailPublicBranding, webmailBrandingLookupUser = origPanel, origPublic, origLookup
+		})
+		if got := brandingLogoURL(context.Background(), "light"); got != "/branding/jabali-brand-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+		outsideBytes, err := os.ReadFile(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(outsideBytes) != "KEEP" {
+			t.Fatalf("outside contents = %q", outsideBytes)
+		}
+		info, err := os.Lstat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Fatalf("destination mode = %v, want regular file", info.Mode())
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("destination mode = %o", info.Mode().Perm())
+		}
+		copied, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(copied) != string(logo) {
+			t.Fatalf("destination contents = %q", copied)
+		}
+	})
+}
+
+func TestBrandingLogoURL_SkipsFIFO(t *testing.T) {
+	tmp := t.TempDir()
+	panelDir, publicDir := filepath.Join(tmp, "panel"), filepath.Join(tmp, "public")
+	if err := os.MkdirAll(panelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(publicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(panelDir, "light.svg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(publicDir, "jabali-mail-light.svg"), []byte("default"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origPanel, origPublic := panelBrandingDir, webmailPublicBranding
+	panelBrandingDir, webmailPublicBranding = panelDir, publicDir
+	t.Cleanup(func() { panelBrandingDir, webmailPublicBranding = origPanel, origPublic })
+
+	result := make(chan string, 1)
+	go func() { result <- brandingLogoURL(context.Background(), "light") }()
+	select {
+	case got := <-result:
+		if got != "/branding/jabali-mail-light.svg" {
+			t.Fatalf("URL = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("brandingLogoURL blocked opening FIFO")
+	}
+	if _, err := os.Lstat(filepath.Join(publicDir, "jabali-brand-light.svg")); !os.IsNotExist(err) {
+		t.Fatalf("operator logo was written; Lstat error = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(publicDir, "jabali-brand-light.png")); !os.IsNotExist(err) {
+		t.Fatalf("operator logo was written; Lstat error = %v", err)
+	}
+}
+
+// brandingDomainsOfSize returns valid entries whose DOMAIN_BRANDING line is
+// exactly size bytes long.
+func brandingDomainsOfSize(t *testing.T, size int) []webmailDomainBranding {
+	t.Helper()
+	big := func(i int) webmailDomainBranding {
+		link := "https://customer.example/" + strings.Repeat("p", 180)
+		return webmailDomainBranding{
+			Host:        "mail.d" + strconv.Itoa(i) + ".example.com",
+			AppName:     strings.Repeat("n", 100),
+			CompanyName: strings.Repeat("c", 100),
+			WebsiteURL:  link,
+			PrivacyURL:  link,
+			ImprintURL:  link,
+		}
+	}
+	var ds []webmailDomainBranding
+	for i := 0; agentwire.WebmailBrandingLineSize(append(ds, big(i))) <= size; i++ {
+		ds = append(ds, big(i))
+	}
+	// One more entry, padded one byte at a time up to the size.
+	pad := webmailDomainBranding{
+		Host: "mail.pad.example.com", AppName: "a", CompanyName: "a",
+		WebsiteURL: "https://p.example/a", PrivacyURL: "https://p.example/a", ImprintURL: "https://p.example/a",
+	}
+	fields := []*string{&pad.AppName, &pad.CompanyName, &pad.WebsiteURL, &pad.PrivacyURL, &pad.ImprintURL}
+	caps := []int{agentwire.WebmailBrandingMaxText, agentwire.WebmailBrandingMaxText,
+		agentwire.WebmailBrandingMaxLink, agentwire.WebmailBrandingMaxLink, agentwire.WebmailBrandingMaxLink}
+	for i := 0; ; {
+		got := agentwire.WebmailBrandingLineSize(append(ds, pad))
+		if got == size {
+			break
+		}
+		if got > size {
+			t.Fatalf("padded past %d (%d)", size, got)
+		}
+		for i < len(fields) && len(*fields[i]) >= caps[i] {
+			i++
+		}
+		if i == len(fields) {
+			t.Fatalf("cannot pad to %d (at %d)", size, got)
+		}
+		*fields[i] += "a"
+	}
+	ds = append(ds, pad)
+	p := webmailBrandingApplyParams{Domains: ds}
+	if err := p.validate(); err != nil {
+		t.Fatalf("test entries are not valid: %v", err)
+	}
+	return ds
+}
+
+// Webmail cannot start once one environment string is over 128 KiB, so a
+// DOMAIN_BRANDING line over the budget is refused: the file stays as it was
+// and webmail is not restarted. A line at the budget, or one byte under it,
+// is written, and is well under the kernel's limit.
+func TestWebmailBrandingApply_OverBudgetKeepsFileAndWebmail(t *testing.T) {
+	tmp := t.TempDir()
+	origPublic, origPanel, origEnv, origCtl := webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl
+	t.Cleanup(func() {
+		webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl = origPublic, origPanel, origEnv, origCtl
+	})
+	webmailPublicBranding = filepath.Join(tmp, "public")
+	panelBrandingDir = filepath.Join(tmp, "panel")
+	webmailBrandingEnvFile = filepath.Join(tmp, "bulwark-branding.env")
+	if err := os.MkdirAll(webmailPublicBranding, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restarts := 0
+	runSystemctl = func(context.Context, ...string) ([]byte, error) { restarts++; return nil, nil }
+	apply := func(ds []webmailDomainBranding) error {
+		raw, _ := json.Marshal(webmailBrandingApplyParams{BrandText: "Acme", Domains: ds})
+		_, err := webmailBrandingApplyHandler(context.Background(), raw)
+		return err
+	}
+
+	if err := apply([]webmailDomainBranding{testBrandingDomain()}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(webmailBrandingEnvFile)
+	if err != nil || restarts != 1 {
+		t.Fatalf("setup: %v, %d restarts", err, restarts)
+	}
+
+	err = apply(brandingDomainsOfSize(t, agentwire.WebmailBrandingEnvBudget+1))
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeFailedPrecondition {
+		t.Fatalf("over the budget: err = %v, want a failed_precondition error", err)
+	}
+	want := strconv.Itoa(agentwire.WebmailBrandingEnvBudget+1) + " bytes, over the budget of " + strconv.Itoa(agentwire.WebmailBrandingEnvBudget)
+	if !strings.Contains(ae.Message, want) {
+		t.Fatalf("message %q does not name the size and the budget (%q)", ae.Message, want)
+	}
+	after, _ := os.ReadFile(webmailBrandingEnvFile)
+	if !bytes.Equal(before, after) {
+		t.Fatal("the env file changed although the branding was refused")
+	}
+	if restarts != 1 {
+		t.Fatalf("webmail was restarted for a refused branding (%d restarts)", restarts)
+	}
+	if _, err := os.Stat(webmailBrandingEnvFile + ".tmp"); !os.IsNotExist(err) {
+		t.Fatal("a temporary file was left behind")
+	}
+
+	for _, size := range []int{agentwire.WebmailBrandingEnvBudget - 1, agentwire.WebmailBrandingEnvBudget} {
+		prev := restarts
+		ds := brandingDomainsOfSize(t, size)
+		if err := apply(ds); err != nil {
+			t.Fatalf("size %d: %v", size, err)
+		}
+		body, _ := os.ReadFile(webmailBrandingEnvFile)
+		if restarts != prev+1 {
+			t.Fatalf("size %d: %d restarts, want one more", size, restarts-prev)
+		}
+		var line string
+		for _, l := range strings.Split(string(body), "\n") {
+			if strings.HasPrefix(l, "DOMAIN_BRANDING=") {
+				line = l
+			}
+		}
+		if len(line) != size || len(line) >= 131072 {
+			t.Fatalf("size %d: written line is %d bytes (kernel limit 131072)", size, len(line))
+		}
+	}
+}
+
+// The size the panel budgets with is what renderWebmailBrandingEnv writes.
+func TestRenderWebmailBrandingEnv_LineMatchesSharedSize(t *testing.T) {
+	odd := testBrandingDomain()
+	odd.CompanyName = "a\"b$c\\d`e ✉ בדיקה"
+	for _, ds := range [][]webmailDomainBranding{nil, {testBrandingDomain()}, {odd, {Host: "mail.z.example.com"}}} {
+		body, err := renderWebmailBrandingEnv("A", "B", "/l.svg", "", ds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var line string
+		for _, l := range strings.Split(body, "\n") {
+			if strings.HasPrefix(l, "DOMAIN_BRANDING=") {
+				line = l
+			}
+		}
+		if got := agentwire.WebmailBrandingLineSize(ds); got != len(line) {
+			t.Errorf("shared size %d, rendered line %d bytes", got, len(line))
+		}
 	}
 }

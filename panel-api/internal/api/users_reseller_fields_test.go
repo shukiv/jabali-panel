@@ -40,6 +40,12 @@ func (r *recordingUserRepo) Update(ctx context.Context, u *models.User) error {
 	return r.memUserRepo.Update(ctx, u)
 }
 
+// SetPackageID records the column write as a row carrying only the id and plan.
+func (r *recordingUserRepo) SetPackageID(ctx context.Context, id string, packageID *string) error {
+	r.record(&models.User{ID: id, PackageID: packageID})
+	return r.memUserRepo.SetPackageID(ctx, id, packageID)
+}
+
 func (r *recordingUserRepo) writes() []models.User {
 	r.mu.Lock()
 	defer r.mu.Unlock()

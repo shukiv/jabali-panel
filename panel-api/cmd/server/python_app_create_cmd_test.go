@@ -70,3 +70,14 @@ func TestCLINodeCreate_Defaults(t *testing.T) {
 		t.Fatalf("default app type = %q err=%v, want node", appType, err)
 	}
 }
+
+func TestValidateCLIAppRoot(t *testing.T) {
+	if err := validateCLIAppRoot("/home/u/myapp"); err != nil {
+		t.Errorf("plain app root refused: %v", err)
+	}
+	for _, bad := range []string{"/home/u/a;b", "/home/u/my app", "/home/u/a'b", "/home/u/a$b", "/home/u/a{b"} {
+		if err := validateCLIAppRoot(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package userops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,11 @@ type ChownDeps struct {
 	// nil leaves the units to the reconciler's sweep.
 	PythonApps repository.PythonAppRepository
 	Reconciler ChownReconciler
+	// Mailboxes lets the change renew the domain's website-mail login: the
+	// SendOnly relay row's sealed password is cleared so the next reconcile
+	// issues a new one to the new owner. Optional: nil leaves it to the
+	// agent's check when the new owner's file is written.
+	Mailboxes repository.MailboxRepository
 }
 
 // ChangeDomainOwner reassigns a domain to a new tenant, moving its files into
@@ -170,10 +176,47 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 		}
 	}
 
+	renewWebsiteMailLogin(ctx, d, cd, domain.Name, *oldOwner.Username)
+
 	if cd.Reconciler != nil {
 		cd.Reconciler.Schedule(domain.ID)
 	}
 	domain.UserID = newOwner.ID
 	domain.DocRoot = newDocRoot
 	return nil
+}
+
+// renewWebsiteMailLogin retires the old owner's website-mail login after the
+// domain changed hands: their cred file is removed and the SendOnly relay
+// mailbox loses its sealed password, which makes the next reconcile issue a
+// new one to the new owner. Best effort: the agent's check when the new
+// owner's file is written covers a step that failed here. Only SendOnly relay
+// rows are touched, never a human mailbox.
+func renewWebsiteMailLogin(ctx context.Context, d Deps, cd ChownDeps, domainName, oldUsername string) {
+	warn := func(msg string, err error) {
+		if d.Log != nil {
+			d.Log.WarnContext(ctx, "chown: "+msg, "domain", domainName, "err", err)
+		}
+	}
+	if _, err := d.Agent.Call(ctx, "sendmail.cred.remove", map[string]any{"username": oldUsername, "domain": domainName}); err != nil {
+		warn("removing the old owner's website-mail login failed — it is removed when the new owner's is written", err)
+	}
+	if cd.Mailboxes == nil {
+		return
+	}
+	for _, localPart := range []string{"noreply", "jabali-noreply"} {
+		mb, err := cd.Mailboxes.FindByEmail(ctx, localPart+"@"+domainName)
+		if err != nil {
+			if !errors.Is(err, repository.ErrNotFound) {
+				warn("looking up the website-mail mailbox failed", err)
+			}
+			continue
+		}
+		if mb == nil || !mb.SendOnly {
+			continue
+		}
+		if err := cd.Mailboxes.UpdatePasswordHashAndEnc(ctx, mb.ID, mb.PasswordHash, nil); err != nil {
+			warn("clearing the website-mail password failed — it is renewed when the new owner's login is written", err)
+		}
+	}
 }

@@ -38,10 +38,10 @@ type wordpressUploadPathFixResult struct {
 var uploadPathWP = func(ctx context.Context, osUser string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	out, err := buildSystemdRunCmd(cctx, osUser, append([]string{"wp"}, args...)...).Output()
+	out, stderr, err := runWPCapped(buildSystemdRunCmd(cctx, osUser, append([]string{"wp"}, args...)...), false)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return "", fmt.Errorf("%v: %s", err, lastLine(string(ee.Stderr)))
+		return "", fmt.Errorf("%v: %s", err, lastLine(string(stderr)))
 	}
 	return string(out), err
 }

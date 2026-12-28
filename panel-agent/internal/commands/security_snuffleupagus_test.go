@@ -246,6 +246,7 @@ func TestSnuffleupagusApplyValidatesBeforePublishing(t *testing.T) {
 					t.Errorf("active rules = %q, want %q", got, tc.body)
 				}
 				wantCalls = append(wantCalls, "list-units jabali-fpm@*.service --no-legend --no-pager --state=loaded",
+					"is-active jabali-fpm@example.service", // the pool's config-test gate
 					"reload-or-restart jabali-fpm@example.service")
 			}
 			if !reflect.DeepEqual(calls, wantCalls) {

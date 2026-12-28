@@ -88,7 +88,7 @@ func newVirtualminAliasDeps(db *gorm.DB) virtualminAliasDeps {
 	return virtualminAliasDeps{
 		Domains: domains,
 		Aliases: aliases,
-		Check:   api.RestoreAliasCheck(domains, aliases, repository.NewServerSettingsRepository(db)),
+		Check:   api.RestoreAliasCheck(domains, aliases, repository.NewServerSettingsRepository(db), repository.NewSharedCertificateRepository(db)),
 		Suffix: func(ctx context.Context, name, ownerID string) (string, bool, error) {
 			return domainops.CrossTenantSuffixCollision(ctx, domains, name, ownerID)
 		},

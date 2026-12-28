@@ -7,7 +7,7 @@ The endpoints an external monitor can poll, and what each one proves.
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `GET /health` | none | `200 {"status":"ok","version":"<build>"}` while the panel process is running. It does not check the database, the agent or any other service. |
-| `GET /health/agent` | none | `200 {"status":"ok","agent":{"version":"…","go_version":"…","uptime_seconds":N,"started_at":"…"}}` when the agent answers within 2 seconds. Otherwise an error status, such as `503` when the agent is unreachable or `504` when it does not answer in time. |
+| `GET /health/agent` | none | `200 {"status":"ok"}` when the agent answers within 2 seconds, otherwise `503 {"status":"unavailable"}`. The public answer is the status only, and may be up to 5 seconds old. A caller on the server itself (the panel's local socket, not through the web server) also gets the agent version and uptime, or the agent's error. |
 | `GET /api/v1/automation/status` | Automation token, scope `read:status` | Full server metrics for a fleet monitor (see below). |
 | `GET /api/v1/automation/server-status` | Automation token, scope `read:metrics` | A smaller, normalized CPU and host view. |
 
@@ -63,7 +63,7 @@ load the agent:
 For UptimeRobot, Pingdom or a self-hosted Uptime Kuma:
 
 - Poll `https://<panel-hostname>:8443/health` with no credentials. Expect HTTP 200 and a body that contains `"status":"ok"`. This proves only that the panel process is running.
-- Poll `https://<panel-hostname>:8443/health/agent` as well to know that the agent answers.
+- Poll `https://<panel-hostname>:8443/health/agent` as well to know that the agent answers. Expect HTTP 200 and `"status":"ok"`; the answer carries no version.
 - To watch the services themselves, poll `/api/v1/automation/status` with an automation token and alert on `healthy` or on `service_health`.
 
 ## Notifications integration

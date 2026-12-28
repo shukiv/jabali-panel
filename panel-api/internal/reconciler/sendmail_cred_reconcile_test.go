@@ -20,13 +20,26 @@ type sendmailAgentCall struct {
 type fakeSendmailAgent struct {
 	calls      []sendmailAgentCall
 	failEnsure bool
+	// removedOther: the next ensure reports it removed another owner's cred.
+	removedOther bool
+	// events, when set, receives "ensure:<username>" per ensure call.
+	events *[]string
 }
 
 func (f *fakeSendmailAgent) Call(_ context.Context, method string, params interface{}) (json.RawMessage, error) {
 	m, _ := params.(map[string]any)
 	f.calls = append(f.calls, sendmailAgentCall{method: method, params: m})
-	if method == "sendmail.cred.ensure" && f.failEnsure {
-		return nil, fmt.Errorf("agent down")
+	if method == "sendmail.cred.ensure" {
+		if f.events != nil {
+			*f.events = append(*f.events, "ensure:"+fmt.Sprint(m["username"])+":"+fmt.Sprint(m["password"]))
+		}
+		if f.failEnsure {
+			return nil, fmt.Errorf("agent down")
+		}
+		if f.removedOther {
+			f.removedOther = false
+			return json.RawMessage(`{"ok":true,"changed":true,"removed_other":true}`), nil
+		}
 	}
 	return json.RawMessage(`{"ok":true}`), nil
 }
@@ -71,6 +84,9 @@ type fakeSendmailMailboxRepo struct {
 	domainNames map[string]string
 	created     []*models.Mailbox
 	rotated     []string
+	// failRotate makes a password rotate fail; events logs "rotate".
+	failRotate bool
+	events     *[]string
 }
 
 func (f *fakeSendmailMailboxRepo) FindByEmail(_ context.Context, email string) (*models.Mailbox, error) {
@@ -88,6 +104,12 @@ func (f *fakeSendmailMailboxRepo) Create(_ context.Context, mb *models.Mailbox) 
 }
 
 func (f *fakeSendmailMailboxRepo) UpdatePasswordHashAndEnc(_ context.Context, id, hash string, enc []byte) error {
+	if f.failRotate && len(enc) > 0 {
+		return fmt.Errorf("db down")
+	}
+	if f.events != nil && len(enc) > 0 {
+		*f.events = append(*f.events, "rotate")
+	}
 	f.rotated = append(f.rotated, id)
 	for _, mb := range f.byEmail {
 		if mb.ID == id {
@@ -276,8 +298,8 @@ func TestReconcileSendmailCreds_SkipsAndRetries(t *testing.T) {
 		domainNames: map[string]string{"d1": "site.tld", "d-admin": "adminsite.tld"},
 	}
 	r := sendmailTestReconciler(agent, mailboxes, []models.Domain{
-		{OwnershipState: verifiedOwnership, ID: "d-nouser", Name: "nouser.tld", UserID: "u2"}, // no Linux user
-		{OwnershipState: verifiedOwnership, ID: "d-admin", Name: "panelhost.tld", UserID: "u3"},                                  // admin w/ synthesized username
+		{OwnershipState: verifiedOwnership, ID: "d-nouser", Name: "nouser.tld", UserID: "u2"},   // no Linux user
+		{OwnershipState: verifiedOwnership, ID: "d-admin", Name: "panelhost.tld", UserID: "u3"}, // admin w/ synthesized username
 		{OwnershipState: verifiedOwnership, ID: "d1", Name: "site.tld", UserID: "u1"},
 	})
 	ctx := context.Background()
@@ -452,5 +474,125 @@ func TestSendmailCreds_NoPackageListChangesNothing(t *testing.T) {
 	r.reconcileSendmailCreds(context.Background())
 	if n := len(agent.byMethod("sendmail.cred.ensure")); n != 0 {
 		t.Fatalf("ensures = %d, want 0", n)
+	}
+}
+
+// sendmailOwnerChangeSetup converges site.tld for alice, then hands the domain
+// to bob (u4). The relay row's sealed password is what a chown leaves behind
+// unless the owner-change step clears it.
+func sendmailOwnerChangeSetup(t *testing.T) (*Reconciler, *fakeSendmailAgent, *fakeSendmailMailboxRepo, *fakeSendmailDomainRepo, []byte) {
+	t.Helper()
+	agent := &fakeSendmailAgent{}
+	mailboxes := &fakeSendmailMailboxRepo{
+		byEmail:     map[string]*models.Mailbox{},
+		domainNames: map[string]string{"d1": "site.tld"},
+	}
+	r := sendmailTestReconciler(agent, mailboxes, []models.Domain{
+		{OwnershipState: verifiedOwnership, ID: "d1", Name: "site.tld", UserID: "u1"},
+	})
+	r.users.(*fakeSendmailUserRepo).users["u4"] = &models.User{ID: "u4", Username: strPtr("bob")}
+	r.reconcileSendmailCreds(context.Background())
+	mb := mailboxes.byEmail["noreply@site.tld"]
+	if mb == nil || len(agent.byMethod("sendmail.cred.ensure")) != 1 {
+		t.Fatal("setup: domain not converged for the first owner")
+	}
+	return r, agent, mailboxes, r.domains.(*fakeSendmailDomainRepo), append([]byte(nil), mb.PasswordEnc...)
+}
+
+// The owner changes while the sealed password is still there (a restore or a
+// direct DB change; the chown step never ran): the agent reports it removed the
+// old owner's cred, so the relay password is renewed and ensured again.
+func TestReconcileSendmailCreds_OwnerChangeRenewsPassword(t *testing.T) {
+	r, agent, mailboxes, domains, oldEnc := sendmailOwnerChangeSetup(t)
+	agent.calls = nil
+	domains.rows[0].UserID = "u4"
+	agent.removedOther = true
+
+	r.reconcileSendmailCreds(context.Background())
+
+	ensures := agent.byMethod("sendmail.cred.ensure")
+	if len(ensures) != 2 || ensures[0].params["username"] != "bob" || ensures[1].params["username"] != "bob" {
+		t.Fatalf("want two ensures for bob (write, then the renewed password), got %v", ensures)
+	}
+	if len(mailboxes.rotated) == 0 {
+		t.Fatal("relay password was not rotated")
+	}
+	mb := mailboxes.byEmail["noreply@site.tld"]
+	if string(mb.PasswordEnc) == string(oldEnc) {
+		t.Error("sealed password unchanged after owner change")
+	}
+	plain, err := r.sendmailSSOKey.Open(mb.PasswordEnc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ensures[1].params["password"] != string(plain) || ensures[1].params["password"] == ensures[0].params["password"] {
+		t.Errorf("last ensure must carry the new password, got %v then %v", ensures[0].params["password"], ensures[1].params["password"])
+	}
+
+	// Settled: another pass does nothing, and no rotation.
+	n, rot := len(agent.calls), len(mailboxes.rotated)
+	r.reconcileSendmailCreds(context.Background())
+	if len(agent.calls) != n || len(mailboxes.rotated) != rot {
+		t.Error("a pass without an owner change must not call or rotate")
+	}
+}
+
+// The owner-change step cleared the sealed password: the new owner is ensured
+// once, with a password rotated first.
+func TestReconcileSendmailCreds_OwnerChangeClearedRowRotatesBeforeEnsure(t *testing.T) {
+	r, agent, mailboxes, domains, oldEnc := sendmailOwnerChangeSetup(t)
+	var events []string
+	agent.events, mailboxes.events = &events, &events
+	oldPass := ""
+	for _, c := range agent.byMethod("sendmail.cred.ensure") {
+		oldPass, _ = c.params["password"].(string)
+	}
+	domains.rows[0].UserID = "u4"
+	mailboxes.byEmail["noreply@site.tld"].PasswordEnc = nil
+
+	r.reconcileSendmailCreds(context.Background())
+
+	if len(events) != 2 || events[0] != "rotate" || events[1][:len("ensure:bob:")] != "ensure:bob:" {
+		t.Fatalf("want rotate then one ensure for bob, got %v", events)
+	}
+	if events[1] == "ensure:bob:"+oldPass || string(mailboxes.byEmail["noreply@site.tld"].PasswordEnc) == string(oldEnc) {
+		t.Error("the new owner got the old password")
+	}
+}
+
+// A rotation that fails must never hand the new owner the old password.
+func TestReconcileSendmailCreds_OwnerChangeFailedRotateWritesNothing(t *testing.T) {
+	r, agent, mailboxes, domains, _ := sendmailOwnerChangeSetup(t)
+	domains.rows[0].UserID = "u4"
+	mailboxes.byEmail["noreply@site.tld"].PasswordEnc = nil
+	mailboxes.failRotate = true
+	agent.calls = nil
+
+	r.reconcileSendmailCreds(context.Background())
+	if n := len(agent.byMethod("sendmail.cred.ensure")); n != 0 {
+		t.Fatalf("ensure ran %d times after a failed rotate", n)
+	}
+
+	mailboxes.failRotate = false // retried on the next pass
+	r.reconcileSendmailCreds(context.Background())
+	if n := len(agent.byMethod("sendmail.cred.ensure")); n != 1 {
+		t.Fatalf("the next pass must ensure once, got %d", n)
+	}
+}
+
+// Backstop path with a failing rotate: the new owner's file is removed again
+// rather than left holding the old password.
+func TestReconcileSendmailCreds_OwnerChangeBackstopFailedRotateRemovesNewFile(t *testing.T) {
+	r, agent, mailboxes, domains, _ := sendmailOwnerChangeSetup(t)
+	domains.rows[0].UserID = "u4"
+	agent.removedOther = true
+	mailboxes.failRotate = true
+	agent.calls = nil
+
+	r.reconcileSendmailCreds(context.Background())
+
+	rm := agent.byMethod("sendmail.cred.remove")
+	if len(rm) != 1 || rm[0].params["username"] != "bob" || rm[0].params["domain"] != "site.tld" {
+		t.Fatalf("want cred.remove for bob, got %v", rm)
 	}
 }

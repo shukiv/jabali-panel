@@ -247,8 +247,8 @@ func TestUserRepository_Update_NeverWritesResellerColumns(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET `email`=\\?,`name_first`=\\?,`name_last`=\\?,`password_hash`=\\?,`package_id`=\\?,`linux_uid`=\\?,`updated_at`=\\? WHERE `id` = \\?$").
-		WithArgs(u.Email, u.NameFirst, u.NameLast, u.PasswordHash, u.PackageID, u.LinuxUID, sqlmock.AnyArg(), u.ID).
+	mock.ExpectExec("UPDATE `users` SET `email`=\\?,`name_first`=\\?,`name_last`=\\?,`updated_at`=\\? WHERE `id` = \\?$").
+		WithArgs(u.Email, u.NameFirst, u.NameLast, sqlmock.AnyArg(), u.ID).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
@@ -307,6 +307,9 @@ func TestAttachCustomerLocksAndSetsParentInTransaction(t *testing.T) {
 	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
 		WithArgs("reseller", false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `user_api_tokens` SET `revoked_at`=\\? WHERE user_id = \\? AND revoked_at IS NULL").
+		WithArgs(sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
 
 	err := repository.NewResellerRepository(gdb).AttachCustomer(context.Background(), "reseller", "customer")
@@ -341,10 +344,31 @@ func TestAttachCustomerPersistsParentInTransaction(t *testing.T) {
 	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
 		WithArgs("reseller", false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `user_api_tokens` SET `revoked_at`=\\? WHERE user_id = \\? AND revoked_at IS NULL").
+		WithArgs(sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
 
 	err := repository.NewResellerRepository(gdb).AttachCustomer(context.Background(), "reseller", "customer")
 	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// Attaching a customer to the reseller it already has changes nothing, so no
+// token is revoked.
+func TestAttachCustomerSameParentRevokesNothing(t *testing.T) {
+	gdb, mock, raw := newMockDB(t)
+	defer raw.Close()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("reseller", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "is_reseller", "is_admin"}).AddRow("reseller", true, false))
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\? ORDER BY `users`\\.`id` LIMIT \\? FOR UPDATE").
+		WithArgs("customer", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "parent_user_id", "is_admin", "is_reseller", "package_id"}).
+			AddRow("customer", "reseller", false, false, "package"))
+	mock.ExpectCommit()
+	require.NoError(t, repository.NewResellerRepository(gdb).AttachCustomer(context.Background(), "reseller", "customer"))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -355,6 +379,9 @@ func TestSetParentClearsResellerSuspensionMarker(t *testing.T) {
 	mock.ExpectExec("UPDATE `users` SET `parent_user_id`=\\?,`suspended_by_reseller`=\\?,`suspended_with_reseller`=\\?,`updated_at`=\\? WHERE id = \\?").
 		WithArgs(nil, false, false, sqlmock.AnyArg(), "customer").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `user_api_tokens` SET `revoked_at`=\\? WHERE user_id = \\? AND revoked_at IS NULL").
+		WithArgs(sqlmock.AnyArg(), "customer").
+		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
 	err := repository.NewResellerRepository(gdb).SetParent(context.Background(), "customer", nil)
 	require.NoError(t, err)

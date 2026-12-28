@@ -26,7 +26,11 @@ func domainRestoreFixture(t *testing.T) (src, home string) {
 		}
 		return exec.CommandContext(ctx, name, args...)
 	}
-	t.Cleanup(func() { execCommandContext = prev })
+	// The test user can't switch users: the receiving side stays the test
+	// user (home_copy_as_account_test.go checks the switch is asked for).
+	prevAs := rsyncReceiverAs
+	rsyncReceiverAs = func(int, int) []string { return nil }
+	t.Cleanup(func() { execCommandContext, rsyncReceiverAs = prev, prevAs })
 	src = filepath.Join(t.TempDir(), "staged") + "/"
 	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
 		t.Fatal(err)

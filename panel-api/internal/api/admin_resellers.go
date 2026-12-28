@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -32,6 +33,8 @@ type AdminResellerHandlerConfig struct {
 	// ResellerPackages is optional: the reseller's own packages, read-only,
 	// in GET /admin/users/:id/reseller. Nil gives an empty list.
 	ResellerPackages repository.ResellerPackageStore
+	// Notify delivers the owner-change notice to a customer. Optional.
+	Notify userops.OwnerChangeNotifier
 }
 
 func RegisterAdminResellerRoutes(g *gin.RouterGroup, cfg AdminResellerHandlerConfig) {
@@ -316,7 +319,7 @@ func (h *adminResellerHandler) attach(c *gin.Context) {
 		}
 		return
 	}
-	e = userops.AttachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers}, u, customer)
+	e = userops.AttachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers, Notify: h.cfg.Notify, Log: slog.Default()}, u, customer)
 	if e != nil {
 		h.failForUser(c, e, u)
 		h.audit(c, u, "attach", models.AuditResultError, "Attach "+name(customer)+" to "+name(u))
@@ -348,7 +351,7 @@ func (h *adminResellerHandler) detach(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "customer_not_found"})
 		return
 	}
-	e = userops.DetachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers, Packages: h.cfg.Packages}, customer)
+	e = userops.DetachCustomer(c.Request.Context(), userops.Deps{Resellers: h.cfg.Resellers, Packages: h.cfg.Packages, Notify: h.cfg.Notify, Log: slog.Default()}, customer)
 	if e != nil {
 		h.failForUser(c, e, u)
 		h.audit(c, u, "detach", models.AuditResultError, "Detach "+name(customer)+" from "+name(u))

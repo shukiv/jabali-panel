@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -32,6 +34,9 @@ const fullRestoreStagePrefix = "fullrestore-"
 // fullRestoreStageTTL bounds how long an abandoned extraction lingers (a panel
 // crash mid-loop). evictStaleFullRestoreStages reaps older ones on each extract.
 const fullRestoreStageTTL = 24 * time.Hour
+
+var fullRestoreExpectedUID = 0
+var fullRestoreBeforeExtract = func(string) {}
 
 type systemFullbackupExtractParams struct {
 	TarPath string `json:"tar_path"`
@@ -66,10 +71,11 @@ func systemFullbackupExtractUploadedHandler(_ context.Context, raw json.RawMessa
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, bkInvalidArg(fmt.Sprintf("invalid params: %v", err))
 	}
-	clean, aerr := fullContainerPathClean(p.TarPath)
+	container, aerr := fullContainerPathClean(p.TarPath)
 	if aerr != nil {
 		return nil, aerr
 	}
+	defer container.Close()
 	if err := checkHostReserve("/var/lib/jabali-backups", 0); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeUnavailable, Message: "restore staging is under the host disk reserve: " + err.Error()}
 	}
@@ -80,13 +86,42 @@ func systemFullbackupExtractUploadedHandler(_ context.Context, raw json.RawMessa
 	if err := os.MkdirAll(stage, 0o750); err != nil {
 		return nil, bkInternal("mkdir stage", err)
 	}
+	stageFD, err := syscall.Open(stage, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		_ = os.RemoveAll(stage)
+		return nil, bkInternal("open stage", err)
+	}
+	stageFile := os.NewFile(uintptr(stageFD), stage)
+	stageInfo, err := stageFile.Stat()
+	if err != nil {
+		_ = stageFile.Close()
+		_ = os.RemoveAll(stage)
+		return nil, bkInternal("stat stage", err)
+	}
+	stageStat, ok := stageInfo.Sys().(*syscall.Stat_t)
+	if !ok || !stageInfo.IsDir() || int(stageStat.Uid) != fullRestoreExpectedUID {
+		_ = stageFile.Close()
+		_ = os.RemoveAll(stage)
+		return nil, bkInvalidArg("restore stage is not a root-owned directory")
+	}
+	destRoot := fmt.Sprintf("/proc/self/fd/%d", stageFD)
+	fullRestoreBeforeExtract(stage)
 	// NO defer RemoveAll: the stage persists for the panel's per-user loop;
 	// system.fullbackup.cleanup_stage removes it when the loop finishes.
-	if _, err := safeExtractPlainTar(clean, stage); err != nil {
+	if _, err := safeExtractPlainTarFrom(container, destRoot); err != nil {
+		_ = stageFile.Close()
 		_ = os.RemoveAll(stage)
 		return nil, bkInvalidArg("container rejected: " + err.Error())
 	}
-	mb, err := readFileFromPlainTar(clean, "manifest.json")
+	if err := stageFile.Close(); err != nil {
+		_ = os.RemoveAll(stage)
+		return nil, bkInternal("close stage", err)
+	}
+	if _, err := container.Seek(0, io.SeekStart); err != nil {
+		_ = os.RemoveAll(stage)
+		return nil, bkInternal("rewind container", err)
+	}
+	mb, err := readFileFromPlainTarReader(container, "manifest.json")
 	if err != nil {
 		_ = os.RemoveAll(stage)
 		return nil, bkInvalidArg("container has no manifest.json")
@@ -115,7 +150,7 @@ func containerInnerArchives(stage string, man fullContainerManifest) (users []ex
 			}
 			continue
 		}
-		if !backupUsernameRE.MatchString(e.Username) {
+		if !agentwire.IsAccountUsername(e.Username) {
 			continue
 		}
 		inner := filepath.Join(stage, "users", e.Username+".tar.zst")

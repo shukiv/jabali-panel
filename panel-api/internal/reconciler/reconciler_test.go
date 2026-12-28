@@ -3011,3 +3011,63 @@ func (m *fakeDomainRepo) ContainDisableByUserID(_ context.Context, _ string) (in
 func (m *fakeDomainRepo) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
+
+func (f *fakeUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (f *fakeUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (f *fakeUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}
+
+func TestReconcileOne_TenantDirectivesRenderCanonical(t *testing.T) {
+	run := func(admin, tenant string) string {
+		agent := &fakeAgent{}
+		domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
+		userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
+		username := "bob"
+		userRepo.users["user-2"] = &models.User{ID: "user-2", Email: "bob@example.com", Username: &username}
+		now := time.Now().UTC()
+		domain := &models.Domain{
+			OwnershipState: verifiedOwnership, ID: "domain-t", UserID: "user-2", Name: "t.example.com",
+			DocRoot: "/home/bob/domains/t.example.com/public_html", IsEnabled: true,
+			NginxCustomDirectives: &admin, NginxTenantDirectives: &tenant, CreatedAt: now, UpdatedAt: now,
+		}
+		domainRepo.domains[domain.ID] = domain
+		r := New(domainRepo, userRepo, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), Config{Interval: time.Second})
+		require.NoError(t, r.ReconcileOne(context.Background(), domain.ID))
+		calls := filterCallsByPrefix(agent.calls, "domain.create")
+		require.Len(t, calls, 1)
+		return calls[0].params.(map[string]any)["custom_directives"].(string)
+	}
+	got := run("add_header X-Admin 1;", "add_header X-A \"a b\" always;\nexpires 30d;")
+	require.Equal(t, "add_header X-Admin 1;\nadd_header \"X-A\" \"a b\" \"always\";\nexpires \"30d\";\n", got)
+	got = run("add_header X-Admin 1;", `add_header X-A a"b; etag on; add_header X-B c";`)
+	require.Equal(t, "add_header X-Admin 1;", got)
+}
+
+func TestReconcileOne_TenantDirectivesWithDollarRenderNothing(t *testing.T) {
+	agent := &fakeAgent{}
+	domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
+	userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
+	username := "bob"
+	userRepo.users["user-2"] = &models.User{ID: "user-2", Email: "bob@example.com", Username: &username}
+	now := time.Now().UTC()
+	tenant := `add_header X-A "$host";`
+	domain := &models.Domain{
+		OwnershipState: verifiedOwnership, ID: "domain-d", UserID: "user-2", Name: "d.example.com",
+		DocRoot: "/home/bob/domains/d.example.com/public_html", IsEnabled: true,
+		NginxTenantDirectives: &tenant, CreatedAt: now, UpdatedAt: now,
+	}
+	domainRepo.domains[domain.ID] = domain
+	r := New(domainRepo, userRepo, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), Config{Interval: time.Second})
+	require.NoError(t, r.ReconcileOne(context.Background(), domain.ID))
+	calls := filterCallsByPrefix(agent.calls, "domain.create")
+	require.Len(t, calls, 1)
+	require.Equal(t, "", calls[0].params.(map[string]any)["custom_directives"].(string))
+}

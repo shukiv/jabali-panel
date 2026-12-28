@@ -25,8 +25,10 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 )
@@ -77,6 +79,16 @@ type Deps struct {
 	// jobs that belong to another box. Optional; nil = never gated.
 	Settings repository.ServerSettingsRepository
 	Agent    agent.AgentInterface
+	// Users, Packages, Notify and Forget let the finalizer apply the plan's
+	// backup limit once an account backup has succeeded: the oldest backup is
+	// removed only after its replacement exists. All OPTIONAL: without any of
+	// them (or without Forget) the limit pass is skipped. Notify is a
+	// *notifications.Queue: assign it only when non-nil, never a nil pointer
+	// wrapped in an interface.
+	Users    repository.UserRepository
+	Packages repository.PackageRepository
+	Notify   *notifications.Queue
+	Forget   backupretention.Forget
 	// SSOKey unseals a destination's per-row restic password (M30.2.x).
 	// Without it backup.status cannot open a rotated destination's repo,
 	// so a finished backup is never sealed — it sits "running" until the
@@ -384,7 +396,47 @@ func (f *Finalizer) checkOne(ctx context.Context, j models.BackupJob) string {
 			logger.Warn("backup destination breaker RESET after success", "dest", dest.ID)
 		}
 	}
+	// The backup limit removes old backups only now that a new one exists.
+	if status == models.BackupJobStatusSucceeded && j.Kind == models.BackupJobKindAccountBackup {
+		f.applyBackupLimit(ctx, j, logger)
+	}
 	return ""
+}
+
+// applyBackupLimit brings the account down to its plan's backup limit after
+// one of its backups succeeded: under the "prune" policy it forgets the oldest
+// backups that are not the account's newest succeeded one; otherwise, when the
+// job's schedule has a keep rule, that schedule's oldest. Best-effort: a
+// failure is logged and the next backup tries again.
+func (f *Finalizer) applyBackupLimit(ctx context.Context, j models.BackupJob, logger *slog.Logger) {
+	if f.deps.Users == nil || f.deps.Packages == nil || f.deps.Forget == nil {
+		return
+	}
+	user, err := f.deps.Users.FindByID(ctx, j.UserID)
+	if err != nil || user == nil || user.IsAdmin || user.PackageID == nil || *user.PackageID == "" {
+		return
+	}
+	pkg, err := f.deps.Packages.FindByID(ctx, *user.PackageID)
+	if err != nil || pkg == nil || !pkg.BackupsEnabled() {
+		return
+	}
+	req := backupretention.AfterSuccessRequest{
+		UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
+		Forget: f.deps.Forget, Log: logger,
+	}
+	if j.ScheduleID != nil && f.deps.Schedules != nil {
+		if sched, err := f.deps.Schedules.Get(ctx, *j.ScheduleID); err == nil && sched != nil {
+			req.ScheduleID = sched.ID
+			req.KeepRule = backupretention.KeepsOwnBackups(*sched)
+		}
+	}
+	forgotten, err := backupretention.AfterSuccess(ctx, f.deps.Jobs, req)
+	if err != nil {
+		logger.Warn("backup limit: could not remove old backups after a successful one", "err", err)
+	}
+	if forgotten > 0 && req.Prune {
+		backupretention.NotifyLimit(ctx, f.deps.Notify, user, "prune", pkg.MaxBackups)
+	}
 }
 
 // backupBreakerBaseBackoff / backupBreakerMaxBackoff bound the exponential

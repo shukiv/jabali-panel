@@ -71,6 +71,7 @@ func newBulkChildJob(draft *models.MigrationJob, in childJobInputs) *models.Migr
 	row.SourceUser = in.Account
 	row.State = in.State
 	row.TargetUserID = in.TargetID
+	row.TargetUserCreated = false // a child never created its mapped account
 
 	// ── per-child: request-supplied, validated by the handler ─────────────
 	row.SourceKind = in.SourceKind

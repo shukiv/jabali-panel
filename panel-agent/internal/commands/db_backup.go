@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 	"os"
 	"os/user"
@@ -16,9 +17,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
-// dbBackupChown is os.Chown in production; tests override it to assert the
-// agent->panel ownership handoff without needing root.
-var dbBackupChown = os.Chown
+var dbBackupFileChown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 // dbBackupLookupUser resolves the panel service user; tests override it so they
 // run on hosts (e.g. CI) where the "jabali" account does not exist.
@@ -36,7 +35,7 @@ var dbBackupLookupUser = func() (*user.User, error) { return user.Lookup(systemS
 // owner-read on 0640 works regardless. The backup dir is 0700 jabali:jabali, so
 // the re-owned file stays reachable only by the panel, which can also unlink it
 // after streaming. Mirrors the agent->panel handoff in sendmail_cred.go.
-func reownBackupForPanel(path string) error {
+func reownBackupForPanel(f *os.File) error {
 	svc, err := dbBackupLookupUser()
 	if err != nil {
 		return fmt.Errorf("resolve service user: %w", err)
@@ -49,11 +48,11 @@ func reownBackupForPanel(path string) error {
 	if err != nil {
 		return fmt.Errorf("service gid %q: %w", svc.Gid, err)
 	}
-	if err := dbBackupChown(path, uid, gid); err != nil {
-		return fmt.Errorf("chown %s: %w", path, err)
+	if err := dbBackupFileChown(f, uid, gid); err != nil {
+		return fmt.Errorf("chown backup descriptor: %w", err)
 	}
-	if err := os.Chmod(path, 0640); err != nil {
-		return fmt.Errorf("chmod %s: %w", path, err)
+	if err := f.Chmod(0640); err != nil {
+		return fmt.Errorf("chmod backup descriptor: %w", err)
 	}
 	return nil
 }
@@ -85,7 +84,8 @@ var dbBackupNameRegex = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 // (12h) sweeps anything a crash strands. The agent still re-owns the file to
 // the panel user (dir is 0750 jabali:jabali-sockets, not setgid, so a
 // root-written file lands root:root) — see reownBackupForPanel.
-const dbBackupStagingDir = "/var/lib/jabali-uploads"
+// dbBackupStagingDir is a var so handler tests can use a temporary directory.
+var dbBackupStagingDir = "/var/lib/jabali-uploads"
 
 // dbBackupSlots (JAB-244): at most one dump per database (same-DB
 // double-fire is wasted work) and two host-wide — each dump materializes
@@ -110,6 +110,9 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 			Message: "invalid database name",
 		}
 	}
+	if err := reservedDatabaseRefusal(p.DBName); err != nil {
+		return nil, err
+	}
 
 	// Reject dangerous patterns (second layer of defense).
 	if strings.Contains(p.DBName, "/") ||
@@ -125,34 +128,13 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 		}
 	}
 
-	backupPath := p.Path
-	if backupPath == "" {
-		// Generate default path with random hex string
-		buf := make([]byte, 12)
-		if _, err := rand.Read(buf); err != nil {
-			return nil, &agentwire.AgentError{
-				Code:    agentwire.CodeInternal,
-				Message: "failed to generate backup path",
-			}
-		}
-		backupPath = fmt.Sprintf("%s/jabali-db-backup-%s.sql", dbBackupStagingDir, hex.EncodeToString(buf))
+	// The path field remains accepted for older callers, but is ignored.
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to generate backup path"}
 	}
-
-	// Validate path is under the staging dir and reject directory traversal.
-	if !strings.HasPrefix(backupPath, dbBackupStagingDir+"/") {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInvalidArgument,
-			Message: "backup path must be under " + dbBackupStagingDir + "/",
-		}
-	}
-
-	// Reject directory traversal attempts
-	if strings.Contains(backupPath, "..") {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInvalidArgument,
-			Message: "backup path contains invalid characters",
-		}
-	}
+	name := fmt.Sprintf("jabali-db-backup-%s.sql", hex.EncodeToString(buf))
+	backupPath := dbBackupStagingDir + "/" + name
 
 	// JAB-244: bounded concurrency + host floor. Acquire a dump slot
 	// (never blocks — a busy host answers retryable-unavailable), then
@@ -183,7 +165,11 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 
 	// Create the backup file
-	f, err := os.Create(backupPath)
+	scope, err := filesafe.NewScope("system", "system", []string{dbBackupStagingDir})
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to open backup staging scope"}
+	}
+	f, err := scope.CreateExclInScope(backupPath, 0600)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -208,7 +194,8 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 
 	if err := cmd.Run(); err != nil {
 		// Remove partial file on failure
-		_ = os.Remove(backupPath)
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to backup database",
@@ -218,8 +205,9 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	// Hand the dump off to panel-api (runs as the unprivileged service user),
 	// which streams it to the client. See reownBackupForPanel for why this is
 	// required (GH #1045).
-	if err := reownBackupForPanel(backupPath); err != nil {
-		_ = os.Remove(backupPath)
+	if err := reownBackupForPanel(f); err != nil {
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to finalize backup file",
@@ -227,15 +215,20 @@ func dbBackupHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 
 	// Get file size
-	info, err := os.Stat(backupPath)
+	info, err := f.Stat()
 	if err != nil {
-		_ = os.Remove(backupPath)
+		_ = f.Close()
+		_ = scope.RemoveInScope(backupPath, false)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: "failed to stat backup file",
 		}
 	}
 
+	if err := f.Close(); err != nil {
+		_ = scope.RemoveInScope(backupPath, false)
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to close backup file"}
+	}
 	return dbBackupResponse{
 		Path:      backupPath,
 		SizeBytes: info.Size(),

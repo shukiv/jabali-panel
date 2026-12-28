@@ -1,15 +1,17 @@
 package senders
 
 import (
-	"time"
 	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/stretchr/testify/require"
@@ -112,8 +114,8 @@ func TestWebPush_BroadcastFansOutToEverySub(t *testing.T) {
 	t.Parallel()
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
-		"u1": {{ID: "s1", Endpoint: "https://push.example/sub1", Auth: "a", P256dh: "p"}},
-		"u2": {{ID: "s2", Endpoint: "https://push.example/sub2", Auth: "a", P256dh: "p"}},
+		"u1": {{ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", Auth: "a", P256dh: "p"}},
+		"u2": {{ID: "s2", Endpoint: "https://fcm.googleapis.com/sub2", Auth: "a", P256dh: "p"}},
 	}
 	var sent int
 	w, _ := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
@@ -160,7 +162,7 @@ func TestWebPush_SuccessTouches(t *testing.T) {
 	t.Parallel()
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
-		"u1": {{ID: "s1", Endpoint: "https://push.example/sub1", Auth: "a", P256dh: "p"}},
+		"u1": {{ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", Auth: "a", P256dh: "p"}},
 	}
 	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
 		return cannedResp(http.StatusCreated), nil
@@ -174,18 +176,18 @@ func TestWebPush_410DeletesSub(t *testing.T) {
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
 		"u1": {
-			{ID: "s1", Endpoint: "https://push.example/sub1", Auth: "a", P256dh: "p"},
-			{ID: "s2", Endpoint: "https://push.example/sub2", Auth: "a", P256dh: "p"},
+			{ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", Auth: "a", P256dh: "p"},
+			{ID: "s2", Endpoint: "https://fcm.googleapis.com/sub2", Auth: "a", P256dh: "p"},
 		},
 	}
 	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
-		if s.Endpoint == "https://push.example/sub1" {
+		if s.Endpoint == "https://fcm.googleapis.com/sub1" {
 			return cannedResp(http.StatusGone), nil
 		}
 		return cannedResp(http.StatusCreated), nil
 	})
 	require.NoError(t, w.Send(context.Background(), models.NotificationChannel{Kind: "webpush"}, notifications.Envelope{Title: "x", UserID: "u1"}))
-	require.Equal(t, []string{"https://push.example/sub1"}, subs.deleted)
+	require.Equal(t, []string{"https://fcm.googleapis.com/sub1"}, subs.deleted)
 	require.Equal(t, []string{"s2"}, subs.touched)
 }
 
@@ -193,7 +195,7 @@ func TestWebPush_5xxReturnsTransient(t *testing.T) {
 	t.Parallel()
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
-		"u1": {{ID: "s1", Endpoint: "https://push.example/sub1", Auth: "a", P256dh: "p"}},
+		"u1": {{ID: "s1", Endpoint: "https://fcm.googleapis.com/sub1", Auth: "a", P256dh: "p"}},
 	}
 	w, _ := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
 		return cannedResp(http.StatusBadGateway), nil
@@ -210,12 +212,12 @@ func TestWebPush_PartialSuccessNotDLQ(t *testing.T) {
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
 		"u1": {
-			{ID: "s1", Endpoint: "https://push.example/dead", Auth: "a", P256dh: "p"},
-			{ID: "s2", Endpoint: "https://push.example/live", Auth: "a", P256dh: "p"},
+			{ID: "s1", Endpoint: "https://fcm.googleapis.com/dead", Auth: "a", P256dh: "p"},
+			{ID: "s2", Endpoint: "https://fcm.googleapis.com/live", Auth: "a", P256dh: "p"},
 		},
 	}
 	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
-		if s.Endpoint == "https://push.example/dead" {
+		if s.Endpoint == "https://fcm.googleapis.com/dead" {
 			return cannedResp(http.StatusBadGateway), nil // transient on a dead sub
 		}
 		return cannedResp(http.StatusCreated), nil
@@ -232,11 +234,85 @@ func TestWebPush_400PrunesAndSucceeds(t *testing.T) {
 	t.Parallel()
 	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
 	byUser := map[string][]models.WebPushSubscription{
-		"u1": {{ID: "s1", Endpoint: "https://push.example/bad", Auth: "a", P256dh: "p"}},
+		"u1": {{ID: "s1", Endpoint: "https://fcm.googleapis.com/bad", Auth: "a", P256dh: "p"}},
 	}
 	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
 		return cannedResp(http.StatusBadRequest), nil
 	})
 	require.NoError(t, w.Send(context.Background(), models.NotificationChannel{Kind: "webpush"}, notifications.Envelope{Title: "x", UserID: "u1"}))
-	require.Equal(t, []string{"https://push.example/bad"}, subs.deleted)
+	require.Equal(t, []string{"https://fcm.googleapis.com/bad"}, subs.deleted)
+}
+
+// A stored row whose endpoint is not a browser push service (written before
+// the subscribe check existed) is skipped, not sent to, and not deleted; the
+// other rows are still delivered.
+func TestWebPush_SkipsStoredRowWithDisallowedEndpoint(t *testing.T) {
+	t.Parallel()
+	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
+	byUser := map[string][]models.WebPushSubscription{
+		"u1": {
+			{ID: "bad1", Endpoint: "https://127.0.0.1/x", Auth: "a", P256dh: "p"},
+			{ID: "bad2", Endpoint: "http://fcm.googleapis.com/x", Auth: "a", P256dh: "p"},
+			{ID: "bad3", Endpoint: "https://evil.example/x", Auth: "a", P256dh: "p"},
+			{ID: "ok", Endpoint: "https://fcm.googleapis.com/fcm/send/abc", Auth: "a", P256dh: "p"},
+		},
+	}
+	var sentTo []string
+	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
+		sentTo = append(sentTo, s.Endpoint)
+		return cannedResp(http.StatusCreated), nil
+	})
+	require.NoError(t, w.Send(context.Background(), models.NotificationChannel{Kind: "webpush"}, notifications.Envelope{Title: "x", UserID: "u1"}))
+	require.Equal(t, []string{"https://fcm.googleapis.com/fcm/send/abc"}, sentTo)
+	require.Equal(t, []string{"ok"}, subs.touched)
+	require.Empty(t, subs.deleted, "a skipped row is not deleted")
+}
+
+// With only disallowed rows nothing is delivered and nothing is sent.
+func TestWebPush_OnlyDisallowedRowsSendsNothing(t *testing.T) {
+	t.Parallel()
+	row := &models.ServerSettings{ID: 1, VAPIDPublicKey: strPtr("pub"), VAPIDPrivateKey: strPtr("priv"), VAPIDSubject: strPtr("mailto:a@b")}
+	byUser := map[string][]models.WebPushSubscription{
+		"u1": {{ID: "bad", Endpoint: "https://10.0.0.1/x", Auth: "a", P256dh: "p"}},
+	}
+	w, subs := newWithFakes(t, row, byUser, func(ctx context.Context, msg []byte, s *webpush.Subscription, o *webpush.Options) (*http.Response, error) {
+		t.Fatal("send must not be called for a disallowed endpoint")
+		return nil, nil
+	})
+	require.NoError(t, w.Send(context.Background(), models.NotificationChannel{Kind: "webpush"}, notifications.Envelope{Title: "x", UserID: "u1"}))
+	require.Empty(t, subs.touched)
+	require.Empty(t, subs.deleted)
+}
+
+// The production client must be the guarded one and must not follow redirects.
+func TestWebPush_ProductionClientIsGuardedAndNoRedirect(t *testing.T) {
+	t.Parallel()
+	w := NewWebPush(&fakeSettingsRepo{}, &fakeSubs{}, slog.New(slog.DiscardHandler))
+	require.NotNil(t, w.httpClient, "Web Push must not fall back to the library's default client")
+	require.NotNil(t, w.httpClient.CheckRedirect)
+	require.ErrorIs(t, w.httpClient.CheckRedirect(&http.Request{}, nil), http.ErrUseLastResponse)
+	require.Equal(t, DefaultHTTPTimeout, w.httpClient.Timeout)
+}
+
+// A 302 from the push service is returned as-is: the redirect target gets no
+// request. The guarded dialer refuses loopback httptest addresses, so the
+// redirect policy is exercised on the production client with only its
+// transport swapped for a plain one.
+func TestWebPush_ClientDoesNotFollowRedirect(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	second := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer second.Close()
+	first := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		http.Redirect(rw, r, second.URL+"/next", http.StatusFound)
+	}))
+	defer first.Close()
+
+	c := *NewWebPush(&fakeSettingsRepo{}, &fakeSubs{}, slog.New(slog.DiscardHandler)).httpClient
+	c.Transport = http.DefaultTransport
+	resp, err := c.Post(first.URL+"/x", "application/octet-stream", bytes.NewReader([]byte("x")))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	require.Zero(t, hits.Load(), "redirect target must receive no request")
 }

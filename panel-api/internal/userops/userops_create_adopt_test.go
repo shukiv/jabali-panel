@@ -22,6 +22,7 @@ type adoptUsers struct {
 	createUsers
 	linked  string
 	deleted bool
+	linkErr error
 	// owners maps a Kratos identity id to the panel user linked to it.
 	owners map[string]*models.User
 }
@@ -40,6 +41,9 @@ func (f *adoptUsers) FindByKratosIdentityID(_ context.Context, identityID string
 }
 
 func (f *adoptUsers) LinkKratosIdentity(_ context.Context, _ string, identityID string) error {
+	if f.linkErr != nil {
+		return f.linkErr
+	}
 	f.linked = identityID
 	return nil
 }
@@ -63,12 +67,32 @@ func (f *resellerCreateFake) CreateCustomer(_ context.Context, resellerID string
 	return nil
 }
 
-// fakeKratosAdmin answers like Kratos when an identity for the email already
-// exists: create → 409, list → that identity, PATCH → records the patch.
+// fakeKratosAdmin answers like Kratos when an identity for the username
+// already exists: the first create → 409, list → that identity (existing-1),
+// DELETE → recorded, the second create → 201 (new-1). events is the ordered
+// request log ("POST", "DELETE <id>").
 type fakeKratosAdmin struct {
-	mu        sync.Mutex
-	patchCode int
-	patches   map[string]string // identity id → patch body
+	mu     sync.Mutex
+	events []string
+	posts  int
+	// freshCreate makes the very first create succeed (no conflict).
+	freshCreate bool
+	// secondCode overrides the answer to the create after the delete (201).
+	secondCode int
+	// deleteCode overrides the answer to DELETE /admin/identities/<id> (204).
+	deleteCode int
+	// patched is set if any PATCH arrives: nothing is adopted any more.
+	patched bool
+}
+
+func (k *fakeKratosAdmin) deletes() []string {
+	var out []string
+	for _, e := range k.events {
+		if strings.HasPrefix(e, "DELETE ") {
+			out = append(out, strings.TrimPrefix(e, "DELETE "))
+		}
+	}
+	return out
 }
 
 func (k *fakeKratosAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -76,31 +100,46 @@ func (k *fakeKratosAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer k.mu.Unlock()
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
-		w.WriteHeader(http.StatusConflict)
+		k.events = append(k.events, "POST")
+		k.posts++
+		switch {
+		case k.posts == 1 && k.freshCreate:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"new-1"}`))
+		case k.posts == 1:
+			w.WriteHeader(http.StatusConflict)
+		default:
+			code := k.secondCode
+			if code == 0 {
+				code = http.StatusCreated
+			}
+			w.WriteHeader(code)
+			if code == http.StatusCreated {
+				_, _ = w.Write([]byte(`{"id":"new-1"}`))
+			}
+		}
 	case r.Method == http.MethodGet && r.URL.Path == "/admin/identities":
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "existing-1", "traits": map[string]any{"email": "carol@example.com"}}})
-	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/admin/identities/"):
-		b, _ := io.ReadAll(r.Body)
-		k.patches[strings.TrimPrefix(r.URL.Path, "/admin/identities/")] = string(b)
-		code := k.patchCode
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "existing-1", "traits": map[string]any{"email": "carol@example.com", "username": "carol"}}})
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/admin/identities/"):
+		k.events = append(k.events, "DELETE "+strings.TrimPrefix(r.URL.Path, "/admin/identities/"))
+		code := k.deleteCode
 		if code == 0 {
-			code = http.StatusOK
+			code = http.StatusNoContent
 		}
 		w.WriteHeader(code)
-		_, _ = w.Write([]byte(`{"id":"existing-1"}`))
+	case r.Method == http.MethodPatch:
+		k.patched = true
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
 }
 
-func adoptCreate(t *testing.T, k *fakeKratosAdmin, owners ...map[string]*models.User) (*adoptUsers, *CreateResult, error) {
+func adoptCreate(t *testing.T, k *fakeKratosAdmin, users *adoptUsers) (*adoptUsers, *CreateResult, error) {
 	t.Helper()
 	srv := httptest.NewServer(k)
 	t.Cleanup(srv.Close)
-	users := &adoptUsers{}
-	if len(owners) > 0 {
-		users.owners = owners[0]
-	}
 	name := "carol"
 	res, err := Create(context.Background(), Deps{
 		Users: users, BcryptCost: 4, KratosClient: kratosclient.NewClient(srv.URL, srv.URL),
@@ -108,61 +147,103 @@ func adoptCreate(t *testing.T, k *fakeKratosAdmin, owners ...map[string]*models.
 	return users, res, err
 }
 
-// When Kratos already has an identity for the new account's email, Create
-// reuses it (idempotent reruns). It used to keep that identity's password, so
-// the password just set for the account didn't sign in, and whoever knew the
-// old one did. The adopted identity now gets the new account's password.
-func TestCreate_AdoptedIdentityGetsTheNewPassword(t *testing.T) {
-	k := &fakeKratosAdmin{patches: map[string]string{}}
-	users, _, err := adoptCreate(t, k)
+// When Kratos already has an identity for the new account's username and no
+// panel account uses it, Create deletes that orphan (with all its credentials
+// and sessions) and creates a fresh identity: the row links to the NEW id.
+func TestCreate_OrphanHolderIsReplacedByAFreshIdentity(t *testing.T) {
+	k := &fakeKratosAdmin{}
+	users, _, err := adoptCreate(t, k, &adoptUsers{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if users.linked != "existing-1" {
-		t.Fatalf("linked %q, want the existing identity", users.linked)
+	if got := strings.Join(k.events, ","); got != "POST,DELETE existing-1,POST" {
+		t.Fatalf("requests = %s, want POST,DELETE existing-1,POST", got)
 	}
-	var created *models.User = users.created
-	patch, ok := k.patches["existing-1"]
-	if !ok {
-		t.Fatal("the adopted identity's password was not replaced")
+	if users.linked != "new-1" {
+		t.Fatalf("linked %q, want the new identity (never the holder)", users.linked)
 	}
-	if !strings.Contains(patch, "/credentials/password/config/hashed_password") || !strings.Contains(patch, created.PasswordHash) {
-		t.Fatalf("patch %s should set the new account's hash", patch)
+	if k.patched {
+		t.Fatal("the orphan was patched: nothing may be adopted")
 	}
 }
 
-// If the password can't be replaced, the account isn't created: it would be
-// linked to an identity whose password nobody chose for it.
-func TestCreate_AdoptedIdentityPasswordFailureRollsBack(t *testing.T) {
-	k := &fakeKratosAdmin{patches: map[string]string{}, patchCode: http.StatusInternalServerError}
-	users, _, err := adoptCreate(t, k)
+// A second conflict is a failure: nothing linked, no second delete, row rolled back.
+func TestCreate_SecondConflictAfterReplaceFailsWithoutRetry(t *testing.T) {
+	k := &fakeKratosAdmin{secondCode: http.StatusConflict}
+	users, _, err := adoptCreate(t, k, &adoptUsers{})
 	if err == nil {
-		t.Fatal("create succeeded although the adopted identity kept its old password")
+		t.Fatal("create succeeded although the second create conflicted")
 	}
-	if !users.deleted || users.linked != "" {
-		t.Fatalf("deleted=%v linked=%q, want the panel row rolled back and nothing linked", users.deleted, users.linked)
+	if users.linked != "" || !users.deleted {
+		t.Fatalf("linked=%q deleted=%v, want nothing linked and the row rolled back", users.linked, users.deleted)
+	}
+	if d := k.deletes(); len(d) != 1 || k.posts != 2 {
+		t.Fatalf("deletes=%v posts=%d, want one delete and two creates", d, k.posts)
 	}
 }
 
-// The identity found by email can be another panel account's (its panel
-// email changed, its Kratos traits didn't). Taking it over would set that
-// account's password: the create fails without touching the identity.
-func TestCreate_IdentityLinkedToAnotherAccountIsNotTouched(t *testing.T) {
-	k := &fakeKratosAdmin{patches: map[string]string{}}
-	users, _, err := adoptCreate(t, k, map[string]*models.User{"existing-1": {ID: "u-other"}})
+func TestCreate_HolderDeleteFailureMakesNoCreate(t *testing.T) {
+	k := &fakeKratosAdmin{deleteCode: http.StatusInternalServerError}
+	users, _, err := adoptCreate(t, k, &adoptUsers{})
+	if err == nil {
+		t.Fatal("create succeeded although the holder could not be deleted")
+	}
+	if k.posts != 1 {
+		t.Fatalf("creates = %d, want only the first (conflicting) one", k.posts)
+	}
+	if users.linked != "" || !users.deleted {
+		t.Fatalf("linked=%q deleted=%v, want nothing linked and the row rolled back", users.linked, users.deleted)
+	}
+}
+
+// The holder can be another panel account's (its panel email changed, its
+// Kratos traits didn't). Replacing it would delete that account's sign-in:
+// the create fails without a single DELETE.
+func TestCreate_HolderLinkedToAnotherAccountIsNotDeleted(t *testing.T) {
+	k := &fakeKratosAdmin{}
+	users, _, err := adoptCreate(t, k, &adoptUsers{owners: map[string]*models.User{"existing-1": {ID: "u-other"}}})
 	if err == nil {
 		t.Fatal("create succeeded on another account's sign-in identity")
 	}
-	if len(k.patches) != 0 {
-		t.Fatalf("the other account's identity was changed: %v", k.patches)
+	if d := k.deletes(); len(d) != 0 || k.patched {
+		t.Fatalf("the other account's identity was touched: deletes=%v patched=%v", d, k.patched)
 	}
 	if !users.deleted || users.linked != "" {
 		t.Fatalf("deleted=%v linked=%q, want the panel row rolled back and nothing linked", users.deleted, users.linked)
+	}
+}
+
+// The replacement was created by this run, so a failed link deletes it.
+func TestCreate_ReplacementIsDeletedWhenLinkFails(t *testing.T) {
+	k := &fakeKratosAdmin{}
+	users, _, err := adoptCreate(t, k, &adoptUsers{linkErr: errors.New("duplicate kratos_identity_id")})
+	if err == nil {
+		t.Fatal("create succeeded although the link failed")
+	}
+	if d := k.deletes(); len(d) != 2 || d[0] != "existing-1" || d[1] != "new-1" {
+		t.Fatalf("deletes = %v, want [existing-1 new-1]", d)
+	}
+	if !users.deleted {
+		t.Fatal("panel row not rolled back")
+	}
+}
+
+func TestCreate_CreatedIdentityIsDeletedWhenLinkFails(t *testing.T) {
+	k := &fakeKratosAdmin{freshCreate: true}
+	users, _, err := adoptCreate(t, k, &adoptUsers{linkErr: errors.New("link failed")})
+	if err == nil {
+		t.Fatal("create succeeded although the link failed")
+	}
+	if d := k.deletes(); len(d) != 1 || d[0] != "new-1" {
+		t.Fatalf("deletes = %v, want [new-1]", d)
+	}
+	if !users.deleted {
+		t.Fatal("panel row not rolled back")
 	}
 }
 
 func TestCreate_ResellerRefusesExistingIdentityWithoutChangingIt(t *testing.T) {
-	k := &fakeKratosAdmin{patches: map[string]string{}}
+	k := &fakeKratosAdmin{}
 	srv := httptest.NewServer(k)
 	t.Cleanup(srv.Close)
 	users := &adoptUsers{}
@@ -174,8 +255,8 @@ func TestCreate_ResellerRefusesExistingIdentityWithoutChangingIt(t *testing.T) {
 	if !errors.Is(err, ErrIdentityExists) {
 		t.Fatalf("err=%v, want ErrIdentityExists", err)
 	}
-	if !users.deleted || users.linked != "" || len(k.patches) != 0 {
-		t.Fatalf("deleted=%v linked=%q patched=%v; must roll back without touching identity", users.deleted, users.linked, k.patches)
+	if !users.deleted || users.linked != "" || len(k.deletes()) != 0 || k.patched {
+		t.Fatalf("deleted=%v linked=%q deletes=%v; must roll back without touching identity", users.deleted, users.linked, k.deletes())
 	}
 	if resellers.created == nil || resellers.created.ParentUserID == nil || *resellers.created.ParentUserID != "01ARZ3NDEKTSV4RRFFQ69G5FAA" {
 		t.Fatalf("customer row not created with reseller parent: %+v", resellers.created)

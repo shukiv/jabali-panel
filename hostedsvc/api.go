@@ -31,11 +31,9 @@ type API struct {
 	registerLimiterOnce sync.Once
 	registerLimiter     *ipRateLimiter
 
-	// claimIPLimiter and claimEmailLimiter bound /v1/claim per source
-	// address and per email. Lazily built, like registerLimiter.
+	// claimIPLimiter bounds /v1/claim calls per source address.
 	claimLimitersOnce sync.Once
 	claimIPLimiter    *ipRateLimiter
-	claimEmailLimiter *ipRateLimiter
 }
 
 func (a *API) Routes() http.Handler {
@@ -93,6 +91,15 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "bad_email", "not a valid email address")
 		return
 	}
+	ip := ClientIP(r)
+	if ip == nil {
+		writeErr(w, http.StatusBadRequest, "no_ip", "could not determine source address")
+		return
+	}
+	if _, err := LabelFromIP(ip); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "bad_source", err.Error())
+		return
+	}
 	// Per-source-IP cap. The per-email resend gap below stops a user
 	// double-clicking; it does not stop someone mailing one victim every 60s
 	// forever, or fanning out across millions of addresses using this
@@ -100,8 +107,7 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	// code or touching the store so a bulk sender does no work here.
 	if ip := ClientIP(r); ip != nil && !a.registerRateLimiter().allow(rateKey(ip)) {
 		a.Log.Warn("register: per-IP cap reached", "ip", ip.String())
-		writeErr(w, http.StatusTooManyRequests, "rate_limited",
-			"too many registrations from this address — try again later")
+		writeRateLimited(w, "too many registrations from this address", a.registerRateLimiter().retryAfterSeconds(rateKey(ip)))
 		return
 	}
 	code, err := NewCode()
@@ -111,7 +117,12 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Store.PutCode(email, code); err != nil {
 		if errors.Is(err, ErrRateLimited) {
-			writeErr(w, http.StatusTooManyRequests, "rate_limited", "a code was sent recently — wait a minute")
+			var limitErr *rateLimitError
+			retryAfter := 60
+			if errors.As(err, &limitErr) {
+				retryAfter = limitErr.retryAfterSeconds
+			}
+			writeRateLimited(w, "too many code requests for this email", retryAfter)
 			return
 		}
 		a.Log.Error("register: store", "err", err)
@@ -125,6 +136,14 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Store.Audit(email, "register", "code sent")
 	writeJSON(w, http.StatusOK, RegisterResponse{Ok: true})
+}
+
+func writeRateLimited(w http.ResponseWriter, message string, retryAfter int) {
+	writeJSON(w, http.StatusTooManyRequests, ErrorResponse{
+		Error:      "rate_limited",
+		Message:    message,
+		RetryAfter: retryAfter,
+	})
 }
 
 // claim: verify the code, derive the label from the OBSERVED source IP,
@@ -149,19 +168,16 @@ func (a *API) claim(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "bad_source", err.Error())
 		return
 	}
-	ipLimiter, emailLimiter := a.claimRateLimiters()
-	if !ipLimiter.allow(rateKey(ip)) || emailLimiter.full(email) {
+	ipLimiter := a.claimRateLimiter()
+	if !ipLimiter.allow(rateKey(ip)) {
 		a.Log.Warn("claim: hourly cap reached", "ip", ip.String())
 		writeErr(w, http.StatusTooManyRequests, "rate_limited",
 			"too many attempts — try again later")
 		return
 	}
-	if err := a.Store.ConsumeCode(email, req.Code); err != nil {
-		if errors.Is(err, ErrCodeWrong) || errors.Is(err, ErrCodeAttempts) {
-			emailLimiter.hit(email)
-		}
+	if err := a.Store.ConsumeCode(email, ip.String(), req.Code); err != nil {
 		switch {
-		case errors.Is(err, ErrCodeAttempts):
+		case errors.Is(err, ErrCodeAttempts), errors.Is(err, ErrCodeSourceAttempts):
 			writeErr(w, http.StatusTooManyRequests, "code_attempts", "too many wrong codes — request a new one")
 		case errors.Is(err, ErrCodeInvalid):
 			writeErr(w, http.StatusForbidden, "code_invalid", "code wrong or expired")
@@ -229,14 +245,12 @@ func (a *API) registerRateLimiter() *ipRateLimiter {
 	return a.registerLimiter
 }
 
-// claimRateLimiters returns the lazily-built per-IP and per-email limiters
-// for /v1/claim.
-func (a *API) claimRateLimiters() (ip, email *ipRateLimiter) {
+// claimRateLimiter returns the lazily-built per-IP limiter for /v1/claim.
+func (a *API) claimRateLimiter() *ipRateLimiter {
 	a.claimLimitersOnce.Do(func() {
 		a.claimIPLimiter = newIPRateLimiter(claimIPHourlyCap, time.Hour)
-		a.claimEmailLimiter = newIPRateLimiter(claimEmailHourlyCap, time.Hour)
 	})
-	return a.claimIPLimiter, a.claimEmailLimiter
+	return a.claimIPLimiter
 }
 
 // httpErr is a handler-ready error: status + wire code + user-facing message.
@@ -291,7 +305,7 @@ func (a *API) reserveLabel(base, ipv4, email string) (label, rawToken string, re
 		if !exists {
 			break
 		}
-		if n > 26 {
+		if n > 25 {
 			return "", "", false, &httpErr{http.StatusConflict, "label_space_exhausted", "too many hosts behind this IP"}
 		}
 		label = CollisionLabel(base, n)
@@ -300,6 +314,9 @@ func (a *API) reserveLabel(base, ipv4, email string) (label, rawToken string, re
 	if err := a.Store.CreateLabel(label, ipv4, email, hash); err != nil {
 		if errors.Is(err, ErrEmailCap) {
 			return "", "", false, &httpErr{http.StatusForbidden, "email_cap", "this email already holds the maximum number of hostnames"}
+		}
+		if errors.Is(err, ErrIPLabelCap) {
+			return "", "", false, &httpErr{http.StatusTooManyRequests, "ip_label_limit", "this address has created the maximum number of hostnames in the last 30 days"}
 		}
 		a.Log.Error("claim: create", "err", err)
 		return "", "", false, &httpErr{http.StatusInternalServerError, "internal", "try again later"}
@@ -421,6 +438,8 @@ func (a *API) release(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := a.DNS.RemoveLabel(ctx, l.Label); err != nil {
 		a.Log.Error("release: dns", "label", l.Label, "err", err)
+		writeErr(w, http.StatusInternalServerError, "dns_failed", "could not remove the hostname records — retry release")
+		return
 	}
 	if err := a.Store.RevokeLabel(l.Label, l.Email); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "try again later")
