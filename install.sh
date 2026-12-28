@@ -14174,7 +14174,11 @@ MONITOR_UNIT
   # hash, size, owner, group, mode, mtime. quarpath is "-" for a hit maldet
   # did not quarantine, which with quarantine_hits="0" is every hit; hash is
   # md5 or sha256 hex, or "unknown".
+  # The monitor hands the hook its whole session file again on every
+  # escalation and digest. The hook keeps, per session file, how many rows it
+  # posted, in a folder only root can use, and posts each row once.
   install -d -m 0750 /etc/jabali/maldet
+  install -d -m 0700 -o root -g root /var/lib/jabali/maldet-hook
   cat >/etc/jabali/maldet/post-scan-hook.sh <<'POST_SCAN_HOOK'
 #!/usr/bin/env bash
 # Jabali post-scan hook. Forwards maldet scan results to panel-api over
@@ -14191,6 +14195,10 @@ trap 'exit 0' ERR
 
 PANEL_SOCK="/run/jabali-panel/api.sock"
 ENDPOINT="http://localhost/api/v1/admin/security/malware/event"
+# Per session file, how many rows the hook posted. This state decides which
+# hits are reported, so it must be root's alone.
+STATE_DIR="/var/lib/jabali/maldet-hook"
+STATE_UID=0
 
 # Sanity-check the panel-api UDS — on a host where panel-api is down,
 # silently exit 0 instead of timing out the hook (maldet has its own
@@ -14204,41 +14212,37 @@ HOOK_JSON=$(cat)
 [[ -n "${HOOK_JSON}" ]] || HOOK_JSON='{}'
 # Bytes, not characters: file names need not be UTF-8.
 export LC_ALL=C
-
-# Compose the panel-api ingest payload. event_type derives from hits>0;
-# severity stays warn for hits, info for clean scans.
-HITS_COUNT="${LMD_HITS:-0}"
-EVENT_TYPE="scan_completed"
-SEVERITY="info"
-if [[ "${HITS_COUNT}" -gt 0 ]]; then
-  EVENT_TYPE="file_hit"
-  SEVERITY="warn"
-fi
+umask 077
 OCCURRED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# post HITS: one ingest request. raw_json carries the hook JSON for
-# forensics. The body goes on stdin: a large argument would fail to exec.
-# Silent on success; on an error it logs to the journal (journalctl -u
-# jabali-maldet-monitor, or the scan unit).
+# post HITS: one ingest request; returns 1 when it failed. raw_json carries
+# the hook JSON for forensics. The body goes on stdin: a large argument would
+# fail to exec. Silent on success; on an error it logs to the journal
+# (journalctl -u jabali-maldet-monitor, or the scan unit).
 post() {
   local payload resp
   payload=$(printf '{"source":"maldet","event_type":"%s","severity":"%s","hits":%s,"raw_json":%s,"occurred_at":"%s"}' \
     "${EVENT_TYPE}" "${SEVERITY}" "$1" "${HOOK_JSON}" "${OCCURRED_AT}")
-  resp=$(printf '%s' "${payload}" | curl -sS --fail-with-body --max-time 10 \
+  if ! resp=$(printf '%s' "${payload}" | curl -sS --fail-with-body --max-time 10 \
     --unix-socket "${PANEL_SOCK}" \
     -X POST "${ENDPOINT}" \
     -H 'Content-Type: application/json' \
-    --data-binary @- 2>&1) || printf '{hook} panel-api POST failed: %s\n' "${resp}" >&2
+    --data-binary @- 2>&1); then
+    printf '{hook} panel-api POST failed: %s\n' "${resp}" >&2
+    return 1
+  fi
 }
 
-# One JSON object per hit. The panel moves each hit to quarantine from these
-# paths, so every string is escaped as JSON and path_hex carries the path's
-# exact bytes. LMD 2.0.1 session rows have 11 columns: sig, path, quarpath,
-# hit_type, label, hash, size, owner, group, mode, mtime. A path can hold a
-# tab, so the nine columns after it are read from the end of the row; a row
-# with fewer columns is reported with no quarantine path, never trusted.
+# hit_lines FILE LINES SKIP: one JSON object per hit, for the data rows of
+# the first LINES lines of FILE after the first SKIP. The panel moves each
+# hit to quarantine from these paths, so every string is escaped as JSON and
+# path_hex carries the path's exact bytes. LMD 2.0.1 session rows have 11
+# columns: sig, path, quarpath, hit_type, label, hash, size, owner, group,
+# mode, mtime. A path can hold a tab, so the nine columns after it are read
+# from the end of the row; a row with fewer columns is reported with no
+# quarantine path, never trusted.
 hit_lines() {
-  awk -F'\t' '
+  awk -F'\t' -v lines="$2" -v skip="$3" '
     function jesc(s,    out, i, c) {
       out = ""
       for (i = 1; i <= length(s); i++) {
@@ -14259,7 +14263,9 @@ hit_lines() {
       esc["\\"] = "\\\\"
       esc["\""] = "\\\""
     }
+    NR > lines { exit }
     /^[^#]/ {
+      if (++row <= skip) next
       fp = $2; qp = "-"; hash = ""
       if (NF >= 11) {
         q = NF - 8
@@ -14272,25 +14278,140 @@ hit_lines() {
   ' "$1"
 }
 
+# rows_hash N: sha256 of the first N data rows of the file read, as bytes.
+rows_hash() {
+  local h
+  h=$(awk -v lines="${lines}" -v n="$1" 'NR > lines || i >= n { exit } /^[^#]/ { i++; print }' "${src}" | sha256sum) || return 1
+  h="${h%% *}"
+  [[ "${h}" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "${h}"
+}
+
+# save_state N: the first N data rows of this session file are posted.
+save_state() {
+  local h
+  if h=$(rows_hash "$1") && printf '%s %s\n' "$1" "${h}" >"${STATE_DIR}/sent.tmp" &&
+    mv -f -- "${STATE_DIR}/sent.tmp" "${state}"; then
+    return 0
+  fi
+  printf '{hook} cannot save %s; its rows may be posted again\n' "${state}" >&2
+  return 1
+}
+
+# LMD hands the hook the monitor's whole session file again on every
+# escalation and digest, so the hook posts only the rows it has not posted
+# yet. Per session file it keeps "<rows posted> <sha256 of those rows>": a
+# digest empties the file and reuses its name, and the hash tells the new
+# rows from the ones already posted. Whenever the state cannot be trusted
+# the hook posts every row: a duplicate costs less than a hidden hit.
+scan_type="${LMD_SCAN_TYPE:-${5:-}}"
+session="${LMD_SESSION_FILE:-}"
+src=""
+key=""
+state=""
+if [[ -n "${session}" && -f "${session}" ]]; then
+  src="${session}"
+  key="${session##*/}"
+  key_re='^session\.tsv\.[A-Za-z0-9._-]+$'
+  if [[ "${key}" =~ ${key_re} ]]; then
+    if [[ ! -e "${STATE_DIR}" && ! -L "${STATE_DIR}" ]]; then
+      install -d -m 0700 -- "${STATE_DIR}" || :
+    fi
+    st=$(stat -c '%u %a %F' -- "${STATE_DIR}" 2>/dev/null) || st="missing"
+    if [[ "${st}" != "${STATE_UID} 700 directory" ]]; then
+      printf '{hook} %s is not a folder only root can use (%s); posting every row\n' "${STATE_DIR}" "${st}" >&2
+    elif ! { exec 9>"${STATE_DIR}/lock"; } 2>/dev/null; then
+      printf '{hook} cannot open %s/lock; posting every row\n' "${STATE_DIR}" >&2
+    # Each request has --max-time 10 and post_scan_hook_timeout is 30.
+    elif ! flock -w 10 9; then
+      printf '{hook} another run still holds %s/lock; these rows go with the next run\n' "${STATE_DIR}" >&2
+      exit 0
+    # One read of the file: a digest may empty it while this run works.
+    elif ! cat -- "${session}" >"${STATE_DIR}/snapshot"; then
+      printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+    else
+      trap 'rm -f -- "${STATE_DIR}/snapshot"' EXIT
+      src="${STATE_DIR}/snapshot"
+      state="${STATE_DIR}/${key}.sent"
+    fi
+  fi
+fi
+
+# Complete lines only: a last line still being written waits for the next run.
+lines=0
+if [[ -n "${src}" ]]; then
+  lines=$(wc -l <"${src}") || lines=0
+fi
+[[ "${lines}" =~ ^[0-9]+$ ]] || lines=0
+total=$(awk -v lines="${lines}" 'NR > lines { exit } /^[^#]/ { c++ } END { print c + 0 }' "${src:-/dev/null}") || total=0
+[[ "${total}" =~ ^[0-9]+$ ]] || total=0
+
+prev=0
+if [[ -n "${state}" && -f "${state}" ]]; then
+  saved=""
+  IFS= read -r saved <"${state}" || :
+  state_re='^(0|[1-9][0-9]{0,8}) ([0-9a-f]{64})$'
+  if [[ "${saved}" =~ ${state_re} ]]; then
+    prev="${BASH_REMATCH[1]}"
+    want="${BASH_REMATCH[2]}"
+    # Fewer rows, or other rows under the same name: the file was emptied
+    # and written again, so none of its rows are posted yet.
+    if [[ ${prev} -gt ${total} ]] || ! have=$(rows_hash "${prev}") || [[ "${have}" != "${want}" ]]; then
+      prev=0
+    fi
+  fi
+fi
+todo=$((total - prev))
+
+# event_type and severity follow the rows this run posts, not LMD's count.
+EVENT_TYPE="scan_completed"
+SEVERITY="info"
+if [[ ${todo} -gt 0 ]]; then
+  EVENT_TYPE="file_hit"
+  SEVERITY="warn"
+fi
+
 # Hits go in requests of at most 500 hits and 512 KiB, below panel-api's
 # 1 MiB body limit, so a scan with very many hits is still reported whole.
+# The state moves on after each request that worked; the first that fails
+# ends the run, and its rows go with the next run.
 chunk=""
 count=0
-sent=0
-if [[ -n "${LMD_SESSION_FILE:-}" && -f "${LMD_SESSION_FILE}" ]]; then
+posted=0
+failed=0
+send_chunk() {
+  if ! post "[${chunk}]"; then
+    failed=1
+    return 1
+  fi
+  posted=$((posted + count))
+  chunk=""
+  count=0
+  if [[ -n "${state}" ]]; then
+    save_state $((prev + posted)) || :
+  fi
+}
+if [[ ${todo} -gt 0 ]]; then
   while IFS= read -r hit; do
     if [[ -n "${chunk}" ]] && { [[ ${count} -ge 500 ]] || [[ $(( ${#chunk} + ${#hit} )) -gt 524288 ]]; }; then
-      post "[${chunk}]"
-      sent=1
-      chunk=""
-      count=0
+      send_chunk || break
     fi
     chunk="${chunk:+${chunk},}${hit}"
     count=$((count + 1))
-  done < <(hit_lines "${LMD_SESSION_FILE}")
+  done < <(hit_lines "${src}" "${lines}" "${prev}")
+  if [[ ${failed} -eq 0 && -n "${chunk}" ]]; then
+    send_chunk || :
+  fi
+elif [[ ${prev} -eq 0 || "${scan_type}" == "digest" ]]; then
+  # No new row. A scan still reports that it finished, and the daily digest
+  # is the heartbeat; an escalation whose rows were all posted sends nothing.
+  post "[]" || :
 fi
-if [[ -n "${chunk}" || ${sent} -eq 0 ]]; then
-  post "[${chunk}]"
+
+# Forget session files whose state is older than 30 days, never this one.
+if [[ -n "${state}" ]]; then
+  find "${STATE_DIR}" -maxdepth 1 -type f -name 'session.tsv.*.sent' ! -name "${key}.sent" -mmin +43200 -delete ||
+    printf '{hook} cannot prune old state in %s\n' "${STATE_DIR}" >&2
 fi
 exit 0
 POST_SCAN_HOOK
