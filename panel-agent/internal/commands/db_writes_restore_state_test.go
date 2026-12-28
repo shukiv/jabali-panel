@@ -13,7 +13,7 @@ import (
 // The quota freeze restores from the live grants and the panel rows,
 // never by replaying saved text.
 
-func snapshotFile(t *testing.T, dir string) dbFreezeSnapshot {
+func snapshotTestFile(t *testing.T, dir string) dbFreezeSnapshot {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(dir, "tenant_db.json"))
 	if err != nil {
@@ -63,7 +63,7 @@ func TestDBWritesRestore_GranteeAddedDuringFreezeGetsWritesBack(t *testing.T) {
 	callWritesSet(t, "tenant_db", true)
 	fake.grantees = append(fake.grantees, "'c'@'localhost'")
 	callWritesSet(t, "tenant_db", true)
-	snap := snapshotFile(t, dir)
+	snap := snapshotTestFile(t, dir)
 	if _, ok := snap.Grants["'c'@'localhost'"]; !ok {
 		t.Fatalf("re-freeze did not note c: %v", snap.Grants)
 	}
