@@ -10,7 +10,7 @@ import (
 // foreign key does it, so the migration must keep the cascade and the collation
 // of the table it points at.
 func TestTenantOpcacheMigration_CascadesWithThePool(t *testing.T) {
-	raw, err := os.ReadFile("../db/migrations/000382_php_pool_tenant_opcache.up.sql")
+	raw, err := os.ReadFile("../db/migrations/000383_php_pool_tenant_opcache.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
