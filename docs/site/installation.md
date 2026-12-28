@@ -100,6 +100,7 @@ If `docker`, `docker_apps` or `postgres` fails to install, the installer warns a
 4. Installs system packages: nginx, mariadb, php-fpm (PHP 8.4 by default; set `JABALI_PHP_VERSIONS` to install more), redis, certbot, restic, ufw. phpMyAdmin and Adminer run on PHP 8.4 when it is installed, otherwise on the last version listed in `JABALI_PHP_VERSIONS`, so any selection works, including 8.5 alone. The modules add their own: pdns-server and pdns-recursor for `dns`; Stalwart for `mail`; CrowdSec, Linux Malware Detect (LMD) and YARA-X for `security`, which also sets up the UFW firewall; Docker for `docker`; postgresql for `postgres`.
 5. Installs Kratos, and with `mail` Bulwark (Node SPA bridge), on Unix sockets — no TCP `:4433/:4434/:3000` exposure.
 6. Builds `jabali-panel-api` (Go) and `jabali-agent` (Go), writes systemd units, starts services.
+   Fresh installs also set the Cloudflare real-IP config, the long-domain nginx setting and the `.mjs` type at install time, so a host that has not run `jabali update` yet logs real visitor IPs.
 7. Runs DB migrations.
 8. Prints the panel URL, the admin username and a generated password.
 
