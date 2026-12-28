@@ -324,6 +324,22 @@ func coalesceAndPurge(ctx context.Context, items []*wpPurgeItem, log *slog.Logge
 		}
 		groups[k] = append(groups[k], it)
 	}
+	// Groups that pass the checks are merged per vhost (uid, conf), so a tenant
+	// that spooled the same vhost under www and every alias gets one purge and
+	// one warm, not one per name.
+	type vhostKey struct {
+		uid  uint64
+		conf string
+	}
+	type vhostGroup struct {
+		primary string
+		conf    string
+		host    string // first requested host seen: the warm host
+		names   int
+		items   []*wpPurgeItem
+	}
+	vhosts := map[vhostKey]*vhostGroup{}
+	vorder := []vhostKey{}
 	var names map[string][]string // host -> vhost confs listing it; built on the first direct-conf miss
 	for _, k := range order {
 		grp := groups[k]
@@ -381,25 +397,43 @@ func coalesceAndPurge(ctx context.Context, items []*wpPurgeItem, log *slog.Logge
 			removeAll()
 			continue
 		}
-		outPaths, wholeDomain := mergeGroupPaths(grp)
-		body, _ := json.Marshal(map[string]any{"domain": primary, "paths": outPaths})
+		vk := vhostKey{k.uid, conf}
+		vg := vhosts[vk]
+		if vg == nil {
+			vg = &vhostGroup{primary: primary, conf: conf, host: k.host}
+			vhosts[vk] = vg
+			vorder = append(vorder, vk)
+		}
+		vg.names++
+		vg.items = append(vg.items, grp...)
+	}
+
+	for _, vk := range vorder {
+		vg := vhosts[vk]
+		removeAll := func() {
+			for _, it := range vg.items {
+				_ = os.Remove(it.path)
+			}
+		}
+		outPaths, wholeDomain := mergeGroupPaths(vg.items)
+		body, _ := json.Marshal(map[string]any{"domain": vg.primary, "paths": outPaths})
 		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		_, perr := wpPurgeRunPurge(pctx, body)
 		cancel()
 		if perr != nil {
-			log.Warn("wp-purge: nginx.cache.purge failed", "host", k.host, "err", perr)
+			log.Warn("wp-purge: nginx.cache.purge failed", "host", vg.host, "err", perr)
 			removeAll()
 			continue
 		}
-		log.Info("wp-purge: purged nginx cache (coalesced)", "user", username, "host", k.host,
-			"files_coalesced", len(grp), "paths_merged", len(outPaths), "whole_domain", wholeDomain)
+		log.Info("wp-purge: purged nginx cache (coalesced)", "user", vg.items[0].username, "host", vg.host,
+			"names", vg.names, "files_coalesced", len(vg.items), "paths_merged", len(outPaths), "whole_domain", wholeDomain)
 		removeAll()
 		// Refill what was just purged, so the next visitor gets a HIT instead of
 		// paying a full PHP render (a low-traffic site otherwise serves a cold
 		// page after every edit). Ownership was checked above. A vhost with the
 		// cache off stores nothing, so it is not warmed.
-		if nginxVhostCacheOn(conf) {
-			wpPurgeStartWarm(ctx, k.host, outPaths, wholeDomain, log)
+		if nginxVhostCacheOn(vg.conf) {
+			wpPurgeStartWarm(ctx, vg.primary, vg.host, outPaths, wholeDomain, log)
 		}
 	}
 }
@@ -431,29 +465,30 @@ var (
 	}
 )
 
-// startWarmAfterPurge warms a host's page cache in the background after a WP
+// startWarmAfterPurge warms a vhost's page cache in the background after a WP
 // purge: exactly the purged paths, or homepage + sitemap for a whole-domain
-// purge. At most one warm per host runs at a time (a purge arriving mid-warm is
+// purge. key is the vhost (its primary name); host is the name the warm requests
+// go to. At most one warm per key runs at a time (a purge arriving mid-warm is
 // not queued: its pages fill on the next visit), and a whole-domain warm runs at
-// most once per wpWarmWholeDomainCooldown per host. Best effort: it never
+// most once per wpWarmWholeDomainCooldown per key. Best effort: it never
 // delays or fails the purge.
-func startWarmAfterPurge(ctx context.Context, host string, paths []string, wholeDomain bool, log *slog.Logger) {
+func startWarmAfterPurge(ctx context.Context, key, host string, paths []string, wholeDomain bool, log *slog.Logger) {
 	now := time.Now()
 	wpWarmMu.Lock()
-	if wpWarmInFlight[host] {
+	if wpWarmInFlight[key] {
 		wpWarmMu.Unlock()
 		log.Debug("wp-purge: warm already running for host, skipped", "host", host)
 		return
 	}
 	if wholeDomain {
-		if last, ok := wpWarmLastWhole[host]; ok && now.Sub(last) < wpWarmWholeDomainCooldown {
+		if last, ok := wpWarmLastWhole[key]; ok && now.Sub(last) < wpWarmWholeDomainCooldown {
 			wpWarmMu.Unlock()
 			log.Debug("wp-purge: whole-domain warm inside cooldown, skipped", "host", host)
 			return
 		}
-		wpWarmLastWhole[host] = now
+		wpWarmLastWhole[key] = now
 	}
-	wpWarmInFlight[host] = true
+	wpWarmInFlight[key] = true
 	wpWarmMu.Unlock()
 
 	params := map[string]any{"host": host}
@@ -465,7 +500,7 @@ func startWarmAfterPurge(ctx context.Context, host string, paths []string, whole
 	go func() {
 		defer func() {
 			wpWarmMu.Lock()
-			delete(wpWarmInFlight, host)
+			delete(wpWarmInFlight, key)
 			wpWarmMu.Unlock()
 		}()
 		select {

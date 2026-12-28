@@ -44,7 +44,7 @@ func spoolWarmFixtureVhost(t *testing.T, purgeErr error, extra string) (string, 
 	wpPurgeRunPurge = func(context.Context, json.RawMessage) (any, error) { return nil, purgeErr }
 	var mu sync.Mutex
 	var warms []warmCall
-	wpPurgeStartWarm = func(_ context.Context, h string, paths []string, whole bool, _ *slog.Logger) {
+	wpPurgeStartWarm = func(_ context.Context, _, h string, paths []string, whole bool, _ *slog.Logger) {
 		mu.Lock()
 		defer mu.Unlock()
 		warms = append(warms, warmCall{h, append([]string(nil), paths...), whole})
@@ -182,8 +182,8 @@ func TestStartWarmAfterPurge_OnePerHostAndWholeDomainCooldown(t *testing.T) {
 	log := quietLog()
 	ctx := context.Background()
 
-	startWarmAfterPurge(ctx, "a.example", []string{"/"}, false, log)
-	startWarmAfterPurge(ctx, "a.example", []string{"/other/"}, false, log) // skipped: one in flight
+	startWarmAfterPurge(ctx, "a.example", "a.example", []string{"/"}, false, log)
+	startWarmAfterPurge(ctx, "a.example", "a.example", []string{"/other/"}, false, log) // skipped: one in flight
 	close(release)
 	if p := wait(); !reflect.DeepEqual(p["paths"], []string{"/"}) {
 		t.Fatalf("first warm params = %+v, want paths [/]", p)
@@ -194,19 +194,85 @@ func TestStartWarmAfterPurge_OnePerHostAndWholeDomainCooldown(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	startWarmAfterPurge(ctx, "a.example", nil, true, log)
+	startWarmAfterPurge(ctx, "a.example", "a.example", nil, true, log)
 	if p := wait(); p["max_urls"] != cacheWarmupDefaultMax || p["paths"] != nil {
 		t.Fatalf("whole-domain warm params = %+v, want max_urls=%d and no paths", p, cacheWarmupDefaultMax)
 	}
-	startWarmAfterPurge(ctx, "a.example", nil, true, log) // within the cooldown: skipped
+	startWarmAfterPurge(ctx, "a.example", "a.example", nil, true, log) // within the cooldown: skipped
 	select {
 	case p := <-done:
 		t.Fatalf("a whole-domain warm ran inside the cooldown: %+v", p)
 	case <-time.After(50 * time.Millisecond):
 	}
 	// A targeted warm is not held back by the whole-domain cooldown.
-	startWarmAfterPurge(ctx, "a.example", []string{"/new-post/"}, false, log)
+	startWarmAfterPurge(ctx, "a.example", "a.example", []string{"/new-post/"}, false, log)
 	if p := wait(); !reflect.DeepEqual(p["paths"], []string{"/new-post/"}) {
 		t.Fatalf("targeted warm params = %+v, want paths [/new-post/]", p)
+	}
+}
+
+// The warm guard and whole-domain cooldown are keyed by the vhost, not by the
+// requested name: alternating www/alias names of one vhost warms it once.
+func TestStartWarmAfterPurge_KeyedByVhostNotName(t *testing.T) {
+	origRun := wpWarmRun
+	t.Cleanup(func() {
+		wpWarmRun = origRun
+		wpWarmMu.Lock()
+		wpWarmInFlight = map[string]bool{}
+		wpWarmLastWhole = map[string]time.Time{}
+		wpWarmMu.Unlock()
+	})
+	var mu sync.Mutex
+	var hosts []string
+	wpWarmRun = func(_ context.Context, params map[string]any) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		hosts = append(hosts, params["host"].(string))
+		return nil, nil
+	}
+	waitIdle := func() {
+		for i := 0; i < 200; i++ {
+			wpWarmMu.Lock()
+			n := len(wpWarmInFlight)
+			wpWarmMu.Unlock()
+			if n == 0 {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("warm never finished")
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(hosts) }
+	log := quietLog()
+	ctx := context.Background()
+
+	startWarmAfterPurge(ctx, "example.test", "www.example.test", nil, true, log)
+	waitIdle()
+	startWarmAfterPurge(ctx, "example.test", "alias.example.test", nil, true, log) // same key, cooldown: skipped
+	waitIdle()
+	if count() != 1 {
+		t.Fatalf("warm runs = %d (%v), want 1", count(), hosts)
+	}
+	startWarmAfterPurge(ctx, "other.test", "www.other.test", nil, true, log) // different key: not held back
+	waitIdle()
+	if count() != 2 || hosts[1] != "www.other.test" {
+		t.Fatalf("warm runs = %v, want the other vhost warmed under its host", hosts)
+	}
+
+	// In flight: a second warm for the same key while the first runs is skipped.
+	release := make(chan struct{})
+	wpWarmRun = func(_ context.Context, params map[string]any) (any, error) {
+		<-release
+		return nil, nil
+	}
+	startWarmAfterPurge(ctx, "busy.test", "www.busy.test", []string{"/"}, false, log)
+	startWarmAfterPurge(ctx, "busy.test", "alias.busy.test", []string{"/b"}, false, log)
+	wpWarmMu.Lock()
+	n := len(wpWarmInFlight)
+	wpWarmMu.Unlock()
+	close(release)
+	waitIdle()
+	if n != 1 {
+		t.Fatalf("in-flight keys = %d, want 1", n)
 	}
 }
