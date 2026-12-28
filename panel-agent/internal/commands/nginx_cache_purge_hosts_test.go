@@ -125,15 +125,19 @@ func TestNginxCachePurge_FastPathCapsHostsAndLogsIt(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		names = append(names, "h"+string(rune('a'+i/26))+string(rune('a'+i%26))+".example.test")
 	}
-	f.conf(t, "example.test.conf", "server {\n    server_name example.test "+strings.Join(names, " ")+";\n}\n")
-	// sorted order: example.test, haa..., so the last name is past the cap.
+	// The domain sorts after every alias: it must still be inside the cap, and
+	// the last alias is past it.
+	f.conf(t, "zz.test.conf", "server {\n    server_name zz.test "+strings.Join(names, " ")+";\n}\n")
 	last := f.entry(t, "httpsGET"+names[len(names)-1]+"/a")
-	first := f.entry(t, "httpsGETexample.test/a")
+	first := f.entry(t, "httpsGETzz.test/a")
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	res := purge(t, map[string]any{"domain": "example.test", "paths": []string{"/a"}})
+	res := purge(t, map[string]any{"domain": "zz.test", "paths": []string{"/a"}})
+	if hosts, _ := res["hosts"].([]string); len(hosts) == 0 || hosts[0] != "zz.test" {
+		t.Fatalf("hosts = %v, want the requested domain first", res["hosts"])
+	}
 	if exists(first) || !exists(last) || res["purged"] != 1 {
 		t.Fatalf("first exists=%v last exists=%v purged=%v", exists(first), exists(last), res["purged"])
 	}

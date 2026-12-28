@@ -248,8 +248,11 @@ server {
 server {
     server_name example.test alias.test;
 }
+server {
+    server_name extra.test *.example.test _ ~^x\..*$;
+}
 `)
-	want := []string{"example.test", "www.example.test", "alias.test"}
+	want := []string{"example.test", "www.example.test", "alias.test", "extra.test"}
 	if got := FileServerNames(f); !reflect.DeepEqual(got, want) {
 		t.Fatalf("FileServerNames = %v, want %v", got, want)
 	}

@@ -26,21 +26,22 @@ const cachePurgeFastPathMaxHosts = 32
 // re-checked with domainRegex. Other conf files are never scanned: the caller
 // already authorized this domain, so only its own vhost may widen the purge.
 func purgeHostsFor(domain string) []string {
-	set := map[string]bool{domain: true}
+	set := map[string]bool{}
 	conf := filepath.Join(purgeVhostDir, domain+".conf")
 	if _, err := os.Stat(conf); err == nil {
 		for _, n := range appseccfg.FileServerNames(conf) {
-			if domainRegex.MatchString(n) {
+			if n != domain && domainRegex.MatchString(n) {
 				set[n] = true
 			}
 		}
 	}
-	hosts := make([]string, 0, len(set))
+	rest := make([]string, 0, len(set))
 	for h := range set {
-		hosts = append(hosts, h)
+		rest = append(rest, h)
 	}
-	sort.Strings(hosts)
-	return hosts
+	sort.Strings(rest)
+	// The requested domain goes first, so the fast-path cap never drops it.
+	return append([]string{domain}, rest...)
 }
 
 // JAB-67: bound the full-domain purge walk. Without per-tenant cache
