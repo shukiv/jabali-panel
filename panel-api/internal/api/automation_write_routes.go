@@ -20,6 +20,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/destlock"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -432,6 +433,12 @@ func runBackupOperation(cfg AutomationConfig, opID string) {
 		Status:        models.BackupJobStatusQueued,
 		CreatedAt:     time.Now().UTC(),
 	}
+	relDest, derr := destlock.Shared.Begin(destID)
+	if derr != nil {
+		_ = cfg.Operations.SetStatus(ctx, opID, "error", "backups on this destination are being deleted; try again later")
+		return
+	}
+	defer relDest()
 	if err := cfg.BackupJobs.Create(ctx, job); err != nil {
 		_ = cfg.Operations.SetStatus(ctx, opID, "error", "could not create backup job")
 		return
@@ -440,10 +447,16 @@ func runBackupOperation(cfg AutomationConfig, opID string) {
 	for k, v := range destWireParams(&dests[0]) {
 		params[k] = v
 	}
+	// The job row leaves "queued" before relDest runs (deferred): the delete
+	// worker counts running jobs, and the dispatcher must not pick this row up
+	// and start it again (same as systemCreate).
 	if _, err := cfg.Agent.Call(ctx, "system.backup", params); err != nil {
+		_ = cfg.BackupJobs.MarkFinished(ctx, job.ID, models.BackupJobStatusFailed,
+			"", "", 0, 0, nil, nil, err.Error())
 		_ = cfg.Operations.SetStatus(ctx, opID, "error", "backup failed")
 		return
 	}
+	_ = cfg.BackupJobs.MarkStarted(ctx, job.ID)
 	_ = cfg.Operations.SetStatus(ctx, opID, "done", "backup started (job "+job.ID+")")
 }
 

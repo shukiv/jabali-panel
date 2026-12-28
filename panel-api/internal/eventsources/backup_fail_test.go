@@ -190,3 +190,24 @@ func TestBackupFail_TenantBodyHasNoRawResticText(t *testing.T) {
 	require.Contains(t, body, models.TenantBackupFailedText)
 	require.Contains(t, run(""), "storage.example")
 }
+
+func (f *fakeBackupJobs) ListByIDs(context.Context, []string) ([]models.BackupJob, error) {
+	return nil, nil
+}
+func (f *fakeBackupJobs) MarkDeletePending(context.Context, []string, string, time.Time) (int64, error) {
+	return 0, nil
+}
+func (f *fakeBackupJobs) ListPendingDeleteDestinations(context.Context, time.Time) ([]string, error) {
+	return nil, nil
+}
+func (f *fakeBackupJobs) ListPendingDelete(context.Context, string, time.Time, int) ([]models.BackupJob, error) {
+	return nil, nil
+}
+func (f *fakeBackupJobs) DeleteForgotten(context.Context, []string) error { return nil }
+func (f *fakeBackupJobs) RecordDeleteFailure(context.Context, string, string, time.Time) (uint32, error) {
+	return 0, nil
+}
+func (f *fakeBackupJobs) CountPendingDelete(context.Context, string) (int64, error) { return 0, nil }
+func (f *fakeBackupJobs) CountPendingDeleteForUser(context.Context, string) (int64, error) {
+	return 0, nil
+}

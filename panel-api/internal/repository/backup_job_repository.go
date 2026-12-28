@@ -9,6 +9,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -124,6 +125,32 @@ type BackupJobRepository interface {
 	// only in tests). The malware backup-restore plan uses it to find
 	// candidates per flagged path.
 	ListAccountBackupsBefore(ctx context.Context, userID string, cutoff time.Time, limit int) ([]models.BackupJob, error)
+
+	// GH #2998: background delete. Deleting a backup marks its row pending;
+	// a panel worker forgets the snapshots, then drops the row.
+	//
+	// ListByIDs returns the rows with the given ids (missing ids are absent).
+	ListByIDs(ctx context.Context, ids []string) ([]models.BackupJob, error)
+	// MarkDeletePending marks the given rows in ONE statement and returns how
+	// many it marked. A row that is already pending, or queued or running, is
+	// left alone, so the count can be lower than len(ids).
+	MarkDeletePending(ctx context.Context, ids []string, requestedBy string, now time.Time) (int64, error)
+	// ListPendingDeleteDestinations returns the destination ids (NULL = "")
+	// that hold pending rows due for an attempt at `now`.
+	ListPendingDeleteDestinations(ctx context.Context, now time.Time) ([]string, error)
+	// ListPendingDelete returns up to limit pending rows of one destination
+	// (destinationID "" = the default local repo) due at `now`, oldest first.
+	ListPendingDelete(ctx context.Context, destinationID string, now time.Time, limit int) ([]models.BackupJob, error)
+	// DeleteForgotten drops pending rows whose snapshots are gone.
+	DeleteForgotten(ctx context.Context, ids []string) error
+	// RecordDeleteFailure adds one attempt to a pending row, stores the error
+	// (cut to 1024) and the next attempt time, and returns the new attempt count.
+	RecordDeleteFailure(ctx context.Context, id, errText string, next time.Time) (uint32, error)
+	// CountPendingDelete counts the pending rows of one destination
+	// (destinationID "" = the default local repo), due or not.
+	CountPendingDelete(ctx context.Context, destinationID string) (int64, error)
+	// CountPendingDeleteForUser counts the pending rows of one account.
+	CountPendingDeleteForUser(ctx context.Context, userID string) (int64, error)
 }
 
 // BackupRunSummary aggregates one logical scheduler tick (run_id) into
@@ -230,14 +257,14 @@ func (r *backupJobRepo) ListForUser(ctx context.Context, userID string, limit, o
 // an account with no succeeded backup has nothing to exclude.
 func (r *backupJobRepo) OldestForgettable(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error) {
 	q := r.db.WithContext(ctx).Model(&models.BackupJob{}).
-		Where("user_id = ? AND kind = ? AND status IN ?", userID, models.BackupJobKindAccountBackup,
+		Where("user_id = ? AND kind = ? AND status IN ? AND delete_requested_at IS NULL", userID, models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial})
 	if scheduleID != "" {
 		q = q.Where("schedule_id = ?", scheduleID)
 	}
 	var out models.BackupJob
 	err := q.Where("(status <> ? OR EXISTS (SELECT 1 FROM backup_jobs newer WHERE newer.user_id = backup_jobs.user_id"+
-		" AND newer.kind = ? AND newer.status = ?"+
+		" AND newer.kind = ? AND newer.status = ? AND newer.delete_requested_at IS NULL"+
 		" AND (newer.created_at > backup_jobs.created_at OR (newer.created_at = backup_jobs.created_at AND newer.id > backup_jobs.id))))",
 		models.BackupJobStatusSucceeded, models.BackupJobKindAccountBackup, models.BackupJobStatusSucceeded).
 		Order("created_at ASC, id ASC").
@@ -252,7 +279,7 @@ func (r *backupJobRepo) OldestForgettable(ctx context.Context, userID, scheduleI
 // of one account.
 func (r *backupJobRepo) finishedForSchedule(ctx context.Context, userID, scheduleID string) *gorm.DB {
 	return r.db.WithContext(ctx).Model(&models.BackupJob{}).
-		Where("user_id = ? AND schedule_id = ? AND kind = ? AND status IN ?", userID, scheduleID,
+		Where("user_id = ? AND schedule_id = ? AND kind = ? AND status IN ? AND delete_requested_at IS NULL", userID, scheduleID,
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial})
 }
@@ -551,7 +578,7 @@ func (r *backupJobRepo) CountRetainedForUser(ctx context.Context, userID string)
 	var n int64
 	err := r.db.WithContext(ctx).
 		Model(&models.BackupJob{}).
-		Where("user_id = ? AND kind = ? AND status IN ?", userID,
+		Where("user_id = ? AND kind = ? AND status IN ? AND delete_requested_at IS NULL", userID,
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusQueued, models.BackupJobStatusRunning,
 				models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
@@ -567,7 +594,7 @@ func (r *backupJobRepo) CountFinishedForUser(ctx context.Context, userID string)
 	var n int64
 	err := r.db.WithContext(ctx).
 		Model(&models.BackupJob{}).
-		Where("user_id = ? AND kind = ? AND status IN ?", userID,
+		Where("user_id = ? AND kind = ? AND status IN ? AND delete_requested_at IS NULL", userID,
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
 		Count(&n).Error
@@ -725,4 +752,133 @@ func (r *backupJobRepo) ListAccountBackupsBefore(ctx context.Context, userID str
 		return nil, translate(err)
 	}
 	return rows, nil
+}
+
+// MarkDeletePending implements BackupJobRepository.
+func (r *backupJobRepo) MarkDeletePending(ctx context.Context, ids []string, requestedBy string, now time.Time) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	upd := map[string]any{
+		"delete_requested_at":    now,
+		"delete_attempts":        0,
+		"delete_last_error":      nil,
+		"delete_next_attempt_at": nil,
+	}
+	if requestedBy != "" {
+		upd["delete_requested_by"] = requestedBy
+	}
+	res := r.db.WithContext(ctx).Model(&models.BackupJob{}).
+		Where("id IN ? AND delete_requested_at IS NULL AND status NOT IN ?", ids,
+			[]string{models.BackupJobStatusQueued, models.BackupJobStatusRunning}).
+		Updates(upd)
+	if res.Error != nil {
+		return 0, translate(res.Error)
+	}
+	return res.RowsAffected, nil
+}
+
+// destKeyCond matches a destination key: "" is the NULL (default local) bucket.
+func destKeyCond(destinationID string) (string, []any) {
+	if destinationID == "" {
+		return "(destination_id IS NULL OR destination_id = '')", nil
+	}
+	return "destination_id = ?", []any{destinationID}
+}
+
+// ListPendingDeleteDestinations implements BackupJobRepository.
+func (r *backupJobRepo) ListPendingDeleteDestinations(ctx context.Context, now time.Time) ([]string, error) {
+	var out []string
+	err := r.db.WithContext(ctx).Model(&models.BackupJob{}).
+		Where("delete_requested_at IS NOT NULL AND (delete_next_attempt_at IS NULL OR delete_next_attempt_at <= ?)", now).
+		Distinct().Pluck("COALESCE(destination_id, '')", &out).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return out, nil
+}
+
+// ListPendingDelete implements BackupJobRepository.
+func (r *backupJobRepo) ListPendingDelete(ctx context.Context, destinationID string, now time.Time, limit int) ([]models.BackupJob, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	cond, args := destKeyCond(destinationID)
+	var out []models.BackupJob
+	err := r.db.WithContext(ctx).
+		Where("delete_requested_at IS NOT NULL AND (delete_next_attempt_at IS NULL OR delete_next_attempt_at <= ?)", now).
+		Where(cond, args...).
+		Order("delete_requested_at ASC, id ASC").Limit(limit).Find(&out).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return out, nil
+}
+
+// DeleteForgotten implements BackupJobRepository.
+func (r *backupJobRepo) DeleteForgotten(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return translate(r.db.WithContext(ctx).
+		Where("id IN ? AND delete_requested_at IS NOT NULL", ids).
+		Delete(&models.BackupJob{}).Error)
+}
+
+// maxDeleteErrorLen is the width of backup_jobs.delete_last_error.
+const maxDeleteErrorLen = 1024
+
+// RecordDeleteFailure implements BackupJobRepository.
+func (r *backupJobRepo) RecordDeleteFailure(ctx context.Context, id, errText string, next time.Time) (uint32, error) {
+	if len(errText) > maxDeleteErrorLen {
+		errText = strings.ToValidUTF8(errText[:maxDeleteErrorLen], "")
+	}
+	res := r.db.WithContext(ctx).Model(&models.BackupJob{}).
+		Where("id = ? AND delete_requested_at IS NOT NULL", id).
+		Updates(map[string]any{
+			"delete_attempts":        gorm.Expr("delete_attempts + 1"),
+			"delete_last_error":      errText,
+			"delete_next_attempt_at": next,
+		})
+	if res.Error != nil {
+		return 0, translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return 0, ErrNotFound
+	}
+	var attempts uint32
+	if err := r.db.WithContext(ctx).Model(&models.BackupJob{}).Where("id = ?", id).
+		Pluck("delete_attempts", &attempts).Error; err != nil {
+		return 0, translate(err)
+	}
+	return attempts, nil
+}
+
+// CountPendingDelete implements BackupJobRepository.
+func (r *backupJobRepo) CountPendingDelete(ctx context.Context, destinationID string) (int64, error) {
+	cond, args := destKeyCond(destinationID)
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.BackupJob{}).
+		Where("delete_requested_at IS NOT NULL").Where(cond, args...).Count(&n).Error
+	return n, translate(err)
+}
+
+// CountPendingDeleteForUser implements BackupJobRepository.
+func (r *backupJobRepo) CountPendingDeleteForUser(ctx context.Context, userID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.BackupJob{}).
+		Where("delete_requested_at IS NOT NULL AND user_id = ?", userID).Count(&n).Error
+	return n, translate(err)
+}
+
+// ListByIDs implements BackupJobRepository.
+func (r *backupJobRepo) ListByIDs(ctx context.Context, ids []string) ([]models.BackupJob, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []models.BackupJob
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&out).Error; err != nil {
+		return nil, translate(err)
+	}
+	return out, nil
 }

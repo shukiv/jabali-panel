@@ -440,6 +440,16 @@ func (f *fakeBackupJobRepository) CountFinishedForUser(a0 context.Context, a1 st
 	return
 }
 
+func (f *fakeBackupJobRepository) CountPendingDelete(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("BackupJobRepository", "CountPendingDelete", []string{"ctx", "destinationID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackupJobRepository) CountPendingDeleteForUser(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("BackupJobRepository", "CountPendingDeleteForUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) CountRetainedForSchedule(a0 context.Context, a1 string, a2 string) (r0 int64, r1 error) {
 	f.w.call("BackupJobRepository", "CountRetainedForSchedule", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -462,6 +472,11 @@ func (f *fakeBackupJobRepository) Create(a0 context.Context, a1 *models.BackupJo
 
 func (f *fakeBackupJobRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("BackupJobRepository", "Delete", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackupJobRepository) DeleteForgotten(a0 context.Context, a1 []string) (r0 error) {
+	f.w.call("BackupJobRepository", "DeleteForgotten", []string{"ctx", "ids"}, []any{a0, a1}, []any{&r0})
 	return
 }
 
@@ -495,6 +510,11 @@ func (f *fakeBackupJobRepository) ListAll(a0 context.Context, a1 int, a2 int) (r
 	return
 }
 
+func (f *fakeBackupJobRepository) ListByIDs(a0 context.Context, a1 []string) (r0 []models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "ListByIDs", []string{"ctx", "ids"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) ListByRun(a0 context.Context, a1 string) (r0 []models.BackupJob, r1 error) {
 	f.w.call("BackupJobRepository", "ListByRun", []string{"ctx", "runID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -520,6 +540,16 @@ func (f *fakeBackupJobRepository) ListManual(a0 context.Context, a1 int, a2 int)
 	return
 }
 
+func (f *fakeBackupJobRepository) ListPendingDelete(a0 context.Context, a1 string, a2 time.Time, a3 int) (r0 []models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "ListPendingDelete", []string{"ctx", "destinationID", "now", "limit"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackupJobRepository) ListPendingDeleteDestinations(a0 context.Context, a1 time.Time) (r0 []string, r1 error) {
+	f.w.call("BackupJobRepository", "ListPendingDeleteDestinations", []string{"ctx", "now"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) ListQueuedOldest(a0 context.Context, a1 int) (r0 []models.BackupJob, r1 error) {
 	f.w.call("BackupJobRepository", "ListQueuedOldest", []string{"ctx", "limit"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -540,6 +570,11 @@ func (f *fakeBackupJobRepository) MarkCancelledIfActive(a0 context.Context, a1 s
 	return
 }
 
+func (f *fakeBackupJobRepository) MarkDeletePending(a0 context.Context, a1 []string, a2 string, a3 time.Time) (r0 int64, r1 error) {
+	f.w.call("BackupJobRepository", "MarkDeletePending", []string{"ctx", "ids", "requestedBy", "now"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) MarkFinished(a0 context.Context, a1 string, a2 string, a3 string, a4 string, a5 uint64, a6 uint64, a7 json.RawMessage, a8 json.RawMessage, a9 string) (r0 error) {
 	f.w.call("BackupJobRepository", "MarkFinished", []string{"ctx", "id", "status", "snapshotID", "parentSnapshot", "bytesAdded", "bytesTotal", "manifest", "warnings", "errText"}, []any{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}, []any{&r0})
 	return
@@ -552,6 +587,11 @@ func (f *fakeBackupJobRepository) MarkStarted(a0 context.Context, a1 string) (r0
 
 func (f *fakeBackupJobRepository) OldestForgettable(a0 context.Context, a1 string, a2 string) (r0 *models.BackupJob, r1 error) {
 	f.w.call("BackupJobRepository", "OldestForgettable", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeBackupJobRepository) RecordDeleteFailure(a0 context.Context, a1 string, a2 string, a3 time.Time) (r0 uint32, r1 error) {
+	f.w.call("BackupJobRepository", "RecordDeleteFailure", []string{"ctx", "id", "errText", "next"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return
 }
 

@@ -30,19 +30,19 @@ import (
 // Whatever is left over is removed by the next call.
 const MaxForgetsPerCall = 5
 
-const forgetTimeout = 30 * time.Second
-
 // Jobs is the part of the backup job repository the limit needs.
 type Jobs interface {
 	CountRetainedForUser(ctx context.Context, userID string) (int64, error)
 	CountFinishedForUser(ctx context.Context, userID string) (int64, error)
 	CountRetainedForSchedule(ctx context.Context, userID, scheduleID string) (int64, error)
+	// CountPendingDeleteForUser counts the account's backups waiting for the
+	// delete worker (GH #2998).
+	CountPendingDeleteForUser(ctx context.Context, userID string) (int64, error)
 	OldestForgettable(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error)
-	Delete(ctx context.Context, id string) error
+	// MarkDeletePending marks backups for the background delete worker
+	// (GH #2998); retention never runs restic itself.
+	MarkDeletePending(ctx context.Context, ids []string, requestedBy string, now time.Time) (int64, error)
 }
-
-// Forget removes a backup's snapshots from the repository it was written to.
-type Forget func(ctx context.Context, job *models.BackupJob) error
 
 // KeepsOwnBackups reports whether the schedule has a keep rule, so the nightly
 // retention sweep removes its old backups.
@@ -54,11 +54,10 @@ func KeepsOwnBackups(s models.BackupSchedule) bool {
 // trim forgets backups, oldest first, until the account holds at most max
 // finished ones; queued and running backups are not counted. scheduleID
 // narrows it to one schedule's backups, and then never removes that
-// schedule's last one. It returns how many it forgot and the finished count it
-// ended on. A backup whose forget fails keeps its row
-// (its data is still in the repository) and the error is returned. A nil
-// forget only deletes the row.
-func trim(ctx context.Context, jobs Jobs, log *slog.Logger, forget Forget, userID, scheduleID string, max int) (int, int64, error) {
+// schedule's last one. It returns how many it marked and the finished count it
+// ended on. A marked backup is no longer counted; the delete worker forgets its
+// snapshots and drops the row (GH #2998).
+func trim(ctx context.Context, jobs Jobs, log *slog.Logger, userID, scheduleID string, max int) (int, int64, error) {
 	forgotten := 0
 	for i := 0; i < MaxForgetsPerCall; i++ {
 		total, err := jobs.CountFinishedForUser(ctx, userID)
@@ -87,22 +86,13 @@ func trim(ctx context.Context, jobs Jobs, log *slog.Logger, forget Forget, userI
 		if oldest == nil {
 			return forgotten, total, nil
 		}
-		if forget != nil {
-			fctx, cancel := context.WithTimeout(ctx, forgetTimeout)
-			ferr := forget(fctx, oldest)
-			cancel()
-			if ferr != nil {
-				// Keep the row: the snapshot is still in its repository, and
-				// dropping the row would leave it uncounted and never removed.
-				if log != nil {
-					log.Error("backup limit: forgetting a backup failed; keeping its row",
-						"user_id", userID, "job_id", oldest.ID, "err", ferr)
-				}
-				return forgotten, total, fmt.Errorf("forget backup %s: %w", oldest.ID, ferr)
-			}
+		n, err := jobs.MarkDeletePending(ctx, []string{oldest.ID}, "", time.Now().UTC())
+		if err != nil {
+			return forgotten, total, fmt.Errorf("mark backup %s for deletion: %w", oldest.ID, err)
 		}
-		if err := jobs.Delete(ctx, oldest.ID); err != nil {
-			return forgotten, total, fmt.Errorf("delete backup row %s: %w", oldest.ID, err)
+		if n == 0 {
+			// Raced with another delete or a state change; the next call retries.
+			return forgotten, total, nil
 		}
 		forgotten++
 	}
@@ -125,8 +115,11 @@ type AdmitRequest struct {
 	// oldest backups under the "reject" policy.
 	ScheduleID string
 	KeepRule   bool
-	Forget     Forget
-	Log        *slog.Logger
+	// SkipPendingBound leaves out the bound on backups waiting for the delete
+	// worker: set for an admin's schedule, which an account must not be able to
+	// suppress by deleting its own backups (GH #2998).
+	SkipPendingBound bool
+	Log              *slog.Logger
 }
 
 // Decision is the outcome of Admit.
@@ -135,6 +128,9 @@ type Decision struct {
 	Admit bool
 	// Forgotten is how many backups were removed to get there.
 	Forgotten int
+	// PendingBlocked reports a refusal because too many of the account's
+	// deleted backups still wait for the delete worker (GH #2998).
+	PendingBlocked bool
 }
 
 // Admit decides whether a new backup may be queued, removing old ones only to
@@ -145,6 +141,18 @@ type Decision struct {
 // restore point. A forget that fails refuses the backup. The error is only a
 // failed count; the caller chooses whether that blocks the backup.
 func Admit(ctx context.Context, jobs Jobs, r AdmitRequest) (Decision, error) {
+	// Backups waiting for the delete worker are not counted below, so bound
+	// them: a stuck worker must not let an account pile up storage by
+	// create-then-delete. Fails closed (the error refuses the backup).
+	if r.Max > 0 && !r.SkipPendingBound {
+		pend, err := jobs.CountPendingDeleteForUser(ctx, r.UserID)
+		if err != nil {
+			return Decision{}, fmt.Errorf("count backups waiting to be deleted: %w", err)
+		}
+		if pend >= 2*int64(r.Max) {
+			return Decision{PendingBlocked: true}, nil
+		}
+	}
 	total, err := jobs.CountRetainedForUser(ctx, r.UserID)
 	if err != nil {
 		return Decision{}, fmt.Errorf("count retained backups: %w", err)
@@ -154,7 +162,7 @@ func Admit(ctx context.Context, jobs Jobs, r AdmitRequest) (Decision, error) {
 	}
 	var d Decision
 	if r.Prune {
-		n, left, err := trim(ctx, jobs, r.Log, r.Forget, r.UserID, "", r.Max)
+		n, left, err := trim(ctx, jobs, r.Log, r.UserID, "", r.Max)
 		d.Forgotten += n
 		if err == nil && left <= int64(r.Max) {
 			d.Admit = true
@@ -165,7 +173,7 @@ func Admit(ctx context.Context, jobs Jobs, r AdmitRequest) (Decision, error) {
 		}
 	}
 	if r.KeepRule && r.ScheduleID != "" {
-		n, left, err := trim(ctx, jobs, r.Log, r.Forget, r.UserID, r.ScheduleID, r.Max)
+		n, left, err := trim(ctx, jobs, r.Log, r.UserID, r.ScheduleID, r.Max)
 		d.Forgotten += n
 		if err != nil || left > int64(r.Max) {
 			return d, nil
@@ -193,7 +201,6 @@ type AfterSuccessRequest struct {
 	// keep rule is used when the policy does not prune.
 	ScheduleID string
 	KeepRule   bool
-	Forget     Forget
 	Log        *slog.Logger
 }
 
@@ -204,10 +211,10 @@ type AfterSuccessRequest struct {
 func AfterSuccess(ctx context.Context, jobs Jobs, r AfterSuccessRequest) (int, error) {
 	switch {
 	case r.Prune:
-		n, _, err := trim(ctx, jobs, r.Log, r.Forget, r.UserID, "", r.Max)
+		n, _, err := trim(ctx, jobs, r.Log, r.UserID, "", r.Max)
 		return n, err
 	case r.KeepRule && r.ScheduleID != "":
-		n, _, err := trim(ctx, jobs, r.Log, r.Forget, r.UserID, r.ScheduleID, r.Max)
+		n, _, err := trim(ctx, jobs, r.Log, r.UserID, r.ScheduleID, r.Max)
 		return n, err
 	}
 	return 0, nil

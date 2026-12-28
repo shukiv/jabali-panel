@@ -79,16 +79,15 @@ type Deps struct {
 	// jobs that belong to another box. Optional; nil = never gated.
 	Settings repository.ServerSettingsRepository
 	Agent    agent.AgentInterface
-	// Users, Packages, Notify and Forget let the finalizer apply the plan's
+	// Users, Packages and Notify let the finalizer apply the plan's
 	// backup limit once an account backup has succeeded: the oldest backup is
-	// removed only after its replacement exists. All OPTIONAL: without any of
-	// them (or without Forget) the limit pass is skipped. Notify is a
+	// marked for the delete worker only after its replacement exists. All
+	// OPTIONAL: without Users or Packages the limit pass is skipped. Notify is a
 	// *notifications.Queue: assign it only when non-nil, never a nil pointer
 	// wrapped in an interface.
 	Users    repository.UserRepository
 	Packages repository.PackageRepository
 	Notify   *notifications.Queue
-	Forget   backupretention.Forget
 	// SSOKey unseals a destination's per-row restic password (M30.2.x).
 	// Without it backup.status cannot open a rotated destination's repo,
 	// so a finished backup is never sealed — it sits "running" until the
@@ -409,7 +408,7 @@ func (f *Finalizer) checkOne(ctx context.Context, j models.BackupJob) string {
 // job's schedule has a keep rule, that schedule's oldest. Best-effort: a
 // failure is logged and the next backup tries again.
 func (f *Finalizer) applyBackupLimit(ctx context.Context, j models.BackupJob, logger *slog.Logger) {
-	if f.deps.Users == nil || f.deps.Packages == nil || f.deps.Forget == nil {
+	if f.deps.Users == nil || f.deps.Packages == nil {
 		return
 	}
 	user, err := f.deps.Users.FindByID(ctx, j.UserID)
@@ -422,7 +421,7 @@ func (f *Finalizer) applyBackupLimit(ctx context.Context, j models.BackupJob, lo
 	}
 	req := backupretention.AfterSuccessRequest{
 		UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
-		Forget: f.deps.Forget, Log: logger,
+		Log: logger,
 	}
 	if j.ScheduleID != nil && f.deps.Schedules != nil {
 		if sched, err := f.deps.Schedules.Get(ctx, *j.ScheduleID); err == nil && sched != nil {

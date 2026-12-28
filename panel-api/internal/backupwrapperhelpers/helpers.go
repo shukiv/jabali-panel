@@ -72,3 +72,33 @@ func ResticOptionsFor(d *models.BackupDestination) []string {
 	}
 	return nil
 }
+
+// DestWireParams projects a destination into the JSON keys the agent backup
+// commands accept (repo_url, credentials, sftp). nil (a job row with no
+// destination) adds nothing: the agent falls back to its default local repo.
+func DestWireParams(d *models.BackupDestination) map[string]any {
+	if d == nil {
+		return nil
+	}
+	out := map[string]any{
+		"repo_url":         d.URL,
+		"destination_kind": d.Kind,
+		"sftp":             SFTPWireParams(d),
+	}
+	if d.CredentialsRef != nil {
+		out["credentials_ref"] = *d.CredentialsRef
+	}
+	if d.Kind == models.BackupDestinationKindSFTP {
+		if s := d.ExtraOptionsTyped().SFTP; s != nil {
+			out["sftp"] = map[string]any{
+				"host":     s.Host,
+				"user":     s.User,
+				"port":     s.Port,
+				"path":     s.Path,
+				"auth":     s.Auth,
+				"key_path": s.KeyPath,
+			}
+		}
+	}
+	return out
+}

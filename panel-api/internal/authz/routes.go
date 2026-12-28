@@ -296,6 +296,7 @@ var RouteClasses = map[string]Class{
 	"POST /api/v1/admin/backup-schedules/:id/run-now":                   Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/backups/:job_id/cancel":                         Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/backups/:job_id/download/prepare":               Server, // grey: tenants' backups and restores, run server-wide
+	"POST /api/v1/admin/backups/bulk-delete":                            Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/backups/restore":                                Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/backups/restore-upload":                         Server, // grey: tenants' backups and restores, run server-wide
 	"POST /api/v1/admin/backups/restore-upload/apply":                   Server, // grey: tenants' backups and restores, run server-wide

@@ -167,6 +167,8 @@ func RegisterBackupRoutes(rg *gin.RouterGroup, cfg BackupHandlerConfig) {
 	admin.GET("/backups", h.listAll)
 	admin.GET("/backups/:job_id", h.get)
 	admin.DELETE("/backups/:job_id", h.delete)
+	// GH #2998: mark many backups for deletion at once.
+	admin.POST("/backups/bulk-delete", h.bulkDelete)
 	admin.GET("/backups/:job_id/status", h.status)
 	admin.GET("/backups/:job_id/download", h.download)
 	// GH #1408: background prepare so the Download button isn't dead during the
@@ -330,6 +332,11 @@ func (h *backupHandler) systemCreate(c *gin.Context) {
 	}
 	defer release()
 	destID := dest.ID
+	relDest, ok := beginRestic(c, &destID)
+	if !ok {
+		return
+	}
+	defer relDest()
 	runID := ids.NewULID()
 	job := &models.BackupJob{
 		ID:            ids.NewULID(),
@@ -468,35 +475,9 @@ func materializeDest(ctx context.Context, dests repository.BackupDestinationRepo
 }
 
 // destWireParams projects a destination into the JSON keys the agent
-// backup commands accept. Mirror of backupscheduler.destWireParams;
-// kept duplicated to avoid the api → backupscheduler import cycle.
+// backup commands accept (nil = the default local repo).
 func destWireParams(d *models.BackupDestination) map[string]any {
-	// nil = a legacy job row with no destination — the agent falls back to
-	// its default local repo, which is exactly where such a backup lives.
-	if d == nil {
-		return nil
-	}
-	out := map[string]any{
-		"repo_url":         d.URL,
-		"destination_kind": d.Kind,
-		"sftp":             backupwrapperhelpers.SFTPWireParams(d),
-	}
-	if d.CredentialsRef != nil {
-		out["credentials_ref"] = *d.CredentialsRef
-	}
-	if d.Kind == models.BackupDestinationKindSFTP {
-		if s := d.ExtraOptionsTyped().SFTP; s != nil {
-			out["sftp"] = map[string]any{
-				"host":     s.Host,
-				"user":     s.User,
-				"port":     s.Port,
-				"path":     s.Path,
-				"auth":     s.Auth,
-				"key_path": s.KeyPath,
-			}
-		}
-	}
-	return out
+	return backupwrapperhelpers.DestWireParams(d)
 }
 
 type createBackupRequest struct {
@@ -597,6 +578,11 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 	}
 	defer release()
 	destID := dest.ID
+	relDest, ok := beginRestic(c, &destID)
+	if !ok {
+		return
+	}
+	defer relDest()
 	job := &models.BackupJob{
 		ID:            ids.NewULID(),
 		UserID:        user.ID,
@@ -735,101 +721,21 @@ func (h *backupHandler) listAll(c *gin.Context) {
 	})
 }
 
-// delete removes a backup run: the agent forgets+prunes the run's restic
-// snapshots first, then the DB job row is dropped. forget-then-delete (like the
-// docker-app delete) so a failed forget leaves the row for retry rather than
-// orphaning snapshots (GH #294).
+// delete marks a backup for deletion (GH #2998). It runs no restic and calls no
+// agent: the background worker forgets+prunes the snapshots, then drops the row.
 func (h *backupHandler) delete(c *gin.Context) {
-	jobID := c.Param("job_id")
-	job, err := h.cfg.Jobs.Get(c.Request.Context(), jobID)
+	job, err := h.cfg.Jobs.Get(c.Request.Context(), c.Param("job_id"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"status": "error", "error": "not_found"})
 		return
 	}
-	// GH #1044: a restore job owns no restic snapshot, so there is nothing to
-	// forget — skip straight to dropping the row. Calling backup.forget for it
-	// would ask the agent to prune a snapshot that never existed.
-	if h.cfg.Agent != nil && !isRestoreKind(job.Kind) {
-		if err := h.forgetBackup(c, job); err != nil {
-			return // forgetBackup wrote the response; leave the row
-		}
-	}
-	if err := h.cfg.Jobs.Delete(c.Request.Context(), jobID); err != nil {
-		h.cfg.logErr("delete backup job", err, "job_id", jobID)
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_delete"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	respondDeleteSingle(c, h.cfg.Jobs, job)
 }
 
-// forgetBackup asks the agent to forget+prune the run's snapshots from its
-// destination repo. Returns a non-nil error (response already written) on
-// hard failure. Thin response-writing wrapper around forgetBackupErr so the
-// bulk run-jobs delete (GH #502) can reuse the same forget logic per job
-// without fighting over the response writer.
-func (h *backupHandler) forgetBackup(c *gin.Context, job *models.BackupJob) error {
-	if err := h.forgetBackupErr(c.Request.Context(), job); err != nil {
-		status, body := translateAgentError(err)
-		c.JSON(status, body)
-		return err
-	}
-	return nil
-}
-
-// forgetBackupErr resolves the job's destination for repo URL + creds (a job
-// with no destination, or a since-deleted one, falls back to the default
-// local repo) and asks the agent to forget+prune the job's snapshots.
-func (h *backupHandler) forgetBackupErr(reqCtx context.Context, job *models.BackupJob) error {
-	return forgetJobSnapshots(reqCtx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
-}
-
-// forgetJobSnapshots asks the agent to forget+prune a backup job's snapshots
-// from the repository the job wrote to: its destination's repo, credentials
-// and restic password. Named by job alone, the agent looks in its default
-// local repo, so a backup on any other destination is not found there and its
-// data stays behind once the caller deletes the row. A job without a
-// destination (pre-ADR-0080), or whose destination was deleted, uses the
-// default repo. A destination that cannot be read is an error, so the caller
-// keeps the row.
-func forgetJobSnapshots(reqCtx context.Context, ag agent.AgentInterface, dests repository.BackupDestinationRepository, ssoKey *ssokey.Key, job *models.BackupJob) error {
-	ctx, cancel := context.WithTimeout(reqCtx, backupCallTimeout)
-	defer cancel()
-	params := map[string]any{"job_id": job.ID, "user_id": job.UserID, "kind": job.Kind}
-	var dest *models.BackupDestination
-	if job.DestinationID != nil && *job.DestinationID != "" && dests != nil {
-		d, derr := dests.Get(ctx, *job.DestinationID)
-		switch {
-		case errors.Is(derr, repository.ErrNotFound):
-		case derr != nil:
-			return fmt.Errorf("load backup destination %s: %w", *job.DestinationID, derr)
-		case d != nil:
-			dest = d
-			for k, v := range destWireParams(dest) {
-				params[k] = v
-			}
-		}
-	}
-	call := func(passwordFile string) error {
-		if passwordFile != "" {
-			params["password_file"] = passwordFile
-		}
-		_, err := ag.Call(ctx, "backup.forget", params)
-		return err
-	}
-	if dest != nil {
-		return backupwrapperhelpers.WithDestPasswordFile(ctx, dest, ag, ssoKey, call)
-	}
-	return call("")
-}
-
-// deleteRunJobs removes EVERY deletable job of a backup run behind one
-// confirmation (GH #502): a Full Server run holds a job per account, and
-// deleting hundreds of jobs one dialog at a time is not an operation, it
-// is a punishment. Per-job semantics match the single delete exactly —
-// forget-then-delete, so a failed forget leaves that row for retry.
-// Running/pending jobs are skipped (cancel them first); the response
-// reports deleted / skipped_running / failed so partial outcomes are
-// visible instead of silently half-done.
+// deleteRunJobs marks EVERY deletable job of a backup run for deletion behind
+// one confirmation (GH #502): a Full Server run holds a job per account.
+// Running and queued jobs are skipped (cancel them first); the answer is 202
+// with queued / skipped_running / already_pending counts.
 func (h *backupHandler) deleteRunJobs(c *gin.Context) {
 	runID := c.Param("run_id")
 	jobs, err := h.cfg.Jobs.ListByRun(c.Request.Context(), runID)
@@ -842,34 +748,13 @@ func (h *backupHandler) deleteRunJobs(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"status": "error", "error": "not_found"})
 		return
 	}
-	deleted, skippedRunning, failed := 0, 0, 0
-	for i := range jobs {
-		job := &jobs[i]
-		switch job.Status {
-		case models.BackupJobStatusRunning, models.BackupJobStatusQueued:
-			skippedRunning++
-			continue
-		}
-		if h.cfg.Agent != nil {
-			if ferr := h.forgetBackupErr(c.Request.Context(), job); ferr != nil {
-				h.cfg.logErr("bulk delete: forget failed", ferr, "job_id", job.ID)
-				failed++
-				continue
-			}
-		}
-		if derr := h.cfg.Jobs.Delete(c.Request.Context(), job.ID); derr != nil {
-			h.cfg.logErr("bulk delete: db delete failed", derr, "job_id", job.ID)
-			failed++
-			continue
-		}
-		deleted++
+	counts, err := markBackupsForDelete(c.Request.Context(), h.cfg.Jobs, jobs, callerID(c))
+	if err != nil {
+		h.cfg.logErr("bulk delete: mark", err, "run_id", runID)
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_delete"})
+		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"status":          "ok",
-		"deleted":         deleted,
-		"skipped_running": skippedRunning,
-		"failed":          failed,
-	})
+	c.JSON(http.StatusAccepted, counts.body())
 }
 
 func (h *backupHandler) get(c *gin.Context) {
@@ -1154,6 +1039,9 @@ func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.B
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "agent_unavailable"})
 		return
 	}
+	if refusePendingDelete(c, job) {
+		return
+	}
 	// Backup downloads stream multi-GB archives, and the restic materialize can
 	// take minutes — both far exceed the server's 30s WriteTimeout, which would
 	// sever the connection mid-stream. GH #462: the download stalled at ~1.15 GB,
@@ -1190,7 +1078,16 @@ func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.B
 		for k, v := range destParams {
 			params[k] = v
 		}
+		// The materialize opens the destination's repository: not while it is
+		// being deleted from (GH #2998). The mark is held for the restic work
+		// only, never for the stream below, so a slow client cannot keep a
+		// destination's deletion waiting.
+		relDest, bok := beginRestic(c, job.DestinationID)
+		if !bok {
+			return
+		}
 		raw, err := ag.Call(matCtx, "backup.materialize", params)
+		relDest()
 		if err != nil {
 			switch {
 			case isWholeHomeRefusal(err):
@@ -1360,13 +1257,28 @@ func (h *backupHandler) restore(c *gin.Context) {
 	}
 	defer release()
 	destID := dest.ID
+	relDest, ok := beginRestic(c, &destID)
+	if !ok {
+		return
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			relDest()
+		}
+	}()
 	// GH #1044: inherit the SOURCE backup's content so restoring a
 	// database-only backup reads "Database Restore", not a generic "Account
 	// Restore". A missing source (snapshot deleted, or a cross-host snapshot)
 	// falls back to "full".
 	restoreContent := models.BackupContentFull
-	if src, serr := h.cfg.Jobs.FindBySnapshotID(c.Request.Context(), req.ManifestSnapshotID); serr == nil && src != nil && src.Content != "" {
-		restoreContent = models.NormalizeBackupContent(src.Content)
+	if src, serr := h.cfg.Jobs.FindBySnapshotID(c.Request.Context(), req.ManifestSnapshotID); serr == nil && src != nil {
+		if refusePendingDelete(c, src) {
+			return
+		}
+		if src.Content != "" {
+			restoreContent = models.NormalizeBackupContent(src.Content)
+		}
 	}
 	job := &models.BackupJob{
 		ID:            ids.NewULID(),
@@ -1405,7 +1317,11 @@ func (h *backupHandler) restore(c *gin.Context) {
 	for k, v := range destWireParams(dest) {
 		params[k] = v
 	}
-	go h.runAccountRestoreJob(job.ID, dest, params)
+	launched = true
+	go func() {
+		defer relDest()
+		h.runAccountRestoreJob(job.ID, dest, params)
+	}()
 	c.JSON(http.StatusAccepted, gin.H{"status": "queued", "job_id": job.ID})
 }
 
@@ -1826,6 +1742,7 @@ func RegisterMeBackupRoutes(rg *gin.RouterGroup, cfg MeBackupsHandlerConfig) {
 	g.POST("/restore-upload/apply", h.restoreUploadApply)
 	g.GET("/restore-upload/status", h.restoreUploadStatus)
 	g.DELETE("/:id", h.delete)
+	g.POST("/bulk-delete", h.bulkDelete)
 	// GH #2245: the owner can cancel a queued or running backup of their
 	// account, as an admin can.
 	g.POST("/:id/cancel", h.cancel)
@@ -1939,34 +1856,20 @@ func (h *meBackupHandler) cancel(c *gin.Context) {
 	cancelBackupJob(c, h.cfg.Agent, h.cfg.Jobs, job, "backup.cancel", cancelledByOwnerText)
 }
 
-// delete forgets the caller's own backup run (default local repo — me-backups
-// never use a destination) then drops the job row (GH #294).
+// delete marks the caller's own backup for deletion (GH #2998); the background
+// worker forgets the snapshots and drops the row.
 func (h *meBackupHandler) delete(c *gin.Context) {
 	claims := ginctx.Claims(c)
 	if claims == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"status": "error", "error": "unauthenticated"})
 		return
 	}
-	jobID := c.Param("id")
-	job, err := h.cfg.Jobs.Get(c.Request.Context(), jobID)
+	job, err := h.cfg.Jobs.Get(c.Request.Context(), c.Param("id"))
 	if err != nil || job.UserID != claims.UserID {
 		c.JSON(http.StatusNotFound, gin.H{"status": "error", "error": "not_found"})
 		return
 	}
-	// GH #1044: a restore job owns no restic snapshot — skip the forget and just
-	// drop the row (forgetting would prune a snapshot that never existed).
-	if h.cfg.Agent != nil && !isRestoreKind(job.Kind) {
-		if err := forgetJobSnapshots(c.Request.Context(), h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job); err != nil {
-			status, body := translateAgentError(err)
-			c.JSON(status, body)
-			return // leave the row for retry
-		}
-	}
-	if err := h.cfg.Jobs.Delete(c.Request.Context(), jobID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_delete"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	respondDeleteSingle(c, h.cfg.Jobs, job)
 }
 
 // backupIgnoreFilename is the per-account, tenant-editable restic exclude list
@@ -2193,10 +2096,14 @@ func (h *meBackupHandler) create(c *gin.Context) {
 		// notified.
 		dec, terr := backupretention.Admit(c.Request.Context(), h.cfg.Jobs, backupretention.AdmitRequest{
 			UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
-			Forget: h.forgetFunc(), Log: h.cfg.Log,
+			Log: h.cfg.Log,
 		})
 		if terr != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable", "detail": "backup count cannot be resolved right now"})
+			return
+		}
+		if dec.PendingBlocked {
+			c.JSON(http.StatusConflict, gin.H{"status": "error", "error": errBackupDeleting, "detail": "your deleted backups are still being removed; try again shortly"})
 			return
 		}
 		if dec.Forgotten > 0 {
@@ -2220,6 +2127,11 @@ func (h *meBackupHandler) create(c *gin.Context) {
 		did := dest.ID
 		job.DestinationID = &did
 	}
+	relDest, ok := beginRestic(c, job.DestinationID)
+	if !ok {
+		return
+	}
+	defer relDest()
 	if err := h.cfg.Jobs.Create(c.Request.Context(), job); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_create"})
 		return
@@ -2944,17 +2856,6 @@ func (h *meBackupHandler) deleteSchedule(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-// forgetFunc is the backup limit's forget for this handler: nil without an
-// agent (only the row goes).
-func (h *meBackupHandler) forgetFunc() backupretention.Forget {
-	if h.cfg.Agent == nil {
-		return nil
-	}
-	return func(ctx context.Context, job *models.BackupJob) error {
-		return forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
-	}
-}
-
 func (h *meBackupHandler) list(c *gin.Context) {
 	claims := ginctx.Claims(c)
 	if claims == nil {
@@ -3013,6 +2914,9 @@ func (h *meBackupHandler) restoreSelective(c *gin.Context) {
 	}
 	if job.SnapshotID == "" {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": "error", "error": "no_snapshot_id"})
+		return
+	}
+	if refusePendingDelete(c, job) {
 		return
 	}
 	if h.cfg.Agent == nil {
@@ -3105,6 +3009,16 @@ func (h *meBackupHandler) restoreSelective(c *gin.Context) {
 		return
 	}
 	defer release()
+	relDest, ok := beginRestic(c, job.DestinationID)
+	if !ok {
+		return
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			relDest()
+		}
+	}()
 	// Track the restore as its own job so the jobs list + notifications cover it.
 	restoreJob := &models.BackupJob{
 		ID:     ids.NewULID(),
@@ -3143,7 +3057,11 @@ func (h *meBackupHandler) restoreSelective(c *gin.Context) {
 			h.cfg.logErr("selective restore: destination lookup failed", derr, "dest_id", *job.DestinationID)
 		}
 	}
-	go h.runSelectiveRestoreJob(restoreJob.ID, job.SnapshotID, *owner.Username, owner.ID, req, ownedDomains, restoreDest)
+	launched = true
+	go func() {
+		defer relDest()
+		h.runSelectiveRestoreJob(restoreJob.ID, job.SnapshotID, *owner.Username, owner.ID, req, ownedDomains, restoreDest)
+	}()
 	c.JSON(http.StatusAccepted, gin.H{"status": "queued", "job_id": restoreJob.ID})
 }
 
@@ -3357,6 +3275,14 @@ func (h *meBackupHandler) manifest(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "agent_unavailable"})
 		return
 	}
+	if refusePendingDelete(c, job) {
+		return
+	}
+	relDest, ok := beginRestic(c, job.DestinationID)
+	if !ok {
+		return
+	}
+	defer relDest()
 	// GH #1044: the manifest lives in the SOURCE backup's destination repo.
 	// Without repo_url the agent read the legacy default repo, restic
 	// retried against a snapshot that was never there, and the restore

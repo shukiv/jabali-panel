@@ -76,6 +76,7 @@ POST /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot
 POST /api/v1/me/backup-destinations  A=422 invalid_name  B=422 invalid_name
 POST /api/v1/me/backup-schedules  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included
+POST /api/v1/me/backups/bulk-delete  A=400 job_ids_required  B=400 job_ids_required
 POST /api/v1/me/backups/restore-upload  A=403 backups_not_included  B=403 backups_not_included
 POST /api/v1/me/backups/restore-upload/apply  A=403 backups_not_included  B=403 backups_not_included
 POST /api/v1/me/backups/restore-upload/inspect  A=403 backups_not_included  B=403 backups_not_included

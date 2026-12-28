@@ -165,6 +165,7 @@ func tenantBackupJobView(j models.BackupJob) models.BackupJob {
 	j.ErrorText = tenantBackupError(j.ErrorText)
 	j.WarningsJSON = tenantWarningsJSON(j.WarningsJSON)
 	j.ManifestJSON = tenantManifestJSON(j.ManifestJSON)
+	j.DeleteLastError, j.DeleteAttempts = nil, 0
 	return j
 }
 

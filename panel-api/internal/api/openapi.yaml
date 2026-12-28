@@ -525,6 +525,20 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: string, format: date-time, nullable: true }
         finished_at: { type: string, format: date-time, nullable: true }
+        delete_pending: { type: boolean, description: "The backup is marked for deletion; a background worker forgets its snapshots shortly (GH #2998). It cannot be restored or downloaded." }
+        delete_last_error: { type: string, nullable: true, description: "Admin only: why the last delete attempt failed." }
+    BackupBulkDeleteRequest:
+      type: object
+      required: [job_ids]
+      properties:
+        job_ids: { type: array, maxItems: 500, items: { type: string, format: ulid } }
+    BackupBulkDeleteResult:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+        queued: { type: integer }
+        skipped_running: { type: integer }
+        already_pending: { type: integer }
     BackupDestination:
       type: object
       properties:
@@ -1168,6 +1182,21 @@ paths:
       tags: [Backups]
       summary: Trigger an on-demand backup
       responses: { "202": { description: Job queued } }
+
+  /me/backups/bulk-delete:
+    post:
+      tags: [Backups]
+      summary: Delete many of your backups (GH #2998)
+      description: >
+        Marks the backups for deletion. At most 500 ids. One id that is not
+        yours, or does not exist, answers 404 for the whole request and marks
+        nothing. Running and queued backups are skipped and counted.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BackupBulkDeleteRequest" } } }
+      responses:
+        "202": { description: Marked for deletion, content: { application/json: { schema: { $ref: "#/components/schemas/BackupBulkDeleteResult" } } } }
+        "404": { description: A backup is not yours or does not exist }
 
   /me/backups/destinations:
     get:
@@ -3844,12 +3873,12 @@ paths:
       tags: [Backups]
       summary: Delete every deletable job of a backup run (bulk cleanup, GH #502)
       description: >
-        Forget-then-delete per job, same semantics as the single delete;
-        running/queued jobs are skipped. Response reports
-        deleted / skipped_running / failed.
+        Marks each job for deletion; a background worker forgets the snapshots
+        (GH #2998). Running/queued jobs are skipped. Answers 202 with
+        queued / skipped_running / already_pending.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: run_id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "202": { description: Marked for deletion, content: { application/json: { schema: { $ref: "#/components/schemas/BackupBulkDeleteResult" } } } } }
     get:
       tags: [Backup Runs]
       summary: Jobs backup runs
@@ -4083,13 +4112,36 @@ paths:
       security: [ { KratosSession: [] } ]
       responses: { "200": { description: OK } }
 
+  /admin/backups/bulk-delete:
+    post:
+      tags: [Backups]
+      summary: Delete many backups (GH #2998)
+      description: >
+        Marks the backups for deletion; a background worker forgets the
+        snapshots. At most 500 ids, duplicates collapse. Running and queued
+        backups are skipped and counted.
+      security: [ { KratosSession: [] } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BackupBulkDeleteRequest" } } }
+      responses:
+        "202": { description: Marked for deletion, content: { application/json: { schema: { $ref: "#/components/schemas/BackupBulkDeleteResult" } } } }
+        "400": { description: "job_ids_required, too_many_ids or invalid_job_id" }
+
   /admin/backups/{job_id}:
     delete:
       tags: [Backups]
       summary: Delete backup
+      description: >
+        Marks the backup for deletion and answers at once; the snapshots are
+        forgotten in the background (GH #2998). A queued or running backup is
+        refused (409 job_running): cancel it first.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: job_id, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "202": { description: 'Marked for deletion: {"status":"deleting"}' }
+        "404": { description: Not found }
+        "409": { description: job_running }
     get:
       tags: [Backups]
       summary: Get backup
@@ -5921,9 +5973,16 @@ paths:
     delete:
       tags: [Me]
       summary: Delete backup
+      description: >
+        Marks the backup for deletion and answers at once; the snapshots are
+        forgotten in the background (GH #2998). A queued or running backup is
+        refused (409 job_running).
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "202": { description: 'Marked for deletion: {"status":"deleting"}' }
+        "404": { description: Not found }
+        "409": { description: job_running }
 
   /me/backups/{id}/cancel:
     post:

@@ -24,6 +24,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupdeleter"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupfinalizer"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupscheduler"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/countryexempt"
@@ -1290,7 +1291,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		log.Info("backup scheduler not started — required deps missing")
 	}
 	// The finalizer applies the plan's backup limit once a backup succeeded; it
-	// forgets old backups the way the scheduler does. Notify is assigned only
+	// marks old backups for the delete worker below. Notify is assigned only
 	// when the queue exists (never a nil pointer in the field).
 	finDeps := backupfinalizer.Deps{
 		Jobs:         deps.BackupJobs,
@@ -1303,9 +1304,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 		Settings:     deps.ServerSettings,
 		Log:          log,
 	}
-	if sched != nil {
-		finDeps.Forget = sched.ForgetJob
-	}
 	if deps.NotificationQueue != nil {
 		finDeps.Notify = deps.NotificationQueue
 	}
@@ -1313,6 +1311,22 @@ func runServe(cmd *cobra.Command, args []string) error {
 		go fin.Start(ctx)
 	} else {
 		log.Info("backup finalizer not started — required deps missing")
+	}
+
+	// GH #2998: deleting a backup only marks its row; this worker forgets the
+	// restic snapshots in the background. Inert on a DR standby.
+	if bdw := backupdeleter.New(backupdeleter.Deps{
+		Jobs:         deps.BackupJobs,
+		Destinations: deps.BackupDestinations,
+		Settings:     deps.ServerSettings,
+		Agent:        deps.Agent,
+		SSOKey:       deps.SSOKey,
+		Notify:       deps.NotificationQueue,
+		Log:          log,
+	}); bdw != nil {
+		go bdw.Start(ctx)
+	} else {
+		log.Info("backup delete worker not started — required deps missing")
 	}
 
 	// GH #331 Step 2: DR standby pull-restore loop. Inert on a primary (it

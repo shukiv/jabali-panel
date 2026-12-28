@@ -77,6 +77,20 @@ func dialUnix(ctx context.Context, socketPath string) (net.Conn, error) {
 	return d.DialContext(ctx, "unix", socketPath)
 }
 
+type cancelOnDoneKey struct{}
+
+// WithCancelOnDone marks ctx so Call ends the agent call as soon as ctx is
+// cancelled. Without the mark Call ignores a cancel until the deadline.
+func WithCancelOnDone(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cancelOnDoneKey{}, true)
+}
+
+// CancelsOnDone reports whether ctx was marked with WithCancelOnDone.
+func CancelsOnDone(ctx context.Context) bool {
+	v, _ := ctx.Value(cancelOnDoneKey{}).(bool)
+	return v
+}
+
 // Call opens a connection, writes one request, reads one response, closes.
 // It honours ctx.Deadline() (falls back to cfg.Timeout) and propagates the
 // agent's AgentError via errors.As.
@@ -102,6 +116,20 @@ func (c *Client) Call(ctx context.Context, command string, params any) (json.Raw
 	}
 	// best-effort close; Call does its own proper close below on happy path
 	defer conn.Close() //nolint:errcheck // best-effort
+
+	// Opt-in (WithCancelOnDone): a background caller (GH #2998: a two-hour
+	// prune) must end the call on shutdown or a standby switch. Request
+	// handlers do not opt in: a browser that disconnects must not cut the
+	// agent call half-way. Only a cancel closes the connection; a deadline
+	// still ends the call through the connection deadline below.
+	if CancelsOnDone(ctx) {
+		stopWatch := context.AfterFunc(ctx, func() {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				_ = conn.Close()
+			}
+		})
+		defer stopWatch()
+	}
 
 	// Apply a single deadline covering both write and read. Individual
 	// per-phase deadlines would be more granular but also more to get wrong.
@@ -138,6 +166,9 @@ func (c *Client) Call(ctx context.Context, command string, params any) (json.Raw
 	scanner := bufio.NewScanner(io.LimitReader(conn, maxResponseBytes+1))
 	scanner.Buffer(make([]byte, 64<<10), maxResponseBytes)
 	if !scanner.Scan() {
+		if cerr := ctx.Err(); CancelsOnDone(ctx) && errors.Is(cerr, context.Canceled) {
+			return nil, fmt.Errorf("agent: read: %w", cerr)
+		}
 		if err := scanner.Err(); err != nil {
 			return nil, fmt.Errorf("agent: read: %w", err)
 		}

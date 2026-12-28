@@ -29,6 +29,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/destlock"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
@@ -114,6 +115,11 @@ type Deps struct {
 	WebmailBranding repository.DomainWebmailBrandingRepository
 
 	Agent agent.AgentInterface
+
+	// Marks is the destination mark shared with the backup delete worker
+	// (GH #2998): a queued job stays queued while its destination is being
+	// deleted from. nil uses destlock.Shared.
+	Marks *destlock.Marks
 
 	// M30.2.x — sso key for unsealing per-destination restic
 	// passwords. Optional; nil falls back to the legacy shared file.
@@ -353,8 +359,21 @@ func (s *Scheduler) tickDispatch(ctx context.Context) {
 	if s.dispatch != nil {
 		dispatch = s.dispatch
 	}
+	// admit starts one job. Begin registers the scheduler as a restic user of
+	// the destination, so a delete worker that marks it meanwhile sees it
+	// (Active) and waits; a destination marked first answers ErrDeleting and the
+	// job stays queued, untouched. dispatch ends in MarkStarted or MarkFinished,
+	// both committed before rel(): after rel() the worker's running count covers
+	// the job (GH #2998). The mutex is not held across dispatch.
 	admit := func(j models.BackupJob) {
-		dispatch(ctx, j)
+		rel, err := s.marks().Begin(destKey(j))
+		if err != nil {
+			return
+		}
+		func() {
+			defer rel() // a panicking dispatch must not leave Active held
+			dispatch(ctx, j)
+		}()
 		admittedByDest[destKey(j)]++
 		admitted++
 	}
@@ -365,7 +384,7 @@ func (s *Scheduler) tickDispatch(ctx context.Context) {
 			break
 		}
 		dk := destKey(j)
-		if backedOff[dk] {
+		if backedOff[dk] || s.marks().Deleting(dk) {
 			continue
 		}
 		if runningByDest[dk]+admittedByDest[dk] >= perDestCap {
@@ -380,7 +399,7 @@ func (s *Scheduler) tickDispatch(ctx context.Context) {
 		if admitted >= slots {
 			break
 		}
-		if backedOff[destKey(j)] {
+		if backedOff[destKey(j)] || s.marks().Deleting(destKey(j)) {
 			continue
 		}
 		admit(j)
@@ -637,7 +656,9 @@ func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.Backu
 		dec, err := backupretention.Admit(ctx, s.deps.Jobs, backupretention.AdmitRequest{
 			UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
 			ScheduleID: sched.ID, KeepRule: backupretention.KeepsOwnBackups(sched),
-			Forget: s.forgetFunc(), Log: logger,
+			// An admin's schedule is not held back by the account's own pending deletes.
+			SkipPendingBound: !owned,
+			Log:              logger,
 		})
 		switch {
 		case err != nil && owned:
@@ -647,6 +668,10 @@ func (s *Scheduler) enqueueAccountBackup(ctx context.Context, sched models.Backu
 		case err != nil:
 			// An admin's schedule keeps running when the count fails.
 			logger.Warn("backup count failed; running the scheduled backup without the limit", "err", err)
+		case dec.PendingBlocked:
+			// Too many deleted backups still wait for the delete worker (GH #2998).
+			logger.Warn("scheduled backup skipped: the account's deleted backups are still being removed")
+			return false
 		default:
 			if dec.Forgotten > 0 && pkg.BackupRetentionPrunes() {
 				backupretention.NotifyLimit(ctx, s.deps.Notify, user, "prune", pkg.MaxBackups)
@@ -696,26 +721,6 @@ func (s *Scheduler) userPackage(ctx context.Context, user *models.User) *models.
 		return nil
 	}
 	return pkg
-}
-
-// maxPrunesPerTick bounds how many backups one enqueue forgets.
-const maxPrunesPerTick = backupretention.MaxForgetsPerCall
-
-// forgetFunc is the limit's forget: nil without an agent (only the row goes).
-func (s *Scheduler) forgetFunc() backupretention.Forget {
-	if s.deps.Agent == nil {
-		return nil
-	}
-	return s.forgetJob
-}
-
-// ForgetJob forgets a backup's snapshots from the repository it was written
-// to. The finalizer uses it for the limit's pass after a backup succeeded.
-func (s *Scheduler) ForgetJob(ctx context.Context, job *models.BackupJob) error {
-	if s.deps.Agent == nil {
-		return fmt.Errorf("no agent to forget backup %s", job.ID)
-	}
-	return s.forgetJob(ctx, job)
 }
 
 // ownedRunPlan applies the owner's current plan to a run of an account's own
@@ -784,43 +789,6 @@ func (s *Scheduler) ownedRunPlan(ctx context.Context, sched models.BackupSchedul
 		return skip("the account's plan allows none of the schedule's destinations")
 	}
 	return owner, pkg, allowed, true
-}
-
-// forgetJob asks the agent to forget a backup job's snapshots from the
-// repository the job wrote to: its destination's repo, credentials and restic
-// password. Named by job alone, the agent looks in its default local repo, so
-// a backup on any other destination was not found there, the caller deleted
-// its row, and its data stayed behind uncounted. A job without a destination
-// (pre-ADR-0080), or whose destination was deleted, uses the default repo, as
-// the admin Delete does. A destination that cannot be read is an error, so
-// the caller keeps the row.
-func (s *Scheduler) forgetJob(ctx context.Context, job *models.BackupJob) error {
-	params := map[string]any{"job_id": job.ID, "user_id": job.UserID, "kind": job.Kind}
-	var dest *models.BackupDestination
-	if job.DestinationID != nil && *job.DestinationID != "" && s.deps.Destinations != nil {
-		d, err := s.deps.Destinations.Get(ctx, *job.DestinationID)
-		switch {
-		case errors.Is(err, repository.ErrNotFound):
-		case err != nil:
-			return fmt.Errorf("load destination %s: %w", *job.DestinationID, err)
-		case d != nil:
-			dest = d
-			for k, v := range destWireParams(d) {
-				params[k] = v
-			}
-		}
-	}
-	call := func(passwordFile string) error {
-		if passwordFile != "" {
-			params["password_file"] = passwordFile
-		}
-		_, err := s.deps.Agent.Call(ctx, "backup.forget", params)
-		return err
-	}
-	if dest != nil {
-		return backupwrapperhelpers.WithDestPasswordFile(ctx, dest, s.deps.Agent, s.deps.SSOKey, call)
-	}
-	return call("")
 }
 
 func (s *Scheduler) enqueueSystemBackup(ctx context.Context, sched models.BackupSchedule, dest *models.BackupDestination, runID string) bool {
@@ -1148,28 +1116,10 @@ func (s *Scheduler) loadDestination(ctx context.Context, j models.BackupJob) (*m
 }
 
 // destWireParams projects a destination into the JSON keys the agent
-// backup commands accept. Centralised so account+system dispatch stay
-// in lockstep.
+// backup commands accept (one copy, shared with the API handlers).
 func destWireParams(d *models.BackupDestination) map[string]any {
-	out := map[string]any{
-		"repo_url":         d.URL,
-		"destination_kind": d.Kind,
-		"sftp":             backupwrapperhelpers.SFTPWireParams(d),
-	}
-	if d.CredentialsRef != nil {
-		out["credentials_ref"] = *d.CredentialsRef
-	}
-	if d.Kind == models.BackupDestinationKindSFTP {
-		if s := d.ExtraOptionsTyped().SFTP; s != nil {
-			out["sftp"] = map[string]any{
-				"host":     s.Host,
-				"user":     s.User,
-				"port":     s.Port,
-				"path":     s.Path,
-				"auth":     s.Auth,
-				"key_path": s.KeyPath,
-			}
-		}
-	}
-	return out
+	return backupwrapperhelpers.DestWireParams(d)
 }
+
+// marks is the destination mark the dispatcher honours (GH #2998).
+func (s *Scheduler) marks() *destlock.Marks { return destlock.Or(s.deps.Marks) }

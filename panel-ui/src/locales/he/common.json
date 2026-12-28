@@ -1226,5 +1226,18 @@
       "worker_disabled": "התהליך מושבת.",
       "not_found": "התהליך כבר לא קיים."
     }
+  },
+  "backupdelete": {
+    "deleting": "במחיקה…",
+    "delete_selected": "מחק את הנבחרים",
+    "confirm_title": "למחוק {{count}} גיבויים שנבחרו?",
+    "confirm_description": "הגיבויים יוסרו מהמאגר ברקע. גיבויים שרצים או ממתינים בתור ידולגו. לא ניתן לבטל פעולה זו.",
+    "confirm_ok": "מחק",
+    "result": "{{queued}} הועברו למחיקה. דולגו (רצים): {{skipped}}. כבר נמחקים: {{already}}.",
+    "failed": "המחיקה הקבוצתית נכשלה",
+    "queued_single": "הגיבוי הועבר למחיקה",
+    "queued_run": "{{queued}} משימות גיבוי הועברו למחיקה. דולגו (רצים): {{skipped}}. כבר נמחקים: {{already}}.",
+    "single_failed": "המחיקה נכשלה",
+    "clear_selection": "נקה בחירה"
   }
 }

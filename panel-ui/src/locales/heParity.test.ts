@@ -17,6 +17,7 @@ const prefixes = [
   "containment",
   "workers",
   "nav.user.workers",
+  "backupdelete",
 ];
 
 function atPath(value: LocaleValue, path: string): LocaleValue | undefined {

@@ -1,11 +1,11 @@
 package api
 
-// An account's own Delete, and the "prune" policy at the plan's backup limit,
-// told the agent to forget a backup by job alone. The agent then looked in its
-// default local repository: a backup on an SFTP, S3 or other destination was
-// not found there, the row was deleted, and the backup's data stayed in its
-// repository. The forget now goes to the job's destination, as the admin
-// Delete's does.
+// GH #2998: an account's own Delete, and the "prune" policy at the plan's
+// backup limit, only MARK the backup's row for the background delete worker.
+// Neither runs restic nor calls the agent inside the request (restic's forget
+// takes the repository's exclusive lock and a prune can run for hours). The
+// destination-aware forget itself is tested with the worker, in
+// panel-api/internal/backupdeleter.
 //
 // The prune loop also counted every job row, failed and cancelled ones
 // included, while the limit counts only retained backups (GH #1045). With
@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -36,6 +37,31 @@ type forgetFakeJobs struct {
 	retained []models.BackupJob
 	failed   int
 	deleted  []string
+	marked   []string // ids marked delete_pending
+	pendingN int64    // backups of the account waiting for the delete worker
+	markErr  error
+}
+
+func (f *forgetFakeJobs) CountPendingDeleteForUser(context.Context, string) (int64, error) {
+	return f.pendingN, nil
+}
+
+// MarkDeletePending takes the rows out of the retained set, as the real
+// repository's marker does: a pending row is not counted.
+func (f *forgetFakeJobs) MarkDeletePending(_ context.Context, ids []string, _ string, _ time.Time) (int64, error) {
+	if f.markErr != nil {
+		return 0, f.markErr
+	}
+	for _, id := range ids {
+		f.marked = append(f.marked, id)
+		for i, j := range f.retained {
+			if j.ID == id {
+				f.retained = append(f.retained[:i], f.retained[i+1:]...)
+				break
+			}
+		}
+	}
+	return int64(len(ids)), nil
 }
 
 func (f *forgetFakeJobs) Get(_ context.Context, id string) (*models.BackupJob, error) {
@@ -120,11 +146,13 @@ func (f *forgetFakeDests) Get(_ context.Context, id string) (*models.BackupDesti
 type forgetAgent struct {
 	forgets   []map[string]any
 	forgetErr error
+	calls     []string // every command, in order
 }
 
 const forgetPasswordFile = "/run/jabali/restic-pw/test"
 
 func (a *forgetAgent) Call(_ context.Context, command string, params any) (json.RawMessage, error) {
+	a.calls = append(a.calls, command)
 	switch command {
 	case "backup.repo.password.write_temp":
 		return json.RawMessage(`{"path":"` + forgetPasswordFile + `"}`), nil
@@ -156,28 +184,10 @@ func onSFTP(id string) models.BackupJob {
 		Status: models.BackupJobStatusSucceeded, DestinationID: &d}
 }
 
-func assertForgotFromDest(t *testing.T, p map[string]any, jobID string, dest *models.BackupDestination) {
-	t.Helper()
-	if p["job_id"] != jobID {
-		t.Errorf("forgot job %v, want %s", p["job_id"], jobID)
-	}
-	if p["repo_url"] != dest.URL {
-		t.Errorf("forget went to repo %v, want the job's destination %q", p["repo_url"], dest.URL)
-	}
-	if p["password_file"] != forgetPasswordFile {
-		t.Errorf("forget used password file %v, want the destination's own (%q)", p["password_file"], forgetPasswordFile)
-	}
-}
-
-func TestMeDeleteBackup_ForgetsFromTheJobsDestination(t *testing.T) {
-	key := ssokey.Key{9}
-	dest := sftpDestWithPassword(t, key)
+func TestMeDeleteBackup_MarksPending_AndCallsNoAgent(t *testing.T) {
 	jobs := &forgetFakeJobs{retained: []models.BackupJob{onSFTP("j1")}}
 	ag := &forgetAgent{}
-	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
-		Jobs: jobs, Agent: ag, SSOKey: &key,
-		Destinations: &forgetFakeDests{dests: map[string]*models.BackupDestination{"sftp1": dest}},
-	}}
+	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{Jobs: jobs, Agent: ag}}
 
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
@@ -187,42 +197,24 @@ func TestMeDeleteBackup_ForgetsFromTheJobsDestination(t *testing.T) {
 	ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
 	h.delete(c)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("delete: status %d, body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"deleting"`) {
+		t.Fatalf("delete: status %d, body %s, want 202 deleting", rec.Code, rec.Body.String())
 	}
-	if len(ag.forgets) != 1 {
-		t.Fatalf("want one backup.forget, got %d", len(ag.forgets))
+	if len(jobs.marked) != 1 || jobs.marked[0] != "j1" {
+		t.Errorf("marked %v, want [j1]", jobs.marked)
 	}
-	assertForgotFromDest(t, ag.forgets[0], "j1", dest)
-}
-
-func TestMeDeleteBackup_DestinationLookupFails_KeepsTheRow(t *testing.T) {
-	jobs := &forgetFakeJobs{retained: []models.BackupJob{onSFTP("j1")}}
-	ag := &forgetAgent{}
-	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
-		Jobs: jobs, Agent: ag, Destinations: &forgetFakeDests{err: errors.New("db down")},
-	}}
-
-	gin.SetMode(gin.TestMode)
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/me/backups/j1", nil)
-	c.Params = gin.Params{{Key: "id", Value: "j1"}}
-	ginctx.SetClaims(c, &auth.AccessClaims{UserID: "u1"})
-	h.delete(c)
-
-	if rec.Code == http.StatusOK {
-		t.Fatal("delete must fail when the backup's destination cannot be read")
+	if len(ag.calls) != 0 {
+		t.Errorf("a delete must make no agent call during the request, got %v", ag.calls)
 	}
-	if len(ag.forgets) != 0 || len(jobs.deleted) != 0 {
-		t.Errorf("nothing may be forgotten or deleted; forgets %v, deleted %v", ag.forgets, jobs.deleted)
+	if len(jobs.deleted) != 0 {
+		t.Errorf("the row stays until the worker forgot it; deleted %v", jobs.deleted)
 	}
 }
 
 // The plan was lowered below what the account holds: the create forgets the
 // oldest backup from its own destination, counting retained backups only
 // (failed attempts do not count), then queues the new one.
-func TestMeCreate_OverTheLimit_PruneForgetsFromDestination_CountsRetainedOnly(t *testing.T) {
+func TestMeCreate_OverTheLimit_PruneMarksTheOldest_CountsRetainedOnly(t *testing.T) {
 	key := ssokey.Key{9}
 	dest := sftpDestWithPassword(t, key)
 	// Four retained backups and ten failed attempts, at a limit of three.
@@ -240,15 +232,17 @@ func TestMeCreate_OverTheLimit_PruneForgetsFromDestination_CountsRetainedOnly(t 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d body %s, want 201", rec.Code, rec.Body)
 	}
-	if len(jobs.deleted) != 1 || jobs.deleted[0] != "a" {
-		t.Fatalf("deleted %v, want only the oldest [a]: failed attempts don't count toward the limit", jobs.deleted)
+	if len(jobs.marked) != 1 || jobs.marked[0] != "a" {
+		t.Fatalf("marked %v, want only the oldest [a]: failed attempts don't count toward the limit", jobs.marked)
 	}
-	assertForgotFromDest(t, ag.forgets[0], "a", dest)
+	if len(ag.forgets) != 0 {
+		t.Errorf("the limit must not call backup.forget in the request, got %v", ag.forgets)
+	}
 }
 
-func TestMeCreate_OverTheLimit_ForgetFails_KeepsTheBackupAndRefuses(t *testing.T) {
-	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{onSFTP("a"), onSFTP("b")}}}
-	ag := &forgetAgent{forgetErr: errors.New("repository is already locked")}
+func TestMeCreate_OverTheLimit_MarkFails_KeepsTheBackupAndRefuses(t *testing.T) {
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{onSFTP("a"), onSFTP("b")}, markErr: errors.New("db is read-only")}}
+	ag := &forgetAgent{}
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
 		Jobs: jobs, Agent: ag, Users: pruneOrderUsers{},
 		Packages: pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
@@ -262,6 +256,6 @@ func TestMeCreate_OverTheLimit_ForgetFails_KeepsTheBackupAndRefuses(t *testing.T
 		t.Fatalf("status = %d body %s, want 403 backup_limit_reached", rec.Code, rec.Body)
 	}
 	if len(jobs.deleted) != 0 || len(jobs.created) != 0 {
-		t.Errorf("the row of a backup still in its repository must stay; deleted %v created %d", jobs.deleted, len(jobs.created))
+		t.Errorf("the row of a backup that could not be marked must stay; deleted %v created %d", jobs.deleted, len(jobs.created))
 	}
 }

@@ -2721,5 +2721,18 @@
       "worker_disabled": "The worker is disabled.",
       "not_found": "The worker no longer exists."
     }
+  },
+  "backupdelete": {
+    "deleting": "Deleting…",
+    "delete_selected": "Delete selected",
+    "confirm_title": "Delete {{count}} selected backup(s)?",
+    "confirm_description": "The backups are removed from their repository in the background. Running or queued backups are skipped. This cannot be undone.",
+    "confirm_ok": "Delete",
+    "result": "Queued {{queued}} for deletion. Skipped (running): {{skipped}}. Already deleting: {{already}}.",
+    "failed": "Bulk delete failed",
+    "queued_single": "Backup queued for deletion",
+    "queued_run": "Queued {{queued}} backup job(s) for deletion. Skipped (running): {{skipped}}. Already deleting: {{already}}.",
+    "single_failed": "Delete failed",
+    "clear_selection": "Clear selection"
   }
 }

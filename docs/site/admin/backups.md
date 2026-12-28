@@ -40,6 +40,22 @@ The Backups tab lists every backup and restore. A scheduled or Full Server run i
 
 Expanding a row lists its jobs with the full job ID (with a copy button) and when each was created, plus Download, Log, Restore, Cancel and Delete. **Log** shows the job's stage-by-stage log.
 
+## Deleting backups
+
+Deleting a backup frees its space shortly after; while a backup to the same destination is running, the deletion waits for it. A backup being deleted shows **Deleting…** and can't be restored or downloaded.
+
+**Delete** on a job and **Delete** on a run (which deletes every finished job of the run) only mark the backups; the server forgets their snapshots in the background and then removes the rows. Running and waiting jobs are skipped: cancel them first.
+
+To delete many backups at once, tick the checkboxes of manual backups, or of the jobs inside an expanded run, and choose **Delete selected** (at most 500 at a time). After one confirmation you see how many were queued, how many were skipped because they are running, and how many were already being deleted.
+
+A deletion that fails is retried with a growing wait (1 minute, 5 minutes, 30 minutes, then every 2 hours). Hover over **Deleting…** to read the last error. After five failed attempts for a destination, an administrator notification names the destination and how many backups are stuck.
+
+While backups are being deleted from a destination, a new manual backup, restore or download on that destination is refused (`backup_deleting`) until the deletion ends; scheduled backups wait and start after it.
+
+If the panel restarts while a destination is being cleaned, or the cleanup runs longer than two hours, a backup started on that destination before the cleanup finishes can fail with a repository-lock error. The cleanup still finishes and later backups run normally.
+
+A destination that still holds backups waiting to be deleted can't be removed: it answers `backup_deleting` until they are gone.
+
 ## Uploaded backups
 
 Account backups uploaded from another server with **Restore from Upload** are

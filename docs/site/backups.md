@@ -59,6 +59,10 @@ Admins can enable **opt-in automatic daily local backups for all users**
 is backed up daily to the local destination on a staggered window, giving a
 baseline safety net without configuring a per-user schedule.
 
+## Deleting backups
+
+Deleting a backup frees its space shortly after; while a backup to the same destination is running, the deletion waits for it. A backup being deleted shows **Deleting…** and can't be restored or downloaded. Backups can be deleted several at a time with **Delete selected**; the answer counts the backups queued, skipped because they are running, and already being deleted. While backups are being deleted from a destination, a new manual backup, restore or download on that destination is refused (`backup_deleting`) until the deletion ends; scheduled backups wait and start after it. See [Backups (admin)](./admin/backups.md#deleting-backups).
+
 ## Folder backups
 
 A folder backup saves only the folders picked under the account's home. A picked folder that is a link is saved as the link, not what it points to.

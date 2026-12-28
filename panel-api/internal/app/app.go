@@ -1731,6 +1731,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Repo:   deps.BackupDestinations,
 				Agent:  deps.Agent,
 				SSOKey: deps.SSOKey,
+				Jobs:   deps.BackupJobs,
 			})
 			// SSH-key listing/generate endpoints feed the SFTP key
 			// dropdown on the destinations drawer. Both ops run as
