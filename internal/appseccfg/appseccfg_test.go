@@ -1,6 +1,7 @@
 package appseccfg
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -419,4 +420,70 @@ func TestCRSPluginBefore_CodeSnippetsExclusionRemoved(t *testing.T) {
 	mustNotContain(t, out, "id:9599220", "no-op-only rule must not be resurrected")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-rce", "dead construct must not return")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-injection-php", "dead construct must not return")
+}
+
+const (
+	testVhostClauses = `(req.Host == "autoconfig.a.test" || req.Host == "mail.a.test")`
+	testVhostList    = `req.Header.Get("X-Jabali-Vhost") in ["autoconfig.a.test", "mail.a.test"]`
+)
+
+var testVhostHosts = []string{"mail.a.test", "autoconfig.a.test"}
+
+// lineWith returns the line of s that contains sub ("" when none).
+func lineWith(s, sub string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestRender_WebmailFilterNamesServerBlock(t *testing.T) {
+	out := Render(Opts{Mode: "off", Inband: []string{"crowdsecurity/vpatch-*"}, AdminAllowlist: true, WebmailHosts: testVhostHosts})
+	want := ` - filter: ` + testVhostClauses + ` && ` + testVhostList
+	if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != want {
+		t.Fatalf("webmail filter:\n got %q\nwant %q", got, want)
+	}
+	// The admin-path entry is untouched.
+	wantAdmin := ` - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
+	if got := lineWith(out, `startsWith "/api/v1/"`); got != wantAdmin {
+		t.Fatalf("admin filter changed:\n got %q\nwant %q", got, wantAdmin)
+	}
+}
+
+func TestRenderBotExempt_WebmailFilterNamesServerBlock(t *testing.T) {
+	out := RenderBotExempt(Opts{WebmailHosts: testVhostHosts})
+	want := `    - filter: ` + testVhostClauses + ` && ` + testVhostList
+	if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != want {
+		t.Fatalf("webmail exempt filter:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestVhostHeader_AbsentWithoutWebmailHosts(t *testing.T) {
+	mustNotContain(t, Render(Opts{Mode: "off", Inband: []string{"x"}, AdminAllowlist: true}), VhostHeader, "Render, no webmail hosts")
+	mustNotContain(t, RenderBotExempt(Opts{}), VhostHeader, "RenderBotExempt, no webmail hosts")
+}
+
+func TestHostMatchConf_SetsVhostHeaderFirst(t *testing.T) {
+	raw, err := os.ReadFile("../../install/nginx/jabali-host-match.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(raw)
+	setLine := `ngx.req.set_header("` + VhostHeader + `", ngx.var.server_name)`
+	set := strings.Index(conf, setLine)
+	if set < 0 {
+		t.Fatalf("host-match conf does not contain %q", setLine)
+	}
+	block := strings.Index(conf, "rewrite_by_lua_block {")
+	if block < 0 || set < block {
+		t.Fatal("header is not set inside the rewrite block")
+	}
+	// Skip the comment lines: only code `return` counts.
+	for _, l := range strings.Split(conf[block:set], "\n") {
+		if strings.Contains(l, "return") {
+			t.Fatalf("a return precedes the header: %q", l)
+		}
+	}
 }

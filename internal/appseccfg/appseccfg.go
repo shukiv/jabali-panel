@@ -491,6 +491,24 @@ SecRuleUpdateTargetById 932230 "!REQUEST_COOKIES:/^sbjs_/"
 `
 }
 
+// VhostHeader is the request header install/nginx/jabali-host-match.conf sets
+// to the nginx server block that serves the request.
+const VhostHeader = "X-Jabali-Vhost"
+
+// webmailFilter matches a request for one of the (sanitized) webmail hosts
+// that nginx also serves from that host's own server block: the Host header
+// alone is client-chosen and nginx falls back to the socket's default block
+// when no name matches.
+func webmailFilter(hosts []string) string {
+	eq := make([]string, len(hosts))
+	q := make([]string, len(hosts))
+	for i, h := range hosts {
+		eq[i] = `req.Host == "` + h + `"`
+		q[i] = `"` + h + `"`
+	}
+	return "(" + strings.Join(eq, " || ") + `) && req.Header.Get("` + VhostHeader + `") in [` + strings.Join(q, ", ") + "]"
+}
+
 // Render returns the full jabali-appsec.yaml body. Deterministic:
 // header(+inband) → on_match (ADR-0102) → pre_eval (geoblock, then the
 // operator rule exclusions by name).
@@ -604,11 +622,7 @@ func Render(o Opts) string {
 		b.WriteString("    - SetRemediation(\"allow\")\n")
 	}
 	if len(hosts) > 0 {
-		parts := make([]string, len(hosts))
-		for i, h := range hosts {
-			parts[i] = `req.Host == "` + h + `"`
-		}
-		b.WriteString(" - filter: " + strings.Join(parts, " || ") + "\n")
+		b.WriteString(" - filter: " + webmailFilter(hosts) + "\n")
 		b.WriteString("   apply:\n")
 		b.WriteString("    - CancelEvent()\n")
 		b.WriteString("    - CancelAlert()\n")
@@ -704,11 +718,7 @@ func RenderBotExempt(o Opts) string {
 	// as the on_match webmail allowlist).
 	hosts := sanitizeWebmailHosts(o.WebmailHosts)
 	if len(hosts) > 0 {
-		parts := make([]string, len(hosts))
-		for i, h := range hosts {
-			parts[i] = `req.Host == "` + h + `"`
-		}
-		b.WriteString("    - filter: " + strings.Join(parts, " || ") + "\n")
+		b.WriteString("    - filter: " + webmailFilter(hosts) + "\n")
 		b.WriteString("      apply:\n")
 		b.WriteString(`        - ExemptFromChallenge("jabali-webmail")` + "\n")
 	}
