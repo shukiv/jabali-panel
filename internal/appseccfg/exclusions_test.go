@@ -98,7 +98,7 @@ func TestValidateExclusion_RejectsNonCRSIDs(t *testing.T) {
 }
 
 func TestRenderExclusions_HostChainedAndScoped(t *testing.T) {
-	out := RenderExclusions([]Exclusion{validExclusion()})
+	out := RenderExclusions([]Exclusion{validExclusion()}, nil)
 
 	// Host first, URI second — a URI-only match would hit every tenant using
 	// that path.
@@ -127,7 +127,7 @@ func TestRenderExclusions_HostChainedAndScoped(t *testing.T) {
 }
 
 func TestRenderExclusions_EmptyIsEmpty(t *testing.T) {
-	if got := RenderExclusions(nil); got != "" {
+	if got := RenderExclusions(nil, nil); got != "" {
 		t.Errorf("nil list rendered %q", got)
 	}
 }
@@ -139,8 +139,8 @@ func TestRenderExclusions_Deterministic(t *testing.T) {
 	b := Exclusion{Host: "a.com", URIPrefix: "/y", RuleID: "931120"}
 	c := Exclusion{Host: "a.com", URIPrefix: "/y", RuleID: "930120"}
 
-	first := RenderExclusions([]Exclusion{a, b, c})
-	second := RenderExclusions([]Exclusion{c, a, b})
+	first := RenderExclusions([]Exclusion{a, b, c}, nil)
+	second := RenderExclusions([]Exclusion{c, a, b}, nil)
 	if first != second {
 		t.Errorf("output depends on input order:\n--- first ---\n%s\n--- second ---\n%s", first, second)
 	}
@@ -162,7 +162,7 @@ func TestRenderExclusions_IDRangeDoesNotCollide(t *testing.T) {
 		e.URIPrefix = "/p" + string(rune('a'+i))
 		list = append(list, e)
 	}
-	out := RenderExclusions(list)
+	out := RenderExclusions(list, nil)
 	for i := 0; i < 5; i++ {
 		want := "id:" + itoa(OperatorExclusionIDBase+i)
 		if !strings.Contains(out, want) {
@@ -180,7 +180,7 @@ func TestRenderExclusions_IDRangeDoesNotCollide(t *testing.T) {
 func TestRenderExclusions_InvalidEntryIsReportedNotSwallowed(t *testing.T) {
 	bad := validExclusion()
 	bad.RuleID = "949110" // anomaly blocker
-	out := RenderExclusions([]Exclusion{validExclusion(), bad})
+	out := RenderExclusions([]Exclusion{validExclusion(), bad}, nil)
 
 	if !strings.Contains(out, "# SKIPPED") {
 		t.Errorf("invalid entry silently dropped:\n%s", out)
@@ -199,11 +199,11 @@ func TestRenderExclusions_InvalidEntryIsReportedNotSwallowed(t *testing.T) {
 // — carry the SEPARATE-file header for a non-empty list, and still emit the
 // SKIPPED breadcrumb (never a bare empty file) when every entry is invalid.
 func TestRenderOperatorBeforeFile(t *testing.T) {
-	if got := RenderOperatorBeforeFile(nil, nil); got != "" {
+	if got := RenderOperatorBeforeFile(nil, nil, nil); got != "" {
 		t.Errorf("empty list must render \"\" (signals file removal), got %q", got)
 	}
 
-	out := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, nil)
+	out := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, nil, nil)
 	if !strings.Contains(out, "Managed by jabali — operator CRS") {
 		t.Errorf("missing operator-file header:\n%s", out)
 	}
@@ -217,7 +217,7 @@ func TestRenderOperatorBeforeFile(t *testing.T) {
 	// All-invalid list: still a file (header + SKIPPED breadcrumb), never "".
 	bad := validExclusion()
 	bad.RuleID = "949110" // anomaly blocker — rejected by ValidateExclusion
-	badOut := RenderOperatorBeforeFile([]Exclusion{bad}, nil)
+	badOut := RenderOperatorBeforeFile([]Exclusion{bad}, nil, nil)
 	if badOut == "" {
 		t.Fatal("all-invalid list rendered \"\" — would delete the file and hide the SKIPPED breadcrumb")
 	}
@@ -236,7 +236,7 @@ func TestBeforePluginFilesAreDisjoint(t *testing.T) {
 		t.Fatal("built-in and operator before-plugin files must be different paths")
 	}
 	builtin := CRSPluginBefore()
-	operator := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, nil)
+	operator := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, nil, nil)
 
 	// Built-in file must not carry the operator id range (9,597,xxx) or header.
 	if strings.Contains(builtin, "id:"+itoa(OperatorExclusionIDBase)) {
@@ -300,7 +300,7 @@ func TestRenderExclusions_SkippedEntryCannotInjectDirectives(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := validExclusion()
 			tc.mut(&e)
-			out := RenderExclusions([]Exclusion{e})
+			out := RenderExclusions([]Exclusion{e}, nil)
 			if !strings.Contains(out, "# SKIPPED") {
 				t.Fatalf("invalid entry not reported:\n%s", out)
 			}

@@ -40,6 +40,7 @@ if grep -qE '^[[:space:]]*access_by_lua' "$conf"; then
   fail=1
 fi
 for want in \
+  'ngx.req.set_header("X-Jabali-Vhost", ngx.var.server_name)' \
   'if ngx.is_subrequest then' \
   'local hdr = ngx.var.http_host' \
   'if hdr == nil or hdr == "" then' \
@@ -56,6 +57,20 @@ for want in \
     fail=1
   fi
 done
+
+# X-Jabali-Vhost is set before the first return, so no request skips it.
+set_line=$(grep -nF -- 'ngx.req.set_header("X-Jabali-Vhost", ngx.var.server_name)' "$conf" | head -1 | cut -d: -f1 || true)
+ret_line=$(grep -nE '^[[:space:]]*return' "$conf" | head -1 | cut -d: -f1 || true)
+if [[ -z "$set_line" || -z "$ret_line" || "$set_line" -ge "$ret_line" ]]; then
+  echo "FAIL: $conf must set X-Jabali-Vhost before its first return (set: ${set_line:-none}, return: ${ret_line:-none})"
+  fail=1
+fi
+# A server or location with its own rewrite_by_lua* replaces the http-level one.
+if other=$(git grep -nE '^[[:space:]]*rewrite_by_lua' -- install.sh install panel-agent ':!install/nginx/jabali-host-match.conf' ':!install/tests') && [[ -n "$other" ]]; then
+  echo "FAIL: another rewrite_by_lua directive replaces the http-level host-match block:"
+  echo "$other"
+  fail=1
+fi
 
 # --- 2. The converger, exercised against temp files. ---
 fn_src=$(awk '/^ensure_nginx_host_match\(\) \{$/,/^\}$/' install.sh)

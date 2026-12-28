@@ -19,11 +19,13 @@ func TestRenderExclusions_RestRouteGuardPlainAndRoot(t *testing.T) {
 	out := RenderExclusions([]Exclusion{
 		{Host: "example.com", URIPrefix: "/", RuleID: "941100"},
 		{Host: "example.com", URIPrefix: "/wp-json/x/", RuleID: "942100"},
-	})
+	}, nil)
 	want := `SecRule REQUEST_HEADERS:Host "@streq example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=941100"
 SecRule REQUEST_HEADERS:Host "@streq example.com" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/x/" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
 ` + strings.Replace(restRouteGuardTail, "id:9596000", "id:9596001", 1)
@@ -37,7 +39,7 @@ func TestRenderExclusions_RestRouteGuardByArgument(t *testing.T) {
 		{Host: "example.com", URIPrefix: "/", RuleID: "942100", ArgName: "rest_route", ArgPrefix: "/x/"},
 		{Host: "example.com", URIPrefix: "/wp-json/x/", RuleID: "942100", ArgName: "rest_route", ArgPrefix: "/x/"},
 		{Host: "example.com", URIPrefix: "/wp-json/x/", RuleID: "942100", ArgName: "action", ArgPrefix: "save"},
-	})
+	}, nil)
 	for _, id := range []string{"9597000", "9597002"} {
 		rule := chainForID(out, id)
 		if !strings.Contains(rule, `SecRule &ARGS_GET:rest_route "@eq 1"`) ||
@@ -68,8 +70,9 @@ func TestRenderExclusions_RestRouteGuardAfterConditions(t *testing.T) {
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := RenderExclusions([]Exclusion{{Host: "example.com", URIPrefix: "/wp-json/x/", RuleID: "942100", UserAgent: tc.ua, WPLoginOnly: tc.login}})
+			out := RenderExclusions([]Exclusion{{Host: "example.com", URIPrefix: "/wp-json/x/", RuleID: "942100", UserAgent: tc.ua, WPLoginOnly: tc.login}}, nil)
 			want := `SecRule REQUEST_HEADERS:Host "@streq example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/x/" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
 ` + tc.links + restRouteGuardTail
@@ -102,7 +105,7 @@ func TestValidateExclusion_RestRouteInQuery(t *testing.T) {
 			t.Errorf("ValidateExclusion(%q): %v", path, err)
 		}
 	}
-	out := RenderExclusions([]Exclusion{row("/?rest_route=/x/")})
+	out := RenderExclusions([]Exclusion{row("/?rest_route=/x/")}, nil)
 	if !strings.Contains(out, `# SKIPPED ("example.com" "/?rest_route=/x/" rule "942100"): uri-prefix`) {
 		t.Fatalf("stored invalid row missing SKIPPED comment:\n%s", out)
 	}
@@ -141,7 +144,7 @@ func TestRenderExclusions_RestRouteGuardCapAndUniqueIDs(t *testing.T) {
 	}
 	seen := map[int]bool{}
 	highest := 0
-	for _, line := range strings.Split(RenderExclusions(list), "\n") {
+	for _, line := range strings.Split(RenderExclusions(list, nil), "\n") {
 		if !strings.HasPrefix(line, "SecRule ") {
 			continue
 		}

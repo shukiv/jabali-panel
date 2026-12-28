@@ -102,6 +102,32 @@ func TestOperatorApply_KeepsLivePanelHostScope(t *testing.T) {
 	}
 }
 
+// With Block Country on, the admin-path line still reads back, so operator
+// apply keeps the panel host the allowlist is scoped to.
+func TestOperatorApply_KeepsLivePanelHostScopeWithBlockCountry(t *testing.T) {
+	for _, o := range []appseccfg.Opts{
+		{Mode: "allow", Countries: []string{"IL", "US"}, BotDetection: "off", BotScope: "all", PanelHost: "panel.example.com"},
+		{Mode: "deny", Countries: []string{"CN"}, BotDetection: "off", BotScope: "all", PanelHost: "panel.example.com"},
+	} {
+		t.Run(o.Mode, func(t *testing.T) {
+			operatorApplyEnvExec(t, nil, nil)
+			live := liveAppsec(t, o)
+			if _, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{vpatchRow()}, nil)); err != nil {
+				t.Fatal(err)
+			}
+			got := readString(t, appsecRulePath)
+			if !strings.Contains(got, `req.Host in ["panel.example.com", "panel.example.com:8443"]`) {
+				t.Fatalf("panel host scope lost:\n%s", got)
+			}
+			want := live
+			want.RuleExclusions = []appseccfg.Exclusion{vpatchRow()}
+			if got != appseccfg.Render(want) {
+				t.Fatalf("config differs from the live settings plus the row:\n%s", got)
+			}
+		})
+	}
+}
+
 // A live allowlist scoped to a host that does not read back (here: upper
 // case, in the older single-host form) stays scoped, to this host. Read as
 // path-only, it would let every tenant vhost skip AppSec on the panel paths.
@@ -163,7 +189,7 @@ func TestOperatorApply_NoAppsecConfigNotCreated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Changed || !res.Reloaded || readString(t, before) != appseccfg.RenderOperatorBeforeFile(rows, nil) {
+	if !res.Changed || !res.Reloaded || readString(t, before) != appseccfg.RenderOperatorBeforeFile(rows, nil, appseccfg.LocalVhostNames()) {
 		t.Fatalf("want only the body guard written and reloaded, got %+v", res)
 	}
 	if _, err := os.Stat(appsecRulePath); !errors.Is(err, os.ErrNotExist) {

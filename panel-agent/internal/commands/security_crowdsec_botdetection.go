@@ -197,6 +197,7 @@ func renderJabaliAppsecWith(geoMode string, countries []string, botMode, botScop
 		BotDetection:   botMode,
 		BotScope:       botScope,
 		RuleExclusions: rules,
+		VhostNames:     appseccfg.LocalVhostNames(),
 	})
 }
 
@@ -387,6 +388,7 @@ func botExemptOpts(scope string) appseccfg.Opts {
 		BotExemptHosts:    exemptHosts,
 		BotIncludeHosts:   includeHosts,
 		BotPathExclusions: pathExclusions,
+		VhostNames:        appseccfg.LocalVhostNames(),
 	}
 }
 

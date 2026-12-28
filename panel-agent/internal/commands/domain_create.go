@@ -432,6 +432,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # bypass — so a member/paywall page or the wrong i18n/device variant is
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
+        set $jabali_qs_nostore 0;
         if ($http_cookie = "") { set $jabali_skip 0; }
         # The old form backtracked exponentially with many tracking cookies; PCRE's match limit then returned 500.
         if ($http_cookie ~* "^(?>\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*(?:;|$))+\s*$") { set $jabali_skip 0; }
@@ -449,7 +450,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }{{end}}
+        # A repeated allowlisted name bypasses the cache.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
         # this domain (union of every cached install's prefix); other (non-WP,
@@ -462,13 +466,15 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         if ($jabali_cache_path !~ "^{{.CacheGate}}(/|$)") { set $jabali_skip 1; }
 {{ end }}        fastcgi_cache {{.CacheKeyZone}};
         # Gitea #610: path-only key (no query) so tracking-param variants
-        # collapse onto one entry. Safe because only empty/tracking-only queries
-        # reach caching (others bypass via $jabali_qs_kind above).
+        # collapse onto one entry. Only empty/tracking-only queries reach caching
+        # (others bypass via $jabali_qs_kind above); a tracking-only request is
+        # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -482,7 +488,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # GH #637: also skip STORING when the backend opted out via Cache-Control
         # (no-cache/no-store/private). $jabali_upstream_nocache is set by the map
         # in jabali-fastcgi-cache.conf from $upstream_http_cache_control.
-        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache;
+        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache $jabali_qs_nostore;
         fastcgi_cache_use_stale error timeout updating http_500 http_503;
         fastcgi_cache_lock on;
         # Gitea #596: serve the stale copy instantly (~100ms) on expiry and
@@ -543,6 +549,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # bypass — so a member/paywall page or the wrong i18n/device variant is
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
+        set $jabali_qs_nostore 0;
         if ($http_cookie = "") { set $jabali_skip 0; }
         # The old form backtracked exponentially with many tracking cookies; PCRE's match limit then returned 500.
         if ($http_cookie ~* "^(?>\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*(?:;|$))+\s*$") { set $jabali_skip 0; }
@@ -560,7 +567,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }{{end}}
+        # A repeated allowlisted name bypasses the cache.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
         # this domain (union of every cached install's prefix); other (non-WP,
@@ -573,13 +583,15 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         if ($jabali_cache_path !~ "^{{.CacheGate}}(/|$)") { set $jabali_skip 1; }
 {{ end }}        fastcgi_cache {{.CacheKeyZone}};
         # Gitea #610: path-only key (no query) so tracking-param variants
-        # collapse onto one entry. Safe because only empty/tracking-only queries
-        # reach caching (others bypass via $jabali_qs_kind above).
+        # collapse onto one entry. Only empty/tracking-only queries reach caching
+        # (others bypass via $jabali_qs_kind above); a tracking-only request is
+        # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -593,7 +605,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # GH #637: also skip STORING when the backend opted out via Cache-Control
         # (no-cache/no-store/private). $jabali_upstream_nocache is set by the map
         # in jabali-fastcgi-cache.conf from $upstream_http_cache_control.
-        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache;
+        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache $jabali_qs_nostore;
         fastcgi_cache_use_stale error timeout updating http_500 http_503;
         fastcgi_cache_lock on;
         # Gitea #596: serve the stale copy instantly (~100ms) on expiry and
@@ -1234,10 +1246,11 @@ func sanitizeCacheQueryAllowlist(names []string) []string {
 // cacheQueryAllowRegex builds the anchored nginx regex that matches a query
 // string composed ONLY of allowlisted params with NON-EMPTY values, e.g.
 // `^(?:(?:paged|s)=[^&]+)(?:&(?:paged|s)=[^&]+)*$`. The value class is `[^&]+`
-// (non-empty) so it agrees with `if ($arg_<name>)` in the key builder — an
-// empty value (`?paged=`) is treated as dirty and bypasses, never colliding
-// with the base path. "" when no names (feature off). names must already be
-// sanitized (no regex metachars).
+// (non-empty): an empty value (`?paged=`) is treated as dirty and bypasses,
+// never colliding with the base path. Every non-empty value, "0" included, is
+// part of the key (`if ($arg_<name> != "")`), and a repeated name bypasses via a
+// separate per-name check in the template. "" when no names (feature off).
+// names must already be sanitized (no regex metachars).
 func cacheQueryAllowRegex(names []string) string {
 	if len(names) == 0 {
 		return ""

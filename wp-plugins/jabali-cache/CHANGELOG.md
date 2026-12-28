@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [1.3.5] — 2026-12-28
+
+### Fixed
+- Pages requested with a query string are served from the cache but no longer stored.
+
 ## [1.3.4] — 2026-12-12
 
 ### Fixed

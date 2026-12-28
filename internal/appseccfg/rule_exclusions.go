@@ -137,7 +137,7 @@ const namedRestRouteRawQuery = `(?i)(^|&)([+]|%20)*(r|%72)(e|%65)(s|%73)(t|%74)(
 // "/excluded/%2e%2e/other" here) does not match either, as TraversalGuard
 // refuses it for the CRS-id exclusions. Any other "%" left, as in a file named
 // "50%off.pdf", still matches.
-func RenderRuleExclusions(list []Exclusion) string {
+func RenderRuleExclusions(list []Exclusion, vhostNames map[string][]string) string {
 	sorted := sortedExclusions(RuleNameExclusions(list))
 	if len(sorted) == 0 {
 		return ""
@@ -164,7 +164,7 @@ func RenderRuleExclusions(list []Exclusion) string {
 		if note := strings.TrimSpace(e.Note); note != "" {
 			fmt.Fprintf(&b, " # %s\n", note)
 		}
-		filter := `IsInBand == true && req.Host == "` + host + `" && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
+		filter := `IsInBand == true && req.Host == "` + host + `" && ` + vhostExpr(vhostSet(host, vhostNames)) + ` && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
 			`" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")`
 		if uri != "/" {
 			filter += ` && !(req.URL.RawQuery matches "` + namedRestRouteRawQuery + `")`
@@ -315,6 +315,9 @@ func PanelHostFromConfig(body string) (host string, scoped bool) {
 			h = first[1 : len(first)-1]
 		} else if i := strings.LastIndex(line, hostExpr); i >= 0 && strings.HasSuffix(line, `"`) {
 			h = strings.TrimSuffix(line[i+len(hostExpr):], `"`)
+		} else if !strings.Contains(line, "req.Host") && strings.HasSuffix(line, ")") {
+			// path-only with Block Country: `(<paths>) && !(<geo>)`.
+			return "", false
 		} else {
 			return "", true
 		}

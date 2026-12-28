@@ -112,11 +112,16 @@ class Jabali_Cache_Page_Cache {
 			return; // can't tell a current page from a purged one: render normally.
 		}
 		$this->pgen = $gen;
+		$has_query  = self::request_has_query();
 
 		$payload = $this->current( $this->read_payload( $vals[ $this->key ] ) );
 		if ( null !== $payload ) {
 			if ( $this->payload_is_fresh( $payload ) ) {
 				$this->serve( $payload ); // fresh HIT — serve() exits.
+			}
+			// A request with a query string may be served, never stored.
+			if ( $has_query ) {
+				$this->serve( $payload, 'STALE' ); // serve() exits.
 			}
 			// Stale but present (within STALE_WINDOW). Single-flight: the lock
 			// winner regenerates; everyone else serves the stale copy so only ONE
@@ -129,7 +134,11 @@ class Jabali_Cache_Page_Cache {
 			$this->serve( $payload, 'STALE' ); // serve() exits.
 		}
 
-		// Hard miss (no copy at all). Try to be the single generator.
+		// Hard miss: a request with a query string renders normally and stores nothing.
+		if ( $has_query ) {
+			return;
+		}
+		// Try to be the single generator.
 		if ( $this->acquire_regen_lock() ) {
 			$this->store = true;
 			ob_start( array( $this, 'on_flush' ) );
@@ -146,6 +155,13 @@ class Jabali_Cache_Page_Cache {
 		}
 		$this->store = true;
 		ob_start( array( $this, 'on_flush' ) );
+	}
+
+	/** @return bool whether the request URI carries a non-empty query string. */
+	private static function request_has_query() {
+		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '/'; // phpcs:ignore
+		$qpos = strpos( $uri, '?' );
+		return false !== $qpos && '' !== substr( $uri, $qpos + 1 );
 	}
 
 	/**
@@ -324,7 +340,7 @@ class Jabali_Cache_Page_Cache {
 	 * @return string
 	 */
 	public function on_flush( $body, $phase = 0 ) {
-		if ( ! $this->store || '' === $this->key ) {
+		if ( ! $this->store || '' === $this->key || self::request_has_query() ) {
 			return $body;
 		}
 		// Only cache the final, complete buffer.
