@@ -20123,15 +20123,19 @@ install_cloudflare_realip() {
   cf_v4="$(curl -fsSL --max-time 10 https://www.cloudflare.com/ips-v4 2>/dev/null || true)"
   cf_v6="$(curl -fsSL --max-time 10 https://www.cloudflare.com/ips-v6 2>/dev/null || true)"
 
-  # Hard-coded fallback — current as of 2026-Q2. Used if both fetches
-  # failed (offline install / CF outage). Operator can re-run
-  # `jabali update` later to pull the live list.
+  # Hard-coded fallback — current as of 2026-Q2. Used if a fetch failed
+  # (offline install / CF outage), or when the lists are unusable and no
+  # file exists yet. Operator can re-run `jabali update` later to pull the
+  # live list.
+  local fb_v4 fb_v6 conf_file=/etc/nginx/conf.d/jabali-cloudflare-realip.conf
+  fb_v4=$'173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22'
+  fb_v6=$'2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32'
   if [[ -z "$cf_v4" ]]; then
-    cf_v4=$'173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22'
+    cf_v4="$fb_v4"
     _warn "cloudflare ips-v4 fetch failed; using 2026-Q2 fallback ranges"
   fi
   if [[ -z "$cf_v6" ]]; then
-    cf_v6=$'2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32'
+    cf_v6="$fb_v6"
     _warn "cloudflare ips-v6 fetch failed; using 2026-Q2 fallback ranges"
   fi
 
@@ -20155,13 +20159,19 @@ install_cloudflare_realip() {
   v4_count="$(printf '%s\n' "$cf_v4_clean" | grep -c . || true)"
   v6_count="$(printf '%s\n' "$cf_v6_clean" | grep -c . || true)"
   if [[ "$v4_count" -lt 5 || "$v6_count" -lt 3 ]]; then
-    _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — keeping the existing real-IP config"
-    return 0
+    if [[ -f "$conf_file" ]]; then
+      _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — keeping the existing real-IP config"
+      return 0
+    fi
+    # Fresh install: no file to keep, and none would leave every proxied
+    # visitor attributed to the edge IP. The built-in ranges are trusted text.
+    _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — using the built-in fallback ranges"
+    cf_v4_clean="$fb_v4"
+    cf_v6_clean="$fb_v6"
   fi
   cf_v4="$cf_v4_clean"
   cf_v6="$cf_v6_clean"
 
-  local conf_file=/etc/nginx/conf.d/jabali-cloudflare-realip.conf
   local tmp
   tmp="$(mktemp --tmpdir jabali-cf-realip.XXXXXX)"
   {
@@ -21598,6 +21608,14 @@ main() {
   # default vhost are already in place; runs BEFORE write_systemd_unit so
   # nginx -t doesn't have to wait on panel-api startup.
   install_nginx_panel_vhost
+  # Cloudflare real-IP rewrite. Once the nginx config is complete so the
+  # `nginx -t` inside it passes (it removes its file when the test fails and
+  # none existed). Before this ran only from `jabali update`, so a host that
+  # was installed and never updated logged every proxied visitor as the
+  # Cloudflare edge IP.
+  if declare -f install_cloudflare_realip >/dev/null 2>&1; then
+    install_cloudflare_realip
+  fi
   write_agent_systemd_unit
   install_wp_purge_spool
   write_systemd_unit
