@@ -306,7 +306,7 @@ func (h *domainPHPSettingsHandler) resolvePoolDefaults(ctx context.Context, pool
 	// way PHP reads it and reported the way ini_get does ("1" / "") so the page
 	// reads every flag the same way (GH #1701 Slice 2).
 	if h.cfg.PoolIniOverrides != nil {
-		if ovs, err := h.cfg.PoolIniOverrides.ListByPool(ctx, pool.ID); err == nil {
+		if ovs, err := phppoolops.ListEffective(ctx, h.cfg.PoolIniOverrides, pool.ID); err == nil {
 			for i := range ovs {
 				if _, tracked := out[ovs[i].Directive]; !tracked {
 					continue

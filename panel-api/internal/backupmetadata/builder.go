@@ -59,9 +59,11 @@ type Deps struct {
 	SSLCerts       repository.SSLCertificateRepository
 	PHPPools       repository.PHPPoolRepository
 	PHPPoolIni     repository.PHPPoolIniOverrideRepository
-	Forwarders     repository.EmailForwarderRepository
-	Autoresponders repository.EmailAutoresponderRepository
-	MailboxShares  repository.MailboxShareRepository
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+	Forwarders           repository.EmailForwarderRepository
+	Autoresponders       repository.EmailAutoresponderRepository
+	MailboxShares        repository.MailboxShareRepository
 	// TrustedSenders are the senders each mailbox trusts (GH #2017).
 	TrustedSenders repository.MailboxTrustedSenderRepository
 	DNSSECKeys     repository.DNSSECKeyRepository
@@ -374,6 +376,20 @@ func Build(ctx context.Context, user *models.User, d Deps) *internalbackup.Accou
 								CreatedAt: timeRFC(o.CreatedAt),
 							})
 					}
+				}
+			}
+			if d.PHPPoolTenantOpcache != nil {
+				if rows, terr := d.PHPPoolTenantOpcache.ListByPool(ctx, pool.ID); terr == nil {
+					for _, o := range rows {
+						poolRow.TenantOpcache = append(poolRow.TenantOpcache,
+							internalbackup.MetadataPHPPoolIniOverride{
+								ID: o.ID, Directive: o.Directive,
+								Value: o.Value, Kind: o.Kind,
+								CreatedAt: timeRFC(o.CreatedAt),
+							})
+					}
+				} else {
+					d.warn("metadata: list tenant opcache", terr, "pool_id", pool.ID)
 				}
 			}
 			m.PHPPools = append(m.PHPPools, poolRow)

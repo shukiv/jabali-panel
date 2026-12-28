@@ -30,7 +30,7 @@ func phpPoolReconcileDeps() phppoolops.ReconcileDeps {
 	return phppoolops.ReconcileDeps{
 		Agent:     sharedAgent,
 		Users:     repository.NewUserRepository(sharedDB),
-		Overrides: repository.NewPHPPoolIniOverrideRepository(sharedDB),
+		Overrides: layeredPHPPoolOverrides(),
 		// GH #2680: a dedicated master's CPU cap comes from the effective quota.
 		LimitOverrides: repository.NewUserLimitOverrideRepository(sharedDB),
 		Pools:          repository.NewPHPPoolRepository(sharedDB),
@@ -361,4 +361,13 @@ func newPHPPoolIniRemoveCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// layeredPHPPoolOverrides is the pool INI repository with the tenant's OPcache
+// layer merged in for the pool apply (GH #2964). The `ini` subcommands that
+// list, add, update and remove rows use the administrator's layer on purpose.
+func layeredPHPPoolOverrides() repository.PHPPoolIniOverrideRepository {
+	return phppoolops.NewLayeredOverrides(
+		repository.NewPHPPoolIniOverrideRepository(sharedDB),
+		repository.NewPHPPoolTenantOpcacheRepository(sharedDB))
 }

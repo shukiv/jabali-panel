@@ -131,8 +131,10 @@ type Deps struct {
 	UserAPITokens       repository.UserAPITokenRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	PHPPerformanceModes repository.PHPPerformanceModeRepository
-	WordPressInstalls   repository.WordPressInstallRepository
+	// PHPPoolTenantOpcache is the tenant layer of the OPcache form (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+	PHPPerformanceModes  repository.PHPPerformanceModeRepository
+	WordPressInstalls    repository.WordPressInstallRepository
 	// ManagedIPs is the M24 IP-pool repo. NewWithDeps registers
 	// /admin/ips + /user/ips + /internal/agent/managed-ips when set;
 	// nil keeps the routes off (lets existing test harnesses pass).
@@ -1773,12 +1775,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			// resize the shared worker pool. Per-domain PHP *version* binding
 			// stays user-facing via RegisterDomainPHPPoolRoutes below.
 			api.RegisterPHPPoolRoutes(v1.Group("", middleware.RequireAdmin()), api.PHPPoolHandlerConfig{
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Users:               deps.Users,
-				Agent:               deps.Agent,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Users:                deps.Users,
+				Agent:                deps.Agent,
 			})
 		}
 		if deps.PHPPerformanceModes != nil {
@@ -1788,14 +1791,15 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.PHPPools != nil && deps.Packages != nil && deps.PHPPerformanceModes != nil {
 			api.RegisterPHPUserTuningRoutes(v1, api.PHPUserTuningHandlerConfig{
-				Agent:               deps.Agent,
-				Users:               deps.Users,
-				Packages:            deps.Packages,
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Modes:               deps.PHPPerformanceModes,
+				Agent:                deps.Agent,
+				Users:                deps.Users,
+				Packages:             deps.Packages,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Modes:                deps.PHPPerformanceModes,
 			})
 			// GH #1332 item 16: per-(user,version) opt-in extra extensions.
 			api.RegisterPHPPoolExtensionsRoutes(v1, api.PHPPoolExtensionsHandlerConfig{

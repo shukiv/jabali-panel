@@ -69,6 +69,7 @@ func fakesFor(w *World) map[reflect.Type]any {
 		reflect.TypeFor[repository.PHPPerformanceModeRepository]():        &fakePHPPerformanceModeRepository{w},
 		reflect.TypeFor[repository.PHPPoolIniOverrideRepository]():        &fakePHPPoolIniOverrideRepository{w},
 		reflect.TypeFor[repository.PHPPoolRepository]():                   &fakePHPPoolRepository{w},
+		reflect.TypeFor[repository.PHPPoolTenantOpcacheRepository]():      &fakePHPPoolTenantOpcacheRepository{w},
 		reflect.TypeFor[repository.PackageRepository]():                   &fakePackageRepository{w},
 		reflect.TypeFor[repository.PageTemplateRepository]():              &fakePageTemplateRepository{w},
 		reflect.TypeFor[repository.PanelCertificateRepository]():          &fakePanelCertificateRepository{w},
@@ -3031,6 +3032,25 @@ func (f *fakePHPPoolRepository) SetStatus(a0 context.Context, a1 string, a2 stri
 
 func (f *fakePHPPoolRepository) Update(a0 context.Context, a1 *models.PHPPool) (r0 error) {
 	f.w.call("PHPPoolRepository", "Update", []string{"ctx", "p"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+type fakePHPPoolTenantOpcacheRepository struct{ w *World }
+
+var _ repository.PHPPoolTenantOpcacheRepository = (*fakePHPPoolTenantOpcacheRepository)(nil)
+
+func (f *fakePHPPoolTenantOpcacheRepository) Delete(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("PHPPoolTenantOpcacheRepository", "Delete", []string{"ctx", "poolID", "directive"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakePHPPoolTenantOpcacheRepository) ListByPool(a0 context.Context, a1 string) (r0 []models.PHPPoolTenantOpcache, r1 error) {
+	f.w.call("PHPPoolTenantOpcacheRepository", "ListByPool", []string{"ctx", "poolID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakePHPPoolTenantOpcacheRepository) Upsert(a0 context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	f.w.call("PHPPoolTenantOpcacheRepository", "Upsert", []string{"ctx", "poolID", "directive", "value", "kind"}, []any{a0, a1, a2, a3, a4}, []any{&r0})
 	return
 }
 

@@ -2407,7 +2407,7 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 	// pool with no overrides. A nil repo (unwired) leaves the keys off, which
 	// the agent treats as "no overrides" — matching the prior behaviour.
 	if r.phpPoolIniOverrides != nil {
-		overrides, oerr := r.phpPoolIniOverrides.ListByPool(ctx, pool.ID)
+		overrides, oerr := phppoolops.ListEffective(ctx, r.phpPoolIniOverrides, pool.ID)
 		if oerr != nil {
 			errMsg := fmt.Sprintf("list ini overrides: %v", oerr)
 			r.log.Error("failed to list PHP pool ini overrides", "pool_id", pool.ID, "err", oerr)

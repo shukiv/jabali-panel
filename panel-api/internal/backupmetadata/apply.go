@@ -200,6 +200,7 @@ func Apply(ctx context.Context, m *internalbackup.AccountMetadata, d Deps) Apply
 			poolIDs[p.ID] = p.ID
 			r.PHPPools++
 			restorePoolIni(ctx, d, &r, p.ID, p.IniOverrides)
+			restorePoolTenantOpcache(ctx, d, &r, p.ID, p.TenantOpcache)
 		}
 	}
 
@@ -1724,6 +1725,49 @@ func restorePoolIni(ctx context.Context, d Deps, r *ApplyResult, poolID string, 
 			continue
 		}
 		have[o.Directive] = ov
+		r.PHPPoolIni++
+		changed = true
+	}
+	return changed
+}
+
+// restorePoolTenantOpcache restores the tenant's OPcache layer (GH #2964) and
+// reports whether it changed any. Only the form's own directives come back, each
+// through the same check the form runs; a row the pool already has keeps its
+// value unless OverwriteRows gives it the backup's. A backup made before the
+// layer existed has none, and nothing happens.
+func restorePoolTenantOpcache(ctx context.Context, d Deps, r *ApplyResult, poolID string, rows []internalbackup.MetadataPHPPoolIniOverride) bool {
+	if d.PHPPoolTenantOpcache == nil || len(rows) == 0 {
+		return false
+	}
+	current, err := d.PHPPoolTenantOpcache.ListByPool(ctx, poolID)
+	if err != nil {
+		r.Errors = append(r.Errors, fmt.Sprintf("php_pool %s: list tenant opcache: %v", poolID, err))
+		return false
+	}
+	have := make(map[string]models.PHPPoolTenantOpcache, len(current))
+	for _, c := range current {
+		have[c.Directive] = c
+	}
+	changed := false
+	for _, o := range rows {
+		if !phppoolops.IsTenantOpcacheDirective(o.Directive) {
+			r.Skipped++
+			continue
+		}
+		kind, value, problem := phppoolops.ValidIniOverride(o.Directive, o.Kind, o.Value)
+		if problem != "" {
+			r.Errors = append(r.Errors, fmt.Sprintf("php_pool_tenant_opcache %s: not restored: %s", o.ID, problem))
+			continue
+		}
+		if cur, ok := have[o.Directive]; ok && (!d.OverwriteRows || (cur.Value == value && cur.Kind == kind)) {
+			r.Skipped++
+			continue
+		}
+		if err := d.PHPPoolTenantOpcache.Upsert(ctx, poolID, o.Directive, value, kind); err != nil {
+			r.Errors = append(r.Errors, fmt.Sprintf("php_pool_tenant_opcache %s: %v", o.ID, err))
+			continue
+		}
 		r.PHPPoolIni++
 		changed = true
 	}

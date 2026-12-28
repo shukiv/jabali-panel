@@ -47,6 +47,9 @@ func resolvePMTuning(mode string, maxChildren uint32, start, minSpare, maxSpare,
 type PHPPoolHandlerConfig struct {
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964). Optional;
+	// the override list shows it so the administrator sees what the tenant chose.
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
 	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
 	LimitOverrides repository.UserLimitOverrideRepository
 	Domains        repository.DomainRepository
@@ -630,9 +633,25 @@ func (h *phpPoolHandler) listIniOverrides(c *gin.Context) {
 		return
 	}
 
+	// GH #2964: the rows above are the administrator's layer; the tenant's
+	// OPcache choices ride along, read-only.
+	tenantOpcache := []models.PHPPoolTenantOpcache{}
+	if h.cfg.PHPPoolTenantOpcache != nil {
+		rows, terr := h.cfg.PHPPoolTenantOpcache.ListByPool(ctx, poolID)
+		if terr != nil {
+			slog.ErrorContext(ctx, "failed to list tenant opcache", "error", terr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if rows != nil {
+			tenantOpcache = rows
+		}
+	}
+
 	total := int64(len(overrides))
 	c.JSON(http.StatusOK, gin.H{
-		"data": overrides,
+		"data":           overrides,
+		"tenant_opcache": tenantOpcache,
 		"meta": gin.H{
 			"total":  total,
 			"page":   page,
