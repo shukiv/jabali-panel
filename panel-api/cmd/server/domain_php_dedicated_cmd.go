@@ -35,7 +35,7 @@ func domainPHPDedicatedSubcommands() []*cobra.Command {
 func dedicatedCLIDeps() phppoolops.ReconcileDeps {
 	return phppoolops.ReconcileDeps{
 		Users:          repository.NewUserRepository(sharedDB),
-		Overrides:      repository.NewPHPPoolIniOverrideRepository(sharedDB),
+		Overrides:      layeredPHPPoolOverrides(),
 		Pools:          repository.NewPHPPoolRepository(sharedDB),
 		Packages:       repository.NewPackageRepository(sharedDB),
 		Domains:        domainRepoFromDB(),

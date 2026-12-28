@@ -131,8 +131,10 @@ type Deps struct {
 	UserAPITokens       repository.UserAPITokenRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	PHPPerformanceModes repository.PHPPerformanceModeRepository
-	WordPressInstalls   repository.WordPressInstallRepository
+	// PHPPoolTenantOpcache is the tenant layer of the OPcache form (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+	PHPPerformanceModes  repository.PHPPerformanceModeRepository
+	WordPressInstalls    repository.WordPressInstallRepository
 	// ManagedIPs is the M24 IP-pool repo. NewWithDeps registers
 	// /admin/ips + /user/ips + /internal/agent/managed-ips when set;
 	// nil keeps the routes off (lets existing test harnesses pass).
@@ -1640,18 +1642,20 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// repos to rebuild them. Wire the full set (matches the scheduler
 				// and the CLI restore Deps) so manual backup bundles are complete
 				// and UI restores can reconstruct panel state.
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				FtpAccounts:    deps.FtpAccounts,
-				LimitOverrides: deps.LimitOverrides,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				FtpAccounts:          deps.FtpAccounts,
+				LimitOverrides:       deps.LimitOverrides,
 				// JAB-359: the last two schema-v2 sections; without them the admin
 				// manual backup bundle omitted egress policies/requests.
 				EgressPolicies: deps.UserEgressPolicies,
@@ -1690,19 +1694,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// as the admin handler — a tenant's manual backup produced an
 				// incomplete bundle. Wire the full metadata repo set the builder
 				// consumes (matches BackupHandlerConfig + the scheduler).
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				LimitOverrides: deps.LimitOverrides,
-				EgressPolicies: deps.UserEgressPolicies,
-				EgressRequests: deps.UserEgressRequests,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				LimitOverrides:       deps.LimitOverrides,
+				EgressPolicies:       deps.UserEgressPolicies,
+				EgressRequests:       deps.UserEgressRequests,
 				// GH #454 Step 4: tenant scheduled-backup card. Schedules +
 				// Settings (the admin-owned cron time) gate the /me/backup-schedule
 				// routes; absent, the card's endpoints simply aren't mounted.
@@ -1773,12 +1779,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			// resize the shared worker pool. Per-domain PHP *version* binding
 			// stays user-facing via RegisterDomainPHPPoolRoutes below.
 			api.RegisterPHPPoolRoutes(v1.Group("", middleware.RequireAdmin()), api.PHPPoolHandlerConfig{
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Users:               deps.Users,
-				Agent:               deps.Agent,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Users:                deps.Users,
+				Agent:                deps.Agent,
 			})
 		}
 		if deps.PHPPerformanceModes != nil {
@@ -1788,14 +1795,15 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.PHPPools != nil && deps.Packages != nil && deps.PHPPerformanceModes != nil {
 			api.RegisterPHPUserTuningRoutes(v1, api.PHPUserTuningHandlerConfig{
-				Agent:               deps.Agent,
-				Users:               deps.Users,
-				Packages:            deps.Packages,
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Modes:               deps.PHPPerformanceModes,
+				Agent:                deps.Agent,
+				Users:                deps.Users,
+				Packages:             deps.Packages,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Modes:                deps.PHPPerformanceModes,
 			})
 			// GH #1332 item 16: per-(user,version) opt-in extra extensions.
 			api.RegisterPHPPoolExtensionsRoutes(v1, api.PHPPoolExtensionsHandlerConfig{

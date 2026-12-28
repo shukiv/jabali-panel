@@ -44,6 +44,8 @@ type PHPUserTuningHandlerConfig struct {
 	Packages            repository.PackageRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
+	// PHPPoolTenantOpcache is the tenant layer of the OPcache form (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
 	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
 	LimitOverrides repository.UserLimitOverrideRepository
 	// Domains lists the owner's domains: a pool apply sends their sites (GH #2680).

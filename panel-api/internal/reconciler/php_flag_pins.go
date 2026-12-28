@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 )
 
 // phpFlagPinParams returns the domain.create params for the three PHP flags
@@ -60,7 +61,7 @@ func (r *Reconciler) phpFlagPinParams(ctx context.Context, domain *models.Domain
 		out["php_flags_inherit_unknown"] = true
 	default:
 		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		ovs, err := r.phpPoolIniOverrides.ListByPool(lctx, poolID)
+		ovs, err := phppoolops.ListEffective(lctx, r.phpPoolIniOverrides, poolID)
 		cancel()
 		if err != nil {
 			r.log.Warn("php flag pins: pool ini overrides unreadable; pinning only the domain's own values",

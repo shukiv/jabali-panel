@@ -72,9 +72,13 @@ type BackupHandlerConfig struct {
 	// when building the per-user metadata bundle so disaster recovery
 	// can rebuild full panel state. Each is optional; missing repos
 	// log + skip the corresponding section.
-	SSLCerts       repository.SSLCertificateRepository
-	PHPPools       repository.PHPPoolRepository
-	PHPPoolIni     repository.PHPPoolIniOverrideRepository
+	SSLCerts   repository.SSLCertificateRepository
+	PHPPools   repository.PHPPoolRepository
+	PHPPoolIni repository.PHPPoolIniOverrideRepository
+
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+
 	Forwarders     repository.EmailForwarderRepository
 	Autoresponders repository.EmailAutoresponderRepository
 	MailboxShares  repository.MailboxShareRepository
@@ -1588,19 +1592,21 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		SSLCerts:       h.cfg.SSLCerts,
 		PHPPools:       h.cfg.PHPPools,
 		PHPPoolIni:     h.cfg.PHPPoolIni,
-		SSHKeys:        h.cfg.SSHKeys,
-		CronJobs:       h.cfg.CronJobs,
-		FtpAccounts:    h.cfg.FtpAccounts,
-		Mailboxes:      h.cfg.Mailboxes,
-		Forwarders:     h.cfg.Forwarders,
-		Autoresponders: h.cfg.Autoresponders,
-		MailboxShares:  h.cfg.MailboxShares,
-		TrustedSenders: h.cfg.TrustedSenders,
-		DNSZones:       h.cfg.DNSZones,
-		DNSRecords:     h.cfg.DNSRecords,
-		KratosClient:   h.cfg.KratosClient,
-		Packages:       h.cfg.Packages, // a pool from an uploaded file keeps to the package cap (GH #1993)
-		Agent:          h.cfg.Agent,    // push restored forwarders to Stalwart (GH #1795)
+
+		PHPPoolTenantOpcache: h.cfg.PHPPoolTenantOpcache,
+		SSHKeys:              h.cfg.SSHKeys,
+		CronJobs:             h.cfg.CronJobs,
+		FtpAccounts:          h.cfg.FtpAccounts,
+		Mailboxes:            h.cfg.Mailboxes,
+		Forwarders:           h.cfg.Forwarders,
+		Autoresponders:       h.cfg.Autoresponders,
+		MailboxShares:        h.cfg.MailboxShares,
+		TrustedSenders:       h.cfg.TrustedSenders,
+		DNSZones:             h.cfg.DNSZones,
+		DNSRecords:           h.cfg.DNSRecords,
+		KratosClient:         h.cfg.KratosClient,
+		Packages:             h.cfg.Packages, // a pool from an uploaded file keeps to the package cap (GH #1993)
+		Agent:                h.cfg.Agent,    // push restored forwarders to Stalwart (GH #1795)
 		// The default package, for an account whose backup package is a
 		// reseller's or is gone; the audit row records that fallback.
 		ServerSettings: h.cfg.ServerSettings,
@@ -1678,7 +1684,7 @@ func (cfg BackupHandlerConfig) metadataDeps() backupmetadata.Deps {
 	return backupmetadata.Deps{
 		Databases: cfg.Databases, DatabaseUsers: cfg.DatabaseUsers, DatabaseGrants: cfg.DatabaseGrants,
 		Domains: cfg.Domains, Mailboxes: cfg.Mailboxes, AppInstalls: cfg.AppInstalls, DockerApps: cfg.DockerApps,
-		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
+		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni, PHPPoolTenantOpcache: cfg.PHPPoolTenantOpcache,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
@@ -1714,9 +1720,13 @@ type MeBackupsHandlerConfig struct {
 	// self-service restore comes back without them.
 	DockerApps repository.DockerAppRepository
 
-	SSLCerts       repository.SSLCertificateRepository
-	PHPPools       repository.PHPPoolRepository
-	PHPPoolIni     repository.PHPPoolIniOverrideRepository
+	SSLCerts   repository.SSLCertificateRepository
+	PHPPools   repository.PHPPoolRepository
+	PHPPoolIni repository.PHPPoolIniOverrideRepository
+
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+
 	Forwarders     repository.EmailForwarderRepository
 	Autoresponders repository.EmailAutoresponderRepository
 	MailboxShares  repository.MailboxShareRepository
@@ -1772,7 +1782,7 @@ func (cfg MeBackupsHandlerConfig) metadataDeps() backupmetadata.Deps {
 	return backupmetadata.Deps{
 		Databases: cfg.Databases, DatabaseUsers: cfg.DatabaseUsers, DatabaseGrants: cfg.DatabaseGrants,
 		Domains: cfg.Domains, Mailboxes: cfg.Mailboxes, AppInstalls: cfg.AppInstalls, DockerApps: cfg.DockerApps,
-		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
+		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni, PHPPoolTenantOpcache: cfg.PHPPoolTenantOpcache,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,

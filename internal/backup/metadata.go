@@ -297,6 +297,9 @@ type MetadataPHPPool struct {
 	Status                    string                       `json:"status"`
 	CreatedAt                 string                       `json:"created_at,omitempty"`
 	IniOverrides              []MetadataPHPPoolIniOverride `json:"ini_overrides,omitempty"`
+	// TenantOpcache is the tenant's OPcache layer (GH #2964); IniOverrides
+	// stays the administrator's. A backup made before it has none.
+	TenantOpcache []MetadataPHPPoolIniOverride `json:"tenant_opcache,omitempty"`
 }
 
 // MetadataPHPPoolIniOverride mirrors models.PHPPoolIniOverride.

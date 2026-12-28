@@ -317,7 +317,7 @@ func poolApplyBase(ctx context.Context, deps ReconcileDeps, pool models.PHPPool)
 		return nil, "", false, 0, err
 	}
 
-	overridesList, err := deps.Overrides.ListByPool(ctx, pool.ID)
+	overridesList, err := ListEffective(ctx, deps.Overrides, pool.ID)
 	if err != nil {
 		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: list overrides", "error", err, "pool_id", pool.ID)
 		return nil, "", false, 0, err

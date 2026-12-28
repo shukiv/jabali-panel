@@ -13,17 +13,19 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 )
 
 // statefulOverrideRepo is an in-memory PHPPoolIniOverride store so the opcache
 // mapping can be verified via readback (the shared no-op mock can't).
 type statefulOverrideRepo struct {
-	rows map[string]*models.PHPPoolIniOverride // id -> row
-	seq  int
+	rows   map[string]*models.PHPPoolIniOverride // id -> row
+	seq    int
+	tenant *statefulTenantOpcacheRepo // the tenant layer of the same pools
 }
 
 func newStatefulOverrideRepo() *statefulOverrideRepo {
-	return &statefulOverrideRepo{rows: map[string]*models.PHPPoolIniOverride{}}
+	return &statefulOverrideRepo{rows: map[string]*models.PHPPoolIniOverride{}, tenant: newStatefulTenantOpcacheRepo()}
 }
 func (r *statefulOverrideRepo) Create(_ context.Context, o *models.PHPPoolIniOverride) error {
 	r.seq++
@@ -63,7 +65,20 @@ func (r *statefulOverrideRepo) byDirective(poolID, dir string) (models.PHPPoolIn
 	return models.PHPPoolIniOverride{}, false
 }
 
+// tenantRow is the tenant layer's row for a directive.
+func (r *statefulOverrideRepo) tenantRow(poolID, dir string) (models.PHPPoolIniOverride, bool) {
+	return r.tenant.row(poolID, dir)
+}
+
 func setupOpcacheRouter(t *testing.T, ov *statefulOverrideRepo, calls *[]string) *gin.Engine {
+	t.Helper()
+	return setupOpcacheRouterLayers(t, ov, ov.tenant, calls, nil)
+}
+
+// setupOpcacheRouterLayers is setupOpcacheRouter with the tenant layer given and
+// a hook on every agent call. The pool repository the server runs with merges
+// the two layers, so the layered one is used here too.
+func setupOpcacheRouterLayers(t *testing.T, ov *statefulOverrideRepo, tn *statefulTenantOpcacheRepo, calls *[]string, onCall func(cmd string, params any)) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -75,9 +90,12 @@ func setupOpcacheRouter(t *testing.T, ov *statefulOverrideRepo, calls *[]string)
 	pr := newMockPHPPoolRepo()
 	pr.Create(context.Background(), &models.PHPPool{ID: "p1", UserID: "u1", PHPVersion: "8.4"})
 	RegisterPHPUserTuningRoutes(r.Group("/api/v1"), PHPUserTuningHandlerConfig{
-		Agent: &mockAgent{callFn: func(_ context.Context, cmd string, _ any) (json.RawMessage, error) {
+		Agent: &mockAgent{callFn: func(_ context.Context, cmd string, params any) (json.RawMessage, error) {
 			if calls != nil {
 				*calls = append(*calls, cmd)
+			}
+			if onCall != nil {
+				onCall(cmd, params)
 			}
 			if cmd == "php.version.list" {
 				return json.RawMessage(`{"versions":["8.4"]}`), nil
@@ -85,7 +103,7 @@ func setupOpcacheRouter(t *testing.T, ov *statefulOverrideRepo, calls *[]string)
 			return json.RawMessage(`{}`), nil
 		}},
 		Users: users, Packages: packages, PHPPools: pr,
-		PHPPoolIniOverrides: ov, Modes: mockModesRepo{},
+		PHPPoolIniOverrides: phppoolops.NewLayeredOverrides(ov, tn), PHPPoolTenantOpcache: tn, Modes: mockModesRepo{},
 	})
 	return r
 }
@@ -109,16 +127,16 @@ func TestOpcache_SetMapsDirectivesAndRestarts(t *testing.T) {
 		t.Fatalf("want 200, got %d: %s", w.Code, w.Body.String())
 	}
 	// Directive rows written correctly.
-	if o, ok := ov.byDirective("p1", dirOpcacheEnable); !ok || o.Kind != "flag" || o.Value != "off" {
+	if o, ok := ov.tenantRow("p1", dirOpcacheEnable); !ok || o.Kind != "flag" || o.Value != "off" {
 		t.Errorf("opcache.enable: %+v ok=%v", o, ok)
 	}
-	if o, ok := ov.byDirective("p1", dirOpcacheJit); !ok || o.Value != "tracing" {
+	if o, ok := ov.tenantRow("p1", dirOpcacheJit); !ok || o.Value != "tracing" {
 		t.Errorf("opcache.jit: %+v ok=%v", o, ok)
 	}
-	if o, ok := ov.byDirective("p1", dirOpcacheJitBufferSize); !ok || o.Value != "64M" {
+	if o, ok := ov.tenantRow("p1", dirOpcacheJitBufferSize); !ok || o.Value != "64M" {
 		t.Errorf("opcache.jit_buffer_size: %+v ok=%v", o, ok)
 	}
-	if o, ok := ov.byDirective("p1", dirOpcacheMemory); !ok || o.Value != "128" {
+	if o, ok := ov.tenantRow("p1", dirOpcacheMemory); !ok || o.Value != "128" {
 		t.Errorf("opcache.memory_consumption: %+v ok=%v", o, ok)
 	}
 	// The master restart (php.opcache.reset) must be chained after the apply so
@@ -158,7 +176,7 @@ func TestOpcache_GetReadsMemoryWithSuffix(t *testing.T) {
 	if w := putOpcache(t, r, w.Body.String()); w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	if o, ok := ov.byDirective("p1", dirOpcacheMemory); !ok || o.Value != "384" {
+	if o, ok := ov.tenantRow("p1", dirOpcacheMemory); !ok || o.Value != "384" {
 		t.Errorf("after an unchanged save: %+v ok=%v, want 384", o, ok)
 	}
 }
@@ -206,14 +224,14 @@ func TestOpcache_UnsetFieldDeletesOverride(t *testing.T) {
 	if w := putOpcache(t, r, `{"php_version":"8.4","enable":false}`); w.Code != http.StatusOK {
 		t.Fatalf("set: %d", w.Code)
 	}
-	if _, ok := ov.byDirective("p1", dirOpcacheEnable); !ok {
+	if _, ok := ov.tenantRow("p1", dirOpcacheEnable); !ok {
 		t.Fatal("expected opcache.enable row after set")
 	}
 	// A PUT without enable clears it back to server default.
 	if w := putOpcache(t, r, `{"php_version":"8.4"}`); w.Code != http.StatusOK {
 		t.Fatalf("clear: %d", w.Code)
 	}
-	if _, ok := ov.byDirective("p1", dirOpcacheEnable); ok {
+	if _, ok := ov.tenantRow("p1", dirOpcacheEnable); ok {
 		t.Error("opcache.enable override must be deleted when field omitted")
 	}
 }

@@ -85,9 +85,13 @@ type Deps struct {
 	// Schema-v2 metadata producer fan-out — every nullable repo here is
 	// queried by buildScheduleMetadata so scheduled backups carry the
 	// same per-user state as manual admin / self-shell jobs.
-	SSLCerts       repository.SSLCertificateRepository
-	PHPPools       repository.PHPPoolRepository
-	PHPPoolIni     repository.PHPPoolIniOverrideRepository
+	SSLCerts   repository.SSLCertificateRepository
+	PHPPools   repository.PHPPoolRepository
+	PHPPoolIni repository.PHPPoolIniOverrideRepository
+
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+
 	Forwarders     repository.EmailForwarderRepository
 	Autoresponders repository.EmailAutoresponderRepository
 	MailboxShares  repository.MailboxShareRepository
@@ -1045,16 +1049,18 @@ func scheduleMetaDeps(deps Deps, logger *slog.Logger) backupmetadata.Deps {
 		SSLCerts:       deps.SSLCerts,
 		PHPPools:       deps.PHPPools,
 		PHPPoolIni:     deps.PHPPoolIni,
-		Forwarders:     deps.Forwarders,
-		Autoresponders: deps.Autoresponders,
-		MailboxShares:  deps.MailboxShares,
-		TrustedSenders: deps.TrustedSenders,
-		DNSSECKeys:     deps.DNSSECKeys,
-		DNSZones:       deps.DNSZones,
-		DNSRecords:     deps.DNSRecords,
-		SSHKeys:        deps.SSHKeys,
-		CronJobs:       deps.CronJobs,
-		FtpAccounts:    deps.FtpAccounts,
+
+		PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+		Forwarders:           deps.Forwarders,
+		Autoresponders:       deps.Autoresponders,
+		MailboxShares:        deps.MailboxShares,
+		TrustedSenders:       deps.TrustedSenders,
+		DNSSECKeys:           deps.DNSSECKeys,
+		DNSZones:             deps.DNSZones,
+		DNSRecords:           deps.DNSRecords,
+		SSHKeys:              deps.SSHKeys,
+		CronJobs:             deps.CronJobs,
+		FtpAccounts:          deps.FtpAccounts,
 		// GH #1993: each domain's web domain aliases.
 		WebDomainAliases: deps.WebDomainAliases,
 		LimitOverrides:   deps.LimitOverrides,
