@@ -33,7 +33,7 @@ func TestValidateHostMode(t *testing.T) {
 // must drop every anomaly-score blocker (the whole point is that the request can
 // still score but never reach a block).
 func TestRenderHostModes(t *testing.T) {
-	out := RenderHostModes([]HostMode{{Host: "forum.example.com", Mode: HostModeDetect, Note: "flarum"}})
+	out := RenderHostModes([]HostMode{{Host: "forum.example.com", Mode: HostModeDetect, Note: "flarum"}}, nil)
 
 	mustContain := func(needle string) {
 		t.Helper()
@@ -56,11 +56,11 @@ func TestRenderHostModes(t *testing.T) {
 	mustContain("# flarum")
 
 	// Empty in → empty out (caller removes the file).
-	if RenderHostModes(nil) != "" {
-		t.Error("RenderHostModes(nil) must be empty")
+	if RenderHostModes(nil, nil) != "" {
+		t.Error("RenderHostModes(nil, nil) must be empty")
 	}
 	// Invalid entries render as a SKIPPED breadcrumb, never a live rule.
-	skipped := RenderHostModes([]HostMode{{Host: "bad host", Mode: HostModeDetect}})
+	skipped := RenderHostModes([]HostMode{{Host: "bad host", Mode: HostModeDetect}}, nil)
 	if !strings.Contains(skipped, "SKIPPED") {
 		t.Errorf("invalid host mode must render a SKIPPED comment, got:\n%s", skipped)
 	}
@@ -73,14 +73,14 @@ func TestRenderHostModes(t *testing.T) {
 // together; it is empty only when BOTH are empty (so the reconcile removes it),
 // and non-empty when either is present.
 func TestRenderOperatorBeforeFile_ExclusionsAndModes(t *testing.T) {
-	if RenderOperatorBeforeFile(nil, nil) != "" {
+	if RenderOperatorBeforeFile(nil, nil, nil) != "" {
 		t.Error("both empty must render empty (file removed)")
 	}
-	modeOnly := RenderOperatorBeforeFile(nil, []HostMode{{Host: "forum.example.com", Mode: HostModeDetect}})
+	modeOnly := RenderOperatorBeforeFile(nil, []HostMode{{Host: "forum.example.com", Mode: HostModeDetect}}, nil)
 	if !strings.Contains(modeOnly, "@streq forum.example.com") {
 		t.Errorf("host mode alone must render into the operator file:\n%s", modeOnly)
 	}
-	both := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, []HostMode{{Host: "forum.example.com", Mode: HostModeDetect}})
+	both := RenderOperatorBeforeFile([]Exclusion{validExclusion()}, []HostMode{{Host: "forum.example.com", Mode: HostModeDetect}}, nil)
 	if !strings.Contains(both, "operator-managed exclusions") || !strings.Contains(both, "operator-managed host modes") {
 		t.Errorf("both sections must render together:\n%s", both)
 	}
@@ -98,7 +98,7 @@ func TestRenderHostModes_SkippedEntryCannotInjectDirectives(t *testing.T) {
 		{"mode behind a bad host", HostMode{Host: "BAD HOST", Mode: HostModeDetect + injectedRule}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := RenderHostModes([]HostMode{tc.m})
+			out := RenderHostModes([]HostMode{tc.m}, nil)
 			if !strings.Contains(out, "# SKIPPED") {
 				t.Fatalf("invalid host mode not reported:\n%s", out)
 			}

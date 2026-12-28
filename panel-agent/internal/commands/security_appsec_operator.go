@@ -72,7 +72,7 @@ func appsecOperatorApplyHandler(ctx context.Context, params json.RawMessage) (an
 		return nil, csInternal("read AppSec config", err)
 	}
 	beforeChanged, err := writeOperatorBeforeFile(appsecOperatorBeforePath,
-		appseccfg.RenderOperatorBeforeFile(all, p.HostModes))
+		appseccfg.RenderOperatorBeforeFile(all, p.HostModes, appseccfg.LocalVhostNames()))
 	if err != nil {
 		return nil, csInternal("write operator before-plugin", err)
 	}

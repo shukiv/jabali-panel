@@ -189,7 +189,7 @@ func TestOperatorApply_NoAppsecConfigNotCreated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Changed || !res.Reloaded || readString(t, before) != appseccfg.RenderOperatorBeforeFile(rows, nil) {
+	if !res.Changed || !res.Reloaded || readString(t, before) != appseccfg.RenderOperatorBeforeFile(rows, nil, appseccfg.LocalVhostNames()) {
 		t.Fatalf("want only the body guard written and reloaded, got %+v", res)
 	}
 	if _, err := os.Stat(appsecRulePath); !errors.Is(err, os.ErrNotExist) {

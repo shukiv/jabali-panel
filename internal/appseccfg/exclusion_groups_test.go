@@ -16,7 +16,7 @@ func TestRenderExclusions_OneRulePerScope(t *testing.T) {
 		{Host: "blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "933100", WPLoginOnly: true},
 		{Host: "blog.example.com", URIPrefix: "/wp-admin/", RuleID: "932100"},
 	}
-	out := RenderExclusions(list)
+	out := RenderExclusions(list, nil)
 	if n := strings.Count(out, "SecRule REQUEST_HEADERS:Host"); n != 6 || strings.Count(out, ",phase:2,deny,") != 3 {
 		t.Fatalf("want 3 drops and 3 companions, got %d rules:\n%s", n, out)
 	}
@@ -65,7 +65,7 @@ func TestRenderExclusions_CapCountsScopes(t *testing.T) {
 	for i := 0; i < 2*maxOperatorExclusions; i++ {
 		one = append(one, Exclusion{Host: "h.example.com", URIPrefix: "/editor/", RuleID: fmt.Sprint(900000 + i)})
 	}
-	out := RenderExclusions(one)
+	out := RenderExclusions(one, nil)
 	if strings.Contains(out, "NOT rendered") || strings.Count(out, "SecRule REQUEST_HEADERS:Host") != 2 ||
 		strings.Count(out, ",phase:2,deny,") != 1 {
 		t.Fatalf("one path scope must render as one exclusion and one companion")
@@ -80,7 +80,7 @@ func TestRenderExclusions_CapCountsScopes(t *testing.T) {
 	if FitsRenderCap(many) {
 		t.Fatal("FitsRenderCap accepted one scope past the cap")
 	}
-	if !strings.Contains(RenderExclusions(many), "# !! 1 further exclusion scope(s) NOT rendered") {
+	if !strings.Contains(RenderExclusions(many, nil), "# !! 1 further exclusion scope(s) NOT rendered") {
 		t.Fatal("a scope past the cap must be reported")
 	}
 }
@@ -102,7 +102,7 @@ func TestRenderOverflow_AndDuplicateIDs(t *testing.T) {
 		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100"},
 		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100", Note: "again"},
 	}
-	if out := RenderExclusions(dup); strings.Count(out, "ruleRemoveById=933100") != 1 {
+	if out := RenderExclusions(dup, nil); strings.Count(out, "ruleRemoveById=933100") != 1 {
 		t.Fatalf("duplicate id rendered twice:\n%s", out)
 	}
 }

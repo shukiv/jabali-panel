@@ -125,6 +125,11 @@ type Opts struct {
 	// re-renders keep it. Entries by CRS rule id are ignored here; they render
 	// into the operator before-plugin. See rule_exclusions.go.
 	RuleExclusions []Exclusion
+	// VhostNames maps a host name to the nginx server blocks that list it
+	// (first server_name of each), from LocalVhostNames. Host-scoped entries
+	// also require the serving block to be one of these. nil = each host's own
+	// name (and, for www., the name without it).
+	VhostNames map[string][]string
 }
 
 // botScope normalises Opts.BotScope to "all" (default) or "selected".
@@ -196,21 +201,7 @@ func sanitizeWebmailHosts(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, h := range in {
 		h = strings.ToLower(strings.TrimSpace(h))
-		if h == "" || len(h) > 253 {
-			continue
-		}
-		valid := true
-		for _, r := range h {
-			if !(r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
-				valid = false
-				break
-			}
-		}
-		if !valid {
-			continue
-		}
-		// Reject empty labels, leading/trailing dots and double dots.
-		if strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") {
+		if !validHostName(h) {
 			continue
 		}
 		if _, dup := seen[h]; dup {
@@ -221,6 +212,20 @@ func sanitizeWebmailHosts(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// validHostName reports whether h (already lowercased) is a plain host name:
+// 1-253 chars of [a-z0-9.-], no empty labels, no leading or trailing dot.
+func validHostName(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, r := range h {
+		if !(r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(h, ".") && !strings.HasSuffix(h, ".") && !strings.Contains(h, "..")
 }
 
 // CRSPluginBeforePath is the jabali-owned CRS "before" plugin file.
@@ -670,7 +675,7 @@ func Render(o Opts) string {
     - DropRequest("Forbidden Country (jabali deny-list)")
 `
 	}
-	rules := RenderRuleExclusions(o.RuleExclusions)
+	rules := RenderRuleExclusions(o.RuleExclusions, o.VhostNames)
 	if geo != "" || rules != "" {
 		b.WriteString("pre_eval:\n" + geo + rules)
 	}
@@ -763,7 +768,8 @@ func RenderBotExempt(o Opts) string {
 			for i, h := range include {
 				parts[i] = `"` + h + `"`
 			}
-			b.WriteString("    - filter: req.Host not in [" + strings.Join(parts, ", ") + "]\n")
+			b.WriteString("    - filter: req.Host not in [" + strings.Join(parts, ", ") + "] || " +
+				"req.Header.Get(\"" + VhostHeader + "\") not in [" + vhostList(vhostUnion(include, o.VhostNames)) + "]\n")
 			b.WriteString("      apply:\n")
 			b.WriteString(`        - ExemptFromChallenge("jabali-selected-exclude")` + "\n")
 		}
@@ -778,14 +784,14 @@ func RenderBotExempt(o Opts) string {
 			for i, h := range optout {
 				parts[i] = `req.Host == "` + h + `"`
 			}
-			b.WriteString("    - filter: " + strings.Join(parts, " || ") + "\n")
+			b.WriteString("    - filter: (" + strings.Join(parts, " || ") + ") && " + vhostExpr(vhostUnion(optout, o.VhostNames)) + "\n")
 			b.WriteString("      apply:\n")
 			b.WriteString(`        - ExemptFromChallenge("jabali-domain-optout")` + "\n")
 		}
 	}
 	// Per-path opt-outs, in both scopes. An exemption only adds to the ones
 	// above, so its place in the list does not matter.
-	b.WriteString(renderBotPathExclusions(o.BotPathExclusions))
+	b.WriteString(renderBotPathExclusions(o.BotPathExclusions, o.VhostNames))
 	if o.ChallengePage {
 		b.WriteString("challenge:\n")
 		b.WriteString("  template_path: " + ChallengePageRelPath + "\n")

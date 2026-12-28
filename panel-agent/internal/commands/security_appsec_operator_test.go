@@ -92,7 +92,7 @@ func TestOperatorApply_WritesRenderedFileAndReloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes); string(got) != want {
+	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes, appseccfg.LocalVhostNames()); string(got) != want {
 		t.Fatalf("file differs from the shared renderer:\n got %q\nwant %q", got, want)
 	}
 	if !strings.Contains(string(got), "ctl:ruleRemoveById=920450") {
@@ -294,7 +294,7 @@ func TestOperatorApply_RetriesReloadAfterRestore(t *testing.T) {
 	if !res.Changed || !res.Reloaded {
 		t.Fatalf("second apply: want changed+reloaded, got %+v", res)
 	}
-	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes); readString(t, path) != want {
+	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes, appseccfg.LocalVhostNames()); readString(t, path) != want {
 		t.Fatalf("second apply did not write the rows back:\n%s", readString(t, path))
 	}
 }
@@ -312,7 +312,7 @@ func TestOperatorApply_RestartRescueKeepsNewFile(t *testing.T) {
 	if !res.Reloaded {
 		t.Fatalf("want reloaded via restart, got %+v", res)
 	}
-	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes); readString(t, path) != want {
+	if want := appseccfg.RenderOperatorBeforeFile(p.Exclusions, p.HostModes, appseccfg.LocalVhostNames()); readString(t, path) != want {
 		t.Fatalf("new file not kept after a rescued reload:\n%s", readString(t, path))
 	}
 }

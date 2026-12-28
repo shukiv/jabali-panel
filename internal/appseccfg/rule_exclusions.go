@@ -137,7 +137,7 @@ const namedRestRouteRawQuery = `(?i)(^|&)([+]|%20)*(r|%72)(e|%65)(s|%73)(t|%74)(
 // "/excluded/%2e%2e/other" here) does not match either, as TraversalGuard
 // refuses it for the CRS-id exclusions. Any other "%" left, as in a file named
 // "50%off.pdf", still matches.
-func RenderRuleExclusions(list []Exclusion) string {
+func RenderRuleExclusions(list []Exclusion, vhostNames map[string][]string) string {
 	sorted := sortedExclusions(RuleNameExclusions(list))
 	if len(sorted) == 0 {
 		return ""
@@ -164,7 +164,7 @@ func RenderRuleExclusions(list []Exclusion) string {
 		if note := strings.TrimSpace(e.Note); note != "" {
 			fmt.Fprintf(&b, " # %s\n", note)
 		}
-		filter := `IsInBand == true && req.Host == "` + host + `" && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
+		filter := `IsInBand == true && req.Host == "` + host + `" && ` + vhostExpr(vhostSet(host, vhostNames)) + ` && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
 			`" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")`
 		if uri != "/" {
 			filter += ` && !(req.URL.RawQuery matches "` + namedRestRouteRawQuery + `")`

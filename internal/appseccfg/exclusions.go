@@ -452,13 +452,13 @@ const operatorBeforeFileHeader = "# Managed by jabali — operator CRS \"before\
 // them and rules of one phase run in load order. Exclusions that name an AppSec
 // rule render into the jabali-appsec config (RenderRuleExclusions); only their
 // rest_route body guards are here (RenderNamedRestRouteCompanions).
-func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
-	exclusions := RenderExclusions(list)
+func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode, vhostNames map[string][]string) string {
+	exclusions := RenderExclusions(list, vhostNames)
 	companions := RenderNamedRestRouteCompanions(list)
 	if exclusions == "" && companions == "" && len(modes) == 0 {
 		return ""
 	}
-	return operatorBeforeFileHeader + exclusions + companions + RenderHostModes(modes)
+	return operatorBeforeFileHeader + exclusions + companions + RenderHostModes(modes, vhostNames)
 }
 
 // RenderExclusions emits the operator-managed section of the before-plugin.
@@ -496,7 +496,7 @@ func RenderOperatorBeforeFile(list []Exclusion, modes []HostMode) string {
 //   - ARGS_GET:name @beginsWith prefix;
 //   - no ".." segment in the value, decoded once more for an application that
 //     decodes it again.
-func RenderExclusions(list []Exclusion) string {
+func RenderExclusions(list []Exclusion, vhostNames map[string][]string) string {
 	var plain, conditioned []Exclusion
 	for _, e := range crsExclusions(list) {
 		if HasCondition(e) {
@@ -575,6 +575,9 @@ func RenderExclusions(list []Exclusion) string {
 			phase = 2
 		}
 		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:%d,pass,nolog,chain\"\n", g.scope.host, id, phase)
+		// Then the server block that serves the request must be one that lists
+		// the host: the Host header alone is client-chosen.
+		fmt.Fprintf(&b, "    %s\n", vhostSeclangLink(vhostSet(g.scope.host, vhostNames), "t:none,chain"))
 		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", g.scope.uri)
 		if cond.hasExpiry {
 			fmt.Fprintf(&b, "    SecRule TIME_EPOCH \"@lt %d\" \"chain\"\n", cond.expires)

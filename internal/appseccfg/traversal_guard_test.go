@@ -40,7 +40,7 @@ func TestTraversalGuard_EveryPathScopedExclusionHasIt(t *testing.T) {
 		validExclusion(),
 		{Host: "cloud.example.com", URIPrefix: "/remote.php/dav/", RuleID: "911100"},
 		gatedExclusion(),
-	})
+	}, nil)
 	for name, body := range map[string]string{"built-in": CRSPluginBefore(), "operator": operator} {
 		checked := 0
 		for _, chain := range seclangChains(body) {
@@ -167,6 +167,13 @@ func ruleFilterApplies(t *testing.T, filter, host, uri string) bool {
 	term := regexp.MustCompile(`^(!\()?(\S+) (==|startsWith|contains|matches) "([^"]*)"\)?$`)
 	for _, part := range strings.Split(filter, " && ") {
 		if part == "IsInBand == true" {
+			continue
+		}
+		// The request is served by the server block of its own host.
+		if list, ok := strings.CutPrefix(part, `req.Header.Get("X-Jabali-Vhost") in [`); ok {
+			if !strings.Contains(list, `"`+host+`"`) {
+				return false
+			}
 			continue
 		}
 		m := term.FindStringSubmatch(part)

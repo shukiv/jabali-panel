@@ -94,7 +94,7 @@ const wantNamedRestRouteGuard = ` && !(req.URL.RawQuery matches "(?i)(^|&)([+]|%
 func TestRenderRuleExclusions_RestRouteGuard(t *testing.T) {
 	for _, prefix := range []string{"/wp-json/x/", "/"} {
 		e := Exclusion{Host: "h", URIPrefix: prefix, RuleID: "crowdsecurity/generic-x"}
-		d := parseAppsec(t, "pre_eval:\n"+RenderRuleExclusions([]Exclusion{e}))
+		d := parseAppsec(t, "pre_eval:\n"+RenderRuleExclusions([]Exclusion{e}, nil))
 		if len(d.PreEval) != 1 {
 			t.Fatalf("%s: want one filter, got %d", prefix, len(d.PreEval))
 		}
@@ -143,7 +143,7 @@ func TestRenderNamedRestRouteCompanions(t *testing.T) {
 		{Host: "h", URIPrefix: " / ", RuleID: first.RuleID},
 		{Host: "h", URIPrefix: "/p/", RuleID: "crowdsecurity/crs"},
 	} {
-		if got := RenderOperatorBeforeFile([]Exclusion{e}, nil); got != "" {
+		if got := RenderOperatorBeforeFile([]Exclusion{e}, nil, nil); got != "" {
 			t.Errorf("unexpected operator file for %+v:\n%s", e, got)
 		}
 	}
@@ -169,10 +169,10 @@ func TestRenderNamedRestRouteCompanions_SortedAndCapped(t *testing.T) {
 // Only the body guard goes into the before-plugin. The rule name stays in YAML.
 func TestRenderOperatorBeforeFile_NamedRestRouteCompanions(t *testing.T) {
 	named := []Exclusion{namedExclusion()}
-	if got := RenderOperatorBeforeFile(named, nil); !strings.Contains(got, "id:9595000,") || strings.Contains(got, "ctl:ruleRemoveById=") {
+	if got := RenderOperatorBeforeFile(named, nil, nil); !strings.Contains(got, "id:9595000,") || strings.Contains(got, "ctl:ruleRemoveById=") {
 		t.Errorf("named-only list must render a body guard alone, got:\n%s", got)
 	}
-	out := RenderOperatorBeforeFile([]Exclusion{namedExclusion(), validExclusion()}, nil)
+	out := RenderOperatorBeforeFile([]Exclusion{namedExclusion(), validExclusion()}, nil, nil)
 	if strings.Contains(out, "crowdsecurity/") {
 		t.Errorf("named entry rendered into the before-plugin:\n%s", out)
 	}
@@ -206,7 +206,7 @@ func TestRender_RuleExclusionScopedHookAfterGeoblock(t *testing.T) {
 	if !strings.Contains(d.PreEval[0].Filter, "GeoIPEnrich") {
 		t.Errorf("geoblock must come first: %q", d.PreEval[0].Filter)
 	}
-	wantFilter := `IsInBand == true && req.Host == "shop.example.com" && req.URL.Host == "" && req.URL.Path startsWith "/api/" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")` + wantNamedRestRouteGuard
+	wantFilter := `IsInBand == true && req.Host == "shop.example.com" && req.Header.Get("X-Jabali-Vhost") in ["shop.example.com"] && req.URL.Host == "" && req.URL.Path startsWith "/api/" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")` + wantNamedRestRouteGuard
 	if d.PreEval[1].Filter != wantFilter {
 		t.Errorf("filter = %q\nwant     %q", d.PreEval[1].Filter, wantFilter)
 	}

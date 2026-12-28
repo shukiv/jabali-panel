@@ -16,7 +16,7 @@ func gatedExclusion() Exclusion {
 // The POST and login cookie checks precede the rest_route guard. Only the
 // final link may carry the drop, so every link must match.
 func TestRenderExclusions_LoginGateChain(t *testing.T) {
-	out := RenderExclusions([]Exclusion{gatedExclusion()})
+	out := RenderExclusions([]Exclusion{gatedExclusion()}, nil)
 	var chain []string
 	for _, c := range seclangChains(out) {
 		if strings.Contains(strings.Join(c, "\n"), "ctl:ruleRemoveById=941100") {
@@ -25,6 +25,7 @@ func TestRenderExclusions_LoginGateChain(t *testing.T) {
 	}
 	want := []string{
 		`SecRule REQUEST_HEADERS:Host "@streq www.example.co.il" "id:9597000,phase:1,pass,nolog,chain"`,
+		`SecRule REQUEST_HEADERS:X-Jabali-Vhost "@rx ^(?:example\.co\.il|www\.example\.co\.il)$" "t:none,chain"`,
 		`SecRule REQUEST_URI "@beginsWith /wp-admin/admin-ajax.php" "t:none,chain"`,
 		TraversalGuard + `,chain"`,
 		`SecRule REQUEST_METHOD "@streq POST" "t:none,chain"`,
@@ -38,7 +39,7 @@ func TestRenderExclusions_LoginGateChain(t *testing.T) {
 	// Without the login gate the query guard follows the traversal check.
 	plain := gatedExclusion()
 	plain.WPLoginOnly = false
-	if o := RenderExclusions([]Exclusion{plain}); strings.Contains(o, "REQUEST_COOKIES_NAMES") ||
+	if o := RenderExclusions([]Exclusion{plain}, nil); strings.Contains(o, "REQUEST_COOKIES_NAMES") ||
 		!strings.Contains(o, TraversalGuard+`,chain"`+"\n    "+want[len(want)-1]) {
 		t.Fatalf("ungated row changed shape:\n%s", o)
 	}
@@ -55,10 +56,10 @@ func TestLoginGate_RuleNameRefused(t *testing.T) {
 	if got := RuleNameExclusions([]Exclusion{e}); len(got) != 0 {
 		t.Fatalf("gated name reached the YAML renderer: %+v", got)
 	}
-	if out := RenderRuleExclusions([]Exclusion{e}); out != "" {
+	if out := RenderRuleExclusions([]Exclusion{e}, nil); out != "" {
 		t.Fatalf("gated name rendered into the AppSec YAML:\n%s", out)
 	}
-	out := RenderExclusions([]Exclusion{e})
+	out := RenderExclusions([]Exclusion{e}, nil)
 	if !strings.Contains(out, "# SKIPPED") {
 		t.Fatalf("gated name must be reported as SKIPPED:\n%s", out)
 	}
@@ -100,7 +101,7 @@ func TestOperatorApplyParams_GatedRowsInvisibleToOldAgent(t *testing.T) {
 	if len(all) != 2 || all[0].WPLoginOnly || !all[1].WPLoginOnly || all[1].RuleID != "941100" {
 		t.Fatalf("new agent decoded %+v", all)
 	}
-	if !strings.Contains(RenderOperatorBeforeFile(all, nil), "REQUEST_COOKIES_NAMES") {
+	if !strings.Contains(RenderOperatorBeforeFile(all, nil, nil), "REQUEST_COOKIES_NAMES") {
 		t.Fatal("new agent rendered the gated row without its gate")
 	}
 }

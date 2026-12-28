@@ -156,7 +156,7 @@ func sortedBotPathExclusions(list []BotPathExclusion) []BotPathExclusion {
 // The WAF's TraversalGuard decodes twice for the same reason; an expr filter
 // has no second decode, so a "%" left in the path refuses the exemption.
 // Each filter is a single-quoted YAML scalar, since a path may hold ": ".
-func renderBotPathExclusions(list []BotPathExclusion) string {
+func renderBotPathExclusions(list []BotPathExclusion, vhostNames map[string][]string) string {
 	if len(list) == 0 {
 		return ""
 	}
@@ -175,7 +175,7 @@ func renderBotPathExclusions(list []BotPathExclusion) string {
 			fmt.Fprintf(&b, "    # SKIPPED (%q %q %q): %q\n", e.Host, e.PathPrefix, e.Methods, err.Error())
 			continue
 		}
-		filter := `req.Host == "` + e.Host + `" && req.URL.Host == "" && req.URL.Path startsWith "` + e.PathPrefix +
+		filter := `req.Host == "` + e.Host + `" && ` + vhostExpr(vhostSet(e.Host, vhostNames)) + ` && req.URL.Host == "" && req.URL.Path startsWith "` + e.PathPrefix +
 			`" && !(req.URL.Path contains "..") && !(req.URL.Path contains "%")`
 		if methods, _ := NormalizeBotMethods(e.Methods); len(methods) > 0 {
 			filter += ` && req.Method in ["` + strings.Join(methods, `", "`) + `"]`

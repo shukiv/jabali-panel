@@ -29,7 +29,7 @@ func TestRenderExclusions_UnconditionedRowsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := RenderExclusions(unchangedGoldenRows()); got != string(want) {
+	if got := RenderExclusions(unchangedGoldenRows(), nil); got != string(want) {
 		t.Fatalf("unconditioned rows render differently:\n got:\n%s\nwant:\n%s", got, want)
 	}
 }
