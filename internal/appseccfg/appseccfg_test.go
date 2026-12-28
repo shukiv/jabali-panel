@@ -487,3 +487,42 @@ func TestHostMatchConf_SetsVhostHeaderFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestRender_WebmailFilterKeepsBlockCountry(t *testing.T) {
+	inb := []string{"crowdsecurity/vpatch-*"}
+	base := ` - filter: ` + testVhostClauses + ` && ` + testVhostList
+	wantAdmin := ` - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
+	const ip = `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode`
+	cases := []struct {
+		name      string
+		o         Opts
+		want      string
+		wantGeo   string
+		geoAbsent bool
+	}{
+		{"allow", Opts{Mode: "allow", Countries: []string{"IL", "US"}},
+			base + ` && !(` + ip + ` not in ["IL", "US", ""])`,
+			` - filter: IsInBand == true && ` + ip + ` not in ["IL", "US", ""]`, false},
+		{"deny", Opts{Mode: "deny", Countries: []string{"CN"}},
+			base + ` && !(` + ip + ` in ["CN"])`,
+			` - filter: IsInBand == true && ` + ip + ` in ["CN"]`, false},
+		{"off", Opts{Mode: "off"}, base, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.o.Inband, c.o.AdminAllowlist, c.o.WebmailHosts = inb, true, testVhostHosts
+			out := Render(c.o)
+			if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != c.want {
+				t.Fatalf("webmail filter:\n got %q\nwant %q", got, c.want)
+			}
+			if got := lineWith(out, `startsWith "/api/v1/"`); got != wantAdmin {
+				t.Fatalf("admin filter changed:\n got %q\nwant %q", got, wantAdmin)
+			}
+			if c.geoAbsent {
+				mustNotContain(t, out, "GeoIPEnrich", "no geo text with geoblock off")
+			} else if got := lineWith(out, "IsInBand == true && GeoIPEnrich"); got != c.wantGeo {
+				t.Fatalf("pre_eval line:\n got %q\nwant %q", got, c.wantGeo)
+			}
+		})
+	}
+}

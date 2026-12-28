@@ -495,6 +495,20 @@ SecRuleUpdateTargetById 932230 "!REQUEST_COOKIES:/^sbjs_/"
 // to the nginx server block that serves the request.
 const VhostHeader = "X-Jabali-Vhost"
 
+// geoDropCond is the condition under which the geoblock drops a request
+// (without the IsInBand guard); "" when the mode is off. allow-list: drop
+// everything NOT in the set; the trailing "" keeps requests whose GeoIP lookup
+// yields no country (local / private ranges) reachable.
+func geoDropCond(mode string, countries []string) string {
+	switch mode {
+	case "allow":
+		return `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode not in [` + geoExpr(countries, true) + `]`
+	case "deny":
+		return `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode in [` + geoExpr(countries, false) + `]`
+	}
+	return ""
+}
+
 // webmailFilter matches a request for one of the (sanitized) webmail hosts
 // that nginx also serves from that host's own server block: the Host header
 // alone is client-chosen and nginx falls back to the socket's default block
@@ -622,7 +636,13 @@ func Render(o Opts) string {
 		b.WriteString("    - SetRemediation(\"allow\")\n")
 	}
 	if len(hosts) > 0 {
-		b.WriteString(" - filter: " + webmailFilter(hosts) + "\n")
+		wf := webmailFilter(hosts)
+		if cond := geoDropCond(mode, o.Countries); cond != "" {
+			// Webmail skips the WAF rules but not Block Country: the
+			// geoblock is a pre_eval drop that this entry's allow would cancel.
+			wf += " && !(" + cond + ")"
+		}
+		b.WriteString(" - filter: " + wf + "\n")
 		b.WriteString("   apply:\n")
 		b.WriteString("    - CancelEvent()\n")
 		b.WriteString("    - CancelAlert()\n")
@@ -634,15 +654,12 @@ func Render(o Opts) string {
 	var geo string
 	switch mode {
 	case "allow":
-		// allow-list: drop everything NOT in the set; the trailing ""
-		// keeps requests whose GeoIP lookup yields no country (local /
-		// private ranges) reachable.
-		geo = ` - filter: IsInBand == true && GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode not in [` + geoExpr(o.Countries, true) + `]
+		geo = ` - filter: IsInBand == true && ` + geoDropCond(mode, o.Countries) + `
    apply:
     - DropRequest("Forbidden Country (jabali allow-list)")
 `
 	case "deny":
-		geo = ` - filter: IsInBand == true && GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode in [` + geoExpr(o.Countries, false) + `]
+		geo = ` - filter: IsInBand == true && ` + geoDropCond(mode, o.Countries) + `
    apply:
     - DropRequest("Forbidden Country (jabali deny-list)")
 `
