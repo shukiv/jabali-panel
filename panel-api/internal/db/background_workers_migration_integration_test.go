@@ -18,7 +18,8 @@ import (
 
 func backgroundWorkersVersion(t *testing.T) uint {
 	t.Helper()
-	names, err := fs.Glob(migrationsFS, "migrations/*_background_workers.up.sql")
+	// Six digits, then the name: "*_background_workers" also matches *_package_max_background_workers.
+	names, err := fs.Glob(migrationsFS, "migrations/[0-9][0-9][0-9][0-9][0-9][0-9]_background_workers.up.sql")
 	require.NoError(t, err)
 	require.Len(t, names, 1)
 	n, err := strconv.ParseUint(strings.SplitN(strings.TrimPrefix(names[0], "migrations/"), "_", 2)[0], 10, 32)

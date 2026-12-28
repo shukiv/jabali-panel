@@ -31,7 +31,11 @@ func TestPackageMaxBackgroundWorkers_ExistingRowsGetTen(t *testing.T) {
 	migrateToExact(t, dsn, v-1)
 	rawExec(t, dsn, "INSERT INTO hosting_packages (id,name,created_at,updated_at) VALUES ('01HZMBWPKG000000000000001','before',NOW(6),NOW(6))")
 
-	migrateToExact(t, dsn, v)
+	// migrateToExact wipes the schema, so step with one migrator: the row must survive the up.
+	m, closeM, err := newMigrator(dsn)
+	require.NoError(t, err)
+	defer closeM()
+	require.NoError(t, m.Migrate(v))
 	sqlDB := resellerRawDB(t, dsn)
 	var got uint32
 	require.NoError(t, sqlDB.QueryRow(`SELECT max_background_workers FROM hosting_packages WHERE id='01HZMBWPKG000000000000001'`).Scan(&got))
@@ -41,9 +45,9 @@ func TestPackageMaxBackgroundWorkers_ExistingRowsGetTen(t *testing.T) {
 	require.NoError(t, sqlDB.QueryRow(`SELECT max_background_workers FROM hosting_packages WHERE id='01HZMBWPKG000000000000002'`).Scan(&got))
 	require.EqualValues(t, 0, got)
 
-	migrateToExact(t, dsn, v-1)
+	require.NoError(t, m.Migrate(v-1))
 	var n int
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='hosting_packages' AND COLUMN_NAME='max_background_workers'`).Scan(&n))
 	require.Equal(t, 0, n, "down drops the column")
-	migrateToExact(t, dsn, v)
+	require.NoError(t, m.Migrate(v))
 }
