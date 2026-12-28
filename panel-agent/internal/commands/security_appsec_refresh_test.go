@@ -146,7 +146,7 @@ func TestAppSecRefresh_ScopesAPathOnlyPanelAllowlist(t *testing.T) {
 		t.Skip("no hostname")
 	}
 	_, calls := refreshEnv(t, nil, "mail.a.example")
-	if live := liveConfig(t, "", "mail.a.example"); !strings.Contains(live, " - filter: req.URL.Path startsWith \"/api/v1/\"") {
+	if live := liveConfig(t, "", "mail.a.example"); !strings.Contains(live, " - filter: (req.URL.Path startsWith \"/api/v1/\"") || strings.Contains(live, "req.Host in") {
 		t.Fatalf("the live config is not path-only to begin with:\n%s", live)
 	}
 
@@ -158,7 +158,7 @@ func TestAppSecRefresh_ScopesAPathOnlyPanelAllowlist(t *testing.T) {
 	if want := appseccfg.Render(refreshOpts(host, "mail.a.example")); !changed || got != want {
 		t.Fatalf("changed = %v\n--- got\n%s\n--- want\n%s", changed, got, want)
 	}
-	if !strings.Contains(got, `/dav/") && req.Host in ["`+host+`", "`+host+`:8443"]`) {
+	if !strings.Contains(got, `/..")) && req.Host in ["`+host+`", "`+host+`:8443"]`) {
 		t.Fatalf("the panel allowlist is not scoped to this host:\n%s", got)
 	}
 	if got := strings.Join(*calls, "; "); got != "crowdsec -t; systemctl reload crowdsec" {

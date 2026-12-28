@@ -24,7 +24,8 @@ func TestRenderBotExempt_PathExclusion(t *testing.T) {
 	}})
 	mustContain(t, out, "    - filter: '"+wantPathFilter+"'\n", "host + path filter, every method")
 	mustContain(t, out, `ExemptFromChallenge("jabali-path-optout")`, "distinct path opt-out label")
-	mustNotContain(t, out, "req.Method", "no method clause when no methods are set")
+	// The challenge-file exemption names the methods it takes; the opt-out has none.
+	mustNotContain(t, strings.Replace(out, acmeChallengeFilter, "", 1), "req.Method", "no method clause when no methods are set")
 	// The built-in exemptions stay.
 	mustContain(t, out, `ExemptFromChallenge("jabali-acme-http01")`, "acme still exempt")
 }
