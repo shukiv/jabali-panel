@@ -91,6 +91,7 @@ func syncMysqladminShadowGrants(ctx context.Context, userLit, hostLit string, db
 	// invalid name is dropped (never granted) rather than failing the sync —
 	// the revoke half must still run.
 	desired := make(map[string]bool, len(dbNames))
+	frozenPat := map[string]bool{}
 	grants := make([]string, 0, len(dbNames))
 	for _, db := range dbNames {
 		if !dbNameRegex.MatchString(db) {
@@ -101,7 +102,18 @@ func syncMysqladminShadowGrants(ctx context.Context, userLit, hostLit string, db
 			continue
 		}
 		desired[pat] = true
-		grants = append(grants, fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO %s@%s;", pat, userLit, hostLit))
+		// A database frozen at its DB quota gets no write privilege: the
+		// tenant would write through phpMyAdmin until the next hourly pass.
+		frozen, ferr := dbIsFrozen(db)
+		if ferr != nil {
+			return 0, 0, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "failed to check the write freeze"}
+		}
+		privs := "ALL"
+		if frozen {
+			privs = dbWritesFrozenGrantSet
+			frozenPat[pat] = true
+		}
+		grants = append(grants, dbGrantSQL(privs, "`"+pat+"`", userLit+"@"+hostLit)+";")
 	}
 
 	// Current database-level grants of the shadow user. HEX() keeps the stored
@@ -120,6 +132,15 @@ func syncMysqladminShadowGrants(ctx context.Context, userLit, hostLit string, db
 		}
 		stored := string(raw)
 		if desired[stored] {
+			if frozenPat[stored] {
+				// A GRANT only adds: a shadow that already holds the write
+				// set on a frozen database keeps it unless it is revoked.
+				ident, err := quoteMariaDBPatternIdent(stored)
+				if err != nil {
+					return 0, 0, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "unexpected phpMyAdmin shadow grant; cannot revoke"}
+				}
+				revokes = append(revokes, fmt.Sprintf("REVOKE %s ON %s.* FROM %s@%s;", strings.Join(dbWritesRevokeSet, ", "), ident, userLit, hostLit))
+			}
 			continue
 		}
 		ident, err := quoteMariaDBPatternIdent(stored)

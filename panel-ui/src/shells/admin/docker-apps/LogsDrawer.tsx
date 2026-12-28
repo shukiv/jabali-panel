@@ -59,6 +59,11 @@ export const LogsDrawer = ({ open, appId, appName, lastError, onClose }: Props) 
           <code style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{lastError}</code>
         </div>
       )}
+      {data?.truncated && (
+        <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
+          Output truncated: showing the first 8 MiB. Lower the line count to see the rest.
+        </Typography.Text>
+      )}
       <pre
         style={{
           background: "var(--ant-color-bg-elevated, #0d1117)",

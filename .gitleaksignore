@@ -11,3 +11,6 @@ f8a6f0a7ac252bb958e21ebfedc433f855308f55:panel-api/internal/gitdeploy/webhook_te
 
 # Install log test: fake --token value, checked never to reach the log.
 d15c70bce0f74ce6accb9ba63fa013d072f9354d:install/tests/test_install_log_single_file.sh:generic-api-key:43
+
+# Migration secrets test: a fixed job id (a ULID), not a secret.
+09cc3e66ad99b5d01d0390a0113e6c40d76a4395:panel-agent/internal/commands/migration_secrets_write_test.go:generic-api-key:14

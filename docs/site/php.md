@@ -8,13 +8,19 @@ Multi-version PHP via Sury + per-user FPM pools.
 
 ## Per-user pools
 
-Each panel user gets a private PHP-FPM pool socket at `/run/php/jabali-<user>/fpm.sock`. The user must be a member of `www-data` (handled by `useradd`). Pool config lives at `/etc/php/<version>/fpm/pool.d/jabali-<user>.conf`, written by the agent.
+Each panel user gets a private PHP-FPM pool socket at `/run/php/jabali-<user>/fpm.sock`, and each site one more, `s-<id>.sock`, next to it. systemd creates the sockets (`jabali-fpm@<user>.socket` and one `jabali-fpm-site-…socket` unit per site) and the pool's master inherits them. The folder belongs to root (`root:www-data`, mode 0750) and the sockets to the `www-data` user (mode 0600): only nginx connects to them. Hosting accounts are not members of the `www-data` group. Pool config lives at `/etc/php/<version>/fpm/pool.d/jabali-<user>.conf`, written by the agent.
+
+While a pool's master restarts, systemd keeps its sockets open: new requests wait and are then served, instead of failing with 502.
+
+Before a pool's master is started, restarted or reloaded, the agent tests the pool's config. A pool that fails the test is not started and shows the error; if its master is not running, its sockets are stopped, so its sites answer 502 at once. Fix the setting and save the pool to start it again. A master that systemd gave up on is started again at most once every 10 minutes.
 
 Per-user pools mean:
 
 - Per-user OPcache (no cross-tenant cache poisoning).
 - Per-user `memory_limit`, `upload_max_filesize`, etc. (managed in the panel UI under PHP Settings).
 - Per-user worker counts (computed from the user's package).
+- Each account's PHP has its own `/tmp` and `/var/tmp`, separate from SSH and cron. Files there are removed when the pool restarts.
+- Pools that were already running before an update get their own `/tmp` when the agent restarts them after the update.
 
 A pool change reloads PHP-FPM gracefully: requests that are already running get up to 10 seconds to finish before the old workers stop.
 
@@ -234,7 +240,7 @@ badge** on any domain that differs from the account default:
   `PHP_ADMIN_VALUE` and environment lines, and every app snippet's PHP location
   includes it. Before, a request there ran with whatever the previous request on
   the worker left behind.
-- Per-domain environment variables passed to the FPM pool.
+- Per-domain environment variables passed to the FPM pool. A value may not contain `$`.
 - Per-domain log + cron shortcuts and an **OPcache reset** button.
 
 ## OPcache + JIT
@@ -288,7 +294,7 @@ A user whose hosting package includes Git deploy (`git_deploy_enabled`, off by d
 
 The five newest releases are kept. `POST /api/v1/domains/{id}/git/releases/{release}/activate` makes an earlier one live again (a rollback); `GET .../git/releases` lists them. A deployment in progress can be cancelled; until its release goes live, the site is unchanged.
 
-Anything the site writes inside a release, outside its shared paths, is gone after the next deployment: make uploads and caches shared paths. Submodules are not fetched.
+Anything the site writes inside a release, outside its shared paths, is gone after the next deployment: make uploads and caches shared paths. Submodules are not fetched. An app can't be installed or cloned onto a domain that deploys from Git, or one that still serves a release after its Git settings are removed (the API answers 422 `git_deploy_domain`): each deploy replaces the site's files, so install the app on another domain or subdomain.
 
 ### Deploying on push
 

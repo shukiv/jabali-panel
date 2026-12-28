@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -55,12 +56,36 @@ func (f *forgetFakeJobs) CountRetainedForUser(context.Context, string) (int64, e
 	return int64(len(f.retained)), nil
 }
 
-func (f *forgetFakeJobs) OldestAccountBackupForUser(context.Context, string) (*models.BackupJob, error) {
-	if len(f.retained) == 0 {
-		return nil, repository.ErrNotFound
+func (f *forgetFakeJobs) CountFinishedForUser(context.Context, string) (int64, error) {
+	var n int64
+	for _, j := range f.retained {
+		if j.Status == "" || j.Status == models.BackupJobStatusSucceeded || j.Status == models.BackupJobStatusPartial {
+			n++
+		}
 	}
-	j := f.retained[0]
-	return &j, nil
+	return n, nil
+}
+
+// OldestForgettable answers like the repository: finished backups only, never
+// the account's newest succeeded one. A row with no status counts as succeeded.
+func (f *forgetFakeJobs) OldestForgettable(_ context.Context, _ string, _ string) (*models.BackupJob, error) {
+	succeeded := func(j models.BackupJob) bool {
+		return j.Status == "" || j.Status == models.BackupJobStatusSucceeded
+	}
+	newest := -1
+	for i, j := range f.retained {
+		if succeeded(j) {
+			newest = i
+		}
+	}
+	for i, j := range f.retained {
+		finished := succeeded(j) || j.Status == models.BackupJobStatusPartial
+		if finished && i != newest {
+			j := j
+			return &j, nil
+		}
+	}
+	return nil, repository.ErrNotFound
 }
 
 func (f *forgetFakeJobs) Delete(_ context.Context, id string) error {
@@ -194,19 +219,26 @@ func TestMeDeleteBackup_DestinationLookupFails_KeepsTheRow(t *testing.T) {
 	}
 }
 
-func TestPruneOldestOwned_ForgetsFromDestination_CountsRetainedOnly(t *testing.T) {
+// The plan was lowered below what the account holds: the create forgets the
+// oldest backup from its own destination, counting retained backups only
+// (failed attempts do not count), then queues the new one.
+func TestMeCreate_OverTheLimit_PruneForgetsFromDestination_CountsRetainedOnly(t *testing.T) {
 	key := ssokey.Key{9}
 	dest := sftpDestWithPassword(t, key)
-	// Three retained backups and ten failed attempts, at a limit of three.
-	jobs := &forgetFakeJobs{retained: []models.BackupJob{onSFTP("a"), onSFTP("b"), onSFTP("c")}, failed: 10}
+	// Four retained backups and ten failed attempts, at a limit of three.
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{
+		retained: []models.BackupJob{onSFTP("a"), onSFTP("b"), onSFTP("c"), onSFTP("d")}, failed: 10,
+	}}
 	ag := &forgetAgent{}
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
-		Jobs: jobs, Agent: ag, SSOKey: &key,
+		Jobs: jobs, Agent: ag, SSOKey: &key, Users: pruneOrderUsers{},
+		Packages:     pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 3, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
 		Destinations: &forgetFakeDests{dests: map[string]*models.BackupDestination{"sftp1": dest}},
 	}}
 
-	if !h.pruneOldestOwned(context.Background(), &models.User{ID: "u1"}, 3) {
-		t.Fatal("pruneOldestOwned must make room for one backup")
+	rec := pruneOrderCall(t, h, "prune-order-user")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body %s, want 201", rec.Code, rec.Body)
 	}
 	if len(jobs.deleted) != 1 || jobs.deleted[0] != "a" {
 		t.Fatalf("deleted %v, want only the oldest [a]: failed attempts don't count toward the limit", jobs.deleted)
@@ -214,20 +246,22 @@ func TestPruneOldestOwned_ForgetsFromDestination_CountsRetainedOnly(t *testing.T
 	assertForgotFromDest(t, ag.forgets[0], "a", dest)
 }
 
-func TestPruneOldestOwned_ForgetFails_KeepsTheBackup(t *testing.T) {
-	jobs := &forgetFakeJobs{retained: []models.BackupJob{onSFTP("a")}}
+func TestMeCreate_OverTheLimit_ForgetFails_KeepsTheBackupAndRefuses(t *testing.T) {
+	jobs := &pruneOrderJobs{forgetFakeJobs: &forgetFakeJobs{retained: []models.BackupJob{onSFTP("a"), onSFTP("b")}}}
 	ag := &forgetAgent{forgetErr: errors.New("repository is already locked")}
 	h := &meBackupHandler{cfg: MeBackupsHandlerConfig{
-		Jobs: jobs, Agent: ag,
+		Jobs: jobs, Agent: ag, Users: pruneOrderUsers{},
+		Packages: pruneOrderPackages{pkg: &models.HostingPackage{MaxBackups: 1, BackupRetentionPolicy: "prune", AllowedBackupDestinationKinds: "local"}},
 		Destinations: &forgetFakeDests{dests: map[string]*models.BackupDestination{
 			"sftp1": {ID: "sftp1", Kind: models.BackupDestinationKindSFTP, Enabled: true, URL: "sftp:backup@storage.example:/srv/restic"},
 		}},
 	}}
 
-	if h.pruneOldestOwned(context.Background(), &models.User{ID: "u1"}, 1) {
-		t.Fatal("pruneOldestOwned must not report room when the backup could not be forgotten")
+	rec := pruneOrderCall(t, h, "prune-order-user")
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"backup_limit_reached"`) {
+		t.Fatalf("status = %d body %s, want 403 backup_limit_reached", rec.Code, rec.Body)
 	}
-	if len(jobs.deleted) != 0 {
-		t.Errorf("the row of a backup still in its repository must stay; deleted %v", jobs.deleted)
+	if len(jobs.deleted) != 0 || len(jobs.created) != 0 {
+		t.Errorf("the row of a backup still in its repository must stay; deleted %v created %d", jobs.deleted, len(jobs.created))
 	}
 }

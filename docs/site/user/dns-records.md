@@ -29,7 +29,31 @@ Convergence is sub-second.
 
 ## Editing and deleting
 
-Same actions, same cache purge. Records that the panel manages automatically (the default A and AAAA for the apex, the DKIM TXT records when mail is enabled) are marked **System-managed** and cannot be edited from this page — they re-render from the panel's source of truth on every reconciler tick.
+Same actions, same cache purge. The zone's NS records show **Managed** with a lock: they are zone infrastructure and can't be edited or deleted. Other records the panel adds for you (the apex A and AAAA, the DKIM TXT records when mail is enabled) can be edited. An edited record becomes your own, and the panel stops changing it. If you delete a record a feature needs (for example a mail record while mail is on), the panel adds it back on its next sync.
+
+## Dynamic DNS (DDNS)
+
+A router or a DDNS client (ddclient, inadyn) can keep an A or AAAA record pointed at an address that changes. It calls:
+
+```
+https://<panel address>/nic/update?hostname=<name>&myip=<ip>
+```
+
+with HTTP Basic auth: any username, and an API token as the password. Create the token under **API Tokens**; the **Dynamic DNS** tab there builds the URL and a ddclient config for you. A token limited to scopes needs `ddns` or `write:dns`. Without `myip`, the panel uses the address the request comes from. The record must already exist: an update changes its address and never adds a record.
+
+The reply is one line:
+
+| Reply | Meaning |
+|---|---|
+| `good <ip>` | The record now points at `<ip>`. |
+| `nochg <ip>` | The record already pointed at `<ip>`; nothing changed. |
+| `badauth` | The token is missing, wrong or expired, or it lacks the `ddns` or `write:dns` scope. |
+| `abuse` | The account is suspended. |
+| `nohost` | You have no record with that name and type, the token is limited to other records, your administrator doesn't allow editing that record type, or the panel doesn't publish this domain's DNS. |
+| `notfqdn` | The hostname or the IP address isn't valid. |
+| `911` | DNS is turned off on this server, or it is a standby, or the server hit an error. Try later. |
+
+An update follows the same rules as an edit on this page. An update to a record the panel manages (for example the apex A record) turns it into your own record, as an edit here does: the panel stops changing it.
 
 ## DNSSEC
 

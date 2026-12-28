@@ -40,6 +40,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -414,6 +415,10 @@ func pushMaildirSlots(ctx context.Context, accountID, mailboxID, maildir string,
 			info, err := e.Info()
 			if err != nil {
 				skipped = append(skipped, fmt.Sprintf("stat %s: %v", path, err))
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				skipped = append(skipped, agentwire.MailSkipNotRegular+path)
 				continue
 			}
 			if info.Size() > migrationMailboxMessageCap {
@@ -953,5 +958,18 @@ func openMaildirFileInStaging(path string, allowedRoots []string) (*os.File, err
 	if err != nil {
 		return nil, err
 	}
-	return scope.OpenInScope(path, os.O_RDONLY, 0)
+	f, err := scope.OpenInScope(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open Maildir entry: %w", err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("stat Maildir entry: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("Maildir entry %q is not a regular file", path)
+	}
+	return f, nil
 }

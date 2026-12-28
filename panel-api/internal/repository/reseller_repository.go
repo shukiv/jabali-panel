@@ -227,15 +227,23 @@ func (r *resellerRepo) SetIsReseller(ctx context.Context, id string, enabled boo
 	return nil
 }
 
+// SetParent changes an existing account's owner and, in the same transaction,
+// revokes its API tokens: they carry no record of who minted them.
 func (r *resellerRepo) SetParent(ctx context.Context, id string, parentID *string) error {
-	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "suspended_with_reseller": false, "suspended_by_reseller": false, "updated_at": time.Now().UTC()})
-	if res.Error != nil {
-		return translate(res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		res := tx.Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"parent_user_id": parentID, "suspended_with_reseller": false, "suspended_by_reseller": false, "updated_at": now})
+		if res.Error != nil {
+			return translate(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		if err := revokeAllTokensForUser(tx, id, now); err != nil {
+			return fmt.Errorf("revoke API tokens of %s: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // AttachCustomer serializes quota allocation on the reseller row. Every
@@ -292,6 +300,9 @@ func (r *resellerRepo) AttachCustomer(ctx context.Context, resellerID, userID st
 		}
 		if res.RowsAffected != 1 {
 			return ErrNotFound
+		}
+		if err := revokeAllTokensForUser(tx, userID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("revoke API tokens of %s: %w", userID, err)
 		}
 		return nil
 	})

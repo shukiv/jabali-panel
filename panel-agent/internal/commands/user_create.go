@@ -29,6 +29,40 @@ type userCreateResponse struct {
 	HomeDir  string `json:"home_dir"`
 }
 
+// checkNewOSAccountName is the one name rule for every agent door that runs
+// useradd for a hosting account: the name must not be a reserved server
+// account, and useradd gives the account a private group of the same name, so
+// a name that is already a group (a package or install step made it) must not
+// be reused.
+func checkNewOSAccountName(ctx context.Context, name string) *agentwire.AgentError {
+	if aerr := checkNotReservedAccountName(name); aerr != nil {
+		return aerr
+	}
+	if _, exists := existingGroupGID(ctx, name); exists {
+		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "the name is used by a server group"}
+	}
+	return nil
+}
+
+func checkNotReservedAccountName(name string) *agentwire.AgentError {
+	if accountguard.IsReservedNewAccountName(name) {
+		return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("the name %q is reserved for a server account", name)}
+	}
+	return nil
+}
+
+// existingGroupGID returns the gid of the group called name, if there is one.
+func existingGroupGID(ctx context.Context, name string) (gid string, exists bool) {
+	out, err := execCommandContext(ctx, "getent", "group", name).Output()
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		return "", false
+	}
+	if f := strings.Split(strings.TrimSpace(string(out)), ":"); len(f) >= 3 {
+		gid = f[2]
+	}
+	return gid, true
+}
+
 // usernameRegex validates POSIX username format.
 var usernameRegex = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
@@ -46,6 +80,13 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid username %q: must match ^[a-z_][a-z0-9_-]{0,31}$", p.Username),
+		}
+	}
+
+	if agentwire.ReservedPoolSuffix(p.Username) {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: fmt.Sprintf("invalid username %q: this name is reserved: it ends like a PHP pool name", p.Username),
 		}
 	}
 
@@ -73,8 +114,8 @@ func userCreateHandler(ctx context.Context, params json.RawMessage) (any, error)
 			Message: fmt.Sprintf("user %q already exists", p.Username),
 		}
 	}
-	if accountguard.IsReservedAccount(p.Username) {
-		return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: fmt.Sprintf("cannot create reserved server account %q", p.Username)}
+	if aerr := checkNewOSAccountName(ctx, p.Username); aerr != nil {
+		return nil, aerr
 	}
 
 	if p.Password != "" {

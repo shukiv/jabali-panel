@@ -13,8 +13,8 @@ func gatedExclusion() Exclusion {
 	}
 }
 
-// A gated row renders as host → path → traversal guard → POST → login cookie,
-// with the rule drop on the last link only, so every link must match.
+// The POST and login cookie checks precede the rest_route guard. Only the
+// final link may carry the drop, so every link must match.
 func TestRenderExclusions_LoginGateChain(t *testing.T) {
 	out := RenderExclusions([]Exclusion{gatedExclusion()})
 	var chain []string
@@ -28,17 +28,18 @@ func TestRenderExclusions_LoginGateChain(t *testing.T) {
 		`SecRule REQUEST_URI "@beginsWith /wp-admin/admin-ajax.php" "t:none,chain"`,
 		TraversalGuard + `,chain"`,
 		`SecRule REQUEST_METHOD "@streq POST" "t:none,chain"`,
-		`SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,ctl:ruleRemoveById=941100"`,
+		`SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,chain"`,
+		`SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=941100"`,
 	}
 	if strings.Join(chain, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("gated chain:\n%s\nwant:\n%s", strings.Join(chain, "\n"), strings.Join(want, "\n"))
 	}
 
-	// An ungated row keeps its old shape: the drop sits on the guard.
+	// Without the login gate the query guard follows the traversal check.
 	plain := gatedExclusion()
 	plain.WPLoginOnly = false
 	if o := RenderExclusions([]Exclusion{plain}); strings.Contains(o, "REQUEST_COOKIES_NAMES") ||
-		!strings.Contains(o, TraversalGuard+`,ctl:ruleRemoveById=941100"`) {
+		!strings.Contains(o, TraversalGuard+`,chain"`+"\n    "+want[len(want)-1]) {
 		t.Fatalf("ungated row changed shape:\n%s", o)
 	}
 }

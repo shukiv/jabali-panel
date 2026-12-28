@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sshkeyops"
@@ -90,13 +91,30 @@ type sshKeyListResponse struct {
 	Items []sshKeyResponse `json:"items"`
 }
 
+// requireSSHKeyManager is the 401 check plus a refusal while a reseller acts
+// as one of its customers: a key added then would outlive the grant.
+func requireSSHKeyManager(c *gin.Context) (*auth.AccessClaims, bool) {
+	claims := ginctx.Claims(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return nil, false
+	}
+	if actingAsCustomerOfReseller(claims) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"error":   "act_as_cannot_manage_ssh_keys",
+			"message": "SSH keys cannot be added or removed while a reseller acts as a customer",
+		})
+		return nil, false
+	}
+	return claims, true
+}
+
 // create handles POST /api/v1/ssh-keys: create a new SSH key.
 // Validates the public key format, checks for duplicates, and triggers
 // per-user reconciliation.
 func (h *sshKeysHandler) create(c *gin.Context) {
-	claims := ginctx.Claims(c)
-	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+	claims, ok := requireSSHKeyManager(c)
+	if !ok {
 		return
 	}
 
@@ -179,9 +197,8 @@ func (h *sshKeysHandler) list(c *gin.Context) {
 // Enforces ownership via FindByIDAndUserID. Returns 204 on success,
 // 404 if not found.
 func (h *sshKeysHandler) delete(c *gin.Context) {
-	claims := ginctx.Claims(c)
-	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+	claims, ok := requireSSHKeyManager(c)
+	if !ok {
 		return
 	}
 

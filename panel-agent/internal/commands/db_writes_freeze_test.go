@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ type fakeMySQL struct {
 	escapedGrantees []string          // hold it under the escaped name tenant\_db
 	showGrants      map[string]string // grantee -> SHOW GRANTS output
 	execd           []string          // every SQL statement run
+	failOn          string            // a statement containing this fails with error 1133
 }
 
 func hexUpper(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) }
@@ -43,6 +45,8 @@ func dbwEnv(t *testing.T, fake *fakeMySQL) string {
 		case strings.HasPrefix(sql, "SHOW GRANTS FOR "):
 			g := strings.TrimPrefix(sql, "SHOW GRANTS FOR ")
 			return fake.showGrants[g], nil
+		case fake.failOn != "" && strings.Contains(sql, fake.failOn):
+			return "ERROR 1133 (42000): Can't find any matching row in the user table", errors.New("exit status 1")
 		default:
 			return "", nil
 		}
@@ -61,11 +65,43 @@ func callWritesSet(t *testing.T, dbName string, freeze bool) dbWritesSetResponse
 	return got.(dbWritesSetResponse)
 }
 
+// callWritesRestore restores with the panel's grant rows as the owner's intent.
+func callWritesRestore(t *testing.T, dbName string, grants []map[string]string) dbWritesSetResponse {
+	t.Helper()
+	if grants == nil {
+		grants = []map[string]string{}
+	}
+	raw, _ := json.Marshal(map[string]any{"db_name": dbName, "freeze": false, "grants": grants})
+	got, err := dbWritesSetHandler(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	return got.(dbWritesSetResponse)
+}
+
+func rwRow(user string) map[string]string {
+	return map[string]string{"db_user_name": user, "grant_level": "rw", "privileges": "ALL"}
+}
+
+// writeGrantsTo returns the GRANT statements the stub saw for the grantee.
+func grantsTo(execd []string, grantee string) []string {
+	var out []string
+	for _, sql := range execd {
+		if strings.HasPrefix(sql, "GRANT ") && strings.Contains(sql, " TO "+grantee) {
+			out = append(out, sql)
+		}
+	}
+	return out
+}
+
+const writeGrantA = "GRANT INSERT, UPDATE, CREATE, ALTER, INDEX ON `tenant\\_db`.* TO "
+
 func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees: []string{"'alice'@'localhost'", "'jq_mysqladmin'@'localhost'", "'root'@'localhost'"},
 		showGrants: map[string]string{
-			"'alice'@'localhost'": "GRANT USAGE ON *.* TO `alice`@`localhost`\nGRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`",
+			"'alice'@'localhost'":         "GRANT USAGE ON *.* TO `alice`@`localhost`\nGRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`",
+			"'jq_mysqladmin'@'localhost'": "GRANT ALL PRIVILEGES ON `tenant_db`.* TO `jq_mysqladmin`@`localhost`",
 		},
 	}
 	dir := dbwEnv(t, fake)
@@ -84,10 +120,10 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 	if _, ok := snap.Grants["'alice'@'localhost'"]; !ok {
 		t.Fatalf("alice not snapshotted: %+v", snap.Grants)
 	}
-	if _, ok := snap.Grants["'jq_mysqladmin'@'localhost'"]; ok {
-		t.Fatal("mysqladmin shadow was snapshotted — must be excluded")
+	if _, ok := snap.Grants["'jq_mysqladmin'@'localhost'"]; !ok {
+		t.Fatal("phpMyAdmin shadow not noted in the marker")
 	}
-	// A REVOKE ran for alice, NOT for root or the shadow admin.
+	// A REVOKE ran for alice and the shadow, NOT for root.
 	var revokedAlice, revokedSystem bool
 	for _, sql := range fake.execd {
 		if strings.HasPrefix(sql, "REVOKE ") && strings.Contains(sql, "'alice'@'localhost'") {
@@ -98,7 +134,7 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 				}
 			}
 		}
-		if strings.HasPrefix(sql, "REVOKE ") && (strings.Contains(sql, "root") || strings.Contains(sql, "mysqladmin")) {
+		if strings.HasPrefix(sql, "REVOKE ") && (strings.Contains(sql, "root")) {
 			revokedSystem = true
 		}
 	}
@@ -106,7 +142,7 @@ func TestDBWrites_FreezeSnapshotsAndRevokes(t *testing.T) {
 		t.Fatal("alice writes not revoked")
 	}
 	if revokedSystem {
-		t.Fatal("froze a system/shadow account")
+		t.Fatal("froze a system account")
 	}
 }
 
@@ -155,7 +191,9 @@ func TestDBWrites_SecondFreezeDoesNotResnapshot(t *testing.T) {
 	}
 }
 
-func TestDBWrites_RestoreReplaysVerbatimAndClears(t *testing.T) {
+// Changed from "replays the saved GRANT verbatim": restore now grants from
+// the live grantee and the panel row, in the escaped form db_user.grant writes.
+func TestDBWrites_RestoreGrantsFromLiveRowsAndClears(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees:   []string{"'alice'@'localhost'"},
 		showGrants: map[string]string{"'alice'@'localhost'": "GRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`"},
@@ -164,19 +202,13 @@ func TestDBWrites_RestoreReplaysVerbatimAndClears(t *testing.T) {
 	callWritesSet(t, "tenant_db", true)
 	fake.execd = nil
 
-	resp := callWritesSet(t, "tenant_db", false)
+	resp := callWritesRestore(t, "tenant_db", []map[string]string{rwRow("alice")})
 	if resp.Frozen || !resp.Changed {
 		t.Fatalf("restore resp = %+v", resp)
 	}
-	// The verbatim pre-freeze GRANT was replayed.
-	var replayed bool
-	for _, sql := range fake.execd {
-		if sql == "GRANT SELECT, INSERT, UPDATE ON `tenant_db`.* TO `alice`@`localhost`" {
-			replayed = true
-		}
-	}
-	if !replayed {
-		t.Fatalf("pre-freeze grant not replayed verbatim: %v", fake.execd)
+	got := grantsTo(fake.execd, "'alice'@'localhost'")
+	if len(got) != 1 || got[0] != writeGrantA+"'alice'@'localhost'" {
+		t.Fatalf("grants = %q, want the escaped write-set grant", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tenant_db.json")); !os.IsNotExist(err) {
 		t.Fatal("snapshot not cleared after restore")
@@ -197,8 +229,7 @@ func TestDBWrites_RestoreWithoutSnapshotIsNoop(t *testing.T) {
 	}
 }
 
-// No-promotion by construction: a read-only grantee's snapshot is its
-// read-only statement, so restore never adds write privileges.
+// No promotion: a read-only panel row gets no write privilege on restore.
 func TestDBWrites_ReadOnlyGranteeStaysReadOnly(t *testing.T) {
 	fake := &fakeMySQL{
 		grantees:   []string{"'ro'@'localhost'"},
@@ -207,7 +238,7 @@ func TestDBWrites_ReadOnlyGranteeStaysReadOnly(t *testing.T) {
 	dbwEnv(t, fake)
 	callWritesSet(t, "tenant_db", true)
 	fake.execd = nil
-	callWritesSet(t, "tenant_db", false)
+	callWritesRestore(t, "tenant_db", []map[string]string{{"db_user_name": "ro", "grant_level": "ro", "privileges": "SELECT"}})
 	for _, sql := range fake.execd {
 		if strings.HasPrefix(sql, "GRANT ") && (strings.Contains(sql, "INSERT") || strings.Contains(sql, "UPDATE")) {
 			t.Fatalf("read-only grantee was promoted on restore: %s", sql)

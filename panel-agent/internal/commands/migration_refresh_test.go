@@ -101,6 +101,10 @@ func newRefreshBox(t *testing.T) *refreshBox {
 	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		b.calls = append(b.calls, name+" "+strings.Join(args, " "))
 		cmd := exec.CommandContext(ctx, "true")
+		if name == "mysql" || name == "mariadb" {
+			stdin := filepath.Join(b.jobs, fmt.Sprintf("stdin-%d", len(b.cmds)))
+			cmd = exec.CommandContext(ctx, "sh", "-c", `cat > "$1"`, "sh", stdin)
+		}
 		if name == "mysqldump" {
 			cmd = exec.CommandContext(ctx, "echo", "-- dump")
 		}
@@ -116,6 +120,50 @@ func newRefreshBox(t *testing.T) *refreshBox {
 		lookupRefreshUser, refreshHomeRoot, refreshChownTree, migrationStagingRoots, execCommandContext = prevLookup, prevHome, prevChown, prevRoots, prevExec
 	})
 	return b
+}
+
+func newScopedDumpBox(t *testing.T) *refreshBox {
+	t.Helper()
+	b := newRefreshBox(t)
+	prev := runScopedMariaDB
+	runScopedMariaDB = func(cmd *exec.Cmd) ([]byte, error) {
+		// Keep the requested credentials for inspection, but run the stub
+		// as the test user so the test doesn't need permission to switch users.
+		attr := cmd.SysProcAttr
+		cmd.SysProcAttr = nil
+		defer func() { cmd.SysProcAttr = attr }()
+		return cmd.CombinedOutput()
+	}
+	t.Cleanup(func() { runScopedMariaDB = prev })
+	return b
+}
+
+func (b *refreshBox) wantScopedDump(t *testing.T, db, dump string) {
+	t.Helper()
+	want := "mariadb --sandbox --local-infile=0 --protocol=socket --socket=/run/mysqld/mysqld.sock --user=jb_s_" + db + " --database=" + db
+	loads := 0
+	for i, call := range b.calls {
+		if !strings.HasPrefix(call, "mysql ") && !strings.HasPrefix(call, "mariadb ") {
+			continue
+		}
+		in, err := os.ReadFile(filepath.Join(b.jobs, fmt.Sprintf("stdin-%d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(in), dump) {
+			continue
+		}
+		loads++
+		if call != want {
+			t.Errorf("dump sent to %q, want %q", call, want)
+		}
+		if attr := b.cmds[i].SysProcAttr; attr == nil || attr.Credential == nil || attr.Credential.Uid == 0 {
+			t.Errorf("dump client %q needs unprivileged credentials", call)
+		}
+	}
+	if loads != 1 {
+		t.Errorf("got %d dump loads, want one", loads)
+	}
 }
 
 func (b *refreshBox) call(t *testing.T, h func(context.Context, json.RawMessage) (any, error), params map[string]string) error {
@@ -135,14 +183,6 @@ func wantRefreshRefused(t *testing.T, b *refreshBox, what string, err error) {
 		t.Errorf("%s: a refused call must run nothing, ran %q, chowned %q", what, b.calls, b.chowns)
 	}
 	b.calls, b.chowns, b.cmds = nil, nil, nil
-}
-
-// wantPinned checks the i-th command ran in a held directory, not a path.
-func (b *refreshBox) wantPinned(t *testing.T, i int) {
-	t.Helper()
-	if i >= len(b.cmds) || !strings.HasPrefix(b.cmds[i].Dir, "/proc/self/fd/") {
-		t.Fatalf("command %d must run in a held directory, cmds %q", i, b.calls)
-	}
 }
 
 // The refresh writes only inside the dest user's own home, and reads only
@@ -180,12 +220,15 @@ func TestMigrationRefreshFiles_StaysInTheTenantsHomeAndTheStaging(t *testing.T) 
 	if err := b.call(t, migrationRefreshFilesHandler, map[string]string{"source": files, "docroot": b.aliceDoc, "os_user": "alice"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.calls) != 1 || !strings.HasPrefix(b.calls[0], "rsync ") || !strings.HasSuffix(b.calls[0], " "+files+"/ ./") {
+	// The mirror writes as alice (1001:1001), never as root, into the
+	// docroot, which is hers before and after.
+	if len(b.calls) != 1 || !strings.HasPrefix(b.calls[0], "rsync ") ||
+		!strings.Contains(b.calls[0], " --remote-option=--copy-as=1001:1001 ") ||
+		!strings.HasSuffix(b.calls[0], " /proc/self/fd/3/ env:"+b.aliceDoc+"/") {
 		t.Fatalf("calls %q", b.calls)
 	}
-	b.wantPinned(t, 0)
-	if want := filepath.Join(b.homes, "alice") + " " + b.aliceDoc + " 1001"; len(b.chowns) != 1 || b.chowns[0] != want {
-		t.Fatalf("chowns %q, want %q", b.chowns, want)
+	if want := filepath.Join(b.homes, "alice") + " " + b.aliceDoc + " 1001"; len(b.chowns) != 2 || b.chowns[0] != want || b.chowns[1] != want {
+		t.Fatalf("chowns %q, want %q before and after the mirror", b.chowns, want)
 	}
 }
 
@@ -202,7 +245,7 @@ func TestMigrationRefreshFiles_KeepsTheDocrootMode(t *testing.T) {
 	}
 	b.onExec = func(name string) string {
 		if name == "rsync" {
-			return "chmod 0755 ."
+			return "chmod 0755 '" + b.aliceDoc + "'"
 		}
 		return ""
 	}
@@ -215,8 +258,36 @@ func TestMigrationRefreshFiles_KeepsTheDocrootMode(t *testing.T) {
 	}
 }
 
-func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
+func TestMigrationRefreshFiles_HoldsStagedSourceOpen(t *testing.T) {
 	b := newRefreshBox(t)
+	realRsync(t)
+	src := filepath.Join(b.jobs, "files")
+	held := filepath.Join(b.jobs, "files-held")
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "SECRET"), "SECRET")
+	prevHook := migrationRefreshBeforeCopy
+	migrationRefreshBeforeCopy = func() {
+		if err := os.Rename(src, held); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { migrationRefreshBeforeCopy = prevHook })
+	if err := b.call(t, migrationRefreshFilesHandler, map[string]string{"source": src, "docroot": b.aliceDoc, "os_user": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := drRead(t, filepath.Join(b.aliceDoc, "index.html")); got != "staged" {
+		t.Errorf("original staged file = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(b.aliceDoc, "SECRET")); err == nil {
+		t.Error("replacement link content was copied into the docroot")
+	}
+}
+
+func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
+	b := newScopedDumpBox(t)
 	stageLink := filepath.Join(b.jobs, "link.sql")
 	if err := os.Symlink(filepath.Join(b.homes, "bob", "secret.sql"), stageLink); err != nil {
 		t.Fatal(err)
@@ -234,7 +305,8 @@ func TestMigrationRefreshDB_ReadsOnlyAStagedDump(t *testing.T) {
 	if err := b.call(t, migrationRefreshDBHandler, map[string]string{"db_name": "alice_wp", "sql_path": filepath.Join(b.jobs, "db.sql")}); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.calls) != 3 {
+	b.wantScopedDump(t, "alice_wp", "CREATE TABLE t (i int);")
+	if len(b.calls) != 6 || b.calls[0] != "mysql -N -e SHOW TABLES -- alice_wp" || b.calls[1] != "mysql -- alice_wp" {
 		t.Fatalf("calls %q", b.calls)
 	}
 }
@@ -282,6 +354,7 @@ func TestMigrationRefreshBackup_NeverWritesThroughALink(t *testing.T) {
 	wantRefreshRefused(t, b, "another tenant's docroot", b.call(t, migrationRefreshBackupHandler, params))
 
 	params["docroot"] = b.aliceDoc
+	mustWrite(t, filepath.Join(b.aliceDoc, "index.php"), "<?php")
 	if err := b.call(t, migrationRefreshBackupHandler, params); err != nil {
 		t.Fatal(err)
 	}
@@ -292,16 +365,15 @@ func TestMigrationRefreshBackup_NeverWritesThroughALink(t *testing.T) {
 	if body, _ := os.ReadFile(dump); string(body) != "-- dump\n" {
 		t.Fatalf("dump body %q", body)
 	}
-	if len(b.calls) != 2 || b.calls[0] != "cp -al -- /proc/self/fd/3/. ." {
+	if len(b.calls) != 1 || !strings.HasPrefix(b.calls[0], "mysqldump ") {
 		t.Fatalf("calls %q", b.calls)
-	}
-	b.wantPinned(t, 0)
-	if n := len(b.cmds[0].ExtraFiles); n != 1 {
-		t.Fatalf("cp must get the held docroot as fd 3, got %d extra files", n)
 	}
 	snap := b.aliceDoc + ".pre-refresh-" + stamp
 	if fi, err := os.Lstat(snap); err != nil || !fi.IsDir() {
 		t.Fatalf("snapshot folder %v %v", fi, err)
+	}
+	if inode(t, filepath.Join(snap, "index.php")) != inode(t, filepath.Join(b.aliceDoc, "index.php")) {
+		t.Fatal("the snapshot does not hold a hard link of the docroot's file")
 	}
 }
 
@@ -321,31 +393,31 @@ func TestMigrationRefreshBackup_TheSnapshotIsTheFolderItMade(t *testing.T) {
 			t.Fatalf("the link target got %d entries", len(ents))
 		}
 	})
-	t.Run("swapped for a link while cp runs", func(t *testing.T) {
+	t.Run("swapped for a link while the snapshot is made", func(t *testing.T) {
 		b := newRefreshBox(t)
 		out := t.TempDir()
 		snap := b.aliceDoc + ".pre-refresh-" + stamp
-		b.onExec = func(name string) string {
-			if name != "cp" {
-				return ""
-			}
+		mustWrite(t, filepath.Join(b.aliceDoc, "index.php"), "<?php")
+		prev := refreshLinkTree
+		refreshLinkTree = func(ctx context.Context, src, dst *os.File) error {
 			if err := os.Rename(snap, snap+".moved"); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(out, snap); err != nil {
 				t.Fatal(err)
 			}
-			return "echo copied > marker"
+			return prev(ctx, src, dst)
 		}
+		t.Cleanup(func() { refreshLinkTree = prev })
 		err := b.call(t, migrationRefreshBackupHandler, map[string]string{"docroot": b.aliceDoc, "os_user": "alice", "db_name": "alice_wp", "stamp": stamp})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if ents, _ := os.ReadDir(out); len(ents) != 0 {
-			t.Fatalf("cp followed the link: %d entries", len(ents))
+			t.Fatalf("the snapshot followed the link: %d entries", len(ents))
 		}
-		if body, _ := os.ReadFile(filepath.Join(snap+".moved", "marker")); string(body) != "copied\n" {
-			t.Fatalf("cp did not run in the folder it made: %q", body)
+		if _, err := os.Lstat(filepath.Join(snap+".moved", "index.php")); err != nil {
+			t.Fatalf("the snapshot was not made in the folder it created: %v", err)
 		}
 	})
 	t.Run("a docroot straight in the home", func(t *testing.T) {
@@ -366,11 +438,15 @@ func TestMigrationRefreshBackup_TheSnapshotIsTheFolderItMade(t *testing.T) {
 	})
 }
 
-// The docroot's folder swapped for a link to another tenant's after the
-// check: the mirror still runs in the folder that was checked.
-func TestMigrationRefreshFiles_ASwapAfterTheCheckIsNotFollowed(t *testing.T) {
+// The docroot's folder swapped for a link to another tenant's while the
+// mirror runs: the mirror is alice's own (her uid), and root's own change to
+// the docroot, its mode, still lands on the folder that was checked.
+func TestMigrationRefreshFiles_ASwapDuringTheMirrorIsNotFollowedByRoot(t *testing.T) {
 	b := newRefreshBox(t)
 	aDir := filepath.Dir(b.aliceDoc)
+	if err := os.Chmod(b.aliceDoc, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	b.onExec = func(name string) string {
 		if name != "rsync" {
 			return ""
@@ -381,17 +457,21 @@ func TestMigrationRefreshFiles_ASwapAfterTheCheckIsNotFollowed(t *testing.T) {
 		if err := os.Symlink(filepath.Dir(b.bobDoc), aDir); err != nil {
 			t.Fatal(err)
 		}
-		return "echo mirrored > marker"
+		// What the account's side does through its own link.
+		return "chmod 0755 '" + b.aliceDoc + "'"
 	}
 	err := b.call(t, migrationRefreshFilesHandler, map[string]string{"source": filepath.Join(b.jobs, "files"), "docroot": b.aliceDoc, "os_user": "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(b.bobDoc, "marker")); err == nil {
-		t.Fatal("the mirror followed the link into bob's docroot")
+	if len(b.calls) != 1 || !strings.Contains(b.calls[0], " --remote-option=--copy-as=1001:1001 ") {
+		t.Fatalf("the mirror does not write as alice: %q", b.calls)
 	}
-	if body, _ := os.ReadFile(filepath.Join(aDir+".real", "public_html", "marker")); string(body) != "mirrored\n" {
-		t.Fatalf("the mirror did not run in alice's checked docroot: %q", body)
+	if fi, _ := os.Stat(b.bobDoc); fi.Mode().Perm() != 0o755 {
+		t.Errorf("root changed bob's docroot through the link: %v", fi.Mode())
+	}
+	if fi, _ := os.Stat(filepath.Join(aDir+".real", "public_html")); fi.Mode().Perm() != 0o750 {
+		t.Errorf("alice's checked docroot %v, want its mode put back (0750)", fi.Mode())
 	}
 }
 
@@ -421,7 +501,7 @@ func TestResolveRefreshTenant_AcceptsAPleskSlugUser(t *testing.T) {
 	if tn.name != "shop_example" || tn.uid != 1004 {
 		t.Fatalf("tenant = %+v, want shop_example uid 1004", tn)
 	}
-	for _, bad := range []string{"_lead", "Shop_example", "shop.example", "shop/example"} {
+	for _, bad := range []string{"Shop_example", "shop.example", "shop/example"} {
 		if _, err := resolveRefreshTenant(bad); err == nil || err.Error() != "invalid os_user" {
 			t.Errorf("resolveRefreshTenant(%q) = %v, want invalid os_user", bad, err)
 		}

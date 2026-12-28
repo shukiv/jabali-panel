@@ -69,6 +69,8 @@ type chownAgent struct {
 	called     bool
 	lastMethod string
 	lastParams map[string]any
+	// sendmailParams are the params of the last sendmail.* call.
+	sendmailParams map[string]any
 	// calls is every call as "method" or "method:app_id".
 	calls []string
 	// failMethod makes calls to that method fail.
@@ -76,11 +78,20 @@ type chownAgent struct {
 }
 
 func (a *chownAgent) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
-	a.called = true
-	a.lastMethod = method
+	// The website-mail calls come after the file move; lastMethod/lastParams
+	// keep describing the move.
+	sendmail := strings.HasPrefix(method, "sendmail.")
+	if !sendmail {
+		a.called = true
+		a.lastMethod = method
+	}
 	call := method
 	if m, ok := params.(map[string]any); ok {
-		a.lastParams = m
+		if sendmail {
+			a.sendmailParams = m
+		} else {
+			a.lastParams = m
+		}
 		if id, ok := m["app_id"].(string); ok {
 			call += ":" + id
 		}
@@ -289,7 +300,7 @@ func TestChangeDomainOwner_StopsThePythonApps(t *testing.T) {
 	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
-	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2"}
+	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2", "sendmail.cred.remove"}
 	if !reflect.DeepEqual(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
@@ -326,8 +337,77 @@ func TestChangeDomainOwner_PythonAppRemoveFailureIsNotFatal(t *testing.T) {
 	if !doms.transferCalled || domain.UserID != "new" {
 		t.Errorf("owner change not kept: TransferOwner=%v owner=%q", doms.transferCalled, domain.UserID)
 	}
-	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2"}
+	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2", "sendmail.cred.remove"}
 	if !reflect.DeepEqual(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
+	}
+}
+
+type chownMailboxes struct {
+	repository.MailboxRepository
+	byEmail map[string]*models.Mailbox
+	updated []string
+}
+
+func (f *chownMailboxes) FindByEmail(_ context.Context, email string) (*models.Mailbox, error) {
+	if mb, ok := f.byEmail[email]; ok {
+		return mb, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (f *chownMailboxes) UpdatePasswordHashAndEnc(_ context.Context, id, hash string, enc []byte) error {
+	f.updated = append(f.updated, id)
+	for _, mb := range f.byEmail {
+		if mb.ID == id {
+			mb.PasswordHash, mb.PasswordEnc = hash, enc
+		}
+	}
+	return nil
+}
+
+// The old owner's website-mail login is removed and the relay mailbox is left
+// needing a new password; a human noreply@ mailbox is never touched.
+func TestChangeDomainOwner_RenewsTheWebsiteMailLogin(t *testing.T) {
+	d, cd, domain, newOwner, _, ag := chownFixture()
+	relay := &models.Mailbox{ID: "relay", SendOnly: true, PasswordHash: "h1", PasswordEnc: []byte("sealed")}
+	human := &models.Mailbox{ID: "human", SendOnly: false, PasswordHash: "h2", PasswordEnc: []byte("keep")}
+	mbs := &chownMailboxes{byEmail: map[string]*models.Mailbox{
+		"noreply@site.example":        human,
+		"jabali-noreply@site.example": relay,
+	}}
+	cd.Mailboxes = mbs
+
+	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+		t.Fatalf("chown: %v", err)
+	}
+
+	if !reflect.DeepEqual(ag.calls, []string{"domain.reown", "sendmail.cred.remove"}) {
+		t.Fatalf("agent calls = %v", ag.calls)
+	}
+	if ag.sendmailParams["username"] != "alice" || ag.sendmailParams["domain"] != "site.example" {
+		t.Errorf("cred.remove params = %v, want the old owner and the domain", ag.sendmailParams)
+	}
+	if len(relay.PasswordEnc) != 0 || relay.PasswordHash != "h1" {
+		t.Errorf("relay row: want sealed password cleared, hash kept; got enc=%q hash=%q", relay.PasswordEnc, relay.PasswordHash)
+	}
+	if string(human.PasswordEnc) != "keep" || human.PasswordHash != "h2" {
+		t.Error("a human mailbox must never be touched")
+	}
+	if len(mbs.updated) != 1 || mbs.updated[0] != "relay" {
+		t.Errorf("updated rows = %v, want only the relay", mbs.updated)
+	}
+}
+
+// The login steps are best effort: a failing agent call never fails the change.
+func TestChangeDomainOwner_WebsiteMailLoginStepIsBestEffort(t *testing.T) {
+	d, cd, domain, newOwner, doms, ag := chownFixture()
+	ag.failMethod = "sendmail.cred.remove"
+	cd.Mailboxes = &chownMailboxes{byEmail: map[string]*models.Mailbox{}}
+	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+		t.Fatalf("chown must succeed: %v", err)
+	}
+	if !doms.transferCalled {
+		t.Error("transfer not done")
 	}
 }

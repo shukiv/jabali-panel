@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -315,8 +316,10 @@ func TestPerUserFPMConfig(t *testing.T) {
 	}
 
 	contentStr := string(content)
-	if !strings.Contains(contentStr, "pid = /run/php/jabali-testuser/fpm.pid") {
-		t.Errorf("config missing pid directive")
+	// No PID file: systemd tracks the master, and the master runs in the
+	// foreground.
+	if strings.Contains(contentStr, "pid =") {
+		t.Errorf("config has a pid directive:\n%s", contentStr)
 	}
 	if !strings.Contains(contentStr, "error_log = /var/log/php-fpm-testuser.log") {
 		t.Errorf("config missing error_log directive")
@@ -427,8 +430,8 @@ func TestPoolHelpersSlugKeyed(t *testing.T) {
 		t.Fatalf("slug fpm conf not created: %v", err)
 	}
 	cs := string(conf)
-	if !strings.Contains(cs, "pid = /run/php/jabali-alice-php8.2/fpm.pid") {
-		t.Errorf("pid not slug-keyed: %s", cs)
+	if strings.Contains(cs, "pid =") {
+		t.Errorf("slug master config has a pid directive: %s", cs)
 	}
 	if !strings.Contains(cs, "include=/etc/php/8.2/fpm/pool.d/jabali-alice-php8.2.conf") {
 		t.Errorf("include not slug-keyed: %s", cs)
@@ -644,6 +647,18 @@ func newPHPPoolApplyTestFS(t *testing.T) *phpPoolApplyTestFS {
 		phpFPMBinaryPath = oldBinaryPath
 		userLogsHomeRoot = oldLogsRoot
 		lookupOSUser, osUserExists, userCLIPHPHomeRoot = oldLookup, oldExists, oldCLIHome
+	})
+	// The config test runs as the pool's user; tests have none to drop to.
+	oldOwner, oldLogDir, oldChown, oldRun := fpmOwnerLookup, fpmErrorLogDir, fpmFchown, fpmRunConfTest
+	fpmOwnerLookup = func(string) (fpmOwner, error) { return fpmOwner{UID: 1234, GID: 5678}, nil }
+	fpmErrorLogDir = filepath.Join(root, "log")
+	if err := os.MkdirAll(fpmErrorLogDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fpmFchown = func(*os.File, int, int) error { return nil }
+	fpmRunConfTest = func(cmd *exec.Cmd) ([]byte, error) { cmd.SysProcAttr = nil; return cmd.CombinedOutput() }
+	t.Cleanup(func() {
+		fpmOwnerLookup, fpmErrorLogDir, fpmFchown, fpmRunConfTest = oldOwner, oldLogDir, oldChown, oldRun
 	})
 	t.Setenv("JABALI_PHP_POOL_CONFIG_DIR", filepath.Join(phpRoot, "8.4", "fpm", "pool.d"))
 	t.Setenv("JABALI_PHP_VER_PIN_ROOT", filepath.Join(root, "pins"))

@@ -62,7 +62,12 @@ type ExtrasResult struct {
 // ImportExtras walks the parsed cpmove + reads cpanel meta files for
 // the bits that don't have a dedicated restore_*.go writer yet.
 // All operations are idempotent on rerun.
-func ImportExtras(
+
+// ImportExtrasWith walks the parsed cpmove + reads cpanel meta files for
+// the bits that don't have a dedicated restore_*.go writer yet.
+// All operations are idempotent on rerun. Subdomain names pass the same
+// create-time guards as ImportDomainsWith (see DomainGuards, required).
+func ImportExtrasWith(
 	ctx context.Context,
 	domainsRepo repository.DomainRepository,
 	mailboxesRepo repository.MailboxRepository,
@@ -74,9 +79,13 @@ func ImportExtras(
 	parsed *ParsedTarball,
 	targetUserID, targetUsername string,
 	preserveMailRouting bool,
+	guards *DomainGuards,
 ) (*ExtrasResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("ImportExtras: parsed nil")
+	}
+	if err := guards.validate(); err != nil {
+		return nil, fmt.Errorf("ImportExtras: %w", err)
 	}
 	res := &ExtrasResult{}
 
@@ -101,6 +110,10 @@ func ImportExtras(
 			}
 			if _, err := domainsRepo.FindByName(ctx, n); err == nil {
 				res.Skipped = append(res.Skipped, "subdomain_skip:already_exists:"+n)
+				continue
+			}
+			if reason, gerr := checkImportDomain(ctx, domainsRepo, guards, n, targetUserID); gerr != nil {
+				res.Skipped = append(res.Skipped, refusedEntry(reason, n, gerr))
 				continue
 			}
 			domainID := ids.NewULID()

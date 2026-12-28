@@ -83,6 +83,8 @@ type osTeardownUsers struct {
 
 func (u *osTeardownUsers) Update(_ context.Context, user *models.User) error { return nil }
 
+func (u *osTeardownUsers) SetLinuxUID(context.Context, string, *uint32) error { return nil }
+
 type inspectOwnershipAgent struct{ response string }
 
 type rootCronCleanupAgent struct {

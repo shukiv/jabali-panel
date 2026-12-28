@@ -425,6 +425,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// JAB-243: DB storage quota enforcement (write-freeze at package
 		// quota, hourly sweep inside the reconciler).
 		rec.WithDBQuotaEnforce(repository.NewDatabaseRepository(sharedDB))
+		rec.WithDBQuotaGrants(repository.NewDatabaseUserGrantRepository(sharedDB), repository.NewDatabaseUserRepository(sharedDB))
 		// Stalwart's management API (JMAP) with the panel's admin token
 		// (stalwart-admin.token, ADR-0142). The M47 Wave 3 throttle
 		// reconcile writes through it; the report ingest reads through it.
@@ -581,6 +582,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 		deps.SnuffleupagusReconciler = &reconciler.SnuffleupagusReconciler{
 			Repo:  snufRepo,
 			Agent: sharedAgent,
+			Users: userRepo,
+			Pools: phpPoolRepo,
+		}
+		if deps.NotificationQueue != nil {
+			deps.SnuffleupagusReconciler.Notify = deps.NotificationQueue
 		}
 		// Boot-time render: if DB mode != off and active.rules SHA differs
 		// from last_applied_sha256, the reconciler writes the bundle and
@@ -662,6 +668,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// ping works in the SSH sandbox (agent user.ping_access.apply).
 		rec.WithPingAccess(repository.NewPingAccessRepository(sharedDB))
 		rec.WithDBGrantEscape()
+		// Per-account database connection limits (agent
+		// db.connection_limits.apply), recomputed every pass.
+		rec.WithDBConnLimits(repository.NewDBConnLimitRepository(sharedDB))
 		rec.WithAppSecOperator(appsecops.Deps{Agent: sharedAgent, Exclusions: repository.NewCRSRuleExclusionRepository(sharedDB), HostModes: repository.NewCRSHostModeRepository(sharedDB)})
 		rec.WithPGPublicAccess(repository.NewPGDatabaseGrantRepository(sharedDB))
 		// GH #2004: objects a restore left owned by postgres go to the
@@ -1224,9 +1233,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 		log.Info("disk usage sweeper not started (user repo lacks UpdateDiskUsage)")
 	}
 
+	// Stale backup staging: tenant restore uploads nobody finished and
+	// prepared downloads nobody fetched are removed for every account.
+	go api.StartBackupStagingReaper(ctx, sharedAgent, deps.BackupJobs, log)
+
 	// M30.2 (ADR-0080) backup scheduler + finalizer. Per-destination
 	// model — copy worker removed (no source repo, no mirror).
-	if sched := backupscheduler.New(backupscheduler.Deps{
+	sched := backupscheduler.New(backupscheduler.Deps{
 		Schedules:      deps.BackupSchedules,
 		Jobs:           deps.BackupJobs,
 		Destinations:   deps.BackupDestinations,
@@ -1265,20 +1278,33 @@ func runServe(cmd *cobra.Command, args []string) error {
 		WebDomainAliases: deps.WebDomainAliases,
 		// GH #2502: and their webmail branding.
 		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
-	}); sched != nil {
+	})
+	if sched != nil {
 		go sched.Start(ctx)
 	} else {
 		log.Info("backup scheduler not started — required deps missing")
 	}
-	if fin := backupfinalizer.New(backupfinalizer.Deps{
+	// The finalizer applies the plan's backup limit once a backup succeeded; it
+	// forgets old backups the way the scheduler does. Notify is assigned only
+	// when the queue exists (never a nil pointer in the field).
+	finDeps := backupfinalizer.Deps{
 		Jobs:         deps.BackupJobs,
 		Schedules:    deps.BackupSchedules,
 		Destinations: deps.BackupDestinations,
+		Users:        deps.Users,
+		Packages:     deps.Packages,
 		Agent:        deps.Agent,
 		SSOKey:       deps.SSOKey,
 		Settings:     deps.ServerSettings,
 		Log:          log,
-	}); fin != nil {
+	}
+	if sched != nil {
+		finDeps.Forget = sched.ForgetJob
+	}
+	if deps.NotificationQueue != nil {
+		finDeps.Notify = deps.NotificationQueue
+	}
+	if fin := backupfinalizer.New(finDeps); fin != nil {
 		go fin.Start(ctx)
 	} else {
 		log.Info("backup finalizer not started — required deps missing")

@@ -230,7 +230,7 @@ func sanitisePrivacyRealm(in string) string {
 		if c < 0x20 || c > 0x7e {
 			continue
 		}
-		if c == '"' || c == '\\' {
+		if c == '"' || c == '\\' || c == '$' {
 			continue
 		}
 		b.WriteRune(c)

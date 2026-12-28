@@ -71,7 +71,7 @@ func TestRunUserdel_RetriesWhileTheAccountIsInUse(t *testing.T) {
 	stop, kill := -1, -1
 	for i, c := range *cmds {
 		switch c {
-		case "systemctl stop jabali-fpm@udretry.service":
+		case "systemctl stop jabali-fpm@udretry.service jabali-fpm@udretry.socket":
 			stop = i
 		case "pkill -KILL -u udretry":
 			kill = i

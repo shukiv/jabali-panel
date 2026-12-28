@@ -31,6 +31,13 @@ type NotificationEventKindMeta struct {
 // up new kinds with their declared default on next boot.
 var AllNotificationEventKinds = []NotificationEventKindMeta{
 	{
+		Kind:        "webmail.branding.too_large",
+		Label:       "Webmail branding too large",
+		Description: "Webmail's branding is too large to apply: the branding of the largest accounts is left out until it fits. The account owners and the administrator are told once.",
+		Severity:    "warning",
+		DefaultOn:   true,
+	},
+	{
 		Kind:        "cert.renew.fail",
 		Label:       "SSL renewal failed",
 		Description: "ACME renewal failed — issued via panel certbot. Action usually required.",
@@ -152,7 +159,7 @@ var AllNotificationEventKinds = []NotificationEventKindMeta{
 	{
 		Kind:        "backup.limit.reached",
 		Label:       "Tenant backup limit reached",
-		Description: "A tenant hit their package's max_backups cap. Depending on the package retention policy the backup was blocked (reject) or the oldest was auto-pruned only when a new backup was queued (prune). Notifies the tenant and admins. Not sent when a schedule with a keep count removes its own oldest backup to make room.",
+		Description: "A tenant hit their package's max_backups cap. Depending on the package retention policy the backup was blocked (reject) or the oldest was auto-pruned after a new backup succeeded (prune). Notifies the tenant and admins. Not sent when a schedule with a keep count removes its own oldest backup to make room.",
 		Severity:    "warning",
 		DefaultOn:   true,
 	},
@@ -459,6 +466,13 @@ var AllNotificationEventKinds = []NotificationEventKindMeta{
 		Kind:        "docker_app.removed_from_package",
 		Label:       "Docker app removed from package",
 		Description: "A Docker app was removed because it is no longer part of the tenant's package.",
+		Severity:    "warning",
+		DefaultOn:   true,
+	},
+	{
+		Kind:        "account.api_tokens.revoked",
+		Label:       "API tokens revoked (owner change)",
+		Description: "An account's API tokens were revoked because the account moved to a different owner (attached to or detached from a reseller).",
 		Severity:    "warning",
 		DefaultOn:   true,
 	},

@@ -219,9 +219,27 @@ func main() {
 	// active ones). Best-effort, runs once at boot.
 	commands.BackfillUserCLIPHP(log)
 
+	// Database restore accounts (jb_s_*) log in only while a load runs: lock
+	// the ones earlier versions left unlocked. Best-effort, runs once at boot.
+	commands.LockScopedShadowAccounts(ctx, log)
+
+	// Pools whose masters still bind their sockets themselves move to socket
+	// units held by systemd, once; each moved master restarts. Then running
+	// pools that still share the server's /tmp restart, one at a time, never
+	// beside those restarts. In the background: it must not hold up the
+	// agent's start.
+	go func() {
+		commands.BackfillFPMSockets(ctx, log)
+		commands.ConvergeFPMPrivateTmp(ctx, log)
+	}()
+
 	// Moodle installs made before the data root became owner-only: take the
 	// web server's group off .moodledata. Best-effort, a read once healed.
 	commands.LockMoodleDataParents(ctx, log)
+
+	// Vhost files already on disk get the current link-owner checks without
+	// waiting for a re-render. Best-effort.
+	commands.ConvergeVhostLinkChecks(ctx, log)
 
 	// /var/lib/jabali-backups and its restore-staging are root's; earlier
 	// updates gave the folder to the panel's user. Best-effort; every restore
@@ -236,6 +254,10 @@ func main() {
 	// AppSec exclusion change self-heals on the `jabali update` restart, on
 	// every server, with no operator step. Write-on-diff; best-effort.
 	commands.ApplyAppSecBeforePlugin(ctx, log)
+
+	// A custom-certificate install the previous agent died in the middle of is
+	// settled now, not at that domain's next install. Best-effort.
+	commands.RecoverCustomCertInstalls(ctx, log)
 
 	if err := srv.Serve(ctx); err != nil {
 		log.Error("agent serve failed", "err", err)

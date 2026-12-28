@@ -16,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
 
 // wordpressInstallReq is the input shape for wordpress.install.
@@ -112,7 +113,7 @@ func buildSystemdRunCmd(ctx context.Context, osUser string, args ...string) *exe
 		"--quiet",
 		"--uid=" + osUser,
 		"--gid=" + osUser,
-		"--slice=jabali-user-" + osUser + ".slice",
+		"--slice=" + agentwire.UserSliceName(osUser),
 		// Pin PATH inside the transient unit. systemd-run does NOT
 		// inherit the agent's PATH; the manager default can omit
 		// /usr/local/bin on minimal builds, so a bare `wp` (symlink
@@ -195,7 +196,14 @@ func removePlaceholderIndex(ctx context.Context, installPath string) {
 	if err := assertSafeInstallRoot(installPath); err != nil {
 		return // never rm through a planted symlink (#457)
 	}
-	_ = execCommandContext(ctx, "rm", "-f", filepath.Join(installPath, "index.html")).Run()
+	removeInTenantHome(ctx, false, filepath.Join(installPath, "index.html"))
+}
+
+// installOwnerIDs is the uid of the account and the gid of www-data, the
+// owner normalizePermsToWwwData gives an install tree. A var so tests can use
+// their own.
+var installOwnerIDs = func(osUser string) (uid, gid int, err error) {
+	return lookupOwnerIDs(osUser, "www-data")
 }
 
 // normalizePermsToWwwData makes the WP tree match the project's ownership
@@ -206,20 +214,35 @@ func removePlaceholderIndex(ctx context.Context, installPath string) {
 // tree to group www-data, so nginx keeps read access to uploads/plugins without
 // the tenant being in www-data. A plain 0750 strips that, and new uploads land
 // group <user> -> nginx 403 (repair "docroot-www-data-group" flags exactly this).
+//
+// It runs as root over a tree the account owns, so it works by file
+// descriptor, never by path: an fd-based walk anchored at the account's home
+// (which the account can't swap; root owns the homes' parent) goes down one
+// component at a time and never follows a link. A link between the home and
+// the install root fails the call; a link inside the tree is left alone.
 func normalizePermsToWwwData(ctx context.Context, installPath, osUser string) error {
-	// Fail closed before any root-side chown/chmod if the root was swapped for
-	// a symlink (#457) — chown -R would otherwise follow it off-tree.
+	// Fail closed early if the root itself is a symlink (#457).
 	if err := assertSafeInstallRoot(installPath); err != nil {
 		return err
 	}
-	if err := execCommandContext(ctx, "chown", "-R", osUser+":www-data", installPath).Run(); err != nil {
-		return fmt.Errorf("chown -R %s:www-data %s: %w", osUser, installPath, err)
+	home, account, err := tenantHomeOf(installPath)
+	if err != nil {
+		return err
 	}
-	if err := execCommandContext(ctx, "find", installPath, "-type", "d", "-exec", "chmod", "2750", "{}", "+").Run(); err != nil {
-		return fmt.Errorf("chmod dirs 2750 under %s: %w", installPath, err)
+	if account != osUser || filepath.Clean(installPath) == home {
+		return fmt.Errorf("install root %s is not inside the home of %s", installPath, osUser)
 	}
-	if err := execCommandContext(ctx, "find", installPath, "-type", "f", "-exec", "chmod", "0640", "{}", "+").Run(); err != nil {
-		return fmt.Errorf("chmod files 0640 under %s: %w", installPath, err)
+	uid, gid, err := installOwnerIDs(osUser)
+	if err != nil {
+		return fmt.Errorf("look up %s and www-data: %w", osUser, err)
+	}
+	if err := fsperm.ChownTree(home, installPath, uid, gid); err != nil {
+		return fmt.Errorf("chown %s:www-data %s: %w", osUser, installPath, err)
+	}
+	// Secret files (wp-config.php, .env) at any depth get 0600 in the same
+	// walk, so this pass never widens them.
+	if err := fsperm.ChmodTree(home, installPath, 0o2750, 0o640, sensitiveNames()...); err != nil {
+		return fmt.Errorf("chmod dirs 2750, files 0640 under %s: %w", installPath, err)
 	}
 	// #430 interim: wp-config.php / .env hold DB + cache creds; keep them
 	// owner-only so another tenant's un-sandboxed cron-php can't read them across
@@ -228,7 +251,9 @@ func normalizePermsToWwwData(ctx context.Context, installPath, osUser string) er
 	return nil
 }
 
-// cleanupWordPressFiles performs best-effort cleanup on failure.
+// cleanupWordPressFiles performs best-effort cleanup on failure. The removals
+// resolve beneath the account's home by file descriptor (removeInTenantHome),
+// never by path as root.
 func cleanupWordPressFiles(ctx context.Context, docroot string) error {
 	files := []string{
 		"wp-config.php",
@@ -244,13 +269,11 @@ func cleanupWordPressFiles(ctx context.Context, docroot string) error {
 		"license.txt",
 		"index.php",
 	}
+	paths := make([]string, 0, len(files))
 	for _, file := range files {
-		path := filepath.Join(docroot, file)
-		// Use rm via exec to match the documented behavior
-		cmd := execCommandContext(ctx, "rm", "-rf", path)
-		// Ignore errors; best-effort cleanup
-		_ = cmd.Run()
+		paths = append(paths, filepath.Join(docroot, file))
 	}
+	removeInTenantHome(ctx, true, paths...)
 	return nil
 }
 
@@ -427,7 +450,7 @@ func wordpressInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 	// confusing "not a WordPress installation" error on the next step.
 	if _, statErr := os.Stat(filepath.Join(installPath, "wp-load.php")); os.IsNotExist(statErr) {
 		var lsOut bytes.Buffer
-		lsCmd := execCommandContext(ctx, "ls", "-la", installPath)
+		lsCmd := buildSystemdRunCmd(ctx, req.OSUser, "ls", "-la", installPath)
 		lsCmd.Stdout = &lsOut
 		_ = lsCmd.Run()
 		return nil, &agentwire.AgentError{
@@ -520,10 +543,10 @@ func wordpressInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 		req.DBPassword,
 	))
 
-	// Owner <user>, group www-data (nginx reads via group bits, FPM as <user>
-	// via owner bits), mode 0640. Written through the tenant scope with the
-	// owner set on the open descriptor, so a link planted at the path cannot
-	// redirect the write or the chown.
+	// Owner <user>, group www-data, owner-only 0600 (sensitiveFileMode): FPM
+	// and wp-cli read it as <user>; nginx never reads .php. Written through the
+	// tenant scope with the owner set on the open descriptor, so a link planted
+	// at the path cannot redirect the write or the chown.
 	ownerUID, wwwGID, lerr := lookupOwnerIDs(req.OSUser, "www-data")
 	if lerr != nil {
 		_ = cleanupWordPressFiles(ctx, installPath)
@@ -532,7 +555,7 @@ func wordpressInstallHandler(ctx context.Context, params json.RawMessage) (any, 
 			Message: fmt.Sprintf("resolve owner for wp-config.php: %v", lerr),
 		}
 	}
-	if err := writeTenantFile(configPath, configContent, 0640, ownerUID, wwwGID); err != nil {
+	if err := writeTenantFile(configPath, configContent, sensitiveFileMode(configPath, 0o640), ownerUID, wwwGID); err != nil {
 		_ = cleanupWordPressFiles(ctx, installPath)
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,

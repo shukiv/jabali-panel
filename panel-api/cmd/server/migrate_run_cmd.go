@@ -31,9 +31,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
+	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"gorm.io/gorm"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -89,17 +92,62 @@ func accountMetaUser(sourceKind, sourceUser string) string {
 	return sourceUser
 }
 
+// targetUserBinder is the one write adoptOrRefuseExistingTarget makes.
+type targetUserBinder interface {
+	UpdateTargetUser(ctx context.Context, id, targetUserID string) error
+}
+
+// auditAdoptExistingUser writes the CLI audit entry for an adoption, naming
+// the job and the account.
+func auditAdoptExistingUser(ctx context.Context, job *models.MigrationJob, user *models.User, account string) {
+	cliAuditOKMeta(ctx, "migration.adopt_existing_user", "migration_job", job.ID, &user.ID, map[string]any{
+		"job_id": job.ID, "account": account, "user_id": user.ID,
+	})
+}
+
+// adoptOrRefuseExistingTarget decides an import into an account that already
+// exists. It is allowed when this job created the account (a re-run or resume),
+// or when the admin passed --adopt-existing-user; otherwise it returns the
+// target_user_exists refusal before anything has changed. An adoption is
+// audited and binds the job row to that account, so validate accepts exactly it.
+func adoptOrRefuseExistingTarget(
+	ctx context.Context,
+	jobs targetUserBinder,
+	job *models.MigrationJob,
+	user *models.User,
+	account string,
+	adopt bool,
+	audit func(context.Context, *models.MigrationJob, *models.User, string),
+) error {
+	if migrate.TargetCreatedByJob(job, user.ID) {
+		return nil
+	}
+	if !adopt {
+		return fmt.Errorf("%s: destination account %q already exists and this migration job did not create it; "+
+			"pick another --target-user, or pass --adopt-existing-user to confirm importing into that account",
+			migrate.ConflictTargetUserExists, account)
+	}
+	audit(ctx, job, user, account)
+	if err := jobs.UpdateTargetUser(ctx, job.ID, user.ID); err != nil {
+		return fmt.Errorf("bind migration job to adopted user %q: %w", account, err)
+	}
+	job.TargetUserID, job.TargetUserCreated = &user.ID, false
+	return nil
+}
+
 func newMigrateImportCmd() *cobra.Command {
 	var jobID, targetUser, targetEmail, targetPassword, targetPackageID string
 	var keepStaging bool
 	var allowDegraded bool
 	var preserveSourceState bool
+	var adoptExisting bool
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Run (or resume) a migration job through the four-stage pipeline",
 		Long: `Walks the named migration_jobs row through analyze → fix_perms →
-validate → restore. The destination jabali user must already
-exist (pre-create via the admin UI or jabali user CLI).
+validate → restore. Without --target-user the destination defaults to the
+source user. A destination account that already exists is refused unless this
+job created it (a re-run or resume) or --adopt-existing-user confirms it.
 
 The cpmove tarball must already be extracted at:
   /var/lib/jabali-migrations/<job-id>/extracted/cp/<source-user>/
@@ -163,7 +211,8 @@ failed stage. Already-done stages are skipped.`,
 			// hit a create-conflict and land the data ORPHANED (no panel rows / no
 			// vhost) — the drill's #1 failure. Do NOT move this after L~214.
 			if job.SourceKind == models.MigrationSourceJabali {
-				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo, targetUser, keepStaging); err != nil {
+				if err := runJabaliImport(ctx, cmd, job, jobsRepo, usersRepo, domainsRepo,
+					repository.NewDatabaseRepository(sharedDB), repository.NewDockerAppRepository(sharedDB), targetUser, targetPackageID, keepStaging); err != nil {
 					return failJob(err)
 				}
 				return nil
@@ -239,7 +288,7 @@ failed stage. Already-done stages are skipped.`,
 			// hosting account, so SourceUser (and thus targetUser) stays
 			// "root" — the old behaviour auto-created a bogus `root` jabali
 			// user and imported nothing. Fail loudly instead.
-			if migrate.IsReservedAccount(targetUser) {
+			if accountguard.IsReservedNewAccountName(targetUser) {
 				return failJob(fmt.Errorf("refusing to migrate into reserved system user %q (GH #429): the source account did not resolve to a real hosting account (a run as SSH `root` with no subscription/account selected). Re-run selecting a real source account, or pass an explicit --target-username", targetUser))
 			}
 			if targetEmail == "" && meta != nil && meta.Email != "" {
@@ -283,6 +332,13 @@ failed stage. Already-done stages are skipped.`,
 				meta != nil && meta.PasswordHash != "")
 			if err != nil {
 				return failJob(err)
+			}
+			if user != nil {
+				// Before any change: refuse an account this job did not create
+				// unless the admin confirmed it; an adoption is audited.
+				if err := adoptOrRefuseExistingTarget(ctx, jobsRepo, job, user, targetUser, adoptExisting, auditAdoptExistingUser); err != nil {
+					return failJob(err)
+				}
 			}
 			if user == nil {
 				targetPassword = createPassword
@@ -372,25 +428,14 @@ failed stage. Already-done stages are skipped.`,
 				} else if meta != nil && meta.PasswordHash != "" && userops.CheckPasswordChars(meta.PasswordHash) == nil && sharedAgent != nil && preserveCreds {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: source shadow-hash restore skipped; OS account UID is not recorded as created by the panel\n")
 				}
-				// Stamp migration_jobs.target_user_id so the
-				// validate stage's acceptExistingUserID gate
-				// recognises the auto-created user + doesn't
-				// flag target_user_exists.
-				if uErr := jobsRepo.UpdateTargetUser(ctx, job.ID, user.ID); uErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(),
-						"warning: stamp job.target_user_id: %v (validate may false-positive)\n", uErr)
-				} else {
-					job.TargetUserID = &user.ID
+				// Record, in one write, that THIS job created the user. It is
+				// the only proof that lets a resume reuse the account without
+				// --adopt-existing-user, so a failure here must stop the run.
+				if uErr := jobsRepo.MarkTargetUserCreated(ctx, job.ID, user.ID); uErr != nil {
+					return failJob(fmt.Errorf("record that this job created destination user %q: %w "+
+						"(the user exists; a re-run needs --adopt-existing-user)", targetUser, uErr))
 				}
-			} else {
-				// Pre-existing user (operator pre-created via
-				// admin UI or 'jabali user create'). Stamp row
-				// so validate recognises it as ours.
-				if job.TargetUserID == nil || *job.TargetUserID != user.ID {
-					if uErr := jobsRepo.UpdateTargetUser(ctx, job.ID, user.ID); uErr == nil {
-						job.TargetUserID = &user.ID
-					}
-				}
+				job.TargetUserID, job.TargetUserCreated = &user.ID, true
 			}
 			if user.Username == nil {
 				return failJob(fmt.Errorf("destination user %s has no Linux username", user.ID))
@@ -778,7 +823,7 @@ failed stage. Already-done stages are skipped.`,
 				Agent: sharedAgent,
 				StageCallbacks: map[string]migrate.StageCallback{
 					migrate.StageAnalyze:  cpanelAnalyzeCallback(jobsRepo),
-					migrate.StageValidate: validateStageCallback(usersRepo, domainsRepo, *user.Username),
+					migrate.StageValidate: validateStageCallback(usersRepo, domainsRepo, *user.Username, adoptExisting),
 					migrate.StageRestore: cpanelRestoreCallback(
 						sshRepo, cronsRepo, dbsRepo, dbUsersRepo, dbGrantsRepo, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, dnsZonesRepo, dnsRecordsRepo, usersRepo, sslCertsRepo, kc, preserveSourceState,
 					),
@@ -889,6 +934,7 @@ failed stage. Already-done stages are skipped.`,
 	cmd.Flags().StringVar(&jobID, "job-id", "", "migration_jobs.id (ULID) — required")
 	cmd.Flags().BoolVar(&keepStaging, "keep-staging", false, "do NOT delete /var/lib/jabali-migrations/<job-id>/ after run (debug aid)")
 	cmd.Flags().BoolVar(&allowDegraded, "allow-degraded", false, "exit 0 even if the restore ends degraded (a core area — DB/mail/health — failed)")
+	cmd.Flags().BoolVar(&adoptExisting, "adopt-existing-user", false, "confirm importing into a destination account that already exists and that this job did not create. Audited. Without it such an import is refused.")
 	cmd.Flags().BoolVar(&preserveSourceState, "preserve-source-state", false, "keep imported source state ACTIVE (mail forwarders/catchalls/filters/autoresponders, and — as later PRs land — credentials/SSL/SSH). Default OFF: imported artifacts land inert and the operator re-activates trusted ones in the panel. Only use for trusted same-owner migrations.")
 	cmd.Flags().StringVar(&targetUser, "target-user", "", "destination jabali username — auto-created if --target-email + --target-password supplied")
 	cmd.Flags().StringVar(&targetEmail, "target-email", "", "destination user email (only used when auto-creating)")
@@ -913,10 +959,13 @@ func runJabaliImport(
 	jobsRepo repository.MigrationJobRepository,
 	usersRepo repository.UserRepository,
 	domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository,
+	dockerAppsRepo repository.DockerAppRepository,
 	targetUserFlag string,
+	targetPackageID string,
 	keepStaging bool,
 ) error {
-	localDir := filepath.Join("/var/lib/jabali-migrations", job.ID)
+	localDir := filepath.Join(jabaliMigrationsRoot, job.ID)
 	repoDir := filepath.Join(localDir, "repo")
 	pwPath := filepath.Join(localDir, "source-restic.password")
 	if _, err := os.Stat(repoDir); err != nil {
@@ -932,7 +981,7 @@ func runJabaliImport(
 	if targetUser == "" {
 		targetUser = job.SourceUser
 	}
-	if migrate.IsReservedAccount(targetUser) {
+	if accountguard.IsReservedNewAccountName(targetUser) {
 		return fmt.Errorf("jabali import: refusing to migrate into reserved system user %q", targetUser)
 	}
 
@@ -948,7 +997,14 @@ func runJabaliImport(
 		Name: "jabali-migrate-" + job.ID,
 	}
 
-	ag := agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+	ag := jabaliImportAgent()
+
+	// The pulled repository is whatever the source server built, so the agent
+	// restores it confined like an uploaded backup file. An agent that doesn't
+	// know the confinement would restore it unconfined: refuse (fail closed).
+	if !api.AgentHasCapability(ctx, ag, api.CapRestoreRepoConfinement) {
+		return errors.New("jabali import: the server agent must be updated before a Jabali repository can be imported safely")
+	}
 
 	// 1. List the account's manifest snapshots in the pulled repo, opening it
 	//    with the SOURCE box password via password_file (no rekey).
@@ -1009,6 +1065,10 @@ func runJabaliImport(
 	restoreJobID := ids.NewULID()
 	params := buildRestoreParams(restoreJobID, snapshotID, sourceULID, targetUser, true, picked)
 	params["password_file"] = pwPath // open the foreign-password repo (no rekey)
+	params["ftp_passwords"] = true   // this restore creates the account: its FTP passwords are the file's
+	if err := jabaliImportConfineParams(ctx, ag, domainsRepo, dbsRepo, dockerAppsRepo, repoDir, pwPath, snapshotID, sourceULID, params); err != nil {
+		return fmt.Errorf("jabali import: %w", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"→ jabali account-restore job=%s target_user=%s(id=%s) snapshot=%s\n",
 		restoreJobID, targetUser, sourceULID, snapshotID)
@@ -1019,27 +1079,55 @@ func runJabaliImport(
 		return fmt.Errorf("jabali import: agent backup.restore: %w", err)
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "✓ agent backup.restore returned")
+	var confined struct {
+		UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	}
+	if jerr := json.Unmarshal(rawRestore, &confined); jerr != nil || !confined.UploadConfinementEnforced {
+		return errors.New("jabali import: the agent did not confirm the confined restore; the import is not trusted")
+	}
 
 	// 4. Reconstruct the panel-DB rows from the meta stage. WITHOUT this the data
 	//    lands on disk but no panel rows exist (orphaned) — the account-restore CLI
-	//    runs the same step after its agent call, and so must we.
+	//    runs the same step after its agent call, and so must we. The repository is
+	//    the source server's work, so its rows are rebuilt as an uploaded file's:
+	//    untrusted, a plain tenant, and only for what the agent restored.
 	var resp struct {
 		User     accountRestoreUserBlock `json:"user"`
 		Metadata json.RawMessage         `json:"metadata"`
 		Applied  []string                `json:"applied"`
 		Warnings []string                `json:"warnings"`
+		Stages   []restoreReplyStage     `json:"stages"`
 	}
 	if jerr := json.Unmarshal(rawRestore, &resp); jerr == nil {
-		if len(resp.Metadata) > 0 {
-			applyPanelMetadata(ctx, cmd, resp.Metadata)
-		} else if resp.User.ID != "" {
-			if cerr := ensurePanelUserRow(ctx, cmd, resp.User); cerr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+		claims, cerr := api.ImportedClaims(rawRestore, targetPackageID)
+		switch {
+		case cerr != nil:
+			fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel rows not rebuilt: %v\n", cerr)
+		case len(resp.Metadata) > 0:
+			pinned, perr := pinMetadataToAccount(resp.Metadata, sourceULID, targetUser)
+			if perr != nil {
+				return fmt.Errorf("jabali import: panel rows not rebuilt: %w", perr)
+			}
+			resp.Metadata = pinned
+			applyImportedMetadata(ctx, cmd, resp.Metadata, claims)
+		case resp.User.ID != "":
+			pkgID := importFallbackPackage(ctx, targetPackageID)
+			switch {
+			case resp.User.IsAdmin:
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: the repository's account is an administrator")
+			case pkgID == "":
+				fmt.Fprintln(cmd.OutOrStdout(), "WARNING: panel user row not reconstructed: no package was chosen and the server has no default package")
+			default:
+				resp.User.ID, resp.User.Username, resp.User.UIDAtSource = sourceULID, targetUser, 0
+				if cerr := ensurePanelUserRow(ctx, cmd, resp.User, pkgID); cerr != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "WARNING: panel user row reconstruction failed: %v\n", cerr)
+				}
 			}
 		}
 		for _, w := range resp.Warnings {
 			fmt.Fprintf(cmd.OutOrStdout(), "  restore warning: %s\n", w)
 		}
+		printFailedRestoreStages(cmd.OutOrStdout(), resp.Stages)
 	} else {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: decode restore reply: %v (data may be applied but panel rows unverified)\n", jerr)
 	}
@@ -1076,6 +1164,60 @@ func runJabaliImport(
 			fmt.Fprintf(cmd.OutOrStdout(), "staging dir %s removed (pass --keep-staging to retain)\n", localDir)
 		}
 	}
+	return nil
+}
+
+// jabaliMigrationsRoot is where the pull stage stages a job; tests swap it.
+var jabaliMigrationsRoot = "/var/lib/jabali-migrations"
+
+// jabaliImportAgent is the agent client the Jabali import uses; tests swap it.
+var jabaliImportAgent = func() agent.AgentInterface {
+	return agent.NewClient(agent.Config{Timeout: 1 * time.Hour})
+}
+
+// jabaliImportConfineParams adds the confinement of an uploaded backup file to
+// the backup.restore params of a Jabali import: the same builder, for an
+// account that is new here, so it owns nothing and every database, docker app
+// and domain that exists on this server is someone else's. Mail is restored
+// only for the manifest's domains that don't exist here yet. A lookup that
+// fails refuses the import rather than send a partial list.
+func jabaliImportConfineParams(ctx context.Context, ag agent.AgentInterface, domainsRepo repository.DomainRepository,
+	dbsRepo repository.DatabaseRepository, dockerAppsRepo repository.DockerAppRepository,
+	repoDir, pwPath, snapshotID, sourceULID string, params map[string]any) error {
+	if err := api.UploadRestoreParams(ctx, sourceULID, dbsRepo, domainsRepo, dockerAppsRepo, params); err != nil {
+		return err
+	}
+	raw, err := ag.Call(ctx, "backup.manifest_read", map[string]any{
+		"repo_url":             repoDir,
+		"password_file":        pwPath,
+		"manifest_snapshot_id": snapshotID,
+	})
+	if err != nil {
+		return fmt.Errorf("read the manifest's domains: %w", err)
+	}
+	var man struct {
+		Domains []string `json:"domains"`
+	}
+	if err := json.Unmarshal(raw, &man); err != nil {
+		return fmt.Errorf("decode the manifest's domains: %w", err)
+	}
+	allowed := []string{}
+	for _, d := range man.Domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		_, ferr := domainsRepo.FindByName(ctx, d)
+		switch {
+		case ferr == nil:
+			// exists here: its mail is not the source's to write
+		case errors.Is(ferr, repository.ErrNotFound):
+			allowed = append(allowed, d)
+		default:
+			return fmt.Errorf("look up domain %s: %w", d, ferr)
+		}
+	}
+	params["allowed_mail_domains"] = allowed
 	return nil
 }
 
@@ -1144,7 +1286,7 @@ func shouldDowngradeToDegraded(state string, criticals []string) bool {
 // validateStageCallback bridges the runner's StageCallback shape
 // to migrate.Validate. Reports projection counts via warnings;
 // blockers fail the stage so the runner halts before restore.
-func validateStageCallback(users repository.UserRepository, domains repository.DomainRepository, targetUsername string) migrate.StageCallback {
+func validateStageCallback(users repository.UserRepository, domains repository.DomainRepository, targetUsername string, adoptExisting bool) migrate.StageCallback {
 	return func(ctx context.Context, job *models.MigrationJob, payload any) (int64, []string, error) {
 		p, ok := payload.(*cpanelRunPayload)
 		if !ok {
@@ -1193,13 +1335,12 @@ func validateStageCallback(users repository.UserRepository, domains repository.D
 				mf.Databases = append(mf.Databases, migrate.DatabaseSpec{Engine: "mysql", Name: name})
 			}
 		}
-		// Target-user-exists conflict suppressed when
-		// migration_jobs.target_user_id is set — auto-create flow
-		// ('jabali migrate import --target-email + --target-
-		// password') minted the user before the runner began, so
-		// finding it now isn't a conflict, it's our user.
+		// target_user_exists is suppressed only for the account this job
+		// created, or one the admin explicitly adopted. A bare
+		// target_user_id proves neither: a wizard mapping or a name match
+		// stamps it too.
 		acceptUserID := ""
-		if job.TargetUserID != nil {
+		if job.TargetUserID != nil && migrate.AcceptExistingTarget(job, *job.TargetUserID, adoptExisting) {
 			acceptUserID = *job.TargetUserID
 		}
 		// GH #646: a refresh job legitimately targets its own already-present
@@ -1671,7 +1812,7 @@ func cpanelRestoreCallback(
 				hosting.ServerNS = []string{s.NS1Name, s.NS2Name}
 				hosting.ServerIPs = []string{s.PublicIPv4, s.PublicIPv6}
 			}
-			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting)
+			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting, importDomainGuards(sharedDB))
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("domains: %w", err)
 			}
@@ -1705,7 +1846,7 @@ func cpanelRestoreCallback(
 				serverIPv4 = s.PublicIPv4
 				dnsTTL = models.EffectiveDNSTTL(s) // GH #527: normalize migrated TTLs
 			}
-			dnsRes, derr := cpanel.ImportDNS(ctx, dnsZonesRepo, dnsRecordsRepo, domainsRepo, p.parsed, serverIPv4, dnsTTL)
+			dnsRes, derr := cpanel.ImportDNS(ctx, dnsZonesRepo, dnsRecordsRepo, domainsRepo, p.targetUserID, p.parsed, serverIPv4, dnsTTL)
 			if derr != nil {
 				return bytes, warnings, fmt.Errorf("dns: %w", derr)
 			}
@@ -2020,7 +2161,7 @@ func cpanelRestoreCallback(
 			}
 		}
 
-		extrasRes, err := cpanel.ImportExtras(ctx, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, preserve.MailRouting)
+		extrasRes, err := cpanel.ImportExtrasWith(ctx, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, preserve.MailRouting, importDomainGuards(sharedDB))
 		if err != nil {
 			return bytes, warnings, fmt.Errorf("extras: %w", err)
 		}
@@ -2791,4 +2932,46 @@ func migrationPackageID(ctx context.Context, target string, settings interface {
 		return "", false, nil
 	}
 	return *s.DefaultPackageID, true, nil
+}
+
+// importDomainGuards wires the stores the importer's domain name guards read:
+// web aliases, the mail hostname setting and the account containment record.
+func importDomainGuards(db *gorm.DB) *cpanel.DomainGuards {
+	return &cpanel.DomainGuards{
+		Aliases:      repository.NewWebDomainAliasRepository(db),
+		Settings:     repository.NewServerSettingsRepository(db),
+		Containments: repository.NewAccountContainmentRepository(db),
+	}
+}
+
+// applyImportedMetadata rebuilds the panel rows of a Jabali import; tests swap
+// it to see what the rebuild is given.
+var applyImportedMetadata = applyPanelMetadataWith
+
+// pinMetadataToAccount refuses a bundle that is not the imported account's and
+// sets its username to the one the account was created under. The bundle's user
+// id is the id the restore created the account under: a bundle of another id
+// would have its rows, and SSH keys, applied to that account instead.
+func pinMetadataToAccount(raw json.RawMessage, accountID, username string) (json.RawMessage, error) {
+	// The typed form is what the rebuild reads, so what is checked here is what
+	// it will use; keys it does not know are dropped.
+	var meta internalbackup.AccountMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, fmt.Errorf("the repository's panel metadata can't be read: %w", err)
+	}
+	if meta.User.ID != accountID {
+		return nil, errors.New("the repository's panel metadata is of another account than the one restored")
+	}
+	meta.User.Username = &username
+	return json.Marshal(&meta)
+}
+
+// importFallbackPackage is the package of a user row rebuilt without metadata:
+// the one the admin picked, else the server's default package, else none.
+func importFallbackPackage(ctx context.Context, target string) string {
+	id, _, err := migrationPackageID(ctx, target, repository.NewServerSettingsRepository(sharedDB))
+	if err != nil {
+		return ""
+	}
+	return id
 }

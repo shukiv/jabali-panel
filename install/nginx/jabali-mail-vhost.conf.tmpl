@@ -277,6 +277,7 @@ server {
     default_type "text/plain";
     root ${ACME_WEBROOT};
     try_files $uri =404;
+    disable_symlinks if_not_owner;
   }
 
   location / {

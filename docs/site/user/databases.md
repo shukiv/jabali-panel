@@ -35,6 +35,11 @@ Each row has an **Open phpMyAdmin** (MariaDB) or **Open Adminer** (PostgreSQL) b
 
 You arrive already logged in to phpMyAdmin (MariaDB) / Adminer (PostgreSQL) with the DB user's privileges.
 
+The Adminer session is limited to the database and engine the link was made for.
+Adminer opens only from the panel's **Open Adminer** button; its own login form is turned off.
+After you log out or the session ends, open it again from the panel.
+Databases are created in the panel; Adminer cannot create them.
+
 ## Download + Restore from file
 
 Each row also has **Download backup** and **Restore from file** (both engines):
@@ -45,7 +50,9 @@ Each row also has **Download backup** and **Restore from file** (both engines):
   a progress modal. PostgreSQL accepts plain-SQL **and** pgAdmin's custom / tar
   archive formats and shows the real error on failure. Uploaded dumps run through
   a non-superuser scoped loader into a staging database and only swap onto the
-  live name on success, so a bad upload never wipes your database.
+  live name on success, so a bad upload never wipes your database. A dump that
+  uses client commands (for example `\!`, `source` or `tee`, or PostgreSQL
+  backslash commands) is refused.
 
 ## Connecting from an application
 
@@ -68,6 +75,8 @@ dbname=<your-username>_<suffix>
 ```
 
 PHP applications use the same socket path implicitly when host is set to `localhost`.
+
+Each database user can keep a limited number of connections open at once: at least 50, and more on plans with more PHP workers. A site that opens more gets a "too many connections" error.
 
 ## Redis
 
@@ -174,6 +183,10 @@ Database content is included in `account_full` backups. For a single database, u
 ## Deleting a database
 
 Per-row **Delete**. Destructive. The DB user remains (it may own other databases); delete the user separately under [Database Users](./db-users.md) when no databases reference it. If revoking a MariaDB database user's grant fails, the database is not dropped and stays listed; fix the cause and run **Delete** again.
+
+## When your databases reach the disk quota
+
+When the databases of your account reach the package disk quota, writes (INSERT, UPDATE, CREATE, ALTER, INDEX) are switched off on them. SELECT and DELETE still work, so you can read and free space. When usage drops back under 90 % of the quota, writes come back, and each database user gets the access shown in the panel at that moment: a grant you removed or lowered while writes were off stays removed or lowered. While writes are off, granting access to a database (also through phpMyAdmin) leaves the write privileges out until they are restored. Writes are off in phpMyAdmin too, and come back there the next time you open phpMyAdmin after the restore.
 
 ## CLI
 

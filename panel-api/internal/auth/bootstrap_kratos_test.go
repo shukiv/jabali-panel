@@ -8,8 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -17,14 +18,20 @@ import (
 // Captures calls so assertions can inspect the exact request payload the
 // bootstrap path produces (email, is_admin, hash prefix).
 type fakeKratos struct {
-	createdID         string
-	existedID         string
-	createErr         error
-	deleteCalled      bool
-	deleteErr         error
-	lastTraits        kratosclient.AdminTraits
-	lastPasswordHash  string
-	lastDeleteID      string
+	createdID        string
+	existedID        string
+	createErr        error
+	deleteCalled     bool
+	deleteErr        error
+	lastTraits       kratosclient.AdminTraits
+	lastPasswordHash string
+	lastDeleteID     string
+	replaceErr       error
+	replaceCalls     int
+	replacedHolder   string
+	replacedHash     string
+	replacedTraits   kratosclient.AdminTraits
+	replacementID    string
 }
 
 func (f *fakeKratos) CreateIdentityWithPassword(_ context.Context, traits kratosclient.AdminTraits, hash string) (string, error) {
@@ -37,6 +44,15 @@ func (f *fakeKratos) CreateIdentityWithPassword(_ context.Context, traits kratos
 		return "", f.createErr
 	}
 	return f.createdID, nil
+}
+
+func (f *fakeKratos) ReplaceOrphanIdentity(_ context.Context, holder string, traits kratosclient.AdminTraits, hash string) (string, error) {
+	f.replaceCalls++
+	f.replacedHolder, f.replacedHash, f.replacedTraits = holder, hash, traits
+	if f.replaceErr != nil {
+		return "", f.replaceErr
+	}
+	return f.replacementID, nil
 }
 
 func (f *fakeKratos) DeleteIdentity(_ context.Context, id string) error {
@@ -138,28 +154,103 @@ func TestBootstrapAdmin_LegacyMode_DoesNotTouchKratos(t *testing.T) {
 	assert.Nil(t, u.KratosIdentityID, "panel row's kratos_identity_id must be NULL in legacy mode")
 }
 
-// Kratos already holds an identity for these traits (stale bootstrap
-// env after a hostname change, migration rerun, prior destroy). The
-// 409 path returns a VALID id + ErrIdentityExisted — BootstrapAdmin
-// must ADOPT it (stamp the panel row), NOT treat it as fatal and
-// crash-loop the panel on every boot. Incident 2026-05-17 (mx):
-// JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local lingered while the
-// real admin was admin@jabali.com; panel-api exit-1 looped → 502.
-func TestBootstrapAdmin_Kratos_AdoptsExistingIdentity(t *testing.T) {
+// Kratos already holds an identity for this username (stale bootstrap env
+// after a hostname change, migration rerun, prior destroy) and no panel
+// account uses it. BootstrapAdmin must REPLACE it (delete the orphan, create
+// a fresh identity) and link the panel row to the NEW id, never crash-loop the
+// panel on every boot and never keep the old identity or its credentials.
+// Incident 2026-05-17 (mx): JABALI_BOOTSTRAP_ADMIN_EMAIL=admin@jabali.local
+// lingered while the real admin was admin@jabali.com; panel-api exit-1 looped → 502.
+func TestBootstrapAdmin_Kratos_ReplacesOrphanIdentity(t *testing.T) {
 	t.Parallel()
 	users := newFakeUserRepo()
-	k := &fakeKratos{existedID: "kratos-uuid-pre-existing"}
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing", replacementID: "kratos-uuid-fresh"}
 
 	res, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
 		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
 		Kratos: k,
 	})
-	require.NoError(t, err, "ErrIdentityExisted must be adopted, never fatal")
-	assert.Equal(t, "kratos-uuid-pre-existing", res.KratosIdentityID,
-		"BootstrapResult must surface the adopted Kratos identity id")
+	require.NoError(t, err, "ErrIdentityExisted must be handled, never fatal")
+	assert.Equal(t, "kratos-uuid-fresh", res.KratosIdentityID,
+		"BootstrapResult must surface the NEW identity id")
 
 	u, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
 	require.NoError(t, ferr, "panel row must be kept + linked, NOT rolled back")
-	require.NotNil(t, u.KratosIdentityID, "panel row must be linked to the adopted identity")
-	assert.Equal(t, "kratos-uuid-pre-existing", *u.KratosIdentityID)
+	require.NotNil(t, u.KratosIdentityID)
+	assert.Equal(t, "kratos-uuid-fresh", *u.KratosIdentityID, "the holder's id must never be linked")
+
+	require.Equal(t, 1, k.replaceCalls)
+	assert.Equal(t, "kratos-uuid-pre-existing", k.replacedHolder)
+	assert.Equal(t, u.PasswordHash, k.replacedHash, "the fresh identity gets the new admin's hash")
+	assert.Equal(t, "admin@jabali.local", k.replacedTraits.Email)
+	assert.True(t, k.replacedTraits.IsAdmin)
+}
+
+// An identity another panel account is linked to is never replaced: the
+// bootstrap fails, the new row is rolled back and nothing is deleted or linked.
+func TestBootstrapAdmin_Kratos_IdentityOwnedByAnotherRowIsRefused(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	users.owners = map[string]*models.User{"kratos-uuid-pre-existing": {ID: "u-other"}}
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing"}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "belongs to another account")
+	assert.Zero(t, k.replaceCalls, "another account's identity must not be touched")
+	assert.False(t, k.deleteCalled, "another account's identity must not be deleted")
+	_, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
+	assert.ErrorIs(t, ferr, repository.ErrNotFound, "panel row must be rolled back")
+}
+
+func TestBootstrapAdmin_Kratos_ReplaceFailureRollsBackAndLinksNothing(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing", replaceErr: errors.New("kratos 409 again")}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.Equal(t, 1, k.replaceCalls, "no retry")
+	assert.False(t, k.deleteCalled, "the bootstrap itself deletes nothing")
+	_, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
+	assert.ErrorIs(t, ferr, repository.ErrNotFound, "panel row must be rolled back")
+}
+
+// The replacement was created by this run, so a failed link deletes it.
+func TestBootstrapAdmin_Kratos_ReplacementDeletedWhenLinkFails(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	users.linkErr = errors.New("duplicate kratos_identity_id")
+	k := &fakeKratos{existedID: "kratos-uuid-pre-existing", replacementID: "kratos-uuid-fresh"}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@jabali.local", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.True(t, k.deleteCalled)
+	assert.Equal(t, "kratos-uuid-fresh", k.lastDeleteID, "the new identity is deleted, never the holder's id")
+	_, ferr := users.FindByEmail(context.Background(), "admin@jabali.local")
+	assert.ErrorIs(t, ferr, repository.ErrNotFound, "panel row must be rolled back")
+}
+
+func TestBootstrapAdmin_Kratos_CreatedIdentityDeletedWhenLinkFails(t *testing.T) {
+	t.Parallel()
+	users := newFakeUserRepo()
+	users.linkErr = errors.New("link failed")
+	k := &fakeKratos{createdID: "kratos-uuid-new"}
+
+	_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+		Email: "admin@example.com", Password: "strongpass", BcryptCost: testCost,
+		Kratos: k,
+	})
+	require.Error(t, err)
+	assert.True(t, k.deleteCalled)
+	assert.Equal(t, "kratos-uuid-new", k.lastDeleteID)
 }

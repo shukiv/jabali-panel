@@ -29,6 +29,10 @@ In addition to the fields a user sees:
 - **Pin SSL on** — prevent the user from disabling SSL.
 - **Quarantine** — soft-suspend; vhost serves a quarantine page citing the operator's note. Used during incident response.
 
+## Rewrite rules
+
+On a domain owned by a hosting account, an internal rewrite may use $1–$9 only after the `?`; use the `front_controller` rule for path-style front controllers. The check follows the domain's current owner, not who wrote the rule, so an admin's rule is skipped the same way.
+
 ## Convergence
 
 Every change writes to the `domains` table and schedules `Reconciler.Schedule(<domain-id>)`. The reconciler:

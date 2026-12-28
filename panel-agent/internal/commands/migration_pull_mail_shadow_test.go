@@ -10,8 +10,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 const testMailShadowJob = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -90,20 +93,247 @@ func withMailShadowStaging(t *testing.T) string {
 	return job
 }
 
+func prepareMailShadowForTest(t *testing.T) (string, int, int) {
+	t.Helper()
+	jobFd, destFd, aerr := prepareMailShadowDir(testMailShadowJob)
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	t.Cleanup(func() { unix.Close(jobFd); unix.Close(destFd) })
+	return filepath.Join(mailShadowStagingRoot, testMailShadowJob, mailShadowDirName), jobFd, destFd
+}
+
+func withPrivateMailShadowStaging(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "restore-staging")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldRoot, oldEnsure, oldLoad := mailShadowRestoreStagingRoot, mailShadowEnsureRestoreStaging, mailShadowLoadTransport
+	mailShadowRestoreStagingRoot = func() string { return root }
+	mailShadowEnsureRestoreStaging = func() error { return nil }
+	mailShadowLoadTransport = func(context.Context, string, string, int, string) (*migrationSSHTransport, *agentwire.AgentError) {
+		return &migrationSSHTransport{}, nil
+	}
+	t.Cleanup(func() {
+		mailShadowRestoreStagingRoot, mailShadowEnsureRestoreStaging, mailShadowLoadTransport = oldRoot, oldEnsure, oldLoad
+	})
+	return root
+}
+
+func TestEvictStaleMailShadowStages(t *testing.T) {
+	root := withPrivateMailShadowStaging(t)
+	old := filepath.Join(root, "mail-shadow-old-job")
+	fresh := filepath.Join(root, "mail-shadow-new-job")
+	for _, dir := range []string{old, fresh} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	evictStaleMailShadowStages()
+	if _, err := os.Lstat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale stage still exists (err=%v)", err)
+	}
+	if fi, err := os.Lstat(fresh); err != nil || !fi.IsDir() {
+		t.Fatalf("fresh stage missing or not a directory: info=%v err=%v", fi, err)
+	}
+}
+
+func installMailShadowRsyncStub(t *testing.T, swap bool, outside string, fail bool) {
+	t.Helper()
+	old := execCommandContext
+	execCommandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		dest := strings.TrimSuffix(args[len(args)-1], string(os.PathSeparator))
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMailShadowRsyncStub$")
+		cmd.Env = append(os.Environ(), "MAIL_SHADOW_STUB=1", "MAIL_SHADOW_DEST="+dest)
+		if swap {
+			jobPath := filepath.Join(mailShadowStagingRoot, testMailShadowJob)
+			cmd.Env = append(cmd.Env, "MAIL_SHADOW_SWAP_JOB="+jobPath, "MAIL_SHADOW_OUTSIDE="+outside)
+		}
+		if fail {
+			cmd.Env = append(cmd.Env, "MAIL_SHADOW_FAIL=1")
+		}
+		return cmd
+	}
+	t.Cleanup(func() { execCommandContext = old })
+}
+
+func TestMailShadowRsyncStub(t *testing.T) {
+	if os.Getenv("MAIL_SHADOW_STUB") != "1" {
+		return
+	}
+	if jobPath := os.Getenv("MAIL_SHADOW_SWAP_JOB"); jobPath != "" {
+		if err := os.Rename(filepath.Join(jobPath, mailShadowDirName), filepath.Join(jobPath, "mail-shadow-saved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(os.Getenv("MAIL_SHADOW_OUTSIDE"), filepath.Join(jobPath, mailShadowDirName)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Getenv("MAIL_SHADOW_FAIL") == "1" {
+		os.Exit(19)
+	}
+	dest := os.Getenv("MAIL_SHADOW_DEST")
+	if err := os.MkdirAll(filepath.Join(dest, "a.example"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "a.example", "shadow"), []byte("box:hash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPullMailShadowHandler_DescriptorHandoffAndSwap(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		fail, fillOutside bool
+	}{
+		{name: "swap empty outside"},
+		{name: "swap populated outside", fillOutside: true},
+		{name: "failed run cleans private staging", fail: true, fillOutside: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := withMailShadowStaging(t)
+			privateRoot := withPrivateMailShadowStaging(t)
+			outside := t.TempDir()
+			if tc.fillOutside {
+				mailShadowTestWrite(t, filepath.Join(outside, "keep", "shadow"), "untouched")
+				mailShadowTestWrite(t, filepath.Join(outside, "nested", "subdir", "file"), "also untouched")
+			}
+			installMailShadowRsyncStub(t, true, outside, tc.fail)
+			raw, _ := json.Marshal(goodMailShadowParams())
+			_, err := migrationPullMailShadowHandler(context.Background(), raw)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("expected rsync error")
+				}
+				if _, statErr := os.Lstat(filepath.Join(outside, "a.example", "shadow")); !os.IsNotExist(statErr) {
+					t.Fatalf("outside received copied file: %v", statErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.fillOutside {
+				for _, path := range []string{filepath.Join(outside, "keep", "shadow"), filepath.Join(outside, "nested", "subdir", "file")} {
+					if _, statErr := os.Stat(path); statErr != nil {
+						t.Fatalf("outside entry %s changed: %v", path, statErr)
+					}
+				}
+				if entries, readErr := os.ReadDir(outside); readErr != nil || len(entries) != 2 {
+					t.Fatalf("outside entries = %v, %v", entries, readErr)
+				}
+			}
+			if tc.fail {
+				entries, readErr := os.ReadDir(privateRoot)
+				if readErr != nil || len(entries) != 0 {
+					t.Fatalf("private staging remains: %v %v", entries, readErr)
+				}
+				if fi, statErr := os.Lstat(filepath.Join(job, mailShadowDirName)); statErr != nil || fi.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("replacement name changed after failure: %v %v", fi, statErr)
+				}
+				return
+			}
+			copied := filepath.Join(job, "mail-shadow-saved", "a.example", "shadow")
+			if got, readErr := os.ReadFile(copied); readErr != nil || string(got) != "box:hash\n" {
+				t.Fatalf("copied result = %q, %v", got, readErr)
+			}
+			if _, statErr := os.Lstat(filepath.Join(outside, "a.example", "shadow")); !os.IsNotExist(statErr) {
+				t.Fatalf("outside received copied file: %v", statErr)
+			}
+			entries, readErr := os.ReadDir(privateRoot)
+			if readErr != nil || len(entries) != 0 {
+				t.Fatalf("private staging remains: %v %v", entries, readErr)
+			}
+		})
+	}
+}
+
+func TestPullMailShadowHandler_HappyPathModesAndOwner(t *testing.T) {
+	job := withMailShadowStaging(t)
+	privateRoot := withPrivateMailShadowStaging(t)
+	installMailShadowRsyncStub(t, false, "", false)
+	var calls []struct {
+		name     string
+		uid, gid int
+	}
+	old := mailShadowFchownat
+	mailShadowFchownat = func(fd int, name string, uid, gid, flags int) error {
+		if flags&unix.AT_SYMLINK_NOFOLLOW == 0 {
+			t.Errorf("chown %s without no-follow", name)
+		}
+		calls = append(calls, struct {
+			name     string
+			uid, gid int
+		}{name, uid, gid})
+		return nil
+	}
+	t.Cleanup(func() { mailShadowFchownat = old })
+	if _, err := migrationPullMailShadowHandler(context.Background(), mustMailShadowJSON(t)); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(job, mailShadowDirName)
+	for path, mode := range map[string]os.FileMode{dest: 0o700, filepath.Join(dest, "a.example"): 0o700, filepath.Join(dest, "a.example", "shadow"): 0o600} {
+		fi, err := os.Lstat(path)
+		if err != nil || fi.Mode().Perm() != mode {
+			t.Fatalf("%s mode = %v, %v; want %o", path, fi, err, mode)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "a.example", "shadow")); err != nil || string(got) != "box:hash\n" {
+		t.Fatalf("content = %q, %v", got, err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(job, &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("chown calls = %+v", calls)
+	}
+	for _, call := range calls {
+		if call.uid != int(st.Uid) || call.gid != int(st.Gid) {
+			t.Fatalf("chown %s to %d:%d; want %d:%d", call.name, call.uid, call.gid, st.Uid, st.Gid)
+		}
+	}
+	if entries, err := os.ReadDir(privateRoot); err != nil || len(entries) != 0 {
+		t.Fatalf("private staging remains: %v %v", entries, err)
+	}
+}
+
+func mustMailShadowJSON(t *testing.T) []byte {
+	t.Helper()
+	raw, err := json.Marshal(goodMailShadowParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestPrepareMailShadowDir_RefusesDeeperStaleTree(t *testing.T) {
+	job := withMailShadowStaging(t)
+	mailShadowTestWrite(t, filepath.Join(job, mailShadowDirName, "a.example", "sub", "shadow"), "x")
+	if _, _, err := prepareMailShadowDir(testMailShadowJob); err == nil {
+		t.Fatal("deeper stale tree accepted")
+	}
+	if _, err := os.Stat(filepath.Join(job, mailShadowDirName, "a.example", "sub", "shadow")); err != nil {
+		t.Fatalf("deeper stale tree changed: %v", err)
+	}
+}
+
 func TestPrepareMailShadowDir_FreshAndStale(t *testing.T) {
 	job := withMailShadowStaging(t)
-	dest, aerr := prepareMailShadowDir(testMailShadowJob)
-	if aerr != nil || dest != filepath.Join(job, mailShadowDirName) {
-		t.Fatalf("dest=%q err=%v", dest, aerr)
+	dest, _, _ := prepareMailShadowForTest(t)
+	if dest != filepath.Join(job, mailShadowDirName) {
+		t.Fatalf("dest=%q", dest)
 	}
 	if fi, err := os.Lstat(dest); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mail-shadow not a 0700 dir: %v %v", fi, err)
 	}
 	// An earlier run's file must not survive a re-run.
 	mailShadowTestWrite(t, filepath.Join(dest, "old.example", "shadow"), "x")
-	if _, aerr = prepareMailShadowDir(testMailShadowJob); aerr != nil {
-		t.Fatalf("re-run: %v", aerr)
-	}
+	_, _, _ = prepareMailShadowForTest(t)
 	if _, err := os.Lstat(filepath.Join(dest, "old.example")); !os.IsNotExist(err) {
 		t.Fatalf("stale entry survived: %v", err)
 	}
@@ -116,7 +346,7 @@ func TestPrepareMailShadowDir_RefusesSymlinkOrFile(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(job, mailShadowDirName)); err != nil {
 		t.Fatal(err)
 	}
-	if _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
+	if _, _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
 		t.Fatal("symlinked mail-shadow accepted")
 	}
 	if _, err := os.Stat(filepath.Join(target, "keep")); err != nil {
@@ -127,14 +357,14 @@ func TestPrepareMailShadowDir_RefusesSymlinkOrFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	mailShadowTestWrite(t, filepath.Join(job, mailShadowDirName), "x")
-	if _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
+	if _, _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
 		t.Fatal("mail-shadow as a regular file accepted")
 	}
 }
 
 func TestPrepareMailShadowDir_RefusesMissingOrSymlinkedJobDir(t *testing.T) {
 	job := withMailShadowStaging(t)
-	if _, aerr := prepareMailShadowDir("01BX5ZZKBKACTAV9WEVGEMMVRZ"); aerr == nil {
+	if _, _, aerr := prepareMailShadowDir("01BX5ZZKBKACTAV9WEVGEMMVRZ"); aerr == nil {
 		t.Fatal("missing job dir accepted")
 	}
 	if err := os.Remove(job); err != nil {
@@ -143,7 +373,7 @@ func TestPrepareMailShadowDir_RefusesMissingOrSymlinkedJobDir(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), job); err != nil {
 		t.Fatal(err)
 	}
-	if _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
+	if _, _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil {
 		t.Fatal("symlinked job dir accepted")
 	}
 }
@@ -323,10 +553,7 @@ func TestPullMailShadowHandler_FailedRunLeavesNothing(t *testing.T) {
 // domain dir and shadow file, then mail-shadow itself last.
 func TestHandMailShadowToJobOwner(t *testing.T) {
 	job := withMailShadowStaging(t)
-	dest, aerr := prepareMailShadowDir(testMailShadowJob)
-	if aerr != nil {
-		t.Fatal(aerr)
-	}
+	dest, jobFd, destFd := prepareMailShadowForTest(t)
 	mailShadowTestWrite(t, filepath.Join(dest, "a.example", "shadow"), "x")
 	mailShadowTestWrite(t, filepath.Join(dest, "b.example", "shadow"), "y")
 	var st syscall.Stat_t
@@ -346,7 +573,7 @@ func TestHandMailShadowToJobOwner(t *testing.T) {
 	}
 	t.Cleanup(func() { mailShadowFchownat = old })
 
-	if err := handMailShadowToJobOwner(testMailShadowJob); err != nil {
+	if err := handMailShadowToJobOwner(jobFd, destFd); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 5 {
@@ -365,8 +592,8 @@ func TestHandMailShadowToJobOwner(t *testing.T) {
 	if got["shadow"] != 2 || got["a.example"] != 1 || got["b.example"] != 1 {
 		t.Fatalf("chowned %v", got)
 	}
-	if last := calls[len(calls)-1].name; last != mailShadowDirName {
-		t.Fatalf("last chown %q, want %s last", last, mailShadowDirName)
+	if last := calls[len(calls)-1].name; last != "." {
+		t.Fatalf("last chown %q, want held mail-shadow directory last", last)
 	}
 	for _, p := range []string{dest, filepath.Join(dest, "a.example"), filepath.Join(dest, "a.example", "shadow")} {
 		fi, err := os.Lstat(p)
@@ -385,14 +612,11 @@ func TestHandMailShadowToJobOwner(t *testing.T) {
 // A domain entry that is a symlink is not followed.
 func TestHandMailShadowToJobOwner_RefusesSymlinkedDomainDir(t *testing.T) {
 	withMailShadowStaging(t)
-	dest, aerr := prepareMailShadowDir(testMailShadowJob)
-	if aerr != nil {
-		t.Fatal(aerr)
-	}
+	dest, jobFd, destFd := prepareMailShadowForTest(t)
 	if err := os.Symlink(t.TempDir(), filepath.Join(dest, "a.example")); err != nil {
 		t.Fatal(err)
 	}
-	if err := handMailShadowToJobOwner(testMailShadowJob); err == nil {
+	if err := handMailShadowToJobOwner(jobFd, destFd); err == nil {
 		t.Fatal("followed a symlinked domain dir")
 	}
 }
@@ -437,7 +661,7 @@ func TestMailShadow_RefusesJobDirOwnedByAThirdUID(t *testing.T) {
 	reportJobDirOwner(t, job, 4242)
 	chowns := recordMailShadowChowns(t)
 
-	if _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil || !strings.Contains(aerr.Message, "uid 4242") {
+	if _, _, aerr := prepareMailShadowDir(testMailShadowJob); aerr == nil || !strings.Contains(aerr.Message, "uid 4242") {
 		t.Fatalf("prepare: want a refusal naming uid 4242, got %v", aerr)
 	}
 	if _, err := os.Lstat(filepath.Join(job, mailShadowDirName)); !os.IsNotExist(err) {
@@ -446,7 +670,23 @@ func TestMailShadow_RefusesJobDirOwnedByAThirdUID(t *testing.T) {
 
 	// The hand-off checks again (the owner could change during the copy).
 	mailShadowTestWrite(t, filepath.Join(job, mailShadowDirName, "a.example", "shadow"), "x")
-	if err := handMailShadowToJobOwner(testMailShadowJob); err == nil || !strings.Contains(err.Error(), "uid 4242") {
+	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	rootFd, err := unix.Open(mailShadowStagingRoot, dirFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(rootFd)
+	jobFd, err := unix.Openat(rootFd, testMailShadowJob, dirFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(jobFd)
+	destFd, err := unix.Openat(jobFd, mailShadowDirName, dirFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(destFd)
+	if err := handMailShadowToJobOwner(jobFd, destFd); err == nil || !strings.Contains(err.Error(), "uid 4242") {
 		t.Fatalf("hand-off: want a refusal naming uid 4242, got %v", err)
 	}
 	if *chowns != 0 {
@@ -474,11 +714,9 @@ func TestMailShadow_AcceptsRootOrStagingRootOwner(t *testing.T) {
 			}
 			t.Cleanup(func() { mailShadowFchownat = old })
 
-			if _, aerr := prepareMailShadowDir(testMailShadowJob); aerr != nil {
-				t.Fatal(aerr)
-			}
+			_, jobFd, destFd := prepareMailShadowForTest(t)
 			mailShadowTestWrite(t, filepath.Join(job, mailShadowDirName, "a.example", "shadow"), "x")
-			if err := handMailShadowToJobOwner(testMailShadowJob); err != nil {
+			if err := handMailShadowToJobOwner(jobFd, destFd); err != nil {
 				t.Fatal(err)
 			}
 			if len(gotUID) != 3 {

@@ -35,6 +35,12 @@ func (h *userHandler) reset2FA(c *gin.Context) {
 		return
 	}
 
+	// Resetting an admin account's second factor requires a recent
+	// interactive sign-in.
+	if user.IsAdmin && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
+
 	if user.KratosIdentityID == nil || *user.KratosIdentityID == "" {
 		// User predates Kratos cutover or wasn't migrated. There's
 		// genuinely no second-factor state to clear — but a 200 OK

@@ -175,3 +175,14 @@ func TestUserCreateHandler_RefusesOtherShellsAndHomes(t *testing.T) {
 	}
 	assert.Empty(t, calls(), "a refused user.create must run nothing")
 }
+
+// A new account named like a dedicated PHP master is refused before any host call.
+func TestUserCreateHandler_RefusesPoolShapedName(t *testing.T) {
+	name := "a-s01hz3x5k7m9n2p4q6r8s0t1v2w"
+	params, _ := json.Marshal(userCreateParams{Username: name, HomeDir: "/home/" + name, Shell: sshTenantShell})
+	_, err := userCreateHandler(context.Background(), params)
+	var aerr *agentwire.AgentError
+	require.ErrorAs(t, err, &aerr)
+	assert.Equal(t, agentwire.CodeInvalidArgument, aerr.Code)
+	assert.Contains(t, aerr.Message, "reserved")
+}

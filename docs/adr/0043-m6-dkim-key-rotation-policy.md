@@ -47,7 +47,7 @@ The plan specified **raw 32-byte seed, base64-encoded**. Not PKCS#8-wrapped. Sta
 - `privateRawBase64 []byte` — standard-base64 encoding of the 32-byte Ed25519 seed (output of `crypto/ed25519.NewKeyFromSeed(seed)` is the 64-byte expanded private; we store the 32-byte seed since that's what re-derives the same key).
 - `publicDKIMTxt []byte` — ASCII `v=DKIM1; k=ed25519; p=<base64-32B-pub>` with no trailing newline and no surrounding quotes. One DNS string, no split.
 
-On-disk: `/etc/jabali-panel/dkim/<domain>.key`, 0600 `jabali:jabali`, atomic `os.CreateTemp` + `chmod 0600` + `os.Rename`. Content is the base64 seed followed by a single `\n`. No PEM wrapping. No private-key serialisation format version.
+On-disk: `/etc/jabali-panel/dkim/<domain>.key`, 0600 `root:root`, atomic `os.CreateTemp` + `chmod 0600` + `os.Rename`. Content is the base64 seed followed by a single `\n`. No PEM wrapping. No private-key serialisation format version.
 
 Public key copy: `domains.dkim_public_key TEXT` (set by the reconciler when `domain.email_enable` returns) — the UI's "Copy DKIM public key" button reads from here without a filesystem round-trip, and the reconciler can re-inject the DNS record on restore-from-backup without regenerating.
 

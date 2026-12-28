@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -34,6 +35,42 @@ import (
 // the api-layer validateDomainName, which this guard deliberately does not
 // duplicate (importing api here would be a cycle).
 var validComposeDomainRe = regexp.MustCompile(`^[A-Za-z0-9.-]*$`)
+
+// validMemoryLimitRe and validCPULimitRe are the only shapes this panel writes
+// into deploy.resources.limits.{memory,cpus}. Both values are substituted
+// unquoted into the compose YAML, so anything outside these forms (line breaks,
+// '#', other YAML syntax) is refused at render, the same single chokepoint as
+// the domain check above.
+var (
+	validMemoryLimitRe = regexp.MustCompile(`(?i)^[0-9]+(\.[0-9]+)?(b|k|m|g|kb|mb|gb)?$`)
+	validCPULimitRe    = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+)
+
+// ErrInvalidResources marks a memory or cpu limit the renderer refuses.
+var ErrInvalidResources = errors.New("invalid resource limits")
+
+// ValidateResourceValues reports whether a memory and a cpu limit are safe to
+// render. Empty means "no limit set" and is allowed; a value of zero is not
+// (docker may read 0 as unlimited). Render and the HTTP doors share it.
+func ValidateResourceValues(memory, cpu string) error {
+	if memory != "" && (!validMemoryLimitRe.MatchString(memory) || !positiveNumber(memory)) {
+		return fmt.Errorf("%w: invalid memory limit %q", ErrInvalidResources, memory)
+	}
+	if cpu != "" && (!validCPULimitRe.MatchString(cpu) || !positiveNumber(cpu)) {
+		return fmt.Errorf("%w: invalid cpu limit %q", ErrInvalidResources, cpu)
+	}
+	return nil
+}
+
+// positiveNumber reports whether the leading numeric part of s is > 0.
+func positiveNumber(s string) bool {
+	end := 0
+	for end < len(s) && (s[end] == '.' || (s[end] >= '0' && s[end] <= '9')) {
+		end++
+	}
+	v, err := strconv.ParseFloat(s[:end], 64)
+	return err == nil && v > 0
+}
 
 // RenderParams holds everything the compose template needs.
 // Field names match the template-variable contract documented in
@@ -154,6 +191,11 @@ func renderTemplate(entry Entry, params RenderParams) (string, error) {
 	// reconcile, CLI) flows through. panel-api runs on the docker host
 	// in jabali's single-box model, so runtime.NumCPU() is the daemon's
 	// CPU count.
+	// Validate before the clamp: clampCPULimit would turn "NaN" or "1e3" into a
+	// well-formed host-count value and hide the malformed input.
+	if err := ValidateResourceValues(params.MemoryLimit, params.CPULimit); err != nil {
+		return "", err
+	}
 	params.CPULimit = clampCPULimit(params.CPULimit, runtime.NumCPU())
 	// A bare number in deploy.resources.limits.memory means BYTES to
 	// docker compose — an operator typing "1024" (meaning MB) gets a

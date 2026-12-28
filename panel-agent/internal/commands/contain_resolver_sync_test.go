@@ -67,7 +67,7 @@ func setupContainResolverTest(t *testing.T) (string, *[]string) {
 		case "syslog":
 			return 104, nil
 		default:
-			return 0, fmt.Errorf("user does not exist: %s", username)
+			return 0, errUserNotFound
 		}
 	}
 

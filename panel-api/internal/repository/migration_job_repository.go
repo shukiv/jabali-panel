@@ -34,6 +34,9 @@ type MigrationJobRepository interface {
 	AdmitLaunch(ctx context.Context, jobID, targetUserID, toState string, fromStates []string, perTenant, global int) error
 	UpdateManifest(ctx context.Context, id, manifestJSON string) error
 	UpdateTargetUser(ctx context.Context, id, targetUserID string) error
+	// MarkTargetUserCreated records, in one write, that this job created
+	// targetUserID. Call it only on the path that creates the user.
+	MarkTargetUserCreated(ctx context.Context, id, targetUserID string) error
 	ClearTargetUser(ctx context.Context, id string) error
 	UpdateSourceUser(ctx context.Context, id, sourceUser string) error
 	// UpdateSourcePath sets the WordPress root path (GH #647 wordpress_ssh).
@@ -310,8 +313,9 @@ func (r *migrationJobRepo) ClearTargetUser(ctx context.Context, id string) error
 	res := r.db.WithContext(ctx).Model(&models.MigrationJob{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"target_user_id": gorm.Expr("NULL"),
-			"updated_at":     time.Now().UTC(),
+			"target_user_id":      gorm.Expr("NULL"),
+			"target_user_created": false,
+			"updated_at":          time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return res.Error
@@ -322,12 +326,23 @@ func (r *migrationJobRepo) ClearTargetUser(ctx context.Context, id string) error
 	return nil
 }
 
+// UpdateTargetUser binds an account the job did not create, so it also clears
+// target_user_created.
 func (r *migrationJobRepo) UpdateTargetUser(ctx context.Context, id, targetUserID string) error {
+	return r.setTargetUser(ctx, id, targetUserID, false)
+}
+
+func (r *migrationJobRepo) MarkTargetUserCreated(ctx context.Context, id, targetUserID string) error {
+	return r.setTargetUser(ctx, id, targetUserID, true)
+}
+
+func (r *migrationJobRepo) setTargetUser(ctx context.Context, id, targetUserID string, created bool) error {
 	res := r.db.WithContext(ctx).Model(&models.MigrationJob{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"target_user_id": targetUserID,
-			"updated_at":     time.Now().UTC(),
+			"target_user_id":      targetUserID,
+			"target_user_created": created,
+			"updated_at":          time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return res.Error
@@ -349,6 +364,7 @@ func (r *migrationJobRepo) PatchDraft(ctx context.Context, id string, sourceHost
 	}
 	if targetUserID != nil {
 		updates["target_user_id"] = *targetUserID
+		updates["target_user_created"] = false
 	}
 	if expectedHostKey != nil {
 		updates["expected_host_key"] = *expectedHostKey

@@ -5,10 +5,115 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+func TestFTPJailACLKeepUIDs(t *testing.T) {
+	tenant := testTenant()
+	p := ftpAccountCreateParams{UID: 1000000001}
+	passwd := strings.Join([]string{
+		"tenant:x:1001:1001:tenant:/home/tenant:/bin/bash",
+		"tenant_isolated:x:1000000002:1000000002:jabali-ftp-account=bob:/jail:/usr/sbin/nologin",
+		"tenant_low:x:1002:1002:jabali-ftp-account=bob:/home/tenant/low:/bin/bash",
+		"other:x:1000000003:1000000003:jabali-ftp-account=other:/other:/bin/bash",
+	}, "\n")
+	keep := ftpJailACLKeepUIDs(passwd, tenant, p)
+	for uid, want := range map[uint32]bool{1001: true, 1000000001: true, 1000000002: true, 1002: false, 1000000003: false} {
+		if got := keep(uid); got != want {
+			t.Errorf("keep(%d)=%v, want %v", uid, got, want)
+		}
+	}
+}
+
+func TestSetFTPJailACLsUsesPinnedDescriptors(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nested", "file"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootFD, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rootFD.Close()
+	// The test tree belongs to this process, so use its uid as the tenant uid.
+	tenant := &ftpTenant{Username: "tenant", UID: os.Getuid(), GID: os.Getgid()}
+	p := ftpAccountCreateParams{UID: 65532}
+	capture := filepath.Join(t.TempDir(), "calls")
+	scriptDir := t.TempDir()
+	script := filepath.Join(scriptDir, "setfacl")
+	body := "#!/bin/sh\nprintf 'CALL\\n' >> \"$JABALI_ACL_CAPTURE\"\nfor arg do printf '%s\\n' \"$arg\" >> \"$JABALI_ACL_CAPTURE\"; done\nfor arg do case \"$arg\" in /proc/self/fd/*) test -e \"$arg\" || exit 71; if [ \"$1\" = -d ]; then test -d \"$arg\" || exit 72; fi;; esac; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JABALI_ACL_CAPTURE", capture)
+	t.Setenv("PATH", scriptDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prev := execCommandContext
+	execCommandContext = func(_ context.Context, name string, args ...string) *exec.Cmd {
+		return exec.Command(name, args...)
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	// The spec the isolated-create path passes: sub-uid and tenant rwX, others nothing.
+	spec := ftpACLSpec(p.UID, tenant.UID)
+	if err := setFTPJailACLs(context.Background(), rootFD, tenant, p, spec); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := strings.Split(strings.TrimSpace(string(lines)), "CALL\n")
+	if len(blocks) != 3 {
+		t.Fatalf("expected access and default calls, capture=%q", lines)
+	}
+	access := strings.Fields(blocks[1])
+	defaults := strings.Fields(blocks[2])
+	if !reflect.DeepEqual(access, []string{"-m", spec, "/proc/self/fd/3", "/proc/self/fd/4", "/proc/self/fd/5"}) {
+		t.Fatalf("access argv = %v", access)
+	}
+	for _, arg := range append(access, defaults...) {
+		if arg == "-R" || arg == "-P" || arg == "-L" {
+			t.Fatalf("recursive or symlink option passed: %v", append(access, defaults...))
+		}
+	}
+	if !reflect.DeepEqual(defaults, []string{"-d", "-m", spec, "/proc/self/fd/3", "/proc/self/fd/4"}) {
+		t.Fatalf("default argv = %v", defaults)
+	}
+	// Other users get nothing, in the access ACL and in the default ACL new files inherit.
+	if !strings.HasSuffix(access[1], ",o::---") || !strings.HasSuffix(defaults[2], ",o::---") {
+		t.Fatalf("o::--- missing: access %q, default %q", access[1], defaults[2])
+	}
+	for _, arg := range access[2:] {
+		if !strings.HasPrefix(arg, "/proc/self/fd/") {
+			t.Fatalf("access operand %q is not descriptor-based", arg)
+		}
+	}
+}
+
+func TestSetFTPJailACLsRejectsSetfaclFailure(t *testing.T) {
+	root := t.TempDir()
+	rootFD, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rootFD.Close()
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", "printf 'denied detail\\n' >&2; exit 1")
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+	err = setFTPJailACLs(context.Background(), rootFD, &ftpTenant{Username: "tenant", UID: os.Getuid()}, ftpAccountCreateParams{UID: 65532}, "u:65532:rwX")
+	if err == nil || !strings.Contains(err.Error(), "denied detail") {
+		t.Fatalf("setfacl error = %v, want command output", err)
+	}
+}
 
 // TestQuotaEnabledOn covers the GH #1053 isolated-create preflight: quota is
 // "on" only when `quotaon -pu` reports it. The command EXIT CODE is ignored on

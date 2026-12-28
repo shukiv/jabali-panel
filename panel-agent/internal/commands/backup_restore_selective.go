@@ -29,6 +29,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -37,6 +38,7 @@ import (
 	"strings"
 	"syscall"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 )
@@ -90,8 +92,8 @@ func backupRestoreSelectiveHandler(ctx context.Context, raw json.RawMessage) (an
 	// destination path, where a "../" component would turn a root rsync
 	// --delete into an arbitrary-directory mirror. Every sibling backup
 	// handler already validates with this same regex.
-	if !backupUsernameRE.MatchString(p.TargetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if !agentwire.IsAccountUsername(p.TargetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 	if len(p.Databases) == 0 && !p.RestoreHome && len(p.Mailboxes) == 0 && len(p.Domains) == 0 {
 		return nil, bkInvalidArg("select at least one database, mailbox, domain, and/or home")
@@ -300,6 +302,12 @@ func backupRestoreSelectiveHandler(ctx context.Context, raw json.RawMessage) (an
 // applySelectiveMail restic-restores the mail stage to staging and imports each
 // requested mailbox's Maildir into running Stalwart via JMAP. Additive +
 // idempotent (Message-ID dedup in importOneMailbox).
+// mailResticRestoreFn is the restic restore of the selective mail path (a seam
+// for tests that have no restic binary).
+var mailResticRestoreFn = func(ctx context.Context, c *backup.Client, o backup.RestoreOpts) error {
+	return c.Restore(ctx, o)
+}
+
 func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []string, st *backup.ManifestStage, c *backup.Client) ([]string, []string) {
 	var applied, warnings []string
 	want := map[string]bool{}
@@ -310,7 +318,7 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return nil, []string{"mail: mkdir staging: " + err.Error()}
 	}
-	if err := c.Restore(ctx, backup.RestoreOpts{SnapshotID: st.SnapshotID, Target: target}); err != nil {
+	if err := mailResticRestoreFn(ctx, c, backup.RestoreOpts{SnapshotID: st.SnapshotID, Target: target}); err != nil {
 		return nil, []string{"mail: restic restore: " + err.Error()}
 	}
 	// Walk the restored tree for Maildirs: any dir containing a "cur" child is
@@ -339,7 +347,7 @@ func applySelectiveMail(ctx context.Context, stagingRoot string, mailboxes []str
 		// GH #954: scope filesafe to this restore's staging dir (see
 		// backup_restore.go) — the tree lives under restore-staging, not a
 		// migration root, so migrationStagingRoots refused every open.
-		n, _, _, ierr := importOneMailbox(ctx, mb, md, []string{stagingRoot})
+		n, _, _, ierr := importOneMailboxFn(ctx, mb, md, []string{stagingRoot})
 		if ierr != nil {
 			warnings = append(warnings, "mail "+mb+": import: "+ierr.Error())
 			continue
@@ -371,21 +379,35 @@ func applySelectiveHome(ctx context.Context, stagingRoot, username string, st *b
 	gid, _ := strconv.Atoi(u.Gid)
 	// Restic preserves the absolute path: staged tree at target/home/<user>/.
 	src := filepath.Join(target, "home", username) + "/"
-	dst := "/home/" + username + "/"
+	dst := filepath.Join(restoreHomeRoot, username) + "/"
 	if _, err := os.Stat(filepath.Clean(src)); err != nil {
 		return "home: staged source missing: " + err.Error()
 	}
 	// -aH not -aHAX: skip untrusted ACL/xattr restore from the repo;
 	// owner/mode are re-normalized below (Gitea #462). The home itself keeps
-	// its own owner and mode (see homeOwnership).
+	// its own owner and mode (see homeOwnership). The copy writes as the
+	// account, never as root (rsyncIntoHome).
 	homeOwner := saveHomeOwnership(dst)
-	if err := execCommandContext(ctx, "rsync", "-aH", src, dst).Run(); err != nil {
+	if err := readyForAccountCopy(dst, dst, uid, gid); err != nil {
 		_ = homeOwner.put(dst, uid, gid, wwwDataGID())
-		return "home: rsync: " + err.Error()
+		return "home: " + err.Error()
+	}
+	// Files copied before a stop still get the owner and docroot group
+	// fixes below; the stop is what's reported.
+	stopped := ""
+	if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--whole-file"}, src, dst); err != nil {
+		if stopped = copyStopped(ctx, err, out, "restore", "restored"); stopped == "" {
+			stopped = "rsync: " + err.Error()
+		}
+		stopped = "home: " + stopped
 	}
 	err := chownTreeRecursive(dst, dst, uid, gid)
 	if perr := homeOwner.put(dst, uid, gid, wwwDataGID()); perr != nil && err == nil {
 		err = fmt.Errorf("owner and mode of %s: %w", filepath.Clean(dst), perr)
+	}
+	if stopped != "" {
+		_ = restoreDocrootGroup(username)
+		return stopped
 	}
 	if err != nil {
 		return "home: chown: " + err.Error()
@@ -432,7 +454,7 @@ func applySelectiveDomains(ctx context.Context, stagingRoot, username string, do
 			warnings = append(warnings, "domain "+d+": not in this backup — skipped")
 			continue
 		}
-		if err := restoreDomainFiles(ctx, src, "/home/"+username, d, uid, gid, deleteExtra); err != nil {
+		if err := restoreDomainFiles(ctx, src, filepath.Join(restoreHomeRoot, username), d, uid, gid, deleteExtra); err != nil {
 			warnings = append(warnings, "domain "+d+": "+err.Error())
 			continue
 		}
@@ -451,27 +473,30 @@ func applySelectiveDomains(ctx context.Context, stagingRoot, username string, do
 
 // restoreDomainFiles copies the staged folder src over home/domains/<domain>
 // and re-owns it to uid:gid. The folder is opened from home one component at
-// a time without following a link (missing ones are created), and rsync
-// writes through that open folder, not its path: a link in its place, or one
-// swapped in later, never redirects the copy. deleteExtra deletes what the
-// backup doesn't hold, inside this folder only (GH #2303).
+// a time without following a link (missing ones are created, the account's),
+// and the copy writes as the account, never as root (rsyncIntoHome), so it
+// writes only what the account itself can write. deleteExtra deletes what
+// the backup doesn't hold, inside this folder only (GH #2303).
 func restoreDomainFiles(ctx context.Context, src, home, domain string, uid, gid int, deleteExtra bool) error {
 	dst := filepath.Join(home, "domains", domain)
 	dir, err := fsperm.OpenDirUnder(home, dst, 0o750, uid, gid)
 	if err != nil {
 		return fmt.Errorf("its folder can't be used (a link or a file is in the way): %w", err)
 	}
-	defer dir.Close()
+	dir.Close()
+	if err := readyForAccountCopy(home, dst, uid, gid); err != nil {
+		return fmt.Errorf("its folder can't be used: %w", err)
+	}
 	// -aH not -aHAX: skip untrusted ACL/xattr from the repo; owner/mode are
 	// re-normalized below (same posture as applySelectiveHome).
-	args := []string{"-aH"}
+	args := []string{"-aH", "--whole-file"}
 	if deleteExtra {
 		args = append(args, "--delete")
 	}
-	args = append(args, src, "/dev/fd/3/")
-	cmd := execCommandContext(ctx, "rsync", args...)
-	cmd.ExtraFiles = []*os.File{dir}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := rsyncIntoHome(ctx, uid, gid, args, src, dst+"/"); err != nil {
+		if msg := copyStopped(ctx, err, out, "restore", "restored"); msg != "" {
+			return errors.New(msg)
+		}
 		return fmt.Errorf("rsync: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if err := chownTreeRecursive(home, dst, uid, gid); err != nil {

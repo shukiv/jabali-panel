@@ -46,6 +46,8 @@ disable → is_enabled=0      → reconciler serves the shared "Site Disabled" p
 delete  → DB row removed    → reconciler tears down vhost, revokes cert, drops Stalwart domain
 ```
 
+A deleted domain's name can be added again once its removal finishes, usually within a few minutes.
+
 A disabled domain's vhost serves one page shared by every disabled domain
 (Admin → Server Settings → Branding → Page Templates → **Disabled site**) instead of the
 docroot; its mail keeps working. A bandwidth suspension disables the domain
@@ -71,7 +73,8 @@ again. The site's files are kept and move with the domain: the whole
 owner and is re-owned to them. It is refused while one of the old owner's
 FTP/SFTP accounts has its home inside that folder. A Docker app of the
 old owner is unlinked from the domain and keeps running with its data; a
-server-level Docker app stays linked.
+server-level Docker app stays linked. The domain's website-mail login is
+renewed for the new owner.
 
 ## What lives outside the vhost
 

@@ -376,10 +376,10 @@ func opencartInstallHandler(ctx context.Context, params json.RawMessage) (any, e
 
 	if err := runOpenCartCLIInstaller(ctx, req, installPath); err != nil {
 		// Best-effort cleanup so re-install works.
-		_ = execCommandContext(ctx, "rm", "-f",
+		removeInTenantHome(ctx, false,
 			filepath.Join(installPath, "config.php"),
 			filepath.Join(installPath, "admin", "config.php"),
-		).Run()
+		)
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
 
@@ -424,7 +424,7 @@ func rewriteOpenCartTwigLoader(content string) (string, bool) {
 // and a no-op when the marker is absent (already patched / upstream changed).
 func patchOpenCartOpenBasedir(ctx context.Context, osUser, installPath string) error {
 	twigPath := filepath.Join(installPath, "system", "library", "template", "twig.php")
-	raw, err := os.ReadFile(twigPath) // #nosec G304 — fixed path under the validated install root
+	raw, err := readTenantRegular(twigPath)
 	if err != nil {
 		return fmt.Errorf("read twig.php: %w", err)
 	}

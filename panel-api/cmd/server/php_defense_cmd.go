@@ -40,6 +40,8 @@ func snuffReconcile(ctx context.Context) error {
 	r := &reconciler.SnuffleupagusReconciler{
 		Repo:  repository.NewSnuffleupagusRepository(sharedDB),
 		Agent: sharedAgent,
+		Users: repository.NewUserRepository(sharedDB),
+		Pools: repository.NewPHPPoolRepository(sharedDB),
 	}
 	return r.Reconcile(ctx)
 }

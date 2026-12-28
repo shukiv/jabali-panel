@@ -86,6 +86,10 @@ type UserHandlerConfig struct {
 	// AuditEvents records the admin SSH-forwarding toggle (GH #1229), a
 	// hardening-relaxation control. Optional; nil skips the audit write.
 	AuditEvents repository.AuditEventRepository
+	// BackupSchedules + Notify: deleting the last account of an account backup
+	// schedule disables the schedule and tells the admins. Optional.
+	BackupSchedules repository.BackupScheduleRepository
+	Notify          userops.ScheduleNotifier
 	// Redis is the shared client used to revoke a tenant's wp_<osuser> cache
 	// ACL user on the delete cascade (GH #408). Optional; nil skips revoke.
 	Redis *redis.Client
@@ -391,6 +395,10 @@ func (h *userHandler) create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": "Key: 'createUserRequest.Email' Error:Field validation for 'Email' failed on the 'email' tag"})
 		return
 	}
+	// Creating an admin account requires a recent interactive sign-in.
+	if req.IsAdmin && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
 	res, err := userops.Create(c.Request.Context(), userops.Deps{
 		Users:        h.cfg.Repo,
 		Packages:     h.cfg.Packages,
@@ -544,11 +552,43 @@ func (h *userHandler) update(c *gin.Context) {
 		return
 	}
 
+	// A reseller acting as a customer cannot change its email (the reseller's
+	// own customer route cannot either). Refused before any write; an
+	// unchanged address, which the settings form may resend, is not a change.
+	if req.Email != nil && actingAsCustomerOfReseller(claims) {
+		if strings.ToLower(strings.TrimSpace(*req.Email)) != strings.ToLower(strings.TrimSpace(existing.Email)) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":   "act_as_cannot_change_email",
+				"message": "The email address cannot be changed while a reseller acts as a customer",
+			})
+			return
+		}
+		// Same address: leave the stored value byte-for-byte.
+		req.Email = nil
+	}
+
 	// GH #2942: a changed address must be fully qualified; an unchanged stored
 	// one never blocks an unrelated edit.
 	if req.Email != nil && *req.Email != "" && *req.Email != existing.Email && !emailaddr.FullyQualified(*req.Email) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_email", "detail": "email must be a valid address or empty"})
 		return
+	}
+
+	// An address another account already holds cannot be taken by a caller who
+	// is not a server admin (admins may set a shared address on purpose). The
+	// compare is the column's own (`email = ?`), not a Go-side fold.
+	if req.Email != nil && *req.Email != "" && *req.Email != existing.Email && !authz.CanManageServer(authz.FromClaims(claims)) {
+		holders, ferr := h.cfg.Repo.FindAllByEmail(ctx, *req.Email, 2)
+		if ferr != nil {
+			h.translateErr(c, ferr)
+			return
+		}
+		for i := range holders {
+			if holders[i].ID != existing.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "email_taken"})
+				return
+			}
+		}
 	}
 
 	// Refuse demoting the last admin — otherwise a careless PATCH locks
@@ -565,7 +605,19 @@ func (h *userHandler) update(c *gin.Context) {
 		}
 	}
 
-	// Apply field-level updates. Repo.Update explicitly excludes is_admin.
+	// Granting or removing admin, or setting an admin account's password (the
+	// caller's own included), requires a recent interactive sign-in. Checked
+	// before anything is written.
+	changesAdmin := req.IsAdmin != nil && *req.IsAdmin != existing.IsAdmin
+	setsAdminPassword := req.Password != nil && *req.Password != "" && existing.IsAdmin
+	if (changesAdmin || setsAdminPassword) && !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+		return
+	}
+
+	// Apply field-level updates. Repo.Update writes only the profile columns.
+	profileChanged := (req.Email != nil && *req.Email != existing.Email) ||
+		(req.NameFirst != nil && *req.NameFirst != existing.NameFirst) ||
+		(req.NameLast != nil && *req.NameLast != existing.NameLast)
 	if req.Email != nil {
 		existing.Email = *req.Email
 	}
@@ -581,12 +633,12 @@ func (h *userHandler) update(c *gin.Context) {
 
 	// Persist. When an admin assigns/replaces/clears the package (admin-only,
 	// GH #481 — the owner UI never sends the field), route through the User
-	// Account Lifecycle operation (JAB-283) instead of writing the field and
-	// dispatching the reconcile inline: SetPackage validates the package BEFORE
-	// persisting, persists the whole row (including the field updates above),
-	// and schedules the limits reconcile exactly once on an actual change — the
-	// same operation the automation billing API already uses. Every other
-	// update persists directly.
+	// Account Lifecycle operation (JAB-283): SetPackage validates the package
+	// and every refusal answers BEFORE anything is written, writes the package
+	// alone, and schedules the limits reconcile exactly once on an actual
+	// change — the same operation the automation billing API already uses. The
+	// profile fields follow, for every account, only when the request changed
+	// one. Every other update persists the profile directly.
 	if req.PackageID != nil && authz.CanManageServer(authz.FromClaims(claims)) {
 		if err := userops.SetPackage(ctx, h.userOpsDeps(), existing, req.PackageID, h.cfg.Reconciler); err != nil {
 			if errors.Is(err, userops.ErrInvalidPackage) {
@@ -602,6 +654,12 @@ func (h *userHandler) update(c *gin.Context) {
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 			return
+		}
+		if profileChanged {
+			if err := h.cfg.Repo.Update(ctx, existing); err != nil {
+				h.translateErr(c, err)
+				return
+			}
 		}
 	} else if err := h.cfg.Repo.Update(ctx, existing); err != nil {
 		h.translateErr(c, err)
@@ -718,6 +776,10 @@ func (h *userHandler) delete(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "cannot_delete_last_admin"})
 			return
 		}
+		// Deleting an admin account requires a recent interactive sign-in.
+		if !requireRecentAuth(c, h.cfg.KratosClient, stepUpWindow) {
+			return
+		}
 	}
 
 	// Full cascade extracted to userops.DeleteCascade (ADR-0164) so the
@@ -804,6 +866,7 @@ func (h *userHandler) userDeleteDeps() userops.DeleteDeps {
 	return userops.DeleteDeps{
 		Databases: h.cfg.Databases, DatabaseUsers: h.cfg.DatabaseUsers,
 		FtpAccounts: h.cfg.FtpAccounts, PythonApps: h.cfg.PythonApps, CronJobs: h.cfg.CronJobs,
+		BackupSchedules: h.cfg.BackupSchedules, Notify: h.cfg.Notify,
 		RevokeCacheACLs: func(ctx context.Context, osUser string) error {
 			return RevokeAllUserCacheACLs(ctx, h.cfg.Redis, osUser)
 		},
@@ -894,15 +957,19 @@ func (h *userHandler) reprovision(c *gin.Context) {
 	user.PasswordHash = string(hash)
 	// JAB-287: useradd allocated a fresh uid (the verb pins none), so persist it
 	// or users.linux_uid drifts from the real OS uid — quota, nft skuid egress
-	// dispatch, and SFTP all map the panel row through linux_uid. Best-effort:
-	// the password sync (the load-bearing effect) is written in the same full-row
-	// Update regardless (no partial-model clobber — cf. JAB-280).
-	if uid := userops.ParseReprovisionedUID(raw); uid != nil {
-		user.LinuxUID = uid
-	}
-	if err := h.cfg.Repo.Update(ctx, user); err != nil {
+	// dispatch, and SFTP all map the panel row through linux_uid. The password
+	// sync (the load-bearing effect) is written first; each column has its own
+	// single-column write so nothing else on the row is touched.
+	if err := h.cfg.Repo.SetPasswordHash(ctx, id, user.PasswordHash); err != nil {
 		h.translateErr(c, err)
 		return
+	}
+	if uid := userops.ParseReprovisionedUID(raw); uid != nil {
+		user.LinuxUID = uid
+		if err := h.cfg.Repo.SetLinuxUID(ctx, id, uid); err != nil {
+			h.translateErr(c, err)
+			return
+		}
 	}
 	// M33: re-evaluate maldet inotify watches (reprovision may have
 	// recreated the home dir).

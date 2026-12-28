@@ -65,6 +65,7 @@ export async function updateApp(id: string): Promise<UpdateStarted> {
 export interface LogsResponse {
   slug: string;
   logs: string;
+  truncated?: boolean;
 }
 
 export async function fetchLogs(id: string, lines = 200): Promise<LogsResponse> {

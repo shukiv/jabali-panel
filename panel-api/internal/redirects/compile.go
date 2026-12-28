@@ -9,7 +9,8 @@
 //     so unrelated paths still hit the docroot.
 //   - Wildcard (prefix) redirects compile to `location ^~ /src { rewrite ... }`.
 //   - Destination URLs emit as double-quoted nginx strings with embedded
-//     quotes and backslashes escaped; nginx still interpolates $vars.
+//     quotes and backslashes escaped and a tenant $ written as %24, so no
+//     tenant text can name an nginx variable.
 //   - Active is optional (nil means true); inactive entries are skipped.
 //   - Wildcard only supports 301/302; 307/308 are rejected at the validator.
 package redirects
@@ -56,7 +57,7 @@ func Compile(d *models.Domain) string {
 		if d.RedirectAllType != nil {
 			code = redirectAllCode(*d.RedirectAllType)
 		}
-		fmt.Fprintf(&b, "    return %s %s;\n", code, quoteNginxURL(*d.RedirectAllTo))
+		fmt.Fprintf(&b, "    return %s %s;\n", code, quoteNginxURL(neutraliseDollar(*d.RedirectAllTo)))
 		return b.String()
 	}
 	// GH #2591: www.<domain> → <domain>, same scheme, before any page redirect
@@ -87,7 +88,7 @@ func Compile(d *models.Domain) string {
 			// and append it to the destination URL
 			escapedSource := escapeRegex(pr.Source)
 			fmt.Fprintf(&b, "        rewrite ^%s/?(.*)$ %s %s;\n",
-				escapedSource, quoteNginxURL(pr.Destination+"/$1"), statusFlag)
+				escapedSource, quoteNginxURL(neutraliseDollar(pr.Destination)+"/$1"), statusFlag)
 			fmt.Fprintf(&b, "    }\n")
 		} else {
 			for _, src := range ExactSources(pr) {
@@ -121,15 +122,16 @@ func writeExact(b *strings.Builder, src string, pr models.PageRedirect) {
 	fmt.Fprintf(b, "    location = %s {\n", quoteNginxLocation(src))
 	if pr.KeepQuery {
 		sep := "?"
-		if strings.Contains(pr.Destination, "?") {
+		dest := neutraliseDollar(pr.Destination)
+		if strings.Contains(dest, "?") {
 			sep = "&"
 		}
 		fmt.Fprintf(b, "        set $jabali_rq \"\";\n        if ($args != \"\") { set $jabali_rq \"%s$args\"; }\n", sep)
-		dst := quoteNginxURL(pr.Destination)
+		dst := quoteNginxURL(dest)
 		fmt.Fprintf(b, "        return %s %s$jabali_rq\";\n    }\n", pr.Type, strings.TrimSuffix(dst, `"`))
 		return
 	}
-	fmt.Fprintf(b, "        return %s %s;\n    }\n", pr.Type, quoteNginxURL(pr.Destination))
+	fmt.Fprintf(b, "        return %s %s;\n    }\n", pr.Type, quoteNginxURL(neutraliseDollar(pr.Destination)))
 }
 
 // escapeRegex escapes special regex characters in a path so it's safe in rewrite patterns.
@@ -150,6 +152,14 @@ func escapeRegex(s string) string {
 	s = strings.ReplaceAll(s, ")", `\)`)
 	s = strings.ReplaceAll(s, "|", `\|`)
 	return s
+}
+
+// neutraliseDollar rewrites a tenant's $ as %24. nginx expands $name inside
+// a quoted string, and a variable name lives for the whole config, so a tenant
+// $ could name one the panel defines for another site. Only tenant text goes
+// through this; the panel's own $scheme, $1, $args and $jabali_rq must not.
+func neutraliseDollar(s string) string {
+	return strings.ReplaceAll(s, "$", "%24")
 }
 
 func quoteNginxURL(s string) string {

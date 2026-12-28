@@ -2,10 +2,12 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -123,5 +125,14 @@ func TestRestoreSelective_HomeGuard(t *testing.T) {
 	}
 	if !r.restored() {
 		t.Error("whole-home snapshot did not reach restore (domains)")
+	}
+}
+
+func TestMaterializeRefusalIsFailedPrecondition(t *testing.T) {
+	old := backup.Snapshot{ID: oldPicksID, Tags: []string{"stage=home"}, Paths: []string{"/home/u/x"}}
+	err := refuseOldHomeSnapshots([]backup.Snapshot{old})
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeFailedPrecondition || ae.Message != errNotWholeHomeSnapshot.Error() {
+		t.Fatalf("want FailedPrecondition with the exact text, got %#v", err)
 	}
 }

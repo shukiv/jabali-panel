@@ -99,7 +99,7 @@ func TestImportDomains_RollsBackVhostOnRowFailure(t *testing.T) {
 	ag := &rollbackAgent{}
 	parsed := &ParsedTarball{DomainNames: []string{"example.com"}}
 
-	res, err := ImportDomains(context.Background(), failingDomainRepo{}, ag,
+	res, err := importDomainsT(context.Background(), failingDomainRepo{}, ag,
 		parsed, "01USERULID0000000000000000", "alice")
 	if err != nil {
 		t.Fatalf("ImportDomains returned hard error, want per-entry skip: %v", err)

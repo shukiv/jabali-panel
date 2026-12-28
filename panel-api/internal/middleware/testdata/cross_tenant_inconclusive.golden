@@ -76,9 +76,9 @@ POST /api/v1/me/api-tokens  A=403 token_cannot_manage_tokens  B=403 token_cannot
 POST /api/v1/me/backup-destinations  A=422 invalid_name  B=422 invalid_name
 POST /api/v1/me/backup-schedules  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 POST /api/v1/me/backups  A=403 backups_not_included  B=403 backups_not_included
-POST /api/v1/me/backups/restore-upload  A=400 invalid_upload_id  B=400 invalid_upload_id
-POST /api/v1/me/backups/restore-upload/apply  A=400 invalid_request  B=400 invalid_request
-POST /api/v1/me/backups/restore-upload/inspect  A=400 invalid_request  B=400 invalid_request
+POST /api/v1/me/backups/restore-upload  A=403 backups_not_included  B=403 backups_not_included
+POST /api/v1/me/backups/restore-upload/apply  A=403 backups_not_included  B=403 backups_not_included
+POST /api/v1/me/backups/restore-upload/inspect  A=403 backups_not_included  B=403 backups_not_included
 POST /api/v1/me/egress/request  A=400 invalid_body  B=400 invalid_body
 POST /api/v1/me/ftp-accounts  A=403 ftp_accounts_not_in_package  B=403 ftp_accounts_not_in_package
 POST /api/v1/me/ftp-accounts/:id/password  A=400 invalid_body  B=400 invalid_body

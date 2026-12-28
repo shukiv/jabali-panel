@@ -35,8 +35,7 @@ import (
 //   - bounded: a max total-bytes budget (decompression bomb) and a max entry
 //     count, both abort the extraction.
 //
-// zstd is streamed through `zstd -dc <src>` — src is a path WE chose (the
-// upload staging file), never a value from the archive, so no attacker arg.
+// zstd reads the archive from stdin; paths are never passed to the command.
 
 const (
 	// safeTarMaxBytes caps the total uncompressed bytes written — a
@@ -61,21 +60,24 @@ func safeExtractZstdTar(ctx context.Context, srcPath, destRoot string) (int64, e
 // (when not nil) every chunk of srcPath the decompressor reads, so a caller
 // can show how much of the archive is unpacked (GH #1993).
 func safeExtractZstdTarProgress(ctx context.Context, srcPath, destRoot string, onRead func(int64)) (int64, error) {
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return 0, fmt.Errorf("open archive: %w", err)
+	}
+	defer f.Close()
+	return safeExtractZstdTarFrom(ctx, f, destRoot, onRead)
+}
+
+func safeExtractZstdTarFrom(ctx context.Context, src io.Reader, destRoot string, onRead func(int64)) (int64, error) {
 	if !filepath.IsAbs(destRoot) || destRoot != filepath.Clean(destRoot) {
 		return 0, fmt.Errorf("destRoot must be an absolute clean path")
 	}
-	// Decompress through the zstd CLI; srcPath is our own staging path.
-	zstd := execCommandContext(ctx, "zstd", "-dc", srcPath)
+	zstd := execCommandContext(ctx, "zstd", "-dc")
 	if onRead != nil {
-		// Feed the archive through stdin to count what zstd has read.
-		f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if err != nil {
-			return 0, fmt.Errorf("open archive: %w", err)
-		}
-		defer f.Close()
-		zstd = execCommandContext(ctx, "zstd", "-dc")
-		zstd.Stdin = &countingReader{r: f, onRead: onRead}
+		// The reader wrapper reports bytes consumed by zstd.
+		src = &countingReader{r: src, onRead: onRead}
 	}
+	zstd.Stdin = src
 	stdout, err := zstd.StdoutPipe()
 	if err != nil {
 		return 0, fmt.Errorf("zstd pipe: %w", err)
@@ -173,23 +175,40 @@ func safeExtractPlainTar(srcPath, destRoot string) (int64, error) {
 	if !filepath.IsAbs(destRoot) || destRoot != filepath.Clean(destRoot) {
 		return 0, fmt.Errorf("destRoot must be an absolute clean path")
 	}
-	f, err := os.Open(srcPath)
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
-	return extractTarStream(f, destRoot)
+	return safeExtractPlainTarFrom(f, destRoot)
+}
+
+// safeExtractPlainTarFrom extracts an untrusted plain tar from an already-open
+// reader. extractTarStream only joins validated relative member paths to
+// destRoot; it does not resolve destRoot through the filesystem.
+func safeExtractPlainTarFrom(r io.Reader, destRoot string) (int64, error) {
+	if !filepath.IsAbs(destRoot) || destRoot != filepath.Clean(destRoot) {
+		return 0, fmt.Errorf("destRoot must be an absolute clean path")
+	}
+	return extractTarStream(r, destRoot)
 }
 
 // readFileFromPlainTar returns the bytes of a named member (e.g. "manifest.json")
 // from a plain tar, read-only, or an error if it's absent. Bounded to 8 MiB.
 func readFileFromPlainTar(srcPath, name string) ([]byte, error) {
-	f, err := os.Open(srcPath)
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	tr := tar.NewReader(f)
+	return readFileFromPlainTarReader(f, name)
+}
+
+func readFileFromPlainTarReader(r io.ReadSeeker, name string) ([]byte, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek container: %w", err)
+	}
+	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -216,7 +235,17 @@ func readFileFromPlainTar(srcPath, name string) ([]byte, error) {
 // destructive apply, and by the restore preflight (GH #1993). Archive members
 // come in no set order, so it reads until it has both or the archive ends.
 func readBundleFromZstdTar(ctx context.Context, srcPath string) (manifest, metadata []byte, err error) {
-	zstd := execCommandContext(ctx, "zstd", "-dc", srcPath)
+	f, err := os.OpenFile(srcPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	return readBundleFromZstdReader(ctx, f)
+}
+
+func readBundleFromZstdReader(ctx context.Context, r io.Reader) (manifest, metadata []byte, err error) {
+	zstd := execCommandContext(ctx, "zstd", "-dc")
+	zstd.Stdin = r
 	stdout, err := zstd.StdoutPipe()
 	if err != nil {
 		return nil, nil, err

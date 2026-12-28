@@ -27,6 +27,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/suspendops"
 )
@@ -35,6 +36,12 @@ import (
 // One method — Call — keeps tests trivial.
 type AgentCaller interface {
 	Call(ctx context.Context, method string, params any) (json.RawMessage, error)
+}
+
+// OwnerChangeNotifier is the slice of notifications.Queue the owner-change
+// notice needs.
+type OwnerChangeNotifier interface {
+	Publish(ctx context.Context, env notifications.Envelope) (string, error)
 }
 
 // MailCredentialSweeper is the slice of mailcreds.Sweeper Suspend needs.
@@ -127,6 +134,9 @@ type Deps struct {
 	// and database accounts (suspendops). Suspend and Unsuspend report a
 	// warning when it is nil; the reconciler still converges them.
 	Suspension *suspendops.Deps
+	// Notify delivers the notice to a customer whose owner changed. Optional:
+	// nil skips the notice (the tokens are revoked either way).
+	Notify OwnerChangeNotifier
 }
 
 // CreateInput is the shared input shape. Both callers (REST + the
@@ -162,16 +172,34 @@ type CreateResult struct {
 var (
 	ErrDeps            = errors.New("userops: dependencies not wired")
 	ErrInvalidUsername = errors.New("userops: invalid username")
-	ErrInvalidPackage  = errors.New("userops: invalid package id")
-	ErrUsernameTaken   = errors.New("userops: username already exists")
-	ErrOSAccountExists = errors.New("userops: OS account already exists")
-	ErrEmailTaken      = errors.New("userops: email already exists")
-	ErrKratosFailed    = errors.New("userops: kratos identity create failed")
-	ErrInternal        = errors.New("userops: internal error")
-	ErrIdentityExists  = errors.New("userops: identity already exists")
+	// ErrReservedPoolSuffix: a new account name must not end like a dedicated PHP pool slug.
+	ErrReservedPoolSuffix = errors.New("this name is reserved: it ends like a PHP pool name")
+	ErrInvalidPackage     = errors.New("userops: invalid package id")
+	ErrUsernameTaken      = errors.New("userops: username already exists")
+	ErrOSAccountExists    = errors.New("userops: OS account already exists")
+	ErrEmailTaken         = errors.New("userops: email already exists")
+	ErrKratosFailed       = errors.New("userops: kratos identity create failed")
+	ErrInternal           = errors.New("userops: internal error")
+	ErrIdentityExists     = errors.New("userops: identity already exists")
 )
 
 var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// ValidateNewUsername is the one check for the name of an account about to be
+// created or renamed to. Every path that writes a new users row calls it before
+// any write. Errors wrap ErrInvalidUsername.
+func ValidateNewUsername(name string) error {
+	if name == "" || !usernameRe.MatchString(name) || !agentwire.IsAccountUsername(name) {
+		return fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
+	}
+	if agentwire.ReservedPoolSuffix(name) {
+		return fmt.Errorf("%w: %w", ErrInvalidUsername, ErrReservedPoolSuffix)
+	}
+	if accountguard.IsReservedAccount(name) {
+		return fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, name)
+	}
+	return nil
+}
 
 // Create produces a new panel user + (when wired) a Kratos identity
 // + (when SkipProvision=false and not admin) an OS account.
@@ -220,10 +248,10 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		derived := UserFromEmail(in.Email)
 		effectiveUsername = &derived
 	}
-	if *effectiveUsername == "" || !usernameRe.MatchString(*effectiveUsername) {
-		return nil, fmt.Errorf("%w: must match ^[a-z_][a-z0-9_-]{0,31}$", ErrInvalidUsername)
+	if err := ValidateNewUsername(*effectiveUsername); err != nil {
+		return nil, err
 	}
-	if accountguard.IsReservedAccount(*effectiveUsername) {
+	if accountguard.IsReservedNewAccountName(*effectiveUsername) {
 		return nil, fmt.Errorf("%w: reserved account name %q", ErrInvalidUsername, *effectiveUsername)
 	}
 
@@ -304,12 +332,12 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		// rolling back the panel row — keeps migration reruns +
 		// destroy-then-recreate cycles idempotent.
 		//
-		// The reused identity takes this account's password: kept as it
-		// was, the password just set wouldn't sign in, and whoever knew
-		// the identity's old one would (GH #1993). Only an identity no
-		// other panel account is linked to: the one found by email can be
-		// another account's (its panel email changed, its traits didn't),
-		// and setting its password would hand that account over. Either
+		// The identity holding this username is replaced, never reused: only
+		// when no other panel account is linked to it (an orphan grants no
+		// panel access) it is deleted, with every credential and session it
+		// had, and a fresh one is created with this account's password
+		// (GH #1993). The holder can be another account's (its panel email
+		// changed, its traits didn't) and then the create fails. Either
 		// failure fails the create and rolls back like any Kratos failure.
 		if errors.Is(kErr, kratosclient.ErrIdentityExisted) && identityID != "" {
 			if in.ResellerID != "" {
@@ -317,14 +345,17 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			} else {
 				kErr = nil
 				if owner, oErr := d.Users.FindByKratosIdentityID(ctx, identityID); oErr == nil && owner != nil {
-					kErr = fmt.Errorf("a sign-in identity with this email belongs to another account (%s)", owner.ID)
+					kErr = fmt.Errorf("a sign-in identity with this username belongs to another account (%s)", owner.ID)
 				} else if oErr != nil && !errors.Is(oErr, repository.ErrNotFound) {
 					kErr = fmt.Errorf("check the existing identity's account: %w", oErr)
-				} else if pwErr := d.KratosClient.SetPassword(ctx, identityID, u.PasswordHash); pwErr != nil {
-					kErr = fmt.Errorf("set the existing identity's password: %w", pwErr)
-				} else if d.Log != nil {
-					d.Log.Warn("kratos identity already existed; reused with the new password",
-						"user_id", u.ID, "email", u.Email, "kratos_id", identityID)
+				} else if newID, rErr := d.KratosClient.ReplaceOrphanIdentity(ctx, identityID, traits, u.PasswordHash); rErr != nil {
+					kErr = fmt.Errorf("replace the existing identity: %w", rErr)
+				} else {
+					if d.Log != nil {
+						d.Log.Warn("kratos identity already existed with no account; replaced with a new one",
+							"user_id", u.ID, "email", u.Email, "old_kratos_id", identityID, "kratos_id", newID)
+					}
+					identityID = newID
 				}
 			}
 		}
@@ -368,9 +399,19 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 		})
 		if err != nil {
 			var agentErr *agentwire.AgentError
-			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
-				rollbackCreate(ctx, d, u, "OS account already exists", agentErr)
-				return nil, fmt.Errorf("%w: %s", ErrOSAccountExists, *effectiveUsername)
+			// Fail closed on a refusal about the NAME: the account can never be
+			// provisioned under it, so nothing is kept. Transient failures
+			// (CodeInternal, unavailable, timeouts, cancelled context) keep the
+			// saved + warning path below so a retry or reprovision can finish.
+			if errors.As(err, &agentErr) {
+				switch agentErr.Code {
+				case agentwire.CodeAlreadyExists:
+					rollbackCreate(ctx, d, u, "OS account already exists", agentErr)
+					return nil, fmt.Errorf("%w: %s", ErrOSAccountExists, *effectiveUsername)
+				case agentwire.CodeInvalidArgument, agentwire.CodePermissionDenied:
+					rollbackCreate(ctx, d, u, "OS account name refused", agentErr)
+					return nil, fmt.Errorf("%w: %s", ErrInvalidUsername, agentErr.Message)
+				}
 			}
 			if d.Log != nil {
 				d.Log.Warn("user agent provisioning failed",
@@ -390,7 +431,7 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			if jErr := json.Unmarshal(raw, &pr); jErr == nil && pr.UID > 0 {
 				uid := uint32(pr.UID)
 				u.LinuxUID = &uid
-				if uErr := d.Users.Update(ctx, u); uErr != nil && d.Log != nil {
+				if uErr := d.Users.SetLinuxUID(ctx, u.ID, u.LinuxUID); uErr != nil && d.Log != nil {
 					d.Log.Warn("persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
 				}
 			}

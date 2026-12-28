@@ -27,6 +27,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/app"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -157,6 +158,10 @@ func buildDeps(w *World) (app.Deps, error) {
 		}
 	}
 	deps.QuotaMount = "/home"
+	// A zero Queue has no Redis client and panics on Publish (the account
+	// delete publishes when it disables a backup schedule): use the harness
+	// Redis, as production builds it.
+	deps.NotificationQueue = notifications.NewQueue(deps.Redis)
 	deps.Resellers = resellerHarnessRepo{World: w}
 	deps.ResellerReads = resellerHarnessReads{World: w}
 	deps.ResellerPackages = resellerPackageHarnessStore{}

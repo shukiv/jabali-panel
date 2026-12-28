@@ -229,3 +229,38 @@ func pruneEmpty(m map[string]any) bool {
 	}
 	return len(m) == 0
 }
+
+func TestRender_TenantHardening_DashedSliceName(t *testing.T) {
+	cat, _ := LoadDir(repoCatalogDir(t))
+	app, ok := cat.Get("searxng")
+	if !ok {
+		t.Fatal("searxng missing from catalog")
+	}
+	want := `jabali-user-a\x2db.slice`
+	out, err := Render(app, RenderParams{
+		Slug: "searxng", Name: "search", Domain: "s.example.com",
+		ImageChannel: "docker.io/searxng/searxng:2026.6.20-fd42d4fda",
+		DataRoot:     "/var/lib/jabali/docker-apps/searxng-u01-search",
+		CPULimit:     "1.0", MemoryLimit: "512m",
+		Ports:           map[string]RuntimePort{"http": {HostPort: 10010, ContainerPort: 8080, BindInterface: "127.0.0.1", Protocol: "tcp"}},
+		Env:             map[string]string{"SEARXNG_SECRET": "s3cr3t"},
+		TenantHardening: &TenantHardening{CgroupParent: want, Caps: []string{"CHOWN"}, PIDsLimit: 200},
+	})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	var doc struct {
+		Services map[string]map[string]any `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for name, s := range doc.Services {
+		if got := s["cgroup_parent"]; got != want {
+			t.Errorf("service %s cgroup_parent = %v, want %s", name, got, want)
+		}
+	}
+	if len(doc.Services) == 0 {
+		t.Fatal("no services")
+	}
+}

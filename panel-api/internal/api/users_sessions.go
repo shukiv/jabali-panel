@@ -49,12 +49,13 @@ func (h *userHandler) listSessions(c *gin.Context) {
 			r.Username = s.Identity.GetTraitUsername()
 			// JAB-5: the panel DB is authoritative for role — never trust
 			// the Kratos is_admin trait for display or anything else.
-			// Resolve from the DB by the session's email; fall back to the
-			// trait only when no panel row matches (deleted user, or a
-			// dev environment running without Kratos↔DB in lock-step).
+			// Resolve from the DB by the session's identity id (an email can be
+			// shared by several accounts); fall back to the trait only when no
+			// panel row matches (deleted user, or a dev environment running
+			// without Kratos↔DB in lock-step).
 			r.IsAdmin = s.Identity.GetTraitIsAdmin()
-			if h.cfg.Repo != nil && r.Email != "" {
-				if u, uErr := h.cfg.Repo.FindByEmail(c.Request.Context(), r.Email); uErr == nil && u != nil {
+			if h.cfg.Repo != nil && s.Identity.ID != "" {
+				if u, uErr := h.cfg.Repo.FindByKratosIdentityID(c.Request.Context(), s.Identity.ID); uErr == nil && u != nil {
 					r.IsAdmin = u.IsAdmin
 				}
 			}

@@ -218,7 +218,7 @@ func (h *backupHandler) registerUploadedBackup(c *gin.Context) {
 			"detail": agentReason(err, "the file could not be read as a Jabali account backup")})
 		return
 	}
-	if err != nil || !restoreTargetUsernameRE.MatchString(ins.User.Username) {
+	if err != nil || !agentwire.IsAccountUsername(ins.User.Username) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "not_an_account_backup",
 			"detail": "the file is not a Jabali account backup this server can restore"})
 		return
@@ -297,7 +297,7 @@ func (h *backupHandler) restoreUploadedBackup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if !restoreTargetUsernameRE.MatchString(req.TargetUsername) {
+	if !agentwire.IsAccountUsername(req.TargetUsername) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_target_username"})
 		return
 	}
@@ -323,6 +323,27 @@ func (h *backupHandler) restoreUploadedBackup(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// One restore into an account at a time, a snapshot restore included. An
+	// existing account is claimed before the backup, so a refusal leaves the
+	// backup's own state as it was; one made from the backup, right after
+	// it is made.
+	const restoreBusy = "a restore into this account is already queued or running"
+	target, uerr := h.cfg.Users.FindByUsername(c.Request.Context(), req.TargetUsername)
+	if uerr != nil {
+		target = nil
+	}
+	var accountDone func()
+	started := false
+	defer func() {
+		if accountDone != nil && !started {
+			accountDone()
+		}
+	}()
+	if target != nil {
+		if accountDone, ok = claimUploadRestore(c, h.cfg.Jobs, h.cfg.logErr, target.ID, restoreBusy); !ok {
+			return
+		}
+	}
 	now := time.Now().UTC()
 	switch err := h.cfg.UploadedBackups.ClaimRestore(c.Request.Context(), b.ID, req.TargetUsername, now, uploadedbackups.StaleBefore(now)); {
 	case errors.Is(err, repository.ErrUploadedBackupBusy):
@@ -337,9 +358,8 @@ func (h *backupHandler) restoreUploadedBackup(c *gin.Context) {
 		return
 	}
 
-	target, uerr := h.cfg.Users.FindByUsername(c.Request.Context(), req.TargetUsername)
 	userCreated := false
-	if uerr != nil || target == nil {
+	if target == nil {
 		if !req.CreateUser {
 			h.finishUploadedRestore(b, models.UploadedBackupFailed, uploadedRestoreResult{Error: "the account does not exist"})
 			c.JSON(http.StatusNotFound, gin.H{"error": "target_user_not_found", "detail": "user does not exist — enable 'create from backup', or create the user first"})
@@ -351,13 +371,21 @@ func (h *backupHandler) restoreUploadedBackup(c *gin.Context) {
 			return // helper wrote the error response
 		}
 		target, userCreated = newTarget, true
+		if accountDone, ok = claimUploadRestore(c, h.cfg.Jobs, h.cfg.logErr, target.ID, restoreBusy); !ok {
+			h.finishUploadedRestore(b, models.UploadedBackupFailed, uploadedRestoreResult{Error: restoreBusy})
+			return
+		}
 	}
 
 	c.Set("audit_target", req.TargetUsername)
 	c.Set("audit_target_type", "user")
 	skips := preflight.skips
 	skips.certificates = !req.KeepCertificates
-	go h.runUploadedBackupRestore(b, path, req.TargetUsername, target.ID, req.Components, userCreated, req.Overwrite, skips)
+	started = true
+	go func() {
+		defer accountDone()
+		h.runUploadedBackupRestore(b, path, req.TargetUsername, target.ID, req.Components, userCreated, req.Overwrite, skips)
+	}()
 	c.JSON(http.StatusAccepted, gin.H{"status": models.UploadedBackupRestoring, "id": b.ID, "user_created": userCreated})
 }
 

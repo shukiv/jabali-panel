@@ -165,7 +165,7 @@ func TestUserDeleteMissingAccountReapsOnlyPoolArtifacts(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("pool"), 0o644))
 	}
 	oldOwned, oldUID := currentOwnedUID, loginDefsPath
-	currentOwnedUID = func(context.Context, string) (uint32, error) { return 0, errors.New("gone") }
+	currentOwnedUID = func(context.Context, string) (uint32, error) { return 0, errUserNotFound }
 	loginDefsPath = filepath.Join(root, "login.defs")
 	require.NoError(t, os.WriteFile(loginDefsPath, []byte("UID_MIN 1000\n"), 0o600))
 	t.Cleanup(func() { currentOwnedUID, loginDefsPath = oldOwned, oldUID })

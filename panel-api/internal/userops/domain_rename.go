@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -75,19 +76,13 @@ type FtpDocrootLister interface {
 // types are left untouched.
 const appTypeWordPress = "wordpress"
 
-// refreshableOSUserRE mirrors the migration.refresh_reconcile agent verb's
-// os_user constraint (panel-agent internal/commands/migration_refresh.go). It
-// is stricter than provisioning's usernameRe only in the first character (a
-// letter, not '_'), so a rename whose owner name falls outside it skips the
-// WordPress URL rewrite with a warning rather than sending a call the agent
-// would reject.
-var refreshableOSUserRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-
 // RenameError is a typed gate/orchestration failure so the HTTP handler can map
 // a stable code to a 4xx and any future CLI to a usage error.
 type RenameError struct {
-	Code    string
-	Message string
+	Code      string
+	Message   string
+	Attempts  *int
+	LastError string
 }
 
 func (e *RenameError) Error() string { return e.Message }
@@ -190,6 +185,20 @@ func RenameDomain(ctx context.Context, d Deps, rec RenameReconciler, domain *mod
 	}
 	if newName == strings.ToLower(oldName) {
 		return nil, renameErr("noop", "the new name is the same as the current name")
+	}
+	if d.DomainTeardowns != nil {
+		terr := domainops.CheckTeardownPending(ctx, d.DomainTeardowns, newName)
+		if errors.Is(terr, domainops.ErrTeardownLookup) {
+			return nil, renameErr("teardown_lookup_failed", "could not check whether the previous domain has finished removing")
+		}
+		if errors.Is(terr, domainops.ErrTeardownPending) {
+			var pending *domainops.TeardownPendingError
+			errors.As(terr, &pending)
+			re := renameErr("domain_teardown_pending", domainops.TeardownPendingMessage)
+			re.Attempts = &pending.Attempts
+			re.LastError = pending.LastError
+			return nil, re
+		}
 	}
 	if domain.IsPanelPrimary {
 		return nil, renameErr("panel_primary", "%q is the panel's own primary domain and cannot be renamed", oldName)
@@ -563,9 +572,9 @@ func rewriteAppSiteURLs(ctx context.Context, d Deps, domain *models.Domain, owne
 		osUser = *owner.Username
 	}
 	// The refresh verb runs wp-cli as this OS user and validates the name against
-	// a stricter shape than provisioning (no '_'). If the owner's name is outside
-	// it, skip the rewrite with a clear warning rather than send a rejected call.
-	if !refreshableOSUserRE.MatchString(osUser) {
+	// the account username rule. If the owner's name is outside it, skip the
+	// rewrite with a clear warning rather than send a rejected call.
+	if !agentwire.IsAccountUsername(osUser) {
 		return []string{fmt.Sprintf(
 			"the WordPress site URL was not updated automatically — update it manually (change %q to %q in the site's settings)",
 			oldName, newName)}

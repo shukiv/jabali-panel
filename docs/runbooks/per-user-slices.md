@@ -58,9 +58,16 @@ Check `journalctl -u jabali-fpm@<user>.service -n 30`. Common causes:
   `jabali-panel update` to re-sync the shim, then restart the service.
 - **`unable to bind listening socket` on `/run/php/jabali-<user>/fpm.sock`** —
   directory missing. `fpm-pre-start` creates it; again, re-sync the shim.
-- **`failed to chown() the socket`** — the hosting user is not in the
-  `www-data` group. Run `usermod -aG www-data <user>` and restart.
-  `user.slice.ensure` now does this automatically.
+  On a pool that systemd holds the sockets for (it has
+  `jabali-fpm@<user>.service.d/sockets.conf`), the master never binds: a
+  socket its config names is missing from that file. Save the account's PHP
+  settings in the panel to rewrite both, or see
+  [php-fpm-pools.md, section F](php-fpm-pools.md#f-pool-sockets-held-by-systemd).
+- **`failed to chown() the socket`** — on a pool that still binds its own
+  sockets, the socket's group cannot be set. Restart the agent
+  (`systemctl restart jabali-agent`): it moves the pool to systemd's sockets.
+  Do not add the hosting user to the `www-data` group: hosting accounts are
+  never members of it.
 
 ### `loginctl user-status <user>` says `Linger: no`
 

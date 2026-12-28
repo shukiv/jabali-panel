@@ -10,7 +10,8 @@
 #    master conf that lacks it, once (a second run changes nothing).
 # 2. A value an operator already set is left alone.
 # 3. provision_new_software (the `jabali update` path) calls it.
-# 4. The phpMyAdmin master that install.sh writes carries the line too.
+# 4. The phpMyAdmin master that install.sh writes carries the line too, and
+#    no pid line (its socket directory is root-owned).
 #
 # Run from repo root:
 #     bash install/tests/test_fpm_process_control_timeout.sh
@@ -79,6 +80,9 @@ fi
 fn install_phpmyadmin_fpm_pool | awk '/fpm\/pma.conf <<FPMEOF/ {p=1} p && /^FPMEOF$/ {exit} p' > "$tmp/pma.conf"
 if ! grep -q '^process_control_timeout = 10s$' "$tmp/pma.conf"; then
   echo "FAIL 4: the phpMyAdmin master conf (pma.conf) lacks process_control_timeout = 10s"; fail=1
+fi
+if grep -q '^pid' "$tmp/pma.conf"; then
+  echo "FAIL 4: the phpMyAdmin master conf (pma.conf) still has a pid line"; fail=1
 fi
 
 if [[ $fail -eq 0 ]]; then

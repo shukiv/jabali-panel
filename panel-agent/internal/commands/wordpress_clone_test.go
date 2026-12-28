@@ -3,12 +3,109 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
+
+func cloneDBParams() map[string]string {
+	return map[string]string{
+		"app_type": "wordpress", "os_user": "alice",
+		"src_docroot": "/home/alice/domains/src.test/public_html",
+		"dst_docroot": "/home/alice/domains/dst.test/public_html",
+		"src_db_name": "wp_src", "dst_db_name": "wp_dst",
+		"dst_db_user": "wp_user", "dst_db_password": "placeholder",
+		"dst_db_host":  "db.test",
+		"src_site_url": "https://src.test", "dst_site_url": "https://dst.test",
+	}
+}
+
+// cloneWPConfigSeams stands in for the account database and the account's
+// tree, which the fixture paths (/home/alice/...) do not have on the test host.
+// The write still goes through writeClonedWPConfig; it returns the paths the
+// write was asked for.
+func cloneWPConfigSeams(t *testing.T) *[]string {
+	t.Helper()
+	var written []string
+	prevIDs, prevWrite := cloneOwnerIDs, cloneWriteTenantFile
+	cloneOwnerIDs = func(account, group string) (int, int, error) { return 1001, 33, nil }
+	cloneWriteTenantFile = func(path string, _ []byte, _ os.FileMode, _, _ int) error {
+		written = append(written, path)
+		return nil
+	}
+	t.Cleanup(func() { cloneOwnerIDs, cloneWriteTenantFile = prevIDs, prevWrite })
+	return &written
+}
+
+func TestAppClone_ScopedDump(t *testing.T) {
+	b := newScopedDumpBox(t)
+	written := cloneWPConfigSeams(t)
+	if err := b.call(t, appCloneHandler, cloneDBParams()); err != nil {
+		t.Fatal(err)
+	}
+	b.wantScopedDump(t, "wp_dst", "-- dump")
+	if want := "/home/alice/domains/dst.test/public_html/wp-config.php"; !slices.Equal(*written, []string{want}) {
+		t.Errorf("wp-config writes %q, want [%q]", *written, want)
+	}
+	if !slices.Contains(b.calls, "mysqldump --single-transaction -- wp_src") {
+		t.Errorf("missing source dump command in %q", b.calls)
+	}
+	var setHost bool
+	for _, call := range b.calls {
+		if strings.Contains(call, "db.test") {
+			if !strings.Contains(call, "wp config set DB_HOST db.test ") {
+				t.Errorf("unexpected use of dst_db_host in %q", call)
+			}
+			setHost = true
+		}
+	}
+	if !setHost {
+		t.Error("missing wp config set DB_HOST")
+	}
+}
+
+func TestAppClone_InvalidDBNames(t *testing.T) {
+	for _, field := range []string{"src_db_name", "dst_db_name"} {
+		for _, name := range []string{"-rx", "a`b", "a b", "1abc", strings.Repeat("a", 65)} {
+			t.Run(field+"/"+name, func(t *testing.T) {
+				b := newScopedDumpBox(t)
+				p := cloneDBParams()
+				p[field] = name
+				err := b.call(t, appCloneHandler, p)
+				var ae *agentwire.AgentError
+				if !isAgentError(err, &ae) || ae.Code != agentwire.CodeInvalidArgument || ae.Message != "invalid "+field {
+					t.Errorf("got %v, want invalid_argument for %s", err, field)
+				}
+				if len(b.calls) != 0 {
+					t.Errorf("ran %d commands, first was %q", len(b.calls), b.calls[0])
+				}
+			})
+		}
+	}
+}
+
+func TestAppClone_PartialDump(t *testing.T) {
+	b := newScopedDumpBox(t)
+	b.onExec = func(name string) string {
+		if name == "mysqldump" {
+			return "echo 'CREATE TABLE t (i int);'; printf '%20000s' x >&2; echo 'dump interrupted' >&2; exit 1"
+		}
+		return ""
+	}
+	err := b.call(t, appCloneHandler, cloneDBParams())
+	b.wantScopedDump(t, "wp_dst", "CREATE TABLE t (i int);")
+	var ae *agentwire.AgentError
+	if !isAgentError(err, &ae) || ae.Code != agentwire.CodeInternal || !strings.Contains(ae.Message, "dump interrupted") {
+		t.Fatalf("want mysqldump failure with stderr, got %v", err)
+	}
+	if len(ae.Message) > defaultTailBytes+100 {
+		t.Errorf("mysqldump error includes too much stderr (%d bytes)", len(ae.Message))
+	}
+}
 
 func TestWordPressClone_InvalidInput(t *testing.T) {
 	requireHostMutationAllowed(t)

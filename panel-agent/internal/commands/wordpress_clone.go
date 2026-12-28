@@ -112,6 +112,12 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 			Message: "dst_db_name is required",
 		}
 	}
+	if !dbRestoreNameRegex.MatchString(req.SrcDBName) {
+		return nil, csInvalidArg("invalid src_db_name")
+	}
+	if !dbRestoreNameRegex.MatchString(req.DstDBName) {
+		return nil, csInvalidArg("invalid dst_db_name")
+	}
 	if req.DstDBUser == "" {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -193,66 +199,29 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 		}
 	}
 
-	// Step 2: mysqldump --single-transaction <src_db> | mysql <dst_db>
-	// Dump runs as the panel's DB admin user (read from agent's env, same path M7 uses)
-	// Restore runs as the same user. This avoids embedding user DB passwords in argv.
-	//
-	// We need to construct the mysqldump and mysql commands and pipe between them.
-	// The agent process should already have access to the DB admin credentials via env or config.
-	// For now, we'll assume the agent has access and use the host/port from the environment
-	// or defaults to localhost (unix socket).
-
-	dumpCmd := execCommandContext(ctx,
-		"mysqldump",
-		"--single-transaction",
-		req.SrcDBName,
-	)
-
-	restoreCmd := execCommandContext(ctx,
-		"mysql",
-		"-h", req.DstDBHost,
-		req.DstDBName,
-	)
-
-	// Pipe dump to restore
+	// Step 2 reads the source as admin and loads through the db-scoped account.
+	dumpCmd := execCommandContext(ctx, "mysqldump", "--single-transaction", "--", req.SrcDBName)
+	stderr := newRingBuffer(defaultTailBytes)
+	dumpCmd.Stderr = stderr
 	pipe, err := dumpCmd.StdoutPipe()
 	if err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to create dump pipe: %v", err),
-		}
+		return nil, csInternal("failed to create dump pipe", err)
+	}
+	if err := dumpCmd.Start(); err != nil {
+		return nil, csInternal("failed to start mysqldump", err)
 	}
 
-	restoreCmd.Stdin = pipe
-
-	// Capture restore stderr for error reporting
-	var restoreErr bytes.Buffer
-	restoreCmd.Stderr = &restoreErr
-
-	// Start the restore command first so it's ready to read
-	if err := restoreCmd.Start(); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("failed to start mysql restore: %v", err),
-		}
-	}
-
-	// Run the dump command
-	if err := dumpCmd.Run(); err != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("mysqldump failed: %v", err),
-		}
-	}
-
-	// Close the pipe
+	loadErr := loadMariaDBDumpScoped(ctx, req.DstDBName, pipe)
+	// If the loader stopped early, unblock the writer before waiting for it.
 	pipe.Close()
-
-	// Wait for the restore to complete
-	if err := restoreCmd.Wait(); err != nil {
+	dumpErr := dumpCmd.Wait()
+	if loadErr != nil {
+		return nil, csInternal("mysql restore failed", loadErr)
+	}
+	if dumpErr != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("mysql restore failed: %v; stderr: %s", err, restoreErr.String()),
+			Message: fmt.Sprintf("mysqldump failed: %v; stderr: %s", dumpErr, stderr.Bytes()),
 		}
 	}
 
@@ -340,8 +309,7 @@ func wordpressCloneHandler(ctx context.Context, params json.RawMessage) (any, er
 		)
 	}
 
-	// Write back with restricted permissions (0640)
-	if err := writeFileAsUser(ctx, req.OSUser, configPath, configContent, 0640); err != nil {
+	if err := writeClonedWPConfig(req.OSUser, configPath, configContent); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write wp-config.php: %v", err),
@@ -402,29 +370,23 @@ func readFileAsUser(ctx context.Context, osUser, filePath string) (string, error
 	return out.String(), nil
 }
 
-// writeFileAsUser writes a file as the given user via tee in systemd-run
-func writeFileAsUser(ctx context.Context, osUser, filePath, content string, perm uint32) error {
-	// Use tee to write the file and chown simultaneously
-	cmd := buildSystemdRunCmd(ctx, osUser, "tee", filePath)
-	cmd.Stdin = strings.NewReader(content)
-	cmd.Stdout = io.Discard
-	if err := cmd.Run(); err != nil {
-		return err
-	}
+// Test seams for writeClonedWPConfig: the owner lookup and the tree write.
+var (
+	cloneOwnerIDs        = lookupOwnerIDs
+	cloneWriteTenantFile = writeTenantFile
+)
 
-	// Chown to the user (required because tee inherits umask)
-	chownCmd := execCommandContext(ctx, "chown", osUser+":"+osUser, filePath)
-	if err := chownCmd.Run(); err != nil {
-		return err
+// writeClonedWPConfig writes the clone's wp-config.php the way the WordPress
+// installer does: through the account's tree with a link at the leaf refused,
+// and owner <user>, group www-data set on the open file. The mode is
+// owner-only, where the installer's tree normalization leaves it: the file
+// holds the database password.
+func writeClonedWPConfig(osUser, configPath, content string) error {
+	uid, gid, err := cloneOwnerIDs(osUser, "www-data")
+	if err != nil {
+		return fmt.Errorf("resolve owner: %w", err)
 	}
-
-	// Set permissions
-	chmodCmd := execCommandContext(ctx, "chmod", fmt.Sprintf("%o", perm), filePath)
-	if err := chmodCmd.Run(); err != nil {
-		return err
-	}
-
-	return nil
+	return cloneWriteTenantFile(configPath, []byte(content), sensitiveFileMode(configPath, 0o640), uid, gid)
 }
 
 // replaceWordPressConstant replaces a WordPress constant value in wp-config.php

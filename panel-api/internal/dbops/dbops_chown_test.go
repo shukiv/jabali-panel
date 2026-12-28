@@ -72,6 +72,19 @@ type caDBUsers struct {
 	count       int64           // CountByUserID → for the DB-user cap clamp
 	renamed     map[string]string
 	reowned     map[string]string
+	hashes      map[string]string // id → stored password hash
+	hashErr     error
+}
+
+func (r *caDBUsers) UpdatePasswordHash(_ context.Context, id, hash string) error {
+	if r.hashErr != nil {
+		return r.hashErr
+	}
+	if r.hashes == nil {
+		r.hashes = map[string]string{}
+	}
+	r.hashes[id] = hash
+	return nil
 }
 
 func (r *caDBUsers) FindByID(_ context.Context, id string) (*models.DatabaseUser, error) {
@@ -173,8 +186,9 @@ func TestReassign_HappyPath_RenamesAndReowns(t *testing.T) {
 	if f.dus.renamed["du1"] != "bob_web" || f.dus.reowned["du1"] != "bob" {
 		t.Errorf("db-user row not repointed: name=%q owner=%q", f.dus.renamed["du1"], f.dus.reowned["du1"])
 	}
-	// Transcript: engine rename first (db then user), then re-grant + revoke stale.
-	want := []string{"db.rename_db", "db.rename_user", "db_user.grant", "db_user.revoke"}
+	// Transcript: engine rename first (db then user), then re-grant + revoke stale,
+	// then the moved user gets a new password and its open sessions are listed.
+	want := []string{"db.rename_db", "db.rename_user", "db_user.grant", "db_user.revoke", "db_user.rotate_password", "db.processlist"}
 	if strings.Join(f.ag.calls, ",") != strings.Join(want, ",") {
 		t.Errorf("agent transcript = %v, want %v", f.ag.calls, want)
 	}

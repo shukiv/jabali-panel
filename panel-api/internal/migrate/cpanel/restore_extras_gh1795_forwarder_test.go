@@ -86,7 +86,7 @@ func TestImportExtras_ConvergesImportedForwarder(t *testing.T) {
 	ag := &fwdConvergeAgent{}
 	fwdRepo := &fwdForwarderRepo{}
 
-	_, err := ImportExtras(
+	_, err := importExtrasT(
 		context.Background(),
 		&bindDomainRepo{},       // domainsRepo
 		&fwdMailboxRepo{mb: mb}, // mailboxesRepo

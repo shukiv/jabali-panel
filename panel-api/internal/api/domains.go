@@ -973,11 +973,7 @@ func (h *domainHandler) create(c *gin.Context) {
 		DNSApexIPv6: req.IPv6Address,
 	})
 	if oerr != nil {
-		body := gin.H{"error": oerr.Code}
-		if oerr.Detail != "" {
-			body["detail"] = oerr.Detail
-		}
-		c.JSON(oerr.Status, body)
+		c.JSON(oerr.Status, createDomainErrorBody(oerr))
 		return
 	}
 
@@ -1900,19 +1896,6 @@ const (
 	tenantDirectivesMaxLines = 64
 )
 
-// tenantRawAllowedDirectives — the only directives a tenant may use raw. All are
-// response-shaping and non-routing: they cannot SSRF, redirect, or disclose
-// files. return/rewrite (redirects already exist as typed rules + redirect_all_to;
-// raw return can preempt /.well-known/acme-challenge and open-redirect via $vars),
-// error_page (the template already sets it at server scope — a tenant copy
-// duplicates it), gzip (NginxSafeOptions already emits it — duplicate → nginx -t
-// fails), and location/proxy_pass/root/fastcgi_param are all excluded by design.
-var tenantRawAllowedDirectives = map[string]struct{}{
-	"add_header": {},
-	"expires":    {},
-	"etag":       {},
-}
-
 // tenantHeaderNameRe — a conservative HTTP response-header field-name charset.
 var tenantHeaderNameRe = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
@@ -1948,40 +1931,42 @@ func ValidateNginxDirectivesTenant(directives string) string {
 	if strings.ContainsAny(directives, "{}") {
 		return "advanced directives may not contain blocks ({ })"
 	}
-	// Reject backslashes outright. Our quote tracking (countUnquotedSemicolons /
-	// splitNginxArgs) is a naive per-character toggle, but nginx's real
-	// tokenizer treats \" and \\ as escapes (mirrored by this codebase's own
-	// nginxrules.quoteNginxString). So an input like `add_header X "abc\"def;`
-	// looks string-closed to us — one trailing unquoted ';' — yet stays open in
-	// nginx, swallowing the following config (e.g. the rate-limit directives) or
-	// failing nginx -t. None of add_header / expires / etag's legitimate values
-	// need a backslash, so ban it and keep the grammar exhaustive.
+	// Backslashes are refused: nginx treats \" and \\ as escapes and none of
+	// add_header / expires / etag needs one.
 	if strings.ContainsRune(directives, '\\') {
 		return "advanced directives may not contain a backslash"
 	}
-	return scanNginxDirectives(directives, checkTenantDirective)
+	// nginx expands $name inside quoted values, and a variable defined for one
+	// site exists for the whole config.
+	if strings.ContainsRune(directives, '$') {
+		return "advanced directives may not contain $"
+	}
+	// One statement per line, read by the same rules nginx uses, so a quote
+	// inside a bare word cannot hide a second statement from this check.
+	for i, line := range strings.Split(directives, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		tokens, err := nginxrules.SplitStatement(line)
+		if err != nil {
+			return fmt.Sprintf("advanced directives: line %d: %v", i+1, err)
+		}
+		if msg := checkTenantStatement(tokens); msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
-// checkTenantDirective is the per-line check for the tenant grammar. cleaned is
-// the comment-stripped, trimmed line; directive is its lowercased first token.
-func checkTenantDirective(directive, cleaned string) string {
-	// Enforce exactly one complete statement per line: one UNQUOTED ';' and it
-	// must be the final character. This is what makes the shared scanner's
-	// first-token-only check sound for the tenant path — a second statement on
-	// the same line (e.g. a hidden proxy_pass) is rejected outright. The ';'
-	// counter is quote-aware because header values legitimately contain ';'
-	// (CSP, Link).
-	semis, balanced := countUnquotedSemicolons(cleaned)
-	if !balanced {
-		return "advanced directives: unbalanced quotes"
-	}
-	if semis != 1 || !strings.HasSuffix(cleaned, ";") {
-		return "advanced directives: each line must be a single statement ending in ';'"
-	}
-	if _, ok := tenantRawAllowedDirectives[directive]; !ok {
+// checkTenantStatement is the per-statement check for the tenant grammar;
+// tokens come from nginxrules.SplitStatement.
+func checkTenantStatement(tokens []string) string {
+	directive := strings.ToLower(tokens[0])
+	if _, ok := nginxrules.TenantRawDirectives[directive]; !ok {
 		return "advanced directives: '" + directive + "' is not allowed (only add_header, expires, etag)"
 	}
-	args := splitNginxArgs(cleaned) // quote-aware tokens after the directive name
+	args := tokens[1:]
 	switch directive {
 	case "add_header":
 		// add_header <name> <value> [always];
@@ -2012,72 +1997,6 @@ func checkTenantDirective(directive, cleaned string) string {
 		}
 	}
 	return ""
-}
-
-// countUnquotedSemicolons counts ';' that fall outside single/double quotes and
-// reports whether the quotes in the line are balanced. Mirrors countBraces'
-// quote handling so a ';' inside a header value (CSP, Link) is not counted.
-func countUnquotedSemicolons(line string) (count int, balanced bool) {
-	inSingle, inDouble := false, false
-	for _, ch := range line {
-		switch ch {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
-		case ';':
-			if !inSingle && !inDouble {
-				count++
-			}
-		}
-	}
-	return count, !inSingle && !inDouble
-}
-
-// splitNginxArgs returns the quote-aware argument tokens of a directive line
-// (everything after the first token), with a single trailing unquoted ';'
-// dropped and surrounding quotes stripped from each token. A quoted value keeps
-// its inner spaces as one token: `add_header CSP "a b" always;` -> ["CSP", "a b",
-// "always"]. Unlike nginxDirectiveArgs it is quote-aware for spaces and does not
-// lowercase (header names/values are case-preserving).
-func splitNginxArgs(cleaned string) []string {
-	// Drop the single trailing ';' (countUnquotedSemicolons already guaranteed
-	// exactly one, unquoted, at the end).
-	s := strings.TrimSuffix(strings.TrimSpace(cleaned), ";")
-	var tokens []string
-	var cur strings.Builder
-	inSingle, inDouble, has := false, false, false
-	flush := func() {
-		if has {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
-			has = false
-		}
-	}
-	for _, ch := range s {
-		switch {
-		case ch == '\'' && !inDouble:
-			inSingle = !inSingle
-			has = true
-		case ch == '"' && !inSingle:
-			inDouble = !inDouble
-			has = true
-		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
-			flush()
-		default:
-			cur.WriteRune(ch)
-			has = true
-		}
-	}
-	flush()
-	if len(tokens) == 0 {
-		return nil
-	}
-	return tokens[1:] // drop the directive name
 }
 
 // scanNginxDirectives runs the structural safety checks shared by both nginx
@@ -2244,6 +2163,11 @@ func ValidateRedirectURL(s string) error {
 	if u.Host == "" {
 		return fmt.Errorf("destination URL must have a host")
 	}
+	// nginx expands $name inside the quoted return, and a variable defined for
+	// one site exists for the whole config.
+	if strings.Contains(s, "$") {
+		return fmt.Errorf("destination URL must not contain $ (write it as %%24; to carry the rest of the path or the query string over, use the redirect's wildcard or keep-query option)")
+	}
 	return nil
 }
 
@@ -2383,11 +2307,10 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			if r.Value == "" {
 				return fmt.Errorf("rule %d: header value required", i)
 			}
-			// Name renders UNQUOTED into `add_header <name> <value>;`. The
-			// separators (space/tab/CR/LF/`:`/`;`) already can't appear; also
-			// reject `{`/`}`/`#`/`"`/`\` so a name can neither open a block nor
-			// comment out the rest of the line and break `nginx -t`.
-			if strings.ContainsAny(r.Name, " \t\n\r:;{}#\"\\") {
+			// Name renders UNQUOTED into `add_header <name> <value>;`, so only
+			// plain HTTP token characters are allowed (no quote, space, `;`,
+			// braces, `#`, `$`, backslash).
+			if !nginxrules.ValidHeaderName(r.Name) {
 				return fmt.Errorf("rule %d: invalid chars in header name", i)
 			}
 		case "rewrite":
@@ -2455,11 +2378,8 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			if r.Path == "" || r.Target == "" {
 				return fmt.Errorf("rule %d: path and target required", i)
 			}
-			if !strings.HasPrefix(r.Target, "/home/") || strings.Contains(r.Target, "..") {
-				return fmt.Errorf("rule %d: %s target must be an absolute path under /home/ with no ..", i, r.Type)
-			}
-			if strings.ContainsAny(r.Target, " \t\n\r;{}") {
-				return fmt.Errorf("rule %d: invalid chars in %s target", i, r.Type)
+			if err := nginxrules.ValidAliasTarget(r.Target); err != nil {
+				return fmt.Errorf("rule %d: invalid %s target: %v", i, r.Type, err)
 			}
 		case "deny_paths":
 			// GH #1624: block files by extension. The panel builds the regex from
@@ -2855,8 +2775,14 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 			if strings.Contains(rep, "://") || strings.HasPrefix(rep, "//") {
 				return fmt.Errorf("rule %d: rewrite target must be a local path (no scheme or host)", i)
 			}
+			if why := nginxrules.TenantRewriteRefusal(rep, r.Flag); why != "" {
+				return fmt.Errorf("rule %d: %s", i, why)
+			}
 			// JAB-72: tenants get a stricter pattern length cap than admins.
 			if err := validateRewritePattern(r.Pattern, 128); err != nil {
+				return fmt.Errorf("rule %d: %v", i, err)
+			}
+			if err := tenantRewriteDollarProblem(r.Pattern, rep); err != nil {
 				return fmt.Errorf("rule %d: %v", i, err)
 			}
 		}
@@ -2865,9 +2791,64 @@ func validateTenantNginxRules(rules models.NginxRules) error {
 			if _, denied := tenantManagedResponseHeaders[name]; denied {
 				return fmt.Errorf("rule %d: response header %q is managed by the panel and can't be set here", i, r.Name)
 			}
+			// nginx expands $name in an add_header value.
+			if strings.Contains(r.Value, "$") {
+				return fmt.Errorf("rule %d: header value may not contain $", i)
+			}
 		}
 	}
 	return validateNginxRules(rules)
+}
+
+// tenantRewriteDollarProblem keeps a tenant rewrite from naming an nginx
+// variable the panel defines for another site: the replacement may use only
+// $1-$9 and the request variables below, and the pattern no named groups (a
+// named group defines a variable for the whole config).
+func tenantRewriteDollarProblem(pattern, replacement string) error {
+	// (?<=...) and (?<!...) are lookbehinds and define no variable; (?<name>
+	// is a named group.
+	for _, g := range []string{"(?P<", "(?'"} {
+		if strings.Contains(pattern, g) {
+			return fmt.Errorf("rewrite pattern may not use named groups")
+		}
+	}
+	for i := 0; ; {
+		j := strings.Index(pattern[i:], "(?<")
+		if j < 0 {
+			break
+		}
+		i += j + 3
+		if i < len(pattern) && (pattern[i] == '_' || pattern[i] >= 'a' && pattern[i] <= 'z' || pattern[i] >= 'A' && pattern[i] <= 'Z') {
+			return fmt.Errorf("rewrite pattern may not use named groups")
+		}
+	}
+	for i := 0; i < len(replacement); i++ {
+		if replacement[i] != '$' {
+			continue
+		}
+		j := i + 1
+		if j < len(replacement) && replacement[j] >= '1' && replacement[j] <= '9' {
+			if j+1 < len(replacement) && replacement[j+1] >= '0' && replacement[j+1] <= '9' {
+				return fmt.Errorf("rewrite replacement may use only $1 to $9 as a capture")
+			}
+			i = j
+			continue
+		}
+		for j < len(replacement) && (replacement[j] == '_' || replacement[j] >= '0' && replacement[j] <= '9' ||
+			replacement[j] >= 'a' && replacement[j] <= 'z' || replacement[j] >= 'A' && replacement[j] <= 'Z') {
+			j++
+		}
+		name := replacement[i+1 : j]
+		known := name == "host" || name == "scheme"
+		for _, v := range frontcontroller.Variables {
+			known = known || v == name
+		}
+		if !known {
+			return fmt.Errorf("rewrite replacement may use only $1 to $9, $host, $scheme and $%s", strings.Join(frontcontroller.Variables, ", $"))
+		}
+		i = j - 1
+	}
+	return nil
 }
 
 func IsValidIndexPriority(s string) bool {

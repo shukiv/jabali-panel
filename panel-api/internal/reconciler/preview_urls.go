@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
@@ -145,7 +146,14 @@ func (r *Reconciler) reconcilePreviewInfra(ctx context.Context, domains map[stri
 					CreatedAt: now,
 					UpdatedAt: now,
 				}
-				if cerr := r.sharedCerts.Create(ctx, row); cerr != nil {
+				// A domain or alias already named like the certificate's lineage
+				// (wildcard.<base>) would share its files: skip, and try again on
+				// the next tick once the name is free.
+				if clash, kerr := domainops.SharedCertNameCollision(ctx, row, r.domains, r.webDomainAliases); kerr != nil {
+					r.log.Error("preview: check wildcard certificate name failed", "err", kerr)
+				} else if clash {
+					r.log.Warn("preview: wildcard certificate not requested: a domain or alias already uses its name", "name", wildcard)
+				} else if cerr := r.sharedCerts.Create(ctx, row); cerr != nil {
 					r.log.Error("preview: create wildcard cert row failed", "err", cerr)
 				} else {
 					r.log.Info("preview: requested wildcard certificate", "name", wildcard)

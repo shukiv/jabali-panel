@@ -29,7 +29,10 @@ type DatabaseUserHandlerConfig struct {
 	Users          repository.UserRepository
 	Packages       repository.PackageRepository
 	ServerSettings repository.ServerSettingsRepository
-	Agent          agent.AgentInterface
+	// ConnLimits gives a new MariaDB user its owner's connection limit at
+	// create time. nil sends none; the reconciler's converger sets it.
+	ConnLimits repository.DBConnLimitRepository
+	Agent      agent.AgentInterface
 }
 
 const (
@@ -480,18 +483,27 @@ func (h *databaseUserHandler) create(c *gin.Context) {
 	// it as it is and give this user a row for it).
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	connLimit := dbops.CreateConnectionLimit(ctx, h.cfg.ConnLimits, h.cfg.ServerSettings, targetUserID, engine)
 	if engine == "mariadb" {
-		_, err = h.cfg.Agent.Call(agentCtx, "db_user.create", map[string]any{
+		params := map[string]any{
 			"db_user_name": finalUsername,
 			"password":     plainPassword,
 			"create_only":  true,
-		})
+		}
+		if connLimit > 0 {
+			params["connection_limit"] = connLimit
+		}
+		_, err = h.cfg.Agent.Call(agentCtx, "db_user.create", params)
 	} else {
-		_, err = h.cfg.Agent.Call(agentCtx, "db.postgres.create_role", map[string]any{
+		params := map[string]any{
 			"role":        finalUsername,
 			"password":    plainPassword,
 			"create_only": true,
-		})
+		}
+		if connLimit > 0 {
+			params["connection_limit"] = connLimit
+		}
+		_, err = h.cfg.Agent.Call(agentCtx, "db.postgres.create_role", params)
 	}
 	if err != nil {
 		var ae *agent.AgentError

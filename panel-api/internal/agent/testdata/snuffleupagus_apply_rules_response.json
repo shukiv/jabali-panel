@@ -1,0 +1,14 @@
+{
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "failed": 2,
+  "pools": [
+    {"unit": "jabali-fpm@alice.service", "ok": true},
+    {
+      "unit": "jabali-fpm@alice-php8.2.service",
+      "ok": false,
+      "detail": "php-fpm config test failed: ERROR: [pool jabali-alice-php8.2] unknown entry 'pm.bogus'"
+    },
+    {"unit": "jabali-fpm@bob.service", "ok": true},
+    {"unit": "jabali-fpm@pma.service", "ok": false, "detail": "exit status 1: Job failed"}
+  ]
+}

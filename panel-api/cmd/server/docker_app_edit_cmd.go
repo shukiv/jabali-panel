@@ -156,6 +156,7 @@ func cliDockerEditConfig(cat *dockerapp.Catalog) api.DockerAppHandlerConfig {
 		DomainOwnership:  repository.NewDomainOwnershipRepository(sharedDB),
 		ServerSettings:   repository.NewServerSettingsRepository(sharedDB),
 		WebDomainAliases: repository.NewWebDomainAliasRepository(sharedDB),
+		SharedCerts:      sharedCertRepoFromDB(),
 		Agent:            sharedAgent,
 		Users:            userRepo(),
 		Containments:     repository.NewAccountContainmentRepository(sharedDB), // C2b-4

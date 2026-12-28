@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"sort"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
@@ -30,24 +31,67 @@ func sensitiveFileMode(pathOrName string, def os.FileMode) os.FileMode {
 	return def
 }
 
-// hardenSensitiveFilesInScope re-tightens the docroot-level wp-config.php / .env
-// to 0600 via the escape-proof filesafe primitive (refuses symlinks, can't be
-// redirected out of the tree). Self-healing: called per reconcile from
-// domain.create so it backfills pre-existing installs and re-tightens any file
-// the file manager re-widened. Best-effort — never fails the caller.
-func hardenSensitiveFilesInScope(username, docRoot string) {
+// sensitiveNames lists sensitiveBasenames in a stable order.
+func sensitiveNames() []string {
+	names := make([]string, 0, len(sensitiveBasenames))
+	for n := range sensitiveBasenames {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// chmodFilesFindArgs returns find(1) arguments that chmod every regular file
+// under root to mode, except the secret files (sensitiveBasenames, at any
+// depth), which get 0600 instead. Tree-wide chmod passes use it so they never
+// widen a secret file.
+func chmodFilesFindArgs(root, mode string) []string {
+	args := []string{root, "-type", "f", "("}
+	for i, n := range sensitiveNames() {
+		if i > 0 {
+			args = append(args, "-o")
+		}
+		args = append(args, "-name", n)
+	}
+	return append(args, ")", "-exec", "chmod", "0600", "{}", "+",
+		"-o", "-type", "f", "-exec", "chmod", mode, "{}", "+")
+}
+
+// hardenSensitiveFilesInScope re-tightens the wp-config.php / .env of the
+// docroot, and of each install subfolder in subdirs ("/shop", from the panel's
+// install rows), to 0600 via the escape-proof filesafe primitive: every path
+// resolves beneath the account's home (the docroot outside a home), so a
+// symlink out of it is refused and nothing is redirected out of the tree, and
+// an unsafe subfolder name is skipped.
+// Self-healing: called per reconcile from domain.create so it backfills
+// pre-existing installs and re-tightens any file the file manager re-widened.
+// Best-effort — never fails the caller.
+func hardenSensitiveFilesInScope(username, docRoot string, subdirs ...string) {
 	if username == "" || docRoot == "" {
 		return
 	}
 	clean := filepath.Clean(docRoot)
-	scope, err := filesafe.NewScope("", username, []string{clean})
+	// Resolve from the tenant's home when the docroot is in one, so no link
+	// above the docroot is followed either.
+	scope, err := tenantScope(clean)
+	if err != nil {
+		scope, err = filesafe.NewScope("", username, []string{clean})
+	}
 	if err != nil {
 		return
 	}
-	for name := range sensitiveBasenames {
-		p := filepath.Join(clean, name)
-		if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode().IsRegular() {
-			_ = scope.ChmodInScope(p, 0o600)
+	dirs := []string{clean}
+	for _, s := range subdirs {
+		if sub, ok := sanitizeWPSubdir(s); ok {
+			dirs = append(dirs, clean+sub)
+		}
+	}
+	for _, dir := range dirs {
+		for name := range sensitiveBasenames {
+			p := filepath.Join(dir, name)
+			if li, serr := scope.StatInScope(p); serr == nil && li.Mode.IsRegular() {
+				_ = scope.ChmodInScope(p, 0o600)
+			}
 		}
 	}
 }

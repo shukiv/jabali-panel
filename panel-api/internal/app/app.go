@@ -634,6 +634,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				BackupJobs:  automationBackupJobs(deps.DB),
 				BackupDests: automationBackupDests(deps.DB),
 				Notify:      automationNotifier(deps.NotificationQueue),
+				// The delete cascade disables a schedule left with no account.
+				BackupSchedules: deps.BackupSchedules,
 				// ADR-0164 billing endpoints: account lifecycle shares the
 				// userops write path with the GUI handlers; usage reads stay
 				// snapshot/bw_daily-only (never the agent).
@@ -665,8 +667,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
-					AppSec:  wafDeps,
-					Domains: deps.Domains,
+					AppSec:          wafDeps,
+					Domains:         deps.Domains,
+					DomainTeardowns: deps.DomainTeardowns,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
 					DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
@@ -754,11 +757,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// hash lookup the bearer middleware does. Open path, no
 		// auth middleware in front — Basic auth is the only gate.
 		api.RegisterDDNSRoutes(r, api.DDNSConfig{
-			Tokens:     deps.UserAPITokens,
-			Domains:    deps.Domains,
-			Zones:      deps.DNSZones,
-			Records:    deps.DNSRecords,
-			Reconciler: deps.Reconciler,
+			Tokens:         deps.UserAPITokens,
+			Users:          deps.Users,
+			Domains:        deps.Domains,
+			Zones:          deps.DNSZones,
+			Records:        deps.DNSRecords,
+			ServerSettings: deps.ServerSettings,
+			Reconciler:     deps.Reconciler,
 		})
 		// ADR-0128 — admin act-as override. Runs after RequireKratosSession
 		// (claims populated) and BEFORE AuditRecord so the audit records the
@@ -911,6 +916,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				}
 			}
 			userCfg := api.UserHandlerConfig{
+				BackupSchedules: deps.BackupSchedules,
+				Notify:          automationNotifier(deps.NotificationQueue),
 				Containment:     containDeps,
 				Recorder:        deps.AuditRecorder,
 				AppSecSync:      appsecops.HostSync(wafDeps),
@@ -979,6 +986,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
 					KratosClient:     deps.KratosClient,
 					ResellerPackages: resellerPackages,
+					Notify:           deps.NotificationQueue,
 				})
 			}
 		}
@@ -1093,12 +1101,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				schedule = func(id string) { rec.Schedule(id) }
 			}
 			api.RegisterDomainAliasRoutes(v1, api.DomainAliasHandlerConfig{
-				Domains:   deps.Domains,
-				Aliases:   deps.WebDomainAliases,
-				Certs:     deps.SSLCerts,
-				Settings:  deps.ServerSettings,
-				Reconcile: schedule,
-				Ownership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
+				Domains:     deps.Domains,
+				Aliases:     deps.WebDomainAliases,
+				Certs:       deps.SSLCerts,
+				Settings:    deps.ServerSettings,
+				SharedCerts: deps.SharedCerts,
+				Reconcile:   schedule,
+				Ownership:   repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
 			})
 		}
 		// GH #1816 / ADR-0170 — ownership proof: Verify now, and the admin
@@ -1171,6 +1180,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			})
 		}
 		if deps.DatabaseUsers != nil && deps.DatabaseUserGrants != nil {
+			var connLimits repository.DBConnLimitRepository
+			if deps.DB != nil {
+				connLimits = repository.NewDBConnLimitRepository(deps.DB)
+			}
 			api.RegisterDatabaseUserRoutes(v1, api.DatabaseUserHandlerConfig{
 				Databases:      deps.Databases,
 				DatabaseUsers:  deps.DatabaseUsers,
@@ -1178,6 +1191,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:          deps.Users,
 				Packages:       deps.Packages,
 				ServerSettings: deps.ServerSettings,
+				ConnLimits:     connLimits,
 				Agent:          deps.Agent,
 			})
 		}
@@ -1604,22 +1618,24 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				restoreScheduler = deps.Reconciler
 			}
 			api.RegisterBackupRoutes(v1, api.BackupHandlerConfig{
-				Agent:          deps.Agent,
-				Containments:   deps.AccountContainments,
-				Jobs:           deps.BackupJobs,
-				Destinations:   deps.BackupDestinations,
-				Users:          deps.Users,
-				Packages:       deps.Packages, // GH #1408 create-from-manifest
-				Audit:          deps.AuditRecorder,
-				Databases:      deps.Databases,
-				DatabaseUsers:  deps.DatabaseUsers,
-				DatabaseGrants: deps.DatabaseUserGrants,
-				Domains:        deps.Domains,
-				Mailboxes:      deps.Mailboxes,
-				AppInstalls:    deps.WordPressInstalls,
-				DockerApps:     deps.DockerApps,
-				DNSZones:       deps.DNSZones,
-				DNSRecords:     deps.DNSRecords,
+				Agent:           deps.Agent,
+				Containments:    deps.AccountContainments,
+				SharedCerts:     deps.SharedCerts,
+				Jobs:            deps.BackupJobs,
+				Destinations:    deps.BackupDestinations,
+				Users:           deps.Users,
+				Packages:        deps.Packages, // GH #1408 create-from-manifest
+				Audit:           deps.AuditRecorder,
+				Databases:       deps.Databases,
+				DatabaseUsers:   deps.DatabaseUsers,
+				DatabaseGrants:  deps.DatabaseUserGrants,
+				Domains:         deps.Domains,
+				DomainTeardowns: deps.DomainTeardowns,
+				Mailboxes:       deps.Mailboxes,
+				AppInstalls:     deps.WordPressInstalls,
+				DockerApps:      deps.DockerApps,
+				DNSZones:        deps.DNSZones,
+				DNSRecords:      deps.DNSRecords,
 				// JAB-312: the schema-v2 metadata repos were never wired into the
 				// admin backup handler, so buildAccountMetadata skipped these
 				// sections in manual backups AND the restore finalizer had no
@@ -1696,6 +1712,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Settings:  deps.ServerSettings,
 				Notify:    deps.NotificationQueue,
 				Log:       deps.Log,
+
+				StrictRateLimit: rl.StrictPerActor(),
 
 				// GH #1993: the tenant's own backup carries its domains' aliases.
 				WebDomainAliases: deps.WebDomainAliases,
@@ -1879,6 +1897,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:                   deps.Users,
 				Packages:                deps.Packages,
 				Agent:                   deps.Agent,
+				GitRepos:                repository.NewDomainGitRepoRepository(deps.DB),
 				Apps:                    deps.Apps,
 				CronJobs:                deps.CronJobs,
 				AccountContainments:     deps.AccountContainments,
@@ -1889,6 +1908,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				CacheTokenSecret:        cacheHMACSecret(),
 				CacheTokenSalts:         repository.NewCacheTokenSaltRepository(deps.DB),
 				CacheWarmupRuns:         repository.NewCacheWarmupRunRepository(deps.DB),
+				WarmupRateLimit:         rl.StrictPerActor(),
 				CacheDoctorRuns:         repository.NewCacheDoctorRunRepository(deps.DB),
 				WPIntegrityRuns:         repository.NewWPIntegrityRunRepository(deps.DB),
 				WPRepairRuns:            repository.NewWPRepairRunRepository(deps.DB),
@@ -2163,6 +2183,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				SizeCache: deps.MigrationSizeCache,
 				Settings:  deps.ServerSettings,
 				Agent:     deps.Agent,
+				Users:     deps.Users,
 			})
 			// GH #647/#648: tenant owner-scoped WordPress self-migration.
 			if deps.Domains != nil && deps.Users != nil && deps.Agent != nil {
@@ -2390,6 +2411,7 @@ func adminDockerAppConfig(deps Deps) api.DockerAppHandlerConfig {
 		Domains:         deps.Domains,
 		// GH #1625: hijack guard on the docker-app domain auto-create path.
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Agent:            deps.Agent,
 		Users:            deps.Users,
 		Containments:     deps.AccountContainments, // C2b-4
@@ -2410,6 +2432,7 @@ func tenantDockerAppConfig(deps Deps) api.UserDockerAppHandlerConfig {
 		Packages:         deps.Packages,
 		ServerSettings:   deps.ServerSettings,
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Containments:     deps.AccountContainments, // C2b-4
 		Log:              deps.Log,
 		TenantFlagPath:   deps.DockerTenantFlagPath,

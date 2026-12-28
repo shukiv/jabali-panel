@@ -65,6 +65,10 @@ Every other rule still applies, and cron and SSH PHP keep the server-wide rules.
 
 Open the rules list, choose **Disable** on a rule and give a reason. The panel comments that rule out of `/etc/jabali/snuffleupagus/active.rules` and reloads every pool. The CLI equivalent is `jabali php-defense rule-toggle`.
 
+## A pool that keeps the old rules
+
+When the panel pushes new rules, a pool whose config test fails (or whose reload fails) is not restarted and keeps the old rules. The other pools take the new ones. The failed pool shows status **error** on the PHP pools page, with the reason in its message, and you get one notification, "PHP Defense rules not applied to N PHP pool(s)". The panel does not push again: the pool reconciler retries the pool on its next pass and the pool loads the rules on disk. A system pool (phpMyAdmin and Adminer) has no row on that page and is not retried; see the runbook "PHP-FPM Pools".
+
 ## Incidents
 
 Stopped and simulated calls appear under **Recent incidents** within a minute, with the rule and the full log line. `jabali php-defense incidents` lists them on the command line.

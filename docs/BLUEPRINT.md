@@ -351,8 +351,8 @@ jabali.slice
 `user@<uid>.service` is masked to `/dev/null`; hosting accounts run no per-user systemd manager.
 
 **Files:**
-- Systemd units: `install/systemd/jabali.slice`, `jabali-user.slice`, `jabali-fpm@.service`
-- Shims: `install/systemd/fpm-pre-start`, `fpm-exec` (run as root via `+` prefix for setup, FPM itself as `<user>`)
+- Systemd units: `install/systemd/jabali.slice`, `jabali-user.slice`, `jabali-fpm@.service`, `jabali-fpm@.socket` (the pool's account socket); the agent writes one `jabali-fpm-site-<pool>-<ulid>.socket` per site socket and `jabali-fpm@<pool>.service.d/sockets.conf` ([ADR-0184](adr/0184-php-pool-socket-units.md))
+- Shims: `install/systemd/fpm-pre-start`, `fpm-exec` (run as root via `+` prefix for setup, FPM itself as `<user>`), `fpm-sockdir` (the socket unit's root step: makes the pool directory), `fpm-listen-fds` (hands systemd's sockets to php-fpm)
 - Agent: `panel-agent/internal/commands/user_slice_ensure.go`, `user_slice_remove.go`, `user_slice_status.go`
 - Reconciler: `panel-api/internal/reconciler/reconciler.go` (writeHealthcheckForDomain backfill, user-slice provisioning)
 - Admin CLI: `panel-api/cmd/server/admin_slice_cutover.go` (`jabali-panel admin slice-cutover [--dry-run]`)
@@ -364,12 +364,12 @@ jabali.slice
 - `GET /api/v1/admin/users/:id/slice-status` (admin-only; returns memory/tasks/active state)
 
 **Runtime paths:**
-- Socket: `/run/php/jabali-<user>/fpm.sock` (owner=`<user>`, group=`www-data`, mode 0660)
-- PID file: `/run/php/jabali-<user>/fpm.pid`
+- Socket: `/run/php/jabali-<user>/fpm.sock`, made by systemd (owner=`www-data`, group=`www-data`, mode 0600); per-site sockets `s-<ulid>.sock` next to it
+- PID file: none (systemd tracks the master)
 - Per-user FPM config: `/etc/jabali-panel/fpm/<user>.conf`
 - Version pin: `/etc/jabali-panel/user-phpver/<user>`
 - Healthcheck: `/home/<user>/<domain-docroot>/jabali-healthcheck.php` (probed by cutover)
-- Runtime dir mode: `0750 <user>:www-data` (user writes, nginx traverses)
+- Runtime dir mode: `0750 root:www-data` (root's; nginx traverses)
 
 **Admin command:**
 - `jabali-panel admin slice-cutover [--dry-run]` — preflight every user has an active FPM master, mask global `php<v>-fpm.service`, probe `jabali-healthcheck.php` through nginx, auto-rollback on probe failure.

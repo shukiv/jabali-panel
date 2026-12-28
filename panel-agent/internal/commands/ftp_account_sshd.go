@@ -192,12 +192,30 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 
 	path := getSSHXferDropinPath()
 	desired := renderXferDropin(p.Accounts)
+
+	// Every panel-owned alias without a Match block here falls back to sshd's
+	// global defaults (keys read from a tenant-writable home, forwarding on),
+	// so it is held in the deny group. Add BEFORE a block goes away; remove
+	// only AFTER the block is written and validated.
+	// A failed sync never takes a deny back: an alias in toDeny has no block in
+	// the desired set, so staying denied fails closed.
+	toDeny, toAllow, perr := ftpSyncDenyPlan(seen)
+	if perr != nil {
+		return nil, perr
+	}
+	if aerr := addAliasesToDenyGroup(ctx, toDeny); aerr != nil {
+		return nil, aerr
+	}
+
 	prev, readErr := os.ReadFile(path)
 	if readErr == nil && string(prev) == desired {
 		// Already at the desired content: this generation is applied (no-op).
 		// Advance the high-water so a later stale snapshot can't win.
 		if p.Generation > lastXferSyncGen {
 			lastXferSyncGen = p.Generation
+		}
+		if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
+			return nil, aerr
 		}
 		return ftpSSHDSyncResponse{Accounts: len(p.Accounts), Changed: false}, nil
 	}
@@ -229,6 +247,10 @@ func ftpSSHDSyncHandler(ctx context.Context, params json.RawMessage) (any, error
 		if out, err := execCommandContext(ctx, "systemctl", "reload", unit).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("systemctl reload %s: %s: %w", unit, strings.TrimSpace(string(out)), err)
 		}
+	}
+	// Only now, with the new blocks live in sshd, may aliases leave the deny group.
+	if aerr := removeAliasesFromDenyGroup(ctx, toAllow); aerr != nil {
+		return nil, aerr
 	}
 	return ftpSSHDSyncResponse{Accounts: len(p.Accounts), Changed: true}, nil
 }

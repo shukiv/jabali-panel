@@ -21,6 +21,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nginxrules"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -231,6 +232,9 @@ func newPythonAppCreateCmd() *cobra.Command {
 			if appRoot != home && !strings.HasPrefix(appRoot, home+"/") {
 				return fmt.Errorf("--app-root must be under the owner's home (%s)", home)
 			}
+			if err := validateCLIAppRoot(appRoot); err != nil {
+				return err
+			}
 
 			repo := pythonAppRepoFromDB()
 			port, err := repo.FindFreeLoopbackPort(ctx)
@@ -321,6 +325,15 @@ func parsePythonEnvPairs(pairs []string) ([]models.PythonAppEnv, error) {
 	return rows, nil
 }
 
+// validateCLIAppRoot refuses an app directory that could not be written into
+// the vhost as an alias target.
+func validateCLIAppRoot(appRoot string) error {
+	if err := nginxrules.ValidAliasTarget(appRoot + "/"); err != nil {
+		return fmt.Errorf("--app-root may not contain spaces, quotes, $, #, \\, ; or braces")
+	}
+	return nil
+}
+
 // attachPythonProxyRuleCLI mirrors api.attachProxyRule: proxy_pass base_uri ->
 // loopback port, replacing any same-path rule, then persists the domain so the
 // reconciler renders the vhost.
@@ -351,6 +364,9 @@ func attachPythonProxyRuleCLI(ctx context.Context, dom *models.Domain, app *mode
 	if staticURL != "" && staticRoot != "" {
 		loc := strings.TrimSuffix(app.BaseURI, "/") + staticURL
 		alias := strings.TrimSuffix(app.AppRoot, "/") + "/" + strings.Trim(staticRoot, "/") + "/"
+		if err := nginxrules.ValidAliasTarget(alias); err != nil {
+			return fmt.Errorf("static alias not attached: %w", err)
+		}
 		upsert(models.NginxRule{Type: "static_alias", Path: loc, Target: alias})
 	}
 

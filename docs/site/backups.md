@@ -40,7 +40,11 @@ Multiple destinations per backup are supported — restic writes to each.
 - Schedules become `systemd` system timers managed by the agent.
 - A server with no enabled schedule, or no enabled destination, takes no backups at all. The Server Status page, the dashboard's Alerts tab and the admin header badge then show the warning "no backups are scheduled" until both are set up.
 
+An account backup that could not export all of an account's mail finishes as "partial" and names the mailboxes; the mailboxes that were exported can still be restored.
+
 Retention policies use restic's `--keep-daily`, `--keep-weekly` and `--keep-monthly` rules, applied once a day to whole backups: a backup's snapshots are kept or forgotten together, so a restore point is never partial. See [Backup Schedules](./admin/backup-schedules.md#retention-application).
+
+A hosting plan's backup limit works the same way for every backup an account holds. With "remove the oldest", the oldest backup is removed after the new backup succeeded, so a failed backup never costs a restore point; the account's newest successful backup is never removed. An account's own schedules follow its current plan each time they run: while the plan does not allow scheduled backups, a destination type or this many schedules, the schedule pauses (it is not deleted) and resumes after an upgrade.
 
 The dispatcher runs jobs with a **per-destination slot cap and a circuit
 breaker**: one dead or unreachable destination can no longer starve
@@ -104,6 +108,16 @@ databases, and mail — of their own account. A per-account download is
 prepared in the background with a live **"Preparing…"** indicator so a large
 account doesn't block the request. What the account already has is kept unless
 they check **Overwrite existing items with the backup**.
+
+Restoring from an upload needs a hosting plan that includes backups, like
+making a backup does; without one the upload is refused. The archives you have
+uploaded and not yet restored together may not be larger than your plan's disk
+quota (or, with no quota, 300 GiB for one archive), and the server refuses an
+upload when it is short of free disk space; try again later. An upload you
+never finish is removed after 24 hours. A prepared download stays available
+for 6 hours; after that it is removed and you prepare it again. Only one
+download per account is prepared at a time.
+
 A downloaded backup holds the account's SSL certificates and their private
 keys, so keep it private; an administrator's restore can install them on
 another server (see [SSL certificates](./admin/backup-restore.md#ssl-certificates)).

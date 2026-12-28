@@ -434,6 +434,11 @@ func (f *fakeBackupJobRepository) CountByStatus(a0 context.Context, a1 string) (
 	return
 }
 
+func (f *fakeBackupJobRepository) CountFinishedForUser(a0 context.Context, a1 string) (r0 int64, r1 error) {
+	f.w.call("BackupJobRepository", "CountFinishedForUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeBackupJobRepository) CountRetainedForSchedule(a0 context.Context, a1 string, a2 string) (r0 int64, r1 error) {
 	f.w.call("BackupJobRepository", "CountRetainedForSchedule", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
@@ -544,13 +549,8 @@ func (f *fakeBackupJobRepository) MarkStarted(a0 context.Context, a1 string) (r0
 	return
 }
 
-func (f *fakeBackupJobRepository) OldestAccountBackupForUser(a0 context.Context, a1 string) (r0 *models.BackupJob, r1 error) {
-	f.w.call("BackupJobRepository", "OldestAccountBackupForUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
-	return
-}
-
-func (f *fakeBackupJobRepository) OldestRetainedForSchedule(a0 context.Context, a1 string, a2 string) (r0 *models.BackupJob, r1 error) {
-	f.w.call("BackupJobRepository", "OldestRetainedForSchedule", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
+func (f *fakeBackupJobRepository) OldestForgettable(a0 context.Context, a1 string, a2 string) (r0 *models.BackupJob, r1 error) {
+	f.w.call("BackupJobRepository", "OldestForgettable", []string{"ctx", "userID", "scheduleID"}, []any{a0, a1, a2}, []any{&r0, &r1})
 	return
 }
 
@@ -570,6 +570,11 @@ func (f *fakeBackupScheduleRepository) CreateWithMemberships(a0 context.Context,
 
 func (f *fakeBackupScheduleRepository) Delete(a0 context.Context, a1 string) (r0 error) {
 	f.w.call("BackupScheduleRepository", "Delete", []string{"ctx", "id"}, []any{a0, a1}, []any{&r0})
+	return
+}
+
+func (f *fakeBackupScheduleRepository) DisableAccountSchedulesOfLastUser(a0 context.Context, a1 string) (r0 []models.BackupSchedule, r1 error) {
+	f.w.call("BackupScheduleRepository", "DisableAccountSchedulesOfLastUser", []string{"ctx", "userID"}, []any{a0, a1}, []any{&r0, &r1})
 	return
 }
 
@@ -1682,6 +1687,11 @@ func (f *fakeDomainTeardownRepository) Ensure(a0 context.Context, a1 string) (r0
 	return
 }
 
+func (f *fakeDomainTeardownRepository) Get(a0 context.Context, a1 string) (r0 *models.DomainTeardown, r1 error) {
+	f.w.call("DomainTeardownRepository", "Get", []string{"ctx", "domainName"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeDomainTeardownRepository) List(a0 context.Context) (r0 []models.DomainTeardown, r1 error) {
 	f.w.call("DomainTeardownRepository", "List", []string{"ctx"}, []any{a0}, []any{&r0, &r1})
 	return
@@ -2707,6 +2717,11 @@ func (f *fakeMigrationJobRepository) ListByBatch(a0 context.Context, a1 string) 
 
 func (f *fakeMigrationJobRepository) ListStages(a0 context.Context, a1 string) (r0 []models.MigrationStage, r1 error) {
 	f.w.call("MigrationJobRepository", "ListStages", []string{"ctx", "jobID"}, []any{a0, a1}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeMigrationJobRepository) MarkTargetUserCreated(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("MigrationJobRepository", "MarkTargetUserCreated", []string{"ctx", "id", "targetUserID"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 
@@ -4215,6 +4230,11 @@ func (f *fakeUserRepository) FindAdminsByEmail(a0 context.Context) (r0 []*models
 	return
 }
 
+func (f *fakeUserRepository) FindAllByEmail(a0 context.Context, a1 string, a2 int) (r0 []models.User, r1 error) {
+	f.w.call("UserRepository", "FindAllByEmail", []string{"ctx", "email", "limit"}, []any{a0, a1, a2}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeUserRepository) FindByEmail(a0 context.Context, a1 string) (r0 *models.User, r1 error) {
 	f.w.call("UserRepository", "FindByEmail", []string{"ctx", "email"}, []any{a0, a1}, []any{&r0, &r1})
 	return
@@ -4252,6 +4272,21 @@ func (f *fakeUserRepository) List(a0 context.Context, a1 repository.ListOptions)
 
 func (f *fakeUserRepository) SetAdmin(a0 context.Context, a1 string, a2 bool) (r0 error) {
 	f.w.call("UserRepository", "SetAdmin", []string{"ctx", "id", "isAdmin"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetLinuxUID(a0 context.Context, a1 string, a2 *uint32) (r0 error) {
+	f.w.call("UserRepository", "SetLinuxUID", []string{"ctx", "id", "uid"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetPackageID(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("UserRepository", "SetPackageID", []string{"ctx", "id", "packageID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
+func (f *fakeUserRepository) SetPasswordHash(a0 context.Context, a1 string, a2 string) (r0 error) {
+	f.w.call("UserRepository", "SetPasswordHash", []string{"ctx", "id", "hash"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 

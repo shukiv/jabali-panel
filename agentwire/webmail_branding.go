@@ -1,6 +1,8 @@
 package agentwire
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -111,4 +113,77 @@ func validWebmailBrandingLink(s string) bool {
 	}
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil
+}
+
+// WebmailBrandingEnvBudget is the most bytes the DOMAIN_BRANDING line of
+// webmail's environment file may take. Linux refuses to start a program
+// whose single environment string is over 128 KiB (MAX_ARG_STRLEN, 131072
+// bytes), so the budget keeps clear of that. The agent refuses a longer
+// line; panel-api leaves out whole accounts' entries until the rest fits.
+const WebmailBrandingEnvBudget = 120 << 10
+
+// bulwarkDomainBranding is one DOMAIN_BRANDING entry, in Bulwark's names. A
+// field left out falls back to the server-wide value.
+type bulwarkDomainBranding struct {
+	Host                  string `json:"host"`
+	AppName               string `json:"appName,omitempty"`
+	LoginCompanyName      string `json:"loginCompanyName,omitempty"`
+	LoginWebsiteURL       string `json:"loginWebsiteUrl,omitempty"`
+	LoginPrivacyPolicyURL string `json:"loginPrivacyPolicyUrl,omitempty"`
+	LoginImprintURL       string `json:"loginImprintUrl,omitempty"`
+	LoginLogoLightURL     string `json:"loginLogoLightUrl,omitempty"`
+	LoginLogoDarkURL      string `json:"loginLogoDarkUrl,omitempty"`
+	AppLogoLightURL       string `json:"appLogoLightUrl,omitempty"`
+	AppLogoDarkURL        string `json:"appLogoDarkUrl,omitempty"`
+	FaviconURL            string `json:"faviconUrl,omitempty"`
+}
+
+// SystemdEnvQuote is a value for a systemd EnvironmentFile line: in double
+// quotes, with the backslash, the double quote, $ and ` escaped. systemd
+// reads what is inside double quotes as is apart from those escapes, so a
+// JSON value (full of double quotes) or a name with an apostrophe arrives
+// unchanged. Values never hold a newline (Validate refuses control
+// characters, and JSON encodes them).
+func SystemdEnvQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`").Replace(s) + `"`
+}
+
+// WebmailBrandingEnvLine is the DOMAIN_BRANDING line of webmail's
+// environment file for domains, without the newline. The agent writes it
+// and panel-api measures with it (WebmailBrandingLineSize), so the two
+// cannot disagree about its length.
+func WebmailBrandingEnvLine(domains []WebmailBrandingDomain) (string, error) {
+	entries := make([]bulwarkDomainBranding, 0, len(domains))
+	for _, d := range domains {
+		entries = append(entries, bulwarkDomainBranding{
+			Host:                  d.Host,
+			AppName:               d.AppName,
+			LoginCompanyName:      d.CompanyName,
+			LoginWebsiteURL:       d.WebsiteURL,
+			LoginPrivacyPolicyURL: d.PrivacyURL,
+			LoginImprintURL:       d.ImprintURL,
+			LoginLogoLightURL:     d.LogoLightURL,
+			LoginLogoDarkURL:      d.LogoDarkURL,
+			AppLogoLightURL:       d.LogoLightURL,
+			AppLogoDarkURL:        d.LogoDarkURL,
+			FaviconURL:            d.FaviconURL,
+		})
+	}
+	var js bytes.Buffer
+	enc := json.NewEncoder(&js)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(entries); err != nil {
+		return "", fmt.Errorf("encode DOMAIN_BRANDING: %w", err)
+	}
+	return "DOMAIN_BRANDING=" + SystemdEnvQuote(strings.TrimSpace(js.String())), nil
+}
+
+// WebmailBrandingLineSize is the length in bytes of WebmailBrandingEnvLine
+// for domains; it is -1 when the line cannot be rendered.
+func WebmailBrandingLineSize(domains []WebmailBrandingDomain) int {
+	line, err := WebmailBrandingEnvLine(domains)
+	if err != nil {
+		return -1
+	}
+	return len(line)
 }

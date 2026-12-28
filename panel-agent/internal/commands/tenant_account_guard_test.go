@@ -69,6 +69,8 @@ func TestSSHVerbsRejectUnownedAccounts(t *testing.T) {
 		{"leave_sftp_group", sshUserLeaveSFTPGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
 		{"join_sandbox_group", sshUserJoinSandboxGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
 		{"leave_sandbox_group", sshUserLeaveSandboxGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
+		{"join_deny_group", sshUserJoinDenyGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
+		{"leave_deny_group", sshUserLeaveDenyGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
 		{"join_forward_group", sshUserJoinForwardGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
 		{"leave_forward_group", sshUserLeaveForwardGroupHandler, func(name string, uid *uint32) any { return map[string]any{"username": name, "expected_uid": uid} }},
 		{"write_nspawn_pin", sshUserWriteNspawnPinHandler, func(name string, uid *uint32) any {

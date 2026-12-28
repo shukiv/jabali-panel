@@ -176,6 +176,10 @@ type Deps struct {
 	// home holds nothing but the uploaded file's data. With Untrusted, the
 	// file's SSH keys are restored only then.
 	AccountCreated bool
+	// ImportPackageID is the package the admin picked for an account created
+	// from an uploaded file (Untrusted); empty takes the server's default
+	// package. Never the file's own package.
+	ImportPackageID string
 	// MailAddresses takes a restored mailbox's address off every Stalwart
 	// account before Apply stores the mailbox. Stalwart's registry keeps
 	// every alias it has seen, so a mailbox at an address that was once

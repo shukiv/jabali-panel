@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -23,6 +26,21 @@ type resellerCreateRouteUsers struct {
 	resellerUsersTestFake
 	created       *models.User
 	findByIDCalls int
+	updates       int
+}
+
+func (f *resellerCreateRouteUsers) FindAllByEmail(_ context.Context, email string, limit int) ([]models.User, error) {
+	var out []models.User
+	for _, u := range f.users {
+		if u.Email == email {
+			out = append(out, *u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (f *resellerCreateRouteUsers) FindByID(ctx context.Context, id string) (*models.User, error) {
@@ -40,7 +58,20 @@ func (f *resellerCreateRouteUsers) Delete(_ context.Context, id string) error {
 	return nil
 }
 func (f *resellerCreateRouteUsers) Update(_ context.Context, u *models.User) error {
+	f.updates++
 	f.users[u.ID] = u
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetPasswordHash(_ context.Context, id, hash string) error {
+	f.users[id].PasswordHash = hash
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetLinuxUID(_ context.Context, id string, uid *uint32) error {
+	f.users[id].LinuxUID = uid
+	return nil
+}
+func (f *resellerCreateRouteUsers) SetPackageID(_ context.Context, id string, packageID *string) error {
+	f.users[id].PackageID = packageID
 	return nil
 }
 func (f *resellerCreateRouteUsers) SetSuspended(_ context.Context, id string, suspended bool, _ string) error {
@@ -827,5 +858,71 @@ func TestResellerCustomerCreateRejectsUnqualifiedEmail(t *testing.T) {
 	}
 	if core.created != nil {
 		t.Fatal("a customer was created under an unqualified address")
+	}
+}
+
+func resellerPasswordResetRoute(t *testing.T, customer *models.User, mock *agent.MockClient) *gin.Engine {
+	t.Helper()
+	const resellerID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	resellerName := "reseller"
+	users := &resellerCreateRouteUsers{resellerUsersTestFake: resellerUsersTestFake{users: map[string]*models.User{
+		resellerID:  {ID: resellerID, Username: &resellerName, IsReseller: true},
+		customer.ID: customer,
+	}}}
+	parentID := resellerID
+	customer.ParentUserID = &parentID
+	core := &resellerCreateRouteCore{resellerCoreTestFake: &resellerCoreTestFake{users: users.users}}
+	kratos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(kratos.Close)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ginctx.SetClaims(c, &auth.AccessClaims{UserID: resellerID, IsReseller: true})
+		c.Next()
+	})
+	RegisterResellerCustomerRoutes(r.Group("/api/v1"), ResellerCustomerHandlerConfig{
+		Users: UserHandlerConfig{Repo: users, Resellers: core, Packages: resellerPackagesTestFake{}, BcryptCost: 4, Agent: mock, KratosClient: kratosclient.NewClient(kratos.URL, kratos.URL)},
+		Reads: resellerReadsTestFake{},
+	})
+	return r
+}
+
+func TestResellerPasswordResetOnSuspendedAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const customerID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	cases := []struct {
+		name          string
+		suspended     bool
+		byReseller    bool
+		wantStatus    int
+		wantAgentCmds []string
+	}{
+		{"suspended by admin", true, false, http.StatusConflict, nil},
+		{"suspended by the reseller", true, true, http.StatusOK, []string{"user.password", "user.suspend"}},
+		{"active", false, false, http.StatusOK, []string{"user.password"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			name, kid, uid := "alice", "kratos-id", uint32(1010)
+			customer := &models.User{ID: customerID, Username: &name, KratosIdentityID: &kid, LinuxUID: &uid, Suspended: tc.suspended, SuspendedByReseller: tc.byReseller}
+			mock := agent.NewMockClient().On("user.password", map[string]any{}).On("user.suspend", map[string]any{})
+			r := resellerPasswordResetRoute(t, customer, mock)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/reseller/customers/"+customerID+"/password/reset", nil))
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status=%d body=%s, want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusConflict && !strings.Contains(rec.Body.String(), `"error":"suspended_by_admin"`) {
+				t.Fatalf("body=%s, want suspended_by_admin", rec.Body.String())
+			}
+			var got []string
+			for _, call := range mock.Calls() {
+				got = append(got, call.Command)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.wantAgentCmds, ",") {
+				t.Fatalf("agent calls=%v, want %v", got, tc.wantAgentCmds)
+			}
+		})
 	}
 }

@@ -190,7 +190,7 @@ StartLimitBurst=10
 Type=simple
 User=%s
 Group=%s
-Slice=jabali-user-%s.slice
+Slice=%s
 EnvironmentFile=%s
 ExecStart=%s --exec-spec
 Restart=%s
@@ -199,6 +199,7 @@ KillMode=control-group
 TimeoutStopSec=30
 NoNewPrivileges=yes
 InaccessiblePaths=-/run/dbus/system_bus_socket
+InaccessiblePaths=-/run/php
 PAMName=jabali-cron
 SyslogIdentifier=%s
 %s
@@ -206,7 +207,7 @@ SyslogIdentifier=%s
 WantedBy=multi-user.target
 `, o.JobID,
 		pamCronConfigPath,
-		escapeSystemdSpecifiers(o.Username), escapeSystemdSpecifiers(o.Group), escapeSystemdSpecifiers(o.Username),
+		escapeSystemdSpecifiers(o.Username), escapeSystemdSpecifiers(o.Group), escapeSystemdSpecifiers(agentwire.UserSliceName(o.Username)),
 		escapeSystemdSpecifiers(o.SpecPath),
 		cronSandboxWrapper,
 		o.Restart, o.RestartSec,

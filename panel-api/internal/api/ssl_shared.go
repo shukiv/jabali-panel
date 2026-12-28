@@ -40,6 +40,22 @@ type sharedCertView struct {
 	LastError string `json:"last_error,omitempty"`
 }
 
+// sharedCertNameClash writes the refusal and returns true when a domain, alias
+// or Docker app host already has the lineage name of the shared certificate
+// cert would add (wildcard.<d> for *.<d>). Fails closed on a lookup error.
+func (h *sslHandler) sharedCertNameClash(c *gin.Context, cert *models.SharedCertificate) bool {
+	clash, err := domainops.SharedCertNameCollision(c.Request.Context(), cert, h.cfg.Domains, h.cfg.WebDomainAliases)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db_domain_lookup", "detail": "could not check the certificate name against existing domains"})
+		return true
+	}
+	if clash {
+		c.JSON(http.StatusConflict, gin.H{"error": "name_reserved_by_domain", "detail": "a domain or alias on this server already uses the name this certificate would take; rename or remove it first"})
+		return true
+	}
+	return false
+}
+
 // uploadSharedCert validates + installs a server-wide shared cert. The agent
 // writes the pair 0600 root-owned; the private key is never logged or echoed.
 // Admin-only.
@@ -68,6 +84,9 @@ func (h *sslHandler) uploadSharedCert(c *gin.Context) {
 		return
 	}
 
+	if h.sharedCertNameClash(c, &models.SharedCertificate{Name: req.Name}) {
+		return
+	}
 	ctx := c.Request.Context()
 	id := ids.NewULID()
 	raw, err := h.cfg.Agent.Call(ctx, "ssl.install_shared", map[string]any{
@@ -179,7 +198,7 @@ func (h *sslHandler) deleteSharedCert(c *gin.Context) {
 		// Revoke + delete the lineage (best-effort) so `certbot renew`
 		// stops renewing a cert nobody serves — its DNS hooks would keep
 		// writing challenge records forever.
-		_, _ = h.cfg.Agent.Call(ctx, "ssl.revoke", map[string]any{"domain": cert.ACMELineageName()})
+		_, _ = h.cfg.Agent.Call(ctx, "ssl.revoke", map[string]any{"domain": cert.ACMELineageName(), "shared": true})
 	} else {
 		_, _ = h.cfg.Agent.Call(ctx, "ssl.delete_shared", map[string]any{"id": id})
 	}

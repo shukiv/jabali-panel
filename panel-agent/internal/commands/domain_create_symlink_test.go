@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 	"text/template"
@@ -29,9 +30,13 @@ func TestVhostTemplate_DisablesCrossOwnerSymlinks(t *testing.T) {
 	}
 	got := b.String()
 
-	if !strings.Contains(got, "disable_symlinks if_not_owner from=$document_root;") {
-		t.Error("vhost is missing `disable_symlinks if_not_owner from=$document_root` -- " +
+	if !strings.Contains(got, "disable_symlinks if_not_owner;") {
+		t.Error("vhost is missing `disable_symlinks if_not_owner` -- " +
 			"a tenant can symlink into another tenant's docroot and have nginx serve it")
+	}
+	// No from=: it would leave the docroot path itself unchecked.
+	if regexp.MustCompile(`disable_symlinks[^;]*from=`).MatchString(got) {
+		t.Error("vhost carries a `from=` argument; every path component must be checked")
 	}
 	// if_not_owner, not a blanket `on`: same-owner symlinks inside a tenant's own
 	// tree (Laravel public/storage, release-dir deploys) must keep working.

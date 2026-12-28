@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -59,16 +60,25 @@ var nsexecRun = func(cmd *exec.Cmd) error { return cmd.Run() }
 // SIGINT before SIGKILL. The helper execs restic in place, so the signals,
 // the exit code and the output are restic's own.
 func (r nsexecRunner) command(ctx context.Context, name string, args, env []string) *exec.Cmd {
-	argv := append([]string{"backup-nsexec", "--root", r.root, "--", name}, args...)
+	cmd := nsexecCommand(ctx, r.root, name, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	return cmd
+}
+
+// nsexecCommand builds the helper command for name on root, with Env left
+// alone: unset, the helper (and so the program it execs, which gets the
+// helper's os.Environ()) inherits the agent's env; a caller that sets cmd.Env
+// sets what the program sees.
+func nsexecCommand(ctx context.Context, root, name string, args ...string) *exec.Cmd {
+	argv := append([]string{"backup-nsexec", "--root", root, "--", name}, args...)
 	cmd := backup.StopGracefully(execCommandContext(ctx, nsexecSelf, argv...))
 	// With CLONE_NEWNS in Unshareflags, Go's child setup also remounts / with
 	// MS_REC|MS_PRIVATE before exec (forkAndExecInChild1 in
 	// $GOROOT/src/syscall/exec_linux.go, go1.27.5), so the helper's mount
 	// never propagates back to the agent's namespace.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS}
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
 	return cmd
 }
 
@@ -199,16 +209,17 @@ func resolveExecutable(name string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// validateNSExecRoot accepts an account home (/home/<user>) or a docker app
-// data dir, given in clean absolute form and present as a real directory.
+// validateNSExecRoot accepts an account home (/home/<user>), a docker app
+// data dir or the docker app data parent (for the system data stage), given in
+// clean absolute form and present as a real directory.
 func validateNSExecRoot(root string) error {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return fmt.Errorf("root %q is not a clean absolute path", root)
 	}
 	dir, base := filepath.Dir(root), filepath.Base(root)
-	home := dir == backupHomeRoot && backupUsernameRE.MatchString(base)
+	home := dir == backupHomeRoot && agentwire.IsAccountUsername(base)
 	app := dir == dockerAppDataRoot && dockerAppSlugRE.MatchString(base)
-	if !home && !app {
+	if !home && !app && root != dockerAppDataRoot {
 		return fmt.Errorf("root %q is neither an account home nor an app data dir", root)
 	}
 	fi, err := nsexecLstat(root)
