@@ -82,6 +82,7 @@ func fullDeps() Deps {
 		UserAPITokens:             repository.NewUserAPITokenRepository(db),
 		PHPPools:                  repository.NewPHPPoolRepository(db),
 		PHPPoolIniOverrides:       repository.NewPHPPoolIniOverrideRepository(db),
+		PHPPoolTenantOpcache:      repository.NewPHPPoolTenantOpcacheRepository(db),
 		PHPPerformanceModes:       repository.NewPHPPerformanceModeRepository(db),
 		// GH #2032
 		UserCloudflareTokens: repository.NewUserCloudflareTokenRepository(db),
