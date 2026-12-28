@@ -230,6 +230,11 @@ func (c *Client) Snapshots(ctx context.Context, tags []Tag) ([]Snapshot, error) 
 // per tag (restic ORs repeated flags; Snapshots ANDs within one flag). The
 // delete path uses it to find the snapshots of many jobs in one call.
 func (c *Client) SnapshotsAnyTag(ctx context.Context, tags []Tag) ([]Snapshot, error) {
+	// No tag means no filter: restic would list EVERY snapshot, and the delete
+	// path forgets and prunes what this returns.
+	if len(tags) == 0 {
+		return nil, errors.New("SnapshotsAnyTag: no tags")
+	}
 	args := []string{"snapshots", "--json"}
 	for _, t := range tags {
 		args = append(args, "--tag", string(t))
