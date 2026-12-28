@@ -296,6 +296,12 @@ func PanelHostFromConfig(body string) (host string, scoped bool) {
 		if strings.HasPrefix(line, pathOnly) {
 			return "", false
 		}
+		// Path-only form with the ".." guard: no host clause anywhere.
+		if strings.HasPrefix(line, prefix) && strings.HasSuffix(line, noDotDotPath) && !strings.Contains(line, "req.Host") {
+			return "", false
+		}
+		// The guard sits inside the scope's parentheses when a host is set.
+		line = strings.Replace(line, "- filter: ((req.URL.Path", "- filter: (req.URL.Path", 1)
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}

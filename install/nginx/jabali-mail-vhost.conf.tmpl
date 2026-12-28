@@ -270,12 +270,14 @@ server {
   location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri @acme_docroot;
   }
 
   location @acme_docroot {
     default_type "text/plain";
     root ${ACME_WEBROOT};
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
     disable_symlinks if_not_owner;
   }

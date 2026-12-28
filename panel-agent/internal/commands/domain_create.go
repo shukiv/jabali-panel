@@ -693,6 +693,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root {{.DocRoot}};
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files $uri =404;
         disable_symlinks if_not_owner;{{/* no servebody in the redirect branch, so this block checks link owners itself; no from=, every path component is checked */}}
         # M50: if Directory Privacy with path "/" applied auth_basic at
