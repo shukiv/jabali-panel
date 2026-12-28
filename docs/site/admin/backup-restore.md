@@ -24,6 +24,8 @@ touching the rest of the account.
 
 The agent restores in the same per-stage order the backup ran: files first, databases second, mailboxes third, DNS records last. Each stage is idempotent at the file or row level.
 
+Restored files count toward the account's disk quota: when the account reaches it, the restore stops and its log says so; raise the account's disk quota or free some space, then run the restore again, and the files already restored are kept.
+
 ### SSL certificates
 
 An account backup carries each domain's certificate and private key
@@ -457,9 +459,20 @@ it into the target account only:
   same reason as FTP passwords. Into an account that was already
   here, each key the account doesn't have is listed in the restore report:
   check it, then add it under **SSH Keys**.
-- **Sign-in** — the account's sign-in from the backup (its password) is not
-  imported. The account keeps the sign-in it has on this server; an account
-  the restore creates gets a new password and needs a recovery link.
+- **Sign-in** — an account that was already here keeps the sign-in it has on
+  this server; the backup's is not imported. An account the restore creates
+  gets a new sign-in. It keeps the old password only when the backup's hash
+  is a normal bcrypt hash at a cost this server accepts. With any other hash,
+  or when a sign-in with the same email already exists here (it is left
+  untouched), the account has no password. An identity without a password
+  needs a reset link (`jabali user password <username> --link`); when the
+  report says no identity was created, run `jabali admin rebuild-kratos`. The
+  report's `login:` line says which. Two-factor sign-in is never carried over.
+- **Role and package** — an account the restore creates is always a plain
+  customer, not placed under a reseller (an administrator account is
+  refused). Its package is the server's default package (Server Settings →
+  General), never the one named in the backup. Without a default package the
+  restore stops before creating the account.
 - **DNS records** — only the record types the account may add under DNS
   (never NS). Address records that don't point at this server are listed in
   the report so you can check them.
@@ -486,3 +499,5 @@ refuses it (`agent_update_required`).
 jabali backup account-restore --user <username> --snapshot <id> --destination recovery --force
 jabali system restore --remote-url <restic-repo-url> --credentials-ref /root/recovery.env --password-file /root/restic.password --snapshot <id> --force
 ```
+
+When a stage fails, for example a home copy that stopped at the account's disk quota, `jabali backup account-restore` still applies the account's panel settings from the backup. It then prints one `restore stage failed: <stage>: <reason>` line per failed stage to stderr and exits with status 1.

@@ -950,3 +950,8 @@ func (m *MockDomainRepository) ContainDisableByUserID(_ context.Context, _ strin
 func (m *MockDomainRepository) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
+
+func (m *MockDomainRepository) SetDNSInParentZone(ctx context.Context, id string, v *bool) error {
+	args := m.Called(ctx, id, v)
+	return args.Error(0)
+}

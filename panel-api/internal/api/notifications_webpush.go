@@ -11,6 +11,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -90,6 +91,10 @@ func (h *webpushHandler) subscribe(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
+	if err := notifications.ValidateWebPushEndpoint(req.Endpoint); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "endpoint_not_allowed"})
+		return
+	}
 
 	ctx := c.Request.Context()
 	// Upsert: the endpoint column has a UNIQUE constraint, so hand a
@@ -104,6 +109,10 @@ func (h *webpushHandler) subscribe(c *gin.Context) {
 		UserAgent: req.UserAgent,
 	}
 	if err := h.cfg.Subs.Upsert(ctx, sub); err != nil {
+		if errors.Is(err, repository.ErrEndpointInUse) {
+			c.JSON(http.StatusConflict, gin.H{"error": "endpoint_in_use"})
+			return
+		}
 		h.cfg.Log.Error("webpush subscribe failed", "err", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "subscribe failed"})
 		return

@@ -3,15 +3,15 @@
 set -euo pipefail
 
 user="${1:?usage: fpm-exec <user>}"
-# Read the PHP version from the per-user runtime dir, NOT from
+# Read the PHP version from /run/jabali-fpm/<user>.phpver, NOT from
 # /etc/jabali-panel/user-phpver/<user>. fpm-pre-start (ExecStartPre,
 # runs as root via "+") resolved+validated the pin and published it
-# here, into a dir this hosting user owns. Reading it out of
+# here, in a root-owned directory. Reading it out of
 # /etc/jabali-panel as the unprivileged user is what crash-looped this
 # unit when that root:jabali parent was mode 0750
 # (tools/test-fpm-exec-traversal.sh). pre-start already fails the unit
 # (as root, with a clear message) before we get here if the pin is bad.
-verfile="/run/php/jabali-${user}/phpver"
+verfile="/run/jabali-fpm/${user}.phpver"
 [[ -r "$verfile" ]] || { echo "fpm-exec: missing runtime version $verfile (fpm-pre-start should have written it)" >&2; exit 1; }
 ver=$(cat "$verfile")
 [[ "$ver" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "fpm-exec: malformed version '$ver' in $verfile" >&2; exit 1; }
@@ -28,4 +28,12 @@ export PHP_INI_SCAN_DIR=":/etc/php/${ver}/jabali-ext/${user}"
 # --nodaemonize (-F) keeps php-fpm in foreground so systemd supervises
 # it with Type=simple. --fpm-config points at the per-user FPM config
 # so only this user's pool is loaded (fixes the glob-includes-all-pools bug).
+#
+# A pool whose sockets systemd holds (jabali-fpm@<user>.socket) gets them
+# passed (LISTEN_FDS); fpm-listen-fds hands them to php-fpm. Without them
+# php-fpm binds its sockets itself, which in that pool's root-owned
+# directory fails, so the start fails.
+if [[ -n "${LISTEN_FDS:-}" ]]; then
+  exec /usr/local/libexec/jabali/fpm-listen-fds "$user" "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"
+fi
 exec "/usr/sbin/php-fpm${ver}" --nodaemonize --fpm-config "/etc/jabali-panel/fpm/${user}.conf"

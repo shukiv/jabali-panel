@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/cftoken"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dns01"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsparent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/freehostname"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -443,35 +445,82 @@ func acmeHookCleanup(ctx context.Context, lineage, domain, validation string) er
 // runs, so the hook's push and the next tick's push are idempotent
 // twins rather than two competing writers.
 func pushZoneToPdns(ctx context.Context, zone *models.DNSZone) error {
-	if err := zonePushAllowed(ctx, domainRepoFromDB(), zone); err != nil {
-		return err
-	}
-	zones := dnsZoneRepoFromDB()
-	records := dnsRecordRepoFromDB()
+	domains := domainRepoFromDB()
 	srv, _ := repository.NewServerSettingsRepository(sharedDB).Get(ctx)
-
-	rows, err := records.ListByZoneID(ctx, zone.ID)
-	if err != nil {
-		return fmt.Errorf("list records for push: %w", err)
-	}
-	compiled := dnscompile.Compile(zone, rows, srv)
-
-	zone.Serial = time.Now().UTC().Unix()
-	_ = zones.Update(ctx, zone)
-
 	// The same lists the reconciler's zone push sends: a push that left out
 	// the secondaries would drop their ALLOW-AXFR-FROM/ALSO-NOTIFY metadata.
 	allowAXFR, alsoNotify := dnscompile.TransferTargets(srv)
+	return pushLiveZone(ctx, zonePushEnv{
+		domains:  domains,
+		zones:    dnsZoneRepoFromDB(),
+		records:  dnsRecordRepoFromDB(),
+		children: domains,
+		call:     sharedAgent.Call,
+	}, zone, srv, allowAXFR, alsoNotify)
+}
+
+// zonePushEnv is what pushLiveZone reads and writes.
+type zonePushEnv struct {
+	domains interface {
+		zoneDomainFinder
+		FindByName(ctx context.Context, name string) (*models.Domain, error)
+	}
+	zones interface {
+		FindByID(ctx context.Context, id string) (*models.DNSZone, error)
+		FindByDomainID(ctx context.Context, domainID string) (*models.DNSZone, error)
+		UpdateSerial(ctx context.Context, id string, serial int64) error
+	}
+	records interface {
+		ListByZoneID(ctx context.Context, zoneID string) ([]models.DNSRecord, error)
+	}
+	children interface {
+		FindStrictSubdomains(ctx context.Context, name string) ([]models.Domain, error)
+	}
+	call func(ctx context.Context, command string, params any) (json.RawMessage, error)
+}
+
+// pushLiveZone pushes the zone where its records are live (GH #2846): a
+// subdomain recorded as published in its parent's zone is pushed as the
+// parent's zone, with the parent's own records and every merged child, the
+// same compile the reconciler's push uses. Pushing the subdomain's own zone
+// instead would re-create the zone the parent replaced. The hook never changes
+// published_in_zone_id: the reconciler owns where a zone lives.
+func pushLiveZone(ctx context.Context, env zonePushEnv, zone *models.DNSZone, srv *models.ServerSettings, allowAXFR, alsoNotify []string) error {
+	deps := dnsparent.Deps{
+		Domains:  env.domains,
+		Zones:    env.zones,
+		Records:  env.records,
+		Children: env.children,
+		DefaultInParent: func(context.Context) (bool, error) {
+			return srv != nil && srv.DNSSubdomainInParentZone, nil
+		},
+	}
+	live, err := dnsparent.LiveZone(ctx, deps, zone)
+	if err != nil {
+		return err
+	}
+	if err := zonePushAllowed(ctx, env.domains, live); err != nil {
+		return err
+	}
+	compiled, _, err := dnsparent.CompileLive(ctx, deps, live, srv)
+	if err != nil {
+		return fmt.Errorf("compile zone %s for push: %w", live.Name, err)
+	}
+
+	live.Serial = time.Now().UTC().Unix()
+	// Only the serial column: a whole-row save could undo a published_in_zone_id
+	// write the reconciler made in the meantime.
+	_ = env.zones.UpdateSerial(ctx, live.ID, live.Serial)
 
 	pushCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := sharedAgent.Call(pushCtx, "dns.zone.upsert", map[string]any{
-		"zone":            zone.Name,
+	if _, err := env.call(pushCtx, "dns.zone.upsert", map[string]any{
+		"zone":            live.Name,
 		"records":         compiled,
 		"allow_axfr_from": allowAXFR,
 		"also_notify":     alsoNotify,
 	}); err != nil {
-		return fmt.Errorf("dns.zone.upsert %s: %w", zone.Name, err)
+		return fmt.Errorf("dns.zone.upsert %s: %w", live.Name, err)
 	}
 	return nil
 }

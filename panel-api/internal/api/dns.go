@@ -58,6 +58,9 @@ func RegisterDNSRoutes(g *gin.RouterGroup, cfg DNSHandlerConfig) {
 	// dns_records). Expose them read-only so operators can verify the
 	// zone-level bits without reaching for `dig`.
 	d.GET("/system-records", h.listSystemRecords)
+	// GH #2846: publish a subdomain's records in its parent's zone.
+	d.GET("/parent-zone", h.getParentZone)
+	d.PUT("/parent-zone", h.putParentZone)
 
 	// Batched DNS Zone overview inventory (JAB-377) — one request replaces the
 	// per-domain GET /domains/:id/dns/zone fan-out both overview pages issued.
@@ -633,22 +636,12 @@ func (h *dnsHandler) updateRecord(c *gin.Context) {
 		return
 	}
 
-	record, opErr := updateDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, record, req, func(record *models.DNSRecord) *dnsRecordOpError {
-		// Per-type permission gate for non-admin tenants (GH #466): editing the
-		// record needs the edit right on its current type, and changing its type
-		// additionally needs the create right on the new type. Admins bypass.
-		if !authz.CanManageServer(authz.FromClaims(claims)) {
-			pol := h.userRecordPolicy(c.Request.Context())
-			if !pol.Allows(oldRecordType, "edit") {
-				return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow editing " + strings.ToUpper(oldRecordType) + " records."}
-			}
-			if !strings.EqualFold(record.Type, oldRecordType) && !pol.Allows(record.Type, "create") {
-				return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow creating " + strings.ToUpper(record.Type) + " records."}
-			}
-		}
-
-		return nil
-	})
+	// Admins bypass the per-type tenant policy (GH #466).
+	var policy func(*models.DNSRecord) *dnsRecordOpError
+	if !authz.CanManageServer(authz.FromClaims(claims)) {
+		policy = recordEditPolicy(h.userRecordPolicy(c.Request.Context()), oldRecordType)
+	}
+	record, opErr := updateDNSRecordOp(c.Request.Context(), h.cfg, domain, zone, record, req, policy)
 	if opErr != nil {
 		opErr.respondGUI(c)
 		return
@@ -937,6 +930,22 @@ func (h *dnsHandler) defaultRecordTTL(ctx context.Context) int {
 		return 300
 	}
 	return int(s.DefaultDNSTTL)
+}
+
+// recordEditPolicy is the per-type permission gate for a non-admin tenant
+// editing a record (GH #466): editing needs the edit right on its current type,
+// and changing its type additionally needs the create right on the new type.
+// Shared by the panel's DNS page and the DDNS shim.
+func recordEditPolicy(pol models.DNSUserRecordPolicy, oldRecordType string) func(*models.DNSRecord) *dnsRecordOpError {
+	return func(record *models.DNSRecord) *dnsRecordOpError {
+		if !pol.Allows(oldRecordType, "edit") {
+			return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow editing " + strings.ToUpper(oldRecordType) + " records."}
+		}
+		if !strings.EqualFold(record.Type, oldRecordType) && !pol.Allows(record.Type, "create") {
+			return &dnsRecordOpError{Status: http.StatusForbidden, Code: "record_type_forbidden", Detail: "Your administrator does not allow creating " + strings.ToUpper(record.Type) + " records."}
+		}
+		return nil
+	}
 }
 
 // userRecordPolicy returns the effective per-type permission matrix for

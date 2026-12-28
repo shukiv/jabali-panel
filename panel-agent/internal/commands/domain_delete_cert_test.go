@@ -152,3 +152,83 @@ func TestRemoveUntrackedLineage_LeavesATrackedLineage(t *testing.T) {
 		t.Fatalf("a tracked lineage's files must stay, stat err = %v", err)
 	}
 }
+
+// A leftover aside dir from an interrupted certificate install must go with the
+// domain: the no-lineage form holds the old private key, and the lineage form
+// would be put back by the boot sweep for a domain that no longer exists.
+func TestRemoveDomainCertArtifacts_RemovesInstallAsideDir(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	origSS := baseSelfSignDir
+	baseSelfSignDir = t.TempDir()
+	defer func() { baseSelfSignDir = origSS }()
+
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const noLin, lin, keep = "nolin.example.com", "lin.example.com", "keep.example.com"
+	write(filepath.Join(asideDir(root, noLin), noLineageMarker), "")
+	write(filepath.Join(asideDir(root, noLin), "prev-privkey.pem"), "old key")
+	write(filepath.Join(asideDir(root, lin), "renewal.conf"), "# conf")
+	write(filepath.Join(asideDir(root, lin), "live", "privkey.pem"), "old key")
+	write(filepath.Join(asideDir(root, keep), noLineageMarker), "")
+
+	removeDomainCertArtifacts(context.Background(), noLin)
+	removeDomainCertArtifacts(context.Background(), lin)
+
+	for _, d := range []string{noLin, lin} {
+		if _, err := os.Lstat(asideDir(root, d)); !os.IsNotExist(err) {
+			t.Errorf("aside dir for %s left behind (%v)", d, err)
+		}
+	}
+	if _, err := os.Lstat(asideDir(root, keep)); err != nil {
+		t.Errorf("another domain's aside dir must survive: %v", err)
+	}
+
+	RecoverCustomCertInstalls(context.Background(), certLog())
+	for _, d := range []string{noLin, lin} {
+		for _, p := range []string{
+			filepath.Join(root, "live", d),
+			filepath.Join(root, "archive", d),
+			filepath.Join(root, "renewal", d+".conf"),
+		} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Errorf("recovery created %s for a deleted domain (%v)", p, err)
+			}
+		}
+	}
+}
+
+// An aside path that is a symlink is not ours to follow: the target stays.
+func TestRemoveDomainCertArtifacts_AsideSymlinkNotFollowed(t *testing.T) {
+	ok, reloads := true, 0
+	root := installFixture(t, &ok, &reloads)
+	origSS := baseSelfSignDir
+	baseSelfSignDir = t.TempDir()
+	defer func() { baseSelfSignDir = origSS }()
+
+	target := t.TempDir()
+	victim := filepath.Join(target, "precious")
+	if err := os.WriteFile(victim, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const d = "link.example.com"
+	if err := os.Symlink(target, asideDir(root, d)); err != nil {
+		t.Fatal(err)
+	}
+
+	removeDomainCertArtifacts(context.Background(), d)
+
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "data" {
+		t.Fatalf("symlink target was touched: %q %v", b, err)
+	}
+	if fi, err := os.Lstat(asideDir(root, d)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("symlink should be left in place: %v", err)
+	}
+}

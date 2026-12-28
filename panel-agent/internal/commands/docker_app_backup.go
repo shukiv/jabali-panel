@@ -16,6 +16,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -63,14 +64,7 @@ func dockerAppBackupHandler(ctx context.Context, params json.RawMessage) (any, e
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: eerr.Error()}
 	}
 
-	cmd := backup.StopGracefully(execCommandContext(ctx, "restic", "backup", dir,
-		"--tag", "docker-app",
-		"--tag", "panel-managed",
-		"--tag", "slug:"+p.Slug,
-		"--tag", "reason:"+p.Reason,
-		"--json"))
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
+	out, err := runDockerAppRestic(ctx, dir, p.Slug, p.Reason, env)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -95,6 +89,24 @@ func dockerAppBackupHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 	}
 	return resp, nil
+}
+
+// runDockerAppRestic backs up dir through the no-link-follow helper, so the
+// walk cannot follow a link a container planted in the app's data. The
+// helper passes its own environment on to restic (syscall.Exec with
+// os.Environ()), so env reaches restic as set here.
+func runDockerAppRestic(ctx context.Context, dir, slug, reason string, env []string) ([]byte, error) {
+	cmd := nsexecCommand(ctx, dir, "restic", "backup", dir,
+		"--tag", "docker-app",
+		"--tag", "panel-managed",
+		"--tag", "slug:"+slug,
+		"--tag", "reason:"+reason,
+		"--json")
+	cmd.Env = env
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := nsexecRun(cmd)
+	return out.Bytes(), err
 }
 
 type dockerAppListBackupsParams struct {

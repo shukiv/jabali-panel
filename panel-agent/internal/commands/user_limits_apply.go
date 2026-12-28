@@ -72,7 +72,7 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 			Message: fmt.Sprintf("failed to parse params: %v", err),
 		}
 	}
-	if !userSliceUsernameRegex.MatchString(p.Username) {
+	if !agentwire.IsAccountUsername(p.Username) {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
 			Message: fmt.Sprintf("invalid username %q", p.Username),
@@ -102,7 +102,7 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	testMutex.Unlock()
 	root := systemdRootFn()
 
-	dropinDir := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice.d", p.Username))
+	dropinDir := filepath.Join(root, agentwire.UserSliceName(p.Username)+".d")
 	dropinPath := filepath.Join(dropinDir, "limits.conf")
 	content := buildLimitsDropinContent(effective)
 
@@ -267,14 +267,14 @@ func liveLimitsProps(e limits.EffectiveLimits) (props, ioProps []string) {
 // the kernel differs from want. Returns "" when the kernel matches or the slice
 // is not running (its drop-in applies when it starts), else what still differs.
 func convergeLiveLimits(ctx context.Context, run func(context.Context, string, ...string) ([]byte, []byte, error), username string, want limits.EffectiveLimits, force bool) string {
-	cgroupDir := filepath.Join(limitsCgroupParent, fmt.Sprintf("jabali-user-%s.slice", username))
+	cgroupDir := filepath.Join(limitsCgroupParent, agentwire.UserSliceName(username))
 	if _, err := os.Stat(cgroupDir); err != nil {
 		return ""
 	}
 	if !force && verifyCgroupState(cgroupDir, want) == "" {
 		return ""
 	}
-	unit := fmt.Sprintf("jabali-user-%s.slice", username)
+	unit := agentwire.UserSliceName(username)
 	props, ioProps := liveLimitsProps(want)
 	var notes []string
 	if _, stderr, err := run(ctx, "systemctl", append([]string{"set-property", "--runtime", unit}, props...)...); err != nil {

@@ -81,7 +81,8 @@ func TestAccountRestore_HomeKeepsItsOwnerAndMode(t *testing.T) {
 		prevExec := execCommandContext
 		execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			if name == "rsync" {
-				return exec.CommandContext(ctx, "sh", "-c", `chmod 0700 "$1"; exit `+exit, "sh", args[len(args)-1])
+				dst := strings.TrimPrefix(args[len(args)-1], "env:") // the account's side: env:<home>/
+				return exec.CommandContext(ctx, "sh", "-c", `chmod 0700 "$1"; exit `+exit, "sh", dst)
 			}
 			return exec.CommandContext(ctx, "true")
 		}

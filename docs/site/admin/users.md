@@ -30,11 +30,23 @@ Filters: by role, by package, by suspension state, by free-text search across em
   - **Cron jobs** — every timer of the user's comes off and a run in progress is stopped, including an old job that still runs as root. **Run now** is refused while the user is suspended, and a job added or turned on for the user in the meantime is saved but doesn't run.
   - **Python and Node.js apps** — each app is stopped and stays stopped across reboots. Start, restart and rebuild are refused while the user is suspended.
   - **Databases** — every MariaDB and PostgreSQL account of the user's refuses new logins, and its open connections are closed. So do the accounts phpMyAdmin and Adminer sign the user in with: an open phpMyAdmin or Adminer session stops working, and neither opens for the user until the suspension is lifted. An account created for the user during the suspension is locked too. An account that another user also uses is left unlocked, so that user isn't locked out.
+  - **SSH and SFTP** — the account cannot sign in over SSH or SFTP, SSH keys included, and its open SSH and SFTP sessions are ended. The account keeps its SFTP-only limits while suspended. Its FTP and SFTP subaccounts are refused as well, and sign in again once the user is unsuspended and the subaccounts are enabled.
 
   The panel keeps all of this in place while the suspension lasts. Unsuspending restores the domains disabled by the account suspension, the enabled cron jobs, apps that were running, and database accounts the suspension locked. A domain an admin had already disabled stays off, and a domain suspended for bandwidth stays off until its quota allows it to return. A job the user had disabled stays disabled, and a database account locked for any other reason stays locked.
 - **Delete** — destructive; removes domains, databases, mailboxes and all related rows. The server account and `/home/<user>` are removed only when the panel created that account; otherwise they stay in place, and the panel says so. Removal of a large home continues in the background and retries until complete. When the deleted account is an admin, the root cron jobs it created are removed with it.
 
   If the panel cannot list the account's domains, databases, database users or Docker apps, deletion stops and the account stays in place. Fix the cause and run **Delete** again to finish. A failed database cleanup returns `db_cleanup_failed` with an `objects` list naming what could not be cleaned up (for example, `databases (list failed)`). A failed Docker app listing or teardown returns `docker_teardown_failed`.
+
+## Changes to an administrator account
+
+These changes need a sign-in within the last hour:
+
+- setting an administrator's password on **Edit**, or **Reset password** or **Reset 2FA** on an administrator;
+- making an account an administrator, or removing administrator from one;
+- unsuspending or deleting an administrator;
+- creating an administrator.
+
+If you signed in longer ago, the panel asks you to sign in again and brings you back to the page; then make the change again. An API token can't make these changes. The same changes to a hosting customer's account work as before. An administrator can't be suspended. The `jabali user …` commands on the server aren't affected.
 
 ## Create
 
@@ -65,7 +77,7 @@ jabali admin purge-orphan-identities --username <name> --apply
 
 On a user's overview, **Make reseller** grants a hosting account the ability to manage customer accounts. Set account, disk and bandwidth totals there; allocated values show the current customers' use. Attach and package changes check these totals before they are saved, so a reseller cannot oversell its allocation. Packages with unlimited disk or bandwidth cannot be offered to reseller customers.
 
-Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place.
+Choose the hosting packages a reseller may assign. To attach an existing account, or an account created by an import, first assign it one of those packages, then use **Attach accounts**. Each selected account is attached separately and the drawer reports the result for each. **Detach** removes the reseller relationship and leaves the account itself in place. Attaching or detaching an account revokes all of its API tokens, and the account owner gets a notice.
 
 A reseller can make its own packages from its allowed packages. Each one starts as a copy of an allowed package and can only be lower: less disk, fewer domains, a feature switched off. These packages are listed on the reseller card, read-only. They do not show in Hosting Packages.
 

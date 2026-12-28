@@ -1823,13 +1823,20 @@ jh_free_hostname_flow() {
     [[ "$email" =~ $email_re ]] && break
     echo "  please enter a valid email address" > /dev/tty 2>/dev/null || true
   done
-  local resp jcode attempt
+  local resp jcode attempt retry_after retry_minutes
   for attempt in 1 2; do
     resp="$(jh_post /v1/register "{\"email\":\"${email}\"}")"
     jcode="${resp##*$'\n'}"; body="${resp%$'\n'*}"
     case "$jcode" in
       200) break ;;
-      429) echo "  a code was just sent — wait a minute and re-run" >&2; return 1 ;;
+      429)
+        retry_after="$(jh_field "$body" retry_after)"
+        [[ "$retry_after" =~ ^[0-9]+$ ]] || retry_after=60
+        (( retry_after > 0 )) || retry_after=60
+        retry_minutes=$(((retry_after + 59) / 60))
+        echo "  too many code requests — try again in ${retry_minutes} minutes" >&2
+        return 1
+        ;;
       000|5*) [[ $attempt == 1 ]] && { sleep 3; continue; }
              echo "  hostname service unreachable ($jcode) — using a manual hostname" >&2; return 1 ;;
       *)   echo "  could not send a code ($(jh_field "$body" error)) — using a manual hostname" >&2; return 1 ;;
@@ -3362,6 +3369,57 @@ JABALI_HOOK_EOF
   _ok "security updates: vendor repos allowed in unattended-upgrades; services reload after an upgrade"
 }
 
+# install_run_php_apt_hook — installs install/apt/90jabali-run-php as
+# /etc/apt/apt.conf.d/90jabali-run-php. Installing or upgrading a
+# php<ver>-fpm package applies its tmpfiles entry, which makes /run/php owned
+# by www-data until the next PHP-FPM start (fpm-pre-start makes it root:root
+# 0755 again). The DPkg::Post-Invoke hook does the same right after every apt
+# run that called dpkg, and never fails apt. Fresh install (main) and jabali
+# update (provision_new_software) both call it, before ensure_security_updates
+# upgrades PHP. Idempotent; never fails the caller.
+install_run_php_apt_hook() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/apt/90jabali-run-php"
+  local dst=/etc/apt/apt.conf.d/90jabali-run-php
+  if [[ ! -f "$src" ]]; then
+    _warn "apt hook missing at $src — /run/php is made root-owned again only on PHP-FPM starts"
+    return 0
+  fi
+  install -d -m 0755 /etc/apt/apt.conf.d
+  install -m 0644 -o root -g root "$src" "$dst" || _warn "could not install $dst"
+}
+
+# install_run_php_tmpfiles — every php<ver>-fpm package ships a tmpfiles entry,
+# /usr/lib/tmpfiles.d/php<ver>-fpm.conf, which makes /run/php owned by
+# www-data at boot and when the package is installed or upgraded (its postinst
+# applies the entry by that name). For each one this writes
+# /etc/tmpfiles.d/php<ver>-fpm.conf, which takes its place: /run/php
+# root:root 0755. The pools' socket directories in it are made by fpm-sockdir.
+# The agent's php.version.install writes the same file for a version it
+# installs, before apt runs. Fresh install (main) and jabali update
+# (provision_new_software) both call it. Idempotent; never fails the caller.
+install_run_php_tmpfiles() {
+  local src name dst tmp
+  local want='# Managed by jabali. Takes the place of the php-fpm package'"'"'s file of the
+# same name in /usr/lib/tmpfiles.d: /run/php stays root:root 0755.
+d /run/php 0755 root root -'
+  for src in /usr/lib/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$src" ]] || continue
+    name=${src##*/}
+    [[ "$name" =~ ^php[0-9]+\.[0-9]+-fpm\.conf$ ]] || continue
+    dst="/etc/tmpfiles.d/$name"
+    cmp -s <(printf '%s\n' "$want") "$dst" && continue
+    install -d -m 0755 /etc/tmpfiles.d
+    tmp="$dst.jabali-new"
+    if printf '%s\n' "$want" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dst"; then
+      _ok "/run/php stays root-owned after php-fpm updates ($dst)"
+    else
+      rm -f "$tmp"
+      _warn "could not write $dst — /run/php is made root-owned again only on PHP-FPM starts and apt runs"
+    fi
+  done
+  return 0
+}
+
 # ensure_security_feed_timer — install jabali-security-feed.timer, which runs
 # `jabali security feed-check` hourly. A Jabali security advisory then makes
 # this server act within the hour instead of at its next daily run: install
@@ -3444,6 +3502,10 @@ install_jabali_slices() {
   install -m 0755 "$REPO_DIR/install/systemd/fpm-pre-start" /usr/local/libexec/jabali/fpm-pre-start
   install -m 0755 "$REPO_DIR/install/systemd/fpm-exec" /usr/local/libexec/jabali/fpm-exec
   install -m 0755 "$REPO_DIR/install/systemd/fpm-post-start" /usr/local/libexec/jabali/fpm-post-start
+  # Pool sockets held by systemd: the socket units' ExecStartPre (fpm-sockdir)
+  # and the wrapper that hands the sockets to php-fpm (fpm-listen-fds).
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-sockdir" /usr/local/libexec/jabali/fpm-sockdir
+  install -m 0755 "$REPO_DIR/install/systemd/fpm-listen-fds" /usr/local/libexec/jabali/fpm-listen-fds
   # JAB-213: free-hostname heartbeat helper (always installed; the timer below
   # is only enabled when the box actually uses a free jabalihosted.com name).
   install -m 0755 "$REPO_DIR/install/hostname/jabali-hostname-heartbeat.sh" /usr/local/libexec/jabali/jabali-hostname-heartbeat.sh
@@ -3461,6 +3523,9 @@ install_jabali_slices() {
   install -m 0644 "$REPO_DIR/install/systemd/jabali.slice" /etc/systemd/system/jabali.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-user.slice" /etc/systemd/system/jabali-user.slice
   install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.service" /etc/systemd/system/jabali-fpm@.service
+  # The account socket of each pool (the agent writes the site socket units
+  # and each pool's sockets.conf drop-in).
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-fpm@.socket" /etc/systemd/system/jabali-fpm@.socket
   # GH #1146: per-subaccount WebDAV worker + its activation socket (templates
   # only; the agent writes per-instance drop-ins on webdav_access grant). Core,
   # not gated on the ftp module — WebDAV is HTTPS-served and also covers SFTP
@@ -4109,6 +4174,75 @@ OOM_EOF
   else
     _log "mariadb-tune: drop-ins already current, no restart"
   fi
+}
+
+# ensure_mariadb_max_connections gives MariaDB room for the per-account
+# connection limits: max_connections 600 instead of the default 151, so
+# the panel, sign-in, DNS and mail keep a connection while tenants each hold
+# up to their own limit.
+#
+# It is its OWN drop-in, not part of 99-jabali-mariadb-tuning.cnf:
+# tune_mariadb_for_ram restarts MariaDB whenever that file changes, and this
+# would have restarted every server on update. Here the file is written for
+# the next start and the value is set live (max_connections is dynamic), with
+# no restart.
+#
+# It never lowers max_connections, now or at the next start:
+#   - the admin's tuning drop-in (zz-jabali-tuning.cnf, written by the tuning
+#     page) sorts later and wins, so when it sets max_connections nothing is
+#     done;
+#   - the live value is read first. Unreadable: nothing is written, the next
+#     update tries again. At 600 or more and no 98 file of ours: nothing is
+#     written, because something else (a hand-set 50-server.cnf, say) already
+#     gives the server enough and our 98 file would pull it down to 600 at the
+#     next start;
+#   - otherwise the file is written or refreshed, and SET GLOBAL runs only
+#     below 600.
+# Non-fatal: it returns 0 whatever happens. JABALI_MARIADB_CONF_DIR is for the
+# test.
+ensure_mariadb_max_connections() {
+  local conf_dir="${JABALI_MARIADB_CONF_DIR:-/etc/mysql/mariadb.conf.d}"
+  local dropin="$conf_dir/98-jabali-connections.cnf"
+  local admin_dropin="$conf_dir/zz-jabali-tuning.cnf"
+  local want=600
+
+  if [[ -f "$admin_dropin" ]] && grep -Eq '^[[:space:]]*max[-_]connections[[:space:]]*=' "$admin_dropin"; then
+    _log "mariadb-conn: the tuning page sets max_connections; leaving it"
+    return 0
+  fi
+
+  local cur
+  cur=$(mariadb -N -e 'SELECT @@max_connections' 2>/dev/null) || return 0
+  [[ "$cur" =~ ^[0-9]+$ ]] || return 0
+  if [[ "$cur" -ge "$want" && ! -f "$dropin" ]]; then
+    _log "mariadb-conn: max_connections is already ${cur}; leaving it"
+    return 0
+  fi
+
+  local desired
+  desired=$(cat <<CONN_EOF
+# Managed by jabali install.sh -- room for the per-account connection limits.
+# The tuning page's zz-jabali-tuning.cnf overrides this.
+[mysqld]
+max_connections = ${want}
+CONN_EOF
+)
+  if [[ ! -f "$dropin" ]] || ! cmp -s <(printf '%s\n' "$desired") "$dropin"; then
+    local tmp
+    tmp="$(mktemp --tmpdir jabali-mariadb-conn.XXXXXX)" || return 0
+    printf '%s\n' "$desired" >"$tmp"
+    install -m 0644 -o root -g root "$tmp" "$dropin" || { rm -f "$tmp"; _warn "mariadb-conn: could not write $dropin"; return 0; }
+    rm -f "$tmp"
+    _log "mariadb-conn: wrote $dropin"
+  fi
+  if [[ "$cur" -lt "$want" ]]; then
+    if mariadb -e "SET GLOBAL max_connections = ${want}" >/dev/null 2>&1; then
+      _ok "mariadb-conn: max_connections ${cur} -> ${want}"
+    else
+      _warn "mariadb-conn: SET GLOBAL max_connections failed; the drop-in applies at the next MariaDB start"
+    fi
+  fi
+  return 0
 }
 
 # bound_stalwart_memory caps how much memory Stalwart can take before the
@@ -6227,7 +6361,11 @@ install_go() {
   fi
 
   _log "installing Go $GO_VERSION ($GO_ARCH)"
-  local tarball="/tmp/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+  # A private temp dir: /tmp is shared with the hosting accounts. The file keeps
+  # its upstream name, which the checksum lookup below reads.
+  local go_dl
+  go_dl="$(mktemp -d /tmp/jabali-go.XXXXXXXX)" || _die "could not create a temporary directory for the Go download"
+  local tarball="${go_dl}/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
   local go_curl=(curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30)
   if ! "${go_curl[@]}" -o "$tarball" "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; then
     # GH #670: the pinned tarball can 404 on a given host even though go.dev
@@ -6250,12 +6388,12 @@ install_go() {
     for _ver in $_go_list; do
       [[ "$_ver" == "$failed_pin" ]] && continue
       _log "trying published stable go${_ver}"
-      tarball="/tmp/go${_ver}.linux-${GO_ARCH}.tar.gz"
+      tarball="${go_dl}/go${_ver}.linux-${GO_ARCH}.tar.gz"
       if "${go_curl[@]}" -o "$tarball" "https://go.dev/dl/go${_ver}.linux-${GO_ARCH}.tar.gz"; then
         GO_VERSION="$_ver"; _got=1; break
       fi
     done
-    [[ -n "$_got" ]] || _die "failed to download Go: pinned go${failed_pin} and every published stable fallback failed from go.dev over IPv6 and IPv4 -- check egress to go.dev / dl.google.com from this host"
+    [[ -n "$_got" ]] || { rm -rf "$go_dl"; _die "failed to download Go: pinned go${failed_pin} and every published stable fallback failed from go.dev over IPv6 and IPv4 -- check egress to go.dev / dl.google.com from this host"; }
     # A downgrade is a security-relevant event, not a detail: the host is now
     # building the panel with an older toolchain that may carry known CVEs, and
     # simply making the pinned URL fail is enough to trigger it. Say so loudly.
@@ -6289,16 +6427,19 @@ install_go() {
   fi
   go_actual="$(sha256sum "$tarball" | awk '{print $1}')"
   if [[ -z "$go_expected" ]]; then
-    rm -f "$tarball"
+    rm -rf "$go_dl"
     _die "could not determine an expected checksum for ${go_tar_name} — refusing to install an unverified Go toolchain"
   fi
   if [[ "$go_expected" != "$go_actual" ]]; then
-    rm -f "$tarball"
+    rm -rf "$go_dl"
     _die "Go toolchain checksum mismatch for ${go_tar_name}: expected $go_expected, got $go_actual — NOT extracting"
   fi
   _ok "Go toolchain checksum verified (${go_tar_name})"
-  tar -C /usr/local -xzf "$tarball"
-  rm -f "$tarball"
+  if ! tar -C /usr/local -xzf "$tarball"; then
+    rm -rf "$go_dl"
+    _die "could not unpack ${go_tar_name} into /usr/local"
+  fi
+  rm -rf "$go_dl"
 
   # Make `go` available for interactive shells.
   cat >/etc/profile.d/jabali-go.sh <<'EOF'
@@ -6395,6 +6536,13 @@ _svc_subdir() {
   chown -h "$owner:$group" "$path"
 }
 
+_converge_dkim_dir() {
+  local dkim_dir="${1:-/etc/jabali-panel/dkim}"
+  if [[ -d "$dkim_dir" && ! -L "$dkim_dir" ]]; then
+    install -d -m 0700 -o root -g root "$dkim_dir"
+  fi
+}
+
 ensure_user_and_dirs() {
   if ! id "$SERVICE_USER" >/dev/null 2>&1; then
     _log "creating system user '$SERVICE_USER'"
@@ -6449,7 +6597,9 @@ ensure_user_and_dirs() {
   # step of one of them (GH #2440). On a fresh install the directory is
   # created empty, and clone_or_update_repo replaces it with the clone.
   [[ -d "$REPO_DIR" ]] || install -d -m 0755 "$REPO_DIR"
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$(dirname "$ENV_FILE")"
+  # Hosting users must traverse /etc/jabali to read their configuration.
+  install -d -m 0755 -o root -g root "$(dirname "$ENV_FILE")"
+  _converge_dkim_dir
   # Working folder root (server_settings.working_folder default).
   # Migration staging + backup repo subdirs live underneath; admin can
   # retarget via Settings → Storage after install. The folder itself is
@@ -7161,14 +7311,12 @@ ensure_pdns_records_utf8mb4() {
 # ensure_tmp_hardening — assert the kernel's /tmp symlink + hardlink
 # protections, and persist them.
 #
-# install.sh downloads several artifacts to PREDICTABLE root-owned paths in
-# world-writable /tmp (the Go tarball, wp-cli, phpMyAdmin, Kratos, Stalwart,
-# the maldet log). Their contents are sha256-verified, so a content swap
-# fails — but an unprivileged local user who pre-creates one of those names as
-# a symlink can still redirect a root write. Some of those paths are shared
-# ON PURPOSE (concurrent installer re-entry races on the same download), so
-# converting them to mktemp would break that design; hardening the directory
-# semantics fixes the whole class without touching any of them.
+# install.sh downloads and unpacks its artifacts (the Go tarball, wp-cli,
+# phpMyAdmin, Kratos, Stalwart, Bulwark) in private temp dirs made by mktemp,
+# never under a fixed name in world-writable /tmp
+# (install/tests/test_install_private_tmp_paths.sh keeps it that way). These
+# sysctls are a second layer for /tmp as a whole, for any other root process
+# on the host.
 #
 # fs.protected_symlinks / protected_hardlinks default to 1 on Debian, but the
 # installer never checked, and a host with a hand-rolled sysctl.conf can have
@@ -7543,7 +7691,9 @@ build_backend() {
   fi
   btime="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$REPO_DIR/bin"
+  # bin/ is root's like the rest of the repo; root stages and installs binaries from it.
+  install -d -m 0755 -o root -g root "$REPO_DIR/bin"
+  rm -f -- "$REPO_DIR"/bin/*.new
   local tmp_panel="$REPO_DIR/bin/jabali-panel.new"
   local tmp_agent="$REPO_DIR/bin/jabali-agent.new"
   local tmp_sshshell="$REPO_DIR/bin/jabali-ssh-shell.new"
@@ -8725,10 +8875,10 @@ start_and_verify() {
   #
   # First-run migrations can take a while on a fresh InnoDB (45s+
   # observed). Give the service up to 120s before declaring defeat.
-  local ok=0
+  local ok=0 health=""
   local deadline=$((SECONDS + 120))
   while (( SECONDS < deadline )); do
-    if curl -fsS -m 2 --unix-socket /run/jabali-panel/api.sock http://panel/health >/tmp/jabali-health.json 2>/dev/null; then
+    if health="$(curl -fsS -m 2 --unix-socket /run/jabali-panel/api.sock http://panel/health 2>/dev/null)"; then
       ok=1; break
     fi
     sleep 1
@@ -8740,8 +8890,7 @@ start_and_verify() {
     _die "$SERVICE_NAME did not come up"
   fi
 
-  _ok "health OK: $(cat /tmp/jabali-health.json)"
-  rm -f /tmp/jabali-health.json
+  _ok "health OK: ${health}"
 
   # M25 Step 4 verification: socket must be jabali:jabali-sockets 0660.
   # (Pre-M25 we also asserted no all-interface bind on :8443 — that check
@@ -8775,11 +8924,12 @@ start_and_verify() {
 }
 
 # ---------- step: seed last-built-sha --------------------------------------
-# Matches the contract in panel-api/cmd/server/update.go: that file tracks
-# the SHA of the last fully-rebuilt + restarted commit so `jabali update`
-# can tell "no-op, skip rebuild" from "HEAD moved or a prior build failed
-# mid-flow, must rebuild". Fresh install is by definition a successful
-# build against the current HEAD, so we seed it here.
+# Matches the contract in panel-api/cmd/server/update.go: the root-only
+# build directory stores the SHA of the last fully-rebuilt + restarted commit
+# so `jabali update` can tell whether a rebuild is needed. Fresh install is
+# by definition a successful build against the current HEAD, so seed it here.
+# The old panel-dir marker is removed; update deliberately ignores it and
+# performs one full rebuild after this location change.
 
 # set_release_channel_from_install — a server installed from the newest main
 # (bootstrap.sh or install.sh, with JABALI_RELEASE_CHANNEL=development) follows main
@@ -8802,15 +8952,10 @@ seed_last_built_sha() {
     _warn "could not resolve HEAD in $REPO_DIR; skipping last-built-sha seed"
     return 0
   fi
-  # M28 aligned: panel-api writes operator logos into
-  # /var/lib/jabali-panel/branding as $SERVICE_USER, so the parent
-  # must be owned by $SERVICE_USER too. install -d on an existing
-  # dir still applies -o/-g/-m, so this converges whichever of the
-  # two install.sh steps runs last.
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali-panel
-  printf '%s\n' "$sha" >/var/lib/jabali-panel/last-built-sha
-  chown "$SERVICE_USER:$SERVICE_USER" /var/lib/jabali-panel/last-built-sha
-  chmod 0644 /var/lib/jabali-panel/last-built-sha
+  install -d -m 0700 -o root -g root /var/lib/jabali-build
+  printf '%s\n' "$sha" >/var/lib/jabali-build/last-built-sha
+  chmod 0644 /var/lib/jabali-build/last-built-sha
+  rm -f /var/lib/jabali-panel/last-built-sha
   _ok "last-built-sha seeded to ${sha:0:7}"
 }
 
@@ -9455,6 +9600,7 @@ ${_v6_80}    server_name _;
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root /var/www/jabali-panel-acme;
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files \$uri =404;
     }
 
@@ -9629,8 +9775,9 @@ VHOSTEOF
   # index.html / index.php — never clobbers admin content.
   local hostname_docroot="/var/www/${JABALI_SRV_HOSTNAME}"
   mkdir -p "$hostname_docroot"
-  chown www-data:www-data "$hostname_docroot"
-  chmod 0755 "$hostname_docroot"
+  # Root-owned: its .php goes to the www-data jabali-pma pool.
+  chown root:www-data "$hostname_docroot"
+  chmod 0750 "$hostname_docroot"
   if [[ ! -e "${hostname_docroot}/index.html" && ! -e "${hostname_docroot}/index.php" ]]; then
     _log "writing default landing page to ${hostname_docroot}/index.html"
     # Render the branded landing template (install/templates/hostname-landing.html),
@@ -9645,8 +9792,8 @@ VHOSTEOF
       printf '<!doctype html><meta charset="utf-8"><title>%s</title><h1>%s</h1><p>Control panel on port 8443. <a href="https://%s:8443/">Open control panel</a></p>\n' \
         "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" "${JABALI_SRV_HOSTNAME}" > "${hostname_docroot}/index.html"
     fi
-    chown www-data:www-data "${hostname_docroot}/index.html"
-    chmod 0644 "${hostname_docroot}/index.html"
+    chown root:www-data "${hostname_docroot}/index.html"
+    chmod 0640 "${hostname_docroot}/index.html"
     _ok "default landing page written"
   fi
 
@@ -9765,7 +9912,9 @@ install_phpmyadmin_fpm_pool() {
   # graceful CDN-failure skip and the panel vhost's placeholder include.
   if [[ ! -d "$pma_root" ]]; then
     _warn "phpMyAdmin not installed ($pma_root absent) — skipping its FPM pool (panel works without it; re-run after 'jabali update' once phpMyAdmin is reachable)"
-    systemctl stop jabali-fpm@pma.service 2>/dev/null || true
+    # The service and the socket systemd holds for it, in one stop: traffic on
+    # a socket whose service is stopped would start the service again.
+    systemctl stop jabali-fpm@pma.service jabali-fpm@pma.socket 2>/dev/null || true
     rm -f /etc/php/*/fpm/pool.d/jabali-pma.conf 2>/dev/null || true
     return 0
   fi
@@ -9786,6 +9935,17 @@ install_phpmyadmin_fpm_pool() {
   install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm"
   install -d -m 0755 -o root -g root "/etc/php/${pma_phpver}/fpm/pool.d"
 
+  # Session folder for phpMyAdmin and Adminer (only www-data can read it);
+  # tmpfiles.d removes files older than an hour. The path must match
+  # sso.php and config.inc.php (install_phpmyadmin).
+  install -d -m 0755 -o root -g root /var/lib/jabali-pma
+  install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions
+  cat >/etc/tmpfiles.d/jabali-pma-sessions.conf <<'TMPEOF'
+# Managed by jabali install.sh: phpMyAdmin/Adminer session files.
+d /var/lib/jabali-pma/sessions 0700 www-data www-data 1h
+TMPEOF
+  chmod 0644 /etc/tmpfiles.d/jabali-pma-sessions.conf
+
   # Write pool config: jabali-pma.conf
   _log "writing pool config for jabali-pma"
   cat > /etc/php/${pma_phpver}/fpm/pool.d/jabali-pma.conf <<'POOLEOF'
@@ -9802,10 +9962,24 @@ pm.process_idle_timeout = 60s
 chdir = /opt/phpmyadmin/current
 security.limit_extensions = .php
 
-; phpMyAdmin needs access to its own code, /tmp for sessions; the
-; same pool also serves Adminer at /var/www/jabali-adminer (M37).
+; phpMyAdmin needs access to its own code, its session folder and /tmp
+; (import uploads); the same pool also serves Adminer at
+; /var/www/jabali-adminer (M37). The drop-in gives the pool a private /tmp.
 ; sso.key is out of scope — creds via the UDS SSO validator only.
-php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/tmp:/var/tmp
+php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/var/lib/jabali-pma/sessions:/tmp:/var/tmp
+
+; Session folder, shared with sso.php and config.inc.php (the three must
+; match). php_value, not php_admin_value: phpMyAdmin calls
+; session_save_path() itself.
+; gc_probability 1 / gc_divisor 1 runs PHP's collector on every session
+; start. The folder holds only a few files, so this is cheap, and expired
+; sessions (they hold database logins) are gone at the next sign-on instead
+; of waiting for the daily systemd-tmpfiles-clean run; the 1h tmpfiles
+; entry stays as the backstop.
+php_value[session.save_path] = /var/lib/jabali-pma/sessions
+php_value[session.gc_probability] = 1
+php_value[session.gc_divisor] = 1
+php_value[session.gc_maxlifetime] = 1440
 
 ; Exec lockdown. This pool runs as www-data, the group that can read every
 ; site's files, and its master is not under the jabali-fpm-app AppArmor
@@ -9819,6 +9993,11 @@ php_admin_value[open_basedir] = /opt/phpmyadmin:/var/www/jabali-adminer:/tmp:/va
 ; than the tenant list; checked by
 ; install/tests/test_pma_pool_exec_lockdown.sh.
 php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,pcntl_fork,proc_nice,dl,putenv,mail,mb_send_mail
+
+; Defence layer: neither app needs the SQLite3 class in this pool. The
+; Adminer sign-on plugin (install/adminer) is what limits a session to the
+; database driver it was given; this line only removes one extension class.
+php_admin_value[disable_classes] = SQLite3
 
 ; Session upload progress off (CVE-2026-115560, php.net advisory
 ; 2026-10-23), as in the tenant pool template. phpMyAdmin's import then
@@ -9853,9 +10032,10 @@ POOLEOF
   # Write per-pool FPM master config: /etc/jabali-panel/fpm/pma.conf
   _log "writing per-pool FPM master config"
   mkdir -p /etc/jabali-panel/fpm
+  # No pid file: /run/php/jabali-pma is root-owned (fpm-sockdir), and systemd
+  # tracks the master itself.
   cat > /etc/jabali-panel/fpm/pma.conf <<FPMEOF
 [global]
-pid = /run/php/jabali-pma/fpm.pid
 error_log = /var/log/php-fpm-pma.log
 daemonize = no
 process_control_timeout = 10s
@@ -9874,7 +10054,9 @@ FPMEOF
   fi
   _ok "FPM error log pre-created"
 
-  # Create systemd drop-in for the FPM service (sets Slice)
+  # Create systemd drop-in for the FPM service (sets Slice). systemd holds the
+  # pool's socket (jabali-fpm@pma.socket, listed in sockets.conf below);
+  # fpm-listen-fds hands it to php-fpm, which binds nothing itself.
   _log "creating systemd drop-in for jabali-fpm@pma.service"
   mkdir -p /etc/systemd/system/jabali-fpm@pma.service.d
   cat > /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf <<DROPINEOF
@@ -9882,11 +10064,19 @@ FPMEOF
 User=www-data
 Group=www-data
 ExecStart=
-ExecStart=/usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
+ExecStart=/usr/local/libexec/jabali/fpm-listen-fds pma /usr/sbin/php-fpm${pma_phpver} --nodaemonize --fpm-config=/etc/jabali-panel/fpm/pma.conf
 SyslogIdentifier=php-fpm-pma
 Slice=jabali.slice
+PrivateTmp=yes
 DROPINEOF
   chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/slice.conf
+  cat > /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf <<'SOCKETSEOF'
+# Managed by jabali (install_phpmyadmin_fpm_pool in install.sh): systemd holds
+# this pool's socket, and the master inherits it.
+[Service]
+Sockets=jabali-fpm@pma.socket
+SOCKETSEOF
+  chmod 0644 /etc/systemd/system/jabali-fpm@pma.service.d/sockets.conf
   _ok "systemd drop-in created"
 
   # Reload systemd and start the service
@@ -9918,6 +10108,11 @@ DROPINEOF
     journalctl -u jabali-fpm@pma.service -n 30 --no-pager | sed 's/^/  /' >&2 || true
     _die "jabali-fpm@pma failed to create socket $sock"
   fi
+
+  # Old session files in the host /tmp, removed only now that the pool runs
+  # with its private /tmp. /tmp is sticky, so only www-data or root can
+  # rename or remove them, and -type f never matches a link.
+  find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
 
   _ok "phpMyAdmin FPM pool (jabali-pma) installed and running"
 }
@@ -9969,6 +10164,132 @@ _pma_php_version() {
   return 1
 }
 
+# ---------- root-owned code for the www-data admin pool ----------------------
+# The jabali-pma pool (phpMyAdmin, Adminer, the hostname landing docroot) runs
+# as www-data, shared web-server code. Whatever PHP it loads must therefore be
+# owned by root, so that nothing running in that pool can rewrite its own code.
+# One rule per tree, applied by the installer and again on every update
+# (provision_new_software), because install_adminer runs only from main().
+# Paths are overridable by the shell tests (JABALI_ADMINER_DIR, JABALI_PMA_ROOT).
+
+# _rootown_tree <dir> <owner:group> <dirmode> <filemode>. No symlink is
+# followed (chown -h, find -P); a missing dir or a symlink at <dir> is a no-op.
+_rootown_tree() {
+  local d="$1" own="$2" dmode="$3" fmode="$4"
+  [[ -d "$d" && ! -L "$d" ]] || return 0
+  chown -hR "$own" "$d"
+  find -P "$d" -type d -exec chmod "$dmode" {} +
+  find -P "$d" -type f -exec chmod "$fmode" {} +
+}
+
+# Adminer docroot: root:www-data, dirs 0750, files 0640 (www-data reads, never writes).
+converge_adminer_docroot_perms() {
+  _rootown_tree "${1:-${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}}" root:www-data 0750 0640
+}
+
+# Panel-hostname docroot (its .php goes to the jabali-pma pool): same rule.
+converge_hostname_docroot_perms() {
+  _rootown_tree "${1:-}" root:www-data 0750 0640
+}
+
+# phpMyAdmin tree: root:root 0755/0644, then the two files that must be
+# readable by the pool (config.inc.php holds no secret but is group-read;
+# sso.php) back to root:www-data 0640.
+converge_phpmyadmin_tree_perms() {
+  local r="${1:-${JABALI_PMA_ROOT:-/opt/phpmyadmin}}" f
+  _rootown_tree "$r" root:root 0755 0644
+  for f in config.inc.php sso.php; do
+    if [[ -f "$r/current/$f" ]]; then
+      chown root:www-data "$r/current/$f"
+      chmod 0640 "$r/current/$f"
+    fi
+  done
+}
+
+# converge_adminer_plugin puts the repo's Adminer entry point, sign-on plugin and
+# nginx snippet in place. Idempotent, no download, runs on fresh install and on
+# `jabali update` (only when Adminer is installed). It never changes the owner
+# or mode of the Adminer directory itself.
+converge_adminer_plugin() {
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
+  [[ -d "${adminer_dir}" ]] || return 0
+
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/index.php"             "${adminer_dir}/index.php"
+  install -m 0640 -o root -g www-data "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
+
+  # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
+  # Written only when it changed; a snippet that fails `nginx -t` is rolled back,
+  # so it can never block later nginx reloads.
+  local snip_dir="${JABALI_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
+  local snip="${snip_dir}/jabali-adminer.conf"
+  mkdir -p "${snip_dir}"
+  local tmp bak=""
+  tmp="$(mktemp "${snip_dir}/.jabali-adminer.XXXXXX")"
+  cat > "${tmp}" <<'NGINXEOF'
+# Jabali Adminer (M37 Phase 4) — engine-aware DB admin via SSO.
+# `^~` prefix wins over the SPA `location /` catch-all. `root`
+# (not alias) keeps $document_root in scope so FPM
+# SCRIPT_FILENAME = $document_root$fastcgi_script_name resolves
+# correctly. The earlier alias+regex variant 502'd with PHP's
+# "No input file specified".
+location ^~ /jabali-adminer/ {
+    root /var/www;
+    index index.php;
+    try_files $uri $uri/ /jabali-adminer/index.php?$args;
+
+    # PHP runs for index.php only; no other .php file in this folder is executed.
+    location ~ ^/jabali-adminer/index\.php$ {
+        root /var/www;
+        fastcgi_pass unix:/run/php/jabali-pma/fpm.sock;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param PATH_INFO $fastcgi_path_info;
+        fastcgi_read_timeout 60s;
+    }
+    location ~ \.php$ { return 404; }
+}
+NGINXEOF
+
+  if [[ -f "${snip}" ]] && cmp -s "${tmp}" "${snip}"; then
+    rm -f "${tmp}"
+    _ok "Adminer sign-on plugin in place, nginx snippet unchanged"
+    return 0
+  fi
+
+  if [[ -f "${snip}" ]]; then
+    bak="$(mktemp "${snip_dir}/.jabali-adminer.bak.XXXXXX")"
+    cp -p "${snip}" "${bak}"
+  fi
+  chmod 0644 "${tmp}"
+  mv -f "${tmp}" "${snip}"
+
+  if nginx -t >/dev/null 2>&1; then
+    [[ -z "${bak}" ]] || rm -f "${bak}"
+    systemctl reload nginx 2>/dev/null || true
+    _ok "Adminer sign-on plugin and nginx snippet in place"
+  else
+    # install_adminer runs before the websocket map and panel vhost exist, so nginx -t
+    # can fail for other reasons: undo our snippet, re-test, and keep it unless it was the cause.
+    local keep
+    keep="$(mktemp "${snip_dir}/.jabali-adminer.new.XXXXXX")"
+    cp -p "${snip}" "${keep}"
+    if [[ -n "${bak}" ]]; then
+      mv -f "${bak}" "${snip}"
+    else
+      # The panel vhost hard-includes this path: leave an empty file, not a missing one.
+      : > "${snip}"
+    fi
+    if nginx -t >/dev/null 2>&1; then
+      rm -f "${keep}"
+      _warn "the new Adminer nginx snippet failed nginx -t; the old one was kept (${snip})"
+    else
+      chmod 0644 "${keep}"
+      mv -f "${keep}" "${snip}"
+      _warn "nginx -t fails for another reason; the new Adminer snippet is in place and nginx was not reloaded (${snip})"
+    fi
+  fi
+}
+
 # ---------- step 6.4: Adminer SSO bridge -------------------------------------
 # M37 Phase 4. Single-PHP-file Adminer drop with the jabali-sso plugin.
 # Reuses the jabali-pma FPM pool (www-data) so the existing Unix socket at
@@ -9983,7 +10304,7 @@ install_adminer() {
   # then `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture the
   # checksum.
   local adminer_version="6.3.1"
-  local adminer_dir="/var/www/jabali-adminer"
+  local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
   local adminer_url="https://github.com/vrana/adminer/releases/download/v${adminer_version}/adminer-${adminer_version}.php"
   local adminer_stamp="${adminer_dir}/.adminer-version"
 
@@ -10038,37 +10359,13 @@ install_adminer() {
   # install left so no dead upstream PHP lingers in the www-data docroot.
   rm -f "${adminer_dir}/plugin.php"
 
-  # Drop our index.php + jabali-sso plugin from the repo.
-  install -m 0644 "${REPO_DIR}/install/adminer/index.php"            "${adminer_dir}/index.php"
-  install -m 0644 "${REPO_DIR}/install/adminer/jabali-sso-plugin.php" "${adminer_dir}/jabali-sso-plugin.php"
 
-  chown -R www-data:www-data "${adminer_dir}"
-  chmod 0755 "${adminer_dir}"
+  # Plugin files + nginx snippet (shared with `jabali update`).
+  converge_adminer_plugin
 
-  # nginx location block — same vhost as phpMyAdmin (jabali-panel-vhost.conf).
-  local nginx_inc_dir="/etc/nginx/snippets"
-  cat > "${nginx_inc_dir}/jabali-adminer.conf" <<'NGINXEOF'
-# Jabali Adminer (M37 Phase 4) — engine-aware DB admin via SSO.
-# `^~` prefix wins over the SPA `location /` catch-all. `root`
-# (not alias) keeps $document_root in scope so FPM
-# SCRIPT_FILENAME = $document_root$fastcgi_script_name resolves
-# correctly. The earlier alias+regex variant 502'd with PHP's
-# "No input file specified".
-location ^~ /jabali-adminer/ {
-    root /var/www;
-    index index.php;
-    try_files $uri $uri/ /jabali-adminer/index.php?$args;
-
-    location ~ ^/jabali-adminer/.+\.php$ {
-        root /var/www;
-        fastcgi_pass unix:/run/php/jabali-pma/fpm.sock;
-        include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-        fastcgi_param PATH_INFO $fastcgi_path_info;
-        fastcgi_read_timeout 60s;
-    }
-}
-NGINXEOF
+  # Root-owned code: the pool is www-data and must not be able to rewrite
+  # Adminer's own PHP. Same rule as the update path (one place); runs last.
+  converge_adminer_docroot_perms "${adminer_dir}"
 
   # Snippet wiring into the panel vhost is handled by the template
   # render in install_nginx_panel_vhost (jabali-panel-vhost.conf.tmpl
@@ -10095,7 +10392,7 @@ install_wp_cli() {
   local wp_root="/opt/wp-cli"
   local wp_phar="${wp_root}/wp-cli-${wp_version}.phar"
   local wp_link="${wp_root}/current"
-  local wp_archive="/tmp/wp-cli-${wp_version}.phar"
+  local wp_archive
 
   # Ensure the root directory exists
   mkdir -p "$wp_root"
@@ -10109,8 +10406,12 @@ install_wp_cli() {
   # the symlinks are always re-pointed below.
   if [[ ! -f "$wp_phar" ]]; then
     _log "downloading wp-cli $wp_version"
+    # A private temp file (mktemp, 0600 root): /tmp is shared with the hosting
+    # accounts, and this file is moved into place as the wp binary.
+    wp_archive="$(mktemp /tmp/jabali-wp-cli.XXXXXXXX)" || _die "could not create a temporary file for the wp-cli download"
     if ! curl_ipv4_retry -fsSL -o "$wp_archive" \
       "https://github.com/wp-cli/wp-cli/releases/download/v${wp_version}/wp-cli-${wp_version}.phar"; then
+      rm -f "$wp_archive"
       _die "failed to download wp-cli $wp_version phar"
     fi
     _log "verifying wp-cli checksum"
@@ -10252,17 +10553,17 @@ install_phpmyadmin() {
   local pma_root="/opt/phpmyadmin"
   local pma_extract="${pma_root}/phpMyAdmin-${pma_version}-all-languages"
   local pma_link="${pma_root}/current"
-  local pma_archive="/tmp/phpMyAdmin-${pma_version}-all-languages.tar.gz"
+  local pma_dl="" pma_archive=""
 
   # Serialize the whole function behind an flock (GH #545/#574 concurrent
   # re-entry class): install.sh's own call and the panel agent re-entering via
-  # provision_new_software both reach install_phpmyadmin, and race on the shared
-  # /tmp/phpMyAdmin-*.tar.gz download + the /opt/phpmyadmin extract. The losing
-  # racer's `tar -xzf` reads a tarball the winner's `rm -f "$pma_archive"` has
-  # already removed -> `tar` exit 2 -> `set -e` kills the install (same failure
-  # as install_bulwark #574 / install_stalwart #555). The idempotency check
-  # below then makes the second caller a fast no-op. Best-effort: proceed
-  # unlocked if flock is unavailable.
+  # provision_new_software both reach install_phpmyadmin, and raced on the
+  # download (once a shared name in /tmp, now a private temp dir per run) + the
+  # /opt/phpmyadmin extract. The losing racer's `tar -xzf` read a tarball the
+  # winner had already removed -> `tar` exit 2 -> `set -e` killed the install
+  # (same failure as install_bulwark #574 / install_stalwart #555). The
+  # idempotency check below then makes the second caller a fast no-op.
+  # Best-effort: proceed unlocked if flock is unavailable.
   local _pma_lockfd=""
   if command -v flock >/dev/null 2>&1; then
     exec {_pma_lockfd}>/run/lock/jabali-phpmyadmin-install.lock 2>/dev/null || _pma_lockfd=""
@@ -10290,9 +10591,13 @@ install_phpmyadmin() {
     # total wall-time so the installer doesn't stall forever on a
     # dead upstream.
     _log "downloading phpMyAdmin $pma_version"
+    # A private temp dir: /tmp is shared with the hosting accounts.
+    pma_dl="$(mktemp -d /tmp/jabali-phpmyadmin.XXXXXXXX)" || _die "could not create a temporary directory for the phpMyAdmin download"
+    pma_archive="${pma_dl}/phpMyAdmin-${pma_version}-all-languages.tar.gz"
     if ! curl_ipv4_retry -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
          --max-time 300 -o "$pma_archive" \
          "https://files.phpmyadmin.net/phpMyAdmin/${pma_version}/phpMyAdmin-${pma_version}-all-languages.tar.gz"; then
+      rm -rf "$pma_dl"
       # Non-fatal: phpMyAdmin is optional and its CDN is flaky. Don't abort
       # the whole install (and leave the panel down) over it — skip it,
       # keep the placeholder include so the :8443 vhost stays valid, and
@@ -10311,15 +10616,18 @@ install_phpmyadmin() {
     local actual_sum
     actual_sum="$(sha256sum "$pma_archive" | awk '{print $1}')"
     if [[ "$expected_sum" != "$actual_sum" ]]; then
-      rm -f "$pma_archive"
+      rm -rf "$pma_dl"
       _die "phpMyAdmin checksum mismatch: expected $expected_sum, got $actual_sum"
     fi
     _ok "checksum verified"
 
     # Extract
     _log "extracting phpMyAdmin to $pma_root"
-    tar -C "$pma_root" -xzf "$pma_archive"
-    rm -f "$pma_archive"
+    if ! tar --no-same-owner -C "$pma_root" -xzf "$pma_archive"; then
+      rm -rf "$pma_dl"
+      _die "could not unpack the phpMyAdmin $pma_version tarball into $pma_root"
+    fi
+    rm -rf "$pma_dl"
 
     # Create symlink for easy access
     rm -f "$pma_link"
@@ -10402,6 +10710,10 @@ PHPPATCH
   fi
   _ok "phpMyAdmin DI patched for PHP 8.4 (GH#111)"
 
+  # Session folder the config below points at (see install_phpmyadmin_fpm_pool).
+  install -d -m 0755 -o root -g root /var/lib/jabali-pma
+  install -d -m 0700 -o www-data -g www-data /var/lib/jabali-pma/sessions
+
   # Write config.inc.php (idempotent: overwrite on every run to stay in sync with code)
   _log "writing phpMyAdmin config.inc.php"
   cat > "${pma_link}/config.inc.php" <<'CONFIGEOF'
@@ -10423,8 +10735,10 @@ $cfg['Servers'][1]['SignonURL'] = '/phpmyadmin/sso.php';
 // Session name used for signon credentials
 $cfg['Servers'][1]['SignonSession'] = 'SignonSession';
 
-// Disable the login form (we use SSO only)
-$cfg['Servers'][1]['SignonLogoutURL'] = '/logout';
+// Logging out of phpMyAdmin goes through sso.php, which also ends the signon
+// session (phpMyAdmin's own logout does not). The setting phpMyAdmin reads is
+// LogoutURL; a relative URL is sent as is, so no request value is involved.
+$cfg['Servers'][1]['LogoutURL'] = '/phpmyadmin/sso.php?logout=1';
 
 // MySQL connection details
 // Note: sso.php will override these with the per-user values from the panel API.
@@ -10457,7 +10771,9 @@ $cfg['PmaAbsoluteUri'] = 'https://' . $_SERVER['HTTP_HOST'] . '/phpmyadmin/';
 $cfg['Servers'][1]['only_db'] = '';
 
 // Session settings
-$cfg['SessionSavePath'] = '/tmp';
+// Must match session_save_path() in sso.php and session.save_path in the
+// jabali-pma pool config (install_phpmyadmin_fpm_pool).
+$cfg['SessionSavePath'] = '/var/lib/jabali-pma/sessions';
 $cfg['SendErrorReports'] = 'always';
 $cfg['ErrorHandler'] = 'default';
 
@@ -10516,6 +10832,10 @@ CONFIGEOF
   chown root:www-data "${pma_link}/sso.php"
   chmod 0640 "${pma_link}/sso.php"
   _ok "sso.php deployed"
+
+  # Root-owned code (the pool is www-data): fixes the archive's own uids and
+  # heals installs extracted before --no-same-owner.
+  converge_phpmyadmin_tree_perms "${pma_root}"
 
   # Ensure the nginx config directory exists
   local nginx_inc_dir="/etc/nginx/sites-available/includes"
@@ -10853,6 +11173,101 @@ ensure_ssh_forwarding_lockdown() {
   else
     _warn "installed $dst but sshd reload failed — new policy applies on next sshd restart"
   fi
+}
+
+# _sshd_reload_for_dropin — reload step shared by the sshd drop-in convergers below.
+# Socket-activated sshd (stock Debian 13 / Ubuntu 24.04) spawns a fresh
+# sshd-session per connection that re-reads the config, so no reload is needed.
+# Jabali normally converges to classic ssh.service, which must be reloaded.
+# Try both, fall back to SIGHUP.
+_sshd_reload_for_dropin() {
+  if systemctl is-active --quiet ssh.socket || systemctl is-enabled --quiet ssh.socket; then
+    return 0
+  elif systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null \
+       || { pgrep -x sshd >/dev/null 2>&1 && pkill -HUP -x sshd; }; then
+    return 0
+  fi
+  return 1
+}
+
+# _install_sshd_dropin <src> <dst> — install a drop-in with the converger
+# contract: skip when current; write; `sshd -t`; on failure put the previous
+# file back (or remove the new one when there was none); reload ONLY when the
+# content changed. Returns 0 when applied or already current, 1 otherwise.
+_install_sshd_dropin() {
+  local src="$1" dst="$2" prev=""
+  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
+    return 0
+  fi
+  if [[ -f "$dst" ]]; then
+    prev="$(mktemp)"
+    cp -p "$dst" "$prev"
+  fi
+  install -m 0644 -o root -g root "$src" "$dst"
+  if ! sshd -t 2>/dev/null; then
+    if [[ -n "$prev" ]]; then
+      cp -p "$prev" "$dst"
+    else
+      rm -f "$dst"
+    fi
+    [[ -n "$prev" ]] && rm -f "$prev"
+    _warn "sshd -t rejected $dst — previous state restored"
+    return 1
+  fi
+  [[ -n "$prev" ]] && rm -f "$prev"
+  _sshd_reload_for_dropin || _warn "installed $dst but sshd reload failed — applies on next sshd restart"
+  return 0
+}
+
+# ensure_ssh_deny_group — sshd refuses every member of jabali-ssh-deny
+# (suspended tenants; subaccount aliases without an SFTP Match block), keys
+# included: `usermod -L` does not stop public-key logins. The drop-in is
+# 00-prefixed so its global DenyGroups sorts before every other drop-in.
+# Called from provision_new_software (update) and the fresh-install path.
+ensure_ssh_deny_group() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/ssh/jabali-ssh-deny.conf"
+  local dst=/etc/ssh/sshd_config.d/00-jabali-ssh-deny.conf
+  groupadd -r -f jabali-ssh-deny
+  if [[ ! -f "$src" ]]; then
+    _warn "ssh deny-group source missing at $src — skipping (suspended accounts NOT refused by sshd)"
+    return 0
+  fi
+  if _install_sshd_dropin "$src" "$dst"; then
+    _ok "SSH deny group drop-in current (jabali-ssh-deny)"
+  fi
+}
+
+# ensure_sftp_sshd_dropin — update-path converger for jabali-sftp.conf
+# (install_sftp_sshd_config runs on fresh install only). The file is MANAGED:
+# system.set_ssh_config rewrites it with the admin's PasswordAuthentication
+# choice, so it is edited IN PLACE (one line inserted) and never replaced by
+# the static template. Absent file: nothing to do (fresh install writes it).
+# On a sshd -t failure the previous content is put back, never deleted:
+# removing the file drops the SFTP chroot for every jabali-sftp member.
+ensure_sftp_sshd_dropin() {
+  local dst=/etc/ssh/sshd_config.d/jabali-sftp.conf prev new
+  [[ -f "$dst" ]] || return 0
+  if awk '/^Match /{m=($0=="Match Group jabali-sftp")} m && /^[[:space:]]*AllowStreamLocalForwarding[[:space:]]/{f=1} END{exit !f}' "$dst"; then
+    return 0
+  fi
+  prev="$(mktemp)"; new="$(mktemp)"
+  cp -p "$dst" "$prev"
+  awk '/^Match /{m=($0=="Match Group jabali-sftp")} {print} m && !d && /^[[:space:]]*AllowTcpForwarding[[:space:]]+no[[:space:]]*$/{print "    AllowStreamLocalForwarding no"; d=1}' "$dst" >"$new"
+  if cmp -s "$new" "$dst"; then
+    rm -f "$prev" "$new"
+    return 0
+  fi
+  cat "$new" >"$dst"
+  if ! sshd -t 2>/dev/null; then
+    cat "$prev" >"$dst"
+    rm -f "$prev" "$new"
+    _warn "sshd -t rejected $dst — previous content restored"
+    return 0
+  fi
+  rm -f "$prev" "$new"
+  _sshd_reload_for_dropin || _warn "updated $dst but sshd reload failed — applies on next sshd restart"
+  _ok "SFTP sshd drop-in: AllowStreamLocalForwarding no added"
+  return 0
 }
 
 # ensure_sshd_running — converge the host onto a single classic ssh.service
@@ -12428,6 +12843,7 @@ EOF
 
   # Needs the Lua module the bouncer package loads, so it goes in here.
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
 
   # Validate + reload nginx. The bouncer package drops
   # /etc/nginx/conf.d/crowdsec_nginx.conf; nginx-t catches any
@@ -12500,6 +12916,80 @@ ensure_nginx_host_match() {
   [[ -n "$prev" ]] && rm -f "$prev"
   if systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; then
     _ok "nginx Host check installed: $dst"
+  else
+    _warn "installed $dst but nginx reload failed — it applies on the next nginx restart"
+  fi
+}
+
+# ensure_nginx_acme_no_bouncer — install install/nginx/jabali-acme-no-bouncer.conf
+# (GH #2982), which the locations that only serve Let's Encrypt challenge
+# files include so the CrowdSec nginx bouncer does not run for them (the file
+# says why). Same gating and call sites as ensure_nginx_host_match: it is Lua,
+# so it goes only where the bouncer's conf, which loads the Lua module, is
+# present, and is removed where that conf is gone (the vhosts' include is a
+# glob, so a missing file is fine). Also adds the include to a default vhost
+# rendered before this change: `jabali update` does not re-render it. A
+# config nginx -t refuses is put back as it was.
+ensure_nginx_acme_no_bouncer() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/nginx/jabali-acme-no-bouncer.conf"
+  local dst=/etc/nginx/snippets/jabali-acme-no-bouncer.conf
+  local bouncer_nginx=/etc/nginx/conf.d/crowdsec_nginx.conf
+  local defvhost=/etc/nginx/sites-available/jabali-default.conf
+  local inc='include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;'
+  if [[ ! -f "$bouncer_nginx" ]]; then
+    if [[ -f "$dst" ]]; then
+      rm -f "$dst"
+      if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx 2>/dev/null || true
+      fi
+      _log "removed $dst: the CrowdSec nginx bouncer is not installed"
+    fi
+    return 0
+  fi
+  if [[ ! -f "$src" ]]; then
+    _warn "nginx challenge-file snippet source missing at $src — skipping"
+    return 0
+  fi
+  local prev="" changed=0 vprev=""
+  if [[ -f "$dst" ]]; then
+    prev=$(mktemp)
+    cp -p "$dst" "$prev"
+  fi
+  if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then
+    mkdir -p "$(dirname "$dst")"
+    install -m 0644 -o root -g root "$src" "$dst"
+    changed=1
+  fi
+  # Default vhost from before the include existed: add it after the panel
+  # challenge location's root line (once).
+  if [[ -f "$defvhost" ]] && ! grep -qF "$inc" "$defvhost" \
+      && grep -qE '^[[:space:]]+root /var/www/jabali-panel-acme;$' "$defvhost"; then
+    vprev=$(mktemp)
+    cp -p "$defvhost" "$vprev"
+    sed -i -E "s|^([[:space:]]+)(root /var/www/jabali-panel-acme;)\$|\1\2\n\1${inc}|" "$defvhost"
+    changed=1
+  fi
+  if [[ "$changed" -eq 0 ]]; then
+    [[ -n "$prev" ]] && rm -f "$prev"
+    [[ -n "$vprev" ]] && rm -f "$vprev"
+    return 0
+  fi
+  if ! nginx -t >/dev/null 2>&1; then
+    if [[ -n "$prev" ]]; then
+      install -m 0644 -o root -g root "$prev" "$dst"
+    else
+      rm -f "$dst"
+    fi
+    [[ -n "$vprev" ]] && cp -p "$vprev" "$defvhost"
+    [[ -n "$prev" ]] && rm -f "$prev"
+    [[ -n "$vprev" ]] && rm -f "$vprev"
+    _warn "nginx -t failed with $dst — left as it was; challenge files still pass the bouncer (see 'nginx -t')"
+    return 0
+  fi
+  [[ -n "$prev" ]] && rm -f "$prev"
+  [[ -n "$vprev" ]] && rm -f "$vprev"
+  if systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; then
+    _ok "nginx challenge-file snippet installed: $dst"
   else
     _warn "installed $dst but nginx reload failed — it applies on the next nginx restart"
   fi
@@ -13271,7 +13761,7 @@ install_malware_stack() {
   if [[ -f "$lmd_marker" ]] && command -v maldet >/dev/null 2>&1; then
     _log "maldet ${LMD_VERSION} already installed (marker present)"
   else
-    local tmp_lmd
+    local tmp_lmd lmd_log="${LOG_DIR}/lmd-install.log"
     tmp_lmd=$(mktemp -d -t lmd-XXXXXX)
     if (
       cd "$tmp_lmd" && \
@@ -13279,7 +13769,7 @@ install_malware_stack() {
       echo "${LMD_SHA256}  lmd.tar.gz" | sha256sum -c - >/dev/null && \
       tar -xzf lmd.tar.gz && \
       cd "linux-malware-detect-${LMD_VERSION}" && \
-      bash ./install.sh >/tmp/lmd-install.log 2>&1
+      bash ./install.sh >"$lmd_log" 2>&1
     ); then
       mkdir -p /usr/local/maldetect
       # Drop the old 1.6.x marker so re-runs of jabali update on hosts
@@ -13287,9 +13777,9 @@ install_malware_stack() {
       rm -f /usr/local/maldetect/.jabali-installed-1.6.6 \
             /usr/local/maldetect/.jabali-installed-1.6.6.1 2>/dev/null || true
       touch "$lmd_marker"
-      _ok "maldet ${LMD_VERSION} installed (log: /tmp/lmd-install.log)"
+      _ok "maldet ${LMD_VERSION} installed (log: ${lmd_log})"
     else
-      _warn "maldet install failed (download/sha/install) — see /tmp/lmd-install.log; continuing with stack provisioning"
+      _warn "maldet install failed (download/sha/install) — see ${lmd_log}; continuing with stack provisioning"
     fi
     rm -rf "$tmp_lmd"
   fi
@@ -13353,7 +13843,10 @@ install_malware_stack() {
   cat >/etc/jabali/maldet/conf.maldet.d/00-jabali.conf <<'MALDET_DROPIN'
 # Jabali maldet drop-in — managed by install.sh; do not edit by hand.
 # Rerun jabali update to regenerate.
-quarantine_hits="1"
+# maldet only detects and reports. Jabali's agent moves each reported file to
+# quarantine itself, after checking it is still the same file of the same
+# account.
+quarantine_hits="0"
 quarantine_clean="0"
 email_alert="0"
 # Native YARA scanner (maldet 2.0.1+). Prefers `yr` (YARA-X) when present,
@@ -13391,8 +13884,8 @@ cron_daily_scan="0"
 
 # Post-scan hook — replaces the 5s sessionwatcher polling. Hook receives
 # JSON on stdin (post_scan_hook_format=json) describing the scan result;
-# it parses LMD_SESSION_FILE (TSV: sig\tfilepath\tquarpath) and POSTs to
-# panel-api over the local UDS. sync because a scan run inside a systemd
+# it parses LMD_SESSION_FILE (TSV: sig, filepath, quarpath, ..., hash, ...)
+# and POSTs to panel-api over the local UDS. sync because a scan run inside a systemd
 # unit — this daily timer, and the panel's per-user "Scan now" via
 # systemd-run transient units — ends when maldet exits; systemd then kills
 # leftover processes, so an async hook can die before it POSTs the result.
@@ -13444,6 +13937,10 @@ MALDET_DROPIN
       echo "# JABALI-DROPIN-END"
     } >> "$conf"
     _ok "maldet conf merged with Jabali drop-in"
+    # A running monitor read conf.maldet when it started and re-reads it only
+    # hourly or on a reload (ExecReload: maldet --monitor RELOAD). Reload it
+    # now so a changed drop-in, such as quarantine_hits, applies at once.
+    systemctl try-reload-or-restart jabali-maldet-monitor.service >/dev/null 2>&1 || true
   fi
 
   # Admin-editable YARA rule drop-in — populated via /admin/security/malware/yara.
@@ -13469,8 +13966,8 @@ YARA_EX
   # APT samples.
   #
   # JAB-248: PINNED to a reviewed commit, never a moving branch. These
-  # rules feed a scanner that AUTO-QUARANTINES across every tenant home
-  # (quarantine_hits=1); tracking origin/master meant an upstream
+  # rules feed a scanner whose hits are AUTO-QUARANTINED across every tenant
+  # home; tracking origin/master meant an upstream
   # compromise — or one overbroad rule — reached mass-quarantine on every
   # box within a day, with no Jabali review in the loop. The daily
   # refresh timer now self-heals to this same pinned commit; new rules
@@ -13672,9 +14169,16 @@ MONITOR_UNIT
   #   - stdin (when post_scan_hook_format=json): JSON envelope with
   #     {version, scan_type, scan_id, hits, files, cleaned, quarantined,
   #      scan_start, elapsed, exit_code, engine, path, session_file}
-  # Session TSV columns (verified from files/internals/lmd_quarantine.sh):
-  #     sig\tfilepath\tquarpath  (quarpath is "-" for non-quarantined hits)
+  # Session TSV columns (verified from files/internals/lmd_quarantine.sh,
+  # _batch_record_hits): sig, filepath, quarpath, hit_type, hit_type_label,
+  # hash, size, owner, group, mode, mtime. quarpath is "-" for a hit maldet
+  # did not quarantine, which with quarantine_hits="0" is every hit; hash is
+  # md5 or sha256 hex, or "unknown".
+  # The monitor hands the hook its whole session file again on every
+  # escalation and digest. The hook keeps, per session file, how many rows it
+  # posted, in a folder only root can use, and posts each row once.
   install -d -m 0750 /etc/jabali/maldet
+  install -d -m 0700 -o root -g root /var/lib/jabali/maldet-hook
   cat >/etc/jabali/maldet/post-scan-hook.sh <<'POST_SCAN_HOOK'
 #!/usr/bin/env bash
 # Jabali post-scan hook. Forwards maldet scan results to panel-api over
@@ -13691,6 +14195,10 @@ trap 'exit 0' ERR
 
 PANEL_SOCK="/run/jabali-panel/api.sock"
 ENDPOINT="http://localhost/api/v1/admin/security/malware/event"
+# Per session file, how many rows the hook posted. This state decides which
+# hits are reported, so it must be root's alone.
+STATE_DIR="/var/lib/jabali/maldet-hook"
+STATE_UID=0
 
 # Sanity-check the panel-api UDS — on a host where panel-api is down,
 # silently exit 0 instead of timing out the hook (maldet has its own
@@ -13701,48 +14209,257 @@ ENDPOINT="http://localhost/api/v1/admin/security/malware/event"
 # Buffer it before reading TSV rows so we can attach hits[] to the same
 # request body.
 HOOK_JSON=$(cat)
-HITS_JSON="[]"
+[[ -n "${HOOK_JSON}" ]] || HOOK_JSON='{}'
+# Bytes, not characters: file names need not be UTF-8.
+export LC_ALL=C
+umask 077
+OCCURRED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-if [[ -n "${LMD_SESSION_FILE:-}" && -f "${LMD_SESSION_FILE}" ]]; then
-  HITS_JSON=$(awk -F'\t' '
-    BEGIN { print "["; first = 1 }
-    /^[^#]/ {
-      sig = $1; fp = $2; qp = $3
-      gsub(/"/, "\\\"", sig); gsub(/"/, "\\\"", fp); gsub(/"/, "\\\"", qp)
-      if (first) first = 0; else printf ","
-      printf "{\"signature\":\"%s\",\"original_path\":\"%s\",\"quarantine_path\":\"%s\"}",
-        sig, fp, (qp == "-" ? "" : qp)
+# post HITS: one ingest request; returns 1 when it failed. raw_json carries
+# the hook JSON for forensics. The body goes on stdin: a large argument would
+# fail to exec. Silent on success; on an error it logs to the journal
+# (journalctl -u jabali-maldet-monitor, or the scan unit).
+post() {
+  local payload resp
+  payload=$(printf '{"source":"maldet","event_type":"%s","severity":"%s","hits":%s,"raw_json":%s,"occurred_at":"%s"}' \
+    "${EVENT_TYPE}" "${SEVERITY}" "$1" "${HOOK_JSON}" "${OCCURRED_AT}")
+  if ! resp=$(printf '%s' "${payload}" | curl -sS --fail-with-body --max-time 10 \
+    --unix-socket "${PANEL_SOCK}" \
+    -X POST "${ENDPOINT}" \
+    -H 'Content-Type: application/json' \
+    --data-binary @- 2>&1); then
+    printf '{hook} panel-api POST failed: %s\n' "${resp}" >&2
+    return 1
+  fi
+}
+
+# hit_lines FILE LINES SKIP: one JSON object per hit, for the data rows of
+# the first LINES lines of FILE after the first SKIP. The panel moves each
+# hit to quarantine from these paths, so every string is escaped as JSON and
+# path_hex carries the path's exact bytes. LMD 2.0.1 session rows have 11
+# columns: sig, path, quarpath, hit_type, label, hash, size, owner, group,
+# mode, mtime. A path can hold a tab, so the nine columns after it are read
+# from the end of the row; a row with fewer columns is reported with no
+# quarantine path, never trusted.
+hit_lines() {
+  awk -F'\t' -v lines="$2" -v skip="$3" '
+    function jesc(s,    out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        out = out ((c in esc) ? esc[c] : c)
+      }
+      return out
     }
-    END { print "]" }
-  ' "${LMD_SESSION_FILE}")
+    function hexs(s,    out, i) {
+      out = ""
+      for (i = 1; i <= length(s); i++) out = out sprintf("%02x", ord[substr(s, i, 1)])
+      return out
+    }
+    BEGIN {
+      for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
+      for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      esc[sprintf("%c", 127)] = "\\u007f"
+      esc["\\"] = "\\\\"
+      esc["\""] = "\\\""
+    }
+    NR > lines { exit }
+    /^[^#]/ {
+      if (++row <= skip) next
+      fp = $2; qp = "-"; hash = ""
+      if (NF >= 11) {
+        q = NF - 8
+        for (i = 3; i < q; i++) fp = fp "\t" $i
+        qp = $q; hash = $(NF - 5)
+      }
+      printf "{\"signature\":\"%s\",\"original_path\":\"%s\",\"path_hex\":\"%s\",\"quarantine_path\":\"%s\",\"hash\":\"%s\"}\n",
+        jesc($1), jesc(fp), hexs(fp), (qp == "-" ? "" : jesc(qp)), jesc(hash)
+    }
+  ' "$1"
+}
+
+# rows_hash N: sha256 of the first N data rows of the file read, as bytes.
+rows_hash() {
+  local h
+  h=$(awk -v lines="${lines}" -v n="$1" 'NR > lines || i >= n { exit } /^[^#]/ { i++; print }' "${src}" | sha256sum) || return 1
+  h="${h%% *}"
+  [[ "${h}" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "${h}"
+}
+
+# roll_stamp: the time of session.monitor.current next to the session file,
+# or "none". LMD rewrites that file right after a digest empties the
+# monitor's session file.
+roll_stamp() {
+  local s
+  s=$(stat -c '%y' -- "${session%/*}/session.monitor.current" 2>/dev/null) || s=""
+  s="${s// /_}"
+  if [[ "${s}" =~ ^[0-9:._+-]+$ ]]; then
+    printf '%s\n' "${s}"
+  else
+    printf 'none\n'
+  fi
+}
+
+# save_state N: the first N data rows of this session file are posted, with
+# the stamp read before the copy of the file.
+save_state() {
+  local h tmpf="${STATE_DIR}/${key}.sent.tmp"
+  if h=$(rows_hash "$1") && printf '%s %s %s\n' "$1" "${h}" "${stamp}" >"${tmpf}" &&
+    mv -f -- "${tmpf}" "${state}"; then
+    return 0
+  fi
+  printf '{hook} cannot save %s; its rows may be posted again\n' "${state}" >&2
+  return 1
+}
+
+# LMD hands the hook the monitor's whole session file again on every
+# escalation and digest, so the hook posts only the rows it has not posted
+# yet. Per session file it keeps "<rows posted> <sha256 of those rows> <roll
+# stamp>": a digest empties the file and reuses its name, and a new stamp,
+# fewer rows or other rows tell the new rows from the ones already posted.
+# Whenever the state cannot be trusted the hook posts every row: a duplicate
+# costs less than a hidden hit.
+scan_type="${LMD_SCAN_TYPE:-${5:-}}"
+session="${LMD_SESSION_FILE:-}"
+src=""
+key=""
+state=""
+stamp="none"
+snap=""
+# 1 when this run holds the session file's lock: only then it saves state.
+locked=0
+if [[ -n "${session}" && -f "${session}" ]]; then
+  src="${session}"
+  key="${session##*/}"
+  key_re='^session\.tsv\.[A-Za-z0-9._-]+$'
+  if [[ "${key}" =~ ${key_re} ]]; then
+    if [[ ! -e "${STATE_DIR}" && ! -L "${STATE_DIR}" ]]; then
+      install -d -m 0700 -- "${STATE_DIR}" || :
+    fi
+    st=$(stat -c '%u %a %F' -- "${STATE_DIR}" 2>/dev/null) || st="missing"
+    # One lock per session file: a scan never waits on the monitor's run.
+    lock="${STATE_DIR}/${key}.lock"
+    if [[ "${st}" != "${STATE_UID} 700 directory" ]]; then
+      printf '{hook} %s is not a folder only root can use (%s); posting every row\n' "${STATE_DIR}" "${st}" >&2
+    elif ! { exec 9>"${lock}"; } 2>/dev/null; then
+      printf '{hook} cannot open %s; posting every row\n' "${lock}" >&2
+    # Each request has --max-time 10 and post_scan_hook_timeout is 30.
+    elif flock -w 10 9; then
+      # The stamp is read once, under the lock, right before the one read of
+      # the file: a digest may empty the file while this run works.
+      snap="${STATE_DIR}/${key}.snapshot"
+      trap 'rm -f -- "${snap}"' EXIT
+      stamp=$(roll_stamp) || stamp="none"
+      if cat -- "${session}" >"${snap}"; then
+        src="${snap}"
+        state="${STATE_DIR}/${key}.sent"
+        locked=1
+      else
+        printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+      fi
+    # Another run of this session file still holds the lock. This run posts,
+    # from its own copy, the rows past the state that run saved, and saves
+    # none: a row may go twice, but none is left out.
+    elif ! snap=$(mktemp "${STATE_DIR}/${key}.XXXXXX"); then
+      printf '{hook} another run still holds %s and no copy can be made; posting every row\n' "${lock}" >&2
+    else
+      trap 'rm -f -- "${snap}"' EXIT
+      printf '{hook} another run still holds %s; posting the rows past its state, from a copy of %s\n' "${lock}" "${session}" >&2
+      stamp=$(roll_stamp) || stamp="none"
+      if cat -- "${session}" >"${snap}"; then
+        src="${snap}"
+        state="${STATE_DIR}/${key}.sent"
+      else
+        printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+      fi
+    fi
+  fi
 fi
 
-# Compose the panel-api ingest payload. event_type derives from hits>0;
-# severity stays warn for hits, info for clean scans.
-HITS_COUNT="${LMD_HITS:-0}"
+# Complete lines only: a last line still being written waits for the next run.
+lines=0
+if [[ -n "${src}" ]]; then
+  lines=$(wc -l <"${src}") || lines=0
+fi
+[[ "${lines}" =~ ^[0-9]+$ ]] || lines=0
+total=$(awk -v lines="${lines}" 'NR > lines { exit } /^[^#]/ { c++ } END { print c + 0 }' "${src:-/dev/null}") || total=0
+[[ "${total}" =~ ^[0-9]+$ ]] || total=0
+
+prev=0
+if [[ -n "${state}" && -f "${state}" ]]; then
+  saved=""
+  IFS= read -r saved <"${state}" || :
+  # A line without a stamp, from an older hook, is no state.
+  state_re='^(0|[1-9][0-9]{0,8}) ([0-9a-f]{64}) ([0-9:._+-]+|none)$'
+  if [[ "${saved}" =~ ${state_re} ]]; then
+    prev="${BASH_REMATCH[1]}"
+    want="${BASH_REMATCH[2]}"
+    was="${BASH_REMATCH[3]}"
+    # Another stamp, fewer rows, or other rows under the same name: the file
+    # was emptied and written again, so none of its rows are posted yet.
+    if [[ "${was}" != "${stamp}" || ${prev} -gt ${total} ]] || ! have=$(rows_hash "${prev}") || [[ "${have}" != "${want}" ]]; then
+      prev=0
+    fi
+  fi
+fi
+todo=$((total - prev))
+
+# event_type and severity follow the rows this run posts, not LMD's count.
 EVENT_TYPE="scan_completed"
 SEVERITY="info"
-if [[ "${HITS_COUNT}" -gt 0 ]]; then
+if [[ ${todo} -gt 0 ]]; then
   EVENT_TYPE="file_hit"
   SEVERITY="warn"
 fi
 
-# Wrap into the panel-api ingest envelope. raw_json carries the hook
-# JSON for forensics; hits[] is the parsed TSV.
-PAYLOAD=$(printf '{"source":"maldet","event_type":"%s","severity":"%s","hits":%s,"raw_json":%s,"occurred_at":"%s"}' \
-  "${EVENT_TYPE}" "${SEVERITY}" "${HITS_JSON}" "${HOOK_JSON:-{}}" \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
-
-# POST via curl over UDS. Silent on success; log to journal on HTTP error
-# so the operator can see it via `journalctl -u jabali-maldet-monitor`.
-RESP=$(curl -sS --max-time 10 \
-  --unix-socket "${PANEL_SOCK}" \
-  -X POST "${ENDPOINT}" \
-  -H 'Content-Type: application/json' \
-  --data-raw "${PAYLOAD}" 2>&1) || {
-  printf '{hook} panel-api POST failed: %s\n' "${RESP}" >&2
-  exit 0
+# Hits go in requests of at most 500 hits and 512 KiB, below panel-api's
+# 1 MiB body limit, so a scan with very many hits is still reported whole.
+# The state moves on after each request that worked; the first that fails
+# ends the run, and its rows go with the next run.
+chunk=""
+count=0
+posted=0
+failed=0
+send_chunk() {
+  if ! post "[${chunk}]"; then
+    failed=1
+    return 1
+  fi
+  posted=$((posted + count))
+  chunk=""
+  count=0
+  if [[ ${locked} -eq 1 ]]; then
+    save_state $((prev + posted)) || :
+  fi
 }
+if [[ ${todo} -gt 0 ]]; then
+  while IFS= read -r hit; do
+    if [[ -n "${chunk}" ]] && { [[ ${count} -ge 500 ]] || [[ $(( ${#chunk} + ${#hit} )) -gt 524288 ]]; }; then
+      send_chunk || break
+    fi
+    chunk="${chunk:+${chunk},}${hit}"
+    count=$((count + 1))
+  done < <(hit_lines "${src}" "${lines}" "${prev}")
+  if [[ ${failed} -eq 0 && -n "${chunk}" ]]; then
+    send_chunk || :
+  fi
+elif [[ ${prev} -eq 0 || "${scan_type}" == "digest" ]]; then
+  # No new row. A scan still reports that it finished, and the daily digest
+  # is the heartbeat; an escalation whose rows were all posted sends nothing.
+  post "[]" || :
+fi
+
+# Forget session files whose state or lock is older than 30 days, never
+# this one's.
+if [[ ${locked} -eq 1 ]]; then
+  find "${STATE_DIR}" -maxdepth 1 -type f \( -name 'session.tsv.*.sent' -o -name 'session.tsv.*.lock' \) \
+    ! -name "${key}.sent" ! -name "${key}.lock" -mmin +43200 -delete ||
+    printf '{hook} cannot prune old state in %s\n' "${STATE_DIR}" >&2
+  # Copies and temp state files a killed run left behind go after a day.
+  find "${STATE_DIR}" -maxdepth 1 -type f -name 'session.tsv.*' ! -name '*.sent' ! -name '*.lock' ! -name "${key}.*" -mmin +1440 -delete ||
+    printf '{hook} cannot prune old copies in %s\n' "${STATE_DIR}" >&2
+fi
 exit 0
 POST_SCAN_HOOK
   # maldet enforces these — root-owned + not world-writable.
@@ -13921,7 +14638,9 @@ Type=oneshot
 # cgroup, scan included (GH #2715). So the scan runs in the foreground.
 # TimeoutStartSec guards a hung scan from blocking every later run; it stays
 # below the daily period, so a slow but healthy scan is never cut.
-ExecStart=/usr/local/maldetect/maldet -r /home 1
+# -co scan_tmpdir_paths= keeps the scan to /home: maldet otherwise adds the
+# shared temp folders (/tmp, /var/tmp, /dev/shm, /var/fcgi_ipc).
+ExecStart=/usr/local/maldetect/maldet -r /home 1 -co scan_tmpdir_paths=
 # maldet exits 2 for a run that found hits (the post-scan hook reports them); 1 = error still fails the unit.
 SuccessExitStatus=2
 TimeoutStartSec=20h
@@ -15519,7 +16238,7 @@ install_notify_template() {
 #   /usr/local/bin/stalwart             — symlink
 #   /var/lib/stalwart/                  — RocksDB mail storage (jabali-mail:jabali-mail, 0750)
 #   /etc/stalwart/config.toml           — rendered skeleton (Step 2 fills directory block)
-#   /etc/jabali-panel/dkim/             — Ed25519 DKIM keys (jabali:jabali, 0750)
+#   /etc/jabali-panel/dkim/             — Ed25519 DKIM keys (root:root, 0700)
 #   /etc/jabali-panel/stalwart-admin.token — JMAP admin bearer (jabali:jabali-mail, 0640)
 #   /opt/jabali-webmail/                — Bulwark Next.js source + build output
 #   /var/lib/jabali-webmail/settings/   — Bulwark settings-sync data dir
@@ -15851,7 +16570,7 @@ install_stalwart() {
   # CrowdSec can tail them. AppArmor profile must grant /var/log/stalwart/
   # rw separately (install/apparmor/usr.local.bin.stalwart-mail).
   install -d -m 0750 -o jabali-mail -g jabali-mail /var/log/stalwart
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /etc/jabali-panel/dkim
+  install -d -m 0700 -o root -g root /etc/jabali-panel/dkim
   chown -R jabali-mail:jabali-mail /var/lib/stalwart 2>/dev/null || true
   chown -R jabali-mail:jabali-mail /etc/stalwart 2>/dev/null || true
 
@@ -17701,30 +18420,39 @@ _fetch_stalwart_release() {
   local sha_file="$3"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-${arch}.tar.gz"
-  local tarball_path="/tmp/${tarball}"
   local url="https://github.com/stalwartlabs/stalwart/releases/download/v${version}/${tarball}"
+  # A private temp dir for the download: /tmp is shared with the hosting
+  # accounts.
+  local dl_dir
+  dl_dir="$(mktemp -d /tmp/jabali-stalwart.XXXXXXXX)" || _die "could not create a temporary directory for the Stalwart download"
+  local tarball_path="${dl_dir}/${tarball}"
 
   _log "downloading Stalwart $version from GitHub"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$dl_dir"
     _die "failed to download Stalwart from $url"
   fi
 
   if [[ ! -f "$sha_file" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 checksum file not found at $sha_file"
   fi
 
   local expected_sha
   expected_sha="$(awk '/^[[:space:]]*#/ || NF==0 { next } { print $1; exit }' "$sha_file")"
   if [[ -z "$expected_sha" ]]; then
+    rm -rf "$dl_dir"
     _die "no checksum line found in $sha_file (comments only?)"
   fi
   if [[ "$expected_sha" == "PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 placeholder in $sha_file — capture the real checksum on first deploy and bump the file (see file header)"
   fi
 
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
+    rm -rf "$dl_dir"
     _die "Stalwart SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
@@ -17739,9 +18467,12 @@ _fetch_stalwart_release() {
   # binary always lives outside any hosting user's quota scope.
   rm -rf "$new_dir"
   install -d -m 0755 -o root -g root "$new_dir"
-  tar -xzf "$tarball_path" -C "$new_dir" --strip-components=0 --no-same-owner
+  if ! tar -xzf "$tarball_path" -C "$new_dir" --strip-components=0 --no-same-owner; then
+    rm -rf "$dl_dir" "$new_dir"
+    _die "could not unpack the Stalwart $version tarball into $new_dir"
+  fi
   chown -R root:root "$new_dir"
-  rm -f "$tarball_path"
+  rm -rf "$dl_dir"
 
   # Stalwart tarball layout: top-level `stalwart` binary. v0.16.0 ships
   # it mode 0644 (no exec bit) — the installer must chmod it +x before
@@ -18097,7 +18828,6 @@ _install_stalwart_cli() {
   local cli_binary="/usr/local/bin/stalwart-cli"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-cli-${arch}.tar.xz"
-  local tarball_path="/tmp/${tarball}"
   local url="https://github.com/stalwartlabs/cli/releases/download/v${cli_version}/${tarball}"
   local sha_file="${REPO_DIR}/install/stalwart-cli.sha256"
 
@@ -18131,33 +18861,45 @@ _install_stalwart_cli() {
     _warn "upgrading stalwart-cli $installed_version -> $cli_version"
   fi
 
+  # The download and the extract both go into a private temp dir (mktemp -d,
+  # 0700 root): /tmp is shared with the hosting accounts, and the binary found
+  # in it is installed as root.
+  local new_dir
+  new_dir="$(mktemp -d /tmp/stalwart-cli.XXXXXXXX)" || _die "could not create a temporary directory for the stalwart-cli download"
+  local tarball_path="${new_dir}/${tarball}"
+
   _log "downloading stalwart-cli $cli_version"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$new_dir"
     _die "failed to download stalwart-cli from $url"
   fi
 
   if [[ ! -f "$sha_file" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 checksum file not found at $sha_file"
   fi
   local expected_sha
   expected_sha="$(awk '/^[[:space:]]*#/ || NF==0 { next } { print $1; exit }' "$sha_file")"
   if [[ -z "$expected_sha" ]]; then
+    rm -rf "$new_dir"
     _die "no checksum line found in $sha_file (comments only?)"
   fi
   if [[ "$expected_sha" == "PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 placeholder in $sha_file — capture the real checksum on first deploy and bump the file"
   fi
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
+    rm -rf "$new_dir"
     _die "stalwart-cli SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
-  # .tar.xz — extract to a tmp dir, find the binary, atomic swap.
-  local new_dir="/tmp/stalwart-cli.new"
-  rm -rf "$new_dir"
-  install -d -m 0755 -o root -g root "$new_dir"
-  tar -xJf "$tarball_path" -C "$new_dir"
+  # .tar.xz — extract next to the tarball, find the binary, atomic swap.
+  if ! tar -xJf "$tarball_path" -C "$new_dir"; then
+    rm -rf "$new_dir"
+    _die "could not unpack the stalwart-cli tarball"
+  fi
   rm -f "$tarball_path"
 
   local bin_in_tar
@@ -18167,7 +18909,10 @@ _install_stalwart_cli() {
     _die "stalwart-cli binary not found in tarball"
   fi
 
-  install -m 0755 -o root -g root "$bin_in_tar" "$cli_binary"
+  if ! install -m 0755 -o root -g root "$bin_in_tar" "$cli_binary"; then
+    rm -rf "$new_dir"
+    _die "could not install stalwart-cli at $cli_binary"
+  fi
   rm -rf "$new_dir"
   _ok "stalwart-cli $cli_version installed at $cli_binary"
 
@@ -18221,7 +18966,9 @@ _install_spam_rules() {
   fi
 
   local url="https://github.com/stalwartlabs/spam-filter/releases/download/v${version}/spam-filter-rules.json.gz"
-  local tmp="/tmp/spam-filter-rules.json.gz.$$"
+  # A private temp file (mktemp): /tmp is shared with the hosting accounts.
+  local tmp
+  tmp="$(mktemp /tmp/spam-filter-rules.XXXXXXXX.json.gz)" || _die "could not create a temporary file for the spam-filter rules download"
   _log "downloading Stalwart spam-filter rules v${version}"
   if ! curl_ipv4_retry -fsSL "$url" -o "$tmp"; then
     rm -f "$tmp"
@@ -18260,10 +19007,10 @@ install_bulwark() {
   # re-entry class): two install.sh invocations overlap on a fresh install --
   # install.sh's own inline call, and the panel agent re-entering via
   # `source install.sh && install_bulwark` to provision the mail module once
-  # the panel is up. Both race on the shared /tmp/${tarball} download, the
-  # /opt/jabali-webmail.stage extract, and the atomic swap; the losing racer
-  # dies with `tar` exit 2 when the winner's cleanup removes the tarball / stage
-  # out from under its extract (observed on 10.0.3.14: install-<A>.log died
+  # the panel is up. Both raced on the download (once a shared name in /tmp, now
+  # a private temp dir per run), the /opt/jabali-webmail.stage extract, and the
+  # atomic swap; the losing racer died with `tar` exit 2 when the winner's
+  # cleanup removed the tarball / stage out from under its extract (observed on 10.0.3.14: install-<A>.log died
   # right after "downloading" while install-<B>.log completed the module 3s
   # later). The version/dir idempotency below then turns the second caller into
   # a fast no-op. Best-effort: if flock is unavailable proceed unlocked rather
@@ -18350,16 +19097,21 @@ install_bulwark() {
     _die "Bulwark SHA-256 placeholder in $sha_file — capture with: curl -sSL $url | sha256sum, then bump the file"
   fi
 
-  local tarball_path="/tmp/${tarball}"
+  # A private temp dir for the download: /tmp is shared with the hosting
+  # accounts.
+  local dl_dir
+  dl_dir="$(mktemp -d /tmp/jabali-bulwark.XXXXXXXX)" || _die "could not create a temporary directory for the Bulwark download"
+  local tarball_path="${dl_dir}/${tarball}"
   _log "downloading $tarball"
   if ! curl_ipv4_retry -fsSL --connect-timeout 20 --retry 3 --retry-delay 5 --retry-connrefused --speed-limit 1024 --speed-time 30 "$url" -o "$tarball_path"; then
+    rm -rf "$dl_dir"
     _die "failed to download Bulwark from $url"
   fi
 
   local actual_sha
   actual_sha="$(sha256sum "$tarball_path" | awk '{print $1}')"
   if [[ "$expected_sha" != "$actual_sha" ]]; then
-    rm -f "$tarball_path"
+    rm -rf "$dl_dir"
     _die "Bulwark SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
   fi
 
@@ -18369,8 +19121,11 @@ install_bulwark() {
   local stage="/opt/jabali-webmail.stage"
   rm -rf "$stage"
   install -d -m 0755 -o jabali-webmail -g jabali-webmail "$stage"
-  tar -xzf "$tarball_path" -C "$stage"
-  rm -f "$tarball_path"
+  if ! tar -xzf "$tarball_path" -C "$stage"; then
+    rm -rf "$dl_dir" "$stage"
+    _die "could not unpack the Bulwark $bulwark_version tarball into $stage"
+  fi
+  rm -rf "$dl_dir"
 
   local inner_dir="$stage/bulwark-standalone"
   if [[ ! -d "$inner_dir" ]]; then
@@ -18870,7 +19625,7 @@ install_kratos() {
   _log "installing Ory Kratos identity provider (v${kratos_version})"
 
   local kratos_binary="/usr/local/bin/kratos"
-  local kratos_tar="/tmp/kratos_${kratos_version}-linux_64bit.tar.gz"
+  local kratos_dl="" kratos_tar=""
   local kratos_sha_file="${REPO_DIR}/install/kratos.sha256"
   local kratos_url="https://github.com/ory/kratos/releases/download/v${kratos_version}/kratos_${kratos_version}-linux_64bit.tar.gz"
 
@@ -18891,11 +19646,18 @@ install_kratos() {
   # on this fall-through).
   if [[ "${_kratos_skip_binary:-0}" != "1" ]]; then
     _log "downloading Kratos $kratos_version from GitHub"
+    # The download and the extract both go into a private temp dir (mktemp -d,
+    # 0700 root): /tmp is shared with the hosting accounts, and the binary
+    # unpacked there is installed as root.
+    kratos_dl="$(mktemp -d /tmp/jabali-kratos.XXXXXXXX)" || _die "could not create a temporary directory for the Kratos download"
+    kratos_tar="${kratos_dl}/kratos_${kratos_version}-linux_64bit.tar.gz"
     if ! curl_ipv4_retry -fsSL "$kratos_url" -o "$kratos_tar"; then
+      rm -rf "$kratos_dl"
       _die "failed to download Kratos from $kratos_url"
     fi
 
     if [[ ! -f "$kratos_sha_file" ]]; then
+      rm -rf "$kratos_dl"
       _die "Kratos SHA-256 checksum file not found at $kratos_sha_file"
     fi
 
@@ -18907,16 +19669,21 @@ install_kratos() {
     local actual_sha
     actual_sha="$(sha256sum "$kratos_tar" | awk '{print $1}')"
     if [[ -z "$expected_sha" ]]; then
+      rm -rf "$kratos_dl"
       _die "no checksum line found in $kratos_sha_file (comments only?)"
     fi
     if [[ "$expected_sha" != "$actual_sha" ]]; then
+      rm -rf "$kratos_dl"
       _die "Kratos SHA-256 mismatch. Expected: $expected_sha, got: $actual_sha"
     fi
 
     # Extract + install binary.
-    tar -xzf "$kratos_tar" -C /tmp/
-    install -m 0755 -o root -g root /tmp/kratos "$kratos_binary"
-    rm -f "$kratos_tar" /tmp/kratos
+    if ! tar -xzf "$kratos_tar" -C "$kratos_dl" \
+      || ! install -m 0755 -o root -g root "${kratos_dl}/kratos" "$kratos_binary"; then
+      rm -rf "$kratos_dl"
+      _die "could not unpack and install the Kratos $kratos_version binary"
+    fi
+    rm -rf "$kratos_dl"
 
     _ok "Kratos binary installed at $kratos_binary"
   fi
@@ -19065,7 +19832,8 @@ install_kratos() {
   if [[ -d /sys/kernel/security/apparmor ]] && command -v aa-exec >/dev/null 2>&1; then
     _kratos_migrate_cmd=(aa-exec -p unconfined -- "${_kratos_migrate_cmd[@]}")
   fi
-  local kratos_migrate_log="/tmp/jabali-kratos-migrate.$$.log"
+  local kratos_migrate_log
+  kratos_migrate_log="$(mktemp /tmp/jabali-kratos-migrate.XXXXXXXX.log)" || _die "could not create a temporary file for the Kratos migration log"
   if ! "${_kratos_migrate_cmd[@]}" >"$kratos_migrate_log" 2>&1; then
     _err "Kratos database migrations failed — full output:"
     cat "$kratos_migrate_log" >&2
@@ -19128,13 +19896,14 @@ install_kratos() {
   fi
 
   # M25 Step 2+3 verification: both endpoints must be Unix sockets at
-  # /run/jabali-kratos/{admin,public}.sock with mode 0660 jabali:jabali-sockets,
+  # /run/jabali-kratos/{admin,public}.sock owned jabali:jabali-sockets (admin
+  # mode 0600 = owner-only, public mode 0660),
   # AND the legacy TCP listeners on 4433 + 4434 must be gone. The
   # verify_socket_perms + verify_no_all_interface_binds helpers were sourced
   # from install/scripts/socket-helpers.sh at the top of main(). If any
   # check fails the installer aborts loudly so the operator doesn't
   # discover a 502 from panel-api → Kratos in production.
-  if ! verify_socket_perms /run/jabali-kratos/admin.sock jabali jabali-sockets 660; then
+  if ! verify_socket_perms /run/jabali-kratos/admin.sock jabali jabali-sockets 600; then
     _die "Kratos admin socket has wrong perms — see message above"
   fi
   if ! verify_socket_perms /run/jabali-kratos/public.sock jabali jabali-sockets 660; then
@@ -19659,15 +20428,19 @@ install_cloudflare_realip() {
   cf_v4="$(curl -fsSL --max-time 10 https://www.cloudflare.com/ips-v4 2>/dev/null || true)"
   cf_v6="$(curl -fsSL --max-time 10 https://www.cloudflare.com/ips-v6 2>/dev/null || true)"
 
-  # Hard-coded fallback — current as of 2026-Q2. Used if both fetches
-  # failed (offline install / CF outage). Operator can re-run
-  # `jabali update` later to pull the live list.
+  # Hard-coded fallback — current as of 2026-Q2. Used if a fetch failed
+  # (offline install / CF outage), or when the lists are unusable and no
+  # file exists yet. Operator can re-run `jabali update` later to pull the
+  # live list.
+  local fb_v4 fb_v6 conf_file=/etc/nginx/conf.d/jabali-cloudflare-realip.conf
+  fb_v4=$'173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22'
+  fb_v6=$'2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32'
   if [[ -z "$cf_v4" ]]; then
-    cf_v4=$'173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22'
+    cf_v4="$fb_v4"
     _warn "cloudflare ips-v4 fetch failed; using 2026-Q2 fallback ranges"
   fi
   if [[ -z "$cf_v6" ]]; then
-    cf_v6=$'2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32'
+    cf_v6="$fb_v6"
     _warn "cloudflare ips-v6 fetch failed; using 2026-Q2 fallback ranges"
   fi
 
@@ -19691,13 +20464,19 @@ install_cloudflare_realip() {
   v4_count="$(printf '%s\n' "$cf_v4_clean" | grep -c . || true)"
   v6_count="$(printf '%s\n' "$cf_v6_clean" | grep -c . || true)"
   if [[ "$v4_count" -lt 5 || "$v6_count" -lt 3 ]]; then
-    _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — keeping the existing real-IP config"
-    return 0
+    if [[ -f "$conf_file" ]]; then
+      _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — keeping the existing real-IP config"
+      return 0
+    fi
+    # Fresh install: no file to keep, and none would leave every proxied
+    # visitor attributed to the edge IP. The built-in ranges are trusted text.
+    _warn "cloudflare ranges look wrong after validation (v4=$v4_count v6=$v6_count) — using the built-in fallback ranges"
+    cf_v4_clean="$fb_v4"
+    cf_v6_clean="$fb_v6"
   fi
   cf_v4="$cf_v4_clean"
   cf_v6="$cf_v6_clean"
 
-  local conf_file=/etc/nginx/conf.d/jabali-cloudflare-realip.conf
   local tmp
   tmp="$(mktemp --tmpdir jabali-cf-realip.XXXXXX)"
   {
@@ -20043,13 +20822,14 @@ provision_new_software() {
   # the new binary; from then on unattended-upgrades and the apt hook keep
   # PHP and the other vendor packages current (CVE-2026-109618 /
   # CVE-2026-109619 were fixed in the October 21 PHP releases).
+  install_run_php_apt_hook
+  install_run_php_tmpfiles
   ensure_security_updates 1
   ensure_security_feed_timer
   ensure_node_runtime_timer
   # Also on UPDATE, not just fresh install: `jabali update` runs this trimmed
   # path, not main(), so wiring the call only into main() left every EXISTING
-  # host — the ones that have been downloading to predictable /tmp paths for
-  # months — without the protection. Caught on the testserver deploy: the
+  # host without the protection. Caught on the testserver deploy: the
   # function was present in install.sh and had simply never run.
   ensure_tmp_hardening
 
@@ -20097,6 +20877,12 @@ provision_new_software() {
   # that only ever update (install_sftp_sshd_config runs on fresh install only),
   # so an existing tenant key can't tunnel into loopback-only services.
   ensure_ssh_forwarding_lockdown
+  # sshd refuses members of jabali-ssh-deny (suspended tenants, subaccount
+  # aliases without an SFTP block); carry the drop-in to update-only hosts.
+  ensure_ssh_deny_group
+  # The SFTP drop-in gained AllowStreamLocalForwarding no; install_sftp_sshd_config
+  # runs on fresh install only.
+  ensure_sftp_sshd_dropin
 
   # JAB-357: strip the broad `jabali` group from the Stalwart mail server on
   # already-installed hosts (install_stalwart runs on fresh install only). The
@@ -20216,13 +21002,33 @@ provision_new_software() {
   # per-user FPM socket (#430); if it is missing the ACL never lands and
   # nginx gets "connect() ... failed (13: Permission denied)" on the socket.
   if [[ -d "$REPO_DIR/install/systemd" ]]; then
+    # Reload the shipped AppArmor profiles first: the new fpm-exec may read a
+    # path only the new jabali-fpm-app profile allows, and a pool master that
+    # starts before install_apparmor runs (below) would run it under the old
+    # profile. Keeps each profile's mode.
+    if declare -f apply_apparmor_profiles >/dev/null 2>&1; then
+      apply_apparmor_profiles 0 || _warn "provision: AppArmor profiles not reloaded before the FPM helpers"
+    fi
     install -d -m 0755 /usr/local/libexec/jabali
     local _h
-    for _h in fpm-pre-start fpm-exec fpm-post-start cron-precheck; do
+    for _h in fpm-pre-start fpm-exec fpm-post-start fpm-sockdir fpm-listen-fds cron-precheck; do
       if [[ -f "$REPO_DIR/install/systemd/$_h" ]]; then
         install -m 0755 "$REPO_DIR/install/systemd/$_h" "/usr/local/libexec/jabali/$_h"
       fi
     done
+    # The FPM template units, with the helpers above: the phpMyAdmin pool
+    # (below) and the new agent move each pool's sockets to
+    # jabali-fpm@<pool>.socket, which runs fpm-sockdir, and the service's
+    # stop settings go with it. update.go's unit sync copies them again later.
+    local _u _units=0
+    for _u in jabali-fpm@.service jabali-fpm@.socket; do
+      if [[ -f "$REPO_DIR/install/systemd/$_u" ]] && ! cmp -s "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u"; then
+        install -m 0644 "$REPO_DIR/install/systemd/$_u" "/etc/systemd/system/$_u" && _units=1
+      fi
+    done
+    if ((_units)); then
+      systemctl daemon-reload 2>/dev/null || _warn "provision: systemctl daemon-reload failed after the FPM template units changed"
+    fi
   fi
 
   # GH#111: install_php / install_phpmyadmin* run only in fresh-install
@@ -20250,12 +21056,28 @@ provision_new_software() {
         || _warn "provision: php${_pv} package install had issues"
     done
     declare -f install_php >/dev/null 2>&1 && install_php
+    # Versions installed just above have a tmpfiles entry now.
+    install_run_php_tmpfiles
     # Order matters (GH #217): phpMyAdmin must extract to
     # /opt/phpmyadmin/current BEFORE its FPM pool starts, else the pool's
     # chdir target is missing. The pool is also self-gating on that dir.
     install_phpmyadmin
     declare -f install_phpmyadmin_fpm_pool >/dev/null 2>&1 && install_phpmyadmin_fpm_pool
+    # Adminer sign-on plugin + nginx snippet reach existing servers here.
+    declare -f converge_adminer_plugin >/dev/null 2>&1 && converge_adminer_plugin
+    # Old phpMyAdmin session files in the host /tmp. /tmp is sticky, so only
+    # www-data or root can rename or remove them, and -type f never matches a link.
+    find /tmp -maxdepth 1 -type f -name 'sess_*' -user www-data -delete 2>/dev/null || true
   fi
+
+  # Root-owned code for the rest of the www-data admin pool; install_adminer
+  # runs only from main(), so existing hosts get its permissions here.
+  converge_adminer_docroot_perms
+  # `jabali update` sources install.sh without the installer's prompts, so the
+  # hostname comes from the server_settings row (subshell: other JABALI_SRV_*
+  # stay unset here; a non-hostname value is ignored, it becomes a path).
+  _pns_host="${JABALI_SRV_HOSTNAME:-$(reconstruct_server_env_from_db; printf '%s' "${JABALI_SRV_HOSTNAME:-}")}"
+  [[ "$_pns_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] && converge_hostname_docroot_perms "/var/www/${_pns_host}"
 
   # GH#114: if /etc/nginx/conf.d/jabali-bulwark-upstream.conf goes missing
   # (an update dropped it), the per-domain *-mail.conf vhosts proxy_pass to
@@ -20492,6 +21314,7 @@ EOF
   # host. install_crowdsec_nginx_bouncer runs when the security module is
   # installed, not on update.
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
 
   # Cloudflare real-IP rewrite. Without this, every CF-fronted hit logs
   # the proxy IP (172.6x.x.x, etc) as the client — breaks per-IP rate
@@ -20698,6 +21521,12 @@ EOF
     tune_mariadb_for_ram
   fi
 
+  # max_connections for the per-account database connection limits, with
+  # no restart. Non-fatal.
+  if declare -f ensure_mariadb_max_connections >/dev/null 2>&1 && command -v mariadb >/dev/null 2>&1; then
+    ensure_mariadb_max_connections || true
+  fi
+
   # Stalwart memory bounds (JAB-216) — self-heal on every update so hosts
   # installed before this existed stop running an unbounded mail server. This
   # is the fix for a real wedge, so existing fleets are exactly who needs it.
@@ -20854,9 +21683,8 @@ main() {
   # Set the system hostname up front so every downstream step (certs, mail,
   # DNS, panel identity) uses it.
   apply_system_hostname
-  # Before ANY download lands in /tmp (Go toolchain, wp-cli, phpMyAdmin,
-  # Kratos, Stalwart): make sure the kernel refuses to follow a symlink an
-  # unprivileged user planted at one of those predictable root-owned paths.
+  # Before any download: the kernel's /tmp link protections, a second layer
+  # under the private temp dirs the downloads use.
   ensure_tmp_hardening
   # Swap MUST land before install_base_packages — apt + CrowdSec hub
   # downloads + npm ci all pull 100MB+ into RAM, OOM-killing each
@@ -20906,6 +21734,7 @@ main() {
   provision_mariadb
   install_mariadb_skip_networking
   tune_mariadb_for_ram
+  ensure_mariadb_max_connections || true   # no restart, non-fatal
   install_php_opcache_tuning   # #597: opcache defaults for multi-tenant WP
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
   # ensure_security_updates, ensure_security_feed_timer and
@@ -20994,6 +21823,9 @@ main() {
   run_if_module security install_malware_stack
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
+  install_run_php_apt_hook  # /run/php root-owned again after every apt run
+  install_run_php_tmpfiles  # ... and after a php-fpm package applies its tmpfiles entry
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
   ensure_security_feed_timer  # hourly security advisory check
   ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
@@ -21062,6 +21894,7 @@ main() {
   # JAB-352: disable SSH forwarding for hosting users so a tenant key can't
   # tunnel into loopback-only services.
   ensure_ssh_forwarding_lockdown
+  ensure_ssh_deny_group
   install_ssh_sandbox
   build_default_nspawn_image
   install_nginx_default_vhost
@@ -21082,6 +21915,14 @@ main() {
   # default vhost are already in place; runs BEFORE write_systemd_unit so
   # nginx -t doesn't have to wait on panel-api startup.
   install_nginx_panel_vhost
+  # Cloudflare real-IP rewrite. Once the nginx config is complete so the
+  # `nginx -t` inside it passes (it removes its file when the test fails and
+  # none existed). Before this ran only from `jabali update`, so a host that
+  # was installed and never updated logged every proxied visitor as the
+  # Cloudflare edge IP.
+  if declare -f install_cloudflare_realip >/dev/null 2>&1; then
+    install_cloudflare_realip
+  fi
   write_agent_systemd_unit
   install_wp_purge_spool
   write_systemd_unit
@@ -21299,8 +22140,14 @@ EOF
     systemctl disable "$svc" 2>/dev/null || true
   done
 
-  # All jabali-fpm@<user>.service instances (per-user slices).
+  # All jabali-fpm@<user>.service instances (per-user slices), after the pool
+  # sockets systemd holds for them: traffic on a socket whose service is
+  # stopped would start the service again.
   local unit
+  while read -r unit; do
+    [[ -n "$unit" ]] || continue
+    systemctl stop "$unit" 2>/dev/null || true
+  done < <(systemctl list-units --type=socket --all --no-legend 'jabali-fpm@*.socket' 'jabali-fpm-site-*.socket' 2>/dev/null | awk '{print $1}')
   while read -r unit; do
     [[ -n "$unit" ]] || continue
     systemctl stop    "$unit" 2>/dev/null || true
@@ -21317,6 +22164,8 @@ EOF
   rm -f  /etc/systemd/system/jabali-sso-reaper.service
   rm -f  /etc/systemd/system/jabali-sso-reaper.timer
   rm -f  /etc/systemd/system/jabali-fpm@.service
+  rm -f  /etc/systemd/system/jabali-fpm@.socket
+  rm -f  /etc/systemd/system/jabali-fpm-site-*.socket
   rm -f  /etc/systemd/system/jabali.slice
   rm -f  /etc/systemd/system/jabali-user.slice
   rm -rf /etc/systemd/system/jabali-fpm@*
@@ -21457,6 +22306,11 @@ RESOLV
   rm -f  /etc/apt/apt.conf.d/52jabali-security-updates
   rm -f  /etc/apt/apt.conf.d/99jabali-service-refresh
   rm -f  /usr/local/sbin/jabali-service-refresh
+  rm -f  /etc/apt/apt.conf.d/90jabali-run-php
+  local _tf
+  for _tf in /etc/tmpfiles.d/php*-fpm.conf; do
+    [[ -f "$_tf" ]] && grep -q '^# Managed by jabali\.' "$_tf" && rm -f "$_tf"
+  done
   rm -f  /etc/apt/sources.list.d/crowdsec.list
   rm -f  /etc/apt/keyrings/crowdsec.gpg
   rm -f  /etc/sysctl.d/60-jabali-malware.conf

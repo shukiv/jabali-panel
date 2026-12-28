@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -27,8 +28,9 @@ import (
 //	    - RemoveInBandRuleByName("crowdsecurity/vpatch-…")
 //
 // These entries therefore render into jabali-appsec.yaml (Render, via
-// Opts.RuleExclusions), not into the operator before-plugin. The same scope
-// rules hold: one host, one path prefix, one rule.
+// Opts.RuleExclusions), and only their rest_route body guard goes in the
+// operator before-plugin. The same scope rules hold:
+// one host, one path prefix, one rule.
 //
 // jabali-appsec.yaml has more than one writer: `jabali appsec render-config`
 // (from the database) and the agent (operator apply, geoblock, bot detection;
@@ -112,6 +114,12 @@ func sortedExclusions(list []Exclusion) []Exclusion {
 	return sorted
 }
 
+// Match the raw query because req.URL.Query() drops pairs with invalid escapes
+// that PHP keeps. PHP reads these names as rest_route after skipping leading
+// spaces (+ or %20) and treating a dot, space or "[" as "_". Each letter
+// can be literal or percent-escaped.
+const namedRestRouteRawQuery = `(?i)(^|&)([+]|%20)*(r|%72)(e|%65)(s|%73)(t|%74)([_. +[]|%5f|%2e|%20|%5b)(r|%72)(o|%6f)(u|%75)(t|%74)(e|%65)`
+
 // RenderRuleExclusions returns the pre_eval entries for the exclusions in list
 // that name an AppSec rule, without the `pre_eval:` key (Render owns it, since
 // the geoblock entry shares the list). "" when there are none.
@@ -129,7 +137,7 @@ func sortedExclusions(list []Exclusion) []Exclusion {
 // "/excluded/%2e%2e/other" here) does not match either, as TraversalGuard
 // refuses it for the CRS-id exclusions. Any other "%" left, as in a file named
 // "50%off.pdf", still matches.
-func RenderRuleExclusions(list []Exclusion) string {
+func RenderRuleExclusions(list []Exclusion, vhostNames map[string][]string) string {
 	sorted := sortedExclusions(RuleNameExclusions(list))
 	if len(sorted) == 0 {
 		return ""
@@ -156,12 +164,59 @@ func RenderRuleExclusions(list []Exclusion) string {
 		if note := strings.TrimSpace(e.Note); note != "" {
 			fmt.Fprintf(&b, " # %s\n", note)
 		}
-		filter := `IsInBand == true && req.Host == "` + host + `" && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
+		filter := `IsInBand == true && req.Host == "` + host + `" && ` + vhostExpr(vhostSet(host, vhostNames)) + ` && req.URL.Host == "" && req.URL.Path startsWith "` + uri +
 			`" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")`
+		if uri != "/" {
+			filter += ` && !(req.URL.RawQuery matches "` + namedRestRouteRawQuery + `")`
+		}
 		b.WriteString(" - filter: '" + strings.ReplaceAll(filter, "'", "''") + "'\n")
 		b.WriteString("   apply:\n")
 		b.WriteString(`    - RemoveInBandRuleByName("` + strings.TrimSpace(e.RuleID) + `")` + "\n")
 		rendered++
+	}
+	return b.String()
+}
+
+// OperatorNamedRestRouteGuardIDBase starts the block below the CRS body guards.
+const OperatorNamedRestRouteGuardIDBase = 9595000
+
+// RenderNamedRestRouteCompanions denies a body rest_route once per distinct
+// path scope where a named rule can be removed in pre_eval.
+func RenderNamedRestRouteCompanions(list []Exclusion) string {
+	type scope struct{ host, uri string }
+	var scopes []scope
+	for _, e := range RuleNameExclusions(list) {
+		if ValidateExclusion(e) != nil {
+			continue
+		}
+		s := scopeOf(e)
+		if s.uri != "/" {
+			scopes = append(scopes, scope{s.host, s.uri})
+		}
+	}
+	if len(scopes) == 0 {
+		return ""
+	}
+	sort.Slice(scopes, func(i, j int) bool {
+		if scopes[i].host != scopes[j].host {
+			return scopes[i].host < scopes[j].host
+		}
+		return scopes[i].uri < scopes[j].uri
+	})
+	scopes = slices.Compact(scopes)
+
+	var b strings.Builder
+	b.WriteString("#\n# ---- rest_route body guards for exclusions by rule name ----\n")
+	b.WriteString("# The pre_eval hook checks the query. These phase-2 rules check the body.\n")
+	for i, s := range scopes {
+		if i >= maxOperatorExclusions {
+			fmt.Fprintf(&b, "# !! %d further body guard(s) NOT rendered — limit of %d reached.\n",
+				len(scopes)-i, maxOperatorExclusions)
+			break
+		}
+		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,%s\"\n", s.host, OperatorNamedRestRouteGuardIDBase+i, restRouteDenyActions)
+		fmt.Fprintf(&b, "    SecRule REQUEST_URI \"@beginsWith %s\" \"t:none,chain\"\n", s.uri)
+		fmt.Fprintf(&b, "    SecRule &ARGS_POST:%s \"@gt 0\" \"t:none\"\n", restRouteSelector)
 	}
 	return b.String()
 }
@@ -241,6 +296,12 @@ func PanelHostFromConfig(body string) (host string, scoped bool) {
 		if strings.HasPrefix(line, pathOnly) {
 			return "", false
 		}
+		// Path-only form with the ".." guard: no host clause anywhere.
+		if strings.HasPrefix(line, prefix) && strings.HasSuffix(line, noDotDotPath) && !strings.Contains(line, "req.Host") {
+			return "", false
+		}
+		// The guard sits inside the scope's parentheses when a host is set.
+		line = strings.Replace(line, "- filter: ((req.URL.Path", "- filter: (req.URL.Path", 1)
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
@@ -254,6 +315,9 @@ func PanelHostFromConfig(body string) (host string, scoped bool) {
 			h = first[1 : len(first)-1]
 		} else if i := strings.LastIndex(line, hostExpr); i >= 0 && strings.HasSuffix(line, `"`) {
 			h = strings.TrimSuffix(line[i+len(hostExpr):], `"`)
+		} else if !strings.Contains(line, "req.Host") && strings.HasSuffix(line, ")") {
+			// path-only with Block Country: `(<paths>) && !(<geo>)`.
+			return "", false
 		} else {
 			return "", true
 		}

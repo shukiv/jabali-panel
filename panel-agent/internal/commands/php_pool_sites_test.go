@@ -208,29 +208,6 @@ func TestPoolApplyRejectsBadSiteID(t *testing.T) {
 	}
 }
 
-func TestPruneSiteSockets(t *testing.T) {
-	dir := t.TempDir()
-	keep := filepath.Join(dir, "s-01arz3ndektsv4rrffq69g5fav.sock")
-	stale := filepath.Join(dir, "s-01bx5zzkbkactav9wevgemmvry.sock")
-	account := filepath.Join(dir, "fpm.sock")
-	for _, p := range []string{keep, stale, account} {
-		if err := os.WriteFile(p, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	pruneSiteSockets(dir, []string{keep})
-
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Errorf("stale site socket must be removed, stat err=%v", err)
-	}
-	for _, p := range []string{keep, account} {
-		if _, err := os.Stat(p); err != nil {
-			t.Errorf("%s must survive pruning: %v", filepath.Base(p), err)
-		}
-	}
-}
-
 // writeTestVhost writes a vhost that passes PHP to socket and points
 // nginxSitesDir at it for the test.
 func writeTestVhost(t *testing.T, domain, socket string) {

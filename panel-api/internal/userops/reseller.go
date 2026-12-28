@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -176,10 +177,31 @@ func SetResellerPackages(ctx context.Context, d Deps, reseller *models.User, pac
 	return d.Resellers.SetAllowedPackages(ctx, reseller.ID, packageIDs)
 }
 
+// noticeOwnerChange tells a customer its API tokens were revoked because its
+// owner changed. The repository revoked them in the owner-change transaction;
+// a failed notice only costs the message, so it is logged, not returned.
+func noticeOwnerChange(ctx context.Context, d Deps, customer *models.User) {
+	if d.Notify == nil {
+		return
+	}
+	_, err := d.Notify.Publish(ctx, notifications.Envelope{
+		EventKind: "account.api_tokens.revoked",
+		Severity:  "warning",
+		Title:     "API tokens revoked",
+		Body:      "Your API tokens were revoked because your account changed owner. Create new ones in API tokens.",
+		Deeplink:  "/jabali-panel/api-tokens",
+		UserID:    customer.ID,
+	})
+	if err != nil && d.Log != nil {
+		d.Log.Warn("owner change notice failed", "user_id", customer.ID, "err", err)
+	}
+}
+
 func AttachCustomer(ctx context.Context, d Deps, reseller, customer *models.User) error {
 	if reseller == nil || customer == nil || d.Resellers == nil {
 		return ErrDeps
 	}
+	alreadyOwned := customer.ParentUserID != nil && *customer.ParentUserID == reseller.ID
 	err := d.Resellers.AttachCustomer(ctx, reseller.ID, customer.ID)
 	switch {
 	case errors.Is(err, repository.ErrCustomerNeedsPackage):
@@ -191,6 +213,9 @@ func AttachCustomer(ctx context.Context, d Deps, reseller, customer *models.User
 	case err != nil:
 		return fmt.Errorf("attach %s to %s: %w", usernameOf(customer), usernameOf(reseller), err)
 	default:
+		if !alreadyOwned {
+			noticeOwnerChange(ctx, d, customer)
+		}
 		return nil
 	}
 }
@@ -219,6 +244,7 @@ func DetachCustomer(ctx context.Context, d Deps, customer *models.User) error {
 		}
 		return fmt.Errorf("detach %s from reseller: %w", usernameOf(customer), err)
 	}
+	noticeOwnerChange(ctx, d, customer)
 	return nil
 }
 

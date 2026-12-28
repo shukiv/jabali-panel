@@ -139,3 +139,66 @@ func TestChownTree_RootMustBeUnderTheAnchor(t *testing.T) {
 		t.Error("a root outside the anchor was accepted")
 	}
 }
+
+func TestRemapOwnerTree_RemapsPerEntryWithoutFollowingLinks(t *testing.T) {
+	own := os.Getgid()
+	// A supplementary group makes the change visible. A sandbox can map it to
+	// an id the kernel rejects: then the walk is checked by its count only,
+	// remapping to the user's own group.
+	g := own
+	if gids, _ := os.Getgroups(); len(gids) > 0 {
+		probe := filepath.Join(t.TempDir(), "probe")
+		write(t, probe)
+		for _, c := range gids {
+			if c != own && os.Chown(probe, -1, c) == nil {
+				g = c
+				break
+			}
+		}
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "etc")
+	keep := filepath.Join(root, "keep.conf")
+	move := filepath.Join(root, "sub", "move.conf")
+	write(t, keep)
+	write(t, move)
+	outDir, outFile := outsideTree(t)
+	if err := os.Symlink(outDir, filepath.Join(root, "dir-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outFile, filepath.Join(root, "sub", "file-link")); err != nil {
+		t.Fatal(err)
+	}
+	// Everything starts in the test user's own group; only the entries the
+	// callback is told about by gid get the other one, so the count and the
+	// per-entry choice are both visible.
+	n, err := RemapOwnerTree(home, root, func(uid, gid int) (int, int) {
+		if gid != own {
+			return -1, -1
+		}
+		return -1, g
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root, sub, keep.conf, move.conf, and the two links themselves.
+	if n != 6 {
+		t.Errorf("changed %d entries, want 6", n)
+	}
+	for _, p := range []string{root, keep, move} {
+		if got := gidOf(t, p); got != g {
+			t.Errorf("%s: gid %d, want %d", p, got, g)
+		}
+	}
+	for _, p := range []string{outDir, outFile} {
+		if got := gidOf(t, p); got != own {
+			t.Errorf("%s outside the tree was changed through a link: gid %d", p, got)
+		}
+	}
+}
+
+func TestRemapOwnerTree_RootMustBeUnderTheAnchor(t *testing.T) {
+	if _, err := RemapOwnerTree(t.TempDir(), t.TempDir(), func(int, int) (int, int) { return -1, -1 }); err == nil {
+		t.Error("a root outside the anchor was accepted")
+	}
+}

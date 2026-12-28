@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 )
 
@@ -17,7 +18,7 @@ func wholeHomeSnapshot(s *backup.Snapshot) error {
 		return errNotWholeHomeSnapshot
 	}
 	p := s.Paths[0]
-	if filepath.Clean(p) != p || filepath.Dir(p) != "/home" || !backupUsernameRE.MatchString(filepath.Base(p)) {
+	if filepath.Clean(p) != p || filepath.Dir(p) != "/home" || !agentwire.IsAccountUsername(filepath.Base(p)) {
 		return errNotWholeHomeSnapshot
 	}
 	return nil

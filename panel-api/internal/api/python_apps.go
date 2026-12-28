@@ -22,6 +22,7 @@ import (
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nginxrules"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nodeversions"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -450,6 +451,13 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 			c.JSON(http.StatusBadRequest, gin.H{"error": "app_root_outside_home", "detail": "app directory must be under your home"})
 			return
 		}
+
+		// The app directory is later written into the vhost as an alias target
+		// (static/media split), so it must not carry nginx syntax.
+		if err := nginxrules.ValidAliasTarget(req.AppRoot + "/"); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_app_root", "detail": invalidAppRootDetail})
+			return
+		}
 	}
 
 	// Package entitlement + per-user quota (Gitea #491). Mirrors the tenant
@@ -778,6 +786,12 @@ func (h *pythonAppHandler) putStatic(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
+	for _, split := range [][2]string{{req.StaticURL, req.StaticRoot}, {req.MediaURL, req.MediaRoot}} {
+		if split[0] != "" && split[1] != "" && nginxrules.ValidAliasTarget(aliasTargetFor(app, split[1])) != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_app_root", "detail": invalidAppRootDetail})
+			return
+		}
+	}
 	app.StaticURL, app.StaticRoot = req.StaticURL, req.StaticRoot
 	app.MediaURL, app.MediaRoot = req.MediaURL, req.MediaRoot
 	if err := h.cfg.Apps.Update(ctx, app); err != nil {
@@ -808,6 +822,13 @@ func (h *pythonAppHandler) attachProxyRule(ctx context.Context, domain *models.D
 		}
 		rules = append(rules, rule)
 	}
+	upsertAlias := func(typ, loc, alias string) {
+		if err := nginxrules.ValidAliasTarget(alias); err != nil {
+			slog.Error("python apps: alias rule not attached", "domain", domain.Name, "type", typ, "reason", err.Error())
+			return
+		}
+		upsert(models.NginxRule{Type: typ, Path: loc, Target: alias})
+	}
 	ws := true
 	upsert(models.NginxRule{Type: "proxy_pass", Path: app.BaseURI, Target: proxyTargetFor(app), Websocket: &ws})
 	// Static split (GH #878): serve <base><static_url> from
@@ -815,18 +836,24 @@ func (h *pythonAppHandler) attachProxyRule(ctx context.Context, domain *models.D
 	// (=base_uri), so the location is base_uri + static_url.
 	if app.StaticURL != "" && app.StaticRoot != "" {
 		loc := strings.TrimSuffix(app.BaseURI, "/") + app.StaticURL
-		alias := strings.TrimSuffix(app.AppRoot, "/") + "/" + strings.Trim(app.StaticRoot, "/") + "/"
-		upsert(models.NginxRule{Type: "static_alias", Path: loc, Target: alias})
+		upsertAlias("static_alias", loc, aliasTargetFor(app, app.StaticRoot))
 	}
 	// Media split (GH #878): same, but rendered as media_alias (short cache —
 	// user uploads can change at a URL, unlike immutable static assets).
 	if app.MediaURL != "" && app.MediaRoot != "" {
 		loc := strings.TrimSuffix(app.BaseURI, "/") + app.MediaURL
-		alias := strings.TrimSuffix(app.AppRoot, "/") + "/" + strings.Trim(app.MediaRoot, "/") + "/"
-		upsert(models.NginxRule{Type: "media_alias", Path: loc, Target: alias})
+		upsertAlias("media_alias", loc, aliasTargetFor(app, app.MediaRoot))
 	}
 	domain.NginxRules = rules
 	_ = h.cfg.Domains.Update(ctx, domain)
+}
+
+const invalidAppRootDetail = "app directory may not contain spaces, quotes, $, #, \\, ; or braces"
+
+// aliasTargetFor is the nginx alias target for one of the app's static or
+// media roots.
+func aliasTargetFor(app *models.PythonApp, root string) string {
+	return strings.TrimSuffix(app.AppRoot, "/") + "/" + strings.Trim(root, "/") + "/"
 }
 
 // dropStaticRules removes (in memory) every static_alias rule pointing into

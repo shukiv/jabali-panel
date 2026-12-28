@@ -64,6 +64,22 @@ func (h *domainHandler) rename(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_name", "message": verr.Error()})
 		return
 	}
+	if terr := domainops.CheckTeardownPending(ctx, h.cfg.DomainTeardowns, newName); terr != nil {
+		if errors.Is(terr, domainops.ErrTeardownPending) {
+			body := gin.H{"error": "domain_teardown_pending", "message": domainops.TeardownPendingMessage}
+			if authz.CanManageServer(authz.FromClaims(claims)) {
+				var pending *domainops.TeardownPendingError
+				if errors.As(terr, &pending) {
+					body["attempts"] = pending.Attempts
+					body["last_error"] = pending.LastError
+				}
+			}
+			c.JSON(http.StatusConflict, body)
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db_teardown_lookup", "message": "could not verify whether the previous domain has finished removing"})
+		return
+	}
 	// GH #1625: a rename assigns a new domains.name too, so it must run the same
 	// cross-tenant hijack guard create does — the new name must not claim a
 	// server_name already held by another domain's web-domain alias. (The
@@ -82,6 +98,14 @@ func (h *domainHandler) rename(c *gin.Context) {
 		return
 	} else if clash {
 		c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_mail_hostname", "message": "the name conflicts with the panel's hostname or mail hostname"})
+		return
+	}
+	// A shared certificate's lineage name is reserved too. Fail CLOSED.
+	if clash, cerr := domainops.SharedCertLineageCollision(ctx, h.cfg.SharedCerts, newName); cerr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db_shared_cert_lookup", "message": "could not verify the domain name against the server certificates"})
+		return
+	} else if clash {
+		c.JSON(http.StatusConflict, gin.H{"error": "domain_conflicts_server_certificate", "message": "this name is reserved by a server certificate"})
 		return
 	}
 	// GH #1789: an in-place rename to a subdomain of (or a parent over) another
@@ -188,7 +212,12 @@ func (h *domainHandler) rename(c *gin.Context) {
 		restoreOwnership()
 		var re *userops.RenameError
 		if errors.As(err, &re) {
-			c.JSON(renameHTTPStatus(re.Code), gin.H{"error": re.Code, "message": re.Message})
+			body := gin.H{"error": re.Code, "message": re.Message}
+			if authz.CanManageServer(authz.FromClaims(claims)) && re.Attempts != nil {
+				body["attempts"] = *re.Attempts
+				body["last_error"] = re.LastError
+			}
+			c.JSON(renameHTTPStatus(re.Code), body)
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -225,7 +254,7 @@ func renameHTTPStatus(code string) int {
 	switch code {
 	case "invalid_name", "noop", "custom_docroot", "ambiguous_docroot":
 		return http.StatusBadRequest
-	case "mail_domain_conflict", "panel_primary", "web_disabled", "rename_requires_proven_name",
+	case "mail_domain_conflict", "domain_teardown_pending", "panel_primary", "web_disabled", "rename_requires_proven_name",
 		"ssl_custom_cert", "name_taken", "owner_unprovisioned", "owner_unresolved",
 		"ftp_subaccounts":
 		return http.StatusConflict
@@ -233,6 +262,8 @@ func renameHTTPStatus(code string) int {
 		return http.StatusNotFound
 	case "unavailable", "ftp_check_failed":
 		return http.StatusServiceUnavailable
+	case "teardown_lookup_failed":
+		return http.StatusInternalServerError
 	default: // persist_failed, move_failed, lookup_failed
 		return http.StatusInternalServerError
 	}

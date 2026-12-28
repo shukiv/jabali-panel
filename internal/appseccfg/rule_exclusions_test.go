@@ -1,9 +1,11 @@
 package appseccfg
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -87,18 +89,103 @@ func TestValidateExclusion_RuleNameStillNeedsScope(t *testing.T) {
 	}
 }
 
-// Named entries never reach the before-plugin: ctl:ruleRemoveById cannot turn
-// a virtual patch off, and a name there would be a seclang error.
-func TestRenderOperatorBeforeFile_LeavesNamedEntriesOut(t *testing.T) {
-	if got := RenderOperatorBeforeFile([]Exclusion{namedExclusion()}, nil); got != "" {
-		t.Errorf("named-only list must leave no before-plugin file, got:\n%s", got)
+const wantNamedRestRouteGuard = ` && !(req.URL.RawQuery matches "(?i)(^|&)([+]|%20)*(r|%72)(e|%65)(s|%73)(t|%74)([_. +[]|%5f|%2e|%20|%5b)(r|%72)(o|%6f)(u|%75)(t|%74)(e|%65)")`
+
+func TestRenderRuleExclusions_RestRouteGuard(t *testing.T) {
+	for _, prefix := range []string{"/wp-json/x/", "/"} {
+		e := Exclusion{Host: "h", URIPrefix: prefix, RuleID: "crowdsecurity/generic-x"}
+		d := parseAppsec(t, "pre_eval:\n"+RenderRuleExclusions([]Exclusion{e}, nil))
+		if len(d.PreEval) != 1 {
+			t.Fatalf("%s: want one filter, got %d", prefix, len(d.PreEval))
+		}
+		filter := d.PreEval[0].Filter
+		if prefix == "/" {
+			if strings.Contains(filter, "RawQuery") {
+				t.Errorf("whole-host filter checks the query: %s", filter)
+			}
+		} else if !strings.HasSuffix(filter, wantNamedRestRouteGuard) {
+			t.Errorf("missing rest_route guard: %s", filter)
+		}
 	}
-	out := RenderOperatorBeforeFile([]Exclusion{namedExclusion(), validExclusion()}, nil)
+}
+
+func TestNamedRestRouteRawQuery(t *testing.T) {
+	re := regexp.MustCompile(namedRestRouteRawQuery)
+	for _, query := range []string{
+		"rest_route=/a", "a=1&rest_route=/a", "rest%5Froute=/a", "rest%5froute=/a",
+		"%72%65%73%74%5F%72%6F%75%74%65=/a%zz", "rest.route=/a", "rest+route=/a",
+		"+rest_route=/a", "%20rest_route=/a", "rest[route=/a", "REST_ROUTE=/a", "rest_route[]=/a",
+	} {
+		if !re.MatchString(query) {
+			t.Errorf("missed rest_route in %q", query)
+		}
+	}
+	for _, query := range []string{"x=rest_route", "restroute=1", "a=1&xrest_route=1", "", "route=1"} {
+		if re.MatchString(query) {
+			t.Errorf("unexpected rest_route in %q", query)
+		}
+	}
+}
+
+func TestRenderNamedRestRouteCompanions(t *testing.T) {
+	first := Exclusion{Host: "h", URIPrefix: "/p/", RuleID: "crowdsecurity/generic-x"}
+	second := Exclusion{Host: " H ", URIPrefix: " /p/ ", RuleID: "crowdsecurity/vpatch-y"}
+	const want = `SecRule REQUEST_HEADERS:Host "@streq h" "id:9595000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /p/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
+`
+	for _, list := range [][]Exclusion{{first}, {second, first}} {
+		if got := rulesOf(t, RenderNamedRestRouteCompanions(list)); got != want {
+			t.Errorf("want one body guard:\n%s\ngot:\n%s", want, got)
+		}
+	}
+	for _, e := range []Exclusion{
+		{Host: "h", URIPrefix: " / ", RuleID: first.RuleID},
+		{Host: "h", URIPrefix: "/p/", RuleID: "crowdsecurity/crs"},
+	} {
+		if got := RenderOperatorBeforeFile([]Exclusion{e}, nil, nil); got != "" {
+			t.Errorf("unexpected operator file for %+v:\n%s", e, got)
+		}
+	}
+}
+
+func TestRenderNamedRestRouteCompanions_SortedAndCapped(t *testing.T) {
+	var list []Exclusion
+	for i := 900; i >= 0; i-- {
+		list = append(list, Exclusion{Host: "h", URIPrefix: fmt.Sprintf("/P%03d/", i), RuleID: "crowdsecurity/generic-x"})
+	}
+	chains := seclangChains(RenderNamedRestRouteCompanions(list))
+	if len(chains) != 900 {
+		t.Fatalf("got %d companions, want 900", len(chains))
+	}
+	for i, chain := range chains {
+		if len(chain) != 3 || !strings.Contains(chain[0], fmt.Sprintf("id:%d,", 9595000+i)) ||
+			!strings.Contains(chain[1], fmt.Sprintf("@beginsWith /P%03d/", i)) {
+			t.Fatalf("unexpected companion %d: %v", i, chain)
+		}
+	}
+}
+
+// Only the body guard goes into the before-plugin. The rule name stays in YAML.
+func TestRenderOperatorBeforeFile_NamedRestRouteCompanions(t *testing.T) {
+	named := []Exclusion{namedExclusion()}
+	if got := RenderOperatorBeforeFile(named, nil, nil); !strings.Contains(got, "id:9595000,") || strings.Contains(got, "ctl:ruleRemoveById=") {
+		t.Errorf("named-only list must render a body guard alone, got:\n%s", got)
+	}
+	out := RenderOperatorBeforeFile([]Exclusion{namedExclusion(), validExclusion()}, nil, nil)
 	if strings.Contains(out, "crowdsecurity/") {
 		t.Errorf("named entry rendered into the before-plugin:\n%s", out)
 	}
 	if !strings.Contains(out, "ctl:ruleRemoveById=931120") {
 		t.Errorf("id entry lost:\n%s", out)
+	}
+	if n := strings.Count(out, ",phase:2,deny,"); n != 2 {
+		t.Errorf("want two body guards, got %d", n)
+	}
+	for _, id := range []string{"9596000", "9595000"} {
+		if strings.Count(out, "id:"+id+",") != 1 || !strings.Contains(chainForID(out, id), "&ARGS_POST:") {
+			t.Errorf("want exactly one companion with id %s:\n%s", id, out)
+		}
 	}
 }
 
@@ -119,7 +206,7 @@ func TestRender_RuleExclusionScopedHookAfterGeoblock(t *testing.T) {
 	if !strings.Contains(d.PreEval[0].Filter, "GeoIPEnrich") {
 		t.Errorf("geoblock must come first: %q", d.PreEval[0].Filter)
 	}
-	wantFilter := `IsInBand == true && req.Host == "shop.example.com" && req.URL.Host == "" && req.URL.Path startsWith "/api/" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")`
+	wantFilter := `IsInBand == true && req.Host == "shop.example.com" && req.Header.Get("X-Jabali-Vhost") in ["shop.example.com"] && req.URL.Host == "" && req.URL.Path startsWith "/api/" && !(req.URL.Path contains "..") && !(req.URL.Path matches "(?i)%(2e|u002e)")` + wantNamedRestRouteGuard
 	if d.PreEval[1].Filter != wantFilter {
 		t.Errorf("filter = %q\nwant     %q", d.PreEval[1].Filter, wantFilter)
 	}

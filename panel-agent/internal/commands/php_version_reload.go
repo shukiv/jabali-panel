@@ -101,6 +101,10 @@ func reloadVersionFPMUnits(ctx context.Context, version string) (reloaded, failu
 		if !userPinnedToVersion(user, version) {
 			continue
 		}
+		if gerr := gateFPMStart(ctx, user); gerr != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", unit, gerr))
+			continue
+		}
 		if cout, cerr := runSystemctl(ctx, "reload-or-restart", unit); cerr != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v: %s", unit, cerr, strings.TrimSpace(string(cout))))
 			continue

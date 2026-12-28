@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -398,7 +399,21 @@ type AgentDomain = agentwire.WebmailBrandingDomain
 // own check (a name an old import stored outside the FQDN shape, say) or
 // repeats a host is left out.
 func AgentDomains(rows []repository.WebmailBrandingRow) []AgentDomain {
-	out := []AgentDomain{}
+	entries := agentEntries(rows)
+	out := make([]AgentDomain, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.domain)
+	}
+	return out
+}
+
+type ownedDomain struct {
+	userID string
+	domain AgentDomain
+}
+
+func agentEntries(rows []repository.WebmailBrandingRow) []ownedDomain {
+	out := []ownedDomain{}
 	seen := make(map[string]bool, len(rows))
 	for _, r := range rows {
 		if !r.Applies || r.Empty() {
@@ -424,7 +439,64 @@ func AgentDomains(rows []repository.WebmailBrandingRow) []AgentDomain {
 			continue
 		}
 		seen[d.Host] = true
-		out = append(out, d)
+		out = append(out, ownedDomain{userID: r.UserID, domain: d})
 	}
 	return out
+}
+
+// DroppedAccount is an account whose webmail branding was left out of what
+// is sent, because webmail's environment has room for only so much
+// (agentwire.WebmailBrandingEnvBudget).
+type DroppedAccount struct {
+	UserID  string
+	Domains int
+	Bytes   int // the account's entries on their own, as the agent measures them
+}
+
+// FitAgentDomains is AgentDomains within the agent's size budget. When the
+// entries are over it, whole accounts' entries are left out, the account
+// with the most bytes first, until the rest fits; the others are sent as
+// they are, so one account cannot hold back every other one's branding.
+// Which accounts are left out is worked out from the rows each time,
+// nothing is remembered: an account that shrinks is sent again.
+func FitAgentDomains(rows []repository.WebmailBrandingRow) ([]AgentDomain, []DroppedAccount) {
+	entries := agentEntries(rows)
+	byUser := map[string][]AgentDomain{}
+	for _, e := range entries {
+		byUser[e.userID] = append(byUser[e.userID], e.domain)
+	}
+	toDomains := func(skip map[string]bool) []AgentDomain {
+		out := make([]AgentDomain, 0, len(entries))
+		for _, e := range entries {
+			if !skip[e.userID] {
+				out = append(out, e.domain)
+			}
+		}
+		return out
+	}
+	out := toDomains(nil)
+	if agentwire.WebmailBrandingLineSize(out) <= agentwire.WebmailBrandingEnvBudget {
+		return out, nil
+	}
+	accounts := make([]DroppedAccount, 0, len(byUser))
+	for u, ds := range byUser {
+		accounts = append(accounts, DroppedAccount{UserID: u, Domains: len(ds), Bytes: agentwire.WebmailBrandingLineSize(ds)})
+	}
+	sort.Slice(accounts, func(i, j int) bool {
+		if accounts[i].Bytes != accounts[j].Bytes {
+			return accounts[i].Bytes > accounts[j].Bytes
+		}
+		return accounts[i].UserID < accounts[j].UserID
+	})
+	skip := map[string]bool{}
+	var dropped []DroppedAccount
+	for _, a := range accounts {
+		skip[a.UserID] = true
+		dropped = append(dropped, a)
+		out = toDomains(skip)
+		if agentwire.WebmailBrandingLineSize(out) <= agentwire.WebmailBrandingEnvBudget {
+			break
+		}
+	}
+	return out, dropped
 }

@@ -299,3 +299,12 @@ func mustJSON(t *testing.T, m *migrate.AccountManifest) string {
 	}
 	return string(b)
 }
+
+func TestListAccountsKeepsOwnerNamedLikeServerGroup(t *testing.T) {
+	out := "staffco.test\n    Username: staff\n    Contact email: a@staffco.test\n"
+	s, _ := fake(route{"--simple-multiline", out, nil}, route{"--disabled", "", nil})
+	got, err := New().ListAccounts(context.Background(), s)
+	if err != nil || len(got) != 1 || got[0].ID != "staff" {
+		t.Fatalf("accounts = %+v err=%v, want the staff account listed", got, err)
+	}
+}

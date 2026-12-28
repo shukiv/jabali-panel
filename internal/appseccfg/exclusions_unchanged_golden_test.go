@@ -22,14 +22,14 @@ func unchangedGoldenRows() []Exclusion {
 	}
 }
 
-// Rows without a condition must render exactly as they did before conditions
-// existed. The golden file was captured from RenderExclusions before that change.
+// Rows on "/" render as before. Narrower rows gained the rest_route guard.
+// The golden file records that rendering for this mixed set of rows.
 func TestRenderExclusions_UnconditionedRowsUnchanged(t *testing.T) {
 	want, err := os.ReadFile("testdata/exclusions_unchanged.golden")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := RenderExclusions(unchangedGoldenRows()); got != string(want) {
+	if got := RenderExclusions(unchangedGoldenRows(), nil); got != string(want) {
 		t.Fatalf("unconditioned rows render differently:\n got:\n%s\nwant:\n%s", got, want)
 	}
 }

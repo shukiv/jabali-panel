@@ -157,6 +157,7 @@ gate a 'systemctl reload crowdsec' on real diffs.`,
 				// challenge every hosted site at once.
 				BotScope:       botScope,
 				RuleExclusions: ruleExclusions,
+				VhostNames:     appseccfg.LocalVhostNames(),
 			}))
 
 			// Write-on-diff: cheap before any nginx/crowdsec reload
@@ -367,7 +368,7 @@ func reconcileCRSBeforeFiles(out io.Writer, builtinPath, operatorPath string,
 	}
 
 	// 2. Operator-managed exclusions + host modes → operatorPath.
-	body := appseccfg.RenderOperatorBeforeFile(list, modes)
+	body := appseccfg.RenderOperatorBeforeFile(list, modes, appseccfg.LocalVhostNames())
 	if body == "" {
 		// No operator exclusions and no host modes: remove the file so a
 		// since-removed entry cannot linger live. Absent already → no-op.

@@ -17,7 +17,9 @@ import (
 
 const (
 	tarballName = "stalwart-x86_64-unknown-linux-gnu.tar.gz"
-	releasesURL = "https://api.github.com/repos/stalwartlabs/stalwart/releases?per_page=100"
+	// Newest first; pickRelease only needs releases newer than the pin. Measured 2026-12-27: 100 releases
+	// = 4,810,285 bytes (over the 4 MiB listing cap), 30 = 1,320,668 bytes. The cap stays at 4 MiB.
+	releasesURL = "https://api.github.com/repos/stalwartlabs/stalwart/releases?per_page=30"
 	releaseBase = "https://github.com/stalwartlabs/stalwart/releases/tag/v"
 
 	maxTarball = 512 << 20 // the tarball is ~100 MB today

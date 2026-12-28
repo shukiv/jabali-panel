@@ -48,3 +48,12 @@ func TestEscape(t *testing.T) {
 		t.Errorf("Escape = %q, want %q", got, `a\"b\\c`)
 	}
 }
+
+func TestEnvValue_RefusesDollar(t *testing.T) {
+	if err := ValidValue("a$b"); err == nil || err.Error() != "env var value may not contain $" {
+		t.Fatalf("got %v", err)
+	}
+	if err := ValidValue("ab"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -94,3 +94,23 @@ func TestBootstrapAdmin_RefusesToElevateExistingNonAdmin(t *testing.T) {
 	})
 	require.Error(t, err, "must refuse silent privilege escalation")
 }
+
+// A bootstrap username that ends like a PHP pool slug is not used; the one
+// derived from the email is. A reserved name such as "admin" (the installer's
+// default) is still used: an admin has no Linux account.
+func TestBootstrapAdmin_UsernameRefusals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ given, want string }{
+		{"bob-s01hv3k8n5q7r2m4t6w9x0y1z2a", "ops"},
+		{"admin", "admin"},
+	} {
+		users := newFakeUserRepo()
+		_, err := auth.BootstrapAdmin(context.Background(), users, auth.BootstrapOptions{
+			Email: "ops@example.com", Username: tc.given, Password: "strongpass", BcryptCost: testCost,
+		})
+		require.NoError(t, err)
+		u, err := users.FindByEmail(context.Background(), "ops@example.com")
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, *u.Username, "given %q", tc.given)
+	}
+}

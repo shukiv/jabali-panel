@@ -25,6 +25,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/audit"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupmetadata"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupretention"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/backupwrapperhelpers"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dbops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -44,6 +45,9 @@ type BackupHandlerConfig struct {
 	// Containments lets the restore keep a site_offline-contained account's
 	// restored domains offline. Required: nil refuses every restored domain.
 	Containments repository.AccountContainmentRepository
+	// SharedCerts backs the restore's guard on names a shared certificate's
+	// lineage uses. Required for the restore domain checks.
+	SharedCerts  repository.SharedCertificateRepository
 	Jobs         repository.BackupJobRepository
 	Destinations repository.BackupDestinationRepository
 	Users        repository.UserRepository
@@ -51,13 +55,14 @@ type BackupHandlerConfig struct {
 	// upload targets a user that doesn't exist yet, the account is created via
 	// userops.Create with the admin-chosen package. Optional: nil disables the
 	// create path (the restore then 404s "create the user first").
-	Packages       repository.PackageRepository
-	Databases      repository.DatabaseRepository
-	DatabaseUsers  repository.DatabaseUserRepository
-	DatabaseGrants repository.DatabaseUserGrantRepository
-	Domains        repository.DomainRepository
-	Mailboxes      repository.MailboxRepository
-	AppInstalls    repository.ApplicationInstallRepository
+	Packages        repository.PackageRepository
+	Databases       repository.DatabaseRepository
+	DatabaseUsers   repository.DatabaseUserRepository
+	DatabaseGrants  repository.DatabaseUserGrantRepository
+	Domains         repository.DomainRepository
+	DomainTeardowns repository.DomainTeardownRepository
+	Mailboxes       repository.MailboxRepository
+	AppInstalls     repository.ApplicationInstallRepository
 	// DockerApps resolves the account's docker app slugs so the backup
 	// covers their data trees (GH #954). Optional: nil means no slugs and
 	// the docker stage records "no docker apps".
@@ -67,9 +72,13 @@ type BackupHandlerConfig struct {
 	// when building the per-user metadata bundle so disaster recovery
 	// can rebuild full panel state. Each is optional; missing repos
 	// log + skip the corresponding section.
-	SSLCerts       repository.SSLCertificateRepository
-	PHPPools       repository.PHPPoolRepository
-	PHPPoolIni     repository.PHPPoolIniOverrideRepository
+	SSLCerts   repository.SSLCertificateRepository
+	PHPPools   repository.PHPPoolRepository
+	PHPPoolIni repository.PHPPoolIniOverrideRepository
+
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+
 	Forwarders     repository.EmailForwarderRepository
 	Autoresponders repository.EmailAutoresponderRepository
 	MailboxShares  repository.MailboxShareRepository
@@ -681,6 +690,9 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 	})
 }
 
+// listForUser returns raw rows, error text included, which is right for admins only.
+// If this route ever opens to resellers (authz class Users), map the rows with
+// tenantBackupJobView first, as the /me list does.
 func (h *backupHandler) listForUser(c *gin.Context) {
 	userID := c.Param("id")
 	limit, offset := backupsPagination(c, 50, 200)
@@ -1061,7 +1073,7 @@ func (h *backupHandler) download(c *gin.Context) {
 				}
 				destParams["password_file"] = passwordFile
 			}
-			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, h.cfg.logErr)
+			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, false, h.cfg.logErr)
 			return nil
 		})
 }
@@ -1123,7 +1135,7 @@ func backupDownloadBase(job *models.BackupJob, owner string) string {
 // 0600/0700 root:root), so the restic restore is dispatched to the agent, which
 // materializes the snapshot under /var/lib/jabali-backups/downloads/<job_id>/ as
 // root:jabali 0750 for the tar to read without elevated privileges.
-func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.BackupJob, baseName string, destParams map[string]any, logErr func(string, error, ...any)) {
+func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.BackupJob, baseName string, destParams map[string]any, tenant bool, logErr func(string, error, ...any)) {
 	// A `partial` backup still produced a valid manifest snapshot (one
 	// non-critical stage failed but the rest, incl. the manifest, were
 	// captured) — the operator must be able to download it (GH #502): the
@@ -1180,9 +1192,18 @@ func streamBackupArtifact(c *gin.Context, ag agent.AgentInterface, job *models.B
 		}
 		raw, err := ag.Call(matCtx, "backup.materialize", params)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"status": "error", "error": "restic_restore_failed", "detail": err.Error(),
-			})
+			switch {
+			case isWholeHomeRefusal(err):
+				c.JSON(http.StatusConflict, gin.H{"status": "error", "error": "backup_needs_remake", "detail": backupWholeHomeText})
+			case tenant:
+				// The raw text can name the admin's repository; keep it in the log.
+				logErr("backup download: materialize", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "restic_restore_failed", "detail": tenantBackupReadText})
+			default:
+				c.JSON(http.StatusInternalServerError, gin.H{
+					"status": "error", "error": "restic_restore_failed", "detail": err.Error(),
+				})
+			}
 			return
 		}
 		var mat struct {
@@ -1571,56 +1592,42 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		SSLCerts:       h.cfg.SSLCerts,
 		PHPPools:       h.cfg.PHPPools,
 		PHPPoolIni:     h.cfg.PHPPoolIni,
-		SSHKeys:        h.cfg.SSHKeys,
-		CronJobs:       h.cfg.CronJobs,
-		FtpAccounts:    h.cfg.FtpAccounts,
-		Mailboxes:      h.cfg.Mailboxes,
-		Forwarders:     h.cfg.Forwarders,
-		Autoresponders: h.cfg.Autoresponders,
-		MailboxShares:  h.cfg.MailboxShares,
-		TrustedSenders: h.cfg.TrustedSenders,
-		DNSZones:       h.cfg.DNSZones,
-		DNSRecords:     h.cfg.DNSRecords,
-		KratosClient:   h.cfg.KratosClient,
-		Packages:       h.cfg.Packages, // a pool from an uploaded file keeps to the package cap (GH #1993)
-		Agent:          h.cfg.Agent,    // push restored forwarders to Stalwart (GH #1795)
+
+		PHPPoolTenantOpcache: h.cfg.PHPPoolTenantOpcache,
+		SSHKeys:              h.cfg.SSHKeys,
+		CronJobs:             h.cfg.CronJobs,
+		FtpAccounts:          h.cfg.FtpAccounts,
+		Mailboxes:            h.cfg.Mailboxes,
+		Forwarders:           h.cfg.Forwarders,
+		Autoresponders:       h.cfg.Autoresponders,
+		MailboxShares:        h.cfg.MailboxShares,
+		TrustedSenders:       h.cfg.TrustedSenders,
+		DNSZones:             h.cfg.DNSZones,
+		DNSRecords:           h.cfg.DNSRecords,
+		KratosClient:         h.cfg.KratosClient,
+		Packages:             h.cfg.Packages, // a pool from an uploaded file keeps to the package cap (GH #1993)
+		Agent:                h.cfg.Agent,    // push restored forwarders to Stalwart (GH #1795)
 		// The default package, for an account whose backup package is a
 		// reseller's or is gone; the audit row records that fallback.
 		ServerSettings: h.cfg.ServerSettings,
 		Audit:          h.cfg.Audit,
 		// GH #1898: a restored domain passes the create-time checks.
-		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.Domains, h.cfg.Containments, source),
-		Untrusted:   source == RestoreFromUpload,
+		CheckDomain: RestoreDomainCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.SharedCerts, h.cfg.Domains, h.cfg.Containments, source, h.cfg.DomainTeardowns),
 		// A backup from this server's own destinations brings its
-		// certificates back; an uploaded file's only when the admin chose
-		// to keep them (GH #1993, JAB-54).
-		RestoreCertificates: uploaded == nil || uploaded.keepCertificates,
-		// Both doors restore the domains' DNS records once Apply is done
-		// (RestoreBundleDNS), unless the upload leaves them out.
-		RestoresDNS: uploaded == nil || !uploaded.skipDNS,
+		// certificates back and its domains' DNS records (RestoreBundleDNS,
+		// once Apply is done). An uploaded file's settings are
+		// UploadedClaims.ApplyTo (GH #1993, JAB-54).
+		RestoreCertificates: true,
+		RestoresDNS:         true,
 
 		// GH #1993: a restored web domain alias passes the alias page's checks.
 		WebDomainAliases: h.cfg.WebDomainAliases,
-		CheckAlias:       RestoreAliasCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings),
+		CheckAlias:       RestoreAliasCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings, h.cfg.SharedCerts),
 		// GH #2502: each domain's webmail branding.
 		WebmailBranding: h.cfg.WebmailBranding,
 	}
 	if uploaded != nil {
-		deps.RestoredDatabases = stringSet(uploaded.databases)
-		deps.RestoredDockerSlugs = stringSet(uploaded.dockerSlugs)
-		deps.KeepExisting = uploaded.keepExisting
-		// Left nil when the agent didn't name them: the file then grants
-		// access to no database.
-		if uploaded.archiveMariaDBs != nil {
-			deps.ArchiveMariaDBs = stringSet(uploaded.archiveMariaDBs)
-		}
-		if uploaded.archivePostgresDBs != nil {
-			deps.ArchivePostgresDBs = stringSet(uploaded.archivePostgresDBs)
-		}
-		deps.OverwriteRows = uploaded.overwriteRows
-		deps.SkipMail, deps.SkipPostgres = uploaded.skipMail, uploaded.skipPostgres
-		deps.FtpPasswordsStaged = stringSet(uploaded.ftpPasswordsStaged)
-		deps.AccountCreated = uploaded.accountCreated
+		uploaded.ApplyTo(&deps)
 	}
 	if h.cfg.Mailboxes != nil {
 		deps.MailboxSettings = restoreMailboxSettings{mailboxes: h.cfg.Mailboxes, agent: h.cfg.Agent}
@@ -1677,7 +1684,7 @@ func (cfg BackupHandlerConfig) metadataDeps() backupmetadata.Deps {
 	return backupmetadata.Deps{
 		Databases: cfg.Databases, DatabaseUsers: cfg.DatabaseUsers, DatabaseGrants: cfg.DatabaseGrants,
 		Domains: cfg.Domains, Mailboxes: cfg.Mailboxes, AppInstalls: cfg.AppInstalls, DockerApps: cfg.DockerApps,
-		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
+		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni, PHPPoolTenantOpcache: cfg.PHPPoolTenantOpcache,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
@@ -1713,9 +1720,13 @@ type MeBackupsHandlerConfig struct {
 	// self-service restore comes back without them.
 	DockerApps repository.DockerAppRepository
 
-	SSLCerts       repository.SSLCertificateRepository
-	PHPPools       repository.PHPPoolRepository
-	PHPPoolIni     repository.PHPPoolIniOverrideRepository
+	SSLCerts   repository.SSLCertificateRepository
+	PHPPools   repository.PHPPoolRepository
+	PHPPoolIni repository.PHPPoolIniOverrideRepository
+
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+
 	Forwarders     repository.EmailForwarderRepository
 	Autoresponders repository.EmailAutoresponderRepository
 	MailboxShares  repository.MailboxShareRepository
@@ -1756,6 +1767,9 @@ type MeBackupsHandlerConfig struct {
 	// falls back to the agent's shared password file.
 	SSOKey *ssokey.Key
 
+	// StrictRateLimit (optional) limits how often a download can be prepared.
+	StrictRateLimit gin.HandlerFunc
+
 	Log *slog.Logger
 }
 
@@ -1768,7 +1782,7 @@ func (cfg MeBackupsHandlerConfig) metadataDeps() backupmetadata.Deps {
 	return backupmetadata.Deps{
 		Databases: cfg.Databases, DatabaseUsers: cfg.DatabaseUsers, DatabaseGrants: cfg.DatabaseGrants,
 		Domains: cfg.Domains, Mailboxes: cfg.Mailboxes, AppInstalls: cfg.AppInstalls, DockerApps: cfg.DockerApps,
-		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
+		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni, PHPPoolTenantOpcache: cfg.PHPPoolTenantOpcache,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
@@ -1799,7 +1813,11 @@ func RegisterMeBackupRoutes(rg *gin.RouterGroup, cfg MeBackupsHandlerConfig) {
 	g.GET("/:id/download", h.download)
 	// GH #1408: background prepare (owner-scoped) so the Download button isn't
 	// dead during the restic materialize.
-	g.POST("/:id/download/prepare", h.downloadPrepare)
+	prepare := []gin.HandlerFunc{h.downloadPrepare}
+	if cfg.StrictRateLimit != nil {
+		prepare = []gin.HandlerFunc{cfg.StrictRateLimit, h.downloadPrepare}
+	}
+	g.POST("/:id/download/prepare", prepare...)
 	g.GET("/:id/download/prepare-status", h.downloadPrepareStatus)
 	// GH #1408: tenant self-service Restore-from-Upload (own account, untrusted
 	// tar → owned-DB/domain allowlists enforced by the agent).
@@ -2164,23 +2182,30 @@ func (h *meBackupHandler) create(c *gin.Context) {
 		// failed/cancelled attempts and restores never consume the cap
 		// (GH #1045: counting every row ever locked tenants out of both
 		// manual and scheduled backups once early failures piled up).
-		total, terr := h.cfg.Jobs.CountRetainedForUser(c.Request.Context(), user.ID)
+		//
+		// Retention policy (GH #454): the admin picks reject (default, safe) or
+		// prune. At the limit the new backup is queued and nothing is forgotten
+		// yet: under prune the finalizer removes the oldest once the new backup
+		// succeeded, so a failed backup never costs a restore point. Only an
+		// account already OVER its limit (a lowered plan) has old backups
+		// forgotten here, never its newest succeeded one. If that cannot free
+		// enough the request is refused. Either way, the tenant + admins are
+		// notified.
+		dec, terr := backupretention.Admit(c.Request.Context(), h.cfg.Jobs, backupretention.AdmitRequest{
+			UserID: user.ID, Max: int(pkg.MaxBackups), Prune: pkg.BackupRetentionPrunes(),
+			Forget: h.forgetFunc(), Log: h.cfg.Log,
+		})
 		if terr != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable", "detail": "backup count cannot be resolved right now"})
 			return
 		}
-		if total >= int64(pkg.MaxBackups) {
-			// Retention policy (GH #454): the admin picks reject (default, safe) or
-			// prune. Prune auto-forgets the tenant's OLDEST OWNED backup(s) to make
-			// room; if it can't free enough (e.g. only running jobs remain) it falls
-			// back to reject. Either way, the tenant + admins are notified.
-			if pkg.BackupRetentionPrunes() && h.pruneOldestOwned(c.Request.Context(), user, int(pkg.MaxBackups)) {
-				h.notifyBackupLimit(c.Request.Context(), user, "prune", pkg.MaxBackups)
-			} else {
-				h.notifyBackupLimit(c.Request.Context(), user, "reject", pkg.MaxBackups)
-				c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
-				return
-			}
+		if dec.Forgotten > 0 {
+			backupretention.NotifyOnDemandLimit(c.Request.Context(), h.cfg.Notify, user, "prune", pkg.MaxBackups)
+		}
+		if !dec.Admit {
+			backupretention.NotifyOnDemandLimit(c.Request.Context(), h.cfg.Notify, user, "reject", pkg.MaxBackups)
+			c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backup_limit_reached", "detail": fmt.Sprintf("your plan allows %d backups; delete an old one before creating another", pkg.MaxBackups)})
+			return
 		}
 	}
 	job := &models.BackupJob{
@@ -2318,6 +2343,22 @@ func (h *meBackupHandler) meScheduleGate(c *gin.Context) (*models.User, *models.
 	pkg, perr := h.cfg.Packages.FindByID(c.Request.Context(), *user.PackageID)
 	if perr != nil || pkg == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "backup_gating_unavailable"})
+		return nil, nil, false
+	}
+	return user, pkg, true
+}
+
+// meBackupsGate is the plan check the tenant backup routes share with create:
+// a non-admin needs a package that includes backups (a user with no package
+// has none). Admins pass with a nil package. It answers the caller itself
+// when it refuses.
+func (h *meBackupHandler) meBackupsGate(c *gin.Context) (*models.User, *models.HostingPackage, bool) {
+	user, pkg, ok := h.meScheduleGate(c)
+	if !ok {
+		return nil, nil, false
+	}
+	if !user.IsAdmin && !pkg.BackupsEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "backups_not_included", "detail": "your hosting plan does not include self-service backups"})
 		return nil, nil, false
 	}
 	return user, pkg, true
@@ -2903,71 +2944,15 @@ func (h *meBackupHandler) deleteSchedule(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-// pruneOldestOwned auto-forgets the caller's OLDEST owned account_backup(s)
-// until they are under maxBackups, for the "prune" retention policy (GH #454).
-// Owner-scoped: OldestAccountBackupForUser filters by user_id, so a tenant can
-// only ever prune their OWN backups. Returns true once under the cap; false if
-// it can't free enough (e.g. only running/restore jobs remain) -> caller falls
-// back to reject. It counts what the limit counts (CountRetainedForUser):
-// counting every row, failed attempts included, kept the total over the limit
-// while it deleted every backup the account had. A backup whose forget fails
-// keeps its row and the caller rejects: deleting the row would leave the data
-// in its repository, uncounted and never removed.
-func (h *meBackupHandler) pruneOldestOwned(ctx context.Context, user *models.User, maxBackups int) bool {
-	for i := 0; i < 1000; i++ { // bounded so an odd repo state can't spin forever
-		total, err := h.cfg.Jobs.CountRetainedForUser(ctx, user.ID)
-		if err != nil {
-			return false
-		}
-		if total < int64(maxBackups) {
-			return true
-		}
-		oldest, oerr := h.cfg.Jobs.OldestAccountBackupForUser(ctx, user.ID)
-		if oerr != nil || oldest == nil {
-			return false
-		}
-		if h.cfg.Agent != nil {
-			if ferr := forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, oldest); ferr != nil {
-				return false
-			}
-		}
-		if derr := h.cfg.Jobs.Delete(ctx, oldest.ID); derr != nil {
-			return false
-		}
+// forgetFunc is the backup limit's forget for this handler: nil without an
+// agent (only the row goes).
+func (h *meBackupHandler) forgetFunc() backupretention.Forget {
+	if h.cfg.Agent == nil {
+		return nil
 	}
-	return false
-}
-
-// notifyBackupLimit fires the backup.limit.reached event to the tenant's own
-// inbox (UserID set) AND broadcasts it to every admin bell (UserID empty), with
-// bodies tailored to the outcome ("reject" blocked / "prune" auto-removed).
-// Best-effort — a notify failure never blocks the backup path (GH #454).
-func (h *meBackupHandler) notifyBackupLimit(ctx context.Context, user *models.User, outcome string, limit uint32) {
-	if h.cfg.Notify == nil {
-		return
+	return func(ctx context.Context, job *models.BackupJob) error {
+		return forgetJobSnapshots(ctx, h.cfg.Agent, h.cfg.Destinations, h.cfg.SSOKey, job)
 	}
-	who := user.ID
-	if user.Username != nil && *user.Username != "" {
-		who = *user.Username
-	}
-	var tenantBody, adminBody string
-	if outcome == "prune" {
-		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Your oldest backup was automatically removed to make room for the new one.", limit)
-		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the oldest backup was auto-pruned per the package retention policy.", who, limit)
-	} else {
-		tenantBody = fmt.Sprintf("You reached your plan's backup limit (%d). Delete an old backup before creating another, or ask your host to raise the limit.", limit)
-		adminBody = fmt.Sprintf("Tenant %s reached their backup limit (%d); the new backup was blocked (reject policy).", who, limit)
-	}
-	nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_, _ = h.cfg.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Backup limit reached", Body: tenantBody, UserID: user.ID,
-	})
-	_, _ = h.cfg.Notify.Publish(nctx, notifications.Envelope{
-		EventKind: "backup.limit.reached", Severity: "warning",
-		Title: "Tenant backup limit reached", Body: adminBody,
-	})
 }
 
 func (h *meBackupHandler) list(c *gin.Context) {
@@ -2983,8 +2968,12 @@ func (h *meBackupHandler) list(c *gin.Context) {
 		return
 	}
 	page := offset/maxInt(limit, 1) + 1
+	view := make([]models.BackupJob, len(rows))
+	for i := range rows {
+		view[i] = tenantBackupJobView(rows[i])
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data": rows, "total": total, "page": page, "page_size": limit,
+		"data": view, "total": total, "page": page, "page_size": limit,
 	})
 }
 
@@ -3479,7 +3468,7 @@ func (h *meBackupHandler) download(c *gin.Context) {
 				}
 				destParams["password_file"] = passwordFile
 			}
-			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, h.cfg.logErr)
+			streamBackupArtifact(c, h.cfg.Agent, job, backupDownloadBase(job, backupJobOwnerName(c.Request.Context(), h.cfg.Users, job)), destParams, true, h.cfg.logErr)
 			return nil
 		})
 }

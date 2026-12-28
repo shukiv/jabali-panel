@@ -72,6 +72,51 @@ func (r *Reconciler) dbQuotaRetrySoon() {
 	r.dbQuotaEnforceMu.Unlock()
 }
 
+// WithDBQuotaGrants wires the panel grant rows the restore sends the agent as
+// the owner's intent (db.writes.set freeze=false, "grants"). Without them a
+// frozen database is not restored: the agent would have nothing to grant.
+func (r *Reconciler) WithDBQuotaGrants(grants repository.DatabaseUserGrantRepository, users repository.DatabaseUserRepository) *Reconciler {
+	r.dbQuotaGrants = grants
+	r.dbQuotaUsers = users
+	return r
+}
+
+// dbQuotaGrantIntent is one panel grant row of a database, as db.writes.set
+// reads it on restore.
+type dbQuotaGrantIntent struct {
+	DBUserName string `json:"db_user_name"`
+	GrantLevel string `json:"grant_level"`
+	Privileges string `json:"privileges"`
+}
+
+// dbQuotaGrantIntents lists the panel's grants on one mariadb database. The
+// slice is never nil: an empty database sends "grants":[] (nobody gets
+// writes back), which the agent tells apart from a missing field.
+func (r *Reconciler) dbQuotaGrantIntents(ctx context.Context, dbID string) ([]dbQuotaGrantIntent, error) {
+	if r.dbQuotaGrants == nil || r.dbQuotaUsers == nil {
+		return nil, errors.New("grant repositories not wired")
+	}
+	rows, err := r.dbQuotaGrants.ListByDatabaseID(ctx, dbID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dbQuotaGrantIntent, 0, len(rows))
+	for _, g := range rows {
+		u, uerr := r.dbQuotaUsers.FindByID(ctx, g.DatabaseUserID)
+		if errors.Is(uerr, repository.ErrNotFound) {
+			continue
+		}
+		if uerr != nil {
+			return nil, uerr
+		}
+		if u == nil || (u.Engine != "" && u.Engine != "mariadb") {
+			continue
+		}
+		out = append(out, dbQuotaGrantIntent{DBUserName: u.Username, GrantLevel: g.GrantLevel, Privileges: g.Privileges})
+	}
+	return out, nil
+}
+
 // reconcileDBQuotaEnforce is the hourly sweep. Cheap noop when disabled.
 func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 	if r.databases == nil || r.users == nil || r.packages == nil || r.agent == nil {
@@ -192,7 +237,7 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 				for _, d := range frozenDBs {
 					total += bySchema[d.Name]
 				}
-				r.applyDBQuotaState(ctx, u.ID, frozenDBs, true, total, 0)
+				r.applyDBQuotaState(ctx, u.ID, frozenDBs, true, total, 0, frozenSchemas)
 			}
 			continue
 		}
@@ -213,9 +258,9 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 
 		switch {
 		case pct >= 100.0:
-			r.applyDBQuotaState(ctx, u.ID, mariaDBs, false, total, quotaBytes)
+			r.applyDBQuotaState(ctx, u.ID, mariaDBs, false, total, quotaBytes, frozenSchemas)
 		case pct < dbQuotaRestorePercent:
-			r.applyDBQuotaState(ctx, u.ID, mariaDBs, true, total, quotaBytes)
+			r.applyDBQuotaState(ctx, u.ID, mariaDBs, true, total, quotaBytes, frozenSchemas)
 			// 90–100%: hold whatever state the tenant is in.
 		}
 	}
@@ -223,11 +268,12 @@ func (r *Reconciler) reconcileDBQuotaEnforce(ctx context.Context) {
 
 // applyDBQuotaState freezes or restores writes on every mariadb database
 // the tenant owns via the agent's db.writes.set (snapshot-and-replay).
-// writable=false freezes (revoke the write set, snapshot prior grants);
-// writable=true restores (replay the snapshot verbatim — a read-only
-// grantee stays read-only). Idempotent: the agent no-ops a second freeze
-// and a restore with no snapshot.
-func (r *Reconciler) applyDBQuotaState(ctx context.Context, userID string, dbs []models.Database, writable bool, total, quotaBytes int64) {
+// writable=false freezes (revoke the write set, note the grantees);
+// writable=true restores from the live grants: for a frozen database the
+// panel's grant rows ride along as the owner's intent, and the agent gives
+// each live grantee back what its row allows. Idempotent: the agent no-ops
+// a restore with no freeze marker.
+func (r *Reconciler) applyDBQuotaState(ctx context.Context, userID string, dbs []models.Database, writable bool, total, quotaBytes int64, frozen map[string]struct{}) {
 	// The agent's per-database freeze snapshot is the persistent source of
 	// truth, so this drives entirely off the agent's `changed` reply — no
 	// in-memory edge state to lose across a panel restart. Freeze and
@@ -237,10 +283,21 @@ func (r *Reconciler) applyDBQuotaState(ctx context.Context, userID string, dbs [
 	// transition and is the only thing that notifies.
 	anyChanged := false
 	for _, d := range dbs {
-		raw, aerr := r.agent.Call(ctx, "db.writes.set", map[string]any{
+		params := map[string]any{
 			"db_name": d.Name,
 			"freeze":  !writable,
-		})
+		}
+		if _, isFrozen := frozen[d.Name]; writable && isFrozen {
+			// The agent restores from the live grants, using these rows as
+			// the owner's intent; it never replays saved GRANT text.
+			intents, ierr := r.dbQuotaGrantIntents(ctx, d.ID)
+			if ierr != nil {
+				r.log.Warn("db_quota_enforce: grant rows unavailable, restore skipped", "db", d.Name, "err", ierr)
+				continue
+			}
+			params["grants"] = intents
+		}
+		raw, aerr := r.agent.Call(ctx, "db.writes.set", params)
 		if aerr != nil {
 			r.log.Warn("db_quota_enforce: writes.set failed", "db", d.Name, "freeze", !writable, "err", aerr)
 			continue

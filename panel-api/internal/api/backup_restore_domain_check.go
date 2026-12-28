@@ -54,14 +54,18 @@ var errRestoreChecksUnwired = errors.New("the restore domain checks are not full
 // nginx options and advanced directives while the server doesn't let owners
 // set those (tenant_domain_options_enabled).
 func RestoreDomainCheck(domains domainops.SuffixDomainFinder, aliases domainops.AliasHostnameFinder,
-	settings domainops.MailSettingsReader, previews domainops.PreviewDomainLister,
+	settings domainops.MailSettingsReader, sharedCerts domainops.SharedCertLineageLister, previews domainops.PreviewDomainLister,
 	containments repository.AccountContainmentRepository,
-	source RestoreSource) func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
+	source RestoreSource, teardownFinders ...domainops.DomainTeardownFinder) func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
 	return func(ctx context.Context, row *models.Domain, ownerUsername string) ([]string, error) {
-		if domains == nil || aliases == nil || settings == nil || containments == nil {
+		if domains == nil || aliases == nil || settings == nil || sharedCerts == nil || containments == nil {
 			return nil, errRestoreChecksUnwired
 		}
-		if err := domainops.CheckName(ctx, domainops.NameCheckDeps{Domains: domains, Aliases: aliases, Settings: settings},
+		var teardowns domainops.DomainTeardownFinder
+		if len(teardownFinders) > 0 {
+			teardowns = teardownFinders[0]
+		}
+		if err := domainops.CheckName(ctx, domainops.NameCheckDeps{Domains: domains, Aliases: aliases, Settings: settings, Teardowns: teardowns, SharedLineages: sharedCerts},
 			row.Name, row.UserID, false); err != nil {
 			return nil, err
 		}
@@ -113,12 +117,14 @@ func RestoreDomainCheck(domains domainops.SuffixDomainFinder, aliases domainops.
 // as the page stores it. Every store is required: an unwired guard would find
 // no conflict, so the hook refuses instead.
 func RestoreAliasCheck(domains domainops.SuffixDomainFinder, aliases domainops.AliasHostnameFinder,
-	settings domainops.MailSettingsReader) func(ctx context.Context, dom *models.Domain, hostname string) (string, error) {
+	settings domainops.MailSettingsReader, sharedCerts domainops.SharedCertLineageLister) func(ctx context.Context, dom *models.Domain, hostname string) (string, error) {
 	return func(ctx context.Context, dom *models.Domain, hostname string) (string, error) {
-		if domains == nil || aliases == nil || settings == nil {
+		if domains == nil || aliases == nil || settings == nil || sharedCerts == nil {
 			return "", errRestoreChecksUnwired
 		}
-		host, status, code, detail := checkAliasHostname(ctx, aliasHostnameDeps{Domains: domains, Aliases: aliases, Settings: settings}, dom, hostname)
+		host, status, code, detail := checkAliasHostname(ctx, aliasHostnameDeps{
+			Domains: domains, Aliases: aliases, Settings: settings, SharedCerts: sharedCerts, ActorIsAdmin: false,
+		}, dom, hostname)
 		if status != 0 {
 			if detail == "" {
 				detail = code

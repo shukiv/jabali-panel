@@ -47,7 +47,7 @@ func writeVa(t *testing.T, parsed *ParsedTarball, domain, body string) {
 func runExtrasWithForwarders(t *testing.T, parsed *ParsedTarball, dom *catchallDomainRepo, fwdRepo *fwdForwarderRepo, preserve bool) *ExtrasResult {
 	t.Helper()
 	mb := &models.Mailbox{ID: "mb-sales", EmailCached: "sales@example.com", LocalPart: "sales", DomainID: "dom-example.com"}
-	res, err := ImportExtras(
+	res, err := importExtrasT(
 		context.Background(),
 		dom,
 		&fwdMailboxRepo{mb: mb},
@@ -182,7 +182,7 @@ func TestImportExtras_ValiasesRefuseAnotherTenantsDomain(t *testing.T) {
 	dom := &otherOwnerDomainRepo{}
 	fwdRepo := &fwdForwarderRepo{}
 	mb := &models.Mailbox{ID: "mb-sales", EmailCached: "sales@example.com", LocalPart: "sales", DomainID: "dom-example.com"}
-	res, err := ImportExtras(context.Background(), dom, &fwdMailboxRepo{mb: mb}, fwdRepo,
+	res, err := importExtrasT(context.Background(), dom, &fwdMailboxRepo{mb: mb}, fwdRepo,
 		nil, nil, nil, &fwdConvergeAgent{}, parsed, "user-123", "someuser", true)
 	if err != nil {
 		t.Fatalf("ImportExtras: %v", err)
@@ -203,7 +203,7 @@ func TestImportExtras_ValiasesForwarderMailboxMustBeOnTheDomain(t *testing.T) {
 
 	fwdRepo := &fwdForwarderRepo{}
 	mb := &models.Mailbox{ID: "mb-sales", EmailCached: "sales@example.com", LocalPart: "sales", DomainID: "dom-of-someone-else"}
-	res, err := ImportExtras(context.Background(), &catchallDomainRepo{}, &fwdMailboxRepo{mb: mb}, fwdRepo,
+	res, err := importExtrasT(context.Background(), &catchallDomainRepo{}, &fwdMailboxRepo{mb: mb}, fwdRepo,
 		nil, nil, nil, &fwdConvergeAgent{}, parsed, "user-123", "someuser", true)
 	if err != nil {
 		t.Fatalf("ImportExtras: %v", err)

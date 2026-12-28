@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 	"os"
 	"os/exec"
 	"os/user"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 
 	"github.com/spf13/cobra"
 
@@ -317,11 +319,15 @@ func repairSteps() []repairStep {
 			fix: nil,
 		},
 		{
-			// GH #889/#953: a crash-looping per-user PHP-FPM master 500/502s
+			// GH #889/#953: a crash-looping per-user PHP-FPM master fails
 			// every site it serves. Name the cause here instead of asking each
-			// reporter to paste `journalctl -u jabali-fpm@<user>`.
+			// reporter to paste `journalctl -u jabali-fpm@<user>`. systemd
+			// holds the pool sockets, so a down master leaves requests waiting
+			// (then 504) rather than a missing fpm.sock; a failed socket unit
+			// refuses them. Pools whose master still binds its own sockets are
+			// listed too.
 			id:     "fpm-masters-down",
-			label:  "a per-user PHP-FPM master is crash-looping (sites 500/502 with missing fpm.sock)",
+			label:  "a PHP-FPM pool master is down or crash-looping (its sites' requests wait, then 504), a pool socket failed, or a pool is not on socket units",
 			detect: detectFPMMastersDown,
 			// Detect-only: the cause is a bad extension / php.ini / AppArmor
 			// deny / Snuffleupagus rule; a blind restart won't clear it and
@@ -744,10 +750,10 @@ func orphanSliceUsernames() ([]string, error) {
 			continue
 		}
 		unit := fields[0]
-		if !strings.HasPrefix(unit, "jabali-user-") || !strings.HasSuffix(unit, ".slice") {
+		username, ok := agentwire.ParseUserSliceName(unit)
+		if !ok {
 			continue
 		}
-		username := strings.TrimSuffix(strings.TrimPrefix(unit, "jabali-user-"), ".slice")
 		if _, err := user.Lookup(username); err != nil {
 			orphans = append(orphans, username)
 		}
@@ -775,8 +781,8 @@ func fixOrphanSlices(_ repairCtx) error {
 		fmt.Printf("  removing orphan slice: %s\n", username)
 		_ = exec.Command("systemctl", "stop", "jabali-fpm@"+username+".service").Run()
 		_ = exec.Command("systemctl", "disable", "jabali-fpm@"+username+".service").Run()
-		_ = exec.Command("systemctl", "stop", "jabali-user-"+username+".slice").Run()
-		sliceUnit := "/etc/systemd/system/jabali-user-" + username + ".slice"
+		_ = exec.Command("systemctl", "stop", agentwire.UserSliceName(username)).Run()
+		sliceUnit := "/etc/systemd/system/" + agentwire.UserSliceName(username)
 		fpmDropinDir := "/etc/systemd/system/jabali-fpm@" + username + ".service.d"
 		fpmDropin := fpmDropinDir + "/slice.conf"
 		_ = os.Remove(sliceUnit)

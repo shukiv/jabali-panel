@@ -99,11 +99,22 @@ func (h *databaseHandler) chown(c *gin.Context) {
 	}
 
 	h.auditDBChown(c, databaseID, oldOwnerID, req.NewOwnerID, res.NewName, models.AuditResultOK)
+	// The body carries the moved users' new plaintext passwords (shown once):
+	// the same no-store headers the API-wide NoCacheAPI middleware puts on the
+	// create-user password response, set here too so this route never depends
+	// on that middleware being mounted.
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	rotated := res.RotatedPasswords
+	if rotated == nil {
+		rotated = []dbops.RotatedPassword{}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"id":            databaseID,
-		"user_id":       res.Database.UserID,
-		"name":          res.NewName,
-		"renamed_users": res.RenamedUsers,
+		"id":                databaseID,
+		"user_id":           res.Database.UserID,
+		"name":              res.NewName,
+		"renamed_users":     res.RenamedUsers,
+		"rotated_passwords": rotated,
 	})
 }
 

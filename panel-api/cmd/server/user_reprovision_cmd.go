@@ -25,6 +25,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
@@ -113,14 +114,8 @@ Password: --password <pwd> | --password-stdin | (omitted → auto-generate + pri
 			if err != nil {
 				return fmt.Errorf("bcrypt hash: %w", err)
 			}
-			target.PasswordHash = string(hash)
-			// JAB-287: persist the freshly-allocated uid (parity with the REST
-			// handler) so users.linux_uid tracks the real OS uid after useradd.
-			if uid := userops.ParseReprovisionedUID(raw); uid != nil {
-				target.LinuxUID = uid
-			}
-			if err := repository.NewUserRepository(sharedDB).Update(ctx, target); err != nil {
-				return fmt.Errorf("update panel password hash: %w", err)
+			if err := persistReprovision(ctx, repository.NewUserRepository(sharedDB), target, string(hash), userops.ParseReprovisionedUID(raw)); err != nil {
+				return err
 			}
 
 			// JAB-287: re-evaluate maldet inotify watches (the reprovision may have
@@ -150,4 +145,20 @@ Password: --password <pwd> | --password-stdin | (omitted → auto-generate + pri
 	cmd.Flags().StringVar(&password, "password", "", "new password (min 10 chars; omit to auto-generate)")
 	cmd.Flags().BoolVar(&viaStdin, "password-stdin", false, "read password from stdin (no prompt, no echo)")
 	return cmd
+}
+
+// persistReprovision writes the new hash and, when the agent reported one,
+// the freshly allocated uid, each through its own single-column write.
+func persistReprovision(ctx context.Context, repo repository.UserRepository, target *models.User, hash string, uid *uint32) error {
+	target.PasswordHash = hash
+	if err := repo.SetPasswordHash(ctx, target.ID, hash); err != nil {
+		return fmt.Errorf("update panel password hash: %w", err)
+	}
+	if uid != nil {
+		target.LinuxUID = uid
+		if err := repo.SetLinuxUID(ctx, target.ID, uid); err != nil {
+			return fmt.Errorf("update panel password hash: %w", err)
+		}
+	}
+	return nil
 }

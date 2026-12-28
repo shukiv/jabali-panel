@@ -47,6 +47,7 @@ func buildAppDeps() (api.ApplicationHandlerConfig, error) {
 		Domains:             repository.NewDomainRepository(sharedDB),
 		Users:               userRepo(),
 		Packages:            repository.NewPackageRepository(sharedDB),
+		GitRepos:            repository.NewDomainGitRepoRepository(sharedDB),
 		// GH #928 follow-up: without CronJobs, createITFlowCrons early-returns,
 		// so a CLI-installed ITFlow (or any cron-needing app) never gets its
 		// cron and its background jobs never run. The HTTP path wires this;

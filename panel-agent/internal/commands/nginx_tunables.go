@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -224,6 +225,17 @@ func runNginxTest(ctx context.Context) (string, error) {
 	cmd.Stderr = &out
 	err := cmd.Run()
 	return out.String(), err
+}
+
+// logNginxTestAfterRemoval runs nginx -t once a domain's files are gone, before
+// the reload. A config that no longer parses (the removed site defined
+// something another site still uses) would keep running until the next nginx
+// start takes every site down, so the failing line is logged for the operator.
+// The reload and the caller's result are unchanged.
+func logNginxTestAfterRemoval(ctx context.Context, domain string) {
+	if out, err := runNginxTest(ctx); err != nil {
+		slog.Error("nginx config invalid after removing a domain's files", "domain", domain, "nginx", nginxFirstLine(out))
+	}
 }
 
 func nginxFirstLine(s string) string {

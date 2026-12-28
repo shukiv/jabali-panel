@@ -514,11 +514,15 @@ func (s *Scope) CopyTreeInScopeProgress(ctx context.Context, srcPath, dstPath st
 		return n, cerr
 
 	case srcInfo.Mode.IsRegular():
-		in, err := s.OpenInScope(srcPath, os.O_RDONLY, 0)
+		in, err := s.OpenInScope(srcPath, os.O_RDONLY|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return 0, err
 		}
 		defer in.Close()
+		// Swapped to a fifo/device after the stat: nothing to copy.
+		if fi, serr := in.Stat(); serr != nil || !fi.Mode().IsRegular() {
+			return 0, serr
+		}
 		ofd, err := unix.Openat(int(dstParent.Fd()), dstLeaf, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(srcInfo.Mode.Perm()))
 		if err != nil {
 			return 0, err
@@ -621,12 +625,16 @@ func copyEntryAt(ctx context.Context, srcFd, dstFd int, name string, li LeafInfo
 
 // copyRegularAt copies a regular file `name` from srcFd to dstFd via openat.
 func copyRegularAt(srcFd, dstFd int, name string, perm os.FileMode, uid, gid int, onBytes func(int64)) (int64, error) {
-	ifd, err := unix.Openat(srcFd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	ifd, err := unix.Openat(srcFd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return 0, err
 	}
 	in := os.NewFile(uintptr(ifd), name)
 	defer in.Close()
+	// Swapped to a fifo/device after the stat: nothing to copy.
+	if fi, serr := in.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		return 0, serr
+	}
 	ofd, err := unix.Openat(dstFd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm))
 	if err != nil {
 		return 0, err
@@ -768,35 +776,32 @@ func readlinkat(dirFd int, name string) (string, error) {
 	return string(buf[:n]), nil
 }
 
-// ChmodInScope changes mode bits without following a final-component symlink:
-// it opens the leaf O_NOFOLLOW (ELOOP ⇒ refuse, it's a symlink) then Fchmods
-// the fd. Special bits (setuid/setgid/sticky) are the caller's responsibility
-// to mask (see GH #429).
+// ChmodInScope changes mode bits without following a final-component symlink.
+// O_PATH avoids opening FIFOs or device nodes; chmod is applied through the
+// proc fd link. Special bits (setuid/setgid/sticky) are the caller's
+// responsibility to mask (see GH #429).
 func (s *Scope) ChmodInScope(pathStr string, mode os.FileMode) error {
 	parent, leaf, err := s.OpenParentInScope(pathStr)
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	fd, err := unix.Openat(int(parent.Fd()), leaf, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	pfd, err := unix.Openat(int(parent.Fd()), leaf, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == unix.ELOOP {
 		return &ValidationError{Code: ErrCodeSymlinkEscape, Detail: "refusing to chmod a symlink"}
 	}
 	if err != nil {
-		// Write-only / special files: reopen via O_PATH and chmod through
-		// the proc magic-symlink (still anchored to the O_NOFOLLOW fd).
-		pfd, perr := unix.Openat(int(parent.Fd()), leaf, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if perr == unix.ELOOP {
-			return &ValidationError{Code: ErrCodeSymlinkEscape, Detail: "refusing to chmod a symlink"}
-		}
-		if perr != nil {
-			return perr
-		}
-		defer unix.Close(pfd)
-		return unix.Fchmodat(unix.AT_FDCWD, fmt.Sprintf("/proc/self/fd/%d", pfd), uint32(mode), 0)
+		return err
 	}
-	defer unix.Close(fd)
-	return unix.Fchmod(fd, uint32(mode))
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return &ValidationError{Code: ErrCodeSymlinkEscape, Detail: "refusing to chmod a symlink"}
+	}
+	return unix.Fchmodat(unix.AT_FDCWD, fmt.Sprintf("/proc/self/fd/%d", pfd), uint32(mode), 0)
 }
 
 // MkdirInScope creates a directory escape-proof. With parents=false it mkdirats

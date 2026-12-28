@@ -249,3 +249,5 @@ func TestEnableZone_FlipErr(t *testing.T) {
 	require.Error(t, EnableZone(context.Background(), Deps{Domains: dr}, dom))
 	assert.True(t, dom.DNSDisabled, "left disabled on write failure")
 }
+
+func (r *fakeDomainRepo) SetDNSInParentZone(context.Context, string, *bool) error { return nil }

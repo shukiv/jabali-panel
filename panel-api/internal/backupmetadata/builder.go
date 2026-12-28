@@ -59,9 +59,11 @@ type Deps struct {
 	SSLCerts       repository.SSLCertificateRepository
 	PHPPools       repository.PHPPoolRepository
 	PHPPoolIni     repository.PHPPoolIniOverrideRepository
-	Forwarders     repository.EmailForwarderRepository
-	Autoresponders repository.EmailAutoresponderRepository
-	MailboxShares  repository.MailboxShareRepository
+	// PHPPoolTenantOpcache is the tenant's OPcache layer (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+	Forwarders           repository.EmailForwarderRepository
+	Autoresponders       repository.EmailAutoresponderRepository
+	MailboxShares        repository.MailboxShareRepository
 	// TrustedSenders are the senders each mailbox trusts (GH #2017).
 	TrustedSenders repository.MailboxTrustedSenderRepository
 	DNSSECKeys     repository.DNSSECKeyRepository
@@ -176,6 +178,10 @@ type Deps struct {
 	// home holds nothing but the uploaded file's data. With Untrusted, the
 	// file's SSH keys are restored only then.
 	AccountCreated bool
+	// ImportPackageID is the package the admin picked for an account created
+	// from an uploaded file (Untrusted); empty takes the server's default
+	// package. Never the file's own package.
+	ImportPackageID string
 	// MailAddresses takes a restored mailbox's address off every Stalwart
 	// account before Apply stores the mailbox. Stalwart's registry keeps
 	// every alias it has seen, so a mailbox at an address that was once
@@ -370,6 +376,20 @@ func Build(ctx context.Context, user *models.User, d Deps) *internalbackup.Accou
 								CreatedAt: timeRFC(o.CreatedAt),
 							})
 					}
+				}
+			}
+			if d.PHPPoolTenantOpcache != nil {
+				if rows, terr := d.PHPPoolTenantOpcache.ListByPool(ctx, pool.ID); terr == nil {
+					for _, o := range rows {
+						poolRow.TenantOpcache = append(poolRow.TenantOpcache,
+							internalbackup.MetadataPHPPoolIniOverride{
+								ID: o.ID, Directive: o.Directive,
+								Value: o.Value, Kind: o.Kind,
+								CreatedAt: timeRFC(o.CreatedAt),
+							})
+					}
+				} else {
+					d.warn("metadata: list tenant opcache", terr, "pool_id", pool.ID)
 				}
 			}
 			m.PHPPools = append(m.PHPPools, poolRow)

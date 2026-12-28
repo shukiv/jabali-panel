@@ -41,8 +41,8 @@ func liveAppsec(t *testing.T, o appseccfg.Opts) appseccfg.Opts {
 
 // A named exclusion goes into jabali-appsec.yaml, and the file is then exactly
 // what render-config writes for the same rows: the geoblock, bot detection and
-// the panel allowlist stay as they were. The id row still goes to the
-// before-plugin. The new config is checked before the reload.
+// the panel allowlist stay as they were. The before-plugin holds the id row
+// and the named rule's body guard. The new config is checked before the reload.
 func TestOperatorApply_RuleNameRendersIntoAppsecConfig(t *testing.T) {
 	before, calls := operatorApplyEnvExec(t, nil, nil)
 	live := liveAppsec(t, appseccfg.Opts{Mode: "allow", Countries: []string{"IL"}, BotDetection: "off", BotScope: "all", PanelHost: appsecPanelHost()})
@@ -61,8 +61,9 @@ func TestOperatorApply_RuleNameRendersIntoAppsecConfig(t *testing.T) {
 	if got := readString(t, appsecRulePath); got != appseccfg.Render(want) {
 		t.Fatalf("AppSec config differs from render-config's for the same rows:\n%s\nwant:\n%s", got, appseccfg.Render(want))
 	}
-	if got := readString(t, before); strings.Contains(got, "crowdsecurity/") || !strings.Contains(got, "ruleRemoveById=920450") {
-		t.Fatalf("before-plugin must hold the id row only:\n%s", got)
+	if got := readString(t, before); strings.Contains(got, "crowdsecurity/") || !strings.Contains(got, "ruleRemoveById=920450") ||
+		!strings.Contains(got, "id:9595000,") {
+		t.Fatalf("before-plugin must hold the id row and the named rule's body guard:\n%s", got)
 	}
 	if strings.Join(*calls, ";") != cscliRulesList+";crowdsec -t;systemctl reload crowdsec" {
 		t.Fatalf("want the rule check, crowdsec -t, then the reload; got %v", *calls)
@@ -101,6 +102,32 @@ func TestOperatorApply_KeepsLivePanelHostScope(t *testing.T) {
 	}
 }
 
+// With Block Country on, the admin-path line still reads back, so operator
+// apply keeps the panel host the allowlist is scoped to.
+func TestOperatorApply_KeepsLivePanelHostScopeWithBlockCountry(t *testing.T) {
+	for _, o := range []appseccfg.Opts{
+		{Mode: "allow", Countries: []string{"IL", "US"}, BotDetection: "off", BotScope: "all", PanelHost: "panel.example.com"},
+		{Mode: "deny", Countries: []string{"CN"}, BotDetection: "off", BotScope: "all", PanelHost: "panel.example.com"},
+	} {
+		t.Run(o.Mode, func(t *testing.T) {
+			operatorApplyEnvExec(t, nil, nil)
+			live := liveAppsec(t, o)
+			if _, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{vpatchRow()}, nil)); err != nil {
+				t.Fatal(err)
+			}
+			got := readString(t, appsecRulePath)
+			if !strings.Contains(got, `req.Host in ["panel.example.com", "panel.example.com:8443"]`) {
+				t.Fatalf("panel host scope lost:\n%s", got)
+			}
+			want := live
+			want.RuleExclusions = []appseccfg.Exclusion{vpatchRow()}
+			if got != appseccfg.Render(want) {
+				t.Fatalf("config differs from the live settings plus the row:\n%s", got)
+			}
+		})
+	}
+}
+
 // A live allowlist scoped to a host that does not read back (here: upper
 // case, in the older single-host form) stays scoped, to this host. Read as
 // path-only, it would let every tenant vhost skip AppSec on the panel paths.
@@ -123,7 +150,7 @@ func TestOperatorApply_UnreadablePanelHostStaysScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readString(t, appsecRulePath)
-	if !strings.Contains(got, `/dav/") && req.Host in ["`+host+`", "`+host+`:8443"]`) {
+	if !strings.Contains(got, `/..")) && req.Host in ["`+host+`", "`+host+`:8443"]`) {
 		t.Fatalf("panel allowlist lost its host scope:\n%s", got)
 	}
 }
@@ -156,13 +183,14 @@ func TestOperatorApply_RefusedConfigRollsBack(t *testing.T) {
 // Without jabali-appsec.yaml AppSec is not set up: a named row must not create
 // the file.
 func TestOperatorApply_NoAppsecConfigNotCreated(t *testing.T) {
-	operatorApplyEnvExec(t, nil, nil)
-	res, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams([]appseccfg.Exclusion{vpatchRow()}, nil))
+	before, _ := operatorApplyEnvExec(t, nil, nil)
+	rows := []appseccfg.Exclusion{vpatchRow()}
+	res, err := callOperatorApply(t, appseccfg.NewOperatorApplyParams(rows, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Changed {
-		t.Fatalf("want no change, got %+v", res)
+	if !res.Changed || !res.Reloaded || readString(t, before) != appseccfg.RenderOperatorBeforeFile(rows, nil, appseccfg.LocalVhostNames()) {
+		t.Fatalf("want only the body guard written and reloaded, got %+v", res)
 	}
 	if _, err := os.Stat(appsecRulePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("created %s (err=%v)", appsecRulePath, err)

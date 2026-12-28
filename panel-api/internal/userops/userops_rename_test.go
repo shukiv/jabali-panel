@@ -895,3 +895,46 @@ func TestDeleteCascade_AsyncContained_UnreadableRowCountsAsContainedEgress(t *te
 		t.Fatalf("tombstone containment = %+v, want egress and no mail names", c)
 	}
 }
+
+func TestRenameUser_PoolShapedNames(t *testing.T) {
+	shaped := "a-s01hz3x5k7m9n2p4q6r8s0t1v2w"
+	ag := &renameAgent{}
+	d := Deps{Users: &renameUsers{existing: map[string]*models.User{}}, Domains: &renameDomains{}, Agent: ag}
+	rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+	err := RenameUser(context.Background(), d, rd, baseTarget(), shaped)
+	if !errors.Is(err, ErrReservedPoolSuffix) || ag.called {
+		t.Fatalf("new pool-shaped name: err=%v called=%v, want refusal before the agent", err, ag.called)
+	}
+	// An account that already has such a name can be renamed away.
+	old := baseTarget()
+	old.Username = strptr(shaped)
+	if err := RenameUser(context.Background(), d, rd, old, "bob"); err != nil {
+		t.Fatalf("rename away from a pool-shaped name: %v", err)
+	}
+}
+
+// A rename must hold the same name rules as account creation: reserved
+// server names are refused before the agent or the database is touched.
+func TestRenameUser_RefusesReservedNames(t *testing.T) {
+	for _, name := range []string{"pma", "docker", "jabalix", "staff"} {
+		t.Run(name, func(t *testing.T) {
+			users := &renameUsers{existing: map[string]*models.User{}}
+			doms := &renameDomains{}
+			ag := &renameAgent{}
+			d := Deps{Users: users, Domains: doms, Agent: ag}
+			rd := RenameDeps{FtpAccounts: &renameFtp{}, PythonApps: &renamePython{}}
+			target := baseTarget()
+
+			err := RenameUser(context.Background(), d, rd, target, name)
+			if !errors.Is(err, ErrInvalidUsername) {
+				t.Fatalf("err = %v, want ErrInvalidUsername", err)
+			}
+			if ag.called || users.renameCalled || doms.rewriteCalled {
+				t.Errorf("refused rename must not write: agent=%v user=%v docroots=%v", ag.called, users.renameCalled, doms.rewriteCalled)
+			}
+			if target.Username == nil || *target.Username != "alice" {
+				t.Errorf("row changed: %v", target.Username)
+			}
+		})
+	}
+}

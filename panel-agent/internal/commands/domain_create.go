@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"text/template"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -271,8 +274,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # inside their own tree -- Laravel's public/storage, release-directory
     # deploys -- has matching owner on both ends and keeps working. Everything the
     # agent writes into a docroot is chowned to the tenant, so same-owner is the
-    # norm for legitimate content. from=$document_root skips checks above the
-    # docroot.
+    # norm for legitimate content. No from=: every component of the path is
+    # checked, the docroot itself included, and a link and its target must have
+    # the same owner. Root-owned links to root-owned targets (/home itself being
+    # a link) have matching owners and keep working.
     #
     # Operator note: a rejection surfaces in the domain error log as
     #   openat() "..." failed (40: Too many levels of symbolic links)
@@ -280,7 +285,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # symlink loop -- it is this directive refusing a cross-owner link. If a
     # legitimate app trips it, chown the link and its target to the same user
     # rather than removing this line.
-    disable_symlinks if_not_owner from=$document_root;
+    disable_symlinks if_not_owner;
     {{.IndexDirective}}
 {{ if .DefaultPage }}
     # GH #2422: a site with no index file gets Jabali's default page, served
@@ -427,6 +432,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # bypass — so a member/paywall page or the wrong i18n/device variant is
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
+        set $jabali_qs_nostore 0;
         if ($http_cookie = "") { set $jabali_skip 0; }
         # The old form backtracked exponentially with many tracking cookies; PCRE's match limit then returned 500.
         if ($http_cookie ~* "^(?>\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*(?:;|$))+\s*$") { set $jabali_skip 0; }
@@ -444,7 +450,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }{{end}}
+        # A repeated allowlisted name bypasses the cache.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
         # this domain (union of every cached install's prefix); other (non-WP,
@@ -457,13 +466,15 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         if ($jabali_cache_path !~ "^{{.CacheGate}}(/|$)") { set $jabali_skip 1; }
 {{ end }}        fastcgi_cache {{.CacheKeyZone}};
         # Gitea #610: path-only key (no query) so tracking-param variants
-        # collapse onto one entry. Safe because only empty/tracking-only queries
-        # reach caching (others bypass via $jabali_qs_kind above).
+        # collapse onto one entry. Only empty/tracking-only queries reach caching
+        # (others bypass via $jabali_qs_kind above); a tracking-only request is
+        # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -477,7 +488,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # GH #637: also skip STORING when the backend opted out via Cache-Control
         # (no-cache/no-store/private). $jabali_upstream_nocache is set by the map
         # in jabali-fastcgi-cache.conf from $upstream_http_cache_control.
-        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache;
+        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache $jabali_qs_nostore;
         fastcgi_cache_use_stale error timeout updating http_500 http_503;
         fastcgi_cache_lock on;
         # Gitea #596: serve the stale copy instantly (~100ms) on expiry and
@@ -538,6 +549,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # bypass — so a member/paywall page or the wrong i18n/device variant is
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
+        set $jabali_qs_nostore 0;
         if ($http_cookie = "") { set $jabali_skip 0; }
         # The old form backtracked exponentially with many tracking cookies; PCRE's match limit then returned 500.
         if ($http_cookie ~* "^(?>\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*(?:;|$))+\s*$") { set $jabali_skip 0; }
@@ -555,7 +567,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }{{end}}
+        # A repeated allowlisted name bypasses the cache.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
         # this domain (union of every cached install's prefix); other (non-WP,
@@ -568,13 +583,15 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         if ($jabali_cache_path !~ "^{{.CacheGate}}(/|$)") { set $jabali_skip 1; }
 {{ end }}        fastcgi_cache {{.CacheKeyZone}};
         # Gitea #610: path-only key (no query) so tracking-param variants
-        # collapse onto one entry. Safe because only empty/tracking-only queries
-        # reach caching (others bypass via $jabali_qs_kind above).
+        # collapse onto one entry. Only empty/tracking-only queries reach caching
+        # (others bypass via $jabali_qs_kind above); a tracking-only request is
+        # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -588,7 +605,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # GH #637: also skip STORING when the backend opted out via Cache-Control
         # (no-cache/no-store/private). $jabali_upstream_nocache is set by the map
         # in jabali-fastcgi-cache.conf from $upstream_http_cache_control.
-        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache;
+        fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache $jabali_qs_nostore;
         fastcgi_cache_use_stale error timeout updating http_500 http_503;
         fastcgi_cache_lock on;
         # Gitea #596: serve the stale copy instantly (~100ms) on expiry and
@@ -688,7 +705,9 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root {{.DocRoot}};
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files $uri =404;
+        disable_symlinks if_not_owner;{{/* no servebody in the redirect branch, so this block checks link owners itself; no from=, every path component is checked */}}
         # M50: if Directory Privacy with path "/" applied auth_basic at
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
@@ -1032,9 +1051,11 @@ func buildEnvParams(hasPHP bool, envVars []domainEnvVarParam) string {
 	var b strings.Builder
 	for _, kv := range envVars {
 		if err := phpenv.ValidKey(kv.Key); err != nil {
+			slog.Error("domain env var skipped: key not allowed", "key", kv.Key, "reason", err.Error())
 			continue
 		}
 		if err := phpenv.ValidValue(kv.Value); err != nil {
+			slog.Error("domain env var skipped: value not allowed", "key", kv.Key, "reason", err.Error())
 			continue
 		}
 		b.WriteString("        fastcgi_param ")
@@ -1225,10 +1246,11 @@ func sanitizeCacheQueryAllowlist(names []string) []string {
 // cacheQueryAllowRegex builds the anchored nginx regex that matches a query
 // string composed ONLY of allowlisted params with NON-EMPTY values, e.g.
 // `^(?:(?:paged|s)=[^&]+)(?:&(?:paged|s)=[^&]+)*$`. The value class is `[^&]+`
-// (non-empty) so it agrees with `if ($arg_<name>)` in the key builder — an
-// empty value (`?paged=`) is treated as dirty and bypasses, never colliding
-// with the base path. "" when no names (feature off). names must already be
-// sanitized (no regex metachars).
+// (non-empty): an empty value (`?paged=`) is treated as dirty and bypasses,
+// never colliding with the base path. Every non-empty value, "0" included, is
+// part of the key (`if ($arg_<name> != "")`), and a repeated name bypasses via a
+// separate per-name check in the template. "" when no names (feature off).
+// names must already be sanitized (no regex metachars).
 func cacheQueryAllowRegex(names []string) string {
 	if len(names) == 0 {
 		return ""
@@ -1769,6 +1791,17 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
+	// Report-only: log any link on the docroot path that nginx will not serve through.
+	logDocrootLinkOwners(p.Domain, p.DocRoot)
+
+	// A docroot that is a link the tenant owns, to a folder the tenant owns,
+	// is served by nginx; provisioning runs on the folder it points to.
+	// Every other link is refused here, before anything is created.
+	realDocRoot, lerr := resolveDocroot(p.Username, p.DocRoot)
+	if lerr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: lerr.Error()}
+	}
+
 	// Provision the docroot through a filesafe scope rooted at the tenant's own
 	// home (Gitea #476). doc_root components (domains/<domain>/public_html) are
 	// tenant-controlled; a pre-planted symlink would let a plain root mkdir -p /
@@ -1780,7 +1813,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	if scErr != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "scope init: " + scErr.Error()}
 	}
-	docrootCreated, err := docScope.MkdirInScope(p.DocRoot, true, 0o755)
+	docrootCreated, err := docScope.MkdirInScope(realDocRoot, true, 0o755)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -1804,18 +1837,26 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// setgid bit makes files the app (PHP-FPM, group=<user>) later creates
 	// inherit the docroot's www-data group, so nginx can read uploads (GH
 	// #194-adjacent). os.ModeSetgid is the portable spelling of the 02000 bit.
-	for _, dir := range pathsUnderHome(p.Username, p.DocRoot) {
+	for _, dir := range pathsUnderHome(p.Username, realDocRoot) {
 		df, derr := docScope.OpenDirInScope(dir)
 		if derr != nil {
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %s: %v", dir, derr)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %q: %v", dir, derr)}
+		}
+		if realDocRoot != p.DocRoot {
+			// The path was chosen by the tenant: hand over only folders the
+			// tenant already owns, checked on the open fd.
+			if oerr := requireFdOwner(df, docUID); oerr != nil {
+				_ = df.Close()
+				return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("docroot %q: %q: %v", p.DocRoot, dir, oerr)}
+			}
 		}
 		if err := df.Chown(docUID, wwwGID); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown %q: %v", dir, err)}
 		}
 		if err := df.Chmod(os.ModeSetgid | 0o750); err != nil {
 			_ = df.Close()
-			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %s: %v", dir, err)}
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chmod %q: %v", dir, err)}
 		}
 		_ = df.Close()
 	}
@@ -1823,7 +1864,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// GH #465: lay the operator's account skeleton into the fresh docroot.
 	// Never clobbers an existing path; a bad file warns but doesn't fail
 	// create.
-	for _, w := range layAccountSkeleton(docScope, docrootCreated, p.DocRoot, p.Username, docUID, wwwGID, p.Skeleton) {
+	for _, w := range layAccountSkeleton(docScope, docrootCreated, realDocRoot, p.Username, docUID, wwwGID, p.Skeleton) {
 		log.Printf("domain.create: skeleton %s: %s", p.Domain, w)
 	}
 
@@ -1874,8 +1915,9 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 
 	// #430 interim: self-healing re-tighten of docroot secrets (wp-config.php /
 	// .env) to 0600 every reconcile — backfills existing installs + re-tightens
-	// anything widened via the file manager.
-	hardenSensitiveFilesInScope(p.Username, p.DocRoot)
+	// anything widened via the file manager. wp_subdirs (the panel's subfolder
+	// WordPress installs) adds each install folder's own secret files.
+	hardenSensitiveFilesInScope(p.Username, realDocRoot, p.WPSubdirs...)
 
 	return domainCreateResponse{
 		Domain:     p.Domain,
@@ -1904,11 +1946,15 @@ func layAccountSkeleton(scope *filesafe.Scope, docrootCreated bool, docRoot, use
 	return writeSkeleton(scope, docRoot, username, docUID, wwwGID, files)
 }
 
+// beforeSkeletonCreate is a test seam for the boundary after parent creation.
+var beforeSkeletonCreate func(string)
+
 // writeSkeleton lays each skeleton file into the fresh docroot through the
 // symlink-safe scope: re-validate the path (defense in depth — a poisoned DB
 // row must not escape the docroot), create parent dirs chowned <user>:www-data
 // + setgid, and write the file with O_EXCL|O_NOFOLLOW so it NEVER clobbers an
-// existing path or follows a planted symlink, then chown <user>:www-data 0644.
+// existing path or follows a planted symlink, then chown <user>:www-data 0644
+// (0600 for a secret file, see sensitiveFileMode).
 // A bad file is collected as a warning; it must not fail the whole
 // domain.create.
 func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwGID int, files []skeletonFileParam) []string {
@@ -1923,15 +1969,14 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			warns = append(warns, fmt.Sprintf("%q escapes docroot", f.RelPath))
 			continue
 		}
-		// No clobber: skip a path that already exists (real content, a re-run).
-		if _, err := os.Lstat(target); err == nil {
-			continue
-		}
 		// Create parent dirs symlink-safely, then chown/setgid every dir on the
 		// chain (idempotent for ones that already existed).
 		if _, err := scope.MkdirInScope(filepath.Dir(target), true, 0o755); err != nil {
 			warns = append(warns, fmt.Sprintf("mkdir for %q: %v", f.RelPath, err))
 			continue
+		}
+		if beforeSkeletonCreate != nil {
+			beforeSkeletonCreate(filepath.Dir(target))
 		}
 		for _, dir := range pathsUnderHome(username, filepath.Dir(target)) {
 			df, derr := scope.OpenDirInScope(dir)
@@ -1942,8 +1987,12 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			_ = df.Chmod(os.ModeSetgid | 0o750)
 			_ = df.Close()
 		}
-		fh, oerr := scope.Open(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+		mode := sensitiveFileMode(target, 0o644) // a skeleton wp-config.php / .env stays owner-only
+		fh, oerr := scope.CreateExclInScope(target, mode)
 		if oerr != nil {
+			if os.IsExist(oerr) {
+				continue // no clobber: real content or a prior run already created it
+			}
 			warns = append(warns, fmt.Sprintf("create %q: %v", f.RelPath, oerr))
 			continue
 		}
@@ -1952,10 +2001,18 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 			warns = append(warns, fmt.Sprintf("write %q: %v", f.RelPath, werr))
 			continue
 		}
-		_ = fh.Chmod(0o644) // O_CREATE perm is umask-masked; force 0644
-		_ = fh.Close()
-		if cerr := scope.ChownToUser(target, docUID, wwwGID); cerr != nil {
+		if cerr := fh.Chown(docUID, wwwGID); cerr != nil {
+			_ = fh.Close()
 			warns = append(warns, fmt.Sprintf("chown %q: %v", f.RelPath, cerr))
+			continue
+		}
+		if cerr := fh.Chmod(mode); cerr != nil { // O_CREATE perm is umask-masked; force it
+			_ = fh.Close()
+			warns = append(warns, fmt.Sprintf("chmod %q: %v", f.RelPath, cerr))
+			continue
+		}
+		if cerr := fh.Close(); cerr != nil {
+			warns = append(warns, fmt.Sprintf("close %q: %v", f.RelPath, cerr))
 		}
 	}
 	return warns
@@ -2172,4 +2229,176 @@ func directivesOverrideRoot(blocks ...string) bool {
 		}
 	}
 	return false
+}
+
+// pathLinkInfo reports, for one path, whether it is a symlink, its own owner
+// uid, and (for a link) the resolved target and the target's owner uid.
+// Replaced by tests.
+var pathLinkInfo = func(path string) (isLink bool, uid uint32, target string, targetUID uint32, err error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false, 0, "", 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, 0, "", 0, fmt.Errorf("no owner info for %s", path)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return false, st.Uid, "", 0, nil
+	}
+	tfi, err := os.Stat(path)
+	if err != nil {
+		return true, st.Uid, "", 0, err
+	}
+	tst, ok := tfi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return true, st.Uid, "", 0, fmt.Errorf("no owner info for %s", path)
+	}
+	target, _ = filepath.EvalSymlinks(path)
+	return true, st.Uid, target, tst.Uid, nil
+}
+
+// Seams for resolveDocroot; tests replace them.
+var (
+	docrootEvalSymlinks = filepath.EvalSymlinks
+	docrootDirOwner     = func(path string) (uint32, bool, error) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return 0, false, err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false, fmt.Errorf("no owner info for %s", path)
+		}
+		return st.Uid, fi.IsDir(), nil
+	}
+	docrootTenantUID = func(username string) (uint32, error) {
+		u, err := user.Lookup(username)
+		if err != nil {
+			return 0, err
+		}
+		id, err := strconv.ParseUint(u.Uid, 10, 32)
+		return uint32(id), err
+	}
+)
+
+// resolveDocroot returns the path to provision for docroot. With no link below
+// /home/<username> that is docroot itself. With a link it is the real folder,
+// but only when every link on the path and its target belong to the tenant and
+// the folder stays inside the tenant's home: the cases nginx serves. Anything
+// else is an error and nothing has been created.
+func resolveDocroot(username, docroot string) (string, error) {
+	homeDir := "/home/" + username
+	rel := strings.TrimPrefix(docroot, homeDir+"/")
+	if rel == docroot {
+		return docroot, nil
+	}
+	type badLink struct {
+		path, target   string
+		uid, targetUID uint32
+		seen           bool
+	}
+	var links []badLink
+	cur := homeDir
+	for _, part := range strings.Split(rel, "/") {
+		if part == "" {
+			continue
+		}
+		cur += "/" + part
+		isLink, uid, target, tuid, err := pathLinkInfo(cur)
+		if err != nil && !isLink {
+			break // missing or unreadable: no link further down; filesafe reports the rest
+		}
+		if isLink {
+			links = append(links, badLink{path: cur, target: target, uid: uid, targetUID: tuid, seen: err == nil})
+		}
+	}
+	if len(links) == 0 {
+		return docroot, nil
+	}
+	refuse := func(uid, tuid uint32, target string) error {
+		return fmt.Errorf("docroot %q is a link nginx will not serve through (owner uid %d, target %q owned by uid %d): replace it with a folder or a link the account owns", docroot, uid, target, tuid)
+	}
+	outside := func(real, badPath string, uid uint32) error {
+		return fmt.Errorf("docroot %q points to %q, outside the account's own folders (%q is owned by uid %d): replace it with a folder or a link to a folder the account owns", docroot, real, badPath, uid)
+	}
+	tenant, err := docrootTenantUID(username)
+	if err != nil {
+		return "", fmt.Errorf("user %q not found: %w", username, err)
+	}
+	for _, l := range links {
+		if !l.seen || l.uid != tenant || l.targetUID != tenant {
+			return "", refuse(l.uid, l.targetUID, l.target)
+		}
+	}
+	real, err := docrootEvalSymlinks(docroot)
+	if err != nil {
+		return "", refuse(links[0].uid, links[0].targetUID, links[0].target)
+	}
+	real = filepath.Clean(real)
+	if !strings.HasPrefix(real, homeDir+"/") {
+		owner, _, _ := docrootDirOwner(real)
+		return "", outside(real, real, owner)
+	}
+	// Provisioning hands every folder from the real docroot up to the home to
+	// the tenant, so each must already be the tenant's own.
+	for p := real; p != homeDir; p = filepath.Dir(p) {
+		owner, isDir, err := docrootDirOwner(p)
+		if err != nil || !isDir || owner != tenant {
+			return "", outside(real, p, owner)
+		}
+	}
+	return real, nil
+}
+
+// requireFdOwner fails unless the open directory f belongs to uid.
+func requireFdOwner(f *os.File, uid int) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != uid {
+		return fmt.Errorf("folder is not owned by the account")
+	}
+	return nil
+}
+
+// logDocrootLinkOwners walks every component of the docroot path from / and
+// logs each link whose owner differs from its target's owner. It changes
+// nothing and never fails the create: a component it cannot read is skipped.
+func logDocrootLinkOwners(domain, docroot string) {
+	cur := ""
+	for _, part := range strings.Split(strings.Trim(docroot, "/"), "/") {
+		if part == "" {
+			continue
+		}
+		cur += "/" + part
+		isLink, uid, target, tuid, err := pathLinkInfo(cur)
+		if err != nil || !isLink || uid == tuid {
+			continue
+		}
+		if !firstLinkMismatch(fmt.Sprintf("%s|%s|%d|%d", domain, cur, uid, tuid)) {
+			continue
+		}
+		log.Printf("domain.create: %s: docroot path component %q is a link (uid %d) to %q (uid %d); nginx will not serve through it", domain, cur, uid, target, tuid)
+	}
+}
+
+// linkMismatchSeen holds the mismatches already logged by this process. The
+// reconciler calls domain.create every pass, so each one is logged once; the
+// agent restarts on update, so the next start reports them again.
+var (
+	linkMismatchMu   sync.Mutex
+	linkMismatchSeen = map[string]struct{}{}
+)
+
+func firstLinkMismatch(key string) bool {
+	linkMismatchMu.Lock()
+	defer linkMismatchMu.Unlock()
+	if _, ok := linkMismatchSeen[key]; ok {
+		return false
+	}
+	linkMismatchSeen[key] = struct{}{}
+	return true
 }

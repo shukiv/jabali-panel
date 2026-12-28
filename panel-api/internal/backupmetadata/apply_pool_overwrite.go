@@ -21,6 +21,9 @@ func restoreExistingPool(ctx context.Context, d Deps, r *ApplyResult, userID str
 	r.Skipped++
 	tuned := d.OverwriteRows && overwritePoolTuning(ctx, d, r, userID, existing, p)
 	ini := restorePoolIni(ctx, d, r, existing.ID, p.IniOverrides)
+	if restorePoolTenantOpcache(ctx, d, r, existing.ID, p.TenantOpcache) {
+		ini = true
+	}
 	if !tuned && !ini {
 		return
 	}

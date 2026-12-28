@@ -85,10 +85,13 @@ type AutomationConfig struct {
 	Databases     repository.DatabaseRepository
 	DatabaseUsers repository.DatabaseUserRepository
 	// FtpAccounts is reaped on the automation delete-cascade (JAB-265).
-	FtpAccounts  repository.FtpAccountRepository
-	DockerApps   repository.DockerAppRepository
-	KratosClient *kratosclient.Client
-	BcryptCost   int
+	FtpAccounts repository.FtpAccountRepository
+	// BackupSchedules: the delete cascade disables an account backup schedule
+	// whose last listed account is deleted. Optional.
+	BackupSchedules repository.BackupScheduleRepository
+	DockerApps      repository.DockerAppRepository
+	KratosClient    *kratosclient.Client
+	BcryptCost      int
 	// Narrow reconciler slices (typed-nil-safe: wire via the app's
 	// nil-guard, never a bare *reconciler.Reconciler that might be nil).
 	LimitsReconciler userops.LimitsReconciler
@@ -173,8 +176,7 @@ func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {
 			// resolve one account without paging the full list. A filtered
 			// miss is data ({data:[], total:0}), not an error.
 			if email := c.Query("email"); email != "" {
-				u, err := cfg.Users.FindByEmail(ctx, email)
-				automationUserLookupResponse(c, u, err)
+				automationUserByEmail(ctx, c, cfg.Users, email)
 				return
 			}
 			if username := c.Query("username"); username != "" {
@@ -852,5 +854,24 @@ func automationDomainsList(domains repository.DomainRepository) gin.HandlerFunc 
 			})
 		}
 		c.JSON(http.StatusOK, gin.H{"data": out, "total": len(out)})
+	}
+}
+
+// automationUserByEmail answers the exact-match email lookup. The email
+// column is not unique: an address shared by more than one account answers
+// 409 instead of picking one of them.
+func automationUserByEmail(ctx context.Context, c *gin.Context, users repository.UserRepository, email string) {
+	rows, err := users.FindAllByEmail(ctx, email, 2)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	switch {
+	case len(rows) > 1:
+		c.JSON(http.StatusConflict, gin.H{"error": "email_ambiguous", "detail": "more than one account has this email; look it up by username"})
+	case len(rows) == 0:
+		automationUserLookupResponse(c, nil, repository.ErrNotFound)
+	default:
+		automationUserLookupResponse(c, &rows[0], nil)
 	}
 }

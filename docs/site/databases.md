@@ -18,7 +18,7 @@ Databases are shown in a **tabbed view** (MariaDB and PostgreSQL side by side).
 - **Create database** — pick the engine, name (`<user>_<suffix>` prefix enforced by `db_admin` policies), default DB user.
 - **Create DB user** — username + password (shown once). The agent provisions the user with `GRANT ALL ON <user>_*.* TO …`. For PostgreSQL, a DB-user granted to a database gets usable schema access, not just a bare `CONNECT`.
 - **phpMyAdmin SSO** (MariaDB) — single-use, short-TTL **SSO Token** (CONTEXT.md). Click "Open phpMyAdmin" → land authenticated as the DB user.
-- **Adminer SSO** (PostgreSQL) — same single-use SSO flow into **Adminer** (6.2.0, with a ported SSO plugin).
+- **Adminer SSO** (PostgreSQL) — same single-use SSO flow into **Adminer** (6.2.0, with a ported SSO plugin). The session is limited to the database and engine the link was made for. Adminer's own login form is turned off. `jabali update` applies the plugin to existing servers.
 
 ### Per-database Backup / Restore
 
@@ -41,6 +41,19 @@ Each database row has **Download backup** and **Restore from file** actions, for
   takes them over.
 
 See [Backups](./backups.md) for account- and server-level restore.
+
+### Moving a database to another account
+
+An admin can move a MariaDB database to another account: **Change owner** on the
+database row, or `jabali db chown <database> <new-owner>`. The database and the
+database users bound only to it are renamed onto the new owner's prefix.
+
+Every moved database user gets a new random password, and its open connections
+are ended, so the previous owner's old password and sessions stop working. The
+new passwords are shown once, in the result of the move (in the panel and on the
+command line). Copy them then and give them to the new owner: the panel keeps
+only a hash, and they are not written to the log or the audit trail. Update any
+app config that used the old name or password.
 
 ## Admin DB Ops
 
@@ -69,6 +82,8 @@ The handler in `panel-api/internal/api/databases_admin_ops.go` is the adapter; t
 - **Socket peer auth** for the panel itself — the `jabali` Linux user is the DB owner; no password needed for the panel's own connection.
 - **Root password alongside socket peer auth** — root has a password (so `mysql -uroot -p` from a console still works) plus socket peer auth (so the panel never sends it).
 - **No program execution from phpMyAdmin or Adminer** — their PHP pool (`jabali-pma`, user `www-data`) disables the command-exec functions, `putenv` and `mail`, so a flaw in either app cannot start programs that would read other sites' files. See [Security → AppArmor](security.md#apparmor).
+- **Own session folder** — phpMyAdmin and Adminer keep their sessions in `/var/lib/jabali-pma/sessions` (readable only by the pool's user, files older than an hour are removed), not in the shared `/tmp`. The update that introduced this signs out open phpMyAdmin sessions once; open it again from the panel.
+- **Logout ends the sign-in** — logging out of phpMyAdmin also ends the saved sign-in, so the browser's back button or an old tab cannot reopen the database; open phpMyAdmin again from the panel.
 - **Reconciler-converged tuning** — never edit `/etc/mysql/mariadb.conf.d/jabali.cnf` by hand; the reconciler will overwrite.
 
 ## CLI

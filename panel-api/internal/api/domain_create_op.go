@@ -102,9 +102,23 @@ type createDomainInput struct {
 // createDomainError carries the exact HTTP shape the inline create() used, so
 // the extraction is byte-identical on the wire. Detail is optional.
 type createDomainError struct {
-	Status int
-	Code   string
-	Detail string
+	Status    int
+	Code      string
+	Detail    string
+	Attempts  *int
+	LastError string
+}
+
+func createDomainErrorBody(err *createDomainError) map[string]any {
+	body := map[string]any{"error": err.Code}
+	if err.Detail != "" {
+		body["detail"] = err.Detail
+	}
+	if err.Attempts != nil {
+		body["attempts"] = *err.Attempts
+		body["last_error"] = err.LastError
+	}
+	return body
 }
 
 func (e *createDomainError) Error() string { return e.Code }
@@ -116,15 +130,15 @@ func reverseProxyReserveError(err error) *createDomainError {
 	var invalid *domainops.InvalidPortError
 	switch {
 	case errors.Is(err, domainops.ErrReverseProxyUnavailable):
-		return &createDomainError{http.StatusServiceUnavailable, "reverse_proxy_unavailable", "reverse-proxy domains are not enabled on this host"}
+		return &createDomainError{Status: http.StatusServiceUnavailable, Code: "reverse_proxy_unavailable", Detail: "reverse-proxy domains are not enabled on this host"}
 	case errors.As(err, &invalid):
-		return &createDomainError{http.StatusBadRequest, "reverse_proxy_port_invalid", invalid.Reason.Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "reverse_proxy_port_invalid", Detail: invalid.Reason.Error()}
 	case errors.Is(err, domainops.ErrReverseProxyPortSystemBound):
-		return &createDomainError{http.StatusConflict, "reverse_proxy_port_system_bound", "that port is already in use by a system service — choose another"}
+		return &createDomainError{Status: http.StatusConflict, Code: "reverse_proxy_port_system_bound", Detail: "that port is already in use by a system service — choose another"}
 	case errors.Is(err, domainops.ErrReverseProxyPortInUse):
-		return &createDomainError{http.StatusConflict, "reverse_proxy_port_in_use", "that port is already assigned to another domain — choose another"}
+		return &createDomainError{Status: http.StatusConflict, Code: "reverse_proxy_port_in_use", Detail: "that port is already assigned to another domain — choose another"}
 	default:
-		return &createDomainError{http.StatusServiceUnavailable, "reverse_proxy_port_unavailable", "no free reverse-proxy port available; contact the administrator"}
+		return &createDomainError{Status: http.StatusServiceUnavailable, Code: "reverse_proxy_port_unavailable", Detail: "no free reverse-proxy port available; contact the administrator"}
 	}
 }
 
@@ -134,37 +148,37 @@ func reverseProxyReserveError(err error) *createDomainError {
 func domainPostureError(err error) *createDomainError {
 	switch {
 	case errors.Is(err, domainops.ErrWebOffReverseProxy):
-		return &createDomainError{http.StatusBadRequest, "web_disabled_no_reverse_proxy", "a reverse-proxy domain requires web hosting"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "web_disabled_no_reverse_proxy", Detail: "a reverse-proxy domain requires web hosting"}
 	case errors.Is(err, domainops.ErrWebOffTempURL):
-		return &createDomainError{http.StatusBadRequest, "web_disabled_no_temp_url", "a preview URL requires web hosting"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "web_disabled_no_temp_url", Detail: "a preview URL requires web hosting"}
 	case errors.Is(err, domainops.ErrWebOffDocRoot):
-		return &createDomainError{http.StatusBadRequest, "web_disabled_no_docroot", "a web-disabled domain has no document root"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "web_disabled_no_docroot", Detail: "a web-disabled domain has no document root"}
 	case errors.Is(err, domainops.ErrMailProviderInvalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_mail_provider", ""}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_mail_provider", Detail: ""}
 	case errors.Is(err, domainops.ErrMailProviderCustomReserved):
-		return &createDomainError{http.StatusBadRequest, "mail_provider_custom_reserved", "select a DNS template via dns_template_id rather than setting mail_provider=custom directly"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "mail_provider_custom_reserved", Detail: "select a DNS template via dns_template_id rather than setting mail_provider=custom directly"}
 	case errors.Is(err, domainops.ErrDNSTemplatesUnavailable):
-		return &createDomainError{http.StatusServiceUnavailable, "dns_templates_unavailable", "DNS templates are not enabled on this server"}
+		return &createDomainError{Status: http.StatusServiceUnavailable, Code: "dns_templates_unavailable", Detail: "DNS templates are not enabled on this server"}
 	case errors.Is(err, domainops.ErrDNSTemplateProviderExclusive):
-		return &createDomainError{http.StatusBadRequest, "template_and_provider_exclusive", "a DNS template sets the mail posture; do not also select a mail provider"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "template_and_provider_exclusive", Detail: "a DNS template sets the mail posture; do not also select a mail provider"}
 	case errors.Is(err, domainops.ErrDNSTemplateRequiresDNS):
-		return &createDomainError{http.StatusBadRequest, "template_requires_dns", "a DNS template seeds records into the panel-hosted zone; this domain has DNS hosted externally"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "template_requires_dns", Detail: "a DNS template seeds records into the panel-hosted zone; this domain has DNS hosted externally"}
 	case errors.Is(err, domainops.ErrDNSTemplateUnknown):
-		return &createDomainError{http.StatusBadRequest, "unknown_dns_template", "the selected DNS template does not exist"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "unknown_dns_template", Detail: "the selected DNS template does not exist"}
 	case errors.Is(err, domainops.ErrDNSTemplateLookup):
-		return &createDomainError{http.StatusInternalServerError, "dns_template_lookup_failed", ""}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "dns_template_lookup_failed", Detail: ""}
 	case errors.Is(err, domainops.ErrSSLModeInvalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_ssl_mode", ""}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_ssl_mode", Detail: ""}
 	case errors.Is(err, domainops.ErrSSLModeCustomAtCreate):
-		return &createDomainError{http.StatusBadRequest, "ssl_mode_custom_requires_upload", "create the domain with le/self/none, then upload a custom cert via the SSL settings"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "ssl_mode_custom_requires_upload", Detail: "create the domain with le/self/none, then upload a custom cert via the SSL settings"}
 	case errors.Is(err, domainops.ErrSSLModeSharedAtCreate):
-		return &createDomainError{http.StatusBadRequest, "ssl_mode_shared_requires_attach", "create the domain with le/self/none, then attach a shared cert via POST /domains/:id/ssl/shared"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "ssl_mode_shared_requires_attach", Detail: "create the domain with le/self/none, then attach a shared cert via POST /domains/:id/ssl/shared"}
 	case errors.Is(err, domainops.ErrSSLNoneWithMail):
-		return &createDomainError{http.StatusBadRequest, "ssl_none_with_email", "a mail-enabled domain needs TLS; choose le/self or set mail provider to none"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "ssl_none_with_email", Detail: "a mail-enabled domain needs TLS; choose le/self or set mail provider to none"}
 	case errors.Is(err, domainops.ErrNoServiceSelected):
-		return &createDomainError{http.StatusBadRequest, "no_service_selected", "select at least one service: web hosting, DNS, or mail"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "no_service_selected", Detail: "select at least one service: web hosting, DNS, or mail"}
 	default:
-		return &createDomainError{http.StatusInternalServerError, "internal", ""}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "internal", Detail: ""}
 	}
 }
 
@@ -180,64 +194,72 @@ func createDomainOpError(err error) *createDomainError {
 	)
 	switch {
 	case isDomainNameError(err):
-		return &createDomainError{http.StatusBadRequest, "invalid_domain_name", domainNameError(err).Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_domain_name", Detail: domainNameError(err).Error()}
 	case errors.Is(err, domainops.ErrAliasLookup):
-		return &createDomainError{http.StatusInternalServerError, "db_alias_lookup", "could not verify the domain name against existing aliases"}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_alias_lookup", Detail: "could not verify the domain name against existing aliases"}
+	case errors.Is(err, domainops.ErrTeardownLookup):
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_teardown_lookup", Detail: "could not verify whether the previous domain has finished removing"}
+	case errors.Is(err, domainops.ErrTeardownPending):
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_teardown_pending", Detail: domainops.TeardownPendingMessage}
 	case errors.As(err, &aliasHit):
-		return &createDomainError{http.StatusConflict, "domain_conflicts_alias", aliasHit.Error()}
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_alias", Detail: aliasHit.Error()}
 	case errors.Is(err, domainops.ErrOwnerRequired):
-		return &createDomainError{http.StatusBadRequest, "user_id is required", ""}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "user_id is required", Detail: ""}
 	case errors.Is(err, domainops.ErrSuffixLookup):
-		return &createDomainError{http.StatusInternalServerError, "db_suffix_lookup", "could not verify the domain name against existing domains"}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_suffix_lookup", Detail: "could not verify the domain name against existing domains"}
 	case errors.Is(err, domainops.ErrDomainConflictsTenant):
 		// Deliberately generic detail: naming the conflicting domain would leak
 		// another tenant's zone/subdomain existence (GH #1789 child direction).
-		return &createDomainError{http.StatusConflict, "domain_conflicts_tenant", "the name conflicts with a domain owned by another account"}
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_tenant", Detail: "the name conflicts with a domain owned by another account"}
 	case errors.Is(err, domainops.ErrMailHostnameLookup):
-		return &createDomainError{http.StatusInternalServerError, "db_mail_hostname_lookup", "could not verify the domain name against the panel mail hostname"}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_mail_hostname_lookup", Detail: "could not verify the domain name against the panel mail hostname"}
 	case errors.Is(err, domainops.ErrDomainConflictsMailHostname):
-		return &createDomainError{http.StatusConflict, "domain_conflicts_mail_hostname", "the name conflicts with the panel's hostname or mail hostname"}
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_mail_hostname", Detail: "the name conflicts with the panel's hostname or mail hostname"}
+	case errors.Is(err, domainops.ErrSharedCertLineageLookup):
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "db_shared_cert_lookup", Detail: "could not verify the domain name against the server certificates"}
+	case errors.Is(err, domainops.ErrDomainConflictsSharedCert):
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_conflicts_server_certificate", Detail: "this name is reserved by a server certificate"}
 	case errors.Is(err, domainops.ErrApexIPWithWeb):
-		return &createDomainError{http.StatusBadRequest, "web_enabled_apex_ip", "a web domain's apex IP is managed by the panel — set an apex IP only on a DNS-only zone"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "web_enabled_apex_ip", Detail: "a web domain's apex IP is managed by the panel — set an apex IP only on a DNS-only zone"}
 	case errors.Is(err, domainops.ErrApexIPWithoutDNS):
-		return &createDomainError{http.StatusBadRequest, "dns_disabled_apex_ip", "an apex IP requires the panel to host DNS for this domain"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "dns_disabled_apex_ip", Detail: "an apex IP requires the panel to host DNS for this domain"}
 	case errors.Is(err, domainops.ErrApexIPv4Invalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_apex_ip", "apex IP must be a valid IPv4 address"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_apex_ip", Detail: "apex IP must be a valid IPv4 address"}
 	case errors.Is(err, domainops.ErrApexIPv6Invalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_apex_ipv6", "apex IPv6 must be a valid IPv6 address"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_apex_ipv6", Detail: "apex IPv6 must be a valid IPv6 address"}
 	case errors.Is(err, domainops.ErrOwnerLookup):
 		if isNotFound(err) {
-			return &createDomainError{http.StatusBadRequest, "user not found", ""}
+			return &createDomainError{Status: http.StatusBadRequest, Code: "user not found", Detail: ""}
 		}
-		return &createDomainError{http.StatusInternalServerError, "internal", ""}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "internal", Detail: ""}
 	case errors.Is(err, domainops.ErrAdminCannotHost):
-		return &createDomainError{http.StatusBadRequest, "admin_cannot_host", "admin users are panel-only — create a regular user to host domains"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "admin_cannot_host", Detail: "admin users are panel-only — create a regular user to host domains"}
 	case errors.Is(err, containops.ErrAccountContained):
-		return &createDomainError{http.StatusConflict, "account_contained", err.Error()}
+		return &createDomainError{Status: http.StatusConflict, Code: "account_contained", Detail: err.Error()}
 	case errors.Is(err, containops.ErrContainmentUnreadable): // logged by createDomainOp
-		return &createDomainError{http.StatusInternalServerError, "internal", ""}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "internal", Detail: ""}
 	case errors.Is(err, domainops.ErrOwnerSuspended):
-		return &createDomainError{http.StatusConflict, "user_suspended", "user is suspended — unsuspend before adding domains"}
+		return &createDomainError{Status: http.StatusConflict, Code: "user_suspended", Detail: "user is suspended — unsuspend before adding domains"}
 	case errors.Is(err, domainops.ErrDomainQuotaExceeded):
-		return &createDomainError{http.StatusConflict, "domain_quota_exceeded", ""}
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_quota_exceeded", Detail: ""}
 	case errors.Is(err, domainops.ErrQuotaUnavailable):
-		return &createDomainError{http.StatusServiceUnavailable, "quota_unavailable", "the hosting package's limits cannot be loaded right now"}
+		return &createDomainError{Status: http.StatusServiceUnavailable, Code: "quota_unavailable", Detail: "the hosting package's limits cannot be loaded right now"}
 	case errors.As(err, &docRoot):
-		return &createDomainError{http.StatusBadRequest, "invalid_document_root", docRootError(docRoot.Reason, docRoot.Username, docRoot.DomainName).Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_document_root", Detail: docRootError(docRoot.Reason, docRoot.Username, docRoot.DomainName).Error()}
 	case errors.Is(err, domainops.ErrWebTemplateAdminOnly):
-		return &createDomainError{http.StatusForbidden, "web_template_admin_only", "web templates can be applied only by an administrator"}
+		return &createDomainError{Status: http.StatusForbidden, Code: "web_template_admin_only", Detail: "web templates can be applied only by an administrator"}
 	case errors.Is(err, domainops.ErrWebTemplatesUnavailable):
-		return &createDomainError{http.StatusServiceUnavailable, "web_templates_unavailable", "web templates are not enabled on this server"}
+		return &createDomainError{Status: http.StatusServiceUnavailable, Code: "web_templates_unavailable", Detail: "web templates are not enabled on this server"}
 	case errors.Is(err, domainops.ErrWebTemplateUnknown):
-		return &createDomainError{http.StatusBadRequest, "unknown_web_template", "the selected web template does not exist"}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "unknown_web_template", Detail: "the selected web template does not exist"}
 	case errors.Is(err, domainops.ErrWebTemplateLookup):
-		return &createDomainError{http.StatusInternalServerError, "web_template_lookup_failed", ""}
+		return &createDomainError{Status: http.StatusInternalServerError, Code: "web_template_lookup_failed", Detail: ""}
 	case errors.As(err, &tmpl):
-		return &createDomainError{http.StatusBadRequest, "web_template_invalid", tmpl.Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "web_template_invalid", Detail: tmpl.Error()}
 	case errors.Is(err, domainops.ErrM365OnmicrosoftInvalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_m365_onmicrosoft", err.Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_m365_onmicrosoft", Detail: err.Error()}
 	case errors.Is(err, domainops.ErrGoogleDKIMInvalid):
-		return &createDomainError{http.StatusBadRequest, "invalid_google_dkim", err.Error()}
+		return &createDomainError{Status: http.StatusBadRequest, Code: "invalid_google_dkim", Detail: err.Error()}
 	case errors.Is(err, domainops.ErrReverseProxyUnavailable),
 		errors.Is(err, domainops.ErrReverseProxyPortInvalid),
 		errors.Is(err, domainops.ErrReverseProxyPortSystemBound),
@@ -245,9 +267,9 @@ func createDomainOpError(err error) *createDomainError {
 		errors.Is(err, domainops.ErrReverseProxyPortUnavailable):
 		return reverseProxyReserveError(err)
 	case errors.As(err, &slug):
-		return &createDomainError{http.StatusConflict, "temp_url_slug_conflict", slug.Error()}
+		return &createDomainError{Status: http.StatusConflict, Code: "temp_url_slug_conflict", Detail: slug.Error()}
 	case errors.Is(err, domainops.ErrDomainExists):
-		return &createDomainError{http.StatusConflict, "domain_already_exists", ""}
+		return &createDomainError{Status: http.StatusConflict, Code: "domain_already_exists", Detail: ""}
 	default:
 		// Web-off options, mail posture and the service matrix; anything else
 		// (a store error, a wiring bug) falls through to the opaque 500.
@@ -266,10 +288,12 @@ func createDomainOp(ctx context.Context, h *domainHandler, in createDomainInput)
 		Aliases:               h.cfg.WebDomainAliases,
 		Packages:              h.cfg.Packages,
 		Settings:              h.cfg.ServerSettings,
+		Teardowns:             h.cfg.DomainTeardowns,
 		DNSTemplates:          h.cfg.DNSTemplates,
 		WebTemplates:          h.cfg.WebTemplates,
 		ValidateWebDirectives: ValidateNginxDirectivesAdmin,
 		SharedCerts:           h.cfg.SharedCerts,
+		SharedLineages:        h.cfg.SharedCerts,
 		Ports:                 h.cfg.PortAllocations,
 		Agent:                 h.cfg.Agent,
 		Ownership:             ownershipPolicy(h.cfg.DomainOwnership),
@@ -299,7 +323,16 @@ func createDomainOp(ctx context.Context, h *domainHandler, in createDomainInput)
 		if errors.Is(err, containops.ErrContainmentUnreadable) {
 			containRefusalIsContained(ctx, in.OwnerID, err) // logs the read error
 		}
-		return nil, createDomainOpError(err)
+		apiErr := createDomainOpError(err)
+		if in.ActorIsAdmin && errors.Is(err, domainops.ErrTeardownPending) {
+			var pending *domainops.TeardownPendingError
+			if errors.As(err, &pending) {
+				attempts := pending.Attempts
+				apiErr.Attempts = &attempts
+				apiErr.LastError = pending.LastError
+			}
+		}
+		return nil, apiErr
 	}
 
 	// The fast paths are soft: the create has succeeded, and the reconciler

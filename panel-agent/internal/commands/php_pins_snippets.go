@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // GH #1701: the per-domain PHP values (PHP_VALUE, PHP_ADMIN_VALUE and the
@@ -82,15 +84,7 @@ func ownerPoolSocket(socket, owner string) bool {
 		return false
 	}
 	slug := baseSlug(m[1]) // a dedicated master (GH #2680) belongs to its base slug's owner
-	if slug == owner {
-		return true
-	}
-	ver, ok := strings.CutPrefix(slug, owner+"-php")
-	if !ok {
-		return false
-	}
-	_, _, ok = splitPHPVersion(ver)
-	return ok
+	return agentwire.PoolSlugOwnedBy(slug, owner)
 }
 
 // withVhostFPMSocket points every fastcgi_pass of a snippet that targets one

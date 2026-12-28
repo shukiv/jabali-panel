@@ -3,10 +3,12 @@ package reconciler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webmailbranding"
 )
@@ -72,13 +74,18 @@ func (r *Reconciler) reconcileWebmailBranding(ctx context.Context) {
 	if err := webmailbranding.Prune(dir, keep); err != nil {
 		r.log.Warn("reconcile webmail branding: remove a deleted domain's pictures", "err", err)
 	}
+	// Webmail's environment has room for only so much branding: whole
+	// accounts' entries that would not fit are left out of what is sent,
+	// recomputed from the rows on every pass.
+	domains, dropped := webmailbranding.FitAgentDomains(rows)
 	params := map[string]any{
 		"brand_text": brandText,
-		"domains":    webmailbranding.AgentDomains(rows),
+		"domains":    domains,
 	}
 	key := fingerprint(map[string]any{"params": params, "logos": logos})
 	r.webmailBrandingMu.Lock()
 	defer r.webmailBrandingMu.Unlock()
+	defer func() { r.syncWebmailBrandingNotices(ctx, dropped) }()
 	if due := r.webmailBrandingDue(time.Now()); due.After(time.Now()) {
 		// A change waits for the interval to pass, then goes out at once
 		// rather than on the first pass after it.
@@ -92,12 +99,79 @@ func (r *Reconciler) reconcileWebmailBranding(ctx context.Context) {
 		defer cancel()
 		if _, err := r.agent.Call(callCtx, "webmail.branding.apply", params); err != nil {
 			r.log.Warn("reconcile webmail branding: apply failed", "err", err)
+			// The agent keeps the previous file when it finds the branding
+			// over its size budget (an older agent, or another budget).
+			var ae *agentwire.AgentError
+			r.webmailBrandingRefused = errors.As(err, &ae) && ae.Code == agentwire.CodeFailedPrecondition
 			return err
 		}
+		r.webmailBrandingRefused = false
 		r.webmailBrandingSent.Store(time.Now().UnixNano())
 		r.webmailBrandingSentKey = key
 		return nil
 	})
+}
+
+// webmailBrandingNoticeKind is the notification kind of both notices below.
+const webmailBrandingNoticeKind = "webmail.branding.too_large"
+
+// syncWebmailBrandingNotices tells the owner of every account whose
+// branding was left out, and the administrator while anything is, once each:
+// a notice is sent when its account first appears in the left-out set and
+// not again while it stays there. An account that left the set (its
+// branding shrank, or was removed) is forgotten, so a later drop is told
+// again. Called with webmailBrandingMu held.
+func (r *Reconciler) syncWebmailBrandingNotices(ctx context.Context, dropped []webmailbranding.DroppedAccount) {
+	want := make(map[string]notifications.Envelope, len(dropped)+1)
+	for _, d := range dropped {
+		want["user:"+d.UserID] = notifications.Envelope{
+			EventKind: webmailBrandingNoticeKind,
+			Severity:  "warning",
+			UserID:    d.UserID,
+			Title:     "Your webmail branding is too large to apply",
+			Body:      "Your webmail branding is too large to apply. Remove some domains' branding so the rest can be shown.",
+		}
+	}
+	if len(dropped) > 0 || r.webmailBrandingRefused {
+		body := fmt.Sprintf("The webmail branding of %d account(s) was left out because it is too large to apply; their owners were told to remove some of it.", len(dropped))
+		if len(dropped) == 0 {
+			body = "Webmail refused its branding as too large to apply, so the previous branding stays."
+		}
+		want["admin"] = notifications.Envelope{
+			EventKind: webmailBrandingNoticeKind,
+			Severity:  "warning",
+			Title:     "Webmail branding is too large to apply",
+			Body:      body,
+		}
+	}
+	for k := range r.webmailBrandingNoticed {
+		if _, ok := want[k]; !ok {
+			delete(r.webmailBrandingNoticed, k)
+		}
+	}
+	publish := r.webmailBrandingPublish
+	if publish == nil && r.notificationQueue != nil {
+		publish = func(ctx context.Context, env notifications.Envelope) error {
+			_, err := r.notificationQueue.Publish(ctx, env)
+			return err
+		}
+	}
+	if publish == nil {
+		return
+	}
+	for k, env := range want {
+		if r.webmailBrandingNoticed[k] {
+			continue
+		}
+		if err := publish(ctx, env); err != nil {
+			r.log.Warn("reconcile webmail branding: notice not sent", "err", err)
+			continue // tried again on the next pass
+		}
+		if r.webmailBrandingNoticed == nil {
+			r.webmailBrandingNoticed = map[string]bool{}
+		}
+		r.webmailBrandingNoticed[k] = true
+	}
 }
 
 // WebmailBrandingSoon has the branding sent to webmail now, out of band,

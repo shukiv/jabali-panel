@@ -1,12 +1,14 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
@@ -126,17 +128,23 @@ func writeAuthorizedKeysAtomic(scope *filesafe.Scope, u *user.User, sshDir, path
 // is escape-proof (openat2 RESOLVE_BENEATH) so a symlinked .ssh/authorized_keys
 // cannot redirect a root-side read outside the home (Gitea #467).
 func readAuthorizedKeys(scope *filesafe.Scope, path string) (string, *agentwire.AgentError) {
-	f, err := scope.OpenInScope(path, os.O_RDONLY, 0)
+	f, err := openRegularInScope(scope, path, os.O_RDONLY, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
 		}
+		if errors.Is(err, errNotRegular) || errors.Is(err, errIsDirectory) || errors.Is(err, syscall.ENXIO) {
+			return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("authorized_keys %s is not a regular file", path)}
+		}
 		return "", &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read authorized_keys: %v", err)}
 	}
 	defer f.Close()
-	b, rerr := io.ReadAll(f)
+	b, rerr := io.ReadAll(io.LimitReader(f, tenantReadMax+1))
 	if rerr != nil {
 		return "", &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("read authorized_keys: %v", rerr)}
+	}
+	if len(b) > tenantReadMax {
+		return "", &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf("authorized_keys %s is too large (over %d bytes)", path, tenantReadMax)}
 	}
 	return string(b), nil
 }

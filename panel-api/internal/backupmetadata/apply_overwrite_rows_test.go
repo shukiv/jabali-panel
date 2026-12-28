@@ -62,6 +62,7 @@ func owrMailboxRun(t *testing.T, backup internalbackup.MetadataMailbox, overwrit
 	m.Domains = []internalbackup.MetadataDomain{dm}
 	d := f.deps()
 	d.Untrusted = true
+	withDefaultPackage(&d)
 	d.OverwriteRows = overwrite
 	d.KeepExisting = !overwrite
 	if settings != nil {

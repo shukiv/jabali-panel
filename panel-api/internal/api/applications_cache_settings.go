@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
 	"github.com/gin-gonic/gin"
@@ -204,19 +205,40 @@ func (h *wordPressHandler) cacheWarmup(c *gin.Context) {
 	}
 	repo := h.cfg.ApplicationInstalls
 	runsRepo := h.cfg.CacheWarmupRuns
+	// One warm-up at a time per install: a run still "running" and younger
+	// than the goroutine's own 3 min limit (plus margin) blocks a new one.
+	// The row is created here, before the 202, so two quick POSTs cannot both
+	// pass this check; the goroutine below only finalizes it.
+	var run *models.CacheWarmupRun
+	if runsRepo != nil {
+		if last, lerr := runsRepo.LatestForInstall(c.Request.Context(), installID); lerr == nil && last != nil &&
+			last.State == models.CacheWarmupStateRunning && last.StartedAt != nil &&
+			time.Since(*last.StartedAt) < warmupRunningWindow {
+			c.JSON(http.StatusConflict, gin.H{"error": "warmup_running"})
+			return
+		}
+		started := time.Now().UTC()
+		run = &models.CacheWarmupRun{ID: ids.NewULID(), InstallID: installID, Host: host, State: models.CacheWarmupStateRunning, Requested: 100, StartedAt: &started}
+		if cerr := runsRepo.Create(c.Request.Context(), run); cerr != nil {
+			slog.WarnContext(c.Request.Context(), "cache: warmup run row", "err", cerr, "install_id", installID)
+			run = nil
+		}
+	}
 	go func() {
 		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		// JAB-95 Phase 3: record a durable run (running -> done/failed).
-		var run *models.CacheWarmupRun
-		if runsRepo != nil {
-			started := time.Now().UTC()
-			run = &models.CacheWarmupRun{ID: ids.NewULID(), InstallID: installID, Host: host, State: models.CacheWarmupStateRunning, Requested: 100, StartedAt: &started}
-			_ = runsRepo.Create(context.Background(), run)
-		}
 		res, err := agent.Call(wctx, "nginx.cache_warmup", map[string]any{"host": host, "max_urls": 100})
 		if run != nil {
-			finalizeCacheWarmupRun(run, res, err)
+			if isWarmupBusy(err) {
+				// The agent already runs a warm-up for this host (purge or
+				// enable started it): skipped, not a failure.
+				slog.InfoContext(wctx, "cache: warmup skipped, already running", "host", host)
+				now := time.Now().UTC()
+				run.FinishedAt, run.State = &now, models.CacheWarmupStateDone
+				run.FirstError = "skipped: a warm-up is already running"
+			} else {
+				finalizeCacheWarmupRun(run, res, err)
+			}
 			_ = runsRepo.Update(context.Background(), run)
 		}
 		// GH #612: enforce the object-cache budget after warmup (which adds keys).
@@ -249,6 +271,17 @@ func (h *wordPressHandler) cacheWarmup(c *gin.Context) {
 		}
 	}()
 	c.JSON(http.StatusAccepted, gin.H{"ok": true, "warming": host})
+}
+
+// warmupRunningWindow is how long a "running" warm-up row blocks a new one.
+// The agent call has a 3 min limit; a row older than this is a lost run.
+const warmupRunningWindow = 5 * time.Minute
+
+// isWarmupBusy reports whether the agent refused a warm-up because one is
+// already running for the host (the agent's conflict code).
+func isWarmupBusy(err error) bool {
+	var ae *agentwire.AgentError
+	return errors.As(err, &ae) && ae.Code == agentwire.CodeAlreadyExists
 }
 
 // finalizeCacheWarmupRun stamps a run from the agent's nginx.cache_warmup

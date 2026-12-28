@@ -243,6 +243,20 @@ server {
     proxy_read_timeout 300s;
     proxy_request_buffering off;               # stream large PUTs; never buffer to disk
     client_max_body_size 0;                    # no nginx cap — the per-uid disk quota bounds it
+
+    # Stored files are served back with a Content-Type from their extension, so a
+    # browser must download them rather than render them as a panel page. WebDAV
+    # clients ignore these headers. Declaring any add_header here drops the
+    # server-level ones, so the security headers are re-declared (as in the
+    # GoAccess location above) and the panel CSP is not inherited.
+    proxy_hide_header Content-Security-Policy;
+    add_header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'" always;
+    add_header Content-Disposition "attachment" always;
+    include /etc/nginx/snippets/jabali-panel-hsts.conf;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
   }
   # auth_request discards the upstream 401's WWW-Authenticate header, so re-emit
   # it here or WebDAV clients never prompt for credentials.

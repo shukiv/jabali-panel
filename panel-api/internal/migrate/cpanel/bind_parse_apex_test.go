@@ -78,10 +78,12 @@ func (f *fakeDomainRepo) FindByName(_ context.Context, name string) (*models.Dom
 	return f.byName[name], nil
 }
 
+const testUser = "user-target"
+
 func domains(names ...string) *fakeDomainRepo {
 	m := map[string]*models.Domain{}
 	for _, n := range names {
-		m[n] = &models.Domain{ID: "dom-" + n, Name: n}
+		m[n] = &models.Domain{ID: "dom-" + n, Name: n, UserID: testUser}
 	}
 	return &fakeDomainRepo{byName: m}
 }
@@ -89,7 +91,12 @@ func domains(names ...string) *fakeDomainRepo {
 func writeZone(t *testing.T, zone string) *ParsedTarball {
 	t.Helper()
 	dir := t.TempDir()
-	zonePath := filepath.Join(dir, "example.com.db")
+	// Name the file after its $ORIGIN, as cPanel does.
+	name := "example.com"
+	if f := strings.Fields(strings.TrimPrefix(zone, "$ORIGIN")); strings.HasPrefix(zone, "$ORIGIN") && len(f) > 0 {
+		name = strings.TrimSuffix(f[0], ".")
+	}
+	zonePath := filepath.Join(dir, name+".db")
 	if err := os.WriteFile(zonePath, []byte(zone), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +123,7 @@ www     IN  A   192.0.2.10
 `)
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
 	recs := &fakeDNSRecordRepo{}
-	res, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), parsed, "203.0.113.9", 0)
+	res, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), testUser, parsed, "203.0.113.9", 0)
 	if err != nil {
 		t.Fatalf("ImportDNS: %v", err)
 	}
@@ -161,7 +168,7 @@ blog  IN A 192.0.2.10
 			parsed.DomainNames = tc.domainNames
 			zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"shop.test": {ID: "z1", Name: "shop.test"}}}
 			recs := &fakeDNSRecordRepo{}
-			res, err := ImportDNS(context.Background(), zones, recs, domains(tc.domainNames...), parsed, "203.0.113.9", 0)
+			res, err := ImportDNS(context.Background(), zones, recs, domains(tc.domainNames...), testUser, parsed, "203.0.113.9", 0)
 			if err != nil {
 				t.Fatalf("ImportDNS: %v", err)
 			}
@@ -189,7 +196,7 @@ mail._domainkey IN TXT "v=DKIM1; k=rsa; p=abc"
 `)
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
 	recs := &fakeDNSRecordRepo{existing: []models.DNSRecord{{Name: "@", Type: "MX", Content: "10 mail.example.com"}}}
-	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), parsed, "203.0.113.9", 0); err != nil {
+	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), testUser, parsed, "203.0.113.9", 0); err != nil {
 		t.Fatalf("ImportDNS: %v", err)
 	}
 	got := createdNames(recs)
@@ -217,7 +224,7 @@ www IN A 192.0.2.1
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{}}
 	recs := &fakeDNSRecordRepo{}
 	// Neither the zone nor the domain exist -> domain_not_found, nothing created.
-	res, _ := ImportDNS(context.Background(), zones, recs, &fakeDomainRepo{byName: map[string]*models.Domain{}}, parsed, "203.0.113.9", 0)
+	res, _ := ImportDNS(context.Background(), zones, recs, &fakeDomainRepo{byName: map[string]*models.Domain{}}, testUser, parsed, "203.0.113.9", 0)
 	if len(recs.created) != 0 {
 		t.Errorf("no records should be created when the domain is missing")
 	}
@@ -233,9 +240,42 @@ www IN A 192.0.2.1
 
 	// Zone missing but the domain EXISTS -> the zone is created + records land.
 	recs2 := &fakeDNSRecordRepo{}
-	res2, _ := ImportDNS(context.Background(), &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{}}, recs2, domains("example.com"), writeZone(t, "$ORIGIN example.com.\nwww IN A 192.0.2.1\n"), "203.0.113.9", 0)
+	res2, _ := ImportDNS(context.Background(), &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{}}, recs2, domains("example.com"), testUser, writeZone(t, "$ORIGIN example.com.\nwww IN A 192.0.2.1\n"), "203.0.113.9", 0)
 	if !createdNames(recs2)["www/A"] {
 		t.Errorf("zone should be auto-created and www A imported; created=%v skipped=%v", recs2.created, res2.Skipped)
+	}
+}
+
+// A zone file whose $ORIGIN names another domain writes nothing to it.
+func TestImportDNS_RefusesOriginMismatch(t *testing.T) {
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "a.example.db")
+	if err := os.WriteFile(zonePath, []byte("$ORIGIN b.example.\nwww IN A 192.0.2.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"b.example": {ID: "zb", Name: "b.example"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, domains("a.example", "b.example"), testUser, &ParsedTarball{ZoneFiles: []string{zonePath}}, "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs.created) != 0 || !hasNote(res.Skipped, "dns_skip:origin_mismatch:b.example") {
+		t.Errorf("created %d records, notes %q; want none and the origin_mismatch note", len(recs.created), res.Skipped)
+	}
+}
+
+// A zone for a domain owned by another user writes nothing.
+func TestImportDNS_RefusesForeignDomain(t *testing.T) {
+	repo := domains("example.com")
+	repo.byName["example.com"].UserID = "someone-else"
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, repo, testUser, writeZone(t, "$ORIGIN example.com.\nwww IN A 192.0.2.1\n"), "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs.created) != 0 || !hasNote(res.Skipped, "dns_skip:not_owner:example.com") {
+		t.Errorf("created %d records, notes %q; want none and the not_owner note", len(recs.created), res.Skipped)
 	}
 }
 
@@ -316,7 +356,7 @@ shop    IN  A   192.0.2.11
 `)
 	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"example.com": {ID: "z1", Name: "example.com"}}}
 	recs := &fakeDNSRecordRepo{}
-	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), parsed, "203.0.113.9", 300); err != nil {
+	if _, err := ImportDNS(context.Background(), zones, recs, domains("example.com"), testUser, parsed, "203.0.113.9", 300); err != nil {
 		t.Fatalf("ImportDNS: %v", err)
 	}
 	if len(recs.created) == 0 {
@@ -348,3 +388,44 @@ func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) 
 func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
 	return nil, nil
 }
+
+// Records written under an earlier $ORIGIN are not imported into the zone.
+func TestImportDNS_DropsRecordsFromEarlierOrigin(t *testing.T) {
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "a.example.db")
+	body := "$ORIGIN victim.example.\nx IN A 192.0.2.1\n$ORIGIN a.example.\nwww IN A 192.0.2.2\n"
+	if err := os.WriteFile(zonePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"a.example": {ID: "za", Name: "a.example"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, domains("a.example"), testUser, &ParsedTarball{ZoneFiles: []string{zonePath}}, "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := createdNames(recs)
+	if len(recs.created) != 1 || !got["www/A"] || !hasNote(res.Skipped, "dns_skip:out_of_zone:a.example") {
+		t.Errorf("created=%v notes=%q; want only www and the out_of_zone note", recs.created, res.Skipped)
+	}
+}
+
+// An absolute owner outside the zone is not imported; in-zone records are.
+func TestImportDNS_DropsAbsoluteOwnerOutsideZone(t *testing.T) {
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "a.example.db")
+	body := "$ORIGIN a.example.\ny.victim.example. IN A 192.0.2.1\nwww IN A 192.0.2.2\n"
+	if err := os.WriteFile(zonePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zones := &fakeDNSZoneRepo{byName: map[string]*models.DNSZone{"a.example": {ID: "za", Name: "a.example"}}}
+	recs := &fakeDNSRecordRepo{}
+	res, err := ImportDNS(context.Background(), zones, recs, domains("a.example"), testUser, &ParsedTarball{ZoneFiles: []string{zonePath}}, "203.0.113.9", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs.created) != 1 || !createdNames(recs)["www/A"] || !hasNote(res.Skipped, "dns_skip:out_of_zone:a.example") {
+		t.Errorf("created=%v notes=%q; want only www and the out_of_zone note", recs.created, res.Skipped)
+	}
+}
+
+func (f *fakeDNSZoneRepo) SetPublishedIn(context.Context, string, *string) error { return nil }

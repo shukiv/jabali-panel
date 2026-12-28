@@ -15,6 +15,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -119,6 +120,13 @@ func (h *domainMailCertHandler) enable(c *gin.Context) {
 	}
 	// If the row already existed but was disabled, flip it back to
 	// pending so the next reconciler tick picks it up.
+	if until, refused := row.EnableRefused(time.Now()); refused {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "already_issued",
+			"message": "a certificate was issued less than a day ago; enable again after " + until.UTC().Format(time.RFC3339),
+		})
+		return
+	}
 	if row.Status == models.MailCertStatusDisabled {
 		if uerr := h.cfg.MailCerts.UpdateStatus(c.Request.Context(), row.ID, models.MailCertStatusPending, nil); uerr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "persist_failed"})
@@ -163,6 +171,15 @@ func (h *domainMailCertHandler) reissue(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	// A fresh, valid certificate is not reissued again within the cooldown:
+	// at most one mail-server restart per domain per day.
+	if row.ReissueRefused(time.Now()) {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "already_issued",
+			"message": "the certificate was issued less than 24 hours ago and renews automatically",
+		})
 		return
 	}
 	// Clear backoff + flip to pending. The next reconciler tick picks

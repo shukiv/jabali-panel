@@ -67,6 +67,7 @@ func TestApply_UploadedBackupDropsCustomNginxDirectives(t *testing.T) {
 		meta.Domains[0].NginxCustomDirectives = &raw
 		deps := ppDeps(pools, doms, &dcMailboxes{})
 		deps.Untrusted = untrusted
+		withDefaultPackage(&deps)
 
 		r := Apply(context.Background(), meta, deps)
 

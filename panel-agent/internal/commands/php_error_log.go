@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
 
 // PHP error log files (tech-support report 2026-10-22).
@@ -47,7 +49,7 @@ var phpErrorLogDomainRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[
 // phpErrorLogPath is the per-domain PHP error log, "" when the username or the
 // domain is not safe in a path (no pin is rendered then).
 func phpErrorLogPath(username, domain string) string {
-	if !phpPoolUsernameRegex.MatchString(username) || !phpErrorLogDomainRE.MatchString(domain) || strings.Contains(domain, "..") {
+	if !agentwire.IsAccountUsername(username) || !phpErrorLogDomainRE.MatchString(domain) || strings.Contains(domain, "..") {
 		return ""
 	}
 	return "/home/" + username + "/logs/" + domain + ".php-error.log"
@@ -107,7 +109,7 @@ func buildPHPErrorLogrotate(username string) string {
 // place, like the docker-app snippets: logrotate parses every file in the dir,
 // and a temp file left beside it would be parsed too.
 func writePHPErrorLogrotate(username string) error {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return fmt.Errorf("invalid username %q", username)
 	}
 	path := phpErrorLogrotatePath(username)
@@ -125,7 +127,7 @@ func writePHPErrorLogrotate(username string) error {
 // removePHPErrorLogrotate deletes the tenant's stanza. Best-effort: a missing
 // file is not an error.
 func removePHPErrorLogrotate(username string) {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	if !agentwire.IsAccountUsername(username) {
 		return
 	}
 	_ = os.Remove(phpErrorLogrotatePath(username))
@@ -143,7 +145,7 @@ func reapStalePHPErrorLogrotate() {
 	}
 	for _, path := range matches {
 		name := strings.TrimPrefix(filepath.Base(path), phpErrorLogrotatePrefix)
-		if !phpPoolUsernameRegex.MatchString(name) {
+		if !agentwire.IsAccountUsername(name) {
 			continue
 		}
 		_, err := user.Lookup(name)

@@ -1,0 +1,45 @@
+#!/bin/bash
+# jabali FPM listen fds: fpm-listen-fds <pool> <command...>
+#
+# Hands the sockets systemd passed to a pool's master (LISTEN_FDS,
+# LISTEN_FDNAMES) to php-fpm, which takes inherited sockets from FPM_SOCKETS
+# ("<listen path>=<fd>,..."), matched against each pool's `listen =` line.
+# Every name must be one the pool's socket units set (FileDescriptorName=):
+# fpm.sock exactly once, and s-<site id>.sock for the site sockets. Anything
+# else stops the start. Then it runs the command, which keeps the process ID
+# (php-fpm becomes the unit's main process).
+#
+# Runs as the pool's user, under fpm-exec's AppArmor profile: bash builtins
+# only, no other program.
+set -euo pipefail
+
+die() {
+  echo "fpm-listen-fds: $*" >&2
+  exit 1
+}
+
+slug="${1:-}"
+[[ "$slug" =~ ^[a-z][a-z0-9_.-]{0,79}$ && "$slug" != *..* ]] || die "invalid pool name '$slug'"
+shift
+(($# > 0)) || die "usage: fpm-listen-fds <pool> <command...>"
+
+[[ "${LISTEN_PID:-}" == "$$" ]] || die "the sockets were not passed to this process (LISTEN_PID '${LISTEN_PID:-}', not $$)"
+[[ "${LISTEN_FDS:-}" =~ ^[1-9][0-9]{0,3}$ ]] || die "no sockets passed (LISTEN_FDS '${LISTEN_FDS:-}')"
+IFS=: read -r -a names <<<"${LISTEN_FDNAMES:-}"
+((${#names[@]} == LISTEN_FDS)) || die "$LISTEN_FDS sockets passed with ${#names[@]} names (LISTEN_FDNAMES '${LISTEN_FDNAMES:-}')"
+
+declare -A seen=()
+sockets=()
+for i in "${!names[@]}"; do
+  name=${names[$i]}
+  [[ "$name" =~ ^(fpm|s-[0-9a-hjkmnp-tv-z]{26})\.sock$ ]] || die "unexpected socket name '$name'"
+  [[ -z "${seen[$name]:-}" ]] || die "socket name '$name' passed twice"
+  seen[$name]=1
+  sockets+=("/run/php/jabali-${slug}/${name}=$((3 + i))")
+done
+[[ -n "${seen[fpm.sock]:-}" ]] || die "no fpm.sock among the passed sockets"
+
+printf -v FPM_SOCKETS '%s,' "${sockets[@]}"
+export FPM_SOCKETS="${FPM_SOCKETS%,}"
+unset LISTEN_PID LISTEN_FDS LISTEN_FDNAMES
+exec "$@"

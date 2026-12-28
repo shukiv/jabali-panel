@@ -31,11 +31,13 @@ type BackupJobRepository interface {
 	// no backup owns that snapshot (deleted, or a cross-host snapshot).
 	FindBySnapshotID(ctx context.Context, snapshotID string) (*models.BackupJob, error)
 	ListForUser(ctx context.Context, userID string, limit, offset int) ([]models.BackupJob, int64, error)
-	// OldestAccountBackupForUser returns the caller's OLDEST account_backup job
-	// (created_at ASC) for auto-prune retention (GH #454), or ErrNotFound when
-	// they have none. Owner-scoped by user_id; the prune caller never passes a
-	// body id.
-	OldestAccountBackupForUser(ctx context.Context, userID string) (*models.BackupJob, error)
+	// OldestForgettable returns the user's OLDEST account_backup that the
+	// backup limit may forget, or ErrNotFound. Only finished backups (succeeded
+	// or partial) qualify, never one that is queued or running, and never the
+	// account's newest succeeded backup: the limit must not leave an account
+	// without a restore point. A non-empty scheduleID narrows it to the
+	// backups that schedule made. Owner-scoped by user_id.
+	OldestForgettable(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error)
 	ListAll(ctx context.Context, limit, offset int) ([]models.BackupJob, int64, error)
 	MarkStarted(ctx context.Context, id string) error
 	MarkFinished(ctx context.Context, id, status string, snapshotID, parentSnapshot string, bytesAdded, bytesTotal uint64, manifest, warnings json.RawMessage, errText string) error
@@ -83,12 +85,15 @@ type BackupJobRepository interface {
 	// (GH #1045, mrlp57's "scheduled backups never fire").
 	// materialising rows.
 	CountRetainedForUser(ctx context.Context, userID string) (int64, error)
-	// CountRetainedForSchedule and OldestRetainedForSchedule see the finished
-	// backups (succeeded or partial) one schedule made of one account. A
-	// scheduled run at the plan's limit removes its own schedule's oldest to
-	// make room, never the schedule's last (GH #2300).
+	// CountFinishedForUser counts the user's FINISHED account backups
+	// (succeeded or partial): what the backup limit measures. Queued and
+	// running ones never make the limit forget anything.
+	CountFinishedForUser(ctx context.Context, userID string) (int64, error)
+	// CountRetainedForSchedule counts the finished backups (succeeded or
+	// partial) one schedule made of one account. A schedule with a keep rule
+	// removes its own oldest to stay within the plan's limit, never its last
+	// (GH #2300).
 	CountRetainedForSchedule(ctx context.Context, userID, scheduleID string) (int64, error)
-	OldestRetainedForSchedule(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error)
 
 	// Run grouping — admin UI rolls scheduler-fired jobs under one
 	// header per run_id. ListRuns aggregates jobs that share a run_id;
@@ -219,14 +224,23 @@ func (r *backupJobRepo) ListForUser(ctx context.Context, userID string, limit, o
 	return r.list(ctx, backupJobsForUserWhere, []any{userID}, limit, offset)
 }
 
-func (r *backupJobRepo) OldestAccountBackupForUser(ctx context.Context, userID string) (*models.BackupJob, error) {
-	var out models.BackupJob
-	err := r.db.WithContext(ctx).
-		// Status filter matches CountRetainedForUser: pruning a FAILED row
-		// would free no cap headroom and loop the prune path.
+// OldestForgettable implements BackupJobRepository. A succeeded backup is
+// forgettable only when a newer succeeded one exists (compared by created_at,
+// then id); a partial one always is. The correlated EXISTS has no NULL case:
+// an account with no succeeded backup has nothing to exclude.
+func (r *backupJobRepo) OldestForgettable(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error) {
+	q := r.db.WithContext(ctx).Model(&models.BackupJob{}).
 		Where("user_id = ? AND kind = ? AND status IN ?", userID, models.BackupJobKindAccountBackup,
-			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
-		Order("created_at ASC").
+			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial})
+	if scheduleID != "" {
+		q = q.Where("schedule_id = ?", scheduleID)
+	}
+	var out models.BackupJob
+	err := q.Where("(status <> ? OR EXISTS (SELECT 1 FROM backup_jobs newer WHERE newer.user_id = backup_jobs.user_id"+
+		" AND newer.kind = ? AND newer.status = ?"+
+		" AND (newer.created_at > backup_jobs.created_at OR (newer.created_at = backup_jobs.created_at AND newer.id > backup_jobs.id))))",
+		models.BackupJobStatusSucceeded, models.BackupJobKindAccountBackup, models.BackupJobStatusSucceeded).
+		Order("created_at ASC, id ASC").
 		First(&out).Error
 	if err != nil {
 		return nil, translate(err)
@@ -235,7 +249,7 @@ func (r *backupJobRepo) OldestAccountBackupForUser(ctx context.Context, userID s
 }
 
 // finishedForSchedule scopes to the finished account backups one schedule made
-// of one account: the ones a run at the plan's limit may remove.
+// of one account.
 func (r *backupJobRepo) finishedForSchedule(ctx context.Context, userID, scheduleID string) *gorm.DB {
 	return r.db.WithContext(ctx).Model(&models.BackupJob{}).
 		Where("user_id = ? AND schedule_id = ? AND kind = ? AND status IN ?", userID, scheduleID,
@@ -249,14 +263,6 @@ func (r *backupJobRepo) CountRetainedForSchedule(ctx context.Context, userID, sc
 		return 0, translate(err)
 	}
 	return n, nil
-}
-
-func (r *backupJobRepo) OldestRetainedForSchedule(ctx context.Context, userID, scheduleID string) (*models.BackupJob, error) {
-	var out models.BackupJob
-	if err := r.finishedForSchedule(ctx, userID, scheduleID).Order("created_at ASC").First(&out).Error; err != nil {
-		return nil, translate(err)
-	}
-	return &out, nil
 }
 
 func (r *backupJobRepo) ListAll(ctx context.Context, limit, offset int) ([]models.BackupJob, int64, error) {
@@ -549,6 +555,21 @@ func (r *backupJobRepo) CountRetainedForUser(ctx context.Context, userID string)
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusQueued, models.BackupJobStatusRunning,
 				models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
+		Count(&n).Error
+	if err != nil {
+		return 0, translate(err)
+	}
+	return n, nil
+}
+
+// CountFinishedForUser counts the user's succeeded and partial account backups.
+func (r *backupJobRepo) CountFinishedForUser(ctx context.Context, userID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).
+		Model(&models.BackupJob{}).
+		Where("user_id = ? AND kind = ? AND status IN ?", userID,
+			models.BackupJobKindAccountBackup,
+			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
 		Count(&n).Error
 	if err != nil {
 		return 0, translate(err)

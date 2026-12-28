@@ -16,14 +16,19 @@ func TestRenderExclusions_OneRulePerScope(t *testing.T) {
 		{Host: "blog.example.com", URIPrefix: "/wp-json/code-snippets/", RuleID: "933100", WPLoginOnly: true},
 		{Host: "blog.example.com", URIPrefix: "/wp-admin/", RuleID: "932100"},
 	}
-	out := RenderExclusions(list)
-	if n := strings.Count(out, "SecRule REQUEST_HEADERS:Host"); n != 3 {
-		t.Fatalf("want 3 rules (3 scopes), got %d:\n%s", n, out)
+	out := RenderExclusions(list, nil)
+	if n := strings.Count(out, "SecRule REQUEST_HEADERS:Host"); n != 6 || strings.Count(out, ",phase:2,deny,") != 3 {
+		t.Fatalf("want 3 drops and 3 companions, got %d rules:\n%s", n, out)
 	}
 	if n := strings.Count(out, "# snippets\n"); n != 1 {
 		t.Errorf("a shared note should print once, got %d", n)
 	}
-	rules := strings.Split(out, "SecRule REQUEST_HEADERS:Host")[1:]
+	var rules []string
+	for _, rule := range strings.Split(out, "SecRule REQUEST_HEADERS:Host")[1:] {
+		if strings.Contains(rule, ",pass,nolog,chain") {
+			rules = append(rules, rule)
+		}
+	}
 	find := func(uri string, login bool) string {
 		for _, r := range rules {
 			if strings.Contains(r, "@beginsWith "+uri+"\"") && strings.Contains(r, "wordpress_logged_in_") == login {
@@ -34,16 +39,16 @@ func TestRenderExclusions_OneRulePerScope(t *testing.T) {
 		return ""
 	}
 	open := find("/wp-json/code-snippets/", false)
-	if !strings.Contains(open, `,ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"`) ||
+	if !strings.Contains(open, `"ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"`) ||
 		strings.Contains(open, "933100") {
 		t.Errorf("open snippets rule must drop exactly 932100, 941100, 942100:\n%s", open)
 	}
 	gated := find("/wp-json/code-snippets/", true)
-	if !strings.Contains(gated, `"t:none,ctl:ruleRemoveById=933100"`) || !strings.Contains(gated, "@streq POST") {
+	if !strings.Contains(gated, `&ARGS_GET:/^\s*rest`) || !strings.Contains(gated, `"ctl:ruleRemoveById=933100"`) || !strings.Contains(gated, "@streq POST") {
 		t.Errorf("login-only id must stay behind the POST + cookie links:\n%s", gated)
 	}
 	admin := find("/wp-admin/", false)
-	if !strings.Contains(admin, `,ctl:ruleRemoveById=932100"`) || strings.Contains(admin, "941100") {
+	if !strings.Contains(admin, `"ctl:ruleRemoveById=932100"`) || strings.Contains(admin, "941100") {
 		t.Errorf("/wp-admin/ rule must drop only its own id:\n%s", admin)
 	}
 	for _, r := range rules {
@@ -53,15 +58,17 @@ func TestRenderExclusions_OneRulePerScope(t *testing.T) {
 	}
 }
 
-// The render cap counts scopes, not ids: a thousand ids on one endpoint is
-// one rule; one scope past the cap is reported, never silently dropped.
+// A thousand IDs on one endpoint count as one scope, including its companion.
+// The renderer reports any scopes beyond the cap.
 func TestRenderExclusions_CapCountsScopes(t *testing.T) {
 	var one []Exclusion
 	for i := 0; i < 2*maxOperatorExclusions; i++ {
 		one = append(one, Exclusion{Host: "h.example.com", URIPrefix: "/editor/", RuleID: fmt.Sprint(900000 + i)})
 	}
-	if out := RenderExclusions(one); strings.Contains(out, "NOT rendered") || strings.Count(out, "SecRule REQUEST_HEADERS:Host") != 1 {
-		t.Fatalf("one scope must render as one rule")
+	out := RenderExclusions(one, nil)
+	if strings.Contains(out, "NOT rendered") || strings.Count(out, "SecRule REQUEST_HEADERS:Host") != 2 ||
+		strings.Count(out, ",phase:2,deny,") != 1 {
+		t.Fatalf("one path scope must render as one exclusion and one companion")
 	}
 	if !FitsRenderCap(one) {
 		t.Fatal("FitsRenderCap refused one scope")
@@ -73,7 +80,7 @@ func TestRenderExclusions_CapCountsScopes(t *testing.T) {
 	if FitsRenderCap(many) {
 		t.Fatal("FitsRenderCap accepted one scope past the cap")
 	}
-	if !strings.Contains(RenderExclusions(many), "# !! 1 further exclusion scope(s) NOT rendered") {
+	if !strings.Contains(RenderExclusions(many, nil), "# !! 1 further exclusion scope(s) NOT rendered") {
 		t.Fatal("a scope past the cap must be reported")
 	}
 }
@@ -95,7 +102,7 @@ func TestRenderOverflow_AndDuplicateIDs(t *testing.T) {
 		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100"},
 		{Host: "h.example.com", URIPrefix: "/e/", RuleID: "933100", Note: "again"},
 	}
-	if out := RenderExclusions(dup); strings.Count(out, "ruleRemoveById=933100") != 1 {
+	if out := RenderExclusions(dup, nil); strings.Count(out, "ruleRemoveById=933100") != 1 {
 		t.Fatalf("duplicate id rendered twice:\n%s", out)
 	}
 }

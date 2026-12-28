@@ -224,7 +224,7 @@ func RequireAutomationHMAC(repo repository.AutomationTokenRepository, key *ssoke
 			warnNoReplayStore()
 		}
 		if rdb != nil {
-			rkey := fmtReplayKey(kid, sig)
+			rkey := fmtReplayKey(tok.ID, gotBytes)
 			rctx, rcancel := context.WithTimeout(c.Request.Context(), 1*time.Second)
 			ok, rerr := rdb.SetNX(rctx, rkey, "1", autoReplayTTL).Result()
 			rcancel()
@@ -277,12 +277,11 @@ func parseAutoAuthParams(s string) map[string]string {
 	return out
 }
 
-// fmtReplayKey builds the per-token replay key. Imported via
-// fmt at top of file; kept short here to avoid dragging fmt
-// just for this single Sprintf — use string concat which is
-// also faster.
-func fmtReplayKey(kid, sig string) string {
-	return "automation:replay:" + kid + ":" + sig
+// fmtReplayKey builds the per-token replay key from the stored token id and
+// the verified signature bytes (lower-case hex), so every encoding the
+// verifier accepts maps to one key. String concat rather than fmt.Sprintf.
+func fmtReplayKey(tokenID string, sig []byte) string {
+	return "automation:replay:" + tokenID + ":" + hex.EncodeToString(sig)
 }
 
 // SignedBody returns the exact request body bytes the HMAC signature covered,

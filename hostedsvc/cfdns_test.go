@@ -14,11 +14,12 @@ import (
 // fakeCF is a minimal Cloudflare DNS API: an in-memory record set with
 // list-by-name+type, create, put, and delete.
 type fakeCF struct {
-	mu      sync.Mutex
-	records map[string]cfRecord // id -> record
-	zones   map[string]string   // zone name -> id (JAB-235 account-level API)
-	nextID  int
-	writes  []cfRecord // every created/updated record, in order
+	mu           sync.Mutex
+	records      map[string]cfRecord // id -> record
+	zones        map[string]string   // zone name -> id (JAB-235 account-level API)
+	nextID       int
+	writes       []cfRecord // every created/updated record, in order
+	deleteStatus int
 }
 
 func newFakeCF(t *testing.T) (*httptest.Server, *fakeCF) {
@@ -81,6 +82,10 @@ func newFakeCF(t *testing.T) (*httptest.Server, *fakeCF) {
 			json.NewEncoder(w).Encode(cfWriteResp{Success: true})
 		case r.Method == http.MethodDelete:
 			id := parts[len(parts)-1]
+			if f.deleteStatus != 0 {
+				w.WriteHeader(f.deleteStatus)
+				return
+			}
 			delete(f.records, id)
 			json.NewEncoder(w).Encode(cfWriteResp{Success: true})
 		}
@@ -255,6 +260,20 @@ func TestCloudflareDNS_ChallengeTXTCustomerZone(t *testing.T) {
 	}
 	if err := c.ClearChallengeTXT(ctx, "zone-cust", name); err != nil {
 		t.Fatalf("idempotent clear errored: %v", err)
+	}
+}
+
+func TestCloudflareDNS_ClearChallengeTXTChecksDeleteStatus(t *testing.T) {
+	c, f := newTestCFDNS(t)
+	name := "_acme-challenge.192-0-2-7.jabalihosted.com"
+	f.records["bad-delete"] = cfRecord{ID: "bad-delete", Type: "TXT", Name: name, Content: "value"}
+	f.deleteStatus = http.StatusInternalServerError
+	if err := c.ClearChallengeTXT(context.Background(), "zone1", name); err == nil {
+		t.Fatal("HTTP 500 delete response was ignored")
+	}
+	f.deleteStatus = http.StatusNotFound
+	if err := c.ClearChallengeTXT(context.Background(), "zone1", name); err != nil {
+		t.Fatalf("HTTP 404 delete response: %v, want success", err)
 	}
 }
 

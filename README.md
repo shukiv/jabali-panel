@@ -413,7 +413,8 @@ jabali db                backup|chown|config|create|delete|kill|list|
                          maintenance|maintenance-status|postgres|processes|
                          restore|root-password|sso|user
 jabali disk-usage        refresh|refresh-all|show
-jabali dns               prune-orphan-records|prune-service-records|record|zone
+jabali dns               parent-zone|prune-orphan-records|prune-service-records|
+                         record|zone
 jabali docker            disable|enable|enable-tenant|status
 jabali docker-app        backup-create|backups|catalog|delete|edit|env|exec|
                          install|list|logs|maintenance|patch|rebuild|restart|

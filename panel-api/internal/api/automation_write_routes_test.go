@@ -151,6 +151,29 @@ func TestUserDisable_AdminConflict(t *testing.T) {
 	}
 }
 
+// Enabling refuses an admin account the same way disabling does.
+func TestUserEnable_AdminConflict(t *testing.T) {
+	users := &awUsers{u: &models.User{ID: "u1", IsAdmin: true, Suspended: true}}
+	aud := &awAudit{}
+	r := awRouter(AutomationConfig{Users: users, Audits: aud}, writeTok())
+	w := awPost(r, "/users/u1/enable")
+	if w.Code != http.StatusConflict {
+		t.Fatalf("enabling admin: want 409, got %d: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error != "conflict" {
+		t.Fatalf("want error \"conflict\", got %s", w.Body.String())
+	}
+	if users.suspended != nil {
+		t.Fatal("must not call SetSuspended on an admin")
+	}
+	if len(aud.rows) != 1 || aud.rows[0].Result != models.AuditResultDenied {
+		t.Fatalf("want one denied audit row, got %+v", aud.rows)
+	}
+}
+
 func TestUserDisable_NotFound(t *testing.T) {
 	r := awRouter(AutomationConfig{Users: &awUsers{}, Audits: &awAudit{}}, writeTok())
 	if code := awPost(r, "/users/ghost/disable").Code; code != http.StatusNotFound {

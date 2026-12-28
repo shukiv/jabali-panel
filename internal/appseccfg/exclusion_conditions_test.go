@@ -32,6 +32,7 @@ func restRouteRows() []Exclusion {
 // The exact rule text that was loaded and exercised on a live CrowdSec 1.8.3.
 // A change to any link must be checked there again.
 const restRouteGolden = `SecRule REQUEST_HEADERS:Host "@streq wp.example.com" "id:9597000,phase:2,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq wp.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
     SecRule &REQUEST_HEADERS:User-Agent "@eq 1" "chain"
@@ -44,14 +45,14 @@ const restRouteGolden = `SecRule REQUEST_HEADERS:Host "@streq wp.example.com" "i
 `
 
 func TestRenderExclusions_ConditionedGolden(t *testing.T) {
-	out := RenderExclusions(restRouteRows())
+	out := RenderExclusions(restRouteRows(), nil)
 	if got := rulesOf(t, out); got != restRouteGolden {
 		t.Fatalf("conditioned rule differs from the box-verified text:\n got:\n%s\nwant:\n%s", got, restRouteGolden)
 	}
 	if !strings.Contains(out, conditionedIntroText) {
 		t.Errorf("the conditioned intro is missing:\n%s", out)
 	}
-	if file := RenderOperatorBeforeFile(restRouteRows(), nil); !strings.HasSuffix(file, restRouteGolden) {
+	if file := RenderOperatorBeforeFile(restRouteRows(), nil, nil); !strings.HasSuffix(file, restRouteGolden) {
 		t.Errorf("the operator file does not end with the rule:\n%s", file)
 	}
 }
@@ -59,19 +60,24 @@ func TestRenderExclusions_ConditionedGolden(t *testing.T) {
 // A user agent on a path stays in phase 1, so it can drop a phase-1 CRS rule,
 // and its last link carries the drops.
 func TestRenderExclusions_UserAgentOnlyGolden(t *testing.T) {
-	out := RenderExclusions([]Exclusion{{Host: "a.test", URIPrefix: "/wp-json/wpvibe/v1/", RuleID: "913100",
-		UserAgent: "WPVibe/1.0", UAMatch: UAMatchExact}})
-	want := `SecRule REQUEST_HEADERS:Host "@streq a.test" "id:9597000,phase:1,pass,nolog,chain"
+	out := RenderExclusions([]Exclusion{{Host: "a.example.com", URIPrefix: "/wp-json/wpvibe/v1/", RuleID: "913100",
+		UserAgent: "WPVibe/1.0", UAMatch: UAMatchExact}}, nil)
+	want := `SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq a.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/wpvibe/v1/" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
     SecRule &REQUEST_HEADERS:User-Agent "@eq 1" "chain"
-    SecRule REQUEST_HEADERS:User-Agent "@streq WPVibe/1.0" "t:none,ctl:ruleRemoveById=913100"
+    SecRule REQUEST_HEADERS:User-Agent "@streq WPVibe/1.0" "t:none,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=913100"
+SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9596000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/wpvibe/v1/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
 `
 	if got := rulesOf(t, out); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if strings.Contains(out, "SecRule &ARGS") || strings.Contains(out, "SecRule ARGS") {
-		t.Errorf("no argument link expected:\n%s", out)
+	if strings.Count(out, "SecRule &ARGS") != 2 || strings.Contains(out, "SecRule ARGS") {
+		t.Errorf("only the two rest_route guards should inspect arguments:\n%s", out)
 	}
 }
 
@@ -80,15 +86,21 @@ func TestRenderExclusions_UserAgentOnlyGolden(t *testing.T) {
 func TestRenderExclusions_ExpiryGolden(t *testing.T) {
 	at := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	out := RenderExclusions([]Exclusion{
-		{Host: "a.test", URIPrefix: "/api/", RuleID: "942100", ExpiresAt: &at},
-		{Host: "a.test", URIPrefix: "/api/", RuleID: "941100", ExpiresAt: &at},
-		{Host: "b.test", URIPrefix: "/", RuleID: "941100", WPLoginOnly: true, ExpiresAt: &at},
-	})
-	want := `SecRule REQUEST_HEADERS:Host "@streq a.test" "id:9597000,phase:1,pass,nolog,chain"
+		{Host: "a.example.com", URIPrefix: "/api/", RuleID: "942100", ExpiresAt: &at},
+		{Host: "a.example.com", URIPrefix: "/api/", RuleID: "941100", ExpiresAt: &at},
+		{Host: "b.example.com", URIPrefix: "/", RuleID: "941100", WPLoginOnly: true, ExpiresAt: &at},
+	}, nil)
+	want := `SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq a.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /api/" "t:none,chain"
     SecRule TIME_EPOCH "@lt 1798761600" "chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
-SecRule REQUEST_HEADERS:Host "@streq b.test" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
+SecRule REQUEST_HEADERS:Host "@streq a.example.com" "id:9596000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /api/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
+SecRule REQUEST_HEADERS:Host "@streq b.example.com" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq b.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /" "t:none,chain"
     SecRule TIME_EPOCH "@lt 1798761600" "chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
@@ -104,21 +116,21 @@ SecRule REQUEST_HEADERS:Host "@streq b.test" "id:9597001,phase:1,pass,nolog,chai
 // part is byte-identical, rows with the same conditions share a rule, and the
 // input order does not matter.
 func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
-	plainOut := RenderExclusions(unchangedGoldenRows())
+	plainOut := RenderExclusions(unchangedGoldenRows(), nil)
 	at := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	extra := append(restRouteRows(),
 		Exclusion{Host: "wp.example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "Other/", ArgName: "rest_route", ArgPrefix: "/wpvibe/v1/"},
 		Exclusion{Host: "wp.example.com", URIPrefix: "/", RuleID: "932130", UserAgent: "WPVibe/", ArgName: "rest_route", ArgPrefix: "/wpvibe/v1/", ExpiresAt: &at},
-		Exclusion{Host: "aaa.test", URIPrefix: "/x/", RuleID: "913100", UserAgent: "Probe/1", Note: "monitor"},
+		Exclusion{Host: "a.example.com", URIPrefix: "/x/", RuleID: "913100", UserAgent: "Probe/1", Note: "monitor"},
 	)
 	mixed := append(append([]Exclusion{}, extra...), unchangedGoldenRows()...)
-	out := RenderExclusions(mixed)
+	out := RenderExclusions(mixed, nil)
 	if !strings.HasPrefix(out, plainOut+conditionedIntroText) {
 		t.Fatalf("plain section changed or conditioned rules are not after it:\n%s", out)
 	}
 	rest := strings.TrimPrefix(out, plainOut+conditionedIntroText)
 	for i, wantLine := range []string{
-		`"@streq aaa.test" "id:9597004,phase:1,`,
+		`"@streq a.example.com" "id:9597004,phase:1,`,
 		`"@streq wp.example.com" "id:9597005,phase:2,`,
 		`"@streq wp.example.com" "id:9597006,phase:2,`,
 		`"@streq wp.example.com" "id:9597007,phase:2,`,
@@ -127,10 +139,10 @@ func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
 			t.Errorf("rule %d: want one %q, got %d:\n%s", i, wantLine, n, rest)
 		}
 	}
-	if n := strings.Count(rest, "SecRule REQUEST_HEADERS:Host"); n != 4 {
-		t.Errorf("want 4 conditioned rules, got %d:\n%s", n, rest)
+	if n := strings.Count(rest, "SecRule REQUEST_HEADERS:Host"); n != 5 || !strings.Contains(rest, `"@streq a.example.com" "id:9596004,phase:2,deny,`) {
+		t.Errorf("want 4 conditioned rules and one companion for the path, got %d:\n%s", n, rest)
 	}
-	if !strings.Contains(rest, "# monitor\nSecRule REQUEST_HEADERS:Host \"@streq aaa.test\"") {
+	if !strings.Contains(rest, "# monitor\nSecRule REQUEST_HEADERS:Host \"@streq a.example.com\"") {
 		t.Errorf("note not printed above its rule:\n%s", rest)
 	}
 	if n := strings.Count(rest, "ctl:ruleRemoveById=932130,ctl:ruleRemoveById=933160\"\n"); n != 1 {
@@ -140,7 +152,7 @@ func TestRenderExclusions_ConditionedAfterPlain(t *testing.T) {
 	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
 		reversed[i], reversed[j] = reversed[j], reversed[i]
 	}
-	if got := RenderExclusions(reversed); got != out {
+	if got := RenderExclusions(reversed, nil); got != out {
 		t.Errorf("render depends on input order:\n%s\n---\n%s", got, out)
 	}
 }
@@ -155,7 +167,7 @@ func TestRenderExclusions_CapCountsConditioned(t *testing.T) {
 	if RenderOverflow(list) != 1 || FitsRenderCap(list) {
 		t.Fatalf("RenderOverflow = %d, want 1", RenderOverflow(list))
 	}
-	out := RenderExclusions(list)
+	out := RenderExclusions(list, nil)
 	if !strings.Contains(out, "# !! 1 further exclusion scope(s) NOT rendered") || strings.Contains(out, "User-Agent") {
 		t.Fatal("a conditioned rule past the cap must be reported, not rendered")
 	}
@@ -170,7 +182,7 @@ func TestRenderExclusions_InvalidConditionedRowsSkipped(t *testing.T) {
 		{Host: "a.test", URIPrefix: "/x/", RuleID: "crowdsecurity/vpatch-CVE-2025-29927", UserAgent: "WPVibe/"},
 		{Host: "a.test", URIPrefix: "/y/", RuleID: "932130", UserAgent: "x\"\nSecRule REQUEST_URI \"@beginsWith /\" \"id:1,phase:1,pass\""},
 	}
-	out := RenderOperatorBeforeFile(list, nil)
+	out := RenderOperatorBeforeFile(list, nil, nil)
 	if n := strings.Count(out, "# SKIPPED ("); n != 3 {
 		t.Fatalf("want 3 SKIPPED lines, got %d:\n%s", n, out)
 	}
@@ -182,7 +194,7 @@ func TestRenderExclusions_InvalidConditionedRowsSkipped(t *testing.T) {
 	if got := RuleNameExclusions(list); len(got) != 0 {
 		t.Fatalf("a conditioned row was handed to the by-name renderer: %+v", got)
 	}
-	if got := RenderRuleExclusions(list); got != "" {
+	if got := RenderRuleExclusions(list, nil); got != "" {
 		t.Fatalf("by-name render: %q", got)
 	}
 }
@@ -292,7 +304,7 @@ func TestValidateExclusion_Conditions(t *testing.T) {
 // The &ARGS_NAMES selector must count every spelling PHP reads as the same
 // name, and nothing else. Go's regexp is RE2, as in Coraza.
 func TestRenderExclusions_ArgNameLookalikes(t *testing.T) {
-	out := RenderExclusions(restRouteRows())
+	out := RenderExclusions(restRouteRows(), nil)
 	m := regexp.MustCompile(`(?m)^    SecRule (&ARGS_NAMES:/(.*)/) "@eq 1" "chain"$`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("no &ARGS_NAMES link:\n%s", out)
@@ -364,7 +376,7 @@ func TestOperatorApplyParams_ConditionedRowsHiddenFromOldAgent(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip lost data:\n got %+v\nwant %+v", got, want)
 	}
-	if RenderOperatorBeforeFile(back.AllExclusions(), nil) != RenderOperatorBeforeFile(list, nil) {
+	if RenderOperatorBeforeFile(back.AllExclusions(), nil, nil) != RenderOperatorBeforeFile(list, nil, nil) {
 		t.Fatal("the agent would render a different file than the panel")
 	}
 }

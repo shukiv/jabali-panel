@@ -54,6 +54,12 @@ func TestCollisionLabel(t *testing.T) {
 	if got := CollisionLabel("1-2-3-4", 2); got != "1-2-3-4-c" {
 		t.Errorf("second fallback = %q", got)
 	}
+	if got := CollisionLabel("1-2-3-4", 25); got != "1-2-3-4-z" || !ValidLabel(got) {
+		t.Errorf("last fallback = %q, want valid z suffix", got)
+	}
+	if got := CollisionLabel("1-2-3-4", 26); got != "" {
+		t.Errorf("out-of-range fallback = %q, want empty", got)
+	}
 }
 
 func TestValidLabel(t *testing.T) {

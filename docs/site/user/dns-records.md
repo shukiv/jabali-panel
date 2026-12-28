@@ -29,7 +29,74 @@ Convergence is sub-second.
 
 ## Editing and deleting
 
-Same actions, same cache purge. Records that the panel manages automatically (the default A and AAAA for the apex, the DKIM TXT records when mail is enabled) are marked **System-managed** and cannot be edited from this page — they re-render from the panel's source of truth on every reconciler tick.
+Same actions, same cache purge. The zone's NS records show **Managed** with a lock: they are zone infrastructure and can't be edited or deleted. Other records the panel adds for you (the apex A and AAAA, the DKIM TXT records when mail is enabled) can be edited. An edited record becomes your own, and the panel stops changing it. If you delete a record a feature needs (for example a mail record while mail is on), the panel adds it back on its next sync.
+
+## Dynamic DNS (DDNS)
+
+A router or a DDNS client (ddclient, inadyn) can keep an A or AAAA record pointed at an address that changes. It calls:
+
+```
+https://<panel address>/nic/update?hostname=<name>&myip=<ip>
+```
+
+with HTTP Basic auth: any username, and an API token as the password. Create the token under **API Tokens**; the **Dynamic DNS** tab there builds the URL and a ddclient config for you. A token limited to scopes needs `ddns` or `write:dns`. Without `myip`, the panel uses the address the request comes from. The record must already exist: an update changes its address and never adds a record.
+
+The reply is one line:
+
+| Reply | Meaning |
+|---|---|
+| `good <ip>` | The record now points at `<ip>`. |
+| `nochg <ip>` | The record already pointed at `<ip>`; nothing changed. |
+| `badauth` | The token is missing, wrong or expired, or it lacks the `ddns` or `write:dns` scope. |
+| `abuse` | The account is suspended. |
+| `nohost` | You have no record with that name and type, the token is limited to other records, your administrator doesn't allow editing that record type, or the panel doesn't publish this domain's DNS. |
+| `notfqdn` | The hostname or the IP address isn't valid. |
+| `911` | DNS is turned off on this server, or it is a standby, or the server hit an error. Try later. |
+
+An update follows the same rules as an edit on this page. An update to a record the panel manages (for example the apex A record) turns it into your own record, as an edit here does: the panel stops changing it.
+
+## Subdomain records in the parent's zone
+
+A subdomain that is hosted as its own domain (for example `blog.example.com` under `example.com`, in the same account) normally has a DNS zone of its own. The option **Add sub-domain DNS records to parent domain** (the API route `/domains/{id}/dns/parent-zone` and the command `jabali dns parent-zone`) serves its records from the parent's zone instead: fewer zones on the DNS server and fewer zone transfers to secondary DNS servers.
+
+You still edit the subdomain's records on its own DNS page. Only where they are published changes. Mail, DKIM and certificate records the panel writes for the subdomain follow it into the parent's zone.
+
+The option has three values:
+
+| Value | Meaning |
+|---|---|
+| **Default** | Follow the server setting your administrator chose. |
+| **Yes** | Publish the records in the parent's zone when the conditions below hold. |
+| **No** | Keep a zone of its own. |
+
+Domains that existed before this option was added are set to **No**, so nothing moves on update. A new domain starts on **Default**.
+
+The option reports a status:
+
+- **own_zone**: the subdomain has its own zone.
+- **merged**: its records are published in the parent's zone. The report names the parent.
+- **moving**: a change is in progress, and the panel finishes it within a minute or two. No name is ever left without an answer: when a subdomain moves into the parent's zone the parent is published first, and when it moves back its own zone is published first.
+
+When the subdomain keeps its own zone, the report gives a reason:
+
+| Reason | Meaning |
+|---|---|
+| `off` | The option is **No**, or **Default** with the server setting off. |
+| `no_parent` | No parent domain is hosted on this server. |
+| `parent_not_eligible` | The parent domain belongs to another account. Records are never published in another account's zone. |
+| `parent_dns_off` | The parent's DNS is hosted elsewhere, or its zone is disabled. |
+| `parent_pending` | The parent's ownership is not proven yet. |
+| `child_pending` | The subdomain's ownership is not proven yet. |
+| `child_dns_off` | The subdomain's DNS is hosted elsewhere, or its zone is disabled. |
+| `dnssec_on` | The subdomain is DNSSEC-signed. |
+| `delegated` | The subdomain's zone holds its own NS records, so it is delegated to other name servers. |
+| `name_conflict` | The parent's zone already holds a record for the subdomain's name or a name below it. |
+
+DNSSEC needs the subdomain's own zone. Enabling DNSSEC on a subdomain whose records are in the parent's zone (or would be) is refused with `dns_in_parent_zone`; set the option to **No** first.
+
+When a subdomain moves into the parent's zone, a secondary DNS server that already holds the subdomain's old zone keeps it until its administrator removes that zone there.
+
+From the command line: `jabali dns parent-zone <domain>` shows the state, and `jabali dns parent-zone <domain> --set default|yes|no` changes the option.
 
 ## DNSSEC
 

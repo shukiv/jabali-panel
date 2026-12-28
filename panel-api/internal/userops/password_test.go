@@ -34,10 +34,24 @@ func (a *passwordOwnershipAgent) Call(_ context.Context, method string, params a
 type passwordOwnershipUsers struct {
 	repository.UserRepository
 	updates int
+	hashes  []string
+	uids    []uint32
 }
 
 func (u *passwordOwnershipUsers) Update(context.Context, *models.User) error {
 	u.updates++
+	return nil
+}
+
+func (u *passwordOwnershipUsers) SetPasswordHash(_ context.Context, _ string, hash string) error {
+	u.hashes = append(u.hashes, hash)
+	return nil
+}
+
+func (u *passwordOwnershipUsers) SetLinuxUID(_ context.Context, _ string, uid *uint32) error {
+	if uid != nil {
+		u.uids = append(u.uids, *uid)
+	}
 	return nil
 }
 
@@ -129,8 +143,11 @@ func TestRotatePassword_BackfillsVerifiedUIDBeforeOSSync(t *testing.T) {
 	if !ok || passwordParams["expected_uid"] != uint32(1010) {
 		t.Fatalf("user.password params=%v, want expected_uid=1010", agent.params[1])
 	}
-	if users.updates < 2 {
-		t.Fatalf("user row updates=%d, want UID backfill and password hash writes", users.updates)
+	if len(users.uids) != 1 || users.uids[0] != 1010 || len(users.hashes) != 1 {
+		t.Fatalf("uid writes=%v hash writes=%d, want the UID backfill and one hash write", users.uids, len(users.hashes))
+	}
+	if users.updates != 0 {
+		t.Fatalf("full-row updates=%d, want none", users.updates)
 	}
 }
 
@@ -160,5 +177,90 @@ func TestRotatePassword_UnverifiedAccountSkipsOSSyncWithWarning(t *testing.T) {
 				t.Fatalf("missing OS sync warning: %s", logBuf.String())
 			}
 		})
+	}
+}
+
+type relockAgent struct {
+	passwordOwnershipAgent
+	failLock     bool
+	failPassword bool
+}
+
+func (a *relockAgent) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if method == "user.suspend" && a.failLock {
+		a.calls = append(a.calls, method)
+		return nil, errors.New("usermod failed")
+	}
+	if method == "user.password" && a.failPassword {
+		a.calls = append(a.calls, method)
+		return nil, errors.New("chpasswd failed")
+	}
+	return a.passwordOwnershipAgent.Call(ctx, method, params)
+}
+
+func relockUser(suspended bool) *models.User {
+	kid, username, uid := "kratos-id", "alice", uint32(1010)
+	return &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid, LinuxUID: &uid, Suspended: suspended}
+}
+
+func TestRotatePassword_SuspendedAccountIsLockedAgain(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{}
+	deps.Agent = agent
+	if err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(agent.calls) != 2 || agent.calls[0] != "user.password" || agent.calls[1] != "user.suspend" {
+		t.Fatalf("agent calls=%v, want password then lock", agent.calls)
+	}
+}
+
+func TestRotatePassword_LockFailureIsAnError(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	deps.Agent = &relockAgent{failLock: true}
+	err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123")
+	if !errors.Is(err, ErrAgentRelock) {
+		t.Fatalf("err = %v, want ErrAgentRelock", err)
+	}
+}
+
+func TestRotatePassword_ActiveAccountIsNotLocked(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{}
+	deps.Agent = agent
+	if err := RotatePassword(context.Background(), deps, relockUser(false), "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(agent.calls) != 1 || agent.calls[0] != "user.password" {
+		t.Fatalf("agent calls=%v, want only the password call", agent.calls)
+	}
+}
+
+// A failed password call may still have changed the hash, so a suspended
+// account is locked again anyway.
+func TestRotatePassword_SuspendedAccountIsLockedAfterAFailedPasswordCall(t *testing.T) {
+	deps, _, _, _ := passwordOwnershipDeps(t, `{}`)
+	agent := &relockAgent{failPassword: true}
+	deps.Agent = agent
+	err := RotatePassword(context.Background(), deps, relockUser(true), "new-password-123")
+	if !errors.Is(err, ErrAgentPassword) {
+		t.Fatalf("err = %v, want ErrAgentPassword", err)
+	}
+	if len(agent.calls) != 2 || agent.calls[1] != "user.suspend" {
+		t.Fatalf("agent calls=%v, want password then lock", agent.calls)
+	}
+}
+
+// RotatePassword writes the hash column alone: the full-row Update would put a
+// stale package or UID back over a newer one.
+func TestRotatePassword_WritesOnlyTheHash(t *testing.T) {
+	deps, _, users, _ := passwordOwnershipDeps(t, `{"uid":1010,"home":"/home/alice","shell":"/usr/local/bin/jabali-ssh-shell","uid_min":1000}`)
+	kid, username, uid := "kratos-id", "alice", uint32(1010)
+	user := &models.User{ID: "u1", Username: &username, KratosIdentityID: &kid, LinuxUID: &uid}
+	if err := RotatePassword(context.Background(), deps, user, "new-password-123"); err != nil {
+		t.Fatalf("RotatePassword: %v", err)
+	}
+	if len(users.hashes) != 1 || users.hashes[0] != user.PasswordHash || users.updates != 0 {
+		t.Fatalf("hash writes=%v updates=%d, want one hash write and no full-row update", users.hashes, users.updates)
 	}
 }

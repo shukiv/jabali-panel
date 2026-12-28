@@ -11,22 +11,48 @@ import (
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
 
-// systemReservedFPMSlugs are non-tenant FPM pools that live under
-// userPhpverDir but must NEVER be reaped as orphans — e.g. phpMyAdmin's "pma"
-// pool, seeded by install.sh. They have no panel-user row, so the orphan
-// reaper would otherwise mistake them for a deleted user's leftovers.
-var systemReservedFPMSlugs = map[string]bool{
-	"pma": true,
+// System FPM pools (accountguard.SystemFPMSlugs, e.g. phpMyAdmin's "pma"
+// pool seeded by install.sh) live under userPhpverDir but have no panel-user
+// row: the orphan reaper must never reap them, and no hosting-account verb may
+// write or remove their files.
+
+// refuseSystemSlug fails closed when a verb names a system FPM pool, either
+// as the account or as the slug (or a versioned form of one).
+func refuseSystemSlug(names ...string) error {
+	for _, n := range names {
+		if n != "" && (accountguard.IsSystemFPMSlug(n) || accountguard.IsSystemFPMSlug(usernameForSlug(n))) {
+			return &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("%q is a server pool, not a hosting account", n)}
+		}
+	}
+	return nil
+}
+
+// systemFPMPoolOSUser is the OS account a system pool's unit runs as (its
+// slice.conf drop-in in install.sh: User=www-data). The system pools have no
+// account of their own.
+var systemFPMPoolOSUser = map[string]string{
+	"pma": "www-data",
+}
+
+// fpmPoolOSUser is the OS account the master of slug runs as: the fixed account
+// of a system pool, else the pool's owner.
+func fpmPoolOSUser(slug string) string {
+	if u, ok := systemFPMPoolOSUser[slug]; ok {
+		return u
+	}
+	return usernameForSlug(slug)
 }
 
 // poolSlugRE is the pool slug grammar (GH #2680). Group 1 is the owning
-// username: usernames cannot contain "-" or "." (phpPoolUsernameRegex), so the
-// split is unambiguous. An optional "-php<X.Y>" is a versioned master; an
+// username, the shortest prefix that leaves a valid tail, so "<user>-php<X.Y>"
+// splits at the version. An optional "-php<X.Y>" is a versioned master; an
 // optional "-s<ULID>" is a dedicated per-site master (ULID lowercase, Crockford
-// alphabet, which the panel writes).
-var poolSlugRE = regexp.MustCompile(`^([a-z][a-z0-9_]{0,31})(?:-php[0-9]+\.[0-9]+)?(?:-s[0-9a-hjkmnp-tv-z]{26})?$`)
+// alphabet, which the panel writes). shortcut: a username that itself ends in
+// "-s<26 ULID chars>" reads as a dedicated master of its prefix.
+var poolSlugRE = regexp.MustCompile(`^([a-z_][a-z0-9_-]{0,31}?)(?:-php[0-9]+\.[0-9]+)?(?:` + agentwire.DedicatedSlugSuffixPattern + `)?$`)
 
 // usernameForSlug returns the owning username for a pool slug. "alice",
 // "alice-php8.2" and "alice-php8.2-s<ULID>" all map to "alice". A slug outside
@@ -44,7 +70,7 @@ func usernameForSlug(slug string) string {
 
 // dedicatedSlugSuffixRE is the "-s<ULID>" tail of a dedicated per-site master
 // slug (GH #2680). baseSlug strips it, leaving the default or versioned slug.
-var dedicatedSlugSuffixRE = regexp.MustCompile(`-s[0-9a-hjkmnp-tv-z]{26}$`)
+var dedicatedSlugSuffixRE = regexp.MustCompile(agentwire.DedicatedSlugSuffixPattern + `$`)
 
 // baseSlug returns a pool slug without its dedicated "-s<ULID>" tail.
 func baseSlug(slug string) string {
@@ -67,6 +93,22 @@ func removePoolRuntimeDir(slug string) {
 	_ = os.RemoveAll(filepath.Join(root, "jabali-"+slug))
 }
 
+// fpmRuntimeDir holds the version file fpm-pre-start writes for each slug
+// (root-owned, 0444); a var so tests can point it at a temp dir.
+var fpmRuntimeDir = "/run/jabali-fpm"
+
+// removePoolPhpver removes /run/jabali-fpm/<slug>.phpver, by that exact name:
+// only a regular file, never through a link.
+func removePoolPhpver(slug string) {
+	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
+		return
+	}
+	path := filepath.Join(fpmRuntimeDir, slug+".phpver")
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		_ = os.Remove(path)
+	}
+}
+
 // reapFPMPoolArtifacts stops+disables the slug's FPM master and removes its
 // on-disk artifacts (pool.d confs, per-user fpm conf, version-pin file, and —
 // for a versioned slug — its systemd drop-in dir). Best-effort: every step
@@ -77,17 +119,21 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 	if !phpPoolSlugRegex.MatchString(slug) || strings.Contains(slug, "..") {
 		return
 	}
+	// A system pool's files are never removed (user.delete of an account that
+	// shares its name reaches here too).
+	if refuseSystemSlug(slug) != nil {
+		return
+	}
 	// Any slug that is not the bare username owns a drop-in dir of its own.
 	isVersioned := usernameForSlug(slug) != slug
 
-	// Stop + disable the FPM master.
+	// Stop + disable the FPM master, with the sockets systemd holds for it.
+	stopPoolUnits(ctx, runExec, slug)
 	if os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
-		svc := fmt.Sprintf("jabali-fpm@%s.service", slug)
-		_ = execCommandContext(ctx, "systemctl", "stop", svc).Run()
-		_ = execCommandContext(ctx, "systemctl", "disable", "--quiet", svc).Run()
 		revertDedicatedUnit(ctx, slug)
 	}
 	removePoolRuntimeDir(slug)
+	removePoolPhpver(slug)
 
 	// pool.d confs across all installed PHP versions.
 	if matches, err := filepath.Glob(filepath.Join(phpEtcRoot, "*", "fpm", "pool.d", fmt.Sprintf("jabali-%s.conf", slug))); err == nil {
@@ -136,7 +182,9 @@ func reapFPMPoolArtifacts(ctx context.Context, slug string) {
 // (GH #686: the stale version-pin file otherwise inflated the PHP Manager
 // "FPM workers" count).
 func reapUserFPMPools(ctx context.Context, username string) {
-	if !phpPoolUsernameRegex.MatchString(username) {
+	// A name that parses as another owner's dedicated master ("a-s<ULID>") is
+	// refused: reaping it would tear down that owner's pool.
+	if !agentwire.IsAccountUsername(username) || usernameForSlug(username) != username {
 		return
 	}
 	// Default pool.
@@ -230,7 +278,7 @@ func phpPoolReapOrphansHandler(ctx context.Context, params json.RawMessage) (any
 			continue
 		}
 		slug := e.Name()
-		if systemReservedFPMSlugs[slug] {
+		if accountguard.IsSystemFPMSlug(slug) {
 			continue
 		}
 		owner := usernameForSlug(slug)

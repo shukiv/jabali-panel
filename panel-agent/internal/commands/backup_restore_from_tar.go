@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 // backup.restore_from_tar — GH #1408. Restore an account from a re-UPLOADED
@@ -30,7 +32,29 @@ import (
 // already exist (the panel enforces this). Component selection gates which
 // manifest stages are applied.
 
-const restoreUploadsRoot = "/var/lib/jabali-uploads"
+// restoreUploadsRoot is mutable for tests using a temporary upload directory.
+var restoreUploadsRoot = "/var/lib/jabali-uploads"
+
+func openUploadedTar(tarClean string) (*os.File, os.FileInfo, error) {
+	scope, err := filesafe.NewScope("system", "system", []string{restoreUploadsRoot})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create upload scope: %w", err)
+	}
+	f, err := scope.OpenInScope(tarClean, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fmt.Errorf("not a regular file")
+	}
+	return f, fi, nil
+}
 
 type backupRestoreFromTarParams struct {
 	JobID          string `json:"job_id"`
@@ -106,6 +130,18 @@ type backupRestoreFromTarResult struct {
 	// UploadConfinementEnforced echoes that an upload-mode restore ran with
 	// its confinement (GH #1993).
 	UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	// The upload-mode claims, see uploadClaimsReply.
+	uploadClaimsReply
+	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded,
+	// in every mode (restoreReport.PostgresDatabases). The panel grants each
+	// database user it has on them again.
+	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
+}
+
+// uploadClaimsReply is what an upload-mode restore tells the panel it did:
+// the claims backup.restore_from_tar and backup.restore both return, under the
+// same JSON names, so the panel reads them with one parser.
+type uploadClaimsReply struct {
 	// RestoredDatabases / RestoredDockerSlugs name the databases and docker
 	// app data an upload-mode restore created or wrote for the account; the
 	// panel restores rows from the file only for those (GH #1993).
@@ -119,17 +155,13 @@ type backupRestoreFromTarResult struct {
 	// (restoreClaims.ArchivePostgresDBs), a separate list: a name restored
 	// as one engine says nothing about the other engine's database.
 	ArchivePostgresDBs []string `json:"archive_postgres_databases"`
-	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded,
-	// in every mode (restoreReport.PostgresDatabases). The panel grants each
-	// database user it has on them again.
-	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
 	// FTPPasswordsStaged are the FTP subaccounts whose password from the file
 	// the restore staged (GH #1993). In upload mode it is always a list.
 	FTPPasswordsStaged []string `json:"ftp_passwords_staged"`
 }
 
 // setClaims puts what an upload-mode restore created or wrote into the reply.
-func (r *backupRestoreFromTarResult) setClaims(c *restoreClaims) {
+func (r *uploadClaimsReply) setClaims(c *restoreClaims) {
 	r.RestoredDatabases, r.RestoredDockerSlugs = c.Databases, c.DockerSlugs
 	r.ArchiveMariaDBs = append([]string{}, c.ArchiveMariaDBs...)
 	r.ArchivePostgresDBs = append([]string{}, c.ArchivePostgresDBs...)
@@ -183,8 +215,8 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 			components = []string{"__none__"}
 		}
 	}
-	if !backupUsernameRE.MatchString(targetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if !agentwire.IsAccountUsername(targetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
 	}
 	// The tar path MUST live under the uploads handoff dir and contain no
 	// traversal — never let the caller point the extractor at an arbitrary file.
@@ -192,9 +224,11 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	if tarClean != tarPath || !strings.HasPrefix(tarClean, restoreUploadsRoot+"/") {
 		return nil, bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
 	}
-	if fi, err := os.Lstat(tarClean); err != nil || !fi.Mode().IsRegular() {
+	tarFile, tarInfo, err := openUploadedTar(tarClean)
+	if err != nil {
 		return nil, bkInvalidArg("tar_path is not a regular file")
 	}
+	defer tarFile.Close()
 
 	// Refuse to stage under the host disk reserve (same guard the DB/PG restore
 	// paths use) so a large archive can't wedge the box.
@@ -215,15 +249,11 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	}
 
 	// GH #1993: backup.restore_progress reports what this restore is doing.
-	var tarSize int64
-	if fi, err := os.Lstat(tarClean); err == nil {
-		tarSize = fi.Size()
-	}
-	progress := startRestoreProgress(jobID, tarSize)
+	progress := startRestoreProgress(jobID, tarInfo.Size())
 	defer progress.finish()
 	ctx = withRestoreProgress(ctx, progress)
 
-	written, err := safeExtractZstdTarProgress(ctx, tarClean, staging, progress.addUnpacked)
+	written, err := safeExtractZstdTarFrom(ctx, tarFile, staging, progress.addUnpacked)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return nil, bkInvalidArg("archive rejected: " + err.Error())
@@ -294,6 +324,7 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	out.RestoredPostgresDBs = pgDBs
 	out.Applied = applied
 	out.Warnings = append(out.Warnings, warnings...)
+	out.Warnings = append(out.Warnings, failedStageWarnings(stageResults)...)
 	if enf.Claims != nil {
 		out.setClaims(enf.Claims)
 	}
@@ -322,22 +353,32 @@ func (r *backupRestoreFromTarResult) stageFtpPasswords(enf restoreEnforcement, t
 		return
 	}
 	r.FTPPasswordsStaged = []string{}
-	if !ftpPasswords || len(r.Metadata) == 0 {
+	if !ftpPasswords {
 		return
+	}
+	r.FTPPasswordsStaged, r.Applied, r.Warnings = stageUploadedFtp(r.Metadata, targetUsername, now, r.Applied, r.Warnings)
+}
+
+// stageUploadedFtp stages the FTP subaccount passwords in the metadata bundle
+// raw (stageUploadedFtpPasswords) and appends what it did to applied and
+// warnings. The staged names are always a list.
+func stageUploadedFtp(raw json.RawMessage, targetUsername string, now time.Time, applied, warnings []string) (staged, a, w []string) {
+	staged = []string{}
+	if len(raw) == 0 {
+		return staged, applied, warnings
 	}
 	var meta backup.AccountMetadata
-	if err := json.Unmarshal(r.Metadata, &meta); err != nil {
-		r.Warnings = append(r.Warnings, "ftp: the backup's FTP passwords weren't read: "+err.Error())
-		return
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return staged, applied, append(warnings, "ftp: the backup's FTP passwords weren't read: "+err.Error())
 	}
 	staged, skipped := stageUploadedFtpPasswords(&meta, targetUsername, now)
-	r.FTPPasswordsStaged = staged
 	if len(staged) > 0 {
-		r.Applied = append(r.Applied, fmt.Sprintf("ftp: staged %d subaccount password(s) for restore", len(staged)))
+		applied = append(applied, fmt.Sprintf("ftp: staged %d subaccount password(s) for restore", len(staged)))
 	}
 	for _, s := range skipped {
-		r.Warnings = append(r.Warnings, "ftp: password not restored for "+s)
+		warnings = append(warnings, "ftp: password not restored for "+s)
 	}
+	return staged, applied, warnings
 }
 
 // readExtractedUpload finds the per-stage root of an extracted upload and reads
@@ -493,11 +534,13 @@ func backupInspectUploadedTarHandler(ctx context.Context, raw json.RawMessage) (
 	if tarClean != p.TarPath || !strings.HasPrefix(tarClean, restoreUploadsRoot+"/") {
 		return nil, bkInvalidArg("tar_path must be a clean path under " + restoreUploadsRoot)
 	}
-	if fi, err := os.Lstat(tarClean); err != nil || !fi.Mode().IsRegular() {
+	tarFile, _, err := openUploadedTar(tarClean)
+	if err != nil {
 		return nil, bkInvalidArg("tar_path is not a regular file")
 	}
+	defer tarFile.Close()
 
-	manifestBytes, metadataBytes, err := readBundleFromZstdTar(ctx, tarClean)
+	manifestBytes, metadataBytes, err := readBundleFromZstdReader(ctx, tarFile)
 	if err != nil {
 		return nil, bkInvalidArg("archive inspect failed: " + err.Error())
 	}
@@ -560,4 +603,17 @@ func serverLevelDockerSlugs(meta []byte) (slugs []string, missing bool) {
 		slugs = append(slugs, slug)
 	}
 	return slugs, false
+}
+
+// failedStageWarnings turns each stage the apply failed (a home copy stopped
+// on the disk quota) into a warning with its explanation: an uploaded
+// restore reports warnings only.
+func failedStageWarnings(stages []backupRestoreStage) []string {
+	var out []string
+	for _, st := range stages {
+		if st.Status == backup.StageStatusFailed && st.Error != "" {
+			out = append(out, st.Name+": "+st.Error)
+		}
+	}
+	return out
 }

@@ -33,6 +33,9 @@ type newDomainRepo struct{ repository.DomainRepository }
 func (newDomainRepo) FindByName(context.Context, string) (*models.Domain, error) {
 	return nil, repository.ErrNotFound
 }
+func (newDomainRepo) FindStrictSubdomains(context.Context, string) ([]models.Domain, error) {
+	return nil, nil
+}
 func (newDomainRepo) Create(context.Context, *models.Domain) error { return nil }
 
 // GH #1606: a web domain WITHOUT a source DNS zone must still be created. The
@@ -57,7 +60,7 @@ func TestImportDomains_UnionOfZonesAndWebDomains(t *testing.T) {
 		DomainNames: []string{"sub.domain.co.uk"},
 	}
 
-	res, err := ImportDomains(context.Background(), newDomainRepo{}, ag,
+	res, err := importDomainsT(context.Background(), newDomainRepo{}, ag,
 		parsed, "01USERULID0000000000000000", "alice")
 	if err != nil {
 		t.Fatalf("ImportDomains hard error: %v", err)
@@ -90,7 +93,7 @@ func TestImportDomains_UnionDedupes(t *testing.T) {
 		DomainNames: []string{"example.com"},
 	}
 
-	res, err := ImportDomains(context.Background(), newDomainRepo{}, ag,
+	res, err := importDomainsT(context.Background(), newDomainRepo{}, ag,
 		parsed, "01USERULID0000000000000000", "bob")
 	if err != nil {
 		t.Fatalf("ImportDomains hard error: %v", err)

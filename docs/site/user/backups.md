@@ -46,15 +46,23 @@ The panel runs your schedules itself: it checks for due backups every minute, wh
 
 **Days to keep** keeps every backup the schedule made in that many days, counted back from its newest complete backup. Once a day, early in the morning, the panel removes the older ones. So a schedule that runs every 6 hours with 7 days to keep holds about 28 backups, and a daily one about 7.
 
-Your plan limits how many backups your account holds, so you can keep as many days as that limit holds at the schedule's frequency. The form shows about how many backups the days you pick keep. A schedule can always keep 1 day: an hourly one keeps up to your plan's limit, and at the limit each run removes the schedule's oldest backup only when the new backup is queued.
+Your plan limits how many backups your account holds, so you can keep as many days as that limit holds at the schedule's frequency. The form shows about how many backups the days you pick keep. A schedule can always keep 1 day: an hourly one keeps up to your plan's limit, and at the limit the schedule's oldest backup is removed after the new backup succeeded.
 
 Before the November 2026 release, Days to keep kept only the newest backup of each day, so a schedule that ran several times a day kept one backup a day.
 
-When your account holds as many backups as your plan allows, a schedule with **Days to keep** set removes its own oldest backup to make room for the next run, only when the new backup is queued. It never removes its last backup, or a backup you made yourself or another schedule made.
+When your account holds as many backups as your plan allows, a schedule with **Days to keep** set removes its own oldest backup after the next run succeeded. It never removes its last backup, or a backup you made yourself or another schedule made.
+
+If your plan's backup limit is set to remove the oldest backup, the oldest backup is removed after the new backup succeeded, so a failed backup never costs you a restore point. Your newest successful backup is never removed.
+
+Your own schedules follow your current plan each time they run. If your plan stops allowing scheduled backups, a backup destination type, or that many schedules, those schedules pause and run again after an upgrade.
 
 ## Off-host destination
 
 By default, backups live on the panel host's local disk. If the administrator has configured an off-host destination (SFTP, S3, B2, Azure, GCS, restic REST), snapshots are replicated there automatically — so a panel host failure does not lose the backup data.
+
+## Restoring from an uploaded archive
+
+You can upload a backup archive of your own account and restore from it. This needs a plan that includes backups. The archives you have uploaded and not yet restored may together be no larger than your plan's disk quota, and the server refuses an upload while it is short of free disk space; try again later. An upload you never finish is removed after 24 hours.
 
 ## Download
 

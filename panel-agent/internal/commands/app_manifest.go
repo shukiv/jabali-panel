@@ -2,13 +2,18 @@ package commands
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // app_manifest.go — GH #946.
@@ -42,7 +47,31 @@ import (
 // appManifestDir holds one manifest per install root. Outside any docroot on
 // purpose: inside, it would itself become a file the app owns, tenant-writable
 // and liable to be swept by the very cleanup it describes.
-const appManifestDir = "/var/lib/jabali-panel/app-manifests"
+var appManifestDir = "/var/lib/jabali-panel/app-manifests"
+
+var appManifestExpectedUID uint32 = 0
+
+func openAppManifestDir(create bool) (int, error) {
+	if create {
+		if err := os.MkdirAll(appManifestDir, 0o700); err != nil {
+			return -1, err
+		}
+	}
+	fd, err := unix.Open(appManifestDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	if st.Uid != appManifestExpectedUID || st.Mode&0o077 != 0 {
+		unix.Close(fd)
+		return -1, fmt.Errorf("manifest directory ownership or mode refused")
+	}
+	return fd, nil
+}
 
 // appManifest is the on-disk record. Root is stored so a manifest can be read
 // back and understood without reversing the hash.
@@ -85,6 +114,11 @@ func manifestPathFor(root string) string {
 	return filepath.Join(appManifestDir, hex.EncodeToString(sum[:])+".json")
 }
 
+func manifestNameFor(root string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(root)))
+	return hex.EncodeToString(sum[:]) + ".json"
+}
+
 // topLevelEntries returns the names directly inside root. A missing root is not
 // an error — it means the installer is about to create it, and everything in it
 // afterwards is ours.
@@ -109,24 +143,59 @@ func writeAppManifest(root, appType string, entries []string) {
 	if root == "" || len(entries) == 0 {
 		return
 	}
-	if err := os.MkdirAll(appManifestDir, 0o700); err != nil {
-		return
-	}
 	sort.Strings(entries)
 	b, err := json.Marshal(appManifest{Root: root, AppType: appType, Entries: entries})
 	if err != nil {
 		return
 	}
-	// Root-owned and root-only: the tenant must not be able to edit the list of
-	// paths a privileged delete will later remove.
-	_ = os.WriteFile(manifestPathFor(root), b, 0o600)
+	fd, err := openAppManifestDir(true)
+	if err != nil {
+		return
+	}
+	defer unix.Close(fd)
+	var random [4]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return
+	}
+	tmp := fmt.Sprintf(".%s.%x.tmp", manifestNameFor(root), random)
+	fileFD, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return
+	}
+	f := os.NewFile(uintptr(fileFD), tmp)
+	_, writeErr := f.Write(b)
+	closeErr := f.Close()
+	if writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr == nil {
+		writeErr = unix.Renameat(fd, tmp, fd, manifestNameFor(root))
+	}
+	if writeErr != nil {
+		_ = unix.Unlinkat(fd, tmp, 0)
+	}
 }
 
 func readAppManifest(root string) (appManifest, bool) {
 	if root == "" {
 		return appManifest{}, false
 	}
-	b, err := os.ReadFile(manifestPathFor(root))
+	fd, err := openAppManifestDir(false)
+	if err != nil {
+		return appManifest{}, false
+	}
+	defer unix.Close(fd)
+	fileFD, err := unix.Openat(fd, manifestNameFor(root), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return appManifest{}, false
+	}
+	f := os.NewFile(uintptr(fileFD), manifestNameFor(root))
+	defer f.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fileFD, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return appManifest{}, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
 		return appManifest{}, false
 	}
@@ -141,7 +210,12 @@ func removeAppManifestFile(root string) {
 	if root == "" {
 		return
 	}
-	_ = os.Remove(manifestPathFor(root))
+	fd, err := openAppManifestDir(false)
+	if err != nil {
+		return
+	}
+	defer unix.Close(fd)
+	_ = unix.Unlinkat(fd, manifestNameFor(root), 0)
 }
 
 // safeManifestEntry rejects anything that is not a plain name directly inside

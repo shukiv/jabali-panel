@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,9 @@ const (
 // (0750 jabali) and is in panel-api's ReadWritePaths + AppArmor profile. A var,
 // not a const, so tests can redirect it to a t.TempDir().
 var archiveStagingRoot = "/var/lib/jabali-uploads"
+var archiveFileScopeFor = fileScopeFor
+var archivePanelUserIDs = panelUserIDs
+var archiveDescriptorChown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 // ensureArchiveStagingRoot makes sure the staging dir exists and is owned by
 // the panel user so panel-api can traverse it. Best-effort: install.sh already
@@ -204,7 +208,7 @@ func filesArchiveHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "at least one path required"}
 	}
 
-	scope, err := fileScopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
+	scope, err := archiveFileScopeFor(ctx, p.UserID, p.Username, p.AdminRoot)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInvalidArgument,
@@ -295,29 +299,24 @@ func filesArchiveHandler(ctx context.Context, params json.RawMessage) (any, erro
 		cleanup()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("gzip close: %v", err)}
 	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("close: %v", err)}
-	}
-
-	info, err := os.Stat(out)
+	info, err := f.Stat()
 	if err != nil {
+		f.Close()
 		cleanup()
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("stat: %v", err)}
 	}
-
-	// Chown to the panel-api user so it can read+unlink. Best effort:
-	// if the host isn't set up with the expected user (e.g. tests),
-	// we leave the file root-owned and the caller will 500.
-	if err := chownToPanelUser(out); err != nil {
-		// Soft warning — the file exists and the API can still try to
-		// read it under its own CAP_DAC_OVERRIDE (it has none), but
-		// we surface the error so operators see the misconfig.
+	uid, gid, err := archivePanelUserIDs()
+	if err == nil {
+		err = archiveDescriptorChown(f, uid, gid)
+	}
+	if err != nil {
+		f.Close()
 		cleanup()
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInternal,
-			Message: fmt.Sprintf("chown archive: %v", err),
-		}
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("chown archive: %v", err)}
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("close: %v", err)}
 	}
 
 	return &filesArchiveResponse{
@@ -397,14 +396,14 @@ func archiveEntry(ctx context.Context, tw *tar.Writer, scope *filesafe.Scope, pa
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		rf, oerr := scope.OpenInScope(path, os.O_RDONLY, 0)
+		// Re-confirm regular via the fd (a swap to a fifo/device after stat):
+		// the open is non-blocking and the type is checked on the descriptor.
+		rf, oerr := openRegularInScope(scope, path, os.O_RDONLY, 0)
 		if oerr != nil {
+			if errors.Is(oerr, errNotRegular) || errors.Is(oerr, errIsDirectory) {
+				return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("not a regular file after open: %q", path)}
+			}
 			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("open %q: %v", path, oerr)}
-		}
-		// Re-confirm regular via the fd (a swap to a fifo/device after stat).
-		if fi, fstatErr := rf.Stat(); fstatErr != nil || !fi.Mode().IsRegular() {
-			_ = rf.Close()
-			return &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("not a regular file after open: %q", path)}
 		}
 		// Write EXACTLY hdr.Size bytes so the tar entry stays valid even if the
 		// file grew/shrank after stat (GH #655: explicit per-entry close).
@@ -433,10 +432,12 @@ type capWriter struct {
 	w     io.Writer
 	limit int64
 	n     int64
+	over  bool // a write was refused for passing limit
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	if c.n+int64(len(p)) > c.limit {
+		c.over = true
 		return 0, fmt.Errorf("archive size exceeds %d bytes", c.limit)
 	}
 	n, err := c.w.Write(p)
@@ -475,23 +476,31 @@ func chownToHostingUser(path, username string) error {
 // either fall back to a CAP_DAC_* check it doesn't have or read via
 // a bounce through the agent — both uglier.
 func chownToPanelUser(path string) error {
+	uid, gid, err := panelUserIDs()
+	if err != nil {
+		return err
+	}
+	return os.Chown(path, uid, gid)
+}
+
+func panelUserIDs() (uid, gid int, err error) {
 	u, err := user.Lookup(archiveOwnerUser)
 	if err != nil {
-		return fmt.Errorf("lookup %s: %w", archiveOwnerUser, err)
+		return 0, 0, fmt.Errorf("lookup %s: %w", archiveOwnerUser, err)
 	}
 	g, err := user.LookupGroup(archiveOwnerGroup)
 	if err != nil {
-		return fmt.Errorf("lookup group %s: %w", archiveOwnerGroup, err)
+		return 0, 0, fmt.Errorf("lookup group %s: %w", archiveOwnerGroup, err)
 	}
-	uid, err := strconv.Atoi(u.Uid)
+	uid, err = strconv.Atoi(u.Uid)
 	if err != nil {
-		return fmt.Errorf("parse uid: %w", err)
+		return 0, 0, fmt.Errorf("parse uid: %w", err)
 	}
-	gid, err := strconv.Atoi(g.Gid)
+	gid, err = strconv.Atoi(g.Gid)
 	if err != nil {
-		return fmt.Errorf("parse gid: %w", err)
+		return 0, 0, fmt.Errorf("parse gid: %w", err)
 	}
-	return os.Chown(path, uid, gid)
+	return uid, gid, nil
 }
 
 func init() {

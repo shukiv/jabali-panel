@@ -585,6 +585,9 @@ var settableKeys = map[string]settingDef{
 	"dns_secondary_ips": strKey("secondary DNS server IPs for AXFR + NOTIFY, comma-separated (empty clears)", func(s *models.ServerSettings, v string) {
 		s.DNSSecondaryIPs = settingsops.NormalizeIPList(v)
 	}),
+	// GH #2846: server default for new domains. A domain on "Default" follows
+	// it; a domain set to Yes or No keeps its own choice.
+	"dns_subdomain_in_parent_zone": boolKey("publish a subdomain's DNS records in its parent's zone, for domains on Default (on/off)", func(s *models.ServerSettings, b bool) { s.DNSSubdomainInParentZone = b }),
 	// Server addresses and nameservers: what the REST PATCH sets on Settings →
 	// DNS / General. settingsops.Validate checks them; the reconciler moves the
 	// records that name the server (mail A/AAAA, SPF, in-zone ns1/ns2 A) and

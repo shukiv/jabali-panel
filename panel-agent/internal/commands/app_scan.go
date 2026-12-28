@@ -9,13 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 )
 
 type appScanParams struct {
@@ -25,11 +25,10 @@ type appScanParams struct {
 // appScanHit is one detected install. Fields map 1:1 onto the panel's
 // ApplicationInstall row the handler will INSERT.
 type appScanHit struct {
-	Domain        string `json:"domain"`        // panel-side domain name (the docroot's parent dir)
-	Subdirectory  string `json:"subdirectory"`  // "" for docroot root, e.g. "blog" for blog/
-	AppType       string `json:"app_type"`      // wordpress | joomla | drupal | magento
-	Version       string `json:"version,omitempty"`
-	AdminUsername string `json:"admin_username,omitempty"` // best-effort detection (WP: wp_users)
+	Domain       string `json:"domain"`       // panel-side domain name (the docroot's parent dir)
+	Subdirectory string `json:"subdirectory"` // "" for docroot root, e.g. "blog" for blog/
+	AppType      string `json:"app_type"`     // wordpress | joomla | drupal | magento
+	Version      string `json:"version,omitempty"`
 }
 
 type appScanResponse struct {
@@ -48,66 +47,87 @@ func appScanHandler(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeNotFound, Message: "user not in /etc/passwd"}
 	}
-	domainsRoot := filepath.Join(u.HomeDir, "domains")
-	entries, err := os.ReadDir(domainsRoot)
+	scope, err := tenantScope(u.HomeDir)
 	if err != nil {
-		// No domains dir = nothing to scan, not an error.
 		return appScanResponse{}, nil
 	}
+	return appScanResponse{Hits: scanApps(scope, filepath.Join(u.HomeDir, "domains"))}, nil
+}
+
+func scanApps(scope *filesafe.Scope, domainsRoot string) []appScanHit {
+	// ReadDirInScope permits relative links within the home. Check domains
+	// and public_html themselves before listing them.
+	if !appScanIsDir(scope, domainsRoot) {
+		return nil
+	}
+	entries, err := scope.ReadDirInScope(domainsRoot)
+	if err != nil {
+		return nil
+	}
 	var hits []appScanHit
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	scanDir := func(domain, subdir, dir string) []filesafe.LeafInfo {
+		children, err := scope.ReadDirInScope(dir)
+		if err != nil || len(children) == 0 {
+			return nil
 		}
-		dom := e.Name()
-		docroot := filepath.Join(domainsRoot, dom, "public_html")
-		// Docroot itself.
-		if h := detectAt(dom, "", docroot); h != nil {
+		if h := detectAt(scope, domain, subdir, dir); h != nil {
 			hits = append(hits, *h)
 		}
+		return children
+	}
+	for _, e := range entries {
+		if !e.IsDir {
+			continue
+		}
+		docroot := filepath.Join(domainsRoot, e.Name, "public_html")
+		if !appScanIsDir(scope, docroot) {
+			continue
+		}
+		subEntries := scanDir(e.Name, "", docroot)
 		// Depth-1 subdirs (max 100 to bound scan cost on bloated sites).
-		subEntries, _ := os.ReadDir(docroot)
 		count := 0
 		for _, sub := range subEntries {
 			if count >= 100 {
 				break
 			}
-			if !sub.IsDir() || strings.HasPrefix(sub.Name(), ".") {
+			if !sub.IsDir || strings.HasPrefix(sub.Name, ".") {
 				continue
 			}
 			count++
-			subPath := filepath.Join(docroot, sub.Name())
-			if h := detectAt(dom, sub.Name(), subPath); h != nil {
-				hits = append(hits, *h)
-			}
+			scanDir(e.Name, sub.Name, filepath.Join(docroot, sub.Name))
 		}
 	}
-	return appScanResponse{Hits: hits}, nil
+	return hits
+}
+
+func appScanIsDir(scope *filesafe.Scope, path string) bool {
+	info, err := scope.ExistsInScope(path)
+	return err == nil && info != nil && info.IsDir
 }
 
 // detectAt inspects a single directory for known signatures.
 // Returns nil when nothing matches.
-func detectAt(domain, subdir, dir string) *appScanHit {
+func detectAt(scope *filesafe.Scope, domain, subdir, dir string) *appScanHit {
+	hasFile := func(name string) bool {
+		info, err := scope.ExistsInScope(filepath.Join(dir, name))
+		return err == nil && info != nil && info.Mode.IsRegular()
+	}
+
 	// WordPress: wp-config.php OR wp-load.php (some installs move
 	// wp-config one level up but keep wp-load).
-	if fileExists(filepath.Join(dir, "wp-config.php")) ||
-		fileExists(filepath.Join(dir, "wp-load.php")) {
-		hit := &appScanHit{
+	if hasFile("wp-config.php") || hasFile("wp-load.php") {
+		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
 			AppType:      "wordpress",
 			Version:      readWPVersion(dir),
 		}
-		if admin := detectWPAdmin(dir); admin != "" {
-			hit.AdminUsername = admin
-		}
-		return hit
 	}
 	// Joomla: configuration.php + libraries/src/Version.php (4.x)
 	// or libraries/joomla/version.php (3.x).
-	if fileExists(filepath.Join(dir, "configuration.php")) &&
-		(dirExists(filepath.Join(dir, "libraries", "src")) ||
-			dirExists(filepath.Join(dir, "libraries", "joomla"))) {
+	if hasFile("configuration.php") &&
+		(appScanIsDir(scope, filepath.Join(dir, "libraries", "src")) ||
+			appScanIsDir(scope, filepath.Join(dir, "libraries", "joomla"))) {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -117,9 +137,8 @@ func detectAt(domain, subdir, dir string) *appScanHit {
 	}
 	// Drupal: sites/default/settings.php + core/lib/Drupal.php (8+)
 	// or includes/bootstrap.inc (7.x).
-	if fileExists(filepath.Join(dir, "sites", "default", "settings.php")) &&
-		(fileExists(filepath.Join(dir, "core", "lib", "Drupal.php")) ||
-			fileExists(filepath.Join(dir, "includes", "bootstrap.inc"))) {
+	if hasFile("sites/default/settings.php") &&
+		(hasFile("core/lib/Drupal.php") || hasFile("includes/bootstrap.inc")) {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -128,8 +147,7 @@ func detectAt(domain, subdir, dir string) *appScanHit {
 		}
 	}
 	// Magento 2: app/etc/env.php + composer.json with "magento/product-community-edition".
-	if fileExists(filepath.Join(dir, "app", "etc", "env.php")) &&
-		fileExists(filepath.Join(dir, "composer.json")) {
+	if hasFile("app/etc/env.php") && hasFile("composer.json") {
 		return &appScanHit{
 			Domain:       domain,
 			Subdirectory: subdir,
@@ -182,60 +200,13 @@ func readJoomlaVersion(dir string) string {
 	return ""
 }
 
-func dirExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
-}
-
 func init() {
 	Default.Register("app.scan", appScanHandler)
 }
 
-
-// detectWPAdmin parses wp-config.php for DB_NAME + $table_prefix +
-// queries the local MariaDB (agent connects as root via unix socket)
-// for the first administrator user. Empty string on any failure —
-// the SSO template's WP_User_Query fallback handles missing admin
-// names so this is opportunistic enrichment, never load-bearing.
-func detectWPAdmin(docroot string) string {
-	cfg, err := os.ReadFile(filepath.Join(docroot, "wp-config.php"))
-	if err != nil {
-		return ""
-	}
-	dbName := wpConfigGrab(cfg, "DB_NAME")
-	prefix := wpConfigGrabPrefix(cfg)
-	if dbName == "" || prefix == "" {
-		return ""
-	}
-	// Only allow [a-z0-9_] in both — these become part of a SQL
-	// identifier (back-tick quoted but defence-in-depth).
-	if !safeMySQLIdent(dbName) || !safeMySQLIdent(prefix) {
-		return ""
-	}
-	q := fmt.Sprintf(
-		"SELECT u.user_login FROM `%s`.`%susers` u JOIN `%s`.`%susermeta` m ON u.ID = m.user_id WHERE m.meta_key = '%scapabilities' AND m.meta_value LIKE '%%\"administrator\"%%' ORDER BY u.ID ASC LIMIT 1",
-		dbName, prefix, dbName, prefix, prefix,
-	)
-	out, err := execCommand("mysql", "-BN", "-e", q).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-var (
-	wpConfigDefineRe = regexp.MustCompile(`define\s*\(\s*['"](DB_NAME|DB_USER|DB_PASSWORD|DB_HOST)['"]\s*,\s*['"]([^'"]*)['"]\s*\)`)
-	wpConfigPrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*['"]([A-Za-z0-9_]+)['"]`)
-)
-
-func wpConfigGrab(cfg []byte, key string) string {
-	for _, m := range wpConfigDefineRe.FindAllSubmatch(cfg, -1) {
-		if string(m[1]) == key {
-			return string(m[2])
-		}
-	}
-	return ""
-}
+// wpConfigPrefixRe, wpConfigGrabPrefix and safeMySQLIdent are used by the
+// WordPress database scan and clean-up (wordpress_db_scan.go, wordpress_db_clean.go).
+var wpConfigPrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*['"]([A-Za-z0-9_]+)['"]`)
 
 func wpConfigGrabPrefix(cfg []byte) string {
 	if m := wpConfigPrefixRe.FindSubmatch(cfg); len(m) == 2 {

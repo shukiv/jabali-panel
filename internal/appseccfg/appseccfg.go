@@ -125,6 +125,11 @@ type Opts struct {
 	// re-renders keep it. Entries by CRS rule id are ignored here; they render
 	// into the operator before-plugin. See rule_exclusions.go.
 	RuleExclusions []Exclusion
+	// VhostNames maps a host name to the nginx server blocks that list it
+	// (first server_name of each), from LocalVhostNames. Host-scoped entries
+	// also require the serving block to be one of these. nil = each host's own
+	// name (and, for www., the name without it).
+	VhostNames map[string][]string
 }
 
 // botScope normalises Opts.BotScope to "all" (default) or "selected".
@@ -196,21 +201,7 @@ func sanitizeWebmailHosts(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, h := range in {
 		h = strings.ToLower(strings.TrimSpace(h))
-		if h == "" || len(h) > 253 {
-			continue
-		}
-		valid := true
-		for _, r := range h {
-			if !(r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
-				valid = false
-				break
-			}
-		}
-		if !valid {
-			continue
-		}
-		// Reject empty labels, leading/trailing dots and double dots.
-		if strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") {
+		if !validHostName(h) {
 			continue
 		}
 		if _, dup := seen[h]; dup {
@@ -221,6 +212,20 @@ func sanitizeWebmailHosts(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// validHostName reports whether h (already lowercased) is a plain host name:
+// 1-253 chars of [a-z0-9.-], no empty labels, no leading or trailing dot.
+func validHostName(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, r := range h {
+		if !(r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(h, ".") && !strings.HasSuffix(h, ".") && !strings.Contains(h, "..")
 }
 
 // CRSPluginBeforePath is the jabali-owned CRS "before" plugin file.
@@ -352,8 +357,14 @@ SecAction "id:9599001,phase:1,nolog,pass,setvar:'tx.allowed_request_content_type
 # nonce checks. Residual risk: contributor+
 # stored XSS inside Elementor's actions JSON is no longer caught by these CRS
 # IDs. This lets operators stop allowlisting editor IP addresses for these saves.
+# A rest_route parameter can make WordPress serve a different REST route.
 SecRule REQUEST_URI "@rx ^/wp-json/elementor/"       "id:9599200,phase:1,pass,nolog,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:` + restRouteSelector + ` "@eq 0" "ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
+SecRule &ARGS_POST "@gt 0" "id:9599203,` + restRouteDenyActions + `"
+    SecRule REQUEST_URI "@rx ^/wp-json/elementor/" "t:none,chain"
+    SecRule &ARGS_POST:` + restRouteSelector + ` "@gt 0" "t:none"
+# WordPress does not route REST requests through the wp-admin paths below.
 SecRule REQUEST_URI "@rx ^/wp-admin/post\.php"       "id:9599202,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=942550,ctl:ruleRemoveById=932370"
 SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php" "id:9599201,phase:1,pass,nolog,chain"
@@ -421,7 +432,11 @@ SecRule &ARGS:scope "@eq 1" "id:9599410,phase:2,pass,nolog,chain"
 # Drop ONLY 933120's inspection of ONLY those two args, ONLY on wc-ajax
 # endpoints. All other rules still inspect both args (a real attack value
 # there is still caught), and 933120 stays active everywhere else.
-SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,ctl:ruleRemoveById=933120"
+SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,chain"
+    SecRule &ARGS_GET:` + restRouteSelector + ` "@eq 0" "ctl:ruleRemoveById=933120"
+SecRule &ARGS_POST "@gt 0" "id:9599301,` + restRouteDenyActions + `"
+    SecRule REQUEST_URI "@contains wc-ajax=" "t:none,chain"
+    SecRule &ARGS_POST:` + restRouteSelector + ` "@gt 0" "t:none"
 #
 # 932120 vs DokuWiki sprintdoc icons (GH #1641, docs.itflow.org). The sprintdoc
 # template serves its UI icons through lib/tpl/sprintdoc/svg.php?svg=<name>, and
@@ -479,6 +494,38 @@ func CRSPluginAfter() string {
 # shop's visitors were blocked. Only 932230 stops reading those cookies.
 SecRuleUpdateTargetById 932230 "!REQUEST_COOKIES:/^sbjs_/"
 `
+}
+
+// VhostHeader is the request header install/nginx/jabali-host-match.conf sets
+// to the nginx server block that serves the request.
+const VhostHeader = "X-Jabali-Vhost"
+
+// geoDropCond is the condition under which the geoblock drops a request
+// (without the IsInBand guard); "" when the mode is off. allow-list: drop
+// everything NOT in the set; the trailing "" keeps requests whose GeoIP lookup
+// yields no country (local / private ranges) reachable.
+func geoDropCond(mode string, countries []string) string {
+	switch mode {
+	case "allow":
+		return `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode not in [` + geoExpr(countries, true) + `]`
+	case "deny":
+		return `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode in [` + geoExpr(countries, false) + `]`
+	}
+	return ""
+}
+
+// webmailFilter matches a request for one of the (sanitized) webmail hosts
+// that nginx also serves from that host's own server block: the Host header
+// alone is client-chosen and nginx falls back to the socket's default block
+// when no name matches.
+func webmailFilter(hosts []string) string {
+	eq := make([]string, len(hosts))
+	q := make([]string, len(hosts))
+	for i, h := range hosts {
+		eq[i] = `req.Host == "` + h + `"`
+		q[i] = `"` + h + `"`
+	}
+	return "(" + strings.Join(eq, " || ") + `) && req.Header.Get("` + VhostHeader + `") in [` + strings.Join(q, ", ") + "]"
 }
 
 // Render returns the full jabali-appsec.yaml body. Deterministic:
@@ -580,7 +627,13 @@ func Render(o Opts) string {
 		// per-request auth_request authenticator (unix_chkpwd + jabali-webdav
 		// group), exactly as the signon gate is for the DB tools; IP-reputation
 		// banning still applies (this only skips AppSec body inspection).
-		adminFilter := `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+		adminFilter := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
+		if geoCond := geoDropCond(mode, o.Countries); geoCond != "" {
+			// These paths skip the WAF rules but not Block Country: the
+			// geoblock is a pre_eval drop that this entry's allow would cancel.
+			// Before the host clause: PanelHostFromConfig reads the line's tail.
+			adminFilter += " && !(" + geoCond + ")"
+		}
 		if hf := panelHostFilter(o); hf != "" {
 			// GH #706: only skip AppSec for these paths ON THE PANEL HOST, so a
 			// tenant vhost serving the same paths is still WAF-inspected. req.Host
@@ -594,11 +647,13 @@ func Render(o Opts) string {
 		b.WriteString("    - SetRemediation(\"allow\")\n")
 	}
 	if len(hosts) > 0 {
-		parts := make([]string, len(hosts))
-		for i, h := range hosts {
-			parts[i] = `req.Host == "` + h + `"`
+		wf := webmailFilter(hosts)
+		if cond := geoDropCond(mode, o.Countries); cond != "" {
+			// Webmail skips the WAF rules but not Block Country: the
+			// geoblock is a pre_eval drop that this entry's allow would cancel.
+			wf += " && !(" + cond + ")"
 		}
-		b.WriteString(" - filter: " + strings.Join(parts, " || ") + "\n")
+		b.WriteString(" - filter: " + wf + "\n")
 		b.WriteString("   apply:\n")
 		b.WriteString("    - CancelEvent()\n")
 		b.WriteString("    - CancelAlert()\n")
@@ -610,25 +665,30 @@ func Render(o Opts) string {
 	var geo string
 	switch mode {
 	case "allow":
-		// allow-list: drop everything NOT in the set; the trailing ""
-		// keeps requests whose GeoIP lookup yields no country (local /
-		// private ranges) reachable.
-		geo = ` - filter: IsInBand == true && GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode not in [` + geoExpr(o.Countries, true) + `]
+		geo = ` - filter: IsInBand == true && ` + geoDropCond(mode, o.Countries) + `
    apply:
     - DropRequest("Forbidden Country (jabali allow-list)")
 `
 	case "deny":
-		geo = ` - filter: IsInBand == true && GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode in [` + geoExpr(o.Countries, false) + `]
+		geo = ` - filter: IsInBand == true && ` + geoDropCond(mode, o.Countries) + `
    apply:
     - DropRequest("Forbidden Country (jabali deny-list)")
 `
 	}
-	rules := RenderRuleExclusions(o.RuleExclusions)
+	rules := RenderRuleExclusions(o.RuleExclusions, o.VhostNames)
 	if geo != "" || rules != "" {
 		b.WriteString("pre_eval:\n" + geo + rules)
 	}
 	return b.String()
 }
+
+// acmeChallengeFilter matches only a challenge-file request: the whole path, token characters only, no query
+// string, GET or HEAD.
+const acmeChallengeFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
+
+// noDotDotPath is ANDed onto the path-prefix allowlists: they do not apply to a path with a ".." segment.
+// Not "/.", which would also refuse /.ory/.
+const noDotDotPath = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
 
 // RenderBotExempt returns the crowdsecurity/jabali-bot-exempt appsec-config:
 // the pre_eval ExemptFromChallenge twins of the jabali-appsec on_match
@@ -666,7 +726,7 @@ func RenderBotExempt(o Opts) string {
 
 	// ACME HTTP-01 — ALWAYS exempt, on every host. Highest-severity miss if
 	// omitted: silent cert-renewal failure.
-	b.WriteString(`    - filter: req.URL.Path startsWith "/.well-known/acme-challenge/"` + "\n")
+	b.WriteString("    - filter: " + acmeChallengeFilter + "\n")
 	b.WriteString("      apply:\n")
 	b.WriteString(`        - ExemptFromChallenge("jabali-acme-http01")` + "\n")
 
@@ -674,7 +734,7 @@ func RenderBotExempt(o Opts) string {
 	// the panel host (when known) exactly like that allowlist, so a tenant
 	// vhost serving the same paths is still challenge-eligible. req.Host is a
 	// client-controlled header → equality, never a prefix.
-	pathExpr := `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+	pathExpr := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
 	if hf := panelHostFilter(o); hf != "" {
 		pathExpr = "(" + pathExpr + ") && " + hf
 	}
@@ -686,11 +746,7 @@ func RenderBotExempt(o Opts) string {
 	// as the on_match webmail allowlist).
 	hosts := sanitizeWebmailHosts(o.WebmailHosts)
 	if len(hosts) > 0 {
-		parts := make([]string, len(hosts))
-		for i, h := range hosts {
-			parts[i] = `req.Host == "` + h + `"`
-		}
-		b.WriteString("    - filter: " + strings.Join(parts, " || ") + "\n")
+		b.WriteString("    - filter: " + webmailFilter(hosts) + "\n")
 		b.WriteString("      apply:\n")
 		b.WriteString(`        - ExemptFromChallenge("jabali-webmail")` + "\n")
 	}
@@ -712,7 +768,8 @@ func RenderBotExempt(o Opts) string {
 			for i, h := range include {
 				parts[i] = `"` + h + `"`
 			}
-			b.WriteString("    - filter: req.Host not in [" + strings.Join(parts, ", ") + "]\n")
+			b.WriteString("    - filter: req.Host not in [" + strings.Join(parts, ", ") + "] || " +
+				"req.Header.Get(\"" + VhostHeader + "\") not in [" + vhostList(vhostUnion(include, o.VhostNames)) + "]\n")
 			b.WriteString("      apply:\n")
 			b.WriteString(`        - ExemptFromChallenge("jabali-selected-exclude")` + "\n")
 		}
@@ -727,14 +784,14 @@ func RenderBotExempt(o Opts) string {
 			for i, h := range optout {
 				parts[i] = `req.Host == "` + h + `"`
 			}
-			b.WriteString("    - filter: " + strings.Join(parts, " || ") + "\n")
+			b.WriteString("    - filter: (" + strings.Join(parts, " || ") + ") && " + vhostExpr(vhostUnion(optout, o.VhostNames)) + "\n")
 			b.WriteString("      apply:\n")
 			b.WriteString(`        - ExemptFromChallenge("jabali-domain-optout")` + "\n")
 		}
 	}
 	// Per-path opt-outs, in both scopes. An exemption only adds to the ones
 	// above, so its place in the list does not matter.
-	b.WriteString(renderBotPathExclusions(o.BotPathExclusions))
+	b.WriteString(renderBotPathExclusions(o.BotPathExclusions, o.VhostNames))
 	if o.ChallengePage {
 		b.WriteString("challenge:\n")
 		b.WriteString("  template_path: " + ChallengePageRelPath + "\n")

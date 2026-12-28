@@ -345,6 +345,7 @@ func waitRestore(t *testing.T, e ubEnv, id string) *models.UploadedBackup {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if b := e.repo.get(id); b != nil && (b.RestoreStatus == models.UploadedBackupDone || b.RestoreStatus == models.UploadedBackupFailed) {
+			waitAccountRestoreSlot(t)
 			return b
 		}
 		time.Sleep(10 * time.Millisecond)

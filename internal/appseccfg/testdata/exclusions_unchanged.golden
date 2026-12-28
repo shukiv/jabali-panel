@@ -4,24 +4,47 @@
 # ONE URI prefix, because ctl:ruleRemoveById drops the rule for the whole
 # matched request. Chained so the host is checked first: a URI prefix alone
 # would apply the exclusion to every tenant that happens to use that path.
-# The last link refuses a URI with a ".." segment, which nginx would serve
+# A traversal check refuses a URI with a ".." segment, which nginx would serve
 # outside the prefix (see TraversalGuard). A WordPress-login entry adds two
 # more links: only a POST carrying a wordpress_logged_in_ cookie. Entries with
 # the same host, prefix and login setting share one rule that drops all their ids.
+# Unless the entry checks rest_route itself, a prefix narrower than / drops
+# rules only when the query has no rest_route. A phase-2 rule denies a body
+# rest_route on that path because WordPress would serve the named route.
 # SKIPPED ("h.example.com" "/e/" rule "949110"): rule 949110 is the anomaly-score blocker — excluding it disables the WAF for that path, which is not what an exclusion is for
 # snippets
 SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597000,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq blog.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=932100,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=942100"
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9596000,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
 SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597001,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq blog.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-admin/" "t:none,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932100"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=932100"
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9596001,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /wp-admin/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
 SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9597002,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq blog.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
     SecRule REQUEST_METHOD "@streq POST" "t:none,chain"
-    SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,ctl:ruleRemoveById=933100"
+    SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=933100"
+SecRule REQUEST_HEADERS:Host "@streq blog.example.com" "id:9596002,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /wp-json/code-snippets/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"
 # Flarum
 SecRule REQUEST_HEADERS:Host "@streq forum.example.com" "id:9597003,phase:1,pass,nolog,chain"
+    SecRule REQUEST_HEADERS:X-Jabali-Vhost "@streq forum.example.com" "t:none,chain"
     SecRule REQUEST_URI "@beginsWith /forum/api/" "t:none,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=920450"
+    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
+    SecRule &ARGS_GET:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@eq 0" "ctl:ruleRemoveById=920450"
+SecRule REQUEST_HEADERS:Host "@streq forum.example.com" "id:9596003,phase:2,deny,status:403,log,msg:'rest_route parameter in the body on an excluded path',chain"
+    SecRule REQUEST_URI "@beginsWith /forum/api/" "t:none,chain"
+    SecRule &ARGS_POST:/^\s*rest[_.\x20\[]route(?:[\[\x00][\s\S]*)?$/ "@gt 0" "t:none"

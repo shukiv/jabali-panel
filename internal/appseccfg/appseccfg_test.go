@@ -1,6 +1,7 @@
 package appseccfg
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -50,7 +51,7 @@ func TestRender_HeaderAndInband(t *testing.T) {
 	mustContain(t, out, "inband_rules:\n - crowdsecurity/base-config\n - crowdsecurity/vpatch-*\n - crowdsecurity/generic-*\n", "inband list in order")
 	// ADR-0102: panel-API allowlist present.
 	mustContain(t, out, `on_match:
- - filter: req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"
+ - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && !(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")
    apply:
     - CancelEvent()
     - CancelAlert()
@@ -220,12 +221,36 @@ func TestRenderAcquis_ModeOnButNoConfigsStaysSingular(t *testing.T) {
 	mustNotContain(t, out, "appsec_configs:", "no empty plural list")
 }
 
+// GH #2982: the exemption matches only challenge-file paths. The filter
+// anchors the whole path, allows only token characters, and takes no query
+// and only GET/HEAD.
+const acmeExemptFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
+
+// The admin path allowlists and their bot-exempt twin do not apply to a path
+// that climbs out of the prefix.
+const noDotDotGuard = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
+
+func TestRenderBotExempt_PanelPathsRefuseDotDot(t *testing.T) {
+	paths := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+	mustContain(t, RenderBotExempt(Opts{}), "- filter: "+paths+" && "+noDotDotGuard+"\n", "panel paths guarded")
+	mustContain(t, RenderBotExempt(Opts{PanelHost: "panel.example.com"}),
+		"- filter: ("+paths+" && "+noDotDotGuard+`) && req.Host in ["panel.example.com", "panel.example.com:8443"]`+"\n", "panel paths guarded and host-scoped")
+}
+
+func TestRender_AdminAllowlistRefusesDotDot(t *testing.T) {
+	paths := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+	mustContain(t, Render(Opts{AdminAllowlist: true}), " - filter: "+paths+" && "+noDotDotGuard+"\n", "admin allowlist guarded")
+	mustContain(t, Render(Opts{AdminAllowlist: true, PanelHost: "panel.example.com"}),
+		" - filter: ("+paths+" && "+noDotDotGuard+`) && req.Host in ["panel.example.com", "panel.example.com:8443"]`+"\n", "admin allowlist guarded and host-scoped")
+}
+
 func TestRenderBotExempt_AlwaysExemptsAcme(t *testing.T) {
 	out := RenderBotExempt(Opts{})
 	mustContain(t, out, "name: crowdsecurity/jabali-bot-exempt", "config name")
 	mustContain(t, out, "inband:\n  pre_eval:\n", "inband pre_eval hook (matches upstream exclude configs)")
 	// ACME is the highest-severity exemption: unconditional, every host.
-	mustContain(t, out, `- filter: req.URL.Path startsWith "/.well-known/acme-challenge/"`, "acme exempt filter")
+	mustContain(t, out, "- filter: "+acmeExemptFilter, "acme exempt filter")
+	mustNotContain(t, out, `startsWith "/.well-known/acme-challenge/"`, "prefix-only acme exemption is gone")
 	mustContain(t, out, `ExemptFromChallenge("jabali-acme-http01")`, "acme exempt action")
 	// Panel + login + tools paths, incl. Kratos /.ory/ (the M6.6/login twin).
 	mustContain(t, out, `startsWith "/api/v1/"`, "panel api exempt")
@@ -239,7 +264,7 @@ func TestRenderBotExempt_PanelHostScopesPanelPathsButNotAcme(t *testing.T) {
 	// Panel paths get host-scoped exactly like the on_match allowlist.
 	mustContain(t, out, `) && req.Host in ["panel.example.com", "panel.example.com:8443"]`, "panel paths scoped to panel host")
 	// ...but ACME is NOT host-scoped (every tenant domain renews certs).
-	acmeLine := `    - filter: req.URL.Path startsWith "/.well-known/acme-challenge/"` + "\n"
+	acmeLine := "    - filter: " + acmeExemptFilter + "\n"
 	if !strings.Contains(out, acmeLine) {
 		t.Fatalf("acme exemption must stay host-agnostic; got:\n%s", out)
 	}
@@ -395,4 +420,151 @@ func TestCRSPluginBefore_CodeSnippetsExclusionRemoved(t *testing.T) {
 	mustNotContain(t, out, "id:9599220", "no-op-only rule must not be resurrected")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-rce", "dead construct must not return")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-injection-php", "dead construct must not return")
+}
+
+const (
+	testVhostClauses = `(req.Host == "autoconfig.a.test" || req.Host == "mail.a.test")`
+	testVhostList    = `req.Header.Get("X-Jabali-Vhost") in ["autoconfig.a.test", "mail.a.test"]`
+)
+
+var testVhostHosts = []string{"mail.a.test", "autoconfig.a.test"}
+
+// lineWith returns the line of s that contains sub ("" when none).
+func lineWith(s, sub string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestRender_WebmailFilterNamesServerBlock(t *testing.T) {
+	out := Render(Opts{Mode: "off", Inband: []string{"crowdsecurity/vpatch-*"}, AdminAllowlist: true, WebmailHosts: testVhostHosts})
+	want := ` - filter: ` + testVhostClauses + ` && ` + testVhostList
+	if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != want {
+		t.Fatalf("webmail filter:\n got %q\nwant %q", got, want)
+	}
+	// The admin-path entry is untouched.
+	wantAdmin := ` - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
+	if got := lineWith(out, `startsWith "/api/v1/"`); got != wantAdmin {
+		t.Fatalf("admin filter changed:\n got %q\nwant %q", got, wantAdmin)
+	}
+}
+
+func TestRenderBotExempt_WebmailFilterNamesServerBlock(t *testing.T) {
+	out := RenderBotExempt(Opts{WebmailHosts: testVhostHosts})
+	want := `    - filter: ` + testVhostClauses + ` && ` + testVhostList
+	if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != want {
+		t.Fatalf("webmail exempt filter:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestVhostHeader_AbsentWithoutWebmailHosts(t *testing.T) {
+	mustNotContain(t, Render(Opts{Mode: "off", Inband: []string{"x"}, AdminAllowlist: true}), VhostHeader, "Render, no webmail hosts")
+	mustNotContain(t, RenderBotExempt(Opts{}), VhostHeader, "RenderBotExempt, no webmail hosts")
+}
+
+func TestHostMatchConf_SetsVhostHeaderFirst(t *testing.T) {
+	raw, err := os.ReadFile("../../install/nginx/jabali-host-match.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(raw)
+	setLine := `ngx.req.set_header("` + VhostHeader + `", ngx.var.server_name)`
+	set := strings.Index(conf, setLine)
+	if set < 0 {
+		t.Fatalf("host-match conf does not contain %q", setLine)
+	}
+	block := strings.Index(conf, "rewrite_by_lua_block {")
+	if block < 0 || set < block {
+		t.Fatal("header is not set inside the rewrite block")
+	}
+	// Skip the comment lines: only code `return` counts.
+	for _, l := range strings.Split(conf[block:set], "\n") {
+		if strings.Contains(l, "return") {
+			t.Fatalf("a return precedes the header: %q", l)
+		}
+	}
+}
+
+func TestRender_WebmailFilterKeepsBlockCountry(t *testing.T) {
+	inb := []string{"crowdsecurity/vpatch-*"}
+	base := ` - filter: ` + testVhostClauses + ` && ` + testVhostList
+	const ip = `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode`
+	cases := []struct {
+		name      string
+		o         Opts
+		want      string
+		wantGeo   string
+		geoAbsent bool
+	}{
+		{"allow", Opts{Mode: "allow", Countries: []string{"IL", "US"}},
+			base + ` && !(` + ip + ` not in ["IL", "US", ""])`,
+			` - filter: IsInBand == true && ` + ip + ` not in ["IL", "US", ""]`, false},
+		{"deny", Opts{Mode: "deny", Countries: []string{"CN"}},
+			base + ` && !(` + ip + ` in ["CN"])`,
+			` - filter: IsInBand == true && ` + ip + ` in ["CN"]`, false},
+		{"off", Opts{Mode: "off"}, base, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.o.Inband, c.o.AdminAllowlist, c.o.WebmailHosts = inb, true, testVhostHosts
+			out := Render(c.o)
+			if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != c.want {
+				t.Fatalf("webmail filter:\n got %q\nwant %q", got, c.want)
+			}
+			if c.geoAbsent {
+				mustNotContain(t, out, "GeoIPEnrich", "no geo text with geoblock off")
+			} else if got := lineWith(out, "IsInBand == true && GeoIPEnrich"); got != c.wantGeo {
+				t.Fatalf("pre_eval line:\n got %q\nwant %q", got, c.wantGeo)
+			}
+		})
+	}
+}
+
+func TestRender_AdminPathsKeepBlockCountry(t *testing.T) {
+	const paths = `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+	const ip = `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode`
+	const host = `req.Host in ["panel.example.com", "panel.example.com:8443"]`
+	allow := ` && !(` + ip + ` not in ["IL", "US", ""])`
+	deny := ` && !(` + ip + ` in ["CN"])`
+	pd := `(` + paths + `) && ` + noDotDotPath
+	cases := []struct {
+		name string
+		o    Opts
+		want string
+	}{
+		{"allow with panel host", Opts{Mode: "allow", Countries: []string{"IL", "US"}, PanelHost: "panel.example.com"},
+			` - filter: (` + pd + allow + `) && ` + host},
+		{"deny with panel host", Opts{Mode: "deny", Countries: []string{"CN"}, PanelHost: "panel.example.com"},
+			` - filter: (` + pd + deny + `) && ` + host},
+		{"allow without panel host", Opts{Mode: "allow", Countries: []string{"IL", "US"}},
+			` - filter: ` + pd + allow},
+		{"off with panel host", Opts{Mode: "off", PanelHost: "panel.example.com"},
+			` - filter: (` + pd + `) && ` + host},
+		{"off without panel host", Opts{Mode: "off"}, ` - filter: ` + pd},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.o.Inband, c.o.AdminAllowlist = []string{"crowdsecurity/vpatch-*"}, true
+			if got := lineWith(Render(c.o), `startsWith "/api/v1/"`); got != c.want {
+				t.Fatalf("admin filter:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPanelHostFromConfig_RoundTripsWithBlockCountry(t *testing.T) {
+	modes := []Opts{{Mode: "off"}, {Mode: "allow", Countries: []string{"IL", "US"}}, {Mode: "deny", Countries: []string{"CN"}}}
+	for _, m := range modes {
+		for _, ph := range []string{"", "panel.example.com"} {
+			o := m
+			o.Inband, o.AdminAllowlist, o.PanelHost = []string{"crowdsecurity/vpatch-*"}, true, ph
+			host, scoped := PanelHostFromConfig(Render(o))
+			if host != ph || scoped != (ph != "") {
+				t.Errorf("mode %q panel host %q: read back (%q, %v)", m.Mode, ph, host, scoped)
+			}
+		}
+	}
 }

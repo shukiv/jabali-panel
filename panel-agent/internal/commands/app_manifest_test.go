@@ -5,7 +5,50 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestAppManifestDescriptorPaths(t *testing.T) {
+	oldDir, oldUID := appManifestDir, appManifestExpectedUID
+	t.Cleanup(func() { appManifestDir, appManifestExpectedUID = oldDir, oldUID })
+	dir := t.TempDir()
+	appManifestDir = filepath.Join(dir, "manifests")
+	appManifestExpectedUID = uint32(os.Getuid())
+	root := filepath.Join(dir, "install")
+	writeAppManifest(root, "demo", []string{"created.txt"})
+	if got, ok := readAppManifest(root); !ok || len(got.Entries) != 1 || got.Entries[0] != "created.txt" {
+		t.Fatalf("manifest round trip = %#v, %v", got, ok)
+	}
+	removeAppManifestFile(root)
+	if _, ok := readAppManifest(root); ok {
+		t.Fatal("manifest still present after remove")
+	}
+
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	appManifestDir = link
+	writeAppManifest(root, "demo", []string{"created.txt"})
+	if ents, err := os.ReadDir(target); err != nil || len(ents) != 0 {
+		t.Fatalf("symlink target entries = %v, err=%v", ents, err)
+	}
+	if _, ok := readAppManifest(root); ok {
+		t.Fatal("read accepted symlinked directory")
+	}
+
+	appManifestDir = target
+	appManifestExpectedUID = uint32(os.Getuid()) + 1
+	if fd, err := openAppManifestDir(false); err == nil {
+		unix.Close(fd)
+		t.Fatal("accepted directory with unexpected owner")
+	}
+}
 
 // GH #946: deleting an app left files behind. Reported against ITFlow, but
 // thirteen deleters share the same shape — a hardcoded list of top-level entries

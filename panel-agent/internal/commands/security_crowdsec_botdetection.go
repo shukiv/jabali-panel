@@ -24,6 +24,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -196,6 +197,7 @@ func renderJabaliAppsecWith(geoMode string, countries []string, botMode, botScop
 		BotDetection:   botMode,
 		BotScope:       botScope,
 		RuleExclusions: rules,
+		VhostNames:     appseccfg.LocalVhostNames(),
 	})
 }
 
@@ -289,9 +291,18 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 		return nil, csInternal("mkdir appsec-configs", err)
 	}
 	// Snapshot the files we are about to overwrite, for rollback.
-	prevAcquis, hadAcquis := readFileOK(appsecAcquisPath)
-	prevAppsec, hadAppsec := readFileOK(appsecRulePath)
-	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
+	prevAcquis, hadAcquis, err := snapshotFile(appsecAcquisPath)
+	if err != nil {
+		return nil, csInternal("read acquis", err)
+	}
+	prevAppsec, hadAppsec, err := snapshotFile(appsecRulePath)
+	if err != nil {
+		return nil, csInternal("read appsec config", err)
+	}
+	prevExempt, hadExempt, err := snapshotFile(botExemptConfigPath)
+	if err != nil {
+		return nil, csInternal("read bot-exempt config", err)
+	}
 
 	// The challenge page is named only when it is already on disk (the
 	// refresh writes it): the same rule as the refresh, so the next pass
@@ -326,10 +337,19 @@ func botDetectionApplyOn(ctx context.Context, mode, scope, geoMode string, count
 // installed (harmless while unreferenced — configs load only via an acquis —
 // and a re-enable then skips the hub download).
 func botDetectionApplyOff(ctx context.Context, geoMode string, countries []string) (any, error) {
-	prevAcquis, hadAcquis := readFileOK(appsecAcquisPath)
-	prevAppsec, hadAppsec := readFileOK(appsecRulePath)
+	prevAcquis, hadAcquis, err := snapshotFile(appsecAcquisPath)
+	if err != nil {
+		return nil, csInternal("read acquis", err)
+	}
+	prevAppsec, hadAppsec, err := snapshotFile(appsecRulePath)
+	if err != nil {
+		return nil, csInternal("read appsec config", err)
+	}
 	// Read before the remove: the previous acquis still names this config.
-	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
+	prevExempt, hadExempt, err := snapshotFile(botExemptConfigPath)
+	if err != nil {
+		return nil, csInternal("read bot-exempt config", err)
+	}
 
 	if err := writeAppsecFile(appsecRulePath, renderJabaliAppsec(geoMode, countries, "off", "all")); err != nil {
 		return nil, err
@@ -368,6 +388,7 @@ func botExemptOpts(scope string) appseccfg.Opts {
 		BotExemptHosts:    exemptHosts,
 		BotIncludeHosts:   includeHosts,
 		BotPathExclusions: pathExclusions,
+		VhostNames:        appseccfg.LocalVhostNames(),
 	}
 }
 
@@ -414,9 +435,15 @@ func csBotDetectionRefreshExemptHandler(ctx context.Context, params json.RawMess
 	var prevPage []byte
 	hadPage := false
 	if checkChallengePageDir() == nil {
-		prevPage, hadPage = readFileOK(challengePagePath)
+		var err error
+		if prevPage, hadPage, err = snapshotFile(challengePagePath); err != nil {
+			return nil, csInternal("read challenge page", err)
+		}
 	}
-	prevExempt, hadExempt := readFileOK(botExemptConfigPath)
+	prevExempt, hadExempt, err := snapshotFile(botExemptConfigPath)
+	if err != nil {
+		return nil, csInternal("read bot-exempt config", err)
+	}
 
 	usePage, writePage := false, false
 	if challengePageSupported(ctx) {
@@ -717,6 +744,21 @@ func readFileOK(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// snapshotFile reads path for a rollback. A missing file is had=false; a file
+// that exists but cannot be read is an error, so the caller stops before it
+// writes: treating it as absent would let a rollback delete it or leave a
+// failed render in place.
+func snapshotFile(path string) (b []byte, had bool, err error) {
+	b, err = os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
 }
 
 // writeAppsecFile wraps the shared writeFileAtomic with a csInternal error so

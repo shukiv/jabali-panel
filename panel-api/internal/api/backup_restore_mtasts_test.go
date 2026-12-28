@@ -144,7 +144,7 @@ func TestRestoreMetadataDeps_RestoresDNSUnlessTheUploadSkipsIt(t *testing.T) {
 	}
 	// The upload door passes its choice on.
 	src, err := os.ReadFile("backup_restore_upload_confine.go")
-	if err != nil || !strings.Contains(string(src), "skipDNS: skips.dns") {
+	if err != nil || !strings.Contains(string(src), "uploaded.skipDNS = skips.dns") {
 		t.Fatal("restoreUploadedAccount must pass skips.dns on as uploadedData.skipDNS")
 	}
 }

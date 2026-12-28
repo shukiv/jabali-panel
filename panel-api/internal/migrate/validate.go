@@ -62,15 +62,12 @@ type ValidateDeps struct {
 //
 // targetUsername is the jabali-side username the operator picked.
 //
-// acceptExistingUserID is the optional ID of a user that's already
-// expected to exist for this migration — set when the CLI's auto-
-// create flow (jabali migrate import --target-email + --target-
-// password) has already minted the destination user before validate
-// runs. When the FindByUsername lookup returns a user with this ID,
-// the target_user_exists conflict is suppressed (it's the user we
-// just created, not a pre-existing one). Empty string preserves the
-// strict 'must not exist' check for live-source flows where
-// validate runs before user creation.
+// acceptExistingUserID is the ID of the one existing user the caller has
+// already cleared as the migration's target: the account this job created, or
+// one the admin explicitly adopted (migrate.AcceptExistingTarget). A user with
+// the target name but a different ID still conflicts, and an empty string keeps
+// the strict 'must not exist' check. The caller must never pass an ID it did
+// not clear: a stamped target_user_id alone does not qualify.
 func Validate(ctx context.Context, deps ValidateDeps, m *AccountManifest, targetUsername string, acceptExistingUserID string, acceptExistingDomain bool) (*ValidationReport, error) {
 	if m == nil {
 		return nil, errors.New("validate: manifest nil")

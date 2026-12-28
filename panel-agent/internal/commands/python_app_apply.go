@@ -1,14 +1,15 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -254,6 +255,15 @@ func renderPythonUnit(p pythonAppApplyParams, appRoot, envPath, start string) st
 	})
 }
 
+// pythonRunTimeout caps one runAsUserInDir command; pythonRunKillWait is how
+// long the output copy may go on after the kill. Variables so tests can shorten them.
+var (
+	pythonRunTimeout  = 8 * time.Minute
+	pythonRunKillWait = 5 * time.Second
+	// Bounds the wait for done after the kill; a var so tests can shorten it.
+	pythonRunKillWaitBound = 5*time.Second + time.Second
+)
+
 // runAsUser runs a command as the hosting user via sudo, capturing output.
 func runAsUser(ctx context.Context, username string, args ...string) (string, error) {
 	return runAsUserInDir(ctx, username, "", args...)
@@ -273,21 +283,33 @@ func runAsUserInDir(ctx context.Context, username, dir string, args ...string) (
 	full = append(full, args...)
 	cmd := execCommandContext(ctx, "sudo", full...)
 	cmd.Env = append(os.Environ(), "PIP_DISABLE_PIP_VERSION_CHECK=1")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	out := &tailWriter{max: runOutputTailMax}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	// pip installs can be slow on first run.
+	// A child that keeps the output open must not hold the wait for ever.
+	cmd.WaitDelay = pythonRunKillWait
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
 	go func() { done <- cmd.Wait() }()
 	select {
-	case <-time.After(8 * time.Minute):
+	case <-time.After(pythonRunTimeout):
 		_ = cmd.Process.Kill()
-		return out.String(), fmt.Errorf("timed out")
+		// The output copy may still be writing: the buffer is read only after
+		// Wait has returned (WaitDelay bounds it), never before.
+		select {
+		case <-done:
+			return out.text(), fmt.Errorf("timed out")
+		case <-time.After(pythonRunKillWaitBound):
+			return "(output unavailable: timed out)", fmt.Errorf("timed out")
+		}
 	case err := <-done:
-		return out.String(), err
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+		return out.text(), err
 	}
 }
 

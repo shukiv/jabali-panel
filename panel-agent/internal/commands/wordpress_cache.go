@@ -10,6 +10,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -200,7 +202,7 @@ func wordpressCacheSetHandler(ctx context.Context, raw json.RawMessage) (any, er
 	// no longer depends on a full installer run. Idempotent + best-effort.
 	ensureRedisSocketGroupAccess(ctx, socket)
 	// Best-effort: a missing/!active fpm master (e.g. CLI-only install) isn't fatal.
-	_ = execCommandContext(ctx, "systemctl", "restart", "jabali-fpm@"+p.OSUser+".service").Run()
+	gatedPoolMasterVerb(ctx, p.OSUser, "restart")
 
 	// 4. Activate + enable (drop-ins + WP_CACHE), as the tenant.
 	if out, err := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "plugin", "activate", "jabali-cache"); err != nil {
@@ -298,15 +300,18 @@ func setWPConfigCacheConstants(installPath, socket string, db int, prefix, passw
 	if _, err := f.WriteString(content); err != nil {
 		return err
 	}
-	// Preserve the intended owner/mode (<user>:www-data 0640). The openat2 above
-	// guarantees installPath has no symlink components, so stat'ing it is safe;
-	// fchown/fchmod act on the fd, never a path.
+	// Keep the install's owner and the secret file's owner-only mode (0600, see
+	// sensitiveFileMode). The openat2 above guarantees installPath has no
+	// symlink components, so stat'ing it is safe; fchown/fchmod act on the fd,
+	// never a path.
 	if fi, serr := os.Stat(installPath); serr == nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			_ = f.Chown(int(st.Uid), int(st.Gid))
 		}
 	}
-	_ = f.Chmod(0o640)
+	if err := f.Chmod(sensitiveFileMode(cfgPath, 0o640)); err != nil {
+		return fmt.Errorf("chmod wp-config: %w", err)
+	}
 	return nil // deferred f.Close() flushes
 }
 
@@ -386,8 +391,34 @@ func runWPAsTenantOut(ctx context.Context, osUser, installPath string, args ...s
 	full := append([]string{"wp"}, args...)
 	full = append(full, "--path="+installPath)
 	cmd := buildSystemdRunCmd(ctx, osUser, full...)
-	out, err := cmd.CombinedOutput()
+	out, _, err := runWPCapped(cmd, true)
 	return strings.TrimSpace(string(out)), err
+}
+
+// wpOutMax bounds what the root agent keeps of one wp-cli run. The tenant's
+// PHP decides how much wp prints, so the output is read through a cap.
+const wpOutMax = 4 << 20
+
+// runWPCapped runs cmd and returns its stdout (merged with stderr when merge
+// is set) up to wpOutMax bytes, and the head of stderr when it is not merged.
+// Output past a cap fails the run with "wp output too large", carrying none
+// of the output: capWriter refuses the write, exec stops copying and closes
+// the pipe, and wp exits on the broken pipe.
+func runWPCapped(cmd *exec.Cmd, merge bool) (out, stderr []byte, err error) {
+	var buf, ebuf bytes.Buffer
+	cw := &capWriter{w: &buf, limit: wpOutMax}
+	ew := &capWriter{w: &ebuf, limit: 64 << 10}
+	cmd.Stdout = cw
+	if merge {
+		cmd.Stderr = cw
+	} else {
+		cmd.Stderr = ew
+	}
+	err = cmd.Run()
+	if cw.over || ew.over {
+		return nil, nil, errors.New("wp output too large")
+	}
+	return buf.Bytes(), ebuf.Bytes(), err
 }
 
 // wordpressCachePluginRefreshParams drives wordpress.cache_plugin_refresh.

@@ -286,6 +286,37 @@ func preMaskFPMService(version string) error {
 	return nil
 }
 
+// phpTmpfilesOverrideDir is where writeRunPHPTmpfilesOverride writes; tests
+// point it at a temp dir.
+var phpTmpfilesOverrideDir = "/etc/tmpfiles.d"
+
+// runPHPTmpfilesOverride is install.sh's install_run_php_tmpfiles content.
+const runPHPTmpfilesOverride = "# Managed by jabali. Takes the place of the php-fpm package's file of the\n" +
+	"# same name in /usr/lib/tmpfiles.d: /run/php stays root:root 0755.\n" +
+	"d /run/php 0755 root root -\n"
+
+// writeRunPHPTmpfilesOverride writes /etc/tmpfiles.d/php<version>-fpm.conf.
+// The php<version>-fpm package's own entry of that name makes /run/php owned
+// by www-data at boot and on each install or upgrade; this one, which takes
+// its place, keeps it root:root 0755. The pools' socket directories in it are
+// made by fpm-sockdir.
+func writeRunPHPTmpfilesOverride(version string) error {
+	if !phpVersionRegex.MatchString(version) {
+		return fmt.Errorf("invalid php version %q", version)
+	}
+	if err := os.MkdirAll(phpTmpfilesOverrideDir, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", phpTmpfilesOverrideDir, err)
+	}
+	path := filepath.Join(phpTmpfilesOverrideDir, "php"+version+"-fpm.conf")
+	if filesMatch(path, []byte(runPHPTmpfilesOverride)) {
+		return nil
+	}
+	if err := writeFileAtomically(path, []byte(runPHPTmpfilesOverride), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
 // finalizeFPMMask runs after apt succeeds. reset-failed clears any
 // residual failed state from a prior half-install, and a redundant
 // `systemctl mask` call is a cheap idempotency check — if preMask
@@ -407,6 +438,11 @@ func phpVersionInstallHandler(ctx context.Context, params json.RawMessage) (any,
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("pre-mask: %v", err),
 		}
+	}
+	// Before apt too: the package's postinst applies its tmpfiles entry by
+	// name, and this file takes its place.
+	if err := writeRunPHPTmpfilesOverride(p.Version); err != nil {
+		slog.Warn("php version install: /run/php tmpfiles entry", "version", p.Version, "err", err)
 	}
 
 	// Install all packages with context timeout

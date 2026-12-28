@@ -233,8 +233,12 @@ func filesWriteHandler(ctx context.Context, params json.RawMessage) (any, error)
 		return nil, classifyFSWriteErr("stat_append", existErr)
 	}
 
-	file, err := scope.OpenInScope(cleanPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, sensitiveFileMode(cleanPath, 0640))
+	file, err := openRegularInScope(scope, cleanPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, sensitiveFileMode(cleanPath, 0640))
 	if err != nil {
+		// A FIFO (ENXIO with no reader) or device is refused, never blocked on.
+		if aerr := notRegularAgentErr(err); aerr != nil {
+			return nil, aerr
+		}
 		return nil, classifyFSWriteErr("open_append", err)
 	}
 	defer file.Close()

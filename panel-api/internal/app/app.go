@@ -131,8 +131,10 @@ type Deps struct {
 	UserAPITokens       repository.UserAPITokenRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	PHPPerformanceModes repository.PHPPerformanceModeRepository
-	WordPressInstalls   repository.WordPressInstallRepository
+	// PHPPoolTenantOpcache is the tenant layer of the OPcache form (GH #2964).
+	PHPPoolTenantOpcache repository.PHPPoolTenantOpcacheRepository
+	PHPPerformanceModes  repository.PHPPerformanceModeRepository
+	WordPressInstalls    repository.WordPressInstallRepository
 	// ManagedIPs is the M24 IP-pool repo. NewWithDeps registers
 	// /admin/ips + /user/ips + /internal/agent/managed-ips when set;
 	// nil keeps the routes off (lets existing test harnesses pass).
@@ -634,6 +636,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				BackupJobs:  automationBackupJobs(deps.DB),
 				BackupDests: automationBackupDests(deps.DB),
 				Notify:      automationNotifier(deps.NotificationQueue),
+				// The delete cascade disables a schedule left with no account.
+				BackupSchedules: deps.BackupSchedules,
 				// ADR-0164 billing endpoints: account lifecycle shares the
 				// userops write path with the GUI handlers; usage reads stay
 				// snapshot/bw_daily-only (never the agent).
@@ -665,8 +669,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
-					AppSec:  wafDeps,
-					Domains: deps.Domains,
+					AppSec:          wafDeps,
+					Domains:         deps.Domains,
+					DomainTeardowns: deps.DomainTeardowns,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
 					DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
@@ -754,11 +759,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// hash lookup the bearer middleware does. Open path, no
 		// auth middleware in front — Basic auth is the only gate.
 		api.RegisterDDNSRoutes(r, api.DDNSConfig{
-			Tokens:     deps.UserAPITokens,
-			Domains:    deps.Domains,
-			Zones:      deps.DNSZones,
-			Records:    deps.DNSRecords,
-			Reconciler: deps.Reconciler,
+			Tokens:         deps.UserAPITokens,
+			Users:          deps.Users,
+			Domains:        deps.Domains,
+			Zones:          deps.DNSZones,
+			Records:        deps.DNSRecords,
+			ServerSettings: deps.ServerSettings,
+			Reconciler:     deps.Reconciler,
 		})
 		// ADR-0128 — admin act-as override. Runs after RequireKratosSession
 		// (claims populated) and BEFORE AuditRecord so the audit records the
@@ -911,6 +918,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				}
 			}
 			userCfg := api.UserHandlerConfig{
+				BackupSchedules: deps.BackupSchedules,
+				Notify:          automationNotifier(deps.NotificationQueue),
 				Containment:     containDeps,
 				Recorder:        deps.AuditRecorder,
 				AppSecSync:      appsecops.HostSync(wafDeps),
@@ -974,12 +983,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				}
 			}
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
-				api.RegisterAdminResellerRoutes(v1, api.AdminResellerHandlerConfig{
-					Users: deps.Users, Resellers: resellerRepo, Reads: resellerReads,
-					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
-					KratosClient:     deps.KratosClient,
-					ResellerPackages: resellerPackages,
-				})
+				api.RegisterAdminResellerRoutes(v1, adminResellerConfig(deps, resellerRepo, resellerReads, resellerPackages))
 			}
 		}
 		if deps.Packages != nil {
@@ -1093,12 +1097,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				schedule = func(id string) { rec.Schedule(id) }
 			}
 			api.RegisterDomainAliasRoutes(v1, api.DomainAliasHandlerConfig{
-				Domains:   deps.Domains,
-				Aliases:   deps.WebDomainAliases,
-				Certs:     deps.SSLCerts,
-				Settings:  deps.ServerSettings,
-				Reconcile: schedule,
-				Ownership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
+				Domains:     deps.Domains,
+				Aliases:     deps.WebDomainAliases,
+				Certs:       deps.SSLCerts,
+				Settings:    deps.ServerSettings,
+				SharedCerts: deps.SharedCerts,
+				Reconcile:   schedule,
+				Ownership:   repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
 			})
 		}
 		// GH #1816 / ADR-0170 — ownership proof: Verify now, and the admin
@@ -1171,6 +1176,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			})
 		}
 		if deps.DatabaseUsers != nil && deps.DatabaseUserGrants != nil {
+			var connLimits repository.DBConnLimitRepository
+			if deps.DB != nil {
+				connLimits = repository.NewDBConnLimitRepository(deps.DB)
+			}
 			api.RegisterDatabaseUserRoutes(v1, api.DatabaseUserHandlerConfig{
 				Databases:      deps.Databases,
 				DatabaseUsers:  deps.DatabaseUsers,
@@ -1178,6 +1187,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:          deps.Users,
 				Packages:       deps.Packages,
 				ServerSettings: deps.ServerSettings,
+				ConnLimits:     connLimits,
 				Agent:          deps.Agent,
 			})
 		}
@@ -1277,6 +1287,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			Agent:   deps.Agent,
 			Domains: deps.Domains,
 			Keys:    deps.DNSSECKeys,
+			// GH #2846: enable refuses a domain published in its parent's zone.
+			Zones:          deps.DNSZones,
+			Records:        deps.DNSRecords,
+			ServerSettings: deps.ServerSettings,
 		})
 		// Domain WHOIS lookup backing the admin "Information" modal (GH #254).
 		api.RegisterDomainWhoisRoutes(v1, api.DomainWhoisHandlerConfig{
@@ -1604,40 +1618,44 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				restoreScheduler = deps.Reconciler
 			}
 			api.RegisterBackupRoutes(v1, api.BackupHandlerConfig{
-				Agent:          deps.Agent,
-				Containments:   deps.AccountContainments,
-				Jobs:           deps.BackupJobs,
-				Destinations:   deps.BackupDestinations,
-				Users:          deps.Users,
-				Packages:       deps.Packages, // GH #1408 create-from-manifest
-				Audit:          deps.AuditRecorder,
-				Databases:      deps.Databases,
-				DatabaseUsers:  deps.DatabaseUsers,
-				DatabaseGrants: deps.DatabaseUserGrants,
-				Domains:        deps.Domains,
-				Mailboxes:      deps.Mailboxes,
-				AppInstalls:    deps.WordPressInstalls,
-				DockerApps:     deps.DockerApps,
-				DNSZones:       deps.DNSZones,
-				DNSRecords:     deps.DNSRecords,
+				Agent:           deps.Agent,
+				Containments:    deps.AccountContainments,
+				SharedCerts:     deps.SharedCerts,
+				Jobs:            deps.BackupJobs,
+				Destinations:    deps.BackupDestinations,
+				Users:           deps.Users,
+				Packages:        deps.Packages, // GH #1408 create-from-manifest
+				Audit:           deps.AuditRecorder,
+				Databases:       deps.Databases,
+				DatabaseUsers:   deps.DatabaseUsers,
+				DatabaseGrants:  deps.DatabaseUserGrants,
+				Domains:         deps.Domains,
+				DomainTeardowns: deps.DomainTeardowns,
+				Mailboxes:       deps.Mailboxes,
+				AppInstalls:     deps.WordPressInstalls,
+				DockerApps:      deps.DockerApps,
+				DNSZones:        deps.DNSZones,
+				DNSRecords:      deps.DNSRecords,
 				// JAB-312: the schema-v2 metadata repos were never wired into the
 				// admin backup handler, so buildAccountMetadata skipped these
 				// sections in manual backups AND the restore finalizer had no
 				// repos to rebuild them. Wire the full set (matches the scheduler
 				// and the CLI restore Deps) so manual backup bundles are complete
 				// and UI restores can reconstruct panel state.
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				FtpAccounts:    deps.FtpAccounts,
-				LimitOverrides: deps.LimitOverrides,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				FtpAccounts:          deps.FtpAccounts,
+				LimitOverrides:       deps.LimitOverrides,
 				// JAB-359: the last two schema-v2 sections; without them the admin
 				// manual backup bundle omitted egress policies/requests.
 				EgressPolicies: deps.UserEgressPolicies,
@@ -1676,19 +1694,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// as the admin handler — a tenant's manual backup produced an
 				// incomplete bundle. Wire the full metadata repo set the builder
 				// consumes (matches BackupHandlerConfig + the scheduler).
-				SSLCerts:       deps.SSLCerts,
-				PHPPools:       deps.PHPPools,
-				PHPPoolIni:     deps.PHPPoolIniOverrides,
-				Forwarders:     deps.Forwarders,
-				Autoresponders: deps.Autoresponders,
-				MailboxShares:  deps.MailboxShares,
-				TrustedSenders: deps.MailboxTrustedSenders,
-				DNSSECKeys:     deps.DNSSECKeys,
-				SSHKeys:        deps.SSHKeys,
-				CronJobs:       deps.CronJobs,
-				LimitOverrides: deps.LimitOverrides,
-				EgressPolicies: deps.UserEgressPolicies,
-				EgressRequests: deps.UserEgressRequests,
+				SSLCerts:   deps.SSLCerts,
+				PHPPools:   deps.PHPPools,
+				PHPPoolIni: deps.PHPPoolIniOverrides,
+
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				Forwarders:           deps.Forwarders,
+				Autoresponders:       deps.Autoresponders,
+				MailboxShares:        deps.MailboxShares,
+				TrustedSenders:       deps.MailboxTrustedSenders,
+				DNSSECKeys:           deps.DNSSECKeys,
+				SSHKeys:              deps.SSHKeys,
+				CronJobs:             deps.CronJobs,
+				LimitOverrides:       deps.LimitOverrides,
+				EgressPolicies:       deps.UserEgressPolicies,
+				EgressRequests:       deps.UserEgressRequests,
 				// GH #454 Step 4: tenant scheduled-backup card. Schedules +
 				// Settings (the admin-owned cron time) gate the /me/backup-schedule
 				// routes; absent, the card's endpoints simply aren't mounted.
@@ -1696,6 +1716,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Settings:  deps.ServerSettings,
 				Notify:    deps.NotificationQueue,
 				Log:       deps.Log,
+
+				StrictRateLimit: rl.StrictPerActor(),
 
 				// GH #1993: the tenant's own backup carries its domains' aliases.
 				WebDomainAliases: deps.WebDomainAliases,
@@ -1757,12 +1779,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			// resize the shared worker pool. Per-domain PHP *version* binding
 			// stays user-facing via RegisterDomainPHPPoolRoutes below.
 			api.RegisterPHPPoolRoutes(v1.Group("", middleware.RequireAdmin()), api.PHPPoolHandlerConfig{
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Users:               deps.Users,
-				Agent:               deps.Agent,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Users:                deps.Users,
+				Agent:                deps.Agent,
 			})
 		}
 		if deps.PHPPerformanceModes != nil {
@@ -1772,14 +1795,15 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.PHPPools != nil && deps.Packages != nil && deps.PHPPerformanceModes != nil {
 			api.RegisterPHPUserTuningRoutes(v1, api.PHPUserTuningHandlerConfig{
-				Agent:               deps.Agent,
-				Users:               deps.Users,
-				Packages:            deps.Packages,
-				PHPPools:            deps.PHPPools,
-				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
-				LimitOverrides:      deps.LimitOverrides,
-				Domains:             deps.Domains,
-				Modes:               deps.PHPPerformanceModes,
+				Agent:                deps.Agent,
+				Users:                deps.Users,
+				Packages:             deps.Packages,
+				PHPPools:             deps.PHPPools,
+				PHPPoolIniOverrides:  deps.PHPPoolIniOverrides,
+				PHPPoolTenantOpcache: deps.PHPPoolTenantOpcache,
+				LimitOverrides:       deps.LimitOverrides,
+				Domains:              deps.Domains,
+				Modes:                deps.PHPPerformanceModes,
 			})
 			// GH #1332 item 16: per-(user,version) opt-in extra extensions.
 			api.RegisterPHPPoolExtensionsRoutes(v1, api.PHPPoolExtensionsHandlerConfig{
@@ -1879,6 +1903,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Users:                   deps.Users,
 				Packages:                deps.Packages,
 				Agent:                   deps.Agent,
+				GitRepos:                repository.NewDomainGitRepoRepository(deps.DB),
 				Apps:                    deps.Apps,
 				CronJobs:                deps.CronJobs,
 				AccountContainments:     deps.AccountContainments,
@@ -1889,6 +1914,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				CacheTokenSecret:        cacheHMACSecret(),
 				CacheTokenSalts:         repository.NewCacheTokenSaltRepository(deps.DB),
 				CacheWarmupRuns:         repository.NewCacheWarmupRunRepository(deps.DB),
+				WarmupRateLimit:         rl.StrictPerActor(),
 				CacheDoctorRuns:         repository.NewCacheDoctorRunRepository(deps.DB),
 				WPIntegrityRuns:         repository.NewWPIntegrityRunRepository(deps.DB),
 				WPRepairRuns:            repository.NewWPRepairRunRepository(deps.DB),
@@ -2163,6 +2189,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				SizeCache: deps.MigrationSizeCache,
 				Settings:  deps.ServerSettings,
 				Agent:     deps.Agent,
+				Users:     deps.Users,
 			})
 			// GH #647/#648: tenant owner-scoped WordPress self-migration.
 			if deps.Domains != nil && deps.Users != nil && deps.Agent != nil {
@@ -2378,6 +2405,28 @@ func automationNotifier(q *notifications.Queue) api.AutomationNotifier {
 	return q
 }
 
+// ownerChangeNotifier returns the queue as the owner-change notifier, or a
+// genuine nil interface when the queue is absent (no Redis): a typed-nil *Queue
+// in the interface would pass the consumer's nil check and panic in Publish.
+func ownerChangeNotifier(q *notifications.Queue) userops.OwnerChangeNotifier {
+	if q == nil {
+		return nil
+	}
+	return q
+}
+
+// adminResellerConfig is the admin reseller handler config as production
+// builds it. A function so a test can pin the Notify wiring without Redis.
+func adminResellerConfig(deps Deps, resellers repository.ResellerRepository, reads repository.ResellerReadRepository, packages repository.ResellerPackageStore) api.AdminResellerHandlerConfig {
+	return api.AdminResellerHandlerConfig{
+		Users: deps.Users, Resellers: resellers, Reads: reads,
+		Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
+		KratosClient:     deps.KratosClient,
+		ResellerPackages: packages,
+		Notify:           ownerChangeNotifier(deps.NotificationQueue),
+	}
+}
+
 // adminDockerAppConfig is the admin docker-app handler config as production
 // builds it. A function so a test can build it and pin the wiring (C2b-4: the
 // containment reader was the field a handler config can silently lack).
@@ -2390,6 +2439,7 @@ func adminDockerAppConfig(deps Deps) api.DockerAppHandlerConfig {
 		Domains:         deps.Domains,
 		// GH #1625: hijack guard on the docker-app domain auto-create path.
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Agent:            deps.Agent,
 		Users:            deps.Users,
 		Containments:     deps.AccountContainments, // C2b-4
@@ -2410,6 +2460,7 @@ func tenantDockerAppConfig(deps Deps) api.UserDockerAppHandlerConfig {
 		Packages:         deps.Packages,
 		ServerSettings:   deps.ServerSettings,
 		WebDomainAliases: deps.WebDomainAliases,
+		SharedCerts:      deps.SharedCerts,
 		Containments:     deps.AccountContainments, // C2b-4
 		Log:              deps.Log,
 		TenantFlagPath:   deps.DockerTenantFlagPath,

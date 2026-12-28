@@ -17,7 +17,7 @@ OPcache and JIT are not set here. The server's defaults are reconciled by `jabal
 - file checks every 60 seconds;
 - JIT off.
 
-An account changes them for one PHP version on its **PHP Settings → OPcache & JIT** tab. That tab needs a package with **Users can pick a PHP Performance Mode** on ([PHP Settings](../user/php-settings.md#opcache)).
+An account changes them for one PHP version on its **PHP Settings → OPcache & JIT** tab, within what you set in the pool's INI overrides: an OPcache value you set there is the account's ceiling. The account can choose a lower memory, file count or JIT buffer size, and cannot change the other OPcache values you set. Its choices are kept apart from your overrides and never delete them ([Pool INI overrides](../php.md#pool-ini-overrides)). That tab needs a package with **Users can pick a PHP Performance Mode** on ([PHP Settings](../user/php-settings.md#opcache)).
 
 ## OPcache file cache
 

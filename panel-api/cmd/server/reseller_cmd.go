@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 	"github.com/spf13/cobra"
@@ -38,6 +40,20 @@ func resellerRootDB(cmd *cobra.Command, _ []string) error {
 
 func resellerDeps() userops.Deps {
 	return userops.Deps{Users: userRepo(), Packages: repository.NewPackageRepository(sharedDB), Resellers: repository.NewResellerRepository(sharedDB)}
+}
+
+// resellerOwnerDeps adds the notice queue to resellerDeps for attach and
+// detach. Without Redis the owner change still happens and its tokens are still
+// revoked; only the notice to the customer is skipped, with a warning.
+func resellerOwnerDeps(cmd *cobra.Command) userops.Deps {
+	d := resellerDeps()
+	d.Log = slog.Default()
+	if err := requireRedis(cmd, nil); err != nil || sharedRedis == nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: customers will not get the owner-change notice: %v\n", err)
+		return d
+	}
+	d.Notify = notifications.NewQueue(sharedRedis)
+	return d
 }
 
 func resellerUser(ctx context.Context, raw string) (*models.User, error) {
@@ -167,11 +183,12 @@ func newResellerAttachCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		deps := resellerOwnerDeps(cmd)
 		failed := 0
 		for _, raw := range args[1:] {
 			customer, e := resellerUser(ctx, raw)
 			if e == nil {
-				e = userops.AttachCustomer(ctx, resellerDeps(), reseller, customer)
+				e = userops.AttachCustomer(ctx, deps, reseller, customer)
 			}
 			if e != nil {
 				failed++
@@ -197,11 +214,12 @@ func newResellerDetachCmd() *cobra.Command {
 	return &cobra.Command{Use: "detach <username>...", Args: cobra.MinimumNArgs(1), PreRunE: resellerRootDB, RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 		defer cancel()
+		deps := resellerOwnerDeps(cmd)
 		failed := 0
 		for _, raw := range args {
 			u, err := resellerUser(ctx, raw)
 			if err == nil {
-				err = userops.DetachCustomer(ctx, resellerDeps(), u)
+				err = userops.DetachCustomer(ctx, deps, u)
 			}
 			if err != nil {
 				failed++

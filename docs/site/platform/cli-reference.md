@@ -1637,6 +1637,18 @@ DNS zones and records (dns_zones / dns_records): list / add / update / delete
 jabali dns
 ```
 
+#### `jabali dns parent-zone`
+
+Show or set whether a subdomain's DNS records are published in its parent's zone
+
+```
+jabali dns parent-zone <domain> [flags]
+```
+
+**Flags:**
+
+- `--set` — set the setting: default, yes or no
+
 #### `jabali dns prune-orphan-records`
 
 Remove PowerDNS backend rows left behind by a zone delete in an earlier release
@@ -4025,6 +4037,7 @@ jabali migrate import [flags]
 
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create. Audited. Without it such an import is refused.
 - `--allow-degraded` — exit 0 even if the restore ends degraded (a core area — DB/mail/health — failed)
 - `--job-id` — migration_jobs.id (ULID) — required
 - `--keep-staging` — do NOT delete /var/lib/jabali-migrations/<job-id>/ after run (debug aid)
@@ -4104,6 +4117,7 @@ jabali migrate restore [flags]
 
 **Flags:**
 
+- `--adopt-existing-user` — confirm importing into a destination account that already exists and that this job did not create (audited); without it such a restore is refused
 - `--cpanel` — source is a cPanel cpmove / WHM pkgacct tarball
 - `--directadmin` — source is a DirectAdmin user backup (user.<reseller>.<user>.tar.zst / .tar.gz / .tar)
 - `--file` — path to the cpmove tarball (cpmove-<user>.tar.gz) — required
@@ -5334,7 +5348,7 @@ jabali repair [flags]
 - `--dirty-migration` — Fix only: database schema is dirty — panel-api cannot start
 - `--docroot-www-data-group` — Fix only: web docroot files not group www-data / dirs not setgid (nginx 403 on newly uploaded media)
 - `--etc-jabali-perms` — Fix only: /etc/jabali not traversable by hosting users (SSH/SFTP locked out — sandbox-mode unreadable)
-- `--fpm-masters-down` — Fix only: a per-user PHP-FPM master is crash-looping (sites 500/502 with missing fpm.sock)
+- `--fpm-masters-down` — Fix only: a PHP-FPM pool master is down or crash-looping (its sites' requests wait, then 504), a pool socket failed, or a pool is not on socket units
 - `--git-ownership` — Fix only: /opt/jabali-panel/.git owned by wrong user
 - `--git-pointer` — Fix only: /opt/jabali-panel/.git is a corrupted worktree pointer
 - `--git-stale-worktrees` — Fix only: /opt/jabali-panel/.git/worktrees has stale entries

@@ -25,6 +25,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -43,6 +44,9 @@ var (
 	ErrKratosUnavailable = errors.New("userops: kratos client not wired")
 	ErrKratosSetPassword = errors.New("userops: kratos set password failed")
 	ErrAgentPassword     = errors.New("userops: agent password sync failed")
+	// ErrAgentRelock: the password changed but the suspended account could not
+	// be locked again, so it must not be reported as done.
+	ErrAgentRelock = errors.New("userops: re-locking the suspended account failed")
 )
 
 // DockerTeardownError reports the docker apps whose host teardown failed
@@ -143,6 +147,13 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 			"expected_uid": *user.LinuxUID,
 		})
 		acancel()
+		// chpasswd writes a new hash, which drops the lock a suspension put on
+		// the account. Lock it again even when the password call failed (the
+		// hash may still have changed), and detached from the caller's
+		// cancellation so a closed request cannot leave the account open.
+		if lockErr := RelockSuspended(ctx, d, user); lockErr != nil {
+			return lockErr
+		}
 		if agentErr != nil {
 			if d.Log != nil {
 				d.Log.Warn("agent user.password failed", "user_id", user.ID, "err", agentErr)
@@ -151,8 +162,27 @@ func RotatePassword(ctx context.Context, d Deps, user *models.User, password str
 		}
 	}
 	user.PasswordHash = string(hash)
-	if err := d.Users.Update(ctx, user); err != nil {
+	if err := d.Users.SetPasswordHash(ctx, user.ID, user.PasswordHash); err != nil {
 		return fmt.Errorf("%w: persist hash: %v", ErrInternal, err)
+	}
+	return nil
+}
+
+// RelockSuspended locks the OS password of a suspended account again. Every
+// path that writes a new OS password (chpasswd drops the lock) calls it right
+// after. It does nothing for an active account, and it uses the agent's
+// idempotent suspend verb, not the whole suspend cascade.
+func RelockSuspended(ctx context.Context, d Deps, user *models.User) error {
+	if !user.Suspended || d.Agent == nil || user.Username == nil || *user.Username == "" {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if _, err := d.Agent.Call(lctx, "user.suspend", map[string]any{"username": *user.Username}); err != nil {
+		if d.Log != nil {
+			d.Log.Warn("agent user.suspend (re-lock) failed", "user_id", user.ID, "err", err)
+		}
+		return fmt.Errorf("%w: %v", ErrAgentRelock, err)
 	}
 	return nil
 }
@@ -225,7 +255,7 @@ func SetPackage(ctx context.Context, d Deps, user *models.User, packageID *strin
 		user.PackageID = nil
 	}
 	if user.ParentUserID == nil {
-		if err := d.Users.Update(ctx, user); err != nil {
+		if err := d.Users.SetPackageID(ctx, user.ID, user.PackageID); err != nil {
 			if errors.Is(err, repository.ErrPackageOwnerMismatch) {
 				return fmt.Errorf("persist package for %q: %w", usernameOf(user), err)
 			}
@@ -273,6 +303,48 @@ type DeleteDeps struct {
 	// leaves it false so a large home does not hold the HTTP request past its
 	// write timeout.
 	SyncOSTeardown bool
+	// BackupSchedules lets the delete disable an account backup schedule whose
+	// last listed account is being deleted: an empty list means "every
+	// account", so leaving it enabled would back up every tenant. Optional:
+	// nil skips the step.
+	BackupSchedules repository.BackupScheduleRepository
+	// Notify tells the admins about each schedule that was disabled. Optional.
+	Notify ScheduleNotifier
+}
+
+// ScheduleNotifier publishes a notification (notifications.Queue satisfies it).
+type ScheduleNotifier interface {
+	Publish(ctx context.Context, env notifications.Envelope) (string, error)
+}
+
+// disableSchedulesOfLastAccount disables the account backup schedules that
+// list only this user, before the row (and with it the list entry) goes. A
+// failure stops the delete: an enabled schedule with an empty list backs up
+// every tenant.
+func disableSchedulesOfLastAccount(ctx context.Context, d Deps, dd DeleteDeps, userID string) error {
+	if dd.BackupSchedules == nil {
+		return nil
+	}
+	disabled, err := dd.BackupSchedules.DisableAccountSchedulesOfLastUser(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("%w: disable the backup schedules of the account: %v", ErrInternal, err)
+	}
+	for _, s := range disabled {
+		logWarn(d, "backup schedule disabled: its last account is being deleted", "schedule_id", s.ID, "user_id", userID)
+		if dd.Notify == nil {
+			continue
+		}
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, _ = dd.Notify.Publish(nctx, notifications.Envelope{
+			EventKind: "backup.fail",
+			Severity:  "error",
+			Title:     "Backup schedule disabled",
+			Body: fmt.Sprintf("The account backup schedule %q (%s) was disabled because its last account was deleted; edit it to choose accounts or delete it.",
+				s.CronExpr, s.ID),
+		})
+		cancel()
+	}
+	return nil
 }
 
 // OSTeardownError means the OS account could not be removed. It is returned
@@ -350,7 +422,7 @@ func BackfillLinuxUID(ctx context.Context, d Deps, user *models.User) {
 		return
 	}
 	user.LinuxUID = &info.UID
-	if err := d.Users.Update(ctx, user); err != nil {
+	if err := d.Users.SetLinuxUID(ctx, user.ID, user.LinuxUID); err != nil {
 		user.LinuxUID = nil
 		logWarn(d, "OS account left in place: could not save verified UID", "user_id", user.ID, "username", name, "err", err)
 		return
@@ -520,6 +592,12 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	wasContained, tombstone, cErr := containmentForDelete(ctx, d, dd, target)
 	if cErr != nil {
 		return cErr
+	}
+
+	// Before anything is torn down: a schedule that lists only this account
+	// must not be left enabled with an empty list ("every account").
+	if err := disableSchedulesOfLastAccount(ctx, d, dd, target.ID); err != nil {
+		return err
 	}
 
 	// The reseller's own packages go first, before any teardown below: their
@@ -794,13 +872,38 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 	// idempotent DROP ROLE IF EXISTS.
 	if d.Agent != nil && target.PgadminUsername != nil && *target.PgadminUsername != "" {
 		pgShadow := *target.PgadminUsername
-		agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, dropErr := d.Agent.Call(agentCtx, "db.postgres.drop_role", map[string]any{"role": pgShadow})
-		cancel()
-		if dropErr != nil {
-			undropped = append(undropped, pgShadow)
-			logError(d, "cascade delete: pgadmin shadow role drop failed — aborting so the login is not orphaned",
-				"user_id", id, "pgadmin_user", pgShadow, "err", dropErr)
+		// Databases the role made in Adminer (it used to have CREATEDB) are
+		// the account's own and block DROP ROLE: drop them first. Only for the
+		// role this account derives — a stored name from an uploaded backup
+		// could name another tenant's role. A failure keeps the role (and so
+		// the login and the row handle) and aborts the delete below.
+		ownedDropFailed := false
+		if pgShadow == username+"_pgadmin" {
+			ownedCtx, ownedCancel := context.WithTimeout(ctx, 5*time.Minute)
+			res, ownedErr := d.Agent.Call(ownedCtx, "db.postgres.drop_shadow_owned_dbs", map[string]any{"role": pgShadow})
+			ownedCancel()
+			if ownedErr != nil {
+				ownedDropFailed = true
+				undropped = append(undropped, pgShadow)
+				logError(d, "cascade delete: databases owned by the pgadmin shadow role not dropped — aborting",
+					"user_id", id, "pgadmin_user", pgShadow, "err", ownedErr)
+			} else if dropped := droppedShadowDBs(res); len(dropped) > 0 {
+				logWarn(d, "cascade delete: dropped databases owned by the pgadmin shadow role",
+					"user_id", id, "pgadmin_user", pgShadow, "databases", fmt.Sprintf("%q", dropped))
+				if d.Log != nil {
+					d.Log.Info("audit", "event", "pgadmin_owned_databases_dropped", "user_id", id, "pgadmin_user", pgShadow, "databases", fmt.Sprintf("%q", dropped))
+				}
+			}
+		}
+		if !ownedDropFailed {
+			agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_, dropErr := d.Agent.Call(agentCtx, "db.postgres.drop_role", map[string]any{"role": pgShadow})
+			cancel()
+			if dropErr != nil {
+				undropped = append(undropped, pgShadow)
+				logError(d, "cascade delete: pgadmin shadow role drop failed — aborting so the login is not orphaned",
+					"user_id", id, "pgadmin_user", pgShadow, "err", dropErr)
+			}
 		}
 	}
 
@@ -892,6 +995,14 @@ func deleteCascade(ctx context.Context, d Deps, dd DeleteDeps, target *models.Us
 		if err := d.Resellers.DeleteOwnedPackages(ctx, target.ID); err != nil {
 			return fmt.Errorf("delete the packages of %q: %w", usernameOf(target), mapOwnedPackagesErr(err, target))
 		}
+	}
+
+	// Again, right before the row goes: the teardown above is slow, and a
+	// concurrent delete of the schedule's other account may have run its own
+	// check while this account was still listed. Only newly disabled
+	// schedules are reported, so nothing is notified twice.
+	if err := disableSchedulesOfLastAccount(ctx, d, dd, id); err != nil {
+		return err
 	}
 
 	if !dd.SyncOSTeardown && username != "" && target.LinuxUID != nil {
@@ -1021,4 +1132,16 @@ func logError(d Deps, msg string, args ...any) {
 	if d.Log != nil {
 		d.Log.Error(msg, args...)
 	}
+}
+
+// droppedShadowDBs reads the database names db.postgres.drop_shadow_owned_dbs
+// answers with; a reply it cannot read counts as none dropped.
+func droppedShadowDBs(raw json.RawMessage) []string {
+	var r struct {
+		Dropped []string `json:"dropped"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return r.Dropped
 }

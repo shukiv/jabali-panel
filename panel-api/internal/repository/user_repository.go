@@ -19,6 +19,10 @@ type UserRepository interface {
 	Create(ctx context.Context, u *models.User) error
 	FindByID(ctx context.Context, id string) (*models.User, error)
 	FindByEmail(ctx context.Context, email string) (*models.User, error)
+	// FindAllByEmail returns up to limit rows holding the address (ordered by
+	// id). The column is not unique, so callers that act on one account use
+	// it to tell a single match from an ambiguous one.
+	FindAllByEmail(ctx context.Context, email string, limit int) ([]models.User, error)
 	FindByUsername(ctx context.Context, username string) (*models.User, error)
 	// FindByIDs returns the users matching the given ID set, in arbitrary
 	// order. Used by list endpoints that need to denormalize user.username
@@ -32,7 +36,18 @@ type UserRepository interface {
 	// migrated — middleware treats that as unauthenticated.
 	FindByKratosIdentityID(ctx context.Context, kratosID string) (*models.User, error)
 	List(ctx context.Context, opts ListOptions) ([]models.User, int64, error)
+	// Update writes only the profile columns (email, name_first, name_last).
+	// The plan, UID and password hash have their own single-column writers
+	// below, so a stale in-memory row can never put old values back.
 	Update(ctx context.Context, u *models.User) error
+	// SetPasswordHash writes password_hash alone. ErrNotFound if no row.
+	SetPasswordHash(ctx context.Context, id, hash string) error
+	// SetLinuxUID writes linux_uid alone (nil clears it). ErrNotFound if no row.
+	SetLinuxUID(ctx context.Context, id string, uid *uint32) error
+	// SetPackageID writes package_id alone (nil clears it). ErrNotFound if no
+	// row; the users trigger's package-owner refusal maps to
+	// ErrPackageOwnerMismatch.
+	SetPackageID(ctx context.Context, id string, packageID *string) error
 	// UpdateCLIPHPVersion sets the per-user CLI default PHP version (GH #256).
 	// Dedicated method: the Select-allowlist Update would silently drop it, and
 	// a *string lets NULL (auto) be written.
@@ -99,6 +114,14 @@ func (r *userRepo) FindByEmail(ctx context.Context, email string) (*models.User,
 		return nil, translate(err)
 	}
 	return &u, nil
+}
+
+func (r *userRepo) FindAllByEmail(ctx context.Context, email string, limit int) ([]models.User, error) {
+	var rows []models.User
+	if err := r.db.WithContext(ctx).Where("email = ?", email).Order("id").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, translate(err)
+	}
+	return rows, nil
 }
 
 func (r *userRepo) FindByUsername(ctx context.Context, username string) (*models.User, error) {
@@ -319,12 +342,43 @@ func (r *userRepo) Update(ctx context.Context, u *models.User) error {
 	// is_admin via Save(). The admin-only endpoint bypasses this repo method
 	// and updates is_admin directly. kratos_identity_id is also excluded here
 	// — the M20 compensating-transaction callers use LinkKratosIdentity().
+	// password_hash, linux_uid and package_id are excluded too: callers load
+	// the row, do slow work, then write, so those columns have single-column
+	// writers (SetPasswordHash, SetLinuxUID, SetPackageID) that cannot put a
+	// stale value back over a newer one.
 	if err := r.db.WithContext(ctx).Model(u).Select(
-		"email", "name_first", "name_last", "password_hash", "linux_uid", "package_id",
+		"email", "name_first", "name_last",
 	).Updates(u).Error; err != nil {
 		return translate(err)
 	}
 	return nil
+}
+
+// setColumn writes one column of one row, ErrNotFound when no row has the id.
+func (r *userRepo) setColumn(ctx context.Context, id, column string, value any) error {
+	res := r.db.WithContext(ctx).
+		Model(&models.User{}).
+		Where("id = ?", id).
+		Update(column, value)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *userRepo) SetPasswordHash(ctx context.Context, id, hash string) error {
+	return r.setColumn(ctx, id, "password_hash", hash)
+}
+
+func (r *userRepo) SetLinuxUID(ctx context.Context, id string, uid *uint32) error {
+	return r.setColumn(ctx, id, "linux_uid", uid)
+}
+
+func (r *userRepo) SetPackageID(ctx context.Context, id string, packageID *string) error {
+	return r.setColumn(ctx, id, "package_id", packageID)
 }
 
 // LinkKratosIdentity writes kratos_identity_id in isolation. Returns

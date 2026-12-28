@@ -23,29 +23,29 @@ var ErrManifestMalformed = errors.New("backup manifest: malformed payload")
 // this snapshot first, validates schema_version, then resolves the
 // per-stage snapshot IDs by `--tag job-id=<manifest.job_id>`.
 type AccountManifest struct {
-	SchemaVersion int               `json:"schema_version"`
-	Kind          string            `json:"kind"` // "account_backup"
-	JobID         string            `json:"job_id"`
-	CreatedAt     time.Time         `json:"created_at"`
-	Source        ManifestSource    `json:"source"`
-	User          ManifestUser      `json:"user"`
-	Restic        ManifestRestic    `json:"restic"`
-	Stages        []ManifestStage   `json:"stages"`
-	Warnings      []string          `json:"warnings,omitempty"`
+	SchemaVersion int             `json:"schema_version"`
+	Kind          string          `json:"kind"` // "account_backup"
+	JobID         string          `json:"job_id"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Source        ManifestSource  `json:"source"`
+	User          ManifestUser    `json:"user"`
+	Restic        ManifestRestic  `json:"restic"`
+	Stages        []ManifestStage `json:"stages"`
+	Warnings      []string        `json:"warnings,omitempty"`
 }
 
 // SystemManifest is the per-system_backup manifest. Stored as a
 // stdin-piped restic snapshot tagged kind=system_backup stage=manifest.
 type SystemManifest struct {
-	SchemaVersion      int                 `json:"schema_version"`
-	Kind               string              `json:"kind"` // "system_backup"
-	JobID              string              `json:"job_id"`
-	CreatedAt          time.Time           `json:"created_at"`
-	Source             ManifestSource      `json:"source"`
-	Restic             ManifestRestic      `json:"restic"`
-	Stages             []ManifestStage     `json:"stages"`
-	LinkedAccountJobs  []string            `json:"linked_account_jobs,omitempty"`
-	Warnings           []string            `json:"warnings,omitempty"`
+	SchemaVersion     int             `json:"schema_version"`
+	Kind              string          `json:"kind"` // "system_backup"
+	JobID             string          `json:"job_id"`
+	CreatedAt         time.Time       `json:"created_at"`
+	Source            ManifestSource  `json:"source"`
+	Restic            ManifestRestic  `json:"restic"`
+	Stages            []ManifestStage `json:"stages"`
+	LinkedAccountJobs []string        `json:"linked_account_jobs,omitempty"`
+	Warnings          []string        `json:"warnings,omitempty"`
 }
 
 // ManifestSource captures where the snapshot came from. `panel_sha` is
@@ -61,11 +61,11 @@ type ManifestSource struct {
 // manifest. Restore uses ID for lookup and Username for create-on-miss
 // fallback.
 type ManifestUser struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	Email        string `json:"email,omitempty"`
-	UIDAtSource  uint32 `json:"uid_at_source,omitempty"`
-	IsAdmin      bool   `json:"is_admin"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
+	UIDAtSource uint32 `json:"uid_at_source,omitempty"`
+	IsAdmin     bool   `json:"is_admin"`
 }
 
 // ManifestRestic carries restic-specific metadata. SnapshotID identifies
@@ -88,12 +88,25 @@ type ManifestStage struct {
 	SnapshotID string   `json:"snapshot_id,omitempty"` // restic snap ID for this stage
 	Items      []string `json:"items,omitempty"`       // dbs[], zones[], mailboxes[]
 	Warnings   []string `json:"warnings,omitempty"`
+	// FailedItems names the Items that could not be fully captured while the
+	// stage itself still holds a snapshot (mail: mailboxes whose export hit an
+	// error). Readers that do not know the field ignore it.
+	FailedItems []string `json:"failed_items,omitempty"`
 	// BytesAdded/Total mirror restic's --json summary for the stage.
 	// BytesAdded = new unique data after dedup; BytesTotal = logical
 	// bytes scanned. Sum across stages = top-level ManifestRestic.
 	BytesAdded uint64 `json:"bytes_added,omitempty"`
 	BytesTotal uint64 `json:"bytes_total,omitempty"`
 }
+
+// MailExportFailedWarning starts the warning of a mailbox whose export hit an
+// error; the mailbox address and the detail follow.
+const MailExportFailedWarning = "mailbox_export_failed:"
+
+// MailStalwartDownWarning is the warning of an account backup whose mailboxes
+// were not exported because the mail server was down. (The warning for an
+// account with no mailboxes is a normal skip and is a different string.)
+const MailStalwartDownWarning = "mailbox_export_skipped:stalwart_down"
 
 // Stage status values.
 const (

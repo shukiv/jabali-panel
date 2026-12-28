@@ -43,7 +43,7 @@ Deleting the app removes Nextcloud's code, its database, the cron job, the firew
 
 Every app uses the same 6-step pipeline:
 
-1. **Pre-flight** — verify the destination directory is empty, the chosen DB engine is available, the user has quota headroom, the chosen path is not already an install. The admin username and password you type must meet the app's own rules: its username characters and length, its password length or banned characters, and names it refuses (osTicket won't take `admin`). The form shows each rule under the field and checks it before anything is created. Blank fields get a generated value that always passes.
+1. **Pre-flight** — verify the destination directory is empty, the chosen DB engine is available, the user has quota headroom, the chosen path is not already an install. The admin username and password you type must meet the app's own rules: its username characters and length, its password length or banned characters, and names it refuses (osTicket won't take `admin`). The form shows each rule under the field and checks it before anything is created. Blank fields get a generated value that always passes. An app can't be installed or cloned onto a domain that deploys from Git, or one that still serves a Git release after **Disconnect**: each deploy replaces the site's files, so install the app on another domain or subdomain.
 2. **DB provisioning** — create DB + DB user via the agent.
 3. **Download** — fetch the app from upstream (cached on the panel host for repeat installs).
 4. **Configure** — write the app's config file with DB creds + admin user + site URL.
@@ -79,6 +79,10 @@ When a Python app is created, or its `requirements.txt` changes, the panel build
 - Restarting the agent stops a build that is running; the next pass starts it again, and pip keeps what it already installed.
 - The build runs in the account's slice, under its package's CPU, memory and task limits, like the app itself (see [Resource limits](./resource-limits.md)). Each step (`python -m venv`, each `pip install`, and each step of a framework's first setup) runs in a scope of its own, `jabali-app-build-<app id>-<n>.scope`, which is stopped when the step ends: nothing a build starts keeps running after it.
 
+## Python and Node.js apps — what they can't reach
+
+Python and Node.js apps can't see the PHP socket directory (`/run/php`), or the system D-Bus socket. After the update that added this, each app restarts once.
+
 ## Python apps — sic
 
 The Python Apps catalog includes **sic**, a community link
@@ -89,6 +93,8 @@ Python 3.12 or newer.
 
 - Install it into a new, empty app directory. The install stops with an
   error if the directory already holds files.
+  The app directory may not contain spaces, quotes, `$`, `#`, `\`, `;` or
+  braces.
 - sic resizes avatars with ImageMagick. The first sic install on a server
   installs the distro's `libmagickwand` package; servers without a sic app
   never get it.
@@ -111,6 +117,10 @@ A Python app can serve a per-app **media directory straight from nginx**,
 parallel to the static-files mapping: `media_url` → `media_root` gets its
 own nginx `alias` rule (1-hour cache, vs 30-day for static assets), so
 user-uploaded media is served without going through the WSGI/ASGI worker.
+
+## Docker app logs
+
+The log view of a Docker app shows at most 8 MiB; longer output is cut and marked "Output truncated". Lower the line count to see the rest.
 
 ## Node.js apps
 

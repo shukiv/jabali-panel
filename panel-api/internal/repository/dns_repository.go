@@ -34,6 +34,10 @@ type DNSZoneRepository interface {
 	// pass a nil time and the error, and last_pushed_at keeps the last time
 	// the server accepted the zone.
 	SetPushResult(ctx context.Context, id string, pushedAt *time.Time, pushErr string) error
+	// SetPublishedIn records where the zone's records are live (GH #2846):
+	// nil = in its own PowerDNS zone, else the id of the parent zone whose push
+	// carries them. Touches no other column.
+	SetPublishedIn(ctx context.Context, id string, parentZoneID *string) error
 }
 
 // DNSRecordRepository covers dns_records. All mutations are scoped to a
@@ -89,6 +93,14 @@ func (r *dnsZoneRepo) SetPushResult(ctx context.Context, id string, pushedAt *ti
 		cols["last_pushed_at"] = *pushedAt
 	}
 	return r.db.WithContext(ctx).Model(&models.DNSZone{}).Where("id = ?", id).UpdateColumns(cols).Error
+}
+
+func (r *dnsZoneRepo) SetPublishedIn(ctx context.Context, id string, parentZoneID *string) error {
+	var val any
+	if parentZoneID != nil {
+		val = *parentZoneID
+	}
+	return r.db.WithContext(ctx).Model(&models.DNSZone{}).Where("id = ?", id).UpdateColumn("published_in_zone_id", val).Error
 }
 
 func (r *dnsZoneRepo) Delete(ctx context.Context, id string) error {

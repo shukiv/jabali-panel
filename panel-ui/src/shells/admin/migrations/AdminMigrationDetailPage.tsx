@@ -869,6 +869,14 @@ function FailedCard({ jobId, onDestroyed, onRetried }: { jobId: string; onDestro
 // Exported for AdminMigrationDetailPage.driveimport.test.tsx (GH #633/#634):
 // locks the SSH-import wire contract so the preserve-passwords plan write can't
 // regress back to a plan-less import.
+type ImportVals = {
+  target_user: string;
+  target_email?: string;
+  target_password?: string;
+  target_package_id?: string;
+  adopt_existing_user?: boolean;
+};
+
 export function DriveCard({
   jobId,
   jobState,
@@ -942,13 +950,13 @@ export function DriveCard({
     },
   });
 
+  // The server refuses an import into an account that already exists unless the
+  // admin confirms it; the confirm below re-sends the same request with
+  // adopt_existing_user.
+  const [adoptPending, setAdoptPending] = useState<{ vals: ImportVals; account: string } | null>(null);
+
   const runImport = useMutation({
-    mutationFn: async (vals: {
-      target_user: string;
-      target_email?: string;
-      target_password?: string;
-      target_package_id?: string;
-    }) => {
+    mutationFn: async (vals: ImportVals) => {
       // GH #633/#634: when carrying source passwords, write the plan's
       // `preserve.credentials` BEFORE dispatching the import — the import unit
       // reads it via migrationPlanPreserve at restore time. A plan with
@@ -981,7 +989,12 @@ export function DriveCard({
       setImportPreservePasswords(false);
       refresh();
     },
-    onError: (e: unknown) => {
+    onError: (e: unknown, vals: ImportVals) => {
+      const body = (e as { response?: { data?: { error?: string; account?: string } } })?.response?.data;
+      if (body?.error === "target_user_exists") {
+        setAdoptPending({ vals, account: body.account ?? vals.target_user });
+        return;
+      }
       feedback.message.error(
         `Import failed to start: ${(e as Error)?.message ?? "unknown"}`,
       );
@@ -1229,10 +1242,28 @@ export function DriveCard({
             description="Only for trusted, same-owner migrations. When on, migrated mailboxes and MySQL users keep their ORIGINAL passwords so DB-backed apps (config.php / wp-config.php) keep working with no reset. When off, everything gets fresh passwords."
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Auto-create requires email + password. Pre-existing target
-            user matched by username works without these.
+            Auto-create requires email + password. An existing destination
+            account is only used after you confirm it.
           </Typography.Text>
         </Form>
+      </Modal>
+
+      <Modal
+        title="Import into an existing account?"
+        open={adoptPending !== null}
+        onCancel={() => setAdoptPending(null)}
+        onOk={() => {
+          if (adoptPending) runImport.mutate({ ...adoptPending.vals, adopt_existing_user: true });
+          setAdoptPending(null);
+        }}
+        okText="Import into this account"
+        okButtonProps={{ danger: true }}
+      >
+        <Typography.Paragraph>
+          The account <Typography.Text strong>{adoptPending?.account}</Typography.Text> already
+          exists and this migration did not create it. Importing will write the migrated
+          sites, databases and mail into it. The confirmation is audited.
+        </Typography.Paragraph>
       </Modal>
     </Card>
   );

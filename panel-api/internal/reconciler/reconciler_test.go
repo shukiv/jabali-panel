@@ -123,7 +123,13 @@ func (f *fakeDomainRepo) FindByName(ctx context.Context, name string) (*models.D
 }
 
 func (f *fakeDomainRepo) FindStrictSubdomains(ctx context.Context, name string) ([]models.Domain, error) {
-	return nil, nil
+	var out []models.Domain
+	for _, d := range f.domains {
+		if strings.HasSuffix(d.Name, "."+name) {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDomainRepo) List(ctx context.Context, opts repository.ListOptions) ([]models.Domain, int64, error) {
@@ -462,6 +468,7 @@ type fakeDNSZoneRepo struct {
 	}
 	serialUpdateErr error
 	zoneUpdates     int
+	publishedInErr  error // SetPublishedIn fails with this (GH #2846)
 }
 
 func (f *fakeDNSZoneRepo) UpdateSerial(_ context.Context, id string, serial int64) error {
@@ -3010,4 +3017,97 @@ func (m *fakeDomainRepo) ContainDisableByUserID(_ context.Context, _ string) (in
 
 func (m *fakeDomainRepo) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
+}
+
+func (f *fakeUserRepo) FindAllByEmail(context.Context, string, int) ([]models.User, error) {
+	return nil, nil
+}
+func (f *fakeUserRepo) SetPasswordHash(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeUserRepo) SetLinuxUID(context.Context, string, *uint32) error {
+	return nil
+}
+func (f *fakeUserRepo) SetPackageID(context.Context, string, *string) error {
+	return nil
+}
+
+func TestReconcileOne_TenantDirectivesRenderCanonical(t *testing.T) {
+	run := func(admin, tenant string) string {
+		agent := &fakeAgent{}
+		domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
+		userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
+		username := "bob"
+		userRepo.users["user-2"] = &models.User{ID: "user-2", Email: "bob@example.com", Username: &username}
+		now := time.Now().UTC()
+		domain := &models.Domain{
+			OwnershipState: verifiedOwnership, ID: "domain-t", UserID: "user-2", Name: "t.example.com",
+			DocRoot: "/home/bob/domains/t.example.com/public_html", IsEnabled: true,
+			NginxCustomDirectives: &admin, NginxTenantDirectives: &tenant, CreatedAt: now, UpdatedAt: now,
+		}
+		domainRepo.domains[domain.ID] = domain
+		r := New(domainRepo, userRepo, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), Config{Interval: time.Second})
+		require.NoError(t, r.ReconcileOne(context.Background(), domain.ID))
+		calls := filterCallsByPrefix(agent.calls, "domain.create")
+		require.Len(t, calls, 1)
+		return calls[0].params.(map[string]any)["custom_directives"].(string)
+	}
+	got := run("add_header X-Admin 1;", "add_header X-A \"a b\" always;\nexpires 30d;")
+	require.Equal(t, "add_header X-Admin 1;\nadd_header \"X-A\" \"a b\" \"always\";\nexpires \"30d\";\n", got)
+	got = run("add_header X-Admin 1;", `add_header X-A a"b; etag on; add_header X-B c";`)
+	require.Equal(t, "add_header X-Admin 1;", got)
+}
+
+func TestReconcileOne_TenantDirectivesWithDollarRenderNothing(t *testing.T) {
+	agent := &fakeAgent{}
+	domainRepo := &fakeDomainRepo{domains: make(map[string]*models.Domain)}
+	userRepo := &fakeUserRepo{users: make(map[string]*models.User)}
+	username := "bob"
+	userRepo.users["user-2"] = &models.User{ID: "user-2", Email: "bob@example.com", Username: &username}
+	now := time.Now().UTC()
+	tenant := `add_header X-A "$host";`
+	domain := &models.Domain{
+		OwnershipState: verifiedOwnership, ID: "domain-d", UserID: "user-2", Name: "d.example.com",
+		DocRoot: "/home/bob/domains/d.example.com/public_html", IsEnabled: true,
+		NginxTenantDirectives: &tenant, CreatedAt: now, UpdatedAt: now,
+	}
+	domainRepo.domains[domain.ID] = domain
+	r := New(domainRepo, userRepo, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), Config{Interval: time.Second})
+	require.NoError(t, r.ReconcileOne(context.Background(), domain.ID))
+	calls := filterCallsByPrefix(agent.calls, "domain.create")
+	require.Len(t, calls, 1)
+	require.Equal(t, "", calls[0].params.(map[string]any)["custom_directives"].(string))
+}
+
+func (f *fakeDomainRepo) SetDNSInParentZone(_ context.Context, id string, v *bool) error {
+	d, ok := f.domains[id]
+	if !ok {
+		return &notFoundErr{}
+	}
+	if v == nil {
+		d.DNSInParentZone = nil
+	} else {
+		b := *v
+		d.DNSInParentZone = &b
+	}
+	return nil
+}
+
+func (f *fakeDNSZoneRepo) SetPublishedIn(_ context.Context, id string, parent *string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.publishedInErr != nil {
+		return f.publishedInErr
+	}
+	z, ok := f.zones[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	if parent == nil {
+		z.PublishedInZoneID = nil
+	} else {
+		p := *parent
+		z.PublishedInZoneID = &p
+	}
+	return nil
 }

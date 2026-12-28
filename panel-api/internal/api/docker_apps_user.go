@@ -31,12 +31,16 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+
 	"github.com/gin-gonic/gin"
 	"github.com/oklog/ulid/v2"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/hostreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -72,6 +76,8 @@ type UserDockerAppHandlerConfig struct {
 	// auto-create path (the GH #1789 follow-up). nil disables the check
 	// (fail-open only when the feature is unwired), matching AliasCollision.
 	WebDomainAliases repository.WebDomainAliasRepository
+	// SharedCerts: see DockerAppHandlerConfig.
+	SharedCerts repository.SharedCertificateRepository
 	// Containments (C2b-4) backs the account_contained refusal of install,
 	// start and restart for a contained(docker) owner.
 	Containments repository.AccountContainmentRepository
@@ -93,7 +99,7 @@ func RegisterUserDockerAppRoutes(g *gin.RouterGroup, cfg UserDockerAppHandlerCon
 	cfg.TenantFlagPath = tenantDockerFlagPath(cfg.TenantFlagPath)
 	h := &userDockerAppHandler{
 		cfg:   cfg,
-		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains, Containments: cfg.Containments}},
+		admin: &dockerAppHandler{cfg: DockerAppHandlerConfig{Repo: cfg.Repo, Agent: cfg.Agent, Catalog: cfg.Catalog, Users: cfg.Users, Domains: cfg.Domains, SharedCerts: cfg.SharedCerts, Containments: cfg.Containments}},
 	}
 	grp := g.Group("/docker-apps")
 	grp.Use(h.requireTenantDockerEnabled)
@@ -455,6 +461,12 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_domain", "detail": verr.Error()})
 		return
 	}
+	// Resource limits are substituted unquoted into the compose YAML: refuse a
+	// malformed value before anything else runs (render re-checks).
+	if err := dockerapp.ValidateResourceValues(strings.TrimSpace(req.Memory), strings.TrimSpace(req.CPULimit)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resources"})
+		return
+	}
 
 	entry, ok := h.cfg.Catalog.Get(req.Slug)
 	allowSet, allowAll := h.tenantAllowSet(c.Request.Context(), claims.UserID)
@@ -558,10 +570,10 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 
 	// Per-app limits, clamped to the package memory ceiling.
 	mem := strings.TrimSpace(req.Memory)
+	cpu := strings.TrimSpace(req.CPULimit)
 	if mem == "" {
 		mem = entry.Resources.Memory
 	}
-	cpu := strings.TrimSpace(req.CPULimit)
 	if cpu == "" {
 		cpu = entry.Resources.CPU
 	}
@@ -660,6 +672,13 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 				h.failInstall(c, app.ID, "domain_conflicts_mail_hostname", errors.New("the name conflicts with the panel's hostname or mail hostname"))
 				return
 			}
+			if clash, cerr := domainops.SharedCertLineageCollision(ctx, h.cfg.SharedCerts, req.Domain); cerr != nil {
+				h.failInstall(c, app.ID, "db_shared_cert_lookup", errors.New("could not verify the name against the server certificates"))
+				return
+			} else if clash {
+				h.failInstall(c, app.ID, "domain_conflicts_server_certificate", errors.New("this name is reserved by a server certificate"))
+				return
+			}
 			// GH #1789: this tenant self-service install auto-creates a domain
 			// owned by the caller, the same cross-tenant DNS subdomain-hijack door
 			// createDomainOp guards. Non-admin gate; fail CLOSED on a lookup error.
@@ -722,7 +741,7 @@ func (h *userDockerAppHandler) install(c *gin.Context) {
 		Ports:        runtimePorts,
 		Env:          envMap,
 		TenantHardening: &dockerapp.TenantHardening{
-			CgroupParent: "jabali-user-" + username + ".slice",
+			CgroupParent: agentwire.UserSliceName(username),
 			Caps:         dockerapp.TenantCapAllowlist(entry.TenantCaps),
 			PIDsLimit:    pids,
 		},
@@ -817,12 +836,24 @@ func (h *userDockerAppHandler) usage(c *gin.Context) {
 	})
 }
 
+// userLogCalls bounds the owner log reads running at once: 2 per user and 6
+// server-wide. Each holds a compose process and up to 8 MiB on the agent plus
+// a JSON copy here, and many accounts (a reseller working as its customers)
+// could otherwise run 2 x N at once.
+var userLogCalls = hostreserve.NewKeyedSemaphore(2, 6)
+
 // logs streams the owner's app container logs (read-only). Owner-scoped.
 func (h *userDockerAppHandler) logs(c *gin.Context) {
 	app := h.loadOwned(c)
 	if app == nil {
 		return
 	}
+	release, ok := userLogCalls.TryAcquire(ginctx.Claims(c).UserID)
+	if !ok {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too_many_requests", "detail": "too many log requests are running; try again in a moment"})
+		return
+	}
+	defer release()
 	if h.cfg.Agent == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent_unavailable"})
 		return

@@ -90,6 +90,12 @@ type cliCreatePorts struct {
 	repository.PortAllocationRepository
 }
 
+type cliCreateTeardowns struct{ row *models.DomainTeardown }
+
+func (f cliCreateTeardowns) Get(context.Context, string) (*models.DomainTeardown, error) {
+	return f.row, nil
+}
+
 func (cliCreatePorts) AllocateReverseProxySpecific(context.Context, string, int) (int, error) {
 	return 0, repository.ErrPortInUse
 }
@@ -126,6 +132,11 @@ func TestCLICreateError_Messages(t *testing.T) {
 				d.Aliases = cliCreateAliases{taken: "www.shop.example.com"}
 			},
 			want: `the name "www.shop.example.com" is already used as an alias of another domain`},
+		{name: "pending teardown", in: cliDomainInput{Name: "shop.example.com", UserID: "alice"},
+			deps: func(d *domainops.CreateDeps, _ *cliCreateStore) {
+				d.Teardowns = cliCreateTeardowns{row: &models.DomainTeardown{DomainName: "shop.example.com"}}
+			},
+			want: "The previous domain with this name is still being removed. Try again in a few minutes."},
 		{name: "unknown owner keeps the resolver's message", in: cliDomainInput{Name: "shop.example.com", UserID: "ghost"},
 			want: `user "ghost" not found`},
 		{name: "admin owner", in: cliDomainInput{Name: "shop.example.com", UserID: "root"},

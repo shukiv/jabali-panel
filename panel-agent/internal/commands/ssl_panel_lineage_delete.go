@@ -95,6 +95,12 @@ func sslPanelLineageDeleteHandler(ctx context.Context, params json.RawMessage) (
 // nginxReferencesLineage returns the first nginx config file that contains
 // /live/<name>/, or "".
 func nginxReferencesLineage(name string) string {
+	return nginxReferencesLineageIgnoring(name, nil)
+}
+
+// nginxReferencesLineageIgnoring is nginxReferencesLineage that skips the
+// config files whose base names are in ignore.
+func nginxReferencesLineageIgnoring(name string, ignore map[string]bool) string {
 	needle := []byte("/live/" + name + "/")
 	found := ""
 	for _, dir := range lineageDeleteNginxDirs {
@@ -102,7 +108,7 @@ func nginxReferencesLineage(name string) string {
 			if err != nil || found != "" {
 				return nil
 			}
-			if !d.Type().IsRegular() {
+			if !d.Type().IsRegular() || ignore[d.Name()] {
 				return nil
 			}
 			data, err := os.ReadFile(path)

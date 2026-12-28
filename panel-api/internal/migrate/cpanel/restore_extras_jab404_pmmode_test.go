@@ -203,7 +203,7 @@ func TestImportExtras_PoolApplyCarriesPmMode(t *testing.T) {
 	pools := &createPoolRepo{}
 	domains := &bindDomainRepo{}
 
-	res, err := ImportExtras(
+	res, err := importExtrasT(
 		context.Background(),
 		domains, // domainsRepo
 		nil,     // mailboxesRepo
@@ -280,7 +280,7 @@ func TestImportExtras_PoolApplyDynamicRowSendsSpareServers(t *testing.T) {
 	}}
 	domains := &bindDomainRepo{}
 
-	res, err := ImportExtras(
+	res, err := importExtrasT(
 		context.Background(),
 		domains, nil, nil, nil, nil, pools, ag, parsed,
 		"user-123", "someuser", false,
@@ -327,7 +327,7 @@ func TestImportExtras_PoolApplyNonDefaultUsesVersionedSlug(t *testing.T) {
 	}}
 	domains := &bindDomainRepo{}
 
-	res, err := ImportExtras(
+	res, err := importExtrasT(
 		context.Background(),
 		domains, nil, nil, nil, nil, pools, ag, parsed,
 		"user-123", "someuser", false,

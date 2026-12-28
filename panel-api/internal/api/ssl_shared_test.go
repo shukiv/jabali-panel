@@ -44,12 +44,17 @@ func apiGenCert(t *testing.T, dns []string, cn string) (certPEM, keyPEM string) 
 type fakeSharedAgent struct {
 	installResp string
 	deleteCalls []string
+	revokes     []map[string]any
 }
 
 func (a *fakeSharedAgent) Call(_ context.Context, cmd string, params any) (json.RawMessage, error) {
 	switch cmd {
 	case "ssl.install_shared":
 		return json.RawMessage(a.installResp), nil
+	case "ssl.revoke":
+		if m, ok := params.(map[string]any); ok {
+			a.revokes = append(a.revokes, m)
+		}
 	case "ssl.delete_shared":
 		if m, ok := params.(map[string]any); ok {
 			if id, ok := m["id"].(string); ok {
@@ -174,6 +179,27 @@ func TestDeleteSharedCert_OK(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, []string{"C1"}, repo.deleted)
 	require.Equal(t, []string{"C1"}, ag.deleteCalls)
+}
+
+// A shared ACME certificate's lineage is revoked with shared:true: the agent
+// refuses a wildcard lineage from any other caller.
+func TestDeleteSharedCert_ACMERevokeIsMarkedShared(t *testing.T) {
+	repo := &fakeSharedRepo{byID: map[string]*models.SharedCertificate{
+		"C1": {ID: "C1", Name: "*.example.com", Source: models.SharedCertSourceACME},
+	}, attached: map[string]int64{"C1": 0}}
+	ag := &fakeSharedAgent{}
+	h := newSSLHandler(SSLHandlerConfig{Agent: ag, SharedCerts: repo})
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "C1"}}
+	c.Request = httptest.NewRequest("DELETE", "/api/v1/admin/certificates/shared/C1", nil)
+	h.deleteSharedCert(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Len(t, ag.revokes, 1)
+	require.Equal(t, "wildcard.example.com", ag.revokes[0]["domain"])
+	require.Equal(t, true, ag.revokes[0]["shared"])
 }
 
 func TestAttachSharedCert_HidesAnotherAccountsCertificate(t *testing.T) {

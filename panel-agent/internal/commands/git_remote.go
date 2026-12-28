@@ -423,7 +423,7 @@ func gitLsRemoteArgv(osUser, gitBin, credFile, resolve, repoURL string) []string
 		"--quiet",
 		"--uid=" + osUser,
 		"--gid=" + osUser,
-		"--slice=jabali-user-" + osUser + ".slice",
+		"--slice=" + agentwire.UserSliceName(osUser),
 		"--pipe",
 		"--wait",
 		"--collect",
@@ -514,21 +514,38 @@ func clipBytes(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "")
 }
 
-// limitedBuffer keeps the first max bytes written to it.
+// limitedBuffer keeps the first max bytes written to it and discards the
+// rest. Write always reports the full length it was given: a short write
+// would make os/exec close the pipe and kill the child that is only talkative.
 type limitedBuffer struct {
-	max int
-	buf bytes.Buffer
+	max       int
+	buf       bytes.Buffer
+	truncated bool
+	// onFull, when set, runs once, on the first write that discards bytes.
+	onFull func()
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.buf.Len(); room > 0 {
-		if len(p) > room {
-			p = p[:room]
-		}
-		b.buf.Write(p)
+	n := len(p)
+	room := b.max - b.buf.Len()
+	if room < 0 {
+		room = 0
 	}
-	return len(p), nil
+	if n > room {
+		p = p[:room]
+		if !b.truncated {
+			b.truncated = true
+			if b.onFull != nil {
+				b.onFull()
+			}
+		}
+	}
+	b.buf.Write(p)
+	return n, nil
 }
+
+// Truncated reports whether any bytes were discarded.
+func (b *limitedBuffer) Truncated() bool { return b.truncated }
 
 // --- git.ls_remote ---
 
@@ -591,10 +608,15 @@ func gitLsRemoteHandler(ctx context.Context, raw json.RawMessage) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, (gitLsRemoteMaxSec+5)*time.Second)
 	defer cancel()
 	cmd := execCommandContext(ctx, "systemd-run", gitLsRemoteArgv(p.OSUser, gitBin, credFile, resolve, gitURL)...)
-	stdout := &limitedBuffer{max: gitOutputMax}
+	// Over the cap the listing is cut, so stop the child and refuse it.
+	stdout := &limitedBuffer{max: gitOutputMax, onFull: cancel}
 	stderr := &tailWriter{max: 16 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	if stdout.Truncated() {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "the repository lists more refs than the panel reads"}
+	}
+	if err := runErr; err != nil {
 		msg := gitRemoteError(string(stderr.buf))
 		if ctx.Err() != nil {
 			msg = "the Git host did not answer in time"

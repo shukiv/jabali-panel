@@ -350,13 +350,16 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
 {{ if .DocRoot }}  location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri @acme_docroot;
   }
 
   location @acme_docroot {
     default_type "text/plain";
     root {{.DocRoot}};
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
+    disable_symlinks if_not_owner;{{/* no from=: every path component is checked */}}
   }
 
   location / {
@@ -371,6 +374,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-panel-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
   }
 
@@ -382,6 +386,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
   }
 
@@ -643,7 +648,10 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 
 	// Hash-gated write: if the on-disk content matches what we'd render,
 	// skip the write + reload. Matches writeVhost's idempotency contract.
-	if existing, err := os.ReadFile(configPath); err == nil && bytes.Equal(existing, rendered.Bytes()) {
+	existing, existingErr := os.ReadFile(configPath)
+	_, linkErr := os.Lstat(enabledPath)
+	linkedBefore := linkErr == nil
+	if existingErr == nil && bytes.Equal(existing, rendered.Bytes()) {
 		// Ensure the symlink exists even when the content hasn't changed —
 		// a prior vhost_remove may have torn it down.
 		if _, err := os.Lstat(enabledPath); os.IsNotExist(err) {
@@ -681,9 +689,11 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 		// Roll back the vhost: nginx is currently happy because the bad
 		// file isn't loaded yet (we haven't reloaded after the rename).
 		// But leaving a bad file in sites-enabled would break the NEXT
-		// reload by anyone else. Safer to remove both and surface.
-		os.Remove(enabledPath)
-		os.Remove(configPath)
+		// reload by anyone else. A vhost that was there before gets its
+		// previous content back and is re-tested (a re-render of a live vhost
+		// must not take it down); if the previous content is the cause, or
+		// there was none, it is removed. Surface the error either way.
+		restoreVhostAfterFailedTest(ctx, configPath, enabledPath, existing, existingErr == nil, linkedBefore)
 		return nil, err
 	}
 	return webmailVhostResponse{Ok: true, Path: configPath, Changed: true}, nil

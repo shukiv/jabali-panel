@@ -122,6 +122,7 @@ func newDBUserCreateCmd() *cobra.Command {
 				dbUsers:        dbUserRepoFromDB(),
 				packages:       packageRepoFromDB(),
 				serverSettings: repository.NewServerSettingsRepository(sharedDB),
+				connLimits:     repository.NewDBConnLimitRepository(sharedDB),
 			}, dbUserCreateInput{
 				panelUser: panelUser,
 				name:      name,
@@ -159,6 +160,9 @@ type dbUserCreateDeps struct {
 	dbUsers        repository.DatabaseUserRepository
 	packages       repository.PackageRepository
 	serverSettings repository.ServerSettingsRepository
+	// connLimits gives a new MariaDB user its owner's connection limit at
+	// create time. nil sends none; the reconciler's converger sets it.
+	connLimits repository.DBConnLimitRepository
 }
 
 // dbUserCreateInput is the request for one database-identity creation.
@@ -283,6 +287,9 @@ func dbUserCreate(ctx context.Context, d dbUserCreateDeps, in dbUserCreateInput)
 	}
 
 	createCmd, createParams := dbUserCreateAgentCall(engine, finalName, pw)
+	if limit := dbops.CreateConnectionLimit(ctx, d.connLimits, d.serverSettings, in.panelUser.ID, engine); limit > 0 {
+		createParams["connection_limit"] = limit
+	}
 	if _, err := d.agent.Call(ctx, createCmd, createParams); err != nil {
 		return nil, "", fmt.Errorf("agent.%s create: %w", engine, err)
 	}

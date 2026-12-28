@@ -18,11 +18,13 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/textcut"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsparent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
@@ -49,6 +51,9 @@ type Reconciler struct {
 	users      repository.UserRepository
 	dnsZones   repository.DNSZoneRepository
 	dnsRecords repository.DNSRecordRepository
+	// dnsParentLocks serialises, per target zone id, a parent zone's push with
+	// the children it takes over and with a child's own push (GH #2846).
+	dnsParentLocks sync.Map
 	// dnsTemplates (GH #1627) seeds a custom template's records into a fresh
 	// zone at bootstrap. nil-safe — an unwired panel just skips the seed.
 	dnsTemplates   repository.DNSTemplateRepository
@@ -286,6 +291,11 @@ type Reconciler struct {
 	pythonApps repository.PythonAppRepository
 	// dbUsers: the database accounts a suspension locks (suspension_holds.go).
 	dbUsers repository.DatabaseUserRepository
+
+	// dbQuotaGrants/dbQuotaUsers: the panel grant rows a DB-quota restore
+	// sends the agent (WithDBQuotaGrants).
+	dbQuotaGrants repository.DatabaseUserGrantRepository
+	dbQuotaUsers  repository.DatabaseUserRepository
 	// composerRuns holds the composer_runs repository (GH #2276, ADR-0176).
 	composerRuns repository.ComposerRunRepository
 	// gitDeployments holds the domain_git_deployments repository (GH #2277,
@@ -313,6 +323,10 @@ type Reconciler struct {
 	// Cleared on process restart, so a `jabali update` re-converges every
 	// installed app's snippet exactly once.
 	logrotateEnsured sync.Map
+	// sshKeysRefusal remembers, per user, the last authorized_keys refusal the
+	// agent reported (oversize or non-regular file) so the every-tick pass warns
+	// once per distinct refusal instead of on every tick. Cleared on success.
+	sshKeysRefusal sync.Map
 	// logScanned tracks docker apps whose log dirs the reconciler has scanned
 	// for unmanaged/oversized growth this panel-api lifetime (JAB-121 phase 3).
 	logScanned sync.Map
@@ -336,6 +350,13 @@ type Reconciler struct {
 	webmailBrandingSentKey   string
 	webmailBrandingRetryAt   time.Time
 	webmailBrandingAfterFunc func(time.Duration, func())
+	// webmailBrandingNoticed holds the notices already sent while their
+	// cause lasts ("user:<id>", "admin"), webmailBrandingRefused whether the
+	// agent refused the last send as too large; webmailBrandingPublish
+	// (tests) replaces the notification queue.
+	webmailBrandingNoticed map[string]bool
+	webmailBrandingRefused bool
+	webmailBrandingPublish func(context.Context, notifications.Envelope) error
 	// M18 — hosting packages + per-user overrides + /home mount path.
 	packages       repository.PackageRepository
 	limitOverrides repository.UserLimitOverrideRepository
@@ -382,6 +403,12 @@ type Reconciler struct {
 	// feature regardless of server_settings toggle.
 	bwDaily           repository.BWDailyRepository
 	notificationQueue *notifications.Queue
+	// rewriteNotified holds the domain ids whose owner was already told a
+	// rewrite rule is not applied; see tenantRuleDirectives.
+	rewriteNotifyMu sync.Mutex
+	rewriteNotified map[string]struct{}
+	// rewriteNotifySink replaces the notification queue (tests).
+	rewriteNotifySink func(ctx context.Context, env notifications.Envelope)
 	// M28 — operator-editable page templates. Used only to pipe the
 	// domain_default_index body into the agent's domain.create call
 	// so a fresh docroot gets the customised welcome page rather than
@@ -439,6 +466,10 @@ type Reconciler struct {
 	// periodic background check. Nil disables the poll tick.
 	updateState    repository.UpdateStateRepository
 	lastUpdatePoll time.Time
+	// lastGroupSweep gates reconcileGroupSweep; groupSweepNow is its clock
+	// (nil = time.Now), a seam for tests.
+	lastGroupSweep time.Time
+	groupSweepNow  func() time.Time
 	// M6.6 — per-domain mail TLS. Nil = phase skipped.
 	mailCerts repository.MailCertificateRepository
 	// M34 — per-user PHP-FPM egress firewall. Renders
@@ -450,7 +481,10 @@ type Reconciler struct {
 	// pingAccess lists the users whose package allows ping (GH #1798).
 	pingAccess repository.PingAccessRepository
 	// dbGrantEscape enables the legacy MariaDB grant conversion pass.
-	dbGrantEscape  bool
+	dbGrantEscape bool
+	// dbConnLimits reads the rows the per-account database connection limits
+	// come from. nil disables the pass.
+	dbConnLimits   repository.DBConnLimitRepository
 	appsecOperator *appsecops.Deps
 	// pgPublicAccess lists the panel's Postgres database grants for the
 	// PUBLIC access pass. nil disables the pass.
@@ -543,6 +577,10 @@ type Reconciler struct {
 	// can run at the same time.
 	mergedPoolMu    sync.Mutex
 	mergedPoolSlugs map[string]string
+
+	// mtaStsCertPaths: domain ID -> the certificate path the MTA-STS site was
+	// last rendered with by this process (see mtaStsCertMoved).
+	mtaStsCertPaths sync.Map
 }
 
 // WithPanelCertificate injects the M32 panel-cert repo + routability
@@ -1312,6 +1350,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// MariaDB grants written before db_user.grant escaped `_` cover sibling
 	// tenants' databases. Converted once, then re-checked hourly.
 	r.reconcileDBGrantEscape(ctx)
+	// One tenant database account must not hold every connection: each gets
+	// a per-account limit. Payload-gated, re-checked every 15 minutes.
+	r.reconcileDBConnLimits(ctx)
 	r.reconcileAppSecOperator(ctx)
 	// Postgres databases created before the panel revoked PUBLIC's CONNECT
 	// let any tenant role connect. Converted once, then re-checked hourly.
@@ -1562,6 +1603,8 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	r.reconcileAcmeSharedCerts(ctx)
 
 	r.reconcileSSHKeysForAllUsers(ctx)
+	// #430: hosting accounts stay out of the web server group (15-minute gate).
+	r.reconcileGroupSweep(ctx)
 	// Reconcile SSH keys: sync authorized_keys files for all users.
 
 	// M18: per-user resource limits + per-domain nginx rate limits.
@@ -1901,6 +1944,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			}
 			continue
 		}
+		if r.skipSystemSlugUser(user) {
+			continue
+		}
 
 		// Ensure per-user slice and FPM drop-ins exist (idempotent via agent)
 		if user.Username != nil && *user.Username != "" {
@@ -2011,6 +2057,9 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []
 	for i := range allUsers {
 		user := &allUsers[i]
 		if user.Username == nil || *user.Username == "" || user.IsAdmin {
+			continue
+		}
+		if r.skipSystemSlugUser(user) {
 			continue
 		}
 		pools, err := r.phpPools.ListByUserID(ctx, user.ID)
@@ -2313,6 +2362,11 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	username := *user.Username
+	if r.skipSystemSlugUser(user) {
+		errMsg := "the account name is a server pool name"
+		r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+		return
+	}
 
 	// Slug + socket for this pool (GH #329). The default pool keeps the legacy
 	// slug==username / /run/php/jabali-<user> socket; a versioned pool gets its
@@ -2353,7 +2407,7 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 	// pool with no overrides. A nil repo (unwired) leaves the keys off, which
 	// the agent treats as "no overrides" — matching the prior behaviour.
 	if r.phpPoolIniOverrides != nil {
-		overrides, oerr := r.phpPoolIniOverrides.ListByPool(ctx, pool.ID)
+		overrides, oerr := phppoolops.ListEffective(ctx, r.phpPoolIniOverrides, pool.ID)
 		if oerr != nil {
 			errMsg := fmt.Sprintf("list ini overrides: %v", oerr)
 			r.log.Error("failed to list PHP pool ini overrides", "pool_id", pool.ID, "err", oerr)
@@ -2936,10 +2990,18 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// raw-directive surface. They render into the same server block as the
 	// admin directives and the safe options.
 	if domain.NginxTenantDirectives != nil && *domain.NginxTenantDirectives != "" {
-		if cust != "" && !strings.HasSuffix(cust, "\n") {
-			cust += "\n"
+		// Re-read the stored text and render it in canonical form; a row
+		// that no longer passes (written before the stricter reader) adds
+		// nothing, so no tenant text reaches the vhost unchecked.
+		canon, err := nginxrules.CanonicalTenantDirectives(*domain.NginxTenantDirectives)
+		if err != nil {
+			r.log.Error("tenant nginx directives not rendered", "domain", domain.Name, "reason", err.Error())
+		} else if canon != "" {
+			if cust != "" && !strings.HasSuffix(cust, "\n") {
+				cust += "\n"
+			}
+			cust += canon
 		}
-		cust += *domain.NginxTenantDirectives
 	}
 	params["custom_directives"] = cust
 
@@ -2954,7 +3016,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	params["path_info"] = domain.NginxSafeOptions.PathInfo
 
 	params["redirect_directives"] = redirects.Compile(domain)
-	params["rule_directives"] = nginxrules.Compile(domain)
+	params["rule_directives"] = r.tenantRuleDirectives(ctx, domain, user)
 	// GH #1999: the front_controller rule changes the fallback of the vhost's
 	// own `location /`, so it travels as its own param. "" keeps the default.
 	params["php_fallback"] = nginxrules.FrontController(domain)
@@ -3550,6 +3612,42 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 		return
 	}
 
+	// GH #2846: where this zone's records are published. A subdomain may ride
+	// in its parent's push, and a parent's push carries its children. A read
+	// that fails leaves everything as it is: pushing without knowing the
+	// children would drop a child that lives only in this zone.
+	deps := r.parentDeps()
+	dec, err := dnsparent.Decide(ctx, deps, domain)
+	if err != nil {
+		r.log.Error("dns parent-zone decision failed; zone left as it is", "zone", zone.Name, "err", err)
+		return
+	}
+	unlock := r.lockZone(r.parentLockKey(zone, dec))
+	defer unlock()
+	// A zone taken over while this pass waited for the lock is not pushed.
+	fresh, ferr := r.dnsZones.FindByDomainID(ctx, domain.ID)
+	if ferr != nil {
+		r.log.Error("dns zone re-read failed; zone left as it is", "zone", zone.Name, "err", ferr)
+		return
+	}
+	zone.PublishedInZoneID = fresh.PublishedInZoneID
+	if zone.PublishedInZoneID != nil && dec.Status == dnsparent.StatusMerged {
+		// Its records ride in the parent's push. Ask for the parent's pass so
+		// an edit goes live now; the parent's pass never schedules children.
+		r.Schedule(dec.TargetDomain.ID)
+		r.removeMergedOwnZone(ctx, zone, dec)
+		return
+	}
+	compiled, kids, err := dnsparent.MergeChildren(ctx, deps, zone, compiled, srv)
+	if err != nil {
+		r.log.Error("dns merge of subdomains failed; zone left as it is", "zone", zone.Name, "err", err)
+		return
+	}
+	// Un-merge: the zone's own PowerDNS zone comes back BEFORE the parent
+	// drops it, so none of its names goes unanswered. The ledger may hold the
+	// hash of an earlier push, so the push is forced.
+	unmerge := zone.PublishedInZoneID != nil
+
 	// Gate the whole push on a content compare. Unconditionally stamping the
 	// serial and pushing meant EVERY enabled domain, EVERY tick: one
 	// dns_zones UPDATE, plus an agent RPC that DELETEs and re-INSERTs every
@@ -3561,8 +3659,9 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	// PhaseDNSZone.AuditInterval, so out-of-band pdns drift is still corrected.
 	now := time.Now().UTC()
 	hash := desiredDNSZoneHash(compiled, allowAXFR, alsoNotify)
-	d := r.phaseDecide(ctx, PhaseDNSZone, zone.ID, hash, now, false)
+	d := r.phaseDecide(ctx, PhaseDNSZone, zone.ID, hash, now, unmerge)
 	if d == decisionSkip {
+		r.takeOverChildren(ctx, zone, kids)
 		return
 	}
 
@@ -3606,6 +3705,15 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	}
 	r.phaseApplied(ctx, PhaseDNSZone, zone.ID, hash, now, d)
 	r.recordDNSZonePush(ctx, zone, &now, nil)
+	if unmerge {
+		// The own zone is live again; the parent drops this zone on its next
+		// tick. A failed write is retried by the next forced push.
+		if err := r.dnsZones.SetPublishedIn(ctx, zone.ID, nil); err != nil {
+			r.log.Error("dns zone: clear published-in failed", "zone", zone.Name, "err", err)
+		}
+		return
+	}
+	r.takeOverChildren(ctx, zone, kids)
 }
 
 // linuxUserFromEmail derives the Linux username from an email address.
@@ -3845,6 +3953,11 @@ func (r *Reconciler) reconcileSSLForDomain(ctx context.Context, domain *models.D
 	// treated as 'le' so behaviour is unchanged until the backfill runs.
 	switch domain.SSLMode {
 	case models.SSLModeNone:
+		// The MTA-STS site names this domain's certificate: take it down
+		// before the certificate goes, or nginx fails to load it.
+		if !r.disableMTAStsBeforeCertLoss(ctx, domain, cert != nil && cert.Status != models.SSLStatusRevoked) {
+			break
+		}
 		// No certificate: drop any cert so createDomainOnAgent stops
 		// emitting the :443 block. Revoke at LE for issued certs; for
 		// self-signed/custom/pending just clear the row.
@@ -5104,4 +5217,17 @@ func (r *Reconciler) sweepAgentSites(ctx context.Context, agentSites map[string]
 		}
 	}
 	r.reportOrphanSites(orphanSites)
+}
+
+// skipSystemSlugUser reports whether the account's name is a system FPM pool
+// slug (e.g. "pma"). Such an account gets no pool, slice or apply: the call
+// would write the system pool's own unit, drop-in and files. One ERROR line
+// per pass, no retry and no file change.
+func (r *Reconciler) skipSystemSlugUser(user *models.User) bool {
+	if user.Username == nil || !accountguard.IsSystemFPMSlug(*user.Username) {
+		return false
+	}
+	r.log.Error("account name is a system PHP pool name; skipping pool provisioning",
+		"user_id", user.ID, "username", *user.Username)
+	return true
 }

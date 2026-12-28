@@ -22,6 +22,7 @@ type fakeDNS struct {
 	a          map[string]string
 	wildcard   map[string]string
 	challenges map[string]string
+	removeErr  error
 }
 
 func newFakeDNS() *fakeDNS {
@@ -54,6 +55,9 @@ func (f *fakeDNS) ClearChallenge(_ context.Context, label string) error {
 func (f *fakeDNS) RemoveLabel(_ context.Context, label string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	delete(f.a, label)
 	delete(f.wildcard, label)
 	delete(f.challenges, label)
@@ -64,6 +68,7 @@ type fakeMailer struct {
 	mu    sync.Mutex
 	codes map[string]string // email -> last code
 	fail  bool
+	sent  int
 }
 
 func (m *fakeMailer) SendCode(email, code string) error {
@@ -76,6 +81,7 @@ func (m *fakeMailer) SendCode(email, code string) error {
 		m.codes = map[string]string{}
 	}
 	m.codes[email] = code
+	m.sent++
 	return nil
 }
 
@@ -219,6 +225,27 @@ func TestReleaseRevokesAndBlocksToken(t *testing.T) {
 	}
 }
 
+func TestReleaseDNSFailureLeavesLabelLiveForRetry(t *testing.T) {
+	a, dns, mailer := newTestAPI(t)
+	label, token := registerAndClaim(t, a, mailer, "retry-release@example.com", "45.79.1.9")
+	dns.removeErr = context.DeadlineExceeded
+	w, out := call(t, a.Routes(), "/v1/release", "45.79.1.9", TokenRequest{Token: token})
+	if w.Code != http.StatusInternalServerError || out["error"] != "dns_failed" {
+		t.Fatalf("release failure: HTTP %d %v, want retryable dns_failed", w.Code, out)
+	}
+	if _, err := a.Store.LabelByToken(token); err != nil {
+		t.Fatalf("label was revoked despite DNS failure: %v", err)
+	}
+	dns.removeErr = nil
+	w, _ = call(t, a.Routes(), "/v1/release", "45.79.1.9", TokenRequest{Token: token})
+	if w.Code != http.StatusOK {
+		t.Fatalf("release retry: HTTP %d %s", w.Code, w.Body.String())
+	}
+	if _, err := a.Store.LabelByToken(token); err != ErrLabelRevoked {
+		t.Fatalf("label %s not revoked after successful retry: %v", label, err)
+	}
+}
+
 func TestHeartbeatDetectsIPMove(t *testing.T) {
 	a, _, mailer := newTestAPI(t)
 	_, token := registerAndClaim(t, a, mailer, "mv@example.com", "45.79.1.9")
@@ -272,6 +299,9 @@ func TestEmailLabelCap(t *testing.T) {
 	// per-minute and tested separately); claim from a distinct IP each time.
 	seed := func() {
 		t.Helper()
+		if _, err := a.Store.db.Exec(`DELETE FROM email_code_issue_limits WHERE email = 'cap@example.com'`); err != nil {
+			t.Fatal(err)
+		}
 		if err := a.Store.PutCode("cap@example.com", "111111"); err != nil {
 			t.Fatal(err)
 		}

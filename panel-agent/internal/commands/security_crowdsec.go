@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -942,7 +943,13 @@ func csAppSecGeoblockSetHandler(ctx context.Context, params json.RawMessage) (an
 	appsecConfigMu.Lock()
 	defer appsecConfigMu.Unlock()
 	body := renderAppSecGeoblockRule(p.Mode, cleaned)
-	if err := os.MkdirAll("/etc/crowdsec/appsec-configs", 0o755); err != nil {
+	// The bytes now on disk, to put back when the reload fails.
+	prev, rerr := os.ReadFile(appsecRulePath)
+	had := rerr == nil
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return nil, csInternal("read appsec config", rerr)
+	}
+	if err := os.MkdirAll(filepath.Dir(appsecRulePath), 0o755); err != nil {
 		return nil, csInternal("mkdir appsec-configs", err)
 	}
 	// Best-effort cleanup of pre-M27-fix path. Safe to leave if absent.
@@ -955,9 +962,32 @@ func csAppSecGeoblockSetHandler(ctx context.Context, params json.RawMessage) (an
 		return nil, csInternal("rename appsec rule", err)
 	}
 	if err := reloadCrowdsec(ctx); err != nil {
-		return nil, err
+		// The call fails, so the panel keeps the old setting. Put the old file
+		// back, then queue one more reload on a fresh context: a reload job
+		// still running from this call must end up loading the old file, not
+		// the new one (GH #2982).
+		if rerr := restoreGeoblockFile(prev, had); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+		qctx, qcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer qcancel()
+		_ = execCommandContext(qctx, "systemctl", "reload", "--no-block", "crowdsec").Run()
+		watchAppsecAfterReload()
+		return nil, csInternal("crowdsec reload failed, nothing applied", err)
 	}
 	return csAppSecGeoblockGetResponse{Mode: p.Mode, Countries: cleaned}, nil
+}
+
+// restoreGeoblockFile puts jabali-appsec.yaml back as it was before the call:
+// its old bytes, or absent when there was no file.
+func restoreGeoblockFile(prev []byte, had bool) error {
+	if had {
+		return writeAppsecFile(appsecRulePath, string(prev))
+	}
+	if err := os.Remove(appsecRulePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", appsecRulePath, err)
+	}
+	return nil
 }
 
 // reloadCrowdsec asks crowdsec to re-read its config. SIGHUP re-reads rules

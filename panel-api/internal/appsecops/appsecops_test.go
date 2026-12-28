@@ -256,7 +256,7 @@ func TestLoginGate_BothWritersRenderTheSameFile(t *testing.T) {
 	for _, r := range rows {
 		list = append(list, ExclusionOf(r))
 	}
-	local := appseccfg.RenderOperatorBeforeFile(list, nil)
+	local := appseccfg.RenderOperatorBeforeFile(list, nil, appseccfg.LocalVhostNames())
 
 	raw, err := json.Marshal(appseccfg.NewOperatorApplyParams(list, nil))
 	if err != nil {
@@ -266,7 +266,7 @@ func TestLoginGate_BothWritersRenderTheSameFile(t *testing.T) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if agent := appseccfg.RenderOperatorBeforeFile(p.AllExclusions(), p.HostModes); agent != local {
+	if agent := appseccfg.RenderOperatorBeforeFile(p.AllExclusions(), p.HostModes, appseccfg.LocalVhostNames()); agent != local {
 		t.Fatalf("writers differ:\nrender-config:\n%s\nagent:\n%s", local, agent)
 	}
 	if !strings.Contains(local, "ctl:ruleRemoveById=941100") || !strings.Contains(local, "REQUEST_COOKIES_NAMES") {

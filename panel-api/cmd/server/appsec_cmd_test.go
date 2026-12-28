@@ -113,7 +113,7 @@ func TestReconcileCRSBeforeFiles(t *testing.T) {
 			t.Error("operator content leaked into the built-in file")
 		}
 		gotOperator, _ := os.ReadFile(operator)
-		if string(gotOperator) != appseccfg.RenderOperatorBeforeFile(sample, nil) {
+		if string(gotOperator) != appseccfg.RenderOperatorBeforeFile(sample, nil, appseccfg.LocalVhostNames()) {
 			t.Error("operator file does not match RenderOperatorBeforeFile")
 		}
 
@@ -133,7 +133,7 @@ func TestReconcileCRSBeforeFiles(t *testing.T) {
 		if err := os.WriteFile(builtin, []byte(appseccfg.CRSPluginBefore()), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(operator, []byte(appseccfg.RenderOperatorBeforeFile(sample, nil)), 0o644); err != nil {
+		if err := os.WriteFile(operator, []byte(appseccfg.RenderOperatorBeforeFile(sample, nil, appseccfg.LocalVhostNames())), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -158,7 +158,7 @@ func TestReconcileCRSBeforeFiles(t *testing.T) {
 		if err := os.WriteFile(builtin, []byte(appseccfg.CRSPluginBefore()), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		want := appseccfg.RenderOperatorBeforeFile(sample, nil)
+		want := appseccfg.RenderOperatorBeforeFile(sample, nil, appseccfg.LocalVhostNames())
 		if err := os.WriteFile(operator, []byte(want), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestReconcileCRSBeforeFiles(t *testing.T) {
 		dir := t.TempDir()
 		builtin := filepath.Join(dir, "jabali-before.conf")
 		operator := filepath.Join(dir, "jabali-operator-before.conf")
-		combined := appseccfg.CRSPluginBefore() + appseccfg.RenderExclusions(sample)
+		combined := appseccfg.CRSPluginBefore() + appseccfg.RenderExclusions(sample, appseccfg.LocalVhostNames())
 		if err := os.WriteFile(builtin, []byte(combined), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestReconcileCRSBeforeFiles(t *testing.T) {
 			t.Error("combined file was not reduced to built-ins-only")
 		}
 		gotOperator, _ := os.ReadFile(operator)
-		if string(gotOperator) != appseccfg.RenderOperatorBeforeFile(sample, nil) {
+		if string(gotOperator) != appseccfg.RenderOperatorBeforeFile(sample, nil, appseccfg.LocalVhostNames()) {
 			t.Error("operator exclusions were not split into their own file")
 		}
 	})

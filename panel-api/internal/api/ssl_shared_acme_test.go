@@ -27,6 +27,15 @@ func (r *acmeTestDomainRepo) FindByID(_ context.Context, id string) (*models.Dom
 	return nil, repository.ErrNotFound
 }
 
+func (r *acmeTestDomainRepo) FindByName(_ context.Context, name string) (*models.Domain, error) {
+	for _, d := range r.byID {
+		if d.Name == name {
+			return d, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
 type acmeTestZoneRepo struct {
 	repository.DNSZoneRepository
 	byDomainID map[string]*models.DNSZone
@@ -91,6 +100,21 @@ func TestRequestAcmeSharedCert_CreatesPendingRow(t *testing.T) {
 	require.NotNil(t, row.SANs)
 	require.NoError(t, json.Unmarshal([]byte(*row.SANs), &sans))
 	require.Equal(t, []string{"example.com", "*.example.com"}, sans)
+}
+
+// A domain already named wildcard.<zone> would share the new certificate's
+// lineage files: the request is refused and no row is stored.
+func TestRequestAcmeSharedCert_RefusedWhenDomainHoldsLineageName(t *testing.T) {
+	shared := &fakeSharedRepo{}
+	zones := &acmeTestZoneRepo{byDomainID: map[string]*models.DNSZone{
+		"D1": {ID: "Z1", DomainID: "D1", Name: "example.com", IsEnabled: true},
+	}}
+	h := acmeTestHandler(zones, shared)
+	h.cfg.Domains.(*acmeTestDomainRepo).byID["D2"] = &models.Domain{ID: "D2", Name: "wildcard.example.com", UserID: "U9"}
+	w := postAcme(t, h, `{"domain_id":"D1"}`)
+
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	require.Empty(t, shared.created)
 }
 
 func TestRequestAcmeSharedCert_RefusesForeignZone(t *testing.T) {

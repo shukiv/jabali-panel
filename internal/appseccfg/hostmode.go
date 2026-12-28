@@ -103,11 +103,11 @@ func ValidateHostMode(m HostMode) error {
 }
 
 // RenderHostModes emits the operator-managed host-mode section of the
-// before-plugin. Deterministic (sorted by host) so an unchanged set renders
+// before-plugin. vhostNames is Opts.VhostNames (nil = the host's own name). Deterministic (sorted by host) so an unchanged set renders
 // byte-identically and the write-on-diff reconcile stays quiet. Invalid entries
 // render as SKIPPED comments — the breadcrumb an operator needs to see WHY a mode
 // did not take effect, rather than debug the wrong thing.
-func RenderHostModes(list []HostMode) string {
+func RenderHostModes(list []HostMode, vhostNames map[string][]string) string {
 	if len(list) == 0 {
 		return ""
 	}
@@ -147,8 +147,10 @@ func RenderHostModes(list []HostMode) string {
 		for _, rid := range hostModeBlockingRuleIDs {
 			fmt.Fprintf(&ctl, ",ctl:ruleRemoveById=%s", rid)
 		}
-		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:1,pass,nolog%s\"\n",
-			host, id, ctl.String())
+		// The second link requires the server block that serves the request to
+		// be one that lists this host: the Host header alone is client-chosen.
+		fmt.Fprintf(&b, "SecRule REQUEST_HEADERS:Host \"@streq %s\" \"id:%d,phase:1,pass,nolog,chain\"\n", host, id)
+		fmt.Fprintf(&b, "    %s\n", vhostSeclangLink(vhostSet(host, vhostNames), "t:none"+ctl.String()))
 		id++
 		rendered++
 	}

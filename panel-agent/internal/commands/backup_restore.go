@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dbreserve"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
@@ -269,6 +270,45 @@ type backupRestoreParams struct {
 	// (recon mode). Default true → home+db are applied onto the live
 	// system before the call returns.
 	ApplyStaged *bool `json:"apply_staged,omitempty"`
+	// FTPPasswords: in mode=upload, stage the file's FTP subaccount passwords
+	// (stageUploadedFtpPasswords). The caller sets it only for an account this
+	// restore created. Ignored in any other mode.
+	FTPPasswords bool `json:"ftp_passwords,omitempty"`
+	// The confinement params of backup.restore_from_tar (mode, allowed_*,
+	// foreign_*, owned_*, keep_existing, skip_postgres) are read by
+	// restoreEnforcementFromParams, so the field list lives in one place.
+	// Absent: this server's own disaster recovery, unconfined.
+}
+
+// restoreEnforcementFromParams reads the confinement params of raw: the same
+// ones backup.restore_from_tar takes. None is this server's own disaster
+// recovery. mode=upload confines a repository another server built, such as a
+// Jabali-to-Jabali migration, like an uploaded backup file; any other mode is
+// refused (tenant restores go through backup.restore_from_tar).
+func restoreEnforcementFromParams(raw json.RawMessage, targetUsername string) (restoreEnforcement, error) {
+	var cp backupRestoreFromTarParams
+	if err := json.Unmarshal(raw, &cp); err != nil {
+		return restoreEnforcement{}, bkInvalidArg("malformed JSON body")
+	}
+	enf := cp.enforcement()
+	switch {
+	case enf.Mode == "":
+		if enf.AllowedDBNames != nil || enf.AllowedMailDomains != nil || enf.ForeignDBNames != nil ||
+			enf.OwnedDockerSlugs != nil || enf.ForeignDockerSlugs != nil {
+			return restoreEnforcement{}, bkInvalidArg("confinement lists need mode=upload")
+		}
+	case enf.upload():
+		if targetUsername == "" {
+			return restoreEnforcement{}, bkInvalidArg("mode=upload requires target_username")
+		}
+		if enf.AllowedDBNames == nil || enf.ForeignDBNames == nil || enf.AllowedMailDomains == nil ||
+			enf.OwnedDockerSlugs == nil || enf.ForeignDockerSlugs == nil {
+			return restoreEnforcement{}, bkInvalidArg("mode=upload requires allowed_db_names, foreign_db_names, allowed_mail_domains, owned_docker_slugs and foreign_docker_slugs (may be empty, not null)")
+		}
+	default:
+		return restoreEnforcement{}, bkInvalidArg("mode must be empty or upload")
+	}
+	return enf, nil
 }
 
 type backupRestoreResult struct {
@@ -295,6 +335,26 @@ type backupRestoreResult struct {
 	// RestoredPostgresDBs are the PostgreSQL databases the restore loaded
 	// (GH #1993); the panel grants each database user it has on them again.
 	RestoredPostgresDBs []string `json:"restored_postgres_databases"`
+	// UploadConfinementEnforced echoes that the restore ran in mode=upload.
+	// A caller that asked for it refuses a reply without it.
+	UploadConfinementEnforced bool `json:"upload_confinement_enforced"`
+	// The upload-mode claims (uploadClaimsReply), the same keys
+	// backup.restore_from_tar returns. Nil, and so absent from the reply, in
+	// any other mode.
+	*uploadClaimsReply
+}
+
+// newBackupRestoreResult starts the reply of a restore under enf. Only an
+// upload-mode restore carries the claims, each of its lists present even when
+// empty: a reply without them is an agent that predates them.
+func newBackupRestoreResult(jobID string, user backup.ManifestUser, enf restoreEnforcement) backupRestoreResult {
+	out := backupRestoreResult{JobID: jobID, User: user, UploadConfinementEnforced: enf.upload()}
+	if enf.upload() {
+		out.uploadClaimsReply = &uploadClaimsReply{
+			ArchiveMariaDBs: []string{}, ArchivePostgresDBs: []string{}, FTPPasswordsStaged: []string{},
+		}
+	}
+	return out
 }
 
 type backupRestoreStage struct {
@@ -322,8 +382,13 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	// destination path join, neither of which is containment-checked
 	// downstream. Validate the shape here, next to the ulid check, matching
 	// what every other backup handler does.
-	if req.TargetUsername != "" && !backupUsernameRE.MatchString(req.TargetUsername) {
-		return nil, bkInvalidArg("target_username must match ^[a-z][a-z0-9_-]{0,31}$")
+	if req.TargetUsername != "" && !agentwire.IsAccountUsername(req.TargetUsername) {
+		return nil, bkInvalidArg("target_username must match ^[a-z_][a-z0-9_-]{0,31}$")
+	}
+
+	enf, eerr := restoreEnforcementFromParams(raw, req.TargetUsername)
+	if eerr != nil {
+		return nil, eerr
 	}
 
 	if err := ensureRestoreStaging(); err != nil {
@@ -362,7 +427,7 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 		return nil, bkInternal("parse manifest", err)
 	}
 
-	out := backupRestoreResult{JobID: req.JobID, User: manifest.User}
+	out := newBackupRestoreResult(req.JobID, manifest.User, enf)
 
 	// Pull the metadata.json bytes from the stage=meta snapshot up
 	// front so the CLI can apply panel_state rows even when the live
@@ -422,19 +487,33 @@ func backupRestoreHandler(ctx context.Context, raw json.RawMessage) (any, error)
 	if req.ApplyStaged != nil {
 		apply = *req.ApplyStaged
 	}
+	if enf.upload() {
+		enf.DBPrefix = req.TargetUsername + "_"
+		enf.ServerLevelDockerSlugs, enf.DockerMetadataMissing = serverLevelDockerSlugs(out.Metadata)
+		enf.Claims = &restoreClaims{}
+	}
 	if apply {
 		stagingRoot := filepath.Join(restoreStagingRoot(), req.JobID)
-		applied, warnings, pgDBs := applyAccountRestoreReporting(ctx, stagingRoot, req.TargetUsername, manifest.User, manifest.Stages, out.Stages, restoreEnforcement{})
+		applied, warnings, pgDBs := applyAccountRestoreReporting(ctx, stagingRoot, req.TargetUsername, manifest.User, manifest.Stages, out.Stages, enf)
 		out.RestoredPostgresDBs = pgDBs
 		out.Applied = applied
 		out.Warnings = warnings
+		if enf.upload() {
+			out.setClaims(enf.Claims)
+		}
 		// GH #1361: stage each FTP subaccount's captured /etc/shadow hash for
 		// the reconciler to apply when it recreates the account from the
 		// restored row (panel-side applyRestoreMetadata rebuilds the row after
 		// this call returns, so the files sit waiting — never a race). A bad
 		// row is skipped with a warning; the account still restores, it just
 		// needs a password reset.
-		if len(out.Metadata) > 0 {
+		if enf.upload() {
+			// An uploaded file's FTP passwords: only the ones of this account's
+			// own new subaccounts, and only when this restore created it.
+			if req.FTPPasswords {
+				out.FTPPasswordsStaged, out.Applied, out.Warnings = stageUploadedFtp(out.Metadata, req.TargetUsername, time.Now(), out.Applied, out.Warnings)
+			}
+		} else if len(out.Metadata) > 0 {
 			var meta backup.AccountMetadata
 			if jerr := json.Unmarshal(out.Metadata, &meta); jerr == nil {
 				if staged, skipped := stageFtpRestoreCredentials(&meta, time.Now()); staged > 0 || len(skipped) > 0 {
@@ -524,6 +603,26 @@ func applyAccountRestoreReporting(
 	return applied, warnings, append([]string{}, enf.Report.PostgresDatabases...)
 }
 
+// restoreUIDLimit is the first uid a restore never takes from a manifest:
+// 60000 and up hold nobody and the reserved ranges.
+const restoreUIDLimit = 60000
+
+// restoreUIDFloor is the first uid a restore may take from a manifest: the
+// host's UID_MIN, but never below 1000 (a lowered UID_MIN must not open the
+// system range).
+func restoreUIDFloor() uint32 { return max(readUIDMin(), 1000) }
+
+// restoreSourceUID is the uid useradd should give a recreated account, or 0
+// to let it pick. An upload-mode restore never takes the file's uid (whoever
+// made the file chose it), and no mode takes one outside this server's
+// account range [restoreUIDFloor(), restoreUIDLimit).
+func restoreSourceUID(u backup.ManifestUser, username string, enf restoreEnforcement) uint32 {
+	if enf.upload() || u.Username != username || u.UIDAtSource < restoreUIDFloor() || u.UIDAtSource >= restoreUIDLimit {
+		return 0
+	}
+	return u.UIDAtSource
+}
+
 func applyAccountRestore(
 	ctx context.Context,
 	stagingRoot, username string,
@@ -557,16 +656,28 @@ func applyAccountRestore(
 		// keeps the source UID for traceability; on older snapshots
 		// where UIDAtSource is 0 we let the system pick — the home
 		// stage's chown -R rewrites every file regardless.
+		if aerr := checkNewOSAccountName(ctx, username); aerr != nil {
+			warnings = append(warnings,
+				fmt.Sprintf("apply skipped: account %q not created: %s", username, aerr.Message))
+			return applied, warnings
+		}
 		homeDir := filepath.Join("/home", username)
 		args := []string{
 			"--user-group",
 			"--home-dir", homeDir,
-			"--groups", "www-data",
 			"--shell", "/bin/bash",
 			"--no-create-home", // home dir comes from the home stage rsync
 		}
-		if manifestUser.UIDAtSource != 0 && manifestUser.Username == username {
-			args = append(args, "--uid", strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10))
+		// The manifest comes from an archive that may be an upload: its uid is
+		// used only inside the host's own account range, never a system uid, and
+		// never from an uploaded file.
+		sourceUID := restoreSourceUID(manifestUser, username, enf)
+		if sourceUID != 0 {
+			args = append(args, "--uid", strconv.FormatUint(uint64(sourceUID), 10))
+		} else if src := manifestUser.UIDAtSource; src != 0 && manifestUser.Username == username && !enf.upload() {
+			warnings = append(warnings, fmt.Sprintf(
+				"source uid %d is outside this server's account range (%d-%d): not used, the system picked one",
+				src, restoreUIDFloor(), restoreUIDLimit-1))
 		}
 		args = append(args, username)
 		cmd := execCommandContext(ctx, "useradd", args...)
@@ -576,8 +687,8 @@ func applyAccountRestore(
 			return applied, warnings
 		}
 		uidLabel := "system-picked"
-		if manifestUser.UIDAtSource != 0 {
-			uidLabel = strconv.FormatUint(uint64(manifestUser.UIDAtSource), 10)
+		if sourceUID != 0 {
+			uidLabel = strconv.FormatUint(uint64(sourceUID), 10)
 		}
 		warnings = append(warnings,
 			fmt.Sprintf("system user %q created (uid=%s, DR mode)", username, uidLabel))
@@ -643,6 +754,8 @@ func applyAccountRestore(
 			// re-normalized below regardless (Gitea #462).
 			// Replace mirrors the backup (files added since are removed);
 			// keep-existing only adds the files that aren't there yet.
+			// The mirror writes as the account, never as root
+			// (rsyncIntoHome); --whole-file as a local copy has.
 			copied := true
 			if enf.KeepExisting {
 				if err := addMissingHomeFiles(ctx, src, dst, uid, gid); err != nil {
@@ -651,10 +764,25 @@ func applyAccountRestore(
 					warnings = append(warnings, fmt.Sprintf("home: %v", err))
 					copied = false
 				}
-			} else if err := execCommandContext(ctx, "rsync", "-aH", "--delete", src, dst).Run(); err != nil {
-				warnings = append(warnings, fmt.Sprintf("home: rsync: %v", err))
+			} else if err := readyForAccountCopy(dst, dst, uid, gid); err != nil {
+				warnings = append(warnings, fmt.Sprintf("home: %v", err))
 				putHomeBack()
 				continue
+			} else if out, err := rsyncIntoHome(ctx, uid, gid, []string{"-aH", "--delete", "--whole-file"}, src, dst); err != nil {
+				// Files copied before the stop still get the owner and
+				// docroot group fixes below. A copy stopped on the disk
+				// quota or a stall fails the home stage itself, with the
+				// explanation, so the restore reports partial (or failed).
+				switch msg := copyStopped(ctx, err, out, "restore", "restored"); {
+				case msg != "" && i < len(stageResults):
+					stageResults[i].Status = backup.StageStatusFailed
+					stageResults[i].Error = msg
+				case msg != "":
+					warnings = append(warnings, "home: "+msg)
+				default:
+					warnings = append(warnings, fmt.Sprintf("home: rsync: %v", err))
+				}
+				copied = false
 			}
 			// The user's own copy needs no chown, and the files kept stay
 			// as they are.
@@ -768,6 +896,13 @@ func applyAccountRestore(
 			if !restoreDBNameRe.MatchString(db) {
 				warnings = append(warnings,
 					fmt.Sprintf("db: manifest name %q rejected (not a valid identifier)", db))
+				continue
+			}
+			// A restore never writes this server's own databases, whatever the
+			// mode: the name comes from a manifest another server built.
+			if dbreserve.Database(db) {
+				warnings = append(warnings,
+					fmt.Sprintf("db %q: not restored: it is one of this server's own databases", db))
 				continue
 			}
 			// GH #1408: a tenant self-restore may only load databases the caller
@@ -1045,23 +1180,6 @@ func applyAccountRestore(
 	return applied, warnings
 }
 
-// restoreDocrootGroup re-applies the provisioning convention that the
-// blanket uid:gid home chown clobbers: web docroots are group-owned by
-// www-data so nginx workers (www-data) can read them. Mirrors the
-// <user>:www-data chain domain_create lays down — group flipped to
-// www-data (owner preserved via Lchown uid -1) and the setgid bit set
-// on directories so app-created files keep inheriting the www-data
-// group after the restore (matches domain_create's 2750).
-//
-// SECURITY: this runs as root over a tenant-writable tree
-// (/home/<user>/domains is owned by the tenant). It must NEVER follow a
-// symlink, or a tenant who swaps public_html (or a domain dir) for a
-// symlink to /etc, another user's home, etc. could redirect the group
-// flip outside the docroot. So: os.Lstat (not Stat) at every decision
-// point, refuse symlinked/non-dir paths, and chgrp the tree with an
-// Lchown-based walk (filepath.Walk uses Lstat and does not descend into
-// symlinks; Lchown changes the link's own group, never its target) —
-// the same symlink-safe pattern chownTreeRecursive uses below.
 // stripRestoredCacheBlocks removes the panel-managed JABALI_CACHE_* block from
 // every restored wp-config.php under the user's docroots (GH #621), preserving
 // ownership + mode. Best-effort + symlink-safe; a cross-tenant restore would
@@ -1090,52 +1208,78 @@ func stripRestoredCacheBlocks(username string) int {
 	return n
 }
 
+// restoreDocrootGroup re-applies the provisioning convention that the
+// blanket uid:gid home chown clobbers: web docroots are group-owned by
+// www-data so nginx workers (www-data) can read them. Mirrors the
+// <user>:www-data chain domain_create lays down — group flipped to
+// www-data (owner kept) and the setgid bit set on directories so
+// app-created files keep inheriting the www-data group after the restore
+// (matches domain_create's 2750).
+//
+// SECURITY: this runs as root over a tree the account owns
+// (/home/<user>/domains). It never follows a symlink and never reaches
+// anything by path: domains/ is opened from the home one component at a
+// time with O_NOFOLLOW, each domain and its public_html are opened with
+// O_NOFOLLOW from the open directory above, and every change goes through
+// a descriptor (fsperm walks the docroot the same way). A link in any of
+// those places is skipped.
 func restoreDocrootGroup(username string) error {
-	grp, err := user.LookupGroup("www-data")
-	if err != nil {
-		return fmt.Errorf("lookup group www-data: %w", err)
+	gid := wwwDataGID()
+	if gid < 0 {
+		return fmt.Errorf("lookup group www-data: not found")
 	}
-	gid, err := strconv.Atoi(grp.Gid)
+	home := filepath.Join(restoreHomeRoot, username)
+	domains, err := fsperm.OpenExistingDirUnder(home, filepath.Join(home, "domains"))
 	if err != nil {
-		return fmt.Errorf("www-data gid %q: %w", grp.Gid, err)
-	}
-
-	domainsDir := "/home/" + username + "/domains"
-	fi, err := os.Lstat(domainsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil // user has no domains → nothing to re-group
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return nil // no domains, or a link or a file in its place: nothing to re-group
 		}
 		return err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return nil // refuse a symlinked / non-dir domains path
-	}
+	defer domains.Close()
 	// domains/ itself must be group www-data (g+x for traversal).
-	if err := os.Lchown(domainsDir, -1, gid); err != nil {
-		return fmt.Errorf("lchown %s: %w", domainsDir, err)
+	if err := unix.Fchown(int(domains.Fd()), -1, gid); err != nil {
+		return fmt.Errorf("chgrp %s: %w", domains.Name(), err)
 	}
-
-	entries, err := os.ReadDir(domainsDir)
+	names, err := domains.Readdirnames(-1)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
-			continue // skip symlinks + non-dir entries
+	for _, name := range names {
+		if regroupRace != nil {
+			regroupRace(name)
 		}
-		domDir := filepath.Join(domainsDir, e.Name())
-		pub := filepath.Join(domDir, "public_html")
-		pfi, lerr := os.Lstat(pub)
-		if lerr != nil || pfi.Mode()&os.ModeSymlink != 0 || !pfi.IsDir() {
-			continue // not a real docroot dir (missing or symlinked)
+		if err := regroupDocroot(domains, name, gid); err != nil {
+			return err
 		}
-		if err := os.Lchown(domDir, -1, gid); err != nil {
-			return fmt.Errorf("lchown %s: %w", domDir, err)
-		}
-		if err := fsperm.GroupSetgidTree(pub, gid); err != nil {
-			return fmt.Errorf("chgrp tree %s: %w", pub, err)
-		}
+	}
+	return nil
+}
+
+// regroupRace, when set, runs between listing domains/ and opening a domain
+// in it. Tests change entries there.
+var regroupRace func(name string)
+
+// regroupDocroot gives the domain dir name, in the open domains/, group gid
+// and its public_html group gid + setgid throughout. A domain or a
+// public_html that is a link, a file or gone is skipped.
+func regroupDocroot(domains *os.File, name string, gid int) error {
+	dom, err := unix.Openat(int(domains.Fd()), name, keepHomeDirFlags, 0)
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(dom)
+	pfd, err := unix.Openat(dom, "public_html", keepHomeDirFlags, 0)
+	if err != nil {
+		return nil // not a real docroot dir (missing or a link)
+	}
+	pub := os.NewFile(uintptr(pfd), filepath.Join(domains.Name(), name, "public_html"))
+	defer pub.Close()
+	if err := unix.Fchown(dom, -1, gid); err != nil {
+		return fmt.Errorf("chgrp %s: %w", filepath.Join(domains.Name(), name), err)
+	}
+	if err := fsperm.GroupSetgidDir(pub, gid); err != nil {
+		return fmt.Errorf("chgrp tree %s: %w", pub.Name(), err)
 	}
 	return nil
 }

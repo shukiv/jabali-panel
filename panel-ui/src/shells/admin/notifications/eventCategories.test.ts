@@ -72,6 +72,7 @@ const CATALOG_KINDS = [
   "docker_app.entitlement_stopped",
   "docker_app.disk_quota_stopped",
   "docker_app.removed_from_package",
+  "account.api_tokens.revoked",
   "db.admin.config_apply_failed_unrecoverable",
   "db.admin.config_applied",
   "db.admin.maintenance_finished",
@@ -83,6 +84,7 @@ const CATALOG_KINDS = [
   "automation.domain.created",
   "automation.domain.suspended",
   "automation.domain.unsuspended",
+  "webmail.branding.too_large",
 ];
 
 const CATEGORY_IDS = new Set(EVENT_CATEGORY_ORDER.map((c) => c.id));

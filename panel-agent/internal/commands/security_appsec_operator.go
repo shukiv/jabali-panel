@@ -62,14 +62,25 @@ func appsecOperatorApplyHandler(ctx context.Context, params json.RawMessage) (an
 	all := p.AllExclusions()
 	appsecConfigMu.Lock()
 	defer appsecConfigMu.Unlock()
-	prevBefore, _ := readFileOK(appsecOperatorBeforePath)
+	prevBefore, _, err := snapshotFile(appsecOperatorBeforePath)
+	if err != nil {
+		return nil, csInternal("read operator before-plugin", err)
+	}
+	// Read the AppSec config before the first write too: an unreadable one
+	// must not leave the before-plugin changed.
+	if _, _, err := snapshotFile(appsecRulePath); err != nil {
+		return nil, csInternal("read AppSec config", err)
+	}
 	beforeChanged, err := writeOperatorBeforeFile(appsecOperatorBeforePath,
-		appseccfg.RenderOperatorBeforeFile(all, p.HostModes))
+		appseccfg.RenderOperatorBeforeFile(all, p.HostModes, appseccfg.LocalVhostNames()))
 	if err != nil {
 		return nil, csInternal("write operator before-plugin", err)
 	}
 	appsecChanged, prevAppsec, err := writeAppsecRuleExclusions(appseccfg.RuleNameExclusions(all))
 	if err != nil {
+		if rerr := restoreOperatorFiles(prevBefore, false, nil); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
 		return nil, csInternal("write AppSec config", err)
 	}
 
@@ -137,8 +148,11 @@ func restoreOperatorFiles(prevBefore []byte, appsecChanged bool, prevAppsec []by
 // up and there is nothing to change. prev is the file as it was, for a
 // rollback.
 func writeAppsecRuleExclusions(list []appseccfg.Exclusion) (changed bool, prev []byte, err error) {
-	prev, ok := readFileOK(appsecRulePath)
-	if !ok {
+	prev, had, err := snapshotFile(appsecRulePath)
+	if err != nil {
+		return false, nil, err
+	}
+	if !had {
 		return false, nil, nil
 	}
 	panelHost, _ := appseccfg.PanelHostFromConfig(string(prev))

@@ -9,7 +9,10 @@ import (
 	"testing"
 )
 
-const panelPaths = `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+const panelPathsOnly = `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+
+// The allowlist's paths with the ".." guard inside the scope's parentheses.
+const panelPaths = "(" + panelPathsOnly + " && " + noDotDotGuard + ")"
 
 // The panel is reached as https://<host>:8443/, and the bouncer hands AppSec
 // the Host header as the client sent it, port and all. The scope names the
@@ -64,7 +67,7 @@ func TestRender_InvalidPanelHostSkipsNothing(t *testing.T) {
 		t.Fatalf("the host reached the expression:\n%s", out)
 	}
 	exempt := RenderBotExempt(Opts{PanelHost: `x" || true || "y`})
-	if !strings.Contains(exempt, `req.URL.Path startsWith "/dav/") && false`+"\n") {
+	if !strings.Contains(exempt, noDotDotGuard+") && false\n") {
 		t.Fatalf("want the panel exemption to match nothing:\n%s", exempt)
 	}
 }

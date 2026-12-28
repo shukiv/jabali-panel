@@ -341,3 +341,5 @@ func TestDNSCmd_Tree(t *testing.T) {
 func (m *memDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
 	return nil, nil
 }
+
+func (f *memDNSZoneRepo) SetPublishedIn(context.Context, string, *string) error { return nil }

@@ -28,6 +28,10 @@ func TestWebPushSubscriptionRepository_Upsert(t *testing.T) {
 	mock.ExpectQuery("INSERT INTO `webpush_subscriptions`.*ON DUPLICATE KEY UPDATE").
 		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT .* FROM `webpush_subscriptions` WHERE endpoint = \\?").
+		WillReturnRows(sqlmock.NewRows(webPushSubscriptionCols()).
+			AddRow("01HF000SUB0000000000000001", "01HF000USER0000000000000",
+				"https://fcm.googleapis.com/fcm/send/abc", "pub", "auth", "", time.Now(), nil))
 
 	err := repo.Upsert(context.Background(), &models.WebPushSubscription{
 		ID:       "01HF000SUB0000000000000001",
@@ -37,6 +41,58 @@ func TestWebPushSubscriptionRepository_Upsert(t *testing.T) {
 		Auth:     "secret-placeholder",
 	})
 	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// The conflict branch must never reassign user_id, and a row that ends up
+// owned by someone else is reported as ErrEndpointInUse.
+func TestWebPushSubscriptionRepository_Upsert_NeverMovesRow(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+	repo := NewWebPushSubscriptionRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("INSERT INTO `webpush_subscriptions`.*ON DUPLICATE KEY UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT .* FROM `webpush_subscriptions` WHERE endpoint = \\?").
+		WithArgs("https://fcm.googleapis.com/fcm/send/abc", 1).
+		WillReturnRows(sqlmock.NewRows(webPushSubscriptionCols()).
+			AddRow("01HF000SUB0000000000000001", "01HF000OWNER000000000000",
+				"https://fcm.googleapis.com/fcm/send/abc", "pub", "auth", "", time.Now(), nil))
+
+	err := repo.Upsert(context.Background(), &models.WebPushSubscription{
+		ID:       "01HF000SUB0000000000000002",
+		UserID:   "01HF000USER0000000000000",
+		Endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+		P256dh:   "BK_pubkey_placeholder",
+		Auth:     "secret-placeholder",
+	})
+	require.ErrorIs(t, err, ErrEndpointInUse)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestWebPushSubscriptionRepository_Upsert_UpdateClauseKeepsOwner(t *testing.T) {
+	db, mock, raw := newMockDB(t)
+	defer raw.Close()
+	repo := NewWebPushSubscriptionRepository(db)
+
+	mock.ExpectBegin()
+	// Every refreshed column is guarded by an ownership test; user_id is not
+	// assigned at all.
+	mock.ExpectQuery("ON DUPLICATE KEY UPDATE " +
+		"`p256dh`=IF\\(`user_id` = \\?, VALUES\\(`p256dh`\\), `p256dh`\\),`auth`=IF\\(`user_id` = \\?, VALUES\\(`auth`\\), `auth`\\),`user_agent`=IF\\(`user_id` = \\?, VALUES\\(`user_agent`\\), `user_agent`\\),`last_used_at`=IF\\(`user_id` = \\?, VALUES\\(`last_used_at`\\), `last_used_at`\\) RETURNING").
+		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT .* FROM `webpush_subscriptions` WHERE endpoint = \\?").
+		WillReturnRows(sqlmock.NewRows(webPushSubscriptionCols()).
+			AddRow("01HF000SUB0000000000000001", "01HF000USER0000000000000",
+				"https://fcm.googleapis.com/fcm/send/abc", "pub", "auth", "", time.Now(), nil))
+
+	require.NoError(t, repo.Upsert(context.Background(), &models.WebPushSubscription{
+		ID: "01HF000SUB0000000000000001", UserID: "01HF000USER0000000000000",
+		Endpoint: "https://fcm.googleapis.com/fcm/send/abc", P256dh: "p", Auth: "a",
+	}))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
