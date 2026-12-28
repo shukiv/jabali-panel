@@ -119,3 +119,32 @@ func TestVhostRender_Allowlist_SortedCanonical(t *testing.T) {
 		t.Error("gate regex alternation must be sorted: paged|s")
 	}
 }
+
+// A tracking-only query is served from the clean entry but never stored; the
+// allowlist mode keys allowlisted args, so it stores and has no such rule.
+func TestVhostRender_QueryRequestsAreNotStored(t *testing.T) {
+	const noStore = "fastcgi_no_cache $jabali_skip $jabali_upstream_nocache $http_authorization $jabali_vary_nocache $jabali_qs_nostore;"
+	const trackingIf = "if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }"
+
+	plain := renderQAllowVhost(t, canonicalCacheVhostData())
+	if n := strings.Count(plain, trackingIf); n != 2 {
+		t.Errorf("non-allowlist render: want 2 tracking rules, got %d", n)
+	}
+	if n := strings.Count(plain, noStore); n != 2 {
+		t.Errorf("non-allowlist render: want 2 no_cache lines with the variable, got %d", n)
+	}
+
+	vd := canonicalCacheVhostData()
+	vd.CacheQAllowNames = []string{"page"}
+	vd.CacheQAllowRegex = "^page=[^&]+$"
+	allow := renderQAllowVhost(t, vd)
+	if strings.Contains(allow, trackingIf) {
+		t.Error("allowlist render must not carry the tracking rule")
+	}
+	if n := strings.Count(allow, "set $jabali_qs_nostore 0;"); n != 2 {
+		t.Errorf("allowlist render: want 2 variable defaults, got %d", n)
+	}
+	if n := strings.Count(allow, noStore); n != 2 {
+		t.Errorf("allowlist render: want 2 no_cache lines with the variable, got %d", n)
+	}
+}
