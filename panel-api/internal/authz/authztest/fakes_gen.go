@@ -2541,6 +2541,11 @@ func (f *fakeMalwareQuarantineRepository) Restore(a0 context.Context, a1 string,
 	return
 }
 
+func (f *fakeMalwareQuarantineRepository) SetQuarantined(a0 context.Context, a1 string, a2 string, a3 string, a4 uint64) (r0 error) {
+	f.w.call("MalwareQuarantineRepository", "SetQuarantined", []string{"ctx", "id", "quarantinePath", "sha256", "sizeBytes"}, []any{a0, a1, a2, a3, a4}, []any{&r0})
+	return
+}
+
 type fakeMalwareSettingsRepository struct{ w *World }
 
 var _ repository.MalwareSettingsRepository = (*fakeMalwareSettingsRepository)(nil)

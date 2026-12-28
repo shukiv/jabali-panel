@@ -13843,7 +13843,10 @@ install_malware_stack() {
   cat >/etc/jabali/maldet/conf.maldet.d/00-jabali.conf <<'MALDET_DROPIN'
 # Jabali maldet drop-in — managed by install.sh; do not edit by hand.
 # Rerun jabali update to regenerate.
-quarantine_hits="1"
+# maldet only detects and reports. Jabali's agent moves each reported file to
+# quarantine itself, after checking it is still the same file of the same
+# account.
+quarantine_hits="0"
 quarantine_clean="0"
 email_alert="0"
 # Native YARA scanner (maldet 2.0.1+). Prefers `yr` (YARA-X) when present,
@@ -13881,8 +13884,8 @@ cron_daily_scan="0"
 
 # Post-scan hook — replaces the 5s sessionwatcher polling. Hook receives
 # JSON on stdin (post_scan_hook_format=json) describing the scan result;
-# it parses LMD_SESSION_FILE (TSV: sig\tfilepath\tquarpath) and POSTs to
-# panel-api over the local UDS. sync because a scan run inside a systemd
+# it parses LMD_SESSION_FILE (TSV: sig, filepath, quarpath, ..., hash, ...)
+# and POSTs to panel-api over the local UDS. sync because a scan run inside a systemd
 # unit — this daily timer, and the panel's per-user "Scan now" via
 # systemd-run transient units — ends when maldet exits; systemd then kills
 # leftover processes, so an async hook can die before it POSTs the result.
@@ -13934,6 +13937,10 @@ MALDET_DROPIN
       echo "# JABALI-DROPIN-END"
     } >> "$conf"
     _ok "maldet conf merged with Jabali drop-in"
+    # A running monitor read conf.maldet when it started and re-reads it only
+    # hourly or on a reload (ExecReload: maldet --monitor RELOAD). Reload it
+    # now so a changed drop-in, such as quarantine_hits, applies at once.
+    systemctl try-reload-or-restart jabali-maldet-monitor.service >/dev/null 2>&1 || true
   fi
 
   # Admin-editable YARA rule drop-in — populated via /admin/security/malware/yara.
@@ -13959,8 +13966,8 @@ YARA_EX
   # APT samples.
   #
   # JAB-248: PINNED to a reviewed commit, never a moving branch. These
-  # rules feed a scanner that AUTO-QUARANTINES across every tenant home
-  # (quarantine_hits=1); tracking origin/master meant an upstream
+  # rules feed a scanner whose hits are AUTO-QUARANTINED across every tenant
+  # home; tracking origin/master meant an upstream
   # compromise — or one overbroad rule — reached mass-quarantine on every
   # box within a day, with no Jabali review in the loop. The daily
   # refresh timer now self-heals to this same pinned commit; new rules
@@ -14162,8 +14169,11 @@ MONITOR_UNIT
   #   - stdin (when post_scan_hook_format=json): JSON envelope with
   #     {version, scan_type, scan_id, hits, files, cleaned, quarantined,
   #      scan_start, elapsed, exit_code, engine, path, session_file}
-  # Session TSV columns (verified from files/internals/lmd_quarantine.sh):
-  #     sig\tfilepath\tquarpath  (quarpath is "-" for non-quarantined hits)
+  # Session TSV columns (verified from files/internals/lmd_quarantine.sh,
+  # _batch_record_hits): sig, filepath, quarpath, hit_type, hit_type_label,
+  # hash, size, owner, group, mode, mtime. quarpath is "-" for a hit maldet
+  # did not quarantine, which with quarantine_hits="0" is every hit; hash is
+  # md5 or sha256 hex, or "unknown".
   install -d -m 0750 /etc/jabali/maldet
   cat >/etc/jabali/maldet/post-scan-hook.sh <<'POST_SCAN_HOOK'
 #!/usr/bin/env bash
@@ -14191,21 +14201,9 @@ ENDPOINT="http://localhost/api/v1/admin/security/malware/event"
 # Buffer it before reading TSV rows so we can attach hits[] to the same
 # request body.
 HOOK_JSON=$(cat)
-HITS_JSON="[]"
-
-if [[ -n "${LMD_SESSION_FILE:-}" && -f "${LMD_SESSION_FILE}" ]]; then
-  HITS_JSON=$(awk -F'\t' '
-    BEGIN { print "["; first = 1 }
-    /^[^#]/ {
-      sig = $1; fp = $2; qp = $3
-      gsub(/"/, "\\\"", sig); gsub(/"/, "\\\"", fp); gsub(/"/, "\\\"", qp)
-      if (first) first = 0; else printf ","
-      printf "{\"signature\":\"%s\",\"original_path\":\"%s\",\"quarantine_path\":\"%s\"}",
-        sig, fp, (qp == "-" ? "" : qp)
-    }
-    END { print "]" }
-  ' "${LMD_SESSION_FILE}")
-fi
+[[ -n "${HOOK_JSON}" ]] || HOOK_JSON='{}'
+# Bytes, not characters: file names need not be UTF-8.
+export LC_ALL=C
 
 # Compose the panel-api ingest payload. event_type derives from hits>0;
 # severity stays warn for hits, info for clean scans.
@@ -14216,23 +14214,84 @@ if [[ "${HITS_COUNT}" -gt 0 ]]; then
   EVENT_TYPE="file_hit"
   SEVERITY="warn"
 fi
+OCCURRED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# Wrap into the panel-api ingest envelope. raw_json carries the hook
-# JSON for forensics; hits[] is the parsed TSV.
-PAYLOAD=$(printf '{"source":"maldet","event_type":"%s","severity":"%s","hits":%s,"raw_json":%s,"occurred_at":"%s"}' \
-  "${EVENT_TYPE}" "${SEVERITY}" "${HITS_JSON}" "${HOOK_JSON:-{}}" \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
-
-# POST via curl over UDS. Silent on success; log to journal on HTTP error
-# so the operator can see it via `journalctl -u jabali-maldet-monitor`.
-RESP=$(curl -sS --max-time 10 \
-  --unix-socket "${PANEL_SOCK}" \
-  -X POST "${ENDPOINT}" \
-  -H 'Content-Type: application/json' \
-  --data-raw "${PAYLOAD}" 2>&1) || {
-  printf '{hook} panel-api POST failed: %s\n' "${RESP}" >&2
-  exit 0
+# post HITS: one ingest request. raw_json carries the hook JSON for
+# forensics. The body goes on stdin: a large argument would fail to exec.
+# Silent on success; on an error it logs to the journal (journalctl -u
+# jabali-maldet-monitor, or the scan unit).
+post() {
+  local payload resp
+  payload=$(printf '{"source":"maldet","event_type":"%s","severity":"%s","hits":%s,"raw_json":%s,"occurred_at":"%s"}' \
+    "${EVENT_TYPE}" "${SEVERITY}" "$1" "${HOOK_JSON}" "${OCCURRED_AT}")
+  resp=$(printf '%s' "${payload}" | curl -sS --fail-with-body --max-time 10 \
+    --unix-socket "${PANEL_SOCK}" \
+    -X POST "${ENDPOINT}" \
+    -H 'Content-Type: application/json' \
+    --data-binary @- 2>&1) || printf '{hook} panel-api POST failed: %s\n' "${resp}" >&2
 }
+
+# One JSON object per hit. The panel moves each hit to quarantine from these
+# paths, so every string is escaped as JSON and path_hex carries the path's
+# exact bytes. LMD 2.0.1 session rows have 11 columns: sig, path, quarpath,
+# hit_type, label, hash, size, owner, group, mode, mtime. A path can hold a
+# tab, so the nine columns after it are read from the end of the row; a row
+# with fewer columns is reported with no quarantine path, never trusted.
+hit_lines() {
+  awk -F'\t' '
+    function jesc(s,    out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        out = out ((c in esc) ? esc[c] : c)
+      }
+      return out
+    }
+    function hexs(s,    out, i) {
+      out = ""
+      for (i = 1; i <= length(s); i++) out = out sprintf("%02x", ord[substr(s, i, 1)])
+      return out
+    }
+    BEGIN {
+      for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
+      for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      esc[sprintf("%c", 127)] = "\\u007f"
+      esc["\\"] = "\\\\"
+      esc["\""] = "\\\""
+    }
+    /^[^#]/ {
+      fp = $2; qp = "-"; hash = ""
+      if (NF >= 11) {
+        q = NF - 8
+        for (i = 3; i < q; i++) fp = fp "\t" $i
+        qp = $q; hash = $(NF - 5)
+      }
+      printf "{\"signature\":\"%s\",\"original_path\":\"%s\",\"path_hex\":\"%s\",\"quarantine_path\":\"%s\",\"hash\":\"%s\"}\n",
+        jesc($1), jesc(fp), hexs(fp), (qp == "-" ? "" : jesc(qp)), jesc(hash)
+    }
+  ' "$1"
+}
+
+# Hits go in requests of at most 500 hits and 512 KiB, below panel-api's
+# 1 MiB body limit, so a scan with very many hits is still reported whole.
+chunk=""
+count=0
+sent=0
+if [[ -n "${LMD_SESSION_FILE:-}" && -f "${LMD_SESSION_FILE}" ]]; then
+  while IFS= read -r hit; do
+    if [[ -n "${chunk}" ]] && { [[ ${count} -ge 500 ]] || [[ $(( ${#chunk} + ${#hit} )) -gt 524288 ]]; }; then
+      post "[${chunk}]"
+      sent=1
+      chunk=""
+      count=0
+    fi
+    chunk="${chunk:+${chunk},}${hit}"
+    count=$((count + 1))
+  done < <(hit_lines "${LMD_SESSION_FILE}")
+fi
+if [[ -n "${chunk}" || ${sent} -eq 0 ]]; then
+  post "[${chunk}]"
+fi
 exit 0
 POST_SCAN_HOOK
   # maldet enforces these — root-owned + not world-writable.
@@ -14411,7 +14470,9 @@ Type=oneshot
 # cgroup, scan included (GH #2715). So the scan runs in the foreground.
 # TimeoutStartSec guards a hung scan from blocking every later run; it stays
 # below the daily period, so a slow but healthy scan is never cut.
-ExecStart=/usr/local/maldetect/maldet -r /home 1
+# -co scan_tmpdir_paths= keeps the scan to /home: maldet otherwise adds the
+# shared temp folders (/tmp, /var/tmp, /dev/shm, /var/fcgi_ipc).
+ExecStart=/usr/local/maldetect/maldet -r /home 1 -co scan_tmpdir_paths=
 # maldet exits 2 for a run that found hits (the post-scan hook reports them); 1 = error still fails the unit.
 SuccessExitStatus=2
 TimeoutStartSec=20h
