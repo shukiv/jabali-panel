@@ -67,7 +67,7 @@ else
     local cookie=()
     [[ -n "$2" ]] && cookie=(-H "Cookie: SignonSession=$2")
     curl -s -i --max-time 10 "${cookie[@]}" "http://127.0.0.1:$port/sso.php?$1" \
-      | tr -d '\r' | awk 'NR==1{print "CODE:" $2; next} /^$/{exit} {print "H:" $0}'
+      | tr -d '\r' | awk 'NR==1{print "CODE:" $2; next} /^$/{h=1} !h{print "H:" $0}'
   }
 
   check_logout() { # label query cookie
