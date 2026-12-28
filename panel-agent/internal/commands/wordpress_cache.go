@@ -110,8 +110,9 @@ func wordpressCacheSetHandler(ctx context.Context, raw json.RawMessage) (any, er
 	if !p.Enable {
 		// Disable: drop-ins out, plugin deactivated. Best-effort (a missing
 		// plugin shouldn't fail the disable).
-		_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "jabali-cache", "disable")
-		_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "plugin", "deactivate", "jabali-cache")
+		iso := cachePluginIsolationArgs(ctx, p.OSUser, p.InstallPath)
+		_, _ = wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"jabali-cache", "disable"}, iso)...)
+		_, _ = wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"plugin", "deactivate", "jabali-cache"}, iso)...)
 		_ = setWPConfigCacheConstants(p.InstallPath, "", 0, "", "", "", false, 0, false, 0, 0) // strip the managed block
 		return wordpressCacheSetResult{Ok: true, Enabled: false}, nil
 	}
@@ -204,14 +205,17 @@ func wordpressCacheSetHandler(ctx context.Context, raw json.RawMessage) (any, er
 	// Best-effort: a missing/!active fpm master (e.g. CLI-only install) isn't fatal.
 	gatedPoolMasterVerb(ctx, p.OSUser, "restart")
 
-	// 4. Activate + enable (drop-ins + WP_CACHE), as the tenant.
-	if out, err := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "plugin", "activate", "jabali-cache"); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-			Message: fmt.Sprintf("wp plugin activate: %v: %s", err, out)}
+	// 4. Activate + enable (drop-ins + WP_CACHE), as the tenant. Only the cache
+	//    plugin loads: another plugin's activated_plugin listener must not be
+	//    able to fail the call after WordPress already saved the plugin as
+	//    active and the activation hook wrote the drop-ins. A failure from here
+	//    on leaves state behind, so each one rolls back.
+	iso := cachePluginIsolationArgs(ctx, p.OSUser, p.InstallPath)
+	if out, err := wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"plugin", "activate", "jabali-cache"}, iso)...); err != nil {
+		return nil, cacheEnableFailed(ctx, p, iso, agentwire.CodeInternal, fmt.Sprintf("wp plugin activate: %v: %s", err, out))
 	}
-	if out, err := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "jabali-cache", "enable"); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-			Message: fmt.Sprintf("wp jabali-cache enable: %v: %s", err, out)}
+	if out, err := wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"jabali-cache", "enable"}, iso)...); err != nil {
+		return nil, cacheEnableFailed(ctx, p, iso, agentwire.CodeInternal, fmt.Sprintf("wp jabali-cache enable: %v: %s", err, out))
 	}
 
 	// 5. Verify live Redis connectivity with a real SET/GET round-trip (GH #410).
@@ -219,13 +223,101 @@ func wordpressCacheSetHandler(ctx context.Context, raw json.RawMessage) (any, er
 	// silent NOPERM (wrong prefix, stale/mis-derived ACL token, no socket access)
 	// would otherwise return success with a dead cache. Gate on the probe, and
 	// roll the plugin back to inert so we never report a green-but-broken cache.
-	if out, err := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "jabali-cache", "verify"); err != nil {
-		_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "jabali-cache", "disable")
-		_ = runWPAsTenant(ctx, p.OSUser, p.InstallPath, "plugin", "deactivate", "jabali-cache")
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
-			Message: fmt.Sprintf("cache enabled but Redis verify failed (rolled back): %s", out)}
+	if out, err := wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"jabali-cache", "verify"}, iso)...); err != nil {
+		return nil, cacheEnableFailed(ctx, p, iso, agentwire.CodeFailedPrecondition, "cache enabled but Redis verify failed: "+out)
 	}
 	return wordpressCacheSetResult{Ok: true, Enabled: true}, nil
+}
+
+// wpRun runs wp-cli as the tenant. A var so tests can fake the cache handler's
+// wp calls; only this handler and its helpers use it.
+var wpRun = runWPAsTenantOut
+
+// cacheSlugRe is what a plugin directory name may be to go on --skip-plugins.
+var cacheSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// withWPArgs puts the isolation flags after the wp subcommand.
+func withWPArgs(cmd, flags []string) []string {
+	return append(append([]string{}, cmd...), flags...)
+}
+
+// cachePluginIsolationArgs returns the wp-cli flags that load only jabali-cache
+// (plus mu-plugins, which always load): --skip-plugins=<every other active
+// plugin> and --skip-themes. --skip-plugins with no value would skip
+// jabali-cache too, so the list is spelled out. If the active list cannot be
+// read, only --skip-themes is returned (the call then loads every plugin, as
+// before). Skipped plugins stay active: wp-cli drops its active_plugins filter
+// at plugins_loaded (Runner::setup_skip_plugins_filters), so activate and
+// deactivate save the real list.
+func cachePluginIsolationArgs(ctx context.Context, osUser, installPath string) []string {
+	var names []string
+	// One call per status: the docs show --status=<status>... but do not say
+	// that a comma list is accepted. --skip-update-check: without it plugin list
+	// clears the update transient and asks api.wordpress.org on every toggle.
+	for _, status := range []string{"active", "active-network"} {
+		out, err := wpRun(ctx, osUser, installPath, "plugin", "list", "--status="+status, "--field=name", "--skip-update-check", "--skip-plugins", "--skip-themes")
+		if err != nil {
+			slog.WarnContext(ctx, "jabali-cache: cannot list active plugins, loading all of them",
+				"os_user", osUser, "status", status, "err", err)
+			return []string{"--skip-themes"}
+		}
+		names = append(names, strings.Split(out, "\n")...)
+	}
+	var keep []string
+	seen := map[string]bool{}
+	dropped := 0
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || n == "jabali-cache" || seen[n] {
+			continue
+		}
+		if !cacheSlugRe.MatchString(n) {
+			dropped++
+			continue
+		}
+		seen[n] = true
+		keep = append(keep, n)
+	}
+	if dropped > 0 {
+		slog.WarnContext(ctx, "jabali-cache: ignored plugin names that are not valid slugs", "os_user", osUser, "count", dropped)
+	}
+	if len(keep) == 0 {
+		return []string{"--skip-themes"}
+	}
+	list := strings.Join(keep, ",")
+	if len(list) > cacheSkipListMax {
+		// One argv string may not exceed 128 KiB (MAX_ARG_STRLEN), so a longer
+		// list would fail the toggle itself: load every plugin, as before.
+		slog.WarnContext(ctx, "jabali-cache: active plugin list too long to skip, loading all of them",
+			"os_user", osUser, "count", len(keep), "bytes", len(list))
+		return []string{"--skip-themes"}
+	}
+	return []string{"--skip-plugins=" + list, "--skip-themes"}
+}
+
+// cacheSkipListMax caps the --skip-plugins value, well under the kernel's
+// 128 KiB limit for one argv string.
+const cacheSkipListMax = 64 << 10
+
+// cacheEnableFailed undoes a half-done enable and returns the agent error:
+// the failing step, then "(rolled back)", or "rollback incomplete" naming the
+// rollback steps that failed. Every rollback step runs even if one fails.
+func cacheEnableFailed(ctx context.Context, p wordpressCacheSetParams, iso []string, code, detail string) error {
+	var failed []string
+	if _, err := wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"jabali-cache", "disable"}, iso)...); err != nil {
+		failed = append(failed, "jabali-cache disable")
+	}
+	if _, err := wpRun(ctx, p.OSUser, p.InstallPath, withWPArgs([]string{"plugin", "deactivate", "jabali-cache"}, iso)...); err != nil {
+		failed = append(failed, "plugin deactivate")
+	}
+	if err := setWPConfigCacheConstants(p.InstallPath, "", 0, "", "", "", false, 0, false, 0, 0); err != nil {
+		failed = append(failed, "wp-config strip")
+	}
+	if len(failed) > 0 {
+		return &agentwire.AgentError{Code: code,
+			Message: fmt.Sprintf("%s (rollback incomplete: %s failed)", detail, strings.Join(failed, ", "))}
+	}
+	return &agentwire.AgentError{Code: code, Message: detail + " (rolled back)"}
 }
 
 // wpConfigBeginMarker / wpConfigEndMarker fence the jabali-managed define block
