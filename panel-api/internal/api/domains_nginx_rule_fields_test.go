@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -42,4 +43,30 @@ func TestValidateNginxRules_FieldHardening(t *testing.T) {
 	reject("name brace", models.NginxRule{Type: "custom_header", Name: "X{", Value: "v"})
 	reject("name hash", models.NginxRule{Type: "custom_header", Name: "X#y", Value: "v"})
 	accept("name ok", models.NginxRule{Type: "custom_header", Name: "X-Frame-Options", Value: "DENY"})
+}
+
+// GH #2997: ip_access paths are written inside a quoted regex by the agent, and
+// a root alias would drop the vhost's PHP locations.
+func TestValidateNginxRules_IPAccessPathAndRootAlias(t *testing.T) {
+	ok := func(r models.NginxRule) error { return validateNginxRules(models.NginxRules{r}) }
+	for _, p := range []string{"/", "/wp-admin", "/my folder"} {
+		if err := ok(models.NginxRule{Type: "ip_access", Path: p, Mode: "deny_list", IPs: []string{"203.0.113.1"}}); err != nil {
+			t.Errorf("path %q: expected accept, got %v", p, err)
+		}
+	}
+	for _, p := range []string{"", "admin", `/a"b`, "/a\nb", `/a\b`, "/" + strings.Repeat("a", 255)} {
+		if err := ok(models.NginxRule{Type: "ip_access", Path: p, Mode: "deny_list", IPs: []string{"203.0.113.1"}}); err == nil {
+			t.Errorf("path %q: expected rejection", p)
+		}
+	}
+	for _, typ := range []string{"static_alias", "media_alias"} {
+		for _, p := range []string{"/", " / "} {
+			if err := ok(models.NginxRule{Type: typ, Path: p, Target: "/home/alice/app/static/"}); err == nil {
+				t.Errorf("%s with path %q: expected rejection", typ, p)
+			}
+		}
+		if err := ok(models.NginxRule{Type: typ, Path: "/static/", Target: "/home/alice/app/static/"}); err != nil {
+			t.Errorf("%s with /static/: expected accept, got %v", typ, err)
+		}
+	}
 }

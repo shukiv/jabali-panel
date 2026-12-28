@@ -33,6 +33,18 @@ In addition to the fields a user sees:
 
 On a domain owned by a hosting account, an internal rewrite may use $1–$9 only after the `?`; use the `front_controller` rule for path-style front controllers. The check follows the domain's current owner, not who wrote the rule, so an admin's rule is skipped the same way.
 
+### IP access rules
+
+An **IP access** rule limits a path to a list of addresses (allow list) or blocks a list of addresses from it (deny list).
+
+- A rule on `/` covers the whole site, and PHP keeps running.
+- A rule on a path applies to every request under that path, whatever the file type. It is a prefix match: `/admin` also covers `/administrator`.
+- Several rules all apply, and they apply together with the domain's IP allow/deny list.
+- Let's Encrypt challenges on port 80 and Jabali's error pages are never blocked.
+- A path starts with `/`, may contain spaces, and is at most 255 bytes. Control characters, quotes and backslashes are refused.
+- A visitor that an IP access rule blocks can't open the preview URL at all.
+- If a rewrite rule sends another URL into the path, the rule is checked again in Jabali's own locations; not in locations made by Rule Builder proxy, alias or static-cache rules, or in an administrator's raw `location` blocks.
+
 ## Convergence
 
 Every change writes to the `domains` table and schedules `Reconciler.Schedule(<domain-id>)`. The reconciler:

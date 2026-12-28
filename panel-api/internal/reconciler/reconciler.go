@@ -3027,6 +3027,11 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// GH #1999: the front_controller rule changes the fallback of the vhost's
 	// own `location /`, so it travels as its own param. "" keeps the default.
 	params["php_fallback"] = nginxrules.FrontController(domain)
+	// GH #2997: ip_access rules are a request-wide check the agent renders, not
+	// nginx text from Compile. No rules ⇒ no key ⇒ an unchanged payload.
+	if r := nginxrules.IPAccess(domain); len(r) > 0 {
+		params["ip_access"] = r
+	}
 
 	// M18 per-domain HTTP limits. The agent renders them verbatim via
 	// BuildRateLimitDirectives, which is a no-op when both are zero.

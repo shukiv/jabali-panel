@@ -128,23 +128,10 @@ func Compile(d *models.Domain) string {
 			b.WriteString("    }\n")
 
 		case "ip_access":
-			b.WriteString("    location ")
-			b.WriteString(quoteNginxLocation(r.Path))
-			b.WriteString(" {\n")
-			switch r.Mode {
-			case "deny_list":
-				for _, ip := range r.IPs {
-					fmt.Fprintf(&b, "        deny %s;\n", ip)
-				}
-				b.WriteString("        allow all;\n")
-			default: // allow_list
-				for _, ip := range r.IPs {
-					fmt.Fprintf(&b, "        allow %s;\n", ip)
-				}
-				b.WriteString("        deny all;\n")
-			}
-			b.WriteString("    }\n")
-
+			// GH #2997: not a location. A `location /` here drops the vhost
+			// template's own `location /` and every PHP location. It travels to
+			// the agent as its own param (IPAccess below); the agent renders a
+			// request-wide geo + map check instead.
 		case "php_setting":
 			// A rule stored before the validator refused it (sensitive
 			// directive, newline in the value) is skipped, not rendered.
@@ -264,6 +251,58 @@ func FrontController(d *models.Domain) string {
 		return frontcontroller.Fallback(r.Script, r.Query)
 	}
 	return ""
+}
+
+// IPAccessRule is one ip_access rule as it travels to the agent (GH #2997).
+type IPAccessRule struct {
+	Path string   `json:"path"`
+	Mode string   `json:"mode"`
+	IPs  []string `json:"ips"`
+}
+
+// ValidIPAccessPath reports whether p may be stored as an ip_access path (the
+// API boundary; stricter than what the render side tolerates for old rows). It
+// must start with "/", stay within 255 bytes and carry no control character,
+// double quote or backslash. Spaces are fine: the agent escapes the path.
+func ValidIPAccessPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || len(p) > 255 {
+		return false
+	}
+	for _, c := range p {
+		if c < 0x20 || c == 0x7f || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// IPAccess returns the domain's ip_access rules in stored order for the agent
+// (GH #2997), or nil when there are none. The agent is the render authority and
+// decides what to do with a bad row, so only two things are settled here: a
+// mode other than "deny_list" is "allow_list" (the old Compile default, which
+// fails closed), and an empty path is skipped. Every other path passes through
+// unchanged, with its address list: old rows may hold a location modifier
+// ("=/p", "^~/a", "~re") that the agent still honours.
+func IPAccess(d *models.Domain) []IPAccessRule {
+	if d == nil {
+		return nil
+	}
+	var out []IPAccessRule
+	for i, r := range d.NginxRules {
+		if r.Type != "ip_access" {
+			continue
+		}
+		if r.Path == "" {
+			slog.Error("nginx rules: ip_access rule skipped", "domain_id", d.ID, "rule", i)
+			continue
+		}
+		mode := "allow_list"
+		if r.Mode == "deny_list" {
+			mode = "deny_list"
+		}
+		out = append(out, IPAccessRule{Path: r.Path, Mode: mode, IPs: append([]string{}, r.IPs...)})
+	}
+	return out
 }
 
 // reverseProxyRules returns the domain's persisted NginxRules with the

@@ -145,8 +145,10 @@ func writeHtpasswd(filePath string, creds []directoryPrivacyCredential) error {
 // the ACME challenge location in the vhost template carries an
 // `auth_basic off;` of its own so cert renewal still works.
 //
+// ipAccessCheck (buildIPAccess) opens each location block; "" for none.
+//
 // Empty rules slice → empty string (zero overhead, no comment line).
-func buildDirectoryPrivacyDirectives(rules []directoryPrivacyRule) string {
+func buildDirectoryPrivacyDirectives(rules []directoryPrivacyRule, ipAccessCheck string) string {
 	if len(rules) == 0 {
 		return ""
 	}
@@ -177,6 +179,9 @@ func buildDirectoryPrivacyDirectives(rules []directoryPrivacyRule) string {
 		sb.WriteString("    location ^~ ")
 		sb.WriteString(path)
 		sb.WriteString("/ {\n")
+		// GH #2997: a ^~ location stops the search, so the request-wide
+		// ip_access check must run here too, before the password challenge.
+		sb.WriteString(ipAccessCheck)
 		sb.WriteString("        auth_basic ")
 		sb.WriteString(strconv.Quote(realm))
 		sb.WriteString(";\n")
