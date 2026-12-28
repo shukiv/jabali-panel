@@ -522,7 +522,11 @@ if ! hold "$hs" "$fm" t15 CURL_SLEEP=4; then
   bad "t15 the monitor run never reached its POST"
 fi
 run_hook "$hw" "$fc" cli
-if [[ "$got" == 'file_hit[c1 c2]' && -z "$(ls -A "$tmp/run/t15")" ]]; then
+# Only a run that holds its own lock saves state: one that waited too long
+# would post the same rows but save none.
+c=""
+read -r c _ <"$tmp/state/${fc##*/}.sent" 2>/dev/null || true
+if [[ "$got" == 'file_hit[c1 c2]' && "$c" == 2 && -z "$(ls -A "$tmp/run/t15")" ]]; then
   pass "t15 a CLI scan posts at once while a monitor run holds its own lock"
 else
   bad "t15 a CLI scan waited on the monitor's run (posted: ${got:-no request})"
