@@ -220,13 +220,13 @@ func TestRenderAcquis_ModeOnButNoConfigsStaysSingular(t *testing.T) {
 	mustNotContain(t, out, "appsec_configs:", "no empty plural list")
 }
 
-// GH #2982: the exemption matches only challenge-file paths. The AppSec path
-// is the raw request URI, so the filter anchors the whole path, allows only
-// token characters, and takes no query and only GET/HEAD.
+// GH #2982: the exemption matches only challenge-file paths. The filter
+// anchors the whole path, allows only token characters, and takes no query
+// and only GET/HEAD.
 const acmeExemptFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
 
 // The admin path allowlists and their bot-exempt twin do not apply to a path
-// that climbs out of the prefix (the raw path is not normalized).
+// that climbs out of the prefix.
 const noDotDotGuard = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
 
 func TestRenderBotExempt_PanelPathsRefuseDotDot(t *testing.T) {

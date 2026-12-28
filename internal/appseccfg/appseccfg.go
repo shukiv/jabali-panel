@@ -640,16 +640,12 @@ func Render(o Opts) string {
 	return b.String()
 }
 
-// acmeChallengeFilter matches only a challenge-file request. The AppSec path
-// is the raw request URI, decoded and not normalized, while nginx routes on
-// the normalized one, so a prefix test would also match paths that nginx
-// sends elsewhere. This anchors the whole path, allows only token characters,
-// and takes no query string and only GET and HEAD.
+// acmeChallengeFilter matches only a challenge-file request: the whole path, token characters only, no query
+// string, GET or HEAD.
 const acmeChallengeFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
 
-// noDotDotPath is ANDed onto the path-prefix allowlists: a path that climbs
-// with ".." is not under the prefix once nginx normalizes it. Not "/.", which
-// would also refuse /.ory/.
+// noDotDotPath is ANDed onto the path-prefix allowlists: they do not apply to a path with a ".." segment.
+// Not "/.", which would also refuse /.ory/.
 const noDotDotPath = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
 
 // RenderBotExempt returns the crowdsecurity/jabali-bot-exempt appsec-config:
