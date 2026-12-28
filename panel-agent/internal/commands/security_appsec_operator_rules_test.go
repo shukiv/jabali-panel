@@ -124,7 +124,7 @@ func TestOperatorApply_UnreadablePanelHostStaysScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readString(t, appsecRulePath)
-	if !strings.Contains(got, `/dav/") && req.Host in ["`+host+`", "`+host+`:8443"]`) {
+	if !strings.Contains(got, `/..")) && req.Host in ["`+host+`", "`+host+`:8443"]`) {
 		t.Fatalf("panel allowlist lost its host scope:\n%s", got)
 	}
 }

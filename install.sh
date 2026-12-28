@@ -9600,6 +9600,7 @@ ${_v6_80}    server_name _;
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root /var/www/jabali-panel-acme;
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files \$uri =404;
     }
 
@@ -12842,6 +12843,7 @@ EOF
 
   # Needs the Lua module the bouncer package loads, so it goes in here.
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
 
   # Validate + reload nginx. The bouncer package drops
   # /etc/nginx/conf.d/crowdsec_nginx.conf; nginx-t catches any
@@ -12914,6 +12916,80 @@ ensure_nginx_host_match() {
   [[ -n "$prev" ]] && rm -f "$prev"
   if systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; then
     _ok "nginx Host check installed: $dst"
+  else
+    _warn "installed $dst but nginx reload failed — it applies on the next nginx restart"
+  fi
+}
+
+# ensure_nginx_acme_no_bouncer — install install/nginx/jabali-acme-no-bouncer.conf
+# (GH #2982), which the locations that only serve Let's Encrypt challenge
+# files include so the CrowdSec nginx bouncer does not run for them (the file
+# says why). Same gating and call sites as ensure_nginx_host_match: it is Lua,
+# so it goes only where the bouncer's conf, which loads the Lua module, is
+# present, and is removed where that conf is gone (the vhosts' include is a
+# glob, so a missing file is fine). Also adds the include to a default vhost
+# rendered before this change: `jabali update` does not re-render it. A
+# config nginx -t refuses is put back as it was.
+ensure_nginx_acme_no_bouncer() {
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/nginx/jabali-acme-no-bouncer.conf"
+  local dst=/etc/nginx/snippets/jabali-acme-no-bouncer.conf
+  local bouncer_nginx=/etc/nginx/conf.d/crowdsec_nginx.conf
+  local defvhost=/etc/nginx/sites-available/jabali-default.conf
+  local inc='include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;'
+  if [[ ! -f "$bouncer_nginx" ]]; then
+    if [[ -f "$dst" ]]; then
+      rm -f "$dst"
+      if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx 2>/dev/null || true
+      fi
+      _log "removed $dst: the CrowdSec nginx bouncer is not installed"
+    fi
+    return 0
+  fi
+  if [[ ! -f "$src" ]]; then
+    _warn "nginx challenge-file snippet source missing at $src — skipping"
+    return 0
+  fi
+  local prev="" changed=0 vprev=""
+  if [[ -f "$dst" ]]; then
+    prev=$(mktemp)
+    cp -p "$dst" "$prev"
+  fi
+  if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then
+    mkdir -p "$(dirname "$dst")"
+    install -m 0644 -o root -g root "$src" "$dst"
+    changed=1
+  fi
+  # Default vhost from before the include existed: add it after the panel
+  # challenge location's root line (once).
+  if [[ -f "$defvhost" ]] && ! grep -qF "$inc" "$defvhost" \
+      && grep -qE '^[[:space:]]+root /var/www/jabali-panel-acme;$' "$defvhost"; then
+    vprev=$(mktemp)
+    cp -p "$defvhost" "$vprev"
+    sed -i -E "s|^([[:space:]]+)(root /var/www/jabali-panel-acme;)\$|\1\2\n\1${inc}|" "$defvhost"
+    changed=1
+  fi
+  if [[ "$changed" -eq 0 ]]; then
+    [[ -n "$prev" ]] && rm -f "$prev"
+    [[ -n "$vprev" ]] && rm -f "$vprev"
+    return 0
+  fi
+  if ! nginx -t >/dev/null 2>&1; then
+    if [[ -n "$prev" ]]; then
+      install -m 0644 -o root -g root "$prev" "$dst"
+    else
+      rm -f "$dst"
+    fi
+    [[ -n "$vprev" ]] && cp -p "$vprev" "$defvhost"
+    [[ -n "$prev" ]] && rm -f "$prev"
+    [[ -n "$vprev" ]] && rm -f "$vprev"
+    _warn "nginx -t failed with $dst — left as it was; challenge files still pass the bouncer (see 'nginx -t')"
+    return 0
+  fi
+  [[ -n "$prev" ]] && rm -f "$prev"
+  [[ -n "$vprev" ]] && rm -f "$vprev"
+  if systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; then
+    _ok "nginx challenge-file snippet installed: $dst"
   else
     _warn "installed $dst but nginx reload failed — it applies on the next nginx restart"
   fi
@@ -21009,6 +21085,7 @@ EOF
   # host. install_crowdsec_nginx_bouncer runs when the security module is
   # installed, not on update.
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
 
   # Cloudflare real-IP rewrite. Without this, every CF-fronted hit logs
   # the proxy IP (172.6x.x.x, etc) as the client — breaks per-IP rate
@@ -21517,6 +21594,7 @@ main() {
   run_if_module security install_malware_stack
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
+  ensure_nginx_acme_no_bouncer
   install_run_php_apt_hook  # /run/php root-owned again after every apt run
   install_run_php_tmpfiles  # ... and after a php-fpm package applies its tmpfiles entry
   ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh

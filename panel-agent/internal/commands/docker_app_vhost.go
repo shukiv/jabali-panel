@@ -109,6 +109,7 @@ server {
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root /var/www/jabali-acme;
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files $uri =404;
     }
 

@@ -50,7 +50,7 @@ func TestRender_HeaderAndInband(t *testing.T) {
 	mustContain(t, out, "inband_rules:\n - crowdsecurity/base-config\n - crowdsecurity/vpatch-*\n - crowdsecurity/generic-*\n", "inband list in order")
 	// ADR-0102: panel-API allowlist present.
 	mustContain(t, out, `on_match:
- - filter: req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"
+ - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && !(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")
    apply:
     - CancelEvent()
     - CancelAlert()
@@ -220,12 +220,36 @@ func TestRenderAcquis_ModeOnButNoConfigsStaysSingular(t *testing.T) {
 	mustNotContain(t, out, "appsec_configs:", "no empty plural list")
 }
 
+// GH #2982: the exemption matches only challenge-file paths. The filter
+// anchors the whole path, allows only token characters, and takes no query
+// and only GET/HEAD.
+const acmeExemptFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
+
+// The admin path allowlists and their bot-exempt twin do not apply to a path
+// that climbs out of the prefix.
+const noDotDotGuard = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
+
+func TestRenderBotExempt_PanelPathsRefuseDotDot(t *testing.T) {
+	paths := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+	mustContain(t, RenderBotExempt(Opts{}), "- filter: "+paths+" && "+noDotDotGuard+"\n", "panel paths guarded")
+	mustContain(t, RenderBotExempt(Opts{PanelHost: "panel.example.com"}),
+		"- filter: ("+paths+" && "+noDotDotGuard+`) && req.Host in ["panel.example.com", "panel.example.com:8443"]`+"\n", "panel paths guarded and host-scoped")
+}
+
+func TestRender_AdminAllowlistRefusesDotDot(t *testing.T) {
+	paths := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/")`
+	mustContain(t, Render(Opts{AdminAllowlist: true}), " - filter: "+paths+" && "+noDotDotGuard+"\n", "admin allowlist guarded")
+	mustContain(t, Render(Opts{AdminAllowlist: true, PanelHost: "panel.example.com"}),
+		" - filter: ("+paths+" && "+noDotDotGuard+`) && req.Host in ["panel.example.com", "panel.example.com:8443"]`+"\n", "admin allowlist guarded and host-scoped")
+}
+
 func TestRenderBotExempt_AlwaysExemptsAcme(t *testing.T) {
 	out := RenderBotExempt(Opts{})
 	mustContain(t, out, "name: crowdsecurity/jabali-bot-exempt", "config name")
 	mustContain(t, out, "inband:\n  pre_eval:\n", "inband pre_eval hook (matches upstream exclude configs)")
 	// ACME is the highest-severity exemption: unconditional, every host.
-	mustContain(t, out, `- filter: req.URL.Path startsWith "/.well-known/acme-challenge/"`, "acme exempt filter")
+	mustContain(t, out, "- filter: "+acmeExemptFilter, "acme exempt filter")
+	mustNotContain(t, out, `startsWith "/.well-known/acme-challenge/"`, "prefix-only acme exemption is gone")
 	mustContain(t, out, `ExemptFromChallenge("jabali-acme-http01")`, "acme exempt action")
 	// Panel + login + tools paths, incl. Kratos /.ory/ (the M6.6/login twin).
 	mustContain(t, out, `startsWith "/api/v1/"`, "panel api exempt")
@@ -239,7 +263,7 @@ func TestRenderBotExempt_PanelHostScopesPanelPathsButNotAcme(t *testing.T) {
 	// Panel paths get host-scoped exactly like the on_match allowlist.
 	mustContain(t, out, `) && req.Host in ["panel.example.com", "panel.example.com:8443"]`, "panel paths scoped to panel host")
 	// ...but ACME is NOT host-scoped (every tenant domain renews certs).
-	acmeLine := `    - filter: req.URL.Path startsWith "/.well-known/acme-challenge/"` + "\n"
+	acmeLine := "    - filter: " + acmeExemptFilter + "\n"
 	if !strings.Contains(out, acmeLine) {
 		t.Fatalf("acme exemption must stay host-agnostic; got:\n%s", out)
 	}

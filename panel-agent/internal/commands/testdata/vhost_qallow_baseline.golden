@@ -19,6 +19,7 @@ server {
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         root /home/u/public_html/example.com;
+        include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
         try_files $uri =404;
         disable_symlinks if_not_owner;
         # M50: if Directory Privacy with path "/" applied auth_basic at

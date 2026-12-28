@@ -21,7 +21,7 @@ func TestRenderAppSecGeoblockRule_Golden(t *testing.T) {
 		"name: crowdsecurity/jabali-appsec\ndefault_remediation: ban\n",
 		// The rules on disk, in render-config's order (appseccfg.DetectInbandRules).
 		"inband_rules:\n - crowdsecurity/vpatch-*\n - crowdsecurity/generic-*\n - crowdsecurity/base-config\n - crowdsecurity/crs\n - crowdsecurity/crs-exclusion-plugin-wordpress\non_match:",
-		"on_match:\n - filter: (req.URL.Path startsWith \"/api/v1/\" || req.URL.Path startsWith \"/phpmyadmin/\" || req.URL.Path startsWith \"/jabali-adminer/\" || req.URL.Path startsWith \"/dav/\") && req.Host in [\"" + host + "\", \"" + host + ":8443\"]\n   apply:\n    - CancelEvent()\n    - CancelAlert()\n    - SetRemediation(\"allow\")\n",
+		"on_match:\n - filter: ((req.URL.Path startsWith \"/api/v1/\" || req.URL.Path startsWith \"/phpmyadmin/\" || req.URL.Path startsWith \"/jabali-adminer/\" || req.URL.Path startsWith \"/dav/\") && !(req.URL.Path contains \"/../\") && !(req.URL.Path endsWith \"/..\")) && req.Host in [\"" + host + "\", \"" + host + ":8443\"]\n   apply:\n    - CancelEvent()\n    - CancelAlert()\n    - SetRemediation(\"allow\")\n",
 	} {
 		if !strings.Contains(off, want) {
 			t.Fatalf("off mode missing %q\n%s", want, off)

@@ -17,7 +17,7 @@ func TestAppSecRenderConfig_ScopesPanelAllowlist(t *testing.T) {
 	t.Cleanup(func() { appsecPanelScope = prev })
 
 	body := appseccfg.Render(appsecConfigOpts(appseccfg.Opts{Mode: "off", AdminAllowlist: true}))
-	if !strings.Contains(body, `/dav/") && req.Host in ["panel.example.com", "panel.example.com:8443", "203.0.113.5", "203.0.113.5:8443"]`) {
+	if !strings.Contains(body, `/..")) && req.Host in ["panel.example.com", "panel.example.com:8443", "203.0.113.5", "203.0.113.5:8443"]`) {
 		t.Fatalf("panel allowlist not scoped to the panel:\n%s", body)
 	}
 	if strings.Contains(body, ` - filter: req.URL.Path startsWith "/api/v1/"`) {

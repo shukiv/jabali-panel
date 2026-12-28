@@ -590,7 +590,7 @@ func Render(o Opts) string {
 		// per-request auth_request authenticator (unix_chkpwd + jabali-webdav
 		// group), exactly as the signon gate is for the DB tools; IP-reputation
 		// banning still applies (this only skips AppSec body inspection).
-		adminFilter := `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+		adminFilter := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
 		if hf := panelHostFilter(o); hf != "" {
 			// GH #706: only skip AppSec for these paths ON THE PANEL HOST, so a
 			// tenant vhost serving the same paths is still WAF-inspected. req.Host
@@ -640,6 +640,14 @@ func Render(o Opts) string {
 	return b.String()
 }
 
+// acmeChallengeFilter matches only a challenge-file request: the whole path, token characters only, no query
+// string, GET or HEAD.
+const acmeChallengeFilter = `req.URL.Path matches "^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$" && req.URL.RawQuery == "" && req.Method in ["GET", "HEAD"]`
+
+// noDotDotPath is ANDed onto the path-prefix allowlists: they do not apply to a path with a ".." segment.
+// Not "/.", which would also refuse /.ory/.
+const noDotDotPath = `!(req.URL.Path contains "/../") && !(req.URL.Path endsWith "/..")`
+
 // RenderBotExempt returns the crowdsecurity/jabali-bot-exempt appsec-config:
 // the pre_eval ExemptFromChallenge twins of the jabali-appsec on_match
 // allowlist. The upstream appsec-bot-challenge scoring config calls
@@ -676,7 +684,7 @@ func RenderBotExempt(o Opts) string {
 
 	// ACME HTTP-01 — ALWAYS exempt, on every host. Highest-severity miss if
 	// omitted: silent cert-renewal failure.
-	b.WriteString(`    - filter: req.URL.Path startsWith "/.well-known/acme-challenge/"` + "\n")
+	b.WriteString("    - filter: " + acmeChallengeFilter + "\n")
 	b.WriteString("      apply:\n")
 	b.WriteString(`        - ExemptFromChallenge("jabali-acme-http01")` + "\n")
 
@@ -684,7 +692,7 @@ func RenderBotExempt(o Opts) string {
 	// the panel host (when known) exactly like that allowlist, so a tenant
 	// vhost serving the same paths is still challenge-eligible. req.Host is a
 	// client-controlled header → equality, never a prefix.
-	pathExpr := `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+	pathExpr := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/.ory/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
 	if hf := panelHostFilter(o); hf != "" {
 		pathExpr = "(" + pathExpr + ") && " + hf
 	}

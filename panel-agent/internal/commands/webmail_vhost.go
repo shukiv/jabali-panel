@@ -350,12 +350,14 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
 {{ if .DocRoot }}  location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri @acme_docroot;
   }
 
   location @acme_docroot {
     default_type "text/plain";
     root {{.DocRoot}};
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
     disable_symlinks if_not_owner;{{/* no from=: every path component is checked */}}
   }
@@ -372,6 +374,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-panel-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
   }
 
@@ -383,6 +386,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location ^~ /.well-known/acme-challenge/ {
     default_type "text/plain";
     root /var/www/jabali-acme;
+    include /etc/nginx/snippets/jabali-acme-no-bouncer*.conf;
     try_files $uri =404;
   }
 
