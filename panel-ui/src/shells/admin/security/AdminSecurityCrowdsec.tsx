@@ -2581,13 +2581,17 @@ export const LoginAllowlistCard = () => {
 
   const remove = useMutation({
     mutationFn: async (value: string) => {
-      await apiClient.delete("/admin/security/crowdsec/login-ips", { params: { value } });
+      await apiClient.delete("/admin/security/crowdsec/login-ips", {
+        params: { value },
+        timeout: 130_000, // the server allows the CrowdSec reload up to 120s
+      });
     },
     onSuccess: (_d, value) => {
       feedback.message.success(`CrowdSec can ban ${value} again`);
       qc.invalidateQueries({ queryKey: ["crowdsec-login-ips"] });
     },
     onError: (e: unknown) => {
+      qc.invalidateQueries({ queryKey: ["crowdsec-login-ips"] });
       feedback.message.error(e instanceof Error ? e.message : "Failed to remove");
     },
   });

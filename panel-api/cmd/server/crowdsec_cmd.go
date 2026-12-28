@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/countryexempt"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -297,7 +298,7 @@ func newCsHubCmd() *cobra.Command {
 			if iType == "" || iName == "" {
 				return fmt.Errorf("--type and --name are required")
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), api.CSReloadTimeout)
 			defer cancel()
 			err := csCall(ctx, "security.crowdsec.hub.install", map[string]any{"type": iType, "name": iName, "force": iForce})
 			if err == nil {
@@ -317,7 +318,7 @@ func newCsHubCmd() *cobra.Command {
 			if rType == "" || rName == "" {
 				return fmt.Errorf("--type and --name are required")
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), api.CSReloadTimeout)
 			defer cancel()
 			err := csCall(ctx, "security.crowdsec.hub.remove", map[string]any{"type": rType, "name": rName})
 			if err == nil {
@@ -413,7 +414,7 @@ func newCsGeoblockSetCmd() *cobra.Command {
 			if (mode == "allow" || mode == "deny") && len(cleaned) == 0 {
 				return fmt.Errorf("mode %s requires at least one --country", mode)
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), api.CSReloadTimeout)
 			defer cancel()
 			// Agent first so a YAML-rewrite failure doesn't drift the DB.
 			if _, err := sharedAgent.Call(ctx, "security.crowdsec.appsec.geoblock.set", map[string]any{
@@ -533,7 +534,7 @@ func newCsCountryExemptSetCmd() *cobra.Command {
 					extras = append(extras, norm)
 				}
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), api.CSReloadTimeout)
 			defer cancel()
 			// Agent first so a whitelist-write failure doesn't drift the DB.
 			if _, err := sharedAgent.Call(ctx, "security.crowdsec.country_exempt.set", map[string]any{
@@ -690,7 +691,7 @@ func newCsProfilesSetCmd() *cobra.Command {
 				}
 				list = append(list, map[string]string{"scenario": scen, "action": action})
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), api.CSReloadTimeout)
 			defer cancel()
 			err := csCall(ctx, "security.crowdsec.profiles.set", map[string]any{"overrides": list})
 			if err == nil {

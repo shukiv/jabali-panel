@@ -36,6 +36,8 @@ Admin → Security → CrowdSec → **Block Country** limits the sites on the se
 
 Let's Encrypt challenge files on port 80 (`/.well-known/acme-challenge/`) are always served, whatever the setting, so certificates issue and renew even though the validators connect from several regions. The exception covers those files only; bans at the firewall level still apply to them, and the rest of every site follows the setting.
 
+Saving rewrites the AppSec config and reloads CrowdSec. If saving shows an error, the setting did not change; try again (a slow server can take a while to reload CrowdSec).
+
 ### AppSec bot detection (CrowdSec 1.8)
 
 A CrowdSec 1.8 AppSec **bot-detection challenge** is available, **off by default**

@@ -62,7 +62,7 @@ describe("LoginAllowlistCard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove 203.0.113.7" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(() =>
-      expect(mocked.delete).toHaveBeenCalledWith("/admin/security/crowdsec/login-ips", { params: { value: "203.0.113.7" } }),
+      expect(mocked.delete).toHaveBeenCalledWith("/admin/security/crowdsec/login-ips", { params: { value: "203.0.113.7" }, timeout: 130_000 }),
     );
   });
 });
