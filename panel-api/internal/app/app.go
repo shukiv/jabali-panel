@@ -981,13 +981,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				}
 			}
 			if resellerRepo != nil && resellerReads != nil && deps.Packages != nil {
-				api.RegisterAdminResellerRoutes(v1, api.AdminResellerHandlerConfig{
-					Users: deps.Users, Resellers: resellerRepo, Reads: resellerReads,
-					Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
-					KratosClient:     deps.KratosClient,
-					ResellerPackages: resellerPackages,
-					Notify:           deps.NotificationQueue,
-				})
+				api.RegisterAdminResellerRoutes(v1, adminResellerConfig(deps, resellerRepo, resellerReads, resellerPackages))
 			}
 		}
 		if deps.Packages != nil {
@@ -2401,6 +2395,28 @@ func automationNotifier(q *notifications.Queue) api.AutomationNotifier {
 		return nil
 	}
 	return q
+}
+
+// ownerChangeNotifier returns the queue as the owner-change notifier, or a
+// genuine nil interface when the queue is absent (no Redis): a typed-nil *Queue
+// in the interface would pass the consumer's nil check and panic in Publish.
+func ownerChangeNotifier(q *notifications.Queue) userops.OwnerChangeNotifier {
+	if q == nil {
+		return nil
+	}
+	return q
+}
+
+// adminResellerConfig is the admin reseller handler config as production
+// builds it. A function so a test can pin the Notify wiring without Redis.
+func adminResellerConfig(deps Deps, resellers repository.ResellerRepository, reads repository.ResellerReadRepository, packages repository.ResellerPackageStore) api.AdminResellerHandlerConfig {
+	return api.AdminResellerHandlerConfig{
+		Users: deps.Users, Resellers: resellers, Reads: reads,
+		Packages: deps.Packages, AuditEvents: repository.NewAuditEventRepository(deps.DB),
+		KratosClient:     deps.KratosClient,
+		ResellerPackages: packages,
+		Notify:           ownerChangeNotifier(deps.NotificationQueue),
+	}
 }
 
 // adminDockerAppConfig is the admin docker-app handler config as production
