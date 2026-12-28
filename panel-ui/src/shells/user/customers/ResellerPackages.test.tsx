@@ -64,6 +64,7 @@ const base = {
   max_databases: 0,
   max_database_users: 3,
   max_ftp_accounts: 2,
+  max_background_workers: 7,
   ssh_enabled: false,
   git_deploy_enabled: true,
   composer_enabled: true,
@@ -238,6 +239,10 @@ describe("reseller packages", () => {
     expect(databases).not.toHaveAttribute("aria-valuemax");
     expect(databases).toHaveAttribute("aria-valuemin", "0");
     expect(screen.getByLabelText("FTP accounts")).toHaveAttribute("aria-valuemax", "2");
+    const workers = screen.getByLabelText("Background workers");
+    expect(workers).toHaveValue("7");
+    expect(workers).toHaveAttribute("aria-valuemax", "7");
+    expect(workers).toHaveAttribute("aria-valuemin", "0");
     expect(within(formItem("Disk (MB)")).getByText("Base: 1000 MB")).toBeInTheDocument();
     expect(within(formItem("Databases")).getByText("0 = unlimited")).toBeInTheDocument();
     const ssh = screen.getByRole("switch", { name: "SSH access" });
@@ -273,6 +278,31 @@ describe("reseller packages", () => {
       "/reseller/packages",
       { base_package_id: baseID, name: "Small", ...fields },
     ]);
+  });
+
+  it("clamps background workers to the base before submit", async () => {
+    post.mockResolvedValue({ data: own(3) });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "New package" }));
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Base package" }),
+    );
+    fireEvent.click(
+      await waitFor(() => {
+        const option = document.querySelector(
+          '.ant-select-item-option[title="Starter"]',
+        );
+        if (!option) throw new Error("base option was not rendered");
+        return option;
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Small" } });
+    const workers = await screen.findByLabelText("Background workers");
+    fireEvent.change(workers, { target: { value: "99" } });
+    fireEvent.blur(workers);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].max_background_workers).toBeLessThanOrEqual(7);
   });
 
   it("puts a field error from the server on that field", async () => {

@@ -2411,6 +2411,7 @@
         "databases": "Databases",
         "database_users": "Database users",
         "ftp": "FTP accounts",
+        "workers": "Background workers",
         "ssh": "SSH access",
         "git": "Git deploy",
         "composer": "Composer"

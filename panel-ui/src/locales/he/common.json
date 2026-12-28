@@ -408,7 +408,7 @@
     "name": "שם"
   },
   "packageedit": {
-    "max_background_workers": "מקסימום עובדי רקע",
+    "max_background_workers": "מקסימום תהליכי רקע",
     "name": "שם"
   },
   "packagelist": {
@@ -903,6 +903,7 @@
         "databases": "מסדי נתונים",
         "database_users": "משתמשי מסד נתונים",
         "ftp": "חשבונות FTP",
+        "workers": "תהליכי רקע",
         "ssh": "גישת SSH",
         "git": "פריסה מ-Git",
         "composer": "Composer"
