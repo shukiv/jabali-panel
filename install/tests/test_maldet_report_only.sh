@@ -12,7 +12,12 @@
 #     these paths), and sends every hit, on stdin, in requests under 1 MiB.
 #   - The hook posts each row of a session file once: LMD hands it the
 #     monitor's whole session file again on every escalation and digest, and
-#     a digest empties that file and reuses its name.
+#     a digest empties that file and reuses its name. LMD rewrites
+#     session.monitor.current right after that, and its time tells the hook
+#     the file was emptied, even when the new rows equal the old ones.
+#   - Each session file has its own lock: a scan never waits on the monitor,
+#     and a run that waits too long posts, from its own copy, the rows past
+#     the saved state and saves none.
 #
 # Run from repo root:  bash install/tests/test_maldet_report_only.sh
 # INSTALL_SH=<path> tests another copy of install.sh. Exit 0 = pass.
@@ -106,9 +111,12 @@ python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])'
 mkdir -p "$tmp/bin" "$tmp/posts"
 # The fake curl stores each request body; the hook must send it on stdin.
 # CURL_FAIL_FROM=N fails every request after the first N in $POSTS;
-# CURL_SLEEP=S waits S seconds first.
+# CURL_SLEEP=S waits S seconds first; CURL_STARTED=FILE is created before that.
 cat >"$tmp/bin/curl" <<'FAKE_CURL'
 #!/usr/bin/env bash
+if [[ -n "${CURL_STARTED:-}" ]]; then
+  : >"$CURL_STARTED"
+fi
 sleep "${CURL_SLEEP:-0}"
 n=$(ls "$POSTS" | wc -l)
 for a in "$@"; do
@@ -371,8 +379,9 @@ expect "t10 a run that sends no row is scan_completed, whatever LMD's count" 'sc
 
 # State older than 30 days goes, except the current file's; nothing else does.
 mkdir -p "$tmp/state"
-touch -d '40 days ago' "$tmp/state/session.tsv.old.1.sent" "$tmp/state/${f10##*/}.sent" "$tmp/state/notes"
-touch "$tmp/state/session.tsv.new.1.sent"
+touch -d '40 days ago' "$tmp/state/session.tsv.old.1.sent" "$tmp/state/${f10##*/}.sent" "$tmp/state/notes" \
+  "$tmp/state/session.tsv.old.1.lock" "$tmp/state/${f10##*/}.lock"
+touch "$tmp/state/session.tsv.new.1.sent" "$tmp/state/session.tsv.new.1.lock"
 run_hook "$hs" "$f10" escalation
 if [[ ! -e "$tmp/state/session.tsv.old.1.sent" && -e "$tmp/state/session.tsv.new.1.sent" && -e "$tmp/state/notes" &&
   -e "$tmp/state/${f10##*/}.sent" ]]; then
@@ -380,6 +389,153 @@ if [[ ! -e "$tmp/state/session.tsv.old.1.sent" && -e "$tmp/state/session.tsv.new
 else
   bad "t11 old state is not pruned, or too much is: $(ls -A "$tmp/state" | tr '\n' ' ')"
 fi
+if [[ ! -e "$tmp/state/session.tsv.old.1.lock" && -e "$tmp/state/session.tsv.new.1.lock" && -e "$tmp/state/${f10##*/}.lock" ]]; then
+  pass "t11 an old lock is pruned too, the current file's lock and newer ones stay"
+else
+  bad "t11 an old lock is not pruned, or too much is: $(ls -A "$tmp/state" | tr '\n' ' ')"
+fi
+
+# --- LMD's roll stamp, and one lock per session file. ---
+# The roll stamp is the time of session.monitor.current next to the session
+# file, as the hook stores it.
+stamp_of() {
+  stat -c %y "$1/session.monitor.current" | tr ' ' _
+}
+# wait_for FILE: wait up to 10 s for FILE to appear.
+wait_for() {
+  local i
+  for i in $(seq 100); do
+    if [[ -e "$1" ]]; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+# hold HOOK FILE NAME [VAR=value...]: start a run of HOOK on FILE in the
+# background that stays in its POST for CURL_SLEEP seconds; $held is its pid,
+# its requests go to $tmp/run/NAME. Returns once that run is in its POST.
+hold() {
+  local h=$1 f=$2 n=$3
+  shift 3
+  mkdir -p "$tmp/run/$n"
+  printf '{"path":"/home"}' | env PATH="$tmp/bin:$PATH" LMD_SESSION_FILE="$f" LMD_SCAN_TYPE=escalation LMD_HITS=9 \
+    POSTS="$tmp/run/$n" CURL_STARTED="$tmp/run/$n.started" "$@" bash "$h" 2>>"$tmp/hook.err" &
+  held=$!
+  wait_for "$tmp/run/$n.started"
+}
+# A copy of the hook that waits 1 s for the lock, not 10.
+hw="$tmp/hook-wait1.sh"
+sed 's/flock -w 10 9/flock -w 1 9/' "$hs" >"$hw"
+if ! grep -q 'flock -w 1 9' "$hw"; then
+  echo "FAIL: the hook has no 'flock -w 10 9' for the test to shorten"
+  exit 1
+fi
+t1a='2026-12-26 01:00:00.111111111'
+t2a='2026-12-26 02:00:00.222222222'
+
+# A digest empties the file, then LMD rewrites session.monitor.current. The
+# digest run may see the emptied file with the old stamp or with the new one.
+for v in old new; do
+  d="$tmp/roll-$v"
+  mkdir -p "$d"
+  touch -d "$t1a" "$d/session.monitor.current"
+  f="$d/session.tsv.261226-0101.12$v"
+  session "$f" r1
+  run_hook "$hs" "$f" escalation
+  session "$f"
+  if [[ $v == new ]]; then
+    touch -d "$t2a" "$d/session.monitor.current"
+  fi
+  run_hook "$hs" "$f" digest
+  if [[ $v == old ]]; then
+    touch -d "$t2a" "$d/session.monitor.current"
+  fi
+  append "$f" r1
+  run_hook "$hs" "$f" escalation
+  expect "t12 after a roll (the digest run saw the $v stamp), a row equal to one posted before is posted" 'file_hit[r1]'
+done
+run_hook "$hs" "$f" escalation
+expect "t12 the same stamp and no new row: no request at all" ''
+
+# The roll comes while a run is in its POST: that run saves the stamp it read
+# before its copy of the file, so the next run posts the new row.
+d="$tmp/roll-post"
+mkdir -p "$d"
+touch -d "$t1a" "$d/session.monitor.current"
+s1="$(stamp_of "$d")"
+f="$d/session.tsv.261226-0101.1313"
+session "$f" r1
+if ! hold "$hs" "$f" t13 CURL_SLEEP=2; then
+  bad "t13 the run never reached its POST"
+fi
+session "$f"
+touch -d "$t2a" "$d/session.monitor.current"
+wait "$held" || true
+c="" h="" s=""
+read -r c h s <"$tmp/state/${f##*/}.sent" || true
+if [[ "$c" == 1 && -n "$s1" && "$s" == "$s1" ]]; then
+  pass "t13 the state carries the stamp read before the copy, not the one after the roll"
+else
+  bad "t13 the state does not carry the stamp read before the copy (state: ${c:-none} ${s:-no stamp}; want: 1 $s1)"
+fi
+append "$f" r1
+run_hook "$hs" "$f" escalation
+expect "t13 the row after that roll is posted, not skipped" 'file_hit[r1]'
+
+# A run that waits too long for the lock: another run of the same file holds
+# it, in a POST that fails, so it saves no state either.
+d="$tmp/locked"
+mkdir -p "$d"
+touch -d "$t1a" "$d/session.monitor.current"
+f="$d/session.tsv.261226-0101.1414"
+session "$f" r1 r2
+run_hook "$hs" "$f" escalation
+saved="$(cat "$tmp/state/${f##*/}.sent" 2>/dev/null || true)"
+append "$f" r3
+before14="$(ls -A "$tmp/state")"
+if ! hold "$hs" "$f" t14 CURL_SLEEP=5 CURL_FAIL_FROM=0; then
+  bad "t14 the run holding the lock never reached its POST"
+fi
+# The holder copied r1-r3; this run must post from its own copy.
+append "$f" r4
+run_hook "$hw" "$f" escalation
+expect "t14 a run that waits too long posts the rows past the state, from its own copy" 'file_hit[r3 r4]'
+touch -d "$t2a" "$d/session.monitor.current"
+run_hook "$hw" "$f" escalation
+expect "t14 a run that waits too long after a roll posts every row" 'file_hit[r1 r2 r3 r4]'
+wait "$held" || true
+if [[ -n "$saved" && "$(cat "$tmp/state/${f##*/}.sent" 2>/dev/null || true)" == "$saved" && "$(ls -A "$tmp/state")" == "$before14" ]]; then
+  pass "t14 the runs that wait too long leave the state as it was, and no copy behind"
+else
+  bad "t14 the state changed, or a copy was left (state dir: $(ls -A "$tmp/state" | tr '\n' ' '))"
+fi
+
+# A CLI scan has its own session file, and so its own lock.
+d="$tmp/cli"
+mkdir -p "$d"
+fm="$d/session.tsv.261226-0101.1515"
+fc="$d/session.tsv.261226-1200.1516"
+session "$fm" m1
+session "$fc" c1 c2
+if ! hold "$hs" "$fm" t15 CURL_SLEEP=4; then
+  bad "t15 the monitor run never reached its POST"
+fi
+run_hook "$hw" "$fc" cli
+if [[ "$got" == 'file_hit[c1 c2]' && -z "$(ls -A "$tmp/run/t15")" ]]; then
+  pass "t15 a CLI scan posts at once while a monitor run holds its own lock"
+else
+  bad "t15 a CLI scan waited on the monitor's run (posted: ${got:-no request})"
+fi
+wait "$held" || true
+
+# A state line from before the roll stamp has 2 fields: it is no state.
+f="$sess/session.tsv.261226-0101.1616"
+session "$f" r1 r2 r3
+h="$({ row r1; row r2; } | sha256sum | cut -d' ' -f1)"
+printf '2 %s\n' "$h" >"$tmp/state/${f##*/}.sent"
+run_hook "$hs" "$f" escalation
+expect "t16 a 2-field state line: every row is posted" 'file_hit[r1 r2 r3]'
 
 if [[ $fail -ne 0 ]]; then
   echo "--- hook stderr:"
