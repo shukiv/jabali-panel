@@ -541,6 +541,36 @@ printf '2 %s\n' "$h" >"$tmp/state/${f##*/}.sent"
 run_hook "$hs" "$f" escalation
 expect "t16 a 2-field state line: every row is posted" 'file_hit[r1 r2 r3]'
 
+# A killed run leaves its copy, temp state file or private copy behind. Those
+# of other session files go after a day; the current file's files, every
+# state and lock, newer leftovers and files of other names stay.
+f="$sess/session.tsv.261226-0101.1717"
+k="${f##*/}"
+s="$tmp/state"
+session "$f" r1
+touch -d '2 days ago' "$s/session.tsv.old.2.snapshot" "$s/session.tsv.old.2.sent.tmp" "$s/session.tsv.old.2.Ab12Cd" \
+  "$s/session.tsv.old.2.sent" "$s/session.tsv.old.2.lock" "$s/$k.Ij56Kl" "$s/notes"
+touch "$s/session.tsv.new.2.snapshot" "$s/session.tsv.new.2.sent.tmp" "$s/session.tsv.new.2.Ef34Gh" "$s/$k.Mn78Op"
+run_hook "$hs" "$f" escalation
+left=""
+lost=""
+for n in session.tsv.old.2.snapshot session.tsv.old.2.sent.tmp session.tsv.old.2.Ab12Cd; do
+  if [[ -e "$s/$n" ]]; then
+    left="$left $n"
+  fi
+done
+for n in session.tsv.old.2.sent session.tsv.old.2.lock session.tsv.new.2.snapshot session.tsv.new.2.sent.tmp \
+  session.tsv.new.2.Ef34Gh "$k.Ij56Kl" "$k.Mn78Op" "$k.sent" "$k.lock" notes; do
+  if [[ ! -e "$s/$n" ]]; then
+    lost="$lost $n"
+  fi
+done
+if [[ "$got" == 'file_hit[r1]' && -z "$left" && -z "$lost" ]]; then
+  pass "t17 leftovers of other session files older than a day are pruned; states, locks, newer ones and this file's stay"
+else
+  bad "t17 leftovers are not pruned, or too much is (posted: ${got:-no request}; left:${left:- none}; lost:${lost:- none})"
+fi
+
 if [[ $fail -ne 0 ]]; then
   echo "--- hook stderr:"
   cat "$tmp/hook.err" 2>/dev/null || true
