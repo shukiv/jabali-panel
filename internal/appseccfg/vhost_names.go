@@ -27,19 +27,7 @@ func ServerBlockNames(files []string) map[string][]string {
 		if !ok {
 			continue
 		}
-		for _, line := range strings.Split(body, "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "#") {
-				continue
-			}
-			m := serverNameLine.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			fields := strings.Fields(strings.ToLower(m[1]))
-			if len(fields) == 0 || !validHostName(fields[0]) {
-				continue
-			}
+		for _, fields := range serverNameLines(body) {
 			primary := fields[0]
 			for _, name := range fields {
 				if validHostName(name) {
@@ -51,6 +39,49 @@ func ServerBlockNames(files []string) map[string][]string {
 	for name, list := range out {
 		sort.Strings(list)
 		out[name] = compactStrings(list)
+	}
+	return out
+}
+
+// serverNameLines returns, for every uncommented server_name line of body whose
+// first name is a plain host name, that line's lower-cased names in order.
+func serverNameLines(body string) [][]string {
+	var out [][]string
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		m := serverNameLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		fields := strings.Fields(strings.ToLower(m[1]))
+		if len(fields) == 0 || !validHostName(fields[0]) {
+			continue
+		}
+		out = append(out, fields)
+	}
+	return out
+}
+
+// FileServerNames returns the plain host names the server_name lines of this
+// one file list, lower-cased, de-duplicated, in file order. Same rules as
+// ServerBlockNames. nil for an unreadable, oversized or non-regular file.
+func FileServerNames(path string) []string {
+	body, ok := readSmallFile(path)
+	if !ok {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, fields := range serverNameLines(body) {
+		for _, name := range fields {
+			if validHostName(name) && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
 	}
 	return out
 }

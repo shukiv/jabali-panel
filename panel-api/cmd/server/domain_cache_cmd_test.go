@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"os"
 	"regexp"
 	"testing"
 
@@ -42,9 +44,8 @@ func TestDomainCachePurgeCommand(t *testing.T) {
 	mock := domainCacheTestDB(t, "example.test")
 	client := agent.NewMockClient().On("nginx.cache.purge", map[string]any{"ok": true})
 	previousCall := domainCacheAgentCall
-	domainCacheAgentCall = func(ctx context.Context, command string, params any) error {
-		_, err := client.Call(ctx, command, params)
-		return err
+	domainCacheAgentCall = func(ctx context.Context, command string, params any) (json.RawMessage, error) {
+		return client.Call(ctx, command, params)
 	}
 	t.Cleanup(func() { domainCacheAgentCall = previousCall })
 
@@ -95,7 +96,7 @@ func TestDomainCachePurgeRejectsBadPathBeforeAgentCall(t *testing.T) {
 	domainCacheTestDB(t, "example.test")
 	calls := 0
 	previousCall := domainCacheAgentCall
-	domainCacheAgentCall = func(context.Context, string, any) error { calls++; return nil }
+	domainCacheAgentCall = func(context.Context, string, any) (json.RawMessage, error) { calls++; return nil, nil }
 	t.Cleanup(func() { domainCacheAgentCall = previousCall })
 	cmd := newDomainCachePurgeCmd()
 	cmd.SetContext(context.Background())
@@ -114,7 +115,7 @@ func TestDomainCachePurgeUnknownDomainReturnsError(t *testing.T) {
 	mock := domainCacheTestDB(t, "")
 	calls := 0
 	previousCall := domainCacheAgentCall
-	domainCacheAgentCall = func(context.Context, string, any) error { calls++; return nil }
+	domainCacheAgentCall = func(context.Context, string, any) (json.RawMessage, error) { calls++; return nil, nil }
 	t.Cleanup(func() { domainCacheAgentCall = previousCall })
 	cmd := newDomainCachePurgeCmd()
 	cmd.SetContext(context.Background())
@@ -137,5 +138,70 @@ func TestValidateDomainCachePath(t *testing.T) {
 	}
 	if err := validateDomainCachePath("/valid/path"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := os.Stdout
+	os.Stdout = w
+	fn()
+	os.Stdout = prev
+	_ = w.Close()
+	b, _ := io.ReadAll(r)
+	_ = r.Close()
+	return string(b)
+}
+
+func runDomainCachePurge(t *testing.T, result string, jsonOut bool) string {
+	t.Helper()
+	domainCacheTestDB(t, "example.test")
+	previousCall, previousJSON := domainCacheAgentCall, jsonOutput
+	domainCacheAgentCall = func(context.Context, string, any) (json.RawMessage, error) {
+		return json.RawMessage(result), nil
+	}
+	jsonOutput = jsonOut
+	t.Cleanup(func() { domainCacheAgentCall, jsonOutput = previousCall, previousJSON })
+	cmd := newDomainCachePurgeCmd()
+	cmd.SetContext(context.Background())
+	return captureStdout(t, func() {
+		if err := cmd.RunE(cmd, []string{"example.test"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestDomainCachePurgeSaysWhenNothingWasCached(t *testing.T) {
+	out := runDomainCachePurge(t, `{"ok":true,"purged":0,"hosts":["example.test","www.example.test"]}`, false)
+	want := "purged 0 cached files for example.test, www.example.test (whole domain) (nothing was cached for these hosts)\n"
+	if out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
+func TestDomainCachePurgeReportsCountAndHosts(t *testing.T) {
+	out := runDomainCachePurge(t, `{"ok":true,"purged":3,"hosts":["example.test","www.example.test"]}`, false)
+	want := "purged 3 cached files for example.test, www.example.test (whole domain)\n"
+	if out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
+func TestDomainCachePurgeJSONHasFilesAndHosts(t *testing.T) {
+	out := runDomainCachePurge(t, `{"ok":true,"purged":3,"hosts":["example.test","www.example.test"]}`, true)
+	var got struct {
+		Purged bool     `json:"purged"`
+		Files  int      `json:"files"`
+		Hosts  []string `json:"hosts"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	if !got.Purged || got.Files != 3 || len(got.Hosts) != 2 || got.Hosts[1] != "www.example.test" {
+		t.Fatalf("json = %+v", got)
 	}
 }

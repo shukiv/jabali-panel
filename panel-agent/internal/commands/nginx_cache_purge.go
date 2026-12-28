@@ -10,11 +10,38 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 )
+
+// cachePurgeFastPathMaxHosts caps the host names the md5 fast path expands.
+const cachePurgeFastPathMaxHosts = 32
+
+// purgeHostsFor returns the host names one domain's own vhost answers to: the
+// domain plus the server_name entries of <purgeVhostDir>/<domain>.conf, each
+// re-checked with domainRegex. Other conf files are never scanned: the caller
+// already authorized this domain, so only its own vhost may widen the purge.
+func purgeHostsFor(domain string) []string {
+	set := map[string]bool{domain: true}
+	conf := filepath.Join(purgeVhostDir, domain+".conf")
+	if _, err := os.Stat(conf); err == nil {
+		for _, n := range appseccfg.FileServerNames(conf) {
+			if domainRegex.MatchString(n) {
+				set[n] = true
+			}
+		}
+	}
+	hosts := make([]string, 0, len(set))
+	for h := range set {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	return hosts
+}
 
 // JAB-67: bound the full-domain purge walk. Without per-tenant cache
 // partitioning (a documented follow-up), a full purge must scan the shared
@@ -99,7 +126,12 @@ func nginxCachePurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		// Cache dir absent ⇒ nothing cached for anyone yet. Not an
 		// error: a purge with no cache is a successful no-op.
-		return map[string]any{"ok": true, "purged": 0, "domain": p.Domain}, nil
+		return map[string]any{"ok": true, "purged": 0, "domain": p.Domain, "hosts": []string{p.Domain}}, nil
+	}
+	hosts := purgeHostsFor(p.Domain)
+	hostSet := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		hostSet[h] = true
 	}
 
 	// GH #631: a targeted (exact-URL) purge doesn't need the full-tree walk —
@@ -108,14 +140,22 @@ func nginxCachePurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 	// unlink it. Falls through to the host-match walk only for a full purge.
 	if len(paths) > 0 {
 		purged := 0
+		fastHosts := hosts
+		if len(fastHosts) > cachePurgeFastPathMaxHosts {
+			slog.Warn("nginx cache purge: more host names than the fast path expands; the rest are left for nginx inactive-eviction",
+				"domain", p.Domain, "names", len(hosts), "cap", cachePurgeFastPathMaxHosts)
+			fastHosts = fastHosts[:cachePurgeFastPathMaxHosts]
+		}
 		for _, up := range paths {
-			for _, scheme := range []string{"https", "http"} {
-				for _, method := range []string{"GET", "HEAD"} {
-					sum := md5.Sum([]byte(scheme + method + p.Domain + up))
-					h := hex.EncodeToString(sum[:])
-					fp := filepath.Join(root, h[31:32], h[29:31], h)
-					if err := os.Remove(fp); err == nil {
-						purged++
+			for _, host := range fastHosts {
+				for _, scheme := range []string{"https", "http"} {
+					for _, method := range []string{"GET", "HEAD"} {
+						sum := md5.Sum([]byte(scheme + method + host + up))
+						h := hex.EncodeToString(sum[:])
+						fp := filepath.Join(root, h[31:32], h[29:31], h)
+						if err := os.Remove(fp); err == nil {
+							purged++
+						}
 					}
 				}
 			}
@@ -128,24 +168,24 @@ func nginxCachePurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 		// run the bounded KEY-line walk: uriMatchesAny strips the query, so
 		// the variants match their purge path.
 		if domainUsesQueryAllowlist(p.Domain) {
-			wp, truncated, werr := walkPurgeHostPaths(ctx, root, p.Domain, paths)
+			wp, truncated, werr := walkPurgeHostPaths(ctx, root, hostSet, paths)
 			if werr != nil {
 				return nil, csInternal("walk cache dir", werr)
 			}
 			purged += wp
-			return map[string]any{"ok": true, "purged": purged, "domain": p.Domain, "truncated": truncated}, nil
+			return map[string]any{"ok": true, "purged": purged, "domain": p.Domain, "hosts": hosts, "truncated": truncated}, nil
 		}
-		return map[string]any{"ok": true, "purged": purged, "domain": p.Domain}, nil
+		return map[string]any{"ok": true, "purged": purged, "domain": p.Domain, "hosts": hosts}, nil
 	}
 
-	purged, truncated, werr := walkPurgeHostPaths(ctx, root, p.Domain, nil)
+	purged, truncated, werr := walkPurgeHostPaths(ctx, root, hostSet, nil)
 	if werr != nil {
 		return nil, csInternal("walk cache dir", werr)
 	}
-	return map[string]any{"ok": true, "purged": purged, "domain": p.Domain, "truncated": truncated}, nil
+	return map[string]any{"ok": true, "purged": purged, "domain": p.Domain, "hosts": hosts, "truncated": truncated}, nil
 }
 
-// walkPurgeHostPaths removes cached entries whose KEY line matches host and
+// walkPurgeHostPaths removes cached entries whose KEY line host is in hosts and
 // (when paths is non-empty) uriMatchesAny. nginx stores a
 // `KEY: <scheme><method><host><uri>` line in the cache file header,
 // concatenated with no delimiter. Match the HOST FIELD exactly — a raw
@@ -155,7 +195,7 @@ func nginxCachePurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 //
 // Bounded (JAB-67): a dedicated deadline + a scanned-file cap so a purge can
 // never block the agent proportional to total cross-tenant cache size.
-func walkPurgeHostPaths(ctx context.Context, root, host string, paths []string) (int, bool, error) {
+func walkPurgeHostPaths(ctx context.Context, root string, hosts map[string]bool, paths []string) (int, bool, error) {
 	needle := []byte("KEY: ")
 	purged := 0
 
@@ -193,7 +233,7 @@ func walkPurgeHostPaths(ctx context.Context, root, host string, paths []string) 
 			if j := bytes.IndexByte(line, '\n'); j >= 0 {
 				line = line[:j]
 			}
-			if keyLineHost(line) == host && uriMatchesAny(keyLineURI(line), paths) {
+			if hosts[keyLineHost(line)] && uriMatchesAny(keyLineURI(line), paths) {
 				if rmErr := os.Remove(path); rmErr == nil {
 					purged++
 				}
@@ -209,7 +249,7 @@ func walkPurgeHostPaths(ctx context.Context, root, host string, paths []string) 
 	}
 	if truncated {
 		slog.Warn("nginx cache purge walk hit a bound; some entries left for nginx inactive-eviction",
-			"domain", host, "scanned", scanned, "purged", purged)
+			"hosts", len(hosts), "scanned", scanned, "purged", purged)
 	}
 	return purged, truncated, nil
 }

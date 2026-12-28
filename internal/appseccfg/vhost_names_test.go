@@ -229,3 +229,34 @@ func TestVhostNames_InvalidValueNeverRendered(t *testing.T) {
 		}
 	}
 }
+
+func TestFileServerNames(t *testing.T) {
+	dir := t.TempDir()
+	f := writeNginxFile(t, dir, "example.test.conf", `server {
+    server_name Example.Test www.example.test;
+}
+# server_name commented.test;
+server {
+    server_name _;
+}
+server {
+    server_name *.example.test;
+}
+server {
+    server_name ~^www\..*$;
+}
+server {
+    server_name example.test alias.test;
+}
+`)
+	want := []string{"example.test", "www.example.test", "alias.test"}
+	if got := FileServerNames(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("FileServerNames = %v, want %v", got, want)
+	}
+	if got := FileServerNames(filepath.Join(dir, "missing.conf")); got != nil {
+		t.Fatalf("missing file = %v, want nil", got)
+	}
+	if got := FileServerNames(dir); got != nil {
+		t.Fatalf("directory = %v, want nil", got)
+	}
+}
