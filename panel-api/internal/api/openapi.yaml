@@ -4842,7 +4842,7 @@ paths:
               properties:
                 setting: { type: string, enum: [default, yes, no] }
       responses:
-        "200": { description: The new state, as GET returns it }
+        "200": { description: "The new state, as GET returns it." }
         "400": { description: "invalid_setting" }
         "404": { description: "Domain not found, or it belongs to another account" }
 
