@@ -27,6 +27,15 @@ ModSecurity is **removed** (cleanup_modsecurity purges packages + configs every 
 - Rule packs from `hub.crowdsec.net/author/crowdsecurity` (vpatch family for CVE virtual-patching).
 - AppSec install path is **flat** (`/etc/crowdsec/appsec-rules/`) — no `crowdsecurity/` subdir (an earlier bug purged and reinstalled 170 vpatch rules on every update; it is fixed).
 
+### Block Country
+
+Admin → Security → CrowdSec → **Block Country** limits the sites on the server to or from chosen countries, by the client's address.
+
+- **Allow**: only the listed countries reach the sites; everything else gets a 403.
+- **Deny**: the listed countries get a 403; everyone else is served.
+
+Let's Encrypt challenge files on port 80 (`/.well-known/acme-challenge/`) are always served, whatever the setting, so certificates issue and renew even though the validators connect from several regions. The exception covers those files only; bans at the firewall level still apply to them, and the rest of every site follows the setting.
+
 ### AppSec bot detection (CrowdSec 1.8)
 
 A CrowdSec 1.8 AppSec **bot-detection challenge** is available, **off by default**
@@ -45,6 +54,8 @@ A CrowdSec 1.8 AppSec **bot-detection challenge** is available, **off by default
 
 Because it is default-off and per-domain scoped, enabling it never silently
 challenges traffic on a domain the operator didn't choose.
+
+Let's Encrypt challenge files (`GET` or `HEAD` of `/.well-known/acme-challenge/<token>`, no query string) are never challenged, so certificate issuance and renewal keep working.
 
 ### Blocking bots
 
