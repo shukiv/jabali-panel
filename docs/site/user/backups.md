@@ -12,6 +12,14 @@ If the administrator has enabled tenant-visible backups for your package, this p
 
 If tenant-visible backups are disabled for your package, the page shows only the [Backup Download](./backup-download.md) card (if even that is enabled).
 
+## Deleting backups
+
+Deleting a backup frees its space shortly after; while a backup to the same destination is running, the deletion waits for it. A backup being deleted shows **Deleting…** and can't be restored or downloaded.
+
+To delete several backups at once, tick their checkboxes and choose **Delete selected**. After one confirmation you see how many were queued for deletion, how many were skipped because they are running or waiting to start (cancel those first), and how many were already being deleted. A backup that is running or waiting to start can't be selected.
+
+If you delete many backups and then start a new one before they are gone, the panel refuses the new backup with the message that your deleted backups are still being removed; try again shortly. While backups are being deleted from a destination, a new manual backup, restore or download on that destination is refused (`backup_deleting`) until the deletion ends; scheduled backups wait and start after it.
+
 ## Requesting a restore
 
 Open a backup's **Restore** action. The drawer lists what that backup holds; tick what to bring back:
