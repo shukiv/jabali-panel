@@ -78,8 +78,15 @@ func TestResellerPackagesTriggersAndTypedMismatch(t *testing.T) {
 	typed := makeCustomer("p1a-typed", base.ID)
 	err = repository.NewUserRepository(gdb).Create(ctx, typed)
 	require.NoError(t, err)
+	// Update writes only the profile columns, so a changed PackageID is ignored.
 	typed.PackageID = &derived.ID
-	err = repository.NewUserRepository(gdb).Update(ctx, typed)
+	require.NoError(t, repository.NewUserRepository(gdb).Update(ctx, typed))
+	var stored models.User
+	require.NoError(t, gdb.First(&stored, "id = ?", typed.ID).Error)
+	require.NotNil(t, stored.PackageID)
+	require.Equal(t, base.ID, *stored.PackageID)
+	// SetPackageID is the package writer and surfaces the trigger refusal.
+	err = repository.NewUserRepository(gdb).SetPackageID(ctx, typed.ID, &derived.ID)
 	require.ErrorIs(t, err, repository.ErrPackageOwnerMismatch)
 	// Owner/base immutable and derived-of-derived base guard.
 	err = gdb.Model(&models.HostingPackage{}).Where("id = ?", derived.ID).Update("owner_reseller_id", rB).Error
