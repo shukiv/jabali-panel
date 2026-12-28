@@ -26,7 +26,7 @@ ModSecurity is **removed** (cleanup_modsecurity purges packages + configs every 
 - Inline `appsec-block` bouncer in nginx (`/etc/nginx/conf.d/jabali-appsec.conf`).
 - Rule packs from `hub.crowdsec.net/author/crowdsecurity` (vpatch family for CVE virtual-patching).
 - AppSec install path is **flat** (`/etc/crowdsec/appsec-rules/`) — no `crowdsecurity/` subdir (an earlier bug purged and reinstalled 170 vpatch rules on every update; it is fixed).
-- **Block Country** covers every site on the server, including webmail (`mail.<domain>`, `autoconfig`, `autodiscover`); Let's Encrypt challenge files are the only exception.
+- **Block Country** covers every site on the server, including webmail (`mail.<domain>`, `autoconfig`, `autodiscover`) and the panel's API, phpMyAdmin, Adminer and WebDAV (`/dav/`). API tokens and WebDAV clients used from a blocked country are refused too. Let's Encrypt challenge files are the only exception.
 
 ### Block Country
 

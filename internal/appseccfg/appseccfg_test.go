@@ -491,7 +491,6 @@ func TestHostMatchConf_SetsVhostHeaderFirst(t *testing.T) {
 func TestRender_WebmailFilterKeepsBlockCountry(t *testing.T) {
 	inb := []string{"crowdsecurity/vpatch-*"}
 	base := ` - filter: ` + testVhostClauses + ` && ` + testVhostList
-	wantAdmin := ` - filter: (req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
 	const ip = `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode`
 	cases := []struct {
 		name      string
@@ -515,14 +514,57 @@ func TestRender_WebmailFilterKeepsBlockCountry(t *testing.T) {
 			if got := lineWith(out, `req.Host == "autoconfig.a.test"`); got != c.want {
 				t.Fatalf("webmail filter:\n got %q\nwant %q", got, c.want)
 			}
-			if got := lineWith(out, `startsWith "/api/v1/"`); got != wantAdmin {
-				t.Fatalf("admin filter changed:\n got %q\nwant %q", got, wantAdmin)
-			}
 			if c.geoAbsent {
 				mustNotContain(t, out, "GeoIPEnrich", "no geo text with geoblock off")
 			} else if got := lineWith(out, "IsInBand == true && GeoIPEnrich"); got != c.wantGeo {
 				t.Fatalf("pre_eval line:\n got %q\nwant %q", got, c.wantGeo)
 			}
 		})
+	}
+}
+
+func TestRender_AdminPathsKeepBlockCountry(t *testing.T) {
+	const paths = `req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/"`
+	const ip = `GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode`
+	const host = `req.Host in ["panel.example.com", "panel.example.com:8443"]`
+	allow := ` && !(` + ip + ` not in ["IL", "US", ""])`
+	deny := ` && !(` + ip + ` in ["CN"])`
+	pd := `(` + paths + `) && ` + noDotDotPath
+	cases := []struct {
+		name string
+		o    Opts
+		want string
+	}{
+		{"allow with panel host", Opts{Mode: "allow", Countries: []string{"IL", "US"}, PanelHost: "panel.example.com"},
+			` - filter: (` + pd + allow + `) && ` + host},
+		{"deny with panel host", Opts{Mode: "deny", Countries: []string{"CN"}, PanelHost: "panel.example.com"},
+			` - filter: (` + pd + deny + `) && ` + host},
+		{"allow without panel host", Opts{Mode: "allow", Countries: []string{"IL", "US"}},
+			` - filter: ` + pd + allow},
+		{"off with panel host", Opts{Mode: "off", PanelHost: "panel.example.com"},
+			` - filter: (` + pd + `) && ` + host},
+		{"off without panel host", Opts{Mode: "off"}, ` - filter: ` + pd},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.o.Inband, c.o.AdminAllowlist = []string{"crowdsecurity/vpatch-*"}, true
+			if got := lineWith(Render(c.o), `startsWith "/api/v1/"`); got != c.want {
+				t.Fatalf("admin filter:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPanelHostFromConfig_RoundTripsWithBlockCountry(t *testing.T) {
+	modes := []Opts{{Mode: "off"}, {Mode: "allow", Countries: []string{"IL", "US"}}, {Mode: "deny", Countries: []string{"CN"}}}
+	for _, m := range modes {
+		for _, ph := range []string{"", "panel.example.com"} {
+			o := m
+			o.Inband, o.AdminAllowlist, o.PanelHost = []string{"crowdsecurity/vpatch-*"}, true, ph
+			host, scoped := PanelHostFromConfig(Render(o))
+			if host != ph || scoped != (ph != "") {
+				t.Errorf("mode %q panel host %q: read back (%q, %v)", m.Mode, ph, host, scoped)
+			}
+		}
 	}
 }

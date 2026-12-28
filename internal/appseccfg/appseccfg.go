@@ -623,6 +623,12 @@ func Render(o Opts) string {
 		// group), exactly as the signon gate is for the DB tools; IP-reputation
 		// banning still applies (this only skips AppSec body inspection).
 		adminFilter := `(req.URL.Path startsWith "/api/v1/" || req.URL.Path startsWith "/phpmyadmin/" || req.URL.Path startsWith "/jabali-adminer/" || req.URL.Path startsWith "/dav/") && ` + noDotDotPath
+		if geoCond := geoDropCond(mode, o.Countries); geoCond != "" {
+			// These paths skip the WAF rules but not Block Country: the
+			// geoblock is a pre_eval drop that this entry's allow would cancel.
+			// Before the host clause: PanelHostFromConfig reads the line's tail.
+			adminFilter += " && !(" + geoCond + ")"
+		}
 		if hf := panelHostFilter(o); hf != "" {
 			// GH #706: only skip AppSec for these paths ON THE PANEL HOST, so a
 			// tenant vhost serving the same paths is still WAF-inspected. req.Host

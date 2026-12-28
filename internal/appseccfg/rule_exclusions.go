@@ -315,6 +315,9 @@ func PanelHostFromConfig(body string) (host string, scoped bool) {
 			h = first[1 : len(first)-1]
 		} else if i := strings.LastIndex(line, hostExpr); i >= 0 && strings.HasSuffix(line, `"`) {
 			h = strings.TrimSuffix(line[i+len(hostExpr):], `"`)
+		} else if !strings.Contains(line, "req.Host") && strings.HasSuffix(line, ")") {
+			// path-only with Block Country: `(<paths>) && !(<geo>)`.
+			return "", false
 		} else {
 			return "", true
 		}
