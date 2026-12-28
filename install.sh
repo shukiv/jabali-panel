@@ -14287,11 +14287,26 @@ rows_hash() {
   printf '%s\n' "${h}"
 }
 
-# save_state N: the first N data rows of this session file are posted.
+# roll_stamp: the time of session.monitor.current next to the session file,
+# or "none". LMD rewrites that file right after a digest empties the
+# monitor's session file.
+roll_stamp() {
+  local s
+  s=$(stat -c '%y' -- "${session%/*}/session.monitor.current" 2>/dev/null) || s=""
+  s="${s// /_}"
+  if [[ "${s}" =~ ^[0-9:._+-]+$ ]]; then
+    printf '%s\n' "${s}"
+  else
+    printf 'none\n'
+  fi
+}
+
+# save_state N: the first N data rows of this session file are posted, with
+# the stamp read before the copy of the file.
 save_state() {
-  local h
-  if h=$(rows_hash "$1") && printf '%s %s\n' "$1" "${h}" >"${STATE_DIR}/sent.tmp" &&
-    mv -f -- "${STATE_DIR}/sent.tmp" "${state}"; then
+  local h tmpf="${STATE_DIR}/${key}.sent.tmp"
+  if h=$(rows_hash "$1") && printf '%s %s %s\n' "$1" "${h}" "${stamp}" >"${tmpf}" &&
+    mv -f -- "${tmpf}" "${state}"; then
     return 0
   fi
   printf '{hook} cannot save %s; its rows may be posted again\n' "${state}" >&2
@@ -14300,15 +14315,20 @@ save_state() {
 
 # LMD hands the hook the monitor's whole session file again on every
 # escalation and digest, so the hook posts only the rows it has not posted
-# yet. Per session file it keeps "<rows posted> <sha256 of those rows>": a
-# digest empties the file and reuses its name, and the hash tells the new
-# rows from the ones already posted. Whenever the state cannot be trusted
-# the hook posts every row: a duplicate costs less than a hidden hit.
+# yet. Per session file it keeps "<rows posted> <sha256 of those rows> <roll
+# stamp>": a digest empties the file and reuses its name, and a new stamp,
+# fewer rows or other rows tell the new rows from the ones already posted.
+# Whenever the state cannot be trusted the hook posts every row: a duplicate
+# costs less than a hidden hit.
 scan_type="${LMD_SCAN_TYPE:-${5:-}}"
 session="${LMD_SESSION_FILE:-}"
 src=""
 key=""
 state=""
+stamp="none"
+snap=""
+# 1 when this run holds the session file's lock: only then it saves state.
+locked=0
 if [[ -n "${session}" && -f "${session}" ]]; then
   src="${session}"
   key="${session##*/}"
@@ -14318,21 +14338,41 @@ if [[ -n "${session}" && -f "${session}" ]]; then
       install -d -m 0700 -- "${STATE_DIR}" || :
     fi
     st=$(stat -c '%u %a %F' -- "${STATE_DIR}" 2>/dev/null) || st="missing"
+    # One lock per session file: a scan never waits on the monitor's run.
+    lock="${STATE_DIR}/${key}.lock"
     if [[ "${st}" != "${STATE_UID} 700 directory" ]]; then
       printf '{hook} %s is not a folder only root can use (%s); posting every row\n' "${STATE_DIR}" "${st}" >&2
-    elif ! { exec 9>"${STATE_DIR}/lock"; } 2>/dev/null; then
-      printf '{hook} cannot open %s/lock; posting every row\n' "${STATE_DIR}" >&2
+    elif ! { exec 9>"${lock}"; } 2>/dev/null; then
+      printf '{hook} cannot open %s; posting every row\n' "${lock}" >&2
     # Each request has --max-time 10 and post_scan_hook_timeout is 30.
-    elif ! flock -w 10 9; then
-      printf '{hook} another run still holds %s/lock; these rows go with the next run\n' "${STATE_DIR}" >&2
-      exit 0
-    # One read of the file: a digest may empty it while this run works.
-    elif ! cat -- "${session}" >"${STATE_DIR}/snapshot"; then
-      printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+    elif flock -w 10 9; then
+      # The stamp is read once, under the lock, right before the one read of
+      # the file: a digest may empty the file while this run works.
+      snap="${STATE_DIR}/${key}.snapshot"
+      trap 'rm -f -- "${snap}"' EXIT
+      stamp=$(roll_stamp) || stamp="none"
+      if cat -- "${session}" >"${snap}"; then
+        src="${snap}"
+        state="${STATE_DIR}/${key}.sent"
+        locked=1
+      else
+        printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+      fi
+    # Another run of this session file still holds the lock. This run posts,
+    # from its own copy, the rows past the state that run saved, and saves
+    # none: a row may go twice, but none is left out.
+    elif ! snap=$(mktemp "${STATE_DIR}/${key}.XXXXXX"); then
+      printf '{hook} another run still holds %s and no copy can be made; posting every row\n' "${lock}" >&2
     else
-      trap 'rm -f -- "${STATE_DIR}/snapshot"' EXIT
-      src="${STATE_DIR}/snapshot"
-      state="${STATE_DIR}/${key}.sent"
+      trap 'rm -f -- "${snap}"' EXIT
+      printf '{hook} another run still holds %s; posting the rows past its state, from a copy of %s\n' "${lock}" "${session}" >&2
+      stamp=$(roll_stamp) || stamp="none"
+      if cat -- "${session}" >"${snap}"; then
+        src="${snap}"
+        state="${STATE_DIR}/${key}.sent"
+      else
+        printf '{hook} cannot copy %s; posting every row\n' "${session}" >&2
+      fi
     fi
   fi
 fi
@@ -14350,13 +14390,15 @@ prev=0
 if [[ -n "${state}" && -f "${state}" ]]; then
   saved=""
   IFS= read -r saved <"${state}" || :
-  state_re='^(0|[1-9][0-9]{0,8}) ([0-9a-f]{64})$'
+  # A line without a stamp, from an older hook, is no state.
+  state_re='^(0|[1-9][0-9]{0,8}) ([0-9a-f]{64}) ([0-9:._+-]+|none)$'
   if [[ "${saved}" =~ ${state_re} ]]; then
     prev="${BASH_REMATCH[1]}"
     want="${BASH_REMATCH[2]}"
-    # Fewer rows, or other rows under the same name: the file was emptied
-    # and written again, so none of its rows are posted yet.
-    if [[ ${prev} -gt ${total} ]] || ! have=$(rows_hash "${prev}") || [[ "${have}" != "${want}" ]]; then
+    was="${BASH_REMATCH[3]}"
+    # Another stamp, fewer rows, or other rows under the same name: the file
+    # was emptied and written again, so none of its rows are posted yet.
+    if [[ "${was}" != "${stamp}" || ${prev} -gt ${total} ]] || ! have=$(rows_hash "${prev}") || [[ "${have}" != "${want}" ]]; then
       prev=0
     fi
   fi
@@ -14387,7 +14429,7 @@ send_chunk() {
   posted=$((posted + count))
   chunk=""
   count=0
-  if [[ -n "${state}" ]]; then
+  if [[ ${locked} -eq 1 ]]; then
     save_state $((prev + posted)) || :
   fi
 }
@@ -14408,9 +14450,11 @@ elif [[ ${prev} -eq 0 || "${scan_type}" == "digest" ]]; then
   post "[]" || :
 fi
 
-# Forget session files whose state is older than 30 days, never this one.
-if [[ -n "${state}" ]]; then
-  find "${STATE_DIR}" -maxdepth 1 -type f -name 'session.tsv.*.sent' ! -name "${key}.sent" -mmin +43200 -delete ||
+# Forget session files whose state or lock is older than 30 days, never
+# this one's.
+if [[ ${locked} -eq 1 ]]; then
+  find "${STATE_DIR}" -maxdepth 1 -type f \( -name 'session.tsv.*.sent' -o -name 'session.tsv.*.lock' \) \
+    ! -name "${key}.sent" ! -name "${key}.lock" -mmin +43200 -delete ||
     printf '{hook} cannot prune old state in %s\n' "${STATE_DIR}" >&2
 fi
 exit 0
