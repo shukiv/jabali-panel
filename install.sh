@@ -4388,16 +4388,22 @@ STALWART_MEM_EOF
 # jabali-kratos.service is the primary path; this ACL is fallback.
 ensure_mariadb_socket_acl_for_jabali() {
   command -v setfacl >/dev/null 2>&1 || { _warn "acl tools missing — apt install acl"; return 0; }
-  [[ -d /run/mysqld ]] && setfacl -m u:"$SERVICE_USER":rx /run/mysqld 2>/dev/null || true
-  [[ -S /run/mysqld/mysqld.sock ]] && setfacl -m u:"$SERVICE_USER":rw /run/mysqld/mysqld.sock 2>/dev/null || true
 
-  # tmpfiles.d so the ACL reapplies on boot (tmpfs wipes ACLs).
+  # tmpfiles.d so the directory ACL reapplies on boot (tmpfs wipes ACLs).
+  # "a+" applies to /run/mysqld itself only. The recursive "A+" also gave the
+  # live mysqld.sock u:jabali:rx, and that named entry takes away the jabali
+  # user's write on the socket: Kratos and the panel then cannot connect.
   local tmpfiles=/etc/tmpfiles.d/jabali-mariadb-socket-acl.conf
-  local desired=$'# Managed by jabali install.sh — M25.1 socket ACL fallback.\nA+ /run/mysqld         - - - - u:'"$SERVICE_USER"':rx'$'\n'
+  local desired=$'# Managed by jabali install.sh — M25.1 socket ACL fallback.\na+ /run/mysqld         - - - - u:'"$SERVICE_USER"':rx'$'\n'
   if [[ ! -f "$tmpfiles" ]] || ! cmp -s <(printf '%s' "$desired") "$tmpfiles"; then
     printf '%s' "$desired" > "$tmpfiles"
     systemd-tmpfiles --create "$tmpfiles" 2>/dev/null || true
   fi
+
+  # After the tmpfiles step and on every run, so a socket left with
+  # u:jabali:rx by the old recursive line gets its write back.
+  [[ -d /run/mysqld ]] && setfacl -m u:"$SERVICE_USER":rx /run/mysqld 2>/dev/null || true
+  [[ -S /run/mysqld/mysqld.sock ]] && setfacl -m u:"$SERVICE_USER":rw /run/mysqld/mysqld.sock 2>/dev/null || true
 }
 
 # ---------- step 2.5: Redis (notification dispatcher + future WP cache) ------
