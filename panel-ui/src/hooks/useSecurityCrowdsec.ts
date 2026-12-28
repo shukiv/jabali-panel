@@ -56,6 +56,10 @@ export type CrowdsecScope = "ip" | "range" | "country" | "as";
 
 const BASE = "/admin/security/crowdsec";
 
+// Verbs that rewrite crowdsec config and reload it get up to 120s on the
+// server (GH #2982); axios defaults to 60s, so allow a little longer.
+const RELOAD_TIMEOUT_MS = 130_000;
+
 export function useCrowdsecStatus() {
   return useQuery({
     queryKey: ["security", "crowdsec", "status"],
@@ -167,12 +171,17 @@ export function useInstallCrowdsecHubItem() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: HubMutateInput) => {
-      const { data } = await apiClient.post(`${BASE}/hub/install`, input);
+      const { data } = await apiClient.post(`${BASE}/hub/install`, input, {
+        timeout: RELOAD_TIMEOUT_MS,
+      });
       return data;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "hub"] });
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "scenarios"] });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["security", "crowdsec", "hub"] });
     },
   });
 }
@@ -183,12 +192,16 @@ export function useRemoveCrowdsecHubItem() {
     mutationFn: async (input: { type: string; name: string }) => {
       const { data } = await apiClient.delete(`${BASE}/hub`, {
         params: { type: input.type, name: input.name },
+        timeout: RELOAD_TIMEOUT_MS,
       });
       return data;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "hub"] });
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "scenarios"] });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["security", "crowdsec", "hub"] });
     },
   });
 }
@@ -258,10 +271,15 @@ export function useUpdateAppSecGeoblock() {
       const { data } = await apiClient.put<AppSecGeoblock>(
         `${BASE}/appsec/geoblock`,
         input,
+        { timeout: RELOAD_TIMEOUT_MS },
       );
       return data;
     },
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["security", "crowdsec", "appsec", "geoblock"] });
+    },
+    // A failed save changed nothing: re-read the server state, not the value the form holds.
+    onError: () => {
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "appsec", "geoblock"] });
     },
   });
@@ -303,10 +321,16 @@ export function useUpdateAppSecBotDetection() {
       const { data } = await apiClient.put<AppSecBotDetection>(
         `${BASE}/appsec/bot-detection`,
         input,
+        { timeout: RELOAD_TIMEOUT_MS },
       );
       return data;
     },
     onSuccess: () => {
+      qc.invalidateQueries({
+        queryKey: ["security", "crowdsec", "appsec", "bot-detection"],
+      });
+    },
+    onError: () => {
       qc.invalidateQueries({
         queryKey: ["security", "crowdsec", "appsec", "bot-detection"],
       });
@@ -343,10 +367,14 @@ export function useUpdateCountryExemption() {
       const { data } = await apiClient.put<CountryExemption>(
         `${BASE}/country-exemption`,
         input,
+        { timeout: RELOAD_TIMEOUT_MS },
       );
       return data;
     },
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["security", "crowdsec", "country-exemption"] });
+    },
+    onError: () => {
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "country-exemption"] });
     },
   });
@@ -535,10 +563,14 @@ export function useUpdateCrowdsecProfiles() {
       const { data } = await apiClient.put<{ overrides: CrowdsecProfileOverride[] }>(
         `${BASE}/profiles`,
         { overrides },
+        { timeout: RELOAD_TIMEOUT_MS },
       );
       return data;
     },
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["security", "crowdsec", "profiles"] });
+    },
+    onError: () => {
       qc.invalidateQueries({ queryKey: ["security", "crowdsec", "profiles"] });
     },
   });
