@@ -26,7 +26,6 @@ ModSecurity is **removed** (cleanup_modsecurity purges packages + configs every 
 - Inline `appsec-block` bouncer in nginx (`/etc/nginx/conf.d/jabali-appsec.conf`).
 - Rule packs from `hub.crowdsec.net/author/crowdsecurity` (vpatch family for CVE virtual-patching).
 - AppSec install path is **flat** (`/etc/crowdsec/appsec-rules/`) — no `crowdsecurity/` subdir (an earlier bug purged and reinstalled 170 vpatch rules on every update; it is fixed).
-- **Block Country** covers every site on the server, including webmail (`mail.<domain>`, `autoconfig`, `autodiscover`) and the panel's API, phpMyAdmin, Adminer and WebDAV (`/dav/`). API tokens and WebDAV clients used from a blocked country are refused too. Let's Encrypt challenge files are the only exception.
 
 ### Block Country
 
@@ -34,6 +33,8 @@ Admin → Security → CrowdSec → **Block Country** limits the sites on the se
 
 - **Allow**: only the listed countries reach the sites; everything else gets a 403.
 - **Deny**: the listed countries get a 403; everyone else is served.
+
+It covers every site on the server, including webmail (`mail.<domain>`, `autoconfig`, `autodiscover`) and the panel's API, phpMyAdmin, Adminer and WebDAV (`/dav/`), so API tokens and WebDAV clients used from a blocked country are refused too.
 
 Let's Encrypt challenge files on port 80 (`/.well-known/acme-challenge/`) are always served, whatever the setting, so certificates issue and renew even though the validators connect from several regions. The exception covers those files only; bans at the firewall level still apply to them, and the rest of every site follows the setting.
 
@@ -129,8 +130,9 @@ or the bot-detection challenge.
   - Many source IPs on one path usually means a false positive. One IP across
     many paths usually means an attack.
 - **Rule exclusions** lists, adds and removes operator exclusions. An
-  exclusion always names a host, a path prefix and one rule. **Exclude…** on a
-  block prefills all three. Every add and remove applies to the WAF at once.
+  exclusion always names a host, a path prefix and one rule, and applies only
+  to requests that nginx serves from the site with that host name. **Exclude…**
+  on a block prefills all three. Every add and remove applies to the WAF at once.
   If crowdsec cannot be reloaded, the change is undone and the error says so.
   Exclusions can also be narrowed by User-Agent or query argument and can have
   an expiry.
