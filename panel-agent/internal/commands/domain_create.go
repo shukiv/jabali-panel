@@ -450,8 +450,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        # A repeated allowlisted name bypasses: nginx's $arg_<name> is the first
-        # occurrence while PHP reads the last, so such a request is never keyed.
+        # A repeated allowlisted name bypasses the cache.
 {{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
 {{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
         if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
@@ -472,8 +471,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key. Every non-empty value, "0" included, is part
-        # of the key (a bare if on the arg would treat "0" as false).
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
 {{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
@@ -568,8 +567,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        # A repeated allowlisted name bypasses: nginx's $arg_<name> is the first
-        # occurrence while PHP reads the last, so such a request is never keyed.
+        # A repeated allowlisted name bypasses the cache.
 {{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
 {{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
         if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
@@ -590,8 +588,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key. Every non-empty value, "0" included, is part
-        # of the key (a bare if on the arg would treat "0" as false).
+        # args never enter the key. Every non-empty value, "0" included, is part of
+        # the key.
         set $jabali_qkey "";
 {{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
