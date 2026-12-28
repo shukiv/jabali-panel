@@ -450,7 +450,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        # A repeated allowlisted name bypasses: nginx's $arg_<name> is the first
+        # occurrence while PHP reads the last, so such a request is never keyed.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
         if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
@@ -469,9 +472,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part
+        # of the key (a bare if on the arg would treat "0" as false).
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -564,7 +568,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         set $jabali_qs_dirty 1;
         if ($query_string ~ "{{.CacheQAllowRegex}}") { set $jabali_qs_dirty 0; }
         if ($query_string = "") { set $jabali_qs_dirty 0; }
-        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
+        # A repeated allowlisted name bypasses: nginx's $arg_<name> is the first
+        # occurrence while PHP reads the last, so such a request is never keyed.
+{{range .CacheQAllowNames}}        if ($query_string ~ "(^|&){{.}}=[^&]*&(.*&)?{{.}}=") { set $jabali_qs_dirty 1; }
+{{end}}        if ($jabali_qs_dirty) { set $jabali_skip 1; }{{else}}        if ($jabali_qs_kind = other) { set $jabali_skip 1; }
         if ($jabali_qs_kind = tracking) { set $jabali_qs_nostore 1; }{{end}}
         if ($request_uri ~* "/wp-admin/|/wp-login|/xmlrpc\.php|/wp-cron\.php|/wp-json/|/cart|/checkout|/my-account|/wc-api/|/edd-api/{{.CacheExtraBypass}}") { set $jabali_skip 1; }
 {{ if ne .CacheGate "" }}        # Gitea #420/#601: cache only within the cache-enabled install path(s) on
@@ -583,9 +590,10 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # served from the clean entry but never stored ($jabali_qs_nostore).
 {{if .CacheQAllowNames}}        # cache-query-allowlist: fold allowlisted args into the key in a fixed
         # (panel-sorted) order so ?a=1&b=2 and ?b=2&a=1 collapse; non-allowlisted
-        # args never enter the key.
+        # args never enter the key. Every non-empty value, "0" included, is part
+        # of the key (a bare if on the arg would treat "0" as false).
         set $jabali_qkey "";
-{{range .CacheQAllowNames}}        if ($arg_{{.}}) { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
+{{range .CacheQAllowNames}}        if ($arg_{{.}} != "") { set $jabali_qkey "${jabali_qkey}{{.}}=$arg_{{.}}&"; }
 {{end}}        # Only add the "?" separator when an allowlisted arg is actually present,
         # so a query-less page keys as plain $jabali_cache_path (byte-identical to
         # the non-allowlist key AND targeted-purge-safe — post-edit purge computes
@@ -1240,10 +1248,11 @@ func sanitizeCacheQueryAllowlist(names []string) []string {
 // cacheQueryAllowRegex builds the anchored nginx regex that matches a query
 // string composed ONLY of allowlisted params with NON-EMPTY values, e.g.
 // `^(?:(?:paged|s)=[^&]+)(?:&(?:paged|s)=[^&]+)*$`. The value class is `[^&]+`
-// (non-empty) so it agrees with `if ($arg_<name>)` in the key builder — an
-// empty value (`?paged=`) is treated as dirty and bypasses, never colliding
-// with the base path. "" when no names (feature off). names must already be
-// sanitized (no regex metachars).
+// (non-empty): an empty value (`?paged=`) is treated as dirty and bypasses,
+// never colliding with the base path. Every non-empty value, "0" included, is
+// part of the key (`if ($arg_<name> != "")`), and a repeated name bypasses via a
+// separate per-name check in the template. "" when no names (feature off).
+// names must already be sanitized (no regex metachars).
 func cacheQueryAllowRegex(names []string) string {
 	if len(names) == 0 {
 		return ""
