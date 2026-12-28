@@ -40,6 +40,30 @@ var tenantOpcacheDirectives = map[string]bool{
 // IsTenantOpcacheDirective reports whether the OPcache form can set directive.
 func IsTenantOpcacheDirective(directive string) bool { return tenantOpcacheDirectives[directive] }
 
+// tenantBounds are the flat limits of the tenant's OPcache form, in the units
+// IniSizeValue returns (bytes for memory and the JIT buffer). They hold in the
+// merge too, so a row that did not come through the form (a restored backup)
+// cannot size a pool past them.
+var tenantBounds = map[string][2]uint64{
+	"opcache.memory_consumption":    {8 << 20, 512 << 20},
+	"opcache.max_accelerated_files": {100, 1000000},
+	"opcache.jit_buffer_size":       {8 << 20, 256 << 20},
+	"opcache.revalidate_freq":       {0, 3600},
+}
+
+// TenantValueInBounds reports whether a tenant row's value is within the form's
+// flat limits. The maximum is checked only when checkMax is set: with an
+// administrator's value, that value is the maximum and the merge applies it.
+// A value that does not parse for a limited directive is out of bounds.
+func TenantValueInBounds(directive, value string, checkMax bool) bool {
+	b, limited := tenantBounds[directive]
+	if !limited {
+		return true
+	}
+	n, ok := IniSizeValue(directive, value)
+	return ok && n >= b[0] && (!checkMax || n <= b[1])
+}
+
 // IsOpcacheSizeDirective reports whether the tenant's value is capped by the
 // administrator's.
 func IsOpcacheSizeDirective(directive string) bool { return opcacheSizeDirectives[directive] }
@@ -76,8 +100,18 @@ func IniSizeValue(directive, v string) (n uint64, ok bool) {
 // the administrator's row for any other. Administrator order first, then the
 // tenant-only directives sorted by name.
 func EffectiveIniOverrides(admin, tenant []models.PHPPoolIniOverride) []models.PHPPoolIniOverride {
+	adminHas := make(map[string]bool, len(admin))
+	for _, a := range admin {
+		adminHas[a.Directive] = true
+	}
 	byDir := make(map[string]models.PHPPoolIniOverride, len(tenant))
 	for _, t := range tenant {
+		// Where the administrator set a size, the smaller-value rule below is the
+		// ceiling; the flat maximum is the ceiling where there is none. Either
+		// way a value under the form's minimum is not applied.
+		if !TenantValueInBounds(t.Directive, t.Value, !adminHas[t.Directive]) {
+			continue
+		}
 		byDir[t.Directive] = t
 	}
 	out := make([]models.PHPPoolIniOverride, 0, len(admin)+len(tenant))

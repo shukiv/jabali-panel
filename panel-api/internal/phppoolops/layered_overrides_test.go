@@ -16,6 +16,24 @@ func ovr(dir, value, kind string) models.PHPPoolIniOverride {
 	return models.PHPPoolIniOverride{ID: dir, PoolID: "P1", Directive: dir, Value: value, Kind: kind}
 }
 
+// A tenant row that did not come through the form (a restored backup) cannot
+// size a pool past the flat limits when the administrator set nothing.
+func TestEffectiveIniOverrides_FlatBoundsHold(t *testing.T) {
+	got := phppoolops.EffectiveIniOverrides(nil, []models.PHPPoolIniOverride{
+		ovr("opcache.memory_consumption", "99999", "value"),
+		ovr("opcache.max_accelerated_files", "50", "value"),
+		ovr("opcache.revalidate_freq", "99999", "value"),
+		ovr("opcache.jit_buffer_size", "4096M", "value"),
+		ovr("opcache.enable", "on", "flag"),
+	})
+	assert.Equal(t, []models.PHPPoolIniOverride{ovr("opcache.enable", "on", "flag")}, got)
+	// With the administrator's value as the ceiling, a value above 512 is fine.
+	got = phppoolops.EffectiveIniOverrides(
+		[]models.PHPPoolIniOverride{ovr("opcache.memory_consumption", "999", "value")},
+		[]models.PHPPoolIniOverride{ovr("opcache.memory_consumption", "600", "value")})
+	assert.Equal(t, "600", got[0].Value)
+}
+
 func TestEffectiveIniOverrides(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

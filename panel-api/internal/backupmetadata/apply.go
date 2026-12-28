@@ -1760,6 +1760,10 @@ func restorePoolTenantOpcache(ctx context.Context, d Deps, r *ApplyResult, poolI
 			r.Errors = append(r.Errors, fmt.Sprintf("php_pool_tenant_opcache %s: not restored: %s", o.ID, problem))
 			continue
 		}
+		if !phppoolops.TenantValueInBounds(o.Directive, value, false) {
+			r.Errors = append(r.Errors, fmt.Sprintf("php_pool_tenant_opcache %s: not restored: %s is below what the OPcache form allows", o.ID, o.Directive))
+			continue
+		}
 		if cur, ok := have[o.Directive]; ok && (!d.OverwriteRows || (cur.Value == value && cur.Kind == kind)) {
 			r.Skipped++
 			continue

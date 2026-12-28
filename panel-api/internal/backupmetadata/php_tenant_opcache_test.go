@@ -103,11 +103,12 @@ func TestBackup_TenantOpcacheRestoreIsValidated(t *testing.T) {
 		{ID: "2", Directive: "opcache.file_cache", Value: "on", Kind: "value"},           // admin-only
 		{ID: "3", Directive: "opcache.memory_consumption", Value: "x\ny", Kind: "value"}, // bad value
 		{ID: "4", Directive: "opcache.revalidate_freq", Value: "5", Kind: "value"},
+		{ID: "5", Directive: "opcache.max_accelerated_files", Value: "5", Kind: "value"}, // under the form's minimum
 	})
 	if len(dst.rows["p1"]) != 1 || dst.rows["p1"]["opcache.revalidate_freq"].Value != "5" {
 		t.Fatalf("restored %+v, want only revalidate_freq", dst.rows["p1"])
 	}
-	if len(r.Errors) != 1 {
+	if len(r.Errors) != 2 {
 		t.Errorf("errors = %v, want the bad value reported", r.Errors)
 	}
 }
