@@ -92,6 +92,9 @@ type createPackageRequest struct {
 	MaxDockerApps    uint32 `json:"max_docker_apps"`
 	MaxPythonApps    uint32 `json:"max_python_apps"`
 	MaxFTPAccounts   uint32 `json:"max_ftp_accounts"`
+	// MaxBackgroundWorkers (GH #2878) is a pointer: an omitted field gets
+	// the default 10, a sent 0 is kept (no workers). At most 100.
+	MaxBackgroundWorkers *uint32 `json:"max_background_workers"`
 	// Tenant backup limits (GH #454). 0 = backups not included on this plan.
 	MaxBackups uint32 `json:"max_backups"`
 	// MaxBackupSchedules, BackupRetentionPolicy, RedisKeysPerCall,
@@ -163,6 +166,8 @@ type updatePackageRequest struct {
 	MaxDockerApps    *uint32 `json:"max_docker_apps"`
 	MaxPythonApps    *uint32 `json:"max_python_apps"`
 	MaxFTPAccounts   *uint32 `json:"max_ftp_accounts"`
+	// GH #2878: nil keeps the stored value.
+	MaxBackgroundWorkers *uint32 `json:"max_background_workers"`
 	// Tenant backup limits (GH #454).
 	MaxBackups                    *uint32 `json:"max_backups"`
 	MaxBackupSchedules            *uint32 `json:"max_backup_schedules"`
@@ -233,6 +238,10 @@ func (h *packageHandler) list(c *gin.Context) {
 	})
 }
 
+func badMaxBackgroundWorkers(c *gin.Context) {
+	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_max_background_workers", "detail": fmt.Sprintf("max_background_workers must be 0 to %d", models.MaxBackgroundWorkersLimit)})
+}
+
 func (h *packageHandler) create(c *gin.Context) {
 	var req createPackageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -251,6 +260,14 @@ func (h *packageHandler) create(c *gin.Context) {
 		RedisKeysPerCall:      req.RedisKeysPerCall != nil,
 		BackupRetentionPolicy: req.BackupRetentionPolicy != nil,
 		FpmVersionDefaults:    req.FpmVersionDefaults != nil,
+		MaxBackgroundWorkers:  req.MaxBackgroundWorkers != nil,
+	}
+	if set.MaxBackgroundWorkers {
+		if *req.MaxBackgroundWorkers > models.MaxBackgroundWorkersLimit {
+			badMaxBackgroundWorkers(c)
+			return
+		}
+		d.MaxBackgroundWorkers = *req.MaxBackgroundWorkers
 	}
 	if set.MaxBackupSchedules {
 		d.MaxBackupSchedules = *req.MaxBackupSchedules
@@ -345,6 +362,8 @@ func (h *packageHandler) create(c *gin.Context) {
 		MaxDockerApps:    req.MaxDockerApps,
 		MaxPythonApps:    req.MaxPythonApps,
 		MaxFTPAccounts:   req.MaxFTPAccounts,
+
+		MaxBackgroundWorkers: d.MaxBackgroundWorkers,
 
 		MaxBackups:                    req.MaxBackups,
 		MaxBackupSchedules:            d.MaxBackupSchedules,
@@ -494,6 +513,13 @@ func (h *packageHandler) update(c *gin.Context) {
 	}
 	if req.MaxFTPAccounts != nil {
 		pkg.MaxFTPAccounts = *req.MaxFTPAccounts
+	}
+	if req.MaxBackgroundWorkers != nil {
+		if *req.MaxBackgroundWorkers > models.MaxBackgroundWorkersLimit {
+			badMaxBackgroundWorkers(c)
+			return
+		}
+		pkg.MaxBackgroundWorkers = *req.MaxBackgroundWorkers
 	}
 	if req.MaxBackups != nil {
 		pkg.MaxBackups = *req.MaxBackups

@@ -248,6 +248,7 @@ func TestPackage_defaultPackages_NewPackageDefaults(t *testing.T) {
 		require.Equal(t, 500, d.RedisKeysPerCall, d.Name)
 		require.Equal(t, "reject", d.BackupRetentionPolicy, d.Name)
 		require.Equal(t, "{}", d.FpmVersionDefaults, d.Name)
+		require.EqualValues(t, 10, d.MaxBackgroundWorkers, d.Name)
 	}
 }
 

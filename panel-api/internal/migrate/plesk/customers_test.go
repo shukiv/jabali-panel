@@ -68,6 +68,9 @@ func TestPlanToHostingPackage_NewPackageDefaults(t *testing.T) {
 		pkg.RedisKeysPerCall != 500 || pkg.BackupRetentionPolicy != "reject" || pkg.FpmVersionDefaults != "{}" {
 		t.Errorf("new-package defaults missing: %+v", pkg)
 	}
+	if pkg.MaxBackgroundWorkers != 10 {
+		t.Errorf("max_background_workers = %d, want 10", pkg.MaxBackgroundWorkers)
+	}
 }
 
 func TestCustomerToUser_NoPasswordSanitizedUsername(t *testing.T) {

@@ -287,6 +287,7 @@ components:
         max_databases: { type: integer, description: "0 = unlimited" }
         max_database_users: { type: integer, description: "0 = unlimited" }
         max_ftp_accounts: { type: integer, description: "0 = FTP off" }
+        max_background_workers: { type: integer, description: "0 = no background workers" }
         ssh_enabled: { type: boolean }
         git_deploy_enabled: { type: boolean }
         composer_enabled: { type: boolean }
@@ -302,6 +303,7 @@ components:
         max_databases: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
         max_database_users: { type: integer, minimum: 0, description: "0 = unlimited, allowed only when the base is unlimited." }
         max_ftp_accounts: { type: integer, minimum: 0, description: "0 = FTP off. At most the base's value." }
+        max_background_workers: { type: integer, minimum: 0, maximum: 100, description: "0 = no background workers. At most the base's value." }
         ssh_enabled: { type: boolean, description: "May be on only when the base has it on." }
         git_deploy_enabled: { type: boolean, description: "May be on only when the base has it on." }
         composer_enabled: { type: boolean, description: "May be on only when the base has it on." }
@@ -320,6 +322,7 @@ components:
         max_databases: { type: integer }
         max_database_users: { type: integer }
         max_ftp_accounts: { type: integer }
+        max_background_workers: { type: integer }
         ssh_enabled: { type: boolean }
         git_deploy_enabled: { type: boolean }
         composer_enabled: { type: boolean }

@@ -90,7 +90,7 @@ type packageCreateFlags struct {
 	cpuPercent, memoryMB, ioReadMbps, ioWriteMbps uint32
 	maxTasks                                      uint32
 
-	maxDBUsers, maxDockerApps, maxPythonApps, maxFTP uint32
+	maxDBUsers, maxDockerApps, maxPythonApps, maxFTP, maxBackgroundWorkers uint32
 
 	maxBackups, maxBackupSchedules uint32
 	scheduledBackups               bool
@@ -136,6 +136,7 @@ func packageCreateFlagsGiven(changed func(string) bool) models.PackageFieldsSet 
 		RedisKeysPerCall:      changed("redis-keys-per-call"),
 		BackupRetentionPolicy: changed("backup-retention"),
 		FpmVersionDefaults:    changed("fpm-version-defaults"),
+		MaxBackgroundWorkers:  changed("max-background-workers"),
 	}
 }
 
@@ -165,6 +166,8 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		MaxDockerApps:    f.maxDockerApps,
 		MaxPythonApps:    f.maxPythonApps,
 		MaxFTPAccounts:   f.maxFTP,
+
+		MaxBackgroundWorkers: f.maxBackgroundWorkers,
 
 		MaxBackups:                    f.maxBackups,
 		MaxBackupSchedules:            f.maxBackupSchedules,
@@ -318,6 +321,7 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	fl.Uint32Var(&f.maxDockerApps, "max-docker-apps", 0, "max tenant docker apps (0=docker apps not included)")
 	fl.Uint32Var(&f.maxPythonApps, "max-python-apps", 0, "max tenant python apps (0=python apps not included)")
 	fl.Uint32Var(&f.maxFTP, "max-ftp-accounts", 0, "max tenant FTP/SFTP subaccounts (0=feature not included)")
+	fl.Uint32Var(&f.maxBackgroundWorkers, "max-background-workers", models.NewPackageMaxBackgroundWorkers, "max background workers per account, 0 to 100 (0=none)")
 	fl.Uint32Var(&f.maxBackups, "max-backups", 0, "tenant backup retention cap (0=backups not included)")
 	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", models.NewPackageMaxBackupSchedules, "max tenant scheduled backups")
 	fl.BoolVar(&f.scheduledBackups, "scheduled-backups", false, "allow tenant scheduled backups")
@@ -367,7 +371,7 @@ type packageEditFlags struct {
 	cpuPercent, memoryMB, ioReadMbps, ioWriteMbps uint32
 	maxTasks                                      uint32
 
-	maxDBUsers, maxDockerApps, maxPythonApps, maxFTP uint32
+	maxDBUsers, maxDockerApps, maxPythonApps, maxFTP, maxBackgroundWorkers uint32
 
 	maxBackups, maxBackupSchedules uint32
 	backupKinds, backupRetention   string
@@ -453,6 +457,7 @@ func applyPackageEditFlags(changed func(string) bool, p *models.HostingPackage, 
 	u32("max-docker-apps", &p.MaxDockerApps, f.maxDockerApps)
 	u32("max-python-apps", &p.MaxPythonApps, f.maxPythonApps)
 	u32("max-ftp-accounts", &p.MaxFTPAccounts, f.maxFTP)
+	u32("max-background-workers", &p.MaxBackgroundWorkers, f.maxBackgroundWorkers)
 	u32("max-backups", &p.MaxBackups, f.maxBackups)
 	u32("max-backup-schedules", &p.MaxBackupSchedules, f.maxBackupSchedules)
 	u32("fpm-max-children", &p.FpmMaxChildrenCap, f.fpmMaxChildren)
@@ -695,6 +700,7 @@ func registerPackageEditFlags(cmd *cobra.Command, f *packageEditFlags) {
 	fl.Uint32Var(&f.maxDockerApps, "max-docker-apps", 0, "max tenant docker apps")
 	fl.Uint32Var(&f.maxPythonApps, "max-python-apps", 0, "max tenant python apps")
 	fl.Uint32Var(&f.maxFTP, "max-ftp-accounts", 0, "max tenant FTP/SFTP subaccounts")
+	fl.Uint32Var(&f.maxBackgroundWorkers, "max-background-workers", 0, "max background workers per account, 0 to 100 (0=none)")
 	fl.Uint32Var(&f.maxBackups, "max-backups", 0, "tenant backup retention cap")
 	fl.Uint32Var(&f.maxBackupSchedules, "max-backup-schedules", 0, "max tenant scheduled backups")
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds")

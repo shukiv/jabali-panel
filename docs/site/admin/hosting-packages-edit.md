@@ -19,6 +19,7 @@ Convergence completes within 60 seconds (the reconciler tick interval).
 - **Lowering disk quota below current usage** does not delete files. The user's writes start failing immediately; reads continue. The user must free space (or the admin must intervene) before the user can write again.
 - **Lowering memory limit below current RSS** kills processes. PHP-FPM workers restart automatically; long-running user processes (cron jobs, custom daemons) do not.
 - **Lowering max domains below current count** does not delete domains. The cap only applies to future create attempts.
+- **Lowering Max Background Workers below the current count** does not stop or delete workers. Existing workers keep running; only new ones are refused.
 
 ## Field-level audit
 

@@ -32,8 +32,21 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 )
 
-// MaxWorkersPerAccount is how many workers one account may own.
-const MaxWorkersPerAccount = 10
+// MaxWorkersPerAccount is how many workers one account may own when it has no
+// hosting package to say otherwise.
+const MaxWorkersPerAccount = int(models.NewPackageMaxBackgroundWorkers)
+
+// MaxWorkersLimit is the highest value a hosting package may hold.
+const MaxWorkersLimit = models.MaxBackgroundWorkersLimit
+
+// workerCap is how many workers the account may own: the package's setting,
+// or MaxWorkersPerAccount without a package.
+func workerCap(pkg *models.HostingPackage) int {
+	if pkg == nil {
+		return MaxWorkersPerAccount
+	}
+	return int(pkg.MaxBackgroundWorkers)
+}
 
 const (
 	DefaultRestart    = "on-failure"
@@ -421,7 +434,13 @@ func Create(ctx context.Context, d Deps, userID string, in Input, enabled bool) 
 		if err != nil {
 			return err
 		}
-		if n >= MaxWorkersPerAccount {
+		// Only Create is refused at the cap. Workers above a cap that was
+		// lowered later keep running; nothing stops or deletes them.
+		limit := workerCap(pkg)
+		if limit == 0 {
+			return fmt.Errorf("%w: the hosting package includes no background workers", ErrTooManyWorkers)
+		}
+		if n >= int64(limit) {
 			return ErrTooManyWorkers
 		}
 		return tx.Create(ctx, w)

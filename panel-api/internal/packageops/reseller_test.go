@@ -191,7 +191,7 @@ func TestDeriveUnlimitedNumericBoundaries(t *testing.T) {
 }
 
 func TestLowerZeroOffAndOffOnlyBoundaries(t *testing.T) {
-	for _, field := range []string{"MaxFTPAccounts"} {
+	for _, field := range []string{"MaxFTPAccounts", "MaxBackgroundWorkers"} {
 		t.Run(field, func(t *testing.T) {
 			base := resellerBase()
 			setPkgUint(base, field, 3)
@@ -330,6 +330,8 @@ func setInputUint(i *ResellerPackageInput, n string, v uint32) {
 		i.MaxDatabaseUsers = p
 	case "MaxFTPAccounts":
 		i.MaxFTPAccounts = p
+	case "MaxBackgroundWorkers":
+		i.MaxBackgroundWorkers = p
 	}
 }
 func setInputBool(i *ResellerPackageInput, n string, v bool) {

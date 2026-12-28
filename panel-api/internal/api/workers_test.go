@@ -195,7 +195,7 @@ func newWkEnv(t *testing.T) *wkEnv {
 	gin.SetMode(gin.TestMode)
 	e := &wkEnv{
 		repo: &wkRepo{rows: map[string]*models.BackgroundWorker{}}, agent: &wkAgent{},
-		pkg: &models.HostingPackage{ID: "p1", SSHEnabled: true},
+		pkg: &models.HostingPackage{ID: "p1", SSHEnabled: true, MaxBackgroundWorkers: 10},
 	}
 	alice, bob, root, pk := "alice", "bob", "root", "p1"
 	e.users = map[string]*models.User{
@@ -305,7 +305,7 @@ func TestWorkers_GateAndCap(t *testing.T) {
 	require.Equal(t, 403, r.Code)
 	require.Equal(t, "shell_not_allowed", r.errCode())
 	e.users["ua"].PackageID = nil // NULL package denies
-	e.pkg = &models.HostingPackage{ID: "p1", SSHEnabled: true}
+	e.pkg = &models.HostingPackage{ID: "p1", SSHEnabled: true, MaxBackgroundWorkers: 10}
 	require.Equal(t, 403, e.do("ua", "POST", "/workers", goodWorker()).Code)
 	require.Empty(t, e.repo.rows)
 

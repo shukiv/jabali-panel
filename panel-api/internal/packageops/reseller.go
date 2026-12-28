@@ -31,8 +31,8 @@ var ResellerFieldClasses = map[string]FieldClass{
 	"ID": Identity, "Name": Identity, "OwnerResellerID": Identity, "BasePackageID": Identity, "CreatedAt": Identity, "UpdatedAt": Identity,
 	"DiskQuotaMB": LowerFinite, "BandwidthQuotaMB": LowerFinite,
 	"MaxDomains": LowerUnlimitedOK, "MaxEmailAccounts": LowerUnlimitedOK, "MaxDatabases": LowerUnlimitedOK, "MaxDatabaseUsers": LowerUnlimitedOK,
-	"MaxFTPAccounts": LowerZeroOff,
-	"SSHEnabled":     OffOnly, "GitDeployEnabled": OffOnly, "ComposerEnabled": OffOnly,
+	"MaxFTPAccounts": LowerZeroOff, "MaxBackgroundWorkers": LowerZeroOff,
+	"SSHEnabled": OffOnly, "GitDeployEnabled": OffOnly, "ComposerEnabled": OffOnly,
 	"CPUQuotaPercent": Copied, "MemoryLimitMB": Copied, "IOReadMbps": Copied, "IOWriteMbps": Copied, "MaxTasks": Copied,
 	"MaxDockerApps": Copied, "MaxPythonApps": Copied, "DockerAppSlugs": Copied, "MaxBackups": Copied, "ScheduledBackupsEnabled": Copied,
 	"MaxBackupSchedules": Copied, "AllowedBackupDestinationKinds": Copied, "BackupRetentionPolicy": Copied, "CGIEnabled": Copied,
@@ -63,9 +63,9 @@ func (e ErrUnlimitedNotAllowed) Error() string {
 }
 
 type ResellerPackageInput struct {
-	Name                                                                                                        *string
-	DiskQuotaMB, BandwidthQuotaMB, MaxDomains, MaxEmailAccounts, MaxDatabases, MaxDatabaseUsers, MaxFTPAccounts *uint32
-	SSHEnabled, GitDeployEnabled, ComposerEnabled                                                               *bool
+	Name                                                                                                                              *string
+	DiskQuotaMB, BandwidthQuotaMB, MaxDomains, MaxEmailAccounts, MaxDatabases, MaxDatabaseUsers, MaxFTPAccounts, MaxBackgroundWorkers *uint32
+	SSHEnabled, GitDeployEnabled, ComposerEnabled                                                                                     *bool
 }
 
 func Derive(base *models.HostingPackage, resellerID string, in ResellerPackageInput) (*models.HostingPackage, error) {
@@ -119,6 +119,7 @@ func apply(base, out *models.HostingPackage, in ResellerPackageInput, deriving b
 		{"DiskQuotaMB", out.DiskQuotaMB, base.DiskQuotaMB, in.DiskQuotaMB}, {"BandwidthQuotaMB", out.BandwidthQuotaMB, base.BandwidthQuotaMB, in.BandwidthQuotaMB},
 		{"MaxDomains", out.MaxDomains, base.MaxDomains, in.MaxDomains}, {"MaxEmailAccounts", out.MaxEmailAccounts, base.MaxEmailAccounts, in.MaxEmailAccounts},
 		{"MaxDatabases", out.MaxDatabases, base.MaxDatabases, in.MaxDatabases}, {"MaxDatabaseUsers", out.MaxDatabaseUsers, base.MaxDatabaseUsers, in.MaxDatabaseUsers}, {"MaxFTPAccounts", out.MaxFTPAccounts, base.MaxFTPAccounts, in.MaxFTPAccounts},
+		{"MaxBackgroundWorkers", out.MaxBackgroundWorkers, base.MaxBackgroundWorkers, in.MaxBackgroundWorkers},
 	} {
 		v := f.dst
 		if deriving {

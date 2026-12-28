@@ -408,6 +408,7 @@
     "name": "שם"
   },
   "packageedit": {
+    "max_background_workers": "מקסימום עובדי רקע",
     "name": "שם"
   },
   "packagelist": {
@@ -1217,7 +1218,7 @@
       "restart_sec_invalid": "השהיית ההפעלה מחדש אינה תקינה.",
       "memory_invalid": "מגבלת הזיכרון אינה תקינה.",
       "cpu_invalid": "מגבלת המעבד אינה תקינה.",
-      "too_many_workers": "לחשבון יכולים להיות עד 10 תהליכים.",
+      "too_many_workers": "החשבון הגיע למגבלת התהליכים של חבילת האחסון שלו.",
       "name_taken": "כבר קיים תהליך בשם הזה.",
       "account_suspended": "החשבון מושעה.",
       "account_contained": "החשבון מבודד.",

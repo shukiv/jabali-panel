@@ -134,7 +134,7 @@ func TestConverge_SendsOnlyWhatChanged(t *testing.T) {
 	require.False(t, applies(ag)[2].Enabled)
 	applied, _ = Converge(ctx, d, w, OwnerState{Username: "alice"}, true)
 	require.False(t, applied)
-	d.Packages = fakePkgs{&models.HostingPackage{SSHEnabled: true}}
+	d.Packages = fakePkgs{&models.HostingPackage{SSHEnabled: true, MaxBackgroundWorkers: 10}}
 
 	// A failed apply is retried.
 	ag.fail = map[string]error{"worker.apply": errLookupDown}

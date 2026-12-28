@@ -4510,6 +4510,7 @@ jabali package create [flags]
 - `--git-deploy` — let users on this package deploy their domains from a Git repository; a deployment runs their own commands in their SSH sandbox, so grant it as you would SSH
 - `--io-read-mbps` — disk read bandwidth limit in MB/s (0=unlimited) (default `0`)
 - `--io-write-mbps` — disk write bandwidth limit in MB/s (0=unlimited) (default `0`)
+- `--max-background-workers` — max background workers per account, 0 to 100 (0=none) (default `10`)
 - `--max-backup-schedules` — max tenant scheduled backups (default `1`)
 - `--max-backups` — tenant backup retention cap (0=backups not included) (default `0`)
 - `--max-db-users` — max database users (0=unlimited) (default `0`)
@@ -4576,6 +4577,7 @@ jabali package edit <package-id> [flags]
 - `--git-deploy` — let users on this package deploy their domains from a Git repository; a deployment runs their own commands in their SSH sandbox, so grant it as you would SSH (true/false)
 - `--io-read-mbps` — io read MB/s (default `0`)
 - `--io-write-mbps` — io write MB/s (default `0`)
+- `--max-background-workers` — max background workers per account, 0 to 100 (0=none) (default `0`)
 - `--max-backup-schedules` — max tenant scheduled backups (default `0`)
 - `--max-backups` — tenant backup retention cap (default `0`)
 - `--max-db-users` — max database users (default `0`)
