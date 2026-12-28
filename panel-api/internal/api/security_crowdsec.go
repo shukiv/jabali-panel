@@ -32,6 +32,20 @@ const csCallTimeout = 10 * time.Second
 // agent-first ordering exists to avoid (#1323 class).
 const csBotDetectionTimeout = 120 * time.Second
 
+// csReloadTimeout is the ceiling for every verb that rewrites crowdsec config
+// and then reloads or restarts it. On a slow host the reload takes longer than
+// csCallTimeout: the call fails while the agent's reload job keeps running and
+// loads the new file, so the screen shows the old setting while the new one is
+// live (GH #2982). Same 120s as csBotDetectionTimeout; nginx allows 300s.
+// Exported so the CLI verbs use the same ceiling.
+const CSReloadTimeout = 120 * time.Second
+
+const csReloadTimeout = CSReloadTimeout
+
+// csReloadWriteDeadline keeps the response writable for a call that runs up to
+// csReloadTimeout, past the server's 30s WriteTimeout.
+const csReloadWriteDeadline = csReloadTimeout + 15*time.Second
+
 // csMetricsTimeout is the wider ceiling for /metrics specifically.
 // cscli metrics fans out three sub-calls (metrics + decisions list +
 // alerts list); decisions list scans the LAPI's decision table which
@@ -206,9 +220,9 @@ func RegisterSecurityCrowdSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterfac
 			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "type_and_name_required"})
 			return
 		}
-		// cscli install talks to upstream registry — give it more time
-		// than the default cscli call budget. 30s covers slow networks.
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		// cscli install talks to the upstream registry, then reloads crowdsec.
+		extendWriteDeadline(c, csReloadWriteDeadline)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 		defer cancel()
 		raw, err := cli.Call(ctx, "security.crowdsec.hub.install", body)
 		if err != nil {
@@ -226,7 +240,8 @@ func RegisterSecurityCrowdSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterfac
 			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "type_and_name_required"})
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), csCallTimeout)
+		extendWriteDeadline(c, csReloadWriteDeadline)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 		defer cancel()
 		raw, err := cli.Call(ctx, "security.crowdsec.hub.remove", map[string]any{
 			"type": typ,
@@ -299,7 +314,8 @@ func RegisterSecurityCrowdSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterfac
 			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "value_required"})
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), csCallTimeout)
+		extendWriteDeadline(c, csReloadWriteDeadline)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 		defer cancel()
 		if _, err := cli.Call(ctx, "security.crowdsec.login_ips.remove", map[string]any{"value": value}); err != nil {
 			status, ebody := translateAgentError(err)
@@ -490,7 +506,8 @@ func RegisterSecurityCrowdSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterfac
 					return
 				}
 			}
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+			extendWriteDeadline(c, csReloadWriteDeadline)
+			ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 			defer cancel()
 			raw, err := cli.Call(ctx, "security.crowdsec.profiles.set", map[string]any{
 				"overrides": body.Overrides,
@@ -620,7 +637,8 @@ func RegisterSecurityAppSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterface,
 		}
 		// Dispatch agent first so a failure to rewrite the YAML rule
 		// doesn't leave the DB drifted from the filesystem.
-		ctx, cancel := context.WithTimeout(c.Request.Context(), csCallTimeout)
+		extendWriteDeadline(c, csReloadWriteDeadline)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 		defer cancel()
 		if _, err := cli.Call(ctx, "security.crowdsec.appsec.geoblock.set", map[string]any{
 			"mode":      body.Mode,
@@ -692,6 +710,7 @@ func RegisterSecurityAppSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterface,
 			})
 			return
 		}
+		extendWriteDeadline(c, csReloadWriteDeadline)
 		ctx, cancel := context.WithTimeout(c.Request.Context(), csBotDetectionTimeout)
 		defer cancel()
 		if _, err := cli.Call(ctx, "security.crowdsec.appsec.botdetection.set", map[string]any{
@@ -759,7 +778,8 @@ func RegisterSecurityAppSecRoutes(rg *gin.RouterGroup, cli agent.AgentInterface,
 		// Empty list = feature off; the agent removes the whitelist file.
 		// Dispatch agent first so a failed host write never drifts the DB
 		// (geoblock ordering).
-		ctx, cancel := context.WithTimeout(c.Request.Context(), csCallTimeout)
+		extendWriteDeadline(c, csReloadWriteDeadline)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), csReloadTimeout)
 		defer cancel()
 		if _, err := cli.Call(ctx, "security.crowdsec.country_exempt.set", map[string]any{
 			"countries": cleaned,

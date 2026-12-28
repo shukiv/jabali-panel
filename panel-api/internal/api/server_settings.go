@@ -1154,7 +1154,7 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	// from what was on disk (drift after a manual edit / reset).
 	if (req.CrowdsecSensitivity != nil || current.CrowdsecSensitivity != prevCrowdsecSensitivity) && h.cfg.Agent != nil {
 		go func() {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			bgCtx, cancel := context.WithTimeout(context.Background(), csReloadTimeout)
 			defer cancel()
 			if _, err := h.cfg.Agent.Call(bgCtx, "security.crowdsec.sensitivity.apply", map[string]any{
 				"level": current.CrowdsecSensitivity,
