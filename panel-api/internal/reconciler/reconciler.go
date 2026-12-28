@@ -2858,7 +2858,14 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		aclCtx, aclCancel := context.WithTimeout(ctx, 3*time.Second)
 		acls, err := r.domainIPACLs.ListByDomain(aclCtx, domain.ID)
 		aclCancel()
-		if err == nil && len(acls) > 0 {
+		if err != nil {
+			// Rendering without the rules would drop every deny line until
+			// the next tick: a security control must not fail open.
+			r.log.Warn("reconcile: IP ACL lookup failed; vhost render skipped this tick",
+				"domain_id", domain.ID, "domain", domain.Name, "err", err)
+			return
+		}
+		if len(acls) > 0 {
 			rules := make([]map[string]string, 0, len(acls))
 			for _, a := range acls {
 				rules = append(rules, map[string]string{
