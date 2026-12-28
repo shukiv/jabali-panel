@@ -2342,6 +2342,9 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			if r.Path == "" {
 				return fmt.Errorf("rule %d: path required", i)
 			}
+			if !nginxrules.ValidIPAccessPath(r.Path) {
+				return fmt.Errorf("rule %d: path must start with / and have no control characters, quotes or backslashes (255 bytes max)", i)
+			}
 			if r.Mode != "allow_list" && r.Mode != "deny_list" {
 				return fmt.Errorf("rule %d: mode must be allow_list or deny_list", i)
 			}
@@ -2377,6 +2380,10 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 			// even by an admin PATCH; these aliases are always a tenant app dir.
 			if r.Path == "" || r.Target == "" {
 				return fmt.Errorf("rule %d: path and target required", i)
+			}
+			// A root alias is a `location ^~ /`: it drops the vhost's PHP locations.
+			if strings.TrimSpace(r.Path) == "/" {
+				return fmt.Errorf("rule %d: %s cannot use path /; only proxy_pass may", i, r.Type)
 			}
 			if err := nginxrules.ValidAliasTarget(r.Target); err != nil {
 				return fmt.Errorf("rule %d: invalid %s target: %v", i, r.Type, err)

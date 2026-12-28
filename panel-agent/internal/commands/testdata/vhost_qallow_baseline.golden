@@ -26,6 +26,8 @@ server {
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
         auth_basic off;
+        # An M36 deny at server scope must not block issuance either.
+        allow all;
     }
 
 

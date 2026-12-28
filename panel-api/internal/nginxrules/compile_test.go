@@ -1,6 +1,7 @@
 package nginxrules
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -199,36 +200,6 @@ func TestCompile(t *testing.T) {
 				},
 			},
 			want:     `location ^~ "/api v1" {`,
-			wantBool: true,
-		},
-		{
-			name: "ip_access allow_list mode",
-			domain: &models.Domain{
-				NginxRules: []models.NginxRule{
-					{
-						Type: "ip_access",
-						Path: "/admin",
-						Mode: "allow_list",
-						IPs:  []string{"192.168.1.0/24", "10.0.0.1"},
-					},
-				},
-			},
-			want:     `allow 192.168.1.0/24;`,
-			wantBool: true,
-		},
-		{
-			name: "ip_access deny_list mode",
-			domain: &models.Domain{
-				NginxRules: []models.NginxRule{
-					{
-						Type: "ip_access",
-						Path: "/blocked",
-						Mode: "deny_list",
-						IPs:  []string{"203.0.113.0/24"},
-					},
-				},
-			},
-			want:     `deny 203.0.113.0/24;`,
 			wantBool: true,
 		},
 		{
@@ -633,5 +604,70 @@ func TestCompile_RewriteAndHeaderRulesNamingPanelVariable(t *testing.T) {
 	if got, want := render(models.NginxRule{Type: "custom_header", Name: "X-Id", Value: "$request_id"}),
 		"    add_header X-Id \"$request_id\";\n"; got != want {
 		t.Errorf("header: got %q, want %q", got, want)
+	}
+}
+
+// GH #2997: ip_access is not nginx text. Compile emitting a `location` for "/"
+// dropped the vhost's PHP locations.
+func TestCompileIPAccessEmitsNoLocation(t *testing.T) {
+	for _, path := range []string{"/", "/admin"} {
+		got := Compile(&models.Domain{NginxRules: []models.NginxRule{{
+			Type: "ip_access", Path: path, Mode: "deny_list", IPs: []string{"203.0.113.0/24"},
+		}}})
+		if strings.Contains(got, "location") || strings.Contains(got, "deny") || strings.Contains(got, "allow") {
+			t.Fatalf("path %q: Compile rendered ip_access: %q", path, got)
+		}
+	}
+}
+
+func TestIPAccess(t *testing.T) {
+	d := &models.Domain{NginxRules: []models.NginxRule{
+		{Type: "ip_access", Path: "/b", Mode: "deny_list", IPs: []string{"203.0.113.0/24", "not-an-ip", "2001:db8::1"}},
+		{Type: "custom_header", Name: "X-A", Value: "1"},
+		{Type: "ip_access", Path: "/a b", Mode: "allow_list", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "/c", Mode: "bogus", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "=/p", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "^~/a", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "~x", Mode: "bogus", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "admin", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Type: "ip_access", Path: "/", Mode: "allow_list"},
+	}}
+	got := IPAccess(d)
+	// The agent decides what to do with a bad path or address; the panel only
+	// settles the mode (fail closed) and drops an empty path.
+	want := []IPAccessRule{
+		{Path: "/b", Mode: "deny_list", IPs: []string{"203.0.113.0/24", "not-an-ip", "2001:db8::1"}},
+		{Path: "/a b", Mode: "allow_list", IPs: []string{"10.0.0.1"}},
+		{Path: "/c", Mode: "allow_list", IPs: []string{"10.0.0.1"}},
+		{Path: "=/p", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Path: "^~/a", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Path: "~x", Mode: "allow_list", IPs: []string{"10.0.0.1"}},
+		{Path: "admin", Mode: "deny_list", IPs: []string{"10.0.0.1"}},
+		{Path: "/", Mode: "allow_list", IPs: []string{}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("IPAccess = %#v, want %#v", got, want)
+	}
+	if IPAccess(&models.Domain{NginxRules: []models.NginxRule{{Type: "custom_header", Name: "X", Value: "1"}}}) != nil {
+		t.Fatal("no ip_access rules must return nil")
+	}
+	if IPAccess(&models.Domain{NginxRules: []models.NginxRule{{Type: "ip_access", Path: "", Mode: "deny_list"}}}) != nil {
+		t.Fatal("only skipped rules must return nil")
+	}
+	if IPAccess(nil) != nil {
+		t.Fatal("nil domain must return nil")
+	}
+}
+
+func TestValidIPAccessPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/": true, "/my folder": true, "/a.b": true,
+		"/" + strings.Repeat("a", 254): true, "/" + strings.Repeat("a", 255): false,
+		"": false, "admin": false, `/a"b`: false, `/a\b`: false, "/a\nb": false, "/a\x01b": false, "/a\x7fb": false,
+	} {
+		if got := ValidIPAccessPath(path); got != want {
+			t.Errorf("ValidIPAccessPath(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

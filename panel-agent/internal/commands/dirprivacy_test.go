@@ -119,7 +119,7 @@ func TestBuildDirectoryPrivacyDirectives(t *testing.T) {
 			Realm:  "Staging",
 		},
 	}
-	got := buildDirectoryPrivacyDirectives(rules)
+	got := buildDirectoryPrivacyDirectives(rules, "")
 	if !strings.Contains(got, `location ^~ /secret/`) {
 		t.Errorf("missing location directive: %q", got)
 	}
@@ -139,7 +139,7 @@ func TestBuildDirectoryPrivacyDirectives_RealmEscaping(t *testing.T) {
 			Realm:  `evil"quote`, // sanitised to evilquote
 		},
 	}
-	got := buildDirectoryPrivacyDirectives(rules)
+	got := buildDirectoryPrivacyDirectives(rules, "")
 	if !strings.Contains(got, `auth_basic "evilquote"`) {
 		t.Errorf("realm not sanitised: %q", got)
 	}
@@ -148,14 +148,14 @@ func TestBuildDirectoryPrivacyDirectives_RealmEscaping(t *testing.T) {
 func TestBuildDirectoryPrivacyDirectives_RejectsBadRule(t *testing.T) {
 	got := buildDirectoryPrivacyDirectives([]directoryPrivacyRule{
 		{RuleID: "not-a-ulid", Path: "/x", Realm: "X"},
-	})
+	}, "")
 	if strings.Contains(got, "not-a-ulid") {
 		t.Errorf("emitted bad rule ID: %q", got)
 	}
 }
 
 func TestBuildDirectoryPrivacyDirectives_Empty(t *testing.T) {
-	if got := buildDirectoryPrivacyDirectives(nil); got != "" {
+	if got := buildDirectoryPrivacyDirectives(nil, ""); got != "" {
 		t.Errorf("empty rules: got %q, want \"\"", got)
 	}
 }
@@ -166,7 +166,7 @@ func TestBuildDirectoryPrivacyDirectives_Empty(t *testing.T) {
 func TestBuildDirectoryPrivacyDirectives_RootPath_ServerScope(t *testing.T) {
 	got := buildDirectoryPrivacyDirectives([]directoryPrivacyRule{
 		{RuleID: "01HZZZ8RMJG3K4P5N6Q7R8S9T0", Path: "/", Realm: "Whole site"},
-	})
+	}, "")
 	if strings.Contains(got, "location ^~ ") {
 		t.Errorf("root path must not emit location block: %q", got)
 	}

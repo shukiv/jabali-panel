@@ -197,6 +197,9 @@ type domainCreateParams struct {
 	// `allow <cidr>;` / `deny <cidr>;` directive in priority order
 	// inside the server block.
 	IPACLs []domainIPACLRule `json:"ip_acls,omitempty"`
+	// IPAccess (GH #2997): Rule Builder ip_access rules, rendered by
+	// buildIPAccess as a request-wide check. Re-validated at the agent.
+	IPAccess []ipAccessRule `json:"ip_access,omitempty"`
 
 	// GH #1625 web domain aliases: additional hostnames added to the
 	// vhost's server_name so the domain's docroot answers on them too.
@@ -260,7 +263,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # pages. shortcut: a subfolder WordPress's miss reaches the root front
         # controller, not its own; route per subfolder if that ever matters.
         try_files $uri $uri/ {{.TryFilesFallback}};{{ end }}{{end}}{{define "servebody"}}{{ if .IsEnabled }}
-    root {{.DocRoot}};
+{{.IPAccessCheck}}    root {{.DocRoot}};
     # JAB-183: refuse to follow a symlink whose owner differs from the owner of
     # the thing it points at. Docroots are 2750 <user>:www-data and homes are
     # 0750 <user>:www-data, so the nginx worker (www-data) can traverse and read
@@ -305,7 +308,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 
 {{ if not .RootOverridden }}
     location / {
-{{ if .HasPHP }}
+{{.IPAccessCheck}}{{ if .HasPHP }}
         try_files $uri $uri/ {{.TryFilesFallback}};
 {{ else }}
         try_files $uri $uri/ =404;
@@ -317,7 +320,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # not the site root's. Plain prefix on purpose: .php still reaches the
     # regex PHP location below (page cache included).
     location {{.}}/ {
-        try_files $uri $uri/ {{.}}/index.php?$query_string;
+{{$.IPAccessCheck}}        try_files $uri $uri/ {{.}}/index.php?$query_string;
     }
 {{- end }}{{ end }}
 
@@ -369,7 +372,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 {{ if .CacheEnabled }}
     # Long-cache static assets (immutable content; 30 days).
     location ~* \.(?:css|js|jpe?g|png|gif|ico|svg|webp|woff2?|ttf|eot)$ {
-{{- template "staticmiss" . }}
+{{- if .IPAccessCheck }}
+{{.IPAccessCheck}}{{ end }}{{- template "staticmiss" . }}
         expires 30d;
         add_header Cache-Control "public, immutable";
         access_log off;
@@ -388,7 +392,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # block below (with X-Jabali-Cache header). Plain HTML hits
     # only this; it does not enable server-side caching.
     location ~* \.html?$ {
-{{- template "staticmiss" . }}
+{{- if .IPAccessCheck }}
+{{.IPAccessCheck}}{{ end }}{{- template "staticmiss" . }}
         expires 5m;
         add_header Cache-Control "public, max-age=300" always;
     }
@@ -399,7 +404,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # of PHP-FPM's bare "File not found", so the branded error_page shows.
     # When it exists the app runs and owns its own error pages.
     location = /index.php {
-{{ if .InterceptErrors }}
+{{.IPAccessCheck}}{{ if .InterceptErrors }}
         try_files $uri @jabali_missing;
 {{ else }}
         try_files $uri =404;
@@ -514,7 +519,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 {{ end }}
     }
     location ~ \.php$ {
-        # Existence guard (JAB-187). Without it a request for
+{{.IPAccessCheck}}        # Existence guard (JAB-187). Without it a request for
         # /upload.jpg/x.php matches this location on the URI suffix, and PHP's
         # cgi.fix_pathinfo walk-back would execute the uploaded .jpg. php-fpm's
         # security.limit_extensions = .php (install/php/jabali-php-pool.conf.tmpl)
@@ -641,7 +646,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # onto an uploaded non-.php file before the request can reach FPM. The
     # regex is non-greedy so /a.php/b.php/c splits on the FIRST .php.
     location ~ ^(?<jabali_pi_script>.+?\.php)(?<jabali_pi_suffix>/.+)$ {
-        if (!-f $realpath_root$jabali_pi_script) { return 404; }
+{{.IPAccessCheck}}        if (!-f $realpath_root$jabali_pi_script) { return 404; }
         fastcgi_pass unix:{{.FPMSocket}};
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $realpath_root$jabali_pi_script;
@@ -682,7 +687,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     access_log /var/log/nginx/{{.Domain}}-access.log;
     error_log /var/log/nginx/{{.Domain}}-error.log;
     location / { try_files /index.html =503; }
-{{ end }}{{end}}server {
+{{ end }}{{end}}{{.IPAccessPreamble}}server {
 {{ if .ListenIPv4 }}    listen {{.ListenIPv4}}:80;
 {{ else }}    listen 80;
 {{ end }}{{ if .ListenIPv6 }}    listen [{{.ListenIPv6}}]:80;
@@ -712,6 +717,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # server scope, override here so the ACME validator can reach
         # the challenge token without a 401.
         auth_basic off;
+        # An M36 deny at server scope must not block issuance either.
+        allow all;
     }
 {{ end }}
 {{ if .RedirectHTTPS }}
@@ -797,7 +804,7 @@ server {
     ssl_certificate_key {{.PreviewKeyPath}};
     ssl_protocols TLSv1.2 TLSv1.3;
 {{ end }}
-    add_header X-Robots-Tag "noindex, nofollow" always;
+{{.IPAccessPreviewCheck}}    add_header X-Robots-Tag "noindex, nofollow" always;
     client_max_body_size 64m;
     access_log /var/log/nginx/{{.Domain}}-preview-access.log;
     error_log /var/log/nginx/{{.Domain}}-preview-error.log;
@@ -906,6 +913,12 @@ type vhostData struct {
 	// string when the domain has no ACLs (zero overhead). Sits inside
 	// the server block so it applies to every location.
 	IPACLDirectives string
+	// GH #2997 ip_access (buildIPAccess): the http-scope geo/map blocks, which
+	// sit before the first `server {`, and the one-line-per-rule 403 checks.
+	IPAccessPreamble string
+	IPAccessCheck    string
+	// Preview server only: the geo variable itself, blocks the visitor on every URI.
+	IPAccessPreviewCheck string
 	// M50 directory privacy — pre-rendered `location ^~ <path>/ {
 	// auth_basic ...; auth_basic_user_file ...; }` blocks, one per
 	// rule. Empty string when the domain has no privacy rules.
@@ -1339,7 +1352,7 @@ func vhostFPMSocket(p domainCreateParams) string {
 	return p.FPMSiteSocket
 }
 
-func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string, wpSubdirs []string) (string, error) {
+func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string, wpSubdirs []string, ipAccessPreamble, ipAccessCheck, ipAccessPreviewCheck string) (string, error) {
 	// GH #1625: re-sanitize the panel-supplied aliases HERE (trust
 	// boundary) into the server_name suffix — never render them raw.
 	aliasServerNames := sanitizeAliasServerNames(domain, aliases)
@@ -1463,6 +1476,9 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 		CustomDirectives:           customDirectives,
 		RateLimitDirectives:        rateLimitDirectives,
 		IPACLDirectives:            ipACLDirectives,
+		IPAccessPreamble:           ipAccessPreamble,
+		IPAccessCheck:              ipAccessCheck,
+		IPAccessPreviewCheck:       ipAccessPreviewCheck,
 		DirectoryPrivacyDirectives: dirPrivacyDirectives,
 		IsEnabled:                  isEnabled,
 		SSLCertPath:                sslCertPath,
@@ -1769,6 +1785,20 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		}
 	}
 
+	// Default IsEnabled to true if not provided (backwards compatibility)
+	isEnabled := true
+	if p.IsEnabled != nil {
+		isEnabled = *p.IsEnabled
+	}
+
+	// GH #2997: ip_access renders as geo/map checks. A disabled vhost (suspended,
+	// contained, quota-disabled) renders no check, so build nothing for it.
+	// buildIPAccess substitutes a fail-closed rule for one it cannot render.
+	var ipAccessPreamble, ipAccessCheck, ipAccessPreviewCheck string
+	if isEnabled {
+		ipAccessPreamble, ipAccessCheck, ipAccessPreviewCheck = buildIPAccess(p.Domain, p.IPAccess, ipAccessErrorPages(p))
+	}
+
 	// Validate username format
 	if !usernameRegex.MatchString(p.Username) {
 		return nil, &agentwire.AgentError{
@@ -1879,12 +1909,6 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		log.Printf("domain.create: failed to write the default page for %s: %v", p.Domain, werr)
 	}
 
-	// Default IsEnabled to true if not provided (backwards compatibility)
-	isEnabled := true
-	if p.IsEnabled != nil {
-		isEnabled = *p.IsEnabled
-	}
-
 	rateLimitDirectives, err := limitDirectives(p)
 	if err != nil {
 		return nil, err
@@ -1898,14 +1922,14 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: err.Error(),
 		}
 	}
-	dirPrivacyDirectives := buildDirectoryPrivacyDirectives(p.DirectoryPrivacyRules)
+	dirPrivacyDirectives := buildDirectoryPrivacyDirectives(p.DirectoryPrivacyRules, ipAccessCheck)
 	// GH #896: default to the historical "redirect whenever a cert is present"
 	// so a pre-#896 panel that omits redirect_https keeps working. A current
 	// panel always sends the field; writeVhost still forces it false if the
 	// cert file turns out to be missing on disk (#213).
 	redirectHTTPS, serveHTTPS := resolveHTTPSFlags(&p)
 	phpFlags := phpFlagPinsForParams(ctx, &p)
-	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, vhostFPMSocket(p), p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback, p.WPSubdirs)
+	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, vhostFPMSocket(p), p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback, p.WPSubdirs, ipAccessPreamble, ipAccessCheck, ipAccessPreviewCheck)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
