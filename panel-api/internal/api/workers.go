@@ -193,7 +193,7 @@ func (h *workerHandler) respondWorkerErr(c *gin.Context, agentCode string, err e
 	case errors.Is(err, workerops.ErrShellNotAllowed):
 		c.JSON(http.StatusForbidden, gin.H{"error": "shell_not_allowed", "detail": workerops.ErrShellNotAllowed.Error()})
 	case errors.Is(err, workerops.ErrTooManyWorkers):
-		c.JSON(http.StatusConflict, gin.H{"error": "too_many_workers"})
+		c.JSON(http.StatusConflict, gin.H{"error": "too_many_workers", "detail": err.Error()})
 	case errors.Is(err, workerops.ErrNameTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": "name_taken"})
 	case errors.Is(err, workerops.ErrAccountSuspended):

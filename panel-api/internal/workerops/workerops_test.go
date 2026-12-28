@@ -220,7 +220,7 @@ func owner(pkgID *string) *models.User {
 
 func TestRequireShell(t *testing.T) {
 	ctx := context.Background()
-	withSSH := fakePkgs{&models.HostingPackage{SSHEnabled: true}}
+	withSSH := fakePkgs{&models.HostingPackage{SSHEnabled: true, MaxBackgroundWorkers: 10}}
 	noSSH := fakePkgs{&models.HostingPackage{SSHEnabled: false}}
 	require.NoError(t, RequireShell(ctx, fakeUsers{owner(strp("p1"))}, withSSH, "u1"))
 	require.ErrorIs(t, RequireShell(ctx, fakeUsers{owner(strp("p1"))}, noSSH, "u1"), ErrShellNotAllowed)
@@ -319,7 +319,7 @@ var (
 func createDeps(repo repository.BackgroundWorkerRepository, key *ssokey.Key) Deps {
 	return Deps{
 		Users:    fakeUsers{owner(strp("p1"))},
-		Packages: fakePkgs{&models.HostingPackage{SSHEnabled: true}},
+		Packages: fakePkgs{&models.HostingPackage{SSHEnabled: true, MaxBackgroundWorkers: 10}},
 		Workers:  repo, SSOKey: key,
 		Agent: &fakeAgent{}, Containments: fakeContain{},
 	}
@@ -353,6 +353,57 @@ func TestCreate_CapAndLock(t *testing.T) {
 	_, err = Create(context.Background(), createDeps(repo, nil), "u1", goodInput(), true)
 	require.ErrorIs(t, err, ErrTooManyWorkers)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// The cap is the package's max_background_workers, not a fixed number.
+func TestCreate_PackageCap(t *testing.T) {
+	cases := []struct {
+		name     string
+		limit    uint32
+		existing int
+		refused  bool
+		msg      string
+	}{
+		{"3 allows the 3rd", 3, 2, false, ""},
+		{"3 refuses the 4th", 3, 3, true, ""},
+		{"0 refuses the first", 0, 0, true, "includes no background workers"},
+		{"12 allows the 11th", 12, 10, false, ""},
+		{"12 refuses the 13th", 12, 12, true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, mock, raw := mockRepo(t)
+			defer raw.Close()
+			expectLockCount(mock, tc.existing)
+			if tc.refused {
+				mock.ExpectRollback()
+			} else {
+				mock.ExpectQuery(insertQ).WillReturnRows(sqlmock.NewRows([]string{"created_at", "updated_at"}).AddRow(nil, nil))
+				mock.ExpectCommit()
+			}
+			d := createDeps(repo, nil)
+			d.Packages = fakePkgs{&models.HostingPackage{SSHEnabled: true, MaxBackgroundWorkers: tc.limit}}
+			_, err := Create(context.Background(), d, "u1", goodInput(), true)
+			if !tc.refused {
+				require.NoError(t, err)
+				require.NoError(t, mock.ExpectationsWereMet())
+				return
+			}
+			require.ErrorIs(t, err, ErrTooManyWorkers)
+			if tc.msg != "" {
+				require.ErrorContains(t, err, tc.msg)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+// Without a package the default 10 applies. Create cannot reach this (a
+// package with SSH is needed first), so the cap helper is checked directly.
+func TestWorkerCap_NilPackageIsDefault(t *testing.T) {
+	require.Equal(t, 10, workerCap(nil))
+	require.Equal(t, 0, workerCap(&models.HostingPackage{}))
+	require.Equal(t, 100, int(MaxWorkersLimit))
 }
 
 func TestCreate_DuplicateName(t *testing.T) {

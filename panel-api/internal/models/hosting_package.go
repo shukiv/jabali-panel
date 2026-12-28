@@ -40,6 +40,14 @@ type HostingPackage struct {
 	// opt-in per plan), mirroring MaxDockerApps.
 	MaxPythonApps uint32 `gorm:"type:int unsigned;not null;default:0" json:"max_python_apps"`
 
+	// MaxBackgroundWorkers caps the background workers (GH #2878) one account
+	// on this plan may own. 0 = none; the highest value is
+	// MaxBackgroundWorkersLimit. NO `default:` tag: GORM would turn an explicit
+	// 0 into the default on create, so every creator sets it (the API and CLI
+	// through ApplyNewPackageDefaults; the column DEFAULT 10, migration 000384,
+	// covers rows written outside GORM and the rows that existed before it).
+	MaxBackgroundWorkers uint32 `gorm:"column:max_background_workers;type:int unsigned;not null" json:"max_background_workers"`
+
 	// MaxFTPAccounts caps tenant-created FTP/SFTP subaccounts on this plan
 	// (GH #1053). 0 = feature NOT included and hidden in the user shell
 	// (safe default, opt-in per plan, mirrors MaxDockerApps). Explicit
@@ -96,7 +104,7 @@ type HostingPackage struct {
 	// creator sets this field explicitly — see the mk() seed, PlanToHostingPackage,
 	// the API create handler (nil→true), and the CLI create flag (default true) —
 	// and the DB column carries DEFAULT 1 (migration 000299) for existing rows.
-	// The six fields ApplyNewPackageDefaults fills follow the same rule.
+	// The seven fields ApplyNewPackageDefaults fills follow the same rule.
 	WebmailEnabled bool `gorm:"column:webmail_enabled;type:tinyint(1);not null" json:"webmail_enabled"`
 
 	// PHPExecEnabled (GH #402) opts pools on this package OUT of the #401
@@ -215,6 +223,11 @@ const (
 	NewPackageFpmMaxChildrenCap  uint32 = 20
 	NewPackageFpmWorkerMemMb     uint32 = 64
 	NewPackageFpmVersionDefaults        = "{}"
+	// NewPackageMaxBackgroundWorkers is what every package had before the
+	// limit became a package setting, so nothing changes for anyone.
+	NewPackageMaxBackgroundWorkers uint32 = 10
+	// MaxBackgroundWorkersLimit is the highest value a package may hold.
+	MaxBackgroundWorkersLimit uint32 = 100
 )
 
 // PackageFieldsSet names the fields a package creator's input carried. True
@@ -227,6 +240,7 @@ type PackageFieldsSet struct {
 	RedisKeysPerCall      bool
 	BackupRetentionPolicy bool
 	FpmVersionDefaults    bool
+	MaxBackgroundWorkers  bool
 }
 
 // ApplyNewPackageDefaults fills the new-package default into each field the
@@ -254,6 +268,9 @@ func ApplyNewPackageDefaults(p *HostingPackage, set PackageFieldsSet) {
 	}
 	if !set.FpmVersionDefaults {
 		p.FpmVersionDefaults = NewPackageFpmVersionDefaults
+	}
+	if !set.MaxBackgroundWorkers {
+		p.MaxBackgroundWorkers = NewPackageMaxBackgroundWorkers
 	}
 }
 

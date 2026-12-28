@@ -87,25 +87,26 @@ type resellerParent struct {
 // fields a reseller package may lower: its own package form reads its
 // ceilings from here.
 type resellerPackage struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	DiskQuotaMB      uint32 `json:"disk_quota_mb"`
-	BandwidthQuotaMB uint32 `json:"bandwidth_quota_mb"`
-	MaxDomains       uint32 `json:"max_domains"`
-	MaxEmailAccounts uint32 `json:"max_email_accounts"`
-	MaxDatabases     uint32 `json:"max_databases"`
-	MaxDatabaseUsers uint32 `json:"max_database_users"`
-	MaxFTPAccounts   uint32 `json:"max_ftp_accounts"`
-	SSHEnabled       bool   `json:"ssh_enabled"`
-	GitDeployEnabled bool   `json:"git_deploy_enabled"`
-	ComposerEnabled  bool   `json:"composer_enabled"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	DiskQuotaMB          uint32 `json:"disk_quota_mb"`
+	BandwidthQuotaMB     uint32 `json:"bandwidth_quota_mb"`
+	MaxDomains           uint32 `json:"max_domains"`
+	MaxEmailAccounts     uint32 `json:"max_email_accounts"`
+	MaxDatabases         uint32 `json:"max_databases"`
+	MaxDatabaseUsers     uint32 `json:"max_database_users"`
+	MaxFTPAccounts       uint32 `json:"max_ftp_accounts"`
+	MaxBackgroundWorkers uint32 `json:"max_background_workers"`
+	SSHEnabled           bool   `json:"ssh_enabled"`
+	GitDeployEnabled     bool   `json:"git_deploy_enabled"`
+	ComposerEnabled      bool   `json:"composer_enabled"`
 }
 
 func allowedPackageDTO(p *models.HostingPackage) resellerPackage {
 	return resellerPackage{
 		ID: p.ID, Name: p.Name, DiskQuotaMB: p.DiskQuotaMB, BandwidthQuotaMB: p.BandwidthQuotaMB,
 		MaxDomains: p.MaxDomains, MaxEmailAccounts: p.MaxEmailAccounts, MaxDatabases: p.MaxDatabases,
-		MaxDatabaseUsers: p.MaxDatabaseUsers, MaxFTPAccounts: p.MaxFTPAccounts,
+		MaxDatabaseUsers: p.MaxDatabaseUsers, MaxFTPAccounts: p.MaxFTPAccounts, MaxBackgroundWorkers: p.MaxBackgroundWorkers,
 		SSHEnabled: p.SSHEnabled, GitDeployEnabled: p.GitDeployEnabled, ComposerEnabled: p.ComposerEnabled,
 	}
 }

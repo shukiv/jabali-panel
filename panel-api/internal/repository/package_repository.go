@@ -174,7 +174,7 @@ func (r *packageRepo) UpdateWithResync(ctx context.Context, p *models.HostingPac
 			"name", "disk_quota_mb", "bandwidth_quota_mb", "max_domains",
 			"max_email_accounts", "max_databases", "max_database_users",
 			"cpu_quota_percent", "memory_limit_mb", "io_read_mbps", "io_write_mbps",
-			"max_tasks", "max_docker_apps", "max_python_apps", "max_ftp_accounts", "docker_app_slugs",
+			"max_tasks", "max_docker_apps", "max_python_apps", "max_background_workers", "max_ftp_accounts", "docker_app_slugs",
 			"ssh_enabled", "cgi_enabled", "php_exec_enabled",
 			// GH #1798: per-package egress allowances — must be listed or the admin's
 			// SSH-out / ICMP toggles save-with-success and revert on reload

@@ -39,7 +39,7 @@ The slice holds **everything** the account runs: PHP-FPM masters and workers, Py
 - each Node.js app: about 7 (node starts worker threads), or about 19 for the `npm` app type, which keeps npm running next to the app;
 - a Python or Node.js app's build while it runs: pip or npm and the processes it starts;
 - cron jobs while they run.
-- each background worker: its process plus any processes and threads it starts (up to 10 workers per account).
+- each background worker: its process plus any processes and threads it starts (the hosting package sets how many workers an account may have).
 
 Lowering the limit does not stop processes that are already running; it only stops new ones from starting. When the slice is full, systemd logs `Failed to spawn executor: Resource temporarily unavailable`, PHP-FPM pools, Python apps and Node.js apps fail to start, and running on-demand pools time out because they cannot start a worker. The pool's or app's error then says the account has reached its Max tasks limit and shows the count. To check by hand:
 
@@ -88,6 +88,7 @@ A **Package** carries:
 - `max_tasks`
 - `max_domains`, `max_email_accounts`, `max_databases`, `max_database_users`
 - `max_ftp_accounts` (FTP/SFTP subaccount cap, when the module is enabled)
+- `max_background_workers` (background workers per account; 10 by default, 0 = none, at most 100)
 - PHP-INI overrides (`memory_limit`, `upload_max_filesize`, etc.)
 
 Edit packages: `/jabali-admin/packages`. Users on a package get the new limits applied on the next reconciler tick.

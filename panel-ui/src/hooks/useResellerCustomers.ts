@@ -24,6 +24,7 @@ export type CustomerPackage = {
   max_databases: number;
   max_database_users: number;
   max_ftp_accounts: number;
+  max_background_workers: number;
   ssh_enabled: boolean;
   git_deploy_enabled: boolean;
   composer_enabled: boolean;

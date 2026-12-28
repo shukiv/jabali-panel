@@ -46,6 +46,9 @@ var (
 	// ErrInvalidRedisKeysPerCall is returned when redis_keys_per_call is
 	// outside models.RedisKeysPerCallMin..RedisKeysPerCallMax (GH #2165).
 	ErrInvalidRedisKeysPerCall = errors.New("invalid redis_keys_per_call")
+	// ErrInvalidMaxBackgroundWorkers is returned when max_background_workers
+	// is above models.MaxBackgroundWorkersLimit (GH #2878).
+	ErrInvalidMaxBackgroundWorkers = errors.New("invalid max_background_workers")
 )
 
 // Validate reports the first invariant a hosting package row violates, or nil
@@ -103,6 +106,9 @@ func Validate(p *models.HostingPackage) error {
 	// this runs, and an explicit 0 is refused here.
 	if p.RedisKeysPerCall < models.RedisKeysPerCallMin || p.RedisKeysPerCall > models.RedisKeysPerCallMax {
 		return fmt.Errorf("%w: %d (must be %d to %d)", ErrInvalidRedisKeysPerCall, p.RedisKeysPerCall, models.RedisKeysPerCallMin, models.RedisKeysPerCallMax)
+	}
+	if p.MaxBackgroundWorkers > models.MaxBackgroundWorkersLimit {
+		return fmt.Errorf("%w: %d (must be 0 to %d)", ErrInvalidMaxBackgroundWorkers, p.MaxBackgroundWorkers, models.MaxBackgroundWorkersLimit)
 	}
 	return nil
 }

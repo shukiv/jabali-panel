@@ -7,7 +7,7 @@ A worker runs as your account, inside the same resource limits as the rest of th
 ## Requirements and limits
 
 - Background workers need **SSH access in your hosting package**. Without it the page shows a notice, and a worker cannot be created, turned on or restarted.
-- An account can have at most **10 workers**.
+- An account can have as many workers as its hosting package allows (10 unless your administrator changed it).
 - Names are unique per account and follow the same rule as cron job names (at most 100 characters, no control characters).
 
 ## Adding a worker

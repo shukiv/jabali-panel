@@ -48,6 +48,7 @@ export type PackageFormValues = {
   max_database_users: number;
   max_docker_apps: number;
   max_python_apps: number;
+  max_background_workers: number; // GH #2878 — 0 = none, at most 100, default 10
   max_ftp_accounts: number;
   redis_keys_per_call: number; // GH #2165 — 100..5000, not "0 = unlimited"
   // Tenant backup limits (GH #454). allowed_backup_destination_kinds is a CSV
@@ -250,6 +251,17 @@ export const PACKAGE_LIMIT_FIELDS = [
     group: "quota",
   },
   {
+    // GH #2878: a new package allows 10 workers, the cap every account had
+    // before it became a package setting. 0 = none.
+    name: "max_background_workers",
+    labelKey: "max_background_workers",
+    min: 0,
+    max: 100,
+    width: "100%",
+    tooltipText: "0 = background workers not included in this package",
+    group: "quota",
+  },
+  {
     // JAB-328: the FTP account limit must render everywhere the entitlement set
     // does — omitting it once submitted the backend default 0 and silently
     // disabled FTP on every panel-created package. 0 stays an explicit opt-out.
@@ -353,6 +365,7 @@ export const PACKAGE_DEFAULTS: PackageFormValues = {
   max_database_users: 0,
   max_docker_apps: 0,
   max_python_apps: 0,
+  max_background_workers: 10,
   max_ftp_accounts: 0,
   redis_keys_per_call: 500, // GH #2165 — what every package had before
   max_backups: 0,

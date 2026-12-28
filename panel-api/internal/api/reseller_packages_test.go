@@ -319,7 +319,7 @@ func rpKeys(m map[string]any) []string {
 }
 
 var rpDTOKeys = []string{"bandwidth_quota_mb", "base_package_id", "base_package_name", "composer_enabled", "created_at",
-	"customers", "disk_quota_mb", "git_deploy_enabled", "id", "max_database_users", "max_databases", "max_domains",
+	"customers", "disk_quota_mb", "git_deploy_enabled", "id", "max_background_workers", "max_database_users", "max_databases", "max_domains",
 	"max_email_accounts", "max_ftp_accounts", "name", "ssh_enabled", "updated_at"}
 
 func TestResellerPackageRoutesPanicWithoutRequiredDeps(t *testing.T) {
@@ -681,7 +681,7 @@ func TestResellerOverviewAllowedPackagesCarryTheEditableFields(t *testing.T) {
 	require.Len(t, allowed, 1)
 	got := allowed[0].(map[string]any)
 	require.Equal(t, []string{"bandwidth_quota_mb", "composer_enabled", "disk_quota_mb", "git_deploy_enabled", "id",
-		"max_database_users", "max_databases", "max_domains", "max_email_accounts", "max_ftp_accounts", "name", "ssh_enabled"}, rpKeys(got))
+		"max_background_workers", "max_database_users", "max_databases", "max_domains", "max_email_accounts", "max_ftp_accounts", "name", "ssh_enabled"}, rpKeys(got))
 	require.EqualValues(t, 10, got["max_domains"])
 	require.EqualValues(t, 10, got["max_email_accounts"])
 	require.EqualValues(t, 10, got["max_databases"])

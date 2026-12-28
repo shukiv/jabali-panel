@@ -30,6 +30,7 @@ Packages don't set request rate limits. The admin sets them per domain; see
 - **Maximum mailboxes** — refuse mailbox creation once exceeded.
 - **Maximum databases** — refuse database creation once exceeded.
 - **Maximum cron jobs** — refuse cron creation once exceeded.
+- **Max Background Workers** — how many background workers an account may have. New packages start at 10; 0 means none, and the most is 100.
 
 ## PHP
 

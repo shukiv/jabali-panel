@@ -393,3 +393,14 @@ describe("PackageEditor Redis keys per call (GH #2165)", () => {
     expect(onSubmit.mock.calls[0][0].redis_keys_per_call).toBe(2000);
   });
 });
+
+describe("PackageEditor Max background workers (GH #2878)", () => {
+  it("starts a new package at 10", () => {
+    renderEditor();
+    const input = screen
+      .getByText("packageedit.max_background_workers")
+      .closest(".ant-form-item")
+      ?.querySelector("input");
+    expect(input?.value).toBe("10");
+  });
+});

@@ -74,7 +74,7 @@ describe("AdminResellerCard", () => {
   });
 
   it("lists the reseller's own packages with no action buttons", async () => {
-    const own = { id: "01J5PKG00000000000000000001", name: "Mine 1", base_package_id: "01J5PKG00000000000000000009", base_package_name: "Starter", disk_quota_mb: 500, bandwidth_quota_mb: 700, max_domains: 1, max_email_accounts: 1, max_databases: 1, max_database_users: 1, max_ftp_accounts: 0, ssh_enabled: false, git_deploy_enabled: false, composer_enabled: false, customers: 2, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
+    const own = { id: "01J5PKG00000000000000000001", name: "Mine 1", base_package_id: "01J5PKG00000000000000000009", base_package_name: "Starter", disk_quota_mb: 500, bandwidth_quota_mb: 700, max_domains: 1, max_email_accounts: 1, max_databases: 1, max_database_users: 1, max_ftp_accounts: 0, max_background_workers: 0, ssh_enabled: false, git_deploy_enabled: false, composer_enabled: false, customers: 2, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
     renderCard({ ...reseller, own_packages: [own] });
     const row = (await screen.findByText("Mine 1")).closest("tr");
     if (!row) throw new Error("own package row was not rendered");

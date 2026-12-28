@@ -48,6 +48,7 @@ const labelKeys: Record<(typeof EDITABLE_FIELDS)[number], string> = {
   max_databases: "customers.packages.fields.databases",
   max_database_users: "customers.packages.fields.database_users",
   max_ftp_accounts: "customers.packages.fields.ftp",
+  max_background_workers: "customers.packages.fields.workers",
   ssh_enabled: "customers.packages.fields.ssh",
   git_deploy_enabled: "customers.packages.fields.git",
   composer_enabled: "customers.packages.fields.composer",
@@ -67,7 +68,7 @@ function limits(
           value: sized ? quotaLabel(base) : base,
         });
   if (sized) return { min: 1, max: base || undefined, hint: base ? baseHint : undefined };
-  if (field === "max_ftp_accounts")
+  if (field === "max_ftp_accounts" || field === "max_background_workers")
     return {
       min: 0,
       max: base,

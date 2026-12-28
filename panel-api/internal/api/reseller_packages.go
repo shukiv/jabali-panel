@@ -62,23 +62,24 @@ type resellerPackageHandler struct{ cfg ResellerPackageHandlerConfig }
 // It carries the fields a reseller may set and nothing of the policy copied
 // from the base (CPU, memory, PHP, egress, images, backups).
 type resellerOwnPackage struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	BasePackageID    string    `json:"base_package_id"`
-	BasePackageName  string    `json:"base_package_name"`
-	DiskQuotaMB      uint32    `json:"disk_quota_mb"`
-	BandwidthQuotaMB uint32    `json:"bandwidth_quota_mb"`
-	MaxDomains       uint32    `json:"max_domains"`
-	MaxEmailAccounts uint32    `json:"max_email_accounts"`
-	MaxDatabases     uint32    `json:"max_databases"`
-	MaxDatabaseUsers uint32    `json:"max_database_users"`
-	MaxFTPAccounts   uint32    `json:"max_ftp_accounts"`
-	SSHEnabled       bool      `json:"ssh_enabled"`
-	GitDeployEnabled bool      `json:"git_deploy_enabled"`
-	ComposerEnabled  bool      `json:"composer_enabled"`
-	Customers        int64     `json:"customers"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ID                   string    `json:"id"`
+	Name                 string    `json:"name"`
+	BasePackageID        string    `json:"base_package_id"`
+	BasePackageName      string    `json:"base_package_name"`
+	DiskQuotaMB          uint32    `json:"disk_quota_mb"`
+	BandwidthQuotaMB     uint32    `json:"bandwidth_quota_mb"`
+	MaxDomains           uint32    `json:"max_domains"`
+	MaxEmailAccounts     uint32    `json:"max_email_accounts"`
+	MaxDatabases         uint32    `json:"max_databases"`
+	MaxDatabaseUsers     uint32    `json:"max_database_users"`
+	MaxFTPAccounts       uint32    `json:"max_ftp_accounts"`
+	MaxBackgroundWorkers uint32    `json:"max_background_workers"`
+	SSHEnabled           bool      `json:"ssh_enabled"`
+	GitDeployEnabled     bool      `json:"git_deploy_enabled"`
+	ComposerEnabled      bool      `json:"composer_enabled"`
+	Customers            int64     `json:"customers"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 func ownPackageDTO(p *models.HostingPackage, baseName string, customers int64) resellerOwnPackage {
@@ -91,7 +92,8 @@ func ownPackageDTO(p *models.HostingPackage, baseName string, customers int64) r
 		DiskQuotaMB: p.DiskQuotaMB, BandwidthQuotaMB: p.BandwidthQuotaMB,
 		MaxDomains: p.MaxDomains, MaxEmailAccounts: p.MaxEmailAccounts, MaxDatabases: p.MaxDatabases,
 		MaxDatabaseUsers: p.MaxDatabaseUsers, MaxFTPAccounts: p.MaxFTPAccounts,
-		SSHEnabled: p.SSHEnabled, GitDeployEnabled: p.GitDeployEnabled, ComposerEnabled: p.ComposerEnabled,
+		MaxBackgroundWorkers: p.MaxBackgroundWorkers,
+		SSHEnabled:           p.SSHEnabled, GitDeployEnabled: p.GitDeployEnabled, ComposerEnabled: p.ComposerEnabled,
 		Customers: customers, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
@@ -100,24 +102,25 @@ func ownPackageDTO(p *models.HostingPackage, baseName string, customers int64) r
 // the base's value on create and the current value on update. Any other JSON
 // field is ignored: the rest of a package is copied from its base.
 type resellerPackageFields struct {
-	Name             *string `json:"name"`
-	DiskQuotaMB      *uint32 `json:"disk_quota_mb"`
-	BandwidthQuotaMB *uint32 `json:"bandwidth_quota_mb"`
-	MaxDomains       *uint32 `json:"max_domains"`
-	MaxEmailAccounts *uint32 `json:"max_email_accounts"`
-	MaxDatabases     *uint32 `json:"max_databases"`
-	MaxDatabaseUsers *uint32 `json:"max_database_users"`
-	MaxFTPAccounts   *uint32 `json:"max_ftp_accounts"`
-	SSHEnabled       *bool   `json:"ssh_enabled"`
-	GitDeployEnabled *bool   `json:"git_deploy_enabled"`
-	ComposerEnabled  *bool   `json:"composer_enabled"`
+	Name                 *string `json:"name"`
+	DiskQuotaMB          *uint32 `json:"disk_quota_mb"`
+	BandwidthQuotaMB     *uint32 `json:"bandwidth_quota_mb"`
+	MaxDomains           *uint32 `json:"max_domains"`
+	MaxEmailAccounts     *uint32 `json:"max_email_accounts"`
+	MaxDatabases         *uint32 `json:"max_databases"`
+	MaxDatabaseUsers     *uint32 `json:"max_database_users"`
+	MaxFTPAccounts       *uint32 `json:"max_ftp_accounts"`
+	MaxBackgroundWorkers *uint32 `json:"max_background_workers"`
+	SSHEnabled           *bool   `json:"ssh_enabled"`
+	GitDeployEnabled     *bool   `json:"git_deploy_enabled"`
+	ComposerEnabled      *bool   `json:"composer_enabled"`
 }
 
 func (f resellerPackageFields) input() packageops.ResellerPackageInput {
 	return packageops.ResellerPackageInput{
 		Name: f.Name, DiskQuotaMB: f.DiskQuotaMB, BandwidthQuotaMB: f.BandwidthQuotaMB,
 		MaxDomains: f.MaxDomains, MaxEmailAccounts: f.MaxEmailAccounts, MaxDatabases: f.MaxDatabases,
-		MaxDatabaseUsers: f.MaxDatabaseUsers, MaxFTPAccounts: f.MaxFTPAccounts,
+		MaxDatabaseUsers: f.MaxDatabaseUsers, MaxFTPAccounts: f.MaxFTPAccounts, MaxBackgroundWorkers: f.MaxBackgroundWorkers,
 		SSHEnabled: f.SSHEnabled, GitDeployEnabled: f.GitDeployEnabled, ComposerEnabled: f.ComposerEnabled,
 	}
 }
@@ -138,7 +141,7 @@ var resellerPackageJSONField = map[string]string{
 	"DiskQuotaMB": "disk_quota_mb", "BandwidthQuotaMB": "bandwidth_quota_mb",
 	"MaxDomains": "max_domains", "MaxEmailAccounts": "max_email_accounts",
 	"MaxDatabases": "max_databases", "MaxDatabaseUsers": "max_database_users",
-	"MaxFTPAccounts": "max_ftp_accounts", "SSHEnabled": "ssh_enabled",
+	"MaxFTPAccounts": "max_ftp_accounts", "MaxBackgroundWorkers": "max_background_workers", "SSHEnabled": "ssh_enabled",
 	"GitDeployEnabled": "git_deploy_enabled", "ComposerEnabled": "composer_enabled",
 }
 

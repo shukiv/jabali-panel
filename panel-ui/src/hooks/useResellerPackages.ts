@@ -28,6 +28,7 @@ export const NUMERIC_FIELDS = [
   "max_databases",
   "max_database_users",
   "max_ftp_accounts",
+  "max_background_workers",
 ] as const;
 export const TOGGLE_FIELDS = [
   "ssh_enabled",

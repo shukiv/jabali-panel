@@ -35,6 +35,7 @@ var packageFieldFlag = map[string]string{
 	"max_docker_apps":                  "max-docker-apps",
 	"max_python_apps":                  "max-python-apps",
 	"max_ftp_accounts":                 "max-ftp-accounts",
+	"max_background_workers":           "max-background-workers", // GH #2878
 	"max_backups":                      "max-backups",
 	"scheduled_backups_enabled":        "scheduled-backups",
 	"max_backup_schedules":             "max-backup-schedules",
@@ -516,4 +517,33 @@ func TestPackageCLI_GitDeployCreateFlagDefaultsOff(t *testing.T) {
 	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", webmailEnabled: true, gitDeployEnabled: true})
 	require.NoError(t, err)
 	require.True(t, p.GitDeployEnabled, "gitDeployEnabled flows onto the built row")
+}
+
+// GH #2878: `package create` defaults --max-background-workers to 10 and keeps
+// an explicit 0; edit changes it only when named; Validate caps it at 100.
+func TestPackageCLI_MaxBackgroundWorkers(t *testing.T) {
+	create := newPackageCreateCmd()
+	fl := create.Flags().Lookup("max-background-workers")
+	require.NotNil(t, fl)
+	require.Equal(t, "10", fl.DefValue)
+
+	p, err := buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 10})
+	require.NoError(t, err)
+	require.EqualValues(t, 10, p.MaxBackgroundWorkers)
+
+	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 0, given: models.PackageFieldsSet{MaxBackgroundWorkers: true}})
+	require.NoError(t, err)
+	require.EqualValues(t, 0, p.MaxBackgroundWorkers, "an explicit 0 is kept")
+
+	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 101, given: models.PackageFieldsSet{MaxBackgroundWorkers: true}})
+	require.NoError(t, err)
+	require.ErrorIs(t, packageops.Validate(p), packageops.ErrInvalidMaxBackgroundWorkers)
+
+	p = &models.HostingPackage{MaxBackgroundWorkers: 7}
+	_, err = applyPackageEditFlags(changedSet("disk-mb"), p, packageEditFlags{diskMB: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 7, p.MaxBackgroundWorkers, "an unnamed flag never changes it")
+	_, err = applyPackageEditFlags(changedSet("max-background-workers"), p, packageEditFlags{maxBackgroundWorkers: 0})
+	require.NoError(t, err)
+	require.EqualValues(t, 0, p.MaxBackgroundWorkers)
 }
