@@ -50,13 +50,25 @@ const boolOpts = [
 const toBool = (v: string): boolean | null => (v === "on" ? true : v === "off" ? false : null);
 const fromBool = (b: boolean | null): string => (b === true ? "on" : b === false ? "off" : "");
 
+// Memory steps. The account's own bound is opMemoryMaxMB in
+// panel-api/internal/api/php_pool_opcache.go; an administrator value replaces it.
+const memoryPresets = [64, 128, 192, 256, 512, 768, 1024, 1536, 2048, 3072, 4096];
+const MEMORY_OWN_MAX_MB = 512;
+
+// Whole and half gigabytes from 1 GB up read as GB; the option value stays MB.
+const memLabel = (mb: number): string => (mb >= 1024 && mb % 512 === 0 ? `${mb / 1024} GB` : `${mb} MB`);
+
 // A size can only go as high as the administrator's value, which is itself an
-// option even when it is not one of the usual steps.
-const numOpts = (vals: number[], suffix = "", ceiling: number | null = null) => {
-  const steps = ceiling == null ? vals : [...new Set([...vals.filter((v) => v <= ceiling), ceiling])].sort((a, b) => a - b);
+// option even when it is not one of the usual steps. Without one, `max` (the
+// account's own bound) caps the steps.
+const numOpts = (vals: number[], suffix = "", ceiling: number | null = null, max?: number, fmt?: (v: number) => string) => {
+  const steps =
+    ceiling == null
+      ? vals.filter((v) => max == null || v <= max)
+      : [...new Set([...vals.filter((v) => v <= ceiling), ceiling])].sort((a, b) => a - b);
   return [
     { label: ceiling == null ? "Pool default" : "Administrator's value", value: -1 },
-    ...steps.map((v) => ({ label: `${v}${suffix}`, value: v })),
+    ...steps.map((v) => ({ label: fmt ? fmt(v) : `${v}${suffix}`, value: v })),
   ];
 };
 const toNum = (v: number): number | null => (v < 0 ? null : v);
@@ -192,7 +204,7 @@ export const UserPHPOpcacheCard = () => {
               </Col>
               <Col {...col}>
                 <Field label="Memory" note={adminNote("memory_consumption_mb", " MB")}>
-                  <Select style={sel} value={fromNum(form.memory_consumption_mb)} onChange={(v) => patch({ memory_consumption_mb: toNum(v) })} options={numOpts([64, 128, 192, 256, 512], " MB", ceiling("memory_consumption_mb"))} />
+                  <Select style={sel} value={fromNum(form.memory_consumption_mb)} onChange={(v) => patch({ memory_consumption_mb: toNum(v) })} options={numOpts(memoryPresets, " MB", ceiling("memory_consumption_mb"), MEMORY_OWN_MAX_MB, memLabel)} />
                 </Field>
               </Col>
               <Col {...col}>
