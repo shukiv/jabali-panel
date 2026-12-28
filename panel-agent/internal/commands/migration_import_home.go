@@ -8,9 +8,10 @@
 // Destination: /home/<target-user>/
 //
 // Mechanics:
-//   - rsync -aH (preserve perms/links/hardlinks) with delete-after on
-//     the destination so resume after partial failure converges; the
-//     receiving side runs as the destination user (rsyncIntoHome)
+//   - rsync -aH (preserve perms/links/hardlinks), never deleting files the
+//     destination already has, so a resume after partial failure converges
+//     by copying again; the receiving side runs as the destination user
+//     (rsyncIntoHome)
 //   - chown -R <target>:<target> after rsync (cpmove tarballs preserve
 //     source-side ownership which would point at numeric uids on the
 //     source host)

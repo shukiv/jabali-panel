@@ -64,8 +64,8 @@ func TestMigrationImportHome_RealCopy(t *testing.T) {
 	if got := drRead(t, filepath.Join(home, "public_html", "index.php")); got != "<?php" {
 		t.Errorf("index.php = %q", got)
 	}
-	if _, err := os.Lstat(filepath.Join(home, "public_html", "old.php")); err == nil {
-		t.Error("--delete-after kept a file the source doesn't hold")
+	if got := drRead(t, filepath.Join(home, "public_html", "old.php")); got != "<?php" {
+		t.Errorf("a home import keeps files the account already has: old.php = %q", got)
 	}
 	r := res.(migrationImportHomeResult)
 	if r.Files != 1 || r.BytesCopied != int64(len("<?php")) {
