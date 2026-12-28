@@ -70,6 +70,17 @@ a number of megabytes (`512` or `512M`; PHP does not understand `1G` there),
 `opcache.jit_buffer_size` takes a number with an optional `K`, `M` or `G`, and
 `opcache.max_accelerated_files` takes a number.
 
+The INI overrides are the administrator's layer. The account owner's OPcache form
+(`PUT /me/php-opcache`) is stored apart, in its own layer, and the administrator's value is the
+account's ceiling: for `opcache.memory_consumption`, `opcache.max_accelerated_files` and
+`opcache.jit_buffer_size` the pool gets the smaller of the two values; for every other OPcache
+directive the administrator's value wins, and the account cannot change it. A save in the account's
+form never deletes an administrator override. The override list (`GET /php-pools/:id/ini-overrides`)
+shows the administrator's layer in `data` and what the account chose in `tenant_opcache`. Rows
+saved before the two layers existed all stay in the administrator's layer, so no administrator value
+was lost: the account can lower those values but not raise them until the administrator removes them.
+Backups carry both layers.
+
 An override saved before these checks that the pool cannot use is left out when the pool is
 applied, and the panel log names it. The pool's other overrides still apply. A change to an
 OPcache size, JIT or the file cache restarts the pool's PHP master, so it takes effect at once.
