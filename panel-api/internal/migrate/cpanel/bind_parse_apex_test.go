@@ -427,3 +427,5 @@ func TestImportDNS_DropsAbsoluteOwnerOutsideZone(t *testing.T) {
 		t.Errorf("created=%v notes=%q; want only www and the out_of_zone note", recs.created, res.Skipped)
 	}
 }
+
+func (f *fakeDNSZoneRepo) SetPublishedIn(context.Context, string, *string) error { return nil }

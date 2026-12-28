@@ -52,7 +52,12 @@ type ServerSettings struct {
 	// (PowerDNS's ALSO-NOTIFY takes no netmask); settingsops validates them.
 	// TEXT for the server_settings row-size ceiling.
 	DNSSecondaryIPs string `gorm:"column:dns_secondary_ips;type:text;not null;default:''" json:"dns_secondary_ips"`
-	AdminEmail      string `gorm:"type:varchar(320);not null;default:''" json:"admin_email"`
+
+	// DNSSubdomainInParentZone (GH #2846) is the server default for new
+	// domains on "Default": publish a subdomain's records in its parent's zone.
+	DNSSubdomainInParentZone bool `gorm:"column:dns_subdomain_in_parent_zone;type:tinyint(1);not null;default:0" json:"dns_subdomain_in_parent_zone"`
+
+	AdminEmail string `gorm:"type:varchar(320);not null;default:''" json:"admin_email"`
 	// DefaultDNSTTL is the TTL (seconds) applied to newly-created DNS
 	// records when the API caller doesn't pass one. Editable via
 	// Server Settings → DNS in the admin UI. Range 60–86400 enforced

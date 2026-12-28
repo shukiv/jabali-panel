@@ -1439,3 +1439,26 @@ func (m *mockDomainRepo) ContainDisableByUserID(_ context.Context, _ string) (in
 func (m *mockDomainRepo) ContainReleaseByUserID(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
+
+func (m *mockDomainRepo) SetDNSInParentZone(_ context.Context, id string, v *bool) error {
+	d, ok := m.domains[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	if v == nil {
+		d.DNSInParentZone = nil
+	} else {
+		b := *v
+		d.DNSInParentZone = &b
+	}
+	return nil
+}
+
+func (m *mockDNSZoneRepo) SetPublishedIn(_ context.Context, id string, parent *string) error {
+	z, ok := m.zones[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	z.PublishedInZoneID = parent
+	return nil
+}

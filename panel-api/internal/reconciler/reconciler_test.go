@@ -123,7 +123,13 @@ func (f *fakeDomainRepo) FindByName(ctx context.Context, name string) (*models.D
 }
 
 func (f *fakeDomainRepo) FindStrictSubdomains(ctx context.Context, name string) ([]models.Domain, error) {
-	return nil, nil
+	var out []models.Domain
+	for _, d := range f.domains {
+		if strings.HasSuffix(d.Name, "."+name) {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDomainRepo) List(ctx context.Context, opts repository.ListOptions) ([]models.Domain, int64, error) {
@@ -462,6 +468,7 @@ type fakeDNSZoneRepo struct {
 	}
 	serialUpdateErr error
 	zoneUpdates     int
+	publishedInErr  error // SetPublishedIn fails with this (GH #2846)
 }
 
 func (f *fakeDNSZoneRepo) UpdateSerial(_ context.Context, id string, serial int64) error {
@@ -3070,4 +3077,37 @@ func TestReconcileOne_TenantDirectivesWithDollarRenderNothing(t *testing.T) {
 	calls := filterCallsByPrefix(agent.calls, "domain.create")
 	require.Len(t, calls, 1)
 	require.Equal(t, "", calls[0].params.(map[string]any)["custom_directives"].(string))
+}
+
+func (f *fakeDomainRepo) SetDNSInParentZone(_ context.Context, id string, v *bool) error {
+	d, ok := f.domains[id]
+	if !ok {
+		return &notFoundErr{}
+	}
+	if v == nil {
+		d.DNSInParentZone = nil
+	} else {
+		b := *v
+		d.DNSInParentZone = &b
+	}
+	return nil
+}
+
+func (f *fakeDNSZoneRepo) SetPublishedIn(_ context.Context, id string, parent *string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.publishedInErr != nil {
+		return f.publishedInErr
+	}
+	z, ok := f.zones[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	if parent == nil {
+		z.PublishedInZoneID = nil
+	} else {
+		p := *parent
+		z.PublishedInZoneID = &p
+	}
+	return nil
 }

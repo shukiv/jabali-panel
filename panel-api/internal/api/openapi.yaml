@@ -4811,6 +4811,41 @@ paths:
       parameters: [ { in: path, name: recordId, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
 
+  /domains/{id}/dns/parent-zone:
+    get:
+      tags: [Dns]
+      summary: Where a subdomain's DNS records are published (GH #2846)
+      description: >-
+        setting is default, yes or no. status is own_zone, merged (the records
+        are in the parent's zone) or moving (the reconciler is changing it).
+        parent names the parent zone, only when it belongs to the same account.
+        reason says why the domain keeps its own zone (off, no_parent,
+        parent_not_eligible, parent_dns_off, parent_pending, child_pending,
+        child_dns_off, dnssec_on, delegated, name_conflict).
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK }
+        "404": { description: "Domain not found, or it belongs to another account" }
+    put:
+      tags: [Dns]
+      summary: Publish a subdomain's DNS records in its parent's zone, or not (GH #2846)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setting]
+              properties:
+                setting: { type: string, enum: [default, yes, no] }
+      responses:
+        "200": { description: "The new state, as GET returns it." }
+        "400": { description: "invalid_setting" }
+        "404": { description: "Domain not found, or it belongs to another account" }
+
   /domains/{id}/dns/system-records:
     get:
       tags: [Dns]
@@ -4867,7 +4902,9 @@ paths:
       summary: Dnssec domains
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "409": { description: "dns_in_parent_zone: the domain's records are published in its parent's zone (GH #2846); turn that off first" }
 
   /domains/{id}/dnssec/ds:
     get:

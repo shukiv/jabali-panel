@@ -1637,6 +1637,18 @@ DNS zones and records (dns_zones / dns_records): list / add / update / delete
 jabali dns
 ```
 
+#### `jabali dns parent-zone`
+
+Show or set whether a subdomain's DNS records are published in its parent's zone
+
+```
+jabali dns parent-zone <domain> [flags]
+```
+
+**Flags:**
+
+- `--set` — set the setting: default, yes or no
+
 #### `jabali dns prune-orphan-records`
 
 Remove PowerDNS backend rows left behind by a zone delete in an earlier release

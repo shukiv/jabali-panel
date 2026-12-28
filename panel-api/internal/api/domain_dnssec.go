@@ -11,6 +11,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnsparent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -21,6 +22,13 @@ type DomainDNSSECHandlerConfig struct {
 	Agent   agent.AgentInterface
 	Domains repository.DomainRepository
 	Keys    repository.DNSSECKeyRepository
+	// Zones, Records and ServerSettings let enable refuse a domain whose
+	// records are published in its parent's zone (GH #2846). Optional: left
+	// nil, only the zone row's published_in_zone_id can be checked, and with
+	// Zones nil nothing is.
+	Zones          repository.DNSZoneRepository
+	Records        repository.DNSRecordRepository
+	ServerSettings repository.ServerSettingsRepository
 }
 
 // RegisterDomainDNSSECRoutes mounts the three DNSSEC endpoints (ADR-0076).
@@ -137,6 +145,20 @@ func (h *domainDNSSECHandler) update(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
+	}
+
+	// GH #2846: a signed zone must be a zone of its own. A domain published in
+	// its parent's zone (or about to be) turns that off first.
+	if req.Enabled && !dom.DNSSECEnabled {
+		inParent, err := h.publishedInParent(ctx, dom)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if inParent {
+			c.JSON(http.StatusConflict, gin.H{"error": "dns_in_parent_zone"})
+			return
+		}
 	}
 
 	var liveKeys []models.DomainDNSSECKey
@@ -292,4 +314,40 @@ func buildDNSSECResponse(dom *models.Domain, keys []models.DomainDNSSECKey) dnss
 		})
 	}
 	return out
+}
+
+// publishedInParent reports whether the domain's DNS records are published in
+// its parent's zone, or would be on the next reconcile.
+func (h *domainDNSSECHandler) publishedInParent(ctx context.Context, dom *models.Domain) (bool, error) {
+	if h.cfg.Zones == nil {
+		return false, nil
+	}
+	if z, err := h.cfg.Zones.FindByDomainID(ctx, dom.ID); err == nil {
+		if z.PublishedInZoneID != nil {
+			return true, nil
+		}
+	} else if !isNotFound(err) {
+		return false, err
+	}
+	if h.cfg.Records == nil {
+		return false, nil
+	}
+	serverDefault := false
+	if h.cfg.ServerSettings != nil {
+		srv, err := h.cfg.ServerSettings.Get(ctx)
+		if err != nil {
+			return false, err
+		}
+		serverDefault = srv != nil && srv.DNSSubdomainInParentZone
+	}
+	dec, err := dnsparent.Decide(ctx, dnsparent.Deps{
+		Domains:         h.cfg.Domains,
+		Zones:           h.cfg.Zones,
+		Records:         h.cfg.Records,
+		DefaultInParent: func(context.Context) (bool, error) { return serverDefault, nil },
+	}, dom)
+	if err != nil {
+		return false, err
+	}
+	return dec.Status == dnsparent.StatusMerged, nil
 }

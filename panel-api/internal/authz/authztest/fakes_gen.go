@@ -945,6 +945,11 @@ func (f *fakeDNSZoneRepository) ListAll(a0 context.Context) (r0 []models.DNSZone
 	return
 }
 
+func (f *fakeDNSZoneRepository) SetPublishedIn(a0 context.Context, a1 string, a2 *string) (r0 error) {
+	f.w.call("DNSZoneRepository", "SetPublishedIn", []string{"ctx", "id", "parentZoneID"}, []any{a0, a1, a2}, []any{&r0})
+	return
+}
+
 func (f *fakeDNSZoneRepository) SetPushResult(a0 context.Context, a1 string, a2 *time.Time, a3 string) (r0 error) {
 	f.w.call("DNSZoneRepository", "SetPushResult", []string{"ctx", "id", "pushedAt", "pushErr"}, []any{a0, a1, a2, a3}, []any{&r0})
 	return
@@ -1495,6 +1500,11 @@ func (f *fakeDomainRepository) Rename(a0 context.Context, a1 string, a2 string, 
 
 func (f *fakeDomainRepository) RewriteDocRootPrefix(a0 context.Context, a1 string, a2 string, a3 string) (r0 int64, r1 error) {
 	f.w.call("DomainRepository", "RewriteDocRootPrefix", []string{"ctx", "userID", "oldPrefix", "newPrefix"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
+func (f *fakeDomainRepository) SetDNSInParentZone(a0 context.Context, a1 string, a2 *bool) (r0 error) {
+	f.w.call("DomainRepository", "SetDNSInParentZone", []string{"ctx", "id", "v"}, []any{a0, a1, a2}, []any{&r0})
 	return
 }
 

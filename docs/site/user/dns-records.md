@@ -55,6 +55,49 @@ The reply is one line:
 
 An update follows the same rules as an edit on this page. An update to a record the panel manages (for example the apex A record) turns it into your own record, as an edit here does: the panel stops changing it.
 
+## Subdomain records in the parent's zone
+
+A subdomain that is hosted as its own domain (for example `blog.example.com` under `example.com`, in the same account) normally has a DNS zone of its own. The option **Add sub-domain DNS records to parent domain** (the API route `/domains/{id}/dns/parent-zone` and the command `jabali dns parent-zone`) serves its records from the parent's zone instead: fewer zones on the DNS server and fewer zone transfers to secondary DNS servers.
+
+You still edit the subdomain's records on its own DNS page. Only where they are published changes. Mail, DKIM and certificate records the panel writes for the subdomain follow it into the parent's zone.
+
+The option has three values:
+
+| Value | Meaning |
+|---|---|
+| **Default** | Follow the server setting your administrator chose. |
+| **Yes** | Publish the records in the parent's zone when the conditions below hold. |
+| **No** | Keep a zone of its own. |
+
+Domains that existed before this option was added are set to **No**, so nothing moves on update. A new domain starts on **Default**.
+
+The option reports a status:
+
+- **own_zone**: the subdomain has its own zone.
+- **merged**: its records are published in the parent's zone. The report names the parent.
+- **moving**: a change is in progress, and the panel finishes it within a minute or two. No name is ever left without an answer: when a subdomain moves into the parent's zone the parent is published first, and when it moves back its own zone is published first.
+
+When the subdomain keeps its own zone, the report gives a reason:
+
+| Reason | Meaning |
+|---|---|
+| `off` | The option is **No**, or **Default** with the server setting off. |
+| `no_parent` | No parent domain is hosted on this server. |
+| `parent_not_eligible` | The parent domain belongs to another account. Records are never published in another account's zone. |
+| `parent_dns_off` | The parent's DNS is hosted elsewhere, or its zone is disabled. |
+| `parent_pending` | The parent's ownership is not proven yet. |
+| `child_pending` | The subdomain's ownership is not proven yet. |
+| `child_dns_off` | The subdomain's DNS is hosted elsewhere, or its zone is disabled. |
+| `dnssec_on` | The subdomain is DNSSEC-signed. |
+| `delegated` | The subdomain's zone holds its own NS records, so it is delegated to other name servers. |
+| `name_conflict` | The parent's zone already holds a record for the subdomain's name or a name below it. |
+
+DNSSEC needs the subdomain's own zone. Enabling DNSSEC on a subdomain whose records are in the parent's zone (or would be) is refused with `dns_in_parent_zone`; set the option to **No** first.
+
+When a subdomain moves into the parent's zone, a secondary DNS server that already holds the subdomain's old zone keeps it until its administrator removes that zone there.
+
+From the command line: `jabali dns parent-zone <domain>` shows the state, and `jabali dns parent-zone <domain> --set default|yes|no` changes the option.
+
 ## DNSSEC
 
 If DNSSEC is enabled for the zone (see [DNSSEC](./dnssec.md)), records are signed on the fly. Adding or removing a record does not require a key roll; the zone signer re-signs the affected RRset.
