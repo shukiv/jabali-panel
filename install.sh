@@ -14456,6 +14456,9 @@ if [[ ${locked} -eq 1 ]]; then
   find "${STATE_DIR}" -maxdepth 1 -type f \( -name 'session.tsv.*.sent' -o -name 'session.tsv.*.lock' \) \
     ! -name "${key}.sent" ! -name "${key}.lock" -mmin +43200 -delete ||
     printf '{hook} cannot prune old state in %s\n' "${STATE_DIR}" >&2
+  # Copies and temp state files a killed run left behind go after a day.
+  find "${STATE_DIR}" -maxdepth 1 -type f -name 'session.tsv.*' ! -name '*.sent' ! -name '*.lock' ! -name "${key}.*" -mmin +1440 -delete ||
+    printf '{hook} cannot prune old copies in %s\n' "${STATE_DIR}" >&2
 fi
 exit 0
 POST_SCAN_HOOK
