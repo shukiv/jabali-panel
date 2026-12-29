@@ -88,7 +88,7 @@ A **Package** carries:
 - `max_tasks`
 - `max_domains`, `max_email_accounts`, `max_databases`, `max_database_users`
 - `max_ftp_accounts` (FTP/SFTP subaccount cap, when the module is enabled)
-- `max_background_workers` (background workers per account; 10 by default, 0 = none, at most 100)
+- `max_background_workers` (background workers per account; 10 by default, 0 = none, at most 1000)
 - PHP-INI overrides (`memory_limit`, `upload_max_filesize`, etc.)
 
 Edit packages: `/jabali-admin/packages`. Users on a package get the new limits applied on the next reconciler tick.

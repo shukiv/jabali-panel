@@ -403,7 +403,7 @@ func TestCreate_PackageCap(t *testing.T) {
 func TestWorkerCap_NilPackageIsDefault(t *testing.T) {
 	require.Equal(t, 10, workerCap(nil))
 	require.Equal(t, 0, workerCap(&models.HostingPackage{}))
-	require.Equal(t, 100, int(MaxWorkersLimit))
+	require.Equal(t, 1000, int(MaxWorkersLimit))
 }
 
 func TestCreate_DuplicateName(t *testing.T) {
