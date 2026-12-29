@@ -50,6 +50,8 @@ To delete many backups at once, tick the checkboxes of manual backups, or of the
 
 A deletion that fails is retried with a growing wait (1 minute, 5 minutes, 30 minutes, then every 2 hours). Hover over **Deleting…** to read the last error. After five failed attempts for a destination, an administrator notification names the destination and how many backups are stuck.
 
+Each finished batch writes one line to the panel log (`backup delete: batch done`) with the destination, the number of backups and the number of snapshots removed.
+
 While backups are being deleted from a destination, a new manual backup, restore or download on that destination is refused (`backup_deleting`) until the deletion ends; scheduled backups wait and start after it.
 
 If the panel restarts while a destination is being cleaned, or the cleanup runs longer than two hours, a backup started on that destination before the cleanup finishes can fail with a repository-lock error. The cleanup still finishes and later backups run normally.
