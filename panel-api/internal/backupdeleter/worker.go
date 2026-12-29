@@ -11,6 +11,7 @@ package backupdeleter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -232,7 +233,8 @@ func (w *Worker) deleteDestination(ctx context.Context, dest string) {
 	}
 	// ONE forget per destination: backup.forget picks snapshots by job-id tag,
 	// so the account is no part of it, and each call is a full prune.
-	if err := w.forget(ctx, d, rows); err != nil {
+	removed, err := w.forget(ctx, d, rows)
+	if err != nil {
 		if ctx.Err() != nil {
 			return // cancelled, not a failed attempt
 		}
@@ -247,7 +249,10 @@ func (w *Worker) deleteDestination(ctx context.Context, dest string) {
 	}
 	if err := w.deps.Jobs.DeleteForgotten(ctx, jobIDs); err != nil {
 		log.Error("backup delete: drop forgotten rows failed", "err", err)
+		return
 	}
+	// removed is -1 when the agent's reply could not be read.
+	log.Info("backup delete: batch done", "jobs", len(rows), "removed", removed)
 }
 
 // loadDestination returns the destination row; nil means the default local
@@ -268,7 +273,9 @@ func (w *Worker) loadDestination(ctx context.Context, dest string) (*models.Back
 
 // forget asks the agent to forget+prune the destination's pending jobs in one
 // call. user_id is "" (the agent's batched job slot); kind is the first row's.
-func (w *Worker) forget(ctx context.Context, d *models.BackupDestination, rows []models.BackupJob) error {
+// It returns the number of snapshots the agent removed, or -1 when the reply
+// could not be decoded (the call itself still succeeded).
+func (w *Worker) forget(ctx context.Context, d *models.BackupDestination, rows []models.BackupJob) (int, error) {
 	jobIDs := make([]string, len(rows))
 	for i := range rows {
 		jobIDs[i] = rows[i].ID
@@ -281,13 +288,23 @@ func (w *Worker) forget(ctx context.Context, d *models.BackupDestination, rows [
 	cctx, cancel := context.WithTimeout(agent.WithCancelOnDone(ctx), backupDeleteTimeout)
 	defer cancel()
 	var pwFile string
+	removed := -1
 	call := func(passwordFile string) error {
 		if passwordFile != "" {
 			pwFile = passwordFile
 			params["password_file"] = passwordFile
 		}
-		_, err := w.deps.Agent.Call(cctx, "backup.forget", params)
-		return err
+		raw, err := w.deps.Agent.Call(cctx, "backup.forget", params)
+		if err != nil {
+			return err
+		}
+		var reply struct {
+			Removed int `json:"removed"`
+		}
+		if json.Unmarshal(raw, &reply) == nil {
+			removed = reply.Removed
+		}
+		return nil
 	}
 	var err error
 	if d != nil {
@@ -298,7 +315,7 @@ func (w *Worker) forget(ctx context.Context, d *models.BackupDestination, rows [
 	if err != nil && pwFile != "" {
 		err = errors.New(strings.ReplaceAll(err.Error(), pwFile, "[password-file]"))
 	}
-	return err
+	return removed, err
 }
 
 // fail records one failed attempt on every row and returns how many rows

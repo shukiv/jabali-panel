@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
@@ -110,6 +111,7 @@ func backupForgetHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	if len(snaps) == 0 {
 		// Nothing to remove — idempotent success.
+		slog.Info("backup.forget done", "jobs", len(jobIDs), "removed", 0)
 		return &backupForgetResponse{JobIDs: jobIDs, Removed: 0}, nil
 	}
 	ids := make([]string, 0, len(snaps))
@@ -119,6 +121,7 @@ func backupForgetHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 	if _, err := c.ForgetIDs(ctx, ids, true); err != nil {
 		return nil, bkInternal("restic forget", err)
 	}
+	slog.Info("backup.forget done", "jobs", len(jobIDs), "removed", len(ids))
 	return &backupForgetResponse{JobIDs: jobIDs, Removed: len(ids)}, nil
 }
 

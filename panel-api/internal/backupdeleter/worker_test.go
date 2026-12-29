@@ -1,6 +1,7 @@
 package backupdeleter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,8 @@ type fakeJobs struct {
 	now     func() time.Time
 	// afterCount runs inside CountRunningByDestination, after its snapshot.
 	afterCount func()
+	// deleteErr, when set, makes DeleteForgotten fail.
+	deleteErr error
 }
 
 func newJobs(now func() time.Time, rows ...models.BackupJob) *fakeJobs {
@@ -93,6 +96,9 @@ func (f *fakeJobs) ListPendingDelete(_ context.Context, dest string, now time.Ti
 func (f *fakeJobs) DeleteForgotten(_ context.Context, ids []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	for _, id := range ids {
 		delete(f.rows, id)
 	}
@@ -587,4 +593,50 @@ type standbySettings struct {
 
 func (standbySettings) Get(context.Context) (*models.ServerSettings, error) {
 	return &models.ServerSettings{ServerRole: models.ServerRoleStandby}, nil
+}
+
+// One finished batch writes one INFO line: destination, jobs, removed. It names
+// no job id and no repository URL.
+func TestWorker_BatchDoneLogsOneLine(t *testing.T) {
+	const url = "sftp:backup@storage.example:/srv/secret-repo"
+	d := &models.BackupDestination{ID: "d1", Kind: models.BackupDestinationKindLocal, Enabled: true, URL: url}
+	e := newEnv(t, map[string]*models.BackupDestination{"d1": d},
+		job("jobone", "u1", ptr("d1")), job("jobtwo", "u2", ptr("d1")))
+	var buf bytes.Buffer
+	e.w.deps.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.ag.removed = 6
+	e.w.RunPass(context.Background())
+
+	out := buf.String()
+	if n := strings.Count(out, "backup delete: batch done"); n != 1 {
+		t.Fatalf("want exactly one batch done line, got %d:\n%s", n, out)
+	}
+	for _, want := range []string{"jobs=2", "removed=6", "destination_id=d1", "level=INFO"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log line misses %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"jobone", "jobtwo", "job-id", url, "secret-repo"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("log must not contain %q:\n%s", bad, out)
+		}
+	}
+}
+
+// A batch whose rows could not be dropped is no finished batch: Error line,
+// no "batch done".
+func TestWorker_DeleteForgottenFailureLogsNoBatchDone(t *testing.T) {
+	e := newEnv(t, nil, job("a", "u1", nil))
+	var buf bytes.Buffer
+	e.w.deps.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.jobs.deleteErr = errors.New("db down")
+	e.w.RunPass(context.Background())
+
+	out := buf.String()
+	if strings.Contains(out, "batch done") {
+		t.Errorf("no batch done line when DeleteForgotten fails:\n%s", out)
+	}
+	if !strings.Contains(out, "drop forgotten rows failed") {
+		t.Errorf("the Error line must stay:\n%s", out)
+	}
 }
