@@ -162,10 +162,15 @@ func TestBuiltWorkerHoldReachesTheAgent(t *testing.T) {
 	if w := d.HoldWorkers(context.Background(), "u1", "alice"); len(w) != 0 {
 		t.Fatalf("warnings: %v", w)
 	}
-	if len(calls) != 2 || len(params) != 2 {
+	// One worker.hold_all for the account, then one apply per row.
+	if len(calls) != 3 || len(params) != 3 {
 		t.Fatalf("agent calls = %v", calls)
 	}
-	for i, c := range calls {
+	if h, ok := params[0].(agentwire.WorkerUserParams); calls[0] != "worker.hold_all" || !ok || h.Username != "alice" {
+		t.Errorf("call 0 = %s %+v, want worker.hold_all for alice", calls[0], params[0])
+	}
+	for i, c := range calls[1:] {
+		i++
 		p, ok := params[i].(agentwire.WorkerApplyParams)
 		if c != "worker.apply" || !ok || p.Enabled {
 			t.Errorf("call %d = %s %+v, want worker.apply with enabled=false", i, c, params[i])
