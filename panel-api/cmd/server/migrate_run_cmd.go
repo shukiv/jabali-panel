@@ -92,6 +92,47 @@ func accountMetaUser(sourceKind, sourceUser string) string {
 	return sourceUser
 }
 
+// userByIDFinder is the one lookup importTargetUsername makes.
+type userByIDFinder interface {
+	FindByID(ctx context.Context, id string) (*models.User, error)
+}
+
+// importTargetUsername is the account name an import takes when the caller gave
+// no --target-user. A job the admin mapped to a panel account (TargetUserID set)
+// targets that account (mapped = true). A mapped account that no longer exists
+// is an error, never a fall back to the source name: that would silently create
+// a new account. An unmapped job gets the source-derived name.
+func importTargetUsername(ctx context.Context, users userByIDFinder, job *models.MigrationJob) (name string, mapped bool, err error) {
+	if job.TargetUserID != nil && *job.TargetUserID != "" {
+		u, ferr := users.FindByID(ctx, *job.TargetUserID)
+		if ferr != nil && !errors.Is(ferr, repository.ErrNotFound) {
+			return "", true, fmt.Errorf("migration job %s: lookup of mapped account %q failed: %w", job.ID, *job.TargetUserID, ferr)
+		}
+		if ferr != nil || u == nil || u.Username == nil || *u.Username == "" {
+			return "", true, fmt.Errorf("migration job %s is mapped to panel account %q, which no longer exists; map it again or clear the mapping", job.ID, *job.TargetUserID)
+		}
+		if ierr := migrate.ImportableTarget(u); ierr != nil {
+			return "", true, fmt.Errorf("migration job %s is mapped to account %q: %w", job.ID, *u.Username, ierr)
+		}
+		return *u.Username, true, nil
+	}
+	return accountMetaUser(job.SourceKind, job.SourceUser), false, nil
+}
+
+// autoKickTarget decides whether a finished pull starts the import on its own,
+// and under which account name. A job mapped to an existing account it did not
+// create waits for the admin to confirm the adoption on the job page.
+func autoKickTarget(ctx context.Context, users userByIDFinder, job *models.MigrationJob) (name string, kick bool, err error) {
+	name, mapped, err := importTargetUsername(ctx, users, job)
+	if err != nil {
+		return "", false, err
+	}
+	if mapped && !migrate.TargetCreatedByJob(job, *job.TargetUserID) {
+		return name, false, nil
+	}
+	return name, true, nil
+}
+
 // targetUserBinder is the one write adoptOrRefuseExistingTarget makes.
 type targetUserBinder interface {
 	UpdateTargetUser(ctx context.Context, id, targetUserID string) error
@@ -119,6 +160,9 @@ func adoptOrRefuseExistingTarget(
 	adopt bool,
 	audit func(context.Context, *models.MigrationJob, *models.User, string),
 ) error {
+	if err := migrate.ImportableTarget(user); err != nil {
+		return fmt.Errorf("destination account %q: %w", account, err)
+	}
 	if migrate.TargetCreatedByJob(job, user.ID) {
 		return nil
 	}
@@ -279,8 +323,12 @@ failed stage. Already-done stages are skipped.`,
 				}
 			}
 			if targetUser == "" {
-				targetUser = job.SourceUser
-				fmt.Printf("  → target-user defaulted from source: %s\n", targetUser)
+				def, _, derr := importTargetUsername(ctx, usersRepo, job)
+				if derr != nil {
+					return failJob(derr)
+				}
+				targetUser = def
+				fmt.Printf("  → target-user defaulted: %s\n", targetUser)
 			}
 			// GH #429: never create / target a reserved system user (root,
 			// admin, ...). This happens when a migration runs as the SSH
@@ -979,7 +1027,11 @@ func runJabaliImport(
 	// operator overrode it. Never a reserved system account.
 	targetUser := targetUserFlag
 	if targetUser == "" {
-		targetUser = job.SourceUser
+		def, _, derr := importTargetUsername(ctx, usersRepo, job)
+		if derr != nil {
+			return derr
+		}
+		targetUser = def
 	}
 	if accountguard.IsReservedNewAccountName(targetUser) {
 		return fmt.Errorf("jabali import: refusing to migrate into reserved system user %q", targetUser)

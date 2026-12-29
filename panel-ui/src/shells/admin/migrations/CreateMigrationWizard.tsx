@@ -19,6 +19,7 @@
 // Single-account flow stays in CreateMigrationDrawer for now —
 // migrating it into the wizard is M35.2 work.
 import { useTranslation } from "react-i18next";
+import { mapTargetOptions, type MapTargetUser } from "./mapTargetOptions";
 import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Tag, Collapse, Select, Drawer, Form, Input, InputNumber, Radio, Card, Space, Spin, Steps, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
@@ -151,9 +152,9 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
       setAcctDetails((m) => ({ ...m, [login]: { error: err?.detail ?? err?.error ?? "check failed" } }));
     }
   };
-  const usersQuery = useQuery<{ id: string; username: string }[]>({
+  const usersQuery = useQuery<MapTargetUser[]>({
     queryKey: ["wizard", "users"],
-    queryFn: () => fetchAllPages<{ id: string; username: string }>("/users"),
+    queryFn: () => fetchAllPages<MapTargetUser>("/users"),
     enabled: open,
   });
 
@@ -656,13 +657,7 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
                         style={{ marginLeft: 12, minWidth: 200 }}
                         value={accountTargets[a.login] ?? ""}
                         onChange={(v) => setAccountTargets((m) => ({ ...m, [a.login]: v }))}
-                        options={[
-                          { label: "→ Create new user", value: "" },
-                          ...(usersQuery.data ?? []).map((u) => ({
-                            label: `→ Map to ${u.username}`,
-                            value: u.id,
-                          })),
-                        ]}
+                        options={mapTargetOptions(usersQuery.data)}
                       />
                     )}
                     {selected.has(a.login) && (

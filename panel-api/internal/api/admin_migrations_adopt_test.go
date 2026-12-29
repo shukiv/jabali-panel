@@ -26,6 +26,15 @@ func (a adoptUsers) FindByUsername(_ context.Context, n string) (*models.User, e
 	return nil, repository.ErrNotFound
 }
 
+func (a adoptUsers) FindByID(_ context.Context, id string) (*models.User, error) {
+	for _, u := range a.byName {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
 type recAgent struct {
 	mu     sync.Mutex
 	params []map[string]any
@@ -136,5 +145,67 @@ func TestRunImport_NewAccountNeedsNoFlag(t *testing.T) {
 	e := adoptRouter(t, ag, &models.MigrationJob{ID: "J1", State: "pending"}, true)
 	if w := postImport(e, `{"target_user":"fresh"}`); w.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestRunImport_AdminTargetIsNotImportable(t *testing.T) {
+	ag := &recAgent{}
+	gin.SetMode(gin.TestMode)
+	jobs := newFakeIMAPJobs()
+	jobs.byID["J1"] = &models.MigrationJob{ID: "J1", State: "pending"}
+	e := gin.New()
+	g := e.Group("/api/v1")
+	g.Use(func(c *gin.Context) { ginctx.SetClaims(c, &auth.AccessClaims{IsAdmin: true}) })
+	RegisterAdminMigrationRoutes(g, AdminMigrationsHandlerConfig{
+		Jobs: jobs, Settings: fakeIMAPSettings{}, Agent: ag,
+		Users: adoptUsers{byName: map[string]*models.User{"boss": {ID: "A1", IsAdmin: true}}},
+	})
+	w := postImport(e, `{"target_user":"boss","adopt_existing_user":true}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "target_user_not_importable") {
+		t.Fatalf("code=%d body=%s, want 400 target_user_not_importable", w.Code, w.Body.String())
+	}
+	if len(ag.params) != 0 {
+		t.Fatal("a refused import must not reach the agent")
+	}
+}
+
+func bulkMapRouter(users adoptUsers) (*adminMigrationsHandler, *fakeIMAPJobs) {
+	h, jobs := newIMAPHandler(nil)
+	h.cfg.Users = users
+	return h, jobs
+}
+
+func TestBulkCreate_AdminMappedTargetRefusedNoJobCreated(t *testing.T) {
+	h, jobs := bulkMapRouter(adoptUsers{byName: map[string]*models.User{
+		"acme": {ID: "U1"}, "boss": {ID: "A1", IsAdmin: true},
+	}})
+	body := `{"source_kind":"plesk","source_host":"p1","accounts":["a.example.com","b.example.com"],` +
+		`"account_targets":{"a.example.com":"U1","b.example.com":"A1"}}`
+	w := postJSON(h.bulkCreate, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "target_user_not_importable") ||
+		!strings.Contains(w.Body.String(), "b.example.com") || strings.Contains(w.Body.String(), "A1") {
+		t.Fatalf("code=%d body=%s, want 400 target_user_not_importable naming the source account, not the id", w.Code, w.Body.String())
+	}
+	if len(jobs.byID) != 0 {
+		t.Fatalf("a refused bulk create made %d job(s)", len(jobs.byID))
+	}
+}
+
+// No users repo wired: a mapped target can't be checked, so no job is made.
+func TestBulkCreate_MappedTargetsWithoutUsersRepoFailClosed(t *testing.T) {
+	h, jobs := newIMAPHandler(nil)
+	body := `{"source_kind":"plesk","source_host":"p1","accounts":["a.example.com"],"account_targets":{"a.example.com":"U1"}}`
+	w := postJSON(h.bulkCreate, body)
+	if w.Code != http.StatusInternalServerError || len(jobs.byID) != 0 {
+		t.Fatalf("code=%d body=%s jobs=%d, want 500 and no job", w.Code, w.Body.String(), len(jobs.byID))
+	}
+}
+
+func TestBulkCreate_UnknownMappedTargetRefused(t *testing.T) {
+	h, jobs := bulkMapRouter(adoptUsers{byName: map[string]*models.User{}})
+	body := `{"source_kind":"plesk","source_host":"p1","accounts":["a.example.com"],"account_targets":{"a.example.com":"NOPE"}}`
+	w := postJSON(h.bulkCreate, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_account_target") || len(jobs.byID) != 0 {
+		t.Fatalf("code=%d body=%s jobs=%d, want 400 invalid_account_target and no job", w.Code, w.Body.String(), len(jobs.byID))
 	}
 }

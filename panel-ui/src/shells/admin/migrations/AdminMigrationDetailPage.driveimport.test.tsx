@@ -22,7 +22,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DriveCard } from "./AdminMigrationDetailPage";
 
 vi.mock("../../../apiClient", () => ({
-  apiClient: { put: vi.fn(), post: vi.fn() },
+  apiClient: { put: vi.fn(), post: vi.fn(), get: vi.fn() },
 }));
 
 import { apiClient } from "../../../apiClient";
@@ -30,6 +30,7 @@ import { apiClient } from "../../../apiClient";
 const mocked = apiClient as unknown as {
   put: ReturnType<typeof vi.fn>;
   post: ReturnType<typeof vi.fn>;
+  get: ReturnType<typeof vi.fn>;
 };
 
 const JOB_ID = "01JOBSSHTEST0000000000000";
@@ -122,5 +123,23 @@ describe("DriveCard SSH import — preserve passwords (GH #633/#634)", () => {
     expect(mocked.post.mock.calls[1][1]).toEqual(
       expect.objectContaining({ target_user: "notary", adopt_existing_user: true }),
     );
+  });
+});
+
+describe("DriveCard import — mapped account prefill (GH #3007)", () => {
+  it("prefills the destination username with the mapped account", async () => {
+    mocked.get.mockReset().mockResolvedValue({ data: { username: "acme" } });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <App>
+          <DriveCard jobId={JOB_ID} jobState="ready" jobSourceKind="plesk" jobTargetUserId="U1" />
+        </App>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByText("3. Run import…"));
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("e.g. acme") as HTMLInputElement).value).toBe("acme"),
+    );
+    expect(mocked.get).toHaveBeenCalledWith("/users/U1");
   });
 });

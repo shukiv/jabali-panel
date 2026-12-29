@@ -271,7 +271,12 @@ export const AdminMigrationDetailPage = () => {
         />
       </Card>
 
-      <DriveCard jobId={job.id} jobState={job.state} jobSourceKind={job.source_kind} />
+      <DriveCard
+        jobId={job.id}
+        jobState={job.state}
+        jobSourceKind={job.source_kind}
+        jobTargetUserId={job.target_user_id}
+      />
 
       <Card size="small" title={t("adminmigrationdetailpage.stage_timeline")}>
         {stages.length === 0 ? (
@@ -881,10 +886,12 @@ export function DriveCard({
   jobId,
   jobState,
   jobSourceKind,
+  jobTargetUserId,
 }: {
   jobId: string;
   jobState: string;
   jobSourceKind: string;
+  jobTargetUserId?: string | null;
 }) {
   const queryClient = useQueryClient();
   const [secretsOpen, setSecretsOpen] = useState(false);
@@ -901,6 +908,22 @@ export function DriveCard({
   );
   const [secretsForm] = Form.useForm();
   const [importForm] = Form.useForm();
+
+  // A job mapped to an existing account ("Map to <user>" in the wizard) imports
+  // into it: prefill the destination username so the admin confirms that account
+  // instead of typing the source name.
+  const mappedUser = useQuery<{ username?: string | null }>({
+    queryKey: ["admin-migration-mapped-user", jobTargetUserId],
+    enabled: importOpen && !!jobTargetUserId,
+    queryFn: async () =>
+      (await apiClient.get<{ username?: string | null }>(`/users/${jobTargetUserId}`)).data,
+  });
+  useEffect(() => {
+    const name = mappedUser.data?.username;
+    if (importOpen && name && !importForm.getFieldValue("target_user")) {
+      importForm.setFieldsValue({ target_user: name });
+    }
+  }, [importOpen, mappedUser.data, importForm]);
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["admin-migrations", jobId] });
