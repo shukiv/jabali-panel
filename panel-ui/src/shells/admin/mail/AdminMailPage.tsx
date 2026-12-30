@@ -33,6 +33,7 @@ import { ownerResourceCrumbs, ownerLabel, adminLinks } from "../../../components
 import type { Domain } from "../../../components/domains/types";
 import { EditMailboxModal } from "../../../components/mail/EditMailboxModal";
 import {
+  MailboxChangePasswordModal,
   MailboxPasswordRevealModal,
   renderMailboxQuota,
   renderMailboxStatus,
@@ -81,7 +82,7 @@ export function AdminMailPage() {
   );
 
   const deleteMutation = useDeleteMailbox();
-  const { rotate: rotatePassword, rotatingId, reveal, clearReveal, revealPassword } =
+  const { rotate: rotatePassword, rotatingId, reveal, clearReveal, revealPassword, changeTarget, startChange, closeChange } =
     useMailboxPasswordReset();
   const webmail = useMailboxWebmail();
 
@@ -243,7 +244,7 @@ export function AdminMailPage() {
                 actions={[
                   { key: "webmail", label: "Open webmail", icon: <MailOutlined />, loading: webmail.isLaunching(row.id), onClick: () => webmail.launch(row.id) },
                   { key: "edit", label: "Edit mailbox", icon: <EditOutlined />, onClick: () => setEditTarget(row) },
-                  { key: "rotate", label: "Change password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: t("adminmailpage.mailbox_password") }) },
+                  { key: "rotate", label: "Change password", icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => startChange({ id: row.id, email: row.email, title: t("adminmailpage.mailbox_password") }) },
                   {
                     key: "delete",
                     label: "Delete",
@@ -291,6 +292,7 @@ export function AdminMailPage() {
         onClose={() => setEditTarget(null)}
       />
 
+      <MailboxChangePasswordModal target={changeTarget} onClose={closeChange} rotate={rotatePassword} busy={rotatingId !== null} />
       <MailboxPasswordRevealModal reveal={reveal} onClose={clearReveal} />
     </>
   );

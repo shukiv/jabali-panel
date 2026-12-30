@@ -31,6 +31,7 @@ import {
   type Mailbox,
 } from "../../../../hooks/useMailboxes";
 import {
+  MailboxChangePasswordModal,
   MailboxPasswordRevealModal,
   renderMailboxQuota,
   renderMailboxStatus,
@@ -164,7 +165,8 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
   const [arTarget, setArTarget] = useState<MailboxRow | null>(null);
 
   const deleteMutation = useDeleteMailbox();
-  const { rotate: rotatePassword, rotatingId, reveal, clearReveal } = useMailboxPasswordReset();
+  const { rotate: rotatePassword, rotatingId, reveal, clearReveal, changeTarget, startChange, closeChange } =
+    useMailboxPasswordReset();
   const webmail = useMailboxWebmail();
 
   const loading = query.isLoading;
@@ -374,7 +376,7 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
                     onClick: () => webmail.launch(row.id),
                   },
                   { key: "edit", label: t("mailboxes.actions.edit"), icon: <EditOutlined />, onClick: () => setEditTarget(row) },
-                  { key: "resetpw", label: t("mailboxes.actions.change_password"), icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => rotatePassword({ id: row.id, email: row.email, title: t("mailboxes.actions.new_password") }) },
+                  { key: "resetpw", label: t("mailboxes.actions.change_password"), icon: <KeyOutlined />, loading: rotatingId === row.id, onClick: () => startChange({ id: row.id, email: row.email, title: t("mailboxes.actions.new_password") }) },
                   { key: "autoreply", label: t("mailboxes.actions.automatic_replies"), icon: <ClockCircleOutlined />, hidden: elsewhereDomainIds.has(row.domain_id), onClick: () => setArTarget(row) },
                   {
                     key: "remove",
@@ -418,6 +420,7 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
         onClose={() => setArTarget(null)}
       />
 
+      <MailboxChangePasswordModal target={changeTarget} onClose={closeChange} rotate={rotatePassword} busy={rotatingId !== null} />
       <MailboxPasswordRevealModal reveal={reveal} onClose={clearReveal} />
     </>
   );

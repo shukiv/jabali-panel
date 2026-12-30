@@ -7,7 +7,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +22,8 @@ import { apiClient } from "../../apiClient";
 import { feedback } from "../../lib/feedback";
 import {
   formatMailboxBytes,
+  MailboxChangePasswordModal,
+  MailboxPasswordRevealModal,
   useMailboxPasswordReset,
   useMailboxWebmail,
 } from "./mailboxInventory";
@@ -217,5 +219,126 @@ describe("formatMailboxBytes", () => {
     expect(formatMailboxBytes(512)).toBe("512 B");
     expect(formatMailboxBytes(500 * 1024 * 1024)).toBe("500 MiB");
     expect(formatMailboxBytes(1.5 * 1024 * 1024 * 1024)).toBe("1.5 GiB");
+  });
+});
+
+describe("MailboxChangePasswordModal", () => {
+  const target = { id: "mb-1", email: "a@ex.com", title: "T" };
+
+  // Hook + modal wired the way the three surfaces wire them.
+  function Harness() {
+    const pw = useMailboxPasswordReset();
+    harness = pw;
+    return (
+      <>
+        <button onClick={() => pw.startChange(target)}>open</button>
+        <MailboxChangePasswordModal
+          target={pw.changeTarget}
+          onClose={pw.closeChange}
+          rotate={pw.rotate}
+          busy={pw.rotatingId !== null}
+        />
+        <MailboxPasswordRevealModal reveal={pw.reveal} onClose={pw.clearReveal} />
+      </>
+    );
+  }
+  let harness: ReturnType<typeof useMailboxPasswordReset>;
+
+  function mount() {
+    const { wrapper: Wrapper } = makeWrapper();
+    render(
+      <Wrapper>
+        <Harness />
+      </Wrapper>,
+    );
+    fireEvent.click(screen.getByText("open"));
+  }
+  const submitBtn = (name: RegExp) => screen.getByRole("button", { name });
+
+  beforeEach(() => success.mockReset());
+
+  it("Generate sends no new_password and shows the generated one", async () => {
+    post.mockResolvedValue({ data: { password: "GEN-pw-123" } });
+    mount();
+    fireEvent.click(submitBtn(/generate and change/i));
+    await waitFor(() => expect(harness.reveal?.password).toBe("GEN-pw-123"));
+    expect(post).toHaveBeenCalledWith("/mailboxes/mb-1/rotate-password", { new_password: "" });
+  });
+
+  it("Set a password keeps submit disabled until both fields match and the rule holds", () => {
+    mount();
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    const pw = screen.getByLabelText("New password");
+    const confirm = screen.getByLabelText("Confirm new password");
+    const btn = submitBtn(/^change password$/i) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.change(pw, { target: { value: "short" } });
+    fireEvent.change(confirm, { target: { value: "short" } });
+    expect(btn.disabled).toBe(true); // matches, but under 8 characters
+    fireEvent.change(pw, { target: { value: "Typed-pass-42" } });
+    expect(btn.disabled).toBe(true); // confirm no longer matches
+    fireEvent.change(confirm, { target: { value: "Typed-pass-42" } });
+    expect(btn.disabled).toBe(false);
+    fireEvent.change(pw, { target: { value: "Typed\tpass-42" } });
+    fireEvent.change(confirm, { target: { value: "Typed\tpass-42" } });
+    expect(btn.disabled).toBe(true); // control character
+  });
+
+  it("Set a password sends new_password, reveals nothing, and leaves no password in the mutation after close", async () => {
+    post.mockResolvedValue({ data: {} });
+    mount();
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.click(submitBtn(/^change password$/i));
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith("/mailboxes/mb-1/rotate-password", { new_password: "Typed-pass-42" });
+    expect(harness.reveal).toBeNull();
+    // The modal closed after success: no password in the mutation's state.
+    await waitFor(() => expect(harness.changeTarget).toBeNull());
+    expect(harness.rotateMutation.variables).toBeUndefined();
+  });
+
+  it("a response that still carries a password shows it", async () => {
+    post.mockResolvedValue({ data: { password: "SRV-pw-9" } });
+    mount();
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.click(submitBtn(/^change password$/i));
+    await waitFor(() => expect(harness.reveal?.password).toBe("SRV-pw-9"));
+  });
+
+  it("422 shows the server's detail, 429 the retry text, and neither prints the typed password", async () => {
+    mount();
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "Typed-pass-42" } });
+    post.mockRejectedValueOnce({
+      response: { status: 422, data: { error: "weak_password", detail: "rule text" } },
+      config: { data: '{"new_password":"Typed-pass-42"}' },
+    });
+    fireEvent.click(submitBtn(/^change password$/i));
+    await waitFor(() => expect(err).toHaveBeenCalledWith("rule text"));
+    post.mockRejectedValueOnce({ response: { status: 429, data: {} }, config: { data: "x" } });
+    fireEvent.click(await screen.findByRole("button", { name: /change password$/i }));
+    await waitFor(() => expect(err).toHaveBeenCalledWith("Too many attempts, try again in a minute"));
+    for (const call of err.mock.calls) expect(JSON.stringify(call)).not.toContain("Typed-pass-42");
+  });
+
+  it("closing the modal clears the fields and the mutation's variables", async () => {
+    post.mockRejectedValue({ response: { status: 422, data: { detail: "rule" } } });
+    mount();
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "Typed-pass-42" } });
+    fireEvent.click(submitBtn(/^change password$/i));
+    await waitFor(() => expect(err).toHaveBeenCalled());
+    expect(harness.rotateMutation.variables).toEqual({ id: "mb-1", new_password: "Typed-pass-42" });
+    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(harness.rotateMutation.variables).toBeUndefined());
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.click(screen.getByLabelText(/set a password/i));
+    expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("");
   });
 });

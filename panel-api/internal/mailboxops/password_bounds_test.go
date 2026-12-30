@@ -82,3 +82,34 @@ func TestRotate_PasswordBounds(t *testing.T) {
 		t.Errorf("empty password must still generate one, got %v", err)
 	}
 }
+
+// A new password may not hold a control character or invalid UTF-8; a
+// non-ASCII one is still fine. Stored passwords are never re-checked.
+func TestCheckPassword_Content(t *testing.T) {
+	for name, pw := range map[string]string{
+		"newline":        "abcd\nefgh",
+		"carriage ret":   "abcd\refgh",
+		"tab":            "abcd\tefgh",
+		"nul":            "abcd\x00efgh",
+		"unit separator": "abcd\x1fefgh",
+		"delete":         "abcd\x7fefgh",
+		"c1 next line":   "abcd\u0085efgh",
+		"c1 csi":         "abcd\u009befgh",
+		"line separator": "abcd\u2028efgh",
+		"para separator": "abcd\u2029efgh",
+		"invalid utf-8":  "abcd\xff\xfeefgh",
+	} {
+		if err := checkPassword(pw); !errors.Is(err, ErrWeakPassword) {
+			t.Errorf("%s: err = %v, want ErrWeakPassword", name, err)
+		}
+	}
+	for name, pw := range map[string]string{
+		"accented": "pässwörd-é1",
+		"cjk":      "密码密码密码密码",
+		"space":    "pass word 1",
+	} {
+		if err := checkPassword(pw); err != nil {
+			t.Errorf("%s: err = %v, want accepted", name, err)
+		}
+	}
+}

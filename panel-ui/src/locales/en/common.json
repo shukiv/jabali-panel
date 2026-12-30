@@ -2065,7 +2065,19 @@
       "mailbox_deleted": "Mailbox deleted",
       "failed_to_delete": "Failed to delete",
       "password_changed": "Password changed",
-      "failed_to_change_password": "Failed to change password"
+      "failed_to_change_password": "Failed to change password",
+      "too_many_attempts": "Too many attempts, try again in a minute",
+      "change_title": "Change password for {{email}}",
+      "mode_generate": "Generate a new password",
+      "mode_set": "Set a password",
+      "generate_hint": "A strong password is generated and shown once.",
+      "password_rule": "At least 8 characters and at most 72 bytes, with no control characters.",
+      "password_label": "New password",
+      "confirm_label": "Confirm new password",
+      "mismatch": "The passwords do not match",
+      "change_note": "Changing the password removes this mailbox's older app passwords.",
+      "submit_generate": "Generate and change",
+      "submit_set": "Change password"
     }
   },
   "mailboxestab": {

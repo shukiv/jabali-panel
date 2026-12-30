@@ -1,6 +1,7 @@
 // mailboxInventorySurfaces.wiring.test.tsx (JAB-333) — pins the surface wiring
-// this slice retired: the admin + tenant mailbox inventories now trigger a
-// password rotate with ONE click (auto-generate + reveal-once, no form modal),
+// this slice pinned: the admin + tenant mailbox inventories open the shared
+// change-password chooser (generate + reveal-once, or a typed password) from
+// one hook, with no hand-rolled form of their own,
 // and the tenant delete uses the shared declarative RowActions `confirm:` prop
 // instead of a hand-rolled feedback.modal.confirm. The rotate/reveal/delete CORE
 // is behavior-tested in mailboxInventory.test.tsx + useMailboxes.test.tsx; this
@@ -26,9 +27,10 @@ const tenantSrc = readFileSync(
 );
 
 describe("AdminMailPage password rotate wiring", () => {
-  it("rotates on one click via the shared hook (no reset form modal)", () => {
+  it("opens the shared change-password chooser (no reset form of its own)", () => {
     expect(adminSrc).toContain('label: "Change password"');
-    expect(adminSrc).toContain("rotatePassword({ id: row.id, email: row.email");
+    expect(adminSrc).toContain("startChange({ id: row.id, email: row.email");
+    expect(adminSrc).toContain("<MailboxChangePasswordModal");
   });
 
   it("no longer renders the custom-password reset form", () => {
@@ -39,9 +41,10 @@ describe("AdminMailPage password rotate wiring", () => {
 });
 
 describe("MailboxesTab (tenant) rotate + delete wiring", () => {
-  it("rotates on one click via the shared hook (no reset form modal)", () => {
+  it("opens the shared change-password chooser (no reset form of its own)", () => {
     expect(tenantSrc).toContain('label: t("mailboxes.actions.change_password")');
-    expect(tenantSrc).toContain("rotatePassword({ id: row.id, email: row.email");
+    expect(tenantSrc).toContain("startChange({ id: row.id, email: row.email");
+    expect(tenantSrc).toContain("<MailboxChangePasswordModal");
     expect(tenantSrc).not.toContain("PasswordInput");
   });
 

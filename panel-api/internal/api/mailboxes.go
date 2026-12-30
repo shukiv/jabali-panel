@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -55,6 +56,9 @@ type MailboxHandlerConfig struct {
 	// SSORateLimit bounds minting webmail sign-in links, per user. Wire from
 	// rl.SSOPerActor(); nil disables it.
 	SSORateLimit gin.HandlerFunc
+	// StrictRateLimit bounds password changes, per user. Wire from
+	// rl.StrictPerActor(); nil disables it.
+	StrictRateLimit gin.HandlerFunc
 	// Users and Packages give a create the domain owner's package limit on
 	// email accounts (mailboxops.Deps). Without Users the limit is not
 	// applied; app.go wires both.
@@ -121,7 +125,7 @@ func RegisterMailboxRoutes(g *gin.RouterGroup, cfg MailboxHandlerConfig) {
 	mbox := g.Group("/mailboxes")
 	mbox.GET("/:mbid", h.get)
 	mbox.PATCH("/:mbid", h.update)
-	mbox.POST("/:mbid/rotate-password", h.rotatePassword)
+	mbox.POST("/:mbid/rotate-password", limitedRoute(cfg.StrictRateLimit, h.rotatePassword)...)
 	mbox.POST("/:mbid/sso", limitedRoute(cfg.SSORateLimit, h.mintSSO)...)
 	mbox.DELETE("/:mbid", h.delete)
 }
@@ -166,7 +170,7 @@ type createMailboxResponse struct {
 }
 
 // mailboxPasswordRule is the weak_password detail for create and rotate.
-const mailboxPasswordRule = "a mailbox password needs at least 8 characters and at most 72 bytes; leave it empty to generate one"
+const mailboxPasswordRule = "a mailbox password needs at least 8 characters and at most 72 bytes, with no control characters; leave it empty to generate one"
 
 type rotateMailboxPasswordRequest struct {
 	// NewPassword — optional. If empty, server generates one and
@@ -478,8 +482,13 @@ func (h *mailboxHandler) rotatePassword(c *gin.Context) {
 	}
 
 	var req rotateMailboxPasswordRequest
-	// Body is optional here — empty body means "generate a new one".
-	_ = c.ShouldBindJSON(&req)
+	// Body is optional here — empty body means "generate a new one". Any
+	// other bind failure is the caller's mistake and changes nothing; the
+	// error text is not echoed (it can quote the body).
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
 
 	mb, dom, err := h.loadMailboxWithAuth(ctx, c.Param("mbid"), claims)
 	if err != nil {

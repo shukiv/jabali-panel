@@ -19,6 +19,7 @@ import {
 
 import { PasswordInput } from "../../../components/PasswordInput";
 import {
+  MailboxChangePasswordModal,
   MailboxPasswordRevealModal,
   renderMailboxQuota,
   renderMailboxStatus,
@@ -81,7 +82,7 @@ export const DomainMailboxesSection = ({
 
   const createMutation = useCreateMailbox();
   const deleteMutation = useDeleteMailbox();
-  const { rotate: rotatePassword, rotatingId, reveal, clearReveal, revealPassword } =
+  const { rotate: rotatePassword, rotatingId, reveal, clearReveal, revealPassword, changeTarget, startChange, closeChange } =
     useMailboxPasswordReset();
   const webmail = useMailboxWebmail();
   // enableMutation is only used when the section lands in the
@@ -150,10 +151,10 @@ export const DomainMailboxesSection = ({
     );
   }
 
-  // Per-domain: one-click rotation (no custom-password form). The reveal-once /
+  // Per-domain: opens the shared change-password chooser. The reveal-once /
   // toast / error handling lives in the shared hook.
   const rotate = (row: Mailbox) =>
-    rotatePassword({
+    startChange({
       id: row.id,
       email: row.email,
       title: "New mailbox password (rotation)",
@@ -390,6 +391,7 @@ export const DomainMailboxesSection = ({
         </Form>
       </Modal>
 
+      <MailboxChangePasswordModal target={changeTarget} onClose={closeChange} rotate={rotatePassword} busy={rotatingId !== null} />
       <MailboxPasswordRevealModal reveal={reveal} onClose={clearReveal} />
     </>
   );

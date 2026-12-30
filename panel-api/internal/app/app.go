@@ -1203,6 +1203,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// passwords at once.
 				MailCredentials: deps.MailCredentials,
 				SSORateLimit:    rl.SSOPerActor(),
+				StrictRateLimit: rl.StrictPerActor(),
 				// The domain owner's package limit on email accounts.
 				Users:    deps.Users,
 				Packages: deps.Packages,

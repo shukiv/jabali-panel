@@ -14,9 +14,9 @@
 // and reveals the new password exactly once — so a one-shot generated password
 // is surfaced through a single tested path no matter which surface produced it.
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Progress, Tag, Tooltip } from "antd";
+import { Button, Input, Modal, Progress, Radio, Space, Tag, Tooltip, Typography } from "antd";
 
 import { useMintMailboxSSO, useRotateMailboxPassword } from "../../hooks/useMailboxes";
 import { feedback } from "../../lib/feedback";
@@ -138,16 +138,21 @@ export function useMailboxWebmail() {
 
 // ---- password rotate action (JAB-333) -----------------------------------
 //
-// The three inventories each copied the same rotate flow: call the rotate
-// mutation and, since no UI supplies a custom password, reveal the
-// server-generated one exactly once via DatabaseUserPasswordModal. All three
-// surfaces trigger it the same way now — a one-click action, no form — but the
-// reveal/toast/error core must stay identical: a one-shot generated password
-// dropped silently is a real support incident, and that's exactly the kind of
-// invariant that drifts across hand-copied screens. Each surface calls
-// `rotate(...)` and renders <MailboxPasswordRevealModal>. `newPassword` stays
-// on rotate() for API/CLI parity (the endpoint still accepts a custom password)
-// even though no surface passes it today.
+// The three inventories share one change-password flow: "Change password"
+// opens <MailboxChangePasswordModal>, which either generates a password
+// (revealed exactly once via DatabaseUserPasswordModal) or sets one the user
+// typed (nothing revealed). The reveal/toast/error core must stay identical: a
+// one-shot generated password dropped silently is a real support incident, and
+// that's exactly the kind of invariant that drifts across hand-copied screens.
+// Each surface calls `startChange(...)` and renders both modals.
+
+export interface MailboxChangeTarget {
+  id: string;
+  email: string;
+  title?: string;
+  /** Set by startChange: a fresh value per opening, so the form starts empty. */
+  nonce?: number;
+}
 
 export interface MailboxReveal {
   email: string;
@@ -160,6 +165,9 @@ export function useMailboxPasswordReset() {
   const rotateMutation = useRotateMailboxPassword();
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [reveal, setReveal] = useState<MailboxReveal | null>(null);
+  const [changeTarget, setChangeTarget] = useState<MailboxChangeTarget | null>(null);
+  const { reset: resetRotate } = rotateMutation;
+  const openCount = useRef(0);
 
   const rotate = useCallback(
     async (args: {
@@ -172,7 +180,8 @@ export function useMailboxPasswordReset() {
       try {
         const resp = await rotateMutation.mutateAsync({
           id: args.id,
-          new_password: args.newPassword?.trim() || undefined,
+          // Not trimmed: a typed password is used exactly as typed.
+          new_password: args.newPassword || undefined,
         });
         if (resp.password) {
           setReveal({
@@ -186,9 +195,14 @@ export function useMailboxPasswordReset() {
         }
         return true;
       } catch (err) {
+        // Only the server's own words are shown: never the error object, whose
+        // request config holds the typed password.
+        const res = (err as { response?: { status?: number; data?: { error?: string; detail?: string } } })
+          ?.response;
         feedback.message.error(
-          (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
-            t("mailboxes.actions.failed_to_change_password"),
+          res?.status === 429
+            ? t("mailboxes.actions.too_many_attempts")
+            : (res?.data?.detail ?? res?.data?.error ?? t("mailboxes.actions.failed_to_change_password")),
         );
         return false;
       } finally {
@@ -204,6 +218,17 @@ export function useMailboxPasswordReset() {
     rotatingId,
     // The pending mutation itself, for callers wanting `.isPending` on a form.
     rotateMutation,
+    // The "Change password" chooser: open it for a row, close it (which also
+    // drops the typed password from the mutation's state).
+    changeTarget,
+    startChange: useCallback(
+      (target: MailboxChangeTarget) => setChangeTarget({ ...target, nonce: ++openCount.current }),
+      [],
+    ),
+    closeChange: useCallback(() => {
+      setChangeTarget(null);
+      resetRotate();
+    }, [resetRotate]),
     // The reveal-once state + its modal.
     reveal,
     clearReveal: useCallback(() => setReveal(null), []),
@@ -232,5 +257,117 @@ export function MailboxPasswordRevealModal({
       title={reveal?.title}
       onClose={onClose}
     />
+  );
+}
+
+// Mirrors the server's rule (mailboxops.checkPassword): at least 8
+// characters, at most 72 bytes, no control characters.
+const hasControlChar = (s: string) =>
+  Array.from(s).some((ch) => {
+    const c = ch.charCodeAt(0);
+    return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+  });
+export function mailboxPasswordValid(pw: string): boolean {
+  return (
+    Array.from(pw).length >= 8 &&
+    new TextEncoder().encode(pw).length <= 72 &&
+    !hasControlChar(pw)
+  );
+}
+
+// The "Change password" chooser shared by the admin and tenant mailbox lists.
+// The typed password lives only in this component's state (the content is
+// unmounted on close) and is never placed in a URL, a query key or a toast.
+export function MailboxChangePasswordModal({
+  target,
+  onClose,
+  rotate,
+  busy,
+}: {
+  target: MailboxChangeTarget | null;
+  onClose: () => void;
+  rotate: (args: { id: string; email: string; newPassword?: string; title?: string }) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Modal
+      open={target !== null}
+      title={t("mailboxes.actions.change_title", { email: target?.email ?? "" })}
+      onCancel={onClose}
+      footer={null}
+      destroyOnClose
+      maskClosable={false}
+    >
+      {target && <ChangePasswordForm key={`${target.id}:${target.nonce}`} target={target} onClose={onClose} rotate={rotate} busy={busy} />}
+    </Modal>
+  );
+}
+
+function ChangePasswordForm({
+  target,
+  onClose,
+  rotate,
+  busy,
+}: {
+  target: MailboxChangeTarget;
+  onClose: () => void;
+  rotate: (args: { id: string; email: string; newPassword?: string; title?: string }) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const { t } = useTranslation();
+  const [mode, setMode] = useState<"generate" | "set">("generate");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const mismatch = confirm !== "" && confirm !== password;
+  const canSubmit = mode === "generate" || (mailboxPasswordValid(password) && password === confirm);
+
+  const submit = async () => {
+    const ok = await rotate({
+      id: target.id,
+      email: target.email,
+      title: target.title,
+      newPassword: mode === "set" ? password : undefined,
+    });
+    if (ok) onClose();
+  };
+
+  return (
+    <Space direction="vertical" style={{ width: "100%" }} size="middle">
+      <Radio.Group value={mode} onChange={(e) => setMode(e.target.value as "generate" | "set")}>
+        <Radio value="generate">{t("mailboxes.actions.mode_generate")}</Radio>
+        <Radio value="set">{t("mailboxes.actions.mode_set")}</Radio>
+      </Radio.Group>
+      {mode === "generate" ? (
+        <Typography.Text type="secondary">{t("mailboxes.actions.generate_hint")}</Typography.Text>
+      ) : (
+        <>
+          <Input.Password
+            aria-label={t("mailboxes.actions.password_label")}
+            placeholder={t("mailboxes.actions.password_label")}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Input.Password
+            aria-label={t("mailboxes.actions.confirm_label")}
+            placeholder={t("mailboxes.actions.confirm_label")}
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            status={mismatch ? "error" : undefined}
+          />
+          {mismatch && <Typography.Text type="danger">{t("mailboxes.actions.mismatch")}</Typography.Text>}
+          <Typography.Text type="secondary">{t("mailboxes.actions.password_rule")}</Typography.Text>
+        </>
+      )}
+      <Typography.Text type="secondary">{t("mailboxes.actions.change_note")}</Typography.Text>
+      <Space style={{ justifyContent: "flex-end", width: "100%" }}>
+        <Button onClick={onClose}>{t("common.cancel", { defaultValue: "Cancel" })}</Button>
+        <Button type="primary" disabled={!canSubmit} loading={busy} onClick={submit}>
+          {mode === "set" ? t("mailboxes.actions.submit_set") : t("mailboxes.actions.submit_generate")}
+        </Button>
+      </Space>
+    </Space>
   );
 }
