@@ -89,7 +89,9 @@ The user can still SFTP.
 ## FTP / SFTP subaccounts
 
 Beyond the main account login, a tenant can create **FTP/SFTP subaccounts** —
-extra login users scoped to a subdirectory of the account. The whole surface is
+extra login users scoped to a subdirectory of the account. FTPS serves only
+these subaccounts: the account's own login connects over SFTP (port 22) with an
+SSH key, not over FTPS ([SSH keys](user/ssh-keys.md)). The whole surface is
 **admin opt-in** (an admin enables it and sets a per-package cap) before tenants
 see it:
 
