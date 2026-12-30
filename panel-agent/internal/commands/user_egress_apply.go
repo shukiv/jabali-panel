@@ -25,13 +25,14 @@ import (
 // install.sh). Reload uses `nft -f <file>` only — never `systemctl
 // reload nftables` which would flush other tables we do not own
 // (CrowdSec blocklists, UFW chain).
-const nftEgressFilePath = "/etc/nftables.d/jabali-per-user-egress.nft"
+var nftEgressFilePath = "/etc/nftables.d/jabali-per-user-egress.nft"
 
 // nftEgressBootFilePath holds the uid-dispatched variant that
 // jabali-per-user-egress-load.service loads at boot. Separate file rather than
 // a flag on the main one because the boot unit runs long before panel-api and
 // has to be able to load something valid with zero knowledge of host state.
-const nftEgressBootFilePath = "/etc/nftables.d/jabali-per-user-egress-boot.nft"
+var nftEgressBootFilePath = "/etc/nftables.d/jabali-per-user-egress-boot.nft"
+
 const nftEgressTableName = "jabali_per_user"
 const cgroupRoot = "/sys/fs/cgroup"
 
@@ -160,7 +161,6 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 			defs.PortsUDP = p.Defaults.PortsUDP
 		}
 	}
-	defs.FTPPassive = vsftpdPassiveRange(egressVsftpdConf)
 	users := make([]EgressUser, 0, len(p.Users))
 	absentAccounts := make(map[string]bool)
 	for _, u := range p.Users {
@@ -214,6 +214,10 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 		apps = append(apps, app)
 	}
 
+	egressApplyMu.Lock()
+	defer egressApplyMu.Unlock()
+	defs.FTPPassive = vsftpdPassiveRange(egressVsftpdConf)
+	defs.DockerNets4, defs.DockerNets6 = egressDockerNetsFn(ctx)
 	content := RenderEgressNFT(users, defs, apps, defaultSliceExists)
 	sum := sha256.Sum256([]byte(content))
 	version := hex.EncodeToString(sum[:])[:16]
@@ -245,7 +249,13 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	}
 
 	// Idempotent write.
-	existing, _ := os.ReadFile(nftEgressFilePath)
+	existing, readErr := os.ReadFile(nftEgressFilePath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInternal,
+			Message: fmt.Sprintf("read previous nft file: %v", readErr),
+		}
+	}
 	resp := &userEgressApplyResponse{
 		UsersEmitted:  usersEmitted,
 		UsersSkipped:  usersSkipped,
@@ -254,9 +264,15 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 		BytesWritten:  len(content),
 	}
 	if string(existing) == content {
-		resp.Applied = true
-		resp.NoChange = true
-		return resp, nil
+		// Compose updates the live sets independently of the rules file.
+		// Reconcile them even when the file matches, or reload a missing table.
+		if err := syncEgressDockerSets(ctx, defs.DockerNets4, defs.DockerNets6); err != nil {
+			slog.WarnContext(ctx, "egress: Docker set sync failed, reloading ruleset", "error", err)
+		} else {
+			resp.Applied = true
+			resp.NoChange = true
+			return resp, nil
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(nftEgressFilePath), 0755); err != nil {
@@ -276,6 +292,17 @@ func userEgressApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	runCmdFn := runCmd
 	testMutex.Unlock()
 	if _, stderr, err := runCmdFn(ctx, "nft", "-f", nftEgressFilePath); err != nil {
+		// The kernel kept its previous table. Restore the file too, or
+		// the next tick will mistake the rejected rules for a no-op.
+		var restoreErr error
+		if readErr == nil {
+			restoreErr = writeFileAtomically(nftEgressFilePath, existing, 0644)
+		} else {
+			restoreErr = os.Remove(nftEgressFilePath)
+		}
+		if restoreErr != nil {
+			slog.ErrorContext(ctx, "egress: failed to restore previous nft file", "error", restoreErr)
+		}
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("nft -f failed: %v (%s)", err, strings.TrimSpace(string(stderr))),

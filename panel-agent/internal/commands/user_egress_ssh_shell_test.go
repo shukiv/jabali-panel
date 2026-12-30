@@ -142,7 +142,9 @@ func TestRenderEgressNFT_SystemUIDIsNeverMatched(t *testing.T) {
 	users := []EgressUser{{Username: "odd", State: "enforced", UID: 33}}
 	out := RenderEgressNFT(users, CanonicalDefaults(), nil, func(string) bool { return true })
 
-	if strings.Contains(out, "meta skuid") || strings.Contains(out, "33 : jump") {
+	// The only uid matches here must be the two Docker rules for uid >= 1000.
+	if strings.Count(out, "meta skuid") != 2 || strings.Count(out, "meta skuid >= 1000 ") != 2 ||
+		strings.Contains(out, "33 : jump") || strings.Contains(out, "set tenant_uids") {
 		t.Errorf("uid 33 (www-data) must never be matched:\n%s", out)
 	}
 	if !strings.Contains(out, `"jabali.slice/jabali-user.slice/jabali-user-odd.slice" : jump user_odd_enforced`) {

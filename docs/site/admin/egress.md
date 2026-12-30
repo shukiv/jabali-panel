@@ -27,6 +27,8 @@ Under **Security → Egress (per-user)**, **Edit policy** on a user's row sets t
 
 Each rule is namespaced per-user; no rule from one user can affect another. At most 50 extra destinations can be set for one user. Link-local IPv4 (`169.254.0.0/16`) and IPv6 (`fe80::/10`) are always blocked, regardless of the user's policy.
 
+Tenant processes can't open connections to addresses on the server's Docker networks, whatever the account's egress state. Tenants reach Docker apps through their domain, even for apps they own. The firewall tracks the server's Docker networks and refreshes the address list when an app starts or stops. This rule covers every Linux user with a UID of 1000 or higher, including an administrator's own login on the server.
+
 ## Implementation
 
 - Each user runs in their own systemd slice (`jabali.slice/jabali-user.slice/jabali-user-<username>.slice`).

@@ -62,6 +62,8 @@ type EgressDefaults struct {
 	// (GH #2650). Only reply-direction packets from this range are accepted,
 	// never a connection the user opens.
 	FTPPassive [2]int
+	// The agent discovers these on the host. No panel default can set them.
+	DockerNets4, DockerNets6 []string
 }
 
 // CanonicalDefaults returns the safe-by-default allowlist. Removing any
@@ -246,18 +248,35 @@ func renderEgress(users []EgressUser, defaults EgressDefaults, apps []LoopbackAp
 		b.WriteString("  }\n")
 	}
 
+	// Declare even empty sets so compose can refresh them in place.
+	for _, set := range []struct {
+		name, addrType string
+		nets           []string
+	}{
+		{"docker_nets4", "ipv4_addr", defaults.DockerNets4},
+		{"docker_nets6", "ipv6_addr", defaults.DockerNets6},
+	} {
+		fmt.Fprintf(&b, "  set %s {\n    type %s; flags interval; auto-merge;\n", set.name, set.addrType)
+		if len(set.nets) > 0 {
+			fmt.Fprintf(&b, "    elements = { %s }\n", strings.Join(set.nets, ", "))
+		}
+		b.WriteString("  }\n")
+	}
+	b.WriteString("\n  counter docker_net_drops {}\n")
+
 	// The SSRF floor is also scoped by uid, for every user including
 	// state=off: the floor holds regardless of egress enrollment (GH #401),
 	// as the slice-scoped floor already does. Collected up front because the
 	// counter declaration below has to agree with what the output chain will
 	// reference.
 	floorUIDs := tenantUIDs(sorted)
+	hasTenantSlice := !bootSafe && existsFn(tenantParentSlice)
 
 	// Always-on SSRF floor counter (GH #401). Declared only when the floor
 	// rules themselves will be emitted, so the counter is never referenced
 	// without being declared (and never declared without being referenced,
 	// which would show up as a permanently-zero counter).
-	if len(floorUIDs) > 0 || (!bootSafe && existsFn(tenantParentSlice)) {
+	if len(floorUIDs) > 0 || hasTenantSlice {
 		b.WriteString("\n  counter ssrf_floor_drops {}\n")
 	}
 
@@ -386,7 +405,7 @@ func renderEgress(users []EgressUser, defaults EgressDefaults, apps []LoopbackAp
 	// the tenant parent slice exists on the host (nft verifies cgroupv2 paths
 	// at load time); the uid-scoped one covers tenant processes outside any
 	// slice (SSH shells) and the boot window, when no slice exists yet.
-	if !bootSafe && existsFn(tenantParentSlice) {
+	if hasTenantSlice {
 		fmt.Fprintf(&b, "    socket cgroupv2 level 2 \"%s\" ip daddr 169.254.0.0/16 counter name ssrf_floor_drops drop\n", tenantParentSlice)
 		fmt.Fprintf(&b, "    socket cgroupv2 level 2 \"%s\" ip6 daddr fe80::/10 counter name ssrf_floor_drops drop\n", tenantParentSlice)
 	}
@@ -394,6 +413,15 @@ func renderEgress(users []EgressUser, defaults EgressDefaults, apps []LoopbackAp
 		b.WriteString("    meta skuid @tenant_uids ip daddr 169.254.0.0/16 counter name ssrf_floor_drops drop\n")
 		b.WriteString("    meta skuid @tenant_uids ip6 daddr fe80::/10 counter name ssrf_floor_drops drop\n")
 	}
+	// Even the owner reaches a Docker app through its domain. Only block
+	// new connections so replies to a container stay possible.
+	if hasTenantSlice {
+		fmt.Fprintf(&b, "    socket cgroupv2 level 2 %q ip daddr @docker_nets4 ct state new counter name docker_net_drops drop\n", tenantParentSlice)
+		fmt.Fprintf(&b, "    socket cgroupv2 level 2 %q ip6 daddr @docker_nets6 ct state new counter name docker_net_drops drop\n", tenantParentSlice)
+	}
+	fmt.Fprintf(&b, "    meta skuid >= %d ip daddr @docker_nets4 ct state new counter name docker_net_drops drop\n", minTenantUID)
+	fmt.Fprintf(&b, "    meta skuid >= %d ip6 daddr @docker_nets6 ct state new counter name docker_net_drops drop\n", minTenantUID)
+
 	// Before the per-user dispatch, whose chains end in a verdict, and by uid,
 	// so it covers every account whatever its egress state, SSH shells and
 	// cron jobs included. Only the opening SYN is matched: an app's replies go
