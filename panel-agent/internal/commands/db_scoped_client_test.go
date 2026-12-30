@@ -260,7 +260,8 @@ func TestScopedShadow_StartupLocksExisting(t *testing.T) {
 	if pws[0] == pws[1] {
 		t.Error("both accounts got the same password")
 	}
-	if strings.Contains(strings.Join(sqls, "\n"), "bad") {
+	// The passwords are random hex, which can contain "bad"; match the account name.
+	if strings.Contains(strings.Join(sqls, "\n"), "jb_s_bad") {
 		t.Error("an invalid name reached SQL")
 	}
 }
