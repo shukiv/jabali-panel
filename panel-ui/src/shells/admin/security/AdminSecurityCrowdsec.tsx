@@ -530,9 +530,9 @@ const AppSecGeoblockCard = () => {
   const apply = async () => {
     try {
       await updateGeoblock.mutateAsync({ mode, countries });
-      feedback.message.success("AppSec geoblock updated and crowdsec reloaded");
+      feedback.message.success(t("adminsecuritycrowdsec.geoblock_saved"));
     } catch (e: unknown) {
-      feedback.message.error(e instanceof Error ? e.message : "Failed to apply geoblock");
+      feedback.message.error(e instanceof Error ? e.message : t("adminsecuritycrowdsec.geoblock_save_failed"));
     }
   };
 
@@ -540,10 +540,22 @@ const AppSecGeoblockCard = () => {
     <Card size="small" title={t("adminsecuritycrowdsec.appsec_geoblock_server_wide")} loading={geoblock.isLoading}>
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          HTTP-layer country filter applied by CrowdSec AppSec. Blocks with
-          403 at the nginx edge; complementary to IP/range bans (L3). Needs
-          the GeoIP enricher and nginx → AppSec wiring — see runbook.
+          {t("adminsecuritycrowdsec.geoblock_blocks")}
         </Typography.Paragraph>
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          {t("adminsecuritycrowdsec.geoblock_not_blocked")}
+        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          {t("adminsecuritycrowdsec.geoblock_always_through")}
+        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          {t("adminsecuritycrowdsec.geoblock_modes")}
+        </Typography.Paragraph>
+        <Alert
+          type="warning"
+          showIcon
+          title={t("adminsecuritycrowdsec.geoblock_self_warning")}
+        />
         <div>
           <Typography.Text strong>Mode: </Typography.Text>
           <Segmented
@@ -601,10 +613,11 @@ const AppSecGeoblockCard = () => {
             title={t("adminsecuritycrowdsec.apply_appsec_geoblock")}
             description={
               mode === "off"
-                ? "Disables the server-wide country filter. Requests from any country pass AppSec."
-                : `${mode === "allow" ? "Allow-list" : "Deny-list"} mode with ${countries.length} ${
-                    countries.length === 1 ? "country" : "countries"
-                  }. CrowdSec is reloaded (SIGHUP) — no traffic drops.`
+                ? t("adminsecuritycrowdsec.geoblock_confirm_off")
+                : t("adminsecuritycrowdsec.geoblock_confirm", {
+                    mode: mode === "allow" ? "Allow-list" : "Deny-list",
+                    count: countries.length,
+                  })
             }
             okText={t("adminsecuritycrowdsec.apply")}
             onConfirm={apply}
