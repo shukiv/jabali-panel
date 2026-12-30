@@ -538,6 +538,9 @@ func runDockerCompose(ctx context.Context, dir string, args ...string) (string, 
 		// Even a failed up can leave containers running with their ports;
 		// down drops a removed app's public ports from the filter.
 		refreshDockerPortFirewall(ctx)
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressRefreshTimeout)
+		defer cancel()
+		refreshEgressDockerNets(rctx)
 	}
 	return string(out), err
 }

@@ -25,7 +25,8 @@ func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 
 	start := strings.Index(out, "chain user_mallory_contained {")
 	require.True(t, start >= 0, "no contained chain:\n%s", out)
-	chain := out[start:]
+	chain, _, closed := strings.Cut(out[start:], "\n  }")
+	require.True(t, closed, "unterminated contained chain")
 
 	// Rule order verification.
 	dns53 := strings.Index(chain, "udp dport 53 reject")
@@ -131,8 +132,12 @@ func TestRenderEgressNFT_ContainedNoDefaultPortsNoExtraNoPingNoCTState(t *testin
 	require.NotContains(t, out, "10.0.0.0/8")
 	// NO ping.
 	require.NotContains(t, out, "echo-request")
-	// NO ct state.
-	require.NotContains(t, out, "ct state")
+	// Only the Docker drops in output may depend on connection state.
+	beforeOutput, output, found := strings.Cut(out, "chain output {")
+	require.True(t, found)
+	require.NotContains(t, beforeOutput, "ct state")
+	require.Equal(t, 4, strings.Count(output, "ct state"))
+	require.Equal(t, 4, strings.Count(output, "ct state new counter name docker_net_drops drop"))
 }
 
 func TestRenderEgressNFT_ContainedNoFTPPassiveEvenWhenSet(t *testing.T) {
