@@ -62,6 +62,26 @@ type AdminMigrationsHandlerConfig struct {
 		FindByUsername(ctx context.Context, username string) (*models.User, error)
 		FindByID(ctx context.Context, id string) (*models.User, error)
 	}
+	// Containments is read for an existing target account: one under
+	// security containment can't receive an import. nil refuses (500) any
+	// import into an existing account, since nothing can be checked.
+	Containments migrate.ContainmentGetter
+}
+
+// importTargetRefusal answers a refused import target. It reports whether it
+// wrote a response: a not-importable account is a 400 (detail prefixed with
+// prefix), anything else, such as an unreadable containment, a 500.
+func importTargetRefusal(c *gin.Context, err error, prefix string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, migrate.ErrTargetContainmentUnreadable) {
+		slog.Error("migration import refused: target containment unreadable", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return true
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "target_user_not_importable", "detail": prefix + err.Error()})
+	return true
 }
 
 // RegisterAdminMigrationRoutes mounts /admin/migrations* on g.
@@ -639,8 +659,7 @@ func (h *adminMigrationsHandler) runImport(c *gin.Context) {
 		u, uErr := h.cfg.Users.FindByUsername(c.Request.Context(), req.TargetUser)
 		switch {
 		case uErr == nil && u != nil:
-			if ierr := migrate.ImportableTarget(u); ierr != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "target_user_not_importable", "detail": ierr.Error()})
+			if importTargetRefusal(c, migrate.CheckImportTarget(c.Request.Context(), h.cfg.Containments, u), "") {
 				return
 			}
 			if !migrate.AcceptExistingTarget(job, u.ID, req.AdoptExistingUser) {
@@ -1035,8 +1054,7 @@ func (h *adminMigrationsHandler) bulkCreate(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_account_target", "detail": "the account chosen for " + acct + " does not exist"})
 			return
 		}
-		if ierr := migrate.ImportableTarget(u); ierr != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "target_user_not_importable", "detail": acct + ": " + ierr.Error()})
+		if importTargetRefusal(c, migrate.CheckImportTarget(c.Request.Context(), h.cfg.Containments, u), acct+": ") {
 			return
 		}
 	}

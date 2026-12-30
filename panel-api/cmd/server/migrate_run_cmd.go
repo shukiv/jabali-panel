@@ -102,7 +102,7 @@ type userByIDFinder interface {
 // targets that account (mapped = true). A mapped account that no longer exists
 // is an error, never a fall back to the source name: that would silently create
 // a new account. An unmapped job gets the source-derived name.
-func importTargetUsername(ctx context.Context, users userByIDFinder, job *models.MigrationJob) (name string, mapped bool, err error) {
+func importTargetUsername(ctx context.Context, users userByIDFinder, conts migrate.ContainmentGetter, job *models.MigrationJob) (name string, mapped bool, err error) {
 	if job.TargetUserID != nil && *job.TargetUserID != "" {
 		u, ferr := users.FindByID(ctx, *job.TargetUserID)
 		if ferr != nil && !errors.Is(ferr, repository.ErrNotFound) {
@@ -111,7 +111,7 @@ func importTargetUsername(ctx context.Context, users userByIDFinder, job *models
 		if ferr != nil || u == nil || u.Username == nil || *u.Username == "" {
 			return "", true, fmt.Errorf("migration job %s is mapped to panel account %q, which no longer exists; map it again or clear the mapping", job.ID, *job.TargetUserID)
 		}
-		if ierr := migrate.ImportableTarget(u); ierr != nil {
+		if ierr := migrate.CheckImportTarget(ctx, conts, u); ierr != nil {
 			return "", true, fmt.Errorf("migration job %s is mapped to account %q: %w", job.ID, *u.Username, ierr)
 		}
 		return *u.Username, true, nil
@@ -122,8 +122,8 @@ func importTargetUsername(ctx context.Context, users userByIDFinder, job *models
 // autoKickTarget decides whether a finished pull starts the import on its own,
 // and under which account name. A job mapped to an existing account it did not
 // create waits for the admin to confirm the adoption on the job page.
-func autoKickTarget(ctx context.Context, users userByIDFinder, job *models.MigrationJob) (name string, kick bool, err error) {
-	name, mapped, err := importTargetUsername(ctx, users, job)
+func autoKickTarget(ctx context.Context, users userByIDFinder, conts migrate.ContainmentGetter, job *models.MigrationJob) (name string, kick bool, err error) {
+	name, mapped, err := importTargetUsername(ctx, users, conts, job)
 	if err != nil {
 		return "", false, err
 	}
@@ -154,13 +154,14 @@ func auditAdoptExistingUser(ctx context.Context, job *models.MigrationJob, user 
 func adoptOrRefuseExistingTarget(
 	ctx context.Context,
 	jobs targetUserBinder,
+	conts migrate.ContainmentGetter,
 	job *models.MigrationJob,
 	user *models.User,
 	account string,
 	adopt bool,
 	audit func(context.Context, *models.MigrationJob, *models.User, string),
 ) error {
-	if err := migrate.ImportableTarget(user); err != nil {
+	if err := migrate.CheckImportTarget(ctx, conts, user); err != nil {
 		return fmt.Errorf("destination account %q: %w", account, err)
 	}
 	if migrate.TargetCreatedByJob(job, user.ID) {
@@ -323,7 +324,7 @@ failed stage. Already-done stages are skipped.`,
 				}
 			}
 			if targetUser == "" {
-				def, _, derr := importTargetUsername(ctx, usersRepo, job)
+				def, _, derr := importTargetUsername(ctx, usersRepo, repository.NewAccountContainmentRepository(sharedDB), job)
 				if derr != nil {
 					return failJob(derr)
 				}
@@ -384,7 +385,7 @@ failed stage. Already-done stages are skipped.`,
 			if user != nil {
 				// Before any change: refuse an account this job did not create
 				// unless the admin confirmed it; an adoption is audited.
-				if err := adoptOrRefuseExistingTarget(ctx, jobsRepo, job, user, targetUser, adoptExisting, auditAdoptExistingUser); err != nil {
+				if err := adoptOrRefuseExistingTarget(ctx, jobsRepo, repository.NewAccountContainmentRepository(sharedDB), job, user, targetUser, adoptExisting, auditAdoptExistingUser); err != nil {
 					return failJob(err)
 				}
 			}
@@ -1027,7 +1028,7 @@ func runJabaliImport(
 	// operator overrode it. Never a reserved system account.
 	targetUser := targetUserFlag
 	if targetUser == "" {
-		def, _, derr := importTargetUsername(ctx, usersRepo, job)
+		def, _, derr := importTargetUsername(ctx, usersRepo, repository.NewAccountContainmentRepository(sharedDB), job)
 		if derr != nil {
 			return derr
 		}

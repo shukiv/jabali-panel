@@ -283,7 +283,7 @@ live source SSH. Use scp directly for that kind.`,
 				// Plesk SourceUser is a subscription (a domain), slugged into a
 				// valid username by importTargetUsername (GH #746). A job mapped
 				// to an existing account waits for the admin to confirm it (GH #3007).
-				autoTargetUser, kick, kerr := autoKickTarget(ctx, repository.NewUserRepository(sharedDB), job)
+				autoTargetUser, kick, kerr := autoKickTarget(ctx, repository.NewUserRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), job)
 				if kerr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "  (warning: could not auto-kick import: %v)\n", kerr)
 					return nil
@@ -768,7 +768,7 @@ func pullJabali(ctx context.Context, sshUser string, job *models.MigrationJob, s
 	if sharedAgent != nil {
 		kickCtx, kickCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer kickCancel()
-		autoTargetUser, kick, kerr := autoKickTarget(ctx, repository.NewUserRepository(sharedDB), job)
+		autoTargetUser, kick, kerr := autoKickTarget(ctx, repository.NewUserRepository(sharedDB), repository.NewAccountContainmentRepository(sharedDB), job)
 		if kerr != nil {
 			fmt.Fprintf(os.Stderr, "  (warning: could not auto-kick import: %v)\n", kerr)
 			return nil

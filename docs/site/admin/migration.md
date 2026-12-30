@@ -58,7 +58,7 @@ Each pipeline run targets a single destination user. While that user's domains, 
 
 ## Importing into an existing account
 
-An import into an account that already exists is refused unless this migration created that account (a re-run or resume) or an admin confirms it. The job page asks for that confirmation and names the account; on the CLI, pass `--adopt-existing-user`. The confirmation is recorded in the audit log. A panel administrator account or a suspended account can't receive an import. A migration from another Jabali server always creates its accounts: an account mapped to an existing one stops at the import with an error, so leave those on "Create new user".
+An import into an account that already exists is refused unless this migration created that account (a re-run or resume) or an admin confirms it. The job page asks for that confirmation and names the account; on the CLI, pass `--adopt-existing-user`. The confirmation is recorded in the audit log. A panel administrator account, a suspended account or an account under security containment can't receive an import. A migration from another Jabali server always creates its accounts: an account mapped to an existing one stops at the import with an error, so leave those on "Create new user".
 
 In a bulk import, a source account mapped to an existing account also stops for this confirmation on its own job page. Jobs started before this update ask for the confirmation once when they are resumed.
 

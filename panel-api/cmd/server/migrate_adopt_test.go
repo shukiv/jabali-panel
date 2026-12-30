@@ -84,7 +84,7 @@ func TestAdoptOrRefuse_RefusesUnrelatedAccountWithoutFlag(t *testing.T) {
 	u, _ := existingAcct()
 	job := &models.MigrationJob{ID: "J1", SourceUser: "acct"}
 	b, audited := &recBinder{}, 0
-	err := adoptOrRefuseExistingTarget(context.Background(), b, job, u, job.SourceUser, false,
+	err := adoptOrRefuseExistingTarget(context.Background(), b, &fakeConts{}, job, u, job.SourceUser, false,
 		func(context.Context, *models.MigrationJob, *models.User, string) { audited++ })
 	if err == nil || !strings.Contains(err.Error(), "target_user_exists") {
 		t.Fatalf("want a target_user_exists refusal, got %v", err)
@@ -99,7 +99,7 @@ func TestAdoptOrRefuse_AdoptFlagProceedsAndAudits(t *testing.T) {
 	job := &models.MigrationJob{ID: "J1", SourceUser: "acct"}
 	b := &recBinder{}
 	var gotJob, gotAccount string
-	err := adoptOrRefuseExistingTarget(context.Background(), b, job, u, "acct", true,
+	err := adoptOrRefuseExistingTarget(context.Background(), b, &fakeConts{}, job, u, "acct", true,
 		func(_ context.Context, j *models.MigrationJob, _ *models.User, account string) {
 			gotJob, gotAccount = j.ID, account
 		})
@@ -118,7 +118,7 @@ func TestAdoptOrRefuse_ResumeOfJobCreatedAccountNeedsNoFlag(t *testing.T) {
 	u, _ := existingAcct()
 	job := &models.MigrationJob{ID: "J1", TargetUserID: strp("U-OTHER"), TargetUserCreated: true}
 	b, audited := &recBinder{}, 0
-	err := adoptOrRefuseExistingTarget(context.Background(), b, job, u, "acct", false,
+	err := adoptOrRefuseExistingTarget(context.Background(), b, &fakeConts{}, job, u, "acct", false,
 		func(context.Context, *models.MigrationJob, *models.User, string) { audited++ })
 	if err != nil || len(b.bound) != 0 || audited != 0 {
 		t.Fatalf("resume: err=%v bound=%v audited=%d", err, b.bound, audited)
@@ -128,7 +128,7 @@ func TestAdoptOrRefuse_ResumeOfJobCreatedAccountNeedsNoFlag(t *testing.T) {
 func TestAdoptOrRefuse_BindFailureStopsTheRun(t *testing.T) {
 	u, _ := existingAcct()
 	job := &models.MigrationJob{ID: "J1"}
-	err := adoptOrRefuseExistingTarget(context.Background(), &recBinder{err: errors.New("db down")}, job, u, "acct", true,
+	err := adoptOrRefuseExistingTarget(context.Background(), &recBinder{err: errors.New("db down")}, &fakeConts{}, job, u, "acct", true,
 		func(context.Context, *models.MigrationJob, *models.User, string) {})
 	if err == nil {
 		t.Fatal("a failed bind must stop the run")
@@ -138,7 +138,7 @@ func TestAdoptOrRefuse_BindFailureStopsTheRun(t *testing.T) {
 func TestAdoptOrRefuse_AdminTargetRefusedEvenWithAdopt(t *testing.T) {
 	u := &models.User{ID: "A1", Username: strp("boss"), IsAdmin: true}
 	b, audited := &recBinder{}, 0
-	err := adoptOrRefuseExistingTarget(context.Background(), b, &models.MigrationJob{ID: "J1"}, u, "boss", true,
+	err := adoptOrRefuseExistingTarget(context.Background(), b, &fakeConts{}, &models.MigrationJob{ID: "J1"}, u, "boss", true,
 		func(context.Context, *models.MigrationJob, *models.User, string) { audited++ })
 	if !errors.Is(err, migrate.ErrTargetIsAdmin) || len(b.bound) != 0 || audited != 0 {
 		t.Fatalf("err=%v bound=%v audited=%d, want ErrTargetIsAdmin and nothing changed", err, b.bound, audited)
@@ -148,9 +148,20 @@ func TestAdoptOrRefuse_AdminTargetRefusedEvenWithAdopt(t *testing.T) {
 func TestAdoptOrRefuse_SuspendedTargetCreatedByJobRefused(t *testing.T) {
 	u := &models.User{ID: "SU1", Username: strp("held"), Suspended: true}
 	job := &models.MigrationJob{ID: "J1", TargetUserID: strp("SU1"), TargetUserCreated: true}
-	err := adoptOrRefuseExistingTarget(context.Background(), &recBinder{}, job, u, "held", false,
+	err := adoptOrRefuseExistingTarget(context.Background(), &recBinder{}, &fakeConts{}, job, u, "held", false,
 		func(context.Context, *models.MigrationJob, *models.User, string) {})
 	if !errors.Is(err, migrate.ErrTargetSuspended) {
 		t.Fatalf("err=%v, want ErrTargetSuspended for a resumed import", err)
+	}
+}
+
+func TestAdoptOrRefuse_ContainedTargetRefusedEvenWithAdopt(t *testing.T) {
+	u, _ := existingAcct()
+	b, audited := &recBinder{}, 0
+	job := &models.MigrationJob{ID: "J1"}
+	err := adoptOrRefuseExistingTarget(context.Background(), b, containedConts(u.ID), job, u, "acct", true,
+		func(context.Context, *models.MigrationJob, *models.User, string) { audited++ })
+	if !errors.Is(err, migrate.ErrTargetContained) || len(b.bound) != 0 || audited != 0 || job.TargetUserID != nil {
+		t.Fatalf("err=%v bound=%v audited=%d job.TargetUserID=%v, want ErrTargetContained and nothing changed", err, b.bound, audited, job.TargetUserID)
 	}
 }
