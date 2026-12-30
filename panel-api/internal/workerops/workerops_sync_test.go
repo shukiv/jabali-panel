@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,84 @@ func TestHoldWorkers_WarnsAndKeepsGoing(t *testing.T) {
 	warns := HoldWorkers(context.Background(), d, "u1", "alice")
 	require.Len(t, warns, 2)
 	require.Len(t, applies(ag), 2, "a failing row does not stop the others")
+}
+
+func holdAlls(ag *fakeAgent) []agentwire.WorkerUserParams {
+	var out []agentwire.WorkerUserParams
+	for _, c := range ag.calls {
+		if c.Method == "worker.hold_all" {
+			out = append(out, c.Params.(agentwire.WorkerUserParams))
+		}
+	}
+	return out
+}
+
+// Suspending an account stops all its background workers at once: the one
+// worker.hold_all goes out before any per-row worker.apply.
+func TestHoldWorkers_HoldAllComesBeforeEveryApply(t *testing.T) {
+	d, _, ag := memDeps(false)
+	twoWorkers(t, d)
+	ag.calls = nil
+	require.Empty(t, HoldWorkers(context.Background(), d, "u1", "alice"))
+	var methods []string
+	for _, c := range ag.calls {
+		methods = append(methods, c.Method)
+	}
+	require.Equal(t, []string{"worker.hold_all", "worker.apply", "worker.apply"}, methods)
+	require.Equal(t, []agentwire.WorkerUserParams{{Username: "alice"}}, holdAlls(ag))
+}
+
+func TestHoldWorkers_HoldAllFailureWarnsAndStillAppliesEveryRow(t *testing.T) {
+	d, _, ag := memDeps(false)
+	twoWorkers(t, d)
+	ag.calls = nil
+	ag.fail = map[string]error{"worker.hold_all": errors.New("2 of 2 units still running")}
+	warns := HoldWorkers(context.Background(), d, "u1", "alice")
+	require.Equal(t, []string{"worker_hold_all_failed: 2 of 2 units still running"}, warns)
+	require.Len(t, applies(ag), 2)
+	for _, p := range applies(ag) {
+		require.False(t, p.Enabled)
+	}
+}
+
+// listErrRepo fails the rows read; everything else is the memory repo.
+type listErrRepo struct{ *memRepo }
+
+func (listErrRepo) ListByUserID(context.Context, string) ([]*models.BackgroundWorker, error) {
+	return nil, errLookupDown
+}
+
+// The agent lists the units itself: a failed rows read still stops them.
+func TestHoldWorkers_RowsReadFailureStillHoldsAll(t *testing.T) {
+	d, repo, ag := memDeps(false)
+	d.Workers = listErrRepo{repo}
+	warns := HoldWorkers(context.Background(), d, "u1", "alice")
+	require.Equal(t, []agentwire.WorkerUserParams{{Username: "alice"}}, holdAlls(ag))
+	require.Len(t, warns, 1)
+	require.Contains(t, warns[0], "worker_hold_failed")
+}
+
+func TestHoldAllIfHeld(t *testing.T) {
+	susp := owner(strp("p1"))
+	susp.Suspended = true
+	for name, tc := range map[string]struct {
+		mut  func(*Deps)
+		want int
+	}{
+		"released":         {func(*Deps) {}, 0},
+		"suspended":        {func(d *Deps) { d.Users = fakeUsers{susp} }, 1},
+		"contained":        {func(d *Deps) { d.Containments = fakeContain{row: &models.AccountContainment{Cron: true}} }, 1},
+		"hold unreadable":  {func(d *Deps) { d.Containments = fakeContain{err: errLookupDown} }, 1},
+		"owner unreadable": {func(d *Deps) { d.Users = errUsers{} }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, _, ag := memDeps(false)
+			tc.mut(&d)
+			require.NoError(t, HoldAllIfHeld(context.Background(), d, "u1", "alice"))
+			require.Len(t, holdAlls(ag), tc.want)
+		})
+	}
+	require.ErrorIs(t, HoldAllIfHeld(context.Background(), Deps{}, "u1", "alice"), ErrDeps)
 }
 
 func TestReleaseWorkers(t *testing.T) {

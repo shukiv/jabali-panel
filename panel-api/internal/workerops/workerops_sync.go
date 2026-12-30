@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -139,21 +140,61 @@ func Converge(ctx context.Context, d Deps, w *models.BackgroundWorker, st OwnerS
 	return true, nil
 }
 
+// holdAllTimeout bounds one worker.hold_all call: the agent's 10 second grace
+// for workers to exit, plus margin.
+const holdAllTimeout = 30 * time.Second
+
+// HoldAll stops all the account's background workers at once with one
+// worker.hold_all call, whatever their number. The caller holds LockAccount.
+func HoldAll(ctx context.Context, d Deps, username string) error {
+	ctx, cancel := context.WithTimeout(ctx, holdAllTimeout)
+	defer cancel()
+	_, err := d.Agent.Call(ctx, "worker.hold_all", agentwire.WorkerUserParams{Username: username})
+	return err
+}
+
+// HoldAllIfHeld is HoldAll for an account the caller read as held a while ago:
+// under the account lock it reads the owner and the hold again, and sends
+// nothing when the account was released since. A read error counts as held,
+// because stopping is the safe side; username is then the caller's.
+func HoldAllIfHeld(ctx context.Context, d Deps, userID, username string) error {
+	if !d.wired() {
+		return ErrDeps
+	}
+	defer LockAccount(userID)()
+	isHeld := true
+	if u, name, err := loadOwner(ctx, d.Users, userID); err == nil {
+		username = name
+		if h, err := held(ctx, d, u); err == nil {
+			isHeld = h
+		}
+	}
+	if !isHeld {
+		return nil
+	}
+	return HoldAll(ctx, d, username)
+}
+
 // HoldWorkers takes every worker of the account off the host: one
-// worker.apply with Enabled=false per row, which stops the unit and its whole
-// cgroup. The rows keep their enabled flag, so a release (or the reconciler,
-// once no hold applies) brings them back. It returns one warning per row it
-// could not stop and never aborts early.
+// worker.hold_all call stops them all at once, then one worker.apply with
+// Enabled=false per row makes the host state match the row, which stops the
+// unit and its whole cgroup. The rows keep their enabled flag, so a release
+// (or the reconciler, once no hold applies) brings them back. It returns one
+// warning per row it could not stop and never aborts early.
 func HoldWorkers(ctx context.Context, d Deps, userID, username string) []string {
 	if d.Workers == nil || d.Agent == nil {
 		return []string{"worker_hold_skipped: not wired"}
 	}
 	defer LockAccount(userID)()
+	// The agent lists the units itself, so a failed rows read still stops them.
+	var warns []string
+	if err := HoldAll(ctx, d, username); err != nil {
+		warns = append(warns, "worker_hold_all_failed: "+err.Error())
+	}
 	rows, err := d.Workers.ListByUserID(ctx, userID)
 	if err != nil {
-		return []string{"worker_hold_failed: " + err.Error()}
+		return append(warns, "worker_hold_failed: "+err.Error())
 	}
-	var warns []string
 	for _, w := range rows {
 		env, err := OpenEnv(d.SSOKey, w.EnvEnc)
 		if err != nil {
