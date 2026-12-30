@@ -44,6 +44,25 @@
 
 </div>
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/assets/screenshots/admin-server-status.png"><img src="docs/assets/screenshots/admin-server-status.png" alt="Admin: server status with CPU, memory, disks, network and services"></a><br><sub>Server status: CPU, memory, disks, network and services</sub></td>
+    <td width="50%"><a href="docs/assets/screenshots/admin-users.png"><img src="docs/assets/screenshots/admin-users.png" alt="Admin: hosting accounts with their package, usage and resources"></a><br><sub>Hosting accounts with their package, usage and resources</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/assets/screenshots/admin-security.png"><img src="docs/assets/screenshots/admin-security.png" alt="Admin: security with CrowdSec, malware scanning, PHP defense, firewall and AppArmor"></a><br><sub>Security: CrowdSec, malware scanning, PHP defense, firewall, AppArmor</sub></td>
+    <td width="50%"><a href="docs/assets/screenshots/user-dashboard.png"><img src="docs/assets/screenshots/user-dashboard.png" alt="Hosting account: dashboard with domains, mailboxes, applications and resource use"></a><br><sub>A hosting account's dashboard</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/assets/screenshots/user-applications.png"><img src="docs/assets/screenshots/user-applications.png" alt="Hosting account: WordPress sites with admin login and page cache"></a><br><sub>WordPress sites with one-click admin login and page cache</sub></td>
+    <td width="50%"><a href="docs/assets/screenshots/user-mailboxes.png"><img src="docs/assets/screenshots/user-mailboxes.png" alt="Hosting account: mailboxes of a domain with quota and usage"></a><br><sub>Mailboxes with quota and usage</sub></td>
+  </tr>
+</table>
+
+<sub>Demo data. Try it yourself on the <a href="https://demo.jabali-panel.com">live demo</a>.</sub>
+
 ## Demo and Website
 
 - Website: https://jabali-panel.com/
