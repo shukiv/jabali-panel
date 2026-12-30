@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/migrate"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -131,5 +132,25 @@ func TestAdoptOrRefuse_BindFailureStopsTheRun(t *testing.T) {
 		func(context.Context, *models.MigrationJob, *models.User, string) {})
 	if err == nil {
 		t.Fatal("a failed bind must stop the run")
+	}
+}
+
+func TestAdoptOrRefuse_AdminTargetRefusedEvenWithAdopt(t *testing.T) {
+	u := &models.User{ID: "A1", Username: strp("boss"), IsAdmin: true}
+	b, audited := &recBinder{}, 0
+	err := adoptOrRefuseExistingTarget(context.Background(), b, &models.MigrationJob{ID: "J1"}, u, "boss", true,
+		func(context.Context, *models.MigrationJob, *models.User, string) { audited++ })
+	if !errors.Is(err, migrate.ErrTargetIsAdmin) || len(b.bound) != 0 || audited != 0 {
+		t.Fatalf("err=%v bound=%v audited=%d, want ErrTargetIsAdmin and nothing changed", err, b.bound, audited)
+	}
+}
+
+func TestAdoptOrRefuse_SuspendedTargetCreatedByJobRefused(t *testing.T) {
+	u := &models.User{ID: "SU1", Username: strp("held"), Suspended: true}
+	job := &models.MigrationJob{ID: "J1", TargetUserID: strp("SU1"), TargetUserCreated: true}
+	err := adoptOrRefuseExistingTarget(context.Background(), &recBinder{}, job, u, "held", false,
+		func(context.Context, *models.MigrationJob, *models.User, string) {})
+	if !errors.Is(err, migrate.ErrTargetSuspended) {
+		t.Fatalf("err=%v, want ErrTargetSuspended for a resumed import", err)
 	}
 }

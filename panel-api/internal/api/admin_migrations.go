@@ -60,6 +60,7 @@ type AdminMigrationsHandlerConfig struct {
 	// command enforces the same rule.
 	Users interface {
 		FindByUsername(ctx context.Context, username string) (*models.User, error)
+		FindByID(ctx context.Context, id string) (*models.User, error)
 	}
 }
 
@@ -638,6 +639,10 @@ func (h *adminMigrationsHandler) runImport(c *gin.Context) {
 		u, uErr := h.cfg.Users.FindByUsername(c.Request.Context(), req.TargetUser)
 		switch {
 		case uErr == nil && u != nil:
+			if ierr := migrate.ImportableTarget(u); ierr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "target_user_not_importable", "detail": ierr.Error()})
+				return
+			}
 			if !migrate.AcceptExistingTarget(job, u.ID, req.AdoptExistingUser) {
 				c.JSON(http.StatusConflict, gin.H{
 					"error":   string(migrate.ConflictTargetUserExists),
@@ -1009,6 +1014,31 @@ func (h *adminMigrationsHandler) bulkCreate(c *gin.Context) {
 	if len(req.Accounts) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no_accounts", "detail": "accounts[] required"})
 		return
+	}
+	// Every mapped account is checked before any child job exists; with no
+	// users repo wired nothing can be checked, so nothing is created.
+	if len(req.AccountTargets) > 0 && h.cfg.Users == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	for acct, uid := range req.AccountTargets {
+		uid = strings.TrimSpace(uid)
+		if uid == "" {
+			continue
+		}
+		u, uerr := h.cfg.Users.FindByID(c.Request.Context(), uid)
+		if uerr != nil && !errors.Is(uerr, repository.ErrNotFound) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if uerr != nil || u == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_account_target", "detail": "the account chosen for " + acct + " does not exist"})
+			return
+		}
+		if ierr := migrate.ImportableTarget(u); ierr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "target_user_not_importable", "detail": acct + ": " + ierr.Error()})
+			return
+		}
 	}
 	// When SourceJobID is set the bulk handler clones the source
 	// draft's secret env-file onto every child via the agent's

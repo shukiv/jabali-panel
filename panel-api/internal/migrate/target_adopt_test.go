@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"errors"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -25,6 +26,24 @@ func TestAcceptExistingTarget(t *testing.T) {
 	for _, c := range cases {
 		if got := AcceptExistingTarget(c.job, c.user, c.adopt); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestImportableTarget(t *testing.T) {
+	name := "acme"
+	cases := []struct {
+		name string
+		u    *models.User
+		want error
+	}{
+		{"admin", &models.User{IsAdmin: true}, ErrTargetIsAdmin},
+		{"suspended", &models.User{Username: &name, Suspended: true}, ErrTargetSuspended},
+		{"ordinary", &models.User{Username: &name}, nil},
+	}
+	for _, c := range cases {
+		if got := ImportableTarget(c.u); !errors.Is(got, c.want) || (c.want == nil && got != nil) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
 }
