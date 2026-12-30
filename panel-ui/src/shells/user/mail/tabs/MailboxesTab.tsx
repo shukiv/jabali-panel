@@ -42,6 +42,7 @@ import { useListQuery } from "../../../../hooks/useQueries";
 import { useTableURL } from "../../../../hooks/useTableURL";
 import { mailHostedElsewhere, type Domain } from "../../../../components/domains/types";
 import { EditMailboxModal } from "../../../../components/mail/EditMailboxModal";
+import { useMailboxBulkQuota } from "../../../../components/mail/MailboxBulkQuota";
 import { shortDate } from "../../../../utils/datetime";
 import { Timestamp } from "../../../../components/Timestamp";
 
@@ -171,6 +172,11 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
 
   const loading = query.isLoading;
 
+  // GH #3007: row selection + bulk "Set quota"; dropped when the page, size,
+  // search or sort changes.
+  const { page, pageSize, q, sort, order } = query.params;
+  const bulkQuota = useMailboxBulkQuota<MailboxRow>(JSON.stringify([resource, page, pageSize, q, sort, order]));
+
   // Map AntD's per-column sort event onto the server sort/order params. Sortable
   // columns set `sorter: true` (no local comparator) so sorting is authoritative
   // across ALL pages, not just the visible one; the repo whitelists the key.
@@ -195,9 +201,11 @@ export const MailboxesTab = ({ domainId }: { domainId?: string } = {}) => {
 
   return (
     <>
+      {bulkQuota.bar}
       <SearchableTableStringQ<MailboxRow>
         scroll={{ x: "max-content" }}
         rowKey="id"
+        rowSelection={bulkQuota.rowSelection}
         loading={loading}
         dataSource={rows}
         searchPlaceholder="Search email, name, domain…"

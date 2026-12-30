@@ -32,6 +32,7 @@ import { useSetBreadcrumbs } from "../../../components/admin/BreadcrumbContext";
 import { ownerResourceCrumbs, ownerLabel, adminLinks } from "../../../components/admin/entityLinks";
 import type { Domain } from "../../../components/domains/types";
 import { EditMailboxModal } from "../../../components/mail/EditMailboxModal";
+import { useMailboxBulkQuota } from "../../../components/mail/MailboxBulkQuota";
 import {
   MailboxChangePasswordModal,
   MailboxPasswordRevealModal,
@@ -88,6 +89,10 @@ export function AdminMailPage() {
 
   const [tab, setTab] = useTabParam<string>("mailboxes");
   const [createOpen, setCreateOpen] = useState(false);
+  // GH #3007: row selection + bulk "Set quota"; dropped when the page, size,
+  // search, sort or owner filter changes.
+  const { page, pageSize, q, sort, order } = query.params;
+  const bulkQuota = useMailboxBulkQuota<AdminMailbox>(JSON.stringify([ownerId, page, pageSize, q, sort, order]));
   const [editTarget, setEditTarget] = useState<AdminMailbox | null>(null);
 
   useSetBreadcrumbs(
@@ -158,9 +163,11 @@ export function AdminMailPage() {
       >
       {tab === "groups" && <AdminGroupsTab />}
       {tab === "stats" && <MailStatsTab />}
+      {tab === "mailboxes" && bulkQuota.bar}
       {tab === "mailboxes" && (
         <SearchableTableStringQ<AdminMailbox>
           rowKey="id"
+          rowSelection={bulkQuota.rowSelection}
           loading={query.isLoading}
           dataSource={query.items}
           initialSearch={query.params.q}

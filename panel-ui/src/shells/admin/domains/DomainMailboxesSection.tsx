@@ -8,6 +8,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { RowActions } from "../../../components/RowActions";
+import { useMailboxBulkQuota } from "../../../components/mail/MailboxBulkQuota";
 import { Alert, Button, Card, Form, Input, Checkbox, InputNumber, Modal, Select, Skeleton, Space, Table, Tag, Typography } from "antd";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 import {
@@ -80,6 +81,9 @@ export const DomainMailboxesSection = ({
     enabled,
   });
 
+  // GH #3007: row selection + bulk "Set quota"; dropped when the domain, page
+  // or page size changes.
+  const bulkQuota = useMailboxBulkQuota(JSON.stringify([domainId, page, pageSize]));
   const createMutation = useCreateMailbox();
   const deleteMutation = useDeleteMailbox();
   const { rotate: rotatePassword, rotatingId, reveal, clearReveal, revealPassword, changeTarget, startChange, closeChange } =
@@ -222,9 +226,11 @@ export const DomainMailboxesSection = ({
         </Button>
       </Space>
 
+      {bulkQuota.bar}
       <Card size="small" bodyStyle={{ padding: 0 }}>
         <Table<Mailbox>
           rowKey="id"
+          rowSelection={bulkQuota.rowSelection}
           loading={list.isLoading}
           dataSource={list.items}
           scroll={{ x: "max-content" }}

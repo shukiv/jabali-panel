@@ -185,6 +185,7 @@ export const UserFtpAccountsPage = () => {
             ) : (
               <div>{t("ftpaccounts.sftp_only_line")}</div>
             )}
+            <div>{t("ftpaccounts.main_login_line")}</div>
             <div>{t("ftpaccounts.files_owned_line")}</div>
           </>
         }
