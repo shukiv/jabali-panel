@@ -60,6 +60,14 @@ func (s wmPackages) List(context.Context, repository.ListOptions) ([]models.Host
 	return s.rows, int64(len(s.rows)), nil
 }
 
+type wmContainments struct {
+	repository.AccountContainmentRepository
+}
+
+func (wmContainments) ListAll(context.Context) ([]models.AccountContainment, error) {
+	return nil, nil
+}
+
 func wmSites() (wmUsers, wmDomains, wmPackages) {
 	alice, pkg := "alice", "p1"
 	return wmUsers{rows: []models.User{{ID: "u1", Username: &alice, PackageID: &pkg}}},
@@ -79,6 +87,7 @@ func websiteMailApplyRouter(t *testing.T, repo *mockServerSettingsRepo, key *sso
 	RegisterWebsiteMailRoutes(r.Group("/api/v1"), WebsiteMailHandlerConfig{
 		Repo: repo, SSOKey: key, Probe: (&probeRecorder{}).probe,
 		Agent: a, Users: users, Domains: domains, Packages: packages,
+		Containments: wmContainments{},
 	})
 	return r
 }

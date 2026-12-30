@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +51,18 @@ func (s stubUsers) FindByIDs(_ context.Context, ids []string) ([]models.User, er
 	return out, nil
 }
 
+type stubContainments struct {
+	repository.AccountContainmentRepository
+	rows  []models.AccountContainment
+	err   error
+	calls int
+}
+
+func (s *stubContainments) ListAll(context.Context) ([]models.AccountContainment, error) {
+	s.calls++
+	return s.rows, s.err
+}
+
 func str(s string) *string { return &s }
 
 var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -94,6 +107,7 @@ func fixture() Deps {
 			domain("d11", "u-nomail", "nomail.example", 0, true, true),
 			domain("d12", "u-gonepkg", "gonepkg.example", 0, true, true),
 		}},
+		Containments: &stubContainments{},
 	}
 }
 
@@ -102,6 +116,55 @@ func TestSenders_MissingLookupFailsClosed(t *testing.T) {
 	d.Packages = nil
 	if got, err := Senders(context.Background(), d); !errors.Is(err, ErrDepsMissing) || got != nil {
 		t.Errorf("senders = %v, %v; want none and ErrDepsMissing", got, err)
+	}
+	d = fixture()
+	d.Containments = nil
+	if got, err := Senders(context.Background(), d); !errors.Is(err, ErrDepsMissing) || got != nil {
+		t.Errorf("without containments: senders = %v, %v; want none and ErrDepsMissing", got, err)
+	}
+}
+
+func TestSenders_ContainmentEffects(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  models.AccountContainment
+		want []string
+	}{
+		{"mail", models.AccountContainment{UserID: "u-alice", Mail: true}, []string{"bob"}},
+		{"egress", models.AccountContainment{UserID: "u-alice", Egress: true}, []string{"bob"}},
+		{"cron", models.AccountContainment{UserID: "u-alice", Cron: true}, []string{"alice", "bob"}},
+		{"site_offline", models.AccountContainment{UserID: "u-alice", SiteOffline: true}, []string{"alice", "bob"}},
+		{"docker", models.AccountContainment{UserID: "u-alice", Docker: true}, []string{"alice", "bob"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := fixture()
+			repo := &stubContainments{rows: []models.AccountContainment{tc.row}}
+			d.Containments = repo
+			senders, err := Senders(context.Background(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, sender := range senders {
+				got = append(got, sender.Username)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("senders = %v, want %v", got, tc.want)
+			}
+			if repo.calls != 1 {
+				t.Errorf("ListAll calls = %d, want 1", repo.calls)
+			}
+		})
+	}
+}
+
+func TestSenders_ContainmentLookupFailsClosed(t *testing.T) {
+	d := fixture()
+	cause := errors.New("lookup failed")
+	d.Containments = &stubContainments{err: cause}
+	got, err := Senders(context.Background(), d)
+	if got != nil || !errors.Is(err, cause) || err.Error() != "list containments: lookup failed" {
+		t.Errorf("senders = %v, %v; want none and a wrapped containment lookup error", got, err)
 	}
 }
 

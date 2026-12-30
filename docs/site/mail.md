@@ -229,10 +229,11 @@ How the smarthost mode works:
   visitor. Like sendmail, the relay adds a `Date` and a `Message-ID` when the
   message has none (PHP's `mail()` writes neither, and some providers refuse
   mail without a Message-ID).
-- Who can send through the smarthost: accounts with a Linux user and a hosting
-  package whose **Websites can send email** switch is on, that aren't admins
-  or suspended, with their enabled, ownership-verified domains. Accounts
-  without a package can't. The card shows how many accounts can send,
+- Who can send through the smarthost: accounts need a Linux user and a hosting
+  package with **Websites can send email** turned on. Admins, suspended accounts
+  and accounts contained with the `egress` or `mail` effect can't send.
+  Only enabled, ownership-verified domains qualify.
+  The card shows how many accounts can send,
   and after a save lists the ones the server left out with the reason.
 - An account can have two messages in flight at once, and a message must
   arrive within 30 seconds, so one site can't hold the relay for the others.

@@ -53,6 +53,8 @@ type WebsiteMailHandlerConfig struct {
 	Users    repository.UserRepository
 	Domains  repository.DomainRepository
 	Packages repository.PackageRepository
+	// Containments excludes accounts with an egress or mail hold.
+	Containments repository.AccountContainmentRepository
 }
 
 // RegisterWebsiteMailRoutes mounts /admin/settings/website-mail under v1.
@@ -156,7 +158,10 @@ func (h *websiteMailHandler) get(c *gin.Context) {
 }
 
 func (h *websiteMailHandler) deps() websitemail.Deps {
-	return websitemail.Deps{Users: h.cfg.Users, Domains: h.cfg.Domains, Packages: h.cfg.Packages}
+	return websitemail.Deps{
+		Users: h.cfg.Users, Domains: h.cfg.Domains, Packages: h.cfg.Packages,
+		Containments: h.cfg.Containments,
+	}
 }
 
 // apply switches the box to s (agent mail.relay.apply). With no agent wired
