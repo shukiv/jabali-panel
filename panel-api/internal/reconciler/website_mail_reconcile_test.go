@@ -71,7 +71,7 @@ func websiteMailReconciler(t *testing.T, srv *models.ServerSettings, a agent.Age
 	}
 	pkg := "p1"
 	domains := &wmDomainRepo{rows: []models.Domain{wmVerified("d1", "u1", "alice.example")}}
-	return &Reconciler{
+	r := &Reconciler{
 		domains:        domains,
 		users:          &wmUserRepo{rows: []models.User{{ID: "u1", Username: strPtr("alice"), PackageID: &pkg}}},
 		packages:       &wmPackageRepo{rows: []models.HostingPackage{{ID: "p1", WebsiteSendsEmail: true}}},
@@ -79,7 +79,8 @@ func websiteMailReconciler(t *testing.T, srv *models.ServerSettings, a agent.Age
 		agent:          a,
 		sendmailSSOKey: &key,
 		log:            slog.New(slog.DiscardHandler),
-	}, domains
+	}
+	return r.WithAccountContainments(newMemCont()), domains
 }
 
 func smarthostSettings() *models.ServerSettings {
@@ -91,6 +92,9 @@ func applied(t *testing.T, m *agent.MockClient) []websitemail.ApplyRequest {
 	t.Helper()
 	var out []websitemail.ApplyRequest
 	for _, c := range m.Calls() {
+		if c.Command != "mail.relay.apply" {
+			t.Fatalf("unexpected command %q", c.Command)
+		}
 		var req websitemail.ApplyRequest
 		if err := json.Unmarshal(c.Params, &req); err != nil {
 			t.Fatal(err)
@@ -121,6 +125,38 @@ func TestReconcileWebsiteMail_SenderListFollowsTheSites(t *testing.T) {
 	calls = applied(t, m)
 	if len(calls) != 2 || len(calls[1].Senders[0].Domains) != 2 {
 		t.Errorf("after a new domain: %+v", calls)
+	}
+}
+
+func TestReconcileWebsiteMail_MailContainmentAndRelease(t *testing.T) {
+	m := agent.NewMockClient().On("mail.relay.apply", websitemail.ApplyResponse{Ok: true, Mode: "smarthost"})
+	r, _ := websiteMailReconciler(t, smarthostSettings(), m)
+	containments := newMemCont()
+	r.WithAccountContainments(containments)
+	ctx := context.Background()
+
+	r.reconcileWebsiteMail(ctx)
+	calls := applied(t, m)
+	if len(calls) != 1 || len(calls[0].Senders) != 1 || calls[0].Senders[0].Username != "alice" {
+		t.Fatalf("before containment: want one apply with alice, got %+v", calls)
+	}
+
+	if err := containments.Upsert(ctx, &models.AccountContainment{UserID: "u1", Mail: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.reconcileWebsiteMail(ctx)
+	calls = applied(t, m)
+	if len(calls) != 2 || calls[1].Mode != "smarthost" || len(calls[1].Senders) != 0 {
+		t.Fatalf("after containment: want a second smarthost apply with no senders, got %+v", calls)
+	}
+
+	if err := containments.Delete(ctx, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	r.reconcileWebsiteMail(ctx)
+	calls = applied(t, m)
+	if len(calls) != 3 || len(calls[2].Senders) != 1 || calls[2].Senders[0].Username != "alice" {
+		t.Fatalf("after release: want a third apply with alice, got %+v", calls)
 	}
 }
 

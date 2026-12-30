@@ -59,12 +59,13 @@ type ApplyResponse struct {
 	Skipped []string `json:"skipped,omitempty"`
 }
 
-// Deps are the lookups the sender list needs. All three are required: a
+// Deps are the lookups the sender list needs. All four are required: a
 // missing one fails closed (no sender list), never open.
 type Deps struct {
-	Users    repository.UserRepository
-	Domains  repository.DomainRepository
-	Packages repository.PackageRepository
+	Users        repository.UserRepository
+	Domains      repository.DomainRepository
+	Packages     repository.PackageRepository
+	Containments repository.AccountContainmentRepository
 }
 
 // ErrNoKey: the smarthost has a login but the panel can't open the sealed
@@ -74,15 +75,25 @@ var ErrNoKey = errors.New("the panel's sso.key is not configured, so the smartho
 // ErrDepsMissing: a lookup the sender list needs isn't wired.
 var ErrDepsMissing = errors.New("the website mail sender list is unavailable")
 
-// Senders lists who may send website mail through the smarthost: users with a
-// Linux account and a hosting package that lets its sites send email, not
-// admins, not suspended, with their enabled domains whose ownership is
-// verified (GH #1816). A user's default domain is their oldest. Users without
-// a package are left out (GH #282): the smarthost sends with the operator's
-// login and reputation, a privileged feature.
+// Senders lists users with a Linux account and a hosting package that lets
+// their sites send email through the smarthost. It leaves out admins,
+// suspended users and accounts contained with the egress or mail effect.
+// Only enabled domains with verified ownership count (GH #1816). A user's
+// default domain is their oldest. Users without a package are left out
+// (GH #282) because the smarthost uses the operator's login and reputation.
 func Senders(ctx context.Context, d Deps) ([]Sender, error) {
-	if d.Users == nil || d.Domains == nil || d.Packages == nil {
+	if d.Users == nil || d.Domains == nil || d.Packages == nil || d.Containments == nil {
 		return nil, ErrDepsMissing
+	}
+	containments, err := d.Containments.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list containments: %w", err)
+	}
+	blocked := map[string]bool{}
+	for _, row := range containments {
+		if row.Egress || row.Mail {
+			blocked[row.UserID] = true
+		}
 	}
 	pkgs, _, err := d.Packages.List(ctx, repository.ListOptions{Limit: 10000})
 	if err != nil {
@@ -99,7 +110,7 @@ func Senders(ctx context.Context, d Deps) ([]Sender, error) {
 	byUser := map[string][]models.Domain{}
 	for i := range domains {
 		dom := domains[i]
-		if !dom.IsEnabled || !domainops.OwnershipVerified(&dom) {
+		if blocked[dom.UserID] || !dom.IsEnabled || !domainops.OwnershipVerified(&dom) {
 			continue
 		}
 		byUser[dom.UserID] = append(byUser[dom.UserID], dom)

@@ -34,7 +34,10 @@ func (r *Reconciler) reconcileWebsiteMail(ctx context.Context) {
 	if err != nil || srv == nil {
 		return
 	}
-	req, err := websitemail.Request(ctx, websitemail.Deps{Users: r.users, Domains: r.domains, Packages: r.packages}, srv, r.sendmailSSOKey)
+	req, err := websitemail.Request(ctx, websitemail.Deps{
+		Users: r.users, Domains: r.domains, Packages: r.packages,
+		Containments: r.accountContainments,
+	}, srv, r.sendmailSSOKey)
 	if err != nil {
 		r.log.Warn("website-mail: can't build the relay settings", "error", err)
 		return
