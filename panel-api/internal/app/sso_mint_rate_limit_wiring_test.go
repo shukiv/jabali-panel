@@ -29,7 +29,7 @@ func TestSSOMintRoutesCarryTheSSOLimit(t *testing.T) {
 		{"POST /api/v1/sso/phpmyadmin", "GET /api/v1/me"},
 		{"POST /api/v1/sso/adminer", "GET /api/v1/me"},
 		{"POST /api/v1/applications/:id/magic-link", "GET /api/v1/me"},
-		{"POST /api/v1/mailboxes/:mbid/sso", "POST /api/v1/mailboxes/:mbid/rotate-password"},
+		{"POST /api/v1/mailboxes/:mbid/sso", "PATCH /api/v1/mailboxes/:mbid"},
 		{"POST /api/v1/admin/databases/sso/phpmyadmin", "POST /api/v1/admin/databases/maintenance"},
 		{"POST /api/v1/admin/databases/sso/adminer", "POST /api/v1/admin/databases/maintenance"},
 	} {

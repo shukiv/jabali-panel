@@ -14,9 +14,9 @@
 ## Actions
 
 - **Create** — opens the create wizard. Pick the local part, the domain, the quota (within your package's per-mailbox cap), and either supply a password or let the panel generate one (shown once on the success page).
-- **Change password** — generates a new strong password and shows it once; copy it then. A mailbox's user can also pick their own password, with the current one, on the [mailbox password page](../mail.md#mailbox-password-page).
+- **Change password** — generates a new strong password and shows it once (copy it then), or sets one you type, with the same rules as when creating a mailbox. Either way it removes the mailbox's older app passwords. A mailbox's user can also pick their own password, with the current one, on the [mailbox password page](../mail.md#mailbox-password-page).
 
-A password you supply needs at least 8 characters and at most 72 bytes. The API and the `jabali mailbox` commands refuse anything else (`422 weak_password`). The panel stores a bcrypt hash of it, plus an encrypted copy used only for one-click webmail sign-in.
+A password you supply needs at least 8 characters and at most 72 bytes, with no control characters. The API and the `jabali mailbox` commands refuse anything else (`422 weak_password`). The panel stores a bcrypt hash of it, plus an encrypted copy used only for one-click webmail sign-in.
 
 Webmail cannot change a mailbox's password: the mail server reads mailbox passwords from the panel, so the password change in webmail's settings is refused. Change it here with **Change password**. An admin can also change any mailbox's password.
 - **Set quota** — change the per-mailbox disk quota. Reduces are accepted but do not delete existing mail; the mailbox simply rejects new mail until reduced under the limit.

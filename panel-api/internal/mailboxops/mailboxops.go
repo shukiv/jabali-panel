@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -522,10 +523,18 @@ func sealIfKey(key *ssokey.Key, password string) ([]byte, error) {
 // checkPassword bounds a caller-supplied password (see PasswordMinChars).
 // Characters, not bytes, set the floor, so a non-ASCII password is not
 // rejected for being short in characters but long in bytes; the ceiling is
-// bytes, because that is what bcrypt limits.
+// bytes, because that is what bcrypt limits. Text that is not valid UTF-8, or
+// holds a control character, is refused: it cannot be typed into a login form
+// or survive a header or a log line. Only new values are checked.
 func checkPassword(p string) error {
-	if utf8.RuneCountInString(p) < PasswordMinChars || len(p) > PasswordMaxBytes {
+	if utf8.RuneCountInString(p) < PasswordMinChars || len(p) > PasswordMaxBytes || !utf8.ValidString(p) {
 		return ErrWeakPassword
+	}
+	for _, r := range p {
+		// C0, DEL and C1 controls, and the Unicode line and paragraph separators.
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ErrWeakPassword
+		}
 	}
 	return nil
 }
