@@ -22,10 +22,10 @@ func TestPackageCreate_MaxBackgroundWorkers(t *testing.T) {
 	got = createPackageForTest(t, h, `{"name":"none","max_background_workers":0}`)
 	require.EqualValues(t, 0, got["max_background_workers"], "an explicit 0 must not become 10")
 
-	got = createPackageForTest(t, h, `{"name":"top","max_background_workers":100}`)
-	require.EqualValues(t, 100, got["max_background_workers"])
+	got = createPackageForTest(t, h, `{"name":"top","max_background_workers":1000}`)
+	require.EqualValues(t, 1000, got["max_background_workers"])
 
-	rec := createPackageRecorder(t, h, `{"name":"over","max_background_workers":101}`)
+	rec := createPackageRecorder(t, h, `{"name":"over","max_background_workers":1001}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "invalid_max_background_workers")
 }
@@ -37,7 +37,7 @@ func TestPackageUpdate_MaxBackgroundWorkers(t *testing.T) {
 	}}
 	h := &packageHandler{cfg: PackageHandlerConfig{Repo: repo}}
 
-	rec := updatePackageForTest(t, h, "p1", `{"max_background_workers":101}`)
+	rec := updatePackageForTest(t, h, "p1", `{"max_background_workers":1001}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "invalid_max_background_workers")
 	require.EqualValues(t, 10, repo.packages["p1"].MaxBackgroundWorkers, "a refused update must not change the package")

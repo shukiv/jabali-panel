@@ -535,7 +535,11 @@ func TestPackageCLI_MaxBackgroundWorkers(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 0, p.MaxBackgroundWorkers, "an explicit 0 is kept")
 
-	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 101, given: models.PackageFieldsSet{MaxBackgroundWorkers: true}})
+	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 1000, given: models.PackageFieldsSet{MaxBackgroundWorkers: true}})
+	require.NoError(t, err)
+	require.NoError(t, packageops.Validate(p), "1000 is the ceiling and is accepted")
+
+	p, err = buildPackageFromCreateFlags(packageCreateFlags{name: "x", maxBackgroundWorkers: 1001, given: models.PackageFieldsSet{MaxBackgroundWorkers: true}})
 	require.NoError(t, err)
 	require.ErrorIs(t, packageops.Validate(p), packageops.ErrInvalidMaxBackgroundWorkers)
 

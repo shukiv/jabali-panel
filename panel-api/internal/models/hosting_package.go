@@ -227,7 +227,7 @@ const (
 	// limit became a package setting, so nothing changes for anyone.
 	NewPackageMaxBackgroundWorkers uint32 = 10
 	// MaxBackgroundWorkersLimit is the highest value a package may hold.
-	MaxBackgroundWorkersLimit uint32 = 100
+	MaxBackgroundWorkersLimit uint32 = 1000
 )
 
 // PackageFieldsSet names the fields a package creator's input carried. True

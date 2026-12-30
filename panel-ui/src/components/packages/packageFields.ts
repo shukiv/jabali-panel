@@ -48,7 +48,7 @@ export type PackageFormValues = {
   max_database_users: number;
   max_docker_apps: number;
   max_python_apps: number;
-  max_background_workers: number; // GH #2878 — 0 = none, at most 100, default 10
+  max_background_workers: number; // GH #2878 — 0 = none, at most 1000, default 10
   max_ftp_accounts: number;
   redis_keys_per_call: number; // GH #2165 — 100..5000, not "0 = unlimited"
   // Tenant backup limits (GH #454). allowed_backup_destination_kinds is a CSV
@@ -256,7 +256,7 @@ export const PACKAGE_LIMIT_FIELDS = [
     name: "max_background_workers",
     labelKey: "max_background_workers",
     min: 0,
-    max: 100,
+    max: 1000,
     width: "100%",
     tooltipText: "0 = background workers not included in this package",
     group: "quota",
