@@ -360,3 +360,64 @@ func TestReconcileWorkers_UnreadableOwnerIsSkipped(t *testing.T) {
 		t.Errorf("applies = %+v for an owner that is not there", got)
 	}
 }
+
+func (a *workerHostAgent) order() []string {
+	var out []string
+	for _, c := range a.calls {
+		if c.method == "worker.hold_all" || c.method == "worker.apply" {
+			out = append(out, c.method)
+		}
+	}
+	return out
+}
+
+// Suspending an account stops all its background workers at once: a held
+// account gets one worker.hold_all before its rows' applies, an account that
+// is not held gets none.
+func TestReconcileWorkers_HeldAccountGetsOneHoldAllBeforeItsRows(t *testing.T) {
+	f := newWorkerFixture(t)
+	second := *f.row
+	second.ID = ids.NewULID()
+	second.Name = "mail"
+	f.repo.rows = append(f.repo.rows, &second)
+	f.repo.byID[second.ID] = &second
+	f.alice.Suspended = true
+	f.build()
+	f.tick()
+	got := f.ag.order()
+	want := []string{"worker.hold_all", "worker.apply", "worker.apply"}
+	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	if h := f.ag.of("worker.hold_all")[0].params.(agentwire.WorkerUserParams); h.Username != "alice" {
+		t.Errorf("hold_all for %q, want alice", h.Username)
+	}
+
+	f = newWorkerFixture(t)
+	f.tick()
+	if n := len(f.ag.of("worker.hold_all")); n != 0 {
+		t.Errorf("account not held: %d hold_all calls, want 0", n)
+	}
+}
+
+// releasedConts lists a cron containment but, by the time the account is
+// read again under its lock, none is there: the account was released.
+type releasedConts struct{ workerConts }
+
+func (c *releasedConts) Get(context.Context, string) (*models.AccountContainment, error) {
+	return nil, repository.ErrNotFound
+}
+
+func TestReconcileWorkers_ReleasedBeforeHoldAllSendsNoHoldAll(t *testing.T) {
+	f := newWorkerFixture(t)
+	f.conts.rows = []models.AccountContainment{{UserID: "u-alice", Cron: true}}
+	f.r = newCronSweepReconciler(nil, &fakeCronRepo{}, f.alice).
+		WithPackages(f.pkgs).
+		WithAccountContainments(&releasedConts{*f.conts}).
+		WithBackgroundWorkers(f.repo, nil)
+	f.r.agent = f.ag
+	f.tick()
+	if n := len(f.ag.of("worker.hold_all")); n != 0 {
+		t.Errorf("released account: %d hold_all calls, want 0", n)
+	}
+}

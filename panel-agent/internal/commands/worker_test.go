@@ -577,7 +577,7 @@ func TestWorkerVerbsRegistered(t *testing.T) {
 	for _, c := range Default.Commands() {
 		have[c] = true
 	}
-	for _, c := range []string{"worker.apply", "worker.remove", "worker.restart", "worker.status", "worker.logs", "worker.list"} {
+	for _, c := range []string{"worker.apply", "worker.remove", "worker.restart", "worker.status", "worker.logs", "worker.list", "worker.hold_all"} {
 		if !have[c] {
 			t.Errorf("%s not registered", c)
 		}

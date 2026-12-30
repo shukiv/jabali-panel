@@ -50,4 +50,4 @@ A worker can't see the PHP socket directory (`/run/php`) or the system D-Bus soc
 
 ## Suspension and containment
 
-While the account is suspended, or contained with the cron effect, its workers do not run. Creating, enabling or restarting a worker is refused with a message saying why. When the suspension or containment is lifted, the workers that are enabled start again.
+While the account is suspended, or contained with the cron effect, its workers do not run. Suspending an account stops all its background workers at once; a worker that doesn't exit within 10 seconds is stopped forcibly. Creating, enabling or restarting a worker is refused with a message saying why. When the suspension or containment is lifted, the workers that are enabled start again.

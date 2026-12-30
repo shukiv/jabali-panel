@@ -97,6 +97,13 @@ func (r *Reconciler) reconcileBackgroundWorkers(ctx context.Context) {
 			Held:       u.Suspended || cronHeld[userID],
 			AllowShell: cronops.ShellPolicy(ctx, r.users, r.packages, userID, false).ShellScripts,
 		}
+		// Stop every worker of a held account at once, before the rows: a
+		// release since the read above is re-checked under the account lock.
+		if st.Held {
+			if err := workerops.HoldAllIfHeld(ctx, d, userID, username); err != nil {
+				r.log.Warn("reconcile: background workers: stopping all of a held account's workers failed", "user_id", userID, "err", err)
+			}
+		}
 		for _, w := range userRows {
 			// A failed list leaves "is it on the host" unknown: only a change
 			// in the params sends then.
