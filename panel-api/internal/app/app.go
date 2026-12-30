@@ -2192,6 +2192,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Settings:  deps.ServerSettings,
 				Agent:     deps.Agent,
 				Users:     deps.Users,
+				// Containments: an account under security containment can't
+				// receive an import.
+				Containments: deps.AccountContainments,
 			})
 			// GH #647/#648: tenant owner-scoped WordPress self-migration.
 			if deps.Domains != nil && deps.Users != nil && deps.Agent != nil {

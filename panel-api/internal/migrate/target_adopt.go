@@ -1,18 +1,54 @@
 package migrate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
-// ErrTargetIsAdmin and ErrTargetSuspended are why an existing account cannot
-// receive an import.
+// ErrTargetIsAdmin, ErrTargetSuspended and ErrTargetContained are why an
+// existing account cannot receive an import. ErrTargetContainmentUnreadable
+// means the containment could not be read, so nothing is imported.
 var (
 	ErrTargetIsAdmin   = errors.New("a panel administrator account can't receive a migration")
 	ErrTargetSuspended = errors.New("target account is suspended")
+	ErrTargetContained = errors.New("the account is under security containment; release the containment before importing into it")
+
+	ErrTargetContainmentUnreadable = errors.New("could not read the account's security containment")
 )
+
+// ContainmentGetter reads an account's security containment row.
+type ContainmentGetter interface {
+	Get(ctx context.Context, userID string) (*models.AccountContainment, error)
+}
+
+// CheckImportTarget is ImportableTarget plus the containment rule: an account
+// under security containment (a row with any effect) can't receive an import
+// either. It fails closed: with no getter, or when the row can't be read, the
+// import is refused. The containment is read only once the account itself
+// passed ImportableTarget.
+func CheckImportTarget(ctx context.Context, conts ContainmentGetter, u *models.User) error {
+	if err := ImportableTarget(u); err != nil {
+		return err
+	}
+	if conts == nil {
+		return fmt.Errorf("no containment source to check account %s: %w", u.ID, ErrTargetContainmentUnreadable)
+	}
+	row, err := conts.Get(ctx, u.ID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("read containment of account %s: %w: %w", u.ID, ErrTargetContainmentUnreadable, err)
+	}
+	if row != nil {
+		return ErrTargetContained
+	}
+	return nil
+}
 
 // ImportableTarget reports whether an existing account may receive an import:
 // not a panel administrator (they host no sites) and not suspended. It holds
