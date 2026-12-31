@@ -16254,7 +16254,7 @@ install_notify_template() {
 # STALWART_VERSION is the single pin for the Stalwart Mail server binary,
 # consumed by both install_stalwart (fresh install) and upgrade_stalwart_binary
 # (the jabali update path). Bump here + install/stalwart.sha256 together.
-STALWART_VERSION="1.3.2"
+STALWART_VERSION="1.4.0"
 
 # Stalwart 1.0 cannot open a 0.16 data store: a 0.16 host moves to 1.0 by
 # copying its data with Stalwart's migration tool (migrate_stalwart_to_v1),

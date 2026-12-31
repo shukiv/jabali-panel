@@ -1,6 +1,6 @@
-# Stalwart Mail Server v1.3.2 SHA-256 checksum for stalwart-x86_64-unknown-linux-gnu.tar.gz
-# Source: https://github.com/stalwartlabs/stalwart/releases/tag/v1.3.2
-# Captured 2026-12-22 from the GitHub release artifact; matches the digest
+# Stalwart Mail Server v1.4.0 SHA-256 checksum for stalwart-x86_64-unknown-linux-gnu.tar.gz
+# Source: https://github.com/stalwartlabs/stalwart/releases/tag/v1.4.0
+# Captured 2026-12-31 from the GitHub release artifact; matches the digest
 # GitHub publishes for the asset.
 #
 # 1.0 cannot open a 0.16 data store: a 0.16 host reaches 1.0 through
@@ -12,4 +12,4 @@
 #   curl -sSL https://github.com/stalwartlabs/stalwart/releases/download/v<x.y.z>/stalwart-x86_64-unknown-linux-gnu.tar.gz | sha256sum
 # install.sh `_die`s if the placeholder PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY
 # survives — matches the DokuWiki/MediaWiki tarball precedent.
-93f67daa04f446db3ed077549e116f0aa8cd25e23fc8d26616fcfcdc5c56aa45  stalwart-x86_64-unknown-linux-gnu.tar.gz
+e58c4731a9825bb2e0d0a63108c055cc809d8130558592602ff8068750027f52  stalwart-x86_64-unknown-linux-gnu.tar.gz
