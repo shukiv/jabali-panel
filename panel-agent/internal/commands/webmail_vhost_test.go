@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -150,25 +151,9 @@ func TestWebmailVhostApply_WritesAndReloads(t *testing.T) {
 // TestWebmailVhostApply_EmitsCalDAVCardDAVLocations pins the GH #1039
 // follow-up: the mail vhost must route the CalDAV/CardDAV autodiscovery
 // endpoints + collections to Stalwart (8446) so Thunderbird / Apple Mail
-// can auto-mount calendars and address books. It must NOT expose the
-// WebDAV file-storage (/dav/file) or principals (/dav/pal) namespaces.
+// can auto-mount calendars and address books.
 func TestWebmailVhostApply_EmitsCalDAVCardDAVLocations(t *testing.T) {
-	avail, _ := wireMailVhostPaths(t)
-	wireNginxReload(t)
-
-	params, _ := json.Marshal(webmailVhostApplyParams{
-		DomainName:  "example.com",
-		SSLCertPath: "/etc/letsencrypt/live/example.com/fullchain.pem",
-		SSLKeyPath:  "/etc/letsencrypt/live/example.com/privkey.pem",
-	})
-	if _, err := webmailVhostApplyHandler(context.Background(), params); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(avail, "example.com-mail.conf"))
-	if err != nil {
-		t.Fatalf("read vhost: %v", err)
-	}
-	s := string(b)
+	s := renderMailVhost(t, webmailVhostApplyParams{})
 
 	for _, want := range []string{
 		"location = /.well-known/caldav {",
@@ -180,13 +165,132 @@ func TestWebmailVhostApply_EmitsCalDAVCardDAVLocations(t *testing.T) {
 			t.Errorf("vhost missing DAV location %q:\n%s", want, s)
 		}
 	}
-	// Security: the file-storage and principals namespaces must NOT be
-	// proxied on the mail vhost (match the location block, not the
-	// explanatory comment that names the paths).
-	for _, forbidden := range []string{"location /dav/file", "location /dav/pal"} {
-		if strings.Contains(s, forbidden) {
-			t.Errorf("vhost must not expose %q on the mail host:\n%s", forbidden, s)
+}
+
+const namedPrincipalLocation = `~ ^/dav/pal/[^/_][^/]*/?$ {`
+
+func TestMailVhost_DAVPrincipalLocations(t *testing.T) {
+	conf := renderMailVhost(t, webmailVhostApplyParams{})
+	t.Run("deny by default", func(t *testing.T) {
+		block := locationBlock(t, conf, "/dav/pal {")
+		if !strings.Contains(block, "/dav/pal {\n    return 403;") || strings.Contains(block, "proxy_pass") {
+			t.Errorf("expected a 403 without proxying:\n%s", block)
 		}
+	})
+	t.Run("read named principal", func(t *testing.T) {
+		block, _, ok := strings.Cut(locationBlock(t, conf, namedPrincipalLocation), "\n  }")
+		if !ok {
+			t.Fatal("unterminated named principal location")
+		}
+		for _, want := range []string{
+			"limit_except PROPFIND OPTIONS { deny all; }",
+			"proxy_pass http://127.0.0.1:8446;",
+		} {
+			if !strings.Contains(block, want) {
+				t.Errorf("principal location lacks %q:\n%s", want, block)
+			}
+		}
+	})
+	t.Run("only one principal proxy and no file storage", func(t *testing.T) {
+		var proxies []string
+		for _, loc := range nginxLocationRe.Split(nginxCommentRe.ReplaceAllString(conf, ""), -1) {
+			head, _, _ := strings.Cut(strings.TrimSpace(loc), "\n")
+			if strings.Contains(head, "/dav/file") {
+				t.Errorf("mail host exposes file storage in %q", head)
+			}
+			if strings.Contains(head, "/dav/pal") && strings.Contains(loc, "proxy_pass") {
+				proxies = append(proxies, head)
+			}
+		}
+		if len(proxies) != 1 || proxies[0] != namedPrincipalLocation {
+			t.Errorf("principal proxies = %q, want only %q", proxies, namedPrincipalLocation)
+		}
+	})
+}
+
+func TestMailVhost_DAVPrincipalPaths(t *testing.T) {
+	conf := renderMailVhost(t, webmailVhostApplyParams{})
+	line := regexp.MustCompile(`(?m)^\s*location ~ (\S*/dav/pal\S*) \{$`).FindStringSubmatch(conf)
+	if line == nil {
+		t.Fatal("no /dav/pal regex location in rendered mail vhost")
+	}
+	pattern, err := regexp.Compile(line[1])
+	if err != nil {
+		t.Fatalf("compile principal pattern %q: %v", line[1], err)
+	}
+	for path, want := range map[string]bool{
+		"/dav/pal/alice/":            true,
+		"/dav/pal/alice@example.com": true,
+		"/dav/pal/":                  false,
+		"/dav/pal":                   false,
+		"/dav/pal/_1/":               false,
+		"/dav/pal/_12":               false,
+		"/dav/pal/alice/x":           false,
+		"/dav/pal//":                 false,
+	} {
+		if got := pattern.MatchString(path); got != want {
+			t.Errorf("principal pattern matches %q = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// TestMailVhost_DAVPrincipalRawURI pins the raw-URI check in the named
+// principal location. nginx matches the location against the normalized
+// path, but proxy_pass (no URI part) forwards the raw request URI, so a raw
+// /dav/pal/_1/../alice would match as /dav/pal/alice and reach the mail
+// server as written. The pattern is taken from the rendered vhost.
+func TestMailVhost_DAVPrincipalRawURI(t *testing.T) {
+	conf := renderMailVhost(t, webmailVhostApplyParams{})
+	m := regexp.MustCompile(`if \(\$request_uri !~ "([^"]+)"\) \{\n\s*return 403;`).FindStringSubmatch(conf)
+	if m == nil {
+		t.Fatal("named principal location has no raw request URI check")
+	}
+	block := locationBlock(t, conf, namedPrincipalLocation)
+	if strings.Index(block, "$request_uri") > strings.Index(block, "proxy_pass") {
+		t.Error("the raw request URI check must come before proxy_pass")
+	}
+	pattern, err := regexp.Compile(m[1])
+	if err != nil {
+		t.Fatalf("compile raw URI pattern %q: %v", m[1], err)
+	}
+	for raw, want := range map[string]bool{
+		"/dav/pal/alice/":               true,
+		"/dav/pal/alice":                true,
+		"/dav/pal/alice%40example.com/": true,
+		"/dav/pal/alice@example.com/":   true,
+		"/dav/pal/alice?/_1":            false,
+		"/dav/pal/alice?x":              false,
+		"/dav/pal/alice/?x=1":           false,
+		"/dav/pal/_1/../alice":          false,
+		"/dav/pal/./alice":              false,
+		"/dav/pal/../pal/alice":         false,
+		"/dav/pal/%5F1/":                false,
+		"/dav/pal/%2E%2E/alice":         false,
+		"/dav/pal/alice/../_1":          false,
+		"/dav/pal//alice":               false,
+		"//dav/pal/alice/":              false,
+		"/dav/pal/alice/x":              false,
+	} {
+		if got := pattern.MatchString(raw); got != want {
+			t.Errorf("raw URI %q allowed = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestMailVhost_DAVMatchesInstallTemplate(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRootT(t), "install", "nginx", "jabali-mail-vhost.conf.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The install template's placeholders are all outside the DAV locations.
+	dav := regexp.MustCompile(`(?s)location = /\.well-known/caldav \{.*?location ` + regexp.QuoteMeta(namedPrincipalLocation) + `.*?\n  }`)
+	got := dav.FindString(renderMailVhost(t, webmailVhostApplyParams{}))
+	want := dav.FindString(string(b))
+	if got == "" || want == "" {
+		t.Fatalf("missing DAV block through named principal (renderer found: %t, install template found: %t)", got != "", want != "")
+	}
+	if got != want {
+		t.Errorf("DAV locations differ:\nrendered:\n%s\ninstall template:\n%s", got, want)
 	}
 }
 

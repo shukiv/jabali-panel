@@ -120,8 +120,8 @@ func TestMailVhost_ExchangeOn_RoutesToStalwart(t *testing.T) {
 			if strings.Contains(conf, "location = /autodiscover/") || strings.Contains(conf, "location = /Autodiscover/") {
 				t.Error("panel-api's exact autodiscover locations are still rendered")
 			}
-			// The 6 JMAP/DAV locations, plus Exchange and autodiscover.
-			assertStalwartXFF(t, tc.name, conf, 8)
+			// The 7 JMAP/DAV locations, plus Exchange and autodiscover.
+			assertStalwartXFF(t, tc.name, conf, 9)
 		})
 	}
 }
