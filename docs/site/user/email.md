@@ -94,10 +94,10 @@ Major mail clients can configure your account automatically:
 
 ## Calendar and contacts
 
-Each mailbox has a calendar (CalDAV) and contacts (CardDAV). Apps that look
-them up, such as Thunderbird and DAVx⁵, find them on their own: add the
-account with the full email address and the mailbox password, and the app
-offers the calendars and address books too. They use the domain's
+Each mailbox has a calendar (CalDAV) and contacts (CardDAV). When you add
+the account with your full email address and mailbox password, Thunderbird,
+DAVx⁵ and other DAV clients find your address books as well as your
+calendars on the mail host. They use the domain's
 `_caldavs._tcp` and `_carddavs._tcp` DNS records, which point at
 `mail.<domain>`.
 

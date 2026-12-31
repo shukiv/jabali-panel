@@ -144,9 +144,9 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   # SRV records already point clients at mail.<domain>:443, and
   # /.well-known/caldav|carddav 307-redirect (relative) to /dav/cal|
   # /dav/card — so this last hop lets Thunderbird / Apple Mail discover
-  # and mount calendars + address books. Scoped to cal + card ONLY:
-  # /dav/file (WebDAV file storage) and /dav/pal (principals) are
-  # deliberately NOT exposed on the mail vhost. The inherited sub_filter
+  # and mount calendars + address books. Pass /dav/cal and /dav/card in
+  # full. Clients can read a single named principal as described below.
+  # /dav/file (WebDAV file storage) is not exposed. The inherited sub_filter
   # is a no-op here — sub_filter_types is application/json while DAV
   # responses are application/xml — so it never rewrites DAV bodies.
   location = /.well-known/caldav {
@@ -178,6 +178,29 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
     client_max_body_size 50m;
+  }
+  # A DAV client reads the account's own principal (/dav/pal/<name>/) to find
+  # its calendar and address book homes. Only one named principal, read-only:
+  # the collection root, the numeric /dav/pal/_N/ form, deeper paths, dot
+  # segments in the raw URI and every REPORT (principal search / match) are
+  # refused here.
+  location /dav/pal {
+    return 403;
+  }
+  location ~ ^/dav/pal/[^/_][^/]*/?$ {
+    limit_except PROPFIND OPTIONS { deny all; }
+    # nginx matched the normalized path above, but proxy_pass sends the raw
+    # request URI: refuse a raw URI that is not the same single segment
+    # (dot segments, doubled or encoded leading characters, any query).
+    if ($request_uri !~ "^/dav/pal/[^/_%?.][^/?]*/?$") {
+      return 403;
+    }
+    proxy_pass http://127.0.0.1:8446;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
+    proxy_set_header Accept-Encoding "";
+    proxy_http_version 1.1;
+    client_max_body_size 1m;
   }
 {{ if .Exchange }}
   # Exchange (Server Settings -> Mail, off by default): Outlook's MAPI over

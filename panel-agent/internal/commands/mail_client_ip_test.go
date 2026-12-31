@@ -69,8 +69,8 @@ func TestMailVhost_EveryStalwartLocationOverwritesXFF(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// /jmap, /.well-known/jmap, the two DAV well-knowns, /dav/cal, /dav/card.
-			assertStalwartXFF(t, tc.name, string(b), 6)
+			// Two JMAP routes, two DAV well-knowns, /dav/cal, /dav/card and the named principal.
+			assertStalwartXFF(t, tc.name, string(b), 7)
 		})
 	}
 }
@@ -82,7 +82,7 @@ func TestMailVhostReferenceTemplate_OverwritesXFF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertStalwartXFF(t, "jabali-mail-vhost.conf.tmpl", string(b), 6)
+	assertStalwartXFF(t, "jabali-mail-vhost.conf.tmpl", string(b), 7)
 }
 
 // bulwarkXFFRe is the X-Forwarded-For line Bulwark's location may carry: the
