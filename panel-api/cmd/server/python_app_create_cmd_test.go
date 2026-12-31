@@ -81,3 +81,18 @@ func TestValidateCLIAppRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonAppCreateCmd_RejectsFolderBaseURI(t *testing.T) {
+	cmd := newPythonAppCreateCmd()
+	for flag, v := range map[string]string{
+		"name": "api", "python-version": "3.12", "entrypoint": "app:app", "base-uri": "/home/u",
+	} {
+		if err := cmd.Flags().Set(flag, v); err != nil {
+			t.Fatalf("set --%s: %v", flag, err)
+		}
+	}
+	const want = `invalid --base-uri "/home/u": URL path is the web address where the app answers, like / or /app, not a folder. Put the folder in App directory.`
+	if err := cmd.RunE(cmd, nil); err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
