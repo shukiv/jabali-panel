@@ -135,7 +135,13 @@ and 26 (see **Node.js versions** below).
 In the panel, a user creates one on the Python Apps page with **Create app**.
 The page is named for the runtimes that are on: **Python Apps**, **Node.js
 Apps**, or **Python & Node.js Apps**. With both on, the dialog has a
-**Runtime** choice, Python by default. A Node.js app's **Environment** editor
+**Runtime** choice, Python by default. For either runtime, **URL path** is the
+web address where the app answers (`/` for the whole site or `/app` for
+`example.com/app`), not the folder you enter in **App directory**.
+**Details** in an app's menu shows, read-only, what the app was created with:
+its URL path, app directory, runtime and version, type, entry point, port,
+static and media folders, status, last error and creation date.
+A Node.js app's **Environment** editor
 refuses `PORT` and `HOST`.
 
 - **App type.** `node` runs `node <entrypoint>`, a `.js`, `.mjs` or `.cjs`

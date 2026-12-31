@@ -109,6 +109,23 @@ var (
 	staticRootRe = regexp.MustCompile(`^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`)
 )
 
+// ValidAppBaseURI checks the URL path where a Python or Node.js app answers.
+func ValidAppBaseURI(s string) error {
+	const invalid = "URL path must be a web path like / or /app."
+	if !baseURIRe.MatchString(s) || strings.Contains(s, "//") {
+		return errors.New(invalid)
+	}
+	for segment := range strings.SplitSeq(s, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New(invalid)
+		}
+	}
+	if s == "/home" || strings.HasPrefix(s, "/home/") {
+		return errors.New("URL path is the web address where the app answers, like / or /app, not a folder. Put the folder in App directory.")
+	}
+	return nil
+}
+
 // validateAssetSplit checks an optional URL->dir asset mapping (GH #878). Both
 // fields come together. The rendered location is base_uri+url and the alias
 // app_root/root/ — the whitelists guarantee neither can escape the app tree or
@@ -259,6 +276,13 @@ func (h *pythonAppHandler) create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_runtime", "detail": "runtime must be python or node"})
 		return
 	}
+	if req.BaseURI == "" {
+		req.BaseURI = "/"
+	}
+	if err := ValidAppBaseURI(req.BaseURI); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_base_uri", "detail": err.Error()})
+		return
+	}
 	if req.Runtime == appRuntimeNode {
 		if code, detail := normalizeNodeCreate(&req); code != "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": detail})
@@ -303,9 +327,6 @@ func (h *pythonAppHandler) create(c *gin.Context) {
 	if req.AppType == "" {
 		req.AppType = "wsgi"
 	}
-	if req.BaseURI == "" {
-		req.BaseURI = "/"
-	}
 	if req.Runtime == appRuntimePython {
 		if code, detail, extra := h.validatePythonCreate(c.Request.Context(), &req, fw); code != "" {
 			body := gin.H{"error": code}
@@ -318,10 +339,6 @@ func (h *pythonAppHandler) create(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, body)
 			return
 		}
-	}
-	if !baseURIRe.MatchString(req.BaseURI) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_base_uri"})
-		return
 	}
 	if code := reservedNodeEnv(req.Runtime, req.Env); code != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": code, "detail": "PORT and HOST are set by the panel for a Node.js app"})

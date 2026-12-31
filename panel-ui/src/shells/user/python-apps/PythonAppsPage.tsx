@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import {
   App,
   Button,
+  Descriptions,
   Form,
   Input,
   Modal,
@@ -19,8 +20,9 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { CodeOutlined, PlusOutlined, ReloadOutlined, PauseCircleOutlined, FileTextOutlined, DeleteOutlined, SettingOutlined, FolderOpenOutlined, ToolOutlined } from "@icons";
+import { CodeOutlined, PlusOutlined, ReloadOutlined, PauseCircleOutlined, FileTextOutlined, DeleteOutlined, SettingOutlined, FolderOpenOutlined, InfoCircleOutlined, ToolOutlined } from "@icons";
 import { RowActions } from "../../../components/RowActions";
+import { Timestamp } from "../../../components/Timestamp";
 import { PythonAppEnvDrawer } from "./PythonAppEnvDrawer";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -71,6 +73,70 @@ const NODE_APP_TYPES = [
   { value: "node", label: "node <script>" },
   { value: "npm", label: "npm run <script>" },
 ];
+
+function statusTag(status: string) {
+  return <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>;
+}
+
+function AppDetails({ app, domain, onClose }: { app: PythonApp; domain: string; onClose: () => void }) {
+  const { t } = useTranslation();
+  const entryLabel = app.runtime === "python"
+    ? t("pythonappspage.entry_point")
+    : app.app_type === "npm"
+      ? t("pythonappspage.npm_script")
+      : t("pythonappspage.entrypoint");
+  const mapping = (url?: string, root?: string) =>
+    url && root ? (
+      <>
+        <Typography.Text code copyable>{url}</Typography.Text>
+        {" → "}
+        <Typography.Text code copyable>{root}</Typography.Text>
+      </>
+    ) : t("pythonappspage.not_set");
+
+  return (
+    <Modal
+      open
+      title={t("pythonappspage.details")}
+      onCancel={onClose}
+      footer={<Button onClick={onClose}>{t("pythonappspage.close")}</Button>}
+    >
+      <Descriptions column={1} bordered size="small">
+        <Descriptions.Item label={t("pythonappspage.name")}>{app.name}</Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.domain")}>{domain}</Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.url_path")}>
+          <Typography.Text code copyable>{app.base_uri}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.app_directory")}>
+          <Typography.Text code copyable>{app.app_root}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.runtime")}>
+          {app.runtime === "node" ? "Node.js" : "Python"} {app.python_version}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.type")}>{app.app_type.toUpperCase()}</Descriptions.Item>
+        <Descriptions.Item label={entryLabel}>
+          {app.app_type === "node" ? <Typography.Text code copyable>{app.entrypoint}</Typography.Text> : app.entrypoint}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.port")}>{app.loopback_port ?? "—"}</Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.static_files")}>
+          {mapping(app.static_url, app.static_root)}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.media_files")}>
+          {mapping(app.media_url, app.media_root)}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("pythonappspage.status")}>{statusTag(app.status)}</Descriptions.Item>
+        {app.last_error && (
+          <Descriptions.Item label={t("pythonappspage.last_error")}>
+            <Typography.Text type="danger">{app.last_error}</Typography.Text>
+          </Descriptions.Item>
+        )}
+        <Descriptions.Item label={t("pythonappspage.created")}>
+          <Timestamp value={app.created_at} />
+        </Descriptions.Item>
+      </Descriptions>
+    </Modal>
+  );
+}
 
 export function PythonAppsPage() {
   const { t } = useTranslation();
@@ -200,6 +266,7 @@ export function PythonAppsPage() {
       form.setFieldValue("python_version", def);
     }
   }, [createOpen, runtime, pyVersions.data, createVersionOptions, form]);
+  const [detailsApp, setDetailsApp] = useState<PythonApp | null>(null);
   const [logsApp, setLogsApp] = useState<PythonApp | null>(null);
   const [logsText, setLogsText] = useState("");
   const [envApp, setEnvApp] = useState<PythonApp | null>(null);
@@ -324,7 +391,7 @@ export function PythonAppsPage() {
         <Table.Column<PythonApp>
           title={t("pythonappspage.status")}
           render={(_, r) => {
-            const tag = <Tag color={STATUS_COLOR[r.status] ?? "default"}>{r.status}</Tag>;
+            const tag = statusTag(r.status);
             // GH #357: a failed app used to show just "failed" with no reason
             // ("nothing in logs") — surface last_error on hover, like Docker apps.
             return r.status === "failed" && r.last_error ? (
@@ -340,6 +407,7 @@ export function PythonAppsPage() {
           render={(_, r) => (
             <RowActions
               actions={[
+                { key: "details", label: t("pythonappspage.details"), icon: <InfoCircleOutlined />, onClick: () => setDetailsApp(r) },
                 { key: "restart", label: "Restart", icon: <ReloadOutlined />, onClick: () => void doControl(r.id, "restart") },
                 {
                   key: "rebuild",
@@ -430,6 +498,14 @@ export function PythonAppsPage() {
         ]}
       />
 
+      {detailsApp && (
+        <AppDetails
+          app={detailsApp}
+          domain={domainName.get(detailsApp.domain_id) ?? "—"}
+          onClose={() => setDetailsApp(null)}
+        />
+      )}
+
       <Modal
         title={
           installFw
@@ -469,7 +545,27 @@ export function PythonAppsPage() {
               placeholder={t("pythonappspage.select_a_domain")}
             />
           </Form.Item>
-          <Form.Item name="base_uri" label={t("pythonappspage.mount_path")} tooltip="'/' for the whole domain, or '/app' for a sub-path">
+          <Form.Item
+            name="base_uri"
+            label={t("pythonappspage.mount_path")}
+            tooltip={t("pythonappspage.mount_path_help")}
+            rules={[{
+              // Mirror ValidAppBaseURI in the API.
+              validator: async (_, value?: string) => {
+                if (!value) return;
+                if (
+                  !/^\/[A-Za-z0-9._/-]*$/.test(value) ||
+                  value.includes("//") ||
+                  value.split("/").some((part) => part === "." || part === "..")
+                ) {
+                  throw new Error(t("pythonappspage.mount_path_invalid"));
+                }
+                if (value === "/home" || value.startsWith("/home/")) {
+                  throw new Error(t("pythonappspage.mount_path_not_folder"));
+                }
+              },
+            }]}
+          >
             <Input placeholder="/" />
           </Form.Item>
           <Space style={{ width: "100%" }} size="middle">
@@ -522,7 +618,7 @@ export function PythonAppsPage() {
             <Form.Item
               key="npm-script"
               name="entrypoint"
-              label="npm script"
+              label={t("pythonappspage.npm_script")}
               tooltip="A script in package.json, run as npm run <script>. Empty runs start."
               rules={[{ pattern: npmScriptRe, message: "Expected a package.json script name, like start" }]}
             >

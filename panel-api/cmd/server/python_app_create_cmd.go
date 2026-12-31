@@ -19,6 +19,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/api"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/containops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nginxrules"
@@ -41,7 +42,6 @@ func loadPyFrameworkCatalogCLI() *pyframeworks.Catalog {
 
 // Validation regexes mirror api/python_apps.go.
 var (
-	cliBaseURIRe    = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
 	cliPyVersionRe  = regexp.MustCompile(`^3\.(?:[0-9]|1[0-9])$`)
 	cliEntrypointRe = regexp.MustCompile(`^[A-Za-z0-9_.]+:[A-Za-z0-9_]+$`)
 	// Node.js apps (ADR-0175).
@@ -126,6 +126,12 @@ func newPythonAppCreateCmd() *cobra.Command {
 			if name == "" {
 				return fmt.Errorf("--name is required")
 			}
+			if baseURI == "" {
+				baseURI = "/"
+			}
+			if err := api.ValidAppBaseURI(baseURI); err != nil {
+				return fmt.Errorf("invalid --base-uri %q: %w", baseURI, err)
+			}
 			switch runtime {
 			case "python":
 			case "node":
@@ -173,9 +179,6 @@ func newPythonAppCreateCmd() *cobra.Command {
 			if appType == "" {
 				appType = "wsgi"
 			}
-			if baseURI == "" {
-				baseURI = "/"
-			}
 			if runtime == "python" {
 				if !cliPyVersionRe.MatchString(pyVersion) {
 					return fmt.Errorf("invalid --python-version %q (e.g. 3.11, 3.12)", pyVersion)
@@ -190,9 +193,6 @@ func newPythonAppCreateCmd() *cobra.Command {
 				if !cliEntrypointRe.MatchString(entry) {
 					return fmt.Errorf("invalid --entrypoint %q (expected module:callable)", entry)
 				}
-			}
-			if !cliBaseURIRe.MatchString(baseURI) {
-				return fmt.Errorf("invalid --base-uri %q", baseURI)
 			}
 			if appRoot == "" {
 				return fmt.Errorf("--app-root is required")
@@ -308,7 +308,7 @@ func newPythonAppCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&entry, "entrypoint", "", "module:callable, e.g. myapp.wsgi:application (required unless --framework); for --runtime node: a script like server.js, or with --app-type npm a package.json script (default start)")
 	cmd.Flags().StringVar(&framework, "framework", "", "marketplace slug (e.g. django, flask, fastapi); derives app-type/entrypoint and scaffolds the starter")
 	cmd.Flags().StringVar(&appRoot, "app-root", "", "app root under the owner's home, e.g. domains/example.com/app (required; the home itself is not writable)")
-	cmd.Flags().StringVar(&baseURI, "base-uri", "/", "mount path on the domain")
+	cmd.Flags().StringVar(&baseURI, "base-uri", "/", "URL path on the domain where the app answers; not a folder")
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "KEY=VALUE (repeatable)")
 	return cmd
 }
