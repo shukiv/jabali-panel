@@ -14,6 +14,9 @@ There are two models, chosen per account (`ftp_accounts.isolated`):
   uid**. POSIX ACLs (access and default) give both the account and the tenant
   `rwX` on the selected tree, so the tenant can still manage those files.
   Disk use counts against the account's own per-uid quota (`quota_mb`).
+  Deleting the tenant account also removes `/var/lib/jabali-ftp-jails/<tenant>`
+  if it is empty. If a sub-account jail remains because teardown failed,
+  the agent leaves the folder in place and logs a warning.
 - **Same-uid alias (legacy).** The fallback where quota is not available,
   or when the Isolated toggle is turned off at create time. A second
   passwd entry sharing the tenant's uid (`useradd --non-unique`), chrooted

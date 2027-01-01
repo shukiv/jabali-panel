@@ -233,6 +233,10 @@ func TestUserDeleteHandler_Integration(t *testing.T) {
 	require.NoError(t, os.WriteFile(workerUnit, []byte("[Service]\nUser="+name+"\nExecStart=/bin/true\n"), 0o644))
 	require.NoError(t, os.MkdirAll(malDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(malDir, "plan.json"), []byte("{}"), 0o600))
+	jailRoot := t.TempDir()
+	t.Setenv("JABALI_FTP_JAIL_ROOT", jailRoot)
+	jailDir := filepath.Join(jailRoot, name)
+	require.NoError(t, os.Mkdir(jailDir, 0o711))
 
 	params, err := json.Marshal(userDeleteParams{Username: name, RemoveHome: true, ExpectedUID: &uid})
 	require.NoError(t, err)
@@ -245,6 +249,7 @@ func TestUserDeleteHandler_Integration(t *testing.T) {
 	assert.NoFileExists(t, cronUnit)
 	assert.NoFileExists(t, workerUnit)
 	assert.NoDirExists(t, malDir)
+	assert.NoDirExists(t, jailDir)
 
 	// The same name again starts clean.
 	createAccount()
@@ -338,4 +343,94 @@ func TestMalRestoreRemoveUserDir_RefusesEmptyName(t *testing.T) {
 	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
 		t.Error("the root itself must not be removed for an empty name")
 	}
+}
+
+func setupFtpJailRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "jails")
+	t.Setenv("JABALI_FTP_JAIL_ROOT", root)
+	require.NoError(t, os.MkdirAll(root, 0o711))
+	return root
+}
+
+func TestFtpJailRemoveTenantDir_RemovesEmptyFolder(t *testing.T) {
+	dir := filepath.Join(setupFtpJailRoot(t), "alice")
+	require.NoError(t, os.Mkdir(dir, 0o711))
+
+	ftpJailRemoveTenantDir(context.Background(), "alice")
+
+	_, err := os.Lstat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestFtpJailRemoveTenantDir_KeepsFolderWithJailInside(t *testing.T) {
+	dir := filepath.Join(setupFtpJailRoot(t), "alice")
+	file := filepath.Join(dir, "sub1", "data", "file.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o711))
+	require.NoError(t, os.WriteFile(file, []byte("keep me"), 0o600))
+
+	ftpJailRemoveTenantDir(context.Background(), "alice")
+
+	require.DirExists(t, dir)
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "keep me", string(data))
+}
+
+func TestFtpJailRemoveTenantDir_LeavesSymlink(t *testing.T) {
+	root := setupFtpJailRoot(t)
+	outside := filepath.Join(filepath.Dir(root), "outside")
+	link := filepath.Join(root, "alice")
+	require.NoError(t, os.Mkdir(outside, 0o700))
+	require.NoError(t, os.Symlink(outside, link))
+
+	ftpJailRemoveTenantDir(context.Background(), "alice")
+
+	st, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.True(t, st.Mode()&os.ModeSymlink != 0)
+	assert.DirExists(t, outside)
+}
+
+func TestFtpJailRemoveTenantDir_LeavesRegularFile(t *testing.T) {
+	file := filepath.Join(setupFtpJailRoot(t), "alice")
+	require.NoError(t, os.WriteFile(file, []byte("keep me"), 0o600))
+
+	ftpJailRemoveTenantDir(context.Background(), "alice")
+
+	st, err := os.Lstat(file)
+	require.NoError(t, err)
+	assert.True(t, st.Mode().IsRegular())
+}
+
+func TestFtpJailRemoveTenantDir_RefusesBadNames(t *testing.T) {
+	root := setupFtpJailRoot(t)
+	dirs := []string{
+		filepath.Join(filepath.Dir(root), "sentinel"),
+		filepath.Join(root, "ok"),
+		filepath.Join(root, "a", "b"),
+		filepath.Join(root, "ALICE"),
+	}
+	for _, dir := range dirs {
+		require.NoError(t, os.MkdirAll(dir, 0o711))
+	}
+
+	for _, name := range []string{"", ".", "..", "../sentinel", "a/b", "ALICE"} {
+		ftpJailRemoveTenantDir(context.Background(), name)
+	}
+
+	assert.DirExists(t, root)
+	for _, dir := range dirs {
+		assert.DirExists(t, dir)
+	}
+}
+
+func TestFtpJailRemoveTenantDir_AbsentIsNoop(t *testing.T) {
+	root := setupFtpJailRoot(t)
+
+	ftpJailRemoveTenantDir(context.Background(), "alice")
+
+	assert.DirExists(t, root)
+	_, err := os.Lstat(filepath.Join(root, "alice"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
