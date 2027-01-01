@@ -6,6 +6,7 @@
 # 1.13 - 1.26.4 carry upstream security fixes in several releases (see the
 # "Security" sections of its changelog), among them sanitizing re-opened
 # drafts in 1.17.2. Bulwark 1.23.0 and later require Stalwart 1.0.3 or newer.
+# Until then, install_bulwark keeps the installed Bulwark version.
 # From 1.11.1 a
 # mailbox impersonation runs on an 8-hour app password Bulwark creates on the
 # mailbox, instead of carrying the Stalwart master password in the cookie.

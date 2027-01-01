@@ -19002,6 +19002,25 @@ _install_spam_rules() {
   _ok "Stalwart spam-filter rules v${version} pinned at $dst"
 }
 
+# Bulwark 1.23+ needs this Stalwart version on every login path.
+readonly BULWARK_MIN_STALWART_VERSION="1.0.3"
+
+_bulwark_stalwart_ready() {
+  local v
+  v="$(_stalwart_installed_version)"
+  if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    dpkg --compare-versions "$v" ge "$BULWARK_MIN_STALWART_VERSION"
+  elif [[ "$v" == absent || "$v" == unknown ]]; then
+    # Fresh installs get the pin before Bulwark. A 0.x store still needs migration.
+    case "$(_stalwart_store_major)" in
+      empty|1) return 0 ;;
+      *) return 1 ;;
+    esac
+  else
+    return 1
+  fi
+}
+
 install_bulwark() {
   local bulwark_version="1.26.4"
   local arch="linux-amd64"
@@ -19072,8 +19091,27 @@ install_bulwark() {
     _ok "Bulwark SESSION_SECRET already present"
   fi
 
-  # Idempotence: skip re-download if VERSION file already matches target.
   local version_file="/opt/jabali-webmail/VERSION"
+  # jabali update syncs Bulwark before migrating Stalwart, so the next update upgrades Bulwark.
+  if ! _bulwark_stalwart_ready; then
+    if [[ -f "$version_file" ]]; then
+      _warn "Keeping Bulwark $(<"$version_file"). Bulwark ${bulwark_version} needs Stalwart ${BULWARK_MIN_STALWART_VERSION} or newer." \
+        "The first jabali update after the mail migration upgrades Bulwark."
+      # Mirror the already-installed path, isolating _die so a deferred upgrade stays non-fatal.
+      (
+        _install_bulwark_systemd &&
+        _install_bulwark_env &&
+        _install_bulwark_libravatar_plugin &&
+        _install_bulwark_impersonate_secrets
+      ) || true
+    else
+      _warn "Bulwark not installed. It needs Stalwart ${BULWARK_MIN_STALWART_VERSION} or newer."
+    fi
+    [[ -n "$_bw_lockfd" ]] && exec {_bw_lockfd}>&- || true
+    return 0
+  fi
+
+  # Idempotence: skip re-download if VERSION file already matches target.
   if [[ -f "$version_file" ]] && [[ "$(cat "$version_file")" == "$bulwark_version" ]]; then
     _ok "Bulwark $bulwark_version already installed"
     _install_bulwark_systemd
