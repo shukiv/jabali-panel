@@ -2295,7 +2295,7 @@ fi
 	// retries, and makes this run exit non-zero.
 	if servicesRestarted {
 		if err := waitServicesActive(context.Background(), systemdUnitState,
-			[]string{"jabali-agent", "jabali-panel"}, 60*time.Second, 2*time.Second); err != nil {
+			[]string{"jabali-agent", "jabali-panel"}, 90*time.Second, 2*time.Second, 10*time.Second); err != nil {
 			fmt.Fprintf(os.Stderr, "\n✗ Update finished, but %v\n", err)
 			return err
 		}
