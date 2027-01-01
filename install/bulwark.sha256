@@ -1,11 +1,11 @@
-# Bulwark Webmail 1.22.1 standalone tarball SHA-256.
-# Source: https://github.com/bulwarkmail/webmail/releases/tag/1.22.1
-#   asset: bulwark-standalone-1.22.1-linux-amd64.tar.gz
-# Captured 2026-12-02 from the GitHub release artifact; matches the release's
+# Bulwark Webmail 1.26.4 standalone tarball SHA-256.
+# Source: https://github.com/bulwarkmail/webmail/releases/tag/1.26.4
+#   asset: bulwark-standalone-1.26.4-linux-amd64.tar.gz
+# Captured 2027-01-01 from the GitHub release artifact. Matches the release's
 # own .sha256 file and the digest GitHub publishes for the asset.
-# 1.13 - 1.22.1 carry upstream security fixes in several releases (see the
+# 1.13 - 1.26.4 carry upstream security fixes in several releases (see the
 # "Security" sections of its changelog), among them sanitizing re-opened
-# drafts in 1.17.2. 1.18.0 and later work with Stalwart 0.16 and 1.0.
+# drafts in 1.17.2. Bulwark 1.23.0 and later require Stalwart 1.0.3 or newer.
 # From 1.11.1 a
 # mailbox impersonation runs on an 8-hour app password Bulwark creates on the
 # mailbox, instead of carrying the Stalwart master password in the cookie.
@@ -20,4 +20,4 @@
 #   curl -sSL https://github.com/bulwarkmail/webmail/releases/download/<v>/bulwark-standalone-<v>-linux-amd64.tar.gz | sha256sum
 # Paste the returned 64-char hex below. install.sh `_die`s if the
 # placeholder PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY survives.
-dae4486a14daab53853bda3060c73ed313f7c6b1fb3e7621ff0d5ad8f5514496
+732a06fd30d741aa721d44e11fc54d202b9f7fb05b8ef12be10d569b295e1b3a

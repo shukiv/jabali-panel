@@ -66,7 +66,7 @@ the string to bump it.
 | Stalwart mail server | `1.3.2` (0.16 hosts migrate from `0.16.27`) | `github.com/stalwartlabs/stalwart` release | SMTP + IMAP + JMAP per ADR-0041 |
 | Stalwart CLI | `2.0.2` | `github.com/stalwartlabs/cli` release | mail admin |
 | Stalwart spam-filter rules | version from upstream sha file | `github.com/stalwartlabs/spam-filter` | rule pack |
-| Bulwark webmail | `1.22.1` | `github.com/bulwarkmail/webmail` release | M6 webmail; per-mailbox SSO |
+| Bulwark webmail | `1.26.4` | `github.com/bulwarkmail/webmail` release | M6 webmail; per-mailbox SSO |
 
 ## Identity (M20)
 
