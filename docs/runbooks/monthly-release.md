@@ -64,14 +64,20 @@ the 2nd or 3rd is fine.
    tools/sign-release.sh release-<short_sha>
    ```
 
-   Download `jabali-release-<short_sha>.tar.gz` and `jabali-release.tar.gz`
-   again, each with its `.sha256` and `.minisig`. For each fresh download,
-   compare `sha256sum` with the first field of its `.sha256`. Verify each
-   `.minisig` with `minisign -V`, passing the `releaseSigningPublicKey` from
+   Stable servers check the new release with the key built into the release
+   they run now. Read `releaseSigningPublicKey` from
    [update_release_signature.go](../../panel-api/cmd/server/update_release_signature.go)
-   with `-P` and the tarball with `-m`.
-   Check that each trusted comment's `file:` names its own tarball.
-   Stop if any check fails.
+   at the current `stable` tag and at the cut. They must be identical. If
+   they differ, stop: a key change needs its own plan, because stable servers
+   would refuse the update.
+
+   On a machine other than the one that signed, download
+   `jabali-release-<short_sha>.tar.gz` and `jabali-release.tar.gz` again,
+   each with its `.sha256` and `.minisig`. For each fresh download, compare
+   `sha256sum` with the first field of its `.sha256`. Verify each `.minisig`
+   with `minisign -V`, passing that key with `-P` and the tarball with `-m`.
+   Check that each trusted comment names `release-<short_sha>` and, in
+   `file:`, its own tarball. Stop if any check fails.
 
 6. **Promote the tested commit** with the maintainer's go-ahead. Check the
    remote tag immediately.
