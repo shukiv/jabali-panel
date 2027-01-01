@@ -152,7 +152,9 @@ operators can recover via `jabali` CLI without losing in-flight state.
   from the panel)
 - DB-as-truth model: a 60s reconciler reads the panel DB and converges nginx
   vhosts, PHP pools, mailboxes, DKIM, DNS, SSL, mta-sts, and per-user limits
-- cPanel and WHM migrations (analyse → fix-perms → validate → restore) with
+- Migrations from cPanel, WHM, DirectAdmin, HestiaCP, Plesk, CloudPanel,
+  CyberPanel, Virtualmin and other Jabali servers, from a backup upload or a
+  live pull over SSH (analyse → fix-perms → validate → restore), with
   preserved MySQL users + password hashes
 - IMAP sync for migrating mail from external servers
 - Stalwart Mail Server with browser-trusted IMAPS/465/587 (LE cert pushed
@@ -175,13 +177,21 @@ operators can recover via `jabali` CLI without losing in-flight state.
   and per-database Download + Restore-from-file for MariaDB **and**
   PostgreSQL (chunked async upload; pgAdmin custom/tar formats accepted)
 - WordPress 1-click install / delete / clone (M10) — 15-app catalogue (M19)
-  incl. Moodle / Joomla / NextCloud / OpenCart / Mautic / Drupal
+  incl. Moodle / Joomla / NextCloud / OpenCart / Mautic / Drupal; WordPress
+  core file check, and repair from the official copies (admins)
 - Per-user resource limits: cgroups v2 slice drop-in, nginx limit_req,
   POSIX quota — admin toggleable, reconciler-converged
 - Integrated security suite: CrowdSec parsers + AppSec WAF + per-user
   egress firewall (nftables + cgroupv2-vmap) + ModSecurity replaced by
   CrowdSec AppSec (ADR-0060) + Linux Malware Detect with YARA-X
-  for malware detection + jabali quarantine + M14 notifications dispatch
+  for malware detection (real-time monitor on by default) + jabali
+  quarantine + M14 notifications dispatch
+- Malware response: restore infected files from a backup, contain an account
+  while it is cleaned (outbound network, cron and workers, mail, sites,
+  Docker apps, each its own effect), and a system audit trail (auditd)
+- Background workers: long-running account processes such as queue consumers
+  or bots, restarted on exit, inside the account's limits; per-package limit
+  (10 by default, up to 1,000), stopped while the account is suspended
 - CrowdSec 1.8 AppSec bot-detection challenge (default OFF; per-domain
   opt-in / opt-out; tenant self-service on own domains), step-up (MFA)
   auth for the admin File Manager + Root Terminal, and secret-rotation
@@ -210,7 +220,10 @@ operators can recover via `jabali` CLI without losing in-flight state.
 - IP address assignments (managed IP pool, per-domain bind)
 - Backups: account_full + system_backup, local + remote (SFTP/S3),
   schedules, encrypted destinations
-- Migrations (cPanel restore, WHM downloads, IMAP sync)
+- Migrations (cPanel, WHM, DirectAdmin, HestiaCP, Plesk, CloudPanel,
+  CyberPanel, Virtualmin, Jabali; backup upload or live pull; IMAP sync)
+- Resellers: own customers and hosting packages made from the packages an
+  admin allows them
 - Security: CrowdSec allowlists / alerts / console / captcha + UFW + AppSec
   geoblock + AppSec bot-detection (default OFF, per-domain scoped) + per-user
   egress firewall + malware quarantine + secret-rotation tooling
@@ -245,7 +258,9 @@ operators can recover via `jabali` CLI without losing in-flight state.
 - PHP settings per account + per-domain (OPcache/JIT, Xdebug, Composer,
   extra extensions, env vars)
 - SSL management (Let's Encrypt + custom certificates)
-- Cron jobs (systemd timers + allowlist: php / wp / python / node)
+- Cron jobs (root-owned systemd timers that run as the account inside its
+  sandbox; allowlist: php / wp / python / node)
+- Background workers (long-running processes, restarted on exit)
 - Backups + restore (account_full) + restore-from-upload
 - Tenant-owned notification channels (when enabled by the admin)
 - Logs, statistics, bandwidth usage (daily nginx-log sync)
