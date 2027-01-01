@@ -14,6 +14,7 @@ than ten minutes to remember how, it's runbook-worthy.
 | [per-user-slices.md](per-user-slices.md) | Per-user systemd slice hierarchy — what's captured (FPM, shells, panel cron jobs) vs. not (traditional crontabs), moving crontab lines into panel cron jobs, troubleshooting the FPM master + cutover rollback. |
 | [dns-secondary-nameserver.md](dns-secondary-nameserver.md) | Bringing up a secondary nameserver (ns2) — registrar needs two NS records with different IPs. |
 | [security-advisory.md](security-advisory.md) | Every server must act on a security fix within the hour: publish an advisory in the feed servers check hourly. |
+| [monthly-release.md](monthly-release.md) | Once a month: merge the catalog and dependency bumps, then test, sign and promote the cut from main. |
 | [hotfix-release.md](hotfix-release.md) | A fix must reach stable servers before the monthly promotion: hotfix branch, prebuilt release, promote, merge back, changelog entry. |
 | [host-tests.md](host-tests.md) | Before every move of `stable`: run the agent tests CI skips (real accounts, units, root) on a throwaway test server and read every FAIL. |
 | [m49-audit-log.md](m49-audit-log.md) | Audit-log integrity verify / a chain break, unsealed-backlog recovery, retention pruning, incident querying (M49 / ADR-0106). |
