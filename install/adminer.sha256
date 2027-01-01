@@ -1,7 +1,8 @@
-# Adminer 6.3.1 — served on the panel vhost behind jabali SSO with full
+# Adminer 6.3.4 — served on the panel vhost behind jabali SSO with full
 # database access, so a swapped file is arbitrary PHP running as www-data
 # with the operator's DB credentials. Pinned per the same rule as every other
 # third-party artifact here (wp-cli, phpMyAdmin, Stalwart, Kratos, Bulwark).
+# SHA-256 of the downloaded GitHub release asset matches its published digest.
 # Bump together with adminer_version in install.sh, then
 # `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture this.
-a9aed04e4e68c4e46283804a69ee70cad4fbf23203b46470b760868b2fd9bd76  adminer-6.3.1.php
+97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70  adminer-6.3.4.php
