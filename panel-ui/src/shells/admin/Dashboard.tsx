@@ -4,11 +4,12 @@
 // (Activity / Domains-Users-Databases / Hosting Packages / Backups / Alerts).
 // Deep host metrics stay on /jabali-admin/server-status (M31, ADR-0065); the
 // banner shows only the three meters an operator checks first.
-import { Col, Row } from "antd";
+import { useState } from "react";
+import { Button, Col, Row, Space } from "antd";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 
-import { AppstoreOutlined, GlobalOutlined, MailOutlined, TeamOutlined } from "@icons";
+import { AppstoreOutlined, CloseOutlined, GlobalOutlined, MailOutlined, TeamOutlined } from "@icons";
 
 import { apiClient } from "../../apiClient";
 import { StatCard } from "../../components/StatCard";
@@ -30,6 +31,47 @@ interface CountsResponse {
 
 const formatCount = (n: number | undefined) =>
   n == null ? "—" : n.toLocaleString();
+
+// shortcut: dismissal is per browser (localStorage), move to a user setting if asked.
+const STAR_DISMISSED_KEY = "jabali.starLinkDismissed";
+
+function StarLink() {
+  const { t } = useTranslation();
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem(STAR_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed) return null;
+
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(STAR_DISMISSED_KEY, "1");
+    } catch {
+      // With storage blocked the link stays hidden for this visit.
+    }
+  };
+
+  return (
+    <footer style={{ marginTop: 16, textAlign: "center", fontSize: 12 }}>
+      <Space size={4}>
+        <a href="https://github.com/shukiv/jabali-panel" target="_blank" rel="noopener noreferrer">
+          {t("dashboard.star_link.label")}
+        </a>
+        <Button
+          type="text"
+          size="small"
+          icon={<CloseOutlined />}
+          aria-label={t("dashboard.star_link.dismiss")}
+          onClick={dismiss}
+        />
+      </Space>
+    </footer>
+  );
+}
 
 export const Dashboard = () => {
   const { t } = useTranslation();
@@ -119,6 +161,7 @@ export const Dashboard = () => {
           <ServicesRail services={env ? env.services?.services ?? [] : undefined} />
         </Col>
       </Row>
+      <StarLink />
     </div>
   );
 };
