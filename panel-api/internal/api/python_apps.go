@@ -824,7 +824,8 @@ func (h *pythonAppHandler) putStatic(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_no_username"})
 			return
 		}
-		if !owner.IsAdmin && !models.AliasTargetInside(app.AppRoot, "/home/"+*owner.Username) {
+		// The app folder may be the home itself: its aliases are always "<folder>/<split>/", inside with a slash.
+		if !owner.IsAdmin && !models.PathUnder(app.AppRoot, "/home/"+*owner.Username) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "app_root_outside_home", "detail": "app directory must be under your home"})
 			return
 		}

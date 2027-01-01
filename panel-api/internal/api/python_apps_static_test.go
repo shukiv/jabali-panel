@@ -215,7 +215,8 @@ func TestPutStatic_AliasHome(t *testing.T) {
 		status int
 		target string
 	}{
-		{"/home/bob", 400, ""},
+		{"/home/bob", 200, "/home/bob/public/"},
+		{"/home/bob2", 400, ""},
 		{"/home/bob/", 200, "/home/bob/public/"},
 		{"/home/bob/x", 200, "/home/bob/x/public/"},
 	} {
