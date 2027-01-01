@@ -6,9 +6,9 @@
 # leaving root (cscli) + system users reachable.
 #
 # Asserts, source-level (no host mutation):
-#   1. the shipped nft ruleset blocks skuid>=1000 → 127.0.0.1/::1 :6060 and
-#      :6092 (v4+v6),
-#      via the idempotent add/flush idiom (a re-apply must not duplicate rules);
+#   1. the shipped nft ruleset blocks tenant access to internal services on
+#      every local address and to the panel on loopback, using add/flush so
+#      a re-apply does not duplicate rules;
 #   2. the load unit exists, applies the file, and has NO ConditionPathExists
 #      (skuid rule has no cgroup path → must load on every boot);
 #   3. install.sh defines ensure_crowdsec_diag_isolation and calls it from BOTH
@@ -25,28 +25,32 @@ fail=0
 nft=install/crowdsec/jabali-diag-loopback-isolation.nft
 unit=install/systemd/jabali-diag-loopback-isolation-load.service
 
-# --- 1. nft ruleset: uid-based CrowdSec diagnostics drops, v4 + v6, flush idiom ---
+# --- 1. nft ruleset: uid-based local service drops, v4 + v6, flush idiom ---
 if [[ ! -f "$nft" ]]; then
   echo "FAIL: missing nft ruleset $nft"; exit 1
 fi
-# GH #1229: the drop is now a port SET (includes 6060 and 6092) so opt-in SSH
-# forwarding can never tunnel into any sensitive loopback service.
-if ! grep -qE 'meta skuid >= 1000 ip daddr 127\.0\.0\.1 tcp dport \$jabali_blocked_loopback_ports drop' "$nft"; then
-  echo "FAIL: $nft must drop skuid>=1000 → 127.0.0.1 to the sensitive loopback port set (JAB-368/GH #1229)"; fail=1
+for match in \
+  'fib daddr type local tcp dport $jabali_blocked_local_ports' \
+  'fib daddr type local udp dport 5300' \
+  'ip daddr 127.0.0.0/8 tcp dport 8443' \
+  'ip6 daddr ::1 tcp dport 8443'; do
+  if ! grep -Fxq "add rule inet jabali_diag_isolation output meta skuid >= 1000 $match drop" "$nft"; then
+    echo "FAIL: $nft missing tenant drop for $match"; fail=1
+  fi
+done
+
+# Match whole port numbers so the DNS recursor (53) stays distinct from the backend (5300).
+ports=$(sed -n 's/^define jabali_blocked_local_ports = {\([^}]*\)}.*/\1/p' "$nft")
+for port in 631 5300 6060 6092 7422 8081 8446 8462 18181; do
+  if ! grep -qw "$port" <<<"$ports"; then
+    echo "FAIL: $nft blocked local ports must include $port"; fail=1
+  fi
+done
+if grep -Eqw '8443|3306|5432|53|6379' <<<"$ports"; then
+  echo "FAIL: $nft blocked local ports must exclude the panel and tenant data services"; fail=1
 fi
-if ! grep -qE 'meta skuid >= 1000 ip6 daddr ::1 tcp dport \$jabali_blocked_loopback_ports drop' "$nft"; then
-  echo "FAIL: $nft must also drop the IPv6 ::1 sensitive port set (JAB-368/GH #1229)"; fail=1
-fi
-# Both CrowdSec diagnostics ports must stay in the blocked set.
-if ! grep -qE '^define jabali_blocked_loopback_ports = \{[^}]*(^|[ ,{])6060([ ,}])' "$nft"; then
-  echo "FAIL: $nft blocked-port set must include 6060 (JAB-368)"; fail=1
-fi
-if ! grep -qE '^define jabali_blocked_loopback_ports = \{[^}]*(^|[ ,{])6092([ ,}])' "$nft"; then
-  echo "FAIL: $nft blocked-port set must include 6092 (CrowdSec pprof)"; fail=1
-fi
-# GH #1229: app-facing data services must NOT be blocked, or tenant DSNs break.
-if grep -E '^define jabali_blocked_loopback_ports' "$nft" | grep -qE '[ ,{](3306|5432|53)[ ,}]'; then
-  echo "FAIL: $nft blocked set must NOT include app-facing ports 3306/5432/53 (GH #1229)"; fail=1
+if grep -Eq '^[[:space:]]*add rule [^#]*(ip daddr 127\.0\.0\.1 |jabali_blocked_loopback_ports)' "$nft"; then
+  echo "FAIL: $nft rules must not use the single IPv4 loopback address or the old loopback port set"; fail=1
 fi
 # Idempotent re-apply: the add/flush idiom must be present (a bare `table {...}`
 # re-declaration would append duplicate rules on every `jabali update`).

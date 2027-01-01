@@ -26,19 +26,28 @@
 # GH #1229: this ruleset now also underpins opt-in SSH TCP forwarding for VS Code
 # Remote-SSH (jabali-ssh-forward group). A per-uid nft drop cannot tell a tenant
 # app connection from an SSH-forwarded one (both run as the tenant uid), so it can
-# only block ports a tenant app never needs. The set below is exactly that:
-# sensitive control/admin/diagnostic loopback services that no tenant workload
-# uses — CrowdSec (6060 pprof/metrics, 6092 pprof on CrowdSec 1.8.3+, 7422,
-# 8081 LAPI), Stalwart admin/internal
-# (8446, 18181), the pdns authoritative backend (5300), the panel itself (8443),
-# the mailhook (8462), and CUPS (631). The tenant-facing data services a hosted
-# app legitimately reaches over loopback — MariaDB 3306, PostgreSQL 5432, the DNS
-# recursor 53, Redis — are DELIBERATELY absent, so their DSNs keep working. With
-# these dropped for tenant uids, enabling forwarding for the opt-in group can never
-# tunnel into a sensitive service.
-define jabali_blocked_loopback_ports = { 631, 5300, 6060, 6092, 7422, 8081, 8443, 8446, 8462, 18181 }
+# only block ports a tenant app never needs. These include CrowdSec (6060
+# pprof/metrics, 6092 pprof on CrowdSec 1.8.3+, 7422, 8081 LAPI), Stalwart
+# admin/internal ports (8446, 18181), the pdns authoritative backend (5300),
+# the mail hook (8462), and CUPS (631).
+#
+# Several of these services bind to more than one local address. Use
+# `fib daddr type local` to block tenant access on every address of this host,
+# including its public addresses, the whole 127.0.0.0/8 range and ::1.
+# Block UDP 5300 too because the DNS backend answers both TCP and UDP.
+#
+# Block the panel port (8443) only on loopback. A site or script on this
+# server may call the panel API through its public name. That path gives it
+# only the access already available through the public interface.
+#
+# Tenant apps still need MariaDB (3306), PostgreSQL (5432), the DNS recursor
+# (53) and Redis over loopback. Leaving these services out keeps tenant DSNs
+# working while the same rules block SSH tunnels to internal services.
+define jabali_blocked_local_ports = { 631, 5300, 6060, 6092, 7422, 8081, 8446, 8462, 18181 }
 add table inet jabali_diag_isolation
 flush table inet jabali_diag_isolation
 add chain inet jabali_diag_isolation output { type filter hook output priority filter; policy accept; }
-add rule inet jabali_diag_isolation output meta skuid >= 1000 ip daddr 127.0.0.1 tcp dport $jabali_blocked_loopback_ports drop
-add rule inet jabali_diag_isolation output meta skuid >= 1000 ip6 daddr ::1 tcp dport $jabali_blocked_loopback_ports drop
+add rule inet jabali_diag_isolation output meta skuid >= 1000 fib daddr type local tcp dport $jabali_blocked_local_ports drop
+add rule inet jabali_diag_isolation output meta skuid >= 1000 fib daddr type local udp dport 5300 drop
+add rule inet jabali_diag_isolation output meta skuid >= 1000 ip daddr 127.0.0.0/8 tcp dport 8443 drop
+add rule inet jabali_diag_isolation output meta skuid >= 1000 ip6 daddr ::1 tcp dport 8443 drop
