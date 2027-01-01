@@ -3,7 +3,7 @@ popularity: 50
 tenant_installable: true
 name: SearXNG
 tags: ["Developer tools"]
-version: "2026.12.29"
+version: "2027.1.1"
 description: |
   Privacy-respecting metasearch engine — aggregates results from 70+ search
   services with no user tracking or profiling. Single service; open it and
@@ -13,7 +13,7 @@ icon: icon.svg
 upstream: https://github.com/searxng/searxng
 documentation: https://docs.searxng.org/
 
-image_channel: docker.io/searxng/searxng:2026.12.29-18b529dce@sha256:3bd95733dcad37e27424cbd92616b1f6d762a2a1f07714c85bf5f8ec791e5900
+image_channel: docker.io/searxng/searxng:2027.1.1-a1085af57@sha256:e1c0acfad9b6c0eebe68e286bd3d59080593133e943a7da1afe6ffe42f96f35d
 update_mode: manual
 
 resources:

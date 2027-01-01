@@ -2,7 +2,7 @@ slug: peertube
 popularity: 30
 name: PeerTube
 tags: ["Media", "Video", "Streaming"]
-version: "8.3.2"
+version: "9.0.1"
 description: |
   Decentralized, federated (ActivityPub) video platform. App container
   + PostgreSQL + Redis. Email is disabled by default; configure SMTP
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/Chocobozzz/PeerTube
 documentation: https://docs.joinpeertube.org/
 
-image_channel: chocobozzz/peertube:v8.3.2-trixie@sha256:ee343bf44af804f80a8ad2786f88363b31123fd9d4832b0f830e7034a7986f24
+image_channel: chocobozzz/peertube:v9.0.1-trixie@sha256:05d97858a596d764954a243115b4858a0b6ec68b9f9ad12dba7cc4c6fffe1115
 update_mode: manual
 # Builds its public URL from the install's domain and does not start
 # without one.
