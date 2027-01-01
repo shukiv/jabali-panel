@@ -3,8 +3,11 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -54,6 +57,14 @@ func callDkimEnsure(t *testing.T, domain string) (dkimEnsureResponse, error) {
 	return out.(dkimEnsureResponse), nil
 }
 
+func legacyDKIMHeaders() map[string]any {
+	return map[string]any{
+		"From": true, "To": true, "Cc": true, "Subject": true, "Date": true,
+		"Message-ID": true, "In-Reply-To": true, "References": true,
+		"MIME-Version": true, "Content-Type": true,
+	}
+}
+
 // A domain with no signature gets both; the RSA signature carries the key
 // that was written to disk, and the published TXT is that key's.
 func TestDkimEnsure_NoSignatures_CreatesBoth(t *testing.T) {
@@ -70,6 +81,14 @@ func TestDkimEnsure_NoSignatures_CreatesBoth(t *testing.T) {
 	}
 	if got := sigSummary(reg, "dom1"); got != "Dkim1Ed25519Sha256/jabali Dkim1RsaSha256/jabalirsa" {
 		t.Fatalf("signatures = %q", got)
+	}
+	wantHeaders := legacyDKIMHeaders()
+	wantHeaders["Reply-To"] = true
+	for id, sig := range reg.sigs {
+		headers, _ := sig["headers"].(map[string]any)
+		if !maps.Equal(headers, wantHeaders) {
+			t.Errorf("signature %s headers = %v, want %v", id, headers, wantHeaders)
+		}
 	}
 
 	rsaPath := filepath.Join(dir, "example.com.rsa.key")
@@ -90,6 +109,102 @@ func TestDkimEnsure_NoSignatures_CreatesBoth(t *testing.T) {
 	}
 	if !strings.HasPrefix(resp.Ed25519PublicKey, "v=DKIM1; k=ed25519; p=") || resp.Ed25519Selector != "jabali" {
 		t.Errorf("Ed25519 = %q %q", resp.Ed25519Selector, resp.Ed25519PublicKey)
+	}
+}
+
+// Stalwart 1.4.0's mail-auth 0.17.5 starts h= on a fresh line and lists
+// even absent headers. With ten names, some orders leave b= at line end.
+// Gmail retains the fold before the first signature character and fails
+// verification. Keep h= on two lines with room for b= and its first character.
+// Relax these bounds once Stalwart ships mail-auth 0.17.6 or newer (mail-auth #84).
+func TestDkim1SignedHeadersFold(t *testing.T) {
+	columns := 0
+	for _, name := range dkim1SignedHeaders {
+		columns += len(name) + 1
+	}
+	if columns < 86 || columns > 133 {
+		t.Fatalf("DKIM1 header names span %d columns, want 86 to 133", columns)
+	}
+}
+
+func TestDkimEnsure_SignedHeaders(t *testing.T) {
+	complete := legacyDKIMHeaders()
+	complete["reply-to"] = true
+	partial := legacyDKIMHeaders()
+	delete(partial, "Subject")
+	partial["X-Extra"] = true
+
+	type update map[string]map[string]bool
+	addReplyTo := update{"ed": {"headers/Reply-To": true}}
+	for _, tc := range []struct {
+		name    string
+		ed, rsa map[string]any
+		fail    string
+		want    []update
+	}{
+		{"legacy", legacyDKIMHeaders(), complete, "", []update{addReplyTo}},
+		{"complete", complete, complete, "", nil},
+		{"multiple missing", complete, partial, "", []update{{"rsa": {"headers/Reply-To": true, "headers/Subject": true}}}},
+		{"get error", legacyDKIMHeaders(), complete, "get", nil},
+		{"set error", legacyDKIMHeaders(), complete, "set", []update{addReplyTo}},
+		{"update refused", legacyDKIMHeaders(), complete, "refused", []update{addReplyTo}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wireDKIMDir(t)
+			reg := &fakeDkim2Registry{sigs: map[string]map[string]any{
+				"ed":    {"id": "ed", "@type": dkim1Ed25519Type, "domainId": "dom1", "headers": tc.ed},
+				"rsa":   {"id": "rsa", "@type": dkim1RSAType, "domainId": "dom1", "headers": tc.rsa},
+				"other": {"id": "other", "@type": dkim1RSAType, "domainId": "dom2", "headers": legacyDKIMHeaders()},
+				"d2":    {"id": "d2", "@type": dkim2SignatureType, "domainId": "dom1"},
+			}, refuseUpdate: map[string]bool{"ed": tc.fail == "refused"}}
+			routes := reg.routes()
+			routes["x:Domain/query"] = jmapHandlerReturning(jmapQueryResult{IDs: []string{"dom1"}, Total: 1})
+			get, set := routes["x:DkimSignature/get"], routes["x:DkimSignature/set"]
+			reads := 0
+			routes["x:DkimSignature/get"] = func(raw json.RawMessage) (any, *jmapFakeError) {
+				var req struct{ Properties []string }
+				if err := json.Unmarshal(raw, &req); err != nil {
+					t.Error(err)
+				}
+				if slices.Contains(req.Properties, "headers") {
+					reads++
+					slices.Sort(req.Properties)
+					if !slices.Equal(req.Properties, []string{"@type", "domainId", "headers", "id"}) {
+						t.Errorf("header read properties = %v", req.Properties)
+					}
+					if tc.fail == "get" {
+						return nil, &jmapFakeError{Type: "serverFail"}
+					}
+				}
+				return get(raw)
+			}
+			var updates []update
+			routes["x:DkimSignature/set"] = func(raw json.RawMessage) (any, *jmapFakeError) {
+				var req struct{ Update update }
+				if err := json.Unmarshal(raw, &req); err != nil {
+					t.Error(err)
+				}
+				updates = append(updates, req.Update)
+				if tc.fail == "set" {
+					return nil, &jmapFakeError{Type: "serverFail"}
+				}
+				return set(raw)
+			}
+			srv := newJMAPServer(t, routes)
+			t.Cleanup(srv.Close)
+			wireJMAP(t, srv)
+
+			resp, err := callDkimEnsure(t, "example.com")
+			if err != nil || !resp.Ok || len(resp.Created) != 0 || len(resp.Healed) != 0 {
+				t.Fatalf("ensure = %+v, err = %v", resp, err)
+			}
+			if reads != 1 {
+				t.Errorf("header reads = %d, want 1", reads)
+			}
+			if !reflect.DeepEqual(updates, tc.want) {
+				t.Errorf("updates = %v, want %v", updates, tc.want)
+			}
+		})
 	}
 }
 

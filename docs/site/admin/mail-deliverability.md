@@ -19,6 +19,8 @@ A score of 90 or more is **OK**, 60 to 89 is **Warning**, and below 60 is **Crit
 
 A domain's edit page shows the same score for that domain alone: the DMARC, TLS and abuse signals counted only for that domain. The blocklist signal is left out there, because every domain sends from the same IP address.
 
+Both DKIM signatures cover `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`, `MIME-Version`, `Content-Type` and `Reply-To`. The panel added `Reply-To` so Gmail can verify both signatures. Existing domains get this change automatically the next time the panel reconciles them.
+
 ## Where the reports come from
 
 A receiver sends a report only to the address the domain's DNS asks for. For each mail domain the panel publishes:

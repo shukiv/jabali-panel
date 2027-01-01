@@ -23,7 +23,8 @@ import (
 //
 // Stalwart's registry holds the key it signs with; the files under
 // dkimKeyDir are the panel's copy, from which the public TXT is derived. So:
-//   - a signature that exists is kept as it is: a new key under a working
+//   - an existing signature keeps its key and gains any missing signed
+//     headers (see healDKIMSignedHeaders). A new key under a working
 //     signature would publish a key nothing signs with;
 //   - a missing signature is created from the key file, and the key is
 //     generated only when the file is missing too;
@@ -199,7 +200,73 @@ func ensureDomainDKIM(ctx context.Context, domainName, domainID string, publishe
 		res.RSAPublicKey = txt
 		res.Created = append(res.Created, dkim1RSAType)
 	}
+	if len(edIDs) > 0 || len(rsaIDs) > 0 {
+		healDKIMSignedHeaders(ctx, domainName, domainID)
+	}
 	return res, nil
+}
+
+// healDKIMSignedHeaders adds missing DKIM1 headers without replacing any
+// administrator additions. A failed patch can wait for the next reconcile.
+func healDKIMSignedHeaders(ctx context.Context, domainName, domainID string) {
+	var result jmapGetResult
+	if err := jmapCall(ctx, "x:DkimSignature/get", map[string]any{
+		"properties": []string{"id", "@type", "domainId", "headers"},
+	}, &result); err != nil {
+		slog.Warn("dkim: could not read signed headers", "domain", domainName, "type", "DKIM1", "err", err)
+		return
+	}
+	for _, raw := range result.List {
+		var sig struct {
+			ID       string          `json:"id"`
+			Type     string          `json:"@type"`
+			DomainID string          `json:"domainId"`
+			Headers  map[string]bool `json:"headers"`
+		}
+		if err := json.Unmarshal(raw, &sig); err != nil {
+			slog.Warn("dkim: could not decode signed headers", "domain", domainName, "type", sig.Type, "err", err)
+			continue
+		}
+		if sig.DomainID != domainID || sig.ID == "" || (sig.Type != dkim1Ed25519Type && sig.Type != dkim1RSAType) {
+			continue
+		}
+		present := make(map[string]bool, len(sig.Headers))
+		for name, signed := range sig.Headers {
+			if signed {
+				present[strings.ToLower(name)] = true
+			}
+		}
+		patch := make(map[string]bool)
+		for _, name := range dkim1SignedHeaders {
+			if !present[strings.ToLower(name)] {
+				patch["headers/"+name] = true
+			}
+		}
+		if len(patch) == 0 {
+			continue
+		}
+		if err := patchDKIMSignedHeaders(ctx, sig.ID, patch); err != nil {
+			slog.Warn("dkim: could not add missing signed headers", "domain", domainName, "type", sig.Type, "err", err)
+			continue
+		}
+		slog.Info("dkim: added missing signed headers", "domain", domainName, "type", sig.Type, "id", sig.ID)
+	}
+}
+
+func patchDKIMSignedHeaders(ctx context.Context, id string, patch map[string]bool) error {
+	var result jmapSetResult
+	if err := jmapCall(ctx, "x:DkimSignature/set", map[string]any{
+		"update": map[string]any{id: patch},
+	}, &result); err != nil {
+		return err
+	}
+	if reason, ok := result.NotUpdated[id]; ok {
+		return dkimInternal("stalwart refused signed headers for DKIM signature %s: %s", id, reason)
+	}
+	if _, ok := result.Updated[id]; !ok {
+		return dkimInternal("stalwart x:DkimSignature/set: no result for DKIM signature %s", id)
+	}
+	return nil
 }
 
 // healDKIMSignatures gives domainID's signatures of the types typs the key
