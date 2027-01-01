@@ -165,11 +165,11 @@ func TestCronTailLog_RootJobReadsTheSystemJournal(t *testing.T) {
 }
 
 func TestBuildRootCronService_LogsToTheJournal(t *testing.T) {
-	unit := buildRootCronServiceContent(runNowTestJobID, "report", "python3 /root/report.py")
+	unit := buildRootCronServiceContent(runNowTestJobID, 1)
 	if strings.Contains(unit, "StandardOutput=") || strings.Contains(unit, "StandardError=") || strings.Contains(unit, "/var/log/jabali/cron/root") {
 		t.Fatalf("the root unit must log to the journal (no file output in a directory nothing creates):\n%s", unit)
 	}
-	if !strings.Contains(unit, "ExecStart=/bin/sh -c 'python3 /root/report.py'") {
+	if !strings.Contains(unit, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec-root-line 0") {
 		t.Fatalf("unit lost its command:\n%s", unit)
 	}
 }

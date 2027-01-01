@@ -59,6 +59,7 @@ func TestCronTimerHealthReadUsesSystemManager(t *testing.T) {
 func TestApplyRootCronReenablesUnhealthyIdenticalUnits(t *testing.T) {
 	prevExec, prevDir, prevPam := execCommandContext, rootCronUnitDir, pamCronConfigPath
 	t.Cleanup(func() { execCommandContext, rootCronUnitDir, pamCronConfigPath = prevExec, prevDir, prevPam })
+	useTempCronEnvDir(t)
 	rootCronUnitDir = t.TempDir()
 	pamCronConfigPath = filepath.Join(rootCronUnitDir, "pam.d", "jabali-cron")
 	os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755)
@@ -136,6 +137,7 @@ func TestApplyRootCronReenablesUnhealthyIdenticalUnits(t *testing.T) {
 func TestApplyRootCronInvalidScheduleDoesNotCallSystemctl(t *testing.T) {
 	prevExec, prevDir, prevPam := execCommandContext, rootCronUnitDir, pamCronConfigPath
 	t.Cleanup(func() { execCommandContext, rootCronUnitDir, pamCronConfigPath = prevExec, prevDir, prevPam })
+	useTempCronEnvDir(t)
 	rootCronUnitDir = t.TempDir()
 	pamCronConfigPath = filepath.Join(rootCronUnitDir, "pam.d", "jabali-cron")
 	os.MkdirAll(filepath.Dir(pamCronConfigPath), 0755)

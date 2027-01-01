@@ -908,8 +908,12 @@ jabali cron delete <job-id> [flags]
 Fetch a self-domain URL with SSRF guard + rebind-safe IP pinning (internal cron exec helper)
 
 ```
-jabali cron http-trigger <url>
+jabali cron http-trigger [url] [flags]
 ```
+
+**Flags:**
+
+- `--url-env` — Read the URL from the cron environment at this index
 
 #### `jabali cron list`
 

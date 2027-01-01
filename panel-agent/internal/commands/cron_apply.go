@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 	"golang.org/x/sys/unix"
 )
@@ -169,10 +171,82 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		groupName = grp.Name
 	}
 
-	servicePath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
-	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
+	env, err := buildCronEnv(cmds, u.HomeDir)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("build cron spec: %v", err)}
+	}
+	service := buildCronServiceContent(p.JobID, cmds, p.Username, p.OwnedDocroots, groupName)
+	return installCron(ctx, p, service, env, u)
+}
 
-	serviceContent := buildCronServiceContent(p.JobID, p.Name, cmds, p.Username, p.OwnedDocroots, groupName)
+var cronEnvDir = "/etc/jabali/cron"
+
+func cronEnvPath(jobID string) string { return filepath.Join(cronEnvDir, jobID+".env") }
+
+// The agent runs as root. As with ensureWorkersDir, never follow a symlink
+// when preparing the directory for systemd's EnvironmentFile.
+func ensureCronDir() error {
+	if err := os.MkdirAll(cronEnvDir, 0o700); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(cronEnvDir, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return fmt.Errorf("%s is not a directory", cronEnvDir)
+	}
+	if int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid() {
+		return fmt.Errorf("unexpected owner of %s", cronEnvDir)
+	}
+	if st.Mode&0o7777 != 0o700 {
+		return os.Chmod(cronEnvDir, 0o700)
+	}
+	return nil
+}
+
+// A matching existing file is reused by writeWorkerFile. Check its
+// ownership too before accepting it as the agent's spec.
+func writeCronEnv(path string, env []byte) (bool, error) {
+	if err := ensureCronDir(); err != nil {
+		return false, fmt.Errorf("prepare cron directory: %w", err)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err == nil {
+		if st.Mode&unix.S_IFMT == unix.S_IFREG && (int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid()) {
+			return false, fmt.Errorf("unexpected owner of %s", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("stat cron spec: %w", err)
+	}
+	return writeWorkerFile(path, env, 0o600)
+}
+
+func buildCronEnv(cmds []*cronvalidate.Command, home string) ([]byte, error) {
+	var env strings.Builder
+	for i, cmd := range cmds {
+		if cmd.Kind == cronvalidate.KindHTTPTrigger {
+			fmt.Fprintf(&env, "%s_%d=%s\n", execspec.HTTPTriggerURL, i, base64.StdEncoding.EncodeToString([]byte(cmd.URL)))
+			continue
+		}
+		spec := execspec.Spec{V: execspec.Version, Argv: cmd.Argv, Workdir: home}
+		if err := execspec.Validate(spec, home); err != nil {
+			return nil, fmt.Errorf("command %d: %w", i, err)
+		}
+		encoded, err := execspec.Encode(spec)
+		if err != nil {
+			return nil, fmt.Errorf("command %d: %w", i, err)
+		}
+		fmt.Fprintf(&env, "%s_%d=%s\n", execspec.EnvVar, i, encoded)
+	}
+	return []byte(env.String()), nil
+}
+
+// installCron publishes the required spec before either unit. A command
+// edit can change just the spec, leaving the timer and service untouched.
+func installCron(ctx context.Context, p cronApplyParams, serviceContent string, env []byte, tenant *user.User) (any, error) {
+	servicePath := filepath.Join(rootCronUnitDir, cronUnitName(p.JobID))
+	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
 	timerContent, tcErr := buildCronTimerContent(p.JobID, p.Schedule)
 	if tcErr != nil {
 		return nil, &agentwire.AgentError{
@@ -181,34 +255,36 @@ func cronApplyHandler(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 	}
 
-	if filesMatch(servicePath, []byte(serviceContent)) && filesMatch(timerPath, []byte(timerContent)) {
-		if props, err := cronUnitProps(ctx, systemCronScope(), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
-			deleteLegacyCronUnits(u.HomeDir, p.JobID)
-			return &cronApplyResponse{
-				ServicePath: servicePath,
-				TimerPath:   timerPath,
-				NoChange:    true,
-			}, nil
-		}
+	envChanged, err := writeCronEnv(cronEnvPath(p.JobID), env)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write cron spec: %v", err)}
 	}
-
-	if err := writeFileAtomically(servicePath, []byte(serviceContent), 0644); err != nil {
+	serviceChanged, err := writeWorkerFile(servicePath, []byte(serviceContent), 0o644)
+	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write service: %v", err)}
 	}
-	if err := writeFileAtomically(timerPath, []byte(timerContent), 0644); err != nil {
+	timerChanged, err := writeWorkerFile(timerPath, []byte(timerContent), 0o644)
+	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write timer: %v", err)}
 	}
-
-	deleteLegacyCronUnits(u.HomeDir, p.JobID)
-
-	if err := ensurePAMCronConfig(ctx); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("ensure PAM config: %v", err)}
+	if tenant != nil {
+		deleteLegacyCronUnits(tenant.HomeDir, p.JobID)
+	}
+	if !envChanged && !serviceChanged && !timerChanged {
+		if props, err := cronUnitProps(ctx, systemCronScope(), filepath.Base(timerPath), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
+			return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath, NoChange: true}, nil
+		}
+	}
+	if tenant != nil {
+		if err := ensurePAMCronConfig(ctx); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("ensure PAM config: %v", err)}
+		}
 	}
 
 	if out, err := execCommandContext(ctx, "systemctl", "daemon-reload").CombinedOutput(); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("daemon-reload: %v: %s", err, out)}
 	}
-	if out, err := execCommandContext(ctx, "systemctl", "enable", "--now", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)).CombinedOutput(); err != nil {
+	if out, err := execCommandContext(ctx, "systemctl", "enable", "--now", filepath.Base(timerPath)).CombinedOutput(); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("enable timer: %v: %s", err, out)}
 	}
 
@@ -309,38 +385,21 @@ func ensurePAMCronConfig(ctx context.Context) error {
 // a job may carry several validated commands; each renders as its own ExecStart=
 // line. Type=oneshot runs them in order and stops at the first failure — so a
 // tenant can run an ordered sequence (generate then import) in one unit.
-func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, username string, ownedDocroots []string, groupName string) string {
-	// One ExecStart= per command; systemd parses whitespace-separated,
-	// single-quoted tokens into argv. A newline never appears inside a token
-	// (cronvalidate rejects control chars per line), so no ExecStart= line can
-	// be broken to inject unit directives.
+func buildCronServiceContent(jobID string, cmds []*cronvalidate.Command, username string, ownedDocroots []string, groupName string) string {
 	var execLines []string
 	// Gate the unit on every distinct owned docroot referenced across the
 	// commands existing (GH #403), so a missing docroot skips the whole job
 	// cleanly with no audited shell exec.
 	seenDoc := map[string]bool{}
 	var condDocroots []string
-	for _, cmd := range cmds {
-		var b strings.Builder
-		b.WriteString("ExecStart=")
-		// GH #1458: tenant INTERPRETER crons (wp/php/python/node) run inside the
-		// per-user SSH sandbox via `jabali-ssh-shell --exec <argv>`, so a command
-		// that shells out (php passthru, python os.system, wp eval) stays
-		// confined. Skipped for: root crons (admin — the sandbox never jails
-		// uid 0, GH #658), and the curl/wget http-trigger (a trusted
-		// `jabali cron http-trigger` GET, not tenant code, and it needs host
-		// config the jail hides).
-		if username != "root" && cmd.Kind != cronvalidate.KindHTTPTrigger {
-			b.WriteString(cronSandboxWrapper)
-			b.WriteString(" --exec ")
+	for i, cmd := range cmds {
+		// The HTTP validator supplies the absolute jabali CLI path. Other
+		// commands run in the same per-user sandbox as Run now.
+		if cmd.Kind == cronvalidate.KindHTTPTrigger {
+			execLines = append(execLines, fmt.Sprintf("ExecStart=%s cron http-trigger --url-env %d", cmd.Argv[0], i))
+		} else {
+			execLines = append(execLines, fmt.Sprintf("ExecStart=%s --exec-spec %d", cronSandboxWrapper, i))
 		}
-		for i, token := range cmd.Argv {
-			if i > 0 {
-				b.WriteByte(' ')
-			}
-			b.WriteString(escapeSystemdSpecifiers(singleQuote(token)))
-		}
-		execLines = append(execLines, b.String())
 
 		for i, arg := range cmd.Argv[1:] {
 			// Consider bare /-paths (php script arg, two-token `--path <dir>`) and
@@ -418,7 +477,7 @@ func buildCronServiceContent(jobID, name string, cmds []*cronvalidate.Command, u
 	// log find a last line written without a newline, which journald can't
 	// tie to the unit (GH #2120; see systemCronScope).
 	return fmt.Sprintf(`[Unit]
-Description=Jabali cron job %s (%s)
+Description=Jabali cron job %s
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=1
@@ -432,14 +491,16 @@ Group=%s
 Slice=%s
 ExecSearchPath=%s
 Environment=PATH=%s
+EnvironmentFile=%s
 WorkingDirectory=~
 SyslogIdentifier=%s
 PAMName=jabali-cron
 %s
-`, jobID, escapeSystemdSpecifiers(name), condDocroot,
+`, jobID, condDocroot,
 		escapeSystemdSpecifiers(username), escapeSystemdSpecifiers(groupName), escapeSystemdSpecifiers(agentwire.UserSliceName(username)),
 		searchPath,
 		searchPath,
+		cronEnvPath(jobID),
 		cronSyslogIdentifier(jobID),
 		execStart)
 }
@@ -468,15 +529,6 @@ Unit=jabali-cron-%s.service
 [Install]
 WantedBy=timers.target
 `, jobID, strings.Join(calendarLines, "\n"), jobID), nil
-}
-
-// singleQuote wraps a token in single quotes, escaping any embedded single quotes.
-// This matches systemd's ExecStart argv parsing where single quotes prevent shell interpretation.
-func singleQuote(s string) string {
-	// Single-quote escape: 'foo'\''bar' produces foo'bar when shell-parsed
-	// But systemd doesn't shell-parse; it uses the raw token.
-	// For systemd ExecStart, we just wrap in single quotes.
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 func cronTimerHealthy(props map[string]string) bool {
@@ -511,39 +563,12 @@ func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
 		}
 	}
 
-	servicePath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
-	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
-
-	serviceContent := buildRootCronServiceContent(p.JobID, p.Name, p.Command)
-	timerContent, tcErr := buildCronTimerContent(p.JobID, p.Schedule)
-	if tcErr != nil {
-		return nil, &agentwire.AgentError{
-			Code:    agentwire.CodeInvalidArgument,
-			Message: fmt.Sprintf("translate schedule %q to OnCalendar: %v", p.Schedule, tcErr),
-		}
+	lines := strings.Split(cronvalidate.NormalizeMultiCommand(p.Command), "\n")
+	var env strings.Builder
+	for i, line := range lines {
+		fmt.Fprintf(&env, "%s_%d=%s\n", execspec.RootCron, i, base64.StdEncoding.EncodeToString([]byte(line)))
 	}
-
-	if filesMatch(servicePath, []byte(serviceContent)) && filesMatch(timerPath, []byte(timerContent)) {
-		if props, err := cronUnitProps(ctx, systemCronScope(), fmt.Sprintf("jabali-cron-%s.timer", p.JobID), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
-			return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath, NoChange: true}, nil
-		}
-	}
-
-	if err := writeFileAtomically(servicePath, []byte(serviceContent), 0644); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write service: %v", err)}
-	}
-	if err := writeFileAtomically(timerPath, []byte(timerContent), 0644); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write timer: %v", err)}
-	}
-
-	// system-level daemon-reload + enable.
-	if out, err := execCommandContext(ctx, "systemctl", "daemon-reload").CombinedOutput(); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("daemon-reload: %v: %s", err, out)}
-	}
-	if out, err := execCommandContext(ctx, "systemctl", "enable", "--now", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)).CombinedOutput(); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("enable timer: %v: %s", err, out)}
-	}
-	return &cronApplyResponse{ServicePath: servicePath, TimerPath: timerPath}, nil
+	return installCron(ctx, p, buildRootCronServiceContent(p.JobID, len(lines)), []byte(env.String()), nil)
 }
 
 // buildRootCronServiceContent renders a system-scoped service that
@@ -563,26 +588,19 @@ func applyRootCron(ctx context.Context, p cronApplyParams) (any, error) {
 //     appended to /var/log/jabali/cron/root/<jobid>.log, a directory
 //     nothing created, so every run failed with 209/STDOUT before the
 //     command started.
-func buildRootCronServiceContent(jobID, name, command string) string {
-	// GH #1435: one ExecStart per command line (Type=oneshot runs them in order,
-	// stops at the first failure). Each line was validated by the panel; splitting
-	// here keeps a newline out of any single ExecStart= value.
-	var execLines []string
-	for _, line := range strings.Split(command, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		execLines = append(execLines, "ExecStart=/bin/sh -c "+singleQuote(line))
+func buildRootCronServiceContent(jobID string, count int) string {
+	execLines := make([]string, count)
+	for i := range execLines {
+		execLines[i] = fmt.Sprintf("ExecStart=%s --exec-root-line %d", cronSandboxWrapper, i)
 	}
-	execStart := strings.Join(execLines, "\n")
 	return fmt.Sprintf(`[Unit]
-Description=Jabali root cron: %s
+Description=Jabali root cron job %s
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
+EnvironmentFile=%s
 %s
 PrivateTmp=true
 ProtectSystem=strict
@@ -592,7 +610,7 @@ ReadWritePaths=/var/log /var/lib /var/cache /tmp
 
 [Install]
 WantedBy=multi-user.target
-`, name, execStart)
+`, jobID, cronEnvPath(jobID), strings.Join(execLines, "\n"))
 }
 
 func init() {

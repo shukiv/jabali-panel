@@ -44,7 +44,7 @@ func workerApplyCheck(p agentwire.WorkerApplyParams) (string, error) {
 	// The same checks jabali-ssh-shell --exec-spec runs, against the home it
 	// will find in the passwd entry, so the unit never gets a spec it refuses.
 	spec := execspec.Spec{V: execspec.Version, Argv: p.Argv, Env: p.Env, Workdir: p.Workdir}
-	if err := execspec.Validate(spec, cronHomeForUser(p.Username)); err != nil {
+	if err := execspec.ValidateWorker(spec, cronHomeForUser(p.Username)); err != nil {
 		return "", workerInvalid(fmt.Sprintf("spec: %v", err))
 	}
 	b64, err := execspec.Encode(spec)

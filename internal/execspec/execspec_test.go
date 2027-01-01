@@ -47,8 +47,8 @@ func TestExecSpecValidate(t *testing.T) {
 		{"v=0", func(s *Spec) { s.V = 0 }, home, false},
 
 		{"argv empty", func(s *Spec) { s.Argv = nil }, home, false},
-		{"argv 64 entries", func(s *Spec) { s.Argv = nArgs(64) }, home, true},
-		{"argv 65 entries", func(s *Spec) { s.Argv = nArgs(65) }, home, false},
+		{"argv 520 entries", func(s *Spec) { s.Argv = nArgs(520) }, home, true},
+		{"argv 521 entries", func(s *Spec) { s.Argv = nArgs(521) }, home, false},
 		{"argv entry 4096 bytes", func(s *Spec) { s.Argv = []string{strings.Repeat("a", 4096)} }, home, true},
 		{"argv entry 4097 bytes", func(s *Spec) { s.Argv = []string{strings.Repeat("a", 4097)} }, home, false},
 		{"argv empty entry", func(s *Spec) { s.Argv = []string{"php", ""} }, home, false},
@@ -214,5 +214,17 @@ func TestExecSpecDecode_ErrorsDoNotEchoValues(t *testing.T) {
 		if strings.Contains(err.Error(), "MARKER") {
 			t.Errorf("error echoes the value: %v", err)
 		}
+	}
+}
+
+func TestExecSpecWorkerArgumentLimit(t *testing.T) {
+	spec := good()
+	spec.Argv = nArgs(64)
+	if err := ValidateWorker(spec, home); err != nil {
+		t.Fatal(err)
+	}
+	spec.Argv = nArgs(65)
+	if err := ValidateWorker(spec, home); err == nil {
+		t.Fatal("worker accepted 65 arguments")
 	}
 }

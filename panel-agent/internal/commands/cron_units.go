@@ -74,12 +74,13 @@ func removeCronUnit(ctx context.Context, jobID string, stopRun bool) error {
 
 	_ = os.Remove(servicePath)
 	_ = os.Remove(timerPath)
+	_, envErr := removeCronEnv(jobID)
 	_ = execCommandContext(ctx, "systemctl", "daemon-reload").Run()
 
 	if disableErr != nil && !strings.Contains(string(disableOut), "not loaded") && !strings.Contains(string(disableOut), "does not exist") {
 		return fmt.Errorf("systemctl disable %s: %v: %s", timerName, disableErr, disableOut)
 	}
-	return nil
+	return envErr
 }
 
 // removeUserCronUnits stops and removes every tenant cron system unit whose

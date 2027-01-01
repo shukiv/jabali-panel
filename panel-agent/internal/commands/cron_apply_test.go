@@ -266,23 +266,9 @@ func TestCronApplyValidParamsStructure(t *testing.T) {
 	}
 }
 
-func TestSingleQuote(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"simple", "'simple'"},
-		{"with space", "'with space'"},
-		{"with'quote", "'with'\\''quote'"},
-		{"path/to/file", "'path/to/file'"},
-		{"arg with 'multiple' quotes", "'arg with '\\''multiple'\\'' quotes'"},
-	}
-
-	for _, tt := range tests {
-		got := singleQuote(tt.input)
-		if got != tt.expected {
-			t.Errorf("singleQuote(%q) = %q, want %q", tt.input, got, tt.expected)
-		}
+func TestCronSpecPreservesQuotedTokens(t *testing.T) {
+	for _, token := range []string{"simple", "with space", "with'quote", "path/to/file", "arg with 'multiple' quotes"} {
+		checkCronSpecArgs(t, []*cronvalidate.Command{{Argv: []string{"php", token}}})
 	}
 }
 
@@ -292,7 +278,7 @@ func TestBuildCronServiceContent(t *testing.T) {
 	}
 	ownedDocroots := []string{"/var/www/site1"}
 
-	content := buildCronServiceContent("job1", "Test Job", []*cronvalidate.Command{cmd}, "testuser", ownedDocroots, "testuser")
+	content := buildCronServiceContent("job1", []*cronvalidate.Command{cmd}, "testuser", ownedDocroots, "testuser")
 
 	// Verify structure
 	if !contains(content, "[Unit]") {
@@ -350,7 +336,7 @@ func TestBuildCronServiceContent(t *testing.T) {
 // the system dirs must follow.
 func TestCronExecSearchPathIncludesSystemDirs(t *testing.T) {
 	cmd := &cronvalidate.Command{Argv: []string{"wp", "cron", "event", "run", "--due-now"}}
-	content := buildCronServiceContent("job1", "Nightly", []*cronvalidate.Command{cmd}, "testuser", []string{"/var/www/site1"}, "testuser")
+	content := buildCronServiceContent("job1", []*cronvalidate.Command{cmd}, "testuser", []string{"/var/www/site1"}, "testuser")
 
 	searchPath := unitDirectiveValue(content, "ExecSearchPath")
 	if searchPath == "" {
@@ -492,16 +478,16 @@ func TestFileExists(t *testing.T) {
 
 // TestBuildCronServiceContent_HTTPTrigger locks the GH #400 Part B unit
 // shape: a curl/wget self-domain cron is emitted as the rebind-safe
-// wrapper invocation, single-quoted, with NO docroot ExecStartPre.
+// wrapper invocation with an indexed URL and NO docroot ExecStartPre.
 func TestBuildCronServiceContent_HTTPTrigger(t *testing.T) {
 	cmd := &cronvalidate.Command{
 		Kind: cronvalidate.KindHTTPTrigger,
 		URL:  "https://own.example.com/wp-cron.php?doing_wp_cron",
 		Argv: []string{"/usr/local/bin/jabali", "cron", "http-trigger", "https://own.example.com/wp-cron.php?doing_wp_cron"},
 	}
-	content := buildCronServiceContent("job1", "Trigger", []*cronvalidate.Command{cmd}, "testuser", nil, "testuser")
+	content := buildCronServiceContent("job1", []*cronvalidate.Command{cmd}, "testuser", nil, "testuser")
 
-	if !contains(content, "ExecStart='/usr/local/bin/jabali' 'cron' 'http-trigger' 'https://own.example.com/wp-cron.php?doing_wp_cron'") {
+	if contains(content, cmd.URL) || !contains(content, "ExecStart=/usr/local/bin/jabali cron http-trigger --url-env 0") {
 		t.Errorf("ExecStart not the wrapper invocation:\n%s", content)
 	}
 	// No docroot in Argv -> no precheck ExecStartPre.
@@ -515,26 +501,25 @@ func TestBuildCronServiceContent_HTTPTrigger(t *testing.T) {
 // cron-precheck bash ExecStartPre that tripped the M33 suspicious-exec burst.
 func TestBuildCronServiceContent_SandboxesTenantInterpreters(t *testing.T) {
 	// GH #1458: a tenant php/python cron must run inside the per-user SSH
-	// sandbox (jabali-ssh-shell --exec), so a command that shells out can't
-	// escape the jail. Root crons and http-triggers are not wrapped.
+	// sandbox (jabali-ssh-shell --exec-spec), so a command that shells out can't
+	// escape the jail. Root crons and HTTP triggers run outside the jail.
 	php := &cronvalidate.Command{Argv: []string{"php", "/home/alice/domains/x/public_html/task.php"}}
 
-	tenant := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
-	if !contains(tenant, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec 'php' '/home/alice/domains/x/public_html/task.php'") {
+	tenant := buildCronServiceContent("job1", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
+	checkCronSpecArgs(t, []*cronvalidate.Command{php})
+	if !contains(tenant, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec-spec 0") {
 		t.Errorf("tenant php cron must be sandboxed:\n%s", tenant)
 	}
 
-	root := buildCronServiceContent("job1", "task", []*cronvalidate.Command{php}, "root", []string{"/home/alice/domains/x/public_html"}, "root")
-	if contains(root, "jabali-ssh-shell") {
-		t.Errorf("root cron must NOT be sandboxed:\n%s", root)
-	}
-	if !contains(root, "ExecStart='php' '/home/alice/domains/x/public_html/task.php'") {
-		t.Errorf("root cron must keep the raw argv:\n%s", root)
+	root := buildRootCronServiceContent("job1", 1)
+	if contains(root, "--exec-spec") || !contains(root, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec-root-line 0") {
+		t.Errorf("root cron must use the unsandboxed root command path:\n%s", root)
 	}
 
 	py := &cronvalidate.Command{Argv: []string{"python3", "/home/alice/site/manage.py", "migrate"}}
-	django := buildCronServiceContent("job2", "django", []*cronvalidate.Command{py}, "alice", nil, "alice")
-	if !contains(django, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec 'python3' '/home/alice/site/manage.py' 'migrate'") {
+	django := buildCronServiceContent("job2", []*cronvalidate.Command{py}, "alice", nil, "alice")
+	checkCronSpecArgs(t, []*cronvalidate.Command{py})
+	if !contains(django, "ExecStart=/usr/local/bin/jabali-ssh-shell --exec-spec 0") {
 		t.Errorf("tenant python cron must be sandboxed:\n%s", django)
 	}
 }
@@ -542,7 +527,7 @@ func TestBuildCronServiceContent_SandboxesTenantInterpreters(t *testing.T) {
 func TestBuildCronServiceContent_DocrootCondition(t *testing.T) {
 	dr := "/home/alice/domains/a.example.com/public_html"
 	cmd := &cronvalidate.Command{Argv: []string{"php", dr + "/wp-cron.php"}}
-	content := buildCronServiceContent("job9", "WP cron", []*cronvalidate.Command{cmd}, "alice", []string{dr}, "alice")
+	content := buildCronServiceContent("job9", []*cronvalidate.Command{cmd}, "alice", []string{dr}, "alice")
 
 	if !contains(content, "ConditionPathIsDirectory="+dr) {
 		t.Errorf("expected ConditionPathIsDirectory for the docroot:\n%s", content)

@@ -209,6 +209,7 @@ func cronRunNowHandler(ctx context.Context, params json.RawMessage) (any, error)
 				"--scope", "--quiet", "--collect",
 				"--slice=jabali-user-" + p.Username + ".slice",
 				"--unit=" + scopeUnit,
+				"--description=Jabali cron run-now " + p.JobID,
 				"--property=TimeoutStopSec=5",
 				"--", runuserBin,
 			}, args...)

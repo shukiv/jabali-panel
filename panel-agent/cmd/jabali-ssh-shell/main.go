@@ -25,6 +25,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -77,11 +78,16 @@ func run() error {
 	// with its command in JABALI_EXEC_SPEC (from a root-only EnvironmentFile),
 	// so no argv or env value is in the unit. First, before the uid-0 branch:
 	// root must be refused here, not handed a login shell.
-	if len(os.Args) >= 2 && os.Args[1] == "--exec-spec" {
-		return runExecSpec(os.Args[2:])
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "--exec-spec":
+			return runExecSpec(os.Args[2:])
+		case "--exec-root-line":
+			return runRootLine(os.Args[2:], os.Getuid(), syscall.Exec)
+		}
 	}
 
-	// GH #1458: cron and run-now invoke `jabali-ssh-shell --exec <argv...>` to
+	// GH #1458: Run now invokes `jabali-ssh-shell --exec <argv...>` to
 	// run one validated command inside the SAME per-user sandbox as SSH, so a
 	// cron that shells out (php passthru, python os.system, node child_process,
 	// wp eval) stays confined instead of escaping to an unsandboxed shell as the
@@ -125,14 +131,11 @@ func dispatchMode(execArgv []string, spec *execspec.Spec, fail func(string) erro
 	}
 }
 
-// runExecSpec runs a worker's spec in the account's sandbox. Every error is
+// runExecSpec runs a worker or cron spec in the account's sandbox. Every error is
 // returned as "exec-spec: <reason>" (main prints it and exits 1); nothing
 // runs outside the sandbox.
 func runExecSpec(extra []string) error {
-	raw, haveRaw := os.LookupEnv(execspec.EnvVar)
-	// Unset at once: nologin and every later exec pass os.Environ() on.
-	_ = os.Unsetenv(execspec.EnvVar)
-	spec, err := execSpecPreflight(extra, os.Getuid(), raw, haveRaw, currentUser)
+	spec, err := execSpecPreflight(extra, os.Getuid(), currentUser)
 	if err != nil {
 		return execSpecFail(err.Error())
 	}
@@ -143,19 +146,28 @@ func execSpecFail(reason string) error {
 	return fmt.Errorf("exec-spec: %s", reason)
 }
 
-// execSpecPreflight checks an --exec-spec call before anything runs: no
-// further args, never root, and a spec that decodes and validates against
-// the home in the passwd entry of the real uid (never $HOME).
-func execSpecPreflight(extra []string, uid int, raw string, haveRaw bool,
-	lookup func() (string, int, int, string, error)) (execspec.Spec, error) {
-	if len(extra) > 0 {
-		return execspec.Spec{}, errors.New("takes no arguments")
+// execSpecPreflight accepts an unindexed worker spec or one indexed cron
+// command. Both use the real uid and its passwd home, never $HOME.
+func execSpecPreflight(extra []string, uid int, lookup func() (string, int, int, string, error)) (execspec.Spec, error) {
+	var raw string
+	var err error
+	validate := execspec.Validate
+	if len(extra) == 0 {
+		validate = execspec.ValidateWorker
+		var found bool
+		raw, found = os.LookupEnv(execspec.EnvVar)
+		_ = os.Unsetenv(execspec.EnvVar)
+		if !found {
+			err = fmt.Errorf("%s is not set", execspec.EnvVar)
+		}
+	} else {
+		raw, err = execspec.TakeCronValue(execspec.EnvVar, extra)
 	}
 	if uid == 0 {
 		return execspec.Spec{}, errors.New("refusing to run as root")
 	}
-	if !haveRaw {
-		return execspec.Spec{}, fmt.Errorf("%s is not set", execspec.EnvVar)
+	if err != nil {
+		return execspec.Spec{}, err
 	}
 	spec, err := execspec.Decode(raw)
 	if err != nil {
@@ -165,10 +177,26 @@ func execSpecPreflight(extra []string, uid int, raw string, haveRaw bool,
 	if err != nil {
 		return execspec.Spec{}, fmt.Errorf("resolve current user: %w", err)
 	}
-	if err := execspec.Validate(spec, home); err != nil {
+	if err := validate(spec, home); err != nil {
 		return execspec.Spec{}, err
 	}
 	return spec, nil
+}
+
+// Root cron jobs retain their original /bin/sh -c execution.
+func runRootLine(args []string, uid int, execFn func(string, []string, []string) error) error {
+	raw, err := execspec.TakeCronValue(execspec.RootCron, args)
+	if uid != 0 {
+		return errors.New("exec-root-line: requires root")
+	}
+	if err != nil {
+		return fmt.Errorf("exec-root-line: %w", err)
+	}
+	line, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(line) == 0 || len(line) > 4096 || strings.ContainsAny(string(line), "\x00\r\n") {
+		return errors.New("exec-root-line: invalid command")
+	}
+	return execFn("/bin/sh", []string{"/bin/sh", "-c", string(line)}, os.Environ())
 }
 
 // execArgvDirect resolves argv[0] on PATH and execs it (root --exec cron path,

@@ -3,6 +3,8 @@ package cronvalidate
 import (
 	"strings"
 	"testing"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 )
 
 var testDocroots = []string{"/home/u/domains/x/public_html"}
@@ -90,5 +92,32 @@ func TestNormalizeMultiCommand(t *testing.T) {
 	want := "wp --path=/x a b\nphp /x/y.php"
 	if got != want {
 		t.Fatalf("Normalize = %q, want %q", got, want)
+	}
+}
+
+func TestCronSpecBounds(t *testing.T) {
+	if maxCronCommands > 100 {
+		t.Fatalf("%d commands exceed two-digit cron indices", maxCronCommands)
+	}
+	const home = "/home/u"
+	raw := "php -v" + strings.Repeat(" x", (maxMultiCommandBytes-len("php -v"))/2)
+	if len(raw) != maxMultiCommandBytes {
+		t.Fatalf("command has %d bytes, want %d", len(raw), maxMultiCommandBytes)
+	}
+	cmds, err := ValidateAnyMulti(raw, nil, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := execspec.Spec{V: execspec.Version, Argv: cmds[0].Argv, Workdir: home}
+	encoded, err := execspec.Encode(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := execspec.Decode(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := execspec.Validate(got, home); err != nil {
+		t.Fatal(err)
 	}
 }

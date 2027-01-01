@@ -18,12 +18,13 @@ func TestBuildCronServiceContent_MultiCommand(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 
-	content := buildCronServiceContent("job1", "WP import", cmds, "u", []string{dr}, "u")
+	content := buildCronServiceContent("job1", cmds, "u", []string{dr}, "u")
 
 	if n := strings.Count(content, "\nExecStart="); n != 2 {
 		t.Fatalf("want 2 ExecStart lines, got %d:\n%s", n, content)
 	}
-	if !strings.Contains(content, "'generate-xml'") || !strings.Contains(content, "'all-import'") {
+	checkCronSpecArgs(t, cmds)
+	if !strings.Contains(content, "--exec-spec 0\nExecStart="+cronSandboxWrapper+" --exec-spec 1\n") {
 		t.Fatalf("both commands should be present:\n%s", content)
 	}
 	// Both commands reference the same --path=<dr>; it is gated exactly once.
@@ -46,7 +47,7 @@ func TestBuildCronServiceContent_TwoTokenPathGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	content := buildCronServiceContent("job1", "list", cmds, "u", []string{dr}, "u")
+	content := buildCronServiceContent("job1", cmds, "u", []string{dr}, "u")
 	if !strings.Contains(content, "ConditionPathIsDirectory="+dr) {
 		t.Fatalf("two-token --path should gate the docroot:\n%s", content)
 	}

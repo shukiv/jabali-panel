@@ -16,7 +16,7 @@ import (
 
 func TestCronTenantServiceIdentity(t *testing.T) {
 	cmds := []*cronvalidate.Command{{Argv: []string{"php", "/home/alice/site/a.php"}}, {Argv: []string{"node", "/home/alice/task.js"}}}
-	unit := buildCronServiceContent(cronTestJob, "tasks", cmds, "alice", []string{"/home/alice/site"}, "alice")
+	unit := buildCronServiceContent(cronTestJob, cmds, "alice", []string{"/home/alice/site"}, "alice")
 	_, service, ok := strings.Cut(unit, "[Service]\n")
 	require.True(t, ok)
 	for _, line := range []string{"User=alice", "Group=alice", "Slice=jabali-user-alice.slice", "WorkingDirectory=~", "Type=oneshot", "SyslogIdentifier=jabali-cron-" + cronTestJob, "PAMName=jabali-cron"} {
@@ -25,12 +25,12 @@ func TestCronTenantServiceIdentity(t *testing.T) {
 	require.Contains(t, unit, "ConditionPathIsDirectory=/home/alice/site\n")
 	require.NotContains(t, unit, "NoNewPrivileges")
 	require.Equal(t, len(cmds), strings.Count(unit, "\nExecStart="))
-	require.Equal(t, len(cmds), strings.Count(unit, "\nExecStart=/usr/local/bin/jabali-ssh-shell --exec "))
+	require.Equal(t, len(cmds), strings.Count(unit, "\nExecStart=/usr/local/bin/jabali-ssh-shell --exec-spec "))
 }
 
 func TestCronTenantServiceNoUserSpecifiers(t *testing.T) {
 	cmds := []*cronvalidate.Command{{Argv: []string{"php", "/home/alice/site/a.php"}}}
-	unit := buildCronServiceContent(cronTestJob, "tasks", cmds, "alice", []string{"/home/alice/site"}, "alice")
+	unit := buildCronServiceContent(cronTestJob, cmds, "alice", []string{"/home/alice/site"}, "alice")
 	require.NotContains(t, unit, "%h")
 	require.NotContains(t, unit, "%u")
 	require.NotContains(t, unit, "%U")
@@ -176,6 +176,6 @@ func TestCronRunNowDisabledTenant(t *testing.T) {
 	// The run has its own unit; the same unit is stopped when it ends.
 	unit := strings.TrimPrefix(env.calls[1][5], "--unit=")
 	require.Regexp(t, `^jabali-runnow-alice-[0-9]+\.scope$`, unit)
-	require.Equal(t, []string{"systemd-run", "--scope", "--quiet", "--collect", "--slice=jabali-user-alice.slice", "--unit=" + unit, "--property=TimeoutStopSec=5", "--", runuserBin, "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
+	require.Equal(t, []string{"systemd-run", "--scope", "--quiet", "--collect", "--slice=jabali-user-alice.slice", "--unit=" + unit, "--description=Jabali cron run-now " + runNowTestJobID, "--property=TimeoutStopSec=5", "--", runuserBin, "-u", "alice", "--", "/usr/local/bin/jabali-ssh-shell", "--exec", "python3", "/home/alice/task.py"}, env.calls[1])
 	require.Equal(t, []string{"systemctl", "stop", unit}, env.calls[2])
 }
