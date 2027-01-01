@@ -19010,8 +19010,9 @@ _bulwark_stalwart_ready() {
   v="$(_stalwart_installed_version)"
   if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     dpkg --compare-versions "$v" ge "$BULWARK_MIN_STALWART_VERSION"
-  elif [[ "$v" == absent || "$v" == unknown ]]; then
+  elif [[ "$v" == absent ]]; then
     # Fresh installs get the pin before Bulwark. A 0.x store still needs migration.
+    # A binary whose version cannot be read ("unknown") is not ready: its version is what counts.
     case "$(_stalwart_store_major)" in
       empty|1) return 0 ;;
       *) return 1 ;;

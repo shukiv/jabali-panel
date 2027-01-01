@@ -45,9 +45,9 @@ check_ready 1.0.3-rc1 1 1
 check_ready absent  0     1
 check_ready absent  empty 0
 check_ready absent  1     0
-check_ready unknown 1     0
+check_ready unknown 1     1
 check_ready unknown 0     1
-check_ready unknown empty 0
+check_ready unknown empty 1
 
 guard=$(awk '/^[[:space:]]*if ! _bulwark_stalwart_ready;/ {print NR; exit}' <<<"$body")
 download=$(awk '/\$url|downloading \$tarball|curl_ipv4_retry/ {print NR; exit}' <<<"$body")
