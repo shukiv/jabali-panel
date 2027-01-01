@@ -62,8 +62,10 @@ const (
 )
 
 type credential struct {
-	Type      string `json:"@type"`
-	CreatedAt string `json:"createdAt,omitempty"`
+	Type        string `json:"@type"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+	Description string `json:"description,omitempty"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
 }
 
 type account struct {

@@ -21,7 +21,7 @@ A password you supply needs at least 8 characters and at most 72 bytes, with no 
 Webmail cannot change a mailbox's password: the mail server reads mailbox passwords from the panel, so the password change in webmail's settings is refused. Change it here with **Change password**. An admin can also change any mailbox's password.
 - **Set quota on selected mailboxes** — tick the rows, choose **Set quota**, enter one quota in MiB and confirm once. The panel changes the mailboxes one at a time (up to 500), each checked on its own, then lists how many changed and any mailbox that failed with the reason (for example, over your package's per-mailbox cap). The selection clears when you change page, search or sort.
 - **Set quota** — change the per-mailbox disk quota. Reduces are accepted but do not delete existing mail; the mailbox simply rejects new mail until reduced under the limit.
-- **Open webmail** — single-click sign-in to Bulwark webmail via the self-deleting SSO file (60-second TTL, 256-bit nonce filename).
+- **Open webmail** — single-click sign-in to Bulwark webmail via the self-deleting SSO file (60-second TTL, 256-bit nonce filename). Each opening starts a support session that lasts up to 8 hours, and opening webmail again when the mailbox already has 5 app passwords ends its oldest support session (the panel keeps the mailbox’s own app passwords, so if they fill all five slots, delete one before opening webmail from the panel).
 - **Delete** — destructive. The agent removes the Stalwart account and the mailbox storage.
 
 ## Create wizard caveats
