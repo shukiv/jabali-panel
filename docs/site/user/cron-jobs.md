@@ -12,7 +12,7 @@ Click **Add cron job**, supply:
 
 On save, the agent creates two system units under `/etc/systemd/system`:
 
-- `jabali-cron-<id>.service` — the command, running as your account via `User=<you>`.
+- `jabali-cron-<id>.service` — runs the job as your account via `User=<you>`; the command itself is kept in a root-only file, `/etc/jabali/cron/<id>.env`.
 - `jabali-cron-<id>.timer` — the schedule.
 
 Both are root-owned. The job runs in your account's slice (`jabali-user-<name>.slice`) inside the SSH sandbox. Hosting accounts run no per-user systemd manager and no linger.
