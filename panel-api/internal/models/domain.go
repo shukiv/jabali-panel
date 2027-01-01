@@ -63,6 +63,14 @@ func (p *PageRedirects) Scan(src any) error {
 	return json.Unmarshal(b, p)
 }
 
+// IsLocalhostName reports whether the resolver answers host with loopback:
+// localhost and any *.localhost name, in any case, with or without the
+// trailing dot.
+func IsLocalhostName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
 // NginxRule is one entry in a domain's nginx_rules JSON array. Rules
 // are discriminated by the Type field; each type consumes a different
 // subset of the remaining fields. Keeping a single flat struct (vs

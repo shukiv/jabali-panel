@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -142,4 +146,52 @@ func TestDomainPatch_TenantManagedHeadersDenied(t *testing.T) {
 			t.Errorf("admin managed header not applied: %+v", repo.domains["d1"].NginxRules)
 		}
 	})
+}
+
+func TestDomainPatch_AdminNginxRulesAliasHome(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		owner  *models.User
+		target string
+		status int
+	}{
+		{"outside", &models.User{Username: rsp("bob")}, "/home/bob2/static/", 400},
+		{"home without slash", &models.User{Username: rsp("bob")}, "/home/bob", 400},
+		{"home with slash", &models.User{Username: rsp("bob")}, "/home/bob/", 200},
+		{"child without slash", &models.User{Username: rsp("bob")}, "/home/bob/x", 200},
+		{"reseller", &models.User{Username: rsp("bob"), IsReseller: true}, "/home/alice/static/", 400},
+		{"inside", &models.User{Username: rsp("bob")}, "/home/bob/static/", 200},
+		{"admin", &models.User{Username: rsp("bob"), IsAdmin: true}, "/home/alice/static/", 200},
+		{"no username", &models.User{}, "/home/bob/static/", 500},
+		{"missing owner", nil, "/home/bob/static/", 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			v1 := r.Group("/api/v1")
+			v1.Use(func(c *gin.Context) { ginctx.SetClaims(c, recentAdmin()); c.Next() })
+			repo := newMockDomainRepo()
+			repo.domains["d1"] = &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"}
+			users := chownUsersRepo{byID: map[string]*models.User{}}
+			if tc.owner != nil {
+				users.byID["u1"] = tc.owner
+			}
+			RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, Users: users})
+			body := fmt.Sprintf(`{"nginx_rules":[{"type":"static_alias","path":"/static/","target":%q}]}`, tc.target)
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/domains/d1", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.status == 200 {
+				require.Equal(t, models.NginxRules{{Type: "static_alias", Path: "/static/", Target: tc.target}}, repo.domains["d1"].NginxRules)
+				return
+			}
+			require.Empty(t, repo.domains["d1"].NginxRules)
+			if tc.status == 400 {
+				require.JSONEq(t, fmt.Sprintf(`{"error":"alias_outside_home","detail":"rule 0 (static_alias /static/): its folder %s is outside the owner's home /home/bob/"}`, tc.target), w.Body.String())
+			} else {
+				require.Contains(t, w.Body.String(), "owner_lookup_failed")
+			}
+		})
+	}
 }

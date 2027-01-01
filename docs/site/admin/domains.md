@@ -33,6 +33,10 @@ In addition to the fields a user sees:
 
 On a domain owned by a hosting account, an internal rewrite may use $1–$9 only after the `?`; use the `front_controller` rule for path-style front controllers. The check follows the domain's current owner, not who wrote the rule, so an admin's rule is skipped the same way.
 
+### Folder aliases
+
+In Rule Builder, a `static_alias` or `media_alias` on a tenant's domain must point inside that tenant's home. When you change the owner, aliases in the domain's folder move with it. The panel removes and lists aliases outside the new home and proxy rules that use another account's local port.
+
 ### IP access rules
 
 An **IP access** rule limits a path to a list of addresses (allow list) or blocks a list of addresses from it (deny list).

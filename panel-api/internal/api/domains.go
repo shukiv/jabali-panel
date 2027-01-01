@@ -1144,6 +1144,26 @@ func (h *domainHandler) update(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
+			if h.cfg.Users == nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_lookup_failed"})
+				return
+			}
+			owner, oerr := h.cfg.Users.FindByID(ctx, domain.UserID)
+			if oerr != nil || owner == nil || owner.Username == nil || *owner.Username == "" {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_lookup_failed"})
+				return
+			}
+			if !owner.IsAdmin {
+				home := "/home/" + *owner.Username + "/"
+				for i, rule := range *req.NginxRules {
+					if models.IsAliasRule(rule.Type) && !models.AliasTargetInside(rule.Target, home) {
+						detail := fmt.Sprintf("rule %d (%s %s): its folder %s is outside the owner's home %s",
+							i, rule.Type, rule.Path, rule.Target, home)
+						c.JSON(http.StatusBadRequest, gin.H{"error": "alias_outside_home", "detail": detail})
+						return
+					}
+				}
+			}
 			domain.NginxRules = *req.NginxRules
 		}
 
@@ -2672,7 +2692,7 @@ func validateProxyPassTargetWith(target string, allowInternal bool) error {
 	if net.ParseIP(host) == nil && isNumericHost(host) {
 		return fmt.Errorf("write the target address as four decimal numbers (a.b.c.d), not %q", host)
 	}
-	if isLocalhostName(host) && !allowInternal {
+	if models.IsLocalhostName(host) && !allowInternal {
 		return fmt.Errorf("target may not be localhost")
 	}
 	if ip := net.ParseIP(host); ip != nil {
@@ -2702,14 +2722,6 @@ func isNumericHost(host string) bool {
 		}
 	}
 	return true
-}
-
-// isLocalhostName reports whether the resolver answers host with loopback:
-// localhost and any *.localhost name, in any case, with or without the
-// trailing dot.
-func isLocalhostName(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
 // tenantSafeNginxRuleTypes are the Rule Builder types a non-admin owner may set

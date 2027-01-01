@@ -76,6 +76,8 @@ old owner is unlinked from the domain and keeps running with its data; a
 server-level Docker app stays linked. The domain's website-mail login is
 renewed for the new owner.
 
+Folder aliases must stay inside the tenant's home. When the domain changes hands, aliases to folders inside the domain's directory follow the move. The panel removes and lists any aliases outside the new owner's home and any proxy rules that point to another account's local port.
+
 ## What lives outside the vhost
 
 - **DNS records** are managed under DNS (PowerDNS auth backend, MariaDB-backed).

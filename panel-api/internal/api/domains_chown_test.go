@@ -7,6 +7,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -46,9 +48,9 @@ func (r *chownDomainsRepo) ListByUserID(context.Context, string, repository.List
 	return []models.Domain{*r.byID}, 1, nil
 }
 
-func (r *chownDomainsRepo) TransferOwner(context.Context, string, string, string) error {
+func (r *chownDomainsRepo) TransferOwner(context.Context, string, string, string, repository.AliasMove) (models.NginxRules, error) {
 	r.transferCalls++
-	return r.transferErr
+	return models.NginxRules{{Type: "proxy_pass", Path: "/app", Target: "http://localhost:31000", ReadTimeout: "90s"}}, r.transferErr
 }
 
 type chownUsersRepo struct {
@@ -169,9 +171,11 @@ func TestChown_HappyPath(t *testing.T) {
 	oldOwner := &models.User{ID: "old", Username: rsp("alice")}
 	newOwner := &models.User{ID: "new", Username: rsp("bob"), LinuxUID: &uid}
 	domains := &chownDomainsRepo{byID: dom}
+	audit := &chownRotAudit{}
 	h := &domainHandler{cfg: DomainHandlerConfig{
 		AppInstalls: chownAppInstallsRepo{}, // no install → not refused
 		Domains:     domains,
+		AuditEvents: audit,
 		Users:       chownUsersRepo{byID: map[string]*models.User{"new": newOwner, "old": oldOwner}},
 		Agent:       renameStubAgent{},
 	}}
@@ -181,4 +185,14 @@ func TestChown_HappyPath(t *testing.T) {
 	assert.Equal(t, 1, domains.transferCalls)
 	assert.Contains(t, w.Body.String(), `"user_id":"new"`)
 	assert.Contains(t, w.Body.String(), "/home/bob/example.com")
+	const want = `[{"type":"proxy_pass","path":"/app","target":"http://localhost:31000"}]`
+	var resp struct {
+		Removed json.RawMessage `json:"removed_rules"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.JSONEq(t, want, string(resp.Removed))
+	require.Len(t, audit.events, 1)
+	var meta map[string]string
+	require.NoError(t, json.Unmarshal(audit.events[0].Meta, &meta))
+	require.JSONEq(t, want, meta["removed_rules"])
 }

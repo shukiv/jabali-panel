@@ -30,6 +30,8 @@ type chownDomains struct {
 	repository.DomainRepository
 	transferredTo, newDocRoot string
 	transferCalled            bool
+	move                      repository.AliasMove
+	removed                   models.NginxRules
 	// agent, when set, has its calls so far counted at TransferOwner.
 	agent           *chownAgent
 	callsAtTransfer int
@@ -56,13 +58,14 @@ func (f *chownFtp) ListByUserID(_ context.Context, _ string) ([]models.FtpAccoun
 
 func (f *chownFtp) List(_ context.Context) ([]models.FtpAccount, error) { return f.accts, f.err }
 
-func (f *chownDomains) TransferOwner(_ context.Context, _ string, newUserID, newDocRoot string) error {
+func (f *chownDomains) TransferOwner(_ context.Context, _ string, newUserID, newDocRoot string, move repository.AliasMove) (models.NginxRules, error) {
+	f.move = move
 	f.transferCalled = true
 	f.transferredTo, f.newDocRoot = newUserID, newDocRoot
 	if f.agent != nil {
 		f.callsAtTransfer = len(f.agent.calls)
 	}
-	return nil
+	return f.removed, nil
 }
 
 type chownAgent struct {
@@ -144,8 +147,16 @@ func chownFixture() (Deps, ChownDeps, *models.Domain, *models.User, *chownDomain
 func TestChangeDomainOwner_HappyPath(t *testing.T) {
 	d, cd, domain, newOwner, doms, ag := chownFixture()
 
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	doms.removed = models.NginxRules{{Type: "static_alias", Path: "/static/", Target: "/home/alice/assets/"}}
+	removed, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
+	if err != nil {
 		t.Fatalf("chown: %v", err)
+	}
+	if !reflect.DeepEqual(removed, doms.removed) {
+		t.Fatalf("removed = %+v", removed)
+	}
+	if doms.move != (repository.AliasMove{From: "/home/alice/domains/site.example", To: "/home/bob/domains/site.example", NewHome: "/home/bob/"}) {
+		t.Fatalf("move = %+v", doms.move)
 	}
 	if !ag.called || ag.lastMethod != "domain.reown" {
 		t.Fatalf("agent domain.reown not called; called=%v method=%q", ag.called, ag.lastMethod)
@@ -198,7 +209,7 @@ func TestChangeDomainOwner_WhatMoves(t *testing.T) {
 		d, cd, domain, newOwner, doms, ag := chownFixture()
 		domain.DocRoot = tc.docRoot
 		doms.owned[0].DocRoot = tc.docRoot
-		if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+		if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 			t.Fatalf("%s: chown: %v", tc.docRoot, err)
 		}
 		if ag.lastParams["old_doc_root"] != tc.from || ag.lastParams["new_doc_root"] != tc.to {
@@ -222,7 +233,7 @@ func TestChangeDomainOwner_FtpAccountOutsideTheFolderIsFine(t *testing.T) {
 		{Username: "alice_domains", HomePath: "/home/alice/domains"},
 		{Username: "alice_other", HomePath: "/home/alice/domains/site.example-old"},
 	}}
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
 	if !doms.transferCalled {
@@ -275,7 +286,7 @@ func TestChangeDomainOwner_Refusals(t *testing.T) {
 			d, cd, domain, newOwner, _, ag := chownFixture()
 			tc.mutate(&d, &cd, domain, newOwner)
 
-			err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
+			_, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
 			if err == nil {
 				t.Fatalf("expected refusal, got nil")
 			}
@@ -297,7 +308,7 @@ func TestChangeDomainOwner_StopsThePythonApps(t *testing.T) {
 	cd.PythonApps = &chownPyApps{apps: []*models.PythonApp{{ID: "app1"}, {ID: "app2"}}}
 	doms.agent = ag
 
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
 	want := []string{"domain.reown", "app.python.remove:app1", "app.python.remove:app2", "sendmail.cred.remove"}
@@ -314,7 +325,7 @@ func TestChangeDomainOwner_PythonAppListFailureMovesNothing(t *testing.T) {
 	d, cd, domain, newOwner, doms, ag := chownFixture()
 	cd.PythonApps = &chownPyApps{err: errors.New("db down")}
 
-	err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
+	_, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
 	if err == nil || !strings.Contains(err.Error(), "Python apps") {
 		t.Fatalf("err = %v, want the listing failure", err)
 	}
@@ -331,7 +342,7 @@ func TestChangeDomainOwner_PythonAppRemoveFailureIsNotFatal(t *testing.T) {
 	cd.PythonApps = &chownPyApps{apps: []*models.PythonApp{{ID: "app1"}, {ID: "app2"}}}
 	ag.failMethod = "app.python.remove"
 
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
 	if !doms.transferCalled || domain.UserID != "new" {
@@ -378,7 +389,7 @@ func TestChangeDomainOwner_RenewsTheWebsiteMailLogin(t *testing.T) {
 	}}
 	cd.Mailboxes = mbs
 
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown: %v", err)
 	}
 
@@ -404,7 +415,7 @@ func TestChangeDomainOwner_WebsiteMailLoginStepIsBestEffort(t *testing.T) {
 	d, cd, domain, newOwner, doms, ag := chownFixture()
 	ag.failMethod = "sendmail.cred.remove"
 	cd.Mailboxes = &chownMailboxes{byEmail: map[string]*models.Mailbox{}}
-	if err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner); err != nil {
 		t.Fatalf("chown must succeed: %v", err)
 	}
 	if !doms.transferCalled {

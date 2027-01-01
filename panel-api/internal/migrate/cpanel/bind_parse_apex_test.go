@@ -381,8 +381,13 @@ func TestTTLOrDefault(t *testing.T) {
 func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, string) (int64, error) {
 	return 0, nil
 }
-func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
-func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
+func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
+func (r *fakeDomainRepo) RewriteAliasPrefix(context.Context, string, string, string) (int64, error) {
+	return 0, nil
+}
+func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string, repository.AliasMove) (models.NginxRules, error) {
+	return nil, nil
+}
 
 // ListByZoneIDs added for the JAB-374 batch interface method.
 func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {

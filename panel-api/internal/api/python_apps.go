@@ -450,6 +450,10 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 	// where the tenant venv build failed with "Permission denied: '/test'". A
 	// leading slash is treated as home-relative; anything escaping the home is
 	// rejected up front instead of dying pending->failed at the venv step.
+	if h.cfg.Users == nil && (req.StaticRoot != "" || req.MediaRoot != "") {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_no_username"})
+		return
+	}
 	if h.cfg.Users != nil {
 		owner, oerr := h.cfg.Users.FindByID(ctx, domain.UserID)
 		if oerr != nil || owner == nil || owner.Username == nil || *owner.Username == "" {
@@ -464,7 +468,7 @@ func (h *pythonAppHandler) createApp(c *gin.Context, claims *auth.AccessClaims, 
 			// bare "test" or rooted "/test" -> treat as home-relative
 			req.AppRoot = filepath.Join(home, strings.TrimPrefix(in, "/"))
 		}
-		if req.AppRoot != home && !strings.HasPrefix(req.AppRoot, home+"/") {
+		if !models.PathUnder(req.AppRoot, home) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "app_root_outside_home", "detail": "app directory must be under your home"})
 			return
 		}
@@ -809,6 +813,23 @@ func (h *pythonAppHandler) putStatic(c *gin.Context) {
 			return
 		}
 	}
+	// A stored app root may predate the domain's current home.
+	if req.StaticRoot != "" || req.MediaRoot != "" {
+		if h.cfg.Users == nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_no_username"})
+			return
+		}
+		owner, err := h.cfg.Users.FindByID(ctx, domain.UserID)
+		if err != nil || owner == nil || owner.Username == nil || *owner.Username == "" {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_no_username"})
+			return
+		}
+		// The app folder may be the home itself: its aliases are always "<folder>/<split>/", inside with a slash.
+		if !owner.IsAdmin && !models.PathUnder(app.AppRoot, "/home/"+*owner.Username) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "app_root_outside_home", "detail": "app directory must be under your home"})
+			return
+		}
+	}
 	app.StaticURL, app.StaticRoot = req.StaticURL, req.StaticRoot
 	app.MediaURL, app.MediaRoot = req.MediaURL, req.MediaRoot
 	if err := h.cfg.Apps.Update(ctx, app); err != nil {
@@ -877,10 +898,9 @@ func aliasTargetFor(app *models.PythonApp, root string) string {
 // this app's tree, so a changed or cleared split doesn't leave the old
 // location behind. The caller persists via attachProxyRule / Domains.Update.
 func dropStaticRules(domain *models.Domain, app *models.PythonApp) {
-	aliasPrefix := strings.TrimSuffix(app.AppRoot, "/") + "/"
 	var kept models.NginxRules
 	for _, r := range domain.NginxRules {
-		if (r.Type == "static_alias" || r.Type == "media_alias") && app.AppRoot != "" && strings.HasPrefix(r.Target, aliasPrefix) {
+		if models.IsAliasRule(r.Type) && app.AppRoot != "" && models.PathUnder(r.Target, app.AppRoot) {
 			continue
 		}
 		kept = append(kept, r)

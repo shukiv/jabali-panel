@@ -124,7 +124,8 @@ func buildProxyAllowRouter(claims *auth.AccessClaims, allow bool, dom *models.Do
 	repo := newMockDomainRepo()
 	repo.domains[dom.ID] = dom
 	settings := &mockServerSettingsRepo{getResult: &models.ServerSettings{NginxProxyAllowInternal: allow}}
-	RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, ServerSettings: settings})
+	users := chownUsersRepo{byID: map[string]*models.User{dom.UserID: {ID: dom.UserID, Username: rsp("bob")}}}
+	RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, ServerSettings: settings, Users: users})
 	return r, repo
 }
 

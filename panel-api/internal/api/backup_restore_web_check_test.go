@@ -60,6 +60,19 @@ func TestRestoreWebCheck_OwnBackupKeepsAdminRules(t *testing.T) {
 	}
 }
 
+func TestDropRestoredNginxRules_AliasHomeWithoutSlash(t *testing.T) {
+	row := &models.Domain{NginxRules: models.NginxRules{
+		{Type: "static_alias", Path: "/static/", Target: "/home/bob"},
+		{Type: "static_alias", Path: "/files/", Target: "/home/bob/"},
+		{Type: "media_alias", Path: "/media/", Target: "/home/bob/x"},
+	}}
+	warnings := dropRestoredNginxRules(row, "bob", RestoreFromOwnBackup, false)
+	if len(row.NginxRules) != 2 || row.NginxRules[0].Target != "/home/bob/" || row.NginxRules[1].Target != "/home/bob/x" ||
+		len(warnings) != 1 || !strings.Contains(warnings[0], "its folder /home/bob") {
+		t.Fatalf("rules = %+v, warnings = %v", row.NginxRules, warnings)
+	}
+}
+
 func TestRestoreWebCheck_UploadKeepsOnlyTenantRules(t *testing.T) {
 	row := rdcRow("shop.org")
 	row.NginxRules = webRules()

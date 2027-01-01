@@ -8,25 +8,42 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 )
 
-// tenantRuleDirectives compiles the domain's typed nginx rules. A domain whose
-// CURRENT owner is not an admin (a reseller counts as non-admin) skips each
-// rewrite rule that fails the tenant check, so a rule saved before the check
-// existed stops rendering. The skip is logged by domain id and rule index (never
-// the rule text) and the owner is told once per domain; the owner is told again
-// only after the rules were all fine in between. A domain with no known owner is
-// checked like a tenant's, with nobody to notify.
+// tenantRuleDirectives filters rewrites and folder aliases for the current
+// tenant. Only rewrite skips notify the owner. Without a known home, no
+// folder alias is applied.
 func (r *Reconciler) tenantRuleDirectives(ctx context.Context, domain *models.Domain, owner *models.User) string {
 	if owner != nil && owner.IsAdmin {
 		return nginxrules.Compile(domain)
 	}
 	safe, skipped := nginxrules.WithoutUnsafeTenantRewrites(domain)
-	if owner == nil {
-		if len(skipped) == 0 {
-			return nginxrules.Compile(domain)
-		}
+	if len(skipped) > 0 {
 		r.log.Warn("tenant rewrite rule not applied", "domain_id", domain.ID, "rule_indexes", skipped)
-		return nginxrules.Compile(safe)
 	}
+	home := ""
+	if owner != nil && owner.Username != nil && *owner.Username != "" {
+		home = "/home/" + *owner.Username + "/"
+	}
+	if kept, aliases := safe.NginxRules.WithoutAliasesOutside(home); len(aliases) > 0 {
+		// Log indexes in the stored list, before the rewrite filter.
+		offset := 0
+		for i, index := range aliases {
+			for offset < len(skipped) && skipped[offset] <= index+offset {
+				offset++
+			}
+			aliases[i] = index + offset
+		}
+		r.log.Warn("tenant alias rule not applied", "domain_id", domain.ID, "rule_indexes", aliases)
+		cp := *safe
+		cp.NginxRules = kept
+		safe = &cp
+	}
+	if owner != nil {
+		r.notifyRewriteSkips(ctx, owner.ID, domain, skipped)
+	}
+	return nginxrules.Compile(safe)
+}
+
+func (r *Reconciler) notifyRewriteSkips(ctx context.Context, ownerID string, domain *models.Domain, skipped []int) {
 	r.rewriteNotifyMu.Lock()
 	_, told := r.rewriteNotified[domain.ID]
 	switch {
@@ -39,14 +56,9 @@ func (r *Reconciler) tenantRuleDirectives(ctx context.Context, domain *models.Do
 		r.rewriteNotified[domain.ID] = struct{}{}
 	}
 	r.rewriteNotifyMu.Unlock()
-	if len(skipped) == 0 {
-		return nginxrules.Compile(domain)
+	if len(skipped) > 0 && !told {
+		r.publishRewriteSkipped(ctx, ownerID, domain)
 	}
-	r.log.Warn("tenant rewrite rule not applied", "domain_id", domain.ID, "rule_indexes", skipped)
-	if !told {
-		r.publishRewriteSkipped(ctx, owner.ID, domain)
-	}
-	return nginxrules.Compile(safe)
 }
 
 func (r *Reconciler) publishRewriteSkipped(ctx context.Context, userID string, domain *models.Domain) {

@@ -51,12 +51,14 @@ type DomainRepository interface {
 	// Prefix-anchored + user-scoped, so it can never touch another tenant's
 	// paths. Returns the number of rows changed.
 	RewriteDocRootPrefix(ctx context.Context, userID, oldPrefix, newPrefix string) (int64, error)
+	// RewriteAliasPrefix moves the user's aliases when their home is renamed.
+	RewriteAliasPrefix(ctx context.Context, userID, oldHome, newHome string) (int64, error)
 	// TransferOwner reassigns a domain to a new owner and repoints its docroot
 	// (GH #1238 owner-change). Dedicated method: the Update allowlist excludes
 	// user_id, so a full-model Update would silently drop the transfer. It
 	// deletes the domain's Git repository settings in the same transaction:
 	// they hold the old owner's token (GH #2277).
-	TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string) error
+	TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string, move AliasMove) (models.NginxRules, error)
 	// SetReverseProxyPort moves a reverse-proxy domain (GH #1175) to another
 	// loopback port (GH #2544). One transaction changes both the domain's
 	// port_allocations row and domains.reverse_proxy_port, so the pool and the
@@ -576,8 +578,9 @@ func (r *domainRepo) SetReverseProxyPort(ctx context.Context, id string, port in
 	})
 }
 
-func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string, move AliasMove) (models.NginxRules, error) {
+	var removed models.NginxRules
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var d models.Domain
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("nginx_rules", "docker_app_id").Where("id = ?", domainID).First(&d).Error; err != nil {
@@ -594,7 +597,7 @@ func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, new
 			return err
 		}
 		updates := map[string]any{"user_id": newUserID, "doc_root": newDocRoot}
-		rules, rulesChanged := d.NginxRules, len(apps) > 0
+		rules := d.NginxRules
 		for i := range apps {
 			rules = rules.WithoutPythonApp(&apps[i])
 		}
@@ -607,9 +610,17 @@ func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, new
 			for i := range ports {
 				rules = rules.WithoutProxyPassTo(ports[i].ProxyTarget())
 			}
-			rulesChanged = true
 		}
-		if rulesChanged {
+		if err := deleteDomainPythonApps(tx, domainID); err != nil {
+			return err
+		}
+		rules, removed = rules.WithAliasesMoved(move.From, move.To, move.NewHome)
+		rules, proxies, err := dropOtherOwnersProxies(tx, rules, domainID, newUserID)
+		if err != nil {
+			return err
+		}
+		removed = append(removed, proxies...)
+		if unlink || len(apps) > 0 || ruleTargetsChanged(d.NginxRules, rules) {
 			updates["nginx_rules"] = rules
 		}
 		if err := tx.Model(&models.Domain{}).
@@ -617,9 +628,7 @@ func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, new
 			Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := deleteDomainPythonApps(tx, domainID); err != nil {
-			return err
-		}
+
 		// GH #2277: the domain's Git repository settings hold the old owner's
 		// access token; they don't pass to the new owner.
 		if err := tx.Where("domain_id = ?", domainID).Delete(&models.DomainGitRepo{}).Error; err != nil {
@@ -629,6 +638,10 @@ func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, new
 		// home; the new owner's domain finds composer.json on its own.
 		return tx.Where("domain_id = ?", domainID).Delete(&models.DomainComposerSettings{}).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // dockerAppPortsToUnlink decides, inside tx, whether the Docker app linked

@@ -229,7 +229,7 @@ func newPythonAppCreateCmd() *cobra.Command {
 			} else {
 				appRoot = filepath.Join(home, strings.TrimPrefix(in, "/"))
 			}
-			if appRoot != home && !strings.HasPrefix(appRoot, home+"/") {
+			if !models.PathUnder(appRoot, home) {
 				return fmt.Errorf("--app-root must be under the owner's home (%s)", home)
 			}
 			if err := validateCLIAppRoot(appRoot); err != nil {
@@ -389,13 +389,12 @@ func detachPythonRulesCLI(ctx context.Context, app *models.PythonApp) {
 	if app.LoopbackPort != nil {
 		target += strconv.Itoa(*app.LoopbackPort)
 	}
-	aliasPrefix := strings.TrimSuffix(app.AppRoot, "/") + "/"
 	var kept models.NginxRules
 	for _, r := range dom.NginxRules {
 		if r.Type == "proxy_pass" && r.Path == app.BaseURI && r.Target == target {
 			continue
 		}
-		if r.Type == "static_alias" && app.AppRoot != "" && strings.HasPrefix(r.Target, aliasPrefix) {
+		if r.Type == "static_alias" && app.AppRoot != "" && models.PathUnder(r.Target, app.AppRoot) {
 			continue
 		}
 		kept = append(kept, r)

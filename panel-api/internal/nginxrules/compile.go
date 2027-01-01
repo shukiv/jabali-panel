@@ -26,6 +26,17 @@ func namesPanelVariable(s string) bool {
 	return strings.Contains(s, "$jabali_") || strings.Contains(s, "${jabali_")
 }
 
+// aliasPaths keeps the prefix location and its target consistent when either ends in a slash.
+func aliasPaths(location, target string) (string, string) {
+	locSlash, targetSlash := strings.HasSuffix(location, "/"), strings.HasSuffix(target, "/")
+	if locSlash && !targetSlash {
+		target += "/"
+	} else if targetSlash && !locSlash {
+		location += "/"
+	}
+	return location, target
+}
+
 func Compile(d *models.Domain) string {
 	if d == nil {
 		return ""
@@ -153,11 +164,7 @@ func Compile(d *models.Domain) string {
 				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
 				continue
 			}
-			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
-			locPath := r.Path
-			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
-				locPath += "/"
-			}
+			locPath, target := aliasPaths(r.Path, r.Target)
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -165,7 +172,7 @@ func Compile(d *models.Domain) string {
 					"        expires 30d;\n"+
 					"        add_header Cache-Control \"public\";\n"+
 					"    }\n",
-				quoteNginxLocation(locPath), r.Target)
+				quoteNginxLocation(locPath), target)
 
 		case "media_alias":
 			// Serve user-uploaded media (Django MEDIA_ROOT) directly from nginx
@@ -177,11 +184,7 @@ func Compile(d *models.Domain) string {
 				slog.Error("nginx rules: alias rule skipped", "domain", d.Name, "type", r.Type, "reason", err.Error())
 				continue
 			}
-			// Prefix location and alias must both end in "/", or "/x../f" escapes one level up.
-			locPath := r.Path
-			if strings.HasSuffix(r.Target, "/") && !strings.HasSuffix(locPath, "/") {
-				locPath += "/"
-			}
+			locPath, target := aliasPaths(r.Path, r.Target)
 			fmt.Fprintf(&b,
 				"    location ^~ %s {\n"+
 					"        alias %s;\n"+
@@ -189,7 +192,7 @@ func Compile(d *models.Domain) string {
 					"        expires 1h;\n"+
 					"        add_header Cache-Control \"public, must-revalidate\";\n"+
 					"    }\n",
-				quoteNginxLocation(locPath), r.Target)
+				quoteNginxLocation(locPath), target)
 
 		case "max_upload_size":
 			fmt.Fprintf(&b, "    client_max_body_size %s;\n", r.Size)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -51,27 +52,27 @@ type ChownDeps struct {
 // setting. A Docker app of another account is unlinked from the domain and
 // keeps running; a server-level one stays linked (see
 // DomainRepository.TransferOwner).
-func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models.Domain, newOwner *models.User) error {
+func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models.Domain, newOwner *models.User) (models.NginxRules, error) {
 	if domain == nil || newOwner == nil {
-		return fmt.Errorf("chown: nil domain or new owner")
+		return nil, fmt.Errorf("chown: nil domain or new owner")
 	}
 	if newOwner.IsAdmin || newOwner.Username == nil || *newOwner.Username == "" {
-		return fmt.Errorf("chown: the new owner must be a tenant with a Linux username")
+		return nil, fmt.Errorf("chown: the new owner must be a tenant with a Linux username")
 	}
 	if newOwner.LinuxUID == nil {
-		return fmt.Errorf("chown: new owner %q has no linux_uid yet (account not fully provisioned)", *newOwner.Username)
+		return nil, fmt.Errorf("chown: new owner %q has no linux_uid yet (account not fully provisioned)", *newOwner.Username)
 	}
 	if domain.UserID == newOwner.ID {
-		return fmt.Errorf("chown: %q is already owned by %q", domain.Name, *newOwner.Username)
+		return nil, fmt.Errorf("chown: %q is already owned by %q", domain.Name, *newOwner.Username)
 	}
 	if d.Users == nil || d.Domains == nil || d.Agent == nil {
-		return fmt.Errorf("chown: users, domains, and agent must be wired")
+		return nil, fmt.Errorf("chown: users, domains, and agent must be wired")
 	}
 
 	// Refuse when an app install is present (cross-tenant DB-credential leak).
 	if cd.AppInstalls != nil {
 		if inst, err := cd.AppInstalls.FindByDomainID(ctx, domain.ID); err == nil && inst != nil {
-			return fmt.Errorf("chown: %q has an app install (%s) whose config holds the current owner's database credentials — detach or migrate it to the new owner first", domain.Name, inst.AppType)
+			return nil, fmt.Errorf("chown: %q has an app install (%s) whose config holds the current owner's database credentials — detach or migrate it to the new owner first", domain.Name, inst.AppType)
 		}
 	}
 
@@ -81,7 +82,7 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	if cd.PythonApps != nil {
 		apps, err := cd.PythonApps.ListByDomain(ctx, domain.ID)
 		if err != nil {
-			return fmt.Errorf("chown: could not list the Python apps of %q: %w", domain.Name, err)
+			return nil, fmt.Errorf("chown: could not list the Python apps of %q: %w", domain.Name, err)
 		}
 		pyApps = apps
 	}
@@ -89,12 +90,12 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	// Resolve the old owner to derive the /home/<old>/ prefix embedded in the docroot.
 	oldOwner, err := d.Users.FindByID(ctx, domain.UserID)
 	if err != nil || oldOwner == nil || oldOwner.Username == nil || *oldOwner.Username == "" {
-		return fmt.Errorf("chown: could not resolve the current owner of %q: %w", domain.Name, err)
+		return nil, fmt.Errorf("chown: could not resolve the current owner of %q: %w", domain.Name, err)
 	}
 	oldPrefix := "/home/" + *oldOwner.Username + "/"
 	newPrefix := "/home/" + *newOwner.Username + "/"
 	if !strings.HasPrefix(domain.DocRoot, oldPrefix) {
-		return fmt.Errorf("chown: docroot %q is not under the current owner's home %q — refusing (needs manual review)", domain.DocRoot, oldPrefix)
+		return nil, fmt.Errorf("chown: docroot %q is not under the current owner's home %q — refusing (needs manual review)", domain.DocRoot, oldPrefix)
 	}
 	newDocRoot := newPrefix + strings.TrimPrefix(domain.DocRoot, oldPrefix)
 
@@ -108,10 +109,10 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	// Refuse when the move would carry another domain's site with it.
 	other, err := siteInsideTree(ctx, d.Domains, domain.UserID, domain.ID, moveFrom)
 	if err != nil {
-		return fmt.Errorf("chown: could not list the current owner's domains: %w", err)
+		return nil, fmt.Errorf("chown: could not list the current owner's domains: %w", err)
 	}
 	if other != nil {
-		return fmt.Errorf("chown: the files of %q (%s) are inside %q, which moves with %q — move %q's document root out first", other.Name, other.DocRoot, moveFrom, domain.Name, other.Name)
+		return nil, fmt.Errorf("chown: the files of %q (%s) are inside %q, which moves with %q — move %q's document root out first", other.Name, other.DocRoot, moveFrom, domain.Name, other.Name)
 	}
 
 	// Refuse when an FTP/SFTP subaccount is homed in the tree that moves, as
@@ -120,16 +121,16 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	if d.FtpAccounts != nil {
 		accts, aerr := d.FtpAccounts.ListByUserID(ctx, domain.UserID)
 		if aerr != nil {
-			return fmt.Errorf("chown: could not check FTP subaccounts of %q: %w", domain.Name, aerr)
+			return nil, fmt.Errorf("chown: could not check FTP subaccounts of %q: %w", domain.Name, aerr)
 		}
 		var blocking []string
 		for _, a := range accts {
-			if a.HomePath == moveFrom || strings.HasPrefix(a.HomePath, moveFrom+"/") {
+			if models.PathUnder(a.HomePath, moveFrom) {
 				blocking = append(blocking, a.Username)
 			}
 		}
 		if len(blocking) > 0 {
-			return fmt.Errorf("chown: %q has FTP/SFTP subaccount(s) homed in its files (%s) — delete them or move their home outside %q first", domain.Name, strings.Join(blocking, ", "), moveFrom)
+			return nil, fmt.Errorf("chown: %q has FTP/SFTP subaccount(s) homed in its files (%s) — delete them or move their home outside %q first", domain.Name, strings.Join(blocking, ", "), moveFrom)
 		}
 	}
 
@@ -144,13 +145,15 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	// its own timeout.
 	octx := context.WithoutCancel(ctx)
 	if _, err := d.Agent.Call(octx, "domain.reown", reownParams); err != nil {
-		return fmt.Errorf("chown: agent domain.reown failed: %w", err)
+		return nil, fmt.Errorf("chown: agent domain.reown failed: %w", err)
 	}
 
 	// Repoint the DB. When it fails, put the files back so they match the row.
-	if err := d.Domains.TransferOwner(octx, domain.ID, newOwner.ID, newDocRoot); err != nil {
+	move := repository.AliasMove{From: moveFrom, To: moveTo, NewHome: newPrefix}
+	removed, err := d.Domains.TransferOwner(octx, domain.ID, newOwner.ID, newDocRoot, move)
+	if err != nil {
 		if oldOwner.LinuxUID == nil {
-			return fmt.Errorf("chown: persist new owner (the files were NOT moved back: the current owner has no linux_uid; they are at %q and need a manual move back to %q): %w", moveTo, moveFrom, err)
+			return nil, fmt.Errorf("chown: persist new owner (the files were NOT moved back: the current owner has no linux_uid; they are at %q and need a manual move back to %q): %w", moveTo, moveFrom, err)
 		}
 		if _, rerr := d.Agent.Call(octx, "domain.reown", map[string]any{
 			"old_doc_root": moveTo,
@@ -161,9 +164,13 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 				d.Log.ErrorContext(octx, "chown rollback: moving the files back failed — manual move needed",
 					"domain", domain.Name, "files_at", moveTo, "expected_at", moveFrom, "err", rerr)
 			}
-			return fmt.Errorf("chown: persist new owner (the files were NOT moved back: %v; they are at %q and need a manual move back to %q): %w", rerr, moveTo, moveFrom, err)
+			return nil, fmt.Errorf("chown: persist new owner (the files were NOT moved back: %v; they are at %q and need a manual move back to %q): %w", rerr, moveTo, moveFrom, err)
 		}
-		return fmt.Errorf("chown: persist new owner (the files were moved back to %q): %w", moveFrom, err)
+		return nil, fmt.Errorf("chown: persist new owner (the files were moved back to %q): %w", moveFrom, err)
+	}
+
+	for _, rule := range removed {
+		slog.Warn("rule removed on domain owner change", "domain_id", domain.ID, "type", rule.Type, "path", rule.Path, "target", rule.Target)
 	}
 
 	// The apps' rows went with the owner change, so no apply writes their
@@ -183,7 +190,7 @@ func ChangeDomainOwner(ctx context.Context, d Deps, cd ChownDeps, domain *models
 	}
 	domain.UserID = newOwner.ID
 	domain.DocRoot = newDocRoot
-	return nil
+	return removed, nil
 }
 
 // renewWebsiteMailLogin retires the old owner's website-mail login after the

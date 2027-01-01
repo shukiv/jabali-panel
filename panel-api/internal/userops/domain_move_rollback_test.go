@@ -202,9 +202,9 @@ type failTransfer struct {
 	ctxErr error
 }
 
-func (f *failTransfer) TransferOwner(ctx context.Context, id, u, dr string) error {
+func (f *failTransfer) TransferOwner(ctx context.Context, id, u, dr string, move repository.AliasMove) (models.NginxRules, error) {
 	f.ctxErr = ctx.Err()
-	return f.err
+	return nil, f.err
 }
 
 // Test 4: TransferOwner fails -> files move back under the old owner's uid.
@@ -215,7 +215,7 @@ func TestChangeDomainOwner_TransferFailureMovesFilesBack(t *testing.T) {
 	var reowns []map[string]any
 	d.Agent = &recordReowns{chownAgent: ag, reowns: &reowns}
 
-	err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
+	_, err := ChangeDomainOwner(context.Background(), d, cd, domain, newOwner)
 	if err == nil || !strings.Contains(err.Error(), "moved back") || strings.Contains(err.Error(), "re-run") {
 		t.Fatalf("error must say the files were moved back: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestChangeDomainOwner_CancelledRequestAfterMoveStillCompletes(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.Agent = &cancelAfterReown{chownAgent: ag, cancel: cancel}
 
-	if err := ChangeDomainOwner(ctx, d, cd, domain, newOwner); err != nil {
+	if _, err := ChangeDomainOwner(ctx, d, cd, domain, newOwner); err != nil {
 		t.Fatalf("change must complete: %v", err)
 	}
 	if ft.ctxErr != nil {
