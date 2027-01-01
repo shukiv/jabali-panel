@@ -42,7 +42,20 @@
   operations are delegated to a root-owned Unix-socket agent.
 </p>
 
+If Jabali is useful to you, a ⭐ on GitHub helps other admins find it.
+
 </div>
+
+## Why Jabali
+
+- **Free and open source (AGPL-3.0).** No per-account licence fees.
+- **One install, everything a web host needs:** sites and 1-click WordPress, email (Stalwart + webmail), DNS with DNSSEC (PowerDNS), Let's Encrypt SSL, encrypted restic backups.
+- **Every user is isolated:** own PHP-FPM pool, cgroup v2 limits, optional disk quota, sandboxed SSH.
+- **Move from cPanel/WHM, Plesk, DirectAdmin, CloudPanel or CyberPanel:** sites, databases and mail (where supported) move over; cPanel/WHM MySQL users keep their password hashes with **Carry over source passwords**.
+- **Security built in:** CrowdSec WAF, malware scanning (Linux Malware Detect with YARA-X rules), per-user egress firewall.
+- **The panel does not run as root:** privileged work goes through a small root agent over a Unix socket.
+
+Runs on a fresh Debian 13 server (2 GB RAM minimum, 4 GB recommended). Try the [live demo](https://demo.jabali-panel.com), no sign-up.
 
 ## Screenshots
 
@@ -68,35 +81,6 @@
 - Website: https://jabali-panel.com/
 - Documentation: https://jabali-panel.com/docs/
 - Demo: https://demo.jabali-panel.com
-
-### Demo mode (build-tag gated, on `main`)
-
-The public demo at `https://demo.jabali-panel.com` runs **demo mode**. As of
-JAB-159 it lives on `main`, gated **out of production artifacts at compile time**
-(see [ADR-0160](docs/adr/0160-build-tag-demo-mode.md)). It is not a runtime toggle
-and there is no `feat/demo-mode` branch to rebase.
-
-What demo mode adds (present only in a demo build):
-
-- write-blocking middleware — every non-idempotent `/api/v1/*` request
-  (POST/PUT/PATCH/DELETE) returns `403 {"error":"demo_mode"}`, so visitors can
-  browse every read endpoint without ever reaching the agent or a DB write;
-- a `/info` endpoint that **exposes the seeded demo credentials**;
-- a fixed **DEMO banner** + "Enter as admin / Enter as user" buttons.
-
-**Why this is safe on `main`.** The demo Go code carries `//go:build demo` and the
-demo UI is gated behind `import.meta.env.VITE_DEMO === "1"`, so a **production build
-contains none of it** — the write-block, the credential-exposing `/info`, and the
-banner/login override are physically absent from a non-demo binary and SPA bundle.
-CI proves it on every PR (`make demo-guard` + the `demo-guard` / `ui-unit` jobs
-assert a production build has no `demo_mode` / `jabali-demo-banner` markers while a
-demo build does). This is strictly stronger than the old "keep it off a branch and
-hope no one flips a flag" model.
-
-**Operating the demo:** mark the host with `echo demo > /etc/jabali/deploy-profile`.
-`install.sh` and every `jabali update` then build the panel with `-tags demo` and the
-SPA with `VITE_DEMO=1` automatically — the demo tracks `main` with no rebasing.
-Production hosts leave the file absent (the default) and never carry demo code.
 
 ## Installation
 
@@ -196,7 +180,7 @@ operators can recover via `jabali` CLI without losing in-flight state.
   POSIX quota — admin toggleable, reconciler-converged
 - Integrated security suite: CrowdSec parsers + AppSec WAF + per-user
   egress firewall (nftables + cgroupv2-vmap) + ModSecurity replaced by
-  CrowdSec AppSec (ADR-0060) + LMD + ClamAV-on-demand + YARA + Tetragon
+  CrowdSec AppSec (ADR-0060) + Linux Malware Detect with YARA-X
   for malware detection + jabali quarantine + M14 notifications dispatch
 - CrowdSec 1.8 AppSec bot-detection challenge (default OFF; per-domain
   opt-in / opt-out; tenant self-service on own domains), step-up (MFA)
@@ -308,8 +292,8 @@ operators can recover via `jabali` CLI without losing in-flight state.
   mode cannot be selected and refuses SSH logins on servers already using it.
   Fail-closed to `nologin`, never a bare shell
 - **Security**: CrowdSec parsers + AppSec (nginx-bouncer Lua, WAF) +
-  per-user egress firewall (nftables + cgroupv2-vmap, ADR-0084) + LMD +
-  ClamAV-on-demand + YARA + Tetragon
+  per-user egress firewall (nftables + cgroupv2-vmap, ADR-0084) +
+  Linux Malware Detect with YARA-X
 - **Logging**: structured JSON via slog; nginx access logs feed CrowdSec
 - **Server metrics**: live `/proc` reads, no Prometheus exporter dependency
 
@@ -546,6 +530,35 @@ npm run test:e2e        # Playwright against the dev server
 
 See [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) for the full feature
 development workflow (research → plan → TDD → review → ship).
+
+### Demo mode (build-tag gated, on `main`)
+
+The public demo at `https://demo.jabali-panel.com` runs **demo mode**. As of
+JAB-159 it lives on `main`, gated **out of production artifacts at compile time**
+(see [ADR-0160](docs/adr/0160-build-tag-demo-mode.md)). It is not a runtime toggle
+and there is no `feat/demo-mode` branch to rebase.
+
+What demo mode adds (present only in a demo build):
+
+- write-blocking middleware — every non-idempotent `/api/v1/*` request
+  (POST/PUT/PATCH/DELETE) returns `403 {"error":"demo_mode"}`, so visitors can
+  browse every read endpoint without ever reaching the agent or a DB write;
+- a `/info` endpoint that **exposes the seeded demo credentials**;
+- a fixed **DEMO banner** + "Enter as admin / Enter as user" buttons.
+
+**Why this is safe on `main`.** The demo Go code carries `//go:build demo` and the
+demo UI is gated behind `import.meta.env.VITE_DEMO === "1"`, so a **production build
+contains none of it** — the write-block, the credential-exposing `/info`, and the
+banner/login override are physically absent from a non-demo binary and SPA bundle.
+CI proves it on every PR (`make demo-guard` + the `demo-guard` / `ui-unit` jobs
+assert a production build has no `demo_mode` / `jabali-demo-banner` markers while a
+demo build does). This is strictly stronger than the old "keep it off a branch and
+hope no one flips a flag" model.
+
+**Operating the demo:** mark the host with `echo demo > /etc/jabali/deploy-profile`.
+`install.sh` and every `jabali update` then build the panel with `-tags demo` and the
+SPA with `VITE_DEMO=1` automatically — the demo tracks `main` with no rebasing.
+Production hosts leave the file absent (the default) and never carry demo code.
 
 ### Versioning
 
