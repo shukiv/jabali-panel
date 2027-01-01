@@ -949,6 +949,9 @@ func (m Model) body() string {
 			}
 		}
 		b.WriteString("\n" + helpStyle.Render("enter/q: exit"))
+		if m.installErr == nil && !m.dryRun && os.Getenv("JABALI_DRY_RUN") == "" {
+			b.WriteString("\n" + m.wrap("⭐ Like Jabali? Star it on GitHub: https://github.com/shukiv/jabali-panel"))
+		}
 	}
 	return b.String()
 }

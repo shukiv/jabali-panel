@@ -81,6 +81,13 @@ function renderDash() {
   );
 }
 
+it.each([false, true])("omits the GitHub star link from the user dashboard (reseller: %s)", async (reseller) => {
+  canManageCustomers = reseller;
+  const { container } = renderDash();
+  expect(await screen.findByText("userdashboard.recent_domains")).toBeInTheDocument();
+  expect(container.querySelector('a[href="https://github.com/shukiv/jabali-panel"]')).toBeNull();
+});
+
 describe("UserDashboard mail-module gating (GH #1417)", () => {
   beforeEach(() => {
     mailEnabled = true;

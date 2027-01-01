@@ -167,8 +167,25 @@ const requested = (prefix: string) =>
 describe("admin Dashboard (GH #1249 Option 7)", () => {
   beforeEach(() => {
     mockGet.mockClear();
+    window.localStorage.removeItem("jabali.starLinkDismissed");
     env = makeEnv();
     caps = { mail_enabled: true, postgres_enabled: false, public_ipv4: "192.0.2.10", public_ipv6: "" };
+  });
+
+  it("remembers dismissal of the GitHub star link across dashboard visits", () => {
+    const first = renderDash();
+    const name = "⭐ Star Jabali on GitHub";
+    const link = screen.getByRole("link", { name });
+    expect(link).toHaveAttribute("href", "https://github.com/shukiv/jabali-panel");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss GitHub star link" }));
+    expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+    expect(window.localStorage.getItem("jabali.starLinkDismissed")).toBe("1");
+    first.unmount();
+    renderDash();
+    expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
   });
 
   it("shows the four count cards, Applications included, from one /admin/counts call", async () => {

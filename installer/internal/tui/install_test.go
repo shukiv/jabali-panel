@@ -1,6 +1,40 @@
 package tui
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestStarLinkOnlyAfterSuccessfulInstall(t *testing.T) {
+	const link = "⭐ Like Jabali? Star it on GitHub: https://github.com/shukiv/jabali-panel"
+	for _, tc := range []struct {
+		name   string
+		err    error
+		dryRun bool
+		env    string
+		want   bool
+	}{
+		{name: "success", want: true},
+		{name: "failure", err: errors.New("install failed")},
+		{name: "dry run", dryRun: true},
+		{name: "dry run via environment", env: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("JABALI_DRY_RUN", tc.env)
+			view := render(t, 80, 24, func(m *Model) {
+				m.screen = screenResult
+				m.dryRun = tc.dryRun
+				m.installErr = tc.err
+				m.summary = []string{"Username: admin"}
+			})
+			got := strings.TrimSpace(stripANSI(view))
+			if strings.Contains(got, link) != tc.want || (tc.want && !strings.HasSuffix(got, link)) {
+				t.Errorf("want star link on last line = %v, got:\n%s", tc.want, got)
+			}
+		})
+	}
+}
 
 func TestStripANSI(t *testing.T) {
 	in := "\x1b[1;34m[i]\x1b[0m installing PowerDNS"

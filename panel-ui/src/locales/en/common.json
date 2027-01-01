@@ -120,6 +120,10 @@
     "dark_mode": "Dark mode"
   },
   "dashboard": {
+    "star_link": {
+      "label": "⭐ Star Jabali on GitHub",
+      "dismiss": "Dismiss GitHub star link"
+    },
     "stats": {
       "users": "Total Users",
       "domains": "Active Web Domains",

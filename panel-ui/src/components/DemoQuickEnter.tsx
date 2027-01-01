@@ -50,6 +50,9 @@ export function DemoQuickEnter({ onEnter }: DemoQuickEnterProps) {
                 Enter as user
               </Button>
             )}
+            <a href="https://github.com/shukiv/jabali-panel" target="_blank" rel="noopener noreferrer">
+              ⭐ Star on GitHub
+            </a>
           </Space>
         </Space>
       }
