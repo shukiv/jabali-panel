@@ -497,10 +497,25 @@ func createDkimSignature(ctx context.Context, domainID, selector, pemPrivateKey 
 	return createDkim1Signature(ctx, dkim1Ed25519Type, domainID, selector, pemPrivateKey)
 }
 
+// Stalwart 1.4.0 (mail-auth 0.17.5) can fold immediately after b=, leaving
+// whitespace Gmail keeps when it strips the signature value. Both signatures
+// then fail. Including Reply-To strengthens signing and gives h= 93 columns
+// even for absent headers. In any order at least 20 columns reach the second
+// line, keeping b= with its first character (fixed in mail-auth 0.17.6, mail-auth #84).
+var dkim1SignedHeaders = []string{
+	"From", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To",
+	"References", "MIME-Version", "Content-Type", "Reply-To",
+}
+
 // createDkim1Signature creates a DKIM1 x:DkimSignature of variant typ
 // (dkim1Ed25519Type or dkim1RSAType, GH #2475). Both variants take the same
 // fields; the RSA one takes a PKCS#1 or PKCS#8 PEM.
 func createDkim1Signature(ctx context.Context, typ, domainID, selector, pemPrivateKey string) error {
+	// Stalwart encodes a registry set as {"<name>": true}.
+	headers := make(map[string]bool, len(dkim1SignedHeaders))
+	for _, name := range dkim1SignedHeaders {
+		headers[name] = true
+	}
 	args := map[string]any{
 		"create": map[string]any{
 			"#sig1": map[string]any{
@@ -513,25 +528,8 @@ func createDkim1Signature(ctx context.Context, typ, domainID, selector, pemPriva
 				},
 				"canonicalization": "relaxed/relaxed",
 				"stage":            "active",
-				// RFC 6376 §5.4 canonical "sign these" set. Schema marks
-				// headers as `set` (Map<String> in the registry), which
-				// Stalwart serialises as {"<name>": true} — NOT a JSON
-				// array. Sending [] rejects with "unsupportedFilter" or
-				// a type-mismatch error at create time. See also the
-				// NetworkListener.bind fix in the apply-plan template.
-				"headers": map[string]bool{
-					"From":         true,
-					"To":           true,
-					"Cc":           true,
-					"Subject":      true,
-					"Date":         true,
-					"Message-ID":   true,
-					"In-Reply-To":  true,
-					"References":   true,
-					"MIME-Version": true,
-					"Content-Type": true,
-				},
-				"report": false,
+				"headers":          headers,
+				"report":           false,
 			},
 		},
 	}
