@@ -32,6 +32,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/nginxalias"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -382,9 +383,10 @@ func runMariaDBStmt(ctx context.Context, stmt string) error {
 // gaps, never overwrites existing rows.
 //
 // FK dependency order is honoured throughout:
-//   users → kratos identity → php_pools → domains → ssl → mailboxes →
-//   forwarders/autoresponders/shares → databases → database_users →
-//   grants → app_installs → ssh_keys/cron_jobs/dnssec/egress/limits
+//
+//	users → kratos identity → php_pools → domains → ssl → mailboxes →
+//	forwarders/autoresponders/shares → databases → database_users →
+//	grants → app_installs → ssh_keys/cron_jobs/dnssec/egress/limits
 func reconstructAccountState(ctx context.Context, manifest *backup.AccountManifest,
 	meta *backup.AccountMetadata, username string) ([]string, []string) {
 	var applied, warnings []string
@@ -438,6 +440,15 @@ func reconstructAccountState(ctx context.Context, manifest *backup.AccountManife
 			if !reconstructionDomainNameRE.MatchString(dom.Name) {
 				warnings = append(warnings, fmt.Sprintf("user=%s domain=%s: invalid name", username, dom.Name))
 				continue
+			}
+			if !userRow.IsAdmin && dom.NginxRules != "" {
+				filtered, count, err := nginxalias.FilterRestoredRules(dom.NginxRules, "/home/"+username)
+				if err != nil {
+					warnings = append(warnings, fmt.Sprintf("user=%s domain=%s: nginx rules skipped: %v", username, dom.Name, err))
+				} else if count > 0 {
+					warnings = append(warnings, fmt.Sprintf("user=%s domain=%s: skipped %d aliases outside the home", username, dom.Name, count))
+				}
+				dom.NginxRules = filtered
 			}
 			if err := insertDomain(ctx, userID, dom); err != nil {
 				warnings = append(warnings, fmt.Sprintf("user=%s domain=%s: %v", username, dom.Name, err))
@@ -647,11 +658,11 @@ func insertUserAndKratos(ctx context.Context, u *backup.MetadataUser,
 	var kratosID, traits, state, availableAAL, usedSchema string
 	if k != nil && k.ExportedIdentity != "" {
 		var exported struct {
-			ID             string          `json:"id"`
-			Traits         json.RawMessage `json:"traits"`
-			State          string          `json:"state"`
-			AvailableAAL   string          `json:"available_aal"`
-			SchemaID       string          `json:"schema_id"`
+			ID           string          `json:"id"`
+			Traits       json.RawMessage `json:"traits"`
+			State        string          `json:"state"`
+			AvailableAAL string          `json:"available_aal"`
+			SchemaID     string          `json:"schema_id"`
 		}
 		if err := json.Unmarshal([]byte(k.ExportedIdentity), &exported); err == nil {
 			kratosID = exported.ID
@@ -714,10 +725,10 @@ func insertUserAndKratos(ctx context.Context, u *backup.MetadataUser,
 	if k != nil && k.ExportedIdentity != "" {
 		var exported struct {
 			Credentials []struct {
-				ID                        string `json:"id"`
-				Config                    string `json:"config"`
+				ID                       string `json:"id"`
+				Config                   string `json:"config"`
 				IdentityCredentialTypeID string `json:"identity_credential_type_id"`
-				Version                   int    `json:"version"`
+				Version                  int    `json:"version"`
 			} `json:"credentials"`
 		}
 		if err := json.Unmarshal([]byte(k.ExportedIdentity), &exported); err == nil {

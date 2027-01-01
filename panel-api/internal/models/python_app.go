@@ -2,7 +2,6 @@ package models
 
 import (
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -94,13 +93,12 @@ func (a *PythonApp) ProxyTarget() string {
 // app: its proxy_pass, and the static and media aliases into its tree.
 func (n NginxRules) WithoutPythonApp(app *PythonApp) NginxRules {
 	target := app.ProxyTarget()
-	aliasPrefix := strings.TrimSuffix(app.AppRoot, "/") + "/"
 	var kept NginxRules
 	for _, r := range n {
 		if r.Type == "proxy_pass" && r.Target == target {
 			continue
 		}
-		if (r.Type == "static_alias" || r.Type == "media_alias") && app.AppRoot != "" && strings.HasPrefix(r.Target, aliasPrefix) {
+		if IsAliasRule(r.Type) && app.AppRoot != "" && PathUnder(r.Target, app.AppRoot) {
 			continue
 		}
 		kept = append(kept, r)

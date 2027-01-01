@@ -106,12 +106,13 @@ func TestPutStatic_AttachReplaceClear(t *testing.T) {
 	}}
 	ws := true
 	domains := &staticFakeDomains{domain: &models.Domain{
-		ID: "dom1",
+		ID: "dom1", UserID: "u1",
 		NginxRules: models.NginxRules{
 			{Type: "proxy_pass", Path: "/", Target: "http://127.0.0.1:21000", Websocket: &ws},
 		},
 	}}
-	h := &pythonAppHandler{cfg: PythonAppHandlerConfig{Apps: apps, Domains: domains}}
+	users := chownUsersRepo{byID: map[string]*models.User{"u1": {Username: rsp("u1")}}}
+	h := &pythonAppHandler{cfg: PythonAppHandlerConfig{Apps: apps, Domains: domains, Users: users}}
 
 	// Attach: /static -> public/
 	c, w := putStaticCtx(t, "app1", map[string]any{"static_url": "/static", "static_root": "public"})
@@ -193,5 +194,17 @@ func TestCreateApp_HidesAnotherAccountsDomain(t *testing.T) {
 	h.createApp(c, &auth.AccessClaims{UserID: "u1"}, &createPythonAppRequest{DomainID: "dom2"}, nil)
 	if w.Code != 404 || w.Body.String() != `{"error":"domain_not_found"}` {
 		t.Fatalf("got %d %s, want 404 domain_not_found", w.Code, w.Body.String())
+	}
+}
+
+func TestPutStatic_AppRootOutsideDomainHome(t *testing.T) {
+	apps := &staticFakeApps{app: &models.PythonApp{ID: "app1", UserID: "u1", DomainID: "dom1", AppRoot: "/home/alice/app", BaseURI: "/"}}
+	domains := &staticFakeDomains{domain: &models.Domain{ID: "dom1", UserID: "u1"}}
+	users := chownUsersRepo{byID: map[string]*models.User{"u1": {Username: rsp("bob")}}}
+	h := &pythonAppHandler{cfg: PythonAppHandlerConfig{Apps: apps, Domains: domains, Users: users}}
+	c, w := putStaticCtx(t, "app1", map[string]any{"media_url": "/media", "media_root": "uploads"})
+	h.putStatic(c)
+	if w.Code != 400 || errorOf(t, w) != "app_root_outside_home" || len(domains.domain.NginxRules) != 0 || apps.app.MediaRoot != "" {
+		t.Fatalf("status %d body %s, rules %+v", w.Code, w.Body, domains.domain.NginxRules)
 	}
 }

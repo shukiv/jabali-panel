@@ -1816,7 +1816,7 @@ func rehomePath(p, base, from, to string) string {
 	}
 	old := base + "/" + from
 	c := filepath.Clean(p)
-	if c == old || strings.HasPrefix(c, old+"/") {
+	if models.PathUnder(c, old) {
 		return base + "/" + to + c[len(old):]
 	}
 	return p

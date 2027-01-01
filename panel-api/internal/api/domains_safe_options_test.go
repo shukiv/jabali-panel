@@ -22,7 +22,8 @@ func buildSafeOptionsRouter(claims *auth.AccessClaims, toggle bool, dom *models.
 	repo := newMockDomainRepo()
 	repo.domains[dom.ID] = dom
 	settings := &mockServerSettingsRepo{getResult: &models.ServerSettings{TenantDomainOptionsEnabled: toggle}}
-	RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, ServerSettings: settings})
+	users := chownUsersRepo{byID: map[string]*models.User{dom.UserID: {ID: dom.UserID, Username: rsp("bob")}}}
+	RegisterDomainRoutes(v1, DomainHandlerConfig{Domains: repo, ServerSettings: settings, Users: users})
 	return r, repo
 }
 

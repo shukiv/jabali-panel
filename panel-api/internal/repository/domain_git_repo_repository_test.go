@@ -61,12 +61,12 @@ func TestDomain_TransferOwnerDropsTheGitSettings(t *testing.T) {
 	mock.ExpectQuery("SELECT \\* FROM `python_apps` WHERE domain_id = .+ FOR UPDATE").
 		WithArgs("01DOMAIN0000000000000000AB").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	mock.ExpectExec("UPDATE `domains` SET .+ WHERE id = ").
-		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM `python_app_env` WHERE app_id IN ").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("DELETE FROM `python_apps` WHERE domain_id = ").
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("UPDATE `domains` SET .+ WHERE id = ").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM `domain_git_repos` WHERE domain_id = ").
 		WithArgs("01DOMAIN0000000000000000AB").
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -76,6 +76,7 @@ func TestDomain_TransferOwnerDropsTheGitSettings(t *testing.T) {
 		WithArgs("01DOMAIN0000000000000000AB").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	require.NoError(t, repo.TransferOwner(context.Background(), "01DOMAIN0000000000000000AB", "01NEWUSR0000000000000000AB", "/home/bob/domains/example.com/public_html"))
+	_, err := repo.TransferOwner(context.Background(), "01DOMAIN0000000000000000AB", "01NEWUSR0000000000000000AB", "/home/bob/domains/example.com/public_html", repository.AliasMove{NewHome: "/home/bob/"})
+	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

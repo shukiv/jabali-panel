@@ -1144,6 +1144,26 @@ func (h *domainHandler) update(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
+			if h.cfg.Users == nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_lookup_failed"})
+				return
+			}
+			owner, oerr := h.cfg.Users.FindByID(ctx, domain.UserID)
+			if oerr != nil || owner == nil || owner.Username == nil || *owner.Username == "" {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_lookup_failed"})
+				return
+			}
+			if !owner.IsAdmin {
+				home := "/home/" + *owner.Username + "/"
+				for i, rule := range *req.NginxRules {
+					if models.IsAliasRule(rule.Type) && !models.PathUnder(rule.Target, home) {
+						detail := fmt.Sprintf("rule %d (%s %s): its folder %s is outside the owner's home %s",
+							i, rule.Type, rule.Path, rule.Target, home)
+						c.JSON(http.StatusBadRequest, gin.H{"error": "alias_outside_home", "detail": detail})
+						return
+					}
+				}
+			}
 			domain.NginxRules = *req.NginxRules
 		}
 

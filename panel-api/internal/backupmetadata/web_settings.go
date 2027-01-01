@@ -56,7 +56,7 @@ func setRestoredWebSettings(row *models.Domain, dm internalbackup.MetadataDomain
 			problems = append(problems, fmt.Sprintf("nginx rules not restored: they can't be read (%v)", err))
 		} else {
 			for i := range rules {
-				if rules[i].Type == "static_alias" || rules[i].Type == "media_alias" {
+				if models.IsAliasRule(rules[i].Type) {
 					// nginx's alias keeps the folder's trailing slash, which
 					// rehomePath cleans away.
 					t := rehomePath(rules[i].Target, "/home", bundleUser, account)

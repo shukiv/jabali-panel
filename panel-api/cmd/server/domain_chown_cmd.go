@@ -71,12 +71,17 @@ first (a cross-tenant credential leak otherwise).`,
 				// Reconciler nil: the CLI is a separate process; the running panel's
 				// periodic reconcile re-binds the pool + re-renders the vhost.
 			}
-			if err := userops.ChangeDomainOwner(ctx, d, cd, dom, newOwner); err != nil {
+			removed, err := userops.ChangeDomainOwner(ctx, d, cd, dom, newOwner)
+			if err != nil {
 				cliAuditErr(ctx, "domain.chown", "domain", dom.ID, &dom.UserID)
 				return err
 			}
 			cliAuditOK(ctx, "domain.chown", "domain", dom.ID, &newOwner.ID)
-			fmt.Printf("Reassigned %q to %q.\nThe reconciler re-renders it under the new owner within ~a minute.\n", dom.Name, *newOwner.Username)
+			fmt.Printf("Reassigned %q to %q.\n", dom.Name, *newOwner.Username)
+			for _, rule := range removed {
+				fmt.Printf("Removed %s %q -> %q\n", rule.Type, rule.Path, rule.Target)
+			}
+			fmt.Println("The reconciler re-renders it under the new owner within ~a minute.")
 			return nil
 		},
 	}

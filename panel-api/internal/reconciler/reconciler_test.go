@@ -2987,9 +2987,14 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 	return 0, nil
 }
 
-func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
-func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
-func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
+func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error   { return nil }
+func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error { return nil }
+func (r *fakeDomainRepo) RewriteAliasPrefix(context.Context, string, string, string) (int64, error) {
+	return 0, nil
+}
+func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string, repository.AliasMove) (models.NginxRules, error) {
+	return nil, nil
+}
 
 // GH #1238 stub.
 func (f *fakeUserRepo) UpdateShadowDBUsernames(context.Context, string, *string, *string) error {

@@ -52,8 +52,9 @@ func (f *renameUsers) UpdateUsername(_ context.Context, _ string, username strin
 
 type renameDomains struct {
 	repository.DomainRepository
-	rewroteFrom, rewroteTo string
-	rewriteCalled          bool
+	rewroteFrom, rewroteTo        string
+	aliasUser, aliasFrom, aliasTo string
+	rewriteCalled                 bool
 }
 
 func (f *renameDomains) RewriteDocRootPrefix(_ context.Context, _ string, oldP, newP string) (int64, error) {
@@ -61,6 +62,11 @@ func (f *renameDomains) RewriteDocRootPrefix(_ context.Context, _ string, oldP, 
 	f.rewroteFrom, f.rewroteTo = oldP, newP
 	return 1, nil
 }
+func (f *renameDomains) RewriteAliasPrefix(_ context.Context, userID, oldHome, newHome string) (int64, error) {
+	f.aliasUser, f.aliasFrom, f.aliasTo = userID, oldHome, newHome
+	return 1, nil
+}
+
 func (f *renameDomains) ListByUserID(_ context.Context, _ string, _ repository.ListOptions) ([]models.Domain, int64, error) {
 	return nil, 0, nil
 }
@@ -145,6 +151,9 @@ func TestRenameUser_HappyPath(t *testing.T) {
 	}
 	if !doms.rewriteCalled || doms.rewroteFrom != "/home/alice" || doms.rewroteTo != "/home/bob" {
 		t.Errorf("docroot rewrite wrong: called=%v %q->%q", doms.rewriteCalled, doms.rewroteFrom, doms.rewroteTo)
+	}
+	if doms.aliasUser != target.ID || doms.aliasFrom != "/home/alice/" || doms.aliasTo != "/home/bob/" {
+		t.Errorf("alias rewrite for %q: %q -> %q", doms.aliasUser, doms.aliasFrom, doms.aliasTo)
 	}
 	if target.Username == nil || *target.Username != "bob" {
 		t.Errorf("target.Username not updated: %v", target.Username)

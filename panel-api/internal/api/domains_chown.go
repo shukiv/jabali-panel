@@ -111,34 +111,48 @@ func (h *domainHandler) chown(c *gin.Context) {
 		cd.Reconciler = h.cfg.Reconciler
 	}
 
-	if err := userops.ChangeDomainOwner(ctx, d, cd, domain, newOwner); err != nil {
-		h.auditChown(c, domainID, oldOwnerID, req.NewOwnerID, oldDocRoot, "", models.AuditResultError)
+	removed, err := userops.ChangeDomainOwner(ctx, d, cd, domain, newOwner)
+	if err != nil {
+		h.auditChown(c, domainID, oldOwnerID, req.NewOwnerID, oldDocRoot, "", models.AuditResultError, []removedRule{})
 		// ChangeDomainOwner's errors are user-actionable (already-owner, not a
 		// tenant, has an app install, docroot outside home, agent failure) —
 		// pass the message through so the admin sees exactly why.
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "chown_failed", "detail": err.Error()})
 		return
 	}
-	h.auditChown(c, domainID, oldOwnerID, req.NewOwnerID, oldDocRoot, domain.DocRoot, models.AuditResultOK)
+	rules := make([]removedRule, 0, len(removed))
+	for _, rule := range removed {
+		rules = append(rules, removedRule{Type: rule.Type, Path: rule.Path, Target: rule.Target})
+	}
+	h.auditChown(c, domainID, oldOwnerID, req.NewOwnerID, oldDocRoot, domain.DocRoot, models.AuditResultOK, rules)
 
 	c.JSON(http.StatusOK, gin.H{
-		"id":       domainID,
-		"user_id":  domain.UserID,
-		"doc_root": domain.DocRoot,
+		"id":            domainID,
+		"user_id":       domain.UserID,
+		"doc_root":      domain.DocRoot,
+		"removed_rules": rules,
 	})
+}
+
+type removedRule struct {
+	Type   string `json:"type"`
+	Path   string `json:"path"`
+	Target string `json:"target"`
 }
 
 // auditChown records the admin change-of-owner. The subject is the OLD owner
 // (their asset moved away); the new owner + docroot move land in meta. No-op
 // when the audit repo isn't wired (dev binaries).
-func (h *domainHandler) auditChown(c *gin.Context, domainID, oldOwnerID, newOwnerID, oldDocRoot, newDocRoot, result string) {
+func (h *domainHandler) auditChown(c *gin.Context, domainID, oldOwnerID, newOwnerID, oldDocRoot, newDocRoot, result string, removed []removedRule) {
 	if h.cfg.AuditEvents == nil {
 		return
 	}
+	rules, _ := json.Marshal(removed)
 	meta, _ := json.Marshal(map[string]string{
-		"new_owner_id": newOwnerID,
-		"old_doc_root": oldDocRoot,
-		"new_doc_root": newDocRoot,
+		"removed_rules": string(rules),
+		"new_owner_id":  newOwnerID,
+		"old_doc_root":  oldDocRoot,
+		"new_doc_root":  newDocRoot,
 	})
 	subject := oldOwnerID
 	ev := &models.AuditEvent{

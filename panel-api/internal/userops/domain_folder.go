@@ -2,7 +2,6 @@ package userops
 
 import (
 	"context"
-	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -18,7 +17,7 @@ func domainFolder(username, name, docRoot string) string {
 		return ""
 	}
 	dir := "/home/" + username + "/domains/" + name
-	if docRoot == dir || strings.HasPrefix(docRoot, dir+"/") {
+	if models.PathUnder(docRoot, dir) {
 		return dir
 	}
 	return ""
@@ -37,7 +36,7 @@ func siteInsideTree(ctx context.Context, domains repository.DomainRepository, us
 		if o.ID == domainID || o.DocRoot == "" {
 			continue
 		}
-		if o.DocRoot == tree || strings.HasPrefix(o.DocRoot, tree+"/") {
+		if models.PathUnder(o.DocRoot, tree) {
 			return o, nil
 		}
 	}

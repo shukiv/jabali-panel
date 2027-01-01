@@ -928,8 +928,11 @@ func (m *MockDomainRepository) RewriteDocRootPrefix(context.Context, string, str
 	return 0, nil
 }
 func (*MockDomainRepository) SetReverseProxyPort(context.Context, string, int) error { return nil }
-func (r *MockDomainRepository) TransferOwner(context.Context, string, string, string) error {
-	return nil
+func (r *MockDomainRepository) RewriteAliasPrefix(context.Context, string, string, string) (int64, error) {
+	return 0, nil
+}
+func (r *MockDomainRepository) TransferOwner(context.Context, string, string, string, repository.AliasMove) (models.NginxRules, error) {
+	return nil, nil
 }
 
 func (m *MockDomainRepository) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }

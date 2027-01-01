@@ -127,6 +127,9 @@ func RenameUser(ctx context.Context, d Deps, rd RenameDeps, target *models.User,
 		if _, err := d.Domains.RewriteDocRootPrefix(ctx, target.ID, "/home/"+old, "/home/"+newName); err != nil {
 			return fmt.Errorf("rename: rewrite docroots (run the same rename again to finish): %w", err)
 		}
+		if _, err := d.Domains.RewriteAliasPrefix(ctx, target.ID, "/home/"+old+"/", "/home/"+newName+"/"); err != nil {
+			return fmt.Errorf("rename: rewrite aliases (run the same rename again to finish): %w", err)
+		}
 	}
 	if d.KratosClient != nil && target.KratosIdentityID != nil && *target.KratosIdentityID != "" {
 		if err := d.KratosClient.UpdateUsernameTrait(ctx, *target.KratosIdentityID, newName); err != nil {

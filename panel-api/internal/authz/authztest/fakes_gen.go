@@ -1539,6 +1539,11 @@ func (f *fakeDomainRepository) Rename(a0 context.Context, a1 string, a2 string, 
 	return
 }
 
+func (f *fakeDomainRepository) RewriteAliasPrefix(a0 context.Context, a1 string, a2 string, a3 string) (r0 int64, r1 error) {
+	f.w.call("DomainRepository", "RewriteAliasPrefix", []string{"ctx", "userID", "oldHome", "newHome"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
+	return
+}
+
 func (f *fakeDomainRepository) RewriteDocRootPrefix(a0 context.Context, a1 string, a2 string, a3 string) (r0 int64, r1 error) {
 	f.w.call("DomainRepository", "RewriteDocRootPrefix", []string{"ctx", "userID", "oldPrefix", "newPrefix"}, []any{a0, a1, a2, a3}, []any{&r0, &r1})
 	return
@@ -1604,8 +1609,8 @@ func (f *fakeDomainRepository) Transaction(a0 context.Context, a1 func(repositor
 	return
 }
 
-func (f *fakeDomainRepository) TransferOwner(a0 context.Context, a1 string, a2 string, a3 string) (r0 error) {
-	f.w.call("DomainRepository", "TransferOwner", []string{"ctx", "domainID", "newUserID", "newDocRoot"}, []any{a0, a1, a2, a3}, []any{&r0})
+func (f *fakeDomainRepository) TransferOwner(a0 context.Context, a1 string, a2 string, a3 string, a4 repository.AliasMove) (r0 models.NginxRules, r1 error) {
+	f.w.call("DomainRepository", "TransferOwner", []string{"ctx", "domainID", "newUserID", "newDocRoot", "move"}, []any{a0, a1, a2, a3, a4}, []any{&r0, &r1})
 	return
 }
 
