@@ -22057,6 +22057,7 @@ main() {
   # hostname (mail deliverability).
   check_ptr_rdns
   clear_installer_marker
+  echo "⭐ Like Jabali? Star it on GitHub: https://github.com/shukiv/jabali-panel"
 }
 
 # ---------- uninstall flow --------------------------------------------------
