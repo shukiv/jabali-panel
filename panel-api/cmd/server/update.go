@@ -196,6 +196,12 @@ func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("jabali update must run as root (try: sudo jabali-panel update)")
 	}
 
+	release, err := acquireUpdateLock(updateLockPath)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	// Record this run in the panel's update history so scheduled
 	// (jabali-autoupdate.timer) and manual-CLI updates appear in Recent
 	// Update History, not just panel-triggered ones (GH #300 follow-up).
@@ -854,6 +860,9 @@ source ` + installSh + ` && install_nginx_default_vhost && install_nginx_websock
 	demoBuild := demoProfile == "demo"
 
 	var apiInputs, agentInputs string
+	// Set once "restart services" has passed, so the end of the run checks that
+	// the panel and the agent stayed up.
+	var servicesRestarted bool
 	buildSteps := []struct {
 		name string
 		fn   func() error
@@ -1840,7 +1849,11 @@ fi
 			if err := run("", "systemctl", "restart", "jabali-agent"); err != nil {
 				return err
 			}
-			return run("", "systemctl", "restart", "jabali-panel")
+			if err := run("", "systemctl", "restart", "jabali-panel"); err != nil {
+				return err
+			}
+			servicesRestarted = true
+			return nil
 		}},
 		{"verify NTP time sync", func() error {
 			// TOTP enrolment quietly breaks when the wall clock drifts
@@ -2275,6 +2288,16 @@ fi
 				"\n✗ Update FAILED at %q.\n  The running binary was NOT changed (still %s); the code is now at %s.\n  Re-run `jabali update` after fixing the cause.%s\n",
 				s.name, shortSHA7(lastBuilt), shortSHA7(postHEAD), oomHint)
 			return fmt.Errorf("%s: %w", s.name, err)
+		}
+	}
+
+	// A service that is down keeps last-built-sha stale, so the next update
+	// retries, and makes this run exit non-zero.
+	if servicesRestarted {
+		if err := waitServicesActive(context.Background(), systemdUnitState,
+			[]string{"jabali-agent", "jabali-panel"}, 60*time.Second, 2*time.Second); err != nil {
+			fmt.Fprintf(os.Stderr, "\n✗ Update finished, but %v\n", err)
+			return err
 		}
 	}
 
