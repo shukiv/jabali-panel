@@ -87,7 +87,7 @@ services:
       - {{ .DataRoot }}/mongo-upgrade:/upgrade
 
   mongo-import:
-    image: mongo:8.0@sha256:4a4ab5d4834207389e0d7270fac988e21ffedccecba77991a552f755df229907
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
     container_name: jabali-app-{{ .Slug }}-mongo-import
     restart: "no"
     depends_on:
@@ -127,7 +127,7 @@ services:
       - {{ .DataRoot }}/mongo-upgrade:/upgrade
 
   mongodb:
-    image: mongo:8.0@sha256:4a4ab5d4834207389e0d7270fac988e21ffedccecba77991a552f755df229907
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
     container_name: jabali-app-{{ .Slug }}-mongo
     restart: unless-stopped
     depends_on:

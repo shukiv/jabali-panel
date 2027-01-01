@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/dokuwiki/dokuwiki
 documentation: https://www.dokuwiki.org/
 
-image_channel: lscr.io/linuxserver/dokuwiki:version-2025-05-14b@sha256:414c4dd598d9128d71c92ed2e577a9215e6affd7d2b6e5281c9e084f5f4764e1
+image_channel: lscr.io/linuxserver/dokuwiki:version-2025-05-14b@sha256:d79f3d42cd6cbbfe5b2f57efea06951f23d5c543115492f2a34dfe62c36ee6e1
 update_mode: manual
 
 resources:

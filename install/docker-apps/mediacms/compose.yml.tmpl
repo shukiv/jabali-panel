@@ -36,7 +36,7 @@ services:
       start_period: 180s
 
   db:
-    image: postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     container_name: jabali-app-{{ .Slug }}-db
     restart: unless-stopped
     environment:
@@ -53,7 +53,7 @@ services:
       start_period: 30s
 
   redis:
-    image: docker.io/valkey/valkey:9-alpine@sha256:a35428eba9043cc0b79dbe54100f0c92784f2de00ad09b01182bfb1c5c83d1bd
+    image: docker.io/valkey/valkey:9-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: jabali-app-{{ .Slug }}-redis
     restart: unless-stopped
     healthcheck:

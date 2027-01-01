@@ -14,7 +14,7 @@ icon: icon.svg
 upstream: https://github.com/mediacms-io/mediacms
 documentation: https://github.com/mediacms-io/mediacms/blob/main/docs/admins_docs.md
 
-image_channel: mediacms/mediacms:latest@sha256:24a9d601c04bd2f9dd91c29d8f32e830aa45fcb4ec3b475efdedc615f090dfeb
+image_channel: mediacms/mediacms:latest@sha256:d1ed0321cb9d940a5a57caa02f6d66fd343383a6ef785453d313ed092918db65
 update_mode: manual
 
 resources:

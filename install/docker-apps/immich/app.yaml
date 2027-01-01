@@ -2,7 +2,7 @@ slug: immich
 popularity: 95
 name: Immich
 tags: ["File sharing"]
-version: "3.3.5"
+version: "4.0.1"
 description: |
   Self-hosted photo + video backup, ML-powered search. Four
   services: web server, ML inference, PostgreSQL (pgvecto.rs
@@ -13,7 +13,7 @@ icon: icon.svg
 upstream: https://github.com/immich-app/immich
 documentation: https://immich.app/docs
 
-image_channel: ghcr.io/immich-app/immich-server:v3.3.5@sha256:485d546a2e31d6a8b4db8423fcba5c109de8c218d93410af115fd1ccfc4352a6
+image_channel: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
 update_mode: manual
 
 resources:
