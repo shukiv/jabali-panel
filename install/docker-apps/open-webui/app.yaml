@@ -2,7 +2,7 @@ slug: open-webui
 popularity: 46
 name: Open WebUI
 tags: ["AI", "Developer tools"]
-version: "0.13.5"
+version: "0.14.3"
 description: |
   Extensible, self-hosted AI chat interface that runs entirely offline.
   Talks to local LLM runners (Ollama) and any OpenAI-compatible API, with
@@ -13,7 +13,7 @@ icon: icon.svg
 upstream: https://github.com/open-webui/open-webui
 documentation: https://docs.openwebui.com/
 
-image_channel: ghcr.io/open-webui/open-webui:0.13.5@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+image_channel: ghcr.io/open-webui/open-webui:0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
 update_mode: manual
 tenant_installable: true
 

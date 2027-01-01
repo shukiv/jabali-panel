@@ -2,7 +2,7 @@ slug: dailytxt
 tenant_installable: true
 name: DailyTxt
 tags: ["Productivity"]
-version: "2.7.2"
+version: "2.7.5"
 description: |
   Self-hosted, end-to-end encrypted diary application. Plain text +
   attachments, fully encrypted client-side. Single container with
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/PhiTux/DailyTxt
 documentation: https://github.com/PhiTux/DailyTxt#readme
 
-image_channel: phitux/dailytxt:2.7.2@sha256:536eb4e393613a67df4d12bed93c1b9585d77c11d1fdd3012988742c6fb2b5ff
+image_channel: phitux/dailytxt:2.7.5@sha256:0c2cefbdb6e31f136d1cfa902dd8d5ff73446c0d36eda8c5567c4b51d4587cb2
 update_mode: manual
 
 resources:

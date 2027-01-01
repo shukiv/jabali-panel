@@ -36,7 +36,7 @@ services:
       start_period: 90s
 
   db:
-    image: mariadb:11@sha256:be1ef4fe5f14589325c08a41c76334097ce66c86264b75e1d28342c742782a61
+    image: mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
     container_name: jabali-app-{{ .Slug }}-db
     restart: unless-stopped
     environment:

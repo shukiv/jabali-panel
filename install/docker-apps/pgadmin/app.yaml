@@ -2,7 +2,7 @@ slug: pgadmin
 popularity: 40
 name: pgAdmin
 tags: ["Developer tools", "Database"]
-version: "9.19"
+version: "9.20"
 description: |
   Web-based administration and management tool for PostgreSQL. Browse
   schemas, run queries, manage roles and backups from the browser. Admin
@@ -16,7 +16,7 @@ documentation: https://www.pgadmin.org/docs/
 # "ssl.py ... ValueError: Unknown object" (a broken OID table in that build) —
 # box-verified on a real host. 9.16 boots and serves /misc/ping. Re-verify a
 # container actually starts before bumping this pin.
-image_channel: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
+image_channel: dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077
 update_mode: manual
 
 # pgAdmin runs as the unprivileged "pgadmin" user (uid/gid 5050) and reads
