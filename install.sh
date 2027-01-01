@@ -16254,7 +16254,7 @@ install_notify_template() {
 # STALWART_VERSION is the single pin for the Stalwart Mail server binary,
 # consumed by both install_stalwart (fresh install) and upgrade_stalwart_binary
 # (the jabali update path). Bump here + install/stalwart.sha256 together.
-STALWART_VERSION="1.3.2"
+STALWART_VERSION="1.4.0"
 
 # Stalwart 1.0 cannot open a 0.16 data store: a 0.16 host moves to 1.0 by
 # copying its data with Stalwart's migration tool (migrate_stalwart_to_v1),
@@ -16379,8 +16379,8 @@ _stalwart_installed_version() {
 # its default roles once, on a store's first start, so a store from an older
 # 1.x (or one the migration tool copied) lacks the permissions later releases
 # give those roles (1.1: passkeys; 1.2: mail rules, blocked/safe senders,
-# calendar settings, Exchange) until a start with this variable adds them. It
-# only adds; what the User-role lockdown disables stays disabled
+# calendar settings, Exchange; 1.4: calendar links) until a start with this
+# variable adds them. What the User-role lockdown disables stays disabled
 # (disabledPermissions wins over granted ones).
 _stalwart_with_role_permissions() {
   local rc=0
@@ -17725,9 +17725,13 @@ stalwart_available_bytes() {
 # taskPoll*). The panel and the webmail offer none of them, so mailboxes do not
 # get them: they are off for the User role (the v13 set).
 #
-# A Stalwart that does not know a permission name refuses the whole patch, so
-# the set steps down: base + passkeys + v13, then base + passkeys (before 1.3),
-# then base (before 1.1).
+# Stalwart 1.4: calendar links let anyone with a secret URL read a calendar
+# as an ICS feed. Neither the panel nor webmail offers publishing, so disable
+# publishing and management of these links on the User role (the v14 set).
+#
+# An unknown permission name invalidates the whole patch. Try the full set
+# first, then drop v14 (before 1.4), v13 (before 1.3) and passkeys (before 1.1)
+# in turn. Only retry on an unknown key, never on a transient failure.
 #
 # Resolves the built-in User role by description (its id is not guaranteed
 # stable) instead of hardcoding it. Runs on every install/update run from
@@ -17766,48 +17770,59 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
   fi
   local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
   local v13='"calendarBookingManageTemplates":true,"calendarBookingPublish":true,"calendarPollInvite":true,"calendarPollPublicLink":true,"sysBookingCreate":true,"sysBookingDestroy":true,"sysBookingGet":true,"sysBookingPageCreate":true,"sysBookingPageDestroy":true,"sysBookingPageGet":true,"sysBookingPageQuery":true,"sysBookingPageUpdate":true,"sysBookingProfileGet":true,"sysBookingProfileUpdate":true,"sysBookingQuery":true,"sysBookingSlotGet":true,"sysBookingSlotQuery":true,"sysBookingUpdate":true,"sysPollCreate":true,"sysPollDestroy":true,"sysPollGet":true,"sysPollQuery":true,"sysPollResponseCreate":true,"sysPollResponseDestroy":true,"sysPollResponseGet":true,"sysPollResponseQuery":true,"sysPollResponseUpdate":true,"sysPollUpdate":true,"sysVideoProviderCreate":true,"sysVideoProviderDestroy":true,"sysVideoProviderGet":true,"sysVideoProviderQuery":true,"sysVideoProviderUpdate":true,"taskBookingMessage":true,"taskBookingTimeout":true,"taskPollMessage":true'
-  local out
-  if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
-    STALWART_USER="admin" \
-    STALWART_PASSWORD="$admin_token" \
-    "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base},${passkeys},${v13}}}" 2>&1)"; then
-    _ok "Stalwart User role: cross-domain principal enumeration, API keys, passkeys, booking pages, polls and video providers disabled (id=${user_role_id}; GH #1581)"
-    return 0
-  fi
-  # Only the refusal of an unknown permission name steps the set down: first
-  # without the 1.3 names (a Stalwart before 1.3), then also without passkeys
-  # (before 1.1). Any other failure keeps the set the role already has.
-  # A refusal on a release that should know the names means a wrong name, and
-  # the role is left more open than intended: that is a warning, not an _ok.
+  local v14='"calendarLinkPublish":true,"sysCalendarLinkGet":true,"sysCalendarLinkQuery":true,"sysCalendarLinkCreate":true,"sysCalendarLinkUpdate":true,"sysCalendarLinkDestroy":true'
   local major=0 minor=0
   if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
     major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]}))
   fi
-  if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]]; then
-    if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+  local tier patch out
+  for tier in v14 v13 passkeys base; do
+    case "$tier" in
+      v14)      patch="${base},${passkeys},${v13},${v14}" ;;
+      v13)      patch="${base},${passkeys},${v13}" ;;
+      passkeys) patch="${base},${passkeys}" ;;
+      base)     patch="$base" ;;
+    esac
+    if ! out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
       STALWART_USER="admin" \
       STALWART_PASSWORD="$admin_token" \
-      "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base},${passkeys}}}" 2>&1)"; then
-      if ((major > 1 || (major == 1 && minor >= 3))); then
-        _warn "Stalwart ${version} refused a 1.3 permission name: booking pages, polls and video providers are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
-        return 1
+      "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${patch}}}" 2>&1)"; then
+      if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]]; then
+        continue
       fi
-      _ok "Stalwart User role: cross-domain principal enumeration, API keys and passkeys disabled (id=${user_role_id}; GH #1581; this Stalwart has no booking pages, polls or video providers)"
-      return 0
+      break
     fi
-    if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]] \
-      && STALWART_URL="http://127.0.0.1:${jmap_port}" \
-        STALWART_USER="admin" \
-        STALWART_PASSWORD="$admin_token" \
-        "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base}}}" >/dev/null 2>&1; then
-      if ((major > 1 || (major == 1 && minor >= 1))); then
-        _warn "Stalwart ${version} refused a passkey permission name: passkeys are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
-        return 1
-      fi
-      _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581; this Stalwart has no passkeys)"
-      return 0
-    fi
-  fi
+
+    # An accepted fallback still leaves mailboxes more open than intended
+    # if this release should have recognized the omitted names.
+    case "$tier" in
+      v14)
+        _ok "Stalwart User role: cross-domain principal enumeration, API keys, passkeys, booking pages, polls, video providers and calendar links disabled (id=${user_role_id}; GH #1581)"
+        ;;
+      v13)
+        if ((major > 1 || (major == 1 && minor >= 4))); then
+          _warn "Stalwart ${version} refused a 1.4 permission name: calendar links are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+          return 1
+        fi
+        _ok "Stalwart User role: cross-domain principal enumeration, API keys, passkeys, booking pages, polls and video providers disabled (id=${user_role_id}; GH #1581)"
+        ;;
+      passkeys)
+        if ((major > 1 || (major == 1 && minor >= 3))); then
+          _warn "Stalwart ${version} refused a 1.3 permission name: booking pages, polls and video providers are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+          return 1
+        fi
+        _ok "Stalwart User role: cross-domain principal enumeration, API keys and passkeys disabled (id=${user_role_id}; GH #1581; this Stalwart has no booking pages, polls or video providers)"
+        ;;
+      base)
+        if ((major > 1 || (major == 1 && minor >= 1))); then
+          _warn "Stalwart ${version} refused a passkey permission name: passkeys are NOT disabled for mailboxes (id=${user_role_id}); inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+          return 1
+        fi
+        _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581; this Stalwart has no passkeys)"
+        ;;
+    esac
+    return 0
+  done
   _warn "Stalwart User-role principal lockdown failed for id ${user_role_id} — cross-domain enumeration may persist; inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
   return 1
 }
