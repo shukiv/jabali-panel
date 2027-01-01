@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/accountguard"
 )
@@ -188,6 +190,7 @@ func userDeleteHandler(ctx context.Context, params json.RawMessage) (any, error)
 
 	// Remove the account's malware restore folder (plans and stored originals).
 	malRestoreRemoveUserDir(ctx, p.Username)
+	ftpJailRemoveTenantDir(ctx, p.Username)
 
 	return userDeleteResponse{
 		Username:       p.Username,
@@ -221,6 +224,41 @@ func malRestoreRemoveUserDir(ctx context.Context, username string) {
 	}
 	if err := os.RemoveAll(p); err != nil {
 		slog.WarnContext(ctx, "removing backup restore staging failed", "path", p, "username", username, "err", err)
+	}
+}
+
+// ftpJailRemoveTenantDir uses Rmdir because RemoveAll could delete customer files through a live bind mount.
+func ftpJailRemoveTenantDir(ctx context.Context, username string) {
+	if !usernameRegex.MatchString(username) {
+		return
+	}
+	root := filepath.Clean(ftpJailRoot())
+	p := filepath.Join(root, username)
+	if filepath.Dir(p) != root || p == root {
+		return
+	}
+	st, err := os.Lstat(p)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.WarnContext(ctx, "checking FTP jail folder failed", "path", p, "username", username, "err", err)
+		}
+		return
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		slog.WarnContext(ctx, "FTP jail folder is a symlink, not removed", "path", p, "username", username)
+		return
+	}
+	if !st.IsDir() {
+		slog.WarnContext(ctx, "FTP jail path is not a directory, not removed", "path", p, "username", username)
+		return
+	}
+	switch err := unix.Rmdir(p); err {
+	case nil, unix.ENOENT:
+		return
+	case unix.ENOTEMPTY, unix.EEXIST:
+		slog.WarnContext(ctx, "left FTP jail folder in place because an FTP sub-account jail is still inside", "path", p, "username", username)
+	default:
+		slog.WarnContext(ctx, "removing FTP jail folder failed", "path", p, "username", username, "err", err)
 	}
 }
 
