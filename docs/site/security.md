@@ -343,9 +343,11 @@ is picked up on the next reconciler pass, within a minute.
 - **API-side write allow-list for the admin File Manager** — writes are
   checked against an allow-list on the API, not just the UI, so a crafted request
   can't write outside the permitted paths.
-- **CrowdSec pprof/metrics locked down** — tenant-uid processes are
-  blocked from CrowdSec's unauthenticated `:6060` pprof / metrics endpoint and
-  the `:6092` pprof endpoint served by CrowdSec 1.8.3 and later.
+- **Internal services locked down** — processes running under a tenant UID
+  can't reach CrowdSec's diagnostics and API, Stalwart's admin and internal
+  ports, the DNS backend (TCP and UDP), the mail hook or CUPS on any local
+  address. They can't reach the panel on port `8443` over loopback, but can
+  still use its public address.
 - **Package disk quota on tenant database storage** — a tenant's DB
   storage counts against the hosting-package disk quota, so databases can't be
   used to bypass the account quota.
