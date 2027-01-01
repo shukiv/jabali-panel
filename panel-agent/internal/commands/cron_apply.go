@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
@@ -268,7 +269,9 @@ func installCron(ctx context.Context, p cronApplyParams, serviceContent string, 
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("write timer: %v", err)}
 	}
 	if tenant != nil {
-		deleteLegacyCronUnits(tenant.HomeDir, p.JobID)
+		if deleteLegacyCronUnits(tenant.HomeDir, p.JobID) {
+			stopLegacyUserManager(ctx, tenant)
+		}
 	}
 	if !envChanged && !serviceChanged && !timerChanged {
 		if props, err := cronUnitProps(ctx, systemCronScope(), filepath.Base(timerPath), "ActiveState", "UnitFileState"); err == nil && cronTimerHealthy(props) {
@@ -294,45 +297,62 @@ func installCron(ctx context.Context, p cronApplyParams, serviceContent string, 
 	}, nil
 }
 
+// The running user manager keeps the deleted timer in memory.
+func stopLegacyUserManager(ctx context.Context, u *user.User) {
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil || uid < 1000 {
+		return
+	}
+	if out, err := execCommandContext(ctx, "systemctl", "stop", fmt.Sprintf("user@%d.service", uid)).CombinedOutput(); err != nil {
+		slog.WarnContext(ctx, "stop legacy user manager failed", "username", u.Username, "uid", uid, "err", err, "output", string(out))
+	}
+}
+
 // deleteLegacyCronUnits removes a job's legacy user-unit files from the
 // home directory. Every directory component is opened with
 // O_NOFOLLOW|O_DIRECTORY so a symlink on the path stops the walk and
 // nothing is deleted through one. Regular files and symlinks in the final
-// directories are unlinked.
-func deleteLegacyCronUnits(home, jobID string) {
+// directories are unlinked. It reports whether any unlink succeeded.
+func deleteLegacyCronUnits(home, jobID string) bool {
 	hf, err := os.OpenFile(home, os.O_RDONLY, 0)
 	if err != nil {
-		return
+		return false
 	}
 	defer hf.Close()
 
 	cfgFd, err := unixOpenatDirectory(int(hf.Fd()), ".config")
 	if err != nil {
-		return
+		return false
 	}
 	defer unix.Close(cfgFd)
 
 	sdFd, err := unixOpenatDirectory(cfgFd, "systemd")
 	if err != nil {
-		return
+		return false
 	}
 	defer unix.Close(sdFd)
 
 	userFd, err := unixOpenatDirectory(sdFd, "user")
 	if err != nil {
-		return
+		return false
 	}
 	defer unix.Close(userFd)
 
 	base := "jabali-cron-" + jobID
+	removed := false
 	for _, name := range []string{base + ".service", base + ".timer"} {
-		unlinkIfSafe(userFd, name)
+		if unlinkIfSafe(userFd, name) {
+			removed = true
+		}
 	}
 
 	if wantsFd, err := unixOpenatDirectory(userFd, "timers.target.wants"); err == nil {
 		defer unix.Close(wantsFd)
-		unlinkIfSafe(wantsFd, base+".timer")
+		if unlinkIfSafe(wantsFd, base+".timer") {
+			removed = true
+		}
 	}
+	return removed
 }
 
 // unixOpenatDirectory opens name under dirfd as a directory, refusing
@@ -344,15 +364,15 @@ func unixOpenatDirectory(dirfd int, name string) (int, error) {
 // unlinkIfSafe unlinks name under dirfd if it is a regular file or a
 // symlink (both are safe to unlink; a symlinked directory would have
 // been caught by unixOpenatDirectory above).
-func unlinkIfSafe(dirfd int, name string) {
+func unlinkIfSafe(dirfd int, name string) bool {
 	var st unix.Stat_t
 	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
-		return
+		return false
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG && st.Mode&unix.S_IFMT != unix.S_IFLNK {
-		return
+		return false
 	}
-	_ = unix.Unlinkat(dirfd, name, 0)
+	return unix.Unlinkat(dirfd, name, 0) == nil
 }
 
 // escapeSystemdSpecifiers doubles every % so account-supplied values do not

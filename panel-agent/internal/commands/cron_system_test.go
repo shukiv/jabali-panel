@@ -72,6 +72,7 @@ func checkLegacyGone(t *testing.T, env *cronTestEnv) {
 
 func TestCronApplySystemUnits(t *testing.T) {
 	env := cronSystemEnv(t)
+	cronTestSetUID(t, "1001")
 	plant(t, env.unitsDir(), cronTestJob, true)
 	plant(t, env.unitsDir(), cronTestJob2, true)
 	got := applyTenantCron(t)
@@ -93,7 +94,11 @@ func TestCronApplySystemUnits(t *testing.T) {
 	timer, err := os.ReadFile(got.TimerPath)
 	require.NoError(t, err)
 	require.Contains(t, string(timer), "[Install]\nWantedBy=timers.target")
-	require.Equal(t, [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "--now", filepath.Base(got.TimerPath)}}, env.calls)
+	require.Equal(t, [][]string{
+		{"systemctl", "stop", "user@1001.service"},
+		{"systemctl", "daemon-reload"},
+		{"systemctl", "enable", "--now", filepath.Base(got.TimerPath)},
+	}, env.calls)
 	f := &cronExecFake{showBefore: "ActiveState=active\nUnitFileState=enabled"}
 	f.install(t)
 	require.True(t, applyTenantCron(t).NoChange)
@@ -132,6 +137,7 @@ func writeTenantCron(t *testing.T, id, username string) {
 
 func TestCronRemoveSystemAndLegacy(t *testing.T) {
 	env := cronSystemEnv(t)
+	cronTestSetUID(t, "1001")
 	writeTenantCron(t, cronTestJob, "alice")
 	plant(t, env.unitsDir(), cronTestJob, true)
 	_, err := cronRemove(t, cronTestJob)
@@ -139,7 +145,11 @@ func TestCronRemoveSystemAndLegacy(t *testing.T) {
 	checkLegacyGone(t, env)
 	require.NoFileExists(t, filepath.Join(rootCronUnitDir, cronUnitName(cronTestJob)))
 	require.NoFileExists(t, filepath.Join(rootCronUnitDir, "jabali-cron-"+cronTestJob+".timer"))
-	require.Equal(t, [][]string{{"systemctl", "disable", "--now", "jabali-cron-" + cronTestJob + ".timer"}, {"systemctl", "daemon-reload"}}, env.calls)
+	require.Equal(t, [][]string{
+		{"systemctl", "disable", "--now", "jabali-cron-" + cronTestJob + ".timer"},
+		{"systemctl", "daemon-reload"},
+		{"systemctl", "stop", "user@1001.service"},
+	}, env.calls)
 }
 
 func TestCronStopRunsByAccount(t *testing.T) {
