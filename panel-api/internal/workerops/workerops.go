@@ -157,7 +157,7 @@ func validateParsed(in Input, argv []string, username string, pkg *models.Hostin
 	// The same checks the agent and jabali-ssh-shell run, so a worker the
 	// panel stores is one the agent installs.
 	spec := execspec.Spec{V: execspec.Version, Argv: argv, Env: env, Workdir: workdir}
-	if err := execspec.Validate(spec, home); err != nil {
+	if err := execspec.ValidateWorker(spec, home); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSpecInvalid, err)
 	}
 	if _, err := execspec.Encode(spec); err != nil {
@@ -211,8 +211,8 @@ func parseCommand(cmd string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: unbalanced quote", ErrCommandInvalid)
 	}
-	if len(argv) == 0 || len(argv) > execspec.MaxArgs {
-		return nil, fmt.Errorf("%w: must have 1 to %d arguments", ErrCommandInvalid, execspec.MaxArgs)
+	if len(argv) == 0 || len(argv) > execspec.MaxWorkerArgs {
+		return nil, fmt.Errorf("%w: must have 1 to %d arguments", ErrCommandInvalid, execspec.MaxWorkerArgs)
 	}
 	for _, a := range argv {
 		if len(a) > execspec.MaxArgBytes {

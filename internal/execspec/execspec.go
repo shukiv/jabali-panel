@@ -1,8 +1,6 @@
-// Package execspec is the contract between the agent, which writes a
-// background worker's command into a root-only spec file (GH #2878), and
-// jabali-ssh-shell --exec-spec, which reads it back from the environment
-// systemd builds out of that file. Both sides use the same Encode, Decode and
-// Validate, so the agent never installs a spec the shell would refuse.
+// Package execspec is the contract between the agent and jabali-ssh-shell.
+// Cron jobs use the same root-only spec file as background workers. Both
+// sides validate each command against the account's passwd home.
 //
 // Errors never quote argv or env values: env values are secrets, and argv
 // often carries them too.
@@ -24,16 +22,19 @@ const (
 	// EnvVar is the variable the worker unit's EnvironmentFile= sets.
 	EnvVar = "JABALI_EXEC_SPEC"
 
-	Version     = 1
-	MaxDecoded  = 64 << 10
-	MaxArgs     = 64
-	MaxArgBytes = 4096
-	MaxEnv      = 64
-	MaxEnvValue = 8192
-	MaxWorkdir  = 1024
+	Version    = 1
+	MaxDecoded = 64 << 10
+	// A 1024-byte cron line can hold up to 512 single-byte tokens.
+	MaxArgs = 520
+	// MaxWorkerArgs keeps the existing background worker limit.
+	MaxWorkerArgs = 64
+	MaxArgBytes   = 4096
+	MaxEnv        = 64
+	MaxEnvValue   = 8192
+	MaxWorkdir    = 1024
 )
 
-// Spec is one worker's command: what to run, with which extra environment,
+// Spec is one sandboxed command: what to run, with which extra environment,
 // from which directory inside the account's home.
 type Spec struct {
 	V       int               `json:"v"`
@@ -50,11 +51,20 @@ var reservedEnv = map[string]bool{"HOME": true, "USER": true, "LOGNAME": true, "
 // Validate checks a spec against the bounds of GH #2878. home is the
 // account's home from its passwd entry, never from the environment.
 func Validate(s Spec, home string) error {
+	return validate(s, home, MaxArgs)
+}
+
+// ValidateWorker checks the unindexed background worker spec.
+func ValidateWorker(s Spec, home string) error {
+	return validate(s, home, MaxWorkerArgs)
+}
+
+func validate(s Spec, home string, maxArgs int) error {
 	if s.V != Version {
 		return fmt.Errorf("unsupported spec version %d", s.V)
 	}
-	if len(s.Argv) == 0 || len(s.Argv) > MaxArgs {
-		return fmt.Errorf("argv must have 1 to %d entries, has %d", MaxArgs, len(s.Argv))
+	if len(s.Argv) == 0 || len(s.Argv) > maxArgs {
+		return fmt.Errorf("argv must have 1 to %d entries, has %d", maxArgs, len(s.Argv))
 	}
 	for i, a := range s.Argv {
 		if a == "" || len(a) > MaxArgBytes {

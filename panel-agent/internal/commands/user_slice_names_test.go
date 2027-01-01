@@ -14,7 +14,7 @@ import (
 const dashSlice = `jabali-user-a\x2db.slice`
 
 func TestSliceNames_DashedUsername(t *testing.T) {
-	cron := buildCronServiceContent("job1", "J", []*cronvalidate.Command{{Argv: []string{"wp", "cron", "event", "list"}}}, "a-b", nil, "a-b")
+	cron := buildCronServiceContent("job1", []*cronvalidate.Command{{Argv: []string{"wp", "cron", "event", "list"}}}, "a-b", nil, "a-b")
 	if !strings.Contains(cron, "Slice="+dashSlice+"\n") {
 		t.Errorf("cron unit lacks Slice=%s:\n%s", dashSlice, cron)
 	}

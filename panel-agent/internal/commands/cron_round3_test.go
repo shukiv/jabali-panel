@@ -14,10 +14,10 @@ import (
 
 func TestCronTenantServiceHasPAMNameRootHasNot(t *testing.T) {
 	tenantCmds := []*cronvalidate.Command{{Argv: []string{"php", "/home/alice/site/a.php"}}}
-	tenant := buildCronServiceContent(cronTestJob, "tasks", tenantCmds, "alice", []string{"/home/alice/site"}, "alice")
+	tenant := buildCronServiceContent(cronTestJob, tenantCmds, "alice", []string{"/home/alice/site"}, "alice")
 	require.Contains(t, tenant, "PAMName=jabali-cron")
 
-	root := buildRootCronServiceContent(cronTestJob, "root-task", "php /root/t.php")
+	root := buildRootCronServiceContent(cronTestJob, 1)
 	require.NotContains(t, root, "PAMName=jabali-cron")
 }
 
@@ -51,9 +51,9 @@ func TestEnsurePAMCronConfigExactAndIdempotent(t *testing.T) {
 	require.Equal(t, beforeInfo.ModTime(), afterInfo.ModTime(), "PAM config should not be rewritten when equal")
 }
 
-func TestCronServiceEscapesPercentInTokensAndConditions(t *testing.T) {
+func TestCronServicePreservesPercentInSpecAndEscapesConditions(t *testing.T) {
 	cmds := []*cronvalidate.Command{{Argv: []string{"php", "/home/alice/a%b/script.php"}}}
-	unit := buildCronServiceContent(cronTestJob, "tasks", cmds, "alice", []string{"/home/alice/a%b"}, "alice")
+	unit := buildCronServiceContent(cronTestJob, cmds, "alice", []string{"/home/alice/a%b"}, "alice")
 
 	var execStartLine string
 	for _, line := range strings.Split(unit, "\n") {
@@ -63,7 +63,8 @@ func TestCronServiceEscapesPercentInTokensAndConditions(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, execStartLine, "expected an ExecStart= line in the unit")
-	require.Contains(t, execStartLine, "'/home/alice/a%%b/script.php'")
+	require.NotContains(t, execStartLine, "script.php")
+	checkCronSpecArgs(t, cmds)
 
 	require.Contains(t, unit, "ConditionPathIsDirectory=/home/alice/a%%b")
 }

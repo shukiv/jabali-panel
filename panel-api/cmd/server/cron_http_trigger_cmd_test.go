@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -61,5 +63,74 @@ func TestRunCronHTTPTrigger_Rejects(t *testing.T) {
 				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantInErr)
 			}
 		})
+	}
+}
+
+func TestHTTPTriggerURLEnv(t *testing.T) {
+	const url = "https://example.com/tick?task=nightly"
+	const key = "JABALI_HTTP_TRIGGER_URL_12"
+	prevLookup, prevCmd := curlLookupIP, curlCmd
+	t.Cleanup(func() { curlLookupIP, curlCmd = prevLookup, prevCmd })
+	ip := net.IPv4(93, 184, 216, 34)
+	curlLookupIP = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if host != "example.com" {
+			t.Fatalf("lookup host = %q", host)
+		}
+		return []net.IPAddr{{IP: ip}}, nil
+	}
+	var calls int
+	curlCmd = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		calls++
+		if args[len(args)-1] != url || !strings.Contains(strings.Join(args, " "), "--resolve example.com:443:"+ip.String()) {
+			t.Fatalf("curl args = %q", args)
+		}
+		for _, name := range []string{key, "JABALI_EXEC_SPEC_0", "JABALI_HTTP_TRIGGER_URL_1"} {
+			if _, ok := os.LookupEnv(name); ok {
+				t.Fatalf("%s still set", name)
+			}
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	run := func(args ...string) error {
+		cmd := newCronHTTPTriggerCmd()
+		cmd.SetArgs(args)
+		cmd.SilenceErrors = true
+		return cmd.Execute()
+	}
+	t.Setenv(key, base64.StdEncoding.EncodeToString([]byte(url)))
+	t.Setenv("JABALI_EXEC_SPEC_0", "unused")
+	t.Setenv("JABALI_HTTP_TRIGGER_URL_1", "unused")
+	if err := run("--url-env", "12"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(url); err != nil {
+		t.Fatal(err)
+	}
+	ip = net.IPv4(127, 0, 0, 1)
+	t.Setenv(key, base64.StdEncoding.EncodeToString([]byte(url)))
+	if err := run("--url-env", "12"); err == nil || !strings.Contains(err.Error(), "non-routable") {
+		t.Fatalf("blocked address: %v", err)
+	}
+	if _, ok := os.LookupEnv(key); ok {
+		t.Fatal("URL still set after refusal")
+	}
+	t.Setenv(key, base64.StdEncoding.EncodeToString([]byte(url)))
+	if err := run("--url-env", "12", url); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("both URL sources: %v", err)
+	}
+	for _, index := range []string{"100", "a", "-1", ""} {
+		if err := run("--url-env=" + index); err == nil || !strings.Contains(err.Error(), "cron index") {
+			t.Fatalf("index %q: %v", index, err)
+		}
+	}
+	t.Setenv(key, "invalid!")
+	if err := run("--url-env", "12"); err == nil || !strings.Contains(err.Error(), "decode") {
+		t.Fatalf("bad base64: %v", err)
+	}
+	if err := run("--url-env", "12"); err == nil || !strings.Contains(err.Error(), "not set") {
+		t.Fatalf("missing variable: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("curl called %d times, want 2", calls)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"golang.org/x/sys/unix"
 )
 
 // cronRemoveParams is the input for cron.remove command.
@@ -92,9 +93,7 @@ func cronRemoveHandler(ctx context.Context, params json.RawMessage) (any, error)
 	inHome := lstatExists(homeServicePath) || lstatExists(homeTimerPath) || lstatExists(homeWantsPath)
 
 	if !inSystem && !inLegacy && !inHome {
-		return &cronRemoveResponse{
-			NoChange: true,
-		}, nil
+		return removeOrphanCronEnv(p.JobID)
 	}
 
 	if ruErr := removeCronUnit(ctx, p.JobID, false); ruErr != nil {
@@ -129,7 +128,7 @@ func removeRootCron(ctx context.Context, p cronRemoveParams) (any, error) {
 	servicePath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.service", p.JobID))
 	timerPath := filepath.Join(rootCronUnitDir, fmt.Sprintf("jabali-cron-%s.timer", p.JobID))
 	if !fileExists(servicePath) && !fileExists(timerPath) {
-		return &cronRemoveResponse{NoChange: true}, nil
+		return removeOrphanCronEnv(p.JobID)
 	}
 
 	if owner, exists, oerr := tenantCronUnitOwner(p.JobID); oerr != nil {
@@ -141,6 +140,39 @@ func removeRootCron(ctx context.Context, p cronRemoveParams) (any, error) {
 	_ = execCommandContext(ctx, "systemctl", "disable", "--now", fmt.Sprintf("jabali-cron-%s.timer", p.JobID)).Run()
 	_ = os.Remove(servicePath)
 	_ = os.Remove(timerPath)
+	_, err := removeCronEnv(p.JobID)
 	_ = execCommandContext(ctx, "systemctl", "daemon-reload").Run()
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
 	return &cronRemoveResponse{}, nil
+}
+
+// A partial apply can leave just the spec. No manager reload is needed.
+func removeOrphanCronEnv(jobID string) (any, error) {
+	removed, err := removeCronEnv(jobID)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+	return &cronRemoveResponse{NoChange: !removed}, nil
+}
+
+// Open the directory without following symlinks, even during account cleanup.
+func removeCronEnv(jobID string) (bool, error) {
+	fd, err := unixOpenatDirectory(unix.AT_FDCWD, cronEnvDir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("open cron directory: %w", err)
+	}
+	defer unix.Close(fd)
+	err = unix.Unlinkat(fd, jobID+".env", 0)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("remove cron spec: %w", err)
+	}
+	return true, nil
 }

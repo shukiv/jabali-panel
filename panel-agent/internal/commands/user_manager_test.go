@@ -106,6 +106,7 @@ func TestUserDeleteManagerMask(t *testing.T) {
 func TestUserDeleteRemovesTenantCronUnits(t *testing.T) {
 	setupUserDeleteLockTest(t, false)
 	old := rootCronUnitDir
+	useTempCronEnvDir(t)
 	rootCronUnitDir = systemdRoot()
 	t.Cleanup(func() { rootCronUnitDir = old })
 	writeTenantCron(t, cronTestJob, "alice")
@@ -122,6 +123,7 @@ func TestUserDeleteExit12FallbackStillCleansUp(t *testing.T) {
 	setupUserDeleteLockTest(t, false)
 	root := systemdRoot()
 	oldCron := rootCronUnitDir
+	useTempCronEnvDir(t)
 	rootCronUnitDir = root
 	t.Cleanup(func() { rootCronUnitDir = oldCron })
 	oldHome := userDeleteHomeRoot

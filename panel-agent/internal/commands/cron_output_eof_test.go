@@ -30,7 +30,7 @@ func hasSeq(args, want []string) bool {
 
 func TestCronUnit_TagsItsOutputWithTheJobsIdentifier(t *testing.T) {
 	php := &cronvalidate.Command{Argv: []string{"php8.3", "/home/alice/domains/x/public_html/task.php"}}
-	unit := buildCronServiceContent(runNowTestJobID, "task", []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
+	unit := buildCronServiceContent(runNowTestJobID, []*cronvalidate.Command{php}, "alice", []string{"/home/alice/domains/x/public_html"}, "alice")
 
 	if !strings.Contains(unit, "\nSyslogIdentifier=jabali-cron-"+runNowTestJobID+"\n") {
 		t.Fatalf("the unit must tag its output with the job's identifier:\n%s", unit)

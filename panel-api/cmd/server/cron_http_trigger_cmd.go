@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/execspec"
 )
 
 // newCronHTTPTriggerCmd — `jabali cron http-trigger <url>`.
@@ -33,8 +35,9 @@ import (
 // URL to /dev/null. (Not a privilege boundary: a php cron already has open
 // outbound HTTP today; this just keeps the curl/wget path minimal.)
 func newCronHTTPTriggerCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "http-trigger <url>",
+	var index string
+	cmd := &cobra.Command{
+		Use:   "http-trigger [url]",
 		Short: "Fetch a self-domain URL with SSRF guard + rebind-safe IP pinning (internal cron exec helper)",
 		Long: `Internal helper invoked as the ExecStart of a migrated curl/wget cron.
 Resolves the URL host, refuses to connect to any loopback / link-local /
@@ -42,14 +45,35 @@ RFC1918 / ULA / cloud-metadata address, pins the validated IP so DNS cannot
 rebind, then issues a hardened curl GET discarding the body. Exit 0 = the
 endpoint was reached (HTTP <400); non-zero = blocked host, DNS failure, or
 HTTP error.`,
-		Args:         cobra.ExactArgs(1),
+		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true, // invoked by systemd; usage noise is pointless
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var rawURL string
+			if cmd.Flags().Changed("url-env") {
+				encoded, err := execspec.TakeCronValue(execspec.HTTPTriggerURL, []string{index})
+				if len(args) != 0 {
+					return fmt.Errorf("--url-env and a URL cannot be used together")
+				}
+				if err != nil {
+					return err
+				}
+				decoded, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil {
+					return fmt.Errorf("decode cron URL: %w", err)
+				}
+				rawURL = string(decoded)
+			} else if len(args) == 1 {
+				rawURL = args[0]
+			} else {
+				return fmt.Errorf("a URL or --url-env is required")
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 45*time.Second)
 			defer cancel()
-			return runCronHTTPTrigger(ctx, args[0])
+			return runCronHTTPTrigger(ctx, rawURL)
 		},
 	}
+	cmd.Flags().StringVar(&index, "url-env", "", "Read the URL from the cron environment at this index")
+	return cmd
 }
 
 func runCronHTTPTrigger(ctx context.Context, rawURL string) error {

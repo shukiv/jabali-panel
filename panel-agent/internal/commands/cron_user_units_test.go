@@ -34,8 +34,16 @@ type cronTestEnv struct {
 	fail func(args []string) string
 }
 
+func useTempCronEnvDir(t *testing.T) {
+	t.Helper()
+	prev := cronEnvDir
+	cronEnvDir = filepath.Join(t.TempDir(), "cron")
+	t.Cleanup(func() { cronEnvDir = prev })
+}
+
 func newCronTestEnv(t *testing.T) *cronTestEnv {
 	t.Helper()
+	useTempCronEnvDir(t)
 	cur, err := user.Current()
 	if err != nil {
 		t.Fatal(err)

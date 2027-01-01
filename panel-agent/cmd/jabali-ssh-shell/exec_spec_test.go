@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -214,7 +215,8 @@ func TestExecSpec_Preflight(t *testing.T) {
 	valid := execspec.Spec{V: 1, Argv: []string{"php", "worker.php"}, Env: map[string]string{"A": "b"}, Workdir: "/home/alice/app"}
 	raw := encodeSpec(t, valid)
 
-	got, err := execSpecPreflight(nil, 1001, raw, true, fakeLookup("/home/alice"))
+	t.Setenv(execspec.EnvVar, raw)
+	got, err := execSpecPreflight(nil, 1001, fakeLookup("/home/alice"))
 	if err != nil {
 		t.Fatalf("valid spec refused: %v", err)
 	}
@@ -234,8 +236,8 @@ func TestExecSpec_Preflight(t *testing.T) {
 		want   string
 	}{
 		{"uid 0", nil, 0, raw, true, fakeLookup("/root"), "root"},
-		{"extra arg", []string{"x"}, 1001, raw, true, fakeLookup("/home/alice"), "no arguments"},
-		{"extra args", []string{"--", "sh"}, 1001, raw, true, fakeLookup("/home/alice"), "no arguments"},
+		{"extra arg", []string{"x"}, 1001, raw, true, fakeLookup("/home/alice"), "cron index"},
+		{"extra args", []string{"--", "sh"}, 1001, raw, true, fakeLookup("/home/alice"), "cron index"},
 		{"var unset", nil, 1001, "", false, fakeLookup("/home/alice"), "not set"},
 		{"var empty", nil, 1001, "", true, fakeLookup("/home/alice"), "parse spec"},
 		{"base64 garbage", nil, 1001, "%%%", true, fakeLookup("/home/alice"), "base64"},
@@ -243,7 +245,10 @@ func TestExecSpec_Preflight(t *testing.T) {
 		{"user lookup fails", nil, 1001, raw, true, lookupErr, "resolve current user"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := execSpecPreflight(c.extra, c.uid, c.raw, c.have, c.lookup)
+			if c.have {
+				t.Setenv(execspec.EnvVar, c.raw)
+			}
+			_, err := execSpecPreflight(c.extra, c.uid, c.lookup)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want one containing %q", err, c.want)
 			}
@@ -255,7 +260,8 @@ func TestExecSpec_Preflight(t *testing.T) {
 func TestExecSpec_PreflightIgnoresHOME(t *testing.T) {
 	t.Setenv("HOME", "/home/bob")
 	raw := encodeSpec(t, execspec.Spec{V: 1, Argv: []string{"php"}, Workdir: "/home/bob"})
-	if _, err := execSpecPreflight(nil, 1001, raw, true, fakeLookup("/home/alice")); err == nil {
+	t.Setenv(execspec.EnvVar, raw)
+	if _, err := execSpecPreflight(nil, 1001, fakeLookup("/home/alice")); err == nil {
 		t.Fatal("a workdir in $HOME but outside the passwd home passed")
 	}
 }
@@ -299,5 +305,110 @@ func TestExecSpec_RunRoutesExecSpecFirst(t *testing.T) {
 	err := run()
 	if err == nil || !strings.HasPrefix(err.Error(), "exec-spec: ") {
 		t.Fatalf("run() = %v, want an exec-spec: error", err)
+	}
+}
+
+func TestCronExecSpecUsesSameJailAsExec(t *testing.T) {
+	const home = "/home/alice"
+	want := execspec.Spec{V: 1, Argv: []string{"php", home + "/task.php", "nightly"}, Workdir: home}
+	t.Setenv(execspec.EnvVar, "unused")
+	t.Setenv("JABALI_EXEC_SPEC_0", "unused")
+	t.Setenv("JABALI_EXEC_SPEC_7", encodeSpec(t, want))
+	got, err := execSpecPreflight([]string{"7"}, 1001, fakeLookup(home))
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("spec = %+v, err = %v", got, err)
+	}
+	original := buildBwrapArgv("alice", home, 3, 4, "/bin/bash", true, want.Argv)
+	indexed := buildSpecBwrapArgv("alice", home, 3, 4, -1, "/bin/bash", true, got)
+	if !reflect.DeepEqual(indexed, original) {
+		t.Fatalf("--exec-spec 7 = %q, want --exec argv %q", indexed, original)
+	}
+}
+
+func TestCronExecSpecRefusals(t *testing.T) {
+	const home = "/home/alice"
+	raw := encodeSpec(t, execspec.Spec{V: 1, Argv: []string{"php"}, Workdir: home})
+	for _, tc := range []struct {
+		args   []string
+		uid    int
+		reason string
+	}{
+		{[]string{"100"}, 1001, "cron index"},
+		{[]string{"a"}, 1001, "cron index"},
+		{[]string{"1", "2"}, 1001, "cron index"},
+		{[]string{"7"}, 0, "root"},
+	} {
+		t.Setenv("JABALI_EXEC_SPEC_"+tc.args[0], raw)
+		t.Setenv("JABALI_HTTP_TRIGGER_URL_0", "unused")
+		t.Setenv("JABALI_ROOT_CRON_other", "unused")
+		_, err := execSpecPreflight(tc.args, tc.uid, fakeLookup(home))
+		if err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Fatalf("args %q uid %d: %v", tc.args, tc.uid, err)
+		}
+		checkCronEnvCleared(t, os.Environ())
+	}
+}
+
+func checkCronEnvCleared(t *testing.T, env []string) {
+	t.Helper()
+	for _, entry := range env {
+		for _, prefix := range []string{"JABALI_EXEC_SPEC", "JABALI_HTTP_TRIGGER_URL", "JABALI_ROOT_CRON"} {
+			if strings.HasPrefix(entry, prefix) {
+				t.Fatalf("%s command variable still set", prefix)
+			}
+		}
+	}
+}
+
+func TestCronExecRootLine(t *testing.T) {
+	const line = "php /root/nightly.php"
+	t.Setenv("JABALI_ROOT_CRON_0", base64.StdEncoding.EncodeToString([]byte(line)))
+	for _, key := range []string{"JABALI_ROOT_CRON_1", "JABALI_EXEC_SPEC", "JABALI_EXEC_SPEC_12", "JABALI_HTTP_TRIGGER_URL_EXTRA"} {
+		t.Setenv(key, "unused")
+	}
+	t.Setenv("CRON_TEST_KEEP", "yes")
+	called := false
+	err := runRootLine([]string{"0"}, 0, func(path string, argv, env []string) error {
+		called = true
+		if path != "/bin/sh" || !reflect.DeepEqual(argv, []string{"/bin/sh", "-c", line}) {
+			t.Fatalf("exec %s %q", path, argv)
+		}
+		checkCronEnvCleared(t, env)
+		if !strings.Contains(strings.Join(env, "\n"), "CRON_TEST_KEEP=yes") {
+			t.Fatal("unrelated variable removed")
+		}
+		return nil
+	})
+	if !called || err != nil {
+		t.Fatalf("called=%t err=%v", called, err)
+	}
+}
+
+func TestCronExecRootLineRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		uid  int
+		args []string
+		line string
+	}{
+		{1001, []string{"0"}, "php -v"},
+		{0, nil, "php -v"},
+		{0, []string{"100"}, "php -v"},
+		{0, []string{"a"}, "php -v"},
+		{0, []string{"0", "1"}, "php -v"},
+		{0, []string{"0"}, ""},
+		{0, []string{"0"}, "a\rb"},
+		{0, []string{"0"}, "a\nb"},
+		{0, []string{"0"}, "a\x00b"},
+		{0, []string{"0"}, strings.Repeat("x", 4097)},
+	} {
+		t.Setenv("JABALI_ROOT_CRON_0", base64.StdEncoding.EncodeToString([]byte(tc.line)))
+		err := runRootLine(tc.args, tc.uid, func(string, []string, []string) error {
+			t.Fatal("unexpected exec")
+			return nil
+		})
+		if err == nil {
+			t.Fatal("invalid invocation accepted")
+		}
+		checkCronEnvCleared(t, os.Environ())
 	}
 }
