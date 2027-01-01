@@ -52,7 +52,7 @@ the string to bump it.
 | CrowdSec engine | packagecloud + distro main | apt | M27 + M43 IP-trust single source |
 | CrowdSec nginx bouncer | distro | apt | inline ban |
 | CrowdSec AppSec hub | hub-pinned | `cscli hub install` | M27, custom vpatch rules at `/etc/crowdsec/appsec-rules/` |
-| Snuffleupagus (PHP ext) | `0.14.0` | source build | M41 PHP hardening rules |
+| Snuffleupagus (PHP ext) | `0.15.0` | source build | M41 PHP hardening rules |
 | ClamAV | distro **binary only** — `clamd` + `freshclam` daemons masked | apt | M33 on-demand scan; signatures refresh via `jabali-freshclam.timer` |
 | YARA-X | `1.25.0` | `github.com/VirusTotal/yara-x` release tarball | M33 malware engine; clamscan subset constraints per `feedback_clamscan_yara_subset` |
 | LMD (Linux Malware Detect) | `2.0.1-rc4` | upstream tar | M33 signature feed |
@@ -66,7 +66,7 @@ the string to bump it.
 | Stalwart mail server | `1.4.0` (0.16 hosts migrate from `0.16.27`) | `github.com/stalwartlabs/stalwart` release | SMTP + IMAP + JMAP per ADR-0041 |
 | Stalwart CLI | `2.0.2` | `github.com/stalwartlabs/cli` release | mail admin |
 | Stalwart spam-filter rules | version from upstream sha file | `github.com/stalwartlabs/spam-filter` | rule pack |
-| Bulwark webmail | `1.22.1` | `github.com/bulwarkmail/webmail` release | M6 webmail; per-mailbox SSO |
+| Bulwark webmail | `1.26.4` | `github.com/bulwarkmail/webmail` release | M6 webmail; per-mailbox SSO |
 
 ## Identity (M20)
 

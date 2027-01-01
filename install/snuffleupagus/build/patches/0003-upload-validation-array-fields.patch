@@ -105,7 +105,7 @@ Upstream: https://github.com/jvoisin/snuffleupagus
 @@ -30,58 +113,19 @@
    }
  
-   if (event == MULTIPART_EVENT_END) {
+   if (event == MULTIPART_EVENT_END && SPCFG(upload_validation).enable) {
 -    zend_string *file_key __attribute__((unused)) = NULL;
      const sp_config_upload_validation *config_upload = &(SPCFG(upload_validation));
      zval *file;
