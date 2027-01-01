@@ -12875,6 +12875,8 @@ EOF
   done
 }
 
+# ensure_nginx_host_match: install install/nginx/jabali-host-match.conf, which refuses a
+# request whose Host header names a different host from the one nginx serves it for (the file says why).
 ensure_nginx_host_match() {
   _ensure_nginx_lua_conf /etc/nginx/conf.d/jabali-host-match.conf "Host check"
 }
