@@ -13,7 +13,7 @@ A **Cron Job** is:
 
 Internally each cron row becomes:
 
-- `/etc/systemd/system/jabali-cron-<id>.service` — the command.
+- `/etc/systemd/system/jabali-cron-<id>.service` — runs the job; the command itself is kept in root-only `/etc/jabali/cron/<id>.env`.
 - `/etc/systemd/system/jabali-cron-<id>.timer` — the schedule.
 
 Both are root-owned system units. The service unit runs the command as the account via `User=<account>`. Hosting accounts run no per-user systemd manager and no linger; the system manager handles every timer.
