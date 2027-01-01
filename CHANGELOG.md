@@ -56,6 +56,8 @@ Bulwark webmail moves from 1.22.1 to 1.26.4, which includes several upstream sec
 
 **Known issue:** on a server with a private address, or behind NAT where the server can't reach its own public address, opening webmail from the panel can keep reloading the page. Until a fix ships, sign in on the webmail page itself (`https://mail.<your domain>`) with the mailbox address and its password.
 
+**Known issue:** for a few minutes right after updating to this release, a scheduled (cron) job may run twice. Nothing is skipped. Fixed in the next release.
+
 - `da9453e0e` AppSec: Elementor saves and category edits are no longer blocked ([#2799](https://github.com/shukiv/jabali-panel/pull/2799))
 - `58c17f027` Changelog: early stable cut c895b9d48 (reseller lite) ([#2800](https://github.com/shukiv/jabali-panel/pull/2800))
 - `06e87f3eb` Docs: align install channel, user form, SSO section, egress and database facts ([#2801](https://github.com/shukiv/jabali-panel/pull/2801))
