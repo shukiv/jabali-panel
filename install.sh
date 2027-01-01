@@ -20058,8 +20058,8 @@ _snuf_detect_fpm_minors() {
 install_snuffleupagus() {
   # Pin the upstream tag + tarball SHA256. Update both atomically when
   # bumping. SHA256 = sha256sum of the GitHub release tarball.
-  local snuf_version="0.14.0"
-  local snuf_sha256="080cf7e24d15a8650e271837030fca546e627c7a4c7317710c683282fdcb71c6"
+  local snuf_version="0.15.0"
+  local snuf_sha256="356a97af89517a91dbab37b1cb6bd6f81f4732f29e4db847da895a13c96781d5"
 
   local build="${REPO_DIR}/install/snuffleupagus/build/build.sh"
   if [[ ! -x "$build" ]]; then
