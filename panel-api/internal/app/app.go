@@ -27,6 +27,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ioncube"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/limitsync"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ownershipops"
@@ -502,15 +503,19 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 	// prefix doesn't apply. Handler does its own token auth (consume +
 	// hash match) so no Kratos cookie is required.
 	if deps.Mailboxes != nil && deps.Domains != nil && deps.SSOKey != nil && deps.MailboxSSOTokens != nil && deps.Packages != nil {
+		appPasswords, _ := deps.MailCredentials.(interface {
+			FreeImpersonationSlot(ctx context.Context, address string) ([]mailcreds.Removal, error)
+		})
 		api.RegisterWebmailSSORoutes(r, api.WebmailSSOHandlerConfig{
-			Mailboxes: deps.Mailboxes,
-			Domains:   deps.Domains,
-			SSOKey:    deps.SSOKey,
-			SSOTokens: deps.MailboxSSOTokens,
-			Users:     deps.Users,
-			Packages:  deps.Packages, // GH #1628 slice 3: package webmail entitlement gate
-			Minter:    deps.WebmailSSOMinter,
-			Log:       deps.Log,
+			Mailboxes:    deps.Mailboxes,
+			Domains:      deps.Domains,
+			SSOKey:       deps.SSOKey,
+			SSOTokens:    deps.MailboxSSOTokens,
+			Users:        deps.Users,
+			Packages:     deps.Packages, // GH #1628 slice 3: package webmail entitlement gate
+			AppPasswords: appPasswords,
+			Minter:       deps.WebmailSSOMinter,
+			Log:          deps.Log,
 		})
 	}
 

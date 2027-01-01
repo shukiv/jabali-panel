@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webmailsso"
@@ -49,6 +51,11 @@ type WebmailSSOHandlerConfig struct {
 	// allowed (the deliberate #282 exception: webmail is a convenience surface,
 	// not a hardening clamp). Required; the handler fails loud (503) when nil.
 	Packages repository.PackageRepository
+	// AppPasswords frees one app-password slot on the mailbox before the handoff (mailcreds.Sweeper).
+	// Optional: nil leaves the mailbox as it is.
+	AppPasswords interface {
+		FreeImpersonationSlot(ctx context.Context, address string) ([]mailcreds.Removal, error)
+	}
 	// Minter signs the impersonation JWT. Required; the handler
 	// surfaces 503 when nil so misconfigured panels fail loud instead
 	// of redirecting users to a guaranteed-401.
@@ -194,6 +201,17 @@ func (h *webmailSSOHandler) land(c *gin.Context) {
 			"reason", reason, "mailbox_id", mb.ID, "domain", dom.Name, "user_id", usr.ID)
 		c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(webmailExpiredHTML))
 		return
+	}
+
+	if h.cfg.AppPasswords != nil {
+		removed, err := h.cfg.AppPasswords.FreeImpersonationSlot(ctx, mb.EmailCached)
+		if err != nil {
+			h.logErr("webmail sso: free app password slot", err)
+		}
+		for range removed {
+			h.cfgLog().Info("webmail sso: ended oldest support session at app password limit",
+				"mailbox_id", mb.ID, "domain", dom.Name)
+		}
 	}
 
 	lifetime := h.cfg.TokenLifetime

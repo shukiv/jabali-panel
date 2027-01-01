@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
@@ -192,6 +195,16 @@ func (r *ssoFakePackageRepo) FindByID(_ context.Context, id string) (*models.Hos
 // enough for the common "webmail allowed" case.
 func ssoOKPackages() *ssoFakePackageRepo {
 	return &ssoFakePackageRepo{pkgs: map[string]*models.HostingPackage{}}
+}
+
+type ssoFakeAppPasswords struct {
+	addresses []string
+	err       error
+}
+
+func (f *ssoFakeAppPasswords) FreeImpersonationSlot(_ context.Context, address string) ([]mailcreds.Removal, error) {
+	f.addresses = append(f.addresses, address)
+	return nil, f.err
 }
 
 // --- helpers ---
@@ -414,7 +427,7 @@ func TestWebmailSSO_PrefetchRequestDoesNotConsumeToken(t *testing.T) {
 
 // buildWebmailSSO wires a handler + a freshly-minted token for the given
 // mailbox/domain/user state. Returns the router and the token string.
-func buildWebmailSSO(t *testing.T, mb *models.Mailbox, dom *models.Domain, usr *models.User, pkg *models.HostingPackage) (*gin.Engine, string, *ssoFakeTokenRepo) {
+func buildWebmailSSO(t *testing.T, mb *models.Mailbox, dom *models.Domain, usr *models.User, pkg *models.HostingPackage, appPasswords *ssoFakeAppPasswords) (*gin.Engine, string, *ssoFakeTokenRepo) {
 	t.Helper()
 	tokRepo := &ssoFakeTokenRepo{}
 	domRepo := newMockDomainRepo()
@@ -425,7 +438,7 @@ func buildWebmailSSO(t *testing.T, mb *models.Mailbox, dom *models.Domain, usr *
 		pkgRepo.pkgs[pkg.ID] = pkg
 	}
 	r := gin.New()
-	RegisterWebmailSSORoutes(r, WebmailSSOHandlerConfig{
+	cfg := WebmailSSOHandlerConfig{
 		Mailboxes: &ssoFakeMailboxRepo{mbs: map[string]*models.Mailbox{mb.ID: mb}},
 		Domains:   domRepo,
 		SSOKey:    ssoFakeSSOKey(t),
@@ -433,8 +446,78 @@ func buildWebmailSSO(t *testing.T, mb *models.Mailbox, dom *models.Domain, usr *
 		Users:     &ssoFakeUserRepo{users: map[string]*models.User{usr.ID: usr}},
 		Packages:  pkgRepo,
 		Minter:    ssoNewTestMinter(t),
-	})
+	}
+	if appPasswords != nil {
+		cfg.AppPasswords = appPasswords
+	}
+	RegisterWebmailSSORoutes(r, cfg)
 	return r, token, tokRepo
+}
+
+func TestWebmailSSO_AppPasswordHandoff(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mb := &models.Mailbox{ID: "mb-1", DomainID: "dom-1", EmailCached: "alice@example.com"}
+	dom := &models.Domain{ID: "dom-1", Name: "example.com", UserID: "usr-1", WebmailEnabled: true}
+	usr := &models.User{ID: "usr-1"}
+
+	for _, tt := range []struct {
+		name       string
+		slotErr    error
+		prefetch   bool
+		missing    bool
+		unknown    bool
+		redeemOnce bool
+		wantCode   int
+		wantCall   bool
+	}{
+		{name: "redeems", wantCode: http.StatusSeeOther, wantCall: true},
+		{name: "still redirects on registry error", slotErr: errors.New("registry unavailable"), wantCode: http.StatusSeeOther, wantCall: true},
+		{name: "prefetch", prefetch: true, wantCode: http.StatusNoContent},
+		{name: "missing token", missing: true, wantCode: http.StatusBadRequest},
+		{name: "unknown token", unknown: true, wantCode: http.StatusForbidden},
+		{name: "consumed token", redeemOnce: true, wantCode: http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			appPasswords := &ssoFakeAppPasswords{err: tt.slotErr}
+			r, token, _ := buildWebmailSSO(t, mb, dom, usr, nil, appPasswords)
+			path := "/sso/webmail?token=" + token
+			if tt.redeemOnce {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				if w.Code != http.StatusSeeOther || !slices.Equal(appPasswords.addresses, []string{mb.EmailCached}) {
+					t.Fatalf("first request code = %d, slot calls = %v", w.Code, appPasswords.addresses)
+				}
+				appPasswords.addresses = nil
+			}
+			if tt.missing {
+				path = "/sso/webmail"
+			} else if tt.unknown {
+				path = "/sso/webmail?token=" + base64.RawURLEncoding.EncodeToString([]byte("unknown"))
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if tt.prefetch {
+				req.Header.Set("Sec-Purpose", "prefetch")
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != tt.wantCode {
+				t.Errorf("code = %d, want %d", w.Code, tt.wantCode)
+			}
+			var wantAddresses []string
+			if tt.wantCall {
+				wantAddresses = []string{mb.EmailCached}
+				target, err := url.Parse(w.Header().Get("Location"))
+				if err != nil || target.Scheme != "https" || target.Host != "mail.example.com" ||
+					target.Path != "/api/auth/impersonate" || target.Query().Get("token") == "" {
+					t.Error("redirect did not target webmail impersonation with a token")
+				}
+			}
+			if !slices.Equal(appPasswords.addresses, wantAddresses) {
+				t.Errorf("slot calls = %v, want %v", appPasswords.addresses, wantAddresses)
+			}
+		})
+	}
 }
 
 // JAB-9: concurrent redemption of one token must mint at most one JWT.
@@ -443,7 +526,7 @@ func TestWebmailSSO_ConcurrentRedemptionMintsOnce(t *testing.T) {
 	mb := &models.Mailbox{ID: "mb-1", DomainID: "dom-1", EmailCached: "alice@example.com"}
 	dom := &models.Domain{ID: "dom-1", Name: "example.com", UserID: "usr-1", WebmailEnabled: true}
 	usr := &models.User{ID: "usr-1"}
-	r, token, _ := buildWebmailSSO(t, mb, dom, usr, nil)
+	r, token, _ := buildWebmailSSO(t, mb, dom, usr, nil, nil)
 
 	const n = 12
 	var wg sync.WaitGroup
@@ -508,12 +591,16 @@ func TestWebmailSSO_PolicyFreshnessBlocks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r, token, tokRepo := buildWebmailSSO(t, tc.mb, tc.dom, tc.usr, tc.pkg)
+			appPasswords := &ssoFakeAppPasswords{}
+			r, token, tokRepo := buildWebmailSSO(t, tc.mb, tc.dom, tc.usr, tc.pkg, appPasswords)
 			req := httptest.NewRequest(http.MethodGet, "/sso/webmail?token="+token, nil)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			if w.Code != http.StatusForbidden {
 				t.Errorf("code = %d; want 403 (generic expired page)", w.Code)
+			}
+			if len(appPasswords.addresses) != 0 {
+				t.Errorf("freed app-password slots for %v on policy refusal", appPasswords.addresses)
 			}
 			// Token must stay burned (consumed before the policy check).
 			if _, ok := tokRepo.tokens[ssoHashHexOfToken(token)]; ok {
