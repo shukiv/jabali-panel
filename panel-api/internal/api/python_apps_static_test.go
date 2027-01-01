@@ -208,3 +208,34 @@ func TestPutStatic_AppRootOutsideDomainHome(t *testing.T) {
 		t.Fatalf("status %d body %s, rules %+v", w.Code, w.Body, domains.domain.NginxRules)
 	}
 }
+
+func TestPutStatic_AliasHome(t *testing.T) {
+	for _, tc := range []struct {
+		root   string
+		status int
+		target string
+	}{
+		{"/home/bob", 400, ""},
+		{"/home/bob/", 200, "/home/bob/public/"},
+		{"/home/bob/x", 200, "/home/bob/x/public/"},
+	} {
+		port := 21000
+		apps := &staticFakeApps{app: &models.PythonApp{ID: "app1", UserID: "u1", DomainID: "dom1", AppRoot: tc.root, BaseURI: "/", LoopbackPort: &port}}
+		domains := &staticFakeDomains{domain: &models.Domain{ID: "dom1", UserID: "u1"}}
+		users := chownUsersRepo{byID: map[string]*models.User{"u1": {Username: rsp("bob")}}}
+		h := &pythonAppHandler{cfg: PythonAppHandlerConfig{Apps: apps, Domains: domains, Users: users}}
+		c, w := putStaticCtx(t, "app1", map[string]any{"static_url": "/static", "static_root": "public"})
+		h.putStatic(c)
+		if w.Code != tc.status {
+			t.Errorf("%s: status %d, want %d", tc.root, w.Code, tc.status)
+		}
+		rules := domains.domain.NginxRules
+		if tc.status == 400 {
+			if len(rules) != 0 || errorOf(t, w) != "app_root_outside_home" {
+				t.Errorf("%s: body %s, rules %+v", tc.root, w.Body, rules)
+			}
+		} else if len(rules) != 2 || rules[1].Target != tc.target {
+			t.Errorf("%s: rules %+v, want alias %s", tc.root, rules, tc.target)
+		}
+	}
+}

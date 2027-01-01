@@ -126,7 +126,7 @@ func dropRestoredNginxRules(row *models.Domain, ownerUsername string, source Res
 		case err != nil:
 			warnings = append(warnings, label+": "+strings.TrimPrefix(err.Error(), "rule 0: "))
 			continue
-		case models.IsAliasRule(rule.Type) && !models.PathUnder(rule.Target, home):
+		case models.IsAliasRule(rule.Type) && !models.AliasTargetInside(rule.Target, home):
 			warnings = append(warnings, fmt.Sprintf("%s: its folder %s is outside the account's home", label, rule.Target))
 			continue
 		case rule.Type == "front_controller" && frontController:

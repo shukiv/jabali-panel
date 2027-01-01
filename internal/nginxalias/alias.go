@@ -19,3 +19,9 @@ func PathUnder(p, dir string) bool {
 	p, dir = path.Clean(p), path.Clean(dir)
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
+
+// TargetInside reports whether an alias target keeps every request inside home.
+// A target equal to home needs a trailing slash. An unknown home matches nothing.
+func TargetInside(target, home string) bool {
+	return PathUnder(target, home) && (strings.HasSuffix(target, "/") || path.Clean(target) != path.Clean(home))
+}

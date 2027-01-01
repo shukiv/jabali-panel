@@ -156,6 +156,9 @@ func TestDomainPatch_AdminNginxRulesAliasHome(t *testing.T) {
 		status int
 	}{
 		{"outside", &models.User{Username: rsp("bob")}, "/home/bob2/static/", 400},
+		{"home without slash", &models.User{Username: rsp("bob")}, "/home/bob", 400},
+		{"home with slash", &models.User{Username: rsp("bob")}, "/home/bob/", 200},
+		{"child without slash", &models.User{Username: rsp("bob")}, "/home/bob/x", 200},
 		{"reseller", &models.User{Username: rsp("bob"), IsReseller: true}, "/home/alice/static/", 400},
 		{"inside", &models.User{Username: rsp("bob")}, "/home/bob/static/", 200},
 		{"admin", &models.User{Username: rsp("bob"), IsAdmin: true}, "/home/alice/static/", 200},

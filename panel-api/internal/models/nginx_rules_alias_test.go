@@ -25,7 +25,39 @@ func TestPathUnder(t *testing.T) {
 	}
 }
 
+func TestNginxRulesAliasHome(t *testing.T) {
+	for _, tc := range []struct {
+		target string
+		keep   bool
+	}{
+		{"/home/bob", false},
+		{"/home/bob/", true},
+		{"/home/bob/site", true},
+		{"/home/bob/x", true},
+		{"/home/bob2/", false},
+	} {
+		rules := NginxRules{{Type: "static_alias", Target: tc.target}}
+		kept, removed := rules.WithoutAliasesOutside("/home/bob/")
+		if tc.keep {
+			require.Equal(t, rules, kept, tc.target)
+			require.Empty(t, removed, tc.target)
+		} else {
+			require.Empty(t, kept, tc.target)
+			require.Equal(t, []int{0}, removed, tc.target)
+		}
+	}
+}
+
 func TestNginxRulesWithAliasesMoved(t *testing.T) {
+	homes := NginxRules{
+		{Type: "static_alias", Target: "/home/alice"},
+		{Type: "static_alias", Target: "/home/alice/"},
+		{Type: "media_alias", Target: "/home/alice/x"},
+	}
+	moved, dropped := homes.WithAliasesMoved("/home/alice", "/home/bob", "/home/bob/")
+	require.Equal(t, NginxRules{{Type: "static_alias", Target: "/home/bob/"}, {Type: "media_alias", Target: "/home/bob/x"}}, moved)
+	require.Equal(t, homes[:1], dropped)
+
 	const from, to = "/home/alice/public_html", "/home/bob/public_html"
 	for _, suffix := range []string{"", "/"} {
 		for _, slash := range []string{"", "/"} {

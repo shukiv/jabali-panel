@@ -80,6 +80,27 @@ func TestTenantRuleDirectives_UnknownOwnerIsSkippedWithoutNotice(t *testing.T) {
 	}
 }
 
+func TestTenantRuleDirectives_AliasHomeSlashes(t *testing.T) {
+	var sent []notifications.Envelope
+	r := rewriteTestReconciler(&sent)
+	username := "bob"
+	for _, typ := range []string{"static_alias", "media_alias"} {
+		for _, tc := range []struct{ target, want string }{
+			{"/home/bob", ""},
+			{"/home/bob/", "alias /home/bob/;"},
+			{"/home/bob/x", "alias /home/bob/x/;"},
+		} {
+			d := &models.Domain{NginxRules: models.NginxRules{
+				{Type: typ, Path: "/static/", Target: tc.target},
+			}}
+			out := r.tenantRuleDirectives(context.Background(), d, &models.User{Username: &username})
+			if (tc.want == "" && strings.Contains(out, "alias ")) || !strings.Contains(out, tc.want) {
+				t.Errorf("%s %q: got %q, want alias directive %q", typ, tc.target, out, tc.want)
+			}
+		}
+	}
+}
+
 func TestTenantRuleDirectives_AliasHome(t *testing.T) {
 	username := "bob"
 	tenant := &models.User{ID: "u", Username: &username}

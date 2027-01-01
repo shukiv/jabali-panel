@@ -18,7 +18,7 @@ func FilterRestoredRules(raw, home string) (string, int, error) {
 		if err := json.Unmarshal(data, &rule); err != nil {
 			return "", 0, fmt.Errorf("read nginx rule: %w", err)
 		}
-		if !IsAliasRule(rule.Type) || PathUnder(rule.Target, home) {
+		if !IsAliasRule(rule.Type) || TargetInside(rule.Target, home) {
 			kept = append(kept, data)
 		}
 	}

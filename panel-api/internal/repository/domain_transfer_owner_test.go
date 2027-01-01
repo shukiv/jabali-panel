@@ -276,6 +276,8 @@ INSERT INTO port_allocations VALUES
 		keep   bool
 	}{
 		{"http://127.0.0.1:30001", false},
+		{"http://LOCALHOST.:30001", false},
+		{"http://[::ffff:127.0.0.1]:30001", false},
 		{"http://127.0.0.2:30002", false},
 		{"https://localhost:30003/app", false},
 		{"http://[::1]:30004", false},
@@ -285,6 +287,7 @@ INSERT INTO port_allocations VALUES
 		{"http://localhost:30007", false}, // This domain and another account both have the port.
 		{"http://localhost:30008", true},
 		{"http://localhost:30009", false},
+		{"http://app.localhost:30009", false},
 		{"http://localhost:30010", true},
 		{"http://localhost:30011", false},
 		{"http://localhost:30012", true},

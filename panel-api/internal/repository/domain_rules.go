@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -72,6 +71,7 @@ func (r *domainRepo) RewriteAliasPrefix(ctx context.Context, userID, oldHome, ne
 	return changed, nil
 }
 
+// shortcut: Public server IPs and names resolving to loopback can reach ports published on all interfaces but count as remote here. Revisit when the panel tracks server IPs.
 func loopbackProxyPort(rule models.NginxRule) int {
 	if rule.Type != "proxy_pass" {
 		return 0
@@ -81,7 +81,7 @@ func loopbackProxyPort(rule models.NginxRule) int {
 		return 0
 	}
 	host := u.Hostname()
-	if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+	if !models.IsLocalhostName(host) && !net.ParseIP(host).IsLoopback() {
 		return 0
 	}
 	port, err := strconv.Atoi(u.Port())

@@ -13,6 +13,9 @@ func IsAliasRule(t string) bool { return nginxalias.IsAliasRule(t) }
 // PathUnder reports whether p is dir or inside it after cleaning both paths.
 func PathUnder(p, dir string) bool { return nginxalias.PathUnder(p, dir) }
 
+// AliasTargetInside reports whether the alias keeps every request inside home.
+func AliasTargetInside(target, home string) bool { return nginxalias.TargetInside(target, home) }
+
 // WithAliasesMoved moves aliases with their folder, preserving the trailing
 // slash nginx uses when joining a request path. Only aliases in home stay.
 func (n NginxRules) WithAliasesMoved(from, to, home string) (kept, removed NginxRules) {
@@ -46,7 +49,7 @@ func (n NginxRules) moveAliases(from, to, home string) (kept NginxRules, removed
 				}
 				r.Target = target
 			}
-			if !PathUnder(r.Target, home) {
+			if !AliasTargetInside(r.Target, home) {
 				removedIdx = append(removedIdx, i)
 				continue
 			}
