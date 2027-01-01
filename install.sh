@@ -13981,7 +13981,7 @@ YARA_EX
   # scripts/deps-check.sh in the monthly deps issue). signature-base has
   # no tagged releases, so the pin is a commit SHA. Pin bumps require a
   # PR review, same as LMD_VERSION/LMD_SHA256.
-  local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
+  local SIGBASE_COMMIT="1e703c529e2cad86c564aed3b973f7b5ffcdcc32" # 2026-12-25 "Merge pull request #457 from Neo23x0/anacron-backdoor-dec26"
   #
   # maldet loads signature-base and the admin rules (/etc/jabali/yara) from
   # sigs/compiled.yarc, built by jabali-yara-build (see below).
