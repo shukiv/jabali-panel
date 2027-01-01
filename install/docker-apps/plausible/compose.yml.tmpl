@@ -48,7 +48,7 @@ services:
       start_period: 60s
 
   postgres:
-    image: postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     container_name: jabali-app-{{ .Slug }}-postgres
     restart: unless-stopped
     environment:

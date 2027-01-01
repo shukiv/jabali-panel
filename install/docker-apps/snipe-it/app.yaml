@@ -1,7 +1,7 @@
 slug: snipe-it
 name: Snipe-IT
 tags: ["IT", "Inventory", "Assets"]
-version: "8.8.4"
+version: "8.8.8"
 description: |
   Free, open-source IT asset management. Track hardware, licenses,
   accessories, and consumables. Laravel app container + bundled MariaDB.
@@ -9,7 +9,7 @@ icon: icon.webp
 upstream: https://github.com/snipe/snipe-it
 documentation: https://snipe-it.readme.io/docs
 
-image_channel: snipe/snipe-it:v8.8.4@sha256:8fb651d27d075441b6201a06d0b44bfb30d48e9149b64d1ebd92ab8c5159b4bb
+image_channel: snipe/snipe-it:v8.8.8@sha256:6cfa960c31a12223c7dd16a2dd53b4c5901797dfa005fdc8fcfcd69c751083a2
 update_mode: manual
 
 resources:

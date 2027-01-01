@@ -2,7 +2,7 @@ slug: joplin
 popularity: 40
 name: Joplin Server
 tags: ["Productivity"]
-version: "3.7.6"
+version: "3.8.1"
 description: |
   Self-hosted sync server for Joplin (open-source note app with
   end-to-end encryption, Markdown, Web Clipper). Two services:
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/laurent22/joplin
 documentation: https://joplinapp.org/help/install/joplin_server
 
-image_channel: joplin/server:3.7.6@sha256:1cd9097ec3f788ba9813b7907dd8d525c834b93c725da1add189bfd08f746cf0
+image_channel: joplin/server:3.8.1@sha256:389203934a6cd710742db0d760be0a71e0fe18777a7f6851dd6bfca6372fb232
 update_mode: manual
 tenant_installable: true
 

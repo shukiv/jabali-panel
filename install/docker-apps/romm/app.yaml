@@ -1,7 +1,7 @@
 slug: romm
 name: RomM
 tags: ["Games", "Media", "Library"]
-version: "5.4.1"
+version: "5.5.2"
 description: |
   Self-hosted ROM manager and player with IGDB/MobyGames metadata.
   App container (bundled Redis) + MariaDB. Mount your ROM library
@@ -10,7 +10,7 @@ icon: icon.svg
 upstream: https://github.com/rommapp/romm
 documentation: https://docs.romm.app/
 
-image_channel: rommapp/romm:5@sha256:8677fb7b81b1d3db20b849e989a1dadc2a11159e51eb34a2acdcb01102274edf
+image_channel: rommapp/romm:5@sha256:2a25d29b01e74189b6d64565a9a71ca4c5bd578a2acf45abdc13477599da7076
 update_mode: manual
 
 resources:

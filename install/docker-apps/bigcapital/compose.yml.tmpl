@@ -67,7 +67,7 @@ configs:
 
 services:
   db:
-    image: mariadb:11@sha256:be1ef4fe5f14589325c08a41c76334097ce66c86264b75e1d28342c742782a61
+    image: mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
     container_name: jabali-app-{{ .Slug }}-db
     restart: unless-stopped
     environment:
@@ -88,7 +88,7 @@ services:
       start_period: 60s
 
   redis:
-    image: redis:7@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
+    image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
     container_name: jabali-app-{{ .Slug }}-redis
     restart: unless-stopped
     volumes:

@@ -9,7 +9,7 @@ icon: icon.svg
 upstream: https://github.com/openemr/openemr
 documentation: https://www.open-emr.org/wiki/index.php/OpenEMR_Wiki_Home_Page
 
-image_channel: openemr/openemr:8.0.0.3@sha256:0edc6b98c6ce8fca0fed8ea62c8a5272219bb7de32d3ef96388bb05074c380e0
+image_channel: openemr/openemr:8.0.0.3@sha256:114a9135718016ae1de24fb7c6613d45d63709e1f640e8515c34fbdbbdf29af6
 update_mode: manual
 
 resources:
