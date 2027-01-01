@@ -12849,6 +12849,7 @@ EOF
 
   # Needs the Lua module the bouncer package loads, so it goes in here.
   ensure_nginx_host_match
+  ensure_nginx_lua_access_order
   ensure_nginx_acme_no_bouncer
 
   # Validate + reload nginx. The bouncer package drops
@@ -12874,16 +12875,22 @@ EOF
   done
 }
 
-# ensure_nginx_host_match — install install/nginx/jabali-host-match.conf,
-# which refuses a request whose Host header names a different host from the
-# one nginx serves it for (the file says why). It is Lua, so it goes only
-# where the CrowdSec nginx bouncer's conf, which loads the Lua module, is
-# present, and is removed where that conf is gone. Runs from
-# install_crowdsec_nginx_bouncer and provision_new_software (jabali update).
-# A config nginx -t refuses is put back as it was: never leave nginx broken.
+# ensure_nginx_host_match: install install/nginx/jabali-host-match.conf, which refuses a
+# request whose Host header names a different host from the one nginx serves it for (the file says why).
 ensure_nginx_host_match() {
-  local src="${REPO_DIR:-/opt/jabali-panel}/install/nginx/jabali-host-match.conf"
-  local dst=/etc/nginx/conf.d/jabali-host-match.conf
+  _ensure_nginx_lua_conf /etc/nginx/conf.d/jabali-host-match.conf "Host check"
+}
+
+ensure_nginx_lua_access_order() {
+  _ensure_nginx_lua_conf /etc/nginx/conf.d/jabali-lua-access-order.conf "Lua access order"
+}
+
+# The CrowdSec nginx bouncer loads Lua. Install these snippets only where
+# its conf is present and remove them when it is gone. Restore the previous
+# file if nginx -t refuses the new one.
+_ensure_nginx_lua_conf() {
+  local dst="$1" label="$2"
+  local src="${REPO_DIR:-/opt/jabali-panel}/install/nginx/${dst##*/}"
   local bouncer_nginx=/etc/nginx/conf.d/crowdsec_nginx.conf
   if [[ ! -f "$bouncer_nginx" ]]; then
     if [[ -f "$dst" ]]; then
@@ -12896,7 +12903,7 @@ ensure_nginx_host_match() {
     return 0
   fi
   if [[ ! -f "$src" ]]; then
-    _warn "nginx Host check source missing at $src — skipping"
+    _warn "nginx $label source missing at $src — skipping"
     return 0
   fi
   # Idempotent: already current → no rewrite, no reload.
@@ -12916,12 +12923,12 @@ ensure_nginx_host_match() {
     else
       rm -f "$dst"
     fi
-    _warn "nginx -t failed with $dst — left as it was; the Host check is NOT updated (see 'nginx -t')"
+    _warn "nginx -t failed with $dst — left as it was; the $label is NOT updated (see 'nginx -t')"
     return 0
   fi
   [[ -n "$prev" ]] && rm -f "$prev"
   if systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; then
-    _ok "nginx Host check installed: $dst"
+    _ok "nginx $label installed: $dst"
   else
     _warn "installed $dst but nginx reload failed — it applies on the next nginx restart"
   fi
@@ -21374,6 +21381,7 @@ EOF
   # host. install_crowdsec_nginx_bouncer runs when the security module is
   # installed, not on update.
   ensure_nginx_host_match
+  ensure_nginx_lua_access_order
   ensure_nginx_acme_no_bouncer
 
   # Cloudflare real-IP rewrite. Without this, every CF-fronted hit logs
@@ -21883,6 +21891,7 @@ main() {
   run_if_module security install_malware_stack
   run_if_module security ensure_crowdsec_diag_isolation
   ensure_nginx_host_match
+  ensure_nginx_lua_access_order
   ensure_nginx_acme_no_bouncer
   install_run_php_apt_hook  # /run/php root-owned again after every apt run
   install_run_php_tmpfiles  # ... and after a php-fpm package applies its tmpfiles entry

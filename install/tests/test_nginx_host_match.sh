@@ -73,9 +73,9 @@ if other=$(git grep -nE '^[[:space:]]*rewrite_by_lua' -- install.sh install pane
 fi
 
 # --- 2. The converger, exercised against temp files. ---
-fn_src=$(awk '/^ensure_nginx_host_match\(\) \{$/,/^\}$/' install.sh)
-if [[ -z "$fn_src" ]]; then
-  echo "FAIL: ensure_nginx_host_match not defined in install.sh"
+fn_src=$(awk '/^(ensure_nginx_host_match|_ensure_nginx_lua_conf)\(\) \{$/,/^\}$/' install.sh)
+if [[ "$fn_src" != *'ensure_nginx_host_match() {'* || "$fn_src" != *'_ensure_nginx_lua_conf() {'* ]]; then
+  echo "FAIL: ensure_nginx_host_match or its shared helper not defined in install.sh"
   exit 1
 fi
 

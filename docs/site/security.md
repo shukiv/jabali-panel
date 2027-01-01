@@ -11,6 +11,8 @@ CrowdSec is the only thing that decides whether an IP gets blocked.
 - **Decisions**: BAN, CAPTCHA, ALLOWLIST.
 - **Blocklist**: the free CrowdSec community blocklist (CAPI), plus any extra lists the admin turns on (FireHOL levels 1–3, IPsum level 3, Spamhaus DROP for IPv6, or the admin's own list URLs). The panel does not use the CrowdSec console; enrolment was removed. See [Firewall → Blocklists](firewall.md#blocklists).
 
+nginx runs the CrowdSec check before Directory Privacy or WebDAV prompts for a password, so a blocked address gets the block page rather than the prompt.
+
 UFW is **demoted**: only port-open/port-close baseline. Old `ufw deny from <ip>` rules are migrated into CrowdSec decisions by `jabali ufw migrate-ip-bans`.
 
 CrowdSec extensions:
