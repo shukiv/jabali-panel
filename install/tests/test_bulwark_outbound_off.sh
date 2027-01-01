@@ -16,7 +16,9 @@ tmpl=install/bulwark/bulwark.env.tmpl
 
 for line in BULWARK_TELEMETRY=off BULWARK_UPDATE_CHECK=off \
   VERSION_CHECK_DATA_DIR=/var/lib/jabali-webmail/version-check \
-  TELEMETRY_DATA_DIR=/var/lib/jabali-webmail/telemetry; do
+  TELEMETRY_DATA_DIR=/var/lib/jabali-webmail/telemetry \
+  LICENSE_DATA_DIR=/var/lib/jabali-webmail/license \
+  ADMIN_DATA_DIR=/var/lib/jabali-webmail/admin-data; do
   if ! grep -qxF "$line" "$tmpl"; then
     echo "FAIL: $tmpl does not set $line" >&2
     exit 1

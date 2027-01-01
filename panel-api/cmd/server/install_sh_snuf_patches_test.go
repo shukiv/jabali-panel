@@ -44,21 +44,20 @@ func writeFile(t *testing.T, path, body string) {
 }
 
 // writePinnedSnufSource lays out, under a temp dir, the parts of the pinned
-// Snuffleupagus v0.14.0 source (LGPL-3.0) that the shipped patches touch:
-// the first lines of src/sp_utils.c up to the end of get_ipaddr(), and an
-// excerpt around each hunk of the other files. The patch set is all or
-// none, so every file it touches has to be here. Returns the source root.
+// Snuffleupagus v0.15.0 source (LGPL-3.0) used by the patch tests. The
+// upload callback still needs patching. The client IP and PHP 8.6 fixes
+// now ship upstream, so keep testing those excerpts after patching too.
 func writePinnedSnufSource(t *testing.T) string {
 	t.Helper()
 	src := t.TempDir()
 	fixtures := map[string]string{
-		"sp_utils.c":              "snuffleupagus-0.14.0-sp_utils-head.c",
-		"sp_cookie_encryption.c":  "snuffleupagus-0.14.0-sp_cookie_encryption-excerpt.c",
-		"sp_disabled_functions.c": "snuffleupagus-0.14.0-sp_disabled_functions-excerpt.c",
-		"sp_execute.c":            "snuffleupagus-0.14.0-sp_execute-excerpt.c",
-		"sp_unserialize.c":        "snuffleupagus-0.14.0-sp_unserialize-excerpt.c",
-		"sp_var_value.c":          "snuffleupagus-0.14.0-sp_var_value-excerpt.c",
-		"sp_upload_validation.c":  "snuffleupagus-0.14.0-sp_upload_validation.c",
+		"sp_utils.c":              "snuffleupagus-0.15.0-sp_utils-head.c",
+		"sp_cookie_encryption.c":  "snuffleupagus-0.15.0-sp_cookie_encryption-excerpt.c",
+		"sp_disabled_functions.c": "snuffleupagus-0.15.0-sp_disabled_functions-excerpt.c",
+		"sp_execute.c":            "snuffleupagus-0.15.0-sp_execute-excerpt.c",
+		"sp_unserialize.c":        "snuffleupagus-0.15.0-sp_unserialize-excerpt.c",
+		"sp_var_value.c":          "snuffleupagus-0.15.0-sp_var_value-excerpt.c",
+		"sp_upload_validation.c":  "snuffleupagus-0.15.0-sp_upload_validation.c",
 	}
 	for name, fixture := range fixtures {
 		body, err := os.ReadFile(filepath.Join("testdata", fixture))
@@ -72,7 +71,7 @@ func writePinnedSnufSource(t *testing.T) string {
 
 // GH #2262: under PHP-FPM, Snuffleupagus read REMOTE_ADDR with getenv(),
 // which never holds a FastCGI parameter, so every web incident logged
-// 0.0.0.0. The shipped patch must apply to the pinned upstream source.
+// 0.0.0.0. The pinned source must retain the upstream SAPI fix.
 func TestSnufApplyPatches_PinnedSourceReadsTheClientIPFromTheSAPI(t *testing.T) {
 	needPatchTools(t)
 	src := writePinnedSnufSource(t)
@@ -99,10 +98,8 @@ func TestSnufApplyPatches_PinnedSourceReadsTheClientIPFromTheSAPI(t *testing.T) 
 	}
 }
 
-// Snuffleupagus 0.14.0 does not compile against PHP 8.6 (php_hash_bin2hex()
-// is gone, internal arg_info[].name became a zend_string), which would leave
-// 8.6 pools with no PHP Defense. The shipped patches must give each of
-// those spots an 8.6 branch and keep the old code for 8.5 and earlier.
+// PHP 8.6 removed php_hash_bin2hex() and changed internal arg_info[].name
+// to a zend_string. Keep the upstream 8.6 branches and the older PHP paths.
 func TestSnufApplyPatches_PinnedSourceBuildsOnPHP86(t *testing.T) {
 	needPatchTools(t)
 	src := writePinnedSnufSource(t)
@@ -155,6 +152,7 @@ func TestSnufApplyPatches_PinnedSourceChecksArrayUploadFields(t *testing.T) {
 	}
 	body := string(b)
 	for _, n := range []string{
+		"if (event == MULTIPART_EVENT_END && SPCFG(upload_validation).enable)",
 		"static void sp_validate_upload_tree(",
 		"ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(name), idx, key, n)",
 		"sp_validate_upload_tree(config_upload, n, t, s);",
@@ -220,7 +218,7 @@ func TestSnufApplyPatches_NoPatches(t *testing.T) {
 	}
 }
 
-// The patch set is part of the build stamp, so an existing 0.14.0 build is
+// The patch set is part of the build stamp, so an existing build is
 // rebuilt once, and the running FPM masters reload to pick it up.
 func TestInstallSnuffleupagus_RebuildsOnANewPatchSetAndReloadsFPM(t *testing.T) {
 	build, err := os.ReadFile(filepath.Join(snufBuildDir, "build.sh"))

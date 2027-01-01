@@ -19002,8 +19002,28 @@ _install_spam_rules() {
   _ok "Stalwart spam-filter rules v${version} pinned at $dst"
 }
 
+# Bulwark 1.23+ needs this Stalwart version on every login path.
+BULWARK_MIN_STALWART_VERSION="1.0.3"
+
+_bulwark_stalwart_ready() {
+  local v
+  v="$(_stalwart_installed_version)"
+  if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    dpkg --compare-versions "$v" ge "$BULWARK_MIN_STALWART_VERSION"
+  elif [[ "$v" == absent ]]; then
+    # Fresh installs get the pin before Bulwark. A 0.x store still needs migration.
+    # A binary whose version cannot be read ("unknown") is not ready: its version is what counts.
+    case "$(_stalwart_store_major)" in
+      empty|1) return 0 ;;
+      *) return 1 ;;
+    esac
+  else
+    return 1
+  fi
+}
+
 install_bulwark() {
-  local bulwark_version="1.22.1"
+  local bulwark_version="1.26.4"
   local arch="linux-amd64"
   local tarball="bulwark-standalone-${bulwark_version}-${arch}.tar.gz"
   local url="https://github.com/bulwarkmail/webmail/releases/download/${bulwark_version}/${tarball}"
@@ -19072,8 +19092,27 @@ install_bulwark() {
     _ok "Bulwark SESSION_SECRET already present"
   fi
 
-  # Idempotence: skip re-download if VERSION file already matches target.
   local version_file="/opt/jabali-webmail/VERSION"
+  # jabali update syncs Bulwark before migrating Stalwart, so the next update upgrades Bulwark.
+  if ! _bulwark_stalwart_ready; then
+    if [[ -f "$version_file" ]]; then
+      _warn "Keeping Bulwark $(<"$version_file"). Bulwark ${bulwark_version} needs Stalwart ${BULWARK_MIN_STALWART_VERSION} or newer." \
+        "The first jabali update after the mail migration upgrades Bulwark."
+      # Mirror the already-installed path, isolating _die so a deferred upgrade stays non-fatal.
+      (
+        _install_bulwark_systemd &&
+        _install_bulwark_env &&
+        _install_bulwark_libravatar_plugin &&
+        _install_bulwark_impersonate_secrets
+      ) || _warn "Bulwark config refresh failed; the next jabali update retries it."
+    else
+      _warn "Bulwark not installed. It needs Stalwart ${BULWARK_MIN_STALWART_VERSION} or newer."
+    fi
+    [[ -n "$_bw_lockfd" ]] && exec {_bw_lockfd}>&- || true
+    return 0
+  fi
+
+  # Idempotence: skip re-download if VERSION file already matches target.
   if [[ -f "$version_file" ]] && [[ "$(cat "$version_file")" == "$bulwark_version" ]]; then
     _ok "Bulwark $bulwark_version already installed"
     _install_bulwark_systemd
@@ -20058,8 +20097,8 @@ _snuf_detect_fpm_minors() {
 install_snuffleupagus() {
   # Pin the upstream tag + tarball SHA256. Update both atomically when
   # bumping. SHA256 = sha256sum of the GitHub release tarball.
-  local snuf_version="0.14.0"
-  local snuf_sha256="080cf7e24d15a8650e271837030fca546e627c7a4c7317710c683282fdcb71c6"
+  local snuf_version="0.15.0"
+  local snuf_sha256="356a97af89517a91dbab37b1cb6bd6f81f4732f29e4db847da895a13c96781d5"
 
   local build="${REPO_DIR}/install/snuffleupagus/build/build.sh"
   if [[ ! -x "$build" ]]; then

@@ -18,7 +18,13 @@
               zend_hash_str_find_ptr(disabled_functions_hooked, ZEND_STRL("include_once")),
               disabled_functions_hooked);
           break;
-          EMPTY_SWITCH_DEFAULT_CASE();  // LCOV_EXCL_LINE
+#if PHP_VERSION_ID < 80000
+		  EMPTY_SWITCH_DEFAULT_CASE();  // LCOV_EXCL_LINE
+#else
+		default:
+		  ZEND_UNREACHABLE();
+		  break;
+#endif
       }
   }
 }
