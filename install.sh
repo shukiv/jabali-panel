@@ -10309,7 +10309,7 @@ install_adminer() {
   # other install.sh pin (phpMyAdmin, Stalwart, Kratos, …). Bump this one line,
   # then `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture the
   # checksum.
-  local adminer_version="6.3.1"
+  local adminer_version="6.3.4"
   local adminer_dir="${JABALI_ADMINER_DIR:-/var/www/jabali-adminer}"
   local adminer_url="https://github.com/vrana/adminer/releases/download/v${adminer_version}/adminer-${adminer_version}.php"
   local adminer_stamp="${adminer_dir}/.adminer-version"
@@ -13981,7 +13981,7 @@ YARA_EX
   # scripts/deps-check.sh in the monthly deps issue). signature-base has
   # no tagged releases, so the pin is a commit SHA. Pin bumps require a
   # PR review, same as LMD_VERSION/LMD_SHA256.
-  local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
+  local SIGBASE_COMMIT="1e703c529e2cad86c564aed3b973f7b5ffcdcc32" # 2026-12-25 "Merge pull request #457 from Neo23x0/anacron-backdoor-dec26"
   #
   # maldet loads signature-base and the admin rules (/etc/jabali/yara) from
   # sigs/compiled.yarc, built by jabali-yara-build (see below).
@@ -18830,7 +18830,7 @@ _installer_marker_held_by_other() {
 # speaks the v0.16 JMAP management API, used by install.sh bootstrap and
 # the reconciler. Idempotent against version reported by --version.
 _install_stalwart_cli() {
-  local cli_version="2.0.1"
+  local cli_version="2.0.2"
   local cli_binary="/usr/local/bin/stalwart-cli"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-cli-${arch}.tar.xz"

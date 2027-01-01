@@ -35,7 +35,7 @@ the string to bump it.
 |---|---|---|---|
 | MariaDB | distro 11.x | apt | panel DB + tenant DBs (M7). Reserved-word trap on 11.4+ documented in `feedback_mariadb_reserved_words` |
 | Redis | distro | apt | M14 notifications stream + SSO session store |
-| Adminer | `6.3.1` | `github.com/vrana/adminer` release | M37 DB UI |
+| Adminer | `6.3.4` | `github.com/vrana/adminer` release | M37 DB UI |
 | phpMyAdmin | `5.2.3` | phpmyadmin.net tarball | M7 |
 
 ## DNS
@@ -64,7 +64,7 @@ the string to bump it.
 | Component | Version | Source | Notes |
 |---|---|---|---|
 | Stalwart mail server | `1.3.2` (0.16 hosts migrate from `0.16.27`) | `github.com/stalwartlabs/stalwart` release | SMTP + IMAP + JMAP per ADR-0041 |
-| Stalwart CLI | `2.0.1` | `github.com/stalwartlabs/cli` release | mail admin |
+| Stalwart CLI | `2.0.2` | `github.com/stalwartlabs/cli` release | mail admin |
 | Stalwart spam-filter rules | version from upstream sha file | `github.com/stalwartlabs/spam-filter` | rule pack |
 | Bulwark webmail | `1.22.1` | `github.com/bulwarkmail/webmail` release | M6 webmail; per-mailbox SSO |
 
