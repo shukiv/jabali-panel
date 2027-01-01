@@ -545,8 +545,12 @@ func writeUserChain(b *strings.Builder, u EgressUser, d EgressDefaults) {
 	if u.State == "contained" {
 		b.WriteString("    udp dport 53 reject\n")
 		b.WriteString("    tcp dport 53 reject\n")
-		b.WriteString("    ip daddr 127.0.0.0/8 tcp dport { 25, 465, 587, 8446 } reject with tcp reset\n")
-		b.WriteString("    ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset\n")
+		// Keep the account's programs from sending mail through local proxies
+		// (the web server's mail paths on 80/443), the webmail backend or
+		// ManageSieve. We accept that the site's loopback calls to itself
+		// over HTTP and HTTPS will fail during containment.
+		b.WriteString("    ip daddr 127.0.0.0/8 tcp dport { 25, 80, 443, 465, 587, 3000, 4190, 8446 } reject with tcp reset\n")
+		b.WriteString("    ip6 daddr ::1 tcp dport { 25, 80, 443, 465, 587, 3000, 4190, 8446 } reject with tcp reset\n")
 		b.WriteString("    ip daddr 127.0.0.0/8 accept\n")
 		b.WriteString("    ip6 daddr ::1 accept\n")
 		// No FTP passive accept: a contained process could listen on a free

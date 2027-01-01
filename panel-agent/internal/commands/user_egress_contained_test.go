@@ -10,6 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	containedMailV4 = "    ip daddr 127.0.0.0/8 tcp dport { 25, 80, 443, 465, 587, 3000, 4190, 8446 } reject with tcp reset\n"
+	containedMailV6 = "    ip6 daddr ::1 tcp dport { 25, 80, 443, 465, 587, 3000, 4190, 8446 } reject with tcp reset\n"
+)
+
 func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 	always := func(string) bool { return true }
 	d := CanonicalDefaults()
@@ -31,8 +36,10 @@ func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 	// Rule order verification.
 	dns53 := strings.Index(chain, "udp dport 53 reject")
 	tcp53 := strings.Index(chain, "tcp dport 53 reject")
-	smtpV4 := strings.Index(chain, "ip daddr 127.0.0.0/8 tcp dport { 25, 465, 587, 8446 } reject with tcp reset")
-	smtpV6 := strings.Index(chain, "ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset")
+	require.Equal(t, 1, strings.Count(chain, "\n"+containedMailV4))
+	require.Equal(t, 1, strings.Count(chain, "\n"+containedMailV6))
+	smtpV4 := strings.Index(chain, containedMailV4)
+	smtpV6 := strings.Index(chain, containedMailV6)
 	lb4Accept := strings.Index(chain, "ip daddr 127.0.0.0/8 accept")
 	lb6Accept := strings.Index(chain, "ip6 daddr ::1 accept")
 	logPrefix := strings.Index(chain, `log prefix "jabali-egress-contain-mallory `)
@@ -62,6 +69,49 @@ func TestRenderEgressNFT_ContainedChainRulesInOrder(t *testing.T) {
 	require.NotContains(t, chain, "echo-request")
 	// NO ct state besides ct direction reply (which is also excluded above).
 	require.NotContains(t, chain, "ct state")
+}
+
+func TestRenderEgressNFT_ContainedLoopbackMailPorts(t *testing.T) {
+	always := func(string) bool { return true }
+	users := []EgressUser{{Username: "mallory", State: "contained", UID: 5001}}
+	out := RenderEgressNFT(users, CanonicalDefaults(), nil, always)
+	chain := extractChain(out, "user_mallory_contained")
+
+	for _, addr := range []string{"ip daddr 127.0.0.0/8", "ip6 daddr ::1"} {
+		_, rest, found := strings.Cut(chain, addr+" tcp dport { ")
+		require.True(t, found, "missing port set for %s", addr)
+		line, _, _ := strings.Cut(rest, "\n")
+		set, ok := strings.CutSuffix(line, " } reject with tcp reset")
+		require.True(t, ok, "invalid reject rule for %s", addr)
+		ports := strings.Split(set, ", ")
+
+		// Databases stay reachable and separate rules handle DNS.
+		for _, port := range []string{"3306", "5432", "53"} {
+			require.NotContains(t, ports, port, addr)
+		}
+		for _, port := range []string{"80", "443", "3000", "4190"} {
+			t.Run(strings.Fields(addr)[0]+"/"+port, func(t *testing.T) {
+				require.Contains(t, ports, port)
+			})
+		}
+	}
+}
+
+func TestRenderEgressNFT_LoopbackMailRejectsOnlyWhenContained(t *testing.T) {
+	always := func(string) bool { return true }
+	for _, state := range []string{"enforced", "learning", "contained"} {
+		users := []EgressUser{{Username: "mallory", State: state, UID: 5001}}
+		out := RenderEgressNFT(users, CanonicalDefaults(), nil, always)
+		chain := extractChain(out, "user_mallory_"+state)
+		require.NotEmpty(t, chain, state)
+		for _, fragment := range []string{"3000", "4190", "dport { 25, 80, 443"} {
+			if state == "contained" {
+				require.Contains(t, chain, fragment, state)
+			} else {
+				require.NotContains(t, chain, fragment, state)
+			}
+		}
+	}
 }
 
 func TestRenderEgressNFT_ContainedDNSRejectBeforeLoopbackAccept(t *testing.T) {
@@ -96,8 +146,8 @@ func TestRenderEgressNFT_ContainedSMTPRejectsBeforeLoopbackAccept(t *testing.T) 
 	chain := out[start:]
 
 	dns53 := strings.Index(chain, "tcp dport 53 reject")
-	smtpV4 := strings.Index(chain, "ip daddr 127.0.0.0/8 tcp dport { 25, 465, 587, 8446 } reject with tcp reset")
-	smtpV6 := strings.Index(chain, "ip6 daddr ::1 tcp dport { 25, 465, 587, 8446 } reject with tcp reset")
+	smtpV4 := strings.Index(chain, containedMailV4)
+	smtpV6 := strings.Index(chain, containedMailV6)
 	lb4Accept := strings.Index(chain, "ip daddr 127.0.0.0/8 accept")
 
 	require.True(t, smtpV4 >= 0, "missing SMTP v4 reject")
@@ -107,7 +157,7 @@ func TestRenderEgressNFT_ContainedSMTPRejectsBeforeLoopbackAccept(t *testing.T) 
 	require.Less(t, smtpV6, lb4Accept, "SMTP v6 reject must come before loopback accept")
 
 	// IMAP 143, 993 to loopback must NOT be rejected.
-	require.NotContains(t, chain, "dport { 25, 465, 587, 8446, 143")
+	require.NotContains(t, chain, "dport { 25, 80, 443, 465, 587, 3000, 4190, 8446, 143")
 	require.NotContains(t, chain, "dport { 143")
 	require.NotContains(t, chain, "dport 993")
 }
