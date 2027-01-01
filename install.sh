@@ -19003,7 +19003,7 @@ _install_spam_rules() {
 }
 
 # Bulwark 1.23+ needs this Stalwart version on every login path.
-readonly BULWARK_MIN_STALWART_VERSION="1.0.3"
+BULWARK_MIN_STALWART_VERSION="1.0.3"
 
 _bulwark_stalwart_ready() {
   local v
@@ -19103,7 +19103,7 @@ install_bulwark() {
         _install_bulwark_env &&
         _install_bulwark_libravatar_plugin &&
         _install_bulwark_impersonate_secrets
-      ) || true
+      ) || _warn "Bulwark config refresh failed; the next jabali update retries it."
     else
       _warn "Bulwark not installed. It needs Stalwart ${BULWARK_MIN_STALWART_VERSION} or newer."
     fi

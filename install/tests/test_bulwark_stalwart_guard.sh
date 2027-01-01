@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 fail=0
 
 fn() { awk -v name="$1" '$0 ~ "^"name"\\(\\) \\{$" {p=1} p {print} p && /^\}$/ {exit}' install.sh; }
-pin=$(awk '/^readonly BULWARK_MIN_STALWART_VERSION=/ {print; exit}' install.sh)
+pin=$(awk '/^BULWARK_MIN_STALWART_VERSION=/ {print; exit}' install.sh)
 src=$(fn _bulwark_stalwart_ready)
 body=$(fn install_bulwark)
 if [[ -z "$pin" || -z "$src" || -z "$body" ]]; then
@@ -63,5 +63,14 @@ check_order() {
 }
 check_order "$download" 'the first $url reference or tarball download'
 check_order "$comparison" 'the VERSION comparison'
+
+# The guard branch must end install_bulwark before the download: a missing return falls through to it.
+guard_block=$(awk '/^[[:space:]]*if ! _bulwark_stalwart_ready;/ {p=1} p {print} p && /^  fi$/ {exit}' <<<"$body")
+if grep -qE '^[[:space:]]+return 0$' <<<"$guard_block"; then
+  echo "PASS: the Stalwart guard returns before the download"
+else
+  echo "FAIL: the Stalwart guard must return 0 before the download"
+  fail=1
+fi
 
 exit "$fail"
