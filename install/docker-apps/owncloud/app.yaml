@@ -12,7 +12,7 @@ icon: icon.svg
 upstream: https://github.com/owncloud/core
 documentation: https://doc.owncloud.com/server/10.16/
 
-image_channel: owncloud/server:11.1.0@sha256:76bca23e174348caf94bd4c1e404510e686fbb33589306045161133efd8ae181
+image_channel: owncloud/server:11.1.0@sha256:d2e1bb934bbf2c9d8b823bedea83d67b561545d323fef1633a5db480c4b2e2c4
 update_mode: manual
 
 resources:

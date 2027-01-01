@@ -1,7 +1,7 @@
 slug: answer
 name: Apache Answer
 tags: ["Forum"]
-version: "2.0.3"
+version: "2.0.4"
 description: |
   Open-source Q&A platform (Stack Overflow-style) from the Apache Software
   Foundation. Questions, answers, voting, tags, reputation, badges, and admin
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/apache/answer
 documentation: https://answer.apache.org/
 
-image_channel: apache/answer:2.0.3@sha256:0863470d8293294b899f8b39a373df6d6250c3f3e412ea0e483924b41e23428f
+image_channel: apache/answer:2.0.4@sha256:3ac15158b418508290f1ea5d1494b6f528fdb92463a307dd0ac7a57cb8eefa33
 update_mode: manual
 tenant_installable: true
 

@@ -2,7 +2,7 @@ slug: nextcloud
 popularity: 100
 name: Nextcloud
 tags: ["File sharing"]
-version: "35.0.3"
+version: "35.0.4"
 # Release track (GH #1956): Nextcloud upgrades one major at a time. Update
 # moves a 34 install to 35, and a 33 install to 34 first; a 34 install keeps
 # the 34 image on an env or domain edit.
@@ -17,11 +17,11 @@ icon: icon.svg
 upstream: https://github.com/nextcloud/server
 documentation: https://docs.nextcloud.com/
 
-image_channel: nextcloud:35-apache@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
+image_channel: nextcloud:35-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1
 held_tracks:
   - track: "34"
     version: "34.0.4"
-    image_channel: nextcloud:34-apache@sha256:72f5cc3347042dd5dcad72edc376b19d0e042194af344a549820affd04804c8f
+    image_channel: nextcloud:34-apache@sha256:7a66d41166645d1927cae821f9261c4c0f07e5a9faa3a1d8bd8857bd5a930169
     update_from: ["33"]
 update_mode: manual
 

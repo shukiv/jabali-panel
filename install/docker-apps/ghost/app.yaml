@@ -2,7 +2,7 @@ slug: ghost
 popularity: 80
 name: Ghost
 tags: ["Blog", "CMS"]
-version: "6.80.0"
+version: "6.85.2"
 description: |
   Modern publishing platform. SQLite by default; the operator can
   switch to MySQL by editing the compose post-install. Single
@@ -11,7 +11,7 @@ icon: icon.png
 upstream: https://github.com/TryGhost/Ghost
 documentation: https://ghost.org/docs/
 
-image_channel: ghost:6-alpine@sha256:2635831f987462e24a9f04dc168d197e67d2e704b1f078bedc9f673fbcbe9708
+image_channel: ghost:6-alpine@sha256:34646fdc9991ab58ad74b0713bb9c1222d0af35fb656fe138a664658799a8fb1
 update_mode: manual
 # Builds its public URL from the install's domain and does not start
 # without one.

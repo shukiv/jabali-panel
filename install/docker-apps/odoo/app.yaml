@@ -18,14 +18,14 @@ icon: icon.svg
 upstream: https://github.com/odoo/odoo
 documentation: https://www.odoo.com/documentation/20.0/
 
-image_channel: odoo:20.0@sha256:6709a38456a588273462c83400a0b6dbe09038deefc05846a8d3d25231dbb82e
+image_channel: odoo:20.0@sha256:839a056252415d56c130ac520c2fdb0cca2d851ad6c9d5f5eccce94f047aa5be
 held_tracks:
   - track: "19"
     version: "19.0"
-    image_channel: odoo:19.0@sha256:dd9013e669caaa23d26765dc55814655eaeecca7cfc2c265dbabae913bce22fd
+    image_channel: odoo:19.0@sha256:ecba90513ed3f4e79e062abd52ce049391a958c2a243084ef12aec2a1d2876e2
   - track: "18"
     version: "18.0"
-    image_channel: odoo:18.0@sha256:60eb1b5006df85f900e300b6cc120d51ebd979379ee9588340adc2a84ffcd718
+    image_channel: odoo:18.0@sha256:ab5b3f619bb465b4474277ceb0f66e24a4b2c367e9c23e63a738eac49a76e8f4
 update_mode: manual
 
 resources:

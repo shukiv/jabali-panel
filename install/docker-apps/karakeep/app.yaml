@@ -1,7 +1,7 @@
 slug: karakeep
 name: Karakeep
 tags: ["Productivity", "Library"]
-version: "0.35.0"
+version: "0.36.0"
 description: |
   Self-hosted bookmark and read-it-later app (formerly Hoarder). Saves
   links, notes and images with full-text search (Meilisearch) and
@@ -11,7 +11,7 @@ icon: icon.svg
 upstream: https://github.com/karakeep-app/karakeep
 documentation: https://docs.karakeep.app
 
-image_channel: ghcr.io/karakeep-app/karakeep:0.35.0@sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d
+image_channel: ghcr.io/karakeep-app/karakeep:0.36.0@sha256:b6edd18580d4db13093fcddc6cd1fafc9787524a265c4060352f34c91ca8c9d2
 update_mode: manual
 # NEXTAUTH_URL is built from the install's domain; without one the app
 # exits on "Invalid URL".

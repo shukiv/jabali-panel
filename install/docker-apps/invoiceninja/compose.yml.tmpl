@@ -71,7 +71,7 @@ services:
   # /index.php reaches php-fpm: any other .php path, such as a file under
   # public/storage, gets a 404. `$$` is a literal `$` for compose.
   nginx:
-    image: nginx:1.30-alpine@sha256:3bc3836dc0be3b811f238210360bf8e7ca8a2d0effdae46160bf1f3578710051
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: jabali-app-{{ .Slug }}-nginx
     restart: unless-stopped
     depends_on:
@@ -137,7 +137,7 @@ services:
 {{- end }}
 
   mysql:
-    image: mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
     container_name: jabali-app-{{ .Slug }}-mysql
     restart: unless-stopped
     environment:
@@ -157,7 +157,7 @@ services:
       start_period: 60s
 
   redis:
-    image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: jabali-app-{{ .Slug }}-redis
     restart: unless-stopped
     volumes:
