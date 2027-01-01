@@ -1,7 +1,7 @@
-# stalwart-cli v2.0.1 SHA-256 checksum for stalwart-cli-x86_64-unknown-linux-gnu.tar.xz
-# Source: https://github.com/stalwartlabs/cli/releases/tag/v2.0.1
-# Captured 2026-12-02 from the GitHub release artifact; matches the digest
-# GitHub publishes for the asset.
+# stalwart-cli v2.0.2 SHA-256 checksum for stalwart-cli-x86_64-unknown-linux-gnu.tar.xz
+# Source: https://github.com/stalwartlabs/cli/releases/tag/v2.0.2
+# Captured 2027-01-01 from the GitHub release artifact. Matches both the
+# upstream .sha256 file and the digest GitHub publishes for the asset.
 #
 # The stalwart-cli tool speaks the JMAP management API and is used by
 # install.sh + the panel-agent to provision Stalwart configuration as
@@ -11,4 +11,4 @@
 #   curl -sSL https://github.com/stalwartlabs/cli/releases/download/v<x.y.z>/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz | sha256sum
 # install.sh `_die`s if the placeholder PLACEHOLDER_CAPTURE_ON_FIRST_DEPLOY
 # survives — same pattern as install/stalwart.sha256.
-e2a4eaaeeedda22333fb971cc3f98a41743aa1946fbfefd2f23c4e37fccc81de  stalwart-cli-x86_64-unknown-linux-gnu.tar.xz
+ec7ccb20e18d3ab734bcb385b5bb42e844da86910e2ed89b1f95ca7c08181f6f  stalwart-cli-x86_64-unknown-linux-gnu.tar.xz
