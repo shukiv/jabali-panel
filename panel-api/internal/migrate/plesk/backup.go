@@ -81,7 +81,7 @@ trap 'exit 129' HUP INT TERM
 TMP=$(mktemp -d /tmp/jabali-migrate-plesk-XXXXXXXXXX)
 OUT=$(mktemp /tmp/cpmove-XXXXXXXXXX)
 VHOST=/var/www/vhosts/$SUB
-MAILROOT=/var/qmail/mailnames/$SUB
+MAILNAMES=%s
 
 mkdir -p "$TMP/cpmove-$SLUG/cp" "$TMP/cpmove-$SLUG/dnszones" "$TMP/cpmove-$SLUG/userdata"
 
@@ -131,22 +131,25 @@ plesk db -Ne "SELECT name FROM domains WHERE name='$SUB' OR webspace_id=(SELECT 
     # handler (fpm, cgi, module) names no version and the box default applies.
     PHPV=$(plesk db -Ne "SELECT h.php_handler_id FROM domains d JOIN hosting h ON d.id=h.dom_id WHERE d.name='$DOM'" 2>/dev/null \
       | sed -n 's/^plesk-php\([0-9]\)\([0-9]\)-.*/\1.\2/p' | head -1)
-    # An if, not &&: as the loop's last command a false test would end the
-    # pipeline non-zero and set -e would abort the whole backup.
+    # Use if for optional files so a false test at the end of a loop
+    # can't abort the whole pipeline under set -e.
     if [ -n "$PHPV" ]; then
       printf 'phpversion: %%s\n' "$PHPV" > "$TMP/cpmove-$SLUG/userdata/$DOM"
     fi
-  done
 
-# 4. mail-paths.txt — every mailbox Maildir, for restore-time rsync +
-#    migration.import_mailboxes (NOT bundled here).
-if [ -d "$MAILROOT" ]; then
-  for LP in "$MAILROOT"/*; do
-    [ -d "$LP/Maildir" ] || continue
-    LOCAL=$(basename "$LP")
-    printf '%%s\t%%s\n' "$LOCAL@$SUB" "$LP/Maildir" >> "$TMP/cpmove-$SLUG/mail-paths.txt"
+    # 4. mail-paths.txt — match AuthoritativeMaildirs for this domain,
+    #    including mail-only domains. Deleted mailboxes can leave directories.
+    plesk db -Ne "SELECT m.mail_name FROM mail m JOIN domains d ON m.dom_id=d.id WHERE d.name='$DOM'" > "$TMP/mail-names"
+    while read -r LOCAL; do
+      case "$LOCAL" in
+        ''|*/*|*\\*|*..*) continue ;;
+      esac
+      MD="$MAILNAMES/$DOM/$LOCAL/Maildir"
+      if [ -d "$MD" ]; then
+        printf '%%s\t%%s\n' "$LOCAL@$DOM" "$MD" >> "$TMP/cpmove-$SLUG/mail-paths.txt"
+      fi
+    done < "$TMP/mail-names"
   done
-fi
 
 # 5. cron — the subscription sysuser's crontab (Plesk Scheduled Tasks run
 #    from it). Written as a TOP-LEVEL cron FILE so cpanel.ParseTarball
@@ -163,7 +166,7 @@ fi
 tar -czf "$OUT" -C "$TMP" "cpmove-$SLUG"
 rm -rf "$TMP"
 echo "$OUT"
-`, acct, shellQuote(slug))
+`, acct, shellQuote(slug), shellQuote(pleskMailnamesRoot))
 
 	out, err := s.run(subctx, BackupUserTimeout, script)
 	if err != nil {
