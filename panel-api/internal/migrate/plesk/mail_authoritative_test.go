@@ -49,8 +49,8 @@ func TestAuthoritativeMaildirsBuildsThePleskLayout(t *testing.T) {
 	if !strings.Contains(src, `pleskMailnamesRoot + "/" + dom + "/" + local + "/Maildir"`) {
 		t.Error("Maildir path must be <mailnames root>/<domain>/<local>/Maildir")
 	}
-	if !strings.Contains(src, `const pleskMailnamesRoot = "/var/qmail/mailnames"`) {
-		t.Error("the mailnames root constant moved; the rsync guard's prefix check depends on it")
+	if pleskMailnamesRoot != "/var/qmail/mailnames" {
+		t.Error("the default mailnames root moved; the rsync guard's prefix check depends on it")
 	}
 }
 
