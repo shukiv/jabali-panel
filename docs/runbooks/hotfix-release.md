@@ -1,4 +1,4 @@
-# Hotfix release: a fix on stable servers before the monthly promotion
+# Hotfix release: a fix on stable servers before the [monthly promotion](monthly-release.md)
 
 `stable` moves about once a month. A hotfix moves it sooner, to the stable
 build plus one or more fixes that are already on main. The hotfix gets a
