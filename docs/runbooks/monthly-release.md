@@ -98,6 +98,22 @@ the 2nd or 3rd is fine.
    each migration that changes rows and anything servers do on their first
    update, such as restarting a service. Merge through a PR to main.
 
+8. **Tag the version and name the release page.** Each monthly stable gets
+   an annotated `vYYYY.MM` tag at the promoted commit. Servers keep finding
+   the release by its `release-<sha>` tag, so only the page title and the
+   first line of its notes change.
+
+   ```
+   git tag -a v2027.01 <full_sha> -m "Jabali v2027.01, January 2027 stable release"
+   git push <repo> refs/tags/v2027.01
+   gh release edit release-<short_sha> --title "v2027.01 — January 2027 stable release" --notes-file <notes>
+   ```
+
+   In the notes, replace the "Auto-built release for commit" line with a
+   short intro: the version, the full commit and tag, how servers get it
+   (`jabali update`), and the install line. Keep the changelog entry below
+   it as it is. Don't change which release is marked Latest.
+
 ### Rollback
 
 Moving the tag back won't downgrade servers. Revert the change on main
