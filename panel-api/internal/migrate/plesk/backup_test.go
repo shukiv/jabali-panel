@@ -83,6 +83,22 @@ func TestBackupUser_RejectsBadSubscription(t *testing.T) {
 	}
 }
 
+func captureBackupScript(t *testing.T, sub string) string {
+	t.Helper()
+	var captured string
+	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) {
+		captured = cmd
+		return []byte("/tmp/cpmove-Ab3xY9kQ2z\n"), nil
+	}}
+	if _, err := New().BackupUser(context.Background(), s, sub); err != nil {
+		t.Fatalf("BackupUser: %v", err)
+	}
+	if b, err := exec.Command("bash", "-n", "-c", captured).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, b)
+	}
+	return captured
+}
+
 // The synthesis script, run for real against a stub `plesk` CLI: the cpmove
 // carries the owner's contact email under cp/<slug>, and each domain's PHP
 // version as cPanel userdata/<domain> `phpversion: X.Y`, read from the
@@ -102,18 +118,7 @@ func TestBackupUser_ScriptCarriesContactEmailAndPHPVersion(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(oldWork) })
 
-	var captured string
-	s := &session{execFn: func(_ context.Context, _ time.Duration, cmd string) ([]byte, error) {
-		captured = cmd
-		return []byte("/tmp/cpmove-Ab3xY9kQ2z\n"), nil
-	}}
-	if _, err := New().BackupUser(context.Background(), s, sub); err != nil {
-		t.Fatalf("BackupUser: %v", err)
-	}
-	if b, err := exec.Command("bash", "-n", "-c", captured).CombinedOutput(); err != nil {
-		t.Fatalf("bash -n: %v\n%s", err, b)
-	}
-
+	captured := captureBackupScript(t, sub)
 	bin := t.TempDir()
 	docroot := t.TempDir()
 	realTar, err := exec.LookPath("tar")
@@ -197,6 +202,66 @@ exit 0
 	}
 	if _, err := os.Stat(filepath.Join(root, "userdata", "shop."+sub)); err == nil {
 		t.Error("a domain on the OS-vendor handler got a userdata PHP version")
+	}
+}
+
+func TestBackupUser_MaildirsAcrossSubscriptionDomains(t *testing.T) {
+	const sub = "main.example"
+	root := t.TempDir()
+	oldRoot := pleskMailnamesRoot
+	pleskMailnamesRoot = root
+	t.Cleanup(func() { pleskMailnamesRoot = oldRoot })
+
+	for _, path := range []string{
+		sub + "/info", "second.example/sales", "second.example/old",
+		// Give invalid names real directories so the existence check alone
+		// can't filter them out (../x resolves to <root>/x).
+		"x", sub + "/a/b", sub + `/a\b`, sub + "/a..b", sub,
+	} {
+		if err := os.MkdirAll(filepath.Join(root, path, "Maildir"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	script := captureBackupScript(t, sub)
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+case "$3" in
+  *"SELECT name FROM domains"*"webspace_id="*) printf '%s\n' "$SUB_A" second.example ;;
+  "SELECT m.mail_name FROM mail m JOIN domains d ON m.dom_id=d.id WHERE d.name="*)
+    case "$3" in
+      *"'$SUB_A'") printf '%s\n' info ../x a/b 'a\b' a..b '' ;;
+      *"'second.example'") printf '%s\n' sales ghost ;;
+    esac ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "plesk"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUB_A="+sub)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, b)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	out := lines[len(lines)-1]
+	if !remoteCpmovePath.MatchString(out) {
+		t.Fatalf("unexpected output path %q", out)
+	}
+	t.Cleanup(func() { _ = os.Remove(out) })
+	x := t.TempDir()
+	if err := migrate.ExtractTarGz(out, x); err != nil {
+		t.Fatalf("ExtractTarGz: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(x, "cpmove-"+pleskSlug(sub), "mail-paths.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "info@" + sub + "\t" + root + "/" + sub + "/info/Maildir\n" +
+		"sales@second.example\t" + root + "/second.example/sales/Maildir\n"
+	if string(got) != want {
+		t.Errorf("mail-paths.txt = %q, want %q", got, want)
 	}
 }
 

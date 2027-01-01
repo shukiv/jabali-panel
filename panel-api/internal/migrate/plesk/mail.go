@@ -19,7 +19,7 @@ import (
 // avoids a version-varying JSON shape. Quota isn't exposed on disk, so
 // QuotaBytes is left 0 (unknown/unlimited).
 
-const pleskMailnamesRoot = "/var/qmail/mailnames"
+var pleskMailnamesRoot = "/var/qmail/mailnames"
 
 // describeMailboxes lists the mailboxes under each of the account's
 // domains, with a best-effort du size per box. Per-domain failures warn
