@@ -15,6 +15,8 @@
 
 Only one update runs at a time. A second one says "another update is running (pid N)" and exits with an error. `jabali update` also exits with an error when the panel or the agent isn't running after the update; `journalctl -u jabali-panel -n 50` (or `-u jabali-agent`) shows why.
 
+A release download that fails on a network error is tried up to 3 times before the update stops.
+
 ## Why transient systemd units
 
 If the update were to run inside the panel API itself, the panel restart in step 7 would kill the update process mid-step. The page would then look hung; the operator would have no idea whether the update succeeded.

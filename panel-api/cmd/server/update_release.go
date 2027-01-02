@@ -444,34 +444,71 @@ func httpGetJSON(ctx context.Context, url string, timeout time.Duration) ([]byte
 	return io.ReadAll(resp.Body)
 }
 
-// downloadTo streams a URL to disk with a timeout. Caller cleans up the
+// downloadRetryWaits are the waits between download tries, so there is one try
+// more than there are waits. A var so tests don't have to wait.
+var downloadRetryWaits = []time.Duration{2 * time.Second, 5 * time.Second}
+
+// downloadTo streams a URL to disk, trying again after a transient network
+// error. timeout bounds each try, ctx the whole download. Caller cleans up the
 // file on error; we don't try to delete it ourselves because some
 // failure modes (partial download, kernel ENOSPC) leave forensically
 // useful content the operator may want to inspect.
 func downloadTo(ctx context.Context, url, dst string, timeout time.Duration) error {
+	for try := 1; ; try++ {
+		retry, err := downloadOnce(ctx, url, dst, timeout)
+		if err == nil {
+			return nil
+		}
+		if retry && try <= len(downloadRetryWaits) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(downloadRetryWaits[try-1]):
+			}
+			if ctx.Err() == nil {
+				continue
+			}
+			err = fmt.Errorf("%w; last error: %w", ctx.Err(), err)
+		}
+		if try > 1 {
+			err = fmt.Errorf("%w (after %d tries)", err, try)
+		}
+		return err
+	}
+}
+
+// downloadOnce is one try of downloadTo. retry reports whether the error is a
+// transient network one.
+func downloadOnce(ctx context.Context, url, dst string, timeout time.Duration) (retry bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		// A try that used up its whole timeout is not repeated: a stalled
+		// 10-minute download must not become 30. Ask ctx, not err: a TLS
+		// handshake timeout is a timeout too, and worth another try.
+		return ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
+		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return retry, fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
 	}
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer f.Close()
 	if _, err := io.Copy(f, resp.Body); err != nil {
-		return err
+		// A PathError comes from writing dst (disk full), not from the network.
+		var writeErr *os.PathError
+		retry = ctx.Err() == nil && !errors.As(err, &writeErr)
+		return retry, fmt.Errorf("GET %s: %w", url, err)
 	}
-	return f.Sync()
+	return false, f.Sync()
 }
 
 // verifyTarballChecksum re-computes sha256 of tarPath and compares
