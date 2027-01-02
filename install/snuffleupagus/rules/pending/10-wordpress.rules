@@ -19,14 +19,14 @@ sp.disable_function.function("fwrite").filename_r("/wp-config\\.php$").drop();
 #
 # Last-match-wins ordering: 10-wordpress.rules loads after 00-base.rules,
 # so these allows override the earlier drops.
-sp.disable_function.function("ini_set").param("option").value("memory_limit").filename_r(".*/wp-(includes|admin)/.*").allow();
-sp.disable_function.function("ini_set").param("option").value_r("display_errors").filename_r(".*/wp-(includes|admin)/.*").allow();
-sp.disable_function.function("ini_set").param("option").value_r("error_reporting").filename_r(".*/wp-(includes|admin)/.*").allow();
-sp.disable_function.function("ini_set").param("option").value_r("error_log").filename_r(".*/wp-(includes|admin)/.*").allow();
+sp.disable_function.function("ini_set").pos("0").value("memory_limit").filename_r(".*/wp-(includes|admin)/.*").allow();
+sp.disable_function.function("ini_set").pos("0").value_r("display_errors").filename_r(".*/wp-(includes|admin)/.*").allow();
+sp.disable_function.function("ini_set").pos("0").value_r("error_reporting").filename_r(".*/wp-(includes|admin)/.*").allow();
+sp.disable_function.function("ini_set").pos("0").value_r("error_log").filename_r(".*/wp-(includes|admin)/.*").allow();
 
 # wp-cli driven invocations live under the user's home (e.g.
 # /home/<u>/.wp-cli/* or the global /usr/local/bin/wp). wp-cli also
 # bumps memory_limit during scripted operations. Allow when the
 # filename matches a wp-cli phar or bootstrap.
-sp.disable_function.function("ini_set").param("option").value("memory_limit").filename_r(".*/(wp-cli|wp-cli\\.phar)/.*").allow();
-sp.disable_function.function("ini_set").param("option").value("memory_limit").filename_r(".*/wp-cli\\.phar$").allow();
+sp.disable_function.function("ini_set").pos("0").value("memory_limit").filename_r(".*/(wp-cli|wp-cli\\.phar)/.*").allow();
+sp.disable_function.function("ini_set").pos("0").value("memory_limit").filename_r(".*/wp-cli\\.phar$").allow();

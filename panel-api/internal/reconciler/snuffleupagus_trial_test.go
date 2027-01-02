@@ -13,7 +13,7 @@ import (
 const (
 	trialHeader    = "# --- trial rules: log only ---"
 	overrideHeader = "# --- operator overrides ---"
-	trialBaseDrop  = `sp.disable_function.function("putenv").param("assignment").value_r("LD_")`
+	trialBaseDrop  = `sp.disable_function.function("putenv").pos("0").value_r("LD_")`
 )
 
 func TestSnuffleupagusTrialModesAndOrder(t *testing.T) {
@@ -69,7 +69,7 @@ func TestSnuffleupagusTrialDropsAreLogOnly(t *testing.T) {
 func TestSnuffleupagusTrialAllowsFirst(t *testing.T) {
 	withRepoBundle(t, true)
 	_, trial, _ := strings.Cut(render(t, models.SnuffleupagusModeEnforce, nil), trialHeader)
-	const wpAllow = `sp.disable_function.function("ini_set").param("option").value("memory_limit").filename_r(".*/wp-(includes|admin)/.*").allow();`
+	const wpAllow = `sp.disable_function.function("ini_set").pos("0").value("memory_limit").filename_r(".*/wp-(includes|admin)/.*").allow();`
 	allow := strings.Index(trial, "\n"+wpAllow+"\n")
 	drop := strings.Index(trial, "\n"+trialBaseDrop+".alias(")
 	if allow < 0 || drop < 0 || allow >= drop {
@@ -85,7 +85,7 @@ func TestSnuffleupagusTrialAllowsFirst(t *testing.T) {
 func TestSnuffleupagusTrialNoMarker(t *testing.T) {
 	withRepoBundle(t, true)
 	rendered := render(t, models.SnuffleupagusModeEnforce, nil)
-	const iniSet = `sp.disable_function.function("ini_set").param("option")`
+	const iniSet = `sp.disable_function.function("ini_set").pos("0")`
 	for _, option := range []string{`.value("memory_limit")`, `.value_r("error_log")`, `.value_r("error_reporting")`, `.value_r("display_errors")`} {
 		line := iniSet + option
 		if !strings.Contains(rendered, "# SKIPPED trial (trial: no): "+line+".drop();\n") || strings.Contains(rendered, "\n"+line+".alias(") {
