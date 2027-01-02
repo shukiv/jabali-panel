@@ -58,6 +58,10 @@ type mgFake struct {
 	calls    []string
 	failCopy bool
 	nextID   int
+
+	unreadableAccount string
+	malformedAccount  string
+	refusedList       string
 }
 
 func newMGFake() *mgFake {
@@ -240,6 +244,14 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 	case "x:Account/get":
 		list := []json.RawMessage{}
 		for _, id := range a.IDs {
+			if id == f.unreadableAccount {
+				continue
+			}
+			if id == f.malformedAccount {
+				row, _ := json.Marshal(map[string]any{"id": id, "domainId": 42})
+				list = append(list, row)
+				continue
+			}
 			if acct, ok := f.accounts[id]; ok {
 				row, _ := json.Marshal(map[string]any{"id": id, "domainId": acct.domainID})
 				list = append(list, row)
@@ -366,6 +378,10 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 		for _, id := range a.Destroy {
 			if _, ok := f.lists[id]; !ok {
 				res.NotDestroyed[id] = json.RawMessage(`{"type":"notFound"}`)
+				continue
+			}
+			if id == f.refusedList {
+				res.NotDestroyed[id] = json.RawMessage(`{"type":"forbidden"}`)
 				continue
 			}
 			delete(f.lists, id)

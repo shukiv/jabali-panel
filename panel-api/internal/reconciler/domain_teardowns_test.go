@@ -15,7 +15,9 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -133,7 +135,10 @@ func TestTeardownSweep_LiveRowGuard(t *testing.T) {
 
 func TestTeardownSweep_FailureKeepsPending(t *testing.T) {
 	r, ag, tombs, _ := teardownSweepFixture(t, "gone.example")
-	ag.failMethod = "domain.delete"
+	ag.errByMethod = map[string]error{
+		"mail.domain.purge_accounts": errors.New("purge incomplete: 1 account, 0 mailing lists"),
+		"domain.delete":              errors.New("vhost cleanup failed"),
+	}
 
 	pending := r.processDomainTeardowns(context.Background())
 
@@ -145,9 +150,18 @@ func TestTeardownSweep_FailureKeepsPending(t *testing.T) {
 	}
 	tombs.mu.Lock()
 	attempts := tombs.rows["gone.example"].Attempts
+	lastError := tombs.rows["gone.example"].LastError
 	tombs.mu.Unlock()
 	if attempts != 1 {
 		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+	for _, want := range []string{
+		"mail.domain.purge_accounts: purge incomplete: 1 account, 0 mailing lists",
+		"domain.delete: vhost cleanup failed",
+	} {
+		if !strings.Contains(lastError, want) {
+			t.Errorf("last error = %q, want %q", lastError, want)
+		}
 	}
 }
 

@@ -517,7 +517,7 @@ func newDockerAppDeleteCmd() *cobra.Command {
 				return markDockerAppTeardownFailed(context.Background(), repo, app.ID, err)
 			}
 			// Cleanup domains + ports + the docker_apps row.
-			cleanupDockerAppDomains(ctx, repository.NewDomainRepository(sharedDB), sharedAgent, app.ID)
+			cleanupDockerAppDomains(ctx, repository.NewDomainRepository(sharedDB), repository.NewDomainTeardownRepository(sharedDB), sharedAgent, app.ID)
 			ports, _ := repo.ListPortsForApp(ctx, app.ID)
 			for _, p := range ports {
 				_ = repo.DeletePort(ctx, p.ID)
@@ -539,7 +539,7 @@ func newDockerAppDeleteCmd() *cobra.Command {
 // a reverse-proxy app. JAB-364: the CLI delete previously deleted EVERY domain
 // row with docker_app_id = appID, destroying user-owned domains the HTTP handler
 // (docker_apps_user.go) preserves. Shared so the CLI matches that behaviour.
-func cleanupDockerAppDomains(ctx context.Context, domRepo repository.DomainRepository, ag agent.AgentInterface, appID string) {
+func cleanupDockerAppDomains(ctx context.Context, domRepo repository.DomainRepository, teardowns repository.DomainTeardownRepository, ag agent.AgentInterface, appID string) {
 	domList, _, _ := domRepo.List(ctx, repository.ListOptions{})
 	for _, d := range domList {
 		if d.DockerAppID == nil || *d.DockerAppID != appID {
@@ -548,7 +548,7 @@ func cleanupDockerAppDomains(ctx context.Context, domRepo repository.DomainRepos
 		if d.ManagedBy == models.DomainManagedByDockerApp {
 			// Hostname we auto-created for this app at install — remove the row
 			// and tear down its proxy vhost and certificate.
-			api.RemoveManagedDockerDomain(ctx, domRepo, ag, d)
+			api.RemoveManagedDockerDomain(ctx, domRepo, teardowns, ag, d)
 		} else {
 			// The tenant's own pre-existing domain — keep the row, just detach
 			// the app link + clear the injected proxy_pass rule.

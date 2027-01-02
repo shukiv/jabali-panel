@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -77,9 +79,8 @@ type mailDomainPurgeResult struct {
 // With remove_domain (the domain itself is being deleted), the domain's DKIM
 // signatures and then the Stalwart domain are destroyed too. Left behind, the
 // domain kept the old owner's settings — catch-all address, DKIM key — for
-// whoever adds the same name next. A domain that still cannot be destroyed is
-// reported in the result, not returned as an error, so a leftover Stalwart
-// object never blocks the panel's delete.
+// whoever adds the same name next. An incomplete purge returns an error so
+// the caller can retry.
 func mailDomainPurgeHandler(ctx context.Context, params json.RawMessage) (any, error) {
 	var p mailDomainPurgeParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -100,168 +101,235 @@ func mailDomainPurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	if targetID == "" {
-		// Domain never entered the registry → no accounts to purge.
-		res := mailDomainPurgeResult{Destroyed: 0}
+	var res mailDomainPurgeResult
+	var accountsLeft, listsLeft, signaturesLeft int
+	var domainKept, keysKept bool
+	if targetID != "" {
+		pending, unreadable := domainPurgeIDs(ctx, "x:Account", targetID)
+		destroyed, survivors := destroyAccountsInPasses(ctx, pending)
+		res.Destroyed = destroyed
+		accountsLeft = unreadable + len(survivors)
+
+		pending, unreadable = domainPurgeIDs(ctx, "x:MailingList", targetID)
+		listsLeft = unreadable
+		for _, id := range pending {
+			if purgeEntryGone(ctx, "x:MailingList", id) {
+				res.DestroyedLists++
+			} else {
+				listsLeft++
+			}
+		}
+
 		if p.RemoveDomain {
-			res.DKIMKeysRemoved = removeDomainKeyFiles(p.Domain)
-		}
-		return res, nil
-	}
-
-	// Enumerate ALL accounts (no filter) and match domainId CLIENT-SIDE.
-	// Do NOT use `x:Account/query filter:{domainId}` — that filter is
-	// honoured on some Stalwart builds but silently returns 0 on others
-	// (cf. accountIDByEmail's "supported columns" caveat), which left the
-	// orphan surviving every delete. The unfiltered query + x:Account/get
-	// + domainIDByName are all proven-working primitives (the same ones
-	// the per-email `jabali mailbox delete` path uses).
-	var q jmapQueryResult
-	if err := jmapCall(ctx, "x:Account/query", map[string]any{"limit": 100000}, &q); err != nil {
-		return nil, err
-	}
-	// No account on the server leaves nothing to destroy here, but the lists
-	// and, for a removed domain, its signatures, the domain and its keys still
-	// go.
-	var pending []string
-	if len(q.IDs) > 0 {
-		var got jmapGetResult
-		if err := jmapCall(ctx, "x:Account/get", map[string]any{
-			"ids":        q.IDs,
-			"properties": []string{"domainId"},
-		}, &got); err != nil {
-			return nil, err
-		}
-		for _, raw := range got.List {
-			var acct struct {
-				ID       string `json:"id"`
-				DomainID string `json:"domainId"`
-			}
-			if jErr := json.Unmarshal(raw, &acct); jErr != nil {
-				continue
-			}
-			if acct.DomainID == targetID {
-				pending = append(pending, acct.ID)
-			}
+			res.DestroyedDkim, signaturesLeft, res.DomainRemoved = removeRegistryDomain(ctx, targetID)
+			domainKept = !res.DomainRemoved
 		}
 	}
-	res := mailDomainPurgeResult{Destroyed: destroyAccountsInPasses(ctx, pending)}
-
-	lists, err := purgeDomainMailingLists(ctx, targetID)
-	if err != nil {
-		return nil, err
-	}
-	res.DestroyedLists = lists
 
 	if p.RemoveDomain {
-		var sigsGone bool
-		res.DestroyedDkim, sigsGone, res.DomainRemoved, res.DomainError = removeRegistryDomain(ctx, targetID)
-		// The key files go once no signature signs with them. Left behind,
-		// the next domain of the same name would be enabled with the old
-		// owner's key (enable reuses a key file it finds).
-		if sigsGone {
-			res.DKIMKeysRemoved = removeDomainKeyFiles(p.Domain)
+		if signaturesLeft == 0 {
+			res.DKIMKeysRemoved, keysKept = removeDomainKeyFiles(p.Domain)
+		} else {
+			// Leave the key files in place while a signature may still use them.
+			keysKept = domainKeyFilesRemain(p.Domain)
 		}
+	}
+	if accountsLeft != 0 || listsLeft != 0 || signaturesLeft != 0 || domainKept || keysKept {
+		parts := []string{purgeCount(accountsLeft, "account"), purgeCount(listsLeft, "mailing list")}
+		if p.RemoveDomain {
+			parts = append(parts, purgeCount(signaturesLeft, "DKIM signature"))
+			if domainKept {
+				parts = append(parts, "registry domain kept")
+			}
+			if keysKept {
+				parts = append(parts, "key files kept")
+			}
+		}
+		return res, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "purge incomplete: " + strings.Join(parts, ", ")}
 	}
 	return res, nil
 }
 
-// removeDomainKeyFiles removes a deleted domain's key files and returns how
-// many it removed. A name that is not a plain domain name is skipped: it
-// becomes part of a path. A file that cannot be removed is logged; the
-// delete goes on.
-func removeDomainKeyFiles(domain string) int {
+func purgeCount(count int, singular string) string {
+	switch count {
+	case -1:
+		return singular + " count unknown"
+	case 1:
+		return "1 " + singular
+	default:
+		return fmt.Sprintf("%d %ss", count, singular)
+	}
+}
+
+// removeDomainKeyFiles reports whether any file could not be removed.
+func removeDomainKeyFiles(domain string) (int, bool) {
 	if !domainRegex.MatchString(domain) {
 		slog.Warn("mail purge: not removing DKIM key files for an invalid domain name", "domain", domain)
-		return 0
+		return 0, false
 	}
 	n, errs := removeDKIMKeyFiles(domain)
 	for _, e := range errs {
 		slog.Warn("mail purge: could not remove a DKIM key file", "domain", domain, "err", e)
 	}
-	return n
+	return n, len(errs) != 0
 }
 
-// destroyAccountsInPasses destroys each account, retrying the ones Stalwart
-// refused for as long as a pass makes progress (a Group account becomes
-// destroyable once its members are gone). Best-effort: an account that still
-// cannot be destroyed is skipped — a partial purge is recoverable, a blocked
-// delete is worse. Returns how many were destroyed.
-func destroyAccountsInPasses(ctx context.Context, ids []string) int {
+func domainKeyFilesRemain(domain string) bool {
+	if !domainRegex.MatchString(domain) {
+		return false
+	}
+	dir := dkimKeyDirFunc()
+	for _, suffix := range dkimKeyFileSuffixes {
+		if _, err := os.Lstat(filepath.Join(dir, domain+suffix)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// domainPurgeIDs queries without a domainId filter because some Stalwart
+// builds silently return no matches for that filter. Entries that cannot be
+// classified may belong to the target domain. A negative count means the
+// query failed before we knew how many entries to read.
+func domainPurgeIDs(ctx context.Context, object, domainID string) ([]string, int) {
+	var q jmapQueryResult
+	if err := jmapCall(ctx, object+"/query", map[string]any{"limit": 100000, "calculateTotal": true}, &q); err != nil {
+		return nil, -1
+	}
+	// The query may return fewer IDs than the total number of objects.
+	total := max(int(q.Total), len(q.IDs))
+	if len(q.IDs) == 0 {
+		return nil, total
+	}
+	var got jmapGetResult
+	if err := jmapCall(ctx, object+"/get", map[string]any{
+		"ids": q.IDs, "properties": []string{"id", "domainId"},
+	}, &got); err != nil {
+		return nil, total
+	}
+
+	unread := make(map[string]struct{}, len(q.IDs))
+	for _, id := range q.IDs {
+		unread[id] = struct{}{}
+	}
+	var pending []string
+	malformed := 0
+	for _, raw := range got.List {
+		id, domain, ok := purgeEntry(raw)
+		if !ok {
+			malformed++
+			continue
+		}
+		if _, expected := unread[id]; !expected {
+			continue
+		}
+		delete(unread, id)
+		if domain == domainID {
+			pending = append(pending, id)
+		}
+	}
+	// A malformed row also counts as an unread query ID. Missing rows,
+	// including those reported under notFound, remain in unread.
+	return pending, total - len(q.IDs) + max(len(unread), malformed)
+}
+
+func purgeEntry(raw json.RawMessage) (id, domainID string, ok bool) {
+	var entry struct {
+		ID       string `json:"id"`
+		DomainID string `json:"domainId"`
+	}
+	err := json.Unmarshal(raw, &entry)
+	return entry.ID, entry.DomainID, err == nil && entry.ID != "" && entry.DomainID != ""
+}
+
+// destroyAccountsInPasses retries refused accounts for as long as a pass
+// makes progress. Stalwart lets a group go once its members are gone.
+func destroyAccountsInPasses(ctx context.Context, ids []string) (int, []string) {
 	destroyed := 0
 	for len(ids) > 0 {
 		var refused []string
 		for _, id := range ids {
-			if err := accountDestroy(ctx, id); err != nil {
+			if !purgeEntryGone(ctx, "x:Account", id) {
 				refused = append(refused, id)
-				continue
 			}
-			destroyed++
 		}
-		if len(refused) == len(ids) {
-			break // no progress this pass
-		}
+		progress := len(ids) - len(refused)
+		destroyed += progress
 		ids = refused
-	}
-	return destroyed
-}
-
-// removeRegistryDomain destroys the domain's DKIM signatures, then the domain
-// itself. It never returns an error: the outcome goes into the purge result.
-// sigsGone reports that the domain has no DKIM signature left.
-func removeRegistryDomain(ctx context.Context, domainID string) (dkimDestroyed int, sigsGone, removed bool, reason string) {
-	sigs, err := dkimSignatureIDs(ctx, domainID, "")
-	if err != nil {
-		return 0, false, false, "list DKIM signatures: " + err.Error()
-	}
-	if len(sigs) > 0 {
-		var result jmapSetResult
-		if err := jmapCall(ctx, "x:DkimSignature/set", map[string]any{"destroy": sigs}, &result); err != nil {
-			return 0, false, false, "destroy DKIM signatures: " + err.Error()
+		if progress == 0 {
+			break
 		}
-		dkimDestroyed = len(result.Destroyed)
 	}
-	sigsGone = dkimDestroyed == len(sigs)
-	if err := domainDestroy(ctx, domainID); err != nil {
-		return dkimDestroyed, sigsGone, false, err.Error()
-	}
-	return dkimDestroyed, sigsGone, true, ""
+	return destroyed, ids
 }
 
-// purgeDomainMailingLists destroys every x:MailingList under the domain — the
-// projection of a distribution mail group (GH #1818). A list left behind keeps
-// its address live: mail to it is still accepted and fanned out, and a later
-// mailbox at that address cannot be created. Same shape as the account purge:
-// unfiltered query, domainId matched client-side, best-effort per list.
-func purgeDomainMailingLists(ctx context.Context, domainID string) (int, error) {
-	var q jmapQueryResult
-	if err := jmapCall(ctx, "x:MailingList/query", map[string]any{}, &q); err != nil {
-		return 0, err
-	}
-	if len(q.IDs) == 0 {
+func purgeEntryGone(ctx context.Context, object, id string) bool {
+	_, survivors := destroyPurgeEntries(ctx, object, []string{id})
+	return len(survivors) == 0
+}
+
+// destroyPurgeEntries requires an explicit result for every ID. A missing
+// acknowledgment leaves the object unconfirmed for this purge.
+func destroyPurgeEntries(ctx context.Context, object string, ids []string) (int, []string) {
+	if len(ids) == 0 {
 		return 0, nil
 	}
+	var res jmapSetResult
+	if err := jmapCall(ctx, object+"/set", map[string]any{"destroy": ids}, &res); err != nil {
+		return 0, ids
+	}
+	destroyed := make(map[string]bool, len(res.Destroyed))
+	for _, id := range res.Destroyed {
+		destroyed[id] = true
+	}
+	var survivors []string
+	count := 0
+	for _, id := range ids {
+		if destroyed[id] {
+			count++
+			continue
+		}
+		var reason struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(res.NotDestroyed[id], &reason) != nil || reason.Type != "notFound" {
+			survivors = append(survivors, id)
+		}
+	}
+	return count, survivors
+}
+
+// removeRegistryDomain attempts signature cleanup before requesting domain
+// removal. The registry enforces links from surviving objects to the domain.
+func removeRegistryDomain(ctx context.Context, domainID string) (destroyed, signaturesLeft int, removed bool) {
 	var got jmapGetResult
-	if err := jmapCall(ctx, "x:MailingList/get", map[string]any{"ids": q.IDs}, &got); err != nil {
-		return 0, err
+	if err := jmapCall(ctx, "x:DkimSignature/get", map[string]any{}, &got); err != nil {
+		signaturesLeft = -1
+	} else {
+		var sigs []string
+		signaturesLeft = len(got.NotFound)
+		for _, raw := range got.List {
+			id, domain, ok := purgeEntry(raw)
+			if !ok {
+				signaturesLeft++
+			} else if domain == domainID {
+				sigs = append(sigs, id)
+			}
+		}
+		var survivors []string
+		destroyed, survivors = destroyPurgeEntries(ctx, "x:DkimSignature", sigs)
+		signaturesLeft += len(survivors)
 	}
-	destroyed := 0
-	for _, raw := range got.List {
-		var l struct {
-			ID       string `json:"id"`
-			DomainID string `json:"domainId"`
-		}
-		if jErr := json.Unmarshal(raw, &l); jErr != nil || l.DomainID != domainID {
-			continue
-		}
-		if err := mailingListDestroy(ctx, l.ID); err != nil {
-			continue
-		}
-		destroyed++
-	}
-	return destroyed, nil
+	return destroyed, signaturesLeft, purgeEntryGone(ctx, "x:Domain", domainID)
 }
 
 func init() {
-	Default.Register("mail.domain.purge_accounts", flushesMailAuthCache(mailDomainPurgeHandler))
+	Default.Register("mail.domain.purge_accounts", func(ctx context.Context, params json.RawMessage) (any, error) {
+		result, err := mailDomainPurgeHandler(ctx, params)
+		// A partial purge may have removed live mailboxes and addresses.
+		if result != nil {
+			flushMailAuthCache(ctx)
+		}
+		return result, err
+	})
 }

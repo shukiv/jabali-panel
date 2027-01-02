@@ -3,8 +3,8 @@
 // POST /domains/:id/email/purge tears down the MAIL SERVICE for a domain while
 // keeping the web domain, its DNS zone, its website cert, and its docroot:
 //
-//   - destroys every Stalwart account under the domain (its mailboxes)
-//   - de-registers the domain in Stalwart + clears email_enabled
+//   - destroys the Stalwart accounts and mailing lists under the domain
+//   - disables mail for the domain and clears email_enabled
 //   - removes the managed mail DNS (M6 autoconfig set + the mail-specific
 //     bootstrap rows: mail A/AAAA, apex MX→mail, SPF, DMARC) — apex A/AAAA,
 //     www, NS, and any user-edited row survive
@@ -145,10 +145,9 @@ func purgeDomainMailService(ctx context.Context, cfg DomainMailPurgeHandlerConfi
 	// from request cancellation (per-step timeouts below still bound it).
 	ctx = context.WithoutCancel(ctx)
 
-	// 1. HARD GATE — destroy every Stalwart account under the domain, BY DOMAIN
-	//    (catches orphaned accounts a row-driven loop would miss), while the
-	//    domain is still registered in Stalwart. On failure nothing DB-side has
-	//    been touched: return the error and let the operator retry (idempotent).
+	// 1. Purge accounts and mailing lists by domain, including accounts with
+	//    no panel row. Keep the registry domain and its DKIM signatures so
+	//    mail can be enabled again. A partial purge aborts before DB cleanup.
 	pctx, cancel := context.WithTimeout(ctx, domainMailPurgeAgentTimeout)
 	_, perr := cfg.Agent.Call(pctx, "mail.domain.purge_accounts", map[string]any{"domain": dom.Name})
 	cancel()

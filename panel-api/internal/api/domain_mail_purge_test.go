@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -63,6 +64,7 @@ type mpAgent struct {
 	calls   []string
 	params  map[string]any
 	failCmd string
+	failErr error
 }
 
 func (a *mpAgent) Call(_ context.Context, cmd string, p any) (json.RawMessage, error) {
@@ -72,6 +74,9 @@ func (a *mpAgent) Call(_ context.Context, cmd string, p any) (json.RawMessage, e
 	}
 	a.params[cmd] = p
 	if a.failCmd != "" && cmd == a.failCmd {
+		if a.failErr != nil {
+			return nil, a.failErr
+		}
 		return nil, errors.New("agent boom")
 	}
 	return json.RawMessage(`{"ok":true}`), nil
@@ -150,12 +155,18 @@ func TestMailPurge_PurgeAccountsFailureAborts(t *testing.T) {
 	dr := newMockDomainRepo()
 	dr.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "foo.test", EmailEnabled: true})
 	mb := &mpMailboxRepo{byDomain: map[string][]models.Mailbox{"d1": {{ID: "m1", LocalPart: "a"}}}}
-	ag := &mpAgent{failCmd: "mail.domain.purge_accounts"}
+	ag := &mpAgent{
+		failCmd: "mail.domain.purge_accounts",
+		failErr: &agent.AgentError{Code: agent.CodeInternal, Message: "purge incomplete: 1 account, 0 mailing lists"},
+	}
 	r := purgeRouter(t, "u1", false, DomainMailPurgeHandlerConfig{Domains: dr, Mailboxes: mb, Agent: ag})
 
 	w := doPurge(r, "d1", `{"confirm_domain":"foo.test"}`)
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("want 502 when purge_accounts fails, got %d: %s", w.Code, w.Body.String())
+	}
+	if strings.TrimSpace(w.Body.String()) != `{"error":"purge_accounts_failed"}` {
+		t.Fatalf("unexpected purge error response: %s", w.Body.String())
 	}
 	// Hard gate: nothing DB-side touched, so the operator can retry.
 	if len(mb.deleted) != 0 {

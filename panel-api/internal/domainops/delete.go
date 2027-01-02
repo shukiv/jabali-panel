@@ -197,8 +197,8 @@ type teardownStep struct {
 // ExecuteTeardown runs the host-side teardown for a domain whose panel row is
 // already gone: Stalwart account purge, nginx vhost removal (domain.delete also
 // reaps the mail vhost, relay credential, and logs), the pdns zone and the
-// box's recursor forward for the name. Every
-// step is idempotent agent-side, so retries are safe. An error means the
+// box's recursor forward for the name. All steps are attempted in order.
+// Each step is idempotent agent-side, so retries are safe. An error means the
 // tombstone must stay for the reconciler to retry.
 func ExecuteTeardown(ctx context.Context, ag agent.AgentInterface, name string) error {
 	if ag == nil {
@@ -208,9 +208,7 @@ func ExecuteTeardown(ctx context.Context, ag agent.AgentInterface, name string) 
 		{"mail.domain.purge_accounts", func(ctx context.Context) error {
 			err := PurgeDomainMail(ctx, ag, name)
 			// GH #357: a box without the mail module has no Stalwart and no
-			// accounts. Permanent, like the missing PowerDNS backend below —
-			// without this the purge failed every retry and the steps after
-			// it (the vhost, the zone) never ran.
+			// accounts. Skipping mail on those boxes lets the tombstone clear.
 			if MailServerNotInstalled(err) {
 				return nil
 			}
@@ -251,12 +249,13 @@ func ExecuteTeardown(ctx context.Context, ag agent.AgentInterface, name string) 
 			return err
 		}},
 	}
+	var failures []error
 	for _, s := range steps {
 		if err := s.call(ctx); err != nil {
-			return fmt.Errorf("domain teardown %s: %s: %w", name, s.name, err)
+			failures = append(failures, fmt.Errorf("domain teardown %s: %s: %w", name, s.name, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // MailServerNotInstalled reports the agent's answer for a box without the

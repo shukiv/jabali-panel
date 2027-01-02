@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
@@ -60,8 +61,41 @@ func purgeMock() *agent.MockClient {
 
 func TestRemoveManagedDockerDomain_PurgesTheDomainsMail(t *testing.T) {
 	mock := purgeMock()
-	RemoveManagedDockerDomain(context.Background(), &fakeDomainRepo{}, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), &fakeDomainRepo{}, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 	wantMailPurged(t, mock, "app.example.com")
+}
+
+type dockerDomainTeardowns struct {
+	repository.DomainTeardownRepository
+	name, lastError string
+}
+
+func (t *dockerDomainTeardowns) Ensure(_ context.Context, name string) error {
+	t.name = name
+	return nil
+}
+
+func (t *dockerDomainTeardowns) MarkAttempt(_ context.Context, name, lastError string) error {
+	if name != t.name {
+		return errors.New("missing teardown")
+	}
+	t.lastError = lastError
+	return nil
+}
+
+func TestRemoveManagedDockerDomain_QueuesFailedMailPurge(t *testing.T) {
+	const name = "app.example.com"
+	const message = "purge incomplete: 1 account, 0 mailing lists"
+	dom := managedDomain("d1", name, "a1")
+	domains := &fakeDomainRepo{}
+	tombs := &dockerDomainTeardowns{}
+	mock := purgeMock().OnError("mail.domain.purge_accounts", &agent.AgentError{Code: agent.CodeInternal, Message: message})
+
+	RemoveManagedDockerDomain(context.Background(), domains, tombs, mock, dom)
+
+	if !domains.deleted[dom.ID] || tombs.name != name || !strings.Contains(tombs.lastError, message) {
+		t.Fatalf("expected a deleted row and a teardown for %s with the mail purge error, got %v, %q, %q", name, domains.deleted, tombs.name, tombs.lastError)
+	}
 }
 
 // deleteFailsRepo can't delete the row.
@@ -77,7 +111,7 @@ func (d deleteFailsRepo) Delete(context.Context, string) error { return d.err }
 func TestRemoveManagedDockerDomain_ARowThatStaysKeepsItsVhostAndMail(t *testing.T) {
 	mock := purgeMock()
 	repo := deleteFailsRepo{&fakeDomainRepo{}, errors.New("database is down")}
-	RemoveManagedDockerDomain(context.Background(), repo, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), repo, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 	if calls := mock.Calls(); len(calls) != 0 {
 		t.Fatalf("the agent was called %+v for a row the delete did not remove", calls)
 	}
@@ -87,7 +121,7 @@ func TestRemoveManagedDockerDomain_ARowThatStaysKeepsItsVhostAndMail(t *testing.
 func TestRemoveManagedDockerDomain_ARowAlreadyGoneStillCleansUp(t *testing.T) {
 	mock := purgeMock()
 	repo := deleteFailsRepo{&fakeDomainRepo{}, repository.ErrNotFound}
-	RemoveManagedDockerDomain(context.Background(), repo, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), repo, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 	wantPurged(t, mock, "app.example.com")
 	wantMailPurged(t, mock, "app.example.com")
 }
@@ -146,7 +180,7 @@ func TestRemoveManagedDockerDomain_ANameInUseAgainKeepsEverything(t *testing.T) 
 	fake := &fakeDomainRepo{byName: map[string]*models.Domain{
 		"app.example.com": {ID: "new", UserID: "u2", Name: "app.example.com"},
 	}}
-	RemoveManagedDockerDomain(context.Background(), deleteFailsRepo{fake, repository.ErrNotFound}, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), deleteFailsRepo{fake, repository.ErrNotFound}, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 	if calls := mock.Calls(); len(calls) != 0 {
 		t.Fatalf("the agent was called %+v for a name another row holds", calls)
 	}
@@ -161,7 +195,7 @@ func (nameLookupFails) FindByName(context.Context, string) (*models.Domain, erro
 
 func TestRemoveManagedDockerDomain_AnUncheckableNameKeepsEverything(t *testing.T) {
 	mock := purgeMock()
-	RemoveManagedDockerDomain(context.Background(), nameLookupFails{&fakeDomainRepo{}}, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), nameLookupFails{&fakeDomainRepo{}}, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 	if calls := mock.Calls(); len(calls) != 0 {
 		t.Fatalf("the agent was called %+v though the name could not be checked", calls)
 	}

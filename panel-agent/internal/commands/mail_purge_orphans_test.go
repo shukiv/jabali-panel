@@ -3,6 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
+
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"testing"
 )
 
@@ -90,12 +93,16 @@ func TestMailDomainPurge_RemoveDomainDestroysDkimAndDomain(t *testing.T) {
 // signatures: re-enabling mail reuses them (domain.email_disable design).
 func TestMailDomainPurge_KeepsDomainWithoutRemoveFlag(t *testing.T) {
 	f := newMGFake()
-	f.addAccount("alice@example.com", "User")
+	account := f.addAccount("alice@example.com", "User")
+	list := f.addList("sales@example.com", "alice@example.com")
 	f.dkim["sig1"] = "dom1"
 	wireJMAP(t, f.server(t))
 
 	if _, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com"}`)); err != nil {
 		t.Fatalf("purge: %v", err)
+	}
+	if f.accounts[account] != nil || f.lists[list] != nil {
+		t.Fatal("mail-only purge left an account or mailing list")
 	}
 	if _, ok := f.domains["example.com"]; !ok {
 		t.Fatalf("a mail-only purge removed the Stalwart domain")
@@ -105,26 +112,91 @@ func TestMailDomainPurge_KeepsDomainWithoutRemoveFlag(t *testing.T) {
 	}
 }
 
-// If the domain still cannot be destroyed (something outside the purge links
-// it), the purge reports it but does not fail: a domain delete must not be
-// blocked forever by a leftover Stalwart object.
-func TestMailDomainPurge_DomainStillLinkedIsReportedNotFatal(t *testing.T) {
-	f := newMGFake()
-	f.domains["other.com"] = "dom2"
-	group := f.addAccount("team@example.com", "Group")
-	outsider := f.addAccount("bob@other.com", "User")
-	f.accounts[outsider].memberGroupIDs[group] = true // cross-domain member keeps the group linked
-	wireJMAP(t, f.server(t))
+func TestMailDomainPurge_ReportsRemainingAccounts(t *testing.T) {
+	for _, mode := range []struct {
+		name         string
+		removeDomain bool
+		want         string
+	}{
+		{"remove domain", true, "purge incomplete: 1 account, 0 mailing lists, 0 DKIM signatures, registry domain kept"},
+		{"mail only", false, "purge incomplete: 1 account, 0 mailing lists"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			wireDKIMDir(t)
+			f := newMGFake()
+			f.domains["other.com"] = "dom2"
+			group := f.addAccount("team@example.com", "Group")
+			member := f.addAccount("bob@other.com", "User")
+			f.accounts[member].memberGroupIDs[group] = true
+			account := f.addAccount("alice@example.com", "User")
+			list := f.addList("sales@example.com", "alice@example.com")
+			wireJMAP(t, f.server(t))
 
-	out, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com","remove_domain":true}`))
-	if err != nil {
-		t.Fatalf("purge must not fail when the domain stays linked: %v", err)
+			params, _ := json.Marshal(mailDomainPurgeParams{Domain: "example.com", RemoveDomain: mode.removeDomain})
+			_, err := mailDomainPurgeHandler(context.Background(), params)
+			if f.accounts[account] != nil || f.accounts[group] == nil || f.accounts[member] == nil {
+				t.Fatal("only the unlinked account in the target domain should be removed")
+			}
+			if f.lists[list] != nil {
+				t.Fatal("the mailing list should be removed")
+			}
+			requireIncompletePurge(t, err, mode.want)
+		})
 	}
-	res := out.(mailDomainPurgeResult)
-	if res.DomainRemoved || res.DomainError == "" {
-		t.Fatalf("result = %+v, want domain_removed=false with a reason", res)
+}
+
+func TestMailDomainPurge_ReportsUnreadableAccounts(t *testing.T) {
+	for _, read := range []string{"malformed", "missing"} {
+		t.Run(read, func(t *testing.T) {
+			f := newMGFake()
+			id := f.addAccount("alice@example.com", "User")
+			if read == "malformed" {
+				f.malformedAccount = id
+			} else {
+				f.unreadableAccount = id
+			}
+			other := f.addAccount("bob@example.com", "User")
+			wireJMAP(t, f.server(t))
+
+			_, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com"}`))
+			if f.accounts[other] != nil {
+				t.Fatal("the readable account should be removed")
+			}
+			requireIncompletePurge(t, err, "purge incomplete: 1 account, 0 mailing lists")
+		})
 	}
-	if _, ok := f.domains["example.com"]; !ok {
-		t.Fatalf("fake removed a linked domain")
+}
+
+func TestMailDomainPurge_ReportsRemainingMailingLists(t *testing.T) {
+	for _, mode := range []struct {
+		name         string
+		removeDomain bool
+		want         string
+	}{
+		{"remove domain", true, "purge incomplete: 0 accounts, 1 mailing list, 0 DKIM signatures, registry domain kept"},
+		{"mail only", false, "purge incomplete: 0 accounts, 1 mailing list"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			wireDKIMDir(t)
+			f := newMGFake()
+			f.refusedList = f.addList("sales@example.com", "alice@example.com")
+			other := f.addList("news@example.com", "alice@example.com")
+			wireJMAP(t, f.server(t))
+
+			params, _ := json.Marshal(mailDomainPurgeParams{Domain: "example.com", RemoveDomain: mode.removeDomain})
+			_, err := mailDomainPurgeHandler(context.Background(), params)
+			if f.lists[other] != nil {
+				t.Fatal("the second mailing list should be removed")
+			}
+			requireIncompletePurge(t, err, mode.want)
+		})
+	}
+}
+
+func requireIncompletePurge(t *testing.T, err error, want string) {
+	t.Helper()
+	var ae *agentwire.AgentError
+	if !errors.As(err, &ae) || ae.Code != agentwire.CodeInternal || ae.Message != want {
+		t.Fatalf("purge error = %v, want internal error with message %q", err, want)
 	}
 }

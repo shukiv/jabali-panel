@@ -86,7 +86,7 @@ func TestCleanupDockerAppDomains_DeletesManagedDetachesUserOwned(t *testing.T) {
 	}}
 	ag := &cleanupFakeAgent{}
 
-	cleanupDockerAppDomains(context.Background(), dom, ag, appID)
+	cleanupDockerAppDomains(context.Background(), dom, nil, ag, appID)
 
 	if dom.deleted["d-user"] {
 		t.Fatal("user-owned domain d-user was DELETED — data loss; it must only be detached")

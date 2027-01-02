@@ -70,7 +70,7 @@ func TestRemoveManagedDockerDomain_DeletesTheRowAndPurges(t *testing.T) {
 	mock := agent.NewMockClient()
 	mock.On("docker_app.vhost_remove", map[string]any{"ok": true})
 
-	RemoveManagedDockerDomain(context.Background(), dom, mock, managedDomain("d1", "app.example.com", "a1"))
+	RemoveManagedDockerDomain(context.Background(), dom, nil, mock, managedDomain("d1", "app.example.com", "a1"))
 
 	if !dom.deleted["d1"] {
 		t.Fatal("the domain row was not deleted")

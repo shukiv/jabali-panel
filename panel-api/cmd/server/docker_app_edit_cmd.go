@@ -153,6 +153,7 @@ func cliDockerEditConfig(cat *dockerapp.Catalog) api.DockerAppHandlerConfig {
 		Repo:             dockerAppRepoFromDB(),
 		Catalog:          cat,
 		Domains:          repository.NewDomainRepository(sharedDB),
+		DomainTeardowns:  repository.NewDomainTeardownRepository(sharedDB),
 		DomainOwnership:  repository.NewDomainOwnershipRepository(sharedDB),
 		ServerSettings:   repository.NewServerSettingsRepository(sharedDB),
 		WebDomainAliases: repository.NewWebDomainAliasRepository(sharedDB),
