@@ -65,6 +65,19 @@ const newButton = () => screen.queryByRole("button", { name: /New schedule/ }) a
 const listCalls = () => mocked.get.mock.calls.filter(([url]) => url === "/me/backup-schedules").length;
 
 describe("BackupSchedulesCard, who may add a schedule", () => {
+  it("has no New schedule while the list is loading", async () => {
+    let loaded!: (res: unknown) => void;
+    listSchedules = () => new Promise((resolve) => (loaded = resolve));
+    renderCard();
+    expect(screen.getByText("Backup schedules")).toBeTruthy();
+    expect(listCalls()).toBe(1);
+    expect(newButton()).toBeNull();
+
+    loaded({ data: { data: VIEW } });
+    expect(await screen.findByText("0 / 1")).toBeTruthy();
+    expect(newButton()).not.toBeNull();
+  });
+
   it("says backups are not included, without New schedule, when the API answers 403", async () => {
     listSchedules = fail(403, "backups_not_included");
     renderCard();

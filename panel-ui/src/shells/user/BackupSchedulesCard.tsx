@@ -247,7 +247,7 @@ export const BackupSchedulesCard = () => {
       style={{ marginTop: 16 }}
       loading={listQuery.isLoading}
       extra={
-        !notIncluded && !loadFailed && (
+        view && !notIncluded && (
           <Button type="primary" icon={<PlusOutlined />} disabled={atCap} onClick={openCreate}>
             New schedule
           </Button>
