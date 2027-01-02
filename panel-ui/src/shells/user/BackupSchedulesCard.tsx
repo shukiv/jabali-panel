@@ -11,6 +11,7 @@ import { feedback } from "../../lib/feedback"; // GH #970: themed toasts
 import { ClockCircleOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from "@icons";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 
 import { apiClient } from "../../apiClient";
 import { extractApiError } from "../../apiErrors";
@@ -87,6 +88,10 @@ export const BackupSchedulesCard = () => {
   });
 
   const view = listQuery.data;
+  // 403: the account has no hosting package, so no self-service backups.
+  const forbidden = (listQuery.error as AxiosError | null)?.response?.status === 403;
+  const notIncluded = forbidden || (!!view && !view.scheduled_backups_enabled);
+  const loadFailed = listQuery.isError && !forbidden && !view;
   const dests = destQuery.data?.data ?? [];
   const destOptions = dests.map((d) => ({ value: d.id, label: `${d.name} (${d.kind})` }));
   const destName = (id?: string) => {
@@ -96,7 +101,7 @@ export const BackupSchedulesCard = () => {
   };
 
   // A single-schedule plan keeps the original card — no behaviour change.
-  if (view && !view.multi_enabled) {
+  if (view && !view.multi_enabled && !forbidden) {
     return <MyProfileScheduleCard />;
   }
 
@@ -242,13 +247,26 @@ export const BackupSchedulesCard = () => {
       style={{ marginTop: 16 }}
       loading={listQuery.isLoading}
       extra={
-        <Button type="primary" icon={<PlusOutlined />} disabled={atCap} onClick={openCreate}>
-          New schedule
-        </Button>
+        !notIncluded && !loadFailed && (
+          <Button type="primary" icon={<PlusOutlined />} disabled={atCap} onClick={openCreate}>
+            New schedule
+          </Button>
+        )
       }
     >
-      {view && !view.scheduled_backups_enabled ? (
+      {notIncluded ? (
         <Alert type="info" showIcon message={t("myprofileschedulecard.scheduled_backups_are_not_included_in_your_h")} />
+      ) : loadFailed ? (
+        <Alert
+          type="error"
+          showIcon
+          message={t("backupschedulescard.load_error")}
+          action={
+            <Button size="small" onClick={() => void listQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
       ) : (
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>

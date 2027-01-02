@@ -1659,6 +1659,9 @@
   "myprofilebackupcard": {
     "destination": "Destination"
   },
+  "backupschedulescard": {
+    "load_error": "Could not load your backup schedules"
+  },
   "myprofileschedulecard": {
     "destination": "Destination",
     "scheduled_backups_are_not_included_in_your_h": "Scheduled backups are not included in your hosting plan."
