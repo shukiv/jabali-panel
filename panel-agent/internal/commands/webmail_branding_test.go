@@ -139,10 +139,11 @@ func TestWebmailBrandingValidate(t *testing.T) {
 // isn't running isn't started) only when the branding changed.
 func TestWebmailBrandingApply_RestartsOnlyOnChange(t *testing.T) {
 	tmp := t.TempDir()
-	origPublic, origPanel, origEnv, origCtl := webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl
+	origPublic, origPanel, origEnv, origJMAP, origCtl := webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, webmailJMAPEnvFile, runSystemctl
 	t.Cleanup(func() {
-		webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl = origPublic, origPanel, origEnv, origCtl
+		webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, webmailJMAPEnvFile, runSystemctl = origPublic, origPanel, origEnv, origJMAP, origCtl
 	})
+	webmailJMAPEnvFile = filepath.Join(tmp, "bulwark.env")
 	webmailPublicBranding = filepath.Join(tmp, "public")
 	panelBrandingDir = filepath.Join(tmp, "panel")
 	webmailBrandingEnvFile = filepath.Join(tmp, "bulwark-branding.env")
@@ -389,10 +390,11 @@ func brandingDomainsOfSize(t *testing.T, size int) []webmailDomainBranding {
 // is written, and is well under the kernel's limit.
 func TestWebmailBrandingApply_OverBudgetKeepsFileAndWebmail(t *testing.T) {
 	tmp := t.TempDir()
-	origPublic, origPanel, origEnv, origCtl := webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl
+	origPublic, origPanel, origEnv, origJMAP, origCtl := webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, webmailJMAPEnvFile, runSystemctl
 	t.Cleanup(func() {
-		webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, runSystemctl = origPublic, origPanel, origEnv, origCtl
+		webmailPublicBranding, panelBrandingDir, webmailBrandingEnvFile, webmailJMAPEnvFile, runSystemctl = origPublic, origPanel, origEnv, origJMAP, origCtl
 	})
+	webmailJMAPEnvFile = filepath.Join(tmp, "bulwark.env")
 	webmailPublicBranding = filepath.Join(tmp, "public")
 	panelBrandingDir = filepath.Join(tmp, "panel")
 	webmailBrandingEnvFile = filepath.Join(tmp, "bulwark-branding.env")

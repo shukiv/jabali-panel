@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -93,48 +94,9 @@ func (r *Reconciler) reconcileWebmailVhosts(ctx context.Context) {
 		return
 	}
 
-	// GH #316 + #1628: a domain's webmail is OFF if the per-user toggle is OFF
-	// (#316) OR the user's hosting package has webmail disabled (#1628). Build
-	// one set of user IDs that are OFF for either reason; a user absent from
-	// the set = ON (column default 1).
-	//
-	// No package (PackageID nil) or a dangling package id (package deleted) →
-	// NOT in the off-package set → webmail ON. Keeping webmail on for a
-	// package-less account is a deliberate #1628 exception to #282's
-	// privileged-feature DENY default, decided in the entitlement plan
-	// (webmail is a convenience surface, not a hardening clamp).
-	//
-	// Both List calls FAIL OPEN: on error we log and treat everyone as ON. A
-	// transient DB blip must never tear down every tenant's webmail vhost.
-	//
-	// GH #1628 slice 3: the per-user webmail toggle (users.webmail_enabled, #316)
-	// is retired — this gate no longer reads it. Its OFF intent was backfilled
-	// down to domains.webmail_enabled (migration 000301), which line 145 already
-	// ANDs in. webmailOffUsers is now purely the package-entitlement set.
-	webmailOffUsers := map[string]bool{}
-	offPackages := map[string]bool{}
-	if r.packages != nil {
-		if pkgs, _, pErr := r.packages.List(ctx, repository.ListOptions{Limit: 100000}); pErr == nil {
-			for i := range pkgs {
-				if !pkgs[i].WebmailEnabled {
-					offPackages[pkgs[i].ID] = true
-				}
-			}
-		} else {
-			r.log.Warn("webmail reconcile: list packages for entitlement gate", "err", pErr)
-		}
-	}
-	if r.users != nil {
-		if users, _, uErr := r.users.List(ctx, repository.ListOptions{Limit: 100000}); uErr == nil {
-			for i := range users {
-				if users[i].PackageID != nil && offPackages[*users[i].PackageID] {
-					webmailOffUsers[users[i].ID] = true
-				}
-			}
-		} else {
-			r.log.Warn("webmail reconcile: list users for package entitlement gate", "err", uErr)
-		}
-	}
+	// A failed lookup leaves every user's webmail on: a transient DB blip must
+	// never tear down every tenant's webmail vhost.
+	webmailOffUsers, _ := r.webmailOffUsers(ctx)
 
 	anyWebmail := false
 	webmailHosts := make([]string, 0, len(domains)*2)
@@ -148,7 +110,7 @@ func (r *Reconciler) reconcileWebmailVhosts(ctx context.Context) {
 		// GH #2082: with webmail off the domain keeps its mail vhost without
 		// the webmail app, so mail apps still find autoconfig, CalDAV/CardDAV
 		// and JMAP on mail.<domain>.
-		webmail := !serverOff && d.WebmailEnabled && !webmailOffUsers[d.UserID]
+		webmail := !serverOff && domainServesWebmail(d, webmailOffUsers)
 		anyWebmail = anyWebmail || webmail
 		if r.applyWebmailVhost(ctx, d, webmail) {
 			// The :80 block alone has nothing for AppSec to exempt.
@@ -200,6 +162,83 @@ func (r *Reconciler) reconcileWebmailVhosts(ctx context.Context) {
 	} else if anyWebmail {
 		r.convergeWebmailDaemon(ctx, true)
 	}
+}
+
+// webmailOffUsers is the users whose hosting package has webmail off (GH
+// #1628). A user who is not in it has webmail on.
+//
+// No package (PackageID nil) or a dangling package id (package deleted) means
+// webmail on. Keeping webmail on for a package-less account is a deliberate
+// #1628 exception to #282's privileged-feature DENY default, decided in the
+// entitlement plan (webmail is a convenience surface, not a hardening clamp).
+//
+// The per-user toggle (users.webmail_enabled, #316) is retired and not read:
+// its OFF intent was backfilled down to domains.webmail_enabled (migration
+// 000301), which domainServesWebmail checks.
+//
+// A failed lookup is logged and returned with a set that lacks it.
+func (r *Reconciler) webmailOffUsers(ctx context.Context) (map[string]bool, error) {
+	off := map[string]bool{}
+	offPackages := map[string]bool{}
+	var errs []error
+	if r.packages != nil {
+		if pkgs, _, err := r.packages.List(ctx, repository.ListOptions{Limit: 100000}); err == nil {
+			for i := range pkgs {
+				if !pkgs[i].WebmailEnabled {
+					offPackages[pkgs[i].ID] = true
+				}
+			}
+		} else {
+			r.log.Warn("webmail reconcile: list packages for entitlement gate", "err", err)
+			errs = append(errs, err)
+		}
+	}
+	if r.users != nil {
+		if users, _, err := r.users.List(ctx, repository.ListOptions{Limit: 100000}); err == nil {
+			for i := range users {
+				if users[i].PackageID != nil && offPackages[*users[i].PackageID] {
+					off[users[i].ID] = true
+				}
+			}
+		} else {
+			r.log.Warn("webmail reconcile: list users for package entitlement gate", "err", err)
+			errs = append(errs, err)
+		}
+	}
+	return off, errors.Join(errs...)
+}
+
+// domainServesWebmail reports whether d's mail vhost has the webmail app,
+// with webmail on server-wide. GH #1816: an unproven name has no mail vhost.
+func domainServesWebmail(d *models.Domain, offUsers map[string]bool) bool {
+	return d.EmailEnabled && !ownershipPending(d) && d.WebmailEnabled && !offUsers[d.UserID]
+}
+
+// webmailMailHosts is mail.<domain> of every domain whose mail vhost serves
+// webmail, sorted. The agent refuses a whole branding call over one host it
+// doesn't take, so such a host is left out.
+func (r *Reconciler) webmailMailHosts(ctx context.Context, s *models.ServerSettings) ([]string, error) {
+	hosts := []string{}
+	// Without SSL wired no :443 vhost is rendered (reconcileWebmailVhosts).
+	if r.domains == nil || r.sslCerts == nil || (s != nil && !s.WebmailEnabled) {
+		return hosts, nil
+	}
+	domains, err := r.listWebmailDomains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	offUsers, err := r.webmailOffUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range domains {
+		host := "mail." + strings.ToLower(domains[i].Name)
+		if domainServesWebmail(&domains[i], offUsers) && agentwire.ValidWebmailHost(host) {
+			hosts = append(hosts, host)
+		}
+	}
+	sort.Strings(hosts)
+	return hosts, nil
 }
 
 // keepMailChallengesWithoutSSL handles webmail off server-wide on an install

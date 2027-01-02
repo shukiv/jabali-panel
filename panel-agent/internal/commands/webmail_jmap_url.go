@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -22,7 +23,11 @@ import (
 // keeps it.
 //
 // The JMAP_SERVERS line (GH #2518), one sign-in server at the same URL,
-// follows it.
+// follows it. bulwark-branding.env has a JMAP_SERVERS line of its own, which
+// wins (webmail_servers.go). One that still names another mail hostname is
+// removed, so bulwark.env's applies until the next webmail.branding.apply
+// writes it again. One at this hostname stays: this command runs again and
+// again with the hostname unchanged.
 //
 // Only those two lines change, in place (a missing one is appended); every
 // other line — including the SSO secrets and branding keys other writers
@@ -69,6 +74,8 @@ func webmailJMAPURLApplyHandler(ctx context.Context, params json.RawMessage) (an
 		return nil, err
 	}
 
+	webmailEnvMu.Lock()
+	defer webmailEnvMu.Unlock()
 	orig, err := os.ReadFile(webmailJMAPEnvFile)
 	if os.IsNotExist(err) {
 		// Bulwark not installed on this host: nothing to point.
@@ -98,18 +105,47 @@ func webmailJMAPURLApplyHandler(ctx context.Context, params json.RawMessage) (an
 			body = strings.TrimRight(body, "\n") + "\n" + want[key] + "\n"
 		}
 	}
-	if body == string(orig) {
+	dropped, err := dropStaleJMAPServers(host)
+	if err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	}
+	if body == string(orig) && !dropped {
 		return webmailJMAPURLApplyResponse{Ok: true}, nil
 	}
 
-	if err := replaceFileKeepingOwner(webmailJMAPEnvFile, []byte(body)); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+	if body != string(orig) {
+		if err := replaceFileKeepingOwner(webmailJMAPEnvFile, []byte(body)); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+		}
 	}
 	// Bulwark reads its env only at start.
 	if out, err := runSystemctl(ctx, "restart", "jabali-webmail.service"); err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("restart jabali-webmail: %v (%s)", err, bytesTrim(out))}
 	}
 	return webmailJMAPURLApplyResponse{Ok: true, Changed: true}, nil
+}
+
+// dropStaleJMAPServers removes the JMAP_SERVERS line from bulwark-branding.env
+// unless its entry for this server is at host. It reports whether it did.
+func dropStaleJMAPServers(host string) (bool, error) {
+	orig, err := os.ReadFile(webmailBrandingEnvFile)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read bulwark-branding.env: %w", err)
+	}
+	// This server's entry is the first, and its URL the last thing in
+	// jmapServersLine.
+	current := strings.TrimSuffix(jmapServersLine(host), `}]"`)
+	lines := strings.Split(string(orig), "\n")
+	kept := slices.DeleteFunc(slices.Clone(lines), func(line string) bool {
+		return strings.HasPrefix(line, jmapServersKey) && !strings.HasPrefix(line, current)
+	})
+	if len(kept) == len(lines) {
+		return false, nil
+	}
+	return true, replaceFileKeepingOwner(webmailBrandingEnvFile, []byte(strings.Join(kept, "\n")))
 }
 
 // replaceFileKeepingOwner atomically replaces path with body, keeping the

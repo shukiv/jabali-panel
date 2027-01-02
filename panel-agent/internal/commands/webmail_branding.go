@@ -52,6 +52,9 @@ type webmailDomainBranding = agentwire.WebmailBrandingDomain
 type webmailBrandingApplyParams struct {
 	BrandText string                  `json:"brand_text"`
 	Domains   []webmailDomainBranding `json:"domains"`
+	// MailHosts is mail.<domain> of every domain with webmail, for
+	// JMAP_SERVERS (webmail_servers.go). An older panel sends none.
+	MailHosts []string `json:"mail_hosts"`
 }
 
 // validate checks every value again: panel-api checked them when they were
@@ -73,6 +76,14 @@ func (p *webmailBrandingApplyParams) validate() error {
 			return fmt.Errorf("domains[%d].host: %q twice", i, d.Host)
 		}
 		seen[d.Host] = true
+	}
+	if len(p.MailHosts) > agentwire.WebmailBrandingMaxDomains {
+		return fmt.Errorf("mail_hosts: more than %d", agentwire.WebmailBrandingMaxDomains)
+	}
+	for i, h := range p.MailHosts {
+		if !agentwire.ValidWebmailHost(h) {
+			return fmt.Errorf("mail_hosts[%d]: %q is not a webmail address", i, h)
+		}
 	}
 	return nil
 }
@@ -122,7 +133,7 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf(
 			"webmail branding is %d bytes, over the budget of %d bytes; not applied", size, agentwire.WebmailBrandingEnvBudget)}
 	}
-	changed, err := writeFileIfChanged(webmailBrandingEnvFile, []byte(body), 0o600)
+	changed, err := writeWebmailBrandingEnv(body, p.MailHosts)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
@@ -137,9 +148,21 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 	return okBody{Ok: true}, nil
 }
 
-// renderWebmailBrandingEnv is the whole bulwark-branding.env: the
-// server-wide keys, and DOMAIN_BRANDING (agentwire.WebmailBrandingEnvLine). A logo
-// URL that is "" is left out, so bulwark.env's default applies.
+// writeWebmailBrandingEnv writes bulwark-branding.env, body and the
+// JMAP_SERVERS line, and reports whether it changed.
+func writeWebmailBrandingEnv(body string, mailHosts []string) (bool, error) {
+	webmailEnvMu.Lock()
+	defer webmailEnvMu.Unlock()
+	if line := webmailJMAPServersLine(mailHosts); line != "" {
+		body += line + "\n"
+	}
+	return writeFileIfChanged(webmailBrandingEnvFile, []byte(body), 0o600)
+}
+
+// renderWebmailBrandingEnv is bulwark-branding.env without its JMAP_SERVERS
+// line: the server-wide keys, and DOMAIN_BRANDING
+// (agentwire.WebmailBrandingEnvLine). A logo URL that is "" is left out, so
+// bulwark.env's default applies.
 func renderWebmailBrandingEnv(appName, company, lightURL, darkURL string, domains []webmailDomainBranding) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Webmail branding, written by the panel (webmail.branding.apply).\n")

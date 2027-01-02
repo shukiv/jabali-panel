@@ -12,8 +12,9 @@ import (
 )
 
 // Webmail branding (GH #2502). panel-api's reconciler sends
-// webmail.branding.apply the server-wide brand text and one
-// WebmailBrandingDomain per domain whose branding applies; the agent writes
+// webmail.branding.apply the server-wide brand text, one
+// WebmailBrandingDomain per domain whose branding applies, and the webmail
+// address of every domain with webmail (mail_hosts); the agent writes
 // them to webmail's environment. The agent refuses the whole call over one
 // value it doesn't take, which would freeze every domain's branding, so
 // panel-api leaves out an entry that fails Validate before sending. Both
@@ -55,7 +56,7 @@ type WebmailBrandingDomain struct {
 
 // Validate reports the first value of d the agent does not take.
 func (d WebmailBrandingDomain) Validate() error {
-	if len(d.Host) > WebmailBrandingMaxHost || !webmailBrandingHostRe.MatchString(d.Host) {
+	if !ValidWebmailHost(d.Host) {
 		return fmt.Errorf("host: %q is not a webmail address", d.Host)
 	}
 	for _, f := range []struct{ name, v string }{{"app_name", d.AppName}, {"company_name", d.CompanyName}} {
@@ -74,6 +75,11 @@ func (d WebmailBrandingDomain) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidWebmailHost: a domain's webmail address, mail.<domain> in lower case.
+func ValidWebmailHost(host string) bool {
+	return len(host) <= WebmailBrandingMaxHost && webmailBrandingHostRe.MatchString(host)
 }
 
 // ValidWebmailBrandingText: a name webmail shows, at most

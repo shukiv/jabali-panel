@@ -404,6 +404,37 @@ Installed per-domain by `webmail_vhost.go` from
 - **SSO landing:** `/sso/webmail` proxied to `jabali_panel_api`
 - **sub_filter:** rewrites `${PANEL_HOSTNAME}` → `$host` so the SPA stays same-origin
 - **No X-Forwarded-Proto:** intentionally omitted (Bulwark's Next.js middleware breaks on it)
+- **Settings request:** `/api/config` is proxied with `X-Forwarded-Host: mail.<domain>.jabali.invalid`, which webmail's branding always binds to this server. A host without a binding gets Bulwark's whole server list.
+
+### Bulwark version bump checks
+
+On a server without a public IPv4 address, `JMAP_SERVERS` in
+`/etc/jabali-panel/bulwark-branding.env` lists the mail host of every domain
+with webmail (`panel-agent/internal/commands/webmail_servers.go`). No visitor
+may see that list. Before changing `bulwark_version` in `install.sh`, check on
+such a server, with two domains that have webmail:
+
+1. `curl -s https://mail.<domain>/api/config | jq .jmapServers` shows one
+   entry, `jabali`. Check a domain with its own webmail branding and one
+   without, and the path `/api/config/` too.
+2. No other answer to a visitor who isn't signed in names another domain's mail
+   host. In Bulwark's source, look at what reads `jmapServers`.
+3. The page's `Content-Security-Policy` header names no other domain's mail
+   host. With `NO_THIRD_PARTY_TRAFFIC` on, Bulwark puts every server there, so
+   the agent then lists this server alone. Check that the setting still has that
+   name, that `config.json` still calls it `noThirdPartyTraffic`, and that an
+   unknown word still counts as on.
+4. `config.json` in `ADMIN_CONFIG_DIR` still overrides the environment with the
+   keys `domainBranding` and `jmapServers`, and `DOMAIN_BRANDING` still takes
+   `loginServerId` and a `*.` wildcard, with an exact host winning over it.
+5. Opening webmail from the panel and signing in at `https://mail.<domain>/`
+   both work.
+
+The agent checks these conditions only when the panel sends webmail's branding.
+After an update or an interface change, the domains' entries can take until the
+hourly send to appear; until then webmail works as it does without them, and
+nothing is shown. An administrator who turns on no-third-party mode or saves
+branding in Bulwark's own admin pages does expose the list until the next send.
 
 ---
 
