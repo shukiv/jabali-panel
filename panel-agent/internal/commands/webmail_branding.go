@@ -33,7 +33,8 @@ import (
 // jabali-webmail.service loads after bulwark.env, so its keys win over the
 // template's defaults there. install.sh renders bulwark.env from its
 // template on every update and never writes this file: the branding used to
-// be appended to bulwark.env, and every update dropped it.
+// be appended to bulwark.env, and every update dropped it. Only root reads it
+// (systemd loads environment files as root), so it is mode 0600.
 var (
 	panelBrandingDir          = "/var/lib/jabali-panel/branding"
 	webmailPublicBranding     = "/opt/jabali-webmail/public/branding"
@@ -121,7 +122,7 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: fmt.Sprintf(
 			"webmail branding is %d bytes, over the budget of %d bytes; not applied", size, agentwire.WebmailBrandingEnvBudget)}
 	}
-	changed, err := writeFileIfChanged(webmailBrandingEnvFile, []byte(body), 0o644)
+	changed, err := writeFileIfChanged(webmailBrandingEnvFile, []byte(body), 0o600)
 	if err != nil {
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
 	}
@@ -137,7 +138,7 @@ func webmailBrandingApplyHandler(ctx context.Context, params json.RawMessage) (a
 }
 
 // renderWebmailBrandingEnv is the whole bulwark-branding.env: the
-// server-wide keys, and DOMAIN_BRANDING with one entry per domain. A logo
+// server-wide keys, and DOMAIN_BRANDING (agentwire.WebmailBrandingEnvLine). A logo
 // URL that is "" is left out, so bulwark.env's default applies.
 func renderWebmailBrandingEnv(appName, company, lightURL, darkURL string, domains []webmailDomainBranding) (string, error) {
 	var b strings.Builder
@@ -169,9 +170,13 @@ func renderWebmailBrandingEnv(appName, company, lightURL, darkURL string, domain
 func systemdEnvQuote(s string) string { return agentwire.SystemdEnvQuote(s) }
 
 // writeFileIfChanged writes data to path through a temporary file, unless
-// the file already holds exactly that. It reports whether it wrote.
+// the file already holds exactly that; then it only sets the mode. It reports
+// whether it wrote.
 func writeFileIfChanged(path string, data []byte, mode os.FileMode) (bool, error) {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		if err := os.Chmod(path, mode); err != nil {
+			return false, fmt.Errorf("chmod %s: %w", path, err)
+		}
 		return false, nil
 	}
 	tmp := path + ".tmp"

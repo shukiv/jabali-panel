@@ -126,6 +126,7 @@ const WebmailBrandingEnvBudget = 120 << 10
 // field left out falls back to the server-wide value.
 type bulwarkDomainBranding struct {
 	Host                  string `json:"host"`
+	LoginServerID         string `json:"loginServerId,omitempty"`
 	AppName               string `json:"appName,omitempty"`
 	LoginCompanyName      string `json:"loginCompanyName,omitempty"`
 	LoginWebsiteURL       string `json:"loginWebsiteUrl,omitempty"`
@@ -148,15 +149,40 @@ func SystemdEnvQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`").Replace(s) + `"`
 }
 
+const (
+	// webmailLoginServerID is the id of this server's entry in Bulwark's
+	// JMAP_SERVERS (install/bulwark/bulwark.env.tmpl).
+	webmailLoginServerID = "jabali"
+	// webmailAliasSuffix makes the host the webmail vhosts name to Bulwark's
+	// /api/config: mail.<domain> with this after it. .invalid is reserved
+	// (RFC 2606), so no such name exists.
+	webmailAliasSuffix = ".jabali.invalid"
+)
+
 // WebmailBrandingEnvLine is the DOMAIN_BRANDING line of webmail's
 // environment file for domains, without the newline. The agent writes it
 // and panel-api measures with it (WebmailBrandingLineSize), so the two
 // cannot disagree about its length.
+//
+// Bulwark's /api/config shows a host bound to a sign-in server
+// (loginServerId) that server alone, and any other host the whole list. So
+// every entry binds its host to this server, and a wildcard entry, there even
+// with no branding at all, binds the alias every webmail vhost names to
+// /api/config. A branded domain's alias gets an entry of its own, which wins
+// over the wildcard and keeps its branding there.
 func WebmailBrandingEnvLine(domains []WebmailBrandingDomain) (string, error) {
-	entries := make([]bulwarkDomainBranding, 0, len(domains))
+	entries := make([]bulwarkDomainBranding, 0, 2*len(domains)+1)
+	entries = append(entries, bulwarkDomainBranding{Host: "*" + webmailAliasSuffix, LoginServerID: webmailLoginServerID})
 	for _, d := range domains {
-		entries = append(entries, bulwarkDomainBranding{
+		// A domain under the alias suffix could take another domain's alias:
+		// Bulwark keeps the first of two entries with one host. The wildcard
+		// covers it.
+		if strings.HasSuffix(d.Host, webmailAliasSuffix) {
+			continue
+		}
+		e := bulwarkDomainBranding{
 			Host:                  d.Host,
+			LoginServerID:         webmailLoginServerID,
 			AppName:               d.AppName,
 			LoginCompanyName:      d.CompanyName,
 			LoginWebsiteURL:       d.WebsiteURL,
@@ -167,7 +193,12 @@ func WebmailBrandingEnvLine(domains []WebmailBrandingDomain) (string, error) {
 			AppLogoLightURL:       d.LogoLightURL,
 			AppLogoDarkURL:        d.LogoDarkURL,
 			FaviconURL:            d.FaviconURL,
-		})
+		}
+		entries = append(entries, e)
+		// Over the longest host name, the alias falls to the wildcard.
+		if e.Host += webmailAliasSuffix; len(e.Host) <= WebmailBrandingMaxHost {
+			entries = append(entries, e)
+		}
 	}
 	var js bytes.Buffer
 	enc := json.NewEncoder(&js)

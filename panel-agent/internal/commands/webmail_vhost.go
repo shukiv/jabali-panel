@@ -89,6 +89,24 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   #
   # M25 Step 5: Bulwark on Unix socket via the jabali_bulwark upstream
   # declared in /etc/nginx/sites-available/jabali-bulwark.conf.
+  location ^~ /api/config {
+    # jabali: api-config-bound v1
+    proxy_pass http://jabali_bulwark/api/config;
+    proxy_set_header Host $host;
+    # Bulwark lists every sign-in server it knows to a host that is not bound
+    # to one. Its branding always binds *.jabali.invalid, so name the domain's
+    # alias there: a literal, never $host, which the request chooses.
+    proxy_set_header X-Forwarded-Host mail.{{.DomainName}}.jabali.invalid;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Accept-Encoding "";
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+  }
+
   location / {
     proxy_pass http://jabali_bulwark/;
     proxy_set_header Host $host;

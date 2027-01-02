@@ -30,24 +30,28 @@ func fitRows(owner, prefix string, n int) []repository.WebmailBrandingRow {
 // goes and the other two stay.
 func TestFitAgentDomains_LargestAccountFirstUntilItFits(t *testing.T) {
 	var rows []repository.WebmailBrandingRow
-	rows = append(rows, fitRows("large", "l", 40)...)
-	rows = append(rows, fitRows("medium", "m", 30)...)
-	rows = append(rows, fitRows("small", "s", 5)...)
+	rows = append(rows, fitRows("large", "l", 20)...)
+	rows = append(rows, fitRows("medium", "m", 14)...)
+	rows = append(rows, fitRows("small", "s", 3)...)
 	if agentwire.WebmailBrandingLineSize(AgentDomains(rows)) <= agentwire.WebmailBrandingEnvBudget {
 		t.Fatal("setup: the rows fit")
 	}
 	domains, dropped := FitAgentDomains(rows)
-	if len(dropped) != 1 || dropped[0].UserID != "large" || dropped[0].Domains != 40 {
+	if len(dropped) != 1 || dropped[0].UserID != "large" || dropped[0].Domains != 20 {
 		t.Fatalf("dropped = %+v, want only the large account", dropped)
 	}
-	if len(domains) != 35 {
-		t.Fatalf("kept %d entries, want 35", len(domains))
+	// The line that is sent still binds the alias of a domain without an entry.
+	if line, err := agentwire.WebmailBrandingEnvLine(domains); err != nil || !strings.Contains(line, `{\"host\":\"*.jabali.invalid\",\"loginServerId\":\"jabali\"}`) {
+		t.Fatalf("no wildcard entry once an account is left out (%v)", err)
+	}
+	if len(domains) != 17 {
+		t.Fatalf("kept %d entries, want 17", len(domains))
 	}
 	if agentwire.WebmailBrandingLineSize(domains) > agentwire.WebmailBrandingEnvBudget {
 		t.Fatal("what is kept is still over the budget")
 	}
 	// Fitting rows are untouched.
-	if d, dr := FitAgentDomains(rows[70:]); len(d) != 5 || len(dr) != 0 {
+	if d, dr := FitAgentDomains(rows[34:]); len(d) != 3 || len(dr) != 0 {
 		t.Fatalf("fitting rows: %d kept, %v dropped", len(d), dr)
 	}
 }

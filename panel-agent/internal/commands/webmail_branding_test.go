@@ -90,21 +90,22 @@ func TestRenderWebmailBrandingEnv(t *testing.T) {
 	}
 	d := testBrandingDomain()
 	want := map[string]string{
-		"host": d.Host, "appName": d.AppName, "loginCompanyName": d.CompanyName, "loginWebsiteUrl": d.WebsiteURL,
+		"host": d.Host, "loginServerId": "jabali", "appName": d.AppName, "loginCompanyName": d.CompanyName, "loginWebsiteUrl": d.WebsiteURL,
 		"loginLogoLightUrl": testPicture, "loginLogoDarkUrl": testPicture, "appLogoLightUrl": testPicture, "appLogoDarkUrl": testPicture,
 	}
-	if len(entries) != 1 || len(entries[0]) != len(want) {
-		t.Fatalf("entries = %v, want %v", entries, want)
+	// The wildcard, the domain's host, and its alias for /api/config.
+	if len(entries) != 3 || len(entries[1]) != len(want) {
+		t.Fatalf("entries = %v, want the second to be %v", entries, want)
 	}
 	for k, w := range want {
-		if entries[0][k] != w {
-			t.Errorf("%s = %q, want %q", k, entries[0][k], w)
+		if entries[1][k] != w {
+			t.Errorf("%s = %q, want %q", k, entries[1][k], w)
 		}
 	}
 
 	empty, _ := renderWebmailBrandingEnv("Jabali Mail", "host", "", "", nil)
-	if envValues(t, empty)["DOMAIN_BRANDING"] != "[]" {
-		t.Fatalf("no domains: DOMAIN_BRANDING = %q, want []", envValues(t, empty)["DOMAIN_BRANDING"])
+	if got, want := envValues(t, empty)["DOMAIN_BRANDING"], `[{"host":"*.jabali.invalid","loginServerId":"jabali"}]`; got != want {
+		t.Fatalf("no domains: DOMAIN_BRANDING = %q, want %q", got, want)
 	}
 }
 
@@ -168,11 +169,16 @@ func TestWebmailBrandingApply_RestartsOnlyOnChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply(p)
+	// Only root reads it. One left readable by everyone is corrected even when
+	// its content is current.
+	if err := os.Chmod(webmailBrandingEnvFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	apply(p)
 	if len(restarts) != 1 || strings.Join(restarts[0], " ") != "try-restart jabali-webmail.service" {
 		t.Fatalf("restarts = %v, want one try-restart", restarts)
 	}
-	if fi, err := os.Stat(webmailBrandingEnvFile); err != nil || fi.Mode().Perm() != 0o644 {
+	if fi, err := os.Stat(webmailBrandingEnvFile); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("env file = %v, %v", fi, err)
 	}
 
@@ -343,8 +349,11 @@ func brandingDomainsOfSize(t *testing.T, size int) []webmailDomainBranding {
 		ds = append(ds, big(i))
 	}
 	// One more entry, padded one byte at a time up to the size.
+	// Its alias is over the longest host name, so it is rendered once and a
+	// byte of padding is a byte of the line.
+	label := strings.Repeat("h", 59)
 	pad := webmailDomainBranding{
-		Host: "mail.pad.example.com", AppName: "a", CompanyName: "a",
+		Host: "mail." + label + "." + label + "." + label + "." + label, AppName: "a", CompanyName: "a",
 		WebsiteURL: "https://p.example/a", PrivacyURL: "https://p.example/a", ImprintURL: "https://p.example/a",
 	}
 	fields := []*string{&pad.AppName, &pad.CompanyName, &pad.WebsiteURL, &pad.PrivacyURL, &pad.ImprintURL}
