@@ -1364,6 +1364,10 @@
     "promote": "Promote",
     "this_enforces_the_egress_firewall_for_those": "This enforces the egress firewall for those users on the next reconcile tick."
   },
+  "serverstatuspage": {
+    "demo_hidden_title": "Host details are hidden on the public demo",
+    "demo_hidden_body": "System information, resource meters, disks, network, processes, per-user usage and host alerts are not shown here. Services and queues are live."
+  },
   "speedtestcard": {
     "jitter": "Jitter"
   },

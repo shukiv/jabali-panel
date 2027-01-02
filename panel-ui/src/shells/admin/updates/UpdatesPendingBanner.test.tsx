@@ -9,7 +9,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UpdatesPendingBanner } from "./UpdatesPendingBanner";
 
@@ -44,6 +44,17 @@ describe("UpdatesPendingBanner (JAB-221)", () => {
     mockState.mockReset();
     mockAuto.mockReset();
     mockAuto.mockReturnValue({ data: { jabali_enabled: false, jabali_time: "04:30" } });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("says nothing on the public demo, however far behind", () => {
+    vi.stubEnv("VITE_DEMO", "1");
+    mockState.mockReturnValue(ok(7));
+    const { container } = renderBanner();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("says nothing when the box is up to date", () => {
