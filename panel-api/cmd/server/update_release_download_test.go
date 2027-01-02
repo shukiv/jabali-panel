@@ -102,6 +102,30 @@ func TestDownloadToGivesUpAfterThreeTries(t *testing.T) {
 	wantRequests(t, requests, 3)
 }
 
+// The connection fails before any response, as a TLS handshake timeout does:
+// the error comes from the client's Do, not from a status.
+func TestDownloadToRetriesFailedConnection(t *testing.T) {
+	setDownloadRetryWaits(t, 0, 0)
+	url, requests := serveDownload(t, func(n int32, w http.ResponseWriter, _ *http.Request) {
+		if n > 1 {
+			_, _ = w.Write([]byte("release"))
+			return
+		}
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		_ = conn.Close()
+	})
+	dst := filepath.Join(t.TempDir(), "out")
+	if err := downloadTo(context.Background(), url, dst, 10*time.Second); err != nil {
+		t.Fatalf("downloadTo: %v", err)
+	}
+	wantFile(t, dst, "release")
+	wantRequests(t, requests, 2)
+}
+
 func TestDownloadToRetriesDroppedConnection(t *testing.T) {
 	setDownloadRetryWaits(t, 0, 0)
 	url, requests := serveDownload(t, func(n int32, w http.ResponseWriter, _ *http.Request) {
