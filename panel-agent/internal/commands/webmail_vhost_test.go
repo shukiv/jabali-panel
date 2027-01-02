@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -817,5 +818,84 @@ func TestWebmailVhostApply_MailboxPasswordPage(t *testing.T) {
 		if !strings.Contains(block, w) {
 			t.Errorf("mailbox password location lacks %q:\n%s", w, block)
 		}
+	}
+}
+
+// Bulwark's /api/config gives a host that is not bound to a sign-in server the
+// whole server list, so every vhost that reaches Bulwark names the domain's
+// alias there, which the branding always binds. The name is a literal, and
+// proxy_pass keeps the path: a bare "/" would drop it and webmail would get no
+// settings. location / keeps $host, which Bulwark's same-origin check reads.
+func TestMailVhost_APIConfigNamesTheBoundAlias(t *testing.T) {
+	tmpl, err := os.ReadFile(filepath.Join(repoRootT(t), "install", "nginx", "jabali-mail-vhost.conf.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(domain, extra string) string {
+		return strings.NewReplacer("${DOMAIN}", domain, "${EXTRA_SERVER_NAMES}", extra).Replace(string(tmpl))
+	}
+	agent := func(p webmailVhostApplyParams) string {
+		t.Helper()
+		s, err := applyMailVhost(t, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	primary := mailVhostParams("mx.example.net")
+	primary.PanelHostname, primary.IsPanelPrimary = "mx.example.net", true
+	primary.PanelMailHostname, primary.ExtraServerNames = "post.example.net", []string{"post.example.net"}
+	noWebmail := mailVhostParams("example.com")
+	noWebmail.NoWebmail = true
+
+	for name, tc := range map[string]struct{ conf, domain string }{
+		"agent, domain":            {agent(mailVhostParams("example.com")), "example.com"},
+		"agent, panel-primary":     {agent(primary), "mx.example.net"},
+		"agent, no webmail":        {agent(noWebmail), ""},
+		"reference, domain":        {install("example.com", ""), "example.com"},
+		"reference, panel-primary": {install("mx.example.net", "post.example.net"), "mx.example.net"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.domain == "" {
+				if strings.Contains(tc.conf, "jabali_bulwark") || strings.Contains(tc.conf, "api-config-bound") {
+					t.Fatalf("a vhost without webmail reaches Bulwark:\n%s", tc.conf)
+				}
+				return
+			}
+			if n := strings.Count(tc.conf, "    # jabali: api-config-bound v1\n"); n != 1 {
+				t.Errorf("%d marker lines, want 1", n)
+			}
+			directives := func(head string) []string {
+				t.Helper()
+				block, _, ok := strings.Cut(locationBlock(t, tc.conf, head), "\n  }")
+				if !ok {
+					t.Fatalf("unterminated location %q", head)
+				}
+				var out []string
+				for _, l := range strings.Split(block, "\n")[1:] {
+					if l = strings.TrimSpace(l); l != "" {
+						out = append(out, l)
+					}
+				}
+				return out
+			}
+			root, config := directives("/ {\n    proxy_pass http://jabali_bulwark/;"), directives("^~ /api/config {")
+			if !slices.Contains(root, "proxy_set_header X-Forwarded-Host $host;") || !slices.Contains(root, `proxy_set_header Accept-Encoding "";`) {
+				t.Errorf("location / = %q", root)
+			}
+			// The same settings as location /, except these two lines.
+			want := slices.Clone(root)
+			for i, l := range want {
+				switch l {
+				case "proxy_pass http://jabali_bulwark/;":
+					want[i] = "proxy_pass http://jabali_bulwark/api/config;"
+				case "proxy_set_header X-Forwarded-Host $host;":
+					want[i] = "proxy_set_header X-Forwarded-Host mail." + tc.domain + ".jabali.invalid;"
+				}
+			}
+			if !slices.Equal(config, want) {
+				t.Errorf("location ^~ /api/config =\n%q\nwant\n%q", config, want)
+			}
+		})
 	}
 }

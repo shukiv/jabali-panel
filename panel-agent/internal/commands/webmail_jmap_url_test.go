@@ -27,8 +27,9 @@ func wireJMAPEnv(t *testing.T, content *string) (string, *int, *error) {
 			t.Fatal(err)
 		}
 	}
-	origFile, origCtl := webmailJMAPEnvFile, runSystemctl
+	origFile, origBranding, origCtl := webmailJMAPEnvFile, webmailBrandingEnvFile, runSystemctl
 	webmailJMAPEnvFile = path
+	webmailBrandingEnvFile = filepath.Join(filepath.Dir(path), "bulwark-branding.env")
 	restarts := 0
 	var restartErr error
 	runSystemctl = func(_ context.Context, args ...string) ([]byte, error) {
@@ -39,7 +40,7 @@ func wireJMAPEnv(t *testing.T, content *string) (string, *int, *error) {
 		t.Errorf("unexpected systemctl %v", args)
 		return nil, nil
 	}
-	t.Cleanup(func() { webmailJMAPEnvFile, runSystemctl = origFile, origCtl })
+	t.Cleanup(func() { webmailJMAPEnvFile, webmailBrandingEnvFile, runSystemctl = origFile, origBranding, origCtl })
 	return path, &restarts, &restartErr
 }
 

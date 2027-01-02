@@ -54,8 +54,9 @@ func TestWebmailBrandingLineSize_IsTheRenderedLineLength(t *testing.T) {
 			t.Fatalf("%s: line %q is not one DOMAIN_BRANDING=value line", name, line)
 		}
 		var back []map[string]any
-		if err := json.Unmarshal([]byte(unquoteSystemd(t, val)), &back); err != nil || len(back) != len(ds) {
-			t.Errorf("%s: value does not read back as %d entries: %v", name, len(ds), err)
+		// The wildcard, and each domain's host and its alias.
+		if err := json.Unmarshal([]byte(unquoteSystemd(t, val)), &back); err != nil || len(back) != 1+2*len(ds) {
+			t.Errorf("%s: value does not read back as %d entries: %v", name, 1+2*len(ds), err)
 		}
 	}
 	// The escapes are what make a line longer than its JSON.

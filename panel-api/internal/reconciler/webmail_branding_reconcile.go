@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/webmailbranding"
@@ -30,6 +31,11 @@ func (r *Reconciler) WithWebmailBranding(repo repository.DomainWebmailBrandingRe
 // owner's package has webmail branding). The agent writes them to webmail's
 // branding environment file and restarts webmail only when that changed.
 //
+// It also sends every domain's webmail address (mail_hosts), which the agent
+// has Bulwark trust on a server without a public IPv4 address. The panel mail
+// hostname is not sent, but it is in the fingerprint: a switchover removes the
+// server list from that file (webmail.jmap_url.apply), and this writes it again.
+//
 // It is the only sender: every call carries the whole branding, so many
 // saves cost one webmail restart. It sends at most once in
 // webmailBrandingMinInterval. A save runs it at once (WebmailBrandingSoon);
@@ -41,13 +47,14 @@ func (r *Reconciler) reconcileWebmailBranding(ctx context.Context) {
 	if r.agent == nil || r.serverSettings == nil || r.webmailBranding == nil {
 		return
 	}
-	brandText := ""
+	brandText, mailHostname := "", ""
 	var logos []any
 	s, err := r.settingsGet(ctx)
 	switch {
 	case err == nil && s != nil:
 		// Saving it only trims it; the agent refuses a control character.
 		brandText = agentwire.CleanWebmailBrandingText(s.PanelBrandText)
+		mailHostname = models.EffectiveMailHostname(s.MailHostname, s.Hostname)
 		// The agent reads the logo files itself; their size and time make
 		// a new upload a change.
 		for _, p := range []string{s.LogoLightPath, s.LogoDarkPath} {
@@ -61,6 +68,13 @@ func (r *Reconciler) reconcileWebmailBranding(ctx context.Context) {
 	rows, err := r.webmailBranding.ListAll(ctx)
 	if err != nil {
 		r.log.Warn("reconcile webmail branding: list", "err", err)
+		return
+	}
+	// A failed lookup sends nothing: hosts that come and go with it would each
+	// time restart webmail.
+	mailHosts, err := r.webmailMailHosts(ctx, s)
+	if err != nil {
+		r.log.Warn("reconcile webmail branding: list webmail domains", "err", err)
 		return
 	}
 	dir := r.webmailBrandingDir
@@ -81,8 +95,9 @@ func (r *Reconciler) reconcileWebmailBranding(ctx context.Context) {
 	params := map[string]any{
 		"brand_text": brandText,
 		"domains":    domains,
+		"mail_hosts": mailHosts,
 	}
-	key := fingerprint(map[string]any{"params": params, "logos": logos})
+	key := fingerprint(map[string]any{"params": params, "logos": logos, "mail_hostname": mailHostname})
 	r.webmailBrandingMu.Lock()
 	defer r.webmailBrandingMu.Unlock()
 	defer func() { r.syncWebmailBrandingNotices(ctx, dropped) }()

@@ -2,9 +2,11 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -420,4 +422,97 @@ func TestReconcileWebmailBranding_AgentRefusalNoticedOnce(t *testing.T) {
 	if len(r.webmailBrandingNoticed) != 0 {
 		t.Fatalf("the notice stayed after a send was taken: %v", r.webmailBrandingNoticed)
 	}
+}
+
+// mailHostsFixture is brandingFixture with webmail on, a panel hostname and
+// two domains besides the ones a case adds.
+func mailHostsFixture(t *testing.T) (*Reconciler, *fakeAgent, *fakeDomainRepo, *models.ServerSettings) {
+	t.Helper()
+	r, ag, _, _, _ := brandingFixture(t)
+	s := r.serverSettings.(*fakeServerSettingsRepo).settings
+	s.WebmailEnabled, s.Hostname = true, "panel.example"
+	dr := newFakeDomainRepo()
+	for _, name := range []string{"b.example", "A.example"} {
+		dr.domains[name] = webmailDomain(name)
+	}
+	r.domains = dr
+	return r, ag, dr, s
+}
+
+func webmailDomain(name string) *models.Domain {
+	return &models.Domain{ID: name, Name: name, UserID: "u1", OwnershipState: verifiedOwnership, EmailEnabled: true, WebmailEnabled: true}
+}
+
+func sentMailHosts(t *testing.T, ag *fakeAgent) []string {
+	t.Helper()
+	ag.mu.Lock()
+	defer ag.mu.Unlock()
+	for i := len(ag.calls) - 1; i >= 0; i-- {
+		if ag.calls[i].method == "webmail.branding.apply" {
+			return ag.calls[i].params.(map[string]any)["mail_hosts"].([]string)
+		}
+	}
+	t.Fatal("webmail.branding.apply was not called")
+	return nil
+}
+
+// The agent gets the webmail address of every domain whose mail vhost serves
+// webmail, and of no other.
+func TestReconcileWebmailBranding_SendsTheWebmailHosts(t *testing.T) {
+	r, ag, dr, s := mailHostsFixture(t)
+	pkg := "off"
+	r.users.(*fakeUserRepo).users["u2"] = &models.User{ID: "u2", PackageID: &pkg}
+	r.packages = &webmailGatePkgRepo{pkgs: []models.HostingPackage{{ID: pkg, WebmailEnabled: false}}}
+	for name, change := range map[string]func(d *models.Domain){
+		"no-mail.example":    func(d *models.Domain) { d.EmailEnabled = false },
+		"no-webmail.example": func(d *models.Domain) { d.WebmailEnabled = false },
+		"unproven.example": func(d *models.Domain) {
+			d.OwnershipState = models.OwnershipState{OwnershipStatus: models.OwnershipPending}
+		},
+		"package.example":    func(d *models.Domain) { d.UserID = "u2" },
+		"old_import.example": func(*models.Domain) {}, // the agent would refuse the whole call
+	} {
+		dr.domains[name] = webmailDomain(name)
+		change(dr.domains[name])
+	}
+	pass := brandingPass{r}
+	pass.run()
+	if got, want := sentMailHosts(t, ag), []string{"mail.a.example", "mail.b.example"}; !slices.Equal(got, want) {
+		t.Fatalf("mail_hosts = %v, want %v", got, want)
+	}
+
+	s.WebmailEnabled = false
+	pass.runAfterInterval()
+	if got := sentMailHosts(t, ag); len(got) != 0 {
+		t.Fatalf("webmail off server-wide: mail_hosts = %v, want none", got)
+	}
+}
+
+// A domain added or removed, or another mail hostname, sends the branding
+// again; a pass with nothing changed doesn't, and neither does a failed
+// lookup, which would take hosts out or put them in for one pass.
+func TestReconcileWebmailBranding_MailHostChangesAreSent(t *testing.T) {
+	r, ag, dr, s := mailHostsFixture(t)
+	pass := brandingPass{r}
+	sends := func(what string, want int) {
+		t.Helper()
+		before := countAgentCalls(ag, "webmail.branding.apply")
+		pass.runAfterInterval()
+		if n := countAgentCalls(ag, "webmail.branding.apply") - before; n != want {
+			t.Errorf("%s: sent %d times, want %d", what, n, want)
+		}
+	}
+	sends("first pass", 1)
+	sends("nothing changed", 0)
+	dr.domains["c.example"] = webmailDomain("c.example")
+	sends("domain added", 1)
+	delete(dr.domains, "c.example")
+	sends("domain removed", 1)
+	moved := "mx.example.net"
+	s.MailHostname = &moved
+	sends("mail hostname changed", 1)
+	sends("nothing changed again", 0)
+	r.packages = &webmailGatePkgRepo{listErr: errors.New("db gone")}
+	dr.domains["d.example"] = webmailDomain("d.example")
+	sends("failed lookup", 0)
 }
