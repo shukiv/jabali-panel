@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/cronvalidate"
@@ -297,13 +298,19 @@ func installCron(ctx context.Context, p cronApplyParams, serviceContent string, 
 	}, nil
 }
 
+// systemd lets user@.service take 2 minutes to stop, longer than the panel
+// gives the whole call.
+var legacyUserManagerStopTimeout = 10 * time.Second
+
 // The running user manager keeps the deleted timer in memory.
 func stopLegacyUserManager(ctx context.Context, u *user.User) {
 	uid, err := strconv.Atoi(u.Uid)
 	if err != nil || uid < 1000 {
 		return
 	}
-	if out, err := execCommandContext(ctx, "systemctl", "stop", fmt.Sprintf("user@%d.service", uid)).CombinedOutput(); err != nil {
+	stopCtx, cancel := context.WithTimeout(ctx, legacyUserManagerStopTimeout)
+	defer cancel()
+	if out, err := execCommandContext(stopCtx, "systemctl", "stop", fmt.Sprintf("user@%d.service", uid)).CombinedOutput(); err != nil {
 		slog.WarnContext(ctx, "stop legacy user manager failed", "username", u.Username, "uid", uid, "err", err, "output", string(out))
 	}
 }

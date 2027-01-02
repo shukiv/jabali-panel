@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -231,6 +232,52 @@ func TestCronApply_EnablesSystemTimerWhenLegacyManagerStopFails(t *testing.T) {
 	calls := env.systemctlCalls()
 	if !slices.Contains(calls, stop) || !slices.Contains(calls, "enable --now jabali-cron-"+cronTestJob+".timer") {
 		t.Errorf("systemctl calls = %q, want a stop attempt and system timer enable", calls)
+	}
+}
+
+func TestCronApply_SlowLegacyManagerStopStillEnablesSystemTimer(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+
+	prevTimeout, record := legacyUserManagerStopTimeout, execCommandContext
+	t.Cleanup(func() { legacyUserManagerStopTimeout, execCommandContext = prevTimeout, record })
+	legacyUserManagerStopTimeout = 200 * time.Millisecond
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "systemctl" && strings.Join(args, " ") == stop {
+			env.calls = append(env.calls, append([]string{name}, args...))
+			return exec.CommandContext(ctx, "sleep", "5")
+		}
+		return record(ctx, name, args...)
+	}
+
+	params, err := json.Marshal(cronApplyParams{
+		Username: "alice", JobID: cronTestJob, Name: "Daily", Schedule: "0 1 * * *", Command: "php /home/alice/task.php",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err = cronApplyHandler(ctx, params)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("cron.apply failed after %s: %v", elapsed, err)
+	}
+	if elapsed >= 2*time.Second {
+		t.Errorf("cron.apply took %s, want under 2s", elapsed)
+	}
+
+	calls := env.systemctlCalls()
+	stopIndex := slices.Index(calls, stop)
+	if stopIndex < 0 {
+		t.Fatalf("systemctl calls = %q, missing %q", calls, stop)
+	}
+	for _, want := range []string{"daemon-reload", "enable --now jabali-cron-" + cronTestJob + ".timer"} {
+		if slices.Index(calls, want) <= stopIndex {
+			t.Errorf("systemctl calls = %q, want %q after the stop", calls, want)
+		}
 	}
 }
 
