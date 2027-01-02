@@ -9,7 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 )
@@ -103,7 +106,9 @@ func mailDomainPurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 	}
 	var res mailDomainPurgeResult
 	var accountsLeft, listsLeft, signaturesLeft int
-	var domainKept, keysKept bool
+	var keysKept bool
+	var aliasAccountsLeft []string
+	var aliasErr, domainErr error
 	if targetID != "" {
 		pending, unreadable := domainPurgeIDs(ctx, "x:Account", targetID)
 		destroyed, survivors := destroyAccountsInPasses(ctx, pending)
@@ -121,8 +126,10 @@ func mailDomainPurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 		}
 
 		if p.RemoveDomain {
-			res.DestroyedDkim, signaturesLeft, res.DomainRemoved = removeRegistryDomain(ctx, targetID)
-			domainKept = !res.DomainRemoved
+			res.DestroyedDkim, signaturesLeft = purgeDomainSignatures(ctx, targetID)
+			_, aliasAccountsLeft, aliasErr = removeForeignAliases(ctx, targetID)
+			domainErr = destroyPurgeDomain(ctx, targetID)
+			res.DomainRemoved = domainErr == nil
 		}
 	}
 
@@ -134,18 +141,28 @@ func mailDomainPurgeHandler(ctx context.Context, params json.RawMessage) (any, e
 			keysKept = domainKeyFilesRemain(p.Domain)
 		}
 	}
-	if accountsLeft != 0 || listsLeft != 0 || signaturesLeft != 0 || domainKept || keysKept {
+	if accountsLeft != 0 || listsLeft != 0 || signaturesLeft != 0 || domainErr != nil || keysKept || aliasErr != nil {
 		parts := []string{purgeCount(accountsLeft, "account"), purgeCount(listsLeft, "mailing list")}
 		if p.RemoveDomain {
 			parts = append(parts, purgeCount(signaturesLeft, "DKIM signature"))
-			if domainKept {
-				parts = append(parts, "registry domain kept")
+			if len(aliasAccountsLeft) != 0 {
+				parts = append(parts, fmt.Sprintf("%s with remaining foreign aliases (%s)",
+					purgeCount(len(aliasAccountsLeft), "account"), strings.Join(aliasAccountsLeft, ", ")))
+			}
+			if domainErr != nil {
+				parts = append(parts, fmt.Sprintf("registry domain kept (%v)", domainErr))
+			} else if aliasErr != nil {
+				parts = append(parts, "registry domain removed")
 			}
 			if keysKept {
 				parts = append(parts, "key files kept")
 			}
 		}
-		return res, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "purge incomplete: " + strings.Join(parts, ", ")}
+		message := "purge incomplete: " + strings.Join(parts, ", ")
+		if aliasErr != nil {
+			message += ": " + aliasErr.Error()
+		}
+		return res, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: message}
 	}
 	return res, nil
 }
@@ -192,8 +209,8 @@ func domainKeyFilesRemain(domain string) bool {
 // classified may belong to the target domain. A negative count means the
 // query failed before we knew how many entries to read.
 func domainPurgeIDs(ctx context.Context, object, domainID string) ([]string, int) {
-	var q jmapQueryResult
-	if err := jmapCall(ctx, object+"/query", map[string]any{"limit": 100000, "calculateTotal": true}, &q); err != nil {
+	q, err := queryPurgeEntries(ctx, object)
+	if err != nil {
 		return nil, -1
 	}
 	// The query may return fewer IDs than the total number of objects.
@@ -201,10 +218,8 @@ func domainPurgeIDs(ctx context.Context, object, domainID string) ([]string, int
 	if len(q.IDs) == 0 {
 		return nil, total
 	}
-	var got jmapGetResult
-	if err := jmapCall(ctx, object+"/get", map[string]any{
-		"ids": q.IDs, "properties": []string{"id", "domainId"},
-	}, &got); err != nil {
+	got, err := getPurgeEntries(ctx, object, q.IDs, "id", "domainId")
+	if err != nil {
 		return nil, total
 	}
 
@@ -231,6 +246,18 @@ func domainPurgeIDs(ctx context.Context, object, domainID string) ([]string, int
 	// A malformed row also counts as an unread query ID. Missing rows,
 	// including those reported under notFound, remain in unread.
 	return pending, total - len(q.IDs) + max(len(unread), malformed)
+}
+
+func queryPurgeEntries(ctx context.Context, object string) (jmapQueryResult, error) {
+	var q jmapQueryResult
+	err := jmapCall(ctx, object+"/query", map[string]any{"limit": 100000, "calculateTotal": true}, &q)
+	return q, err
+}
+
+func getPurgeEntries(ctx context.Context, object string, ids []string, properties ...string) (jmapGetResult, error) {
+	var got jmapGetResult
+	err := jmapCall(ctx, object+"/get", map[string]any{"ids": ids, "properties": properties}, &got)
+	return got, err
 }
 
 func purgeEntry(raw json.RawMessage) (id, domainID string, ok bool) {
@@ -299,28 +326,243 @@ func destroyPurgeEntries(ctx context.Context, object string, ids []string) (int,
 	return count, survivors
 }
 
-// removeRegistryDomain attempts signature cleanup before requesting domain
-// removal. The registry enforces links from surviving objects to the domain.
-func removeRegistryDomain(ctx context.Context, domainID string) (destroyed, signaturesLeft int, removed bool) {
+func purgeDomainSignatures(ctx context.Context, domainID string) (int, int) {
 	var got jmapGetResult
 	if err := jmapCall(ctx, "x:DkimSignature/get", map[string]any{}, &got); err != nil {
-		signaturesLeft = -1
-	} else {
-		var sigs []string
-		signaturesLeft = len(got.NotFound)
-		for _, raw := range got.List {
-			id, domain, ok := purgeEntry(raw)
-			if !ok {
-				signaturesLeft++
-			} else if domain == domainID {
-				sigs = append(sigs, id)
-			}
-		}
-		var survivors []string
-		destroyed, survivors = destroyPurgeEntries(ctx, "x:DkimSignature", sigs)
-		signaturesLeft += len(survivors)
+		return 0, -1
 	}
-	return destroyed, signaturesLeft, purgeEntryGone(ctx, "x:Domain", domainID)
+	var sigs []string
+	unreadable := len(got.NotFound)
+	for _, raw := range got.List {
+		id, domain, ok := purgeEntry(raw)
+		if !ok {
+			unreadable++
+		} else if domain == domainID {
+			sigs = append(sigs, id)
+		}
+	}
+	destroyed, survivors := destroyPurgeEntries(ctx, "x:DkimSignature", sigs)
+	return destroyed, unreadable + len(survivors)
+}
+
+type purgeAlias struct {
+	Name     string `json:"name"`
+	DomainID string `json:"domainId"`
+}
+
+type purgeAliasAccount struct {
+	ID      string                `json:"id"`
+	Aliases map[string]purgeAlias `json:"aliases"`
+}
+
+func parsePurgeAliasAccount(raw json.RawMessage) (purgeAliasAccount, bool) {
+	var account purgeAliasAccount
+	if err := json.Unmarshal(raw, &account); err != nil || account.ID == "" || account.Aliases == nil {
+		return account, false
+	}
+	for _, alias := range account.Aliases {
+		if alias.Name == "" || alias.DomainID == "" {
+			return account, false
+		}
+	}
+	return account, true
+}
+
+// Alias positions belong to the latest account read. This lock spans the
+// read, patch and verification, including when several purges share an account.
+var purgeAliasMu sync.Mutex
+var purgeAliasKey = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
+
+func removeForeignAliases(ctx context.Context, domainID string) (removed int, left []string, err error) {
+	q, err := queryPurgeEntries(ctx, "x:Account")
+	if err != nil {
+		return 0, nil, fmt.Errorf("query accounts for foreign aliases: %w", err)
+	}
+	var got jmapGetResult
+	if len(q.IDs) != 0 {
+		got, err = getPurgeEntries(ctx, "x:Account", q.IDs, "id", "aliases")
+		if err != nil {
+			return 0, nil, fmt.Errorf("read accounts for foreign aliases: %w", err)
+		}
+	}
+	unread := make(map[string]struct{}, len(q.IDs))
+	for _, id := range q.IDs {
+		unread[id] = struct{}{}
+	}
+	var failures []error
+	malformed := 0
+	for _, raw := range got.List {
+		account, ok := parsePurgeAliasAccount(raw)
+		if !ok {
+			malformed++
+			continue
+		}
+		if _, expected := unread[account.ID]; !expected {
+			continue
+		}
+		delete(unread, account.ID)
+		if _, found := account.aliasKey(domainID); !found {
+			continue
+		}
+		count, remaining, err := removeAccountPurgeAliases(ctx, account.ID, domainID)
+		removed += count
+		if remaining {
+			left = append(left, account.ID)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("account %s: %w", account.ID, err))
+		}
+	}
+	if n := max(int(q.Total)-len(q.IDs), 0) + max(len(unread), malformed); n != 0 {
+		failures = append(failures, fmt.Errorf("could not check %s for foreign aliases", purgeCount(n, "account")))
+	}
+	return removed, left, errors.Join(failures...)
+}
+
+func (a purgeAliasAccount) aliasKey(domainID string) (string, bool) {
+	var key string
+	found := false
+	for k, alias := range a.Aliases {
+		if alias.DomainID == domainID && (!found || k < key) {
+			key, found = k, true
+		}
+	}
+	return key, found
+}
+
+func readAccountPurgeAliases(ctx context.Context, id string) (purgeAliasAccount, error) {
+	got, err := getPurgeEntries(ctx, "x:Account", []string{id}, "id", "aliases")
+	if err != nil {
+		return purgeAliasAccount{}, fmt.Errorf("read aliases: %w", err)
+	}
+	if len(got.List) == 1 && len(got.NotFound) == 0 {
+		if account, ok := parsePurgeAliasAccount(got.List[0]); ok && account.ID == id {
+			return account, nil
+		}
+	}
+	return purgeAliasAccount{}, errors.New("could not read aliases")
+}
+
+func removeAccountPurgeAliases(ctx context.Context, id, domainID string) (removed int, left bool, err error) {
+	purgeAliasMu.Lock()
+	defer purgeAliasMu.Unlock()
+
+	before, err := readAccountPurgeAliases(ctx, id)
+	if err != nil {
+		return 0, true, err
+	}
+	// Readbacks also supply the fresh positions for the next patch. A fixed
+	// budget bounds the operation if another process keeps adding aliases.
+	for range len(before.Aliases) {
+		key, found := before.aliasKey(domainID)
+		if !found {
+			return removed, false, nil
+		}
+		if !purgeAliasKey.MatchString(key) {
+			return removed, true, errors.New("invalid foreign alias key")
+		}
+		var result jmapSetResult
+		patchErr := jmapCall(ctx, "x:Account/set", map[string]any{
+			"update": map[string]any{id: map[string]any{"aliases/" + key: nil}},
+		}, &result)
+
+		// The registry set path in Stalwart 1.4.0 ignores ifInState.
+		// A change from another process can shift the key even while our lock
+		// is held. Compare alias identities, not their positions.
+		after, err := readAccountPurgeAliases(ctx, id)
+		if err != nil {
+			return removed, true, fmt.Errorf("verify alias patch: %w", err)
+		}
+		_, left = after.aliasKey(domainID)
+		intendedGone, lost := verifyPurgeAliasPatch(before, after, before.Aliases[key])
+		if len(lost) != 0 {
+			var addresses []string
+			for _, alias := range lost {
+				addresses = append(addresses, purgeAliasAddress(ctx, alias))
+			}
+			slices.Sort(addresses)
+			message := fmt.Sprintf("unexpected aliases missing after patch: %s", strings.Join(addresses, ", "))
+			slog.Error(message, "account", id)
+			return removed, left, errors.New(message)
+		}
+		if patchErr != nil {
+			return removed, left, fmt.Errorf("patch alias: %w", patchErr)
+		}
+		if _, refused := result.NotUpdated[id]; refused {
+			return removed, left, errors.New("foreign alias patch refused")
+		}
+		if _, updated := result.Updated[id]; !updated || !intendedGone {
+			return removed, left, errors.New("foreign alias patch did not confirm removal")
+		}
+		removed++
+		before = after
+	}
+	if _, found := before.aliasKey(domainID); found {
+		return removed, true, errors.New("foreign aliases still present after cleanup")
+	}
+	return removed, false, nil
+}
+
+// Compare by identity as Stalwart renumbers positions after removal. Count
+// occurrences so a second removal of the intended identity is detected too.
+func verifyPurgeAliasPatch(before, after purgeAliasAccount, intended purgeAlias) (bool, []purgeAlias) {
+	remaining := make(map[purgeAlias]int, len(after.Aliases))
+	for _, alias := range after.Aliases {
+		remaining[alias]++
+	}
+	var lost []purgeAlias
+	for _, alias := range before.Aliases {
+		remaining[alias]--
+		if remaining[alias] < 0 && (alias != intended || remaining[alias] < -1) {
+			lost = append(lost, alias)
+		}
+	}
+	return remaining[intended] == -1, lost
+}
+
+func purgeAliasAddress(ctx context.Context, alias purgeAlias) string {
+	got, err := getPurgeEntries(ctx, "x:Domain", []string{alias.DomainID}, "id", "name")
+	if err == nil && len(got.List) == 1 {
+		var domain struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(got.List[0], &domain) == nil && domain.ID == alias.DomainID && domain.Name != "" {
+			return alias.Name + "@" + domain.Name
+		}
+	}
+	return alias.Name + "@" + alias.DomainID + " (domain ID)"
+}
+
+func destroyPurgeDomain(ctx context.Context, domainID string) error {
+	var result jmapSetResult
+	if err := jmapCall(ctx, "x:Domain/set", map[string]any{"destroy": []string{domainID}}, &result); err != nil {
+		return fmt.Errorf("destroy request failed: %w", err)
+	}
+	if slices.Contains(result.Destroyed, domainID) {
+		return nil
+	}
+	var reason struct {
+		Type          string `json:"type"`
+		LinkedObjects []struct {
+			Object string `json:"object"`
+			ID     string `json:"id"`
+		} `json:"linkedObjects"`
+	}
+	if json.Unmarshal(result.NotDestroyed[domainID], &reason) != nil || reason.Type == "" {
+		return errors.New("destroy not confirmed")
+	}
+	if reason.Type == "notFound" {
+		return nil
+	}
+	var links []string
+	for _, obj := range reason.LinkedObjects {
+		links = append(links, obj.Object+" "+obj.ID)
+	}
+	if len(links) != 0 {
+		return fmt.Errorf("%s: %s", reason.Type, strings.Join(links, ", "))
+	}
+	return errors.New(reason.Type)
 }
 
 func init() {

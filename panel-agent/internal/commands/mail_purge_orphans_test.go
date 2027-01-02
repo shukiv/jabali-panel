@@ -118,7 +118,7 @@ func TestMailDomainPurge_ReportsRemainingAccounts(t *testing.T) {
 		removeDomain bool
 		want         string
 	}{
-		{"remove domain", true, "purge incomplete: 1 account, 0 mailing lists, 0 DKIM signatures, registry domain kept"},
+		{"remove domain", true, "purge incomplete: 1 account, 0 mailing lists, 0 DKIM signatures, registry domain kept (objectIsLinked)"},
 		{"mail only", false, "purge incomplete: 1 account, 0 mailing lists"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestMailDomainPurge_ReportsRemainingMailingLists(t *testing.T) {
 		removeDomain bool
 		want         string
 	}{
-		{"remove domain", true, "purge incomplete: 0 accounts, 1 mailing list, 0 DKIM signatures, registry domain kept"},
+		{"remove domain", true, "purge incomplete: 0 accounts, 1 mailing list, 0 DKIM signatures, registry domain kept (objectIsLinked)"},
 		{"mail only", false, "purge incomplete: 0 accounts, 1 mailing list"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {

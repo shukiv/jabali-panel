@@ -117,7 +117,7 @@ func TestMailDomainPurge_KeyFilesStayWhileASignatureRemains(t *testing.T) {
 	wireJMAP(t, f.server(t))
 
 	_, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com","remove_domain":true}`))
-	requireIncompletePurge(t, err, "purge incomplete: 0 accounts, 0 mailing lists, 1 DKIM signature, registry domain kept, key files kept")
+	requireIncompletePurge(t, err, "purge incomplete: 0 accounts, 0 mailing lists, 1 DKIM signature, registry domain kept (objectIsLinked), key files kept")
 	if got := listDir(t, dir); got != "example.com.key example.com.rsa.key" {
 		t.Fatalf("key dir = %q", got)
 	}
