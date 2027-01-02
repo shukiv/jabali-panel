@@ -410,8 +410,8 @@ _die()  { printf '\033[1;31m[✗]\033[0m %s\n' "$*" >&2; _log_to_file "[✗] $*"
 # A name that does not resolve (curl exit 6) is tried up to 5 times, 5 s apart:
 # right after the switch to the local recursor a new name can fail for a few
 # seconds, and curl's --retry does not cover a failed lookup.
-# A failed lookup writes nothing to stdout, and the wait is logged to stderr, so
-# this is safe for the stdout readers too.
+# A failed lookup writes nothing to stdout, and the wait and the IPv4 notice are
+# logged to stderr, so a stdout reader gets only the body.
 curl_ipv4_retry() {
   local try rc
   for try in 1 2 3 4 5; do
@@ -421,7 +421,7 @@ curl_ipv4_retry() {
     _log "could not resolve the download host; waiting 5 s before trying again (try ${try} of 5 failed)" >&2
     sleep 5
   done
-  _log "download failed; retrying over IPv4"
+  _log "download failed; retrying over IPv4" >&2
   curl -4 "$@"
 }
 

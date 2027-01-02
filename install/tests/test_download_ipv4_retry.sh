@@ -143,6 +143,16 @@ if [[ -n "$got" ]]; then
   echo "FAIL: a lookup retry wrote to stdout: $got"
   fail=1
 fi
+# Nor the IPv4 notice, when the IPv4 try is the one that works.
+: > "$calls"
+got=$(
+  _log() { printf '%s\n' "$*"; }
+  CODES="22 0" curl_ipv4_retry -fsSL "https://composer.github.io/installer.sig" 2>/dev/null
+) || true
+if [[ -n "$got" ]]; then
+  echo "FAIL: the IPv4 retry wrote to stdout: $got"
+  fail=1
+fi
 unset -f curl sleep
 
 # --- 2. Every download to a file goes through the helper. ---
