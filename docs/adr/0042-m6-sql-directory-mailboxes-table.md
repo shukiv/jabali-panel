@@ -95,7 +95,7 @@ Stalwart connects to MariaDB as a new user `jabali-stalwart-ro` (created by `ins
 ### Positive
 
 - Provisioning a mailbox is a single `INSERT` inside the panel's handler transaction. Agent's `mailbox.create` command is a JMAP cache-invalidate only — the account is reachable the instant the row commits.
-- Disabling email on a domain is `UPDATE domains SET email_enabled=0` + one Stalwart reload. No per-mailbox cleanup required to stop auth.
+- Disabling email on a domain is `UPDATE domains SET email_enabled=0` + one Stalwart reload. No per-mailbox cleanup required to stop auth. (No longer true; see the 2027-01-02 amendment below.)
 - The reconciler's `reconcileMailboxUsage` loop has a natural backpressure: bounded batches of JMAP `Quota/get`, idempotent writes into `last_usage_*`.
 - Backup + restore is the existing MariaDB backup path — no new operator skill.
 - `jabali-stalwart-ro` / `-pw` privilege separation means a compromised Stalwart can't mass-delete accounts (no DELETE grant) or tamper with quotas (no UPDATE on `quota_bytes`).
@@ -145,6 +145,20 @@ queries entirely.
 Contract test for Step 3 must include a "login succeeds without a
 `group_members` or `emails` table present" case — otherwise regressions
 slip past httptest mocks.
+
+## Amendment 2027-01-02: email off does not stop sign-in
+
+The Consequences line above says that turning email off on a domain stops
+its mailboxes from signing in. It no longer does, and that is intended.
+The login query checks only that the mailbox is enabled, its domain is
+verified and its owner is not suspended; `domains.email_enabled` is not
+part of it. Mailboxes left on a domain whose email is off, or whose mail
+is hosted elsewhere, still sign in, keep their mail and can send, while
+new mail for the domain goes to its MX (`mail.elsewhere.sync`). The
+website's send-only `noreply@` relay depends on this. See
+docs/site/mail.md, "Mail off, or mail hosted elsewhere".
+
+To stop a mailbox signing in, disable the mailbox or suspend its owner.
 
 ## Related
 
