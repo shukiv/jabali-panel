@@ -25,6 +25,14 @@ vi.mock("../../apiClient", () => ({
   apiClient: { get: getMock, put: putMock },
 }));
 
+vi.mock("../../hooks/useBranding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useBranding")>()),
+  useBranding: () => ({ brandText: "", hasLogoLight: false, hasLogoDark: false }),
+}));
+vi.mock("../../theme/ThemeModeContext", () => ({
+  useThemeMode: () => ({ mode: "light" }),
+}));
+
 // A signed-in user is required for the effect to fire; the id value is opaque.
 vi.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ user: { id: authUser.id } }),
@@ -77,6 +85,16 @@ describe("QuickStartGuide display policy (AC1)", () => {
     expect(await screen.findByText(/Welcome to Jabali Panel/)).toBeInTheDocument();
     // The audience's own step content renders inside the open guide.
     expect(screen.getByText("First Step")).toBeInTheDocument();
+  });
+
+  it("shows the header's logo, not an emoji", async () => {
+    getMock.mockResolvedValue({ data: { prefs: {} } });
+    renderGuide();
+    expect(await screen.findByRole("img", { name: "Jabali" })).toHaveAttribute(
+      "src",
+      "/images/jabali_logo.svg",
+    );
+    expect(document.body.textContent).not.toContain("\u{1F403}");
   });
 
   it("stays closed when the preference is already dismissed", async () => {
