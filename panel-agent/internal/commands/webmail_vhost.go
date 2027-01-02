@@ -164,7 +164,10 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   # /dav/card — so this last hop lets Thunderbird / Apple Mail discover
   # and mount calendars + address books. Pass /dav/cal and /dav/card in
   # full. Clients can read a single named principal as described below.
-  # /dav/file (WebDAV file storage) is not exposed. The inherited sub_filter
+  # /dav/file (WebDAV file storage) is not proxied here. A signed-in mailbox
+  # still reaches its own file storage through JMAP at /jmap, and webmail's
+  # file requests go to Stalwart directly where its server list has an
+  # internal address (a server without a public IPv4 address). The inherited sub_filter
   # is a no-op here — sub_filter_types is application/json while DAV
   # responses are application/xml — so it never rewrites DAV bodies.
   location = /.well-known/caldav {
