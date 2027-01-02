@@ -223,21 +223,35 @@ func TestExecuteTeardown_NoMailServerIsSuccess(t *testing.T) {
 	}
 }
 
-// Any other purge failure — including a missing token on a box that has
-// Stalwart — still stops the teardown and keeps the tombstone, so the old
-// owner's mail is never left behind.
-func TestExecuteTeardown_OtherMailPurgeFailuresStillBlock(t *testing.T) {
-	for _, perr := range []error{
-		&agent.AgentError{Code: agent.CodeInternal, Message: "admin token: read /etc/jabali-panel/stalwart-admin.token: open /etc/jabali-panel/stalwart-admin.token: no such file or directory"},
-		&agent.AgentError{Code: agent.CodeFailedPrecondition, Message: "some other precondition"},
+func TestExecuteTeardown_ContinuesAfterMailPurgeFailure(t *testing.T) {
+	purgeErr := &agent.AgentError{Code: agent.CodeInternal, Message: "purge incomplete: 1 account, 0 mailing lists"}
+	vhostErr := errors.New("vhost cleanup failed")
+	ag := &selectiveAgent{errByMethod: map[string]error{
+		"mail.domain.purge_accounts": purgeErr,
+		"domain.delete":              vhostErr,
+	}}
+	err := ExecuteTeardown(context.Background(), ag, "gone.example")
+	if got := strings.Join(methods(ag), ","); got != "mail.domain.purge_accounts,domain.delete,dns.zone.delete,pdns.recursor_remove_zone" {
+		t.Errorf("teardown calls = %s, want all steps in order", got)
+	}
+	if !errors.Is(err, purgeErr) || !errors.Is(err, vhostErr) {
+		t.Fatalf("teardown error = %v, want both failures", err)
+	}
+	for _, want := range []string{
+		"domain teardown gone.example: mail.domain.purge_accounts: ",
+		"domain teardown gone.example: domain.delete: ",
 	} {
-		ag := &selectiveAgent{errByMethod: map[string]error{"mail.domain.purge_accounts": perr}}
-		if err := ExecuteTeardown(context.Background(), ag, "gone.example"); err == nil {
-			t.Fatalf("purge error %v must keep the tombstone", perr)
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("teardown error = %v, want %q", err, want)
 		}
-		if strings.Contains(strings.Join(methods(ag), ","), "domain.delete") {
-			t.Fatalf("purge error %v must stop the teardown before domain.delete: calls %v", perr, methods(ag))
-		}
+	}
+}
+
+func TestExecuteTeardown_OtherFailedPreconditionIsRetried(t *testing.T) {
+	failure := &agent.AgentError{Code: agent.CodeFailedPrecondition, Message: "some other precondition"}
+	ag := &selectiveAgent{errByMethod: map[string]error{"mail.domain.purge_accounts": failure}}
+	if err := ExecuteTeardown(context.Background(), ag, "gone.example"); !errors.Is(err, failure) {
+		t.Fatalf("teardown error = %v, want %v", err, failure)
 	}
 }
 

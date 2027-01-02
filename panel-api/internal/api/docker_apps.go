@@ -69,7 +69,8 @@ type DockerAppHandlerConfig struct {
 	// renders an nginx vhost that proxy_passes to the upstream port
 	// AND issues LE through the same path as tenant domains.
 	// ADR-0116 Decision 4.
-	Domains repository.DomainRepository
+	Domains         repository.DomainRepository
+	DomainTeardowns repository.DomainTeardownRepository
 	// WebDomainAliases (GH #1625) backs the cross-tenant hijack guard on the
 	// docker-app domain auto-create path: this path builds a `domains` row
 	// directly (not through createDomainOp), so it must run the same
@@ -128,7 +129,7 @@ func (h *dockerAppHandler) clearDockerAppCorpse(ctx context.Context, existing *m
 				if sameDomainName(dom.Name, reuseDomain) {
 					_ = h.cfg.Domains.Delete(ctx, dom.ID)
 				} else {
-					RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.Agent, dom)
+					RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.DomainTeardowns, h.cfg.Agent, dom)
 				}
 			}
 		}
@@ -149,12 +150,12 @@ func (h *dockerAppHandler) clearDockerAppCorpse(ctx context.Context, existing *m
 // any other domain: the mail server's accounts under the name (the sendmail
 // relay's noreply@), its DKIM signatures and the mail server's domain, and the
 // relay credential file (the agent removes it with the certificates). Left
-// behind, they stay on the server after the domain is gone. Best effort, like
-// the vhost: a failure is logged and nothing retries it.
+// behind, they stay on the server after the domain is gone. A failed mail
+// purge for an unclaimed name leaves a tombstone for the reconciler.
 //
 // Nothing host-side runs for a row the delete did not remove (it still names
 // its vhost, certificate and mail), nor while another row holds the name.
-func RemoveManagedDockerDomain(ctx context.Context, domains repository.DomainRepository, ag agent.AgentInterface, dom models.Domain) {
+func RemoveManagedDockerDomain(ctx context.Context, domains repository.DomainRepository, teardowns repository.DomainTeardownRepository, ag agent.AgentInterface, dom models.Domain) {
 	if err := domains.Delete(ctx, dom.ID); err != nil && !errors.Is(err, repository.ErrNotFound) {
 		slog.Warn("docker-app domain: row delete failed — vhost, certificate and mail kept",
 			"domain", dom.Name, "domain_id", dom.ID, "err", err)
@@ -178,8 +179,29 @@ func RemoveManagedDockerDomain(ctx context.Context, domains repository.DomainRep
 		"purge_certificates": true,
 	})
 	if err := domainops.PurgeDomainMail(ctx, ag, dom.Name); err != nil && !domainops.MailServerNotInstalled(err) {
-		slog.Warn("docker-app domain: mail purge failed — the name's accounts stay on the mail server",
-			"domain", dom.Name, "err", err)
+		slog.Warn("docker-app domain: mail purge failed", "domain", dom.Name, "err", err)
+		if teardowns == nil {
+			return
+		}
+
+		// The purge may have outlasted the request or a new registration.
+		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		live, lookupErr := domains.FindByName(retryCtx, dom.Name)
+		if live != nil {
+			return
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, repository.ErrNotFound) {
+			slog.Warn("docker-app domain: could not check the name before queuing a teardown", "domain", dom.Name, "err", lookupErr)
+			return
+		}
+		if ensureErr := teardowns.Ensure(retryCtx, dom.Name); ensureErr != nil {
+			slog.Warn("docker-app domain: could not queue a teardown", "domain", dom.Name, "err", ensureErr)
+			return
+		}
+		if attemptErr := teardowns.MarkAttempt(retryCtx, dom.Name, fmt.Sprintf("domain teardown %s: mail.domain.purge_accounts: %v", dom.Name, err)); attemptErr != nil {
+			slog.Warn("docker-app domain: could not record the failed mail purge", "domain", dom.Name, "err", attemptErr)
+		}
 	}
 }
 
@@ -1563,7 +1585,7 @@ func (h *dockerAppHandler) editDomainPorts(ctx context.Context, app *models.Dock
 					if sameDomainName(d.Name, newDomain) {
 						_ = h.cfg.Domains.Delete(ctx, d.ID)
 					} else {
-						RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.Agent, d)
+						RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.DomainTeardowns, h.cfg.Agent, d)
 					}
 				}
 			}
@@ -1755,7 +1777,7 @@ func (h *dockerAppHandler) delete(c *gin.Context) {
 				// We created this row at install time -- nuke it, and
 				// tear down its proxy vhost and certificate (the
 				// reconciler can't, the row is gone after this).
-				RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.Agent, dom)
+				RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.DomainTeardowns, h.cfg.Agent, dom)
 			} else {
 				// Tenant-owned row that the install handler attached
 				// to. Don't delete it -- the tenant still owns the

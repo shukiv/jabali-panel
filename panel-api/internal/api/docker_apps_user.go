@@ -68,6 +68,7 @@ type UserDockerAppHandlerConfig struct {
 	DomainOwnership repository.DomainOwnershipRepository
 	Catalog         *dockerapp.Catalog
 	Domains         repository.DomainRepository
+	DomainTeardowns repository.DomainTeardownRepository
 	Agent           agent.AgentInterface
 	Users           repository.UserRepository
 	Packages        repository.PackageRepository
@@ -413,7 +414,7 @@ func (h *userDockerAppHandler) delete(c *gin.Context) {
 			if dom.ManagedBy == models.DomainManagedByDockerApp {
 				// Hostname we auto-created for this app at install time —
 				// remove the row and tear down its proxy vhost and certificate.
-				RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.Agent, dom)
+				RemoveManagedDockerDomain(ctx, h.cfg.Domains, h.cfg.DomainTeardowns, h.cfg.Agent, dom)
 			} else {
 				// The tenant's own pre-existing domain — keep it, just
 				// detach the app link and clear the injected proxy_pass rule.

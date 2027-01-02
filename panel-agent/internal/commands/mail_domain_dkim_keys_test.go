@@ -116,12 +116,30 @@ func TestMailDomainPurge_KeyFilesStayWhileASignatureRemains(t *testing.T) {
 	f.keepDkim = map[string]bool{"sig1": true}
 	wireJMAP(t, f.server(t))
 
-	if _, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com","remove_domain":true}`)); err != nil {
-		t.Fatal(err)
-	}
+	_, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"example.com","remove_domain":true}`))
+	requireIncompletePurge(t, err, "purge incomplete: 0 accounts, 0 mailing lists, 1 DKIM signature, registry domain kept (objectIsLinked), key files kept")
 	if got := listDir(t, dir); got != "example.com.key example.com.rsa.key" {
 		t.Fatalf("key dir = %q", got)
 	}
+}
+
+func TestMailDomainPurge_ReportsKeyFilesThatCouldNotBeRemoved(t *testing.T) {
+	dir := wireDKIMDir(t)
+	// A nonempty directory at a key path forces a removal error even as root.
+	path := filepath.Join(dir, "gone.com.key")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeKeyFiles(t, path, "entry")
+	writeKeyFiles(t, dir, "gone.com.rsa.key")
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	_, err := mailDomainPurgeHandler(context.Background(), json.RawMessage(`{"domain":"gone.com","remove_domain":true}`))
+	if got := listDir(t, dir); got != "gone.com.key" {
+		t.Fatalf("key dir = %q, want only the entry that could not be removed", got)
+	}
+	requireIncompletePurge(t, err, "purge incomplete: 0 accounts, 0 mailing lists, 0 DKIM signatures, key files kept")
 }
 
 // A rename keeps the mail server's signature (and its key) on the renamed

@@ -2448,6 +2448,7 @@ func adminDockerAppConfig(deps Deps) api.DockerAppHandlerConfig {
 		Catalog:         deps.DockerCatalog,
 		ServerSettings:  deps.ServerSettings,
 		Domains:         deps.Domains,
+		DomainTeardowns: deps.DomainTeardowns,
 		// GH #1625: hijack guard on the docker-app domain auto-create path.
 		WebDomainAliases: deps.WebDomainAliases,
 		SharedCerts:      deps.SharedCerts,
@@ -2466,6 +2467,7 @@ func tenantDockerAppConfig(deps Deps) api.UserDockerAppHandlerConfig {
 		DomainOwnership:  repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
 		Catalog:          deps.DockerCatalog,
 		Domains:          deps.Domains,
+		DomainTeardowns:  deps.DomainTeardowns,
 		Agent:            deps.Agent,
 		Users:            deps.Users,
 		Packages:         deps.Packages,

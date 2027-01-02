@@ -58,6 +58,10 @@ type mgFake struct {
 	calls    []string
 	failCopy bool
 	nextID   int
+
+	unreadableAccount string
+	malformedAccount  string
+	refusedList       string
 }
 
 func newMGFake() *mgFake {
@@ -202,14 +206,15 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, method)
 	var a struct {
-		AccountID string                     `json:"accountId"`
-		IDs       []string                   `json:"ids"`
-		Limit     int                        `json:"limit"`
-		Filter    map[string]any             `json:"filter"`
-		Create    map[string]json.RawMessage `json:"create"`
-		Update    map[string]map[string]any  `json:"update"`
-		Destroy   []string                   `json:"destroy"`
-		Activate  *string                    `json:"onSuccessActivateScript"`
+		AccountID  string                     `json:"accountId"`
+		IDs        []string                   `json:"ids"`
+		Properties []string                   `json:"properties"`
+		Limit      int                        `json:"limit"`
+		Filter     map[string]any             `json:"filter"`
+		Create     map[string]json.RawMessage `json:"create"`
+		Update     map[string]map[string]any  `json:"update"`
+		Destroy    []string                   `json:"destroy"`
+		Activate   *string                    `json:"onSuccessActivateScript"`
 	}
 	_ = json.Unmarshal(raw, &a)
 	str := func(k string) string { s, _ := a.Filter[k].(string); return s }
@@ -240,8 +245,20 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 	case "x:Account/get":
 		list := []json.RawMessage{}
 		for _, id := range a.IDs {
+			if id == f.unreadableAccount {
+				continue
+			}
+			if id == f.malformedAccount {
+				row, _ := json.Marshal(map[string]any{"id": id, "domainId": 42})
+				list = append(list, row)
+				continue
+			}
 			if acct, ok := f.accounts[id]; ok {
-				row, _ := json.Marshal(map[string]any{"id": id, "domainId": acct.domainID})
+				entry := map[string]any{"id": id, "domainId": acct.domainID}
+				if slices.Contains(a.Properties, "aliases") {
+					entry["aliases"] = map[string]any{}
+				}
+				row, _ := json.Marshal(entry)
 				list = append(list, row)
 			}
 		}
@@ -366,6 +383,10 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 		for _, id := range a.Destroy {
 			if _, ok := f.lists[id]; !ok {
 				res.NotDestroyed[id] = json.RawMessage(`{"type":"notFound"}`)
+				continue
+			}
+			if id == f.refusedList {
+				res.NotDestroyed[id] = json.RawMessage(`{"type":"forbidden"}`)
 				continue
 			}
 			delete(f.lists, id)
