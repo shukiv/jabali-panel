@@ -103,7 +103,9 @@ func cronRemoveHandler(ctx context.Context, params json.RawMessage) (any, error)
 	for _, path := range legacyUnits {
 		_ = os.Remove(path)
 	}
-	deleteLegacyCronUnits(u.HomeDir, p.JobID)
+	if deleteLegacyCronUnits(u.HomeDir, p.JobID) {
+		stopLegacyUserManager(ctx, u)
+	}
 
 	return &cronRemoveResponse{}, nil
 }

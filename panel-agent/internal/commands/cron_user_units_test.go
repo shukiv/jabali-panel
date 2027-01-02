@@ -13,8 +13,11 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -29,6 +32,7 @@ const (
 type cronTestEnv struct {
 	home, legacy, sysCron string
 	calls                 [][]string
+	showOutput            string
 	// fail, when set, decides the exit of a recorded call: a non-empty
 	// return is written to stderr and the call exits 1.
 	fail func(args []string) string
@@ -52,8 +56,10 @@ func newCronTestEnv(t *testing.T) *cronTestEnv {
 	fake := &user.User{Username: "alice", Uid: cur.Uid, Gid: cur.Gid, HomeDir: env.home}
 
 	prevLookup, prevLegacy, prevSys, prevExec := lookupCronUser, legacyCronUnitsRoot, rootCronUnitDir, execCommandContext
+	prevPam := pamCronConfigPath
 	t.Cleanup(func() {
 		lookupCronUser, legacyCronUnitsRoot, rootCronUnitDir, execCommandContext = prevLookup, prevLegacy, prevSys, prevExec
+		pamCronConfigPath = prevPam
 	})
 	lookupCronUser = func(name string) (*user.User, error) {
 		if name == "alice" {
@@ -74,6 +80,9 @@ func newCronTestEnv(t *testing.T) *cronTestEnv {
 			if msg := env.fail(call); msg != "" {
 				return exec.CommandContext(ctx, "sh", "-c", `echo "$1" >&2; exit 1`, "sh", msg)
 			}
+		}
+		if env.showOutput != "" && name == "systemctl" && len(args) > 0 && args[0] == "show" {
+			return exec.CommandContext(ctx, "printf", "%s", env.showOutput)
 		}
 		return exec.CommandContext(ctx, "true")
 	}
@@ -141,8 +150,183 @@ func (e *cronTestEnv) systemctlCalls() []string {
 	return out
 }
 
+func applyCronForLegacyMigration(t *testing.T) *cronApplyResponse {
+	t.Helper()
+	return applyCronSpec(t, cronApplyParams{
+		Username: "alice", JobID: cronTestJob, Name: "Daily", Schedule: "0 1 * * *", Command: "php /home/alice/task.php",
+	})
+}
+
+func cronTestSetUID(t *testing.T, uid string) {
+	t.Helper()
+	lookup := lookupCronUser
+	lookupCronUser = func(name string) (*user.User, error) {
+		u, err := lookup(name)
+		if err != nil || name != "alice" {
+			return u, err
+		}
+		fake := *u
+		fake.Uid = uid
+		return &fake, nil
+	}
+	t.Cleanup(func() { lookupCronUser = lookup })
+}
+
+func cronTestLegacyStopCall(t *testing.T) string {
+	t.Helper()
+	u, err := lookupCronUser("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid < 1000 {
+		cronTestSetUID(t, "1001")
+		uid = 1001
+	}
+	return "stop user@" + strconv.Itoa(uid) + ".service"
+}
+
+func TestCronApply_StopsLegacyManagerBeforeEnablingSystemTimer(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+
+	applyCronForLegacyMigration(t)
+	calls := env.systemctlCalls()
+	stopIndex := slices.Index(calls, stop)
+	if stopIndex < 0 {
+		t.Fatalf("systemctl calls = %q, missing %q", calls, stop)
+	}
+	enableIndex := slices.Index(calls, "enable --now jabali-cron-"+cronTestJob+".timer")
+	if enableIndex <= stopIndex {
+		t.Fatalf("systemctl calls = %q, want the manager stopped before enabling the system timer", calls)
+	}
+	checkLegacyGone(t, env)
+}
+
+func TestCronApply_NoLegacyUnitsDoesNotStopManager(t *testing.T) {
+	env := newCronTestEnv(t)
+	cronTestLegacyStopCall(t)
+
+	applyCronForLegacyMigration(t)
+	if calls := env.systemctlCalls(); strings.Contains(strings.Join(calls, "\n"), "user@") {
+		t.Errorf("systemctl calls = %q, want no user manager calls", calls)
+	}
+}
+
+func TestCronApply_EnablesSystemTimerWhenLegacyManagerStopFails(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+	env.fail = func(args []string) string {
+		if strings.Join(args, " ") == "systemctl "+stop {
+			return "legacy user manager stop failed"
+		}
+		return ""
+	}
+
+	applyCronForLegacyMigration(t)
+	calls := env.systemctlCalls()
+	if !slices.Contains(calls, stop) || !slices.Contains(calls, "enable --now jabali-cron-"+cronTestJob+".timer") {
+		t.Errorf("systemctl calls = %q, want a stop attempt and system timer enable", calls)
+	}
+}
+
+func TestCronApply_SlowLegacyManagerStopStillEnablesSystemTimer(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+
+	prevTimeout, record := legacyUserManagerStopTimeout, execCommandContext
+	t.Cleanup(func() { legacyUserManagerStopTimeout, execCommandContext = prevTimeout, record })
+	legacyUserManagerStopTimeout = 200 * time.Millisecond
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "systemctl" && strings.Join(args, " ") == stop {
+			env.calls = append(env.calls, append([]string{name}, args...))
+			return exec.CommandContext(ctx, "sleep", "5")
+		}
+		return record(ctx, name, args...)
+	}
+
+	params, err := json.Marshal(cronApplyParams{
+		Username: "alice", JobID: cronTestJob, Name: "Daily", Schedule: "0 1 * * *", Command: "php /home/alice/task.php",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err = cronApplyHandler(ctx, params)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("cron.apply failed after %s: %v", elapsed, err)
+	}
+	if elapsed >= 2*time.Second {
+		t.Errorf("cron.apply took %s, want under 2s", elapsed)
+	}
+
+	calls := env.systemctlCalls()
+	stopIndex := slices.Index(calls, stop)
+	if stopIndex < 0 {
+		t.Fatalf("systemctl calls = %q, missing %q", calls, stop)
+	}
+	for _, want := range []string{"daemon-reload", "enable --now jabali-cron-" + cronTestJob + ".timer"} {
+		if slices.Index(calls, want) <= stopIndex {
+			t.Errorf("systemctl calls = %q, want %q after the stop", calls, want)
+		}
+	}
+}
+
+func TestCronApply_SystemUIDDoesNotStopManager(t *testing.T) {
+	env := newCronTestEnv(t)
+	cronTestSetUID(t, "999")
+	plant(t, env.unitsDir(), cronTestJob, true)
+
+	applyCronForLegacyMigration(t)
+	if calls := env.systemctlCalls(); strings.Contains(strings.Join(calls, "\n"), "user@") {
+		t.Errorf("systemctl calls = %q, want no user manager calls", calls)
+	}
+	checkLegacyGone(t, env)
+}
+
+func TestCronApply_NoChangeStillStopsLegacyManager(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	applyCronForLegacyMigration(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+	env.calls = nil
+	env.showOutput = "ActiveState=active\nUnitFileState=enabled\n"
+
+	if resp := applyCronForLegacyMigration(t); !resp.NoChange {
+		t.Fatal("want no_change when the system timer is healthy and its files are unchanged")
+	}
+	if calls := env.systemctlCalls(); !slices.Contains(calls, stop) {
+		t.Errorf("systemctl calls = %q, missing %q", calls, stop)
+	}
+	checkLegacyGone(t, env)
+}
+
+func TestCronRemove_StopsManagerForLegacyUserUnitsOnly(t *testing.T) {
+	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
+	plant(t, env.unitsDir(), cronTestJob, true)
+
+	if _, err := cronRemove(t, cronTestJob); err != nil {
+		t.Fatal(err)
+	}
+	if calls := env.systemctlCalls(); !slices.Contains(calls, stop) {
+		t.Errorf("systemctl calls = %q, missing %q", calls, stop)
+	}
+	checkLegacyGone(t, env)
+}
+
 func TestCronRemove_RemovesTheUnitsCronApplyWrote(t *testing.T) {
 	env := newCronTestEnv(t)
+	stop := cronTestLegacyStopCall(t)
 	writeTenantCron(t, cronTestJob, "alice")
 	writeTenantCron(t, cronTestJob2, "alice") // another job, kept
 	// Also plant legacy units in the home dir to exercise the cleanup.
@@ -177,8 +361,8 @@ func TestCronRemove_RemovesTheUnitsCronApplyWrote(t *testing.T) {
 		t.Error("removed another job's timer")
 	}
 	got := strings.Join(env.systemctlCalls(), " | ")
-	if got != "disable --now jabali-cron-"+cronTestJob+".timer | daemon-reload" {
-		t.Errorf("systemctl calls = %q, want the timer disabled then a daemon-reload", got)
+	if want := "disable --now jabali-cron-" + cronTestJob + ".timer | daemon-reload | " + stop; got != want {
+		t.Errorf("systemctl calls = %q, want %q", got, want)
 	}
 	if reloadSawTimer {
 		t.Error("daemon-reload ran before the unit files were removed, so the manager keeps the unit loaded")
@@ -203,6 +387,7 @@ func TestCronRemove_CleansTheLegacyLocation(t *testing.T) {
 
 func TestCronRemove_NothingOnDiskIsNoChange(t *testing.T) {
 	env := newCronTestEnv(t)
+	cronTestLegacyStopCall(t)
 
 	resp, err := cronRemove(t, cronTestJob)
 	if err != nil {
