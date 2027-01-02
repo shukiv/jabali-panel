@@ -272,7 +272,7 @@ describe("GH #1649 — AppSec exclusions panel", () => {
     fireEvent.change(await screen.findByLabelText("Query argument"), { target: { value: "rest_route" } });
     fireEvent.change(await screen.findByLabelText("Value starts with"), { target: { value: " /wp/v1/ " } });
     const expiry = (await screen.findByLabelText("Expires")) as HTMLInputElement;
-    fireEvent.change(expiry, { target: { value: "2027-01-02 03:04:05" } });
+    fireEvent.change(expiry, { target: { value: "2099-01-02 03:04:05" } });
     fireEvent.keyDown(expiry, { key: "Enter", code: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
     await waitFor(() => expect(mocked.post).toHaveBeenCalledTimes(1));
@@ -282,7 +282,7 @@ describe("GH #1649 — AppSec exclusions panel", () => {
       ua_match: "prefix",
       arg_name: "rest_route",
       arg_prefix: "/wp/v1/",
-      expires_at: new Date("2027-01-02T03:04:05").toISOString(),
+      expires_at: new Date("2099-01-02T03:04:05").toISOString(),
     });
   });
 
