@@ -11,6 +11,8 @@ import { Link } from "react-router";
 
 import { useAuth } from "../../auth/AuthContext";
 import { apiClient } from "../../apiClient";
+import { logoURL, useBranding } from "../../hooks/useBranding";
+import { useThemeMode } from "../../theme/ThemeModeContext";
 
 export interface QuickStartStep {
   number: number;
@@ -54,6 +56,8 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
   const bgSubtle = token.colorFillTertiary;
   const bgSubtleHover = token.colorFillSecondary;
   const { user } = useAuth();
+  const { mode } = useThemeMode();
+  const { brandText, hasLogoLight, hasLogoDark } = useBranding();
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -96,24 +100,11 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
     <Modal
       title={
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "nowrap", minWidth: 0 }}>
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 10,
-              background: hexAlpha("#3b82f6", 0.18),
-              color: "#3b82f6",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: 20,
-              flexShrink: 0,
-            }}
-          >
-            <span role="img" aria-label="jabali">
-              🐃
-            </span>
-          </div>
+          <img
+            src={logoURL(mode, mode === "dark" ? hasLogoDark : hasLogoLight)}
+            alt={brandText || "Jabali"}
+            style={{ width: 40, height: 40, objectFit: "contain", flexShrink: 0 }}
+          />
           <Typography.Title level={4} style={{ margin: 0, minWidth: 0, fontSize: "clamp(16px, 4.5vw, 22px)" }}>
             Welcome to Jabali Panel!{" "}
             <span role="img" aria-label="wave">

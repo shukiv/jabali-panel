@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -207,4 +208,54 @@ func TestServerStatus_QueuesTolerateNOGROUP(t *testing.T) {
 		t.Fatal("queues slice missing — should report zeros on an uninitialized group")
 	}
 	assert.Equal(t, int64(0), env.Queues.NotificationsPending)
+}
+
+// JAB-179: alerts and collector errors carry host facts (disk use, load, backup
+// setup), so the demo envelope drops them and production keeps them.
+func TestServerStatus_DemoDropsAlertsAndErrors(t *testing.T) {
+	for _, demo := range []bool{true, false} {
+		t.Run(fmt.Sprintf("demo=%v", demo), func(t *testing.T) {
+			prev := api.DemoRedactionEnabled()
+			api.SetDemoRedaction(demo)
+			t.Cleanup(func() { api.SetDemoRedaction(prev) })
+
+			mr := miniredis.RunT(t)
+			rdb := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { _ = rdb.Close() })
+			// system.processes is not mocked, so it lands in `errors`.
+			mock := agent.NewMockClient().
+				On("system.info", map[string]any{
+					"partitions": []map[string]any{{"mount_point": "/", "total_bytes": 100, "used_bytes": 95}},
+				}).
+				On("system.service_details", map[string]any{"services": []map[string]any{}})
+			gin.SetMode(gin.TestMode)
+			r := gin.New()
+			v1 := r.Group("/api/v1")
+			v1.Use(injectAdminClaims(true))
+			api.RegisterAdminServerStatusRoutes(v1, api.AdminServerStatusHandlerConfig{Agent: mock, Redis: rdb})
+
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/server-status", nil))
+			assert.Equal(t, http.StatusOK, rec.Code)
+
+			var env api.ServerStatusEnvelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			assert.NotNil(t, env.Services)
+			assert.NotNil(t, env.Queues)
+			if demo {
+				assert.Empty(t, env.Alerts)
+				assert.Empty(t, env.Errors)
+				assert.Contains(t, rec.Body.String(), `"alerts":[]`)
+				return
+			}
+			disk := false
+			for _, a := range env.Alerts {
+				disk = disk || a.Kind == "disk"
+			}
+			assert.True(t, disk, "expected a disk alert, got %v", env.Alerts)
+			assert.NotEmpty(t, env.Errors)
+		})
+	}
 }

@@ -36,6 +36,9 @@ export const UpdatesPendingBanner = () => {
 
   const behind = state.data?.jabali_behind ?? 0;
 
+  // The public demo is updated by hand, so "behind" there is noise to visitors.
+  if (import.meta.env.VITE_DEMO === "1") return null;
+
   // Silent unless there is something to say. A dashboard banner that appears
   // while loading, or because a query failed, trains operators to dismiss it —
   // and then it is not there when it matters.

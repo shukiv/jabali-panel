@@ -10,7 +10,8 @@
 // (each item.children is what gets placed). Putting JSX between
 // <Masonry> tags would silently render nothing, which is what made
 // this page show a blank canvas during the first cut.
-import { Masonry, Typography } from "antd";
+import { Alert, Masonry, Typography } from "antd";
+import { useTranslation } from "react-i18next";
 import { ChartBarOutlined } from "@icons";
 
 import { useServerStatus } from "../../../hooks/useServerStatus";
@@ -21,15 +22,22 @@ import { CPUMeterCard, MemoryMeterCard } from "./MetersGrid";
 import { NetworkTable } from "./NetworkTable";
 import { ProcessesCard } from "./ProcessesCard";
 import { QueuesCard } from "./QueuesCard";
+import { RebootServerButton } from "./RebootServerButton";
 import { ServicesSummaryCard } from "./ServicesSummaryCard";
 import { SpeedTestCard } from "./SpeedTestCard";
 import { StaleSlicesNotice } from "./StaleSlicesNotice";
 import { SystemInfoCard } from "./SystemInfoCard";
 import { UserSlicesCard } from "./UserSlicesCard";
 
+// The public demo API sends no host data, and it blocks the speed test's upload.
+const DEMO_CARDS = new Set(["services", "dr", "queues"]);
+
 export const ServerStatusPage = () => {
   const q = useServerStatus();
   const env = q.data;
+  const { t } = useTranslation();
+  // Build flag only: a real server with a failed host read must keep its cards.
+  const demo = import.meta.env.VITE_DEMO === "1";
 
   // Order matters: Masonry fills column-first, so the first N items
   // become the top row across the columns. Operator wants CPU/Memory/
@@ -57,7 +65,7 @@ export const ServerStatusPage = () => {
     { key: "processes", data: null, children: <ProcessesCard processes={env?.processes ?? null} /> },
     { key: "queues", data: null, children: <QueuesCard queues={env?.queues ?? null} /> },
     { key: "speedtest", data: null, children: <SpeedTestCard /> },
-  ];
+  ].filter((item) => !demo || DEMO_CARDS.has(item.key));
 
   return (
     <div>
@@ -65,11 +73,24 @@ export const ServerStatusPage = () => {
         <ChartBarOutlined /> Server Status
       </Typography.Title>
 
+      {demo && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={t("serverstatuspage.demo_hidden_title")}
+          description={t("serverstatuspage.demo_hidden_body")}
+        />
+      )}
+
       <AlertsBanner alerts={env?.alerts ?? []} />
 
       <StaleSlicesNotice meta={env?.meta} />
 
       <Masonry columns={{ xs: 1, sm: 1, md: 2, lg: 2 }} gutter={16} items={items} />
+
+      {/* The button normally sits in System Information, which the demo hides. */}
+      {demo && <RebootServerButton />}
     </div>
   );
 };
