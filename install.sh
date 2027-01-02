@@ -406,8 +406,21 @@ _die()  { printf '\033[1;31m[✗]\033[0m %s\n' "$*" >&2; _log_to_file "[✗] $*"
 # Writing to stdout, a first try that fails mid-transfer leaves part of a body
 # before the retry's copy, so use it there only for a reader that takes the
 # first complete match (install_go's go.dev listing reads).
+#
+# A name that does not resolve (curl exit 6) is tried up to 5 times, 5 s apart:
+# right after the switch to the local recursor a new name can fail for a few
+# seconds, and curl's --retry does not cover a failed lookup.
+# A failed lookup writes nothing to stdout, and the wait is logged to stderr, so
+# this is safe for the stdout readers too.
 curl_ipv4_retry() {
-  curl "$@" && return 0
+  local try rc
+  for try in 1 2 3 4 5; do
+    curl "$@" && return 0
+    rc=$?
+    [[ "$rc" == 6 && "$try" -lt 5 ]] || break
+    _log "could not resolve the download host; waiting 5 s before trying again (try ${try} of 5 failed)" >&2
+    sleep 5
+  done
   _log "download failed; retrying over IPv4"
   curl -4 "$@"
 }

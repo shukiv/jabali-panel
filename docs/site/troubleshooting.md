@@ -12,7 +12,7 @@
 
 Symptom: installer hangs at "Installing CrowdSec" or `Could not resolve host: packagecloud.io`.
 
-Cause: outbound `:53/udp` is blocked, so the recursor can't recurse.
+Cause: outbound `:53/udp` is blocked, so the recursor can't recurse. The installer waits up to about 25 seconds for a new name to resolve before it gives up.
 
 Fix:
 
