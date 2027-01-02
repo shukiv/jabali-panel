@@ -11,12 +11,15 @@ import (
 // domainEmailDisableParams is the request shape for domain.email_disable.
 //
 // Called when the panel flips domains.email_enabled from 1 -> 0. Panel
-// is the source of truth (ADR-0042 / ADR-0045): Stalwart's SqlDirectory
-// re-reads jabali_panel.mailboxes on every auth, and once email_enabled
-// dips to 0 the panel-side JOIN blocks new auths immediately. Orphan
-// records in Stalwart's registry (Account / DkimSignature / Domain)
-// are harmless — they can never be authed against while the panel
-// row is off.
+// is the source of truth (ADR-0042 / ADR-0045). Turning email off does NOT
+// stop sign-in: the directory's login query checks only that the mailbox is
+// enabled, its domain is verified and its owner is not suspended, so the
+// mailboxes left on the domain still sign in, keep their mail and can send
+// (docs/site/mail.md, "Mail off, or mail hosted elsewhere"). To stop a
+// mailbox signing in, disable it or suspend its owner. What email off
+// changes is delivery: the domain goes on the mail.elsewhere.sync list, and
+// mail for it goes to the domain's MX. The Stalwart registry records
+// (Account / DkimSignature / Domain) stay.
 //
 // What this handler does NOT do (intentionally):
 //
@@ -33,10 +36,8 @@ import (
 //
 // What it still does:
 //
-//   - Reload Stalwart. The SqlDirectory re-checks the email_enabled
-//     column on every auth anyway, so this is belt-and-braces — it
-//     drops any in-memory auth state immediately instead of waiting
-//     for the next attempt.
+//   - Reload Stalwart, so it drops any in-memory view of this domain
+//     at once instead of waiting for its caches to expire.
 type domainEmailDisableParams struct {
 	DomainID   string `json:"domain_id"`
 	DomainName string `json:"domain_name"`
