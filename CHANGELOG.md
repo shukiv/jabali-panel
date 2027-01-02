@@ -32,6 +32,16 @@ Add a line by hand when servers do something on their first update with it:
 a data migration, a service restart, a new alert. The entry reaches stable
 servers with the next move.
 
+## 2027-01-02 — hotfix: `b43119744`
+
+`stable` moved from `7ba13e017` to `b43119744`: 1 change.
+
+No migrations.
+
+- `b43119744` PHP Defense: trial rules match renamed arguments by position, so PHP 7 sites don't flood the log ([#3056](https://github.com/shukiv/jabali-panel/pull/3056), copied from `fad5d73c5`)
+
+On its first update a server copies the corrected PHP Defense rules. They become active when the panel next renders them; if PHP 7 sites still log these warnings after the update, restart jabali-panel once. Sites on PHP 8 see no change.
+
 ## 2027-01-01 — monthly cut: `7ba13e017`
 
 `stable` moved from `3b8daa9f5` to `7ba13e017`: 207 changes.
