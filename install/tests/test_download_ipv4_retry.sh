@@ -8,7 +8,8 @@
 # Asserts install.sh ships:
 #   1. curl_ipv4_retry, executed with a stub curl: a failed download is tried
 #      once more over IPv4; a download that works is not repeated; a download
-#      that fails both ways fails.
+#      that fails both ways fails. A failed name lookup (curl exit 6) is waited
+#      out and tried again first, a bounded number of times.
 #   2. Every curl that downloads to a file goes through it, the Go step, the
 #      Go update and the Composer signature included.
 #   3. The Go step's error says IPv4 was tried too.
@@ -31,12 +32,15 @@ if [[ -z "$fn_src" ]]; then
 fi
 eval "$fn_src"
 _log() { :; }
+sleeps=0
+sleep() { sleeps=$((sleeps + 1)); }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 calls="$tmp/calls"
 
-# curl stub: IPv6 (no -4) answers per $V6, IPv4 per $V4.
+# curl stub: IPv6 (no -4) answers per $V6, IPv4 per $V4. With CODES set, call N
+# exits with its Nth code instead (the last one repeats).
 curl() {
   printf '%s\n' "$*" >> "$calls"
   local v4=0 out="" a prev=""
@@ -45,6 +49,14 @@ curl() {
     [[ "$prev" == "-o" ]] && out="$a"
     prev="$a"
   done
+  if [[ -n "${CODES:-}" ]]; then
+    local codes n code
+    read -ra codes <<<"$CODES"
+    n=$(wc -l < "$calls")
+    code="${codes[n - 1]:-${codes[-1]}}"
+    [[ "$code" == 0 && -n "$out" ]] && printf 'tarball' > "$out"
+    return "$code"
+  fi
   if [[ "$v4" == 1 && "$V4" == ok ]] || [[ "$V6" == ok && "$v4" == 0 ]]; then
     [[ -n "$out" ]] && printf 'tarball' > "$out"
     return 0
@@ -54,6 +66,7 @@ curl() {
 
 run() {
   : > "$calls"
+  sleeps=0
   rm -f "$tmp/out"
   set +e
   curl_ipv4_retry -fsSL -o "$tmp/out" "https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz"
@@ -87,7 +100,60 @@ if [[ "$rc" == 0 || "$ncalls" != 2 ]]; then
   echo "FAIL: a download that fails both ways: rc=$rc calls=$ncalls, want a failure after one IPv4 try"
   fail=1
 fi
-unset -f curl
+
+# A resolver that is still cold: the lookup fails twice, then works.
+CODES="6 6 0" run
+if [[ "$rc" != 0 || "$ncalls" != 3 || "$(cat "$tmp/out" 2>/dev/null)" != tarball ]]; then
+  echo "FAIL: lookup fails twice, then works: rc=$rc calls=$ncalls, want the third try to fetch the file"
+  fail=1
+fi
+if grep -qE '(^| )-4( |$)' "$calls"; then
+  echo "FAIL: a lookup that recovers was retried over IPv4: $(cat "$calls")"
+  fail=1
+fi
+
+CODES="6" run
+if [[ "$rc" == 0 || "$ncalls" != 6 ]]; then
+  echo "FAIL: lookup always fails: rc=$rc calls=$ncalls, want a failure after 5 tries and one over IPv4"
+  fail=1
+fi
+if [[ "$(grep -nE '(^| )-4( |$)' "$calls" | cut -d: -f1)" != 6 ]]; then
+  echo "FAIL: lookup always fails: want only the sixth call over IPv4: $(cat "$calls")"
+  fail=1
+fi
+if (( sleeps < 4 || sleeps > 5 )); then
+  echo "FAIL: lookup always fails: waited $sleeps times, want 4 or 5"
+  fail=1
+fi
+
+CODES="22 0" run
+if [[ "$rc" != 0 || "$ncalls" != 2 || "$sleeps" != 0 ]]; then
+  echo "FAIL: HTTP error, then ok over IPv4: rc=$rc calls=$ncalls waits=$sleeps, want 2 calls and no wait"
+  fail=1
+fi
+
+# A caller that captures stdout (the Composer signature) must not get the wait's
+# log line in front of the body.
+: > "$calls"
+got=$(
+  _log() { printf '%s\n' "$*"; }
+  CODES="6 0" curl_ipv4_retry -fsSL "https://composer.github.io/installer.sig" 2>/dev/null
+) || true
+if [[ -n "$got" ]]; then
+  echo "FAIL: a lookup retry wrote to stdout: $got"
+  fail=1
+fi
+# Nor the IPv4 notice, when the IPv4 try is the one that works.
+: > "$calls"
+got=$(
+  _log() { printf '%s\n' "$*"; }
+  CODES="22 0" curl_ipv4_retry -fsSL "https://composer.github.io/installer.sig" 2>/dev/null
+) || true
+if [[ -n "$got" ]]; then
+  echo "FAIL: the IPv4 retry wrote to stdout: $got"
+  fail=1
+fi
+unset -f curl sleep
 
 # --- 2. Every download to a file goes through the helper. ---
 # Join continuation lines, drop comments, then find curl commands (the word
